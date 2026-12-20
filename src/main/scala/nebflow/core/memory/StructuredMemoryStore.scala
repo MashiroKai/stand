@@ -76,7 +76,7 @@ final class StructuredMemoryError(message: String) extends RuntimeException(mess
 
 object StructuredMemoryStore:
 
-  private val logger = NebflowLogger.forName("nebflow.core.memory.structured")
+  private val logger = NebflowLogger.forName("stand.core.memory.structured")
 
   /** 库 schema 版本（`meta.schema_version`；对齐 search-index / delegate-index 纪律）。 */
   val SchemaVersion: Int = 2
@@ -984,29 +984,6 @@ object StructuredMemoryStore:
           Seq(limit.max(1).toLong)
         )(unlinkedOf)
       )
-
-  /** 将超过 `olderThanMs` 未认领的 `unlinked` 条目归档为 `archived-unlinked`（审核意见 10）。 */
-  def archiveStaleUnlinked(dataRoot: os.Path, olderThanMs: Long, nowMs: Long = System.currentTimeMillis()): Int =
-    val db = dbPathOf(dataRoot)
-    if !os.isFile(db) then 0
-    else
-      val cutoff = nowMs - olderThanMs
-      writeConn(dataRoot) { conn =>
-        beginImmediate(conn)
-        try
-          val n = execUpdate(
-            conn,
-            "UPDATE unlinked_mentions SET status='archived-unlinked' WHERE status='pending' AND applied_at < ?",
-            Seq(cutoff)
-          )
-          exec(conn, "COMMIT")
-          n
-        catch
-          case t: Throwable =>
-            try exec(conn, "ROLLBACK")
-            catch case _: Throwable => ()
-            throw t
-      }
 
   /** 读取待审阅 `proposedCases` 队列（审核意见 10）。 */
   def pendingProposedCases(dataRoot: os.Path, limit: Int = 50): List[ProposedCase] =

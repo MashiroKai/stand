@@ -4,7 +4,6 @@
   "exemptions": [
     { "name": "ask_edit", "scope": "scala", "file": "src/main/scala/nebflow/core/tools/AskEditTools.scala", "reason": "Legacy Canvas Ask tool (frozen)" },
     { "name": "ask_write", "scope": "scala", "file": "src/main/scala/nebflow/core/tools/AskEditTools.scala", "reason": "Legacy Canvas Ask tool (frozen)" },
-    { "name": "message_record_search", "scope": "scala", "file": "src/main/scala/nebflow/core/tools/MessageRecordSearchTool.scala", "reason": "Legacy Canvas Ask tool (frozen)" },
     { "name": "browser_open", "scope": "scala", "file": "src/main/scala/nebflow/core/tools/BrowserTools.scala", "reason": "Legacy plugin-engine Browser tool (frozen)" },
     { "name": "browser_snapshot", "scope": "scala", "file": "src/main/scala/nebflow/core/tools/BrowserTools.scala", "reason": "Legacy plugin-engine Browser tool (frozen)" },
     { "name": "browser_click", "scope": "scala", "file": "src/main/scala/nebflow/core/tools/BrowserTools.scala", "reason": "Legacy plugin-engine Browser tool (frozen)" },
@@ -36,17 +35,12 @@
     { "name": "desktop_focus", "scope": "scala", "file": "src/main/scala/nebflow/core/tools/DesktopWriteTools.scala", "reason": "Legacy plugin-engine Desktop write tool (frozen)" },
     { "name": "gitviz_graph", "scope": "scala", "file": "src/main/scala/nebflow/core/tools/GitVizGraphTool.scala", "reason": "Legacy GitViz Ask tool (frozen)" },
     { "name": "gitviz_handoff", "scope": "scala", "file": "src/main/scala/nebflow/core/tools/GitVizHandoffTool.scala", "reason": "Legacy GitViz Ask tool (frozen)" },
-    { "name": "request_plugin_mount", "scope": "scala", "file": "src/main/scala/nebflow/core/tools/RequestPluginMountTool.scala", "reason": "Legacy host plugin-mount tool (frozen)" },
     { "name": "gitviz_graph", "scope": "scala", "file": "src/main/scala/nebflow/core/tools/registry.scala", "reason": "Legacy GitViz Ask tool registration (frozen)" },
     { "name": "gitviz_handoff", "scope": "scala", "file": "src/main/scala/nebflow/core/tools/registry.scala", "reason": "Legacy GitViz Ask tool registration (frozen)" },
-    { "name": "message_record_search", "scope": "scala", "file": "src/main/scala/nebflow/core/tools/registry.scala", "reason": "Legacy Canvas Ask tool registration (frozen)" },
     { "name": "ask_edit", "scope": "scala", "file": "src/main/scala/nebflow/core/tools/registry.scala", "reason": "Legacy Canvas Ask tool registration (frozen)" },
     { "name": "ask_write", "scope": "scala", "file": "src/main/scala/nebflow/core/tools/registry.scala", "reason": "Legacy Canvas Ask tool registration (frozen)" },
-    { "name": "message_record_search", "scope": "scala", "file": "src/main/scala/nebflow/core/ask/AskSessions.scala", "reason": "Legacy Canvas Ask allowlist (frozen)" },
     { "name": "ask_edit", "scope": "scala", "file": "src/main/scala/nebflow/core/ask/AskSessions.scala", "reason": "Legacy Canvas Ask allowlist (frozen)" },
     { "name": "ask_write", "scope": "scala", "file": "src/main/scala/nebflow/core/ask/AskSessions.scala", "reason": "Legacy Canvas Ask allowlist (frozen)" },
-    { "name": "gitviz_graph", "scope": "scala", "file": "src/main/scala/nebflow/core/ask/AskSessions.scala", "reason": "Legacy GitViz Ask allowlist (frozen)" },
-    { "name": "gitviz_handoff", "scope": "scala", "file": "src/main/scala/nebflow/core/ask/AskSessions.scala", "reason": "Legacy GitViz Ask allowlist (frozen)" },
     { "name": "ptc_run", "scope": "mcp", "file": "plugins/ptc-javascript/plugin.json", "reason": "Legacy PTC MCP tool (frozen)" },
     { "name": "ptc_run_rw", "scope": "mcp", "file": "plugins/ptc-javascript/plugin.json", "reason": "Legacy PTC MCP tool (frozen)" },
     { "name": "ptc_run", "scope": "mcp", "file": "plugins/ptc-python/plugin.json", "reason": "Legacy PTC MCP tool (frozen)" },
@@ -64,12 +58,6 @@
     { "name": "glob", "scope": "mcp", "file": "plugins/ptc-javascript/skills/ptc-javascript/src/ptc_tools_fs.ts", "reason": "Legacy PTC internal FS MCP tool (frozen)" },
     { "name": "grep", "scope": "mcp", "file": "plugins/ptc-javascript/skills/ptc-javascript/src/ptc_tools_fs.ts", "reason": "Legacy PTC internal FS MCP tool (frozen)" },
     { "name": "stat", "scope": "mcp", "file": "plugins/ptc-javascript/skills/ptc-javascript/src/ptc_tools_fs.ts", "reason": "Legacy PTC internal FS MCP tool (frozen)" },
-    { "name": "remove", "scope": "mcp", "file": "plugins/ptc-javascript/skills/ptc-javascript/src/ptc_tools_fs.ts", "reason": "Legacy PTC internal FS MCP tool (frozen)" },
-    { "name": "glossary_search", "scope": "mcp", "file": "src/main/resources/seed/plugins/visual-report/mcp/glossary_server.py", "reason": "Legacy visual-report glossary MCP tool (frozen)" },
-    { "name": "glossary_lookup", "scope": "mcp", "file": "src/main/resources/seed/plugins/visual-report/mcp/glossary_server.py", "reason": "Legacy visual-report glossary MCP tool (frozen)" },
-    { "name": "glossary_put", "scope": "mcp", "file": "src/main/resources/seed/plugins/visual-report/mcp/glossary_server.py", "reason": "Legacy visual-report glossary MCP tool (frozen)" },
-    { "name": "glossary_links", "scope": "mcp", "file": "src/main/resources/seed/plugins/visual-report/mcp/glossary_server.py", "reason": "Legacy visual-report glossary MCP tool (frozen)" },
-    { "name": "glossary_validate", "scope": "mcp", "file": "src/main/resources/seed/plugins/visual-report/mcp/glossary_server.py", "reason": "Legacy visual-report glossary MCP tool (frozen)" },
-    { "name": "glossary_reindex", "scope": "mcp", "file": "src/main/resources/seed/plugins/visual-report/mcp/glossary_server.py", "reason": "Legacy visual-report glossary MCP tool (frozen)" }
+    { "name": "remove", "scope": "mcp", "file": "plugins/ptc-javascript/skills/ptc-javascript/src/ptc_tools_fs.ts", "reason": "Legacy PTC internal FS MCP tool (frozen)" }
   ]
 }

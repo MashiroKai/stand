@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "channel": "stable",
+  "version": "2026.12.20",
+  "build": "abcdef1",
+  "publishedAt": "2026-12-20T02:00:00Z",
+  "artifacts": {
+    "installSh": {
+      "url": "https://mystand.space/updates/install.sh",
+      "sha256": null
+    }
+  }
+}

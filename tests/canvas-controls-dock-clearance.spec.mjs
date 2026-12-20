@@ -18,7 +18,8 @@
 //   M4 底部一行**共中线**：左下两钮 / 中间三点 / 右侧 ask 钮的 cy 极差 ≤ 1px
 //      （「同带共中线」是 ask.css 的原语义，行内件不许各走各的底锚）
 //   M5 三点条水平居中（cx == vw/2）且点数 == 页签数（≤3）
-//   D1 桌面 .canvas-zoom-bar 可见、≥2 成员、成员 48×48 非零
+//   D1 桌面 .canvas-zoom-bar 可见、≥2 成员、成员 32×32 非零（canvas-buttons-standard-audit
+//      2026-12-12 批把组成员统一到桌面 32 / 手机 36 单档）
 //   D2 桌面组成员可点 + 整组在视口内 + 组中线 == 成员中线
 //   D3 桌面组**真的是毛玻璃**（bg α>0 且 backdrop-filter ≠ none）——防「透明化吞钮」
 //   D4 桌面 canvas 其它控件（关签钮 / 页签条）照样可见可点（本闸兼职回归）
@@ -180,9 +181,9 @@ try {
     const tag = `desktop-1280x800-${theme}`;
 
     const mprobs = g.members.map((m) => shapeProblem(m, g.vw, g.vh, null));
-    record(`${tag}-D1`, 'canvas 组可见、≥2 成员、成员非零且 48×48',
+    record(`${tag}-D1`, 'canvas 组可见、≥2 成员、成员非零且 32×32（桌面成员单档）',
       g.bar.visible && g.members.length >= 2 && mprobs.every((p) => p === null)
-        && g.members.every((m) => m.box.w === 48 && m.box.h === 48),
+        && g.members.every((m) => m.box.w === 32 && m.box.h === 32),
       `bar=${JSON.stringify(g.bar.box)} members=${JSON.stringify(g.members.map((m) => `${m.box.w}x${m.box.h}`))} problems=${JSON.stringify(mprobs)}`);
 
     const bprob = shapeProblem(g.bar, g.vw, g.vh, null);

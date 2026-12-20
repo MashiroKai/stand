@@ -287,7 +287,7 @@ class LlmAllocatorSpec extends CatsEffectSuite:
     f: ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent] => IO[A]
   ): IO[A] =
     val logger = org.slf4j.LoggerFactory
-      .getLogger("nebflow.llm.plugin-alloc")
+      .getLogger("stand.llm.plugin-alloc")
       .asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     import scala.jdk.CollectionConverters.*

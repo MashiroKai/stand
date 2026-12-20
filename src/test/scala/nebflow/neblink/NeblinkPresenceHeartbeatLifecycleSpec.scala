@@ -146,7 +146,7 @@ class NeblinkPresenceHeartbeatLifecycleSpec extends CatsEffectSuite:
    */
   private def capturePresence[A](body: ConcurrentLinkedQueue[LogRec] => IO[A]): IO[A] =
     IO {
-      org.slf4j.LoggerFactory.getLogger("nebflow.neblink.presence") match
+      org.slf4j.LoggerFactory.getLogger("stand.neblink.presence") match
         case lb: ch.qos.logback.classic.Logger =>
           val appender = new TapeAppender
           appender.setContext(lb.getLoggerContext)

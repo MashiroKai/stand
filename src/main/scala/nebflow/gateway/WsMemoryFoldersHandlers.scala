@@ -8,12 +8,12 @@ import fs2.{Pipe, Stream}
 import io.circe.parser.parse
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
-import nebflow.actor.{ActorSystem as RootActorSystem, RootAgentIdentity}
+import nebflow.actor.{ActorSystem as RootActorSystem, MainBotIdentity}
 import nebflow.agent.*
 import nebflow.core.*
 import nebflow.core.entity.EntityLoader
 import nebflow.core.mcp.McpManager
-import nebflow.core.project.{CancelSource as ChainCancelSource, *}
+import nebflow.core.project.*
 import nebflow.core.schedule.FreezeSchedule.given
 import nebflow.core.skill.SkillService
 import nebflow.core.tools.{ToolContext, ToolRegistry}
@@ -67,7 +67,7 @@ private[gateway] object WsMemoryFoldersHandlers:
     if name.nonEmpty then
       val agentNameIO =
         if agentNameFromMsg.nonEmpty then IO.pure(agentNameFromMsg)
-        else sessionStore.getActiveMeta.map(_.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name))
+        else sessionStore.getActiveMeta.map(_.flatMap(_.agentName).getOrElse(MainBotIdentity.Name))
       agentNameIO
         .flatMap { agentName =>
           sessionService.createFolder(name, parentId, agentName).flatMap { _ =>
@@ -95,7 +95,7 @@ private[gateway] object WsMemoryFoldersHandlers:
         .renameFolder(folderId, newName)
         .flatMap { _ =>
           sessionStore.getActiveMeta.flatMap { metaOpt =>
-            val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+            val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
             sendAgentSessionListByName(wsSend, agentName)
           }
         }
@@ -118,7 +118,7 @@ private[gateway] object WsMemoryFoldersHandlers:
         .deleteFolder(folderId)
         .flatMap { _ =>
           sessionStore.getActiveMeta.flatMap { metaOpt =>
-            val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+            val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
             sendAgentSessionListByName(wsSend, agentName)
           }
         }
@@ -165,7 +165,7 @@ private[gateway] object WsMemoryFoldersHandlers:
         .moveFolder(folderId, parentId)
         .flatMap { _ =>
           sessionStore.getActiveMeta.flatMap { metaOpt =>
-            val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+            val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
             sendAgentSessionListByName(wsSend, agentName)
           }
         }
@@ -193,7 +193,7 @@ private[gateway] object WsMemoryFoldersHandlers:
             // Use the folder's own agent name, not the active session's,
             // to ensure the frontend receives the update regardless of which agent tab is active.
             sessionStore.getFolderAgentName(folderId).flatMap { agentOpt =>
-              val agentName = agentOpt.getOrElse(RootAgentIdentity.Name)
+              val agentName = agentOpt.getOrElse(MainBotIdentity.Name)
               sendAgentSessionListByName(wsSend, agentName)
             }
           case Left(err) =>
@@ -296,7 +296,7 @@ private[gateway] object WsMemoryFoldersHandlers:
       case None => sessionStore.getActiveMeta
     (metaIO
       .flatMap { metaOpt =>
-        val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+        val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
         val teamName = metaOpt.flatMap(_.flowName)
         val resolvedBotIdIo: IO[Option[String]] = botIdParam match
           case some @ Some(_) => IO.pure(some)
@@ -310,13 +310,15 @@ private[gateway] object WsMemoryFoldersHandlers:
         resolvedBotIdIo.flatMap { botIdOpt =>
           val content = scope match
             case "user" => MemoryStore.loadUserMemory.getOrElse("")
-            case "memory" => MemoryStore.loadMemoryIndex.getOrElse("")
+            case "memory" =>
+              MemoryStore.loadEffectiveBotMemoryIndex(botIdOpt.getOrElse(MemoryPaths.DefaultBotId)).getOrElse("")
             case "agent" | "soul" =>
               (botIdOpt, teamName) match
-                case (Some(bid), _) => MemoryStore.loadBotSoulMemory(bid).getOrElse("")
+                case (Some(bid), _) => MemoryStore.loadEffectiveBotSoulMemory(bid, agentName).getOrElse("")
                 case (None, Some(tn)) => MemoryStore.loadTeamAgentMemory(tn, agentName).getOrElse("")
-                // personal-agent 批：agent 级记忆已上收到根层 Soul.md（双读回落旧位）
-                case (None, None) => MemoryStore.loadSoulMemory(agentName).getOrElse("")
+                // M1a：根会话走 bot-default 的 per-bot Soul（文件不存在才回落旧全局）
+                case (None, None) =>
+                  MemoryStore.loadEffectiveBotSoulMemory(MemoryPaths.DefaultBotId, agentName).getOrElse("")
             case _ => ""
           wsSend(
             io.circe.Json.obj(
@@ -366,17 +368,23 @@ private[gateway] object WsMemoryFoldersHandlers:
         resolvedBotIdIo.flatMap { botIdOpt =>
           val save = scope match
             case "user" => MemoryStore.saveUserMemory(content)
-            case "memory" => MemoryStore.saveMemoryIndex(content)
+            case "memory" =>
+              MemoryStore.saveBotMemoryIndex(botIdOpt.getOrElse(MemoryPaths.DefaultBotId), content)
             case "agent" | "soul" =>
               (botIdOpt, teamName) match
                 case (Some(bid), _) => MemoryStore.saveBotSoulMemory(bid, content)
                 // 2026-08-31 裁定①: team agents have no memory — refuse to
                 // resurrect deleted team memory.md files via the modal.
                 case (None, Some(_)) => IO.unit
-                // personal-agent 批：agent 级记忆落盘到根层 Soul.md（新位单点）
-                case (None, None) => MemoryStore.saveSoulMemory(content)
+                // M1a：根会话 Soul 落到 bot-default 的 per-bot 文件（全局 Soul.md 只读备份）
+                case (None, None) => MemoryStore.saveBotSoulMemory(MemoryPaths.DefaultBotId, content)
             case _ => IO.unit
-          save *> wsSend(io.circe.Json.obj("type" -> "memorySaved".asJson, "scope" -> scope.asJson))
+          val savedFrame =
+            val base = io.circe.Json.obj("type" -> "memorySaved".asJson, "scope" -> scope.asJson)
+            if scope == "memory" then
+              base.deepMerge(io.circe.Json.obj("memoryMeta" -> MemoryIndexPayload.metaJson(content)))
+            else base
+          save *> wsSend(savedFrame)
         }
       })
       .handleErrorWith { e =>
@@ -390,14 +398,15 @@ private[gateway] object WsMemoryFoldersHandlers:
             ("SAVEMEMORY_FAILED", Option(other.getMessage).getOrElse(other.getClass.getSimpleName))
         // `logger.warn` 返回 IO —— 必须 *> 进链才会真的执行（旧写法把它当语句丢弃 ⇒
         // 该 WARN 从不落日志：一处既有的静默出口，随本批一并接上）。
-        logger.warn(s"saveMemory error [$code]: $detail") *>
-          wsSend(
-            io.circe.Json.obj(
-              "type" -> "error".asJson,
-              "code" -> code.asJson,
-              "message" -> s"saveMemory failed: $detail".asJson
-            )
-          )
+        val baseErrorFrame = io.circe.Json.obj(
+          "type" -> "error".asJson,
+          "code" -> code.asJson,
+          "message" -> s"saveMemory failed: $detail".asJson
+        )
+        val errorFrame =
+          if scope == "memory" then baseErrorFrame.deepMerge(MemoryIndexPayload.rejectedFields(content, code, detail))
+          else baseErrorFrame
+        logger.warn(s"saveMemory error [$code]: $detail") *> wsSend(errorFrame)
       }
   end handleSaveMemory
 
@@ -409,7 +418,7 @@ private[gateway] object WsMemoryFoldersHandlers:
   ): IO[Unit] =
     import ctx.*
     sessionStore.getActiveMeta.flatMap { metaOpt =>
-      val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+      val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
       val teamName = metaOpt.flatMap(_.flowName)
       val (agentExists, agentPreview) = teamName match
         case Some(tn) =>

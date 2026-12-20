@@ -10,6 +10,16 @@ import java.util.concurrent.{ConcurrentHashMap, CopyOnWriteArrayList}
 
 import scala.jdk.CollectionConverters.*
 
+/**
+ * cu-align-1（2026-12-14）：写类动作 → 观测泵 ACTIVE 提升的单点信号缝。 *
+ *  WebSocketRoutes 装配时把 hub 的 pokeAllActive 挂进 [[handler]]；DesktopWriteTools
+ *  执行前后调 [[poke]]——围观端立即采一帧并保持 ACTIVE 窗（看到操作前后画面）。
+ *  缺省 no-op = 引擎侧未挂观测面时零开销。
+ */
+object CuWatchSignal:
+  @volatile var handler: () => Unit = () => ()
+  def poke(): Unit = handler()
+
 private[nebflow] trait CuWindowSource:
   def isWindowsPlatform: Boolean
   def platformName: String
@@ -41,16 +51,38 @@ private[nebflow] object LiveCuWindowSource extends CuWindowSource:
  * 同一 `(taskSessionId, deviceId, targetKey, generation)` 共享一个隔离窗口采集会话，
  * 扇出到所有只读订阅端；窗口销毁或代次失配时立即调用 `LiveSessions.registry.invalidateTarget`
  * 并向所有订阅端推送 `target_closed` 终端状态（绝不自动跟随新窗口）。
+ *
+ * cu-align-1（2026-12-14）· 节流（设计稿 §5，作者裁定 R0-4 自适应降频+跳帧）：
+ *  - 帧哈希（FNV-1a 64 over base64）：与上次相同 ⇒ 不扇出（订阅端 latest-frame 不置位）。
+ *  - 双档泵频：ACTIVE 200ms / IDLE 1000ms。内容变化或 [[CuWatchSignal.poke]] ⇒
+ *    ACTIVE 并持 10s 窗；连续 10 帧不变且超出 ACTIVE 窗 ⇒ 降 IDLE。
+ *  - 睡眠 50ms 切片：poke 无需线程中断即可在 ≤50ms 内触发立即采集。
  */
 private[nebflow] final class CuWatchHub(
   openCaptureSession: () => DesktopObserveWindows.WindowCaptureSession = () =>
     DesktopObserveWindows.openWindowCaptureSession(),
   pollIntervalMs: Long = 200L,
   onInvalidate: (String, String, String, String) => Unit = (sid, dev, key, reason) =>
-    LiveSessions.registry.invalidateTarget(LiveKind.Cu, sid, dev, key, reason)
+    LiveSessions.registry.invalidateTarget(LiveKind.Cu, sid, dev, key, reason),
+  onFrame: String => Unit = _ => (),
+  onPoll: () => Unit = () => ()
 ):
 
   final case class PumpKey(taskSessionId: String, deviceId: String, targetKey: String, generation: Long)
+
+  // ── 节流参数（常量，不进设置——zcode 对齐口径）─────────────────────────
+  private val SliceMs: Long = math.min(50L, math.max(1L, pollIntervalMs))
+  private val IdleIntervalMs: Long = math.max(pollIntervalMs * 5L, pollIntervalMs + 500L)
+  private val ActiveHoldMs: Long = 10_000L
+  private val IdleAfterUnchanged: Int = 10
+
+  private[desktop] def fnv1a64(s: String): Long =
+    var h = 0xcbf29ce484222325L
+    var i = 0
+    while i < s.length do
+      h = (h ^ s.charAt(i).toLong) * 0x100000001b3L
+      i += 1
+    h
 
   private final class Pump(
     val key: PumpKey,
@@ -63,9 +95,35 @@ private[nebflow] final class CuWatchHub(
     private val terminalReason = new AtomicReference[Option[String]](None)
     private val lastUnavailableCode = new AtomicReference[Option[String]](None)
     private val sessionRef = new AtomicReference[Option[DesktopObserveWindows.WindowCaptureSession]](None)
+    private val pokePending = new AtomicBoolean(false)
     @volatile private var worker: Option[Thread] = None
+    @volatile private var lastHash: Option[Long] = None
+    @volatile private var unchangedStreak: Int = 0
+    @volatile private var activeUntilMs: Long = 0L
 
     def isClosed: Boolean = closed.get()
+
+    /** 写类动作提升：立即采一帧 + ACTIVE 窗续 10s（本泵；hub 级见 pokeAllActive）。 */
+    def poke(): Unit = pokePending.set(true)
+
+    private def currentInterval(nowMs: Long): Long =
+      if nowMs < activeUntilMs then pollIntervalMs
+      else if unchangedStreak >= IdleAfterUnchanged then IdleIntervalMs
+      else pollIntervalMs
+
+    private def payloadOf(frame: DesktopObserveWindows.CapturedWindowFrame): String =
+      Json
+        .obj(
+          "data" -> frame.base64Jpeg.asJson,
+          "metadata" -> Json.obj(
+            "width" -> frame.width.asJson,
+            "height" -> frame.height.asJson,
+            "timestampMs" -> frame.timestampMs.asJson,
+            "generation" -> key.generation.asJson,
+            "format" -> "jpeg".asJson
+          )
+        )
+        .noSpaces
 
     def start(): Unit =
       val s = openCaptureSession()
@@ -81,23 +139,26 @@ private[nebflow] final class CuWatchHub(
     private def runLoop(session: DesktopObserveWindows.WindowCaptureSession): Unit =
       try
         while !closed.get() && !subs.isEmpty do
+          val poked = pokePending.getAndSet(false)
+          if poked then activeUntilMs = math.max(activeUntilMs, System.currentTimeMillis() + ActiveHoldMs)
           session.capture(hwnd, pid, processStartTimeMs) match
             case Right(frame) =>
               lastUnavailableCode.set(None)
-              val payload = Json
-                .obj(
-                  "data" -> frame.base64Jpeg.asJson,
-                  "metadata" -> Json.obj(
-                    "width" -> frame.width.asJson,
-                    "height" -> frame.height.asJson,
-                    "timestampMs" -> frame.timestampMs.asJson,
-                    "generation" -> key.generation.asJson,
-                    "format" -> "jpeg".asJson
-                  )
-                )
-                .noSpaces
-              val it = subs.iterator()
-              while it.hasNext do it.next().pushFrame(payload)
+              val h = fnv1a64(frame.base64Jpeg)
+              val changed = lastHash.forall(_ != h)
+              val now2 = System.currentTimeMillis()
+              if changed then
+                unchangedStreak = 0
+                activeUntilMs = now2 + ActiveHoldMs
+                lastHash = Some(h)
+                val payload = payloadOf(frame)
+                val it = subs.iterator()
+                while it.hasNext do it.next().pushFrame(payload)
+                try onFrame(payload)
+                catch case _: Throwable => ()
+              else
+                unchangedStreak += 1
+                // 同帧不扇出（跳帧）；静止期订阅端保留末帧即可。
             case Left(code @ ("TARGET_GONE" | "GENERATION_MISMATCH")) =>
               onInvalidate(key.taskSessionId, key.deviceId, key.targetKey, code)
               failTerminal(code)
@@ -105,12 +166,22 @@ private[nebflow] final class CuWatchHub(
               if lastUnavailableCode.getAndSet(Some(code)) != Some(code) then
                 val it = subs.iterator()
                 while it.hasNext do it.next().pushStatusError(code)
-          if !closed.get() then Thread.sleep(pollIntervalMs)
+          try onPoll()
+          catch case _: Throwable => ()
+          if !closed.get() && !subs.isEmpty then sleepSliced(currentInterval(System.currentTimeMillis()))
       catch
         case _: InterruptedException => ()
         case _: Throwable =>
           if !closed.get() then failTerminal("ISOLATED_CAPTURE_UNAVAILABLE")
       finally shutdown()
+
+    /** 切片睡眠：poke 置位即刻返回；closed 同样即刻中断等待。 */
+    private def sleepSliced(totalMs: Long): Unit =
+      var left = totalMs
+      while left > 0 && !closed.get() && !pokePending.get() do
+        val step = math.min(SliceMs, left)
+        Thread.sleep(step)
+        left -= step
 
     def attach(): Sub =
       val sub = new Sub(this)
@@ -158,6 +229,9 @@ private[nebflow] final class CuWatchHub(
       if closedOnce.compareAndSet(false, true) then pump.detach(this)
 
   private val pumps = new ConcurrentHashMap[PumpKey, Pump]()
+
+  /** 写类动作提升（hub 级）：所有在场泵立即采一帧 + ACTIVE 窗续期。 */
+  def pokeAllActive(): Unit = pumps.values().asScala.foreach(_.poke())
 
   def subscribe(
     taskSessionId: String,

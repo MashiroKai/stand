@@ -237,6 +237,10 @@ object ExternalOutputStore:
   def isLive(id: String): IO[Boolean] =
     entries.get.map(_.get(id).exists(_.status == "running"))
 
+  /** 全部 running 条目 id（读面批量活性判词用：一次快照，零逐行 resolve）。 */
+  def liveIds: IO[Set[String]] =
+    entries.get.map(_.collect { case (id, e) if e.status == "running" => id }.toSet)
+
   /** mailbox 入队（live 外部实例的来信排队；返回当前队深）。 */
   def enqueue(id: String, message: String): IO[Int] =
     entries.modify {

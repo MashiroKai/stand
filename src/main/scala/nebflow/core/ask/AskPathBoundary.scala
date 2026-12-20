@@ -46,7 +46,7 @@ object AskPathBoundary:
 
   /** 转交建议（拒绝文案必带——越界不是死路，是转交主会话）。 */
   val HandoffHint: String =
-    "hand it to a Bot session with HandoffToBot (or SendMessage(to=\"bot:...\")) — this session must not write outside its bound document"
+    "hand it to a Bot session with SendMessage(to=\"bot:...\") — this session must not write outside its bound document"
 
   /** 拒绝文案单点：原因 + 规则 + 转交建议（三者缺一不可，显式可读，绝不静默）。 */
   def refusal(why: String): String =
@@ -124,7 +124,7 @@ object AskPathBoundary:
       val dir = Option(bound.getParent).getOrElse(bound.toAbsolutePath.getParent)
       Option(dir).getOrElse(Path.of("/")).resolve(asGiven).normalize()
 
-  // ── 工具面同判据（写面收窄的第二个消费点：Bash 面不给写，见 AskBashGuard）──
+  // ── 工具面同判据（写面收窄的消费点：ask 写工具 / 内联审阅走同一判决）──
 
   /**
    * 快速判据（无 IO 包装；`Write`/`Edit` 类直写工具若被某条通路误挂到 ask 面，

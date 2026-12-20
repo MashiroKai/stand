@@ -451,9 +451,18 @@ private[tools] object FileRefs:
   def resolveCandidates(
     value: String,
     resolve: String => Option[Path],
-    whenUnresolvable: String => RefDecision
+    whenUnresolvable: String => RefDecision,
+    /**
+     * Optional caller-specific extra forms (default = none). Card passes its
+     * path-shape normalizations (WSL/MSYS/file-URL/backslash); Pop and
+     * AskUserQuestion leave the default, so their candidate order and behaviour
+     * stay byte-identical. Extra forms are tried only AFTER every existing
+     * pathFormCandidates form failed — least-transformed first still holds.
+     */
+    expandForms: String => List[String] = _ => Nil
   ): CandidateHit =
-    val candidates = pathFormCandidates(value)
+    val baseCandidates = pathFormCandidates(value)
+    val candidates = (baseCandidates ++ baseCandidates.flatMap(expandForms)).distinct
     var index = 0
     var hit: Option[CandidateHit] = None
     while hit.isEmpty && index < candidates.length do
@@ -473,7 +482,10 @@ private[tools] object FileRefs:
                 index,
                 Some(p),
                 decision,
-                Option(formNote(value, form)).filter(_.nonEmpty)
+                // The decoded-form disclosure applies only to the existing
+                // decoded/folded forms; a caller-specific normalized form is
+                // not a "decoded form" and does not reuse that note.
+                Option(formNote(value, form)).filter(_.nonEmpty).filter(_ => baseCandidates.contains(form))
               )
             )
       end match
@@ -1112,8 +1124,5 @@ private[tools] object FileRefs:
     result.linesIterator
       .find(_.startsWith(CountsMarker))
       .flatMap(line => io.circe.parser.parse(line.substring(CountsMarker.length)).toOption)
-
-  def failedIn(result: String): Int =
-    countsIn(result).flatMap(_.hcursor.get[Int]("failed").toOption).getOrElse(0)
 
 end FileRefs

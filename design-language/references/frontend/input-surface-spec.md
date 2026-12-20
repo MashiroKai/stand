@@ -17,6 +17,13 @@ status: active
 > 可执行面 = `scripts/check-input-surface.mjs`（前端门禁链 `make frontend-gates` +
 > `make input-surface`）。**改判据改本文，改豁免也改本文**，脚本只是执行器。
 
+> **光标与选区（作者专项要求，2026-12-15；选区底色 2026-12-17 作者裁定「C · 历史浅绿 42%」）**：
+> 文本输入件与全局的光标颜色固定为身份绿 `--color-primary`（现 `#07c160`）；划词选区底色用历史微信浅绿
+> `--st-bubble-user`（现 `#95ec69`）42% 浅染 —— `::selection { background: color-mix(in srgb, var(--st-bubble-user) 42%, transparent); }`，
+> 不支持 `color-mix()` 的引擎回退为同族身份绿 30% 浅染 `rgb(var(--st-brand-green) / 0.30)`；亮暗两档、桌面与手机一致；
+> 表单对比度类整改不得改动；暗色下选中的浅色字压在绿底上保持现状，不改选区前景色。
+> 守护检查 = `caret-selection-green`（`scripts/check-caret-selection-green.mjs`）。
+
 ## 0. 词条（术语表条目）
 
 | 词条 | 别名 | 唯一落点 |
@@ -68,6 +75,32 @@ status: active
 （`input:not([type])` 与 text/text-search/password/email/number/url/tel/date/time/
 datetime-local/month/week、`textarea`、`select`）。新增一个 `<textarea>` 不需要谁
 记得加类 —— 它出生就是标准形态。裸件成员在标准文件里以**具名成员表**列出。
+
+### 2.1 纵向溢出（滚动）契约 —— 封顶与滚动状态同源，由长高原语接管
+
+作者报障（2026-12-13 14:15，逐字）「现在输入框怎么不能上下滚动了？它应该可以上下
+滚动查看之前的输入啊，它现在滚动条好像被去掉了」。根因是**长高与滚动状态分家**：
+`css/ask.css` 的共享输入件规则写着 `overflow: hidden`，而自动长高
+（`js/input/secondaryComposer.js`，现统一到 `js/input/autosize.js`）只写
+`height = min(scrollHeight, max)`、从不接管 overflow ⇒ 超过上限的内容既无滚动条
+也滚不动（实测 canvas Ask 输入框：`clientH 200 / scrollH 768`、
+`offsetWidth−clientWidth = 0`、滚轮前后 `scrollTop` 恒 568）。
+
+契约（唯一实现 = `js/input/autosize.js` 的 `growComposerInput`，它同时持有封顶那
+一行，故也是滚动状态的唯一持有者）：
+
+| 内容与上限的关系 | `overflow-y` | 观感 |
+|---|---|---|
+| 装得下（含空态/单行/多行未封顶） | `hidden` | 紧凑，无多余滚动口、不留 6px 空槽 |
+| 超过上限 | `auto` | 滚轮 / 滚动条 / 触屏都能上下查看**之前的输入**；光标行仍在视口内（同一原语的锚定腿） |
+
+横轴恒 `hidden`（折行文本不需要横向滚动口，也不让横条吃掉 6px 纵轴空间）。任何宿主
+CSS **不得**再给这两类 composer 写 `overflow: hidden`（那是与长高原语分家的开关）；
+`.note-body textarea` 的 `overflow: auto` 是记事本「占满 + 可滚」的几何，仍由该面
+自持（它不是自动长高件，高度由拖拽变量决定）。
+
+判据 = `tests/composer-input-scroll.spec.mjs`（ask 面 + 主会话 × 桌面滚轮 / 手机触屏
+× 亮暗双主题；负控把两处修复退回改前形态必须转红）。
 
 ## 3. 焦点只有两个通道，无障碍不丢
 

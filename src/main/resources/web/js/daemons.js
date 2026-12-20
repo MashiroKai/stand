@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // daemons.js — Dev server daemon management panel.
 // Self-contained module: CSS injection, DOM rendering, REST API calls.
 // Follows the reminder panel pattern (sapphire glass popover from header button).
@@ -326,7 +327,7 @@ export { openDaemonConfig };
 function renderList(animate = false) {
   const body = document.querySelector('#daemon-panel .daemon-panel-body');
   if (!body) return;
-  body.innerHTML = '';
+  setHtmlTree(body, '');
 
   if (daemons.length === 0) {
     body.appendChild(buildEmptyState());
@@ -366,11 +367,11 @@ function updateRowState(row, d) {
 function buildEmptyState() {
   const el = document.createElement('div');
   el.className = 'daemon-empty';
-  el.innerHTML = `
+  setHtmlTree(el, `
     <div class="daemon-empty-text">${t('daemons.empty')}</div>
     <div class="daemon-empty-hint">${t('daemons.emptyHint')}</div>
     <div class="daemon-empty-hint">${t('daemons.emptyHint2')}</div>
-    <div class="daemon-empty-hint">${t('daemons.emptyHint3')}</div>`;
+    <div class="daemon-empty-hint">${t('daemons.emptyHint3')}</div>`);
   return el;
 }
 
@@ -384,7 +385,7 @@ function buildRow(d, animate = false) {
   const canOpen = !!d.portOpen && !!d.port;
   const canRestart = status === 'running' || status === 'starting';
 
-  row.innerHTML = `
+  setHtmlTree(row, `
     <div class="daemon-status ${status}"></div>
     <div class="daemon-info">
       <div class="daemon-name-row">
@@ -425,7 +426,7 @@ function buildRow(d, animate = false) {
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>`
         : ''}
-    </div>`;
+    </div>`);
 
   // Daemon name is a native <a target="_blank"> when the port is open —
   // no JS click handler needed (and none that Safari could block).

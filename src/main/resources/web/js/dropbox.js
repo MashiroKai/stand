@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 /**
  * Dropbox — cross-device messaging & file transfer.
  * Also serves as the device info / description editor modal for ALL devices (including local).
@@ -330,10 +331,10 @@ function renderModal(device) {
       </div>
     </div>`;
 
-  overlay.innerHTML = `
+  setHtmlTree(overlay, `
     <div class="cfg-modal dropbox-modal">
       <div class="cfg-modal-title">
-        ${isMobileLayer() ? '' : `<button type="button" class="dropbox-close ui-close-btn nf-glass" id="dropbox-close-btn" title="${escapeHtml(t('modal.close'))}" aria-label="${escapeHtml(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>`}
+        ${isMobileLayer() ? '' : `<button type="button" class="dropbox-close ds-close-btn ui-close-btn nf-glass" id="dropbox-close-btn" title="${escapeHtml(t('modal.close'))}" aria-label="${escapeHtml(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>`}
         <span>${deviceName}</span>
       </div>
       <div class="dropbox-device-info">
@@ -344,7 +345,7 @@ function renderModal(device) {
       ${tabsHtml}
       ${chatHtml}
       ${descHtml}
-    </div>`;
+    </div>`);
 
   mobileSheetBack(overlay, closeDropbox, { title: deviceName });
   document.body.appendChild(overlay);
@@ -636,11 +637,6 @@ async function handleFilesSelected(deviceId, fileList) {
   });
 }
 
-/** 单件入口（保留既有调用面）。 */
-function handleFileSelected(deviceId, file) {
-  handleFilesSelected(deviceId, [file]);
-}
-
 /** 可见拒绝条（超限回显实际值）。 */
 function showDropboxNotice(deviceId, text) {
   if (!dropboxMessages[deviceId]) dropboxMessages[deviceId] = [];
@@ -674,9 +670,9 @@ function bindCopyButton(btn) {
     try {
       await navigator.clipboard.writeText(btn.dataset.text);
       const origSvg = btn.innerHTML;
-      btn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+      setHtmlTree(btn, '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>');
       btn.classList.add('copied');
-      setTimeout(() => { btn.innerHTML = origSvg; btn.classList.remove('copied'); }, 1500);
+      setTimeout(() => { setHtmlTree(btn, origSvg); btn.classList.remove('copied'); }, 1500);
     } catch (err) {
       console.error('[dropbox] Copy failed:', err);
     }
@@ -686,7 +682,7 @@ function bindCopyButton(btn) {
 /** 单条消息 → 元素节点（模板仍是 `renderMessage` 的 HTML **单源**，无第二份）。 */
 function messageNode(m) {
   const tpl = document.createElement('div');
-  tpl.innerHTML = renderMessage(m);
+  setHtmlTree(tpl, renderMessage(m));
   const node = /** @type {HTMLElement | null} */ (tpl.firstElementChild);
   if (!node) return null;
   node.dataset.msgId = String(m.msgId);

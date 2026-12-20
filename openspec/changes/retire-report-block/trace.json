@@ -1,0 +1,235 @@
+{
+ "version": 1,
+ "change": "retire-report-block",
+ "mappings": [
+  {
+   "requirement": "AF-REQ-001",
+   "scenario": "AF-SCN-001",
+   "implementation": [
+    "src/main/scala/nebflow/core/tools/FinishTool.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+    "src/main/scala/nebflow/agent/AgentFinishTurn.scala",
+    "src/main/scala/nebflow/actor/AgentEvent.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/core/tools/FinishToolSpec.scala",
+     "name": "A2 最小合法载荷：status + summary ⇒ accepted（终态结果串是 'accepted'，五字段的其余缺省）"
+    },
+    {
+     "path": "src/test/scala/nebflow/core/tools/FinishToolSpec.scala",
+     "name": "A9 trailingFrom：转录尾部是一条 Finish tool_use ⇒ 取回同一载荷（cap 强制终判不降级）"
+    }
+   ]
+  },
+  {
+   "requirement": "AF-REQ-001",
+   "scenario": "AF-SCN-002",
+   "implementation": [
+    "src/main/scala/nebflow/core/tools/FinishTool.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/core/tools/FinishToolSpec.scala",
+     "name": "A2 单调用规则：SoleCallRuleMessage 文本固定（工具描述、批内守卫、spec 三方逐字同源）"
+    }
+   ]
+  },
+  {
+   "requirement": "AF-REQ-001",
+   "scenario": "AF-SCN-003",
+   "implementation": [
+    "src/main/scala/nebflow/agent/FinishPolicy.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/agent/FinishPolicySpec.scala",
+     "name": "A1 执行面判据表：delegate / subagent 子为真，root / bot / temp / ask 为假"
+    },
+    {
+     "path": "src/test/scala/nebflow/agent/FinishToolFaceSpec.scala",
+     "name": "A3 声明面授不了 Finish：tools = [\\\"*\\\"] 的 depth-0 会话（bot 面）拿不到名字"
+    }
+   ]
+  },
+  {
+   "requirement": "AF-REQ-002",
+   "scenario": "AF-SCN-004",
+   "implementation": [
+    "src/main/scala/nebflow/core/delegate/DelegateTerminal.scala",
+    "src/main/scala/nebflow/agent/AgentFinishTurn.scala",
+    "src/main/scala/nebflow/agent/BackoffSupervisor.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/core/delegate/DelegateTerminalSpec.scala",
+     "name": "A6 Finish(done) ⇒ Release，父载荷含 summary / artifacts / verification / issues 四块"
+    },
+    {
+     "path": "src/test/scala/nebflow/agent/FinishProtectedPathSpec.scala",
+     "name": "A7 信封 metadata：既有字段不动，finish 载荷作为新键挂上去"
+    }
+   ]
+  },
+  {
+   "requirement": "AF-REQ-002",
+   "scenario": "AF-SCN-005",
+   "implementation": [
+    "src/main/scala/nebflow/core/delegate/DelegateTerminal.scala",
+    "src/main/scala/nebflow/agent/BackoffSupervisor.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/core/delegate/DelegateTerminalSpec.scala",
+     "name": "A6 Finish(waiting) ⇒ Standby(declared = true)，不释放、不写终判词（外部等待不是完成）"
+    }
+   ]
+  },
+  {
+   "requirement": "AF-REQ-003",
+   "scenario": "AF-SCN-006",
+   "implementation": [
+    "src/main/scala/nebflow/agent/FinishPolicy.scala",
+    "src/main/scala/nebflow/agent/AgentFinishTurn.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/agent/FinishTurnBoundarySpec.scala",
+     "name": "A8 分支 1：有活在飞、提醒未用 ⇒ InFlightReminder，回合不被接受，花 1 个模型轮"
+    },
+    {
+     "path": "src/test/scala/nebflow/agent/FinishTurnBoundarySpec.scala",
+     "name": "A8 分支 2：有活在飞、3 次提醒用尽 ⇒ InFlightExhausted，照常收尾由 completionHold 兜底，0 模型轮"
+    },
+    {
+     "path": "scripts/e2e-executor-inflight-reminder.mjs",
+     "name": "E1 执行面模型请求数 = 5（1 工具轮 + 4 纯文本收尾轮）"
+    },
+    {
+     "path": "scripts/e2e-executor-inflight-reminder.mjs",
+     "name": "E3 第 3 次请求携带提醒 1/3（点名 1 个后台任务 + bgwait + background_job_id）"
+    },
+    {
+     "path": "scripts/e2e-executor-inflight-reminder.mjs",
+     "name": "E6 第 5 次请求之后不再有第 6 轮（提醒用尽不再提醒）"
+    }
+   ]
+  },
+  {
+   "requirement": "AF-REQ-003",
+   "scenario": "AF-SCN-011",
+   "implementation": [
+    "src/main/scala/nebflow/core/tools/FinishTool.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/core/tools/FinishToolSpec.scala",
+     "name": "A8 Finish(waiting) 在有在飞后台任务时被拒（ToolError 点名数量 + bgwait），状态未被消费"
+    }
+   ]
+  },
+  {
+   "requirement": "AF-REQ-006",
+   "scenario": "AF-SCN-007",
+   "implementation": [
+    "src/main/scala/nebflow/agent/AgentFinishTurn.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/agent/FinishTurnBoundarySpec.scala",
+     "name": "A8 分支 3：没活在飞、未调 Finish ⇒ 一条 FinishReminder（正文不被当结果），花 1 个模型轮"
+    },
+    {
+     "path": "src/test/scala/nebflow/agent/FinishTurnBoundarySpec.scala",
+     "name": "A8 分支 4：没活在飞、提醒用尽 ⇒ AcceptAsDone（按 done 接受 + [no-finish] 注记），0 模型轮"
+    },
+    {
+     "path": "scripts/e2e-executor-no-finish.mjs",
+     "name": "E1 执行面模型请求数 = 2（首轮 + 1 次提醒轮）"
+    },
+    {
+     "path": "scripts/e2e-executor-no-finish.mjs",
+     "name": "E3 第 2 次请求携带 1 条「Call `Finish` now」提醒（计数 1/1）"
+    },
+    {
+     "path": "scripts/e2e-executor-no-finish.mjs",
+     "name": "E4 第 2 次之后不再有第 3 轮（按 done 接受，不再开模型轮）"
+    }
+   ]
+  },
+  {
+   "requirement": "AF-REQ-004",
+   "scenario": "AF-SCN-008",
+   "implementation": [
+    "src/main/resources/web/js/chat.js",
+    "src/main/resources/web/js/persistence.js",
+    "src/main/resources/web/js/chat/historyReplay.js",
+    "src/main/resources/web/js/sidebar.js",
+    "src/main/resources/web/js/askDialog.js",
+    {
+     "path": "src/main/resources/web/js/outputTag.js",
+     "deleted": true
+    },
+    {
+     "path": "src/main/scala/nebflow/social/outbound/OutputBlock.scala",
+     "deleted": true
+    }
+   ],
+   "tests": [
+    {
+     "path": "tests/main-display-toggles.spec.mjs",
+     "name": "legacy unmarked history text stays verbatim with process switch off"
+    },
+    {
+     "path": "tests/main-display-toggles.spec.mjs",
+     "name": "live text stays verbatim with process switch off"
+    },
+    {
+     "path": "tests/history-paged-injected-hide.spec.mjs",
+     "name": "H2c 助手文本行齐且可见"
+    }
+   ]
+  },
+  {
+   "requirement": "AF-REQ-007",
+   "scenario": "AF-SCN-012",
+   "implementation": [
+    {
+     "path": "src/main/scala/nebflow/core/migration/ReportBlockMigration.scala",
+     "deleted": true
+    }
+   ],
+   "tests": [
+    {
+     "path": "scripts/tests/preview-plain-text.test.mjs",
+     "name": "details and inline HTML tags are sanitized; legacy report block body wins (display-time compat)"
+    }
+   ],
+   "manual": {
+    "reason": "The one-time boot-time history migration was dropped on 2026-12-16; report markers are now stripped only at display time in utils.js reportFaceText (restored in 48b4eee88), so there is no migration artifact left to test.",
+    "steps": "Read scripts/tests/ask-report-face.test.mjs (display-time report-face contract) and scripts/tests/preview-plain-text.test.mjs (legacy report body sanitization).",
+    "expected": "Display-time stripping handles legacy report markers for any historical row; no on-disk migration occurs."
+   }
+  },
+  {
+   "requirement": "AF-REQ-005",
+   "scenario": "AF-SCN-009",
+   "implementation": [
+    "src/main/resources/web/js/finishCard.js",
+    "src/main/resources/web/js/chat.js"
+   ],
+   "tests": [
+    {
+     "path": "tests/finish-card.spec.mjs",
+     "name": "A12 卡面：状态丸 + 标题 + markdown 摘要（注入的渲染器决定正文）"
+    },
+    {
+     "path": "tests/finish-card.spec.mjs",
+     "name": "A12 流式占位：pending 类 + submitting 文案（参数还在流里时的面）"
+    }
+   ]
+  }
+ ]
+}

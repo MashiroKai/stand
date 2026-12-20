@@ -27,7 +27,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object VectorStore:
 
-  private val logger = NebflowLogger.forName("nebflow.index.vectors")
+  private val logger = NebflowLogger.forName("stand.index.vectors")
 
   val FileName: String = "vectors.json"
   val IndexDirName: String = "index"

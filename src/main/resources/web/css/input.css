@@ -352,13 +352,74 @@ body.mobile-layer .input-recovery-btn {
   overflow: visible;
   scrollbar-width: none;
 }
+/* 主会话条带 = **两行结构**（composer-quote-attachment-unify 批返修，作者验收打回
+   2026-12-12 逐字：「第一行（独占整行）：仅放引用胶囊；第二行（下方独立一行）：所有
+   附件（被引用附件组 + 直接附件）整齐排在同一水平行内」）。行结构唯一产出处 =
+   js/input/quoteAttachmentGroup.js 的 composerStrip；本段只定几何，禁第二套拼法。
+   ⚠ 改前是「胶囊连同其附件组自占一枚 flex item」⇒ 直接附件被挤到引用块右侧、与
+   左下角引用附件上下错位（作者截图点名的形态）。 */
+#attachment-preview {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  flex-wrap: nowrap;
+}
+.att-strip-quotes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-1h);
+  max-width: 100%;
+}
+/* 第二行 = 所有附件同排：引用携带组 + 直接附件逐像素同款、同基线。
+   · `--att-face-size` = 本行所有附件面的唯一边长（图片缩略帧与文件类型图标**严格
+     等宽等高**，作者令第 1 条）；
+   · `--att-quote-gap` = 件间距，取值必须 ≥ ✕ 角标半盘外溢（`--att-remove-size`/2）
+     再留 4px 净空 ⇒ 角标与相邻件零重叠（作者令第 4 条；手机层按同式放大）；
+   · 上留白（角标外溢净空 / 不压胶囊底边）**不进本块**：它只在第一行确实有引用
+     胶囊时才该存在 —— 见紧随其后的邻接规则。 */
+.att-strip-atts {
+  --att-face-size: 28px;
+  --att-quote-gap: calc(var(--att-remove-size, 12px) + 4px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--att-quote-gap);
+  max-width: 100%;
+}
+/* 上留白 = 角标半盘 + 4px 净空（作者令第 4 条：✕ 不得压上方胶囊底边），闸在
+   「第一行**确有引用胶囊**」这一条件上（附件-only 引用批 2026-12-13，作者令逐字
+   「只需要保留下面的图标，去掉上面那行文字即可」）：附件-only 引用不渲染胶囊 ⇒ 第一
+   行是空行，这 10px 就是无内容的空高 —— `:not(:empty)` 让它自然归零，不给空行补
+   display:none 之类的第二条机制。手机层同式放大见 mobileLayer.css。 */
+.att-strip-quotes:not(:empty) + .att-strip-atts {
+  margin-top: calc(var(--att-remove-size, 12px) / 2 + 4px);
+}
+/* 空附件行不参与布局（纯文字引用 = 只有第一行）：否则它带着 10px/13px 上留白
+   留在原位，成为胶囊下方一段无内容的空高。 */
+.att-strip-atts:empty { display: none; }
+/* 分组暗示（作者令第 2 条「最多用……微小分组间距」）：引用携带组与其后的**直接
+   附件**之间只加一档间距，不画分隔线、不拆行 —— 归属一眼可辨，条面零新增元素。 */
+.att-strip-atts > .att-quote-atts + .att-thumb-wrap,
+.att-strip-atts > .att-quote-atts + .att-file { margin-left: calc(var(--att-quote-gap) * 0.6); }
+/* 引用携带附件组（第二行内的一组成员，与直接附件同款同基线；组本身不换行，
+   溢出交给条带折叠腿 —— 一折不拆组）。 */
+.att-quote-atts {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--att-quote-gap);
+  max-width: 100%;
+}
 /* 空条带不占任何行高/边距（发送清空后 composer 高度精确回落）。 */
 #attachment-preview:empty,
 .fm-att-strip:empty { margin: 0; }
 #attachment-preview::-webkit-scrollbar,
 .fm-att-strip::-webkit-scrollbar { display: none; }
-/* +N 折叠键（手机层折叠腿 attachStripFold.js 建；样式为两层基座）。 */
-#attachment-preview.mh-att-expanded { overflow-x: auto; }
+/* +N 折叠键（手机层折叠腿 attachStripFold.js 建；样式为两层基座）。折叠作用于
+   条带**第二行**（.att-strip-atts，返修 2026-12-12 两行结构），展开态开该行横向
+   滚动 —— 第一行（引用胶囊）恒不折叠、恒不滚动。 */
+#attachment-preview .att-strip-atts.mh-att-expanded { overflow-x: auto; }
 .mh-att-more {
   flex: none;
   min-width: 28px;
@@ -387,7 +448,7 @@ body.mobile-layer .input-recovery-btn {
    在 overlay 时代被 max-height:30px 裁成 50×30 杂交形态）。文件卡材质 =
    --glass-etched-* token（主题自适应；旧硬编码 #e0e0e0 暗色下发白）。 */
 .att-thumb {
-  width: 28px; height: 28px;
+  width: var(--att-face-size, 28px); height: var(--att-face-size, 28px);
   object-fit: cover;
   border-radius: var(--ds-radius-input);
   border: 1px solid var(--glass-border);
@@ -405,6 +466,10 @@ body.mobile-layer .input-recovery-btn {
   position: relative;
   display: flex;
   flex: none;
+  /* 边长 = 条带第二行的唯一令牌（作者令第 1 条：图片缩略帧与文件类型图标严格等宽
+     等高）；未声明该令牌的宿主（卡区）回落 28px 既有档，逐值不变。 */
+  width: var(--att-face-size, 28px);
+  height: var(--att-face-size, 28px);
   max-width: 100%;
   min-width: 0;
 }
@@ -453,6 +518,108 @@ body.mobile-layer .input-recovery-btn {
    逐像素原样（彩色块不上桌）；手机层由 css/mobileLayer.css 作用域规则把它翻
    成 28×28 图标盒并隐藏文件名。display:none 在此 = 桌面零回归的唯一闸门。 */
 .att-file .att-file-icon { display: none; }
+
+/* 可点开的附件面（图片缩略帧 / 视频图标面）：复用图片卡的光标 + 键盘焦点环语言，
+   不改布局尺寸（几何仍由 .att-thumb / .att-file 基座决定）。 */
+.att-thumb-wrap.is-clickable,
+.att-file.is-clickable {
+  cursor: pointer;
+  border-radius: var(--ds-radius-input);
+}
+.att-thumb-wrap.is-clickable:focus-visible,
+.att-file.is-clickable:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+
+/* ── AskUser 卡答复附件区（#5181）：与主会话 composer 附件条同一组件/几何。──
+   容器复用 `.att-strip-atts`（同一 --att-face-size / --att-quote-gap）；
+   下面只补“可点预览钮包住同一张脸”的包装与键盘焦点环，视觉面仍是
+   renderAttachmentFace 单源产出的 `.att-thumb` / `.att-file.is-icon`。 */
+.ask-answer-attach-chip {
+  position: relative;
+  display: flex;
+  flex: none;
+  width: var(--att-face-size, 28px);
+  height: var(--att-face-size, 28px);
+  max-width: 100%;
+}
+.ask-answer-attach-chip .ask-answer-attach-open {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-input);
+  background: transparent;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+}
+.ask-answer-attach-chip .ask-answer-attach-open:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.ask-answer-attach-chip .att-thumb { margin: 0; max-width: 100%; }
+/* 失败档：脸保持 28px 原盒（红描边由共享 .att-upload-error 给），重试钮作为
+   预览钮之外的兄弟并排（按钮不可嵌套），chip 随内容变宽。 */
+.ask-answer-attach-chip[data-upload-state="failed"] {
+  width: auto;
+  gap: var(--ds-space-half);
+}
+.ask-answer-attach-chip[data-upload-state="failed"] .ask-answer-attach-open {
+  flex: none;
+  width: var(--att-face-size, 28px);
+}
+.ask-answer-attach-chip > .att-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+}
+.ask-answer-attach-chip .att-thumb-wrap,
+.ask-answer-attach-chip .att-thumb,
+.ask-answer-attach-chip .att-file.is-icon,
+.ask-answer-attach-chip .att-file-icon {
+  width: var(--att-face-size, 28px);
+  height: var(--att-face-size, 28px);
+}
+/* ── 输入框附件的「纯类型图标」档（composer-quote-attachment-unify 批 2026-12-12，
+   作者已确认规格逐字：「只显示图片纯缩略图或文件类型图标，**不显示文件名**」）──
+   形态 = 与 `.att-thumb` 逐值同盒的 28px 图标盒（尺寸/圆角/描边同档），面上只有
+   色族扩展名块；文件名退到 title 与 aria-label（hover/读屏可读全名，禁静默丢信息）。
+   作者令「桌面/手机一致」⇒ 本档是**桌面基座**，手机层只在既有 body.mobile-layer
+   作用域里把盒升到 --mtap（触控标准），几何语言仍同一份。── */
+.att-file.is-icon {
+  width: var(--att-face-size, 28px);
+  height: var(--att-face-size, 28px);
+  padding: 0;
+  gap: 0;
+  flex: none;
+  border: none;
+  background: transparent;
+  justify-content: center;
+}
+.att-file.is-icon > .att-file-icon {
+  display: flex;
+  width: var(--att-face-size, 28px);
+  height: var(--att-face-size, 28px);
+  box-sizing: border-box;
+  border-radius: var(--ds-radius-button);
+  border: 1px solid var(--glass-border);
+  align-items: center;
+  justify-content: center;
+  color: var(--ds-ink-inverse);
+  /* 图标盒字形档 = 具名例外槽（design-system.css --ds-fs-glyph；与引用牌照内
+     18px 图标盒同一 token，零新字号）。 */
+  font-size: var(--ds-fs-glyph);
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  flex-shrink: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
 
 /* v2 §5.2: task return reference chip — sapphire tint (distinct from the
    grey .att-file), zero new color tokens (sapphire alpha variants only).
@@ -595,65 +762,8 @@ body.mobile-layer .input-recovery-btn {
   overflow-y: auto;
 }
 
-/* ── #290 A2A 好友消息引用块（addendum §3.4）: etched 面（--glass-etched-*，
-   零新色 token）、header「来自 {好友名}」+ 日期角标、正文摘要 2 行截断、
-   ⤢ 展开显示全文（content.fullText）。定高 footprint，不随内容变长。── */
-.att-ref-fm {
-  height: auto;
-  min-height: 36px;
-  max-height: 56px;              /* header + 2 行摘要的固定 footprint */
-  background: var(--glass-etched-bg);
-  border: 1px solid var(--glass-etched-border);
-  border-radius: var(--ds-radius-input);
-  padding: var(--ds-space-1h) var(--ds-space-2);
-  align-items: flex-start;
-}
-.att-ref-fm .att-ref-icon { margin-top: var(--ds-space-half); }
-.att-ref-fm-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ds-space-hair);
-  min-width: 0;
-  flex: 1;
-}
-.att-ref-fm-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ds-space-2);
-  min-width: 0;
-}
-.att-ref-fm-name {
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.att-ref-fm-date {
-  color: var(--color-text-muted);
-  font-size: var(--ds-fs-meta);
-  flex-shrink: 0;
-}
-.att-ref-fm-text {
-  color: var(--color-text-muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  white-space: normal;
-  word-break: break-word;
-}
-.att-ref-fm.expanded {
-  max-height: 120px;
-  overflow-y: auto;
-}
-.att-ref-fm.expanded .att-ref-fm-text {
-  display: block;
-  -webkit-line-clamp: unset;
-  color: var(--color-text);
-}
-.att-ref-expand,
+/* 引用牌的 ✕ 钮（composer-quote-attachment-unify 批 2026-12-12：旧 `.att-ref-expand`
+   随 `.att-ref-fm` 双行卡退役 —— 输入框面的引用牌不再有第二枚展开键，点牌即回看）。 */
 .att-ref-remove {
   position: relative;
   z-index: 1;
@@ -670,11 +780,10 @@ body.mobile-layer .input-recovery-btn {
   /* 多选引用批合并期修正（2026-11-22）：本块原取 --ds-radius-badge（4px），低于
      focus-ring-spec §2.6 标准档 —— 本批给 ✕ 钮新加了焦点环（可 Tab），环基座必须
      ≥6px（--ds-radius-chip 档 = 「28px 图标钮、chip」）。18px 方形钮取 6px 与全站
-     图标钮同档；.att-ref-expand 与本钮同块同形，随之一并升档（不做半档分裂）。 */
+     图标钮同档。 */
   border-radius: var(--ds-radius-chip);
   padding: 0;
 }
-.att-ref-expand:hover,
 .att-ref-remove:hover {
   color: var(--color-text);
   background: var(--color-frame-hover);
@@ -698,6 +807,13 @@ body.mobile-layer .input-recovery-btn {
    chip（file/document/task/html-element）维持 .att-ref 基座 28px 档逐值不变。
    溢出处理 = 折叠腿「+N」收展（attachStripFold.js；B12 断言的「换行不横向溢出」
    由折叠态 display:none 同判成立 —— 条带 scrollWidth 恒 ≤ clientWidth）。── */
+/* ✕ 角标在条带第二行按**小盘档**（作者令第 4 条：16px 盘在 28px 盒上占 1/4 且压
+   相邻件 ⇒ 盒径 43%）：盘心仍压盒右上角（既有裁定不动），外溢 6px 由
+   `--att-quote-gap`(≥16px) 与 `.att-strip-atts` 的 margin-top(≥6px) 吸收 ⇒ 零碰撞。
+   卡区（无该前缀）继续用 .att-remove 的 16px 原值，逐字节不变。 */
+#attachment-preview .att-remove,
+.fm-quote-strip .att-remove,
+.ask-answer-attach-chips .att-remove { --att-remove-size: 12px; }
 #attachment-preview .att-ref[data-ref-type="chat-message"] {
   gap: var(--ds-space-1);
   padding: 0 var(--ds-space-1h) 0 var(--ds-space-2);
@@ -792,6 +908,7 @@ body.mobile-layer .input-recovery-btn {
 #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove { width: 13px; height: 13px; position: relative; z-index: 2; }
 #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; }
 #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove svg { width: 7px; height: 7px; }
+
 /* 附件内联错误行（输入框错误态极简批 2026-10-31：红底色块/红字退役 → 中性
    etched 底 + 2px 红左缘唯一载体 + 中性字，同 error-escalation-card 极简范式）。 */
 .att-error {
@@ -824,7 +941,7 @@ body.mobile-layer .input-recovery-btn {
   width: 28px;
   min-height: 28px;
   border-radius: var(--ds-radius-pill);
-  background: rgba(15, 23, 42, 0.62);
+  background: rgba(15, 23, 42, 0.62); overflow-y: auto;
 }
 .att-progress-svg {
   width: 100%;
@@ -867,7 +984,12 @@ body.mobile-layer .input-recovery-btn {
 .att-thumb-wrap.att-uploading .att-progress-pct {
   color: #fff;
 }
+/* 服务端确认阶段（字节已发完，等落盘/提交）：环内短文案比百分比更宽，缩一档字号。 */
+.att-progress-ring.att-finalizing .att-progress-pct {
+  letter-spacing: -0.04em;
+}
 .att-upload-error {
+  border-radius: var(--ds-radius-chip);
   border-color: var(--status-error-icon, var(--color-error));
 }
 .att-retry-btn {
@@ -985,6 +1107,23 @@ body.mobile-layer .input-recovery-btn {
   box-sizing: border-box;
   color: var(--color-text);
 }
+/* iOS 输入框内滚缺陷批（2026-12-15 作者线索：「在输入框上下滑动看内容还是滑动不了……
+   我点击文字的话，它会先给我一个触感反馈，而不是滚动文字」）：
+   键盘收起（非聚焦）的 textarea 上，iOS 文本交互把触摸起手认领为**选词/光标拖动**
+   （触感反馈 + 放大镜）而不是让框内滚动 —— 这是桌面模拟引擎（Chromium 触屏 /
+   WebKit）复现不出来的平台行为（它们没有 iOS 文本交互层）。
+   对策单一杠杆：非聚焦态关掉选字与长按菜单 ⇒ 文本交互不回抢手势，触摸回落给
+   textarea 自身的滚动层（原生内滚）；`:focus` 一旦命中即不再适用 ⇒ 聚焦后选区/
+   光标/长按照常恢复。范围 = 触摸设备（coarse pointer）⇒ 桌面鼠标形态零变化；
+   #input 与 .fm-input 同件（composer 统一批）同列。 */
+@media (hover: none) and (pointer: coarse) {
+  #input:not(:focus),
+  .fm-input:not(:focus) {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+}
 #input::placeholder,
 .fm-input::placeholder {
   color: var(--color-text-muted);
@@ -1020,8 +1159,8 @@ body.mobile-layer .input-recovery-btn {
 }
 .icon-btn svg { width: 20px; height: 20px; stroke-width: 2; }
 @keyframes voicePulse {
-  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(7,193,96,0.5); }
-  50%      { transform: scale(1.12); box-shadow: 0 0 0 10px rgba(7,193,96,0); }
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgb(var(--brand-green) / 0.5); }
+  50%      { transform: scale(1.12); box-shadow: 0 0 0 10px rgb(var(--brand-green) / 0); }
 }
 
 /* ============================================================================
@@ -1095,7 +1234,7 @@ body.mobile-layer .input-recovery-btn {
    state's semantic color, scale 0.8->1.5 + opacity 0.6->0 over 0.8s. */
 .orb-ripple {
   position: absolute; inset: 0; border-radius: 50%;
-  border: 2px solid var(--ripple, #78A0DC);
+  border: 2px solid var(--ripple, rgb(var(--sapphire-glow)));
   opacity: 0; pointer-events: none; z-index: 5;
 }
 .orb-ripple.go { animation: orb-ripple-anim 0.8s ease-out; }
@@ -1114,8 +1253,8 @@ body.mobile-layer .input-recovery-btn {
   background: var(--orb-bg, var(--orb-base));
   box-shadow:
     inset 0 0 8px rgba(255,255,255,0.10),
-    inset -3px -5px 14px var(--orb-inset, rgba(20,26,60,0.30)),
-    0 0 16px var(--orb-glow, rgba(120,160,220,0.28)),
+    inset -3px -5px 14px var(--orb-inset, rgb(var(--sapphire) / 0.30)),
+    0 0 16px var(--orb-glow, rgb(var(--sapphire-glow) / 0.28)),
     0 2px 8px rgba(0,0,0,0.22);
   filter: var(--orb-filter, none);
   transition: filter 0.7s ease, box-shadow 0.7s ease, background 0.7s ease;
@@ -1201,9 +1340,9 @@ body.mobile-layer .input-recovery-btn {
 /* nebula-busy L3: glow rhythm pulse (halo radius 12->26px, 2.2s). */
 .mic-orb-wrap.s-nebula .css-orb.orb { animation: nebula-glow 2.2s ease-in-out infinite; }
 @keyframes nebula-glow {
-  0%,100% { box-shadow: inset 0 0 8px rgba(255,255,255,0.10), inset -3px -5px 14px var(--orb-inset, rgba(20,26,60,0.30)),
+  0%,100% { box-shadow: inset 0 0 8px rgba(255,255,255,0.10), inset -3px -5px 14px var(--orb-inset, rgb(var(--sapphire) / 0.30)),
     0 0 12px var(--orb-glow), 0 2px 8px rgba(0,0,0,0.22); }
-  50% { box-shadow: inset 0 0 10px rgba(255,255,255,0.14), inset -3px -5px 14px var(--orb-inset, rgba(20,26,60,0.30)),
+  50% { box-shadow: inset 0 0 10px rgba(255,255,255,0.14), inset -3px -5px 14px var(--orb-inset, rgb(var(--sapphire) / 0.30)),
     0 0 26px var(--orb-glow), 0 2px 8px rgba(0,0,0,0.22); }
 }
 
@@ -1350,8 +1489,8 @@ body.mobile-layer .input-recovery-btn {
   color: #fff;
 }
 @keyframes voicePulse {
-  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(7,193,96,0.5); }
-  50%      { transform: scale(1.15); box-shadow: 0 0 0 10px rgba(7,193,96,0); }
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgb(var(--brand-green) / 0.5); }
+  50%      { transform: scale(1.15); box-shadow: 0 0 0 10px rgb(var(--brand-green) / 0); }
 }
 .voice-text {
   flex: 1;
@@ -1557,53 +1696,53 @@ html[data-theme="dark"] #mention-dropdown {
   font-weight: 500;
   color: var(--color-accent, #2563eb);
   background: rgba(37, 99, 235, 0.1);
-  border: 1px solid rgba(37, 99, 235, 0.2);
+  border: 1px solid rgb(var(--sapphire) / 0.2);
   white-space: nowrap;
 }
 html[data-theme="dark"] .mention-badge {
   color: #93c5fd;
   background: rgba(59, 130, 246, 0.18);
-  border-color: rgba(147, 197, 253, 0.28);
+  border-color: rgb(var(--sapphire-glow) / 0.28);
 }
 .mention-badge[data-mention-kind="friend"] {
   color: #047857;
   background: rgba(16, 185, 129, 0.12);
-  border-color: rgba(16, 185, 129, 0.25);
+  border-color: rgb(var(--brand-green) / 0.25);
 }
 html[data-theme="dark"] .mention-badge[data-mention-kind="friend"] {
   color: #6ee7b7;
   background: rgba(16, 185, 129, 0.18);
-  border-color: rgba(110, 231, 183, 0.3);
+  border-color: rgb(var(--brand-green) / 0.3);
 }
 .mention-badge[data-mention-kind="group"] {
   color: #b45309;
   background: rgba(245, 158, 11, 0.12);
-  border-color: rgba(245, 158, 11, 0.26);
+  border-color: rgb(var(--amber) / 0.26);
 }
 html[data-theme="dark"] .mention-badge[data-mention-kind="group"] {
   color: #fcd34d;
   background: rgba(245, 158, 11, 0.18);
-  border-color: rgba(252, 211, 77, 0.3);
+  border-color: rgb(var(--amber) / 0.3);
 }
 .mention-badge[data-mention-kind="device"] {
   color: #0369a1;
   background: rgba(14, 165, 233, 0.12);
-  border-color: rgba(14, 165, 233, 0.26);
+  border-color: rgb(var(--sapphire) / 0.26);
 }
 html[data-theme="dark"] .mention-badge[data-mention-kind="device"] {
   color: #7dd3fc;
   background: rgba(14, 165, 233, 0.18);
-  border-color: rgba(125, 211, 252, 0.3);
+  border-color: rgb(var(--sapphire-glow) / 0.3);
 }
 .mention-badge[data-mention-kind="readonly"] {
   color: var(--color-text-muted, #64748b);
   background: rgba(100, 116, 139, 0.1);
-  border-color: rgba(100, 116, 139, 0.24);
+  border-color: rgb(var(--accent-agent-light) / 0.24);
 }
 html[data-theme="dark"] .mention-badge[data-mention-kind="readonly"] {
   color: #cbd5e1;
   background: rgba(148, 163, 184, 0.16);
-  border-color: rgba(148, 163, 184, 0.28);
+  border-color: rgb(var(--sapphire-glow) / 0.28);
 }
 .device-mention-icon {
   display: inline-flex;
@@ -1661,20 +1800,21 @@ html[data-theme="dark"] .device-mention-icon {
   padding: 2px 6px 2px 4px;
   border-radius: var(--ds-radius-pill);
   background: rgba(37, 99, 235, 0.1);
-  border: 1px solid rgba(37, 99, 235, 0.22);
+  border: 1px solid rgb(var(--sapphire) / 0.22);
   color: var(--color-text);
   font-size: var(--ds-fs-hint, 12px);
   line-height: 1.2;
 }
 html[data-theme="dark"] .composer-bot-chip {
   background: rgba(59, 130, 246, 0.18);
-  border-color: rgba(147, 197, 253, 0.3);
+  border-color: rgb(var(--sapphire-glow) / 0.3);
 }
 .composer-bot-chip-name {
   font-weight: 500;
   line-height: 1.2;
   overflow-wrap: anywhere;
   min-width: 0;
+  text-overflow: ellipsis;
 }
 .composer-bot-chip-remove {
   display: inline-flex;
@@ -1995,7 +2135,7 @@ html.no-backdrop #mention-dropdown {
     }
   }
 
-  /* 换装批：slash/mention 浮层暗档覆写整体退役 —— 材质已换代 --g2-fab-*/
+  /* 换装批：slash/mention 浮层暗档覆写整体退役 —— 材质已换代 --g2-fab-* */
   /* --g2-ink-* token，双档由 stand-tokens.css 自解析（data-theme + media）， */
   /* 此处不再留字面量分支。 */
 
@@ -2113,6 +2253,7 @@ body.mobile-layer #input-bar.composer-has-chips {
 .composer-chips .composer-safety {
   margin-left: auto;
   margin-right: 0;
+  flex: 0 0 auto;
   max-width: 118px;
   display: inline-flex;
   align-items: center;
@@ -2136,6 +2277,7 @@ body.mobile-layer #input-bar.composer-has-chips {
 .composer-chips .composer-think {
   margin-left: auto;
   margin-right: 0;
+  flex: 0 0 auto;
   max-width: 132px;
 }
 .composer-chips .composer-think + .composer-model {
@@ -2149,11 +2291,27 @@ body.mobile-layer #input-bar.composer-has-chips {
   margin-left: auto; /* 吃掉剩余空间 ⇒ 恒贴保留带右缘（= 发送键右缘） */
   height: var(--nf-conc-h);
   padding: 0 var(--ds-space-2);
+  border-radius: var(--nf-conc-r-pill, var(--ds-radius-pill));
   max-width: 168px;
   white-space: nowrap;
-  overflow: hidden; /* 超长标签静默收边（全文见 title 属性）；不写 text-overflow
-                       是为了不进 noclip-floating 台账（台账新增需作者裁定） */
+  overflow: hidden;
   cursor: pointer;
+}
+/* 模型名胶囊（#5167 作者令「给模型名设最大宽度，不能影响旁边权限/思考胶囊」）：
+   权限与思考胶囊 flex-shrink:0（见上），只有模型名这一枚可收缩；内部 span 承载
+   文本并省略号可读（全文在 title）。省略号属作者明示裁定，已登记 noclip 台账。 */
+.composer-chips .composer-model:not(.composer-safety):not(.composer-think) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 168px;
+}
+.composer-chips .composer-model:not(.composer-safety):not(.composer-think) .composer-model-chip-text {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ── 输入条四枚胶囊的圆角：统一全圆角胶囊 + 同心和谐（唯一处）──────────────

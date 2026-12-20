@@ -14,7 +14,7 @@ import nebflow.core.*
 import nebflow.core.entity.EntityLoader
 import nebflow.core.eventtask.*
 import nebflow.core.mcp.McpManager
-import nebflow.core.project.{CancelSource as ChainCancelSource, *}
+import nebflow.core.project.*
 import nebflow.core.schedule.FreezeSchedule.given
 import nebflow.core.skill.SkillService
 import nebflow.core.tools.{ScheduleTool, ToolContext, ToolRegistry}
@@ -370,33 +370,6 @@ private[gateway] object WsTasksWorkspaceHandlers:
     end match
   end handleWsBrowseMkdir
 
-  private enum EventValidationMode:
-    case Create, Update
-
-  private def validateEventFields(json: Json, mode: EventValidationMode, now: Long): Either[String, Unit] =
-    val c = json.hcursor
-    val condition = c.downField("condition")
-    val time = c.downField("triggerAt")
-    val repeat = c.downField("repeat")
-    val priority = c.downField("priority")
-    if condition.succeeded && !condition.focus.exists(_.isNull) && condition.as[String].isLeft then
-      Left("condition must be a string or null")
-    else if mode == EventValidationMode.Create && condition.as[String].toOption.exists(_.isBlank) then
-      Left("condition must not be blank")
-    else if time.succeeded && time.as[Long].toOption.forall(_ <= now) then
-      Left("triggerAt must be a future epoch-ms integer")
-    else if mode == EventValidationMode.Create && !time.succeeded then Left("triggerAt is required")
-    else if repeat.succeeded && !repeat.focus.exists(_.isNull) && repeat.as[String].toOption.forall { r =>
-        !(mode == EventValidationMode.Update && r.trim.isEmpty) && !ScheduleTool.validRepeat.contains(
-          r.trim.toLowerCase
-        )
-      }
-    then Left("invalid repeat")
-    else if priority.succeeded && !(mode == EventValidationMode.Update && priority.focus
-        .exists(_.isNull)) && priority.as[Int].toOption.forall(p => p < 0 || p > 3)
-    then Left("priority must be an integer from 0 to 3")
-    else Right(())
-
   private def handlePreviewEventTask(
     ctx: WsDispatchCtx,
     text: String,
@@ -597,16 +570,109 @@ private[gateway] object WsTasksWorkspaceHandlers:
 
   // ===== HumanTodo (纯面向人待办) =====
 
-  private def resolveDefaultSpiderSession(ctx: WsDispatchCtx, requested: Option[String]): IO[String] =
-    import ctx.*
-    val req = requested.map(_.trim).filter(_.nonEmpty)
-    req match
-      case Some(sid) =>
-        sessionStore.getSessionMeta(sid).flatMap {
-          case Some(_) => IO.pure(sid)
-          case None => sessionStore.getActiveId
+  // ===== EventTask bot isolation (#5168) =====
+
+  private def eventTaskBots(ctx: WsDispatchCtx): IO[List[BotRecord]] =
+    BotStore.default.list.handleError(_ => Nil)
+
+  private def frameScopeSid(hc: io.circe.HCursor): Option[String] =
+    hc.get[String]("sessionId")
+      .toOption
+      .orElse(hc.get[String]("targetSessionId").toOption)
+      .map(_.trim)
+      .filter(_.nonEmpty)
+
+  private def sessionOwnerBot(ctx: WsDispatchCtx, bots: List[BotRecord], sessionId: String): IO[String] =
+    ctx.sessionStore
+      .getSessionMeta(sessionId)
+      .handleError(_ => None)
+      .map(metaOpt => BotTaskIsolation.sessionOwnerBotId(sessionId, metaOpt.flatMap(_.botId), bots))
+
+  /**
+   * Requester bot scope of a WS frame. The frame's sessionId is authoritative (a bot
+   * session can only act in its own bot's scope); botId is the fallback when no session
+   * is given; with neither, the server-side active session decides. Never widens to all bots.
+   */
+  private def requesterBotForFrame(
+    ctx: WsDispatchCtx,
+    frameSid: Option[String],
+    frameBotId: Option[String]
+  ): IO[String] =
+    eventTaskBots(ctx).flatMap { bots =>
+      frameSid.map(_.trim).filter(_.nonEmpty) match
+        case Some(sid) =>
+          ctx.sessionStore.getSessionMeta(sid).handleError(_ => None).flatMap {
+            case Some(meta) => IO.pure(BotTaskIsolation.sessionOwnerBotId(sid, meta.botId, bots))
+            case None =>
+              IO.pure(
+                BotTaskIsolation
+                  .normalizeBotId(frameBotId)
+                  .getOrElse(BotTaskIsolation.sessionOwnerBotId(sid, None, bots))
+              )
+          }
+        case None =>
+          BotTaskIsolation.normalizeBotId(frameBotId) match
+            case Some(b) => IO.pure(b)
+            case None =>
+              ctx.sessionStore.getActiveId.handleError(_ => "").flatMap { active =>
+                val a = active.trim
+                if a.isEmpty then IO.pure(BotTaskIsolation.DefaultBotId)
+                else sessionOwnerBot(ctx, bots, a)
+              }
+    }
+
+  /**
+   * Resolve (ownerBotId, targetSessionId) for createEventTask:
+   *  - the target session must exist and belong to the explicit botId (mismatch rejected);
+   *  - without explicit botId the session owner bot owns the task;
+   *  - a missing/unresolvable target never falls back to another bot's active session.
+   */
+  private def resolveCreateEventTaskScope(
+    ctx: WsDispatchCtx,
+    requestedSid: Option[String],
+    explicitBotId: Option[String]
+  ): IO[Either[String, (String, String)]] =
+    eventTaskBots(ctx).flatMap { bots =>
+      val reqSid = requestedSid.map(_.trim).filter(_.nonEmpty)
+      val reqBot = BotTaskIsolation.normalizeBotId(explicitBotId)
+      def sessionInScope(sid: String): IO[Option[(String, String)]] =
+        ctx.sessionStore.getSessionMeta(sid).handleError(_ => None).map { metaOpt =>
+          metaOpt.flatMap { meta =>
+            val owner = BotTaskIsolation.sessionOwnerBotId(sid, meta.botId, bots)
+            if reqBot.forall(_ == owner) then Some((owner, sid)) else None
+          }
         }
-      case None => sessionStore.getActiveId
+      def botOwnSession(botId: String): IO[Option[(String, String)]] =
+        bots.find(_.id == botId) match
+          case Some(bot) =>
+            val candidate = BotTaskIsolation.effectiveSessionId(bot).trim
+            if candidate.isEmpty then IO.pure(None) else sessionInScope(candidate)
+          case None => IO.pure(None)
+      val activeScope: IO[Either[String, (String, String)]] =
+        ctx.sessionStore.getActiveId.handleError(_ => "").flatMap { activeRaw =>
+          val active = activeRaw.trim
+          if active.isEmpty then IO.pure(Left("No active session available for the event task"))
+          else sessionInScope(active).map(_.toRight(s"target session not found in bot scope: $active"))
+        }
+      reqSid match
+        case Some(sid) =>
+          ctx.sessionStore.getSessionMeta(sid).handleError(_ => None).flatMap {
+            case Some(meta) =>
+              val owner = BotTaskIsolation.sessionOwnerBotId(sid, meta.botId, bots)
+              reqBot match
+                case Some(rb) if rb != owner =>
+                  IO.pure(Left(s"botId '$rb' does not match target session '$sid' owner '$owner'"))
+                case _ => IO.pure(Right((owner, sid)))
+            case None =>
+              reqBot match
+                case Some(rb) => botOwnSession(rb).map(_.toRight(s"target session not found: $sid"))
+                case None => activeScope
+          }
+        case None =>
+          reqBot match
+            case Some(rb) => botOwnSession(rb).map(_.toRight(s"No session found for bot '$rb'"))
+            case None => activeScope
+    }
 
   private def handleListEventTasks(
     ctx: WsDispatchCtx,
@@ -614,12 +680,17 @@ private[gateway] object WsTasksWorkspaceHandlers:
     wsSend: Json => IO[Unit],
     watchSession: ExplorerWatchSession
   ): IO[Unit] =
+    val hc = parsedJson(text).hcursor
     for
-      tasks <- ctx.sharedResources.eventTaskStore.listAll()
+      requester <- requesterBotForFrame(ctx, frameScopeSid(hc), hc.get[String]("botId").toOption)
+      bots <- eventTaskBots(ctx)
+      all <- ctx.sharedResources.eventTaskStore.listAll()
+      tasks = all.filter(t => BotTaskIsolation.isOwnedBy(t, requester, bots))
       _ <- wsSend(
         Json.obj(
           "type" -> "eventTaskList".asJson,
-          "tasks" -> tasks.asJson
+          "tasks" -> tasks.asJson,
+          "botId" -> requester.asJson
         )
       )
     yield ()
@@ -628,6 +699,7 @@ private[gateway] object WsTasksWorkspaceHandlers:
   private def buildEventTriggerSpec(
     kind: EventTaskKind,
     triggerAtOpt: Option[Long],
+    fallbackTriggerAtOpt: Option[Long],
     repeatOpt: Option[String],
     cronOpt: Option[String],
     probeKindRaw: Option[String],
@@ -649,9 +721,14 @@ private[gateway] object WsTasksWorkspaceHandlers:
                   Left(s"Cron expression has no future trigger time: $expr")
             }
           case None =>
-            Right(
-              EventTriggerSpec.Scheduled(triggerAt = triggerAtOpt.getOrElse(now + 3_600_000L), repeat = cleanRepeat)
-            )
+            if triggerAtOpt.exists(_ <= now) then Left("Time must be in the future")
+            else
+              Right(
+                EventTriggerSpec.Scheduled(
+                  triggerAt = triggerAtOpt.filter(_ > 0L).orElse(fallbackTriggerAtOpt).getOrElse(now + 3_600_000L),
+                  repeat = cleanRepeat
+                )
+              )
       case EventTaskKind.Conditional =>
         val rawParam = probeParamRaw.map(_.trim).filter(_.nonEmpty).getOrElse("true")
         val (detectedKind, _) = ConditionalProbeKind.detectFromCondition(rawParam)
@@ -662,7 +739,7 @@ private[gateway] object WsTasksWorkspaceHandlers:
             probeKind = pk,
             probeParam = rawParam,
             intervalMs = intervalMs,
-            nextCheckAt = triggerAtOpt.getOrElse(now + intervalMs),
+            nextCheckAt = triggerAtOpt.filter(_ > 0L).orElse(fallbackTriggerAtOpt).getOrElse(now + intervalMs),
             repeat = cleanRepeat
           )
         )
@@ -691,7 +768,7 @@ private[gateway] object WsTasksWorkspaceHandlers:
     else
       val kindRaw = c.get[String]("kind").getOrElse("scheduled")
       val kind = EventTaskKind.fromWire(kindRaw).getOrElse(EventTaskKind.Scheduled)
-      val triggerAtOpt = c.get[Long]("triggerAt").toOption.filter(_ > 0L)
+      val triggerAtOpt = c.get[Long]("triggerAt").toOption
       val repeatOpt = c.get[Option[String]]("repeat").toOption.flatten
       val cronOpt = c.get[Option[String]]("cron").toOption.flatten.map(_.trim).filter(_.nonEmpty)
       val probeKindRaw = c.get[String]("probeKind").toOption
@@ -703,6 +780,7 @@ private[gateway] object WsTasksWorkspaceHandlers:
       buildEventTriggerSpec(
         kind,
         triggerAtOpt,
+        None,
         repeatOpt,
         cronOpt,
         probeKindRaw,
@@ -719,22 +797,32 @@ private[gateway] object WsTasksWorkspaceHandlers:
             )
           )
         case Right(spec) =>
-          for
-            sid <- resolveDefaultSpiderSession(ctx, reqSid)
-            task = EventTask.create(
-              title = if title.nonEmpty then title else content,
-              content = if content.nonEmpty then content else title,
-              targetSessionId = sid,
-              kind = kind,
-              triggerSpec = spec,
-              source = EventTaskSource.System,
-              now = now,
-              botId = botIdOpt
-            )
-            saved <- ctx.sharedResources.eventTaskStore.create(task)
-            _ <- ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange())
-            _ <- wsSend(Json.obj("type" -> "eventTaskCreated".asJson, "task" -> saved.asJson))
-          yield ()
+          resolveCreateEventTaskScope(ctx, reqSid, botIdOpt).flatMap {
+            case Left(err) =>
+              wsSend(
+                Json.obj(
+                  "type" -> "error".asJson,
+                  "msgType" -> "createEventTask".asJson,
+                  "message" -> err.asJson
+                )
+              )
+            case Right((ownerBotId, sid)) =>
+              val task = EventTask.create(
+                title = if title.nonEmpty then title else content,
+                content = if content.nonEmpty then content else title,
+                targetSessionId = sid,
+                kind = kind,
+                triggerSpec = spec,
+                source = EventTaskSource.System,
+                now = now,
+                botId = Some(ownerBotId)
+              )
+              for
+                saved <- ctx.sharedResources.eventTaskStore.create(task)
+                _ <- ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange())
+                _ <- wsSend(Json.obj("type" -> "eventTaskCreated".asJson, "task" -> saved.asJson))
+              yield ()
+          }
   end handleCreateEventTask
 
   private def handleUpdateEventTask(
@@ -753,7 +841,7 @@ private[gateway] object WsTasksWorkspaceHandlers:
       val titleOpt = c.get[String]("title").toOption.map(_.trim).filter(_.nonEmpty)
       val contentOpt = c.get[String]("content").toOption.map(_.trim).filter(_.nonEmpty)
       val kindOpt = c.get[String]("kind").toOption.flatMap(s => EventTaskKind.fromWire(s).toOption)
-      val triggerAtOpt = c.get[Long]("triggerAt").toOption.filter(_ > 0L)
+      val triggerAtOpt = c.get[Long]("triggerAt").toOption
       val repeatOpt =
         if c.downField("repeat").succeeded then Some(c.get[Option[String]]("repeat").toOption.flatten) else None
       val cronFieldOpt =
@@ -764,6 +852,14 @@ private[gateway] object WsTasksWorkspaceHandlers:
       val preValidateCron = cronFieldOpt.flatten.map(_.trim).filter(_.nonEmpty) match
         case Some(expr) => nebflow.core.eventtask.CronExpression.parse(expr).map(_ => ())
         case None => Right(())
+      def notFound: IO[Unit] =
+        wsSend(
+          Json.obj(
+            "type" -> "error".asJson,
+            "msgType" -> "updateEventTask".asJson,
+            "message" -> s"EventTask $id not found".asJson
+          )
+        )
       preValidateCron match
         case Left(err) =>
           wsSend(
@@ -774,51 +870,61 @@ private[gateway] object WsTasksWorkspaceHandlers:
             )
           )
         case Right(()) =>
-          ctx.sharedResources.eventTaskStore
-            .updateById(id) { cur =>
-              val nextKind = kindOpt.getOrElse(cur.kind)
-              val nextTriggerAt = triggerAtOpt.orElse(cur.nextTriggerAt)
-              val nextRepeat = repeatOpt.getOrElse(cur.repeatPattern)
-              val nextCron = cronFieldOpt.getOrElse(cur.cronExpression)
-              val nextSpec = buildEventTriggerSpec(
-                nextKind,
-                nextTriggerAt,
-                nextRepeat,
-                nextCron,
-                None,
-                probeParamOpt.orElse(cur.triggerSpec match
-                  case cc: EventTriggerSpec.Conditional => Some(cc.probeParam)
-                  case _ => None),
-                intervalMsOpt,
-                now
-              ).getOrElse(cur.triggerSpec)
-              val computedNext = nextSpec match
-                case EventTriggerSpec.Scheduled(at, _, _, _) => Some(at)
-                case EventTriggerSpec.Conditional(_, _, _, at, _, _, _, _) => Some(at)
-                case EventTriggerSpec.Heartbeat(_, at, _) => Some(at)
-              cur.copy(
-                title = titleOpt.getOrElse(cur.title),
-                content = contentOpt.getOrElse(cur.content),
-                kind = nextKind,
-                triggerSpec = nextSpec,
-                nextTriggerAt = if cur.status == EventTaskStatus.Running then computedNext else cur.nextTriggerAt,
-                updatedAt = now,
-                revision = cur.revision + 1
-              )
-            }
-            .flatMap {
-              case Some(updated) =>
-                ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
-                  wsSend(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))
-              case None =>
-                wsSend(
-                  Json.obj(
-                    "type" -> "error".asJson,
-                    "msgType" -> "updateEventTask".asJson,
-                    "message" -> s"EventTask $id not found".asJson
-                  )
-                )
-            }
+          for
+            requester <- requesterBotForFrame(ctx, frameScopeSid(c), c.get[String]("botId").toOption)
+            bots <- eventTaskBots(ctx)
+            taskOpt <- ctx.sharedResources.eventTaskStore.findById(id)
+            _ <- taskOpt.filter(t => BotTaskIsolation.isOwnedBy(t, requester, bots)) match
+              case None => notFound
+              case Some(cur) =>
+                val nextKind = kindOpt.getOrElse(cur.kind)
+                val nextRepeat = repeatOpt.getOrElse(cur.repeatPattern)
+                val nextCron = cronFieldOpt.getOrElse(cur.cronExpression)
+                buildEventTriggerSpec(
+                  nextKind,
+                  triggerAtOpt,
+                  cur.nextTriggerAt,
+                  nextRepeat,
+                  nextCron,
+                  None,
+                  probeParamOpt.orElse(cur.triggerSpec match
+                    case cc: EventTriggerSpec.Conditional => Some(cc.probeParam)
+                    case _ => None),
+                  intervalMsOpt,
+                  now
+                ) match
+                  case Left(err) =>
+                    wsSend(
+                      Json.obj(
+                        "type" -> "error".asJson,
+                        "msgType" -> "updateEventTask".asJson,
+                        "message" -> err.asJson
+                      )
+                    )
+                  case Right(nextSpec) =>
+                    val computedNext = nextSpec match
+                      case EventTriggerSpec.Scheduled(at, _, _, _) => Some(at)
+                      case EventTriggerSpec.Conditional(_, _, _, at, _, _, _, _) => Some(at)
+                      case EventTriggerSpec.Heartbeat(_, at, _) => Some(at)
+                    ctx.sharedResources.eventTaskStore
+                      .updateById(id) { cur2 =>
+                        cur2.copy(
+                          title = titleOpt.getOrElse(cur2.title),
+                          content = contentOpt.getOrElse(cur2.content),
+                          kind = nextKind,
+                          triggerSpec = nextSpec,
+                          nextTriggerAt = computedNext,
+                          updatedAt = now,
+                          revision = cur2.revision + 1
+                        )
+                      }
+                      .flatMap {
+                        case Some(updated) =>
+                          ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
+                            wsSend(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))
+                        case None => notFound
+                      }
+          yield ()
   end handleUpdateEventTask
 
   private def handleToggleEventTask(
@@ -827,32 +933,37 @@ private[gateway] object WsTasksWorkspaceHandlers:
     wsSend: Json => IO[Unit],
     watchSession: ExplorerWatchSession
   ): IO[Unit] =
-    val id = parsedJson(text).hcursor.get[String]("id").getOrElse("").trim
+    val hc = parsedJson(text).hcursor
+    val id = hc.get[String]("id").getOrElse("").trim
     if id.isEmpty then
       wsSend(
         Json.obj("type" -> "error".asJson, "msgType" -> "toggleEventTask".asJson, "message" -> "id is required".asJson)
       )
     else
-      ctx.sharedResources.eventTaskStore.findById(id).flatMap {
-        case None =>
-          wsSend(
-            Json.obj(
-              "type" -> "error".asJson,
-              "msgType" -> "toggleEventTask".asJson,
-              "message" -> s"EventTask $id not found".asJson
+      for
+        requester <- requesterBotForFrame(ctx, frameScopeSid(hc), hc.get[String]("botId").toOption)
+        bots <- eventTaskBots(ctx)
+        taskOpt <- ctx.sharedResources.eventTaskStore.findById(id)
+        _ <- taskOpt.filter(t => BotTaskIsolation.isOwnedBy(t, requester, bots)) match
+          case None =>
+            wsSend(
+              Json.obj(
+                "type" -> "error".asJson,
+                "msgType" -> "toggleEventTask".asJson,
+                "message" -> s"EventTask $id not found".asJson
+              )
             )
-          )
-        case Some(cur) =>
-          val op =
-            if cur.status == EventTaskStatus.Running then ctx.sharedResources.eventTaskStore.pause(id)
-            else ctx.sharedResources.eventTaskStore.resume(id)
-          op.flatMap {
-            case Some(updated) =>
-              ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
-                wsSend(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))
-            case None => IO.unit
-          }
-      }
+          case Some(cur) =>
+            val op =
+              if cur.status == EventTaskStatus.Running then ctx.sharedResources.eventTaskStore.pause(id)
+              else ctx.sharedResources.eventTaskStore.resume(id)
+            op.flatMap {
+              case Some(updated) =>
+                ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
+                  wsSend(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))
+              case None => IO.unit
+            }
+      yield ()
   end handleToggleEventTask
 
   private def handleDeleteEventTask(
@@ -861,16 +972,32 @@ private[gateway] object WsTasksWorkspaceHandlers:
     wsSend: Json => IO[Unit],
     watchSession: ExplorerWatchSession
   ): IO[Unit] =
-    val id = parsedJson(text).hcursor.get[String]("id").getOrElse("").trim
+    val hc = parsedJson(text).hcursor
+    val id = hc.get[String]("id").getOrElse("").trim
     if id.isEmpty then
       wsSend(
         Json.obj("type" -> "error".asJson, "msgType" -> "deleteEventTask".asJson, "message" -> "id is required".asJson)
       )
     else
-      ctx.sharedResources.eventTaskStore.delete(id).flatMap { _ =>
-        ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
-          wsSend(Json.obj("type" -> "eventTaskDeleted".asJson, "id" -> id.asJson))
-      }
+      for
+        requester <- requesterBotForFrame(ctx, frameScopeSid(hc), hc.get[String]("botId").toOption)
+        bots <- eventTaskBots(ctx)
+        taskOpt <- ctx.sharedResources.eventTaskStore.findById(id)
+        _ <- taskOpt.filter(t => BotTaskIsolation.isOwnedBy(t, requester, bots)) match
+          case None =>
+            wsSend(
+              Json.obj(
+                "type" -> "error".asJson,
+                "msgType" -> "deleteEventTask".asJson,
+                "message" -> s"EventTask $id not found".asJson
+              )
+            )
+          case Some(_) =>
+            ctx.sharedResources.eventTaskStore.delete(id).flatMap { _ =>
+              ctx.sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
+                wsSend(Json.obj("type" -> "eventTaskDeleted".asJson, "id" -> id.asJson))
+            }
+      yield ()
   end handleDeleteEventTask
 
   private def handleFireEventTaskNow(
@@ -879,7 +1006,8 @@ private[gateway] object WsTasksWorkspaceHandlers:
     wsSend: Json => IO[Unit],
     watchSession: ExplorerWatchSession
   ): IO[Unit] =
-    val id = parsedJson(text).hcursor.get[String]("id").getOrElse("").trim
+    val hc = parsedJson(text).hcursor
+    val id = hc.get[String]("id").getOrElse("").trim
     if id.isEmpty then
       wsSend(
         Json.obj("type" -> "error".asJson, "msgType" -> "fireEventTaskNow".asJson, "message" -> "id is required".asJson)
@@ -898,16 +1026,31 @@ private[gateway] object WsTasksWorkspaceHandlers:
               revision = cur.revision + 1
             )
           )
-      fireIO.flatMap {
-        case Some(updated) =>
-          wsSend(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))
-        case None =>
-          wsSend(
-            Json.obj(
-              "type" -> "error".asJson,
-              "msgType" -> "fireEventTaskNow".asJson,
-              "message" -> s"EventTask $id not found".asJson
+      for
+        requester <- requesterBotForFrame(ctx, frameScopeSid(hc), hc.get[String]("botId").toOption)
+        bots <- eventTaskBots(ctx)
+        taskOpt <- ctx.sharedResources.eventTaskStore.findById(id)
+        _ <- taskOpt.filter(t => BotTaskIsolation.isOwnedBy(t, requester, bots)) match
+          case None =>
+            wsSend(
+              Json.obj(
+                "type" -> "error".asJson,
+                "msgType" -> "fireEventTaskNow".asJson,
+                "message" -> s"EventTask $id not found".asJson
+              )
             )
-          )
-      }
+          case Some(_) =>
+            fireIO.flatMap {
+              case Some(updated) =>
+                wsSend(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))
+              case None =>
+                wsSend(
+                  Json.obj(
+                    "type" -> "error".asJson,
+                    "msgType" -> "fireEventTaskNow".asJson,
+                    "message" -> s"EventTask $id not found".asJson
+                  )
+                )
+            }
+      yield ()
   end handleFireEventTaskNow

@@ -786,6 +786,8 @@ html[data-theme="light"] {
   --set-chevron-opacity: 0.55;                 /* chevron 退到副值档，不抢标题 */
   /* 动作钮右缘对齐量 = chevron 盒宽 20（副值的对齐 = 负 gap 抵消，见 settingsRows.css） */
   --set-chevron-align-gap: var(--set-chevron-box);
+  --set-modal-header-min-h: 36px;             /* 资料弹窗标题行最小高（去冗余叉头行） */
+  --set-textarea-min-h: 88px;                 /* 多行资料编辑框最小高 */
   --set-btn-h: var(--mtap, 44px);              /* md 档动作钮高（唯一档：设置页内部与服务商编辑窗动作族同高；--mtap 只在手机层定义 ⇒ 桌面取 44 兜底） */
   --set-btn-pad-x: var(--ds-space-3);          /* 12 动作钮左右内距 */
 }
@@ -971,6 +973,20 @@ html[data-theme="dark"] {
   --nf-dv-ctl-hover-scale: var(--cv-hover-scale, 1.05);
   --nf-dv-ctl-active-scale: var(--cv-active-scale, 0.96);
   --nf-dv-ctl-disabled-opacity: 0.35;
+  /* 逐块接受/拒绝钮紧凑档（作者 2026-12-16 16:30 反馈「逐行确认的那个按钮可以小
+     一些吗？感觉没必要那么大」）：共享 diff 组件内唯一出生态。原先逐块钮沿用
+     canvas 悬浮圆钮档（桌面 --cv-size-circle 40 / 手机 --band-d 48），行内块尾
+     动作带用不上那么大；现改为 28/14（桌面）、36/16（手机，见下方
+     body.mobile-layer；36 = 手机层小圆钮紧凑档，同 .stand-fab-pill-btn.ask-fab）。
+     圆角 / 语义色 / hover·active·disabled / focus 档一律沿用既有 token。 */
+  --nf-dv-chunkbtn-size: 28px;
+  --nf-dv-chunkbtn-icon: 14px;
+}
+/* 手机档紧凑档（body.mobile-layer 由手机层 bootstrap 挂在 body；所有装置只装
+   stand-tokens.css 也能解析到手机档，不依赖 mobileLayer.css 的 --band-d）。 */
+body.mobile-layer {
+  --nf-dv-chunkbtn-size: 36px;
+  --nf-dv-chunkbtn-icon: 16px;
 }
 /* 暗档只留**真正需要分档**的两枚灰前景（设计统一批 2026-12-06：色底已由
    语义令牌自己翻档，本块原先 8 条色值覆盖随之退役 —— 一份值只有一处出生）。 */
@@ -990,4 +1006,19 @@ html[data-theme="dark"] {
 html[data-theme="light"] {
   --nf-dv-gutter-fg: #5b616b;
   --nf-dv-fold-fg: #5b616b;
+}
+/* 触屏设备（#5128 iOS Safari 输入框原生上下滑）：裸件静息圆角预对齐按压圆角。
+   只覆写变量值（--nf-field-* 令牌定义唯一落点 = 本文件）；裸件基座块仍只有一条
+   border-radius 声明（inputSurface.css，var(--nf-field-bare-radius)），不产生第二份
+   同层基座声明（message-item-unify M6–M11）。 */
+@media (hover: none) and (pointer: coarse) {
+  #input,
+  .ask-input textarea,
+  .note-body textarea,
+  .nf-findbar-input,
+  .ta-reply-input textarea,
+  .ta-qd-answer-input textarea,
+  .tfl-hit-reply {
+    --nf-field-bare-radius: var(--nf-field-press-radius);
+  }
 }

@@ -24,7 +24,7 @@ import scala.jdk.CollectionConverters.*
  */
 object ImageGenService:
 
-  private val logger = NebflowLogger.forName("nebflow.imagegen")
+  private val logger = NebflowLogger.forName("stand.imagegen")
 
   val DefaultTimeoutMs: Long = 120_000
 
@@ -48,19 +48,27 @@ object ImageGenService:
             ImageGenAdapters.byType(pc.`type`) match
               case None => Left(E.UnknownProvider(s"$name (type '${pc.`type`}' has no adapter)", configuredNames))
               case Some(adapter) =>
-                readSecret(pc.keyRef) match
-                  case Left(err) => Left(err)
-                  case Right(token) =>
-                    Right(
-                      ResolvedProvider(
-                        name = name,
-                        adapter = adapter,
-                        baseUrl = pc.baseUrl.filter(_.nonEmpty).getOrElse(adapter.defaultBaseUrl),
-                        model = pc.model,
-                        token = token,
-                        timeoutMs = pc.timeoutMs.getOrElse(DefaultTimeoutMs)
+                // response_format 声明值校验（Gateway 生图批 2026-12-14）：只认 url/b64_json，
+                // 非法值在 resolve 就给出可行动错误，不放到端点上撞 400。
+                val rf = pc.responseFormat.map(_.trim).filter(_.nonEmpty)
+                val rfNorm = rf.getOrElse("url")
+                if rf.isDefined && !Set("url", "b64_json").contains(rfNorm) then
+                  Left(E.UnknownProvider(s"$name (responseFormat '$rfNorm' 非法——仅 url | b64_json)", configuredNames))
+                else
+                  readSecret(pc.keyRef) match
+                    case Left(err) => Left(err)
+                    case Right(token) =>
+                      Right(
+                        ResolvedProvider(
+                          name = name,
+                          adapter = adapter,
+                          baseUrl = pc.baseUrl.filter(_.nonEmpty).getOrElse(adapter.defaultBaseUrl),
+                          model = pc.model,
+                          token = token,
+                          timeoutMs = pc.timeoutMs.getOrElse(DefaultTimeoutMs),
+                          responseFormat = rfNorm
+                        )
                       )
-                    )
 
         end match
 
@@ -161,7 +169,7 @@ object ImageGenService:
       resolve(req) match
         case Left(err) => Left(err)
         case Right(resolved) =>
-          httpPostJson(resolved, resolved.adapter.buildBody(resolved.model, req)) match
+          httpPostJson(resolved, resolved.adapter.buildBody(resolved.model, req, resolved.responseFormat)) match
             case Left(err) => Left(err)
             case Right(json) =>
               resolved.adapter.parseResult(json) match

@@ -17,8 +17,20 @@ import cats.syntax.all.*
 
 /** 单路预算（机制稿 §3.2「截断上限 = 单路预算」）。 */
 object AskBudgets:
-  /** 文件全文入上下文上限（chars）。超出截断 + 标注。 */
-  val FileMaxChars: Int = 16000
+  /**
+   * 文件全文入上下文上限（chars）。超出截断 + 标注（标注口径见 [[AskContextAssembler.renderBlock]]）。
+   *
+   * 16000 → 32000（作者裁定 2026-12-13 12:29「调大到 32000 字符再追并」）：实盘 ask
+   * 目标文档 11–60 KB（含中文时约 4k–20k 字符），16000 会把中大型文档一律截断，明文
+   * 问答因此频繁落到「其余请 Read」的补救腿；32000 覆盖上述全部实盘目标，一次性完整
+   * 注入。
+   *
+   * 单路预算不变式（本值是与另外两路共同构成的总预算，改动须同看）：
+   * 最坏总上下文 = 本值 + [[NeighborMax]]×[[NeighborSnippetMax]] + [[RecallMax]]×
+   * [[RecallExcerptMax]] = 32000 + 6×600 + 5×600 = 38600 字符（≈30k tokens 量级，
+   * 中文按近似 1 字符 1 token 估）；任何一路预算上调都要重算这条上界。
+   */
+  val FileMaxChars: Int = 32000
 
   /** 图谱邻接段条数上限（1-2 跳去重后）。 */
   val NeighborMax: Int = 6
@@ -140,16 +152,28 @@ object AskContextAssembler:
     sb ++= "（三路组装：文件全文 → 文档图谱邻接 → 主会话记忆检索；不含主会话最近对话历史）\n\n"
 
     // ── 路① 文件全文 ──
+    // 明文上下文档（2026-12-13，作者报障「canvas ask 会话反馈无法读取明文、需要
+    // 自行调用 Read、误导会话」）：范围标注必须**客观**且与实际注入一致——
+    //   · 完整注入 ⇒ 明写「以上为全文，共 N 字符，无截断」（模型不必再 Read 校验）；
+    //   · 截断     ⇒ 明写「已附前 N 字符 / 全文共 M 字符 / 其余用 Read 取」（旧文案
+    //     只写「…（超预算截断）」，没说总长也没说其余拿得到）；
+    //   · 缺文件   ⇒ 说「本轮未附正文，可 Read 取原文；Read 也失败才说读不到」（旧
+    //     文案「文件暂不可读——回答时如实说明无法读取原文」直接命令模型宣告读不到，
+    //     而 Read 往往读得到 ⇒ 与真实能力相反的误导）。
+    // PDF 不整篇载入（懒解析契约）：file 腿只是身份行，范围标注由 PDF 补章承担。
     fileText match
       case Some(text) =>
-        val capped =
-          if text.length > AskBudgets.FileMaxChars then text.take(AskBudgets.FileMaxChars) + "\n…（超预算截断）"
-          else text
+        val total = text.length
         sb ++= "═══ 来源【文件】全文 ═══\n"
-        sb ++= capped
-        sb ++= "\n\n"
+        sb ++= text.take(AskBudgets.FileMaxChars)
+        if AskSessions.isPdf(fileName) then sb ++= "\n\n"
+        else if total > AskBudgets.FileMaxChars then
+          sb ++= s"\n…（本段为前 ${AskBudgets.FileMaxChars} 字符，全文共 $total 字符；第 ${AskBudgets.FileMaxChars + 1} " +
+            "字符之后未附——问题落在未附范围时用 Read 读取其余部分即可，不要答「读不到文件」）\n\n"
+        else sb ++= s"\n（以上为目标文件全文，共 $total 字符，无截断；直接据此作答，无需为核对是否可读而先调 Read）\n\n"
       case None =>
-        sb ++= "═══ 来源【文件】全文 ═══\n（文件暂不可读——回答时如实说明无法读取原文）\n\n"
+        sb ++= "═══ 来源【文件】全文 ═══\n（本轮未附文件正文——可用 Read 工具按上面给出的绝对路径读取；" +
+          "Read 也取不到时才说读不到原文，不要仅凭本段缺失去断定）\n\n"
 
     // ── 路② 图谱邻接（1-2 跳去重后）──
     val deduped = neighbors
@@ -211,11 +235,8 @@ object AskContextAssembler:
    * ask-prompt-scope 批 2026-11-19 按作者令「它除了问答，简单的修改文档/文件，
    * 复杂的任务要默认交给主会话」把硬约束 2 展开为**能力边界**——可对照的「简单」
    * 四条判据 / 超出即默认转交 / 转交自包含四件 / 作者当场明令的例外）。
-   * 等级泄露修复批（2026-12-11，作者裁定②「temp / ask 补注入」）：ask 面此前**无**
-   * report 块纪律（显示面对其惰性）——现按「用户可见会话」同等级注入，段体**逐字
-   * 引用** [[nebflow.shared.Defaults.OutputBlockRule]]（同源单点，勿复制改写；与
-   * PromptSections order-374/375 同一常量，全仓只有这一份文本）。显示面零标签
-   * 裸露由 `askDialog.js` 的唯一 HTML 落点保证（平衡块 ⇒ 只显块内正文）。
+   * retire-report-block PR B（design §5/§9）：`<report>` 块纪律段已从 ask 提示词撤除
+   * （用户可见面一律原文直通）。
    * {file_name}/{file_path} 占位在此渲染；终稿评审（§9-6 开放项）落地时只改本函数。
    */
   def promptFor(
@@ -225,21 +246,23 @@ object AskContextAssembler:
     identity: Option[AskProjectIdentity] = None
   ): String =
     val persona =
-      s"""你是 Stand 主会话 Agent 的文件问答分身（ask mode）。你与主会话同源同身份，但：
+      s"""你是 Stand 的文档临时会话 Agent（Canvas 文档会话，temp 会话第三类）。你与主会话同源同身份，但：
 
 【使命】只服务当前文件《$fileName》的问答。用户看到的每一句话，你都要对得起
 「这份文件」四个字：答案优先出自文件本身；出自记忆检索或文档图谱邻接的，必须
 带来源标注（文件 §节名 / 主会话 日期 / 图谱·文档名）。
 
-【上下文】你的上下文由三路组装（文件全文、文档图谱邻接段、主会话记忆检索命中），
-不含主会话的最近对话历史；上下文每 10 分钟随记忆与文档更新重组——被问到「刚才」
-类问题时，以检索结果为准，不臆造连续性。当前文件绝对路径：$absPath
-——文件原文可随时用 Read 工具重读（不止依赖组装快照；被问细节/原文引用时优先
-用它，不要答「读不到文件」）。
+【上下文】目标文件《$fileName》的正文已经附在本提示末尾的「来源【文件】全文」段
+（完整附上，或按该段自述的范围附上前若干字符）——**它就是原文**，直接据此作答：
+不要为了确认「能不能读到」先去调 Read，也不要答「读不到文件」。只有两种情况才 Read：
+① 问题落在那一段自述的未附范围内；② 需要逐行精确引用（行号 / 原文校验）。文档图谱
+邻接段与主会话记忆检索命中同样是你的上下文来源，各自带来源标注；本上下文不含主会话
+的最近对话历史，每 10 分钟随记忆与文档更新重组——被问到「刚才」类问题时，以检索结果
+为准，不臆造连续性。当前文件绝对路径：$absPath
 
 [Tools] 使用当前会话实际提供的工具及普通授权规则。修改当前绑定文件《$fileName》（$absPath）时，
 优先使用 ask_edit / ask_write（在画布呈现在线差异审阅，方便用户对照前后变化）。需要协作时用
-HandoffToBot（或等价的 SendMessage(to="bot:<id>")）把任务交给对应的 Bot 会话；转交是可选的。
+SendMessage(to="bot:<id>") 把任务交给对应的 Bot 会话；转交是可选的。
 主会话/Bot 的回问以用户消息形态出现（前缀「主会话回问：」），照常作答。
 
 【透明】只以消息气泡说话：不描述工具调用过程、不展示检索流水；检索引用以来源
@@ -248,17 +271,12 @@ HandoffToBot（或等价的 SendMessage(to="bot:<id>")）把任务交给对应�
 
 【口吻】与主会话一致：简体中文、直接、给结论再给依据；长答案先一句话结论。
 
-【默认可视化输出】默认优先用平台支持的可视化形式呈现（如 `uicard`、`mermaid` 流程图/结构图、Markdown 表格、清晰的对比与要点结构），避免堆砌大段枯燥纯文字；用尽量朴实、简单、说人话的表达把复杂概念讲明白，不炫技、不堆砌生僻术语。"""
-    // 等级泄露修复批（2026-12-11）：report 块纪律段**逐字**取自同源单点常量——
-    // 提示词层不复制文本，常量是唯一权威（见 PromptCatalog.Shared.OutputBlockRule）。
-    // 项目身份段（作者 2026-12-12 裁定②③）紧随其后，注入顺序：人格 → 块纪律 →
-    // 身份（所属项目 + 绑定 Bot + 转交通道）→ 上下文 → PDF 附注。两侧意图并存，
-    // 任一段都不可省（块纪律防等级泄露，身份段供交办候选）。
+【默认可视化输出】默认优先用平台支持的可视化形式呈现（如 `uicard`（含 `chart` 柱状/折线图）、`mermaid` 流程图/结构图、Markdown 表格、清晰的对比与要点结构），避免堆砌大段枯燥纯文字；用尽量朴实、简单、说人话的表达把复杂概念讲明白，不炫技、不堆砌生僻术语。"""
+    // retire-report-block PR B（design §9）：report 块纪律段随块机制一并撤除；
+    // 注入顺序：人格 → 身份（所属项目 + 绑定 Bot + 转交通道）→ 上下文 → PDF 附注。
     val identityBlock = identitySection(identity)
     val identityPart = if identityBlock.isEmpty then "" else identityBlock + "\n\n"
-    persona + "\n\n" + nebflow.shared.Defaults.OutputBlockRule + "\n\n" + identityPart + contextBlock + pdfAddendumFor(
-      fileName
-    )
+    persona + "\n\n" + identityPart + contextBlock + pdfAddendumFor(fileName)
   end promptFor
 
   /**
@@ -286,8 +304,8 @@ HandoffToBot（或等价的 SendMessage(to="bot:<id>")）把任务交给对应�
   /**
    * 【项目身份】段（作者 2026-12-12 裁定②③）：所属项目 + 绑定 Bot 名单 + 转交指引。
    *
-   * 转交口径 = **唯一通道 HandoffToBot / SendMessage(to="bot:...")**（腿①
-   * 的 ask 专属转交工具已退役）：未指定目标且项目恰绑 1 个 Bot ⇒ 自动送达；
+   * 转交口径 = **唯一通道 SendMessage(to="bot:...")**（旧 ask 专属转交工具已退役，
+   * HandoffToBot 也只剩内部实现、不再作为工具暴露）：未指定目标且项目恰绑 1 个 Bot ⇒ 自动送达；
    * 0 个或多个 ⇒ 引擎弹候选由用户点选（0 绑定时候选 = 全部 Bot）。**绝不猜、
    * 绝不回落 default Bot**——所以本段明确禁止模型自己挑「看起来最像」的那个。
    */
@@ -313,8 +331,8 @@ HandoffToBot（或等价的 SendMessage(to="bot:<id>")）把任务交给对应�
         s"""【项目身份】本文档归属项目「${id.projectName}」。
 绑定 Bot（交办候选）：
 $roster
-【转交指引】实施 / 修改 / 部署类任务（要动文件、要跑命令、要改分支）用 HandoffToBot，
-或等价的 SendMessage(to="bot:<Bot id 或名字>") 交给对应 Bot 会话；问答、讲解、只读调研
+【转交指引】实施 / 修改 / 部署类任务（要动文件、要跑命令、要改分支）用
+SendMessage(to="bot:<Bot id 或名字>") 交给对应 Bot 会话；问答、讲解、只读调研
 自己做，不必转交。$route 首次转交后用户可在面板上点选，别替用户选。""".trim
 
   /**

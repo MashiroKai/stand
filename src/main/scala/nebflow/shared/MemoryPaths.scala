@@ -29,6 +29,9 @@ package nebflow.shared
  */
 object MemoryPaths:
 
+  /** 平台默认 Bot 的 id（根 / 主 Bot 与无显式 botId 的 memory 路由共用）。 */
+  val DefaultBotId: String = "bot-default"
+
   private def normalize(p: String): String = p.replace("\\", "/").replaceAll("/+$", "")
 
   /** 全局记忆层的合法基（已归一：分隔符统一 `/`、去掉尾斜杠）。 */
@@ -45,5 +48,64 @@ object MemoryPaths:
 
   /** 归一化（供调用点复用同一口径）。 */
   def normalizePath(pathStr: String): String = pathStr.replace("\\", "/")
+
+  /**
+   * Bot id 是否安全可作单段目录名（直接用于 `bots/<botId>/Memory.md` 拼路径）。
+   * 拒绝空串、`.`/`..`、分隔符与 `..` 子串，防止路径穿越 / 跨 Bot 读写。
+   */
+  def isValidBotId(botId: String): Boolean =
+    val clean = Option(botId).map(_.trim).getOrElse("")
+    clean.nonEmpty &&
+    clean != "." &&
+    clean != ".." &&
+    !clean.contains("..") &&
+    !clean.contains("/") &&
+    !clean.contains("\\") &&
+    !clean.contains('\u0000') &&
+    clean.forall(c => c.isLetterOrDigit || c == '-' || c == '_' || c == '.')
+
+  private def botIdUnderBase(normalized: String, base: String): Option[String] =
+    val prefix = s"$base/bots/"
+    if !normalized.startsWith(prefix) then None
+    else
+      val rest = normalized.substring(prefix.length)
+      val slash = rest.indexOf('/')
+      if slash <= 0 then None
+      else
+        val botId = rest.substring(0, slash)
+        val file = rest.substring(slash + 1)
+        if isValidBotId(botId) && file.equalsIgnoreCase("Memory.md") then Some(botId)
+        else None
+
+  /**
+   * 归属校验：`bots/<botId>/Memory.md` 必须恰好是某一合法全局基下的两段
+   * `bots/<id>/Memory.md`（id 为安全单段、文件名大小写不敏感），且不得含
+   * `..` / 多级子目录。返回归属 botId，不合法返回 None。
+   */
+  def botIdFromMemoryPath(pathStr: String): Option[String] =
+    val normalized = normalize(pathStr)
+    globalBases.iterator.flatMap(base => botIdUnderBase(normalized, base)).nextOption()
+
+  def isBotMemoryPath(pathStr: String): Boolean = botIdFromMemoryPath(pathStr).isDefined
+
+  /** 某路径是否是 `root` 数据根下的全局 `Memory.md`（大小写不敏感）。 */
+  def isGlobalMemoryPathAt(pathStr: String, root: os.Path): Boolean =
+    normalize(pathStr).equalsIgnoreCase(s"${normalize(root.toString)}/Memory.md")
+
+  /** 某路径是否是 `root` 数据根下的 per-bot `bots/<id>/Memory.md`（含归属校验）。 */
+  def isBotMemoryPathAt(pathStr: String, root: os.Path): Boolean =
+    botIdUnderBase(normalize(pathStr), normalize(root.toString)).isDefined
+
+  /** 提示词展示路径（默认 home 渲染为 `~/.stand/...`，隔离实例渲染为实际根）。 */
+  def renderBotMemoryPath(botId: String): String =
+    val clean = Option(botId).map(_.trim).getOrElse(DefaultBotId)
+    val safe = if isValidBotId(clean) then clean else DefaultBotId
+    s"${PathUtil.dataRootRenderValue}/bots/$safe/Memory.md"
+
+  /** Per-bot Soul 展示路径（同口径）。 */
+  def renderBotSoulPath(botId: String): String =
+    val clean = Option(botId).map(_.trim).getOrElse(DefaultBotId)
+    val safe = if isValidBotId(clean) then clean else DefaultBotId
+    s"${PathUtil.dataRootRenderValue}/bots/$safe/Soul.md"
 
 end MemoryPaths

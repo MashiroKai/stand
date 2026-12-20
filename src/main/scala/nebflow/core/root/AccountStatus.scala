@@ -36,9 +36,9 @@ final case class AccountStatusReport(
   machineLayerExtras: List[String],
   /** I1 违规清单；空 = 通过。 */
   problems: List[String],
-  /** 设备层 pid 台账里的引擎 pid（P5：台账在设备层，切账号不丢；空 = 无实例记账）。 */
+  /** 有效根 pid 台账里的引擎 pid（P0：台账按有效根落盘；空 = 该根无实例记账）。 */
   enginePid: Option[Long] = None,
-  /** pid 台账文件路径（设备层；实测存在性用）。 */
+  /** pid 台账文件路径（有效根；实测存在性用）。 */
   pidLedgerPath: String = ""
 ):
   def ok: Boolean = problems.isEmpty
@@ -76,6 +76,8 @@ object AccountStatus:
     "migration-report.json",
     "install-manifest.json",
     "logs",
+    // P0 根归一化（2026-12-19）：运行态 `.pid` / `.pid.meta` 已改按有效根落盘（账号档 = 账号根），
+    // 这里保留白名单仅为兼容旧平铺根迁移遗留的机器层运行态文件（不随迁；真实运行态在新的有效根）。
     ".pid",
     ".pid.meta",
     "shutdown-marker.json",
@@ -128,8 +130,8 @@ object AccountStatus:
       machineLayerPresent = allowed,
       machineLayerExtras = extras,
       problems = problems,
-      enginePid = DeviceLedger.readPid(machineRoot),
-      pidLedgerPath = DeviceLedger.pidPath(machineRoot).toString
+      enginePid = DeviceLedger.readPid(layer.root),
+      pidLedgerPath = DeviceLedger.pidPath(layer.root).toString
     )
 
   /**

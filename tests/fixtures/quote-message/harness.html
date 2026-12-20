@@ -81,6 +81,7 @@
 
     const chatMod = await import(`${WEB}/chat.js`);
     const popMod = await import(`${WEB}/popArtifacts.js`);
+    window.__popMod = popMod;
     const quoteMod = await import(`${WEB}/msgQuote.js`);
     const persistMod = await import(`${WEB}/persistence.js`);
     const view = chatViews.primary;
@@ -184,9 +185,12 @@
       const input = document.getElementById('input');
       const cr = chip ? chip.getBoundingClientRect() : null;
       const ir = input ? input.getBoundingClientRect() : null;
+      // 归属宿主：引用可能挂在 .att-quote-bundle 内（引用+携带附件成组），
+      // 语义上仍属附件条，故向上找最近的附件条宿主。
+      const band = chip ? chip.closest('#attachment-preview') : null;
       return {
         hidden: !chip,
-        hostId: chip ? (chip.parentElement.id || chip.parentElement.className || '') : '',
+        hostId: band ? band.id : (chip ? (chip.parentElement.id || chip.parentElement.className || '') : ''),
         chipText: chip ? (chip.textContent || '') : '',
         chipTitle: chip ? chip.getAttribute('aria-label') || '' : '',
         refType: chip ? (chip.dataset.refType || '') : '',
@@ -215,6 +219,9 @@
         quoteAboveInput: !!(cr && ir && cr.bottom <= ir.top + 1),
         fileAboveInput: !!(fr && ir && fr.bottom <= ir.top + 1),
         sameRow: !!(cr && fr && Math.abs(cr.top - fr.top) < 3),
+        // 两行结构（作者验收打回 2026-12-12 返修）：引用胶囊在**第一行**、附件在
+        // **第二行** ⇒ 判据从「同一行」改为「胶囊整体在附件行上方」。
+        quoteAboveFile: !!(cr && fr && cr.bottom <= fr.top + 1),
         quoteInHost: inHost(cr), fileInHost: inHost(fr),
         bothInHost: inHost(cr) && inHost(fr),
         noHorizontalOverflow: !!(host && host.scrollWidth <= host.clientWidth + 1),
@@ -225,6 +232,16 @@
     window.__attachPlainFile = (name) => {
       view.pendingAttachments.push({ type: 'text', mimeType: 'text/plain', name: name || 'file.txt', data: '', hash: '', size: 10 });
       chatMod.renderAttachmentPreview({ attPreviewEl: view.dom.attPreview, attachments: view.pendingAttachments });
+      return view.pendingAttachments.length;
+    };
+    /** 直接图片附件（跨类型对照用：图片档与文件档必须同排同尺寸）。 */
+    window.__attachPlainImage = async (name) => {
+      // 1×1 PNG（与采集脚本同一枚；直接附件的真实缩略帧来源）。
+      const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      view.pendingAttachments.push({ type: 'image', name: name || 'img.png', mimeType: 'image/png',
+        preview: PNG, size: 68 });
+      chatMod.renderAttachmentPreview({ attPreviewEl: view.dom.attPreview, attachments: view.pendingAttachments });
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       return view.pendingAttachments.length;
     };
     /** 引用态条数（多选引用批 2026-11-22：引用态是**有序列表**，本探针数全部
@@ -378,6 +395,162 @@
       return ok;
     };
 
+    /* ── composer-quote-attachment-unify 批（作者令 2026-12-12）─────────────
+     * 「引用胶囊在上 + 引用携带附件独立成组」与「直接附件只有纯缩略图/类型图标」的
+     * 机械读数面：全部读**渲染后的真 DOM** 与**真 pendingAttachments**（探针不自造
+     * 结构），移除动作走真实 ✕ 点击。 */
+    const attHost = () => document.getElementById('attachment-preview');
+    const visText = (el) => (el ? String(el.innerText || '').replace(/\s+/g, ' ').trim() : '');
+    const rectOf = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left),
+        right: Math.round(r.right), width: Math.round(r.width), height: Math.round(r.height) };
+    };
+    const faceInfo = (el) => ({
+      cls: el.className,
+      kind: el.classList.contains('att-thumb-wrap') ? 'thumb' : 'file-icon',
+      // 可见文字 = 文件名不得出现的判据面（innerText 不含 display:none 文本）
+      text: visText(el),
+      title: el.getAttribute('title') || '',
+      aria: el.getAttribute('aria-label') || '',
+      hasRemove: !!el.querySelector('.att-remove'),
+      thumbLoaded: !!el.querySelector('img.att-thumb'),
+      rect: rectOf(el),
+    });
+
+    /** 两行结构读数（作者验收打回 2026-12-12 返修后的目标形态）：第一行 = 引用胶囊，
+     *  第二行 = 全部附件（引用携带组 + 直接附件同排）。几何全部读真 DOM 盒。 */
+    const badgeRectOf = (el) => rectOf(el.querySelector('.att-remove'));
+    const inGroupOf = (el) => {
+      const g = el.closest('.att-quote-atts');
+      if (!g) return null;
+      return { refType: g.dataset.refType || '', refId: g.dataset.refId || '' };
+    };
+    window.__composerFaceState = () => {
+      const h = attHost();
+      const qRow = h && h.querySelector(':scope > .att-strip-quotes');
+      const aRow = h && h.querySelector(':scope > .att-strip-atts');
+      const quotes = qRow ? Array.from(qRow.querySelectorAll('.att-ref')) : [];
+      const items = aRow
+        ? Array.from(aRow.querySelectorAll(':scope > .att-quote-atts > *, :scope > .att-thumb-wrap, :scope > .att-file'))
+        : [];
+      const groups = aRow ? Array.from(aRow.querySelectorAll(':scope > .att-quote-atts')) : [];
+      return {
+        host: rectOf(h),
+        hostText: visText(h),
+        hostScrollX: !!(h && h.scrollWidth > h.clientWidth + 1),
+        rows: { quotes: rectOf(qRow), atts: rectOf(aRow) },
+        capsules: quotes.map(c => ({
+          refType: c.dataset.refType || '',
+          refId: c.dataset.refId || '',
+          text: visText(c),
+          title: c.getAttribute('title') || '',
+          compact: c.classList.contains('is-compact'),
+          hasRemove: !!c.querySelector('.att-ref-remove'),
+          // 作者令第 3 条：胶囊里不得再出现缩略图（被引附件只在下方附件行出现）
+          hasThumb: !!c.querySelector('img, .nf-qicon.is-thumb'),
+          rect: rectOf(c),
+          removeRect: rectOf(c.querySelector('.att-ref-remove')),
+        })),
+        groups: groups.map(g => ({
+          refType: g.dataset.refType || '',
+          refId: g.dataset.refId || '',
+          role: g.getAttribute('role') || '',
+          aria: g.getAttribute('aria-label') || '',
+          rect: rectOf(g),
+        })),
+        items: items.map(el => ({
+          kind: el.classList.contains('att-thumb-wrap') ? 'thumb' : 'file-icon',
+          text: visText(el),
+          title: el.getAttribute('title') || '',
+          aria: el.getAttribute('aria-label') || '',
+          inGroup: inGroupOf(el),
+          rect: rectOf(el),
+          badge: badgeRectOf(el),
+        })),
+        direct: items.filter(el => !inGroupOf(el)).map(faceInfo),
+        // 兼容视图（既有断言面的读法不变）：胶囊与其归属组按 data-ref-id 配对 ——
+        // 结构从「bundle 包一层」改成「两行各自承载」，读数语义仍是「这条引用 + 它的
+        // 附件组」。几何判据 capsuleAboveGroup 直接由两行盒算（这正是作者要的形态）。
+        bundles: quotes.map((c) => {
+          const refId = c.dataset.refId || '';
+          const g = groups.find(x => (x.dataset.refId || '') === refId) || null;
+          const chips = g ? Array.from(g.children).map(faceInfo) : [];
+          const capRect = rectOf(c);
+          const grpRect = rectOf(g);
+          return {
+            refType: c.dataset.refType || '',
+            refId,
+            hasAtss: !!g,
+            groupRole: g ? (g.getAttribute('role') || '') : '',
+            groupAria: g ? (g.getAttribute('aria-label') || '') : '',
+            capsuleAboveGroup: !!(capRect && grpRect && capRect.bottom <= grpRect.top + 1),
+            groupBelowCapsuleInDom: !!(g && (c.compareDocumentPosition(g) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0),
+            capsule: {
+              text: visText(c),
+              title: c.getAttribute('title') || '',
+              compact: c.classList.contains('is-compact'),
+              hasRemove: !!c.querySelector('.att-ref-remove'),
+              hasThumb: !!c.querySelector('img, .nf-qicon.is-thumb'),
+              rect: capRect,
+            },
+            chips,
+          };
+        }),
+      };
+    };
+
+    /** 真数据面读数：引用态里每条引用**自己的**归属附件（顺序 = 组内顺序）。 */
+    window.__pendingQuoteAtts = () => quoteMod.quoteAttsOf(view.pendingAttachments).map(q => ({
+      refType: q.refType,
+      messageId: (q.source && q.source.messageId) || '',
+      atts: (q.content && Array.isArray(q.content.attachments) ? q.content.attachments : [])
+        .map(a => ({ type: a.type, name: a.name, path: a.path || '' })),
+    }));
+    /** 直接附件（非 ref）的名字清单 —— 「不串位」判据：引用附件移除不得动它们。 */
+    window.__pendingDirectNames = () => (view.pendingAttachments || [])
+      .filter(a => a && a.type !== 'ref' && a.type !== 'taskRef')
+      .map(a => String(a.name || ''));
+
+    /** 点某条引用的第 attIdx 件归属附件的 ✕（单件移除，真实点击）。 */
+    window.__removeQuotedAtt = async (bundleIdx = 0, attIdx = 0) => {
+      const h = attHost();
+      const g = h && h.querySelectorAll('.att-quote-atts')[bundleIdx];
+      const chip = g && g.querySelectorAll(':scope > *')[attIdx];
+      const x = chip && chip.querySelector('.att-remove');
+      if (!x) return { ok: false, why: 'no remove control' };
+      x.click();
+      await new Promise(r => setTimeout(r, 60));
+      return { ok: true, quotes: window.__pendingQuoteAtts(), direct: window.__pendingDirectNames() };
+    };
+
+    /** 真发送腿：走 input.js 的 send()（同一装帧链），返回 refs 载荷（= 发送语义读数）。 */
+    window.__sendWithQuotePayload = async (text) => {
+      if (!window.__inputMod) window.__inputMod = await import(`${WEB}/input.js`);
+      const m = window.__inputMod;
+      if (!view.dom.sendBtn) {
+        const btn = document.createElement('button');
+        btn.id = 'send-btn';
+        document.getElementById('input-bar').appendChild(btn);
+        view.dom.sendBtn = btn;
+        view.dom.inputBar = document.getElementById('input-bar');
+      }
+      const inputEl = document.getElementById('input');
+      inputEl.value = text || '带引用的正文';
+      inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+      window.__sentFrames.length = 0;
+      m.send();
+      await new Promise(r => setTimeout(r, 150));
+      const withRefs = window.__sentFrames.find(f => f && Array.isArray(f.refs));
+      return {
+        frameTypes: window.__sentFrames.map(f => f.type),
+        refs: withRefs ? withRefs.refs : null,
+        content: withRefs ? withRefs.content : null,
+        quoteLeft: window.__pendingQuoteCount(),
+      };
+    };
+
     /* ── 选区 Ask（2026-11-18 选区收敛批）探针 ─────────────────────────────
      * 选区面 = 气泡**同侧**那枚 `.selection-ask-btn`（真实模块 selectionAsk.js）；
      * 点击 ⇒ 共用件 Ask 对话框（askDialog.js 的第二份实例，类 `.ask-dock.selection-dock`）。
@@ -389,10 +562,8 @@
     window.__selectTextInRow = (rowId, start = 0, len = 6) => {
       const row = window.__rowById(rowId);
       if (!row) return { ok: false, why: 'no row' };
-      // 一行可能有两枚 `.bubble`（主会话显示档批的 `.nf-main-filtered` 空壳 +
-      // `.nf-main-original` 正文）；取**有正文**的那一枚，别写死第一枚 —— 与产品侧
-      // js/selectionAsk.js `bodyBubbleOf` 同一判据（ask-entry-unify 2026-11-26 夹具
-      // 修正：写死第一枚时 ai 行拿到空壳 ⇒ "no text"，该腿自此从没跑到过）。
+      // retire-report-block PR B：一行只有一枚正文 `.bubble`（双面/隐藏腿已退役）；
+      // 仍取有正文的那一枚，与产品侧 js/selectionAsk.js `bodyBubbleOf` 同判据。
       const bubble = [...row.querySelectorAll('.bubble')]
         .find(b => String(b.textContent || '').trim());
       if (!bubble) return { ok: false, why: 'no bubble' };

@@ -44,7 +44,7 @@ final class AskProjectIdentitySpec extends CatsEffectSuite:
     assert(section.contains("bot-alpha"), "身份段必须给出 Bot id")
     assert(section.contains("代码实施"), "身份段必须给出 Bot 一句 intro")
     assert(section.contains("自动送达"), "恰绑 1 个时必须说明自动送达")
-    assert(section.contains("HandoffToBot"), "转交通道必须点名 HandoffToBot")
+    assert(!section.contains("HandoffToBot"), "旧转交工具 HandoffToBot 已并回收敛，不得再点名")
     assert(section.contains("""SendMessage(to="bot:"""), "转交通道必须点名 SendMessage(to=\"bot:...\")")
     // 提示词挂载点：身份段在系统提示里（contextBlock 之前）
     val prompt = AskContextAssembler.promptFor("notes.md", "/vault/notes.md", "CONTEXT", identity)

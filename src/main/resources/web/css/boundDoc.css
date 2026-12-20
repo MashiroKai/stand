@@ -1,0 +1,191 @@
+/* boundDoc.css — bound temp session header chip + inline diff edit review */
+
+.bound-doc-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 8px;
+  padding: 2px 4px 2px 10px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface);
+  color: var(--ds-text, inherit);
+  font-size: 12px;
+  line-height: 1.4;
+  max-width: min(46vw, 380px);
+}
+.bound-doc-chip[hidden] { display: none; }
+.bound-doc-chip-main {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 2px 0;
+}
+.bound-doc-chip-name {
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  max-width: 180px;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
+.bound-doc-chip-range {
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  max-width: 200px;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
+.bound-doc-chip-more {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  padding: 0 4px;
+  border-radius: var(--ds-radius-pill);
+}
+.bound-doc-chip-more:hover { background: var(--ds-control-bg-hover); }
+.bound-doc-history {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 260;
+  min-width: 260px;
+  max-width: 420px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 6px;
+  border-radius: var(--ds-radius-xl);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bound-doc-history[hidden] { display: none; }
+.bound-doc-history-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--ds-radius-input);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+.bound-doc-history-row:hover { background: var(--ds-control-bg-hover); }
+.bound-doc-history-title { font-size: 13px; max-width: 100%; overflow: hidden; white-space: nowrap; ;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
+.bound-doc-history-meta { font-size: 11px; color: var(--ds-text-muted); }
+.bound-doc-history-empty { padding: 8px; font-size: 12px; color: var(--ds-text-muted); }
+
+/* Diff edit review (document tab, editor-style shell 2026-12-16 16:03) — 以画布
+   源码编辑器外观为底（整页铺满、顶部沿用 canvas 顶栏：✕ / 文件名 + 外部打开 /
+   右侧两钮；带行号的等宽 CM 编辑区），差异样式全部来自共享组件 js/diffView
+   （.nf-dv / .cm-editor / --nf-dv-* token 单源），本段只留编辑器外壳定位与
+   几何，不造第二套 diff 样式。错误条复用冲突条 .nf-ar-conflict 令牌样式。 */
+.nf-de-review {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--ds-radius-none);
+  z-index: 6;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--nf-dv-bg);
+  color: var(--nf-dv-fg);
+  overflow: hidden; overflow-y: auto;
+}
+.nf-de-review:empty { display: none; }
+.nf-de-editor {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+/* 编辑器形态：共享差异组件铺满 pane（无卡片外距/圆角/描边），滚动权归 CM
+   .cm-scroller；差异行/增删底/hunk/逐块与全量动作样式仍在 css/diffView.css 单源。 */
+.nf-de-review .nf-dv {
+  flex: 1 1 auto;
+  height: 100%;
+  max-height: none;
+  border: 0;
+  border-radius: var(--ds-radius-none);
+  background: var(--nf-dv-bg);
+}
+.nf-de-review .nf-dv-editor { flex: 1 1 auto; min-height: 0; }
+.nf-de-review .nf-dv .cm-editor { height: 100%; }
+.nf-de-review .nf-dv .cm-scroller { overflow: auto; }
+.nf-de-review .nf-ar-conflict {
+  border-radius: var(--ds-radius-chip);
+  margin: var(--ds-space-2) var(--ds-space-3) 0;
+}
+
+body.mobile-layer .bound-doc-chip { max-width: calc(100vw - 140px); margin-left: 0; margin-top: 4px; }
+/* .mh-idhead sets pointer-events:none so only interactive children receive taps
+   (pointer-events inherits); the doc chip is an interactive child like the name. */
+.g2-chat-head .bound-doc-chip:not([hidden]) { display: inline-flex; pointer-events: auto; }
+body.mobile-layer .bound-doc-history { max-width: calc(100vw - 32px); }
+
+/* Floating per-document history popover (Ask entry secondary action) */
+.bound-doc-history-pop {
+  position: fixed;
+  z-index: 320;
+  min-width: 260px;
+  max-width: 420px;
+  max-height: 360px;
+  overflow: auto;
+  padding: 6px;
+  border-radius: var(--ds-radius-xl);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface);
+  color: var(--ds-text, inherit);
+  box-shadow: var(--ds-shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bound-doc-history-pop[hidden] { display: none; }
+.bound-doc-history-pop .bound-doc-history-head {
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--ds-text-muted);
+}
+.bound-doc-history-pop .bound-doc-history-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--ds-radius-input);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+.bound-doc-history-pop .bound-doc-history-row:hover { background: var(--ds-control-bg-hover); }
+.bound-doc-history-pop .bound-doc-history-title { font-size: 13px; max-width: 100%; overflow: hidden; white-space: nowrap; ;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
+.bound-doc-history-pop .bound-doc-history-meta { font-size: 11px; color: var(--ds-text-muted); }
+.bound-doc-history-pop .bound-doc-history-empty { padding: 8px; font-size: 12px; color: var(--ds-text-muted); }

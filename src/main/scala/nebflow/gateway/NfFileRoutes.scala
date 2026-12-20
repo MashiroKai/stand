@@ -54,16 +54,6 @@ object NfFileRoutes:
     wsDropboxBytes = cWsDropboxBytes.get()
   )
 
-  def resetOutboundMetrics(): Unit =
-    cTicketRequests.set(0)
-    cDescribeRequests.set(0)
-    cFileBodyRequests.set(0)
-    cFileBodyBytes.set(0)
-    cObjBodyRequests.set(0)
-    cObjBodyBytes.set(0)
-    cWsHistoryBytes.set(0)
-    cWsDropboxBytes.set(0)
-
   /**
    * 判据拒的日志可见性（Pop 图片 403 批 2026-10-24）：修前 `/api/nf-file` 的
    * 403 全族（verdict 判据拒 + 票拒）**零日志**——前端只回「Failed to render:
@@ -71,14 +61,38 @@ object NfFileRoutes:
    * render: HTTP 403」，宿主日志 grep 零命中即此缺口）。本 logger 名下
    * （`nebflow.nf-file`）对每个 403 写一行可 grep 的 `nf-file denied:`
    * （reason/status/path/remote 四键，ticket 本体永不落日志——T2 凭据纪律）。
-   * 401（缺票参数）**刻意不记**：它是铸票面降级（F2/F5）的设计信号，量大的
-   * 会话级噪音，无诊断价值。
+   * 401（缺票参数）原刻意不记；#5235 L 批改为留一行 INFO（缺票诊断：path 原文 /
+   * device / remote，凭据类路径脱敏）——与判据拒 403 的 WARN 分档。
    */
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.nf-file")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.nf-file")
 
   /** 单行可 grep 的判据拒日志（spec NfFileDenyLogSpec 按本形状钉死）。 */
   private[gateway] def denyLogLine(status: Int, reason: String, path: String, remote: String): String =
     s"nf-file denied: status=$status reason=$reason path=$path remote=$remote"
+
+  /** 日志里的路径形状：凭据类路径永不落原文（同 ExternalOpenRoutes.denyLogLine 惯例）。 */
+  private[gateway] def logSafePath(path: String, reason: String = ""): String =
+    if reason.startsWith("credential") then "<redacted>"
+    else
+      val norm = path.replace('\\', '/')
+      val segs = norm.split('/').filter(_.nonEmpty).toList
+      val base = segs.lastOption.getOrElse("")
+      val externalHit =
+        NfExternalCredentialEntries.exists(e => norm == e || norm.endsWith("/" + e) || norm.contains("/" + e + "/"))
+      if externalHit ||
+        segs.exists(NfCredentialPathSegments.contains) ||
+        NfCredentialNamePattern.matches(base)
+      then "<redacted>"
+      else path
+
+  /** 401 缺票 INFO 行（#5235 L）：path 原文（凭据类脱敏）、device、remote。 */
+  private[gateway] def missingTicketLogLine(path: String, device: String, remote: String): String =
+    val shownDevice = if device.trim.isEmpty then "-" else device.trim
+    s"nf-file unauthorized: missing ticket path=${logSafePath(path)} device=$shownDevice remote=$remote"
+
+  /** 铸票被拒 WARN 的逐条摘要片段（#5235 L）：path + reason，凭据类路径脱敏。 */
+  private[gateway] def ticketRejectedDetail(path: String, reason: String): String =
+    s"{path=${logSafePath(path, reason)} reason=$reason}"
 
   /** 出向响应纯化 + 可见性日志：denied 出向原样，日志 fire-and-forget。 */
   private def deniedWithLog(resp: NfVerdict.Denied, path: String, req: Request[IO]): IO[Response[IO]] =
@@ -124,6 +138,10 @@ object NfFileRoutes:
    * browser cache with ZERO byte transit; after that, one conditional round
    * trip buys a 304 (bytes never re-cross the tunnel while unchanged).
    *
+   * 媒体压缩批 P0（2026-12-16 · Q7）：修「注释写 max-age=300、实际发 no-cache」
+   * 的漂移 —— 统一发 `private, max-age=300`（与前端 nfFileCache 的消费口径一致；
+   * 重复打开零字节、零往返）。
+   *
    * `private` (never a shared/CDN cache) is mandatory: the URL carries the
    * per-path ticket credential. max-age 300 stays far below the ticket TTL
    * (default 1800s), so a cached entry can never outlive its credential.
@@ -151,7 +169,8 @@ object NfFileRoutes:
       cacheHeader("no-store")
     )
 
-  private val NfCacheControl: String = "private, no-cache"
+  /** `/api/nf-file` 字节腿的确定性缓存策略（媒体压缩批 P0 统一口径：max-age=300）。 */
+  private val NfCacheControl: String = "private, max-age=300"
 
   /**
    * 网关鉴权拒绝的统一 reason 头（稳定性批 2026-10-26）：铸票面 / authcheck 的
@@ -195,7 +214,7 @@ object NfFileRoutes:
    * range lands on 416 while a malformed/multi-range header lands on the
    * RFC's ignore-and-serve-200.
    */
-  private def parseByteRange(value: String, size: Long): Option[(Long, Long)] =
+  private[gateway] def parseByteRange(value: String, size: Long): Option[(Long, Long)] =
     val m = """^bytes=(\d*)-(\d*)$""".r.findFirstMatchIn(value.trim)
     m.flatMap { m =>
       val (first, last) = (m.group(1), m.group(2))
@@ -214,7 +233,7 @@ object NfFileRoutes:
   end parseByteRange
 
   /** The byte-range the request carries, if any. */
-  private def requestedRange(req: Request[IO]): Option[String] =
+  private[gateway] def requestedRange(req: Request[IO]): Option[String] =
     req.headers.get(org.typelevel.ci.CIString("Range")).map(_.head.value)
 
   /**
@@ -222,11 +241,21 @@ object NfFileRoutes:
    * extension from the shared MimeDB), so a 206 slice and the 200 whole
    * always agree. None → no header (StaticFile's own fallback shape).
    */
+  private def magicContentTypeFor(real: fs2.io.file.Path): Option[`Content-Type`] =
+    // #5432: magic bytes win over the filename extension (e.g. JPEG bytes in a
+    // historical .png file) so local-file image fetches get the real type.
+    nebflow.core.tools.ImageInject
+      .sniffMimeFile(real.toNioPath)
+      .flatMap(m => MediaType.parse(m).toOption)
+      .map(mt => `Content-Type`(mt))
+
   private def contentTypeFor(real: fs2.io.file.Path): Option[`Content-Type`] =
-    val name = real.toString
-    val dot = name.lastIndexOf('.')
-    if dot < 0 then None
-    else MediaType.forExtension(name.substring(dot + 1).toLowerCase).map(mt => `Content-Type`(mt))
+    magicContentTypeFor(real).orElse {
+      val name = real.toString
+      val dot = name.lastIndexOf('.')
+      if dot < 0 then None
+      else MediaType.forExtension(name.substring(dot + 1).toLowerCase).map(mt => `Content-Type`(mt))
+    }
 
   /**
    * Serve `bytes start..end` (inclusive) of the file with 206 + Content-Range.
@@ -306,7 +335,12 @@ object NfFileRoutes:
           // Not the DSL `Unauthorized`: that constructor demands a
           // WWW-Authenticate challenge, and this route has no auth scheme to
           // advertise (the ticket is an opaque bearer value, not Basic/Digest).
-          IO.pure(nfText(Status.Unauthorized, "Missing 'ticket' parameter").putHeaders(cacheHeader("no-store")))
+          // #5235 L: 缺票 401 留一行 INFO（path 原文 / device / remote；凭据类路径脱敏）。
+          val remote = req.remoteAddr.map(_.toString).getOrElse("unknown")
+          val device = req.params.get("device").getOrElse("")
+          logger
+            .info(missingTicketLogLine(rawPath, device, remote))
+            .as(nfText(Status.Unauthorized, "Missing 'ticket' parameter").putHeaders(cacheHeader("no-store")))
         else
           gate.tryAcquire.flatMap {
             case false => IO.pure(nfOverloaded)
@@ -464,7 +498,9 @@ object NfFileRoutes:
     tokenRef: cats.effect.Ref[IO, String],
     objects: NfObjStore,
     sessions: GatewaySessionStore,
-    thumbCacheDir: os.Path = NfThumb.defaultCacheDir
+    thumbCacheDir: os.Path = NfThumb.defaultCacheDir,
+    posterCacheDir: os.Path = MediaPoster.defaultCacheDir,
+    videoPreviewCacheDir: os.Path = VideoPreview.defaultCacheDir
   ): HttpRoutes[IO] = HttpRoutes.of[IO] { case req @ GET -> Root / "api" / "nf-obj" / cid / name =>
     if !cid.matches(NfObjStore.CidPattern) then IO.pure(Response[IO](Status.NotFound))
     else
@@ -477,7 +513,7 @@ object NfFileRoutes:
           case Some(_) =>
             objects.lookup(cid).flatMap {
               case None => IO.pure(Response[IO](Status.NotFound))
-              case Some(entry) => serveObj(req, entry, name, thumbCacheDir)
+              case Some(entry) => serveObj(req, entry, name, thumbCacheDir, posterCacheDir, videoPreviewCacheDir)
             }
         }
   }
@@ -493,15 +529,159 @@ object NfFileRoutes:
       .flatMap(_.toIntOption)
       .filter(w => w >= 1 && w <= NfThumb.MaxWidth)
 
-  /** 取字节出口的入口：带合法 `?w=` 先试缩略腿，不可缩（SVG/非位图/已够小）回原图。 */
-  private def serveObj(req: Request[IO], entry: NfObjEntry, name: String, thumbCacheDir: os.Path): IO[Response[IO]] =
-    requestedThumbWidth(req) match
-      case Some(w) =>
-        serveThumb(req, entry, name, w, thumbCacheDir).flatMap {
-          case Some(resp) => IO.pure(resp)
-          case None => serveFull(req, entry, name)
-        }
-      case None => serveFull(req, entry, name)
+  /**
+   * `?w=` 缩略腿只接受的位图扩展名（媒体压缩批 P0 · R6：视频/音频/文档等非位图
+   *  扩展名即使带了 `?w=` 也**诚实回退原图**，绝不进 ImageIO 缩略腿）。
+   */
+  private val BitmapThumbExts: Set[String] =
+    Set("jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "avif", "heic", "heif")
+
+  private def isBitmapThumbName(name: String): Boolean =
+    val dot = name.lastIndexOf('.')
+    dot >= 0 && BitmapThumbExts.contains(name.substring(dot + 1).toLowerCase)
+
+  /**
+   * 取字节出口的入口：带合法 `?w=` 且是位图扩展名才试缩略腿；不可缩（SVG/非位图/
+   * 已够小/解码失败）或非位图扩展名回原图（诚实降级，绝不硬失败）。
+   */
+  private def serveObj(
+    req: Request[IO],
+    entry: NfObjEntry,
+    name: String,
+    thumbCacheDir: os.Path,
+    posterCacheDir: os.Path,
+    videoPreviewCacheDir: os.Path
+  ): IO[Response[IO]] =
+    val isPoster = req.params.get("poster").contains("1")
+    val isVideoPreview = req.params.get("vp").contains("1")
+    if isPoster then servePoster(req, entry, posterCacheDir)
+    else if isVideoPreview then VideoPreview.serve(req, entry, name, videoPreviewCacheDir)
+    else
+      requestedThumbWidth(req) match
+        case Some(w) if isBitmapThumbName(name) =>
+          serveThumb(req, entry, name, w, thumbCacheDir).flatMap {
+            case Some(resp) => IO.pure(resp)
+            case None => serveFull(req, entry, name)
+          }
+        case _ => serveFull(req, entry, name)
+
+  /**
+   * 视频持久封面腿（媒体压缩批 P1 · 设计稿 §2.3.1）：`?poster=1`。
+   * 内容寻址（`posterCid = sha256("<cid>:poster")[0:32]`）+ 强 ETag + immutable；
+   * 无 poster ⇒ 404（前端降级到 videoCover 抓帧，绝不硬失败）。
+   */
+  private def servePoster(req: Request[IO], entry: NfObjEntry, posterCacheDir: os.Path): IO[Response[IO]] =
+    val pc = MediaPoster.posterCid(entry.cid)
+    val etag = "\"" + pc + "\""
+    if etagMatches(req, etag) then IO.pure(Response[IO](Status.NotModified).putHeaders(thumbValidators(pc, entry)*))
+    else
+      MediaPoster.cached(posterCacheDir, pc) match
+        case Some((file, ext)) =>
+          val size =
+            try os.size(file)
+            catch case _: Throwable => 0L
+          cObjBodyRequests.incrementAndGet()
+          cObjBodyBytes.addAndGet(size)
+          IO.pure(
+            Response[IO](Status.Ok)
+              .putHeaders(thumbValidators(pc, entry)*)
+              .putHeaders(Header.Raw(org.typelevel.ci.CIString("Content-Length"), size.toString))
+              .putHeaders(Header.Raw(org.typelevel.ci.CIString("Content-Type"), MediaPoster.contentTypeFor(ext)))
+              .putHeaders(Header.Raw(org.typelevel.ci.CIString("X-Nf-Poster"), "1"))
+              .withBodyStream(
+                fs2.io.file.Files[IO].readAll(fs2.io.file.Path(file.toString), 64 * 1024, fs2.io.file.Flags.Read)
+              )
+          )
+        case None => IO.pure(Response[IO](Status.NotFound))
+
+  /**
+   * `POST /api/nf-obj-poster` — 登记视频 poster（P1）。
+   * 体 `{path, data}`（data = 标准 base64，无 data: 前缀）。
+   * 鉴权（WsAuth）→ 路径 verdict（与铸票同一判据）→ 图片字节 + ≤64 KiB →
+   * 服务端自算内容的 cid（objects.registerWithHash，不信客户端 cid）→
+   * `posterCid = sha256("<cid>:poster")[0:32]` → 落 `<cache>/<posterCid>.<ext>`。
+   * 无 cid（>64MiB 视频）⇒ 400（前端忽略，诚实无 poster）。
+   */
+  def nfObjPosterRoutes(
+    tokenRef: cats.effect.Ref[IO, String],
+    objects: NfObjStore,
+    sessions: GatewaySessionStore,
+    policy: NfPathPolicy = NfPathPolicy.memoized(),
+    home: java.nio.file.Path = NfFilePolicy.processHome,
+    posterCacheDir: os.Path = MediaPoster.defaultCacheDir
+  ): HttpRoutes[IO] = HttpRoutes.of[IO] { case req @ POST -> Root / "api" / "nf-obj-poster" =>
+    tokenRef.get
+      .flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth))
+      .flatMap {
+        case None => IO.pure(nfObjAuthDenied)
+        case Some(_) =>
+          req.as[Json].attempt.flatMap {
+            case Left(_) => BadRequest(Json.obj("error" -> "malformed-poster-body".asJson))
+            case Right(body) =>
+              val path = body.hcursor.downField("path").as[String].getOrElse("")
+              val data = body.hcursor.downField("data").as[String].getOrElse("")
+              if path.isEmpty || data.isEmpty then BadRequest(Json.obj("error" -> "path-and-data-required".asJson))
+              else
+                nfFileVerdictTolerant(path, policy, home).flatMap {
+                  case denied: NfVerdict.Denied =>
+                    IO.pure(
+                      Response[IO](Status.Forbidden)
+                        .withEntity(Json.obj("error" -> denied.reason.asJson))
+                        .putHeaders(cacheHeader("no-store"))
+                    )
+                  case NfVerdict.Allowed(real, _) =>
+                    val decoded =
+                      try java.util.Base64.getDecoder.decode(data)
+                      catch case _: Throwable => Array.emptyByteArray
+                    MediaPoster.validateImageBytes(decoded) match
+                      case Left(reason) =>
+                        val st = if reason == "poster-too-large" then Status.PayloadTooLarge else Status.BadRequest
+                        IO.pure(
+                          Response[IO](st)
+                            .withEntity(Json.obj("error" -> reason.asJson))
+                            .putHeaders(cacheHeader("no-store"))
+                        )
+                      case Right((bytes, ext)) =>
+                        IO.blocking {
+                          val pj = real
+                          (java.nio.file.Files.size(pj), java.nio.file.Files.getLastModifiedTime(pj).toMillis)
+                        }.attempt
+                          .flatMap {
+                            case Left(_) =>
+                              IO.pure(
+                                Response[IO](Status.NotFound)
+                                  .withEntity(Json.obj("error" -> "path-unreadable".asJson))
+                                  .putHeaders(cacheHeader("no-store"))
+                              )
+                            case Right((size, mtime)) =>
+                              objects.registerWithHash(real.toString, size, mtime).flatMap {
+                                case None =>
+                                  IO.pure(
+                                    Response[IO](Status.BadRequest)
+                                      .withEntity(Json.obj("error" -> "not-content-addressed".asJson))
+                                      .putHeaders(cacheHeader("no-store"))
+                                  )
+                                case Some((cid, _)) =>
+                                  val pc = MediaPoster.posterCid(cid)
+                                  IO.blocking(MediaPoster.store(posterCacheDir, pc, bytes, ext))
+                                    .as(
+                                      Response[IO](Status.Ok)
+                                        .withEntity(
+                                          Json.obj(
+                                            "ok" -> true.asJson,
+                                            "cid" -> cid.asJson,
+                                            "posterCid" -> pc.asJson,
+                                            "bytes" -> bytes.length.asJson
+                                          )
+                                        )
+                                        .putHeaders(cacheHeader("no-store"))
+                                    )
+                              }
+                          }
+                }
+          }
+      }
+  }
 
   /** 缩略腿的判据头集：强 ETag = `"<thumbCid>"`（内容身份）+ immutable + Last-Modified。 */
   private def thumbValidators(thumbCidValue: String, entry: NfObjEntry): List[Header.ToRaw] =
@@ -515,7 +695,7 @@ object NfFileRoutes:
     )
 
   /** `If-None-Match` 是否命中给定 ETag（`*` 也算）。 */
-  private def etagMatches(req: Request[IO], etag: String): Boolean =
+  private[gateway] def etagMatches(req: Request[IO], etag: String): Boolean =
     req.headers
       .get(org.typelevel.ci.CIString("If-None-Match"))
       .map(_.head.value)
@@ -618,7 +798,11 @@ object NfFileRoutes:
           val dot = name.lastIndexOf('.')
           if dot < 0 then None
           else MediaType.forExtension(name.substring(dot + 1).toLowerCase).map(mt => `Content-Type`(mt))
-        byName.orElse(contentTypeFor(dotted)).fold(base)(base.putHeaders(_))
+        // #5432: magic bytes win, then the URL name's extension, then the real path's.
+        magicContentTypeFor(dotted)
+          .orElse(byName)
+          .orElse(contentTypeFor(dotted))
+          .fold(base)(base.putHeaders(_))
       }
 
     end if
@@ -730,15 +914,42 @@ object NfFileRoutes:
                       IO.pure(Left(p, Json.obj("path" -> p.asJson, "reason" -> denied.reason.asJson)))
                   }
                 }
-                .map { results =>
+                .flatMap { results =>
                   val tickets = results.collect { case Right((p, j)) => p -> j }
                   val rejected = results.collect { case Left((_, j)) => j }
-                  Json.obj(
-                    "tickets" -> Json.obj(tickets*),
-                    "rejected" -> Json.arr(rejected*)
+                  // #5235 L: 被拒非空 ⇒ 一行 WARN（sessionId / 请求 paths 数 / tickets 数 /
+                  // 每条 rejected 的 path + reason；凭据类路径脱敏）。
+                  val rejectedDetails = rejected.map { j =>
+                    val p = j.hcursor.downField("path").as[String].getOrElse("")
+                    val r = j.hcursor.downField("reason").as[String].getOrElse("")
+                    ticketRejectedDetail(p, r)
+                  }
+                  val rejectedLog =
+                    if rejected.nonEmpty then
+                      logger.warn(
+                        s"nf-ticket rejected: sessionId=$sessionId paths=${paths.size} tickets=${tickets.size} " +
+                          s"rejected=${rejected.size} ${rejectedDetails.mkString("[", ", ", "]")}"
+                      )
+                    else IO.unit
+                  // #5235 L: 有票但 cid=null（大件/空件/不可读）的路径单独一行 INFO，
+                  // 与「被拒」分开（票已签发，仅缺内容寻址 cid）。
+                  val noCidPaths = tickets.collect {
+                    case (p, j) if j.hcursor.downField("cid").focus.exists(_.isNull) => logSafePath(p)
+                  }
+                  val noCidLog =
+                    if noCidPaths.nonEmpty then
+                      logger.info(
+                        s"nf-ticket ticket-without-cid: sessionId=$sessionId issued=${tickets.size} " +
+                          s"count=${noCidPaths.size} paths=${noCidPaths.mkString(",")}"
+                      )
+                    else IO.unit
+                  rejectedLog *> noCidLog *> Ok(
+                    Json.obj(
+                      "tickets" -> Json.obj(tickets*),
+                      "rejected" -> Json.arr(rejected*)
+                    )
                   )
                 }
-                .flatMap(Ok(_))
         }
     }
   }

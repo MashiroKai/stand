@@ -86,6 +86,14 @@ class RemoteAttachmentsSpec extends CatsEffectSuite:
   private def targetFor(workspace: Path): RemoteAttachments.Target =
     RemoteAttachments.Target(peerInfo, workspace.toString)
 
+  /**
+   * 附件落点目录（设备盘 / 座位树同构）：`<root>/<品牌目录>/attachments/<dispatchId>`。
+   * 品牌目录单源 = [[RemoteAttachments.DirSegments]]（2026-12-17 品牌统一批起 = `.stand`，
+   * 旧的 `.nebflow` 只是历史目录名——测试里不得再写死旧字面量）。
+   */
+  private def seatDir(root: Path, dispatchId: String): Path =
+    RemoteAttachments.DirSegments.foldLeft(root)((p, seg) => p.resolve(seg)).resolve(dispatchId)
+
   // ---------- 假对端 = 真接收端 ----------
 
   /**
@@ -176,11 +184,11 @@ class RemoteAttachmentsSpec extends CatsEffectSuite:
       .unsafeRunSync()
       .fold(e => fail(s"delivery refused: ${e.message}"), identity)
 
-    // 每件：落点 = <设备 workspace>/.nebflow/attachments/<id>/NN-<原名>，字节与原件逐件等值
+    // 每件：落点 = <设备 workspace>/<品牌目录 .stand>/attachments/<id>/NN-<原名>，字节与原件逐件等值
     delivered.entries.zip(List(notes, blob, png)).foreach { case (e, orig) =>
       val rc = Path.of(e.remoteCopy.getOrElse(fail(s"no device path for ${e.original}")))
       assert(
-        rc.startsWith(peerWs.resolve(".nebflow").resolve("attachments").resolve("t-ok")),
+        rc.startsWith(seatDir(peerWs, "t-ok")),
         s"device path must be inside the delegate's device seat: $rc"
       )
       assertEquals(expectSha(rc), expectSha(orig), s"device bytes differ from the original: $rc")
@@ -282,7 +290,7 @@ class RemoteAttachmentsSpec extends CatsEffectSuite:
     val plan = stagePlan(List(f), data, "t-ref")
     // 首块推之前，对端落点上冒出 10 字节**本次不认领**的既有字节 ⇒ 真接收端
     // `pathOwnedBy` fail-closed（FILE_EXISTS_REFUSING_APPEND，零写零删）
-    val landed = peerWs.resolve(".nebflow").resolve("attachments").resolve("t-ref").resolve("01-b.bin")
+    val landed = seatDir(peerWs, "t-ref").resolve("01-b.bin")
     val peer = new LoopbackPeer(
       beforePut = i =>
         if i == 0 then
@@ -327,7 +335,7 @@ class RemoteAttachmentsSpec extends CatsEffectSuite:
     assert(err.message.contains("1 of 2 file(s) had ALREADY landed"), err.message)
     assert(err.message.contains("Nothing was dispatched"), err.message)
     // 第一件确实已经在对端盘上（诚实计数不撒谎）
-    assert(os.list(os.Path(peerWs.resolve(".nebflow").resolve("attachments").resolve("t-int"))).nonEmpty)
+    assert(os.list(os.Path(seatDir(peerWs, "t-int"))).nonEmpty)
     rm(src, data, peerWs)
 
   test("④ digest mismatch (device recomputes different bytes) ⇒ digest code, never a silent success"):
@@ -425,7 +433,7 @@ class RemoteAttachmentsSpec extends CatsEffectSuite:
     val f = writeBytes(src, "g.bin", 4096)
     val plan = stagePlan(List(f), data, "t-par")
     // 落点上已有 32 字节（不是本次放的）⇒ 探针读到 32 ⇒ 本次不认领，显式失败、零写入
-    val landed = peerWs.resolve(".nebflow").resolve("attachments").resolve("t-par").resolve("01-g.bin")
+    val landed = seatDir(peerWs, "t-par").resolve("01-g.bin")
     Files.createDirectories(landed.getParent)
     Files.write(landed, Array.fill[Byte](32)(2))
     val peer = new LoopbackPeer()
@@ -451,11 +459,18 @@ class RemoteAttachmentsSpec extends CatsEffectSuite:
     val posix = RemoteAttachments
       .Target(peerInfo, "/Users/PC/Stand")
       .dirFor("task-7")
-    assertEquals(posix, "/Users/PC/Stand/.nebflow/attachments/task-7")
+    // 品牌目录段 = `.stand`（品牌统一批 2026-12-17 起项目隐藏目录统一为 `.stand`）
+    assertEquals(posix, "/Users/PC/Stand/.stand/attachments/task-7")
     val win = RemoteAttachments
       .Target(peerInfo, "C:\\Users\\PC\\Stand")
       .dirFor("task-7")
-    assertEquals(win, "C:\\Users\\PC\\Stand\\.nebflow\\attachments\\task-7")
+    assertEquals(win, "C:\\Users\\PC\\Stand\\.stand\\attachments\\task-7")
+    // 设备落点与本地座位树同构（单源段表）
+    assertEquals(
+      RemoteAttachments.DirSegments,
+      DelegateAttachments.SeatDirSegments,
+      "device landing segments must be the same single-source list as the local seat"
+    )
     // 落尾分隔符/首部分隔符都被归一（不许出现 `//` 或 `\/` 混拼）
     assertEquals(
       RemoteAttachments.joinPeerPath("/a/b/", List("x", "/y")),
@@ -463,7 +478,7 @@ class RemoteAttachmentsSpec extends CatsEffectSuite:
     )
     // dispatchId 里的分隔符被安全化（不许逃出目录）
     val sanitized = RemoteAttachments.Target(peerInfo, "/w").dirFor("../../etc/passwd")
-    assert(sanitized.startsWith("/w/.nebflow/attachments/"), sanitized)
+    assert(sanitized.startsWith("/w/.stand/attachments/"), sanitized)
     assert(!sanitized.contains("/etc/passwd"), s"dispatchId must not escape the landing dir: $sanitized")
 
   test("classify: each device-side failure face maps to its own reason code (nothing flattened)"):

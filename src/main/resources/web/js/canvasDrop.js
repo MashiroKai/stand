@@ -1,3 +1,4 @@
+import { EVENTS } from './events.js';
 // canvasDrop.js — drop / paste an OS file (Finder) into a Canvas editing pane
 // and insert a reference to it into the file being edited (canvasdrop batch,
 // 2026-09-11; extended for the R6 items, 2026-09-11).
@@ -411,7 +412,7 @@ async function handleFiles(pane, files, source) {
  *  `workspace-open-item` event explorer.js dispatches after a readFile (no
  *  second opener, no second tab registry). */
 function openAsTab(absPath, name, size) {
-  window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: {
+  window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, { detail: {
     id: `file:${absPath}`,
     title: name,
     itemType: 'image',
@@ -519,7 +520,8 @@ export function initCanvasDrop(contentEl, resolvePane, tabBarEl) {
   };
   const overCanvas = (e) => overRect(contentEl, e);
   const overTabBar = (e) => overRect(tabBarEl, e);
-  const inAskOverlay = (e) => !!uiBridge.isInsideAskDock?.(e.target, true) || (e.target instanceof Element && !!e.target.closest('.selection-dock'));
+  const inAskOverlay = (e) => !!uiBridge.isInsideAskDock?.(e.target, true)
+    || (e.target instanceof Element && !!e.target.closest('.selection-dock, .option-box'));
   /** Innermost pane under the cursor, falling back to the active tab's pane. */
   const paneAt = (e) => {
     const hit = e.target instanceof Element ? e.target.closest('.canvas-tab-pane') : null;

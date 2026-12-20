@@ -3,10 +3,11 @@ package nebflow.agent
 
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.Json
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import nebflow.actor.*
 import nebflow.core.*
+import nebflow.core.tools.FinishTool
 import nebflow.shared.given
 import nebflow.shared.{NebflowLogger, *}
 
@@ -38,67 +39,6 @@ private[agent] object AgentFinishTurn:
       case (Some(t), false) => Right(List(ContentBlock.Thinking(t, thinkingSignature), ContentBlock.Text(text)))
   import nebflow.agent.AgentActor.*
 
-  private def routeChildProgress(
-    agentDef: AgentDef,
-    resources: SharedResources,
-    parentRef: Option[ActorRef[AgentCommand]],
-    state: AgentState,
-    text: String
-  ): IO[Unit] =
-    (state.sessionId, state.execution.childReportSlot) match
-      case (Some(sid), Some(slot)) =>
-        val journal = ChildReportJournal.open((nebflow.shared.PathUtil.dataRoot / "child-report-journal").toNIO, sid)
-        ChildReport.body(text, continues = true) match
-          case None => IO.blocking(journal.closeNoReportIfOpen(slot)).void
-          case Some(body) =>
-            // 身份 = journal 里**已持久预留**的那个 id（write-ahead）——重派同一
-            // 逻辑槽复用它，父端按既有 DeliveredReceiptLedger 折叠去重，绝不因
-            // 轮次/时间戳变化冒出第二条同正文进度。单一构造点见 [[ChildReport.event]]。
-            IO.blocking(journal.prepareReport(slot, body)).flatMap { identity =>
-              val event = ChildReport.event(identity, body, agentDef.name)
-              def findParent(attempt: Int): IO[Option[String]] =
-                (sessionIdOfRef(resources, parentRef), resources.agentRegistry.get)
-                  .mapN { (byRef, registry) =>
-                    byRef.orElse(registry.get(sid).flatMap(r => Option(r.parentSessionId).filter(_.nonEmpty)))
-                  }
-                  .flatMap {
-                    case found @ Some(_) => IO.pure(found)
-                    case None if attempt < 5 =>
-                      IO.sleep(scala.concurrent.duration.DurationInt(1 << (attempt - 1)).seconds) *> findParent(
-                        attempt + 1
-                      )
-                    case None => IO.pure(None)
-                  }
-              findParent(1).flatMap {
-                case None =>
-                  val note =
-                    s"Child report parked: parent identity unavailable (slot $slot); retry on supervisor recovery."
-                  IO.blocking(journal.park(slot)) *>
-                    resources.subAgentTaskStore.findByTaskId(sid).flatMap {
-                      case Some(row) if row.runId.nonEmpty =>
-                        resources.subAgentTaskStore
-                          .updateRun(row.parentSessionId, sid, row.runId.get, diagnostic = Some(note))
-                          .void
-                      case Some(row) => resources.subAgentTaskStore.setDiagnostic(row.parentSessionId, sid, Some(note))
-                      case None => IO.unit
-                    } *> nebflow.shared.NebflowLogger
-                      .forName("nebflow.agent")
-                      .warn(
-                        s"[child-report-parked] session=$sid slot=$slot parent identity unavailable after 5 attempts"
-                      )
-                case Some(parentSid) =>
-                  MailboxProducer
-                    .deliver(resources, parentSid, event, identity, "child-report", producer = "child-report")
-                    .flatMap {
-                      case nebflow.core.mail.SessionMailbox.MailResult.Failed(cause) =>
-                        IO.raiseError(new IllegalStateException(s"child-report delivery failed: $cause"))
-                      case _ => IO.blocking(journal.markFlushed(slot))
-                    }
-              }
-            }
-        end match
-      case _ => IO.unit
-
   // ============================================================
   // LlmComplete branch selector
   // ============================================================
@@ -113,10 +53,60 @@ private[agent] object AgentFinishTurn:
     result: ConsumeResult,
     pending: List[AgentCommand]
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    // 执行面判据（design §1 单点谓词）：本会话是否把结果交给监督者而不是人。
+    // 一次求值供本方法的回合边界分支使用（与工具面 `buildAllowedToolSet` 的追加
+    // 判据同一份实现）。Temp / ask 身份从 session store / 会话前缀解析——#5138：
+    // 昔此处漏传 tempSession/askSession，MailTool 冷激活的 temp 会话（depth=1 +
+    // parentRef）被误判为执行面，收到「Call Finish now」提醒而工具面没有 Finish。
+    (state.sessionId match
+      case Some(sid) => resources.sessionStore.getSessionMeta(sid).handleError(_ => None)
+      case None => IO.pure(None)
+    ).map { metaOpt =>
+      val isExecutorTurnFace = FinishPolicy.isExecutorSession(
+        Some(agentDef),
+        depth,
+        parentRef,
+        state.sessionId,
+        tempSession = BotIdentityResolver.isTempSessionMeta(metaOpt),
+        askSession = nebflow.core.ask.AskSessions.isAskSession(state.sessionId),
+        botSession = BotIdentityResolver.isBotSession(metaOpt)
+      )
+      isExecutorTurnFace
+    }.flatMap { isExecutorTurnFace =>
+      handleLlmCompleteBranchWithFace(
+        agentDef,
+        resources,
+        depth,
+        parentRef,
+        state,
+        replyTo,
+        result,
+        pending,
+        isExecutorTurnFace
+      )
+    }
+
+  private def handleLlmCompleteBranchWithFace(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    replyTo: Option[ActorRef[AgentEvent]],
+    result: ConsumeResult,
+    pending: List[AgentCommand],
+    isExecutorTurnFace: Boolean
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
     // ── pi-logic 接线点 5（轮 A 织入）：六分支分类（classifyLlmComplete 只读镜像下方
     //     ladder 条件——分类结果仅入事件载荷，不参与路由）+ 非工具分支的 TurnEnded
     //     审计行。工具分支（tool-batch）的轮收束在 ToolsComplete（接线点 6）——影子
     //     事件序随主链真实序（决策先于批，pilogic 循环序批先于决策——映射差异 D-A 记录）。──
+    // 保护执行面没有第 2 层提醒通道（design §4「protected / external executors have no
+    // reminder path ⇒ they go straight to layer 3」；见 handleExecutorTextEnding 类注）。
+    // 其纯文本收尾直接落 finishTurnBody 的 protected 终态分支，不数提醒、不再开模型轮
+    // （重新走 pipeLlmCall 会因 ModelDecided 后 phase != active 抛 execution-not-active）。
+    // thinking-only 空烧轮不算纯文本收尾（作者裁定 2026-12-15 14:35），沿下方旧续跑路径。
+    val isProtectedExecution = state.sessionId.exists(resources.protectedExecutions.contains)
     val piBranch = PiLoopWiring.classifyLlmComplete(state, result)
     if piBranch != "tool-batch" then
       PiLoopWiring
@@ -152,22 +142,49 @@ private[agent] object AgentFinishTurn:
     else if state.askMode.isDefined && result.toolCalls.isEmpty then
       handleAskComplete(agentDef, resources, depth, parentRef, state, result.text, result.model)
     else if result.toolCalls.nonEmpty then
-      routeChildProgress(agentDef, resources, parentRef, state, result.text) *>
-        pipeToolExecutions(agentDef, resources, depth, parentRef, state.withEmptyResponseRetries(0), result, replyTo)
+      pipeToolExecutions(agentDef, resources, depth, parentRef, state.withEmptyResponseRetries(0), result, replyTo)
+    else if result.text.nonEmpty && isProtectedExecution then
+      // 保护执行面：无提醒腿，直接走 finishTurnBody 的 protected 分支（design §4）。
+      finishTurn(
+        agentDef,
+        resources,
+        depth,
+        parentRef,
+        state.withEmptyResponseRetries(0),
+        replyTo,
+        result.text,
+        result.thinking,
+        result.thinkingSignature,
+        textAlreadyStreamed = true,
+        result.model
+      )
+    else if result.text.nonEmpty && isExecutorTurnFace && !isProtectedExecution then
+      // 执行面回合边界规则（design §4 layer 2；作者裁定 2026-12-14 21:24/21:36：只约束
+      // 执行面）。只认**纯文本收尾**：thinking-only 空烧轮不算纯文本，沿下方旧续跑路径
+      // （作者裁定 2026-12-15 14:35：空烧轮不得提前结算、不得丢 completionTargets）。
+      // root / bot / temp / ask 走下方逐字未动的旧分支（结束回合等唤醒）。
+      handleExecutorTextEnding(agentDef, resources, depth, parentRef, state, replyTo, result)
+    else if PiLoopWiring.isThinkingOnlyOutputLimit(result) then
+      // #5431（思考空烧）：正文空 + 无工具调用 + 输出上限（max_tokens/length）不再按
+      // 「thinking 非空即 text-finish」自然收尾。
+      // 提交 B：每轮最多自动续跑一次（追加「直接给正文、不要再展开思考」指令后重发）；
+      // 续跑仍空烧（或本轮已续跑过）则走 handleEmptyResponse 的既有 isMaxTokens 链
+      // （记 max-tokens、推 maxTokens 可见提示、以 MaxTokensStubText 收尾）。
+      // 注意：pendingCompaction 与 askMode 的既有分支在此之上先行拦截，不改变其语义。
+      handleThinkingBurnOutputLimit(agentDef, resources, depth, parentRef, state, replyTo, result)
     else if result.text.nonEmpty || result.thinking.nonEmpty then
       // Mail check: team members must call Mail before finishing.
       // After MaxMailReminders retries, give up and finishTurn (avoid infinite loop).
       if state.expectsMail && !state.mailUsedThisTurn && state.mailReminders < MaxMailReminders then
-        routeChildProgress(agentDef, resources, parentRef, state, result.text) *>
-          handleMissingMail(
-            agentDef,
-            resources,
-            depth,
-            parentRef,
-            state.copy(execution = state.execution.copy(childReportSlot = None)),
-            replyTo,
-            result
-          )
+        handleMissingMail(
+          agentDef,
+          resources,
+          depth,
+          parentRef,
+          state,
+          replyTo,
+          result
+        )
       else
         if state.expectsMail && !state.mailUsedThisTurn then
           logAgentEvent(
@@ -178,15 +195,7 @@ private[agent] object AgentFinishTurn:
             "mail-give-up",
             s"agent finished without Mail after $MaxMailReminders reminders"
           )
-        val closeSlot = (state.sessionId, state.execution.childReportSlot) match
-          case (Some(sid), Some(slot)) =>
-            IO.blocking(
-              ChildReportJournal
-                .open((nebflow.shared.PathUtil.dataRoot / "child-report-journal").toNIO, sid)
-                .closeNoReportIfOpen(slot)
-            )
-          case _ => IO.unit
-        closeSlot *> finishTurn(
+        finishTurn(
           agentDef,
           resources,
           depth,
@@ -201,7 +210,267 @@ private[agent] object AgentFinishTurn:
         )
     else handleEmptyResponse(agentDef, resources, depth, parentRef, state, replyTo, result)
     end if
-  end handleLlmCompleteBranch
+  end handleLlmCompleteBranchWithFace
+
+  /**
+   * #5431 提交 B：纯思考空烧到输出上限的一次性自动续跑。
+   *   - 本轮尚未续跑 ⇒ 追加「直接给正文、不要再展开思考」的续跑指令并重新请求（最多一次）；
+   *   - 本轮已续跑过 ⇒ 交 handleEmptyResponse 的 isMaxTokens 链收尾并给可见提示。
+   * 每轮最多一次，不许形成循环（计数在回合收尾经 ExecutionContext.idle 归零）。
+   */
+  private def handleThinkingBurnOutputLimit(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    replyTo: Option[ActorRef[AgentEvent]],
+    result: ConsumeResult
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    val isProtectedExecution = state.sessionId.exists(resources.protectedExecutions.contains)
+    if !isProtectedExecution && state.thinkingBurnRetries < 1 then
+      val retryState = state
+        .withThinkingBurnRetries(state.thinkingBurnRetries + 1)
+        .withMessages(
+          state.messages ++ List(
+            Message(
+              MessageRole.Assistant,
+              assistantContentOf(result.thinking, result.thinkingSignature, result.text)
+            ),
+            Message(MessageRole.User, Left(Defaults.ThinkingBurnContinueReminder))
+          )
+        )
+      logAgentEvent(
+        agentDef,
+        depth,
+        state.sessionId,
+        state.sessionName,
+        "thinking-burn-continue",
+        s"attempt=${state.thinkingBurnRetries + 1}/1 stopReason=${result.stopReason.getOrElse("")} " +
+          s"thinking=${result.thinking.map(_.length).getOrElse(0)} msgs=${state.messages.size}"
+      )
+      pipeLlmCall(agentDef, resources, depth, parentRef, retryState, replyTo)
+    else
+      logAgentEvent(
+        agentDef,
+        depth,
+        state.sessionId,
+        state.sessionName,
+        "thinking-burn-continue-exhausted",
+        s"stopReason=${result.stopReason.getOrElse("")} thinking=${result.thinking.map(_.length).getOrElse(0)}"
+      )
+      handleEmptyResponse(agentDef, resources, depth, parentRef, state, replyTo, result)
+  end handleThinkingBurnOutputLimit
+
+  // ============================================================
+  // Executor turn boundary + Finish
+  // ============================================================
+
+  /** `[no-finish]` annotation text (one constant: spec AF-SCN-007 + the payload builder). */
+  private[agent] val NoFinishAnnotation: String =
+    "[no-finish] this turn ended with plain text and no `Finish` call — accepted as done after the bounded reminder"
+
+  /**
+   * 执行面的纯文本回合边界（design §4 layer 2，author ruling 2026-12-14 21:24/21:36）。
+   *
+   * 三态（层 1 是模型自己的 bgwait；层 3 是既有的 `nebflow.bgGate.completionHold`）：
+   *   - **有后台任务在飞** ⇒ 回合**不被接受**：注入一条点名任务数量 + bgwait 原语的
+   *     提醒并续轮（一次模型调用），最多 [[FinishPolicy.MaxInFlightReminders]] 次；
+   *     提醒用完 ⇒ 照常收尾，由既有完成门 hold 住父会话（绝不给假完成）。
+   *   - **没有活在飞、也没调 Finish** ⇒ 一条「call Finish」提醒，最多
+   *     [[FinishPolicy.MaxFinishReminders]] 次；用完 ⇒ 按 `done` 接受，正文即 summary，
+   *     载荷带 [[NoFinishAnnotation]]（任务绝不因为少一次调用而挂住）。
+   *   - 保护型／外部执行器没有提醒通道 ⇒ 直接落层 3（在本方法里体现为「不去数提醒」：
+   *     保护执行面走 finishTurnBody 的 protected 分支，不经此方法的提醒腿）。
+   *
+   * 只约束执行面：root / bot / temp / ask 不进入本方法（ladder 的判据在外层）。
+   */
+  private def handleExecutorTextEnding(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    replyTo: Option[ActorRef[AgentEvent]],
+    result: ConsumeResult
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    FinishTool.inFlightCount(state.sessionId).flatMap { inFlight =>
+      // 分支表在 [[FinishPolicy.textEnding]] 单点（同一张表被 spec 逐行钉住）——
+      // 这里只做各分支的动作，不再自带一份 if 阶梯。
+      def remind(reminder: String, next: AgentState, event: String, detail: String): IO[Behavior[AgentCommand]] =
+        IO(logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, event, detail)) *>
+          pipeLlmCall(
+            agentDef,
+            resources,
+            depth,
+            parentRef,
+            next.withMessages(
+              next.messages ++ List(
+                Message(
+                  MessageRole.Assistant,
+                  assistantContentOf(result.thinking, result.thinkingSignature, result.text)
+                ),
+                Message(MessageRole.User, Left(s"<system-reminder>\n$reminder\n</system-reminder>"))
+              )
+            ),
+            replyTo
+          )
+      FinishPolicy.textEnding(inFlight, state.execution.inFlightReminders, state.execution.finishReminders) match
+        case FinishPolicy.TextEnding.InFlightReminder(jobs, attempt) =>
+          remind(
+            s"$jobs background job(s) in flight — do NOT end the turn. Wait for them inside this turn: call Bash " +
+              s"with `background_job_id` + `timeout` (bgwait; bounded, the job is never killed — call again on timeout). " +
+              s"When they have finished, end with `Finish`. (reminder $attempt/${FinishPolicy.MaxInFlightReminders})",
+            state.withInFlightReminders(attempt),
+            "executor-inflight-reminder",
+            s"jobs=$jobs attempt=$attempt/${FinishPolicy.MaxInFlightReminders} textLen=${result.text.length}"
+          )
+        case FinishPolicy.TextEnding.FinishReminder(attempt) =>
+          if state.execution.owedCompletion.nonEmpty then
+            // #3372 续跑注入轮（finishTurnCont 的 boundaryEvents / immediateInput /
+            // mailQueue 三腿把 completionTargets 寄存在 owedCompletion 上）：本轮是
+            // 原续跑路径的一跳，不是新的回合边界——沿旧 finishTurn 收口，不再开一条
+            // 「call Finish」提醒轮，完成目标随 finishTurnCont 照常结算一次。空烧轮
+            // 自己（thinking-only）也不进这里：ladder 只看纯文本 text（作者 2026-12-15
+            // 14:35 裁定 c2）。
+            finishTurn(
+              agentDef,
+              resources,
+              depth,
+              parentRef,
+              state.withEmptyResponseRetries(0),
+              replyTo,
+              result.text,
+              result.thinking,
+              result.thinkingSignature,
+              textAlreadyStreamed = true,
+              result.model
+            )
+          else
+            remind(
+              "Call `Finish` now — status (`done` or `waiting`), the deliverable in `summary`, and `artifacts` / " +
+                "`verification` / `issues` where they apply. The call is the result and it ends the turn. " +
+                s"(reminder $attempt/${FinishPolicy.MaxFinishReminders})",
+              state.withFinishReminders(attempt),
+              "executor-finish-reminder",
+              s"attempt=$attempt/${FinishPolicy.MaxFinishReminders} textLen=${result.text.length}"
+            )
+        case FinishPolicy.TextEnding.InFlightExhausted(jobs) =>
+          // 提醒用完、活还在飞 ⇒ 照常收尾；父会话由既有完成门 hold（layer 3），
+          // 任务集清空后唤醒本会话再 Finish。这里不再提醒（有界）。
+          IO(
+            logAgentEvent(
+              agentDef,
+              depth,
+              state.sessionId,
+              state.sessionName,
+              "executor-inflight-reminders-exhausted",
+              s"jobs=$jobs reminders=${state.execution.inFlightReminders} — falling back to the completion hold"
+            )
+          ) *> finishTurn(
+            agentDef,
+            resources,
+            depth,
+            parentRef,
+            state.withEmptyResponseRetries(0),
+            replyTo,
+            result.text,
+            result.thinking,
+            result.thinkingSignature,
+            textAlreadyStreamed = true,
+            result.model
+          )
+        case FinishPolicy.TextEnding.AcceptAsDone =>
+          // 没活、提醒用完 ⇒ 按 done 接受（summary = 正文，载荷带 [no-finish] 注记），
+          // 不再开模型轮。
+          IO(
+            logAgentEvent(
+              agentDef,
+              depth,
+              state.sessionId,
+              state.sessionName,
+              "executor-finish-reminders-exhausted",
+              s"accepting the plain-text ending as done with $NoFinishAnnotation"
+            )
+          ) *> acceptTextAsDone(agentDef, resources, depth, parentRef, state, replyTo, result)
+    }
+
+  /** 无提醒通道 / 提醒用完的纯文本收尾：`done` + summary = 正文 + `[no-finish]` 注记。 */
+  private def acceptTextAsDone(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    replyTo: Option[ActorRef[AgentEvent]],
+    result: ConsumeResult
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    val payload = nebflow.shared.FinishPayload(
+      status = nebflow.shared.FinishPayload.Done,
+      summary = result.text.trim,
+      issues = List(NoFinishAnnotation)
+    )
+    finishTurnBody(
+      agentDef,
+      resources,
+      depth,
+      parentRef,
+      state.withEmptyResponseRetries(0),
+      replyTo,
+      result.text,
+      result.thinking,
+      result.thinkingSignature,
+      textAlreadyStreamed = true,
+      result.model,
+      finish = Some(payload)
+    )
+
+  /**
+   * `Finish` 工具的终态收口（design §2 mechanics 3/4）：`ToolsComplete` 边界拦到
+   * `ToolResult.finish` 后走这里，**不再** `pipeLlmCall`。
+   *
+   * 语义：`turnFinal` = 携带 `Finish` tool_use 的那条 Assistant 消息（批边界已追加，
+   * 与 `tool_result("accepted")` 成对——provider 兼容与之后 Mail 唤醒的历史都完整）；
+   * `Done(finalText = summary)`；`Completed(finish = …)` 发给同一组 settle target；
+   * 然后回空闲。正文（`summary`）**不回给模型**：本回合没有下一次模型调用。
+   */
+  private[agent] def finishViaTool(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    replyTo: Option[ActorRef[AgentEvent]],
+    payload: nebflow.shared.FinishPayload,
+    turnFinal: Message,
+    thinking: Option[String],
+    model: Option[String]
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    IO(
+      logAgentEvent(
+        agentDef,
+        depth,
+        state.sessionId,
+        state.sessionName,
+        "finish-tool",
+        s"status=${payload.status} summaryLen=${payload.summary.length} artifacts=${payload.artifacts.size} " +
+          s"issues=${payload.issues.size} verification=${payload.verification.map(_.length).getOrElse(0)}"
+      )
+    ) *> finishTurnBody(
+      agentDef,
+      resources,
+      depth,
+      parentRef,
+      state,
+      replyTo,
+      text = payload.summary,
+      thinking = thinking,
+      thinkingSignature = None,
+      textAlreadyStreamed = true,
+      model = model,
+      finish = Some(payload),
+      turnFinalOverride = Some(turnFinal)
+    )
 
   // ============================================================
   // Finish turn
@@ -257,7 +526,9 @@ private[agent] object AgentFinishTurn:
     thinking: Option[String],
     thinkingSignature: Option[String],
     textAlreadyStreamed: Boolean,
-    model: Option[String]
+    model: Option[String],
+    finish: Option[nebflow.shared.FinishPayload] = None,
+    turnFinalOverride: Option[Message] = None
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
     // ── Zombie-compaction guard ──
     // A pending CompactionJob must never survive into idle: the next normal
@@ -311,6 +582,26 @@ private[agent] object AgentFinishTurn:
         s"model=${model.getOrElse("-")} thinking=${thinking.map(_.length).getOrElse(0)} msgs=${state.messages.size}"
       )
     val isSubagent = parentRef.isDefined
+    // #5431（提交 C）：空轮可见反馈——任何原因走到这里且正文为空（无工具调用的轮次收尾）
+    // 都不许静默：复用既有 maxTokens 提示卡通道（同一 .row.error 卡与 clearBusyFor），
+    // 附带具体文案；子代理会话走监督者空轮判据，不发用户面帧。
+    val emptyTurnNoticeIO =
+      if text.isEmpty && !isSubagent then
+        state.sessionId.fold(IO.unit) { sid =>
+          ctx.forkTurn(
+            state
+              .wsSend(
+                Json.obj(
+                  "type" -> "maxTokens".asJson,
+                  "sessionId" -> sid.asJson,
+                  "code" -> Defaults.EmptyTurnNoticeCode.asJson,
+                  "message" -> Defaults.EmptyTurnNoticeText.asJson
+                )
+              )
+              .handleErrorWith(_ => IO.unit)
+          )
+        }
+      else IO.unit
     val sendText = !textAlreadyStreamed && text.nonEmpty
     val assistantContent = assistantContentOf(thinking, thinkingSignature, text)
     // #3372 二次返修（2026-11-29，completion-turn-boundary 批）：本回合的**权威终稿**
@@ -318,8 +609,12 @@ private[agent] object AgentFinishTurn:
     // 的 Assistant，同样是终稿事实）。它随 AgentEvent.Completed.turnFinal 与两债面
     // （CompletionDebtStore / recordManagedCompletionDebt）显式携带，监督者判据
     // 不再按 role/source 反推轮次（勿造平行轮次系统的最窄兼容载体）。
-    val turnFinalMessage = Message(MessageRole.Assistant, assistantContent)
-    val newMessages = normalizedState.messages :+ turnFinalMessage
+    val turnFinalMessage = turnFinalOverride.getOrElse(Message(MessageRole.Assistant, assistantContent))
+    // Finish 腿（design §2）：终稿 = 携带 `Finish` tool_use 的那条 Assistant 消息，
+    // 批边界已经把它连同 `tool_result("accepted")` 对一起追加进 state.messages ⇒
+    // 这里**不再**追加（重复追加 = 同一回合两条终稿）。
+    val newMessages =
+      if turnFinalOverride.isDefined then normalizedState.messages else normalizedState.messages :+ turnFinalMessage
     val sendTextIO =
       if sendText then
         emitStream(state.wsSend, AgentStreamEvent.TextDelta(text), isSubagent = isSubagent, state.sessionId)
@@ -344,9 +639,18 @@ private[agent] object AgentFinishTurn:
         chainLossOpt <- resources.subAgentTaskStore.readChainLoss(sid)
         chainLossNote = chainLossOpt.fold("")(SubAgentTaskStore.formatChainLossReceipt)
         receiptPrefix = DelegateExecutionReceipt.formatPrefix(newMessages, normalizedState.session.sessionDevice)
-        payload = receiptPrefix +
-          (if hasText then s"\"${task.description}\":\n$trimmed"
-           else s"\"${task.description}\" (no text output)") + diagnostic + chainLossNote
+        // A7（design §2 mechanics 6）：`Finish` 腿的正文 = 收据前缀 + summary（+ 既有的
+        // 诊断 / 链损失注记），`metadata.finish` 带结构化载荷给卡片面——两种形态
+        // 同源同刻，`[Execution Receipt: …]` 的如实转述护栏逐字未动。
+        textForPayload = finish.map(_.summary.trim).filter(_.nonEmpty).getOrElse(text.trim)
+        payload = protectedPayload(
+          receiptPrefix,
+          task.description,
+          textForPayload,
+          hasText = hasText || finish.isDefined,
+          diagnostic,
+          chainLossNote
+        )
         baseMeta = Json.obj(
           "description" -> task.description.asJson,
           "agentName" -> task.agentName.asJson,
@@ -355,7 +659,7 @@ private[agent] object AgentFinishTurn:
           "completionMessages" -> newMessages.asJson,
           "completionGeneration" -> handle.admission.executionId.asJson
         )
-        envelopeMeta = chainLossOpt.fold(baseMeta)(cl => baseMeta.mapObject(_.add("chainLoss", cl.asJson)))
+        envelopeMeta = terminalMeta(baseMeta, finish, chainLossOpt)
         envelope = Json.obj(
           "source" -> "delegate".asJson,
           "eventType" -> "completed".asJson,
@@ -368,11 +672,16 @@ private[agent] object AgentFinishTurn:
         resultRef <- ProtectedAgentExecution.installTerminal(handle, runner, envelope)
         projected <- runner.projectTerminal(resources.subAgentTaskStore, resultRef)
         _ <- IO.fromEither(projected.left.map(new IllegalStateException(_)))
+        _ <- emptyTurnNoticeIO
         _ <- compactionCleanup
         _ <- sendTextIO
         _ <- emitStreamIO(
           state.wsSend,
-          AgentStreamEvent.Done(model.orElse(state.lastModel), finalText = Option(text).map(_.trim).filter(_.nonEmpty)),
+          AgentStreamEvent.Done(
+            model.orElse(state.lastModel),
+            finalText =
+              Option(text).map(_.trim).filter(_.nonEmpty).orElse(finish.map(_.summary.trim).filter(_.nonEmpty))
+          ),
           isSubagent = isSubagent,
           state.sessionId
         )
@@ -381,11 +690,12 @@ private[agent] object AgentFinishTurn:
           state.sessionId,
           (replyTo.toList ++ state.execution.owedCompletion).distinct
         )
-        _ <- targets.traverse_(_ ! AgentEvent.Completed(sid, newMessages, turnFinal = Some(turnFinalMessage)))
+        _ <- targets.traverse_(_ ! AgentEvent.Completed(sid, newMessages, Some(turnFinalMessage), finish))
       yield idle(agentDef, resources, depth, parentRef, normalizedState.withMessages(newMessages))
       end for
     else
       for
+        _ <- emptyTurnNoticeIO
         _ <- compactionCleanup
         _ <- sendTextIO
         result <- finishTurnCont(
@@ -402,12 +712,42 @@ private[agent] object AgentFinishTurn:
           thinking,
           thinkingSignature,
           textAlreadyStreamed,
-          isSubagent
+          isSubagent,
+          finish
         )
       yield result
     end if
 
   end finishTurnBody
+
+  /**
+   * A7（design §2 mechanics 6）：保护执行面的父载荷**逐字保留**旧形态——收据前缀 +
+   * `"<description>":\n<summary>` + 诊断 + 链损失注记。`Finish` 腿只换正文来源
+   * （结构化 `summary` 优先）与「有正文」的判据（结构化载荷本身就是正文，空文本
+   * 不再落 `(no text output)`）。单点纯函数：两条形态都由这里拼，spec 直接钉。
+   */
+  private[agent] def protectedPayload(
+    receiptPrefix: String,
+    description: String,
+    textForPayload: String,
+    hasText: Boolean,
+    diagnostic: String,
+    chainLossNote: String
+  ): String =
+    receiptPrefix +
+      (if hasText then s"\"$description\":\n$textForPayload" else s"\"$description\" (no text output)") +
+      diagnostic + chainLossNote
+
+  /** A7：信封 metadata——`finish` 载荷与链损失注记各占一个键，其余既有字段逐字不动。 */
+  private[agent] def terminalMeta(
+    baseMeta: Json,
+    finish: Option[nebflow.shared.FinishPayload],
+    chainLoss: Option[nebflow.shared.ChainLossSummary]
+  ): Json =
+    val obj = baseMeta.asObject.getOrElse(JsonObject.empty)
+    val withFinish = finish.fold(obj)(p => obj.add("finish", p.toJson))
+    val withLoss = chainLoss.fold(withFinish)(cl => withFinish.add("chainLoss", cl.asJson))
+    Json.fromJsonObject(withLoss)
 
   /**
    * 完成信号目标兜底（**dispatcher 终态批 2026-11-05** · 作者报障「dispatcher 模式
@@ -423,8 +763,8 @@ private[agent] object AgentFinishTurn:
    *     该回合的 replyTo = None；
    *   - 上一回合收尾时 `owedCompletion` 已清（`owedAfter = if subagentsInFlight then
    *     含 else Nil`）⇒ 债也为空。两者皆空 ⇒ `completionTargets.traverse_` 是零次发信。
-   * ⇒ BackoffSupervisor 收不到 `AgentEvent.Completed`，`DelegateTerminal.onCompleted`
-   * （终态判据本体）从不运行：不判词、不停靠、不提醒、不投父——会话就这么挂在 Idle，
+   * ⇒ BackoffSupervisor 收不到 `AgentEvent.Completed`，终态清理与父回执均不运行：
+   * 会话挂在 Idle，
    * 每次 base-moved 再唤醒一轮，永不收敛（实测 `delegate-nebflow-b657f259` 15:18/15:25/
    * 15:30 三个回合收尾后 `terminal-verdict` 零行）。
    *
@@ -457,7 +797,7 @@ private[agent] object AgentFinishTurn:
           .map(reg => pickSettleTargets(existing, reg.get(sid).flatMap(_.supervisorRef)))
           .handleErrorWith(e =>
             NebflowLogger
-              .forName("nebflow.agent")
+              .forName("stand.agent")
               .warn(s"settle-target lookup failed for $sid (failing soft to the existing targets): ${e.getMessage}")
               .as(existing)
           )
@@ -483,7 +823,14 @@ private[agent] object AgentFinishTurn:
     // burst at finish (error paths: compaction failed / context exceeded /
     // max tokens). Logged verbatim as textStreamed — do NOT invert.
     textStreamed: Boolean,
-    isSubagent: Boolean
+    isSubagent: Boolean,
+    /**
+     * retire-report-block PR A（design §2）：`Finish` 工具的终态载荷。Some ⇒ 本回合
+     * **终结**：不 drain 事件 / 邮箱 / 排队输入、不续轮，直接走 returnToIdle（Done +
+     * 存盘 + Completed(finish) + 回空闲）。排队件留在队里等下一次唤醒（`Finish(done)`
+     * 的会话由监督者收口，`waiting` 由 Mail 唤醒）。
+     */
+    finish: Option[nebflow.shared.FinishPayload] = None
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
     logAgentEvent(
       agentDef,
@@ -551,7 +898,7 @@ private[agent] object AgentFinishTurn:
               }
               .handleErrorWith(e =>
                 NebflowLogger
-                  .forName("nebflow.agent")
+                  .forName("stand.agent")
                   .warn(
                     s"completion debt persistence failed for ${state.sessionId.getOrElse("-")} — the completion signal still delivers (${e.getMessage})"
                   )
@@ -559,10 +906,10 @@ private[agent] object AgentFinishTurn:
             persistDebt *> targets.traverse_ { target =>
               // turnFinal 随信号同行（#3372 二次返修）：监督者判据的权威输出边界，
               // 生产者事实、零反推。
-              (target ! AgentEvent.Completed(state.sessionId.getOrElse(""), msgs, turnFinal))
+              (target ! AgentEvent.Completed(state.sessionId.getOrElse(""), msgs, turnFinal, finish))
                 .handleErrorWith(e =>
                   NebflowLogger
-                    .forName("nebflow.agent")
+                    .forName("stand.agent")
                     .warn(
                       s"completion signal to the supervisor failed (${state.sessionId.getOrElse("-")}): ${e.getMessage}"
                     )
@@ -618,7 +965,10 @@ private[agent] object AgentFinishTurn:
         // consumer, so session-level `done` payloads stay byte-identical.
         // Empty text stays None so the bridge keeps its "no final text"
         // diagnosis instead of completing on an empty string.
-        finalText = if isSubagent then Option(text).map(_.trim).filter(_.nonEmpty) else None
+        finalText =
+          if isSubagent || finish.isDefined then
+            Option(text).map(_.trim).filter(_.nonEmpty).orElse(finish.map(_.summary.trim).filter(_.nonEmpty))
+          else None
       )
       val emitDoneIO =
         if isSubagent then
@@ -626,13 +976,13 @@ private[agent] object AgentFinishTurn:
           emitStreamIO(state.wsSend, doneEvent, isSubagent = true, state.sessionId)
             .handleErrorWith(e =>
               // 2026-09-10 死日志修复：去掉外层 IO(...)（内层日志永不执行）。
-              NebflowLogger.forName("nebflow.agent").warn(s"finishTurn: emitDone (sync) failed: ${e.getMessage}").void
+              NebflowLogger.forName("stand.agent").warn(s"finishTurn: emitDone (sync) failed: ${e.getMessage}").void
             )
         else
           state.sessionId.fold(IO.unit) { sid =>
             val doneJson = doneEvent.toJson(ctx.self.path.name, false, state.sessionId)
             NebflowLogger
-              .forName("nebflow.agent")
+              .forName("stand.agent")
               .info(s"finishTurn: sending Done sessionId=$sid jsonLen=${doneJson.noSpaces.length}")
             ctx.forkTurn(
               (state
@@ -640,14 +990,14 @@ private[agent] object AgentFinishTurn:
                 .handleErrorWith(e =>
                   // 2026-09-10 死日志修复：去掉外层 IO(...)。
                   NebflowLogger
-                    .forName("nebflow.agent")
+                    .forName("stand.agent")
                     .warn(s"finishTurn: Done event delivery failed: ${e.getMessage}")
                 ) *>
                 emitSessionBusy(state.wsSend, sid, busy = false))
                 .handleErrorWith(e =>
                   // 2026-09-10 死日志修复：去掉外层 IO(...)。
                   NebflowLogger
-                    .forName("nebflow.agent")
+                    .forName("stand.agent")
                     .warn(s"finishTurn: Done+sessionBusy chain failed: ${e.getMessage}")
                 )
             )
@@ -663,7 +1013,7 @@ private[agent] object AgentFinishTurn:
                 (resources.sessionStore.saveMessagesForSession(sid, newMessages) *>
                   resources.sessionStore.flushIndex)
                   .handleErrorWith(e =>
-                    NebflowLogger.forName("nebflow.agent").warn(s"Save/flush session failed: ${e.getMessage}")
+                    NebflowLogger.forName("stand.agent").warn(s"Save/flush session failed: ${e.getMessage}")
                   )
               )
             )
@@ -777,8 +1127,9 @@ private[agent] object AgentFinishTurn:
               MailboxDrain
                 .injectIdleTurn(agentDef, resources, depth, parentRef, updatedState, mailboxIdleTaken)
                 .flatMap {
-                  case Some(b) => IO.pure(b) // pi-logic：注入轮续 run（同 loopTurnKey）——不发 RunEnded
-                  case None =>
+                  case MailboxDrain.IdleInjection.Woken(b) =>
+                    IO.pure(b) // pi-logic：注入轮续 run（同 loopTurnKey）——不发 RunEnded
+                  case _ =>
                     // ── pi-logic 接线点 1（轮 A 织入）：真 idle = run 自然收口
                     //     （RunEnded 审计行 + run-ended KernelEvent + 账本关 run）。──
                     val piLedgerDone =
@@ -800,7 +1151,12 @@ private[agent] object AgentFinishTurn:
       yield result
       end for
     end returnToIdle
-    if subagentsInFlight && completionTargets.nonEmpty then
+    // Finish 腿 = 终态（design §2「调用即终态」）：本回合**不 drain 任何注入面**
+    // ——事件 / 邮箱 / 排队输入 / 排队 Mail 全部留队等下一次唤醒（`waiting` 由 Mail
+    // 唤醒，`done` 由监督者收口）。所以三层 drain 判据统一加 `!terminal` 守卫，
+    // 落到 `else returnToIdle`（Done + 存盘 + Completed(finish) + 回空闲）。
+    val terminal = finish.isDefined
+    if !terminal && subagentsInFlight && completionTargets.nonEmpty then
       logAgentEvent(
         agentDef,
         depth,
@@ -817,16 +1173,20 @@ private[agent] object AgentFinishTurn:
     // 邮箱条目与本边界 pendingEvents drain 同拍合流：批未关成员条目留箱，
     // 成员齐 ⇒ 全取随注入轮一回合注入。留箱件原地不动（唯一拷贝在盘、计入徽标）。
     val (mailboxTaken, mailboxHeld) =
-      MailboxDrain.drainBarrierFaceSync(
-        state.sessionId.getOrElse(""),
-        state.execution.outstandingSubagentResults
-      )
+      if terminal then (Nil, MailboxDrain.mailboxHeldCount(state.sessionId.getOrElse("")))
+      else
+        MailboxDrain.drainBarrierFaceSync(
+          state.sessionId.getOrElse(""),
+          state.execution.outstandingSubagentResults
+        )
     val (drainedEvents, remainingEvents) =
-      TurnBoundaryDrains.drainBarrier(
-        state.execution.pendingEvents,
-        compactionPending = false,
-        state.execution.outstandingSubagentResults
-      )
+      if terminal then (Nil, state.execution.pendingEvents)
+      else
+        TurnBoundaryDrains.drainBarrier(
+          state.execution.pendingEvents,
+          compactionPending = false,
+          state.execution.outstandingSubagentResults
+        )
     val boundaryEvents = drainedEvents ++ mailboxTaken
     if boundaryEvents.nonEmpty then
       val roundCompleteIO: IO[Unit] =
@@ -836,7 +1196,7 @@ private[agent] object AgentFinishTurn:
               state
                 .wsSend(Json.obj("type" -> "roundComplete".asJson, "sessionId" -> sid.asJson))
                 .handleErrorWith(e =>
-                  NebflowLogger.forName("nebflow.agent").warn(s"roundComplete delivery failed: ${e.getMessage}")
+                  NebflowLogger.forName("stand.agent").warn(s"roundComplete delivery failed: ${e.getMessage}")
                 )
             )
           )
@@ -907,7 +1267,7 @@ private[agent] object AgentFinishTurn:
             (resources.sessionStore.saveMessagesForSession(sid, messagesWithPending) *>
               resources.sessionStore.flushIndex)
               .handleErrorWith(e =>
-                NebflowLogger.forName("nebflow.agent").warn(s"Save/flush session failed: ${e.getMessage}")
+                NebflowLogger.forName("stand.agent").warn(s"Save/flush session failed: ${e.getMessage}")
               )
           )
         )
@@ -917,7 +1277,7 @@ private[agent] object AgentFinishTurn:
     // 回合末腿也走**同一个**注入时机判定单点（midturn-injection-timing 批）：
     // `stage = TurnEnd` 下 immediate 腿照旧开回落注入轮；真人 typeless 帧在该面
     // 返回 Hold（留队 = 由下方 head-forward 作为新回合送达，不丢消息）。
-    else if state.pendingCompaction.isEmpty && InjectionTiming.hasInjectable(
+    else if !terminal && state.pendingCompaction.isEmpty && InjectionTiming.hasInjectable(
         state.execution.pendingImmediateInputs,
         Nil,
         InjectionTiming.Stage.TurnEnd,
@@ -951,7 +1311,7 @@ private[agent] object AgentFinishTurn:
               state
                 .wsSend(Json.obj("type" -> "roundComplete".asJson, "sessionId" -> sid.asJson))
                 .handleErrorWith(e =>
-                  NebflowLogger.forName("nebflow.agent").warn(s"roundComplete delivery failed: ${e.getMessage}")
+                  NebflowLogger.forName("stand.agent").warn(s"roundComplete delivery failed: ${e.getMessage}")
                 )
             )
           )
@@ -1012,14 +1372,14 @@ private[agent] object AgentFinishTurn:
             (resources.sessionStore.saveMessagesForSession(sid, messagesWithImmediate) *>
               resources.sessionStore.flushIndex)
               .handleErrorWith(e =>
-                NebflowLogger.forName("nebflow.agent").warn(s"Save/flush session failed: ${e.getMessage}")
+                NebflowLogger.forName("stand.agent").warn(s"Save/flush session failed: ${e.getMessage}")
               )
           )
         )
         result <- pipeLlmCall(agentDef, resources, depth, parentRef, updatedState, None)
       yield result
       end for
-    else if state.pendingCompaction.isEmpty && state.execution.pendingMailQueueCount > 0 then
+    else if !terminal && state.pendingCompaction.isEmpty && state.execution.pendingMailQueueCount > 0 then
       // Queue drain: next queued mail (less urgent than immediate inputs).
       // Load head from disk, remove it, inject as a new user turn.
       // #407 idle gate: 目标 agent 连同子树（或 root 发送者→全 team）完全空闲才
@@ -1099,7 +1459,7 @@ private[agent] object AgentFinishTurn:
                       (resources.sessionStore.saveMessagesForSession(sid, messagesWithQueue) *>
                         resources.sessionStore.flushIndex)
                         .handleErrorWith(e =>
-                          NebflowLogger.forName("nebflow.agent").warn(s"Save/flush session failed: ${e.getMessage}")
+                          NebflowLogger.forName("stand.agent").warn(s"Save/flush session failed: ${e.getMessage}")
                         )
                     )
                     r <- pipeLlmCall(agentDef, resources, depth, parentRef, updatedState, None)
@@ -1207,7 +1567,7 @@ private[agent] object AgentFinishTurn:
                 // 独立 helper 不在 actor 行为内（无 ActorContext given）——审计走
                 // 纯 logger（与 BackoffSupervisor 的 bg-wait cap 腿同风格）。
                 NebflowLogger
-                  .forName("nebflow.agent")
+                  .forName("stand.agent")
                   .info(
                     s"[bg-turn-end-barrier] sid=$sid waiting=${outcome.waitingCount} " +
                       s"changed=${outcome.changed} warning=${outcome.warning.isDefined}"
@@ -1218,7 +1578,7 @@ private[agent] object AgentFinishTurn:
               }
               .handleErrorWith { e =>
                 NebflowLogger
-                  .forName("nebflow.agent")
+                  .forName("stand.agent")
                   .warn(s"bg-turn-end accounting failed for $sid: ${e.getMessage}")
                   .as(None)
               }

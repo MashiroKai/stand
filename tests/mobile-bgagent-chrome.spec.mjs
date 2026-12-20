@@ -103,6 +103,20 @@ const IN_PAGE_MEASURE = (sid) => {
   const stopFab = overlay && overlay.querySelector('.bgagent-stop-fab');
   const footer = overlay && overlay.querySelector('.flow-agent-footer');
   const closeX = overlay && overlay.querySelector('.flow-agent-close');
+  // 2026-12-17 重锚（b2dfcf1f4 统一后台 agent 查看器）：桌面统一悬浮顶带
+  // （.bgagent-floating-header = #bgagent-close + 标题胶囊 + .bgagent-header-actions）
+  // + 底部控制栏 #bgagent-bottom-bar（含 #bgagent-turn-actions > .ds-turn-btn--stop）；
+  // 手机端终止钮同在该底栏（旧 .bgagent-stop-fab 悬浮圆钮已退役）。
+  const closeBtn = overlay && overlay.querySelector('#bgagent-close');
+  const floatingHeader = overlay && overlay.querySelector('.bgagent-floating-header');
+  const titleCapsule = overlay && overlay.querySelector('.bgagent-title-capsule');
+  const headerActions = overlay && overlay.querySelector('.bgagent-header-actions');
+  const infoFab = overlay && overlay.querySelector('#bgagent-info-fab');
+  const bottomBar = overlay && overlay.querySelector('#bgagent-bottom-bar');
+  const turnActions = overlay && overlay.querySelector('#bgagent-turn-actions');
+  const stopBtn = turnActions && turnActions.querySelector('.ds-turn-btn--stop');
+  const statusChip = overlay && overlay.querySelector('#bgagent-status-chip');
+  const statusText = overlay && overlay.querySelector('#bgagent-status-text');
   const back = overlay && overlay.querySelector('.mfs-back');
   const taskEl = footer && footer.querySelector('.fa-task');
   const stripInSheet = sheet && sheet.querySelector('[data-delegate-strip]');
@@ -111,14 +125,39 @@ const IN_PAGE_MEASURE = (sid) => {
   const wsInModal = overlay && [...overlay.querySelectorAll(':scope .flow-agent-modal .bgws')].length;
   // 危险档基准探针（同页同表计算值，不抄数字）：--color-error 既有 token。
   const errProbe = document.createElement('span');
-  errProbe.style.cssText = 'position:absolute;visibility:hidden;color:var(--color-error)';
+  errProbe.style.cssText = 'position:absolute;visibility:hidden;color:var(--color-error);background:var(--ds-turn-stop-bg)';
   document.body.appendChild(errProbe);
   const errColor = getComputedStyle(errProbe).color;
+  const stopBg = getComputedStyle(errProbe).backgroundColor;
   errProbe.remove();
   return {
     mobileLayer: document.body.classList.contains('mobile-layer'),
     overlayPresent: !!overlay,
     closeX: closeX ? { count: 1, visible: vis(closeX) } : { count: 0, visible: false },
+    closeBtn: closeBtn ? { count: 1, visible: vis(closeBtn), rect: closeBtn.getBoundingClientRect().toJSON() } : { count: 0, visible: false },
+    floatingHeader: floatingHeader ? {
+      visible: vis(floatingHeader),
+      title: titleCapsule ? titleCapsule.textContent.trim() : '',
+      titleVisible: !!titleCapsule && vis(titleCapsule),
+      actionsVisible: !!headerActions && vis(headerActions),
+      actionCount: headerActions ? headerActions.querySelectorAll('button').length : 0,
+      infoVisible: !!infoFab && vis(infoFab),
+    } : null,
+    bottomBar: bottomBar ? {
+      visible: vis(bottomBar),
+      statusChipVisible: !!statusChip && vis(statusChip),
+      statusText: statusText ? statusText.textContent.trim() : '',
+      stopCount: turnActions ? turnActions.querySelectorAll('.ds-turn-btn--stop').length : 0,
+    } : null,
+    stopBtn: stopBtn ? {
+      ...pick(stopBtn, FAB), visible: vis(stopBtn), classes: stopBtn.className,
+      ariaLabel: stopBtn.getAttribute('aria-label'),
+      hitBox: `${stopBtn.offsetWidth}x${stopBtn.offsetHeight}`,
+      inOverlayNotFooter: !(stopBtn.closest('.flow-agent-footer')),
+      inBottomBar: !!stopBtn.closest('#bgagent-bottom-bar'),
+      dangerColor: getComputedStyle(stopBtn).backgroundColor === stopBg,
+      hasConvertedIcon: !!stopBtn.querySelector('svg'),
+    } : null,
     back: back ? { present: true, visible: vis(back), rect: back.getBoundingClientRect().toJSON() } : { present: false },
     heading: (() => {
       const heading = overlay && overlay.querySelector('.bgagent-mobile-heading');
@@ -192,9 +231,11 @@ async function run() {
           const pend = sent.filter((f) => f.type === 'getHistory' && f.sessionId === sid);
           if (pend.length > window.__histReplies) {
             window.__histReplies = pend.length;
+            const req = pend.at(-1);
             window.__wsMock.onmessage({ data: JSON.stringify({
               type: 'historyPage', sessionId: sid, messages: msgs,
               total: msgs.length, offset: 0, hasMore: false,
+              ...(req && req.requestId ? { requestId: req.requestId } : {}),
             }) });
           }
         }, 40);
@@ -265,10 +306,10 @@ async function run() {
       // 显式确认后**恰一帧**。M6 的原有判据（真点击 → 真发终止帧）保留，
       // 中间补读首击增量与确认窗在场，再点确认键（真鼠标，同一命中盒口径）。
       let stopClick = null;
-      if (m.stopFab && m.stopFab.visible) {
+      if (m.stopBtn && m.stopBtn.visible) {
         const countCancel = () => s.page.evaluate(() => (window.__wsSent || []).filter((f) => f.type === 'cancelAgent').length);
         const sentBefore = await countCancel();
-        const r = m.stopFab.rect; // pick() 形 rect：{x,y,w,h}
+        const r = m.stopBtn.rect; // pick() 形 rect：{x,y,w,h}
         await s.page.mouse.click(r.x + r.w / 2, r.y + r.h / 2);
         await s.page.waitForTimeout(250);
         const sentAfterFirstClick = await countCancel();
@@ -333,16 +374,13 @@ async function run() {
     !!fm.heading && !!fm.heading.text && fm.heading.nested && fm.heading.title.bottom <= fm.heading.pill.top,
     `heading=${JSON.stringify(fm.heading)}`);
 
-  check('M3', '终止钮走悬浮圆钮类且命中盒 ≥40（右下离边、玻璃、危险档、图标已转换）',
-    !!fm.stopFab && fm.stopFab.visible && fm.stopFab.inOverlayNotFooter
-      && /\bg2-fab\b/.test(fm.stopFab.classes)
-      && fm.stopFab.hitBox && parseInt(fm.stopFab.hitBox) >= 40
-      && fm.stopFab.backdropFilter && fm.stopFab.backdropFilter !== 'none'
-      && fm.stopFab.dangerColor === true
-      && fm.stopFab.hasConvertedIcon === true
-      && (fm.stopFab.rect.x + fm.stopFab.rect.w) > 375 - 20
-      && (fm.stopFab.rect.y + fm.stopFab.rect.h) > 812 - 30,
-    `classes="${fm.stopFab ? fm.stopFab.classes : '-'}" hit=${fm.stopFab ? fm.stopFab.hitBox : '-'} color=${fm.stopFab ? fm.stopFab.color : '-'} danger=${fm.stopFab ? fm.stopFab.dangerColor : '-'} icon=${fm.stopFab ? fm.stopFab.hasConvertedIcon : '-'} right=${fm.stopFab ? (fm.stopFab.rect.x + fm.stopFab.rect.w).toFixed(1) : '-'} bottom=${fm.stopFab ? (fm.stopFab.rect.y + fm.stopFab.rect.h).toFixed(1) : '-'} bf=${fm.stopFab ? fm.stopFab.backdropFilter : '-'}`);
+  check('M3', '终止钮落在底部控制栏 .ds-turn-btn--stop（命中盒 ≥40、危险档、图标已转换）',
+    !!fm.stopBtn && fm.stopBtn.visible && fm.stopBtn.inBottomBar && fm.stopBtn.inOverlayNotFooter
+      && /\bds-turn-btn--stop\b/.test(fm.stopBtn.classes)
+      && fm.stopBtn.hitBox && parseInt(fm.stopBtn.hitBox) >= 40
+      && fm.stopBtn.dangerColor === true
+      && fm.stopBtn.hasConvertedIcon === true,
+    `classes="${fm.stopBtn ? fm.stopBtn.classes : '-'}" hit=${fm.stopBtn ? fm.stopBtn.hitBox : '-'} color=${fm.stopBtn ? fm.stopBtn.color : '-'} danger=${fm.stopBtn ? fm.stopBtn.dangerColor : '-'} icon=${fm.stopBtn ? fm.stopBtn.hasConvertedIcon : '-'} inBottomBar=${fm.stopBtn ? fm.stopBtn.inBottomBar : '-'} rect=${fm.stopBtn ? JSON.stringify(fm.stopBtn.rect) : '-'}`);
 
   check('M4', '⋯ 详情浮层可开合且含来源、创建与任务内容（毛玻璃卡）',
     !!st && !!st.opened && st.opened.visible === true && st.opened.hidden === false
@@ -372,14 +410,20 @@ async function run() {
       + ` 确认后增量=${firstMobile.stopClick ? firstMobile.stopClick.delta : '-'}`
       + '（人工取消确认批：取消后台智能体必须先弹窗确认）');
 
-  // 桌面零变化（取 1440-light 跑）
+  // 桌面统一查看器（取 1440-light 跑；2026-12-17 重锚 b2dfcf1f4 统一查看器契约：
+  // 悬浮顶带 #bgagent-close + 标题胶囊 + header actions；底部控制栏 + 终止钮；
+  // footer 恒隐藏（任务/明细走 info 浮层与摘要条）；手机专属 pill/more/stopFab/sheet 不出现）。
   const fd = firstDesktop.measure;
-  check('D1', '桌面零变化：✕ 在场、胶囊/⋯/悬浮钮/浮层全缺、footer 在场、条在原位',
-    !!fd.overlayPresent && fd.closeX.count === 1 && fd.closeX.visible
+  check('D1', '桌面统一查看器：✕ #bgagent-close 可见、顶带标题胶囊与 header actions 在场、底部控制栏含终止钮、footer 隐藏；手机专属件全缺',
+    !!fd.overlayPresent && fd.closeBtn.count === 1 && fd.closeBtn.visible
+      && !!fd.floatingHeader && fd.floatingHeader.visible && fd.floatingHeader.titleVisible && fd.floatingHeader.title.length > 0
+      && fd.floatingHeader.actionsVisible && fd.floatingHeader.actionCount >= 2 && fd.floatingHeader.infoVisible
+      && !!fd.bottomBar && fd.bottomBar.visible && fd.bottomBar.statusChipVisible && fd.bottomBar.stopCount === 1
+      && !!fd.stopBtn && fd.stopBtn.visible && fd.stopBtn.inBottomBar
       && !fd.pill && !fd.more && !fd.stopFab && !fd.sheet
-      && fd.footer && fd.footer.visible === true && fd.faTaskVisible === true
+      && fd.footer && fd.footer.visible === false
       && fd.stripInModal === 1 && fd.wsInModal === 1,
-    `closeX=${fd.closeX.count} pill=${!!fd.pill} more=${!!fd.more} stopFab=${!!fd.stopFab} sheet=${!!fd.sheet} footerVis=${fd.footer ? fd.footer.visible : '-'} stripInModal=${fd.stripInModal} wsInModal=${fd.wsInModal}`);
+    `closeBtn=${fd.closeBtn.count}(vis=${fd.closeBtn.visible}) header=${JSON.stringify(fd.floatingHeader)} bottomBar=${JSON.stringify(fd.bottomBar)} stopBtn=${fd.stopBtn ? JSON.stringify({ vis: fd.stopBtn.visible, inBar: fd.stopBtn.inBottomBar, cls: fd.stopBtn.classes }) : '-'} pill=${!!fd.pill} more=${!!fd.more} stopFab=${!!fd.stopFab} sheet=${!!fd.sheet} footerVis=${fd.footer ? fd.footer.visible : '-'} stripInModal=${fd.stripInModal} wsInModal=${fd.wsInModal}`);
 
   // 桌面零像素变化对照：1440-light 改前/改后 PNG 指纹（同机同浏览器可比）
   report.desktopSha = {};

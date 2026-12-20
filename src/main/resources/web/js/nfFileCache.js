@@ -39,6 +39,7 @@
 // 的**既有路由 URL**（nf-ticket 票据路 / friendsApi 鉴权路）的流式读出器；
 // `nfViewerSource` 同理——URL 仍由 nfTicket 票据链铸造，账本只做「查→取→入账」。
 
+import { previewWidth } from './mediaThumbWidth.js';
 import state from './state.js';
 import { deviceScopedKey, onDeviceSwitch } from './deviceScope.js';
 
@@ -625,6 +626,8 @@ function trackViewerUrl(pane, url) {
   return url;
 }
 
+export { previewWidth };
+
 /**
  * 同步内存账本快路（0ms 秒开）：仅查会话内 `memoryBlobs`（不触 IndexedDB/CacheStorage，
  * 不发网络铸票），命中即返回同步创建的 `blob:` URL；未命中返回 `null`（回落 `nfViewerSource`）。
@@ -666,7 +669,21 @@ export function nfViewerSourceSync(p) {
  */
 export async function nfViewerSource(p) {
   const { absPath, objectUrl, onProgress, pane, width, needUrl = true } = p || {};
-  if (objectUrl) return { url: objectUrl, cached: false, blob: null };
+  if (objectUrl) {
+    // #5202：`needUrl:false` 的调用方（pdf/epub/mobi/docx/xlsx/pptx）要的是字节
+    // （Blob）而不是 URL。修前此腿恒回 `blob:null` —— Office 三 viewer 直接
+    // `blob.arrayBuffer()` 即抛 `Cannot read properties of null (reading 'arrayBuffer')`
+    // （附件预览/乐观打开/remotePointer 腿 = 唯一来源）。本源 CSP 的 connect-src
+    // 已含 `blob:` ⇒ 把 blob: URL 读成 Blob 后按与票据腿同形返回；非 blob: / 读取
+    // 失败仍回落 URL 腿，调用方按其既有失败面处理。
+    if (!needUrl && String(objectUrl).startsWith('blob:')) {
+      try {
+        const resp = await fetch(objectUrl);
+        if (resp.ok) return { url: '', cached: false, blob: await resp.blob() };
+      } catch { /* 落回下方 URL 腿 */ }
+    }
+    return { url: objectUrl, cached: false, blob: null };
+  }
   if (!absPath) return { url: '', cached: false, blob: null };
   const finish = (blob, cached) => {
     const typed = ensureBlobType(blob, absPath);
@@ -728,8 +745,43 @@ export async function nfViewerSource(p) {
           previewW || undefined,
           { freshMeta: true }
         );
-        const fetchUrl = (previewW ? null : await nfTicket.largeFileDirectUrl(absPath)) || ticketedUrl;
-        const fetched = await fetchBlobWithProgress(fetchUrl, onProgress || null, { revalidate: true });
+        let fetchUrl = (previewW ? null : await nfTicket.largeFileDirectUrl(absPath)) || ticketedUrl;
+        // #5381：票链自愈与非 P1 分支对齐（见下方 viewerFetchInFlight 内同款循环）。
+        // `contentAddressedUrl(..., {freshMeta:true})` 的铸票契约是不 reject、失败/退避窗
+        // 内返回**无票** URL（mintTickets F2/F3/F6）⇒ 直取必吃 401。P1 分支此前没有
+        // 401/403 重铸重试，错误一路抛回 resolveRelativeImages 的兜底，把 `<img>` 打成
+        // 无票 nf-file URL（浏览器再吃一次 401）；而开启 `__CROSS_DEVICE_CACHE__`
+        // 时回复 markdown 图只走这一条分支。这里补同口径重铸恰一次。
+        let fetched = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            fetched = await fetchBlobWithProgress(fetchUrl, onProgress || null, { revalidate: true });
+            break;
+          } catch (e) {
+            const status = e && /** @type {any} */ (e).status;
+            if (attempt === 0 && (status === 401 || status === 403)) {
+              if (/** @type {any} */ (e).relayGate) {
+                try {
+                  const sg = await import('./sessionGate.js');
+                  sg.noteAuthRejected('nf-file');
+                } catch (e2) { /* 伞缺席：仍落下方错误面 */ }
+                throw e;
+              }
+              const reMinted = await nfTicket.reMint(absPath);
+              if (reMinted && /[?&]ticket=/.test(reMinted)) {
+                // 新票已在缓存里（cid 同轮并键）⇒ 无 freshMeta 的 contentAddressedUrl
+                // 直接命中缓存、零追加铸票，cid 在场时仍走缩略内容寻址 URL。
+                const fresh = await nfTicket.contentAddressedUrl(absPath, previewW || undefined);
+                if (fresh && fresh !== fetchUrl) {
+                  fetchUrl = fresh;
+                  continue;
+                }
+              }
+            }
+            throw e;
+          }
+        }
+        if (!fetched) throw new Error('nfViewerSource: fetch failed');
         await lpc.writeObjectToLocalEngine(item, fetched.blob);
         void nfCachePut(cacheKey, fetched.blob, fetched.version, {
           hash: item.sha256.slice(0, 16),
@@ -806,6 +858,24 @@ export async function nfViewerSource(p) {
         contentCid: currentCid,
         srcPath: absPath,
       });
+      // 预览腿实际回的是**原图**（作者 2026-12-16 10:21「同源复用」缺陷）：
+      // 源宽 ≤ 预览宽时服务端不缩（NfThumb.render 回 None，ETag = 整件 cid）；无 cid
+      // 的票据回退 URL 本就不带 `w`。此时 `@w` 键里的字节与原文键是同一份 ⇒ 同时挂到
+      // 原文键 `nf:<path>`（共享同一内容 id，不重复写字节）——点开大图 / 邻项预取走
+      // 原文键直接账本命中，零追加传输；真正被缩过的缩略图不满足判据，点开仍取原图
+      // （D5-A 语义不变）。
+      const servedOriginal = previewW > 0 && (
+        !/[?&]w=/.test(url) ||
+        (!!res.etag && !!currentCid && res.etag.trim() === '"' + currentCid + '"')
+      );
+      if (servedOriginal) {
+        const sharedCid = (index.meta[cacheKey] && index.meta[cacheKey].cid) || cacheKey;
+        void nfCachePut('nf:' + absPath, res.blob, res.version, {
+          hash: sharedCid,
+          contentCid: currentCid,
+          srcPath: absPath,
+        });
+      }
       return res.blob;
     })();
     viewerFetchInFlight.set(cacheKey, shared);
@@ -937,7 +1007,7 @@ function overloadRetryDelayMs(resp) {
  *   2026-11-18）：关页签 / 超时腿据此**真 abort** 在飞取件（不许后台继续下）。
  *   两个开关各自缺席 = 逐字现状。落队并集口径（作者裁 2026-11-19）：两腿同一条
  *   fetch —— 不许第二份取件实现。
- * @returns {Promise<{blob: Blob, total: number, lastModified: string, version: string}>}
+ * @returns {Promise<{blob: Blob, total: number, lastModified: string, version: string, etag: string}>}
  */
 export async function fetchBlobWithProgress(url, onProgress, opts) {
   const o = opts || {};
@@ -971,6 +1041,9 @@ export async function fetchBlobWithProgress(url, onProgress, opts) {
     throw err;
   }
   const lastModified = resp.headers.get('Last-Modified') || '';
+  // 应答 ETag（原图/缩略图/票据三腿同带）：预览腿据此判「服务端是否回的原图」
+  // （原图 ETag = `"<cid>"`，缩略 ETag = `"<thumbCid>"`，见 NfFileRoutes.serveFull/serveThumb）。
+  const etag = resp.headers.get('ETag') || '';
   const lmMs = Date.parse(lastModified) || 0; // HTTP-date → epoch ms（对账口径与列目录 mtime 同轴）
   // 冷启动批④（2026-10-30 作者实证：聊天搜索里 SVG 附件缩略图渲染失败出「?」
   // 占位 —— pelican-bike.svg 案）：流式拼接腿**必须**把响应 Content-Type 注进
@@ -999,5 +1072,5 @@ export async function fetchBlobWithProgress(url, onProgress, opts) {
     if (onProgress) onProgress(blob.size, blob.size || total);
   }
   const finalTotal = total || blob.size;
-  return { blob, total: finalTotal, lastModified, version: finalTotal + ':' + lmMs };
+  return { blob, total: finalTotal, lastModified, version: finalTotal + ':' + lmMs, etag };
 }

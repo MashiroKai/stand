@@ -31,6 +31,7 @@ import { key } from './branding.js';
 import { esc } from './diffRender.js';
 import { mountDiff, chromeButton, allActionButtons, DIFF_VIEW_CHROME } from './diffView/index.js';
 import { ledgerVisible } from './diffEntryGate.js';
+import { mountPageActionFabs } from './components/viewportFabs.js';
 
 // ── 文案（askDock tt 同源：locale 键 + 中英双文）────────────────────────────
 
@@ -236,10 +237,17 @@ function mountTabDiff(pane, sid) {
   acceptBtn.addEventListener('click', () => send('accept', sid));
   rejectBtn.addEventListener('click', () => send('reject', sid));
   exitBtn.addEventListener('click', () => exitDiffView(pane, sid));
-  pane.append(acceptBtn, rejectBtn);
+  // 三令（2026-12-11 打回 2）：两枚全量钮**并入同一枚左下胶囊组**（单源挂载器
+  // mountPageActionFabs：同角 ≥2 枚自动合成 `.stand-fab-group.is-pill.action-pill-group`，
+  // 子钮 `.stand-fab-pill-btn` 透明无边框；与右侧胶囊组同一底线）—— 修前是两颗
+  // 分离圆钮（手机端还飘在半空、与右侧不同底线）。
+  const fabs = mountPageActionFabs([
+    { el: acceptBtn, label: acceptBtn.getAttribute('aria-label') || '全部接受' },
+    { el: rejectBtn, label: rejectBtn.getAttribute('aria-label') || '全部拒绝' },
+  ], { groupClassName: 'nf-dv-allbar', hostId: pane.dataset.tabId || '', host: pane });
   chromeHost().append(exitBtn);
   const tvRec = tabDiffViews.get(sid);
-  if (tvRec) tvRec.exitBtn = exitBtn;
+  if (tvRec) { tvRec.exitBtn = exitBtn; tvRec.fabs = fabs; }
   seatChromeHost();
   if (!isMobileLayer()) {
     // 桌面底部让位：左下圆钮行（48 钮 + 上下呼吸 = 72px）实测值发布给壳消费。
@@ -268,6 +276,7 @@ function exitDiffView(pane, sid) {
   const tv = tabDiffViews.get(sid);
   if (tv && tv.api && liveApi.get(sid) === tv.api) liveApi.delete(sid);
   try { tv && tv.api && tv.api.destroy(); } catch { /* 已被换代销毁 */ }
+  if (tv && tv.fabs) { try { tv.fabs.destroy(); } catch { /* 已随 pane 清空 */ } tv.fabs = null; }
   pane.querySelectorAll('[data-nf-diff-chrome]').forEach((n) => n.remove());
   chromeHost().querySelectorAll('[data-nf-diff-chrome="exit"]').forEach((n) => n.remove());
   if (tv) tv.exitBtn = null;

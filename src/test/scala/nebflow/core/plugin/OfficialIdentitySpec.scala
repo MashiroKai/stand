@@ -170,7 +170,7 @@ class OfficialIdentitySpec extends FunSuite:
     assert(!OfficialPackages.admits("nebflow-anything", "0" * 64))
     assert(OfficialPackages.rejectionReason("nebflow-anything", "0" * 64).contains("OFFICIAL_IMPERSONATION"))
     assert(OfficialPackages.admits("stand-dev", "0" * 64))
-    assert(OfficialPackages.admits("slideblocks", "0" * 64))
+    assert(OfficialPackages.admits("third-party-demo", "0" * 64))
     // 算法等价：classpath/jar 侧实现（digestOf）与装载层权威 walker（computeDigest）
     // 在真实目录树上逐字相等（夹具树作样本——种子树已无保留前缀包可取样）。
     val dir = resourceDir(s"$FixtureRoot/$OfficialFixture")
@@ -182,7 +182,7 @@ class OfficialIdentitySpec extends FunSuite:
       "OfficialPackages.digestOf drifted from PluginRegistry.computeDigest"
     )
     assert(OfficialPackages.isReserved("nebflow-anything"))
-    assert(!OfficialPackages.isReserved("slideblocks"))
+    assert(!OfficialPackages.isReserved("third-party-demo"))
   }
 
   // ── ② BU A3 冒名拒载（红验目标）────────────────────────────
@@ -267,7 +267,7 @@ class OfficialIdentitySpec extends FunSuite:
   test("third-party packages keep the exact pre-change decision path (no allowlist consultation)") {
     // 纯函数面：非保留前缀恒放行，与允许列表内容无关（含空表/任意 digest）
     assert(OfficialPackages.admits(ThirdPartyFixture, ""))
-    assert(OfficialPackages.admits("slideblocks", "deadbeef"))
+    assert(OfficialPackages.admits("third-party-demo", "deadbeef"))
     assert(OfficialPackages.admits("visual-report", "0" * 64))
 
     freshHome()
@@ -355,7 +355,7 @@ class OfficialIdentitySpec extends FunSuite:
         assert(reason.contains(s"allowlist holds ${fileForm.size} package(s)"), reason)
         // 第三方包判定路径零变化（jar 形态同对照臂）
         assert(OfficialPackages.admits(ThirdPartyFixture, bogus))
-        assert(OfficialPackages.admits("slideblocks", bogus))
+        assert(OfficialPackages.admits("third-party-demo", bogus))
       }
     }
   }

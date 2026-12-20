@@ -28,6 +28,8 @@ design-language/
     selector-standard-spec.md   全站选择器三类风格统一标准（多选 / 单级 / 多级 + 实底不透明）
     segmented-switch-bar-spec.md 标准横向分段切换条规范（单源 .ui-seg-bar / .ui-seg-tab + 键盘导航）
     profile-card-standard.md    实体资料卡/创建卡统一设计标准（.set-card / .set-row / .set-nav / 子内页 / 危险操作卡）
+    bound-temp-session-spec.md  绑定临时会话标准（入口不自建问答界面；会话元数据绑定对象 + 命名/会话头/历史/上下文/生命周期/手机；设计期标准，专门机检闸待补）
+    capture-transport-spec.md   采集传输主控规范（录音 toggle 主钮三态 + 停止/取消层级 + 胶囊槽引用）
   assets/design-system/
     tokens.css                  账本镜像（`--dl-*`，与运行时 `--ds-*` 逐值对位）
     components.css              固定尺寸组件原型（§5.4 建族先查的那份）
@@ -48,7 +50,7 @@ design-language/
 | `scripts/check-mobile-dock-float.mjs` | `references/frontend/mobile-chrome-spec.md`（§1.3 浮条座位表 / §1.4 垫层豁免表） |
 | `scripts/check-edge-padding.mjs` | `references/frontend/edge-padding-spec.md`（§3 边缘留白机检登记表） |
 | `scripts/check-bot-identity-pill.mjs` | `references/frontend/bot-identity-pill-spec.md`（Bot 头像+名字胶囊单点标准） |
-| `scripts/check-action-pill-group.mjs` | `references/frontend/action-pill-group-spec.md`（多按钮统一圆角胶囊组标准 + 全仓门禁） |
+| `scripts/check-action-pill-group.mjs` | `references/frontend/action-pill-group-spec.md`（多按钮统一圆角胶囊组标准 + 全仓门禁）+ `references/frontend/capture-transport-spec.md`（§7 C1–C5 静态可判项；运行期项见 `tests/recording-panel-ui.spec.mjs`） |
 | `scripts/check-selector-standard.mjs` | `references/frontend/selector-standard-spec.md`（三类选择器统一标准 + 实底不透明） |
 | `scripts/check-canvas-notice-unify.mjs` | `references/frontend/canvas-notice-spec.md`（Canvas 通知与错误态统一标准） |
 | `scripts/check-segmented-switch-bar.mjs` | `references/frontend/segmented-switch-bar-spec.md`（标准横向分段切换条单源 + 全站门禁） |
@@ -61,7 +63,9 @@ design-language/
 定位器 = `scripts/lib/design-spec-source.mjs`：**仓内本目录**是唯一真源；
 `--spec-root=<dir>` 只作测试/一次性覆盖（契约测试把规范拷进一次性包根跑同一判据）。
 
-**已知检查项缺口（诚实口径）**：`disclosure-dedup-spec.md` §3.5（U2b「信息不重复」，设计期
+**已知检查项缺口（诚实口径）**：`bound-temp-session-spec.md`（绑定临时会话标准，2026-12-15 作者令成文）
+**尚无专门机检闸**，当前只有设计期效力；跟进项 = 按本目录先例补绑定字段（`SessionMeta.boundTarget`）与
+类型登记表检查。`disclosure-dedup-spec.md` §3.5（U2b「信息不重复」，设计期
 要求，作者令 2026-11-21）**尚无对应机检项** —— 摘要区 / 全文区是否重复同一事实、「一处读数
 是否可由另一处推导」（D1/D3/D5）需要语义标注，静态源码判不出。当前效力来自设计期自检问句
 与该文 §4 人工评审项；机检只覆盖同文 §3.2 表 2 的「信息组渲染点」计数（U2）。
@@ -104,4 +108,4 @@ design-language/
 
 相关：[[glass-spec]]、[[input-surface-spec]]、[[panel-spec]]、[[mobile-chrome-spec]]、
 [[flat-button-spec]]、[[disclosure-dedup-spec]]、[[explanatory-copy-spec]]、
-[[design-tokens-ledger]]、[[performance-budget-spec]]。
+[[design-tokens-ledger]]、[[performance-budget-spec]]、[[bound-temp-session-spec]]。

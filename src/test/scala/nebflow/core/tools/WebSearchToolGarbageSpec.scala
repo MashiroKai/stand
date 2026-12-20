@@ -19,7 +19,7 @@ class WebSearchToolGarbageSpec extends CatsEffectSuite:
 
   private def garbageWarns(f: => Unit): List[String] =
     val lbLogger =
-      org.slf4j.LoggerFactory.getLogger("nebflow.tools.websearch").asInstanceOf[ch.qos.logback.classic.Logger]
+      org.slf4j.LoggerFactory.getLogger("stand.tools.websearch").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     appender.start()
     lbLogger.addAppender(appender)

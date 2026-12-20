@@ -20,6 +20,7 @@ const ROWS = [
   { id: 'delegate-stand', name: 'built-in-stand', title: 'Built-in Executor (stand)', taskId: '202', executor: 'stand', project: 'stand', parentSessionId: ROOT_SID, createdAt: CLOCK - 120000 },
   { id: 'delegate-claude', name: 'ext-claude', title: 'Claude Code Executor', taskId: '203', executor: 'claude-code', project: 'stand', parentSessionId: ROOT_SID, createdAt: CLOCK - 180000 },
   { id: 'delegate-codex', name: 'ext-codex', title: 'Codex Executor', taskId: '204', executor: 'codex', project: 'stand', parentSessionId: ROOT_SID, createdAt: CLOCK - 240000 },
+  { id: 'delegate-qoder-cn', name: 'ext-qoder-cn', title: 'Qoder CN Executor', taskId: '205', executor: 'qoder-cn', project: 'stand', parentSessionId: ROOT_SID, createdAt: CLOCK - 300000 },
 ];
 
 const AGENTS = ROWS.map((r) => ({
@@ -131,7 +132,7 @@ async function run() {
         assert(m.svg && m.svg.visible && m.svg.w > 0 && m.svg.h > 0 && m.svg.paths > 0, `${v.id} ${builtinSid}: built-in SVG logo missing or collapsed: ${JSON.stringify(m)}`);
         passed++;
       }
-      for (const extSid of ['delegate-claude', 'delegate-codex']) {
+      for (const extSid of ['delegate-claude', 'delegate-codex', 'delegate-qoder-cn']) {
         const m = bySid[extSid];
         assert(m && m.img && m.img.complete && m.img.nw > 0 && m.img.w > 0 && m.img.h > 0, `${v.id} ${extSid}: external img logo failed: ${JSON.stringify(m)}`);
         passed++;

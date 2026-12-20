@@ -17,7 +17,7 @@ import java.io.File
  * [[DefaultId]]）。本注册表提供：
  *
  *   - [[DefaultId]] —— 内置执行器（BuiltinAgents 合并后的执行 agent），无需检测；
- *   - 外部 CLI 智能体 —— ZCode / Claude Code / Codex / Hermes：检测面 ＋ 真适配
+ *   - 外部 CLI 智能体 —— ZCode / Claude Code / Codex / Qoder CN / Hermes：检测面 ＋ 真适配
  *     路径（适配器见 [[nebflow.core.executor.ExternalExecutor]]；hermes 只做
  *     检测 + 图标 + 占位，`adapterReady=false`，选择面显式拒绝）。
  *
@@ -27,7 +27,7 @@ import java.io.File
  * `~/.nebflow/bin` 腿——它们不是 Stand 安装的。
  *
  * ==配置（配置文件顶层 `executor` 节）==
- *   "executor": { "default": "nebflow", "disabled": ["hermes"] }
+ *   "executor": { "default": "stand", "disabled": ["hermes"] }
  *
  * 热读（每次快照现读，仿 [[nebflow.core.jev.JevConfigReader]]）：只读本节
  * 标量，块级宽容解码——坏形一律降级为缺省值，绝不抛出（检测面不楔死派发）。
@@ -59,7 +59,18 @@ object ExecutorRegistry:
     detected: Boolean,
     path: Option[String],
     enabled: Boolean,
-    isDefault: Boolean
+    isDefault: Boolean,
+    // ── #5146 加性字段（Bot 资料卡默认执行器下拉的数据源；旧字段语义不变）──
+    /** 与 displayName 同值的规范名字段（探测契约面）。 */
+    name: String = "",
+    /** 本机可选：内置恒真；外部 = adapterReady ＋ 未 disabled ＋ 检测到二进制。 */
+    installed: Boolean = false,
+    /** 探测到的版本串（内置 = 产品版本；外部 = `<bin> --version` 首行；探测不到 ⇒ None）。 */
+    version: Option[String] = None,
+    /** 原生 logo 键（按 id 取，前端 executorIcon(id) 单点映射；#5145 qoder 同款）。 */
+    logo: String = "",
+    /** 不可用原因码：adapter-pending / disabled / not-installed；None = 可用。 */
+    unavailableReason: Option[String] = None
   )
 
   object ExecutorState:
@@ -69,17 +80,31 @@ object ExecutorRegistry:
 
   def configuredModel(id: String): Option[String] =
     Option
-      .when(Set("claude-code", "codex").contains(id))(id)
+      .when(Set("claude-code", "codex", "qoder-cn").contains(id))(id)
       .flatMap(readSettings.models.get)
       .map(_.trim)
       .filter(_.nonEmpty)
 
   /** 内置执行器永远在册且可用（不可 disabled——它是唯一的零依赖兜底面）。 */
-  val DefaultId: String = "nebflow"
+  val DefaultId: String = nebflow.shared.Branding.lowerName
 
-  val defs: List[ExecutorDef] = List(
+  /**
+   * 历史内置执行器 id（品牌统一前为 `nebflow`）：存量 task 行 / 旧配置 /
+   * 旧前端调用仍可能带这个 id，读侧一律归一到 [[DefaultId]]（`stand`）。
+   */
+  val LegacyId: String = "nebflow"
+
+  /** 把历史内置 id 归一为现行 id（其余 id 原样 trim 返回）。 */
+  def canonicalId(id: String): String =
+    val t = id.trim
+    if t == LegacyId then DefaultId else t
+
+  /** 该 executor id 是否指向内置执行器（含 legacy `nebflow` 别名）。 */
+  def isBuiltinId(id: String): Boolean = canonicalId(id) == DefaultId
+
+  def defs: List[ExecutorDef] = List(
     ExecutorDef(
-      id = "nebflow",
+      id = DefaultId,
       displayName = nebflow.shared.Branding.productName,
       binNames = Nil,
       description = "Built-in executor agent (kernel base tools + subagent + workflow)",
@@ -111,6 +136,14 @@ object ExecutorRegistry:
       adapterReady = true
     ),
     ExecutorDef(
+      id = "qoder-cn",
+      displayName = "Qoder CN",
+      binNames = List("qoderclicn"),
+      description = "Qoder CN CLI agent (qoderclicn -p, stream-json output)",
+      external = true,
+      adapterReady = true
+    ),
+    ExecutorDef(
       id = "hermes",
       displayName = "Hermes",
       binNames = List("hermes"),
@@ -120,17 +153,27 @@ object ExecutorRegistry:
     )
   )
 
-  private def find(id: String): Option[ExecutorDef] = defs.find(_.id == id)
+  private def find(id: String): Option[ExecutorDef] = defs.find(_.id == canonicalId(id))
+
+  /** disabled 名单是否命中该 executor（legacy 名同样归一后比较）。 */
+  private def isDisabled(settings: Settings, id: String): Boolean =
+    val cid = canonicalId(id)
+    settings.disabled.exists(x => canonicalId(x) == cid)
 
   def isWindows: Boolean =
     sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
 
   /**
    * 外部 CLI 的常用前缀（launchd/systemd 精简 PATH 同款教训；见
-   * RgHelper.curatedProbeDirs）。Windows 空——npm 全局安装落在 PATH 腿。
+   * RgHelper.curatedProbeDirs）。Windows 侧 Qoder CN 安装脚本把
+   * `~/.qoder-cn/bin/qoderclicn` 写入 User PATH，但已在运行的引擎进程不会重读
+   * 环境——本前缀腿兜底保证安装后无需重启即可检测到（仅存在目录才入表）。
    */
   val curatedProbeDirs: List[String] =
-    if isWindows then Nil
+    if isWindows then
+      val home = sys.props.getOrElse("user.home", "")
+      val qoderBin = if home.isEmpty then Nil else List(new File(home, ".qoder-cn/bin/qoderclicn").getPath)
+      qoderBin.filter(p => new File(p).isDirectory)
     else List("/opt/homebrew/bin", "/usr/local/bin", "/snap/bin")
 
   /** 单可执行名的探测核（纯函数，spec 可驱动；PATH 腿 → 前缀腿）。 */
@@ -188,7 +231,8 @@ object ExecutorRegistry:
    */
   def effectiveDefault(settings: Settings): String =
     settings.default
-      .filter(id => find(id).exists(d => d.adapterReady && !settings.disabled.contains(d.id)))
+      .map(canonicalId)
+      .filter(id => find(id).exists(d => d.adapterReady && !isDisabled(settings, d.id)))
       .getOrElse(DefaultId)
 
   def effectiveDefault: String = effectiveDefault(readSettings)
@@ -225,7 +269,9 @@ object ExecutorRegistry:
     probeDirs: List[String] = curatedProbeDirs,
     settings: Settings = readSettings
   ): Either[String, ResolvedSelection] =
-    val requested = executorParam.map(_.trim).filter(_.nonEmpty).getOrElse(effectiveDefault(settings))
+    val requested = canonicalId(
+      executorParam.map(_.trim).filter(_.nonEmpty).getOrElse(effectiveDefault(settings))
+    )
     if requested == DefaultId then Right(ResolvedSelection.Internal)
     else
       find(requested) match
@@ -258,15 +304,73 @@ object ExecutorRegistry:
       .map(s => s"- ${s.id} — ${s.displayName}${s.path.filter(_ != "(built-in)").map(p => s" ($p)").getOrElse("")}")
       .mkString("\n")
 
+  // ── 探测面（#5146）：installed / version / logo / unavailableReason ───────
+
+  /** 不可用原因码（None = 可选）。内置执行器恒可用。 */
+  def unavailableReasonOf(d: ExecutorDef, detected: Boolean, disabled: Boolean): Option[String] =
+    if !d.external then None
+    else if !d.adapterReady then Some("adapter-pending")
+    else if disabled then Some("disabled")
+    else if !detected then Some("not-installed")
+    else None
+
+  /** 版本探测缓存（键 = 二进制路径 + mtime：升级/换路径即失效）。 */
+  private val versionCache = new java.util.concurrent.ConcurrentHashMap[String, Option[String]]()
+
+  private def versionCommand(binPath: String): List[String] =
+    val lower = binPath.toLowerCase
+    if isWindows && (lower.endsWith(".cmd") || lower.endsWith(".bat")) then List("cmd", "/c", binPath, "--version")
+    else List(binPath, "--version")
+
+  /**
+   * 运行 `<bin> --version` 取首个非空行（≤80 字符；1.2s 超时；失败/超时 ⇒ None）。
+   * 结果按 路径+mtime 缓存，探测面不重复起进程。
+   */
+  def probeVersion(binPath: String): Option[String] =
+    val key =
+      try s"$binPath|${new File(binPath).lastModified()}"
+      catch case _: Throwable => binPath
+    versionCache.computeIfAbsent(key, _ => runVersionProbe(binPath))
+
+  private def runVersionProbe(binPath: String): Option[String] =
+    var proc: Process = null
+    try
+      val pb = new ProcessBuilder(versionCommand(binPath)*)
+      pb.redirectErrorStream(true)
+      proc = pb.start()
+      val finished = proc.waitFor(1200, java.util.concurrent.TimeUnit.MILLISECONDS)
+      if !finished then
+        proc.destroyForcibly()
+        None
+      else
+        val out = new String(proc.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+        out.linesIterator.map(_.trim).find(_.nonEmpty).map(s => if s.length > 80 then s.take(80) else s)
+    catch
+      case _: Throwable =>
+        if proc != null then
+          try proc.destroyForcibly()
+          catch case _: Throwable => ()
+        None
+
   /** 快照：全部在册执行器 + 检测 + 配置态（/api/executors 的数据源）。 */
-  def snapshot(pathEnv: String, probeDirs: List[String]): List[ExecutorState] =
+  def snapshot(
+    pathEnv: String,
+    probeDirs: List[String],
+    versionProbe: String => Option[String] = probeVersion
+  ): List[ExecutorState] =
     val settings = readSettings
     val dflt = effectiveDefault(settings)
     defs.map { d =>
       val path = detect(d, pathEnv, probeDirs)
-      val disabled = settings.disabled.contains(d.id)
+      val disabled = isDisabled(settings, d.id)
       // 内置执行器恒可用：detected=true、enabled 不吃 disabled。
       val enabled = if d.external then !disabled else true
+      val reason = unavailableReasonOf(d, path.isDefined, disabled)
+      val installed = reason.isEmpty
+      val version =
+        if !d.external then Some(nebflow.Version.string)
+        else if installed then path.flatMap(versionProbe)
+        else None
       ExecutorState(
         id = d.id,
         displayName = d.displayName,
@@ -277,19 +381,63 @@ object ExecutorRegistry:
         detected = path.isDefined,
         path = path,
         enabled = enabled && d.adapterReady,
-        isDefault = d.id == dflt
+        isDefault = d.id == dflt,
+        name = d.displayName,
+        installed = installed,
+        version = version,
+        logo = d.id,
+        unavailableReason = reason
       )
     }
   end snapshot
 
   def snapshot: List[ExecutorState] = snapshot(sys.env.getOrElse("PATH", ""), curatedProbeDirs)
 
+  /** 只列本机实际可用的已装执行器（?installed=1 与 Bot 资料卡下拉的数据源）。 */
+  def installedSnapshot(
+    pathEnv: String = sys.env.getOrElse("PATH", ""),
+    probeDirs: List[String] = curatedProbeDirs
+  ): List[ExecutorState] =
+    snapshot(pathEnv, probeDirs).filter(_.installed)
+
+  /**
+   * Bot `defaultExecutor` 写入校验：None/空 ⇒ Right(None)（跟随全局默认）；
+   * 否则必须在册且本机可选（adapterReady ＋ 未 disabled ＋ 检测到二进制）。
+   * 只做文件系统检测，不起版本进程（写路径轻）。返回归一后的 canonical id。
+   */
+  def validateSelectableId(
+    raw: Option[String],
+    pathEnv: String = sys.env.getOrElse("PATH", ""),
+    probeDirs: List[String] = curatedProbeDirs,
+    settings: Settings = readSettings
+  ): Either[String, Option[String]] =
+    raw.map(s => canonicalId(s)).filter(_.nonEmpty) match
+      case None => Right(None)
+      case Some(id) =>
+        find(id) match
+          case None =>
+            Left(s"Unknown executor '$id' — valid: ${defs.map(_.id).mkString(", ")}")
+          case Some(d) =>
+            val disabled = isDisabled(settings, d.id)
+            val detected = detect(d, pathEnv, probeDirs).isDefined
+            unavailableReasonOf(d, detected, disabled) match
+              case Some("adapter-pending") =>
+                Left(s"Executor '$id' is not available: adapter pending (detection only)")
+              case Some("disabled") =>
+                Left(s"Executor '$id' is disabled in config — enable it before setting it as a bot default")
+              case Some("not-installed") =>
+                Left(s"Executor '$id' is not installed on this machine (CLI binary not detected) — install it first")
+              case _ => Right(Some(id))
+
   /** 可选执行器 id 集（delegate 校验用）：在册 + adapterReady + 未 disabled。 */
   def selectableIds: List[String] =
     val s = readSettings
-    defs.filter(d => d.adapterReady && !s.disabled.contains(d.id)).map(_.id)
+    defs.filter(d => d.adapterReady && !isDisabled(s, d.id)).map(_.id)
 
   /** JSON 面（/api/executors 响应体）。 */
   def snapshotJson: Json = Json.obj("executors" -> snapshot.asJson)
+
+  /** 只含已装执行器的 JSON 面（GET /api/executors?installed=1）。 */
+  def installedSnapshotJson: Json = Json.obj("executors" -> installedSnapshot().asJson)
 
 end ExecutorRegistry

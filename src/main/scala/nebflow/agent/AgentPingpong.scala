@@ -7,9 +7,9 @@
  * 「构建 → 持久化(durable) → 指针切换」三步原子换入（spec §D3）。
  *
  * 范围铁律（spec §G1）：全部行为差异收在触发门
- * `RootAgentIdentity.isRootAgent(agentDef, depth) && PingpongConfig.enabled`
+ * `MainBotIdentity.isMainBot(agentDef, depth) && PingpongConfig.enabled`
  * 之后——谓词假的一切会话走原路径逐字节不变；门判定复用全仓唯一单点
- * RootAgentIdentity（禁第二份同表达式）。
+ * MainBotIdentity（禁第二份同表达式）。
  */
 package nebflow.agent
 
@@ -54,7 +54,16 @@ private[agent] object AgentPingpong:
    * 根会话的一切 depth / 名字组合恒 false（行为零漂移）。
    */
   def gateOpen(agentDef: AgentDef, depth: Int, switchOn: Boolean): Boolean =
-    switchOn && RootAgentIdentity.isRootAgent(Some(agentDef), depth)
+    switchOn && MainBotIdentity.isMainBot(Some(agentDef), depth)
+
+  /**
+   * #5110 压缩完成帧的 pingpong 模式标记（单一判定点）：乒乓门开 ⇒ Some("pingpong")
+   * ——该会话的压缩完成帧在结构上不渲染「上下文已压缩」卡（无感压缩零痕迹；前端
+   * live 腿与 ui.json 重放腿均据 mode 抑制）；门关 ⇒ None（普通会话载荷逐字不变，
+   * 0.95 硬守卫 emergency 安全阀卡照旧）。
+   */
+  def compactCompleteMode(agentDef: AgentDef, depth: Int): IO[Option[String]] =
+    PingpongConfig.enabled.map(on => if gateOpen(agentDef, depth, on) then Some("pingpong") else None)
 
   /**
    * maybeAutoCompact 触发分支的乒乓入口（§A3 判定点之一）：门开 → fork 影子后
@@ -294,10 +303,10 @@ private[agent] object AgentPingpong:
     readPaths: List[String],
     projectRoot: String
   )(using ctx: ActorContext[AgentCommand]): IO[Unit] =
-    // §B1-3：一期暂借 RootCompactReminder 文案（buildCompactReminder(0) → Root 模板，
+    // §B1-3：一期暂借 MainBotCompactReminder 文案（buildCompactReminder(0) → Root 模板，
     // 含 CompactPreamble 的 LANGUAGE RULE / TAIL FIDELITY RULE）；二期固化
     // PingpongSummaryReminder（§H2-1），段落兼容。
-    val reminder = CompactService.buildCompactReminder(depth = 0, isLead = false, sessionId = Some(sid))
+    val reminder = CompactService.buildCompactReminder(depth = 0, sessionId = Some(sid))
     // 刀一①：shadowModel 点名 ⇒ AgentModelConfig(preferred=点名, fallbacks=Nil) 钉死
     // 单模型链；缺省 None ⇒ agentDef.model 链逐字（一期 §B3）。
     PingpongConfig.shadowModel.flatMap { shadowModel =>
@@ -313,7 +322,7 @@ private[agent] object AgentPingpong:
         // 收轮正是本批病根）。摘要里的相对时间由 systemStable 时间纪律段兜底。
         systemDynamic = None,
         agentModel = shadowModel
-          .map(m => AgentModelConfig(preferred = Some(m), fallbacks = Nil))
+          .map(m => AgentModelConfig(preferred = Some(m)))
           .orElse(agentDef.model), // §B3：缺省与主腿同模型链；点名则钉死摘要模型
         // 与现行压缩轮同款 opt-out：server 端搜索永不进摘要请求（WebSearch P0 语义）
         searchAllowed = false
@@ -604,12 +613,33 @@ private[agent] object AgentPingpong:
             yield SwapOutcome(landed = false, state = state.withPingpongCleared)
           case Right(_) =>
             // ③ 指针切换（与现行 CompactionComplete 换入态清理同形）
+            val preSwapEst = CompactUtils.estimateRequestTokens(state.messages)
+            val postSwapEst = CompactUtils.estimateRequestTokens(newList)
+            // 2026-12-18 死循环修复批：换入后估算仍越阈且无实质下降 ⇒ 记失效签名，
+            // 触发门（maybeAutoCompact）对同一份待处理输入不再自动 fork/压缩循环。
+            val swapIneffective =
+              if postSwapEst > state.compactThresholdTokens &&
+                !CompactUtils.compactionMadeMaterialProgress(preSwapEst, postSwapEst)
+              then
+                logAgentEvent(
+                  agentDef,
+                  depth,
+                  state.sessionId,
+                  state.sessionName,
+                  "pp-swap-no-progress",
+                  s"estBefore=$preSwapEst estAfter=$postSwapEst threshold=${state.compactThresholdTokens} " +
+                    s"msgs=${newList.size} — recorded ineffective compaction (no auto-trigger loop)"
+                )
+                Some(IneffectiveCompaction(newList.size, postSwapEst))
+              else None
             val swapped = state
               .withMessages(newList)
               .withShadowPending(None)
               .withSReadyPending(None)
               .withForkQueued(false)
               .withLatestUsage(None)
+              .withHardGuardExhaustedEstimate(None)
+              .withIneffectiveCompaction(swapIneffective)
               .invalidateSystemStableCache
             for
               _ <- PingpongStateFile.clear(sid)
@@ -702,7 +732,7 @@ private[agent] object AgentPingpong:
     depth: Int,
     state: AgentState
   )(using ctx: ActorContext[AgentCommand]): IO[AgentState] =
-    if !RootAgentIdentity.isRootAgent(Some(agentDef), depth) then IO.pure(state)
+    if !MainBotIdentity.isMainBot(Some(agentDef), depth) then IO.pure(state)
     else
       state.sessionId.fold(IO.pure(state)) { sid =>
         PingpongStateFile.load(sid).flatMap {

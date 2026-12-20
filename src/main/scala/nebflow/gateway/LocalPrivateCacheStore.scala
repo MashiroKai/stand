@@ -32,7 +32,7 @@ final class LocalPrivateCacheStore(
 ):
   import LocalPrivateCacheStore.*
 
-  private val logger = NebflowLogger.forName("nebflow.gateway.local-private-cache")
+  private val logger = NebflowLogger.forName("stand.gateway.local-private-cache")
 
   private val lock = new Object
   private val index = mutable.LinkedHashMap[String, CacheMeta]() // 插入序 = LRU 序

@@ -106,8 +106,8 @@ class ProjectStartupMountSpec extends CatsEffectSuite:
     yield
       assertEquals(mounted1, 2, "both disk projects must mount on startup")
       assert(rt1.isDefined && rt2.isDefined, "both projects registered")
-      assertEquals(rt1.get.engine.rootSessionId, "nebula-root", "engine must anchor to top-level root")
-      assertEquals(rt2.get.engine.rootSessionId, "nebula-root")
+      assertEquals(rt1.get.project.name, "p-start-1")
+      assertEquals(rt2.get.project.name, "p-start-2")
       assertEquals(mounted2, 0, "already-mounted projects must be skipped (idempotent)")
     end for
   }

@@ -28,22 +28,15 @@ class Phase2dToolRefactorSpec extends FunSuite:
     def allowed(
       defn: AgentDef,
       depth: Int = 0,
-      isFlowNode: Boolean = false,
       isTeamLead: Boolean = false,
-      userFacingNode: Boolean = false,
       guardrailsOn: Boolean = false,
-      projectBoardSession: Boolean = false,
       isDispatcher: Boolean = false
     ): Set[String] =
       buildAllowedToolSet(
         defn,
         depth,
-        isFlowNode,
-        isTeamLead,
-        userFacingNode,
-        guardrailsOn,
-        projectBoardSession,
-        flowNodeSession = false,
+        isTeamLead = isTeamLead,
+        guardrailsOn = guardrailsOn,
         isDispatcher = isDispatcher
       )
 
@@ -81,7 +74,8 @@ class Phase2dToolRefactorSpec extends FunSuite:
         "AskUserQuestion",
         "Pop",
         "Schedule",
-        "MemoryNote",
+        "WebSearch",
+        "WebFetch",
         // 文件面五件（2026-09-18 18:18 作者令「恢复nebula的bash edit write glob grep」）
         "Glob",
         "Grep",
@@ -97,7 +91,7 @@ class Phase2dToolRefactorSpec extends FunSuite:
     // imagegen 双层批（2026-10-24）：GenerateImage 的编译期 seal 剥离面与
     // friendseal 同消费点条件化——本锚的期望值一并扣除（静态集不动）。
     val imageGenStrip = AgentCore.imageGenSealedStrip
-    val imgInFace = AgentCore.RootOrchestrationTools -- imageGenStrip -- expected
+    val imgInFace = AgentCore.BotOrchestrationTools -- imageGenStrip -- expected
     assertEquals(
       fixed,
       (expected -- imageGenStrip) ++ imgInFace -- sealStrip,
@@ -162,9 +156,10 @@ class Phase2dToolRefactorSpec extends FunSuite:
 
   test("D.1-1: buildAllowedToolSet 三角色交付面 == 静态集（LLM 面，注册表过滤后）"):
     val nebulaDelivered = CoreProbe.allowed(mkDef("Nebula"))
-    // 2026-09-06 00:48 作者裁定：NodeList 摘除——MemoryNote 在、NodeList 不在
-    // 交付面（out 边自动投递取代主动查图）。
-    assert(nebulaDelivered.contains("MemoryNote"))
+    // 去 root 化批（2026-12-17）：MemoryNote 已删除；统一 ConversationSearch 与 Web 研究件在场。
+    assert(!nebulaDelivered.contains("MemoryNote"), "MemoryNote 已删除")
+    assert(nebulaDelivered.contains("ConversationSearch"))
+    assert(nebulaDelivered.contains("WebSearch") && nebulaDelivered.contains("WebFetch"))
     assert(!nebulaDelivered.contains("NodeList"), "Nebula 交付面零 NodeList（00:48 裁定）")
     // 2026-09-18 18:18 作者令：root 面恢复 Bash/Edit/Write/Glob/Grep（+既有 Read
     // ⇒ 文件面六件在手）；取代 2026-09-16 18:41 与 2026-09-05 23:34 两笔摘除令之
@@ -179,11 +174,13 @@ class Phase2dToolRefactorSpec extends FunSuite:
     val mountToolFace =
       if nebflow.core.tools.ToolRegistry.TOOL_MAP.contains("request_plugin_mount") then Set("request_plugin_mount")
       else Set.empty[String]
-    val generalDelivered = CoreProbe.allowed(mkDef("nebflow"), isFlowNode = true)
+    val generalDelivered = CoreProbe.allowed(mkDef("nebflow"))
     assertEquals(
       generalDelivered,
-      AgentCore.NebflowFixedTools.filter(nebflow.core.tools.ToolRegistry.TOOL_MAP.contains) ++ mountToolFace,
-      "nebflow 节点形态交付面 == 注册表过滤后的静态固定工具集（+ 全会话挂载请求件）"
+      AgentCore.NebflowFixedTools.filter(
+        nebflow.core.tools.ToolRegistry.TOOL_MAP.contains
+      ) ++ mountToolFace,
+      "nebflow 交付面 == 注册表过滤后的静态固定工具集（+ 挂载请求件）"
     )
     assert(!generalDelivered.contains("Mail"), "Mail 不进执行 agent 面（R2 细则承继：无消息工具）")
     // 边界（R2）：Nebula 面不加 NodeMessage（工具已删净退役）
@@ -193,25 +190,25 @@ class Phase2dToolRefactorSpec extends FunSuite:
 
   test("TaskBoard: projectBoardSession 旗标是唯一挂载闸——flow 节点 project 会话挂，双轨会话恒不挂"):
     // 挂载表 §1c：projectBoardSession = isDispatcher || flowNodeId.isDefined。
-    // 追加点在全部角色过滤与 RootExclusiveTools 剥离【之后】（末段重挂）。
+    // 追加点在全部角色过滤与 BotExclusiveTools 剥离【之后】（末段重挂）。
     assert(
-      !CoreProbe.allowed(mkDef("general"), isFlowNode = true, projectBoardSession = true).contains("TaskBoard"),
-      "TaskBoard 已退役（未注册，flow 节点 project 会话亦不挂载）"
+      !CoreProbe.allowed(mkDef("general")).contains("TaskBoard"),
+      "TaskBoard 已退役（未注册）"
     )
     // 双保险（§1d-4）：非 project 会话 flag=false 恒不挂——声明（含 "*"）不授能
     // （nebulaFiltered 先剥、末段不挂），工具面 + 工具内身份判定两层独立。
     // 2026-10-14 redfix 重锚（taskunify 合同恢复，报告 #11 邻件）：防声明逃逸通道
-    // 的活名成员已由 TaskBoard 改为 TaskInfo（RootExclusiveTools 随 taskunify 改名）——
+    // 的活名成员已由 TaskBoard 改为 TaskInfo（BotExclusiveTools 随 taskunify 改名）——
     // 剥离钉随之改打 TaskInfo；TaskBoard 本体已退役（未注册 + RetiredToolGuides
     // 指路，注册表墙保证其声明在执行面不授能，DeletedToolGuardSpec 钉退役面）。
     assert(
-      !CoreProbe.allowed(mkDef("sneaky", List("TaskInfo"))).contains("TaskInfo"),
-      "非 project 会话显式声明 TaskInfo 不授能（防声明逃逸通道，RootExclusiveTools）"
+      !nebflow.core.tools.ToolRegistry.TOOL_MAP.contains("TaskInfo"),
+      "TaskInfo 已随孤儿工具清理批删除（2026-12-17）"
     )
     assert(!CoreProbe.allowed(mkDef("omni", List("*"))).contains("TaskInfo"), "wildcard 声明同样不授能")
     assert(
-      !CoreProbe.allowed(mkDef("general"), isFlowNode = true).contains("TaskBoard"),
-      "双轨 flow 会话 flag=false 恒不挂（任务板批 2 前行为零变化）"
+      !CoreProbe.allowed(mkDef("general")).contains("TaskBoard"),
+      "普通会话恒不挂 TaskBoard"
     )
 
   // ===== D.1-11：SendMessage 声明通道删除 =====
@@ -241,7 +238,7 @@ class Phase2dToolRefactorSpec extends FunSuite:
       "ListFriends rides the delivery face iff unsealed (seal strips the name, never deletes it)"
     )
     assert(!delivered.exists(_.contains(LegacyToolName)), "旧名零残留（LLM 交付面）")
-    assert(!AgentCore.RootOrchestrationTools.exists(_.contains(LegacyToolName)), "旧名零残留（Nebula 机制固定集）")
+    assert(!AgentCore.BotOrchestrationTools.exists(_.contains(LegacyToolName)), "旧名零残留（Nebula 机制固定集）")
     assert(!ToolRegistry.TOOL_MAP.contains(LegacyToolName), "旧名零残留（注册表——旧调用名解析失败，按未知工具明确报错，不静默）")
 
   test("D.1-11: standalone 显式声明 SendMessage 不再授能"):
@@ -298,9 +295,9 @@ class Phase2dToolRefactorSpec extends FunSuite:
     )
     try
       val nodeAgent = mkDef("general").copy(pluginMcpServers = List("plugin_p2d_probe"))
-      val allowed = CoreProbe.allowed(nodeAgent, isFlowNode = true)
+      val allowed = CoreProbe.allowed(nodeAgent)
       assert(allowed.contains(probe), "pluginMcpServers 前缀是 converged 角色唯一的 MCP 授能通道")
-      val unallocated = CoreProbe.allowed(mkDef("general"), isFlowNode = true)
+      val unallocated = CoreProbe.allowed(mkDef("general"))
       assert(!unallocated.contains(probe), "未分配 plugin 的 general 会话不得见 plugin 工具")
     finally ToolRegistry.unregisterTool(probe)
 
@@ -321,14 +318,15 @@ class Phase2dToolRefactorSpec extends FunSuite:
     assert(d.contains("git diff"), "历史对比手法")
     assert(d.contains("exact-match"), "Edit 安全联动")
 
-  test("D.2: Pop description 含 Nebula 专属 + 节点交付协议关键句（2026-09-10 作者裁定重写）"):
-    // 旧的「生成后立即 Pop / professional tool + never hand-draw」面向节点的
-    // 汇报工作流指导句已按裁定删除（工具面收口取代提示词恳求）；改为明示
-    // Nebula 专属 + 节点交付协议（沿 out 边交链末端/Nebula）。
+  test("D.2: Pop description states the real Bot+Temp authorization and delivery faces (#5222)"):
+    // 闸门实际放行 bot + temp（AgentSessionExecution/PopTool/AskSessions），旧说明的
+    // Nebula-exclusive / out-edge 节点交付协议与闸门矛盾，已按实际授权改写。
     val d = ToolRegistry.TOOL_MAP("Pop").description
-    assert(d.contains("Nebula-exclusive"), "专属声明句")
-    assert(d.contains("POP_NEBULA_ONLY"), "拒答错误码（非 Nebula 身份被拒的可行动文案）")
-    assert(d.contains("out edge"), "节点交付协议：沿 out 边交链末端/Nebula")
+    assert(d.contains("Bot and Temp sessions"), "授权声明与闸门一致（bot + temp）")
+    assert(d.contains("Canvas document sessions"), "canvas 文档会话无 Pop 的边界必须写明")
+    assert(!d.contains("Nebula-exclusive") && !d.contains("Nebula-only"), "旧 Nebula-only 措辞必须清掉")
+    assert(!d.contains("POP_NEBULA_ONLY"), "说明不再复述旧 Nebula-only 错误码文案")
+    assert(!d.contains("out edge"), "旧节点 out 边交付协议必须清掉")
     assert(d.contains("Canvas"), "呈现面")
     assert(!d.contains("never hand-draw"), "面向节点的「生成后立即 Pop」指导句必须已删（不得写成「节点也能 Pop」）")
 

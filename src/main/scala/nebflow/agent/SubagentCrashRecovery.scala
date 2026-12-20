@@ -32,7 +32,7 @@ import nebflow.shared.{ContentBlock, Message, MessageRole, NebflowLogger}
  */
 object SubagentCrashRecovery:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.subagent-crash-recovery")
+  private val logger = NebflowLogger.forName("stand.agent.subagent-crash-recovery")
 
   /** 结构化失败 token（spec 判红锚 + 恢复会话 LLM 可见的事实标签）。 */
   val RecoveredAfterCrashToken: String = "recovered-after-crash"
@@ -57,6 +57,17 @@ object SubagentCrashRecovery:
    * @return (修复后消息列表, 被终结的调用 (toolName, toolUseId) 列表——空列表 = 无悬挂，恒等)
    */
   def terminateDanglingToolCalls(messages: List[Message]): (List[Message], List[(String, String)]) =
+    terminateDanglingToolCalls(messages, keepWaiting = Set.empty)
+
+  /**
+   * 同上，但 `keepWaiting` 里的 tool_use id **保持未配对**（不补 recovered-after-crash
+   * result）——graceful-restart-resume B3/B4 父会话分流：阻塞型 Subagent 调用对应的子
+   * 会话已被本 boot 复活 ⇒ 父会话的该调用保持等待（子会话结果由复活腿续作），不能判死。
+   */
+  def terminateDanglingToolCalls(
+    messages: List[Message],
+    keepWaiting: Set[String]
+  ): (List[Message], List[(String, String)]) =
     // 全量已配对 tool_use id 集（其后任何 user 消息里的 tool_result 都算配对）。
     val answered: Set[String] = messages
       .collect { case Message(MessageRole.User, Right(blocks), _, _, _, _) =>
@@ -71,7 +82,8 @@ object SubagentCrashRecovery:
       msg match
         case Message(MessageRole.Assistant, Right(blocks), _, _, _, _) =>
           val dangling = blocks.collect {
-            case u @ ContentBlock.ToolUse(id, name, _, _) if !answered.contains(id) => (u, name)
+            case u @ ContentBlock.ToolUse(id, name, _, _) if !answered.contains(id) && !keepWaiting.contains(id) =>
+              (u, name)
           }
           if dangling.nonEmpty then
             dangling.foreach { case (u, name) => terminated += ((name, u.id)) }
@@ -120,7 +132,10 @@ object SubagentCrashRecovery:
                 resources.agentRegistry
                   .update(_ - childId)
                   .handleErrorWith(e => logger.warn(s"orphan $childId registry remove failed: ${e.getMessage}")) *>
-                  (rec.ref ! AgentCommand.Stop("orphaned-by-parent-crash"))
+                  (rec.ref ! AgentCommand.Stop(
+                    "orphaned-by-parent-crash",
+                    nebflow.shared.killgate.KillPermit.parentDeleted(childId)
+                  ))
                     .handleErrorWith(e => logger.warn(s"orphan $childId stop offer failed: ${e.getMessage}"))
               case None => IO.unit
             }

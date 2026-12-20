@@ -27,7 +27,7 @@ import scala.util.control.NonFatal
  */
 object UpdateStage:
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.cli.update")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.cli.update")
 
   final case class Staged(
     version: String,

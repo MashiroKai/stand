@@ -206,6 +206,51 @@ class HistoryPaginationProtocolSpec extends CatsEffectSuite:
     }
   }
 
+  test(
+    "append-driven head-trim at the retention cap keeps the older-page cursor valid (mobile scroll-up P0 2026-12-15)"
+  ) {
+    withStore { res =>
+      val sid = s"capped-head-trim-${scala.util.Random.nextInt(10000)}"
+      val seeded = (1 to 1600).map(i => UiMessage.Ai(f"cap-$i%04d")).toList
+      for
+        _ <- res.sessionStore.createSession("Capped Session")
+        _ <- res.sessionStore.appendUiMessages(sid, seeded)
+        (initFrames, _) <- wsGetHistory(res, sid, ""","requestId":"req-cap-init","limit":50""")
+        initFrame = initFrames.head
+        initOffset = initFrame.hcursor.get[Int]("offset").toOption.getOrElse(-1)
+        tv = initFrame.hcursor.get[Long]("trimVersion").toOption.getOrElse(-1L)
+        // A busy capped session keeps appending: every append trims one head row.
+        _ <- res.sessionStore.appendUiMessages(sid, List(UiMessage.Ai("cap-1601"), UiMessage.Ai("cap-1602")))
+        (pageFrames, _) <- wsGetHistory(
+          res,
+          sid,
+          s""","requestId":"req-cap-older","limit":50,"beforeIndex":$initOffset,"expectedTrimVersion":$tv"""
+        )
+        page = pageFrames.head
+      yield
+        assertEquals(initFrame.hcursor.get[String]("type").toOption, Some("historyPage"))
+        assertEquals(initOffset, 1550)
+        assertEquals(
+          page.hcursor.get[String]("type").toOption,
+          Some("historyPage"),
+          s"head-trim must not reject older page: ${page.noSpaces.take(400)}"
+        )
+        assertEquals(page.hcursor.get[String]("status").toOption, Some("ok"))
+        assertEquals(page.hcursor.get[String]("requestId").toOption, Some("req-cap-older"))
+        assertEquals(page.hcursor.get[Int]("requestedBeforeIndex").toOption, Some(1550))
+        assertEquals(page.hcursor.get[Int]("offset").toOption, Some(1500))
+        assertEquals(page.hcursor.get[Boolean]("hasMore").toOption, Some(true))
+        // 裁定 ⑥（#5317 B2）：total = archivedCount + windowLen（全局序号），追加
+        // 两条后会话全局历史为 1602 条，头部裁移不再改变既有消息的 ordinal/游标。
+        assertEquals(page.hcursor.get[Int]("total").toOption, Some(1602))
+        assertEquals(page.hcursor.get[Long]("trimVersion").toOption, Some(tv))
+        val msgs = page.hcursor.downField("messages").as[List[io.circe.Json]].toOption.getOrElse(Nil)
+        assertEquals(msgs.size, 50)
+        assertEquals(msgs.head.hcursor.get[String]("text").toOption, Some("cap-1501"))
+        assertEquals(msgs.last.hcursor.get[String]("text").toOption, Some("cap-1550"))
+    }
+  }
+
   test("WS tail cache advances windowVersion and never serves stale snapshot after append") {
     withStore { res =>
       val sid = s"ws-tail-rev-${scala.util.Random.nextInt(10000)}"

@@ -67,7 +67,7 @@ import scala.concurrent.duration.*
  */
 object ProjectUnmount:
 
-  private val logger = NebflowLogger.forName("nebflow.project.unmount")
+  private val logger = NebflowLogger.forName("stand.project.unmount")
 
   /** 节点面排空上界（ms）：cancel 信号 → 节点终态化是异步 fiber，界内取不到 ⇒ 中止。 */
   val NodeDrainDeadlineMs: Long = 15000L
@@ -131,21 +131,9 @@ object ProjectUnmount:
       case None => IO.pure(None)
       case Some(rt) =>
         val canonical = rt.project.name
+        val chains: List[String] = Nil
+        val running: List[String] = Nil
         for
-          chainCandidates <- activeChainsToCancel(rt)
-          chains <- chainCandidates.filterA { cid =>
-            rt.store.chainMembersOf(cid).map(cm => cm.exists(_.members.size >= 2))
-          }
-          // 计入 chains 的链，其成员由链腿级联停——不再重复计入 runningNodes
-          // （单成员链不在 chains，其 Running 成员仍走节点腿 = 保留在 runningNodes）
-          chainMemberIds <- chains.flatTraverse { cid =>
-            rt.store.chainMembersOf(cid).map(_.fold(List.empty[String])(_.members.map(_.id)))
-          }
-          snap <- rt.store.snapshot
-          running = snap.nodes.values
-            .filter(n => n.status == NodeLifecycle.Running && !chainMemberIds.contains(n.id))
-            .map(_.id)
-            .toList
           recs <- agentRegistry.get
           dispatchers = recs.values
             .filter(r =>
@@ -247,41 +235,8 @@ object ProjectUnmount:
     agentRegistry: Ref[IO, Map[String, AgentRecord]]
   ): IO[Either[String, StopCounts]] =
     for
-      // ── 链腿（先链后节点：链级级联一次闭包，节点腿只兜零散 Running）──
-      chains <- activeChainsToCancel(rt)
-      _ <- chains.traverse_(cid => logger.info(s"[$canonical] unmount stop: cancelling chain $cid"))
-      cancelledChains <- chains
-        .traverse { cid =>
-          rt.engine
-            .cancelChainAndRecord(cid, CancelSource.User, UnmountReason)
-            .attempt
-            .map {
-              case Right(Right(_)) => Some(cid)
-              case other =>
-                // 单成员链（CHAIN_SINGLE_MEMBER）/ 竞态消失（CHAIN_NOT_FOUND）→ 节点腿兜底，
-                // 不因单链失败中止卸载（中止判据只在排空步）。
-                logger.warn(s"[$canonical] unmount stop: chain $cid cancel skipped: ${other.toString.take(160)}")
-                None
-            }
-        }
-        .map(_.flatten)
-      // ── 节点腿（链级联后现读快照；死会话走 reap 收殓，活会话走 cancel 信号）──
-      snap <- rt.store.snapshot
-      running = snap.nodes.values.filter(_.status == NodeLifecycle.Running).toList
-      _ <- running.traverse_ { n =>
-        rt.engine.isRunning(n.id).flatMap {
-          case true => rt.engine.cancelNodeById(n.id)
-          case false =>
-            rt.engine
-              .reapStaleRunning(
-                n.id,
-                reason = s"project unmount: dead running session finalized during the stop step ($canonical)",
-                source = CancelSource.User
-              )
-              .void
-        }
-      }
-      // ── 会话腿：dispatcher + 内部 delegate（supervisor 通道 = AgentControl 同原语）──
+      // 链腿/节点腿已随 #5195 节点引擎退役删除（chainsCancelled / nodesCancelled 恒空）。
+      // ── 会话腿：存量 dispatcher + 内部 delegate（supervisor 通道 = AgentControl 同原语）──
       recs <- agentRegistry.get
       dispatcherSessions = recs.values
         .filter(r =>
@@ -301,53 +256,21 @@ object ProjectUnmount:
           s"[$canonical] unmount stop: cancelling ${
               if r.kind == AgentKind.Flow then "dispatcher" else "delegate"
             } session ${r.sessionId}"
-        ) *> r.supervisorRef.traverse_(sup => sup ! AgentEvent.Cancelled(r.sessionId, UnmountReason))
+        ) *> r.supervisorRef.traverse_(sup =>
+          sup ! AgentEvent.Cancelled(r.sessionId, UnmountReason, nebflow.shared.killgate.KillPermit.retiredTeardown(r.sessionId))
+        )
       }
-      // ── 排空：节点面（硬要求）→ 会话面（硬要求）──
-      nodeDrain <- drainNodes(rt)
-      sessionDrain <- nodeDrain match
-        case Left(err) => IO.pure(Left(err))
-        case Right(_) => drainSessions(agentRegistry, dispatcherSessions ++ delegateSessions)
+      // ── 排空：会话面（硬要求）──
+      sessionDrain <- drainSessions(agentRegistry, dispatcherSessions ++ delegateSessions)
     yield sessionDrain.map(_ =>
       StopCounts(
-        chainsCancelled = cancelledChains,
-        nodesCancelled = running.map(_.id),
+        chainsCancelled = Nil,
+        nodesCancelled = Nil,
         sessionsCancelled = dispatcherSessions.map(_.sessionId),
         delegatesCancelled = delegateSessions.map(_.sessionId)
       )
     )
   end stopInFlight
-
-  /** 待取消链集合：≥2 成员 ∧ 任一成员非终态 ∧ 台账状态 ≠ cancelled（暂停链也停）。 */
-  private def activeChainsToCancel(rt: ProjectRuntime): IO[List[String]] =
-    rt.store.allChainIds.flatMap(_.toList.filterA { cid =>
-      rt.store.chainMembersOf(cid).flatMap {
-        case None => IO.pure(false)
-        case Some(cm) =>
-          val hasOpen = cm.members.exists(n => !NodeLifecycle.Terminal.contains(n.status))
-          if !hasOpen then IO.pure(false)
-          else
-            rt.store.chainLedgerStore.chainControlOf(cid).attempt.map {
-              case Right(ctl) => ctl.status != ChainLedger.StatusCancelled
-              case Left(_) => false // 台账读不到 → 不猜，留给节点腿
-            }
-      }
-    })
-
-  /** 节点面排空：轮询 flow-map 快照直至零 Running；超时 ⇒ Left（点名幸存者）。 */
-  private def drainNodes(rt: ProjectRuntime): IO[Either[String, Unit]] =
-    pollUntil(NodeDrainDeadlineMs) {
-      rt.store.snapshot.map { s =>
-        val left = s.nodes.values.filter(_.status == NodeLifecycle.Running).toList
-        if left.isEmpty then Right(())
-        else
-          Left(
-            s"unmount aborted (step 1 drain): ${left.size} node(s) still running after ${NodeDrainDeadlineMs}ms " +
-              s"[${left.map(n => s"${n.name}(${n.id})").mkString(", ")}] — the mount face is untouched; " +
-              "retry Project(action=\"unmount\") once the cancel signals settle"
-          )
-      }
-    }
 
   /** 会话面排空：轮询 agentRegistry 直至目标会话行消失；超时 ⇒ Left（点名幸存者）。 */
   private def drainSessions(
@@ -397,10 +320,6 @@ object ProjectUnmount:
       case Right(at) =>
         for
           _ <- ProjectRuntimeRegistry.unregister(canonical)
-          // 属主边槽清点（面板代际层级批 2026-11-06 · design 裁定 A②清空纪律）：
-          // 卸载即清「当前分发器」内存槽（NodeEngine.dispatcherSlot）——防重挂面
-          // 复用/误读陈旧分发器 sid（引擎重启路径本就自然归零，本行补卸载腿）。
-          _ <- rt.engine.dispatcherSlot.set(None)
           // ProjectActor Shutdown → Behaviors.stopped（TTL 定时器/tick 源随 actor 停）。
           _ <- rt.actorRef.traverse_(ref => ref ! ProjectActor.ProjectCommand.Shutdown)
           // 级联清理所有引用该项目的 Bot.projectIds（同时匹配 canonical name 与不可变 project id），绝不留幽灵绑定。

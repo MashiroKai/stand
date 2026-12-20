@@ -224,7 +224,8 @@ class IsolatedInstanceScopeSpec extends FunSuite:
             readCmd = _ => Some(daemonCmd(ProdHome)),
             homeProof = (p, c) => InstanceScope.proveHome(c, p, CanaryHome, Some(CanaryPid))
           ),
-          (_, _, _) => IO { launches += 1; ExitCode.Success }
+          (_, _, _) => IO { launches += 1; ExitCode.Success },
+          precheck = () => IO.pure(Right("precheck passed (injected)"))
         )
         .unsafeRunSync()
       res match

@@ -155,6 +155,12 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
         ExternalExecutor.ZCode.launchArgsWithModel("task", resume, Some("ignored")),
         ExternalExecutor.ZCode.launchArgs("task", resume)
       )
+      val qoder = ExternalExecutor.QoderCn.launchArgsWithModel("task", resume, Some("auto"))
+      assert(qoder.containsSlice(List("--model", "auto")))
+      assertEquals(
+        ExternalExecutor.QoderCn.launchArgsWithModel("task", resume, None),
+        ExternalExecutor.QoderCn.launchArgs("task", resume)
+      )
       assertEquals(
         ExternalExecutor.Codex.launchArgsWithModel("task", resume, None),
         ExternalExecutor.Codex.launchArgs("task", resume)
@@ -166,11 +172,15 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
       val config = nebflow.service.ConfigService
       assertEquals(config.setExecutorModel("claude-code", "sonnet").unsafeRunSync(), Right(()))
       assertEquals(config.setExecutorModel("codex", "model-b").unsafeRunSync(), Right(()))
+      assertEquals(config.setExecutorModel("qoder-cn", "auto").unsafeRunSync(), Right(()))
       assertEquals(ExecutorRegistry.configuredModel("claude-code"), Some("sonnet"))
       assertEquals(ExecutorRegistry.configuredModel("codex"), Some("model-b"))
+      assertEquals(ExecutorRegistry.configuredModel("qoder-cn"), Some("auto"))
       assertEquals(config.setExecutorModel("claude-code", "").unsafeRunSync(), Right(()))
+      assertEquals(config.setExecutorModel("qoder-cn", "").unsafeRunSync(), Right(()))
       assertEquals(ExecutorRegistry.configuredModel("claude-code"), None)
       assertEquals(ExecutorRegistry.configuredModel("codex"), Some("model-b"))
+      assertEquals(ExecutorRegistry.configuredModel("qoder-cn"), None)
       assert(config.setExecutorModel("zcode", "model").unsafeRunSync().isLeft)
     }
   }
@@ -465,6 +475,82 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
     )
   }
 
+  // ── qoder-cn 适配器（Claude 兼容 stream-json 方言，官方 bundle 1.1.114）fixture 回放 ──
+
+  test("qoder-cn: init → Start(session_id), assistant blocks → Text/Tool, result → ExecutionEnd") {
+    val frames = List(
+      """{"type":"system","subtype":"init","session_id":"qoder-sess-7","cwd":"C:/w","model":"auto","permissionMode":"accept_edits"}""",
+      """{"type":"assistant","message":{"id":"msg-1","role":"assistant","content":[{"type":"text","text":"Working on it."}]}}""",
+      """{"type":"assistant","message":{"id":"msg-2","role":"assistant","content":[{"type":"text","text":"Done."},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}""",
+      """{"type":"result","subtype":"success","is_error":false,"result":"Completed.","session_id":"qoder-sess-7"}"""
+    ).flatMap(ExternalExecutor.QoderCn.parseLine)
+
+    assertEquals(frames.collect { case ExternalExecutor.Frame.Start(s) => s }, List(Some("qoder-sess-7")))
+    assertEquals(
+      frames.collect { case ExternalExecutor.Frame.MessageComplete(_, blocks) => blocks.map(_.text) }.flatten,
+      List("Working on it.", "Done.")
+    )
+    assertEquals(frames.collect { case ExternalExecutor.Frame.Tool(l) => l }, List("Bash"))
+    assertEquals(
+      frames.collect { case f: ExternalExecutor.Frame.ExecutionEnd => (f.result, f.failed) },
+      List((Some("Completed."), false))
+    )
+  }
+
+  test("qoder-cn: error result flags failed; noise lines yield zero frames, never throw") {
+    val err = ExternalExecutor.QoderCn.parseLine(
+      """{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom","session_id":"qoder-sess-7"}"""
+    )
+    assertEquals(
+      err.collect { case f: ExternalExecutor.Frame.ExecutionEnd => (f.result, f.failed) },
+      List((Some("boom"), true))
+    )
+
+    val noise = List("", "   ", "not json", "[]", """{"type":"system","subtype":"status"}""")
+      .flatMap(ExternalExecutor.QoderCn.parseLine)
+    assertEquals(noise, Nil)
+  }
+
+  test("qoder-cn launchArgs: -p+stream-json+accept_edits, grants from dataRoot, allowlist + push gate, resume tail") {
+    withTempDataRoot { tmp =>
+      os.makeDir.all(tmp / "projects")
+      os.makeDir.all(tmp / "docs")
+
+      val fresh = ExternalExecutor.QoderCn.launchArgs("do it", None)
+      assertEquals(
+        fresh.take(6),
+        List("-p", "do it", "--output-format", "stream-json", "--permission-mode", "accept_edits")
+      )
+      assert(fresh.containsSlice(List("--disallowed-tools", "Bash(git push:*)")), fresh.mkString(" "))
+      val allowIdx = fresh.indexOf("--allowed-tools")
+      val allowed = if allowIdx >= 0 then fresh(allowIdx + 1) else ""
+      assert(allowed.contains("Bash(git commit:*)"), fresh.mkString(" "))
+      assert(!allowed.contains("push"), fresh.mkString(" "))
+      assert(!allowed.contains("git config") && !allowed.contains("git remote"), fresh.mkString(" "))
+      val granted = fresh.sliding(2).toList.filter(_(0) == "--add-dir").map(_(1))
+      assertEquals(granted, ExternalExecutor.commonGrantDirs(tmp))
+      assert(granted.contains((tmp / "projects").toString), granted.mkString(" "))
+      assert(granted.contains((tmp / "docs").toString), granted.mkString(" "))
+      assert(granted.contains("/tmp"), granted.mkString(" "))
+      assert(!granted.contains(tmp.toString), granted.mkString(" "))
+      assert(
+        !fresh.exists(a => a.toLowerCase.contains("secrets") || a.toLowerCase.contains("auth")),
+        fresh.mkString(" ")
+      )
+
+      val resume = ExternalExecutor.QoderCn.launchArgs("continue", Some("qoder-sess-7"))
+      assertEquals(resume.takeRight(2), List("--resume", "qoder-sess-7"))
+    }
+  }
+
+  test("qoder-cn interactive resume command uses qoderclicn + --resume") {
+    assertEquals(ExternalExecutor.QoderCn.interactiveResumeCommand(None), "qoderclicn")
+    assertEquals(
+      ExternalExecutor.QoderCn.interactiveResumeCommand(Some("qoder-sess-7")),
+      "qoderclicn --resume qoder-sess-7"
+    )
+  }
+
   test("Claude adapter preserves assistant identity and original content block indexes") {
     val frames = ExternalExecutor.ClaudeCode.parseLine(
       """{"type":"assistant","message":{"id":"message-1","content":[{"type":"text","text":"First"},{"type":"tool_use","name":"Read"},{"type":"text","text":"Second"}]}}"""
@@ -524,9 +610,11 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
   // ── 注册表与选择面 ──────────────────────────────────────────────
 
   test(
-    "registry: three real adapters; hermes has NO adapter object (placeholder lives in ExecutorRegistry.defs only)"
+    "registry: four real adapters; qoder-cn registered; hermes has NO adapter object (placeholder lives in ExecutorRegistry.defs only)"
   ) {
-    assertEquals(ExternalExecutor.all.map(_.id), List("zcode", "claude-code", "codex"))
+    assertEquals(ExternalExecutor.all.map(_.id), List("zcode", "claude-code", "codex", "qoder-cn"))
+    assertEquals(ExternalExecutor.forId("qoder-cn").map(_.id), Some("qoder-cn"))
+    assert(ExecutorRegistry.defs.find(_.id == "qoder-cn").exists(d => d.external && d.adapterReady))
     assertEquals(ExternalExecutor.forId("hermes"), None)
     assert(ExecutorRegistry.defs.find(_.id == "hermes").exists(d => !d.adapterReady))
   }
@@ -606,7 +694,7 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
         got match
           case Left(msg) =>
             assert(msg.contains(whyContains), s"error should mention '$whyContains': $msg")
-            assert(msg.contains("nebflow") && msg.toLowerCase.contains("no silent fallback"), msg)
+            assert(msg.contains(ExecutorRegistry.DefaultId) && msg.toLowerCase.contains("no silent fallback"), msg)
           case Right(ExecutorRegistry.ResolvedSelection.Internal) =>
             fail("fail-closed violated: silent fallback to nebflow")
           case Right(_) => fail("expected explicit failure")
@@ -623,9 +711,14 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
         ExecutorRegistry.resolveRequested(Some("claude-code"), pathEnv = "", probeDirs = Nil),
         "not detected"
       )
+      assertNoFallback(
+        ExecutorRegistry.resolveRequested(Some("qoder-cn"), pathEnv = "", probeDirs = Nil),
+        "not detected"
+      )
       // 错误面带可用集（自纠错输入）——内置兜底恒在可用集里。
       ExecutorRegistry.resolveRequested(Some("claude-code"), pathEnv = "", probeDirs = Nil) match
-        case Left(msg) => assert(msg.contains("nebflow"), s"available-set line should list nebflow: $msg")
+        case Left(msg) =>
+          assert(msg.contains(ExecutorRegistry.DefaultId), s"available-set line should list builtin: $msg")
         case other => fail(s"expected Left, got $other")
     }
   }
@@ -639,13 +732,21 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
             assertEquals(bin, (dir / "claude").toString)
           case other => fail(s"expected External(claude-code), got $other")
       }
+      // Qoder CN CLI：探测 + 显式选中 + 返回绝对路径。
+      withFakeBin("qoderclicn") { dir =>
+        ExecutorRegistry.resolveRequested(Some("qoder-cn"), pathEnv = dir.toString, probeDirs = Nil) match
+          case Right(ExecutorRegistry.ResolvedSelection.External(defn, bin)) =>
+            assertEquals(defn.id, "qoder-cn")
+            assertEquals(bin, (dir / "qoderclicn").toString)
+          case other => fail(s"expected External(qoder-cn), got $other")
+      }
     }
   }
 
   test("availableLine: built-in always listed; detected externals with path; undetected omitted") {
     withTempDataRoot { tmp =>
       val bare = ExecutorRegistry.availableLine(pathEnv = "", probeDirs = Nil)
-      assert(bare.contains("- nebflow —"), bare)
+      assert(bare.contains(s"- ${ExecutorRegistry.DefaultId} —"), bare)
       assert(!bare.contains("claude-code"), bare)
       withFakeBin("codex") { dir =>
         val line = ExecutorRegistry.availableLine(pathEnv = dir.toString, probeDirs = Nil)

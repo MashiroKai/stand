@@ -61,8 +61,13 @@ test('三态与服务商共用分段样式，并且保存使用已校验快照',
   const model = readFileSync(join(repo, 'src/main/resources/web/js/modelPanel.js'), 'utf8');
   const css = readFileSync(join(repo, 'src/main/resources/web/css/sidebar.css'), 'utf8');
   const panel = readFileSync(join(repo, 'src/main/resources/web/js/sidebar/modelRulesPanel.js'), 'utf8');
-  assert.match(model, /createSegmentedRow\(\)/);
-  assert.match(model, /createSegmentedButton\(\)/);
+  // 三态（follow / slots / rules）档位控件随简化批（作者令 2026-12-14 19:02「模型配置
+  // 全部简化，只保留三类」）整块退役：createSegmentedRow / createSegmentedButton 是它
+  // 最后两个调用点，已随死代码连根拔除 ⇒ 本用例由「必须有」改钉「不得复活」，样式
+  // 契约改钉仍活的服务商切换器（.mp-group-switch 与 .nf-ptab 同一分段材质族）。
+  assert.ok(!model.includes('createSegmentedRow(') && !model.includes('createSegmentedButton('),
+    '三态分段控件已退役，不得复活');
+  assert.match(model, /mp-group-switch/);
   assert.match(css, /\.nf-ptab\[aria-checked="true"\]/);
   assert.match(panel, /\/api\/model-rules\/validate/);
   assert.match(panel, /revision: staged\.revision/);
@@ -75,16 +80,16 @@ test('静态闸在真树上绿', () => {
   assert.equal(r.status, 0, r.stdout + r.stderr);
 });
 
-test('检测力：副本删去 zh-CN 的 modelRules.mode.slots ⇒ 闸红', () => {
+test('检测力：副本删去 zh-CN 的 modelRules.modeSaved ⇒ 闸红', () => {
   const dir = mkdtempSync(join(tmpdir(), 'mr-panel-neg-'));
   try {
     cpSync(join(repo, 'src'), join(dir, 'src'), { recursive: true });
     const zhPath = join(dir, 'src/main/resources/web/js/locales/zh-CN.js');
     const src = readFileSync(zhPath, 'utf8');
-    writeFileSync(zhPath, src.replace(/^.*'modelRules\.mode\.slots'.*\n/m, ''));
+    writeFileSync(zhPath, src.replace(/^.*'modelRules\.modeSaved'.*\n/m, ''));
     const r = spawnSync(process.execPath, [gate, dir], { encoding: 'utf8' });
     assert.notEqual(r.status, 0, r.stdout);
-    assert.match(r.stdout, /FAIL zh-CN 三态键/);
+    assert.match(r.stdout, /FAIL zh-CN 模式保存键/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

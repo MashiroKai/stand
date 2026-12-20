@@ -25,7 +25,7 @@ import nebflow.shared.NebflowLogger
  * 两条 WS 路径与单测共用同一实现。
  */
 object SessionChildCascade:
-  private val logger = NebflowLogger.forName("nebflow.agent.session-cascade")
+  private val logger = NebflowLogger.forName("stand.agent.session-cascade")
 
   /**
    * Stop every Delegate/SubTask/Ephemeral child of `sessionId` (registry
@@ -76,9 +76,16 @@ object SessionChildCascade:
               logger.info(s"deleteSession: cascade-cancelling child ${rec.kind} actor ${rec.sessionId}") *>
                 (rec.supervisorRef match
                   case Some(sup) =>
-                    (sup ! AgentEvent.Cancelled(rec.sessionId, s"parent session $sessionId deleted"))
+                    (sup ! AgentEvent.Cancelled(
+                      rec.sessionId,
+                      s"parent session $sessionId deleted",
+                      nebflow.shared.killgate.KillPermit.parentDeleted(rec.sessionId)
+                    ))
                   case None =>
-                    (rec.ref ! AgentCommand.Stop(s"parent session $sessionId deleted"))
+                    (rec.ref ! AgentCommand.Stop(
+                      s"parent session $sessionId deleted",
+                      nebflow.shared.killgate.KillPermit.parentDeleted(rec.sessionId)
+                    ))
                       .handleErrorWith(e =>
                         logger.warn(s"deleteSession: child stop offer failed for ${rec.sessionId}: ${e.getMessage}")
                       ) *>

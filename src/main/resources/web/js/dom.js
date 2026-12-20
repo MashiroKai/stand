@@ -124,6 +124,47 @@ export function frag(...children) {
  * @param {string|null|undefined} html
  */
 export function setHtmlTree(node, html) {
-  const parsed = new DOMParser().parseFromString('<body>' + (html == null ? '' : String(html)), 'text/html');
+  const raw = html == null ? '' : String(html);
+  const tag = (node && node.tagName ? String(node.tagName).toLowerCase() : '');
+  const isSvg = !!(node && (node.namespaceURI === 'http://www.w3.org/2000/svg' || tag === 'svg'));
+  // 上下文敏感的包裹：table 族片段在 body 里会被解析器丢弃/重排；SVG 片段需在 svg
+  // 外来内容上下文里建节点才进 SVG 命名空间。包裹后再取内层子节点，与对应元素的
+  // `innerHTML` 解析上下文一致。
+  if (isSvg) {
+    const parsed = new DOMParser().parseFromString(
+      '<body><svg xmlns="http://www.w3.org/2000/svg">' + raw + '</svg>',
+      'text/html'
+    );
+    const svg = parsed.body.firstElementChild;
+    node.replaceChildren(...Array.from(svg ? svg.childNodes : [], (n) => document.importNode(n, true)));
+    return;
+  }
+  // `<template>` 的内容落在 .content（DocumentFragment），不是子节点。
+  if (tag === 'template') {
+    const parsed = new DOMParser().parseFromString('<body>' + raw, 'text/html');
+    /** @type {HTMLTemplateElement} */ (node).content.replaceChildren(
+      ...Array.from(parsed.body.childNodes, (n) => document.importNode(n, true))
+    );
+    return;
+  }
+  const selTag = 'select';
+  const wrap = (() => {
+    if (tag === 'table') return ['<table>', '</table>', 'table'];
+    if (tag === 'thead' || tag === 'tbody' || tag === 'tfoot') return ['<table>' + '<' + tag + '>', '</' + tag + '></table>', tag];
+    if (tag === 'tr') return ['<table><tbody><tr>', '</tr></tbody></table>', 'tr'];
+    if (tag === 'td' || tag === 'th') return ['<table><tbody><tr>' + '<' + tag + '>', '</' + tag + '></tr></tbody></table>', tag];
+    if (tag === 'colgroup' || tag === 'col') return ['<table><colgroup>', '</colgroup></table>', tag];
+    if (tag === 'select') return [`<${selTag}>`, `</${selTag}>`, tag];
+    if (tag === 'optgroup') return [`<${selTag}><optgroup>`, `</optgroup></${selTag}>`, 'optgroup'];
+    if (tag === 'option') return [`<${selTag}><option>`, `</option></${selTag}>`, 'option'];
+    return null;
+  })();
+  if (wrap) {
+    const parsed = new DOMParser().parseFromString('<body>' + wrap[0] + raw + wrap[1], 'text/html');
+    const host = parsed.body.querySelector(wrap[2]);
+    node.replaceChildren(...Array.from(host ? host.childNodes : [], (n) => document.importNode(n, true)));
+    return;
+  }
+  const parsed = new DOMParser().parseFromString('<body>' + raw, 'text/html');
   node.replaceChildren(...Array.from(parsed.body.childNodes, (n) => document.importNode(n, true)));
 }

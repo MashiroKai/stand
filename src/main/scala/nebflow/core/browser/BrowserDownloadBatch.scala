@@ -24,9 +24,6 @@ import scala.util.Try
  */
 object BrowserDownloadBatch:
 
-  val StateSet: List[String] =
-    List("SUCCESS", "NEEDS_LOGIN", "BLOCKED_ANTIBOT", "INVALID_PDF", "DOWNLOAD_FAILED")
-
   /** 不可自愈态：登录墙与反爬拦截不会因重试消失，一次即终态。 */
   val NoRetryStatuses: Set[String] = Set("NEEDS_LOGIN", "BLOCKED_ANTIBOT", "INVALID_PDF", "SUCCESS")
 

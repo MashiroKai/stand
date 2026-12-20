@@ -32,7 +32,7 @@ import scala.concurrent.duration.*
  */
 object PerceptionService:
 
-  private val logger = NebflowLogger.forName("nebflow.perception")
+  private val logger = NebflowLogger.forName("stand.perception")
 
   /** 固定裁决值（r3 假设 5：三项零 UI 锁定值）。 */
   val OtpWindowSec: Int = 600
@@ -266,7 +266,7 @@ class PerceptionCore(
 ):
   import PerceptionService.*
 
-  private val logger = NebflowLogger.forName("nebflow.perception")
+  private val logger = NebflowLogger.forName("stand.perception")
 
   val accounts: Ref[IO, List[MailAccount]] = Ref.unsafe(Nil)
   val accountRuntime: Ref[IO, Map[String, AccountRuntime]] = Ref.unsafe(Map.empty)
@@ -1176,7 +1176,8 @@ $clipped"""
         IO.blocking {
           val p = PathUtil.dataRoot / "secrets" / a.authCodeSecret
           if a.authCodeSecret.nonEmpty && os.exists(p) then
-            new nebflow.core.secrets.SecretsStore(PathUtil.dataRoot / "secrets").delete(a.authCodeSecret)
+            new nebflow.core.secrets.SecretsStore(PathUtil.dataRoot / "secrets")
+              .delete(a.authCodeSecret, source = "perception")
           ()
         }.attempt
           .void
@@ -1309,7 +1310,9 @@ $clipped"""
           (try java.nio.file.Files.size(f)
           catch case _: Throwable => 0L)
         else 0L
-      AttachmentStat(p, p.replaceAll(".*/", ""), exists, size)
+      // 附件名取路径末段：Windows 落盘路径是真反斜杠（uploads 腿返回 `D:\…\x.pdf`），
+      // 只切 "/" 会把整条路径当附件名（#4873 实拍抓到；MIME 附件名同源）。两种分隔符都切。
+      AttachmentStat(p, p.replaceAll("""^.*[/\\]""", ""), exists, size)
     }
 
   def draftView(draftId: String): IO[Option[DraftView]] =
@@ -1412,7 +1415,11 @@ $clipped"""
           case (None, _) => IO.pure(Left(SendFailure.NoAccount))
           case (Some(_), Left(err)) => IO.pure(Left(SendFailure.Invalid(s"草稿损坏：$err")))
           case (Some(account), Right(d)) =>
+            val badAddrs = DraftCodec.invalidAddresses(d.to ++ d.cc ++ d.bcc)
             if d.to.isEmpty then IO.pure(Left(SendFailure.Invalid("收件人为空")))
+            else if badAddrs.nonEmpty then
+              // 地址格式闸（#4873）：服务端兜底——UI 两面同判据已先拦，这里防旁路。
+              IO.pure(Left(SendFailure.Invalid(s"收件地址格式不对：${badAddrs.mkString("、")}")))
             else
               IO.blocking(prepareAttachments(d.attachments)).flatMap {
                 case Left(missing) => IO.pure(Left(missing))

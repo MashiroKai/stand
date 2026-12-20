@@ -194,6 +194,90 @@ class LoopRuntimeSpec extends CatsEffectSuite:
       }
     }
 
+  // ── #5431 max_tokens 改映射 Length 后的逐型行为（StopReason.Length 现场）────────
+
+  test("#5431 Length 纯思考空转：正文空、无工具调用 ⇒ TurnEnded(Truncated)，assistant 消息保留（文本空）"):
+    val thinkingOnly = ProviderStream(
+      chunks = Vector(ProviderChunk(Json.obj("kind" -> "thinking".asJson, "delta" -> "burned".asJson))),
+      response = ProviderResponse(
+        LoopMessage(LoopMessageRole.Assistant, Json.obj("text" -> "".asJson, "thinking" -> "burned".asJson)),
+        StopReason.Length
+      )
+    )
+    RecordingExecutor.make().flatMap { rec =>
+      runWith(Vector(thinkingOnly), executor = rec.executor).flatMap { (out, evs, _) =>
+        assertEquals(evs.collect { case LoopEvent.TurnEnded(_, _, _, o) => o }, Vector(TurnEndOutcome.Truncated))
+        assert(out.isInstanceOf[RunOutcome.Completed])
+        rec.calls.map(calls => assertEquals(calls, Vector.empty))
+      }
+    }
+
+  test("#5431 Length 正文截断：截断正文原样保留 + TurnEnded(Truncated)（与 mapped ToolUse/Stop 的区别只在 outcome）"):
+    runWith(
+      Vector(textTurn("partial answer", reason = StopReason.Length)),
+      executor = ToolExecutor.failing[IO]("no-executor")
+    )
+      .map { (out, evs, _) =>
+        assertEquals(
+          out,
+          RunOutcome.Completed(
+            Vector(LoopMessage(LoopMessageRole.Assistant, Json.fromString("partial answer")))
+          )
+        )
+        assertEquals(evs.collect { case LoopEvent.TurnEnded(_, _, _, o) => o }, Vector(TurnEndOutcome.Truncated))
+      }
+
+  test("#5431 Length 工具参数截断：参数不完整（malformed marker）的调用整批不执行，合成截断错误结果进次轮"):
+    val malformedCall = ToolCall(
+      "t-trunc",
+      "Write",
+      Json.obj("__nebflow_raw_args__" -> Json.fromString("{\"file_path\":\"a.txt\",\"content\":\"half"))
+    )
+    RecordingExecutor.make().flatMap { rec =>
+      runWith(
+        Vector(textTurn("", reason = StopReason.Length, calls = Vector(malformedCall)), textTurn("after")),
+        executor = rec.executor
+      ).flatMap { (out, evs, reqs) =>
+        rec.calls.map { calls =>
+          assertEquals(calls, Vector.empty) // 截断的调用绝不执行
+          val turnEnded = evs.collect { case LoopEvent.TurnEnded(_, _, tr, o) => (tr, o) }
+          assertEquals(turnEnded(0)._2, TurnEndOutcome.Truncated)
+          assert(
+            turnEnded(0)._1
+              .exists(m => m.content.hcursor.get[String]("output").contains("tool call truncated by length")),
+            s"expected synthesized truncated result, got ${turnEnded(0)._1}"
+          )
+          // 次轮请求携带截断失败结果（模型可见）
+          assert(
+            reqs(1).messages.exists(m =>
+              m.role == LoopMessageRole.ToolResult &&
+                m.content.hcursor.get[String]("output").contains("tool call truncated by length")
+            )
+          )
+          assert(out.isInstanceOf[RunOutcome.Completed])
+        }
+      }
+    }
+
+  test("#5431 Length 完整工具调用同时到上限：整批同样保守拒执（行为变化点：曾按 ToolUse 执行）"):
+    RecordingExecutor.make().flatMap { rec =>
+      runWith(
+        Vector(textTurn("done", reason = StopReason.Length, calls = Vector(call1)), textTurn("after")),
+        executor = rec.executor
+      ).flatMap { (out, evs, _) =>
+        rec.calls.map { calls =>
+          assertEquals(calls, Vector.empty) // 完整调用也不执行：批次到输出上限即整批判截断
+          val turnEnded = evs.collect { case LoopEvent.TurnEnded(_, _, tr, o) => (tr, o) }
+          assertEquals(turnEnded(0)._2, TurnEndOutcome.Truncated)
+          assert(
+            turnEnded(0)._1
+              .exists(m => m.content.hcursor.get[String]("output").contains("tool call truncated by length"))
+          )
+          assert(out.isInstanceOf[RunOutcome.Completed])
+        }
+      }
+    }
+
   test("steering 轮尾排水：轮 1 后注入 steering ⇒ 轮 2 请求可见"):
     Ref.of[IO, Boolean](true).flatMap { once =>
       val steeringMsg = LoopMessage(LoopMessageRole.User, Json.fromString("steer!"))

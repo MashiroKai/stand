@@ -3,7 +3,6 @@ package nebflow.llm.decision
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
-import nebflow.core.ask.AskBashGuard
 import nebflow.core.tools.{BashTool, RuleGuardJudge}
 import nebflow.llm.kernel.LlmKernel
 
@@ -150,22 +149,6 @@ class RuleJudgeLegSpec extends FunSuite:
     assert(!RuleGuardJudge.writeGateAmbiguous(""))
   }
 
-  test("askBashAmbiguous: whitelist-first-word metachar refusals in, real write channels out") {
-    assert(RuleGuardJudge.askBashAmbiguous("""grep "a>b" file.log""", "write/expansion metacharacter refused (...)"))
-    assert(
-      !RuleGuardJudge.askBashAmbiguous("curl http://x", "write/expansion metacharacter refused (...)"),
-      "curl is not on the read-only allowlist"
-    )
-    assert(
-      !RuleGuardJudge.askBashAmbiguous("grep x", "command not in the query-only allowlist"),
-      "refusal is not the raw-char scan"
-    )
-    assert(
-      !RuleGuardJudge.askBashAmbiguous("""find . -exec rm {}""", "find argument refused: -exec"),
-      "real write channel never enters the grey zone"
-    )
-  }
-
   test("bashWarningGreyZone: only the five level-1 git noise rules — level 2/3 red lines never enter") {
     assert(RuleGuardJudge.bashWarningGreyZone(BashTool.dangerVerdict("git checkout main")))
     assert(RuleGuardJudge.bashWarningGreyZone(BashTool.dangerVerdict("git switch -c feature")))
@@ -216,28 +199,6 @@ class RuleJudgeLegSpec extends FunSuite:
       .allows("BashTool", "i", "Bash", "c", "concern")
       .unsafeRunSync()
     assert(allow && !deny, "the two pins must disagree — guards wired to the wrong leg flip this test red")
-  }
-
-  // ── AskBashGuard 灰区放行形态（判官 allow 后豁免词法扫描） ─────
-
-  test("AskBashGuard waive path: metachar refusal lifts, structure still enforced") {
-    val metachar = AskBashGuard.validate("""grep "a>b" file.log""")
-    assert(metachar.isLeft, "without waive the lexical scan refuses")
-    val waived = AskBashGuard.validate("""grep "a>b" file.log""", allowRawMetaChars = true)
-    assert(waived.isRight, "with waive the argv pipeline validates (no shell, metachars are literals)")
-    // 结构校验照旧：白名单外首词 / 参数黑名单判官放行也不执行
-    assert(
-      AskBashGuard.validate("curl " + "\"" + "a>b" + "\"", allowRawMetaChars = true).isLeft,
-      "non-whitelist first word still refused"
-    )
-    assert(
-      AskBashGuard.validate("find . -exec rm {}", allowRawMetaChars = true).isLeft,
-      "-exec blacklist still enforced after waive"
-    )
-    assert(
-      AskBashGuard.validate("grep 'unterminated", allowRawMetaChars = true).isLeft,
-      "unbalanced quotes still refused"
-    )
   }
 
   test("kernel call uses small-LLM candidate source and compact maxTokens budget (<= 128)") {

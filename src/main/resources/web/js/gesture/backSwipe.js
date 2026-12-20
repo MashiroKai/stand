@@ -1,3 +1,4 @@
+import { EVENTS } from '../events.js';
 // backSwipe.js — 次级面板「从左向右滑返回」单点手势层（作者令 2026-11-07 12:17
 // 逐字：「然后全局次级面板的ui交互 都应该要能支持从左向右滑返回上一层」）。
 //
@@ -34,7 +35,6 @@
 // 自己的关闭钮说了算（滑返只是把那颗钮按剧本点一次）。
 
 import { isLiveMobilePage } from '../mobile/pageState.js';
-import { EVENTS } from '../events.js';
 import { HORIZONTAL_PRIORITY_RATIO, VERTICAL_LOCK_PX } from './axisLock.js';
 
 const EDGE_BAND_TOUCH = 20;   // 触屏左缘带宽（iOS 同档；navController 同值）
@@ -68,7 +68,7 @@ export function pushBackHandler(panelId, onBack, opts = {}) {
   const entry = { id, onBack, root: opts.root || null };
   stack.push(entry);
   document.documentElement.dataset.backSwipeDepth = String(stack.length);
-  document.dispatchEvent(new CustomEvent(EVENTS.NF_BACK_STACK_CHANGE));
+  document.dispatchEvent(new CustomEvent(EVENTS.BACK_STACK_CHANGE));
   return {
     id,
     release: () => popBackHandler(id),
@@ -82,7 +82,7 @@ export function popBackHandler(panelId) {
   if (i >= 0) stack.splice(i, 1);
   document.documentElement.dataset.backSwipeDepth = String(stack.length);
   if (!stack.length) cleanupGesture();
-  if (i >= 0) document.dispatchEvent(new CustomEvent(EVENTS.NF_BACK_STACK_CHANGE));
+  if (i >= 0) document.dispatchEvent(new CustomEvent(EVENTS.BACK_STACK_CHANGE));
 }
 
 /** 清掉「根元素已不可见/已卸载」的残留登记项（面板自己关掉但没调 pop 的情况）。

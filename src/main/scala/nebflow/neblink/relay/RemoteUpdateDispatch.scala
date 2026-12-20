@@ -27,7 +27,7 @@ import scala.concurrent.duration.*
  */
 object RemoteUpdateDispatch:
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.update-dispatch")
+  private val logger = NebflowLogger.forName("stand.neblink.update-dispatch")
 
   /**
    * 按设备名派发（既有入口的语义：name 等值优先，其次包含匹配——逐字保留）。
@@ -37,9 +37,10 @@ object RemoteUpdateDispatch:
     ns: NeblinkService,
     targetDevice: String,
     beta: Boolean,
-    clientRequestId: Option[String] = None
+    clientRequestId: Option[String] = None,
+    action: Option[String] = None
   ): IO[Either[String, String]] =
-    dispatchByNameResolved(ns, targetDevice, beta, clientRequestId).map(_.map(_._2))
+    dispatchByNameResolved(ns, targetDevice, beta, clientRequestId, action).map(_.map(_._2))
 
   /**
    * 同 [[dispatchByName]]，但 `Right` 带回**解析到的对端名**——WS 的
@@ -50,7 +51,8 @@ object RemoteUpdateDispatch:
     ns: NeblinkService,
     targetDevice: String,
     beta: Boolean,
-    clientRequestId: Option[String] = None
+    clientRequestId: Option[String] = None,
+    action: Option[String] = None
   ): IO[Either[String, (String, String)]] =
     ns.peers.flatMap { peers =>
       peers.find(p =>
@@ -59,7 +61,7 @@ object RemoteUpdateDispatch:
       ) match
         case None => IO.pure(Left(s"Device '$targetDevice' not found"))
         case Some(peer) =>
-          dispatchToPeer(ns, peer, beta, clientRequestId).map(_.map(peer.deviceName -> _))
+          dispatchToPeer(ns, peer, beta, clientRequestId, action).map(_.map(peer.deviceName -> _))
     }
 
   /** 按 peer 派发（fleet 批用：名册里已经有 deviceId ⇒ 不再按名反查）。 */
@@ -67,16 +69,17 @@ object RemoteUpdateDispatch:
     ns: NeblinkService,
     peer: PeerInfo,
     beta: Boolean,
-    clientRequestId: Option[String] = None
+    clientRequestId: Option[String] = None,
+    action: Option[String] = None
   ): IO[Either[String, String]] =
     if peer.address.isEmpty then IO.pure(Left(s"Device '${peer.deviceName}' has no address"))
     else
-      logger.info(s"Remote update via P2P: ${peer.deviceName} at ${peer.address} (beta=$beta)") *>
+      logger.info(
+        s"Remote update via P2P: ${peer.deviceName} at ${peer.address} (beta=$beta, action=${action.getOrElse("<none>")})"
+      ) *>
         IO.blocking {
           import sttp.client4.*
-          val fields = List("beta" -> beta.asJson)
-            ++ clientRequestId.map(id => "clientRequestId" -> id.asJson)
-          val body = io.circe.Json.obj(fields*).noSpaces
+          val body = nebflow.core.hotupdate.UpdateTrigger.p2pPayload(beta, clientRequestId, action).noSpaces
           basicRequest
             .post(sttp.model.Uri.unsafeParse(s"${peer.address}/api/neblink/update"))
             .contentType("application/json")
@@ -85,32 +88,36 @@ object RemoteUpdateDispatch:
             .response(asStringAlways)
             .send(ns.httpBackend)
         }.flatMap { resp =>
-          if !resp.code.isSuccess then relayFallback(ns, peer, beta, s"P2P HTTP ${resp.code}")
+          if !resp.code.isSuccess then
+            // 🔴 带 action 的触发报**不回落中继**：中继动作 `RemoteUpdate` 的参数面由
+            // 跨仓契约钉死为 `{beta}`，无法承载 action；保留回落就会让旧编排器在设备上
+            // 自动装包并重启（本需求红线：任何情况下不得自动应用/重启）。
+            if action.isDefined then
+              IO.pure(
+                Left(
+                  s"P2P HTTP ${resp.code} (relay fallback skipped: action=${action.getOrElse("")} cannot be carried by the beta-only relay trigger)"
+                )
+              )
+            else relayFallback(ns, peer, beta, s"P2P HTTP ${resp.code}")
           else
-            // 🔴 200 **不等于装成功**：设备侧安装动作失败时 `/api/neblink/update` 回
+            // 🔴 200 **不等于装成功**：设备侧动作失败时 `/api/neblink/update` 回
             // 200 + `{ok:false,error}`（既有契约，见 NeblinkRoutes 该 case 的注释）。
             // 只看状态码会把「拒装 / 校验不过 / 脚本失败」当成「已受理并重启」，
             // 然后白白等满自检窗再判成自检没过——**失败分类全错**（e2e 实测抓到过）。
             // 因此 200 必须解 body：`ok:false` ⇒ Left(设备给的原因)，且**不回落中继**
             // （设备明明在线并回答了——这是设备拒绝，不是通道不通）。
-            val bodyOpt = io.circe.parser.parse(resp.body).toOption
-            val refused = bodyOpt.flatMap { j =>
-              val c = j.hcursor
-              if c.downField("ok").as[Boolean].toOption.contains(false) then
-                Some(
-                  c.downField("error")
-                    .as[String]
-                    .toOption
-                    .orElse(c.downField("message").as[String].toOption)
-                    .getOrElse("device refused the update")
-                )
-              else None
-            }
-            refused match
-              case Some(err) => IO.pure(Left(err))
-              case None => IO.pure(Right("Update installed, device is restarting..."))
+            // 反应文案按 action/status 生成（prepare ⇒ 已暂存等显式确认，绝不说「重启中」）。
+            IO.pure(
+              nebflow.core.hotupdate.UpdateTrigger.interpretOkResponse(resp.body, action, peer.deviceName)
+            )
         }.handleErrorWith { e =>
-          relayFallback(ns, peer, beta, s"P2P unreachable: ${e.getMessage}")
+          if action.isDefined then
+            IO.pure(
+              Left(
+                s"P2P unreachable: ${e.getMessage} (relay fallback skipped: action=${action.getOrElse("")} cannot be carried by the beta-only relay trigger)"
+              )
+            )
+          else relayFallback(ns, peer, beta, s"P2P unreachable: ${e.getMessage}")
         }
 
   /** 中继腿（与既有 `relayUpdateFallback` 逐字同构）。 */

@@ -46,7 +46,7 @@ visual-report 插件场景之一：把测试 / 实验 / 性能验证结果写成
 
 ## 3. 工具链与自检
 
-本机 KAI Windows/MSYS2：传 Windows 路径参数加 `MSYS2_ARG_CONV_EXCL='*'`；Python 一律走 viz-venv，禁动系统 Python。
+本机 Windows/MSYS2：传 Windows 路径参数加 `MSYS2_ARG_CONV_EXCL='*'`；Python 一律走 viz-venv，禁动系统 Python。
 
 - **matplotlib（主绘图）**：viz-venv 全局 matplotlibrc 已配 Microsoft YaHei，中文默认可读；输出 SVG 落 `~/.stand/plots/`。
 - **numpy / scipy / pandas（辅助计算）**：拟合、FFT、滤波、统计；与 matplotlib 同环境直调，无需额外自检记录（随装随用）。

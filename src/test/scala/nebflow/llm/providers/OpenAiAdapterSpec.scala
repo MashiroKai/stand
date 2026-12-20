@@ -249,6 +249,40 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
       assertEquals(done.usage.get.inputTokens, 100)
   }
 
+  test("processOpenAiData: #5192 usage chunk with non-empty choices + empty delta (UTSC/LiteLLM)") {
+    // UTSC/deepseek-flash streams: finish_reason frame first, then the final usage
+    // frame carries `choices:[{"index":0,"delta":{}}]` (NOT `choices: []`).
+    val state = Ref.unsafe[IO, Map[Int, ToolCallEntry]](Map.empty)
+    val finishFrame = """{"choices":[{"finish_reason":"length","index":0,"delta":{}}]}"""
+    val usageFrame =
+      """{"choices":[{"index":0,"delta":{}}],"usage":{"completion_tokens":5,"prompt_tokens":31,"total_tokens":36,"prompt_tokens_details":{"cached_tokens":12}}}"""
+    val params = SendMessageParams(Nil, "deepseek-flash")
+    for
+      finishChunks <- adapter.processOpenAiData(finishFrame, state, params)
+      usageChunks <- adapter.processOpenAiData(usageFrame, state, params)
+    yield
+      val all = finishChunks ++ usageChunks
+      val usage = all.collectFirst { case StreamChunk.Done(_, Some(u), _, _) if u.inputTokens > 0 => u }
+      assert(usage.isDefined, s"usage dropped for non-empty-choices usage frame: $all")
+      assertEquals(usage.get.inputTokens, 31)
+      assertEquals(usage.get.outputTokens, 5)
+      assertEquals(usage.get.cacheReadTokens, Some(12))
+      // finish_reason from the first frame is still visible as the stop reason
+      assertEquals(all.collectFirst { case StreamChunk.Done(sr, _, _, _) => sr }.flatten, Some("length"))
+  }
+
+  test("processOpenAiData: #5192 usage frame with missing/non-list choices keeps usage") {
+    val state = Ref.unsafe[IO, Map[Int, ToolCallEntry]](Map.empty)
+    val data = """{"usage":{"prompt_tokens":44,"completion_tokens":7}}"""
+    val params = SendMessageParams(Nil, "deepseek-flash")
+    for chunks <- adapter.processOpenAiData(data, state, params)
+    yield
+      val usage = chunks.collectFirst { case StreamChunk.Done(_, Some(u), _, _) => u }
+      assert(usage.isDefined, s"usage dropped when choices is absent: $chunks")
+      assertEquals(usage.get.inputTokens, 44)
+      assertEquals(usage.get.outputTokens, 7)
+  }
+
   test("processOpenAiData: text delta") {
     val state = Ref.unsafe[IO, Map[Int, ToolCallEntry]](Map.empty)
     val data = """{"choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}]}"""
@@ -354,7 +388,7 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
     // cannot tell whether the log line was built-but-discarded. Attach a
     // list-appender and require the WARN to actually fire.
     val lbLogger =
-      org.slf4j.LoggerFactory.getLogger("nebflow.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
+      org.slf4j.LoggerFactory.getLogger("stand.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
 
     IO
@@ -457,7 +491,7 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
     val finish = """{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"""
 
     val lbLogger =
-      org.slf4j.LoggerFactory.getLogger("nebflow.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
+      org.slf4j.LoggerFactory.getLogger("stand.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
 
     IO
@@ -507,7 +541,7 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
     val finish = """{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"""
 
     val lbLogger =
-      org.slf4j.LoggerFactory.getLogger("nebflow.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
+      org.slf4j.LoggerFactory.getLogger("stand.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
 
     IO
@@ -571,7 +605,7 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
 
   private def withAppender[A](f: => IO[A]): IO[(A, List[String])] =
     val lbLogger =
-      org.slf4j.LoggerFactory.getLogger("nebflow.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
+      org.slf4j.LoggerFactory.getLogger("stand.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     IO
       .delay {
@@ -625,7 +659,7 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
     val adapter = new OpenAiAdapter("https://api.example.com/v1", "k", backend)
     val params = SendMessageParams(Nil, "qwen3.8-max", sessionId = Some("sess-e2e-err"), agentId = Some("vr"))
     val lbLogger =
-      org.slf4j.LoggerFactory.getLogger("nebflow.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
+      org.slf4j.LoggerFactory.getLogger("stand.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     IO
       .delay {
@@ -776,7 +810,7 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
   test(
     "wire gate: all Nebula root tools (including Mail, SendMessage, AskUserQuestion, Schedule) fit MaxWireToolsTotalBytes"
   ) {
-    val rootSet = nebflow.agent.AgentCore.RootOrchestrationTools
+    val rootSet = nebflow.agent.AgentCore.BotOrchestrationTools
     val rootTools = nebflow.core.tools.ToolRegistry.ALL_TOOLS.filter(td => rootSet.contains(td.name))
     for required <- Seq("Mail", "SendMessage", "AskUserQuestion", "Schedule", "Delegate", "Project", "Task") do
       assert(rootTools.exists(_.name == required), s"expected $required in Nebula root tools")
@@ -801,10 +835,61 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
         s"Nebula root wire tool '$name' ($wireBytes bytes) exceeds per-tool cap ${OpenAiAdapter.MaxWireToolJsonBytes}"
       )
 
-    // Water-filling must leave smaller tools byte-for-byte intact
-    for smallName <- Seq("AskHostReply", "ConversationSearch", "Write", "Glob", "Edit") do
+    // Water-filling must leave smaller tools byte-for-byte intact (ConversationSearch
+    // is now the large unified search schema and is expected to be trimmed by the cap).
+    for smallName <- Seq("AskHostReply", "Write", "Glob", "Edit") do
       val rawTd = rootTools.find(_.name == smallName).get
       assertEquals(byName(smallName), OpenAiAdapter.serializeToolForWire(rawTd))
+  }
+
+  // ====== #5110 wire-side tool-pair repair (requestMessages) ======
+
+  test("requestMessages: drops mid-list orphan tool_result before serialising to role=tool") {
+    val msgs = List(
+      Message(MessageRole.User, Left("hi")),
+      Message(
+        MessageRole.Assistant,
+        Right(List(ContentBlock.ToolUse("call_ok", "Read", JsonObject("file_path" -> "/a".asJson))))
+      ),
+      Message(MessageRole.User, Right(List(ContentBlock.ToolResult("call_ok", "ok", Some(false))))),
+      Message(MessageRole.Assistant, Left("working")),
+      // incident shape: orphan tool_result with no preceding tool_use (wire messages[10])
+      Message(MessageRole.User, Right(List(ContentBlock.ToolResult("call_ghost", "stale", Some(false))))),
+      Message(MessageRole.Assistant, Left("done"))
+    )
+    val params = SendMessageParams(messages = msgs, model = "deepseek-flash")
+    val wire = adapter.requestMessages(params, passback = false)
+    val toolIds = wire.flatMap(_.hcursor.downField("tool_call_id").as[String].toOption)
+    assert(toolIds.contains("call_ok"), s"paired tool result must stay on the wire: $toolIds")
+    assert(!toolIds.contains("call_ghost"), s"orphan tool result must never reach the wire: $toolIds")
+    assert(
+      !wire.exists(m =>
+        m.hcursor.downField("role").as[String].toOption.contains("tool") &&
+          m.hcursor.downField("tool_call_id").as[String].toOption.contains("call_ghost")
+      ),
+      s"no role=tool message for the orphan id: ${wire.map(_.noSpaces)}"
+    )
+    // toOpenAiMessages must keep its raw serialisation contract (existing tests pin it).
+    val raw = adapter.toOpenAiMessages(msgs)
+    assert(raw.exists(_.hcursor.downField("tool_call_id").as[String].toOption.contains("call_ghost")))
+  }
+
+  test("requestMessages: a legal tool-pair history is serialised byte-identically to toOpenAiMessages") {
+    val msgs = List(
+      Message(MessageRole.User, Left("hi")),
+      Message(
+        MessageRole.Assistant,
+        Right(List(ContentBlock.ToolUse("call_1", "Read", JsonObject("file_path" -> "/a".asJson))))
+      ),
+      Message(MessageRole.User, Right(List(ContentBlock.ToolResult("call_1", "ok", Some(false))))),
+      Message(MessageRole.Assistant, Left("done"))
+    )
+    val params = SendMessageParams(messages = msgs, model = "deepseek-flash")
+    assertEquals(
+      adapter.requestMessages(params, passback = false),
+      adapter.buildSystemMessage(params).toList ++ adapter.toOpenAiMessages(msgs, passback = false),
+      "legal history must pass through the wire repair untouched"
+    )
   }
 
   test("serializeToolsForWire: water-filling leaves small tools untouched and caps oversized tools under budget") {

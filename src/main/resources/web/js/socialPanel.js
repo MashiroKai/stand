@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // socialPanel.js — Social interface card panel: render + state machine + focus.
 //
 // Upstream design (read-only, do not re-derive): `socremote-design`
@@ -239,6 +240,7 @@ import { toggleHTML, bindToggle, setToggleState } from './toggle.js';
 import { getAuthToken } from './neblink.js';
 import { syncSelectFace } from './dropdown.js'; // F 批 2026-11-17：保存失败回滚是静默 .value 赋值，trigger 脸要显式跟
 import { noteAuthRejected } from './sessionGate.js';
+import { ensureVendorQr } from './vendorQr.js';
 import {
   SOCIAL_CHANNELS, visibleChannels, channelById, storedKey, channelStatus, channelProblem, fieldValues,
 } from './socialChannels.js';
@@ -383,11 +385,6 @@ function cardFaceParts(ch) {
     registered: registeredByChannel[ch.id] === true,
     live: liveByChannel[ch.id] || null,
   };
-}
-
-/** JSON form of [[cardFaceParts]] (cheap equality for the common no-change path). */
-function cardFaceSignature(ch) {
-  return JSON.stringify(cardFaceParts(ch));
 }
 
 /**
@@ -1128,7 +1125,7 @@ function renderAll() {
   // the rendered face and `socialChannelCount()` cannot disagree; the
   // filtered order is the visible card order (§E.3 X3). Restoring a card =
   // dropping its flag in socialChannels.js — nothing changes here.
-  list.innerHTML = visibleChannels().map(cardHTML).join('');
+  setHtmlTree(list, visibleChannels().map(cardHTML).join(''));
   createIconsIn(list);
   bindToggle(list, onToggleChange);
   applyStaticText();
@@ -1143,7 +1140,7 @@ function refreshCard(channelId) {
   const pill = card.querySelector('.social-status-pill');
   if (pill) {
     pill.setAttribute('data-status', status);
-    pill.innerHTML = pillInner(status, t(`social.status.${status}`));
+    setHtmlTree(pill, pillInner(status, t(`social.status.${status}`)));
   }
   const liveEl = card.querySelector('[data-live]');
   if (liveEl instanceof HTMLElement) liveEl.outerHTML = liveBlockHTML(ch);
@@ -1151,7 +1148,7 @@ function refreshCard(channelId) {
   const hint = cardHint(ch, status);
   if (hintEl) {
     hintEl.classList.toggle('st-err', status === 'failed' || status === 'configInvalid');
-    hintEl.innerHTML = hint ? statusIcon('triangle-alert', 12, 'st-err') + escapeHtml(hint) : '';
+    setHtmlTree(hintEl, hint ? statusIcon('triangle-alert', 12, 'st-err') + escapeHtml(hint) : '');
     if (hint) hintEl.removeAttribute('hidden'); else hintEl.setAttribute('hidden', '');
   }
   // The shared component only ever renders a <button> (toggle.js); assert it
@@ -1597,31 +1594,6 @@ function archiveKey(channelId, name) {
 function scanNode(channelId, sel) {
   const card = cardEl(channelId);
   return card ? /** @type {HTMLElement|null} */ (card.querySelector(sel)) : null;
-}
-
-/**
- * On-demand vendor QR loader (console-load-perf 批 2026-10-21)：qrcode.js 已摘出
- * 首开瀑布（index.html 不再预载，58KB 原始字节/首开少一个阻塞脚本位），首次真实
- * 需要渲染二维码时才注入。Promise 缓存 = 只注一次；加载失败 → 调用方走既有
- * renderQrFallback（URL 本身可用，与 vendor 缺席时同一出口）。
- * @returns {Promise<void>}
- */
-let qrVendorPromise = null;
-function ensureVendorQr() {
-  if (typeof qrcode === 'function') return Promise.resolve();
-  if (!qrVendorPromise) {
-    qrVendorPromise = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = '/vendor/qrcode.js';
-      script.onload = () => resolve();
-      script.onerror = () => {
-        qrVendorPromise = null; // 失败可重试：下次渲染再注入
-        reject(new Error('vendor qrcode.js load failed'));
-      };
-      document.head.appendChild(script);
-    });
-  }
-  return qrVendorPromise;
 }
 
 /**

@@ -149,6 +149,15 @@ try {
     ok('desktop: picker search placeholder renders 搜索', pickerSearchPlaceholder === '搜索', `got=${pickerSearchPlaceholder}`);
     ok('desktop: picker visible area contains no raw forwardPicker. keys', !pickerText.includes('forwardPicker.'));
 
+    // 面板设计标准（panel-spec §1.1 T6）：顶栏标题走面板标题三令牌 15px / 600 / 21px。
+    const titleStyle = await picker.locator('.nf-fwd-header-title').evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { fs: cs.fontSize, fw: cs.fontWeight, lh: cs.lineHeight };
+    });
+    ok('desktop: header title follows panel title tokens (15px/600/21px)',
+      titleStyle.fs === '15px' && titleStyle.fw === '600' && titleStyle.lh === '21px',
+      JSON.stringify(titleStyle));
+
     // Check solid surface (no backdrop-filter, opaque background)
     const styleCheck = await picker.evaluate((el) => {
       const cs = getComputedStyle(el);
@@ -190,6 +199,31 @@ try {
     ok('desktop: confirm card primary button renders localized zh-CN 发送', confirmSendText === '发送', `got=${confirmSendText}`);
     ok('desktop: confirm card visible area contains no raw forwardPicker. keys', !confirmCardText.includes('forwardPicker.'));
 
+    // 面板设计标准（panel-spec §1.1 T7）：确认卡标题同走面板标题三令牌。
+    const confirmTitleStyle = await confirmCard.locator('.nf-fwd-confirm-title').evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { fs: cs.fontSize, fw: cs.fontWeight, lh: cs.lineHeight };
+    });
+    ok('desktop: confirm title follows panel title tokens (15px/600/21px)',
+      confirmTitleStyle.fs === '15px' && confirmTitleStyle.fw === '600' && confirmTitleStyle.lh === '21px',
+      JSON.stringify(confirmTitleStyle));
+
+    // 按钮单源（ui-kit-spec §1.2）：确认发送 = createUiButton(primary) 蓝宝石蓝底 + 白字。
+    const sendStyle = await confirmCard.locator('[data-testid="nf-forward-confirm-send"]').evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { primary: el.classList.contains('ui-btn-primary'), bg: cs.backgroundColor, color: cs.color };
+    });
+    ok('desktop: confirm send uses shared ui-btn primary (blue bg + white text, not white-on-black)',
+      sendStyle.primary
+      && sendStyle.bg !== 'rgb(255, 255, 255)' && sendStyle.bg !== 'rgba(0, 0, 0, 0)'
+      && sendStyle.color === 'rgb(255, 255, 255)',
+      JSON.stringify(sendStyle));
+
+    // 选中态（与消息页会话行同一 aria-selected 口径）：确认卡打开时点亮目标行。
+    const selectedBotRow = page.locator('[data-testid="nf-forward-item-bot"]', { hasText: 'CodeBot' }).first();
+    ok('desktop: opened confirm marks target row aria-selected=true',
+      (await selectedBotRow.getAttribute('aria-selected')) === 'true');
+
     const previewText = await page.locator('[data-testid="nf-forward-preview"]').textContent();
     ok('desktop: preview shows original message without raw nfmsg://', previewText.includes('502') && !previewText.includes('nfmsg://'));
     await shot(page, 'desktop-light-confirm.png');
@@ -199,6 +233,8 @@ try {
     await page.waitForTimeout(120);
     ok('desktop: Esc closes confirm card', !(await confirmCard.isVisible()));
     ok('desktop: picker stays open after closing confirm card', await picker.isVisible());
+    ok('desktop: closing confirm clears target row selection',
+      (await picker.locator('.nf-fwd-item[aria-selected="true"]').count()) === 0);
 
     await page.evaluate(() => { document.documentElement.setAttribute('data-theme', 'dark'); });
     await search.fill('');
@@ -214,10 +250,10 @@ try {
 
     ok('desktop: picker closes after send', !(await picker.isVisible()));
 
-    const toast = page.locator('.nf-fwd-toast');
+    const toast = page.locator('.nebflow-toast.nebflow-toast-success');
     ok('desktop: success toast shown with jump button', await toast.isVisible());
     const toastText = (await toast.textContent()) || '';
-    const jumpText = (await toast.locator('.nf-fwd-toast-jump').textContent())?.trim();
+    const jumpText = (await toast.locator('.nebflow-toast-action').textContent())?.trim();
     ok('desktop: toast renders localized zh-CN 已转发给 & 前往查看 without raw keys', toastText.includes('已转发给') && jumpText === '前往查看' && !toastText.includes('forwardPicker.'), `got=${toastText}`);
 
     // Inspect WS frame sent to Bot
@@ -240,7 +276,7 @@ try {
     );
 
     // Click jump button -> opens Bot session
-    await page.locator('.nf-fwd-toast-jump').click();
+    await page.locator('.nebflow-toast-action').click();
     await page.waitForTimeout(250);
     const activeSid = await page.evaluate(() => window.__standDebug?.activeSessionId || null);
     // Also verify Bot message bubble context menu has 转发
@@ -279,7 +315,7 @@ try {
     await bubble.dispatchEvent('contextmenu', { clientX: 180, clientY: 240 });
     await page.waitForTimeout(150);
 
-    const fwdMenuItem = page.locator('.fm-context-menu [role="menuitem"], .mobile-pop-sheet button', { hasText: /^转发$/ }).first();
+    const fwdMenuItem = page.locator('.nf-anchor-menu [role="menuitem"], .fm-context-menu [role="menuitem"], .mobile-pop-sheet button', { hasText: /^转发$/ }).first();
     ok('mobile: context menu shows 转发 item', await fwdMenuItem.isVisible());
     await fwdMenuItem.click();
     await page.waitForTimeout(250);
@@ -287,6 +323,44 @@ try {
     const overlay = page.locator('[data-testid="nf-forward-picker-overlay"]');
     const picker = page.locator('[data-testid="nf-forward-picker"]');
     ok('mobile: full-screen forward picker opens', (await picker.isVisible()) && (await overlay.evaluate((el) => el.classList.contains('is-mobile'))));
+
+    // 手机层顶部悬浮件（mobile-chrome-spec §3.2 #48）：共享「<」返回钮 + 玻璃标题胶囊，
+    // 不建流内实底横条（S-2），弹窗体通顶滚动并留 --mchrome-clear + 安全区。
+    const mobileChrome = await page.evaluate(() => {
+      const ov = document.querySelector('[data-testid="nf-forward-picker-overlay"]');
+      const back = ov.querySelector(':scope > .mfs-back.g2-fab');
+      const cap = ov.querySelector(':scope > .mobile-panel-capsule.nf-glass');
+      const dlg = document.querySelector('[data-testid="nf-forward-picker"]');
+      const dcs = getComputedStyle(dlg);
+      const br = back ? back.getBoundingClientRect() : null;
+      const cr = cap ? cap.getBoundingClientRect() : null;
+      return {
+        hasBack: !!back,
+        backIsCancel: !!back && back.dataset.testid === 'nf-forward-cancel',
+        backW: br ? Math.round(br.width) : 0,
+        backH: br ? Math.round(br.height) : 0,
+        backTop: br ? Math.round(br.top) : -1,
+        backLeft: br ? Math.round(br.left) : -1,
+        hasCapsule: !!cap,
+        capsuleText: cap ? (cap.textContent || '').trim() : '',
+        capsuleVisible: !!cr && cr.width > 0 && cr.height > 0,
+        headerCount: ov.querySelectorAll('.nf-fwd-header').length,
+        padTop: parseFloat(dcs.paddingTop),
+        overflowY: dcs.overflowY,
+      };
+    });
+    ok('mobile: shared back FAB is the cancel control and no solid header bar is built',
+      mobileChrome.hasBack && mobileChrome.backIsCancel && mobileChrome.headerCount === 0
+      && mobileChrome.backW === 48 && mobileChrome.backH === 48
+      && mobileChrome.backTop >= 0 && mobileChrome.backTop <= 60
+      && mobileChrome.backLeft >= 0 && mobileChrome.backLeft <= 60,
+      JSON.stringify(mobileChrome));
+    ok('mobile: shared glass title capsule renders 选择聊天',
+      mobileChrome.hasCapsule && mobileChrome.capsuleVisible && mobileChrome.capsuleText === '选择聊天',
+      JSON.stringify(mobileChrome));
+    ok('mobile: dialog reserves mchrome-clear top padding and is its own scroll container',
+      mobileChrome.padTop >= 72 && mobileChrome.overflowY === 'auto',
+      JSON.stringify(mobileChrome));
 
     const mobileMetrics = await page.evaluate(() => {
       const dlg = document.querySelector('[data-testid="nf-forward-picker"]');
@@ -306,10 +380,38 @@ try {
 
     // Switch to dark theme and open confirm card
     await page.evaluate(() => { document.documentElement.setAttribute('data-theme', 'dark'); });
-    await page.locator('[data-testid="nf-forward-item-bot"]', { hasText: 'CodeBot' }).first().click();
+    const mobileBotRow = page.locator('[data-testid="nf-forward-item-bot"]', { hasText: 'CodeBot' }).first();
+    await mobileBotRow.click();
     await page.waitForTimeout(150);
     ok('mobile: confirm card visible in dark theme', await page.locator('[data-testid="nf-forward-confirm-card"]').isVisible());
+    ok('mobile: target row is marked aria-selected while confirm card is open',
+      (await mobileBotRow.getAttribute('aria-selected')) === 'true');
+    const mobileConfirmStyle = await page.evaluate(() => {
+      const card = document.querySelector('[data-testid="nf-forward-confirm-card"]');
+      const send = document.querySelector('[data-testid="nf-forward-confirm-send"]');
+      const cs = getComputedStyle(send);
+      const ccs = getComputedStyle(card);
+      return {
+        primary: send.classList.contains('ui-btn-primary'),
+        bg: cs.backgroundColor,
+        color: cs.color,
+        cardScroll: ccs.overflowY,
+      };
+    });
+    ok('mobile: dark confirm send uses shared ui-btn primary (blue bg + white text)',
+      mobileConfirmStyle.primary
+      && mobileConfirmStyle.bg !== 'rgb(255, 255, 255)' && mobileConfirmStyle.bg !== 'rgba(0, 0, 0, 0)'
+      && mobileConfirmStyle.color === 'rgb(255, 255, 255)',
+      JSON.stringify(mobileConfirmStyle));
+    ok('mobile: confirm card is an internal scroll container', mobileConfirmStyle.cardScroll === 'auto', JSON.stringify(mobileConfirmStyle));
     await shot(page, 'mobile-dark-confirm.png');
+
+    await page.locator('[data-testid="nf-forward-confirm-cancel"]').click();
+    await page.waitForTimeout(120);
+    ok('mobile: cancelling confirm clears row selection and keeps picker open',
+      (await page.locator('[data-testid="nf-forward-confirm-card"]').count()) === 0
+      && (await picker.isVisible())
+      && (await picker.locator('.nf-fwd-item[aria-selected="true"]').count()) === 0);
 
     await session.close();
   }
@@ -387,6 +489,23 @@ try {
     const confirm = page.locator('[data-testid="nf-forward-confirm-card"]');
     ok('multi-payload: confirm card opens for the message set', await confirm.isVisible());
 
+    const bobRow = page.locator('[data-testid="nf-forward-item-friend"]', { hasText: 'Bob' }).first();
+    ok('multi-payload: target row selected while confirm card is open',
+      (await bobRow.getAttribute('aria-selected')) === 'true');
+    await page.waitForTimeout(250);
+    const selectedRowBg = await bobRow.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        bg: cs.backgroundColor,
+        token: cs.getPropertyValue('--color-frame-active').trim(),
+        matches: el.matches('.nf-fwd-item[aria-selected="true"]'),
+      };
+    });
+    ok('multi-payload: selected row uses active frame token background',
+      selectedRowBg.matches && selectedRowBg.token !== ''
+      && selectedRowBg.bg !== 'rgba(0, 0, 0, 0)' && selectedRowBg.bg !== 'rgb(255, 255, 255)',
+      JSON.stringify(selectedRowBg));
+
     const countLabel = (await page.locator('[data-testid="nf-forward-count"]').textContent())?.trim();
     ok('multi-payload: confirm card states the real zh-CN message count', countLabel === '转发 2 条消息', `got=${countLabel}`);
 
@@ -399,11 +518,25 @@ try {
     ok('mode switch: real zh-CN labels, no bare keys',
       eachText === '逐条' && mergeText === '合并', `each=${eachText} merge=${mergeText}`);
     ok('mode switch: merge is flagged as the phase-2 slot', (await modeMerge.getAttribute('data-phase')) === '2');
+    // 组件单源（segmented-switch-bar-spec §4）：模式切换条 = createUiSegmentedBar
+    // → .ui-seg-bar[role=radiogroup] + button[role=radio][aria-checked]。
+    const modeRow = page.locator('[data-testid="nf-forward-mode-row"]');
+    const modeRowCls = (await modeRow.getAttribute('class')) || '';
+    ok('mode switch: uses shared ui-seg-bar radiogroup component',
+      (await modeRow.getAttribute('role')) === 'radiogroup'
+      && modeRowCls.includes('ui-seg-bar') && modeRowCls.includes('nf-fwd-mode-bar')
+      && (await modeEach.getAttribute('role')) === 'radio'
+      && (await modeEach.getAttribute('aria-checked')) === 'true'
+      && (await modeMerge.getAttribute('aria-checked')) === 'false',
+      `cls=${modeRowCls} each=${await modeEach.getAttribute('aria-checked')} merge=${await modeMerge.getAttribute('aria-checked')}`);
     const confirmText = (await confirm.textContent()) || '';
     ok('multi-payload: confirm card has no raw forwardPicker. keys', !confirmText.includes('forwardPicker.'));
 
     // ④ 合并档：明说「下一批开放」，绝不静默降级
     await modeMerge.click();
+    ok('mode switch: aria-checked moves to merge on click',
+      (await modeMerge.getAttribute('aria-checked')) === 'true'
+      && (await modeEach.getAttribute('aria-checked')) === 'false');
     await page.locator('[data-testid="nf-forward-confirm-send"]').click();
     await page.waitForTimeout(250);
     const errText = (await page.locator('.nf-fwd-confirm-error').textContent())?.trim();
@@ -414,6 +547,9 @@ try {
 
     // ⑤ 逐条档：两条各自成消息（每条一个新 POST）+ 可选附言先发
     await modeEach.click();
+    ok('mode switch: aria-checked returns to each on click',
+      (await modeEach.getAttribute('aria-checked')) === 'true'
+      && (await modeMerge.getAttribute('aria-checked')) === 'false');
     await page.locator('[data-testid="nf-forward-note"]').fill('转给 Bob');
     await page.locator('[data-testid="nf-forward-confirm-send"]').click();
     await page.waitForTimeout(500);
@@ -443,7 +579,7 @@ try {
     await touchLongPress(page, '.fm-msg[data-message-id="101"]');
     await page.waitForTimeout(250);
 
-    const sheet = page.locator('.fm-context-menu');
+    const sheet = page.locator('.nf-anchor-menu, .fm-context-menu');
     ok('mobile long-press: message menu opens from the touch timer leg', await sheet.isVisible());
     const menuText = (await sheet.textContent()) || '';
     for (const label of ['复制', '转发', '引用', '多选转发']) {
@@ -453,7 +589,7 @@ try {
     await shot(page, 'mobile-longpress-menu.png');
 
     // 多选入口（裁定 2 / G）
-    await page.locator('.fm-context-menu [role="menuitem"], .mobile-pop-sheet button', { hasText: /^多选转发$/ }).first().click();
+    await page.locator('.nf-anchor-menu [role="menuitem"], .fm-context-menu [role="menuitem"], .mobile-pop-sheet button', { hasText: /^多选转发$/ }).first().click();
     await page.waitForTimeout(250);
     const bar = page.locator('[data-testid="nf-select-bar"]');
     ok('mobile multi-select: action bar opens from the long-press menu', await bar.isVisible());
@@ -486,6 +622,11 @@ try {
     await shot(page, 'mobile-multiselect-state.png');
 
     // C-2 多消息转发（手机全屏）
+    const fwdPosts = [];
+    page.on('request', (r) => {
+      if (r.method() !== 'POST') return;
+      if (/\/api\/(friends\/[^/]+\/messages|groups\/[^/]+\/messages)\b/.test(new URL(r.url()).pathname)) fwdPosts.push(r.url());
+    });
     await page.locator('[data-testid="nf-select-forward"]').click();
     await page.waitForTimeout(350);
     const overlay = page.locator('[data-testid="nf-forward-picker-overlay"]');
@@ -499,6 +640,43 @@ try {
     await page.waitForTimeout(250);
     ok('mobile multi-payload: confirm card reachable', await page.locator('[data-testid="nf-forward-confirm-card"]').isVisible());
     await shot(page, 'mobile-forward-multimessage.png');
+
+    // 取消确认卡 / 关闭弹窗都不退多选（作者裁定 3）：取消确认卡后选择条与勾选面仍在、零发送
+    await page.locator('[data-testid="nf-forward-confirm-cancel"]').click();
+    await page.waitForTimeout(150);
+    ok('auto-exit: confirm cancel closes only the card (picker + multi-select stay)',
+      (await page.locator('[data-testid="nf-forward-confirm-card"]').count()) === 0
+      && await page.locator('[data-testid="nf-forward-picker"]').isVisible()
+      && await bar.isVisible() && fwdPosts.length === 0,
+      `posts=${fwdPosts.length}`);
+    await page.locator('[data-testid="nf-forward-cancel"]').click();
+    await page.waitForTimeout(150);
+    ok('auto-exit: picker cancel keeps multi-select intact',
+      !(await page.locator('[data-testid="nf-forward-picker"]').isVisible())
+      && await bar.isVisible()
+      && (await page.locator('.fm-msg-check').count()) >= 2,
+      `checks=${await page.locator('.fm-msg-check').count()}`);
+
+    // 发送成功 ⇒ 统一 toast + 自动退出多选（勾选清空、选择条收起）
+    await page.locator('[data-testid="nf-select-forward"]').click();
+    await page.waitForSelector('[data-testid="nf-forward-picker"]', { timeout: 5000 });
+    await page.locator('.nf-fwd-list-wrap [data-testid="nf-forward-item-friend"]', { hasText: 'Bob' }).first().click();
+    await page.waitForSelector('[data-testid="nf-forward-confirm-card"]', { timeout: 5000 });
+    await page.locator('[data-testid="nf-forward-confirm-send"]').click();
+    await page.waitForSelector('.nebflow-toast.nebflow-toast-success', { timeout: 5000 });
+    await page.waitForTimeout(350);
+    const autoExitToast = (await page.locator('.nebflow-toast.nebflow-toast-success').textContent()) || '';
+    const autoExitState = await page.evaluate(() => ({
+      barHidden: !!document.querySelector('.fm-select-bar')?.hidden,
+      checks: document.querySelectorAll('.fm-msg-check').length,
+      selecting: !!document.querySelector('.fm-flow.fm-select-mode'),
+      modalAlive: !!document.getElementById('fm-chat-overlay'),
+    }));
+    ok('auto-exit: successful multi-select forward shows unified toast and exits multi-select',
+      /已转发给/.test(autoExitToast) && fwdPosts.length === 1
+      && autoExitState.barHidden === true && autoExitState.checks === 0
+      && autoExitState.selecting === false && autoExitState.modalAlive === true,
+      JSON.stringify({ toast: autoExitToast, posts: fwdPosts.length, ...autoExitState }));
 
     await session.close();
   }

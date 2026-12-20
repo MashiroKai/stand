@@ -10,7 +10,7 @@ import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, AgentKind, AgentRecord, messages}
 import nebflow.core.compact.HistoryArchiver
-import nebflow.core.project.{FlowMapStore, NodeEngine, ProjectDef, ProjectRuntime, ProjectRuntimeRegistry}
+import nebflow.core.project.{ProjectDef, ProjectRuntime, ProjectRuntimeRegistry}
 import nebflow.core.task.{FileTaskStore, TaskCreateInput}
 import nebflow.core.tools.FileLockManager
 import nebflow.core.{RateLimiter, SessionStore}
@@ -28,7 +28,7 @@ import scala.concurrent.duration.{FiniteDuration, *}
  *  ② a mid-session mount triggers the non-lifecycle snapshot delta → the next
  *     request's messages carry a "projects" reminder with a "+ <project>" line.
  *
- * The `mountedProjectsText` read is gated on `isRootAgent` (AgentCore), so the
+ * The `mountedProjectsText` read is gated on `isMainBot` (AgentCore), so the
  * section/reminder never reaches dispatcher / node sessions.
  */
 class MountedProjectsWiringSpec extends CatsEffectSuite:
@@ -81,10 +81,7 @@ class MountedProjectsWiringSpec extends CatsEffectSuite:
       voiceMutedRef = voiceMuted
     )
 
-  /**
-   * 一次性挂载项目 runtime（NodeAcceptanceSpec mountProject 模式；各项目独立
-   * workspace，避免 FlowMapStore.open 的 <ws>/.nebflow/flow-map.json 互相覆盖）。
-   */
+  /** 一次性挂载项目 runtime（各项目独立 workspace）。 */
   private def mountProject(
     name: String,
     description: Option[String],
@@ -95,19 +92,6 @@ class MountedProjectsWiringSpec extends CatsEffectSuite:
     val ws = tmp / s"ws-$name"
     for
       _ <- IO.blocking(os.makeDir.all(ws))
-      store <- FlowMapStore.open(name, ws.toString)
-      engine = new NodeEngine(
-        store,
-        system,
-        res,
-        wsSendFn = (_: Json) => IO.unit,
-        workspace = ws.toString,
-        rootSessionId = "nebula-root",
-        projectName = name,
-        emitEvent = (_, _, _) => IO.unit,
-        // 显式关终态 hold 腿（休眠旋钮；本 fixture 主题与之正交）。
-        reportGateHold = Some(false)
-      )
       pd = ProjectDef(
         name = name,
         description = description,
@@ -115,11 +99,9 @@ class MountedProjectsWiringSpec extends CatsEffectSuite:
         agentFile = (ws / "AGENTS.md").toString,
         createdAt = System.currentTimeMillis()
       )
-      rt = ProjectRuntime(pd, store, engine, system, res, None)
+      rt = ProjectRuntime(pd, system, res, None)
       _ <- ProjectRuntimeRegistry.register(rt)
     yield rt
-
-    end for
 
   end mountProject
 

@@ -19,8 +19,54 @@
 //
 // 桌面/手机共用：本模块在 main.js 组装根调用一次（视口无关）——手机层旧
 // bgStatusFace.js 的收编腿由此接管（该控制器只留键拦截/morph 呈现职责）。
+//
+// 合并面板单一化批（2026-12-12 · 作者令「电脑端的 Bot 后台智能体面板点开来也应该
+// 像手机那样可以看到后台任务，之前单独的后台任务面板删掉」+「后台没有智能体的话，
+// 点击之后会有一条白线」）：
+//   ① 桌面不再有单族视图（旧 bg-view-tasks / bg-view-agents 拆分退役）——两节恒同
+//      一面，与手机层（页面收编同一载体）零分叉；
+//   ② 单独的后台任务键（#bg-indicator 绿色胶囊）整链退役——本载体只剩一个入口
+//      （后台智能体键 / Bot 顶栏胶囊 / 临时会话「后台任务」键），任务数据面
+//      （state.sessionBgTasks、WS backgroundTaskUpdate、渲染与取消/日志交互）零改动；
+//   ③ 计数单点本文件出（isBgTaskTerminal / countLiveBgTasks）：桌面 pill、智能体
+//      指示器、手机 pill 的徽章全读这一份判定，严禁第二套状态集合；
+//   ④ 空态 = 载体级唯一文案：某节 0 行 ⇒ 整节不出镜（无空签、无空壳）；两节皆空 ⇒
+//      唯一空态行（临时会话 = 任务语，其余 = 「暂无后台智能体与任务」）。细白线的
+//      几何根因 = 载体 border(1px) + ::before(1px) 仍在画、而两节内容高度为 0。
 
 import { t } from './i18n.js';
+import state from './state.js';
+
+// ── 计数单点（2026-12-12 批）────────────────────────────────────────────
+// 徽章存在性 / 徽章数字 / 载体空态 / 自动收起判据全部读本两函数——面板行集与徽章
+// 必须同源（§3「badge == rows」不变式；此前任务侧判定散在 main.js，智能体侧在
+// bgAgents.js，合并后若各写一份就是作者禁的「两套分叉状态」）。
+//
+// 判定集与 renderBgDropdown 的可见行过滤逐字同源：running / cancelling + 留存期内
+// 的终态行（completed / failed / cancelled）。留存期到点（evictAt）的行不算——
+// 1s 清扫会把它从桶里摘掉，徽章不许比行集多活一拍。
+// 后台处置批 B4（2026-12-15）：重启后由后端快照落成的终态展示行（interrupted-by-restart /
+// broken）同属终态集——徽章计数 / 单元清扫 / 可见行过滤同源纳入；留存期与其它终态一致。
+const BG_TERMINAL_STATUSES = ['completed', 'failed', 'cancelled', 'interrupted-by-restart', 'broken'];
+
+/** 终态判定（任务行/帧/寿命扫描共用的唯一状态集合）。 */
+export function isBgTaskTerminal(status) {
+  return BG_TERMINAL_STATUSES.indexOf(status) !== -1;
+}
+
+/** 会话桶里**会渲染成行**的任务数（此即徽章数字，也是空态判据）。 */
+export function countLiveBgTasks(sid) {
+  const tasks = (sid && state.sessionBgTasks && state.sessionBgTasks[sid]) || null;
+  if (!Array.isArray(tasks)) return 0;
+  const now = Date.now();
+  let n = 0;
+  for (const task of tasks) {
+    if (!task) continue;
+    if (task.evictAt && now >= task.evictAt) continue;
+    if (task.status === 'running' || task.status === 'cancelling' || isBgTaskTerminal(task.status)) n += 1;
+  }
+  return n;
+}
 
 /** @type {MutationObserver|null} 空节收签观察者（拆层无——面板结构恒久）。 */
 let grpMo = null;
@@ -28,6 +74,46 @@ let grpMo = null;
 let grpLabel = null;
 /** @type {HTMLElement|null} 子智能体列表（计数源）。 */
 let grpList = null;
+/** @type {HTMLElement|null} 载体级空态行（两节皆空时的唯一内容）。 */
+let emptyRow = null;
+
+/**
+ * 面板外框同步（空节收节 + 载体级空态）。
+ *
+ * 出镜规则（2026-12-12 批）：
+ *   · 某节 0 行 ⇒ 该节整节 hidden（签、列表、内空态一并不出镜）；
+ *   · 两节皆空 ⇒ 唯一空态行；临时会话（bg-temp-tasks：本就没有智能体侧）用任务语，
+ *     其余用合并语。空态行自带 padding（chat.css），载体因此恒有真实高度。
+ * 幂等、可反复调用（locale 切换、开面、列表重渲都会走它）。
+ */
+export function syncBgMergedChrome() {
+  const carrier = document.getElementById('bg-dropdown');
+  if (!carrier) return;
+  const tSec = carrier.querySelector('.bg-section-tasks');
+  const aSec = carrier.querySelector('.bg-section-agents');
+  const tList = tSec ? tSec.querySelector('.bg-dropdown-list') : null;
+  const aList = aSec ? aSec.querySelector('.bg-dropdown-list') : null;
+  const taskRows = tList ? tList.querySelectorAll('.bg-task-row').length : 0;
+  const agentRows = aList ? aList.querySelectorAll('.bg-task-row').length : 0;
+  if (tSec) tSec.hidden = taskRows === 0;
+  if (aSec) aSec.hidden = agentRows === 0;
+  if (emptyRow) {
+    const bothEmpty = taskRows === 0 && agentRows === 0;
+    emptyRow.hidden = !bothEmpty;
+    if (bothEmpty) {
+      emptyRow.textContent = carrier.classList.contains('bg-temp-tasks') ? t('bg.empty') : t('bg.emptyMerged');
+    }
+  }
+  syncAgentLabel(agentRows);
+}
+
+/** 智能体节分组签：行在才出镜；计数口径 = running 数（列表属性同源）。 */
+function syncAgentLabel(agentRows) {
+  if (!grpLabel || !grpList) return;
+  const running = Number(grpList.getAttribute('data-bg-running-count')) || 0;
+  grpLabel.hidden = agentRows === 0;
+  grpLabel.textContent = t('bg.sectionAgents') + ' · ' + running;
+}
 
 /** 把子智能体列表收编进后台面板载体（幂等；重复调用/节点缺失静默跳过）。 */
 export function initBgMergedPanel() {
@@ -58,23 +144,24 @@ export function initBgMergedPanel() {
   aSec.appendChild(gList);
   grpList = /** @type {HTMLElement} */ (gList);
 
-  // 空节收签：列表 0 子 → 签 hidden（渲染面写 innerHTML/增删行都会触发）；
-  // 计数随行数现算（签文案 = t('bg.sectionAgents') + ' · N'）。
-  // 野节点归置批（2026-11-05 腿③）：签数改数**行**（.bg-task-row），不数列表子元素
-  // ——野节点分组的组头是标签不是行（data-bg-orphan-group），数子元素会把标签算成
-  // 一行，签与行集当场打架。口径与 data-bg-row-total / 头部计数同源：一行一个数。
+  // 载体级空态行（两节皆空时的唯一内容；结构常驻、显隐由 syncBgMergedChrome 定）。
+  emptyRow = document.createElement('div');
+  emptyRow.className = 'bg-dropdown-empty bg-merged-empty';
+  emptyRow.hidden = true;
+  carrier.appendChild(emptyRow);
+
+  // 空节收节 + 空态：两列表的任何行集变化（渲染面写 innerHTML / 增删行）都会触发；
+  // 计数随行数现算。
+  // 野节点归置批（2026-11-05 腿③）：智能体签数改数**行**（.bg-task-row），不数列表
+  // 子元素——野节点分组的组头是标签不是行（data-bg-orphan-group），数子元素会把
+  // 标签算成一行，签与行集当场打架。口径与 data-bg-row-total / 头部计数同源。
   // 计数口径（2026-11-23 作者裁定）：签数 = running 数（列表属性 data-bg-running-count，
-  // 与头部计数同源）——折叠不改它，已完成的收起委派不计入。节签显隐仍看「列表有无行」：
-  // 行在而全部已完成时签显示「· 0」，不误藏分组。
-  const sync = () => {
-    if (!grpLabel || !grpList) return;
-    const hasRows = grpList.querySelectorAll('.bg-task-row').length > 0;
-    const running = Number(grpList.getAttribute('data-bg-running-count')) || 0;
-    grpLabel.hidden = !hasRows;
-    grpLabel.textContent = t('bg.sectionAgents') + ' · ' + running;
-  };
+  // 与头部计数同源）——折叠不改它，已完成的收起委派不计入。节签显隐仍看「列表有无
+  // 行」（本批：整节显隐同此判据）。
+  const sync = () => syncBgMergedChrome();
   grpMo = new MutationObserver(sync);
   grpMo.observe(gList, { childList: true });
+  grpMo.observe(cList, { childList: true });
   sync();
 
   window.addEventListener('locale-changed', sync);

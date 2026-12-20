@@ -48,10 +48,10 @@ class SeedServiceSpec extends FunSuite:
   private def dataRoot: os.Path = PathUtil.dataRoot
 
   // 2026-11-01 源化批：`stand-dev` 迁出 seed（自研插件走远端源，见 PluginSourceCatalog /
-  // PluginSourceSync）⇒ 默认预装集 7 → 6。集合判据不变（精确小写名对照），只少一条。
+  // PluginSourceSync）⇒ 默认预装集 7 → 6。2026-12-17 作者令（#5125）：`slideblocks`
+  // 移出内置插件集（6 → 5）。集合判据不变（精确小写名对照）。
   private val DefaultPlugins = List(
     "visual-report",
-    "slideblocks",
     "web-search-toolkit",
     "browser-use",
     "computer-use",
@@ -60,7 +60,7 @@ class SeedServiceSpec extends FunSuite:
 
   // ── ① fresh home：完整播种（plugin）+ agent 面零播种 ────────
   test(
-    "fresh home seeds the six default plugins and NOTHING on the agent face (four agents are code-defined, builtin-def 2026-10-03)"
+    "fresh home seeds the five default plugins and NOTHING on the agent face (four agents are code-defined, builtin-def 2026-10-03)"
   ):
     ensure()
 
@@ -72,7 +72,7 @@ class SeedServiceSpec extends FunSuite:
       "fresh home must NOT create the agents/ tree at all (agent seeding retired, builtin-def 2026-10-03 — the four agents are code-defined)"
     )
 
-    // Default preinstall set = the manifest's six plugin items. Directory in place + trusted.
+    // Default preinstall set = the manifest's five plugin items. Directory in place + trusted.
     for name <- DefaultPlugins
     do
       assert(os.exists(home / "plugins" / name / "plugin.json"), s"plugin '$name'/plugin.json present")
@@ -81,7 +81,7 @@ class SeedServiceSpec extends FunSuite:
     // 逐条遍历），而默认预装集与种子树可手动装全集已解耦（K9 断言见 SeedManifestCoverageSpec）⇒
     // ① 名字既不在 manifest 也不在种子树者绝不落 home；② **在种子树但不在默认集**的包
     // 也绝不落 home（默认集收缩不删种子文件，但也不预装——既有 home 面积不扩张）。
-    for name <- List("no-such-plugin-in-manifest", "design-cards")
+    for name <- List("no-such-plugin-in-manifest", "design-cards", "slideblocks")
     do
       assert(
         !os.exists(home / "plugins" / name),
@@ -99,8 +99,13 @@ class SeedServiceSpec extends FunSuite:
       "visual-report skill copied"
     )
     assert(
-      os.exists(home / "plugins" / "slideblocks" / "skills" / "slideblocks" / "SKILL.md"),
-      "slideblocks skill copied"
+      os.exists(home / "plugins" / "browser-use" / "skills" / "browser-session" / "SKILL.md"),
+      "browser-use skill copied"
+    )
+    // #5125: the retired built-in package is gone from the seed tree (classpath) as well
+    assert(
+      getClass.getClassLoader.getResource("seed/plugins/slideblocks/plugin.json") == null,
+      "slideblocks seed package must be removed from the seed tree (#5125, 2026-12-17)"
     )
 
     // ── Project face (kernelgen 2026-09-26, flipped contract): a fresh home does NOT
@@ -119,15 +124,16 @@ class SeedServiceSpec extends FunSuite:
     val state = io.circe.parser.parse(os.read(marker)).toOption.get
     assert(state.hcursor.downField("version").as[String].toOption.contains("1.0.0"))
     assert(state.hcursor.downField("items").as[List[String]].toOption.exists(_.nonEmpty), "items recorded")
-    // Marker count = items actually written this run = **6** = the six seed-distributed
+    // Marker count = items actually written this run = **5** = the five seed-distributed
     // default plugins (builtin-def batch 2026-10-03: the four agents are code-defined, the
     // manifest carries zero agents:/project: items; source batch 2026-11-01: stand-dev left
-    // the seed tree for its USTC remote source, 7 → 6). History: 7 (pre-kernelgen, with
+    // the seed tree for its USTC remote source, 7 → 6; #5125 2026-12-17: slideblocks left
+    // the built-in seed plugin set, 6 → 5). History: 7 (pre-kernelgen, with
     // the project:general entry) -> 8 (ext: +agents:kernel) -> 11 (manifestfix union)
-    // -> 7 (builtin-def: all agents: items retired) -> 6 (source batch).
+    // -> 7 (builtin-def: all agents: items retired) -> 6 (source batch) -> 5 (#5125).
     assert(
-      state.hcursor.downField("items").as[List[String]].toOption.exists(_.size == 6),
-      "marker records 6 items (the six seed-distributed default plugins, zero agent/project items)"
+      state.hcursor.downField("items").as[List[String]].toOption.exists(_.size == 5),
+      "marker records 5 items (the five seed-distributed default plugins, zero agent/project items)"
     )
     assert(
       state.hcursor
@@ -135,7 +141,7 @@ class SeedServiceSpec extends FunSuite:
         .as[List[String]]
         .toOption
         .exists(items => DefaultPlugins.map("plugins:" + _).forall(items.contains)),
-      "marker records the six seed-distributed plugin items"
+      "marker records the five seed-distributed plugin items"
     )
     assert(
       state.hcursor.downField("items").as[List[String]].toOption.exists(!_.exists(_.startsWith("agents:"))),
@@ -258,7 +264,7 @@ class SeedServiceSpec extends FunSuite:
       os.list(home / "agents").map(_.last).sorted == List("general"),
       "the agents/ tree keeps exactly the user's pre-existing entry — nothing added"
     )
-    // Upgrade add-only replants the full current default set = six seed-distributed plugins.
+    // Upgrade add-only replants the full current default set = five seed-distributed plugins.
     for name <- DefaultPlugins
     do assert(os.exists(home / "plugins" / name / "plugin.json"), s"missing plugin '$name' added")
     for name <- List("explorer-toolkit", "design-spec")
@@ -382,7 +388,7 @@ class SeedServiceSpec extends FunSuite:
   test(
     "approve guard: default-set package with runtime≠seed must trip the gate; seed-identical and non-default must not"
   ):
-    ensure() // 默认集六包就位（digest 与种子一致）
+    ensure() // 默认集五包就位（digest 与种子一致）
     // ① 默认集 + runtime == seed ⇒ 闸不开（approve 是干净的基准记录）
     val target = "visual-report"
     val seedDigest =
@@ -419,13 +425,15 @@ class SeedServiceSpec extends FunSuite:
     assertEquals(SeedService.defaultSetDriftLines(), Nil, "干净 home 零漂移行")
     // 制造漂移（无信任记录形态：先清除该包 approve 记录不可能经公共面——直接用
     // 「runtime 漂移出 trust 记录」腿：刚播种即有 approve 记录，drift 后 = 漂移腿）
-    driftTarget("slideblocks")
+    driftTarget("web-search-toolkit")
     val lines = SeedService.defaultSetDriftLines()
     assert(
-      lines.exists(l => l.startsWith("[seed-drift] slideblocks:") && l.contains("seed ") && l.contains("vs runtime ")),
+      lines.exists(l =>
+        l.startsWith("[seed-drift] web-search-toolkit:") && l.contains("seed ") && l.contains("vs runtime ")
+      ),
       s"漂移包被点名一行：$lines"
     )
-    // 其余六包不在行内（低噪声：一行一名）
+    // 其余四包不在行内（低噪声：一行一名）
     assertEquals(lines.size, 1, "只点名漂移的那一个包")
     // 卸载（墓碑在位）⇒ 不出行（决策过的状态不是漂移）
     val ledger = SeedService.pluginLedgerPath(home)
@@ -433,7 +441,7 @@ class SeedServiceSpec extends FunSuite:
     val withTomb = io.circe.Json.fromJsonObject(
       json.asObject.get.add(
         "userRemoved",
-        io.circe.Json.obj("slideblocks" -> io.circe.Json.obj("at" -> io.circe.Json.fromLong(1L)))
+        io.circe.Json.obj("web-search-toolkit" -> io.circe.Json.obj("at" -> io.circe.Json.fromLong(1L)))
       )
     )
     os.write.over(ledger, withTomb.noSpaces)

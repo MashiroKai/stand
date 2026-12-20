@@ -1,0 +1,138 @@
+{
+  "rows": [
+    {
+      "size": "5MB",
+      "mode": "no-sidecar",
+      "fileBytes": 5235201,
+      "messages": 800,
+      "samples": 21,
+      "beforeP50Ms": 12.933,
+      "beforeP95Ms": 26.801,
+      "afterP50Ms": 6.378,
+      "afterP95Ms": 17.536,
+      "speedupP50": 2.03,
+      "speedupP95": 1.53
+    },
+    {
+      "size": "5MB",
+      "mode": "sidecar",
+      "fileBytes": 5235201,
+      "messages": 800,
+      "samples": 21,
+      "beforeP50Ms": 2.202,
+      "beforeP95Ms": 4.015,
+      "afterP50Ms": 1.517,
+      "afterP95Ms": 3.029,
+      "speedupP50": 1.45,
+      "speedupP95": 1.33
+    },
+    {
+      "size": "50MB",
+      "mode": "no-sidecar",
+      "fileBytes": 52419001,
+      "messages": 1000,
+      "samples": 21,
+      "beforeP50Ms": 79.204,
+      "beforeP95Ms": 84.328,
+      "afterP50Ms": 31.377,
+      "afterP95Ms": 38.5,
+      "speedupP50": 2.52,
+      "speedupP95": 2.19
+    },
+    {
+      "size": "50MB",
+      "mode": "sidecar",
+      "fileBytes": 52419001,
+      "messages": 1000,
+      "samples": 21,
+      "beforeP50Ms": 2.471,
+      "beforeP95Ms": 9.545,
+      "afterP50Ms": 2.728,
+      "afterP95Ms": 3.195,
+      "speedupP50": 0.91,
+      "speedupP95": 2.99
+    },
+    {
+      "size": "350MB",
+      "mode": "no-sidecar",
+      "fileBytes": 366985601,
+      "messages": 1600,
+      "samples": 7,
+      "beforeP50Ms": 530.685,
+      "beforeP95Ms": 593.491,
+      "afterP50Ms": 180.325,
+      "afterP95Ms": 367.817,
+      "speedupP50": 2.94,
+      "speedupP95": 1.61
+    },
+    {
+      "size": "350MB",
+      "mode": "sidecar",
+      "fileBytes": 366985601,
+      "messages": 1600,
+      "samples": 7,
+      "beforeP50Ms": 2.884,
+      "beforeP95Ms": 9.294,
+      "afterP50Ms": 2.648,
+      "afterP95Ms": 8.906,
+      "speedupP50": 1.09,
+      "speedupP95": 1.04
+    },
+    {
+      "size": "680MB",
+      "mode": "no-sidecar",
+      "fileBytes": 713016001,
+      "messages": 1600,
+      "samples": 7,
+      "beforeP50Ms": 1223.931,
+      "beforeP95Ms": 1797.497,
+      "afterP50Ms": 366.908,
+      "afterP95Ms": 649.502,
+      "speedupP50": 3.34,
+      "speedupP95": 2.77
+    },
+    {
+      "size": "680MB",
+      "mode": "sidecar",
+      "fileBytes": 713016001,
+      "messages": 1600,
+      "samples": 7,
+      "beforeP50Ms": 5.436,
+      "beforeP95Ms": 13.027,
+      "afterP50Ms": 3.215,
+      "afterP95Ms": 28.676,
+      "speedupP50": 1.69,
+      "speedupP95": 0.45
+    }
+  ],
+  "pairs": {
+    "5MB": {
+      "noSidecarToSidecarP50": 4.2,
+      "noSidecarToSidecarP95": 5.8,
+      "beforeNoSidecarToAfterNoSidecarP50": 2.03,
+      "beforeNoSidecarToAfterNoSidecarP95": 1.53,
+      "sidecarBeforeToAfterP50": 1.45
+    },
+    "50MB": {
+      "noSidecarToSidecarP50": 11.5,
+      "noSidecarToSidecarP95": 12.1,
+      "beforeNoSidecarToAfterNoSidecarP50": 2.52,
+      "beforeNoSidecarToAfterNoSidecarP95": 2.19,
+      "sidecarBeforeToAfterP50": 0.91
+    },
+    "350MB": {
+      "noSidecarToSidecarP50": 68.1,
+      "noSidecarToSidecarP95": 41.3,
+      "beforeNoSidecarToAfterNoSidecarP50": 2.94,
+      "beforeNoSidecarToAfterNoSidecarP95": 1.61,
+      "sidecarBeforeToAfterP50": 1.09
+    },
+    "680MB": {
+      "noSidecarToSidecarP50": 114.1,
+      "noSidecarToSidecarP95": 22.6,
+      "beforeNoSidecarToAfterNoSidecarP50": 3.34,
+      "beforeNoSidecarToAfterNoSidecarP95": 2.77,
+      "sidecarBeforeToAfterP50": 1.69
+    }
+  }
+}

@@ -1,3 +1,5 @@
+import { setHtmlTree } from '../dom.js';
+import { EVENTS } from '../events.js';
 // viewers/markdown.js — Markdown viewer (rendered preview + source toggle).
 // Migrated verbatim from fileViewers.js (viewMarkdown).
 //
@@ -12,29 +14,31 @@
 //     and "open in wiki graph".
 
 import { addSourceToggle, addFindToggle, routeLocalHref, openLocalFileTab, openExternalUrlTab } from './shared.js';
-import { EVENTS } from '../events.js';
-import { setHtmlTree } from '../dom.js';
 import { publish as publishCanvasNotice } from '../canvasNotify.js';
 import { showDocumentTermCard } from '../documentTermCard.js';
 //（readerChrome 挂载已随 Canvas 改造批⑦退役：2026-10-31 作者令「阅读器视角
 //  仅电子书格式生效（epub/mobi/azw3 等）」——md 退出统一阅读 chrome，正文
 //  滚回 .canvas-md-scroll 原生滚动面；阅读位记账（pane._mdScrollPos +
 //  canvas-tab-activated 恢复）是 pane 级机制、不依赖 chrome，逐字保留。）
-import { mintTickets, ticketRejects, urlWithTicket } from '../nfTicket.js';
+import { mintTickets, ticketRejects, byteUrl } from '../nfTicket.js';
 // 二次加载清剿批（2026-10-24 · #816 同法）：文档图片字节改经 **nfFileCache 账本
 // 单点**——`nfViewerUrl` 命中零抓取 / 未命中取数即入账；blob 解码失败自愈逐出
 // （`nfCacheDrop`，级联里的腿，见 mdImagePass.js）。
-import { nfViewerUrl } from '../nfFileCache.js';
+import { nfViewerUrl, previewWidth } from '../nfFileCache.js';
 // 图片 pass 单源（ask-image-ticket 批 2026-11-24）：候选表 / 铸票判决 / 失败占位 /
 // onerror 级联自愈整族抽到 mdImagePass.js（Ask 回答正文那条 DOM 级腿共用同一实现，
 // 零第二套）。本文件此前自有的一份逐字搬走，行为零差异。
 import {
   MD_IMG_EXT_RE, vaultRootOf, docDirOf, escapeAttr, decodeImgRef, imageCandidates,
   remotePointerUrl, fetchRemotePointerBlob, reasonStatus, mdImageFailHtml, installMdImgFailGlobal,
+  linkFallbackHtmlFromTag,
 } from '../mdImagePass.js';
 import { noteAuthRejected } from '../sessionGate.js';
 import { t } from '../i18n.js';
 import { isMdHtmlFile } from '../mdHtmlGate.js';
+// #5213：全量图谱是后台重数据（~10MB 冷建耗时长），走全局后台闸限并发+超时，
+// 不得把同源连接池占满导致用户点击请求排队。
+import { bgFetch } from '../bgFetch.js';
 // mermaid-md batch (2026-10-23): explicit hydration at the primary document
 // face (this viewer + wiki doc opens). The global observer in main.js covers
 // every other markdown face; this call is idempotent (state-attribute guard).
@@ -200,6 +204,18 @@ function applyJumpAnchor(mdViewer, anchor, blockIds) {
     }
   } else if (anchor.kind === 'line' && Number.isFinite(anchor.line)) {
     target = blockAtOrBefore(mdViewer, anchor.line);
+  } else if ((anchor.kind === 'selection' || anchor.kind === 'range') && typeof anchor.text === 'string' && anchor.text.trim()) {
+    // Selection-text jump (bound document session header chip): locate the first
+    // block containing the selected text (prefix match for long selections).
+    const needle = anchor.text.trim();
+    const probe = needle.slice(0, Math.min(needle.length, 48));
+    let best = null;
+    mdViewer.querySelectorAll('[data-src-line], p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th').forEach((el) => {
+      if (!best && (el.textContent || '').includes(probe)) best = el.closest('[data-src-line]') || el;
+    });
+    target = best;
+  } else if ((anchor.kind === 'selection' || anchor.kind === 'range') && Number.isFinite(anchor.lineStart)) {
+    target = blockAtOrBefore(mdViewer, anchor.lineStart);
   }
   if (!target) {
     window.__showToast?.('已打开来源文档，但未找到指定锚点。', 'info');
@@ -249,7 +265,7 @@ function wikiGraph() {
 
 async function fetchWikiGraph() {
   const { authHeaders } = await import('../flowHelpers.js');
-  const res = await fetch('/api/wiki/graph', { headers: { ...authHeaders() } });
+  const res = await bgFetch('/api/wiki/graph', { headers: { ...authHeaders() } }, { timeoutMs: 45_000 });
   if (!res.ok) {
     // #762 图谱 403 族：本函数有两条腿，纪律按 authgate 批（2026-10-22）分流——
     //   · 渲染腿（renderWikilinks，文档打开即跑）= 背景面：静默降级（链接留待
@@ -1234,7 +1250,7 @@ async function onWikilinkClick(a, mdViewer, confirmed = false) {
       }
       if (!res.ok) throw new Error(String(res.status));
       const content = await res.text();
-      window.dispatchEvent(new CustomEvent('workspace-open-item', {
+      window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
         detail: {
           id: `remote:${resolved.remote.device}:${resolved.remote.vault}/${resolved.remote.rel}`,
           itemType: 'markdown',
@@ -1477,14 +1493,15 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
     // 二次加载清剿批（2026-10-24 · #816 同法）：出帧前每张图的最终 src 先经
     // **账本单点**解析（下方 hydration）——占位符阶段保证 innerHTML 落地时图已带
     // 终局 src，浏览器不会先对票据 URL 发一轮注定重复的抓取。
-    /** @type {{ path: string, urls: string[], finalUrl?: string, errStatus?: number, errText?: string }[]} */
+    /** @type {{ path: string, paths: string[], urls: string[], finalUrl?: string, errStatus?: number, errText?: string }[]} */
     const mdImgs = [];
     html = html.replace(IMG_REWRITE_RE, (m, prefix, raw, suffix) => {
       const ref = decodeRef(raw);
       const pointer = remoteImages.get(ref);
       if (pointer) {
         const url = remoteObjectUrls.get(ref);
-        if (!url) return mdImageFailHtml(ref, 0, '远端图片读取失败；请检查来源设备连接与 browse 权限');
+        if (!url) return linkFallbackHtmlFromTag(prefix + suffix)
+          || mdImageFailHtml(ref, 0, '远端图片读取失败；请检查来源设备连接与 browse 权限');
         const index = trustedImageUrls.push(url) - 1;
         return `${prefix}__NF_TRUSTED_IMAGE_${index}__"${suffix.slice(1)}`;
       }
@@ -1495,19 +1512,23 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
       const live = all.filter((p) => tickets.get(p));
       const unknown = all.filter((p) => !tickets.get(p) && !rejects.has(p));
       const usable = live.concat(unknown);
+      const width = previewWidth();
       const urlOf = (p) => {
         const tk = tickets.get(p);
-        return urlWithTicket(p, tk || '');
+        return byteUrl(p, tk || '', width); // cid 优先（既有 /api/nf-obj 出口）；无 cid 回落票据
       };
       if (!usable.length) {
-        // 全部候选被端点拒绝 ⇒ **零请求**，当场给明确失败占位（原因来自服务端判决）。
+        // 全部候选被端点拒绝 ⇒ **零请求**，当场给明确失败占位（原因来自服务端判决）；
+        // 链接形式图片（md-link-image 批）退回普通链接（[说明](x.png) 失败仍可点）。
+        const fb = linkFallbackHtmlFromTag(prefix + suffix);
+        if (fb) return fb;
         const first = all.find((p) => rejects.has(p)) || all[0];
         const status = reasonStatus(rejects.get(first));
         return mdImageFailHtml(ref, status, rejects.get(first));
       }
       const urls = usable.map(urlOf);
       const i = mdImgs.length;
-      mdImgs.push({ path: usable[0], urls });
+      mdImgs.push({ path: usable[0], paths: usable.slice(1), urls });
       // token sits INSIDE the src="…" value; the fallback / 候选 / 原路径都骑
       // **属性外**的第二个占位符（把字面 URL 塞进引号值里会把标记写坏）。
       //   data-nf-md-fb   = 账本 blob 解码失败时回落的那枚票据 URL
@@ -1520,6 +1541,7 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
       return `${prefix}__NF_MD_IMG_${i}__"`
         + ` data-nf-md-fb="__NF_MD_FB_${i}__"`
         + ` data-nf-md-alt="${escapeAttr(encodeURIComponent(JSON.stringify(urls.slice(1))))}"`
+        + ` data-nf-md-alt-paths="${escapeAttr(encodeURIComponent(JSON.stringify(usable.slice(1))))}"`
         + ` data-nf-md-src="${escapeAttr(ref)}"`
         + ` data-nf-md-path="${escapeAttr(usable[0])}"`
         + ` data-nf-md-err="__NF_MD_ERR_${i}__"`
@@ -1535,7 +1557,7 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
     // 让终局失败占位能说出「404 不存在 / 403 票据被拒」而不是一句泛泛的失败。
     await Promise.all(mdImgs.map(async (e) => {
       try {
-        e.finalUrl = await nfViewerUrl({ absPath: e.path, objectUrl: null, pane });
+        e.finalUrl = await nfViewerUrl({ absPath: e.path, objectUrl: null, pane, width: previewWidth() });
       } catch (err) {
         e.finalUrl = e.urls[0];
         /** @type {any} */ (e).errStatus = Number(/** @type {any} */ (err).status || 0);
@@ -1610,7 +1632,7 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
     if (match && trustedImageUrls[Number(match[1])]) img.src = trustedImageUrls[Number(match[1])];
   });
   try {
-    pane.dispatchEvent(new CustomEvent(EVENTS.NF_MD_RENDERED, {
+    pane.dispatchEvent(new CustomEvent(EVENTS.MD_RENDERED, {
       bubbles: true,
       detail: { pane, mdHost },
     }));

@@ -27,7 +27,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object NeblinkEnrollment:
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.enroll")
+  private val logger = NebflowLogger.forName("stand.neblink.enroll")
 
   /**
    * 账号归属闸（logout-login-recovery 批 2026-11-08 重定形；前形 = 2bc597e62 的
@@ -138,26 +138,48 @@ object NeblinkEnrollment:
       LogtoAuthCode.decodeIdTokenClaims(t, Seq("sub")).get("sub").map(_.trim).filter(_.nonEmpty)
     )
     val cutoverRefusal = accountCutoverRefusal(RootLadder.current, incomingSub, explicitUserAction, takeover)
-    cutoverRefusal.orElse(EnrollGuard.enrollRefusal(resolvedUrl, explicitUserAction)) match
+    val isolationRefusal = cutoverRefusal.orElse(EnrollGuard.enrollRefusal(resolvedUrl, explicitUserAction))
+    isolationRefusal match
       case Some(reason) =>
         val rb = cutoverJournal.fold(IO.unit)(j => IO.blocking(FirstLoginCutover.rollback(PathUtil.machineRoot, j)))
         rb *> logger.warn(s"enrollment refused by the isolation guard: $reason").as(Left(reason))
       case None =>
-        persistImpl(
-          ms,
-          resolvedUrl,
-          json,
-          logtoRefresh,
-          discovery,
-          gatewayPort,
-          reloginHook,
-          logtoIdToken,
-          explicitUserAction,
-          cutoverJournal,
-          cutoverIdentity,
-          cutoverEmail,
-          cutoverNow
-        )
+        // #5401 ①（2026-12-19）：设备身份冲突闸 —— 入网/登录持久化前判定，
+        // 复制来的生产身份或同 deviceId 的另一活实例一律拒绝（连显式登录也不放行，
+        // 否则会再次顶掉生产会话）。没有可用 identity 时放行（由后续 push 失败兜底）。
+        val deviceIdIO: IO[Option[String]] =
+          cutoverIdentity
+            .map(id => IO.pure(Some(id.deviceId)))
+            .getOrElse(ms.identity.map(id => Some(id.deviceId)).handleError(_ => None))
+        (for
+          deviceIdOpt <- deviceIdIO
+          conflict <- deviceIdOpt.fold(IO.pure(None: Option[String]))(id =>
+            DeviceIdentityConflict.check("enroll:persist", id)
+          )
+          out <- conflict match
+            case Some(reason) =>
+              val rb =
+                cutoverJournal.fold(IO.unit)(j => IO.blocking(FirstLoginCutover.rollback(PathUtil.machineRoot, j)))
+              rb *> logger
+                .warn(s"enrollment refused by the device identity conflict guard: $reason")
+                .as(Left(reason))
+            case None =>
+              persistImpl(
+                ms,
+                resolvedUrl,
+                json,
+                logtoRefresh,
+                discovery,
+                gatewayPort,
+                reloginHook,
+                logtoIdToken,
+                explicitUserAction,
+                cutoverJournal,
+                cutoverIdentity,
+                cutoverEmail,
+                cutoverNow
+              )
+        yield out)
 
     end match
 

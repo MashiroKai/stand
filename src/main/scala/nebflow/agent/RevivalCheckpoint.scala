@@ -41,7 +41,7 @@ import nebflow.shared.{ContentBlock, Message, MessageRole, NebflowLogger, PathUt
  */
 object RevivalCheckpoint:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.revival-checkpoint")
+  private val logger = NebflowLogger.forName("stand.agent.revival-checkpoint")
 
   /** 目录名（`<dataRoot>/sessions/<sid>/`；与 SessionStore 的 `<sid>.json` 平级不冲突）。 */
   val FileName: String = "revival-checkpoint.json"
@@ -108,6 +108,30 @@ object RevivalCheckpoint:
     )
 
   end factsOf
+
+  /** 读旧件里的 `revivalCount`（无件 / 坏件 = 0；只读、零副作用）。 */
+  def readCount(sessionId: String): IO[Int] =
+    IO.blocking {
+      val path = pathFor(sessionId)
+      if !os.exists(path) then 0
+      else
+        io.circe.parser
+          .parse(os.read(path))
+          .toOption
+          .flatMap(_.hcursor.downField("revivalCount").as[Int].toOption)
+          .getOrElse(0)
+    }.handleErrorWith(_ => IO.pure(0))
+
+  /**
+   * 续跑腿通用入口（graceful-restart-resume B3：从 delegate 独享扩到 root / bot / ask /
+   * 阻塞 Subagent 全部续跑腿）：按旧计数自增后重写整件台账（单调；fail-soft）。
+   */
+  def bump(sessionId: String, transcript: List[Message], at: Long): IO[Option[Facts]] =
+    readCount(sessionId).flatMap(prev => write(sessionId, transcript, prev + 1, at))
+
+  /** 注入上下文的断点读数一句（模型可见；`Facts.describe` 的同一读数，禁另写公式）。 */
+  def factsLine(f: Facts, sessionId: String): String =
+    s"Completed-work checkpoint (machine-readable ledger `sessions/$sessionId/$FileName`): ${f.describe} — those steps must NOT be redone; resume at the first unfinished step."
 
   /**
    * 写断点台账（复活腿调用；fail-soft —— 任何故障只 WARN，复活照常继续）。

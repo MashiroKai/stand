@@ -11,8 +11,6 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 
 object WriteTool extends Tool:
-  val CONTEXT_LINES = 3
-
   /**
    * Maximum content size accepted by Write, in UTF-8 encoded bytes.
    * Aligned with ReadTool.MAX_FILE_BYTES so anything Read can return is
@@ -74,6 +72,13 @@ Usage:
         // 消灭）。沙箱关时保持旧行为（要求绝对路径，无根校验）。
         FileSandbox.checkWrite(ctx, filePathStr) match
           case Left(err) => IO.pure(Left(err))
+          case Right(filePath)
+              if nebflow.core.docedit.BoundDocGuard.ordinaryWriteDenied(ctx, filePath.toString, "Write").isDefined =>
+            IO.pure(
+              Left(
+                ToolError(nebflow.core.docedit.BoundDocGuard.ordinaryWriteDenied(ctx, filePath.toString, "Write").get)
+              )
+            )
           case Right(filePath) => doWrite(filePath, content, ctx)
       case None => IO.pure(Left(ToolError("Field 'content' must be a string")))
 
@@ -161,7 +166,7 @@ Usage:
           // file-diff feature: append one ledger event per successful write
           // (reads the raw result string before any reminder text is appended)
           ctx.fileChangeLedger.traverse_(
-            _.recordToolResult(ctx.sessionId, ctx.flowNodeId, ctx.taskId, "Write", filePath.toString, result)
+            _.recordToolResult(ctx.sessionId, None, ctx.taskId, "Write", filePath.toString, result)
           ) *>
           // M2 缓存一致性（v1 §6.1）：本机文件被引擎改写 ⇒ 广播失效（浏览器账本
           // 按 path 淘汰——「命中零取数」的陈旧窗从 TTL 级收敛为一次事件）。

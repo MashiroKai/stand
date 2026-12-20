@@ -1,3 +1,47 @@
+/** Statuses where runtime clocks stop: a failed / interrupted-awaiting-recovery /
+ *  normally ended session is not "still running". Single source for the popup chip,
+ *  the popup 1s ticker, the manage footer and the next-turn note. */
+export const TERMINAL_STATUSES = new Set(['done', 'failed', 'stopped', 'pending-recovery']);
+
+/** True when the status is terminal or interrupted (clock must not tick). */
+export function isTerminalStatus(status) {
+  return TERMINAL_STATUSES.has(String(status || ''));
+}
+
+/** Restart-loss fingerprint written by SubAgentStartupRecovery/recoverOne (kept in
+ *  sync with DelegateLedgerReconcile.RestartLossFingerprint on the engine side). */
+export const RESTART_LOSS_FINGERPRINT = 'process restart during in-flight task';
+
+/** True when a durable store row is restorable through POST /api/delegates/restore
+ *  (pending-recovery, or a failed row that died in a process restart — not an honest
+ *  self-failure). Mirrors the engine's `restorable` flag for rows that lack it. */
+export function isRestorableRow(row) {
+  if (!row || typeof row !== 'object') return false;
+  if (row.restorable === true) return true;
+  const status = String(row.status || '');
+  if (status === 'pending-recovery') return true;
+  return status === 'failed' && String(row.lastError || row.failureReason || '').startsWith(RESTART_LOSS_FINGERPRINT);
+}
+
+/** Failure / interruption reason for display (terminalReason wins over lastError). */
+export function failureReasonOf(row) {
+  if (!row || typeof row !== 'object') return '';
+  return String(row.failureReason || row.terminalReason || row.lastError || '').trim();
+}
+
+/** Work-strip fallback when the popup has no live snapshot entry (durable task row):
+ *  terminal / interrupted states carry their real word + reason instead of "no data".
+ *  Returns { kind, reason, labelKey } or null (active/idle rows still need live data). */
+export function workStripActivity(meta) {
+  if (!meta || typeof meta !== 'object') return null;
+  const status = String(meta.status || '');
+  const reason = failureReasonOf(meta);
+  if (status === 'pending-recovery') return { kind: 'pending-recovery', reason, labelKey: 'delegate.pendingRecovery' };
+  if (status === 'failed') return { kind: 'failed', reason, labelKey: 'bg.failed' };
+  if (status === 'done') return { kind: 'done', reason, labelKey: 'bg.completed' };
+  return null;
+}
+
 /** Precise durable phase labels; an interrupted run is not a business failure. */
 export function taskExecutionPresentation(task) {
   if (task?.suspectedLostTerminal === true) {

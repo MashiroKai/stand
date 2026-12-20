@@ -1,0 +1,47 @@
+Stand 手机端壳（段 2M）取证汇总 — m0-20261220-01xx
+=====================================================
+环境：DESKTOP-SPE3UDA（Windows 11，bash/MSYS），worktree
+D:\stand\stand\.stand\worktrees\app-stage2m-mobile-shell-20261220，
+分支 feat/app-stage2m-mobile-shell-20261220（基线 feat/base @ ecd4b475d）。
+
+--- 1) 工具链探测（只读，2026-12-20 01:01–01:35）---
+node    v22.20.0                        OK
+npm     10.9.3                          OK
+java    openjdk 21.0.13.1 (Temurin)     OK（PATH 上）
+javac   21.0.13.1                       OK
+JAVA_HOME 指向 JDK 23（stand-cache 工具链）— 与 Android 构建无关，构建脚本已按需钉 21
+cargo/rustc 1.100.0                     OK（本批未用）
+gradle  无全局命令                       缺
+adb / sdkmanager / avdmanager           缺
+ANDROID_HOME / ANDROID_SDK_ROOT         空
+Android SDK 目录（%LOCALAPPDATA%\Android\Sdk、C:\Program Files\Android） 不存在
+Android Studio                          未安装
+CocoaPods / Xcode                       本机不适用（Mac 侧由作者车道探测：macOS 27.2.1 + Xcode 26.4 已装，node/npm/CocoaPods 不在 PATH，无签名身份）
+
+--- 2) 工程自检（可构建性）---
+npm install        exit 0（92 packages，Capacitor 7.6.11）
+npx cap add android exit 0（模板生成，Windows）
+npx cap add ios    exit 0（模板生成 + App.xcodeproj/App.xcworkspace/Podfile；pod install 正确跳过：
+                   "[warn] Skipping pod install because CocoaPods is not installed"）
+npm test           node --test tests/shell-core.test.mjs → 12 pass / 0 fail
+                   （连接判定核心：unreachable/other-product/not-ready 拒绝 + ready 连接、
+                     URL 归一、client-check 四判定 + 403 映射，与桌面 engine.rs 同语义）
+bash -n ios/build-on-mac.sh           OK（LF 行尾、UTF-8）
+
+--- 3) Android 构建阻断点（按作者 2026-12-20 01:11 令③：不装 SDK，工程冻结现状）---
+缺 Android SDK（platform-tools / platforms;android-35 / build-tools;35.0.0）。
+另一阻断（网络层）：gradlew.bat --version（JDK 21 钉定）下载 Gradle 8.11.1 发行版时 SSL 失败：
+  javax.net.ssl.SSLException / SSLSocketInputRecord.readHeader …
+  org.gradle.wrapper.Install.forceFetch（services.gradle.org 响应中断）
+scripts/build-android.cmd 为一键构建脚本：SDK 检查失败时打印可读补救命令后 exit 2。
+
+--- 4) 生产引擎红线核对（只读 GET /api/health）---
+:6138 生产实例全程未动（status ok，version 2026.12.18-beta.4，product stand，1:01 读数）。
+本轮未启动任何引擎实例、未写任何数据根、未跑 sbt、未 push、未合分支。
+
+--- 5) 交付物 ---
+分支提交 84806117b（scaffold）+ MANIFEST 提交；
+传输包 D:\stand\stand\.stand\tmp\app-stage2m-mobile-shell-20261220\transfer\mobile-stage2m-20261220.tar.gz
+  342794 bytes，sha256 80de44a57d2295c6b0b44b218aa72026b770e4a5c6f3ff39e464900d8ea4c0e9
+  （不含 node_modules、安卓/构建产物；含 ios 平台目录与 ios-plugin 本地 Pod）
+Mac 一键构建：mobile/ios/build-on-mac.sh（每步失败给用户目录级补救命令，不自动装全局软件）

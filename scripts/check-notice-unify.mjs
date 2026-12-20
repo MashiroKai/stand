@@ -48,8 +48,12 @@ const WEB = normalize(isAbsolute(WEB_SPEC) ? WEB_SPEC : join(HERE, WEB_SPEC));
 //  inline = 就地提示（依附各自语境，不浮动、不占全局层）。
 const TYPES = {
   toast: {
-    files: ['js/modal.js', 'css/modal.css', 'css/glass.css'],
+    // css/canvasNotify.css：canvas 通知宿主（showToast 在 canvas-open 时即落此处）；
+    // 轻量 Office 查看器内的 .office-toast 既有保存提示 2026-12-17 清基线红时登记，
+    // 待迁移到 showToast 后即可从该类名退役。
+    files: ['js/modal.js', 'css/modal.css', 'css/glass.css', 'css/canvasNotify.css'],
     classes: [
+      'office-toast',
       'nebflow-toast', 'nebflow-toast-error', 'nebflow-toast-info', 'nebflow-toast-success',
       'nebflow-toast-icon', 'nebflow-toast-msg', 'nebflow-toast-link',
       // 形状开关（closable / hint / action）——不改类型数，见 modal.js showToast。
@@ -62,6 +66,9 @@ const TYPES = {
     files: [
       'js/notificationBanner.js', 'js/ws.js', 'js/canvasNotify.js',
       'css/chat.css', 'css/liveness.css', 'css/glass.css', 'css/canvasNotify.css',
+      // 密钥缺失横幅（secrets-health 批，台账 #5492）：js 消费方宿主登记（N3 只约束
+      // css 定义面，横幅样式单源在 css/chat.css；此处登记 js 消费方以便盘点）。
+      'js/secretsBanner.js',
     ],
     classes: [
       'notification-banner', 'notif-item', 'notif-icon', 'notif-text', 'notif-close',
@@ -69,6 +76,22 @@ const TYPES = {
       // Canvas 统一通知宿主（canvasNotify.js / canvasNotify.css，2026-12-11 白名单登记）
       'cnx-pill', 'cnx-slot', 'cnx-slot-top', 'cnx-slot-bottom',
       'cnx-inline-wrap', 'cnx-act', 'cnx-pill-count', 'cnx-merge-popover',
+      // 浏览器接管 / 实时观察条 + 轻量 Office 外部改动冲突横幅（banner 型；
+      // 样式单源 = css/canvasNotify.css，2026-12-17 清基线红时登记）
+      'live-banner-strip', 'live-banner-watch', 'live-banner-human', 'live-banner-left',
+      'live-banner-right', 'live-banner-dot', 'live-banner-meta', 'live-banner-disconnected',
+      'cu-banner-text', 'office-external-banner',
+      // 密钥缺失中文横幅（secretsBanner.js / chat.css，2026-12-20 train2 整合登记）：
+      // 确属 banner 型常驻横幅——#top-overlays 顶部条、60s 轮询驱动、补配成功读数面
+      // 归零即整条摘除（状态自消失）；无关闭钮（不可手动关），详情可展开。样式单源
+      // = css/chat.css；与 notif-item 迁移合并被否（需给共享渲染器加按钮/详情/结果行
+      // 三种能力，做不到无损），待作者可推翻。
+      'secrets-banner', 'secrets-banner-card', 'secrets-banner-row', 'secrets-banner-label',
+      'secrets-banner-ico', 'secrets-banner-result', 'secrets-banner-btn',
+      'secrets-banner-detail', 'secrets-banner-detail-title', 'secrets-banner-refs',
+      'secrets-banner-detail-hint',
+      // 外来/历史通知类名：只被 canvasNotify.js 逃逸哨兵检测，不在本站声明样式
+      'monaco-banner', 'banner-widget', 'notification-toast-container', 'notification-toast', 'nf-toast',
     ],
   },
   inline: {
@@ -87,6 +110,8 @@ const TYPES = {
       'mig-claim-banner', 'mig-claim-banner-text', 'mig-claim-banner-title', 'mig-claim-banner-desc',
       'nf-watch-notice',
       'agent-notif-dot',
+      // 变更队列面板就地提示（deliveryConfigPanel.css / gitEvidenceView.js）
+      'cq-inline-notice',
     ],
   },
 };
@@ -118,6 +143,8 @@ function jsTokens(src) {
     for (const w of m[1].split(/[^a-zA-Z0-9_-]+/)) {
       // 尾部 '-' = 字符串拼接碎片（'notif-' + n / 'nebflow-toast-' + type），不是类名。
       if (w.endsWith('-')) continue;
+      // data-* 是属性名（如 data-nf-notice / data-watch-notice-text），不是类名 token。
+      if (w.startsWith('data-')) continue;
       if (w.includes('-') && NOTICE_TOKEN.test(w)) tokens.add(w);
     }
   }

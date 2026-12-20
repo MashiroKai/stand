@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // msgQuote.js — 主聊天区「消息右键引用」（微信式）一期的唯一新前端模块
 // （设计规格 20261009_quote-message-design-spec §7.1：收口渲染器，避免 chat.js 再膨胀）。
 //
@@ -39,16 +40,23 @@
 // 不在（被删/被裁剪/跨刷新 mount 失配）⇒ 无指针 + 「原消息已删除」注记。
 
 import { t } from './i18n.js';
-import { showPopupMenu } from './contextMenu.js';
-import { attachMessageLongPress } from './messageLongPress.js';
+import { showPopupMenu, showAnchoredMenu } from './contextMenu.js';
+import { attachMessageLongPress, isMobileInteractionLayer } from './messageLongPress.js';
 import { enterPrimaryMultiSelect } from './messageSelect.js';
+import { MAX_PENDING_QUOTES, SELECTION_CONTEXT_CHARS } from './quoteConstants.js';
+import { copyToClipboard } from './clipboard.js';
+import {
+  captureSelectionForMenu, clearSelectionForMenu, hideSelectionAskForMenu,
+  restoreSelectionAskAfterMenu, selectionCoversRow,
+} from './selectionMenu.js';
+export { MAX_PENDING_QUOTES, SELECTION_CONTEXT_CHARS };
 // 循环门禁修复批（2026-11-04）：本模块只要**模型**（makeReference = 行描述符 →
 // Reference 对象），故从叶子 refModel.js 取，不再静态 import reference.js 的渲染面
 // ——后者会连带把 popArtifacts 拉进本模块的静态闭包，与
 // popArtifacts → msgQuote 的有意边成 SCC[3]（scripts/check-circular.mjs）。
 // reference.js 保留 makeReference 同名 re-export 作兼容面。
 import { makeReference } from './refModel.js';
-import { displayOutputText, hasOutputBlock } from './outputTag.js';
+import { reportFaceText } from './utils.js';
 import state from './state.js';
 // 引用牌图标化批（2026-11-02 11:00 作者令）：气泡引用块与 composer chip 的「类型
 // 图标」同一实现（图片=真缩略 / 文档=.fc-icon 原图标 / 文字=引用入口图标），单点 =
@@ -129,10 +137,8 @@ function excerptOf(d) {
     // 截掉 —— 标注必须在看得见的位置（作者令「引用牌要能区分」的可读落地）。
     case 'image': return `${t('chat.quoteTypeImage')} ${quoteItemPosOf(d) ? quoteItemPosOf(d) + ' · ' : ''}${d.fileName || ''}`.trim();
     case 'file': return `${t('chat.quoteTypeFile')} ${d.fileName || ''}`.trim();
-    // 引用原文展示面（2026-11-21 作者令「引用的内容去掉 report 块语法，直接显示渲染后
-    // 的纯文字」）：有平衡 report 块 ⇒ 摘要取块内渲染纯文字（标签不现形）；无块 ⇒ 原文。
-    // 只改摘要（展示面）；fullText 快照（fullTextOf）存原文，不动。
-    default: return firstLineExcerpt(displayOutputText(d.text));
+    // 显示层兼容旧数据（2026-12-16）：引用摘要取可见正文首行（旧 report 块取块内正文）。
+    default: return firstLineExcerpt(reportFaceText(d.text));
   }
 }
 
@@ -243,7 +249,7 @@ export function createMsgQuoteButton(itemDesc = null) {
   btn.className = itemDesc ? 'msg-copy msg-quote-item-btn' : 'msg-copy msg-quote-btn';
   btn.title = t('messages.quote');
   btn.setAttribute('aria-label', t('messages.quote'));
-  btn.innerHTML = QUOTE_SVG;
+  setHtmlTree(btn, QUOTE_SVG);
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
     // __nfQuoteDesc 是本模块挂在行元素上的自定义载荷（expando）——lib.dom 无此
@@ -284,12 +290,30 @@ export function quoteRow(rowEl, itemDesc = null) {
   return startQuote(resolveQuoteDesc(rowEl, base || {}), rowEl);
 }
 
-/** 徽章收敛：行内每个直属 footer 徽章补一枚引用按钮（复制钮右侧；徽章级幂等）。
- *  无徽章的行（工具卡/AskUser 活卡）不动 —— 按钮 ⊆ footer（见文件头顶注）。 */
+/** 徽章收敛：把行内**可见的叠卡操作条**补一枚引用按钮（复制钮右侧同族；徽章级幂等）。
+ *  无徽章的行（工具卡/AskUser 活卡）不动 —— 按钮 ⊆ footer（见文件头顶注）。
+ *
+ *  🔴 引用入口位单点（作者令 2026-12-13「助手/Pop 图片叠卡视角的引用体验与用户发送的
+ *  叠卡完全对齐」—— 报障「你发的图片叠卡视角没有引用按钮，我发的是有的」）：
+ *  两个面的「叠卡操作条」是**同一枚组件产物**（chatItem.stackGroupFooter，
+ *  `data-nf-stack-footer="group"`），但落在不同的宿主位置：
+ *    · 用户媒体行 = 行直属徽章（messageRow 的整组 footer 归属 → `.row > .duration-badge`）；
+ *    · 助手 Pop 交付行 = 卡区操作条（`.pop-group > .pop-stack-group-footer`，与卡片
+ *      同层、紧贴卡下 —— 见 popArtifacts.buildPopArtifactRow 的块级键段）。
+ *  改前本函数只认 `:scope > .duration-badge`（行直属），因此：
+ *    ① Pop 叠卡卡旁的块级操作条（下载/星标那条）永远拿不到引用钮，卡片旁零入口，
+ *       能拿到钮的是**行末时间条**（离卡片一条街，叠卡视角下看着不像叠卡的按钮）；
+ *    ② 没有时间戳的行（历史重放缺 ts ⇒ 行末时间条 childElementCount === 0 被弃）
+ *       连行末钮也没有 ⇒ 整行零引用入口。
+ *  收敛口径：**卡区叠卡操作条优先**，缺席才回落行直属徽章 —— 两面对同一挂点、零第二套
+ *  装配；动作面仍是 `createMsgQuoteButton()` 的既有语义（合起态取 `popQuoteState()`
+ *  的当前张 = 拖动/横滑翻到的最顶层那张；展开态各卡 footer 自己的钮承担）。 */
 export function mountQuoteFooterButton(rowEl) {
   if (!rowEl || !rowEl.__nfQuoteDesc) return;
-  rowEl.querySelectorAll(':scope > .duration-badge').forEach((badge) => {
-    if (badge.querySelector('.msg-quote-btn')) return;
+  const stackBar = rowEl.querySelector('.pop-group > .pop-stack-group-footer');
+  const badges = stackBar ? [stackBar] : Array.from(rowEl.querySelectorAll(':scope > .duration-badge'));
+  badges.forEach((badge) => {
+    if (!badge || badge.querySelector('.msg-quote-btn')) return;
     const btn = createMsgQuoteButton();
     btn.hidden = Array.from(rowEl.querySelectorAll('.pop-stack-area')).some(stack => stack.popExpanded?.());
     badge.appendChild(btn);
@@ -398,7 +422,7 @@ export function isQuotedTarget(d) {
  *  同族思路：引用牌进 wire/落盘/prompt 三段，条数必须有个可解释的顶 ——
  *  8 = 附件条单屏可读 + refs 帧体积可控。到顶后新增请求被拒（返回 false，
  *  既有引用态零变化，不静默顶掉别人的位）。 */
-export const MAX_PENDING_QUOTES = 8;
+// MAX_PENDING_QUOTES 已移至 quoteConstants.js 并在本文件顶部 re-export（保持对外面）。
 
 /** 引用态宿主视图 = **用户手势**解析口径（作者 2026-12-12 批 · 主根因）。
  *  🔴 禁读派发期全局 `activeView`（ws.js 按帧 sessionId 改写；别的会话来帧会把它
@@ -515,7 +539,7 @@ function resolveQuoteDesc(rowEl, d) {
   const isTextRow = !d.kind || d.kind === 'text';
   return {
     ...d,
-    text: isTextRow && rowEl?.matches('#chat > .row.ai') && document.documentElement.classList.contains('nf-hide-main-non-report') ? (hasOutputBlock(d.text || '') ? displayOutputText(d.text || '') : '') : d.text,
+    text: d.text,
     messageId: d.messageId || (rowEl && rowEl.dataset.msgId) || '',
     sessionId: d.sessionId || (view && view.sessionId) || '',
     attachments: (d && Array.isArray(d.attachments) && d.attachments.length) ? d.attachments : siblingMediaAttsOf(rowEl),
@@ -549,7 +573,7 @@ export function quoteMenuItemForRow(rowEl, itemDesc = null) {
  *  上一批（2026-11-09 选区三件）在这里挂过的 Ask 菜单项与它的 before/after 快照
  *  组装已整段退役——快照组装搬到 selectionAsk.js（selectionSnapshot），菜单不再
  *  承载选区动作（选区面与消息面就此分开，两处零重叠）。 */
-export const SELECTION_CONTEXT_CHARS = 300;
+// SELECTION_CONTEXT_CHARS 已移至 quoteConstants.js 并在本文件顶部 re-export。
 const QUOTE_CONTENT_SELECTOR = '.bubble, .msg-quote-composite, .tool-card, .pop-group';
 
 /**
@@ -600,14 +624,33 @@ export function isPointInMessageContent(rowEl, x, y) {
   return isPointInContentRects(x, y, getMessageContentRects(rowEl));
 }
 
+/**
+ * 锚定浮层的锚元素（task#4749 阶段 2）：坐标命中的消息内容盒（QUOTE_CONTENT_SELECTOR
+ * 命中者中包含 (x, y) 的第一个），未命中回落整行——与 isPointInMessageContent
+ * 同一判定面，三角尾因此指向长按的那只气泡/卡，而不是整行留白中心。
+ * @param {Element} rowEl
+ * @param {number} x
+ * @param {number} y
+ * @returns {Element}
+ */
+function anchorElForMenu(rowEl, x, y) {
+  for (const el of rowEl.querySelectorAll(QUOTE_CONTENT_SELECTOR)) {
+    const r = el.getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return el;
+  }
+  return rowEl;
+}
+
 export function openQuoteMenuForRow(rowEl, x, y, targetEl = null) {
   const d = (rowEl && rowEl.__nfQuoteDesc) || null;
   if (!rowEl || !d) return false;
-  const selection = window.getSelection();
-  const selected = selection && !selection.isCollapsed && selection.rangeCount &&
-    rowEl.contains(selection.getRangeAt(0).startContainer) &&
-    rowEl.contains(selection.getRangeAt(0).endContainer) ? selection.toString() : '';
-  if (selected.trim()) return false; // 选区面归 Ask 按钮（本菜单不出；复制/引用不进选区）
+  // 选区捕获（2026-12-15 手机端转发链路整改）：有选区（单气泡/跨气泡）不再把
+  // 菜单整张拦掉——先抓快照（复制/解释用），菜单弹出前清掉系统选区 + 收起
+  // `.selection-ask-btn`，两者不再重叠（作者实拍：「长按解释的图标会与多选转发
+  // 列表重合，需要将这两个内容合并」；「解释」本批并进菜单项）。
+  const captured = captureSelectionForMenu();
+  const selectionCap = captured && selectionCoversRow(captured, rowEl) ? captured : null;
+  const selectionText = selectionCap ? String(selectionCap.snapshot.selected || '') : '';
   // 右键作用域整体门控（引用chip居中r2批，作者令 2026-12-02「按推荐实施」）：坐标
   // 不在消息内容盒（气泡/复合引用气泡/工具卡/媒体卡组）内 ⇒ 整个菜单（复制/引用/
   // 取消引用）一项都不弹——原「引用」项的局部判断收上来管全菜单；footer 引用按钮
@@ -621,22 +664,37 @@ export function openQuoteMenuForRow(rowEl, x, y, targetEl = null) {
   if (!inContent) return false;
   const items = [];
   const body = String(resolveQuoteDesc(rowEl, d).text || '');
-  if ((!d.kind || d.kind === 'text') && rowEl.matches('#chat > .row.ai') && document.documentElement.classList.contains('nf-hide-main-non-report') && !body.trim()) return false;
-  if (body.trim()) {
-    items.push({ label: t('messages.copy'), onClick: () => { navigator.clipboard?.writeText(body).catch(() => {}); } });
-  }
-  // 多选引用批（2026-11-22）：菜单项文案随引用态切换 —— 已在引用态 ⇒「取消引用」
-  // （再点是 toggle 移除，见 startQuote①）；不在 ⇒「引用」。入口名与动作始终一致，
-  // 多选的「连续点多条」由此可发现（同一条的退出也有明确出口，零隐藏手势）。
-  // 引用chip居中r2批：作用范围判断已上收为全菜单门控（选区判断后的 inContent），
-  // 此处不再局部判断。
+  // retire-report-block PR B：report 块 / 双面显示档退役，原空正文门（nf-hide-main-non-report）
+  // 随批删除；选区与正文均为空时 copyText 为空，复制/解释项自然不出现。
+  // 手机端转发链路整改（base 2026-12-15）：有选区时复制/解释取选区快照，否则取行正文。
+  const copyText = selectionText.trim() ? selectionText : body;
   const expandedCard = targetEl instanceof Element ? targetEl.closest('.pop-expanded-card') : null;
   const itemDesc = expandedCard && /** @type {any} */ (expandedCard).__nfItemQuoteDesc ? /** @type {any} */ (expandedCard).__nfItemQuoteDesc : null;
-  const quoteItem = quoteMenuItemForRow(rowEl, itemDesc);
-  if (quoteItem) items.push(quoteItem);
   const resolvedDesc = resolveQuoteDesc(rowEl, itemDesc || d);
+  // 项序（task#4749 终审 作者令 2026-12-14 09:54 裁定 1/2）：复制 / 转发 / 引用 /
+  // 多选转发；主会话 2026-12-15 整改批追加第 5 项「解释」（原独立气泡圆钮退役
+  // ——同一容器同一网格；社媒窗 messages.js openBubbleMenu 仍 4 项，两窗前四项
+  // 同集合同序）。
+  if (copyText.trim()) {
+    items.push({
+      icon: 'copy',
+      label: t('messages.copy'),
+      onClick: () => {
+        // 统一走 clipboard.js（安全上下文 writeText + 非安全上下文 textarea 回退）
+        // + 统一通知组件（modal.showToast）给可见反馈。
+        void copyToClipboard(copyText).then((ok) => {
+          // modal.js 动态取：静态 import 会把 scheduleCard 拉进 msgQuote 的
+          // Node 单测静态闭包（msgquote-hitarea.test 无 customElements shim）。
+          void import('./modal.js').then(({ showToast }) => {
+            try { showToast(t(ok ? 'messages.copied' : 'messages.copyFailed'), ok ? 'success' : 'error'); } catch { /* noop */ }
+          }).catch(() => {});
+        });
+      },
+    });
+  }
   if (body.trim() || (Array.isArray(resolvedDesc.attachments) && resolvedDesc.attachments.length > 0)) {
     items.push({
+      icon: 'forward',
       label: t('messages.forward'),
       onClick: () => {
         void import('./forwardPicker.js').then(({ openForwardPicker }) => openForwardPicker({
@@ -652,11 +710,55 @@ export function openQuoteMenuForRow(rowEl, x, y, targetEl = null) {
       },
     });
   }
+  // 多选引用批（2026-11-22）：菜单项文案随引用态切换 —— 已在引用态 ⇒「取消引用」
+  // （再点是 toggle 移除，见 startQuote①）；不在 ⇒「引用」。入口名与动作始终一致，
+  // 多选的「连续点多条」由此可发现（同一条的退出也有明确出口，零隐藏手势）。
+  // 引用chip居中r2批：作用范围判断已上收为全菜单门控（选区判断后的 inContent），
+  // 此处不再局部判断。
+  const quoteItem = quoteMenuItemForRow(rowEl, itemDesc);
+  // icon 字段（task#4749 阶段 2，加性）：锚定浮层网格的图标位；桌面玻璃面板路径
+  // 忽略该字段（DOM 逐字节不变）。
+  if (quoteItem) items.push({ ...quoteItem, icon: 'quote' });
   // 多选转发（forward-generalize 批 1 · 裁定 2/3）：主会话/Bot 窗与社媒窗同一入口名、
   // 同一共享骨架。与上面的「引用」是两件事（引用往输入框挂牌，多选转发是转给别处）。
-  items.push({ label: t('messages.multiSelect'), onClick: () => enterPrimaryMultiSelect() });
+  // 🔴 本项是全仓多选模式唯一入口（task#4749 终审 A2 核实，作者令 09:54 保留）。
+  items.push({ icon: 'list-checks', label: t('messages.multiSelect'), onClick: () => enterPrimaryMultiSelect() });
+  // 「解释」（2026-12-15 合并批）：原 selectionAsk 的独立气泡圆钮（.selection-ask-btn）
+  // 并入本菜单；有选区快照 ⇒ 解释选区（跨气泡合并），无选区 ⇒ 解释该行正文。
+  if (copyText.trim()) {
+    items.push({
+      icon: 'lightbulb',
+      label: t('messages.explain'),
+      onClick: () => {
+        // selectionAsk.js 动态取：保持 msgQuote 的静态闭包不拉入 askPanel→askDialog→
+        // persistence→chat→scheduleCard（Node 单测 msgquote-hitarea 无浏览器 shim）。
+        void import('./selectionAsk.js').then(({ explainFromMenu }) => {
+          try { explainFromMenu(rowEl, selectionCap); } catch { /* noop */ }
+        }).catch(() => {});
+      },
+    });
+  }
   if (items.length === 0) return false;
-  showPopupMenu(x, y, items);
+  // 菜单即将出现：保留系统选区高亮，只收起解释圆钮（作者令 2026-12-15：菜单弹出
+  // 时蓝色选区原样留着，画面能看出选了哪段；选区快照已在上面捕获，复制/解释照旧
+  // 取快照）。点中任一菜单项后才清选区；点外/返回关菜单则选区保持、圆钮按原规则回来。
+  const menuToken = hideSelectionAskForMenu();
+  const menuOpts = { onClose: () => restoreSelectionAskAfterMenu(menuToken) };
+  const actionItems = items.map((item) => {
+    if (!item || typeof item.onClick !== 'function') return item;
+    const action = item.onClick;
+    return {
+      ...item,
+      onClick: () => {
+        clearSelectionForMenu();
+        action();
+      },
+    };
+  });
+  // 手机层 = 锚定浮层（task#4749 阶段 2 · 作者令「只换消息类菜单的壳」②⑤）：
+  // 锚 = 坐标命中的消息内容盒；桌面右键玻璃面板逐字不变（弹窗退场批令不回退）。
+  if (isMobileInteractionLayer()) return showAnchoredMenu(anchorElForMenu(rowEl, x, y), x, y, actionItems, menuOpts);
+  showPopupMenu(x, y, actionItems, menuOpts);
   return true;
 }
 

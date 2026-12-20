@@ -9,7 +9,7 @@ import io.circe.syntax.*
 import nebflow.core.hotrestart.HealthPayload
 import nebflow.core.tools.BgTaskRegistry
 import nebflow.neblink.core.*
-import nebflow.shared.{Branding, NebflowLogger}
+import nebflow.shared.{Branding, NebflowLogger, PathUtil}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*
@@ -60,16 +60,22 @@ private[gateway] object HealthRoutes:
         sharedResources.providerRegistry.throttleHealthJson.flatMap { throttleKey =>
           sharedResources.providerConcurrencyJson.flatMap { concKey =>
             val concStateKey = if concKey.isNull then Json.obj() else Json.obj("providerConcurrency" -> concKey)
+            val lagKey = Json.obj("lag" -> nebflow.shared.LagScorecard.current.healthJson)
             val extraAll =
               throttleKey
                 .fold(updateKey)(t => updateKey.deepMerge(Json.obj("throttle" -> t)))
                 .deepMerge(concStateKey)
+                .deepMerge(lagKey)
             ClientVersionHandshake.readout(req).flatMap { clientKey =>
+              // clientCompat 只上环回腿（NearPathStatsSpec 爆炸半径纪律：LAN/中继载荷 =
+              // 基线键集冻结——引擎版本窗（min/latest/protocolVersion）不得暴露给 LAN
+              // 观察者；升级提示的消费面 = 本机控制台/面板，deviceId 同款环回闸）。
+              val clientLegKey = if LoopbackLeg.isLoopback(req) then clientKey else Json.obj()
               readinessPhase.sequence.flatMap { phaseOpt =>
                 val phaseKey = phaseOpt.map(p => Json.obj("phase" -> p.asJson)).getOrElse(Json.obj())
                 HealthPayload.build(
                   sharedResources.healthMonitor,
-                  extraAll.deepMerge(fleetKey).deepMerge(clientKey).deepMerge(phaseKey)
+                  extraAll.deepMerge(fleetKey).deepMerge(clientLegKey).deepMerge(phaseKey)
                 )
               }
             }
@@ -324,9 +330,20 @@ private[gateway] object HealthRoutes:
       case GET -> Root / "health" / "disk" =>
         Ok(nebflow.shared.DiskWatermark.current.snapshotJson).map(_.putHeaders(NoStoreHeader))
 
+      // 密钥缺失读数面（台账 #5492，2026-12-20）：零凭据面（/api/health/disk 同族
+      // 形态——watchdog/作者探视用），载荷 = SecretsHealth 快照（checkedAt/total/
+      // missing.count/missing.refs——只有引用名（config-<32hex> 形文件名），密钥值
+      // 本体是 owner-only 文件且从不被读出）。新端点新键（NearPathStats 同纪律）。
+      // 面的作用 = 防「引用在、文件空」的哑故障静默运行（模型全挂但引擎绿灯）；
+      // 控制台横幅（secretsBanner.js）与 boot 巡检同读这一份快照。
+      case GET -> Root / "health" / "secrets" =>
+        Ok(nebflow.core.secrets.SecretsHealth.snapshotOrCheck(PathUtil.dataRoot))
+          .map(_.putHeaders(NoStoreHeader))
+
       // Token consumption dashboard aggregate (2026-08-18): structured LLM usage
       // telemetry with dimension slicing.
-      //   dim=provider|model|agent|hour|day (absent = totals only)
+      //   dim=provider|model|provider_model|agent|category|hour|day (absent = totals only)
+      //     provider_model keys buckets as `provider/model` (missing provider ⇒ `unknown/model`)
       //   from/to = epoch millis, inclusive lower / exclusive upper (both optional)
       //   provider/model/agent = exact-match filters, applied before grouping
       //     (dashboard D1: orthogonal to dim — all absent = unfiltered, and an
@@ -352,10 +369,10 @@ private[gateway] object HealthRoutes:
       // TTS 语音合成。门控（2026-09-20 收尾批）：原注记「无需 auth，内部调用」**已作废** ——
       // 唯一调用方是登录态 webui（`web/js/chat.js` `VoicePlayer._fetchTts`，本批已补带
       // `Authorization`）。与其余 REST 面同门：无令牌 403、带令牌照走业务体（`withAuth`
-      // 纯套壳，业务体逐行保留）。门的判据在业务判据（`ttsService` 是否配置）**之前**。
+      // 纯套壳，业务体逐行保留）。门的判据在业务判据（`ttsServiceRef` 是否配置）**之前**。
       case req @ POST -> Root / "tts" =>
         withAuth(req) {
-          ttsService match
+          ttsServiceRef.get.flatMap {
             case None => NotFound(Json.obj("error" -> "TTS not configured".asJson))
             case Some(svc) =>
               req.as[Json].flatMap { body =>
@@ -372,6 +389,7 @@ private[gateway] object HealthRoutes:
                   case None => NotFound(Json.obj("error" -> "TTS synthesis failed".asJson))
                 }
               }
+          }
         }
 
       // Generic command endpoint — mirrors WS messages
@@ -443,7 +461,7 @@ private[gateway] object HealthRoutes:
       (ownId, expect) match
         case (Some(own), Some(want)) if own == want && LoopbackLeg.isLoopback(req) =>
           NebflowLogger
-            .forName("nebflow.rest-api")
+            .forName("stand.rest-api")
             .info("nearpath: loopback-pixel served (identity match; same-machine proof for the passive leg)") *> IO
             .pure(
               Response[IO](

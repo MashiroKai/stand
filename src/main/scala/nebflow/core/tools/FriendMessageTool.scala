@@ -5,8 +5,8 @@ import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.*
-import nebflow.shared.*
 import nebflow.neblink.core.SenderBotIdentity
+import nebflow.shared.*
 
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -62,7 +62,7 @@ import java.time.format.DateTimeFormatter
  * 在本次调用内读它并发确认卡（接线段）。**确认链只覆盖好友支**
  * ——设备支/本机支零治理（不套好友档位，闸位=大小/件数 + 审计行）。
  * 授权（阶段 2d，设计 D.1-11）：机制固定唯一——仅 Root 的静态集
- * RootOrchestrationTools 携带（2c 起从声明制迁机制固定）；agent.json tools
+ * BotOrchestrationTools 携带（2c 起从声明制迁机制固定）；agent.json tools
  * 声明不再授能（buildAllowedToolSet 对 base 一律剥离本工具名，"*" 亦然——the
  * tool name IS the permission boundary）。
  * （本工具扩面后，**跨设备文件搬运工具**随后退役——其**已退役工具名**与
@@ -351,7 +351,7 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
       "status" -> "delivered".asJson,
       "handoffReceipt" -> receiptObj
     )
-    HandoffToBotTool.ReceiptSentinel + outPayload.noSpaces
+    BotHandoff.ReceiptSentinel + outPayload.noSpaces
 
   /**
    * 本次代发的 bot 身份（批5 2026-12-12）：会话 → bot 的**权威**解析复用既有注入式
@@ -756,7 +756,7 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
             bad(sealedTargetMessage(sealedKindLabel(kind)))
           case Right(ToKind.Local) => copyLocal(attachments, targetDir, overwrite)
           case Right(ToKind.Bot(q)) =>
-            if !HandoffToBotTool.isAuthorizedSession(ctx) then
+            if !BotHandoff.isAuthorizedSession(ctx) then
               bad(
                 "SendMessage(to=bot:...) is only available in Root, Bot, Temp, and Canvas Ask sessions. (HANDOFF_TO_BOT_FORBIDDEN)"
               )
@@ -777,7 +777,7 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
                     if firstLine.length > 80 then firstLine.take(77) + "..." else firstLine
                   }
                   val contextRefs = input("contextRefs").flatMap(_.asArray).getOrElse(Vector.empty).toList
-                  HandoffToBotTool.executeHandoffByQuery(q, derivedTitle, m.trim, contextRefs, ctx)
+                  BotHandoff.executeHandoffByQuery(q, derivedTitle, m.trim, contextRefs, ctx)
           case Right(ToKind.Device(q)) =>
             message match
               case None => bad("Missing required parameter 'message'.")

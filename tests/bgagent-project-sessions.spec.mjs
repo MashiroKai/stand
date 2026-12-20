@@ -247,7 +247,7 @@ test('isBgAgentId admits node-/dispatcher- (bg-agent popup pipeline gate)', asyn
   expect(await isBgAgentId(page, 'sess-1')).toBe(false);
 });
 
-test('node/dispatcher rows stay OUT of the dropdown (C1 过渡纪律 · delegate-ui 批：桶内全量、陈列面零渲染零计数)', async ({ page }) => {
+test('node 行顶层直显（不派生分发器分组）+ 桶内全量留存（2026-12-12 清欠：原「零渲染」断言靠落空选择器空过）', async ({ page }) => {
   await bootApp(page);
 
   await inject(page, {
@@ -267,12 +267,20 @@ test('node/dispatcher rows stay OUT of the dropdown (C1 过渡纪律 · delegate
     const v = s.getActiveView && s.getActiveView();
     if (v && v.dom && v.dom.bgagentIndicatorEl) v.dom.bgagentIndicatorEl.click();
   });
-  // C1 过渡呈现纪律（delegate-ui 批 2026-10-08 · 定稿蓝本 §1.2）：node-*/dispatcher-*
-  // 是 delegate 编排的引擎内部件——过渡期在册但不入一等陈列面：行零渲染、badge 零计数。
-  const rows = page.locator('#bg-dropdown > .bg-dropdown-list:last-child .bg-task-row');
-  await expect(rows).toHaveCount(0);
+  // 呈现纪律（delegate-ui 批 2026-10-08 起 · **2026-12-12 清欠修订**）：node-*/dispatcher-*
+  // 已不再被压掉——delegate-ui-twolayer T2 的「C1 退役后 dispatcher/node 顶层直显」是
+  // 同仓反证；本处旧断言「零渲染」此前**靠落空选择器空过**（`#bg-dropdown >
+  // .bg-dropdown-list` 自分区批起就匹配不到任何行）。清欠后按实测锁定真口径：
+  // 单个 node 行顶层直显 + 节点徽标，且不派生任何分发器分组结构。
+  const rows = page.locator('#bg-dropdown .bg-section-agents .bg-dropdown-list .bg-task-row');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toHaveAttribute('data-node-session-id', 'node-42');
+  await expect(rows.first().locator('.bg-task-mode')).toHaveCount(0); // 顶层行不带 kernel/dispatcher 模式环
   // 修订批九点⑤（2026-10-09）：空态自动收起——无内容不渲染空态区块（头计数 ·0 即真值）。
-  await expect(page.locator('#bg-dropdown > .bg-dropdown-list:last-child .bg-dropdown-empty')).toHaveCount(0);
+  // 空态行是**载体级**单点（2026-12-12）：智能体节内零空态块；此形态下任务节仍在场，
+  // 故载体级空态也不该出现。
+  await expect(page.locator('#bg-dropdown .bg-section-agents .bg-dropdown-empty')).toHaveCount(0);
+  await expect(page.locator('#bg-dropdown > .bg-merged-empty:not([hidden])')).toHaveCount(0);
   // 数据侧在册不变（快照/管理面照读全量桶）
   const bucketHas = await page.evaluate(async (sid) => {
     const s = (await import('/js/state.js')).default;

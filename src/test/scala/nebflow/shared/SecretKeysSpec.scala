@@ -95,6 +95,131 @@ class SecretKeysSpec extends FunSuite:
     println(s"[item1] ordinary-log diff=$diff chars=${ordinary.length}")
   }
 
+  test("no over-mask: task-/disk-/risk-/eventtask- identifiers are byte-for-byte unchanged (#4936 sk- boundary)") {
+    val samples = List(
+      "task-logs-20261215",
+      "disk-usage-report-20261215.txt",
+      "risk-assessment-matrix-2026",
+      "bug/eventtask-shell-probe-windows",
+      "fix/dsh-knowledge-studio-task-journal-guard",
+      "eventtask-probe-reader",
+      "ask-user-question-20261215",
+      "bash-tail-truncation-and-sk-redaction-20261215",
+      "notes-sk-redaction-20261215",
+      "dir.sk-redaction-20261215"
+    )
+    samples.foreach { s =>
+      assertEquals(SecretKeys.redactText(s), s, s"normal identifier must be unchanged (sk- left boundary): $s")
+    }
+  }
+
+  test("real sk- / sk-proj- keys are still masked after adding the left boundary") {
+    val bareSk = "sk-fake0000000000000000000000000000"
+    val projSk = "sk-proj-aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    val out1 = SecretKeys.redactText(s"error: invalid key $bareSk")
+    assert(!out1.contains(bareSk), s"bare sk- key must still be masked: $out1")
+    assert(out1.contains("sk-<redacted>"), s"mask marker expected: $out1")
+    val out2 = SecretKeys.redactText(s"error: invalid key $projSk")
+    assert(!out2.contains(projSk), s"sk-proj- key must still be masked: $out2")
+    assert(out2.contains("sk-<redacted>"), s"mask marker expected: $out2")
+  }
+
+  test("token prefix coverage C: synthetic positive tokens are masked (prefix + <redacted>)") {
+    val cases: List[(String, String)] = List(
+      "glpat-" -> ("glpat-" + "a1B2c3D4e5F6g7H8i9J0"),
+      "ghp_" -> ("ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"),
+      "gho_" -> ("gho_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"),
+      "ghu_" -> ("ghu_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"),
+      "ghs_" -> ("ghs_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"),
+      "ghr_" -> ("ghr_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"),
+      "github_pat_" -> ("github_pat_" + ("A" * 20) + "_" + ("B" * 20)),
+      "xoxb-" -> ("xoxb-" + "1234567890-abcdef"),
+      "xoxa-" -> ("xoxa-" + "1234567890abcdef"),
+      "xoxp-" -> ("xoxp-" + "1234567890abcdef"),
+      "xoxr-" -> ("xoxr-" + "1234567890abcdef"),
+      "xoxs-" -> ("xoxs-" + "1234567890abcdef"),
+      "AKIA" -> ("AKIA" + "IOSFODNN7EXAMPLE"),
+      "AIza" -> ("AIza" + "SyA1234567890abcdefghijklmnopqrstuvw"),
+      "hf_" -> ("hf_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6"),
+      "shpat_" -> ("shpat_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6"),
+      "shpss_" -> ("shpss_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6"),
+      "npm_" -> ("npm_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"),
+      "sk_live_" -> ("sk_live_" + "a1B2c3D4e5F6g7H8i9J0k1L2"),
+      "pk_live_" -> ("pk_live_" + "a1B2c3D4e5F6g7H8i9J0k1L2"),
+      "rk_live_" -> ("rk_live_" + "a1B2c3D4e5F6g7H8i9J0k1L2"),
+      "telegram" -> ("123456789:" + "AAbbCCddEEffGGhhIIjjKKllMMnnOOppQQrr")
+    )
+    cases.foreach { case (label, token) =>
+      val out = SecretKeys.redactText(s"header $token trailer")
+      assert(!out.contains(token), s"[$label] token must be masked")
+      assert(out.contains("<redacted>"), s"[$label] mask marker expected: $out")
+    }
+    // prefix preservation spot checks
+    assert(SecretKeys.redactText("glpat-" + "a1B2c3D4e5F6g7H8i9J0") == "glpat-<redacted>")
+    assert(SecretKeys.redactText("AKIAIOSFODNN7EXAMPLE") == "AKIA<redacted>")
+    assert(SecretKeys.redactText("123456789:" + "AAbbCCddEEffGGhhIIjjKKllMMnnOOppQQrr") == "123456789:<redacted>")
+  }
+
+  test("GitLab PAT (glpat-): bare token without key context is masked; 20-char floor and boundaries hold") {
+    val minBody = "glpat-Ab12_cd-EF34gh56IJ78" // 20 chars after prefix: letters, digits, _ and -
+    val longBody = "glpat-q1W2-e3R4_t5Y6-u7I8o9P0a1"
+    for token <- List(minBody, longBody) do
+      val out = SecretKeys.redactText(s"fatal: authentication failed for $token (repo 42)")
+      assert(!out.contains(token), s"bare glpat token must be masked without key context: $out")
+      assertEquals(out, "fatal: authentication failed for glpat-<redacted> (repo 42)")
+    assertEquals(SecretKeys.redactText(minBody), "glpat-<redacted>")
+    val json = s"""{"note":"$minBody"}"""
+    assertEquals(SecretKeys.redactText(json), """{"note":"glpat-<redacted>"}""")
+    // 19 chars after prefix is below the floor; an embedded prefix stays untouched
+    val short = "glpat-A1b2C3d4E5f6G7h8I9j"
+    assertEquals(SecretKeys.redactText(short), short)
+    val embedded = s"x$minBody"
+    assertEquals(SecretKeys.redactText(embedded), embedded)
+    println(s"[glpat] minBody-masked=${SecretKeys.redactText(minBody)} longBody-masked=ok")
+  }
+
+  test("token prefix coverage C: AWS secret access key assignment / JWT / Bearer / assignment forms are masked") {
+    val awsSecret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+    val awsOut = SecretKeys.redactText(s"aws_secret_access_key=$awsSecret")
+    assert(!awsOut.contains(awsSecret), s"AWS secret access key assignment must be masked: $awsOut")
+    assert(awsOut.contains("aws_secret_access_key=<redacted>"), s"assignment mask expected: $awsOut")
+    val jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghij_klmnop"
+    val jwtOut = SecretKeys.redactText(s"token $jwt end")
+    assert(!jwtOut.contains(jwt), s"JWT must be masked: $jwtOut")
+    assert(jwtOut.contains("<redacted-jwt>"), s"JWT mask marker expected: $jwtOut")
+    val bearer = "Authorization: Bearer " + "a1B2c3D4e5F6g7H8i9J0"
+    val bearerOut = SecretKeys.redactText(bearer)
+    assert(bearerOut == "Authorization: <redacted> <redacted>", s"Bearer mask expected: $bearerOut")
+  }
+
+  test("token prefix coverage C: near-misses / ordinary names / embedded prefixes stay byte-for-byte unchanged") {
+    val negatives = List(
+      "glpat-short",
+      "ghp_tooShort",
+      "github_pat_short",
+      "xoxb-12345",
+      "AKIA1234",
+      "AIzaShort",
+      "hf_tooShort",
+      "shpat_short",
+      "npm_short",
+      "sk_live_short",
+      "12345678:short",
+      "12:345678901234567890123456789012345",
+      "task-logs-20261215",
+      "hf_activation_record_20261215",
+      "npm_config_cache_20261215",
+      "xglpat-12345678901234567890",
+      "myAKIAIOSFODNN7EXAMPLE",
+      "prefix_hf_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6",
+      "bash-tail-truncation-and-sk-redaction-20261215",
+      "x-sk-redaction-20261215"
+    )
+    negatives.foreach { s =>
+      assertEquals(SecretKeys.redactText(s), s, s"near-miss / ordinary identifier must stay unchanged: $s")
+    }
+  }
+
   test("legs agree with the single source (text leg + MCP face predicate)") {
     for k <- AllKeys do
       assertEquals(LlmLogWriter.redactSecrets(s"""{"$k":"$FakeDeviceToken"}""").contains(FakeDeviceToken), false, k)

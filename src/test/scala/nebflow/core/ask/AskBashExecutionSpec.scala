@@ -1,5 +1,7 @@
 package nebflow.core.ask
 
+import nebflow.TestPermit
+
 import cats.effect.{Deferred, IO, Resource}
 import fs2.Stream
 import io.circe.syntax.*
@@ -23,7 +25,13 @@ final class AskBashExecutionSpec extends CatsEffectSuite:
         val originalRoot = PathUtil.dataRoot
         val root = os.Path(os.temp.dir(prefix = "ask-bash-").toNIO.toRealPath())
         os.makeDir.all(root / "agents")
-        os.write(root / nebflow.shared.Branding.configFileName, "{}")
+        // #5151（f61a65627）：confirm-edits / auto-edits 下任何带 command 的 Bash
+        // 都要人工放行（权限卡，无人应答即挂起）。本 spec 验证的是通用 Bash 执行
+        // 路径（非权限闸面），在隔离 dataRoot 里显式置 AutoAll 以跳过人工应答。
+        os.write(
+          root / nebflow.shared.Branding.configFileName,
+          """{"safety":{"defaultMode":"auto-all"}}"""
+        )
         PathUtil.setDataRoot(root)
         (root, originalRoot)
       }) { case (root, originalRoot) =>
@@ -51,8 +59,14 @@ final class AskBashExecutionSpec extends CatsEffectSuite:
         missingWs <- AskSessions.sessionCwd(binding.id, Some(registry), Some((root / "no-such-ws").toString)).attempt
       yield
         assertEquals(cwd, Some(root.toString))
-        assertEquals(fallback, Some(directory.toString))
-        assertEquals(blankWs, Some(directory.toString))
+        // 回落分支返回的是**绑定文件的规范拼写**（`AskSessionRegistry.bind` 的
+        // `canonicalSpelling`，Windows 上大小写归一为小写盘符）⇒ 断言按规范拼写比较，
+        // 不再对字面大小写敏感（2026-12-13 P6 收口：这条断言此前是既有红）。
+        // 比较口径 = 大小写无关 + 分隔符无关（`canonicalSpelling` 在 Windows 上把盘符与
+        // 分隔符一并归一成 `d:/…`；本断言只关心「是不是同一个目录」）。
+        def norm(v: String): String = v.replace('\\', '/').toLowerCase
+        assertEquals(fallback.map(norm), Some(norm(directory.toString)))
+        assertEquals(blankWs.map(norm), Some(norm(directory.toString)))
         assert(missingWs.isLeft, "a non-directory workspace root must fail closed")
     }
   }
@@ -191,7 +205,7 @@ final class AskBashExecutionSpec extends CatsEffectSuite:
           )
           assert(!os.exists(directory / "leak.txt"), "redirection must not create files")
         }
-        _ <- actor ! AgentCommand.Stop("ask-bash-refusal-complete")
+        _ <- actor ! AgentCommand.Stop("ask-bash-refusal-complete", TestPermit.any())
       yield ()).guarantee(system.stopAll.guarantee(ShellSession.destroySession(sessionId)))
     }
   }
@@ -308,8 +322,11 @@ final class AskBashExecutionSpec extends CatsEffectSuite:
           assert(answer.contains(marker), answer)
         }
         shell <- ShellSession.peekSession(sessionId)
+        // ask 的 Bash 走**通用执行路径**（2026-12-13 18:47 作者裁定「保持旧规则，ask Bash 退回
+        // 通用路径」⇒ P5 的 `AskBashFace.runAskBash` 接线已撤回，该组件已随 #5159 删除）：通用 `BashTool` 用持久 shell
+        // 会话，故这里恢复「shell 必须在场」的断言——它正是「走的是通用路径」的机器证据。
         _ <- IO(assert(shell.nonEmpty, "ordinary Bash uses the persistent session shell"))
-        _ <- actor ! AgentCommand.Stop("ask-bash-test-complete")
+        _ <- actor ! AgentCommand.Stop("ask-bash-test-complete", TestPermit.any())
       yield ()).guarantee(system.stopAll.guarantee(ShellSession.destroySession(sessionId)))
     }
   }

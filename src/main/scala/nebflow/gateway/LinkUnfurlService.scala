@@ -88,7 +88,8 @@ object LinkUnfurlService:
   final class Instance(
     resolve: String => List[InetAddress] = P.resolveHost,
     now: () => Long = () => System.currentTimeMillis(),
-    gate: ExternalFetch.Gate = null
+    gate: ExternalFetch.Gate = null,
+    onCoalesced: () => Unit = () => ()
   ):
     private val cache = new ConcurrentHashMap[String, CacheEntry]()
     private val inFlight = new ConcurrentHashMap[String, Deferred[IO, UnfurlResult]]()
@@ -108,7 +109,7 @@ object LinkUnfurlService:
           cache.remove(normalized)
           Deferred[IO, UnfurlResult].flatMap { fresh =>
             val existing = inFlight.putIfAbsent(normalized, fresh)
-            if existing != null then existing.get
+            if existing != null then IO.delay(onCoalesced()).attempt.void *> existing.get
             else
               fetchAndParse(normalized).attempt
                 .flatMap {

@@ -62,7 +62,11 @@ const EXPECTED = {
   refresh: 'refresh-cw',
   // BU 按需围观入口批 · 支2（2026-12-02 · 设计稿 §二）：面板行围观钮（globe 语义键，
   // 行右槽圆钮族、恢复钮之前）。
-  watch: 'globe',
+  // bot / temp 现场可视批（2026-12-15 · D2）：CU M2 只读窗口观察（7a4d7e119）已把
+  // watch/monitor 语义统一到 monitor 图标；本表与 iconButtons.js NF_ICON 逐字对齐
+  // （watch = 会话头部「现场」入口，monitor = 面板行/活动现场只读观察）。
+  watch: 'monitor',
+  monitor: 'monitor',
 };
 
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, ' ');
@@ -136,7 +140,11 @@ if (!/outline:\s*var\(--nf-focus-ring-w\)\s+solid\s+var\(--nf-focus-ring\)/.test
 const geoLiterals = [...famBlock.matchAll(/(?:^|[;{\s])(width|height|min-width|min-height)\s*:\s*([^;}]+)/g)]
   .map((m) => m[2].trim())
   .filter((v) => !/^(100%|auto)$/.test(v));
-const badGeo = geoLiterals.filter((v) => !/^(24px|28px)$/.test(v) && !v.startsWith('var('));
+// 零字面量：只认令牌表达式（var(...) 或只由 var()/运算符组成的 calc），24/28 两档字面量
+// 是既有例外（I4 钉档）；任何其它裸 px/数字都是第二套尺寸。
+const badGeo = geoLiterals.filter((v) => !/^(24px|28px)$/.test(v)
+  && !v.startsWith('var(')
+  && !(v.startsWith('calc(') && !/(?<![-\w])\d+(?:\.\d+)?(?:px|em|rem|%|vh|vw)\b/.test(v)));
 if (badGeo.length) i3.push(`族块出现 24/28 之外的尺寸字面量：${badGeo.join(', ')}`);
 const i4 = [];
 if (!/width:\s*24px/.test(famBlock)) i4.push('族块缺桌面 24px 圆钮档');

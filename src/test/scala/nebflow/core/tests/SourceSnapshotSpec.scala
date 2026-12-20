@@ -43,6 +43,10 @@ class SourceSnapshotSpec extends CatsEffectSuite:
         git(root, "init", "-q", "-b", "main")
         git(root, "config", "user.email", "spec@example.invalid")
         git(root, "config", "user.name", "Spec")
+        // 测试隔离：不依赖本机全局 core.autocrlf（Windows 上 autocrlf=true 会把
+        // `git checkout -- a.txt` 的 LF 转成 CRLF，摘要随本机配置漂移）；临时 repo
+        // 显式关掉 EOL 转换，夹具字节 = 工作区/对象真字节。
+        git(root, "config", "core.autocrlf", "false")
         os.write.over(root / "a.txt", "alpha\n")
         os.write.over(root / "b.txt", "beta\n")
         os.makeDir.all(root / "nested")

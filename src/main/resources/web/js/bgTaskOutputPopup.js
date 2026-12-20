@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // bgTaskOutputPopup.js — 后台任务输出详情卡（2026-09-09 作者需求：
 // 「后台任务点进去点击具体任务能不能让可以查看任务的具体输出」）。
 //
@@ -24,7 +25,7 @@ import { t } from './i18n.js';
 import { rootDisplayName } from './rootName.js';
 // 来源链批（作者令 2026-11-01 19:23）：详情卡来源行与面板行同走一条链解析
 // （bgSourceChain 单点——「上层 · 下层」名字链；纯显示层既有镜像读数）。
-import { chainForTask, chainLabel } from './bgSourceChain.js';
+import { chainForTask, chainLabel, bgOpenerSessionName } from './bgSourceChain.js';
 import { key } from './branding.js';
 import { statusIcon, escapeHtml } from './utils.js';
 import { nfIconHtml } from './iconButtons.js';
@@ -274,7 +275,7 @@ const POPUP_CSS = `<style id="bgt-output-popup-css">
 function ensureCss() {
   if (!document.getElementById('bgt-output-popup-css')) {
     const holder = document.createElement('div');
-    holder.innerHTML = POPUP_CSS;
+    setHtmlTree(holder, POPUP_CSS);
     document.head.appendChild(holder.firstElementChild);
   }
 }
@@ -286,6 +287,9 @@ function statusView(status) {
   if (status === 'failed') return { label: t('bg.failed'), dot: 'bg-task-status bg-status-error', state: 'failed' };
   if (status === 'cancelled') return { label: t('bg.cancelled'), dot: 'bg-task-status bg-status-done', state: 'done' };
   if (status === 'cancelling') return { label: t('bg.cancelling'), dot: 'bg-task-status bg-status-done', state: 'done' };
+  // 后台处置批 B4（2026-12-15）：重启截断终态 / 远端对端已结束（与行面板同两态同词）。
+  if (status === 'interrupted-by-restart') return { label: t('bg.interruptedByRestart'), dot: 'bg-task-status bg-status-cancelled', state: 'done' };
+  if (status === 'broken') return { label: t('bg.broken'), dot: 'bg-task-status bg-status-error', state: 'failed' };
   return { label: t('bg.running'), dot: 'bg-task-status bg-status-active', state: '' };
 }
 
@@ -299,7 +303,7 @@ function renderStatus(status, exitCode) {
   dotEl.className = v.dot + ' bgt-dot';
   labelEl.className = 'bgt-state-label' + (v.state ? ' bgt-state-label--' + v.state : '');
   // ui-status-redesign（盘点 #15）：failed 词前 circle-x 红图标，词本体中性。
-  labelEl.innerHTML = (v.state === 'failed' ? statusIcon('circle-x', 11, 'st-err') : '') + escapeHtml(v.label);
+  setHtmlTree(labelEl, (v.state === 'failed' ? statusIcon('circle-x', 11, 'st-err') : '') + escapeHtml(v.label));
   // 非零退出码补注（completed 但 exit!=0 也如实展示）；outputPath 有值时补在
   // subtitle（输出查看补全批：本地=落盘路径 / remote=对端日志路径——title 带
   // 全文，视觉截断交给 CSS ellipsis）。
@@ -350,7 +354,7 @@ function renderTerminalState(status, exitCode) {
   if (!pre || !marker || !exitEl) return;
   if (status && status !== 'running' && status !== 'cancelling') {
     pre.classList.remove('bgt-running');
-    marker.innerHTML = '<span class="bgt-prompt">$</span>';
+    setHtmlTree(marker, '<span class="bgt-prompt">$</span>');
     const label = (exitCode !== undefined && exitCode !== null)
       ? t('bg.detail.exit', { code: exitCode })
       : statusView(status).label;
@@ -378,7 +382,7 @@ function showErrorHint(text) {
   const key = cur.lastStatus === 'cancelled' ? 'bg.detail.cancelHint' : 'bg.detail.failedHint';
   // ui-status-redesign（S9 同族）：行首 circle-alert 红图标 + 中性正文（红由
   // 左侧 2px 描边承载，见 .bgt-error）。text = 后端原始错误串，必须 escape。
-  el.innerHTML = statusIcon('circle-alert', 12, 'st-err') + '<span>' + escapeHtml(t(key, { error: text })) + '</span>';
+  setHtmlTree(el, statusIcon('circle-alert', 12, 'st-err') + '<span>' + escapeHtml(t(key, { error: text })) + '</span>');
   el.classList.remove('bgt-hidden');
 }
 
@@ -716,13 +720,14 @@ export function openBgTaskOutput(task, bucketSid) {
 
   const restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   // 来源链批（作者令 2026-11-01 19:23）：卡面来源行 = 面板行同源链解析（「上层 ·
-  // 下层」名字链）——delegate 批显短名链、节点/分发器链带所属 delegate、根会话件
-  // 显主 agent 显示名（既有口径）。空链（设备任务/解析不出）= 旧读数逐字节回退
-  // （此前 delegate 件在此误显 root 名——origin='nebula' 走 rootDisplayName 分支，
-  // 本链顺修：ownerName 在场即短名链）。
+  // 下层」名字链）——delegate 批显短名链、节点/分发器链带所属 delegate、自开件显
+  // 会话归属名（执行者标签跟会话批 2026-12-14：Bot 现名 / temp 既有称呼 / 根显示名，
+  // 与面板行同一读点 bgOpenerSessionName）。空链（设备任务/解析不出）= 旧读数逐字
+  // 回退（此前 delegate 件在此误显 root 名——origin='nebula' 走 rootDisplayName
+  // 分支，本链顺修：ownerName 在场即短名链）。
   const taskChain = chainLabel(chainForTask(task, bucketSid));
   const legacyOrigin = task.origin === 'nebula'
-    ? rootDisplayName()
+    ? (bgOpenerSessionName(task.sessionId) || rootDisplayName())
     : String(task.originLabel || '').trim();
   cur = {
     taskId: task.taskId,
@@ -760,10 +765,9 @@ export function openBgTaskOutput(task, bucketSid) {
   overlayEl.dataset.taskId = task.taskId;
   overlayEl.setAttribute('role', 'dialog');
   overlayEl.setAttribute('aria-label', t('bg.detail.aria'));
-  overlayEl.innerHTML =
-    '<div class="bgt-modal">' +
+  setHtmlTree(overlayEl, '<div class="bgt-modal">' +
       '<div class="bgt-header">' +
-        '<button class="bgt-close ui-close-btn nf-glass" type="button" title="Close" aria-label="Close">' + nfIconHtml('delete', 12) + '</button>' +
+        '<button class="bgt-close ds-close-btn ui-close-btn nf-glass" type="button" title="Close" aria-label="Close">' + nfIconHtml('delete', 12) + '</button>' +
         '<span class="bgt-state-chip"><span class="bg-task-status bg-status-active bgt-dot" aria-hidden="true"></span>' +
         '<span class="bgt-state-label"></span></span>' +
         '<div class="bgt-title-wrap">' +
@@ -781,7 +785,7 @@ export function openBgTaskOutput(task, bucketSid) {
         '<span class="bgt-meta"><span class="bgt-meta-marker"></span><span class="bgt-exit-label bgt-hidden"></span><span class="bgt-meta-text"></span></span>' +
         '<span class="bgt-truncated bgt-hidden"></span>' +
       '</div>' +
-    '</div>';
+    '</div>');
 
   // 动态文本一律 textContent（XSS 纪律）
   const titleText = task.description || task.taskId || '';

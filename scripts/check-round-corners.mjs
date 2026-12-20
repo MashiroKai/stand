@@ -170,7 +170,9 @@ function baseKeys(sel) {
   for (const variant of expandIs(sel)) {
     const last = variant.split(/\s*[>+~]\s*|\s+/).filter(Boolean).pop() || variant;
     const cleaned = last
-      .replace(/::?[a-z-]+(\([^)]*\))?/gi, '')
+      // 保留浏览器滚动条伪元素本身（`::-webkit-scrollbar-thumb`）：其 hover 规则
+      // 与常态规则是同一个盒，圆角应继承常态；只剥掉状态伪类。
+      .replace(/::?(?!-webkit-scrollbar-(?:thumb|track|corner|button)\b)[a-z-]+(\([^)]*\))?/gi, '')
       .replace(/\[[^\]]*\]/g, '')
       .replace(/\.(is-[a-z-]+|active|open|selected|hover|focus|shown|hidden|expanded|collapsed)/gi, '')
       .trim();

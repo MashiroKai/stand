@@ -294,6 +294,87 @@ object AtomicJson:
     end try
   end writeSyncDurable
 
+  /** Effectful streaming durable write — runs on the blocking thread pool. */
+  def writeStreamingDurable(path: os.Path)(write: java.io.Writer => Unit): IO[Unit] =
+    IO.blocking(writeSyncStreamingDurable(path)(write))
+
+  /** Effectful binary/UTF-8 stream durable write — same contract as [[writeStreamingDurable]]. */
+  def writeStreamingBytesDurable(path: os.Path)(write: java.io.OutputStream => Unit): IO[Unit] =
+    IO.blocking(writeSyncStreamingBytesDurable(path)(write))
+
+  /**
+   * [[writeSyncDurable]] for content produced incrementally (streaming JSON array
+   * writers — 2026-12-16 OOM 批): the caller writes element by element through a
+   * buffered UTF-8 Writer into the temp file, which is fsync'd and then atomically
+   * moved onto `path` with the same retry ladder. Peak heap stays bounded by the
+   * caller's per-element buffer instead of the whole serialized document.
+   */
+  def writeSyncStreamingDurable(path: os.Path)(write: java.io.Writer => Unit): Unit =
+    writeSyncStreamingBytesDurable(path) { out =>
+      val writer = new java.io.BufferedWriter(
+        new java.io.OutputStreamWriter(out, java.nio.charset.StandardCharsets.UTF_8),
+        64 * 1024
+      )
+      write(writer)
+      writer.flush()
+    }
+
+  /**
+   * Raw OutputStream variant of [[writeSyncStreamingDurable]]. Used by the UI
+   * history writer so it can record exact UTF-8 byte offsets of each JSON element
+   * while streaming the same bytes to the durable temp file (`.ui.idx` sidecar).
+   */
+  def writeSyncStreamingBytesDurable(path: os.Path)(write: java.io.OutputStream => Unit): Unit =
+    val tmp = path / os.up / s"${path.last}.tmp.${java.util.UUID.randomUUID()}"
+    val lock = lockFor(path)
+    lock.lock()
+    try
+      Option(path.toNIO.getParent).foreach(java.nio.file.Files.createDirectories(_))
+      val fos = new java.io.FileOutputStream(tmp.toNIO.toFile)
+      try
+        val out = new java.io.BufferedOutputStream(fos, 64 * 1024)
+        try
+          write(out)
+          out.flush()
+          fos.getFD.sync()
+        finally
+          try out.close()
+          catch case _: java.io.IOException => ()
+      catch
+        case e: Throwable =>
+          try fos.close()
+          catch case _: Exception => ()
+          throw e
+      end try
+      @scala.annotation.tailrec
+      def attempt(n: Int, backoffMs: Long): Unit =
+        try
+          java.nio.file.Files.move(
+            tmp.toNIO,
+            path.toNIO,
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE
+          )
+        catch
+          case _: java.nio.file.AtomicMoveNotSupportedException =>
+            java.nio.file.Files.move(
+              tmp.toNIO,
+              path.toNIO,
+              java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            )
+          case _: java.nio.file.AccessDeniedException if n > 0 =>
+            Thread.sleep(backoffMs)
+            attempt(n - 1, math.min(backoffMs * 2, 800L))
+      attempt(5, 50L)
+    catch
+      case e: Throwable =>
+        try if os.exists(tmp) then os.remove(tmp)
+        catch case _: Exception => ()
+        throw e
+    finally lock.unlock()
+    end try
+  end writeSyncStreamingBytesDurable
+
   // ── Append journal + periodic checkpoint (perf-481 A3) ────────────────────
   //
   // PROBLEM this solves: [[writeSync]] rewrites the whole file on every change.

@@ -51,8 +51,10 @@ import { authHeaders } from '../flowHelpers.js';
 import { toggleHTML, setToggleState } from '../toggle.js';
 import { createUiSegmentedBar, bindUiSegmentedBar } from '../uiKit.js';
 import { providerCardHTML, addProviderButtonHTML, bindCardRemove, bindCardSelect } from '../cfgProviderCard.js';
-import { showProviderForm, showProviderModal, protocolFormLabel, saveProviderWithAck, flushConfigToServer } from './providersUi.js';
+import { showProviderForm, showProviderModal, protocolFormLabel, saveProviderWithAck, flushConfigToServerWithAck } from './providersUi.js';
+import { fetchWithTimeout } from '../bgFetch.js';
 import { imagegenTestButtonHTML, imagegenTestResultsHTML, bindImagegenTestButtons } from './imagegenTestButton.js';
+import { decorateQuotaCards } from './quotaChip.js';
 
 /** 面板宿主 id（sidebar.js renderSettings 里唯一挂点）。 */
 export const PROVIDER_PANEL_HOST_ID = 'provider-panel-host';
@@ -122,9 +124,19 @@ const DOMAIN_SPECS = {
       return saveProviderWithAck(ctx.name, ctx.data, ctx.existingName);
     },
     async remove(name) {
-      state.parsedConfig.llm.providers[name] = null;
-      state.configDirty = true;
-      flushConfigToServer();
+      // #5213：写路带回执（requestId + 15s 超时 + 拒绝原因），不再 fire-and-forget；
+      // 本地快照的乐观删除/回滚由 confirmRemove 统一负责（失败可还原）。
+      const res = await flushConfigToServerWithAck();
+      if (!res.ok) {
+        if (res.reason === 'timeout') {
+          window.__showToast?.(t('settings.saveTimeout'), 'error');
+        } else if (res.reason && res.reason !== 'disconnected') {
+          window.__showToast?.(t('settings.saveFailedWithReason', { reason: String(res.reason) }), 'error');
+        } else {
+          window.__showToast?.(t('settings.saveFailed'), 'error');
+        }
+        return false;
+      }
       return true;
     },
     async setEnabled() { return true; }, // llm 无 enabled 节键
@@ -287,17 +299,17 @@ function existingKeyRef(map, existingName, name, derived) {
  */
 async function writeSecret(name, value) {
   try {
-    let resp = await fetch(`/api/secrets/${encodeURIComponent(name)}`, {
+    let resp = await fetchWithTimeout(`/api/secrets/${encodeURIComponent(name)}`, {
       method: 'POST',
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ value }),
-    });
+    }, 15_000);
     if (resp.status === 409) {
-      resp = await fetch(`/api/secrets/${encodeURIComponent(name)}`, {
+      resp = await fetchWithTimeout(`/api/secrets/${encodeURIComponent(name)}`, {
         method: 'PUT',
         headers: { ...authHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ value }),
-      });
+      }, 15_000);
     }
     if (!resp.ok) window.__showToast?.(t('settings.imagegenKeySaveFailed', { code: String(resp.status) }), 'error');
     return resp.ok;
@@ -310,11 +322,11 @@ async function writeSecret(name, value) {
 /** 整节/整块 PUT（imagegen 写腿形）。 */
 async function putSection(domain, body) {
   try {
-    const resp = await fetch(`/api/config/${domain}`, {
+    const resp = await fetchWithTimeout(`/api/config/${domain}`, {
       method: 'PUT',
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    });
+    }, 15_000);
     if (!resp.ok) {
       const data = await resp.json().catch(() => null);
       window.__showToast?.((data && /** @type {any} */ (data).error) || t('settings.saveFailed'), 'error');
@@ -460,6 +472,13 @@ export function paintProviderPanel() {
   if (!host) return;
   host.replaceChildren(providerPanelDOM());
   bindPanelEvents(host);
+  // 额度徽标（provider-quota-chip 批 2026-12-13）：llm 面专用惰性追加；面板/列表
+  // 选择器是本文件（唯一实现面）的职责，quotaChip.js 零面板结构知识。宿主跨重画
+  // 持久 ⇒ 每次重画都重跑装饰（卡片节点全新；读数由前端缓存兜住，零额外打点）。
+  if (currentType() === 'llm') {
+    const listEl = document.getElementById('provider-list');
+    if (listEl) void decorateQuotaCards(Array.from(listEl.querySelectorAll('.cfg-card[data-provider]')));
+  }
 }
 
 // ── 表单开合（唯一入口：新增/编辑都走这里）─────────────────────────────────
@@ -539,7 +558,8 @@ function validateProviderValues(type, v, ctx) {
 
 async function fetchJson(path) {
   try {
-    const resp = await fetch(path, { headers: authHeaders() });
+    // #5213：投影刷新属非关键读——带 8s 超时，绝不无限期挂住面板/后台校准。
+    const resp = await fetchWithTimeout(path, { headers: authHeaders() }, 8_000);
     if (!resp.ok) return null;
     return await resp.json();
   } catch {
@@ -587,14 +607,59 @@ function bindPanelEvents(host) {
 
 /** 删除：统一一个确认框（LLM 面原有动效；三域不再各写一套）。 */
 async function confirmRemove(name) {
-  const spec = domainSpec(currentType());
+  const type = currentType();
+  const spec = domainSpec(type);
   if (!spec) return;
   const run = async () => {
+    const list = document.getElementById('provider-list');
+    const card = list
+      ? Array.from(list.querySelectorAll('.cfg-card[data-provider]')).find((el) => el.getAttribute('data-provider') === name) || null
+      : null;
+    if (card instanceof HTMLElement) {
+      card.dataset.removing = '1';
+      card.setAttribute('aria-busy', 'true');
+      const btn = card.querySelector('.cfg-card-remove');
+      if (btn instanceof HTMLButtonElement) btn.disabled = true;
+    }
+    if (type === 'llm') {
+      const providers = state.parsedConfig && state.parsedConfig.llm && state.parsedConfig.llm.providers;
+      if (!providers || !Object.prototype.hasOwnProperty.call(providers, name)) return;
+      const prev = providers[name];
+      // #5213 即时反馈：先按本地快照落删并重画（卡片当场消失），再等 WS 回执；
+      // 不再 `await refreshProjections()` 后才重画/toast（那两个 GET 在连接池
+      // 排队时会让用户几十秒看不到任何反应）。投影校准放后台。
+      providers[name] = null;
+      state.configDirty = true;
+      paintProviderPanel();
+      const ok = await spec.remove(name);
+      if (!ok) {
+        if (prev !== undefined) providers[name] = prev;
+        state.configDirty = false;
+        paintProviderPanel();
+        return; // 具体失败 toast 已在 spec.remove 给出
+      }
+      state.configDirty = false;
+      paintProviderPanel();
+      window.__showToast?.(t('settings.cfgCard.deleted'), 'success');
+      void refreshProjections().then(() => {
+        if (document.getElementById(PROVIDER_PANEL_HOST_ID)) paintProviderPanel();
+      }).catch(() => {});
+      return;
+    }
     const ok = await spec.remove(name);
-    if (!ok) { window.__showToast?.(t('settings.saveFailed'), 'error'); return; }
-    await refreshProjections();
+    if (!ok) {
+      paintProviderPanel();
+      window.__showToast?.(t('settings.saveFailed'), 'error');
+      return;
+    }
+    if (type === 'imagegen' && imagegenStatus && imagegenStatus.providers) {
+      delete imagegenStatus.providers[name];
+    }
     paintProviderPanel();
     window.__showToast?.(t('settings.cfgCard.deleted'), 'success');
+    void refreshProjections().then(() => {
+      if (document.getElementById(PROVIDER_PANEL_HOST_ID)) paintProviderPanel();
+    }).catch(() => {});
   };
   if (typeof window.__showConfirm === 'function') {
     window.__showConfirm(t('provider.remove'), t('provider.removeConfirm', { name }), () => { void run(); });

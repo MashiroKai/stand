@@ -28,7 +28,7 @@ class BridgeManager private (
   pluginsRef: Ref[IO, Map[String, BridgePlugin]],
   startedRef: Ref[IO, Set[String]]
 ):
-  private val logger = NebflowLogger.forName("nebflow.bridge")
+  private val logger = NebflowLogger.forName("stand.bridge")
 
   def register(plugin: BridgePlugin): IO[Unit] =
     pluginsRef.update(_ + (plugin.name -> plugin))

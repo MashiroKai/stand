@@ -63,7 +63,7 @@ object OfficialPackages:
    */
   private val Anchor = "seed/manifest.json"
 
-  private val logger = NebflowLogger.forName("nebflow.plugin.official")
+  private val logger = NebflowLogger.forName("stand.plugin.official")
 
   /** 允许列表 memo（进程内一次；资源树在进程生命周期内不变）。 */
   private val builtinCache = new AtomicReference[Option[Map[String, String]]](None)

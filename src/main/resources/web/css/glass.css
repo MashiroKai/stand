@@ -93,12 +93,8 @@
   box-shadow: var(--cv-shadow);
 }
 
-/* 毛玻璃的 hover 档（只提不透，不改形态/不改模糊——形态只有一种） */
-@media (hover: hover) {
-  .nf-glass:hover {
-  background: var(--nf-glass-input-bg);
-  }
-}
+/* 毛玻璃 hover 档已删除：值与常态 `.nf-glass` 完全相同（no-op），且 hover 规则
+   不得声明圆角（check-no-hover-radius-morph NHR1），留白只会让「画框必圆」闸误判。 */
 
 /* 幕布档（scrim）——把背景压下去的遮罩层，**不是**毛玻璃面：无玻璃底、
    无描边、无内高光。它只借模糊能力，值在 --nf-glass-scrim* 单源
@@ -159,9 +155,6 @@
 /* canvas 特质批（2026-11-19）：共享差异组件的顶部标题胶囊 —— 与 `.fcv-headpill` /
    `.canvas-header` 同族（配方在本表，玻璃底/描边/折射细线在 css/diffView.css）。 */
 .nf-dv-title,
-.fm-fab,
-.fm-archive-panel,
-.fm-detail,
 .voice-overlay,
 #nf-quickinput-host .quick-input-widget,
 .nf-lightbox,
@@ -193,8 +186,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-modal-t
 .pp-btn,
 .pp-cfg,
 .proj-create-fab,
-.proj-flowmap-fab,
-body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .flowmap-nav-bar,
 .dev-menu,
 #reminder-panel,
 .bubble.schedule-card,
@@ -231,6 +222,11 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .flowmap-nav-bar,
 /* 文档和词条共用同一个 body 顶层卡片的玻璃配方。 */
 .document-term-card,
 .canvas-refback-btn,
+/* task#4749 终审修改意见 f（验收退回 2026-12-14）：次级面板居中标题胶囊入册
+   ——复用 .fcv-headpill 同款玻璃配方（底/描边/阴影 token 在 settingsRows.css
+   .profile-subpage-title-pill 块），子页胶囊浮在面板实底上，按桌面小悬浮控件
+   玻璃律供 blur。 */
+.profile-subpage-title-pill,
 .task-card,
 .tw-panel,
 .tfl-card,
@@ -318,6 +314,7 @@ body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-tool,
 /* The capsule is flat; only the menu and toolbar are elevated panel surfaces. */
 body.mobile-layer .mobile-page[data-page="tasks"] .ta-menu,
 body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-tool {
+  border-radius: var(--ds-radius-card-lg);
   box-shadow: var(--nf-glass-shadow);
 }
 /* Expanded social search shares the actual composer recipe, not the older overlay recipe. */
@@ -369,7 +366,6 @@ body.mobile-layer .mh-search-bar:not(.g2-fab) {
 .flow-def-tabs,
 .flow-viewer,
 .nebflow-login-modal,
-.solar-node,
 .team-act-btn:hover,
 .team-card-header,
 #fleet-update-card {
@@ -448,11 +444,11 @@ html[data-theme="light"] {
 /* 媒体卡面镜像**本向**气泡（作者令 2026-11-04「社交窗口对话 气泡颜色不统一
    应该和文字的气泡一个颜色」；本批再收一档：出向 = 我方绿）。 */
 .row.user-media .pop-media-flat,
-.fm-msg .fm-att-list .pop-media-flat { background: var(--nf-bub-ours-bg); }
-.fm-msg.in .fm-att-list .pop-media-flat { background: var(--nf-bub-theirs-bg); }
+.fm-msg .pop-group .pop-media-flat { background: var(--nf-bub-ours-bg); }
+.fm-msg.in .pop-group .pop-media-flat { background: var(--nf-bub-theirs-bg); }
 .row.user-media .pop-stack-view .media-layer,
-.fm-msg .fm-att-list .pop-stack-view .media-layer { background: var(--nf-bub-ours-bg); }
-.fm-msg.in .fm-att-list .pop-stack-view .media-layer { background: var(--nf-bub-theirs-bg); }
+.fm-msg .pop-group .pop-stack-view .media-layer { background: var(--nf-bub-ours-bg); }
+.fm-msg.in .pop-group .pop-stack-view .media-layer { background: var(--nf-bub-theirs-bg); }
 /* canvas ask 气泡 = **不透明消息面**（canvas-ask-glass 批 2026-12-01，作者令逐字
    「canvas ask……现在是背景透明，消息毛玻璃，改为，背景毛玻璃，消息不透明，输入框
    毛玻璃」）——玻璃成员资格随本令移交面板本体（.ask-dock 入册，见下方成员表与
@@ -462,9 +458,10 @@ html[data-theme="light"] {
    叠在玻璃面板底上 = 「不透明面压玻璃底」的合规形态；律四「玻璃上的玻璃」随气泡
    去玻璃一并消失。豁免账本：scripts/check-bubble-side.mjs __ask-bub（理由随本批
    更新）。 */
-.ask-bub {
-  background: var(--color-surface);
-}
+/* 行组件统一批（2026-12-15 作者令「完全统一」）：ask 气泡改由 bot 窗同一枚
+   `.bubble` 组件装配（messageRow），底色回归全站气泡归属方单点
+   （--nf-bub-ours-bg / --nf-bub-theirs-bg）——`.ask-bub` 降级为**纯身份钩子**，
+   本文件不再给它任何 background/材质声明。 */
 
 /* ── ② 面级浮件档（材质三件套 + 顶缘折射线）──────────────────────────── */
 
@@ -552,7 +549,10 @@ html[data-theme="light"] {
   z-index: 1;
 }
 
-/* 对话框共享实底卡（modal.css 整块迁入；desktop-solid-panels-20261208 去毛玻璃透底）。 */
+/* 对话框共享实底卡（modal.css 整块迁入；desktop-solid-panels-20261208 去毛玻璃透底）。
+   录音声纹窗 / 说话人卡同配方登记（覆盖内容之上的弹窗：实底 var(--ds-surface) 零透底）。 */
+.recording-vp-dialog,
+.recording-speaker-card,
 #modal-box,
 #delete-box,
 #conflict-box,
@@ -697,9 +697,6 @@ html[data-theme="light"] {
 :is(.ask-fab, .ask-fab-base),
 #canvas-head-close,
 .proj-create-fab,
-.proj-flowmap-fab,
-.delegate-archive-fab,
-.fm-fab,
 .tfl-fab-add,
 .stand-fab,
 .g2-fab,
@@ -773,9 +770,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   :is(.ask-fab, .ask-fab-base):hover,
   #canvas-head-close:hover,
   .proj-create-fab:hover,
-  .proj-flowmap-fab:hover,
-  .delegate-archive-fab:hover,
-  .fm-fab:hover,
   .tfl-fab-add:hover,
   .stand-fab:hover,
   .g2-fab:hover,
@@ -800,9 +794,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 :is(.ask-fab, .ask-fab-base):active,
 #canvas-head-close:active,
 .proj-create-fab:active,
-.proj-flowmap-fab:active,
-.delegate-archive-fab:active,
-.fm-fab:active,
 .tfl-fab-add:active,
 .stand-fab:active,
 .g2-fab:active,
@@ -836,8 +827,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 :is(.ask-fab, .ask-fab-base):disabled,
 #canvas-head-close:disabled,
 .proj-create-fab:disabled,
-.proj-flowmap-fab:disabled,
-.fm-fab:disabled,
 .tfl-fab-add:disabled,
 .stand-fab:disabled,
 .g2-fab:disabled {
@@ -858,8 +847,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   :is(.ask-fab, .ask-fab-base):disabled:hover,
   #canvas-head-close:disabled:hover,
   .proj-create-fab:disabled:hover,
-  .proj-flowmap-fab:disabled:hover,
-  .fm-fab:disabled:hover,
   .tfl-fab-add:disabled:hover,
   .stand-fab:disabled:hover,
   .g2-fab:disabled:hover {
@@ -883,8 +870,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 :is(.ask-fab, .ask-fab-base):focus-visible,
 #canvas-head-close:focus-visible,
 .proj-create-fab:focus-visible,
-.proj-flowmap-fab:focus-visible,
-.fm-fab:focus-visible,
 .tfl-fab-add:focus-visible,
 .stand-fab:focus-visible,
 .g2-fab:focus-visible,
@@ -894,6 +879,11 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 }
 
 /* .stand-fab / .g2-fab 基准几何（唯一真源 --fab-size / --fab-icon-size） */
+/* 待办页加号在桌面腿可能未挂 .g2-fab：显式给同一圆角档（F7 焦点环基座圆角） */
+.tfl-fab-add {
+  border-radius: var(--fab-glass-radius, var(--ds-radius-pill));
+}
+
 .stand-fab,
 .g2-fab {
   width: var(--fab-size, var(--cv-size-circle, 40px));
@@ -903,7 +893,7 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   padding: 0;
   border-radius: var(--fab-glass-radius, var(--ds-radius-pill));
   /* 悬浮圆钮统一标准（2026-12-07 作者令：以 Canvas 底部悬浮按钮为唯一标准） */
-  box-shadow: var(--fab-glass-shadow, var(--btn-shadow));
+  box-shadow: var(--btn-shadow);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -998,8 +988,18 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .stand-fab-group--tr { top: var(--fab-corner-top, 12px); right: var(--fab-corner-right, 14px); left: auto; bottom: auto; }
 .stand-fab-group--bl { bottom: var(--fab-corner-bottom, 24px); left: var(--fab-corner-left, 16px); right: auto; top: auto; }
 .stand-fab-group--br { bottom: var(--fab-corner-bottom, 24px); right: var(--fab-corner-right, 14px); left: auto; top: auto; }
+/* Canvas 面板胶囊组几何单源（canvas-buttons-standard-audit-20261212 批，作者实拍
+   报障「canvas 里还有按钮没按面板设计标准」）：`.canvas-zoom-bar`（图片/PDF 缩放
+   条）此前自带一份**第二档**几何（高 48 = --ds-hit-tap-lg / bottom 11 / gap
+   normal / padding 0），而同一面板内其余角位组（.stand-fab-group.is-pill：文档
+   工具簇 / ask 簇 / 右上角控制组）走 40 = --cv-size-circle、内距 5 / 缝 2。同一
+   面板两条底角带因此一高一矮、中线不齐，正是作者两张实拍（md 源码面 32px 散装
+   单钮 vs 图片面 48px 高条）里被指出的一类「大小不一」。本批把缩放条并入**这一
+   条**组几何声明（一份实现、N 个成员；材质仍在下方按钮组共享声明里，几何不再
+   分摊两份）。手机档（--band-d 48）在紧随其后的 mobile 块里同律。 */
 .stand-fab-group.is-pill,
-.action-pill-group {
+.action-pill-group,
+.canvas-zoom-bar {
   height: var(--fab-size, var(--cv-size-circle, 40px));
   padding: 0 5px;
   gap: 2px;
@@ -1008,16 +1008,21 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   overflow: visible;
 }
 body.mobile-layer .stand-fab-group.is-pill,
-body.mobile-layer .action-pill-group {
+body.mobile-layer .action-pill-group,
+body.mobile-layer .canvas-zoom-bar {
   height: var(--band-d, 48px);
   padding: 0 6px;
 }
 .stand-fab-group.is-pill .stand-fab-pill-btn:nth-child(n+4) {
   display: none !important;
 }
+/* 胶囊成员面（唯一一份）：Canvas 缩放条成员 `.canvas-zoom-btn` 自 2026-12-12 批起
+   也在这条声明里 —— 此前它自带宽高/边/底/圆角一份复制（split.css），成员尺寸
+   因此可能与同一面板的其它组成员分家（作者报障的「大小不一」根因之一）。 */
 .stand-fab-pill-btn,
 .stand-fab-group.is-pill > .stand-fab-pill-btn,
-.action-pill-group > .stand-fab-pill-btn {
+.action-pill-group > .stand-fab-pill-btn,
+.canvas-zoom-btn {
   width: 32px;
   height: 32px;
   min-width: 32px;
@@ -1044,13 +1049,15 @@ body.mobile-layer .action-pill-group {
   backdrop-filter: none;
 }
 body.mobile-layer .stand-fab-pill-btn,
-body.mobile-layer .action-pill-group > .stand-fab-pill-btn {
+body.mobile-layer .action-pill-group > .stand-fab-pill-btn,
+body.mobile-layer .canvas-zoom-btn {
   width: 36px;
   height: 36px;
   min-width: 36px;
   min-height: 36px;
 }
-.stand-fab-pill-btn svg {
+.stand-fab-pill-btn svg,
+.canvas-zoom-btn svg {
   display: block;
   width: var(--fab-icon-size, var(--cv-icon, 18px));
   height: var(--fab-icon-size, var(--cv-icon, 18px));
@@ -1058,17 +1065,21 @@ body.mobile-layer .action-pill-group > .stand-fab-pill-btn {
 .stand-fab-pill-btn:hover,
 .stand-fab-group.is-pill > .stand-fab-pill-btn:hover,
 .stand-fab-pill-btn:focus-visible,
-.stand-fab-group.is-pill > .stand-fab-pill-btn:focus-visible {
+.stand-fab-group.is-pill > .stand-fab-pill-btn:focus-visible,
+.canvas-zoom-btn:hover,
+.canvas-zoom-btn:focus-visible {
   background: var(--ds-control-bg-hover);
   transform: none;
 }
 .stand-fab-pill-btn:focus-visible,
-.stand-fab-group.is-pill > .stand-fab-pill-btn:focus-visible {
+.stand-fab-group.is-pill > .stand-fab-pill-btn:focus-visible,
+.canvas-zoom-btn:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 .stand-fab-pill-btn:active,
-.stand-fab-group.is-pill > .stand-fab-pill-btn:active {
+.stand-fab-group.is-pill > .stand-fab-pill-btn:active,
+.canvas-zoom-btn:active {
   transform: scale(0.94);
 }
 .stand-fab-pill-btn:disabled {
@@ -1107,7 +1118,6 @@ body.mobile-layer .action-pill-group > .stand-fab-pill-btn {
 .canvas-button.ask-fab,
 .canvas-button.ask-fab-base,
 .canvas-button.g2-fab,
-.canvas-button.canvas-pop-btn,
 .canvas-button.canvas-refback-btn,
 .canvas-button.canvas-merge-btn,
 .canvas-button.canvas-tab-close,
@@ -1133,7 +1143,15 @@ body.mobile-layer .action-pill-group > .stand-fab-pill-btn {
   box-shadow: var(--btn-shadow);
 }
 
-/* The nested capsule action follows the concentric end-control geometry. */
+/* The nested capsule action follows the concentric end-control geometry.
+   标题胶囊两端钮同面（canvas-buttons-standard-audit-20261212 批）：`.canvas-pop-btn`
+   自本批起**退出上面的浮件投影例外清单**，只留圆角。理由不是口味而是同一胶囊内
+   的一致性 —— 左端 `.canvas-fav-btn`（无 `.canvas-button` 钩子）按其族规则
+   `box-shadow: none`、右端 `.canvas-pop-btn` 因在例外清单里被补上 var(--btn-shadow)
+   ⇒ 同一颗玻璃胶囊的两个端钮一个有影一个没有（实拍可见的高低错觉）。胶囊自身
+   已带 --cv-shadow，端钮再叠一层等于同一处两层浮起；split.css 该族注释的原始
+   意图也是「Match the flat Ask FAB button treatment; the capsule face retains
+   its own --cv-shadow」，本批把实现改回与意图一致。 */
 .canvas-button.canvas-pop-btn { border-radius: var(--ds-capsule-end-radius); }
 
 /* 玻璃药丸 .g2-pill（消费方 = 接管卡次级【退出】；类名零改动，材质归包）：
@@ -1307,8 +1325,6 @@ body.mobile-layer .canvas-ref-select,
 body.mobile-layer .canvas-find-toggle,
 body.mobile-layer :is(.ask-fab, .ask-fab-base),
 body.mobile-layer .proj-create-fab,
-body.mobile-layer .proj-flowmap-fab,
-body.mobile-layer .fm-fab,
 body.mobile-layer .tfl-fab-add,
 body.mobile-layer .stand-fab,
 body.mobile-layer .g2-fab {
@@ -1320,8 +1336,6 @@ body.mobile-layer .canvas-ref-select:active,
 body.mobile-layer .canvas-find-toggle:active,
 body.mobile-layer :is(.ask-fab, .ask-fab-base):active,
 body.mobile-layer .proj-create-fab:active,
-body.mobile-layer .proj-flowmap-fab:active,
-body.mobile-layer .fm-fab:active,
 body.mobile-layer .tfl-fab-add:active,
 body.mobile-layer .stand-fab:active,
 body.mobile-layer .g2-fab:active {
@@ -1333,8 +1347,6 @@ body.mobile-layer .g2-fab:active {
   body.mobile-layer .canvas-find-toggle:active,
   body.mobile-layer :is(.ask-fab, .ask-fab-base):active,
   body.mobile-layer .proj-create-fab:active,
-  body.mobile-layer .proj-flowmap-fab:active,
-  body.mobile-layer .fm-fab:active,
   body.mobile-layer .tfl-fab-add:active,
   body.mobile-layer .stand-fab:active,
   body.mobile-layer .g2-fab:active {
@@ -1346,8 +1358,6 @@ body.mobile-layer .g2-fab:active {
   body.mobile-layer .canvas-find-toggle,
   body.mobile-layer :is(.ask-fab, .ask-fab-base),
   body.mobile-layer .proj-create-fab,
-  body.mobile-layer .proj-flowmap-fab,
-  body.mobile-layer .fm-fab,
   body.mobile-layer .tfl-fab-add,
   body.mobile-layer .stand-fab,
   body.mobile-layer .g2-fab {
@@ -1432,8 +1442,6 @@ body.mobile-layer #g2-edge-fade {
   :is(.ask-fab, .ask-fab-base),
   #canvas-head-close,
   .proj-create-fab,
-  .proj-flowmap-fab,
-  .fm-fab,
   .tfl-fab-add,
   .scroll-new-pill,
   .stand-fab,
@@ -1477,6 +1485,7 @@ body.mobile-layer #g2-edge-fade {
      配方，不读降级档）。 */
   :root body.mobile-layer .mf-strip-chip.on::after,
   :root body.mobile-layer .mf-dots,
+  :root body.mobile-layer .bgagent-overlay .bgagent-status-pill,
   :root .nebflow-toast,
   :root #activity-bar,
   :root #sidebar,
@@ -1534,13 +1543,13 @@ html.no-backdrop .canvas-find-toggle,
 html.no-backdrop :is(.ask-fab, .ask-fab-base),
 html.no-backdrop #canvas-head-close,
 html.no-backdrop .proj-create-fab,
-html.no-backdrop .proj-flowmap-fab,
-html.no-backdrop .delegate-archive-fab,
-html.no-backdrop .fm-fab,
 html.no-backdrop .tfl-fab-add,
 html.no-backdrop .scroll-new-pill,
 html.no-backdrop .stand-fab,
 html.no-backdrop .g2-fab,
+html.no-backdrop .header-actions-pill,
+html.no-backdrop .action-pill-group,
+html.no-backdrop .canvas-bl-group,
 html.no-backdrop .g2-pill:not(.g2-pill-primary),
 /* 会话页头同构批（件二+件三，2026-11-02）：见上一条 @supports 块同注 —— 身份头
    本体零背景，降级面只剩名字玻璃胶囊；三点键带 .g2-fab 已在名单。 */
@@ -1565,6 +1574,7 @@ html.no-backdrop #queue-bar.visible {
    面留「有底色、没模糊、原文穿出」的玻璃纸。 */
 html.no-backdrop body.mobile-layer .mf-strip-chip.on::after,
 html.no-backdrop body.mobile-layer .mf-dots,
+html.no-backdrop body.mobile-layer .bgagent-overlay .bgagent-status-pill,
 html.no-backdrop .nebflow-toast,
 html.no-backdrop #activity-bar,
 html.no-backdrop #sidebar,
@@ -1604,6 +1614,8 @@ html.no-backdrop #sidebar::before {
    小悬浮控件仍保持既有毛玻璃规范。 */
 body:not(.mobile-layer) :is(
   .ui-panel,
+  .recording-vp-dialog,
+  .recording-speaker-card,
   #modal-box,
   #delete-box,
   #conflict-box,
@@ -1632,9 +1644,6 @@ body:not(.mobile-layer) :is(
   #usage-dashboard,
   #daemon-panel,
   #daemon-config-overlay,
-  .delegate-archive-drawer,
-  .fm-archive-panel,
-  .fm-detail,
   .ask-dock,
   .note-body,
   .gitviz-ask-dock,
@@ -1650,17 +1659,98 @@ body:not(.mobile-layer) :is(
   backdrop-filter: none;
 }
 
-/* ── 移动端选区激活期间临时降级玻璃材质（ios-selection-freeze-20261211）──────
-   常态视觉保持玻璃材质不变；仅当有效非空选区落在消息视图时（body.nf-selecting）
-   临时摘除移动端所有 backdrop-filter 合成层（含伪元素），防止 iOS WebKit
-   原生选区高亮与大量毛玻璃层叠加导致合成器卡死；选区清除后立即恢复常态玻璃。 */
-body.mobile-layer.nf-selecting *,
-body.mobile-layer.nf-selecting *::before,
-body.mobile-layer.nf-selecting *::after {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  transition: none !important;
+/* ── 选区期间不得摘除移动端玻璃层（task#5171 退役 ios-selection-freeze-20261211
+   的全量 backdrop-filter 降级）────────────────────────────────────────────
+   原规则 `body.mobile-layer.nf-selecting * { backdrop-filter: none !important }`
+   有两个实测缺陷：① --nf-glass-input-bg 是 α=.16 半透底，靠 blur 支撑观感，摘掉
+   backdrop-filter 后整屏玻璃失去支撑、下层内容穿透（作者 iPhone 上报「整个画面也
+   变得半透明」）；② 原生选区活跃期间全量增删 backdrop-filter 会重建大量合成层，
+   使 iOS WebKit 选区高亮/手柄几何错位并残留（选区蓝块溢出气泡、竖线延伸到底部
+   dock）。选区期只保留 mobileLayer.css 的悬浮头 pointer-events 让位，玻璃层树
+   一律不动。 */
+
+/* ── 成员登记：由各消费面迁入的玻璃配方（glass-unify G1 单源；2026-12-17）────── */
+.bgagent-floating-header .bgagent-title-capsule,
+.bgagent-bottom-bar .bgagent-bottom-pill,
+.bgagent-turn-actions .bgagent-retry-btn,
+body.mobile-layer .bgagent-overlay .bgagent-status-pill,
+body.mobile-layer .nf-anchor-menu,
+.mobile-edge-swipe-pill,
+.office-shell :is(.nf-office-fab-row, .nf-office-fab-row-right) .project-open-split {
+  -webkit-backdrop-filter: var(--nf-glass-input-filter);
+  backdrop-filter: var(--nf-glass-input-filter);
 }
-body.mobile-layer.nf-selecting :is(.mh-idhead-name, .mh-idhead > #session-name, .mobile-back-btn, .mh-chrome-btn) {
-  background: var(--nf-glass-input-bg) !important;
+.conv-delete-confirm-overlay {
+  -webkit-backdrop-filter: var(--nf-glass-scrim-blur);
+  backdrop-filter: var(--nf-glass-scrim-blur);
+}
+
+/* ── 实底按钮面统一阴影补齐（button-style-unify U2 收口批 2026-12-17）──────
+   下列实底静止按钮面此前自写/缺省投影，按 button-style-unify-canvas-ref 批
+   （以 canvas 为基准）统一消费单源 --btn-shadow；本块在 glass.css（末位加载）
+   只补投影一项，几何/底色仍归各自文件。 */
+.bot-pixel-tool-btn,
+.bot-preset-btn,
+.bot-btn-primary,
+.fm-nf-add-btn,
+.bot-profile-avatar-btn,
+.bot-identity-pill,
+.nf-hr-jump-btn,
+.nf-hr-attach-pill,
+.nf-hm-jump-btn,
+.ask-bot-target-pill,
+.ask-bot-handoff-btn,
+.nf-bot-ob-avatar-btn,
+.nf-bot-ob-upload-btn,
+.nf-bot-ob-primary-btn,
+.nf-bot-ob-primary-btn.is-secondary,
+.nf-finish-card__pill,
+.conv-swipe-btn-read,
+.conv-swipe-btn-hide,
+.conv-swipe-btn-restore,
+.conv-swipe-btn-delete,
+.conv-swipe-btn-cancel,
+.conv-swipe-btn-confirm-del,
+.conv-delete-confirm-btn-cancel,
+.conv-delete-confirm-btn-danger,
+.cq-status-pill,
+.cq-status-pill.is-blocked,
+.cq-status-pill.is-pending,
+.cq-status-pill.is-landed,
+.cq-btn,
+.cq-btn-primary,
+.cq-cand-pill,
+.cfg-btn.set-btn-danger,
+.profile-hero-action-btn,
+.profile-hero-action-btn.is-primary,
+.profile-hero-pill,
+.profile-member-role-pill,
+.profile-subpage-title-pill,
+button.fm-add-btn,
+.md-doc-toggle-btn,
+.att-retry-all-btn,
+.canvas-filter-reset-btn,
+.canvas-project-filter-btn.is-filtered,
+.cn-export-md-btn,
+.cn-mini-btn-ghost,
+.cn-mini-btn-primary,
+.fmt-btn.is-primary,
+.mp-info-btn,
+.office-shell .nf-office-pill-group > .stand-fab-pill-btn.ui-pill-btn-primary,
+.pf-danger-btn,
+.plugins-type-pill.general,
+.plugins-type-pill.project,
+.stand-fab-pill-btn.ui-pill-btn-primary,
+.td-hdr-btn.is-active,
+.ui-btn-danger,
+.ui-btn-primary,
+.ui-btn-secondary,
+.ui-fab,
+.ui-pill-btn-primary,
+.ui-pill-group > .ui-btn-primary,
+.v2-ico-btn.is-primary,
+.v2-pill,
+.mobile-edge-swipe-pill,
+.mobile-edge-swipe-pill.ready {
+  box-shadow: var(--btn-shadow);
 }

@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<!-- fm-composer-quote/harness.html — 「引用胶囊 + 引用携带附件独立成组」在**消息窗三面
+     composer**（好友/群/设备同一组件 = js/messages/fmComposer.js 的 buildFmComposer）与
+     主会话附件条（#attachment-preview）两个宿主上的同源取证面。
+
+     为什么需要它：composer-quote-attachment-unify 批（作者令 2026-12-12）要求
+     「全场景一致 —— 桌面/手机、主会话（Bot）与好友/群/设备 composer 一致，优先复用
+     单一渲染 helper 与样式类」。一致性是**机械可判**的：同一装配点
+     （js/input/quoteAttachmentGroup.js）、同一 CSS 块（css/input.css）在两个真实宿主里
+     产出的 DOM 类别/几何必须逐项相等 —— 本壳把两个宿主放在同一页、同一视口里量。
+
+     真实件：buildFmComposer（真三面 composer 工厂，含 `.fm-att-strip` 预发送条）/
+     composerStrip（唯一装配点：第一行胶囊 / 第二行全部附件）/ makeReference（唯一引用工厂）。
+     非真实件：messages.js 的会话窗本体（它拖 REST/WS；本批消息面调用点只做
+     「取 pendingQuoteRef → 本装配点 + 两个移除回调」，静态等价见批文档）。 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>fm composer quote harness</title>
+  <link rel="stylesheet" href="/src/main/resources/web/css/base.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/design-system.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/sapphire.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/glass.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/input.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/inputSurface.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/chat.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/friends.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/mobileLayer.css">
+  <style>
+    html, body { margin: 0; height: 100%; background: var(--color-bg, #101418); }
+    #stage { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+    .host-label { color: var(--color-text-muted); font: 11px/1.4 system-ui, sans-serif; }
+    /* 主会话条带宿主（真实 id = #attachment-preview；CSS 该块由 css/input.css 单源供） */
+    #main-host { width: 420px; }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <div class="host-label">main-session strip (#attachment-preview)</div>
+    <div id="main-host"><div id="attachment-preview"></div></div>
+
+    <div class="host-label">fm composer (buildFmComposer — ·fm-att-strip·)</div>
+    <div id="fm-host"></div>
+    <div class="host-label">fm quote strip (·fm-quote-strip·)</div>
+    <div class="fm-quote-strip" id="fm-quote-strip" hidden></div>
+  </div>
+
+  <script type="module">
+    const WEB = '/src/main/resources/web/js';
+
+    const { buildFmComposer } = await import(`${WEB}/messages/fmComposer.js`);
+    const { composerStrip, removeQuoteAttachment } = await import(`${WEB}/input/quoteAttachmentGroup.js`);
+    const { makeReference } = await import(`${WEB}/refModel.js`);
+
+    const fmComposer = buildFmComposer({
+      canAttach: true,
+      onSend: () => {},
+      onFiles: (files) => fmComposer.queueFiles(files),
+      onTextChange: () => {},
+      toast: () => {},
+    });
+    document.getElementById('fm-host').appendChild(fmComposer.bar);
+
+    const hosts = {
+      main: document.getElementById('attachment-preview'),
+      fm: document.getElementById('fm-quote-strip'),
+    };
+
+    /* ── 数据面：引用态（与 messages.js pendingQuoteRef / 主会话 pendingAttachments 同形）── */
+    const pendingQuotes = { main: [], fm: [] };
+
+    /* body = 被引消息的**正文**（缺省「被引消息正文」）。附件-only 引用批 2026-12-13：
+       传 '' / 传附件名（好友腿「无正文」时的 fullText 回退口径）/ 传 '[文件] x' 可复刻
+       「正文就是附件占位摘要」的真实形态。 */
+    function refOf(refType, atts, msgId, body) {
+      const text = body === null || body === undefined ? '被引消息正文' : String(body);
+      const content = {
+        fullText: text,
+        excerpt: refType === 'chat-message' ? text : undefined,
+        attachments: atts,
+      };
+      return makeReference({
+        refType,
+        source: refType === 'friend-message'
+          ? { conversationId: 'c1', messageId: msgId, friendName: '张三', direction: 'in', date: '12-12' }
+          : { sessionId: 's1', messageId: msgId, senderRole: 'user', senderName: '我' },
+        content,
+      });
+    }
+
+    /** 往宿主里挂一条「引用 + 归属附件」（唯一装配点；回调模拟两面的移除语义）。 */
+    window.__mountQuote = (hostKey, refType, atts, msgId = 'msg-1', body) => {
+      const host = hosts[hostKey];
+      if (!host) return { ok: false, why: 'no host' };
+      const ref = refOf(refType, atts, msgId, body);
+      pendingQuotes[hostKey].push(ref);
+      const render = () => {
+        host.innerHTML = '';
+        host.hidden = false;
+        // 两行装配点（作者验收打回 2026-12-12 返修）：胶囊第一行、归属附件第二行。
+        const rows = composerStrip(host);
+        for (const r of pendingQuotes[hostKey]) {
+          rows.addQuote(r, {
+            onRemoveQuote: (q) => {
+              const i = pendingQuotes[hostKey].indexOf(q);
+              if (i >= 0) pendingQuotes[hostKey].splice(i, 1);
+              render();
+            },
+            onRemoveAttachment: (att, idx, q) => {
+              if (!removeQuoteAttachment(q, att, idx)) return;
+              render();
+            },
+          });
+        }
+      };
+      render();
+      return { ok: true, refId: ref.id, count: pendingQuotes[hostKey].length };
+    };
+
+    window.__pendingQuoteAtts = (hostKey) => (pendingQuotes[hostKey] || []).map(q => ({
+      refType: q.refType,
+      messageId: (q.source && q.source.messageId) || '',
+      atts: (q.content && Array.isArray(q.content.attachments) ? q.content.attachments : [])
+        .map(a => ({ type: a.type, name: a.name, path: a.path || '' })),
+    }));
+
+    /* ── fm composer 直接附件（预发送条）：真 File 入队 ── */
+    const TINY_PNG_BYTES = Uint8Array.from(atob(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    ), c => c.charCodeAt(0));
+    window.__queueFmFile = (name, mime) => {
+      const f = new File([TINY_PNG_BYTES], name, { type: mime || '' });
+      fmComposer.queueFiles([f]);
+      return fmComposer.hasPendingFiles();
+    };
+
+    /* ── 读数（与 quote-message/harness.html 同形，便于跨宿主逐项对比）── */
+    const visText = (el) => (el ? String(el.innerText || '').replace(/\s+/g, ' ').trim() : '');
+    const rectOf = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left),
+        right: Math.round(r.right), width: Math.round(r.width), height: Math.round(r.height) };
+    };
+    const faceInfo = (el) => ({
+      cls: el.className,
+      kind: el.classList.contains('att-thumb-wrap') ? 'thumb' : 'file-icon',
+      text: visText(el),
+      title: el.getAttribute('title') || '',
+      aria: el.getAttribute('aria-label') || '',
+      hasRemove: !!el.querySelector('.att-remove'),
+      thumbLoaded: !!el.querySelector('img.att-thumb'),
+      rect: rectOf(el),
+    });
+
+    window.__faceState = (hostKey) => {
+      const h = hosts[hostKey];
+      if (!h) return null;
+      // 两行结构（作者验收打回 2026-12-12 返修）：第一行胶囊 / 第二行全部附件。
+      const qRow = h.querySelector(':scope > .att-strip-quotes');
+      const aRow = h.querySelector(':scope > .att-strip-atts');
+      const capsules = qRow ? Array.from(qRow.querySelectorAll('.att-ref')) : [];
+      const groups = aRow ? Array.from(aRow.querySelectorAll(':scope > .att-quote-atts')) : [];
+      const items = aRow
+        ? Array.from(aRow.querySelectorAll(':scope > .att-quote-atts > *, :scope > .att-thumb-wrap, :scope > .att-file'))
+        : [];
+      const inGroupOf = (el) => {
+        const g = el.closest('.att-quote-atts');
+        return g ? (g.dataset.refId || '') : null;
+      };
+      return {
+        host: rectOf(h),
+        hostScrollX: h.scrollWidth > h.clientWidth + 1,
+        rows: { quotes: rectOf(qRow), atts: rectOf(aRow) },
+        items: items.map(el => ({ kind: el.classList.contains('att-thumb-wrap') ? 'thumb' : 'file-icon',
+          inGroup: inGroupOf(el), rect: rectOf(el), badge: rectOf(el.querySelector('.att-remove')),
+          text: visText(el) })),
+        capsules: capsules.map(c => ({ refType: c.dataset.refType || '', refId: c.dataset.refId || '',
+          text: visText(c), hasRemove: !!c.querySelector('.att-ref-remove'),
+          hasThumb: !!c.querySelector('img, .nf-qicon.is-thumb'), rect: rectOf(c) })),
+        // 兼容视图（与 quote-message/harness.html 同形，便于跨宿主逐项对比）
+        bundles: capsules.map((c) => {
+          const refId = c.dataset.refId || '';
+          const g = groups.find(x => (x.dataset.refId || '') === refId) || null;
+          const chips = g ? Array.from(g.children) : [];
+          const capRect = rectOf(c);
+          const grpRect = rectOf(g);
+          return {
+            refType: c.dataset.refType || '',
+            refId,
+            hasAtss: !!g,
+            groupAria: g ? (g.getAttribute('aria-label') || '') : '',
+            capsuleAboveGroup: !!(capRect && grpRect && capRect.bottom <= grpRect.top + 1),
+            capsule: {
+              text: visText(c),
+              compact: c.classList.contains('is-compact'),
+              hasRemove: !!c.querySelector('.att-ref-remove'),
+              hasThumb: !!c.querySelector('img, .nf-qicon.is-thumb'),
+              rect: capRect,
+            },
+            chips: chips.map(faceInfo),
+          };
+        }),
+        direct: items.filter(el => !inGroupOf(el)).map(faceInfo),
+      };
+    };
+
+    /** 三面 composer 的**预发送**附件条（.fm-att-strip，真 buildFmComposer 产出）读数。 */
+    window.__fmComposerState = () => {
+      const strip = document.querySelector('.fm-att-strip');
+      if (!strip) return null;
+      return {
+        host: rectOf(strip),
+        hostScrollX: strip.scrollWidth > strip.clientWidth + 1,
+        hostText: visText(strip),
+        chips: Array.from(strip.children).map(faceInfo),
+      };
+    };
+
+    window.__removeQuotedAtt = (hostKey, bundleIdx = 0, attIdx = 0) => {
+      const h = hosts[hostKey];
+      const g = h && h.querySelectorAll('.att-quote-atts')[bundleIdx];
+      const chip = g && g.querySelectorAll(':scope > *')[attIdx];
+      const x = chip && chip.querySelector('.att-remove');
+      if (!x) return { ok: false, why: 'no remove control' };
+      x.click();
+      return { ok: true, quotes: window.__pendingQuoteAtts(hostKey) };
+    };
+
+    window.__removeWholeQuote = (hostKey, bundleIdx = 0) => {
+      const h = hosts[hostKey];
+      const cap = h && h.querySelectorAll(':scope > .att-strip-quotes .att-ref')[bundleIdx];
+      const x = cap && cap.querySelector('.att-ref-remove');
+      if (!x) return { ok: false, why: 'no capsule remove' };
+      x.click();
+      // 读数以「胶囊数量」为准（两行结构下 bundle 层已不存在；卡片 ≡ 胶囊）。
+      return { ok: true, quotes: window.__pendingQuoteAtts(hostKey),
+        bundles: h.querySelectorAll(':scope > .att-strip-quotes .att-ref').length };
+    };
+
+    window.__ready = true;
+  </script>
+</body>
+</html>

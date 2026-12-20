@@ -19,7 +19,7 @@ case class PluginSurfaceChange(previous: String, current: String)
 
 object SystemReminders:
 
-  private val logger = NebflowLogger.forName("nebflow.reminders")
+  private val logger = NebflowLogger.forName("stand.reminders")
 
   /** Clock injection is retired here: only real input → Message conversion attaches it. */
   def collectAll(isUserTurn: Boolean = true): List[SystemReminder] = Nil
@@ -80,7 +80,7 @@ object SystemReminders:
     deviceDelta: String = "",
     taskListText: String = "",
     language: Option[String] = None,
-    isRootAgent: Boolean = false,
+    isMainBot: Boolean = false,
     mountedProjectsDelta: String = "",
     pluginSurfaceChange: Option[PluginSurfaceChange] = None,
     /**
@@ -91,20 +91,35 @@ object SystemReminders:
     /** F-2：true = 本轮的请求级提醒注定不被注入（compact / ask）⇒ 不产生对象、不计数。 */
     suppressContextReminders: Boolean = false,
     /** F-2：device 变化的计数键（成员集合，deviceId 面）；空 = 不参与去重（旧行为）。 */
-    deviceMemberKey: String = ""
+    deviceMemberKey: String = "",
+    /**
+     * #5168 自动任务按 Bot 隔离：当前会话所属 Bot（None = 未知/不校验，兼容旧调用）。
+     * 带有显式 botId 的待执行任务只有在归属本 Bot 时才进入 schedule 提醒；
+     * 无 botId 的旧数据保持原行为（按 targetSessionId 匹配）。
+     */
+    sessionBotId: Option[String] = None
   ): IO[List[SystemReminder]] =
     if !isUserTurn then IO.pure(Nil)
     else
       for
         pending <- sessionId.fold(IO.pure(Nil: List[EventTask]))(sid =>
-          taskStore.listAll().map(_.filter(_.targetSessionId == sid))
+          taskStore.listAll().map { tasks =>
+            val sidTasks = tasks.filter(_.targetSessionId == sid)
+            sessionBotId match
+              case Some(bid) =>
+                val wanted = BotTaskIsolation
+                  .normalizeBotId(Some(bid))
+                  .getOrElse(BotTaskIsolation.DefaultBotId)
+                sidTasks.filter(t => t.botId.forall(b => BotTaskIsolation.normalizeBotId(Some(b)).contains(wanted)))
+              case None => sidTasks
+          }
         )
         contextReminders =
           // F-2 抑制位：不会注入的轮 ⇒ 零提醒对象（含 devices 计数行）。顺序与改前逐字相同。
           if suppressContextReminders then Nil
           else
             List(
-              if isRootAgent then pendingScheduleReminder(pending) else None,
+              if isMainBot then pendingScheduleReminder(pending) else None,
               devicesReminder(deviceDelta, deviceMemberKey),
               // Task redesign: task reminder targets team sessions, not
               // Nebula. The caller (AgentCore) only renders taskListText when the
@@ -112,7 +127,10 @@ object SystemReminders:
               // reminder whenever text is non-empty (schedule stays Nebula-only).
               tasksReminder(taskListText),
               languageReminder(language),
-              projectsReminder(mountedProjectsDelta),
+              // Mounted projects are a main-bot prompt section (# Mounted Projects,
+              // order 630 gated on isMainBot); the delta reminder must follow the same
+              // role gate and never reach temp / delegate / subagent sessions (#5138).
+              if isMainBot then projectsReminder(mountedProjectsDelta) else None,
               identityReminder(identityDelta)
             ).flatten
         reminders = contextReminders ++ pluginSurfaceReminder(pluginSurfaceChange)

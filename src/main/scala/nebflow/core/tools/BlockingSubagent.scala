@@ -216,6 +216,28 @@ object BlockingSubagent:
             )
           )
           .handleErrorWith(e => logger.warn(s"subAgentTaskStore.recordTask failed: ${e.getMessage}"))
+        // 阻塞型子会话的「座位记录」（graceful-restart-resume B3/B4）：写一条 DelegateRegistry
+        // 记录（cwd / 项目绑定 / 父会话），boot 复活腿才能把这类子会话喂给既有 delegate 复活
+        // 资格闸（闸要求 registry.find(taskId) 在场）并据此重建座位。正常收尾（reap）即移除，
+        // 只有进程崩溃留下的在飞子会话记录会跨 boot 存在。失败软化——不拖累 spawn 本体。
+        _ <- IO
+          .blocking(
+            DelegateRegistry.put(
+              DelegateRegistry.Record(
+                id = childId,
+                executor = nebflow.core.executor.ExecutorRegistry.DefaultId,
+                cwd = effectiveCwd,
+                project = ctx.projectBinding.map(_.project),
+                projectBinding = ctx.projectBinding,
+                taskId = None,
+                parentSessionId = parentSid.getOrElse(""),
+                title = description,
+                createdAt = startMs,
+                projectWorkspace = Some(effectiveProjectRoot)
+              )
+            )
+          )
+          .handleErrorWith(e => logger.warn(s"subagent seat record write failed for $childId: ${e.getMessage}"))
         includeResetHazard = mode == SubagentMode.Worker && isolation == SubagentIsolation.Workspace
         firstMessage =
           if includeResetHazard then promptWithWorkerRule(resolvedPrompt)
@@ -225,7 +247,19 @@ object BlockingSubagent:
           started = started,
           done = done,
           childId = childId,
-          stopChild = (reason: String) => (ref ! AgentCommand.Stop(reason)).attempt.void,
+          stopChild = (reason: String) =>
+            (ref ! AgentCommand.Stop(
+              reason,
+              // 120s 活性窗 / 15min 硬超时都是**已测定的硬事实**（子代理在窗口内零进展），
+              // 且阻塞面上没有第三方可问：判官问的是「这个子代理是不是卡了」，而窗口本身
+              // 就是这个问题的确定性答案 ⇒ 硬事实终态化（作者 2026-12-13 裁定 ② 口径）。
+              // A6 保留判据、改持票 Stop 的形态：票面 reason 带原判据原文。
+              nebflow.shared.killgate.KillPermit.deadBodySettled(
+                childId,
+                nebflow.shared.killgate.KillPermit.Action.StopChild,
+                reason
+              )
+            )).attempt.void,
           emitPanelDone = childWsSend(
             io.circe.Json.obj("type" -> "agentDone".asJson, "agentId" -> childId.asJson)
           ).attempt.void
@@ -237,6 +271,11 @@ object BlockingSubagent:
           childRef = ref,
           completed = result.isRight
         )
+        // 座位记录只在「在飞（可被 boot 复活）」期间有意义；正常收尾即摘掉，零残留。
+        _ <- IO.blocking(DelegateRegistry.remove(childId)).attempt.flatMap {
+          case Left(err) => logger.warn(s"subagent seat record cleanup failed for $childId: $err")
+          case Right(_) => IO.unit
+        }
         durationMs = System.currentTimeMillis() - startMs
         finalResult <- worktreeSetup match
           case Some((branchName, baseSha)) =>
@@ -359,15 +398,49 @@ object BlockingSubagent:
           (statusShort, diffStat, newCommits)
     }.handleError(_ => ("", "", 0))
 
-  private def runGit(cwd: Path, args: String*): (Int, String) =
-    val cmd = ("git" +: args).asJava
+  private def gitBin: String = sys.props.getOrElse("nebflow.git.executable", "git")
+
+  private def gitTimeoutMs: Long =
+    sys.props.get("nebflow.git.timeoutMs").flatMap(_.trim.toLongOption).filter(_ > 0L).getOrElse(30000L)
+
+  private[tools] def runGit(cwd: Path, args: String*): (Int, String) =
+    val cmd = (gitBin +: args).asJava
     val pb = new ProcessBuilder(cmd)
     pb.directory(cwd.toFile)
     pb.redirectErrorStream(true)
-    val proc = pb.start()
-    val out = new String(proc.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
-    val code = proc.waitFor()
-    (code, out)
+    val timeoutMs = gitTimeoutMs
+    try
+      val proc = pb.start()
+      var reader: Thread = null
+      try
+        // 启动即关 stdin：git 不会去等标准输入。
+        try proc.getOutputStream.close()
+        catch case _: java.io.IOException => ()
+        val out = new java.io.ByteArrayOutputStream()
+        val runnable: Runnable = () =>
+          try
+            val buf = new Array[Byte](8192)
+            val in = proc.getInputStream
+            var n = in.read(buf)
+            while n >= 0 do
+              if n > 0 then out.write(buf, 0, n)
+              n = in.read(buf)
+            in.close()
+          catch case _: Exception => ()
+        reader = new Thread(runnable, "subagent-git-reader")
+        reader.setDaemon(true)
+        reader.start()
+        val exited = proc.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        if !exited then
+          nebflow.core.util.ProcessTree.killProcessTreeNow(proc)
+          if reader != null then reader.join(2000L)
+          val sub = args.headOption.getOrElse("")
+          (124, s"git $sub timed out after ${timeoutMs}ms")
+        else
+          if reader != null then reader.join(2000L)
+          (proc.exitValue(), out.toString(java.nio.charset.StandardCharsets.UTF_8))
+      finally if proc.isAlive then nebflow.core.util.ProcessTree.killProcessTreeNow(proc)
+    catch case e: Exception => (-1, s"git failed: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")
 
   private[tools] def formatHandBack(
     mode: SubagentMode,
@@ -404,17 +477,15 @@ object BlockingSubagent:
     ctx.rootSessionId.orElse(ctx.sessionId).getOrElse("")
 
   /**
-   * 首条用户消息包装：等待纪律铁律（[[Defaults.NoSleepPollRule]]）→ 原文。
-   *
-   * report 块纪律行（[[Defaults.OutputBlockRule]]）**已回收**（等级泄露修复批
-   * 2026-12-11，作者原令「后台智能体不需要有这个提示词」）：subagent 是后台智能体，
-   * 它的产出是交接（agent-to-agent 全程不过滤），可见性由用户可见会话（root / temp /
-   * ask）各自承担——指示词压进每个 subagent 首条消息属提示词泄露（与 delegate brief
-   * / 节点脚注同批三处一并回收）。
+   * 首条用户消息包装：终态契约（[[Defaults.FinishRule]]）→ 原文（worker 面另有
+   * reset 警示行）。retire-report-block PR A：report 块纪律行与「结束回合等唤醒」的
+   * 等待句已从本面删除——阻塞型 Subagent 的每一轮都在调用方的回合内，没有可用来
+   * 「结束回合」的空档，收口唯一形态是 `Finish`。
+   * （worker 版在纪律行与原文之间再插 [[DelegateTool.ResetHazardLine]]）。
    */
   private[tools] def promptWithRule(prompt: String): String =
-    s"${Defaults.NoSleepPollRule}\n\n$prompt"
+    s"${Defaults.FinishRule}\n\n$prompt"
 
   private[tools] def promptWithWorkerRule(prompt: String): String =
-    s"${Defaults.NoSleepPollRule}\n\n${DelegateTool.ResetHazardLine}\n\n$prompt"
+    s"${Defaults.FinishRule}\n\n${DelegateTool.ResetHazardLine}\n\n$prompt"
 end BlockingSubagent

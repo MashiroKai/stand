@@ -40,11 +40,28 @@ function lsKey() { return deviceScopedKey('avatar_cache'); }
 const TTL_MS = 24 * 60 * 60 * 1000;
 /** Refuse to cache avatars bigger than this (localStorage ~5MB total). */
 const MAX_BYTES = 1.5 * 1024 * 1024;
-/** After a failed fetch, don't retry for this long (the 10s status poll must
- *  not hammer an unreachable remote). */
-const RETRY_BACKOFF_MS = 60 * 60 * 1000;
+/** 回源失败后的**首次**退避（本地优先批 2026-12-14）：指数增长到
+ *  {@link RETRY_BACKOFF_MAX_MS}。修前 = 恒定 1h —— 一次抖动就把头像锁一小时，
+ *  恢复后仍不重试，表现就是「头像一直不回来」。(10s status poll must not hammer
+ *  an unreachable remote; 30s 起跳足够拦住它，同时让瞬时故障自愈。) */
+const RETRY_BACKOFF_BASE_MS = 30 * 1000;
+const RETRY_BACKOFF_MAX_MS = 60 * 60 * 1000;
 
-/** @typedef {{ url: string, dataUrl: string, fetchedAt: number, loggedIn: boolean, failedAt?: number }} AvatarEntry */
+/** 第 n 次连续失败后的退避时长（封顶 1h）。 */
+function backoffMsFor(failures) {
+  const n = Math.max(1, Number(failures) || 1);
+  return Math.min(RETRY_BACKOFF_MAX_MS, RETRY_BACKOFF_BASE_MS * 2 ** Math.min(n - 1, 10));
+}
+
+/** 可观测读数（本地优先批 2026-12-14）：命中 / 未命中 / 失败 / 回源耗时。 */
+const profileStats = { hits: 0, misses: 0, fetches: 0, failures: 0, fetchMs: { last: 0, max: 0, total: 0 } };
+
+/** 读数快照（诊断 / QA 用；只读副本）。 */
+export function avatarProfileStats() {
+  return { ...profileStats, fetchMs: { ...profileStats.fetchMs } };
+}
+
+/** @typedef {{ url: string, dataUrl: string, fetchedAt: number, loggedIn: boolean, failedAt?: number, failureCount?: number }} AvatarEntry */
 let memo = null;        // parsed entry (localStorage is sync — cache the parse)
 let memoLoaded = false;
 let memoKey = '';
@@ -109,30 +126,37 @@ function blobToDataUrl(blob) {
 async function refreshDataUrl(sourceUrl) {
   if (inflight === sourceUrl) return;
   const entry = loadEntry();
-  if (entry && entry.failedAt && Date.now() - entry.failedAt < RETRY_BACKOFF_MS && entry.url === sourceUrl) return;
+  if (entry && entry.failedAt && Date.now() - entry.failedAt < backoffMsFor(entry.failureCount) && entry.url === sourceUrl) return;
   inflight = sourceUrl;
+  const startedAt = Date.now();
   try {
     // Same-origin proxy — never the remote URL directly (no CORS there).
     // The proxy serves the CURRENT identity avatar, which is exactly what
     // sourceUrl points at (both are read from the same status snapshot).
+    profileStats.fetches++;
     const resp = await fetch(appendDeviceQuery(PROXY_URL), { headers: proxyHeaders(), cache: 'no-store' });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const dataUrl = await blobToDataUrl(await resp.blob());
+    recordFetchMs(Date.now() - startedAt);
     if (dataUrl) {
       // Re-read the entry: rememberAvatarProfile may have recorded the login
       // state while this fetch was in flight — never overwrite it with the
       // stale pre-fetch snapshot.
       const latest = loadEntry();
-      saveEntry({ url: sourceUrl, dataUrl, fetchedAt: Date.now(), loggedIn: latest ? latest.loggedIn : false });
+      saveEntry({ url: sourceUrl, dataUrl, fetchedAt: Date.now(), loggedIn: latest ? latest.loggedIn : false, failureCount: 0 });
     } else {
       throw new Error('unreadable avatar blob');
     }
   } catch {
     // Backoff: keep the old dataUrl (if any) but stop retrying for a while.
+    // 🔴 失败**绝不**清掉既有 dataUrl（回源失败 = 拿不到新的，不是「旧的不算了」）。
+    profileStats.failures++;
+    recordFetchMs(Date.now() - startedAt);
     const cur = loadEntry();
+    const failures = ((cur && cur.url === sourceUrl && Number(cur.failureCount)) || 0) + 1;
     saveEntry(cur && cur.url === sourceUrl
-      ? { ...cur, failedAt: Date.now() }
-      : { url: sourceUrl, dataUrl: '', fetchedAt: 0, loggedIn: cur ? cur.loggedIn : false, failedAt: Date.now() });
+      ? { ...cur, failedAt: Date.now(), failureCount: failures }
+      : { url: sourceUrl, dataUrl: '', fetchedAt: 0, loggedIn: cur ? cur.loggedIn : false, failedAt: Date.now(), failureCount: failures });
   } finally {
     inflight = '';
   }
@@ -147,13 +171,23 @@ async function refreshDataUrl(sourceUrl) {
 export function lookupAvatar(sourceUrl) {
   const entry = loadEntry();
   if (!entry || entry.url !== sourceUrl || !entry.dataUrl) {
+    profileStats.misses++;
     refreshDataUrl(sourceUrl); // first sighting — build the cache, don't wait
     return null;
   }
+  profileStats.hits++;
   if (Date.now() - entry.fetchedAt > TTL_MS) {
     refreshDataUrl(sourceUrl); // stale — render cached, refresh in background
   }
   return entry.dataUrl;
+}
+
+/** 回源耗时读数（`{last,max,total}`；`last` = 最近一次请求的毫秒数）。 */
+function recordFetchMs(ms) {
+  const d = Math.max(0, Number(ms) || 0);
+  profileStats.fetchMs.last = d;
+  profileStats.fetchMs.total += d;
+  if (d > profileStats.fetchMs.max) profileStats.fetchMs.max = d;
 }
 
 /**

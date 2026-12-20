@@ -1,6 +1,6 @@
 # Contributing
 
-This guide is for developers preparing changes to this repository. It covers environment setup, building, testing, and the branch/commit/PR conventions. Daily development happens on the internal USTC Git instance (`git.ustc.edu.cn:kaiyu/stand`), while the GitHub repository (`github.com/MashiroKai/Nebflow`, remote `origin`) serves as the active CI and release repository.
+This guide is for developers preparing changes to this repository. It covers environment setup, building, testing, and the branch/commit/PR conventions. Daily development happens on the internal USTC Git instance (`git.ustc.edu.cn:kaiyu/stand`), while the GitHub repository (`github.com/MashiroKai/stand`, remote `origin`) serves as the active CI and release repository.
 
 ## Prerequisites
 
@@ -238,7 +238,7 @@ reclaim in one step**.
 3. **Demote unmerged worktrees past the 7-day TTL to branch-only (超 7 天 TTL 自动清 WT 留分支).**
    When an unmerged worktree has no activity past its TTL (default 7 days, configured per-tree in
    `.stand/registry/<wt>.json`), `stand-wt.py gc --apply` reclaims only the worktree directory
-   (`git worktree remove <path>`, never `--force`) to free disk and the 10-worktree cap slot, while
+   (`git worktree remove <path>`, never `--force`) to free disk and the 20-worktree cap slot, while
    **keeping the Git branch** and updating `.stand/registry/<wt>.json` to `state: "branch_only"`
    (retaining `purpose`, `task_id`, `base_sha`, etc.). The same three safety preconditions apply
    (clean status, no open process, no in-flight git op) and `pin=true` is exempt; dirty worktrees
@@ -253,14 +253,15 @@ profile). It judges every linked worktree of `git worktree list --porcelain` aga
 primary checkout with no linked worktree passes while explicitly reporting that there was nothing to
 judge.
 
-#### Worktree branch cap (工作树分支上限 — author ruling, 18:28)
+#### Worktree branch cap (工作树分支上限 — author ruling, 18:28; raised to 20 on 2026-12-19)
 
-Author ruling, verbatim: 「除了我们这些固定的分支之外，就是在用的这个 work tree 分支不可以超过 10 个，不然就得合并」.
+Cap raised to 20 by the author on 2026-12-19: 「20吧 那么多worktree说明我们设计的自动合并删树的机制没生效 不能依靠提醒你去删」.
+Original ruling (18:28, applied with the raised limit): 「除了我们这些固定的分支之外，就是在用的这个 work tree 分支不可以超过 10 个，不然就得合并」.
 
 1. **Fixed branches are not counted.** The long-lived branches — `main`, `feat/base`, `dev/main`, `develop`,
    `release/*` — sit outside the cap. Every other local branch that has a linked worktree is an
    「在用」 worktree branch.
-2. **Cap: at most 10 in-use worktree branches.** When the count exceeds 10, each excess branch must
+2. **Cap: at most 20 in-use worktree branches.** When the count exceeds 20, each excess branch must
    either be **merged** into `feat/base` (landing, then reclaim the tree under rule 2 above) or
    **cleaned up** (tree removed and branch retired). Neither may wait indefinitely.
    A patch-equivalent branch (`git cherry feat/base <branch>` shows 0 unlanded patches) that has been
@@ -402,6 +403,10 @@ make check-static                         # same as npm run check:static
 The static profile reuses the existing frontend/CI source checks plus tooling lint, script tests, and SDD validation. It reports each named command's elapsed time and exit status, with bounded execution and heartbeat output; spawn failures, signals, and timeouts fail the profile. `--list`/`--dry-run` prints commands without running them. The optional `sdd-changed` profile requires `--base` and rejects invalid Git refs; the default static profile always validates full SDD artifacts without a base. Structural trace validation does not execute referenced tests or establish semantic correctness.
 
 `check-js-types.mjs` uses locked local TypeScript and compares recognized source diagnostics against `tests/type-baseline.json`. Configuration errors, unknown output (including unexplained indented output), empty failed output, process errors, signals, and timeouts fail closed. `--update` writes a baseline only after valid compiler output; use it only to reduce reviewed type debt, never to hide a regression. Static import cycles fail the cycle gate; dynamic `import()` is the existing escape hatch where appropriate.
+
+**Baseline-red cleanup rule (2026-12-18 author ruling).** A batch whose purpose is clearing pre-existing baseline reds (`清基线红`) MAY change only test expectations and named ledgers/baselines; it MUST NOT change visible styles or layout to make a static gate pass. Changing visible styling or layout requires its own separately scoped batch with before/after real-instance screenshots, or the work must stop and be reported to the author. Two 2026-12-17 cleanup commits are the counterexample: `8e8233a7b` changed `.bot-conv-name` / `.bot-conv-sub` in `src/main/resources/web/css/botMode.css` from single-line ellipsis to `overflow: visible; white-space: normal` (message rows grew to two lines), and `72a7d602c` added the `#header .header-actions-pill, #header .bot-topbar-pill { background: transparent; backdrop-filter: none; … }` rule in `src/main/resources/web/css/glass.css` (header action pills lost their glass material); both regressions were reverted by `b7a464620`.
+
+**Baseline update rule (2026-12-14 author ruling).** The baseline only ratchets down. Run `--update` in exactly two situations: the error count actually dropped, or an author ruling explicitly accepts the existing debt. Either way the commit that touches `tests/type-baseline.json` MUST carry the before/after readings, the per-file list, and the basis (the ruling), and the test must land in the same commit as the change that caused it. A baseline that no longer equals the tree is not a baseline: after the 2026-11-01 burn to zero this file stayed at `total: 0` while the tree drifted to 343 errors, so the gate read red — and was therefore ignored — for six weeks. Never land code that adds diagnostics while leaving the baseline untouched.
 
 **System prefix `## System CLI` parity**: Any change to the agent-facing `stand` CLI surface MUST synchronously update `## System CLI` in `src/main/resources/seed/prompt-prefix.md`. `prompt-prefix.md` MUST NOT contain `tools/` relative paths (such as `tools/stand-*`); only real global `stand <command>` entries registered in `CommandRegistry` are allowed (enforced by `SystemPrefixCliSpec`).
 

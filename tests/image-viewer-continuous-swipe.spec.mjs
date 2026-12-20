@@ -231,7 +231,7 @@ try {
         on: !!lb?.classList.contains('on'),
         index: Number(lb?.getAttribute('data-nf-lb-gal-index')),
         total: Number(lb?.getAttribute('data-nf-lb-gal-total')),
-        pager: lb?.querySelector('.nf-lightbox-pager')?.textContent?.trim(),
+        pagerEl: !!lb?.querySelector('.nf-lightbox-pager'),
         edge: lb?.getAttribute('data-nf-lb-edge') || '',
         statusText: status && getComputedStyle(status).display !== 'none' ? status.textContent?.trim() : '',
       };
@@ -240,7 +240,7 @@ try {
     let st = await readLb();
     assert.equal(st.total, 5, 'session stream must contain all 5 Pop images across 3 messages');
     assert.equal(st.index, 3, 'opening Pop 2 front card (m2-b) starts at session index 3');
-    assert.equal(st.pager, '4 / 5');
+    assert.equal(st.pagerEl, false, 'bottom counter removed (P1): no .nf-lightbox-pager node');
 
     // 截图：桌面亮/暗
     await page.waitForTimeout(260);

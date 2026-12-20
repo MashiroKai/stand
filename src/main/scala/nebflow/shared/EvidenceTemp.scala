@@ -38,7 +38,10 @@ object EvidenceTemp:
     val tmp = tempRoot
     def createRoot(): Option[Path] =
       Files.createDirectories(tmp)
-      val root = Files.createTempDirectory(tmp, s"$Namespace-process-").toRealPath()
+      // Bash 溢写治理批（作者拍板 2026-12-14）：根名携带 pid——孤儿进程根清扫
+      // （[[sweepOrphanProcessRoots]]）据此判「对应进程已退出」；PID 复用误判只会
+      // 误判「存活」（保守不删，落回 mtime 腿），不会误删。
+      val root = Files.createTempDirectory(tmp, s"$Namespace-process-${ProcessHandle.current.pid()}-").toRealPath()
       val key = identityOf(
         root,
         Files.readAttributes(root, classOf[java.nio.file.attribute.BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
@@ -256,8 +259,130 @@ object EvidenceTemp:
 
   end sweep
 
+  /**
+   * 先子后父整树删除。Windows 上 git 打包工件（plugin-install 证据树携带 .git
+   * 克隆，pack-*.idx 由 git 置为只读）直接删抛 AccessDenied——清只读位后重试一次
+   * （只读位只在 Windows 阻断删除；POSIX 上 setWritable 无害，重试照常幂等）。
+   * 本清理只作用于 Stand 自有命名空间内的路径，不存在误改外来文件的暴露面。
+   */
   private def deleteTree(root: Path): Unit =
     val walk = Files.walk(root)
-    try walk.iterator().asScala.toList.sortBy(_.getNameCount).reverse.foreach(Files.deleteIfExists(_))
+    try
+      walk
+        .iterator()
+        .asScala
+        .toList
+        .sortBy(_.getNameCount)
+        .reverse
+        .foreach { p =>
+          try Files.deleteIfExists(p)
+          catch
+            case _: java.io.IOException if p.toFile.setWritable(true) =>
+              Files.deleteIfExists(p)
+        }
     finally walk.close()
+
+  /**
+   * 孤儿进程根回收（Bash 溢写治理批 · 作者拍板 2026-12-14 Q3「清理已退出进程的
+   * stand-evidence-process-* 孤儿目录」）：[[sweep]] 只清**本进程**自己的根
+   * （manifest owner 匹配），守护进程重启后旧根无人认领——本方法补上这格。
+   *
+   * 资格判定（对 tempRoot 顶层每个 `stand-evidence-process-` 目录，**严格不动**
+   * 其他任何名字——含共享遗留命名空间 `stand-evidence`；本进程自己的根无条件跳过，
+   * 这是「不误删本进程」硬约束）：
+   *   1. 名字携带 pid（本批起新根 `stand-evidence-process-<pid>-<rand>`）且
+   *      `ProcessHandle.of(pid)` 已死 ⇒ 对应进程已退出 ⇒ 整根回收，不限 mtime
+   *      （PID 复用只会误判「存活」⇒ 保守不删、落回 mtime 腿，不会误删）；
+   *   2. 其余（无 pid 的历史根 / pid 仍存活）⇒ 整树最大 mtime 早于 Ttl 前才回收
+   *      （7 天无人写 = 即使进程仍活着也早已不用；目录 mtime 不随深层写入刷新，
+   *      必须递归取最大值，不能只看根目录自身）。
+   *
+   * 删除失败（Windows 文件占用等）逐项吞并计 0——尽力面，绝不抛穿清扫调用方。
+   */
+  def sweepOrphanProcessRoots(nowMillis: Long = System.currentTimeMillis()): Int =
+    val tmp = tempRoot
+    if !Files.isDirectory(tmp, LinkOption.NOFOLLOW_LINKS) then 0
+    else
+      val own = ownedRoot(false)
+      val stream = Files.list(tmp)
+      try
+        stream
+          .iterator()
+          .asScala
+          .filter { p =>
+            val n = p.getFileName.toString
+            n.startsWith(s"$Namespace-process-") && Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)
+          }
+          .map { root =>
+            try
+              val real = root.toRealPath()
+              val tmpReal = tmp.toRealPath()
+              if real.getParent != tmpReal then 0
+              else if own.exists(o => o.toRealPath() == real) then 0 // 本进程自己的根，无条件保留
+              else if orphanEligible(real, root.getFileName.toString, nowMillis) then
+                deleteTree(real)
+                1
+              else 0
+            catch case NonFatal(_) => 0
+          }
+          .sum
+      finally stream.close()
+
+    end if
+
+  end sweepOrphanProcessRoots
+
+  /**
+   * 单个进程根的回收资格（见 [[sweepOrphanProcessRoots]] 的两条腿）。
+   *
+   * 新旧形态判别走**短横线**：本批起新根 `stand-evidence-process-<pid>-<rand>`
+   * （pid 段后必有一个短横线）；历史根是 `Files.createTempDirectory` 的无符号随机
+   * 尾（纯数字、无短横线，且常超出 Long 有界——如 `…6606503`）。若按「取数字段当
+   * pid」解析历史根，约半数随机值会落进 Long 有界区被误判成 pid ⇒ ProcessHandle
+   * 查无 ⇒ 误判「进程已退出」⇒ 活进程的根被整树误删。所以：无短横线 = 历史
+   * 根，一律只走 mtime 腿；有短横线且 pid 段可解析为正数 = 新根，才启用 pid 腿。
+   */
+  private def orphanEligible(realRoot: Path, name: String, nowMillis: Long): Boolean =
+    val rest = name.substring(s"$Namespace-process-".length)
+    val pidOpt = rest.indexOf('-') match
+      case -1 => None // 历史根形态（纯随机尾，无短横线）——绝不按 pid 解析
+      case i => rest.take(i).toLongOption.filter(_ > 0)
+    pidOpt match
+      case Some(pid) if !ProcessHandle.of(pid).map[Boolean](_.isAlive).orElse(false) => true // 进程已退出
+      case _ =>
+        newestMtime(realRoot) match
+          case Some(newest) => newest <= nowMillis - TtlMillis
+          case None => false // 整树不可读 = fail-closed 不删
+
+  /** 整树最大 mtime（目录自身计入；不可读项跳过；整树不可读 = None）。 */
+  private def newestMtime(root: Path): Option[Long] =
+    try
+      var newest = Long.MinValue
+      val walk = Files.walkFileTree(
+        root,
+        new java.nio.file.SimpleFileVisitor[Path]:
+          override def preVisitDirectory(
+            dir: Path,
+            attrs: java.nio.file.attribute.BasicFileAttributes
+          ): java.nio.file.FileVisitResult =
+            newest = math.max(newest, attrs.lastModifiedTime().toMillis)
+            java.nio.file.FileVisitResult.CONTINUE
+
+          override def visitFile(
+            file: Path,
+            attrs: java.nio.file.attribute.BasicFileAttributes
+          ): java.nio.file.FileVisitResult =
+            newest = math.max(newest, attrs.lastModifiedTime().toMillis)
+            java.nio.file.FileVisitResult.CONTINUE
+
+          override def visitFileFailed(
+            file: Path,
+            e: java.io.IOException
+          ): java.nio.file.FileVisitResult = java.nio.file.FileVisitResult.CONTINUE
+      )
+      // walkFileTree 至少访问根自身；拿到此分支即说明树可读。
+      if newest == Long.MinValue then None else Some(newest)
+    catch case NonFatal(_) => None
+
+  end newestMtime
 end EvidenceTemp

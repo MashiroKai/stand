@@ -7,7 +7,7 @@ import { key } from './branding.js';
 import { deviceScopedKey } from './deviceScope.js';
 import { activeView, setActiveView, chatViews, findViewBySessionId, viewForUserAction } from './chatView.js';
 import { sendWs, onReconnect, onMessage } from './ws.js';
-import { renderUserBubble, renderSystemBubble, setBusy, renderAttachmentPreview, renderAskBubble, renderSkillBubble, cancelToolStreamRAF, refreshSendButtonState, clearAttachmentStripAnimated } from './chat.js';
+import { renderUserBubble, renderSystemBubble, setBusy, renderAttachmentPreview, renderSkillBubble, cancelToolStreamRAF, refreshSendButtonState, clearAttachmentStripAnimated } from './chat.js';
 import { selectionAskPending } from './selectionAsk.js';
 import { renderMarkdownWithMath, escapeHtml, smartScroll } from './utils.js';
 import { saveMsg } from './persistence.js';
@@ -42,10 +42,12 @@ import {
 // Sent-input history with attachments: the store records every sent message (text + attachments)
 // and rebuilds the attachments when the history keys recall an entry.
 import { recordSentInput, entryHasAttachments, restoreEntryAttachments } from './input/historyStore.js';
-import { bindComposerPaste } from './input/pasteDrop.js';
+import { bindComposerPaste, pasteLandingElement, isAskUserAnswerPaste } from './input/pasteDrop.js';
 // device-provenance 批（2026-10-23 作者令）：来源设备声明随用户消息帧上行
 // （`device` 键；网关对照 NebLink 花名册出已登记/未登记标记，只进模型面）。
 import { deviceStamp } from './deviceIdentity.js';
+// 段 1 ①：超窗只读降级守卫（状态在叶子模块 clientReadOnly.js；此处只读判定）。
+import { isClientReadOnly } from './clientReadOnly.js';
 
 // @-mention project autocomplete (mention-routing batch; mention-cn 2026-09-27):
 // '@' opens the mounted-projects popup unless the character right before it is
@@ -64,8 +66,8 @@ import { syncComposerBotChips, findBotMentionEndingAt } from './composerBotChips
 // 主体消费面 import + 原导出面转发（23 个 export 仍全部可从 input.js 取得，批次一~三同款纪律）。
 import { handleSlash, updateSlashDropdown, closeSlashDropdown, setSlashHighlight, pickSlashCommand } from './input/slashCommands.js';
 export { registerSkillCommands, handleSlash, registerCommand } from './input/slashCommands.js';
-import { cancelAskMode, cancelSkillMode, cancelCompactMode } from './input/inputModes.js';
-export { enterAskMode, cancelAskMode, enterSkillMode, cancelSkillMode, enterCompactMode, cancelCompactMode, applyInputModes } from './input/inputModes.js';
+import { cancelSkillMode, cancelCompactMode } from './input/inputModes.js';
+export { enterSkillMode, cancelSkillMode, enterCompactMode, cancelCompactMode, applyInputModes } from './input/inputModes.js';
 import { addFileAttachment, pendingAttCount, isRefOnlyFrame, syncRefOnlyGate, showAttError, joinAbsPath } from './input/attachments.js';
 export { addFileAttachment, wireAttachmentsOf, isRefOnlyFrame, syncRefOnlyGate, appendRefToActiveView, initGlobalFileDrop } from './input/attachments.js';
 // 输入行为包（2026-11-02 作者令）：键盘契约装配 + 中断帧单点（ask 与主会话共用）。
@@ -73,9 +75,9 @@ import { bindComposerKeys, requestTurnInterrupt, growComposerInput, setComposerT
 
 // ---------- 真人消息 turn 标志（2026-09-16 msunread-r2；作者裁定 ①）----------
 // 「本机派发了一条真人消息 = 本 turn 的起点」的 per-session turn 级标志。
-// 置位点 = 本文件五个**真人派发**点，与既有 `state.turnExpecting[sid] = true`
-// **同点同条件**：① `send()` skill 支 ② `send()` ask 支 ③ `send()` 普通支
-// ④ `drainMessageQueue`（排队消息真派发台）⑤ `dispatchOfflineItem`
+// 置位点 = 本文件四个**真人派发**点，与既有 `state.turnExpecting[sid] = true`
+// **同点同条件**：① `send()` skill 支 ② `send()` 普通支
+// ③ `drainMessageQueue`（排队消息真派发台）④ `dispatchOfflineItem`
 // （f1-send-queue：断线入队消息的重连补发真派发台）。
 // 为什么不复用 `turnExpecting`：后端 `sessionBusy{busy:true}`（main.js）同样置它
 // ⇒ 纯程序 turn（REST `rest-turn` / CLI）与真人 turn **不可分**（真渲染读数：两侧
@@ -284,6 +286,7 @@ function clearComposer(view) {
 //     命中该 id ⇒ 丢弃并回 `messageDuplicate` 回执（已送达场景 = 无第二次 turn、
 //     无第二个气泡）；没见过 ⇒ 正常受理（真未送达场景 = 补送不丢）。
 export function send(resendId, targetView) {
+  if (isClientReadOnly()) return; // 段 1 ①：超窗只读降级 — 发送禁用（能看不能写）
   // 同 id 重发：输入框常是空的（历史末条重放），空文本守卫要放行。
   const isResend = typeof resendId === 'string' && resendId.length > 0;
   // Capture the view at entry — activeView is a live module binding that ws.js
@@ -377,21 +380,6 @@ export function send(resendId, targetView) {
     clearComposer(v);
     return;
   }
-  // If in ask mode, send as ask question
-  if (v.stream.askMode) {
-    cancelAskMode();
-    if (!text || isBusy || !state.ws || state.ws.readyState !== WebSocket.OPEN) {
-      v.isSending = false;
-      return;
-    }
-    v.isSending = true;
-    if (v.sessionId) { state.turnExpecting[v.sessionId] = true; markRealUserTurn(v.sessionId); }
-    sendWs({ type: 'ask', question: text, sessionId: v.sessionId });
-    state.sessionAskBuffers[v.sessionId] = { question: text, answer: '' };
-    renderAskBubble(text);
-    clearComposer(v);
-    return;
-  }
   // If in compact mode, send as compact command (empty input is OK — triggers default compact)
   if (v.compactMode) {
     cancelCompactMode();
@@ -417,9 +405,8 @@ export function send(resendId, targetView) {
     clearComposer(v);
     return;
   }
-  // Allow slash commands (except /ask <question> which sends to the agent)
-  // even when the session is busy — they are UI/meta operations.
-  if (text.startsWith('/') && !text.startsWith('/ask ')) {
+  // Allow slash commands even when the session is busy — they are UI/meta operations.
+  if (text.startsWith('/')) {
     if (handleSlash(text)) {
       clearComposer(v);
       setTimeout(() => { v.isSending = false; }, 300);
@@ -580,32 +567,12 @@ export function send(resendId, targetView) {
     // 「待送达」态；重连后 flushOfflineQueue 按入队时钉死的 clientMessageId 自动
     // 补发（#569 同 id 幂等轨：服务端见过 ⇒ messageDuplicate 丢弃，没见过 ⇒ 正常
     // 受理 ⇒ 恰一次，无双发）。
-    // `/ask <q>` 不入队：ask 帧型在队列/drain 无承载（type:'ask' 帧），保持原早退
-    // （本批残余面，证据档申报）。
-    if (text.startsWith('/ask ')) {
-      console.warn('[send] ws not open — /ask not queued:', { readyState: state.ws?.readyState });
-      return;
-    }
     enqueueOfflineMessage(v, text);
     return;
   }
   v.isSending = true;
   // Mark this session as expecting a turn (prevents stray thinking bubbles after done)
   if (v.sessionId) { state.turnExpecting[v.sessionId] = true; markRealUserTurn(v.sessionId); }
-  // Intercept /ask <question> before normal slash handling
-  if (text.startsWith('/ask ')) {
-    const question = text.slice(5).trim();
-    if (question) {
-      const askId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-      sendWs({ type: 'ask', question, clientMessageId: askId, sessionId: v.sessionId });
-      if (v.sessionId) state.lastUserSendId[v.sessionId] = askId;
-      state.sessionAskBuffers[v.sessionId] = { question, answer: '' };
-      renderAskBubble(question);
-    }
-    clearComposer(v);
-    setTimeout(() => { v.isSending = false; }, 300);
-    return;
-  }
   if (handleSlash(text)) {
     clearComposer(v);
     // Debounce: keep lock briefly to prevent accidental double-trigger of slash commands
@@ -1993,7 +1960,7 @@ export function initInput(view) {
   });
 
   /** 面级键级联（原 keydown 处理器主体原样搬位；返回 true = 已消费）：
-   *  mention 弹窗 → Esc 取消 ask/skill/compact 模式 → 空输入退格删模式 →
+   *  mention 弹窗 → Esc 取消 skill/compact 模式 → 空输入退格删模式 →
    *  斜杠下拉键盘导航 → 输入历史 ↑↓ 下沉。每个分支消费即 preventDefault +
    *  true；未消费落空（交给包的 Enter 判定 / 浏览器默认）。IME 组字键永远到
    *  不了这里（包的前置短路在上游）——IME 会话既不能导航也不能选中。 */
@@ -2001,6 +1968,7 @@ export function initInput(view) {
     // @-mention popup navigation (ArrowUp/Down, Tab/Enter pick, Esc close).
     // Consumes keys only while the popup is open.
     if (handleTokenKeydown(e, view)) return true;
+    // D2: askMode 退役后，取消分支只剩 skill/compact。
     // Atomic Backspace deletion of a @bot mention block (outside IME composition).
     if (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
       const start = input.selectionStart;
@@ -2017,13 +1985,8 @@ export function initInput(view) {
         }
       }
     }
-    // Escape cancels ask/skill/compact mode
+    // Escape cancels skill/compact mode
     if (e.key === 'Escape') {
-      if (view.stream.askMode) {
-        e.preventDefault();
-        cancelAskMode();
-        return true;
-      }
       if (view.skillMode) {
         e.preventDefault();
         cancelSkillMode();
@@ -2035,13 +1998,8 @@ export function initInput(view) {
         return true;
       }
     }
-    // Backspace/Delete on empty input cancels ask/skill/compact mode (like removing a tag)
+    // Backspace/Delete on empty input cancels skill/compact mode (like removing a tag)
     if ((e.key === 'Backspace' || e.key === 'Delete') && input.value.trim() === '') {
-      if (view.stream.askMode) {
-        e.preventDefault();
-        cancelAskMode();
-        return true;
-      }
       if (view.skillMode) {
         e.preventDefault();
         cancelSkillMode();
@@ -2176,7 +2134,10 @@ export function initInput(view) {
   if (view.id === 'primary') {
     document.addEventListener('paste', (e) => {
       if (e.defaultPrevented) return;
-      if (uiBridge.isInsideAskDock?.(e.target) || (e.target instanceof Element && e.target.closest('.selection-dock, [data-ask-panel], .ask-answer-attach'))) return;
+      const landing = pasteLandingElement(e);
+      if (uiBridge.isInsideAskDock?.(landing) || uiBridge.isInsideAskDock?.(e.target)
+        || (landing instanceof Element && landing.closest('.selection-dock, [data-ask-panel]'))
+        || isAskUserAnswerPaste(e)) return;
       // A conversation shown in the main area leaves this composer hidden and inert: a paste is not meant for it, and
       // an attachment added to it would ride the next Agent message unseen.
       if (view.dom.inputBar && view.dom.inputBar.closest('[inert]')) return;
@@ -2514,17 +2475,8 @@ export function initInput(view) {
   // short-circuit); send() closes the popup up front.
   bindTokenComplete(view);
 
-  // Ask/skill indicator cancel buttons
+  // Skill/compact indicator cancel buttons
   {
-    const askCancel = document.getElementById('ask-indicator-cancel');
-    if (askCancel) {
-      askCancel.addEventListener('click', (e) => {
-        e.stopPropagation();
-        setActiveView(view);
-        cancelAskMode();
-        input.focus();
-      });
-    }
     const skillCancel = document.getElementById('skill-indicator-cancel');
     if (skillCancel) {
       skillCancel.addEventListener('click', (e) => {
@@ -2557,7 +2509,7 @@ function notifyFriendRefsSent(refs) {
     .filter(r => r && r.refType === 'friend-message' && r.source && r.source.messageId)
     .map(r => r.source.messageId);
   if (ids.length === 0) return;
-  window.dispatchEvent(new CustomEvent('fm-refs-sent', { detail: { messageIds: ids } }));
+  window.dispatchEvent(new CustomEvent(EVENTS.FM_REFS_SENT, { detail: { messageIds: ids } }));
 }
 
 // ---------- #303 internal drag: explorer file → attachment pipeline ----------

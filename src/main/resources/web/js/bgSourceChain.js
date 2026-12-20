@@ -6,7 +6,8 @@
 //     subagent 名 / node 名），不是 id 不是 type；
 //   - 主 agent 直派的 delegate 无上层链时只显示自己（不造空段）；
 //   - 根会话派发的显示 root/主 agent 名（rootName.js 单一显示名权威——Nebula 退役
-//     批口径承继，机制名不上屏）；
+//     批口径承继，机制名不上屏）；Bot/temp 会话派发的显示会话归属名（Bot 现名 /
+//     临时会话既有称呼，执行者标签跟会话批 2026-12-14）；
 //   - 设备名与 type 徽标契约不动，本链只挂在「谁开启」轴（来源 chip）上；
 //   - 名字过长走既有省略规则（chip max-width + ellipsis），悬浮 title 给全链。
 //
@@ -25,9 +26,10 @@
 // 深度护栏（≤6 级 + visited 环护栏）防脏数据死循环。叶子模块（只依赖 state /
 // delegateChainStub / rootName，无环）。
 
-import state from './state.js';
+import state, { uiBridge } from './state.js';
 import { listDelegateRows, listDelegateChildren } from './delegateChainStub.js';
-import { rootDisplayName } from './rootName.js';
+import { t } from './i18n.js';
+import { rootDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 
 /** 上溯深度护栏：来源链不是族谱——6 级足够覆盖真实嵌套，防脏 parent 链死循环。 */
 const MAX_CHAIN_DEPTH = 6;
@@ -41,7 +43,7 @@ const CHILD_SESSION_RE = /^(subagent|subtask|workflow|ephemeral|dag)-/;
 const DELEGATE_SID_RE = /^(delegate|external)-/;
 
 /** 泛名判读（bgAgents.js bgGenericName 同族最小副本）：id 形/内置 def 名不算名字。 */
-const GENERIC_NAMES = new Set(['subagent', 'nebflow', 'nebula', 'kernel', 'general', 'worker', 'step']);
+const GENERIC_NAMES = new Set(['subagent', 'stand', 'nebflow', 'nebula', 'kernel', 'general', 'worker', 'step']);
 function isGenericName(name, sid) {
   const n = String(name || '').trim();
   if (!n) return true;
@@ -189,8 +191,9 @@ export function upperChainOf(sid, bucketSid) {
  *   - 子代理族会话（subagent-/subtask-/workflow-/dag-…）→ 自段 = G3/live 行名，
  *     上层 = 上溯（此前这类行误显 root 名——本链顺修归属）。
  *   - origin=device（设备通道任务）→ []（「跑在哪」轴由设备 chip 承载，本链不掺）。
- *   - 其余（根会话自开）→ [rootDisplayName()]（单段——既有显示不变，Nebula 退役
- *     批的显示名权威照旧）。
+ *   - 其余（自开：根 / Bot / temp 会话）→ [bgOpenerSessionName(sessionId)]（单段，
+ *     执行者标签跟会话批：Bot 现名 / temp 既有称呼 / 根显示名，解析不出回落
+ *     rootDisplayName——Nebula 退役批的显示名权威照旧）。
  *
  * @param {{ownerName?: string, sessionId?: string, origin?: string, originLabel?: string}} task
  * @param {string} [bucketSid] 行所在桶键（activeView.sessionId——delegate 作用域父判据）
@@ -223,8 +226,50 @@ export function chainForTask(task, bucketSid) {
     const upper = upperChainOf(sid, bucketSid);
     return self ? [...upper, self] : upper; // 自名缺席 = 链不完整宁缺（禁 id 上屏）
   }
-  // 根会话自开（origin=nebula / 旧后端无 origin）——单段显示名，链不上溯。
-  return [rootDisplayName()];
+  // 自开任务（origin=nebula / 旧后端无 origin；含 Bot / temp 会话发起）——单段
+  // 显示名，链不上溯。执行者标签跟会话批（作者令 2026-12-14）：名字读开启会话的
+  // 身份（bgOpenerSessionName——Bot 现名 / temp 既有称呼），不再一律读全局根名；
+  // 根会话与解析不出回落 rootDisplayName（Nebula 退役批显示名权威口径不变）。
+  return [bgOpenerSessionName(sid) || rootDisplayName()];
+}
+
+/**
+ * 后台任务**开启会话**的执行者显示名（执行者标签跟会话批 · 作者令 2026-12-14
+ * 「temp会话调用后台任务会出现spider…没有跟着你的botname走」）。此前 Bot/temp
+ * 会话发起的任务一律读全局根名（rootDisplayName——本 home 落盘值 = Spider），
+ * 不跟会话所属 Bot 走；本读点按开启会话的身份解析：
+ *
+ *   · Bot 会话（清单行 `sessionKind === 'bot'` / `botId`）→ 所属 Bot 现名——活读
+ *     cached Bot 清单（uiBridge.getBotForSession / getBotById，botMode 同源，
+ *     Bot 改名后新渲染即跟），清单缺席回落会话行名（行名 = Bot 名，_index 落盘
+ *     同源；askPending.botDisplayNameForSession 同款双腿）；机制键不算名字。
+ *   · temp 会话（`sessionKind === 'temp'`）→ 挂靠 Bot（botId 在场）显示该 Bot
+ *     现名；无挂靠 → 产品既有称呼（`usage.agentLabel.temp` = 临时会话 /
+ *     Temporary session——用量面板对临时会话的既定执行者词，零新文案）。
+ *   · 根会话 / 旧会话（无 sessionKind）/ 解析不出 → ''（调用方回落
+ *     rootDisplayName——Nebula 退役批显示名权威，口径逐字不变）。
+ *
+ * 纯显示层叶子读点（只依赖 state / uiBridge 桥 / i18n / rootName，无环）；
+ * 后端 originLabel 的机制名照旧不上屏。纯读取、绝不抛。
+ */
+export function bgOpenerSessionName(sid) {
+  const k = stripTeam(String(sid || ''));
+  if (!k) return '';
+  const rows = Array.isArray(state.sessions) ? state.sessions : [];
+  const meta = rows.find((s) => s && s.id === k) || null;
+  // Bot 清单活读（改名即跟的第一源）：Bot 会话按 sessionId 命中；挂靠 botId 的
+  // temp 行按 id 命中（getBotById——与 getBotForSession 同源的桥面单点）。
+  const bot = (typeof uiBridge.getBotForSession === 'function' ? uiBridge.getBotForSession(k) : null)
+    || (meta && meta.botId && typeof uiBridge.getBotById === 'function'
+      ? uiBridge.getBotById(String(meta.botId)) : null);
+  if (bot && typeof bot.name === 'string' && bot.name.trim()) return bot.name.trim();
+  if (meta && (meta.sessionKind === 'bot' || meta.botId)) {
+    // Bot 清单缺席（旧帧/加载中）→ 会话行名兜底（= Bot 名落盘面）。
+    const n = String(meta.name || '').trim();
+    return (n && n !== ROOT_AGENT_KEY) ? n : '';
+  }
+  if (meta && meta.sessionKind === 'temp') return t('usage.agentLabel.temp');
+  return '';
 }
 
 /** 链段 → 徽标文案（「上层 · 下层」分隔式——与现有徽标分隔风格一致）。 */

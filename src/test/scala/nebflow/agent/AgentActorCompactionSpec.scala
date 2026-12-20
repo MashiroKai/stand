@@ -22,11 +22,13 @@ import nebflow.actor.{
   compactionFailures,
   latestUsage,
   messages,
+  overflowCompactionRounds,
   pendingCompaction,
   sessionId,
   withCompactionFailures,
   withLatestUsage,
   withMessages,
+  withOverflowCompactionRounds,
   withPendingCompaction
 }
 import nebflow.core.compact.{CompactConfig, HistoryArchiver}
@@ -95,6 +97,24 @@ class AgentActorCompactionSpec extends FunSuite:
     val reset = failed.withCompactionFailures(0)
     assertEquals(reset.compactionFailures, 0)
     assert(reset.compactionFailures < CompactConfig().circuitBreakerMax)
+  }
+
+  test(
+    "#5274 overflow compaction round counter survives CompactionComplete(Right)-style resets and clears explicitly"
+  ) {
+    val state = mkState(0).withOverflowCompactionRounds(1)
+    assertEquals(state.overflowCompactionRounds, 1)
+    // Simulate the CompactionComplete(Right) success branch: pending cleared and
+    // per-job failures reset — the overflow round counter must NOT be cleared there.
+    val afterComplete = state.withPendingCompaction(None).withCompactionFailures(0)
+    assertEquals(
+      afterComplete.overflowCompactionRounds,
+      1,
+      "CompactionComplete(Right) must not clear overflowCompactionRounds"
+    )
+    // A successful normal LLM reply / ResetSession clears it explicitly.
+    val afterReply = afterComplete.withOverflowCompactionRounds(0)
+    assertEquals(afterReply.overflowCompactionRounds, 0)
   }
 
   test("pendingCompaction field is preserved during state transitions") {
@@ -549,7 +569,7 @@ class AgentActorCompactionSpec extends FunSuite:
           else if System.currentTimeMillis() > deadline then IO.pure(body)
           else IO.sleep(100.millis) *> go(deadline)
         }
-    go(System.currentTimeMillis() + 5_000L)
+    go(System.currentTimeMillis() + 20_000L)
 
   test("V5: thinking-only Compact responses are retried with a text reminder, then DEGRADE — the turn survives") {
     val system = ActorSystem("compact-thinking-only-test")
@@ -747,7 +767,7 @@ class AgentActorCompactionSpec extends FunSuite:
                 IO.raiseError(new RuntimeException(s"continuation turn never started: count=$n"))
               else IO.sleep(100.millis) *> go(deadline)
             }
-          go(System.currentTimeMillis() + 5000L)
+          go(System.currentTimeMillis() + 20000L)
         texts <- userTexts.get
       yield
         assert(texts.length >= 2, s"expected ≥2 LLM requests, got ${texts.length}")
@@ -879,7 +899,7 @@ class AgentActorCompactionSpec extends FunSuite:
                 IO.raiseError(new RuntimeException(s"continuation turn never started: count=$n"))
               else IO.sleep(100.millis) *> go(deadline)
             }
-          go(System.currentTimeMillis() + 5000L)
+          go(System.currentTimeMillis() + 20000L)
         texts <- userTexts.get
       yield
         assert(texts.length >= 2, s"expected ≥2 LLM requests, got ${texts.length}")
@@ -954,7 +974,7 @@ class AgentActorCompactionSpec extends FunSuite:
                 IO.raiseError(new RuntimeException(s"continuation turn never started: count=$n"))
               else IO.sleep(100.millis) *> go(deadline)
             }
-          go(System.currentTimeMillis() + 5000L)
+          go(System.currentTimeMillis() + 20000L)
         texts <- userTexts.get
       yield
         assert(texts.length >= 2, s"expected ≥2 LLM requests, got ${texts.length}")

@@ -4,7 +4,7 @@ import cats.effect.*
 import cats.effect.std.Mutex
 import cats.syntax.all.*
 import nebflow.core.util.ProcessTree
-import nebflow.shared.{Defaults, NebflowLogger}
+import nebflow.shared.{Defaults, NebflowLogger, SecretKeys}
 
 import java.io.File
 import java.lang.Process
@@ -271,8 +271,6 @@ final class ShellSession private (
    */
   val instanceId: String = java.util.UUID.randomUUID().toString.take(8)
 
-  def getCurrentDir: IO[String] = currentDir.get
-
   private[tools] def touch: IO[Unit] =
     Clock[IO].realTime.map(_.toMillis).flatMap(lastAccessed.set)
 
@@ -306,6 +304,18 @@ final class ShellSession private (
   /** Cancel the cleanup fiber to prevent leaks when the session is evicted. */
   private[tools] def cancelCleanupFiber(): IO[Unit] =
     cleanupFiber.cancel.handleErrorWith(_ => IO.unit)
+
+  /**
+   * 2026-12-17（Grep 卡死修复批）：把非 Bash 辅助子进程（如 RgHelper 起的 rg）
+   * 登记进本会话的活动表——restart/Stop 的 killSessionProcesses 直接杀进程树，
+   * 不依赖 IO 取消是否能打断阻塞读。返回注销动作（bracket release 调）。
+   */
+  private[tools] def registerAuxiliaryProcess(proc: Process): IO[IO[Unit]] =
+    activeProcesses.update(_ + proc).as(activeProcesses.update(_ - proc))
+
+  /** 测试观测面：当前登记在本会话活动表里的进程 pid（等辅助进程登记落定用；生产无调用方）。 */
+  private[tools] def activeProcessIds: IO[Set[Long]] =
+    activeProcesses.get.map(_.map(_.pid))
 
   private def checkAlive: IO[Unit] =
     isAlive.get.flatMap {
@@ -670,18 +680,6 @@ final class ShellSession private (
           }
       }
 
-  /** List background jobs with completion status */
-  def listBackgroundJobs(): IO[List[(String, Boolean, String)]] =
-    lifecycleMutex.lock.surround {
-      for
-        _ <- checkAlive *> touch
-        jobs <- backgroundJobs.get
-        res <- jobs.toList.traverse { case (id, job) =>
-          job.isComplete.map((id, _, job.command))
-        }
-      yield res
-    }
-
   /**
    * Cancel a background job by its ID.
    * Kills the underlying process (if still alive), cancels all fibers, and removes the job.
@@ -915,6 +913,20 @@ final class ShellSession private (
   private[tools] val SleepCommandRe = """\bsleep\s+\d+""".r
 
   /**
+   * 末尾是 `| tail`（含 `| tail -n N` / `| tail N`）的命令。tail 会把输入缓冲
+   * 到 EOF 才输出，期间 stdout 行数零增长。
+   *
+   * BashTool 只对「整条命令是单一管道」剥掉 tail 并在 Java 侧截尾（见 BashTool
+   * `extractTailTruncation`）；多语句命令保留原管道 ⇒ 这里命中即「末尾是
+   * `| tail` 且未被剥尾」：停滞类检测（前台 no-progress / 后台 B1/B2 / 活动桥）
+   * 不得把「输出行数长时间不增长」判成停滞。
+   */
+  private[tools] val TrailingTailPipeRe = """\|\s*tail(?:\s+[^\n]*)?\s*$""".r
+
+  private[tools] def isTrailingTailPipe(command: String): Boolean =
+    command != null && TrailingTailPipeRe.findFirstMatchIn(command).isDefined
+
+  /**
    * Foreground no-progress ceiling. A foreground command
    * that makes NO progress — no new output AND no CPU progress within a
    * single sample window (see Defaults.ForegroundCpuProgressNanos) — for this
@@ -934,7 +946,7 @@ final class ShellSession private (
   private def ForegroundSampleInterval: FiniteDuration = Defaults.ForegroundSampleIntervalMs.millis
   private def ForegroundNoProgressTimeout: FiniteDuration = Defaults.ForegroundNoProgressTimeoutMs.millis
 
-  private val shellLogger = NebflowLogger.forName("nebflow.shell")
+  private val shellLogger = NebflowLogger.forName("stand.shell")
 
   /**
    * Minimum CPU delta (nanos) during sampling to consider a process "active".
@@ -1141,9 +1153,10 @@ final class ShellSession private (
       // 的带——①「前 30s 零输出 ∧ CPU 率 ∈ (0.333, 5] ms/s」；② `persistent=true`
       // 服务型（B1/B2 整条跳过，M3 是其现读唯一杀器）。二者均为已知情接受项。
       //
-      // Sleep-like commands are excluded — they legitimately produce no
-      // output while their timer runs.
-      val isSleepLike = SleepCommandRe.findFirstIn(command).isDefined
+      // Sleep-like commands and un-stripped trailing `| tail` pipelines are
+      // excluded — they legitimately produce no output while waiting.
+      val isSleepLike =
+        SleepCommandRe.findFirstIn(command).isDefined || isTrailingTailPipe(command)
 
       // Set when WE killed the tree (vs. natural exit) so the result carries the
       // informative TimeoutException instead of a bare exit code.
@@ -1298,7 +1311,7 @@ final class ShellSession private (
                 .flatten
                 .handleErrorWith(e =>
                   // 死日志修复：回调失败路径原为 IO.delay(warn(...)) —— 静默无日志。
-                  NebflowLogger.forName("nebflow.shell").warn(s"Background job callback failed: ${e.getMessage}")
+                  NebflowLogger.forName("stand.shell").warn(s"Background job callback failed: ${e.getMessage}")
                 )
             }
         case _ =>
@@ -1308,7 +1321,7 @@ final class ShellSession private (
                 .flatten
                 .handleErrorWith(e =>
                   // 死日志修复：同上（结果回调失败路径）。
-                  NebflowLogger.forName("nebflow.shell").warn(s"Background job callback failed: ${e.getMessage}")
+                  NebflowLogger.forName("stand.shell").warn(s"Background job callback failed: ${e.getMessage}")
                 )
             }
       }
@@ -1408,7 +1421,7 @@ final class ShellSession private (
                     IO.delay(cb(existing))
                       .flatten
                       .handleErrorWith(e =>
-                        NebflowLogger.forName("nebflow.shell").warn(s"Background job callback failed: ${e.getMessage}")
+                        NebflowLogger.forName("stand.shell").warn(s"Background job callback failed: ${e.getMessage}")
                       )
                   }
               case _ =>
@@ -1417,7 +1430,7 @@ final class ShellSession private (
                     IO.delay(cb(result))
                       .flatten
                       .handleErrorWith(e =>
-                        NebflowLogger.forName("nebflow.shell").warn(s"Background job callback failed: ${e.getMessage}")
+                        NebflowLogger.forName("stand.shell").warn(s"Background job callback failed: ${e.getMessage}")
                       )
                   }
             }
@@ -1513,7 +1526,7 @@ final class ShellSession private (
       lines <= lastLines && (cpu - lastCpu) < CpuActiveThresholdNanos
 
     def killWith(message: String, loggerMsg: String): IO[Unit] =
-      val logger = NebflowLogger.forName("nebflow.shell")
+      val logger = NebflowLogger.forName("stand.shell")
       logger.warn(loggerMsg) *>
         ProcessTree.killProcessTree(health.processRef.get()) *>
         deferred
@@ -1534,7 +1547,11 @@ final class ShellSession private (
               IO.unit
             else
               // Process still alive — B1/B2 checks
-              val isSleepLike = SleepCommandRe.findFirstIn(command).isDefined
+              // Sleep-like commands and un-stripped trailing `| tail` pipelines
+              // (tail buffers until EOF ⇒ zero line growth is not a stall) are
+              // exempt from B1 idle and B2 stall-kill judgments.
+              val isSleepLike =
+                SleepCommandRe.findFirstIn(command).isDefined || isTrailingTailPipe(command)
               val now = System.currentTimeMillis()
               val idleMs = now - health.lastActivityMs.get()
               val runningMs = now - health.startedAtMs.get()
@@ -1573,8 +1590,10 @@ final class ShellSession private (
                     // 之外再无其它出口守卫。（`slowNotified` 已置位 ⇒ 不再重复提醒。）
                     loop(lines, cpu, stuckStartMs)
                 else loop(lines, cpu, stuckStartMs)
-              else if hardTimeoutHit && !progress then
+              else if hardTimeoutHit && !progress && !isTrailingTailPipe(command) then
                 // B2：硬超时后停滞观察——零输出零 CPU 连续 ≥ stuckWindowSec 才杀
+                // （只豁免未剥尾的尾部 `| tail` 命令：tail 缓冲期零行增长不是停滞；
+                //   `sleep` 的既有语义保持不变——硬超时后仍会被 B2 杀。）
                 if stuckStartMs == 0L then loop(lines, cpu, now)
                 else if now - stuckStartMs >= stuckWindowMs then
                   if health.deadNotified.compareAndSet(false, true) then
@@ -1810,11 +1829,53 @@ end ShellSession
 
 object ShellSession:
 
+  /** One-shot shell launch spec shared by the Bash tool and conditional probes. */
+  final case class ShellLaunch(
+    executable: String,
+    args: List[String],
+    env: Map[String, String],
+    feedStdin: Boolean
+  )
+
+  private val isWindowsPlatform: Boolean =
+    sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+
+  private val windowsBashCandidates: List[String] =
+    val progFiles = sys.env.getOrElse("ProgramFiles", "C:\\Program Files")
+    val progFilesX86 = sys.env.getOrElse("ProgramFiles(x86)", "C:\\Program Files (x86)")
+    val localAppData = sys.env.getOrElse("LOCALAPPDATA", "")
+    nebflow.core.InstallLayout.bundledBash.toList ++
+      List(
+        s"$progFiles\\Git\\bin\\bash.exe",
+        s"$progFilesX86\\Git\\bin\\bash.exe"
+      ) ++ (if localAppData.nonEmpty then List(s"$localAppData\\Programs\\Git\\bin\\bash.exe") else Nil)
+
+  /**
+   * Build the exact shell invocation used by BashTool: on Windows the resolved
+   * Git Bash path with the command fed through stdin, on POSIX `bash -c`.
+   * Returns Left when Windows has no resolvable Git Bash (startup failure, not Unmet).
+   */
+  def shellLaunch(command: String): Either[String, ShellLaunch] =
+    if !isWindowsPlatform then Right(ShellLaunch(resolvedBashPath, List("-c", command), Map.empty, feedStdin = false))
+    else
+      windowsBashCandidates.find(p => new File(p).exists()) match
+        case Some(path) =>
+          val bundled = nebflow.core.InstallLayout.bundledBash.contains(path)
+          val baseArgs = if bundled then List("-l", "-s") else List("-s")
+          val baseEnv = Map("PYTHONUTF8" -> "1", "PYTHONIOENCODING" -> "utf-8")
+          val env = if bundled then baseEnv + ("MSYSTEM" -> "MINGW64") else baseEnv
+          Right(ShellLaunch(path, baseArgs, env, feedStdin = true))
+        case None =>
+          Left(
+            "Git Bash not found. Install Git for Windows or re-run the Stand installer " +
+              "(no candidate in bundled MinGit / Program Files / LOCALAPPDATA)."
+          )
+
   /**
    * 任务图观测腿 logger（[bg-job-graph] 结构化行统一出口）——death-watch 误报
    * 修复批 ④：companion 级（类体与清理 fiber 两腿共用）。
    */
-  private val jobGraphLog = NebflowLogger.forName("nebflow.shell")
+  private val jobGraphLog = NebflowLogger.forName("stand.shell")
 
   /**
    * cwd 判定触发点符号（T2）：错误文本逐字引用，验红 / 日志排障按此串 grep。
@@ -1892,19 +1953,8 @@ object ShellSession:
    * tested with the release, and zero external dependency.
    */
   lazy val resolvedBashPath: String =
-    val isWindows = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
-    if !isWindows then "bash"
-    else
-      val progFiles = sys.env.getOrElse("ProgramFiles", "C:\\Program Files")
-      val progFilesX86 = sys.env.getOrElse("ProgramFiles(x86)", "C:\\Program Files (x86)")
-      val localAppData = sys.env.getOrElse("LOCALAPPDATA", "")
-      val candidates =
-        nebflow.core.InstallLayout.bundledBash.toList ++
-          List(
-            s"$progFiles\\Git\\bin\\bash.exe",
-            s"$progFilesX86\\Git\\bin\\bash.exe"
-          ) ++ (if localAppData.nonEmpty then List(s"$localAppData\\Programs\\Git\\bin\\bash.exe") else Nil)
-      candidates.find(p => new File(p).exists()).getOrElse("bash")
+    if !isWindowsPlatform then "bash"
+    else windowsBashCandidates.find(p => new File(p).exists()).getOrElse("bash")
 
   /**
    * True when resolvedBashPath picked the bundled MinGit copy — that one is
@@ -1941,7 +1991,7 @@ object ShellSession:
   ): IO[ShellSession] =
     def replace(old: ShellSession): IO[ShellSession] =
       NebflowLogger
-        .forName("nebflow.shell")
+        .forName("stand.shell")
         .info(s"[bg-ownership] replacing session '$sessionId' (stale or dead) — killing its process trees") *>
         old.cancelCleanupFiber() *> old.kill() *> sessions.update(_ - sessionId) *>
         ShellSession.create(sessionId, initialDir, sandbox, secretEnv).flatMap { newS =>
@@ -1964,7 +2014,7 @@ object ShellSession:
               s.hasLiveBackgroundWork.flatMap {
                 case true =>
                   NebflowLogger
-                    .forName("nebflow.shell")
+                    .forName("stand.shell")
                     .info(
                       s"[bg-ownership] session '$sessionId' hit the 30min idle TTL but owns live " +
                         "background work — renewed in place (idle != dead, #1193)"
@@ -2011,6 +2061,21 @@ object ShellSession:
           case Some(s) => s.isDead.map(dead => if dead then None else Some(s))
           case None => IO.pure(None)
       }
+
+  /**
+   * 2026-12-17（Grep 卡死修复批）：登记非 Bash 辅助进程（rg 等）进已存在的会话
+   * 活动表。不创建会话（纯搜索不应凭空造 ShellSession）；会话不存在时返回 no-op
+   * 注销动作——取消仍由调用方 fiber 取消钩子杀进程树兜底。
+   */
+  private[tools] def registerAuxiliaryProcess(sessionId: Option[String], proc: Process): IO[IO[Unit]] =
+    sessionId.map(_.trim).filter(_.nonEmpty) match
+      case None => IO.pure(IO.unit)
+      case Some(sid) =>
+        sessions.get.flatMap { m =>
+          m.get(sid) match
+            case Some(s) => s.registerAuxiliaryProcess(proc)
+            case None => IO.pure(IO.unit)
+        }
 
   /**
    * 机制 E：restart/Stop 联动——杀该 session 全部 OS 进程树（前台进程 +
@@ -2128,16 +2193,17 @@ end ShellSession
  * **不**接入 store，避免同一输出双写双账。
  *
  * 目录取舍：溢写落 OS tmp 而非 dataRoot——文件是「本命令上下文的延伸」，进程级
- * 生命期，无跨命令价值。🔴 清理口径（修正）：OS tmp 对这些文件**没有任何保证的
- * TTL/自清**（macOS/Linux 的 tmp 清理策略随版本/配置/挂载而异，不可依赖）——文件
- * 由读取面单命令生命期覆盖；崩溃/中断残留**无引擎回收**，只受常规临时区卫生处
- * 置（这是已登记的边界，不是「OS 会自清」的假设）。
+ * 生命期，无跨命令价值。清理口径（Bash 溢写治理批 · 作者拍板 2026-12-14）：文件
+ * 由读取面单命令生命期覆盖 + `nebflow.shared.TempNamespaceSweep` 补 7 天 TTL 自动
+ * 清扫（启动一次 + 每 24 小时，只扫 `stand-bash-` 前缀，mtime 早于 7 天的回收）——
+ * 崩溃 / 中断残留不再「无引擎回收」，回执路径在 7 天内可事后 Read。
  */
 private[tools] object OutputSpill:
 
   /**
-   * 溢写目录单点（`java.io.tmpdir`）。无清理任务——文件为单命令生命期；崩溃残
-   * 留无引擎回收、亦无 OS TTL 保证（见上方清理口径）。
+   * 溢写目录单点（`java.io.tmpdir`）。7 天 TTL 清扫由 `nebflow.shared.TempNamespaceSweep`
+   * 负责（启动一次 + 每 24 小时，严格只扫 `stand-bash-` 前缀，不碰外来文件）；
+   * 文件为单命令生命期 + 7 天兜底窗口（回执路径 7 天内可事后 Read）。
    */
   def defaultDir: os.Path = os.Path(java.nio.file.Paths.get(sys.props.getOrElse("java.io.tmpdir", "/tmp")))
 
@@ -2154,6 +2220,10 @@ private[tools] object OutputSpill:
  *
  * 失败容忍：溢写不可写（磁盘满 / 权限）→ 标 `spillFailed`，退化为「尾窗 +
  * 明示丢弃注记」，**绝不向上抛异常**（命令本身的成败不能被输出采集拖垮）。
+ *
+ * 脱敏（Bash 溢写治理批 · 作者拍板 2026-12-14）：[[append]] 入口单点过
+ * `SecretKeys.redactText`——尾窗与溢写镜像同源消费已脱敏文本（Q1 拍板：进上下文
+ * 的尾窗同样脱敏，密钥既不落盘也不进上下文）。
  */
 private[tools] final class OutputTailWindow(
   tailKeepLines: Int,
@@ -2175,20 +2245,22 @@ private[tools] final class OutputTailWindow(
   def bytes: Long = lock.synchronized(totalBytes)
   def lines: Long = lock.synchronized(totalLines)
 
-  /** 溢写文件路径（未溢出 / 写失败时为 None）。 */
-  def overflowPath: Option[String] = lock.synchronized(Option(spillPath).map(_.toString))
-
   /** 已溢出（= 需要回执标注；含溢写失败——同样要标注「全文拿不到」）。 */
   def overflowed: Boolean = lock.synchronized(spillPath != null)
 
   def append(line: String): Unit = lock.synchronized {
-    val len = line.getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 1 // +\n
+    // B·全链路脱敏 + Q1 尾窗同步脱敏（作者拍板 2026-12-14）单点：进容器的每一行先过
+    // SecretKeys.redactText——尾窗（result() 直进模型上下文）与溢写镜像（盘面）消费
+    // 同一份已脱敏文本，密钥既不进上下文也不落盘。逐行口径与三处写盘点一致；脱敏幂
+    // 等；非敏感行逐字节原样（SecretKeys 文本腿的「不误伤」判据，普通输出零变化）。
+    val safe = SecretKeys.redactText(line)
+    val len = safe.getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 1 // +\n
     totalBytes += len
     totalLines += 1
     // 溢出判据：累计输出已越过尾窗预算 ⇒ 从此行起整流镜像（含头段——writer 落
     // 地时先回放已读的尾窗行，保证盘上是**完整**输出、从第一行起）。
-    if totalBytes > tailKeepBytes || totalLines > tailKeepLines then spill(line)
-    tail.addLast(line)
+    if totalBytes > tailKeepBytes || totalLines > tailKeepLines then spill(safe)
+    tail.addLast(safe)
     tailLines += 1
     tailBytes += len
     // 尾窗裁剪：行数与字节双上限，行粒度回退（至少留一行——单行超限也保它）

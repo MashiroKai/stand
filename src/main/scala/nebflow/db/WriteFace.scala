@@ -37,7 +37,7 @@ import scala.jdk.CollectionConverters.*
  */
 object WriteFace:
 
-  private val log = LoggerFactory.getLogger("nebflow.db")
+  private val log = LoggerFactory.getLogger("stand.db")
 
   /** D-4 fsync 档位（参数化；工作默认 = 事实面每条 fsync，渲染/ui 面可批量）。 */
   enum FsyncTier:
@@ -46,13 +46,6 @@ object WriteFace:
 
     /** 渲染/ui 面：批量（rotate / close / 显式 flush 时 force）——ack 先于落盘，崩窗丢批可接受。 */
     case Batched
-
-  object FsyncTier:
-
-    /** D-4 工作默认的分派单点：`ui` 渲染面批量，其余（事实面）每条。 */
-    def defaultFor(stream: String): FsyncTier = stream match
-      case "ui" => Batched
-      case _ => PerRecord
 
   // ── 测试专用崩溃注入（V1：rename 前后各相位边界的撕裂窗注入）────────────────
   /** 五步序的相位边界。hook 在该点抛 [[SimulatedCrash]] = 进程死在该相位（tmp 不清——真崩溃也清不了）。 */

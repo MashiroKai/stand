@@ -101,8 +101,9 @@ class BotDefaultSlotMigrationSpec extends FunSuite:
       Some("legacy/model")
     )
     assertEquals(
-      slot("model").flatMap(_.hcursor.downField("fallbacks").as[List[String]].toOption),
-      Some(List("legacy/fallback"))
+      slot("model").flatMap(_.hcursor.downField("fallbacks").focus),
+      None,
+      "retired fallbacks key must not be migrated into the slot"
     )
     ModelFieldNames.foreach(f => assert(!slot.contains(f) || f == "model", s"slot carries no '$f' remnant"))
 

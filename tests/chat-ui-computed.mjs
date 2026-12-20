@@ -20,10 +20,11 @@ try {
         await page.evaluate(async () => {
           const { bubbleEl } = await import('/js/messages.js');
           const { buildFmComposer } = await import('/js/messages/fmComposer.js');
-          const host = document.querySelector('#chat');
           const flow = document.createElement('div'); flow.className = 'fm-flow';
           flow.append(bubbleEl({ id: 'fixture', body: 'Synthetic message.', ours: true, createdAt: 1760000000000 }, { id: 'fixture', kind: 'direct', friend: { userId: 'peer' } }));
-          host.append(flow, buildFmComposer({ canAttach: true, onSend() {}, onFiles() {} }).bar);
+          // Keep the fixture outside #chat: .fm-msg shares .row, so inside #chat it would
+          // match #chat .row:last-child rules intended for the real conversation tail.
+          document.body.append(flow, buildFmComposer({ canAttach: true, onSend() {}, onFiles() {} }).bar);
         });
         const label = `${device}/${theme}`;
         const compare = async (name, left, right, properties, pseudo = null) => {

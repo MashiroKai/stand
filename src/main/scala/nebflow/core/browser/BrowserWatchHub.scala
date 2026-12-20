@@ -34,7 +34,9 @@ private[nebflow] final class BrowserWatchHub:
     val stream: BrowserScreencast = new BrowserScreencast(
       (method, params) => wire.send(method, params),
       () => failAll(),
-      (data, metadata) => fanOut(data, metadata)
+      (data, metadata) => fanOut(data, metadata),
+      // cu-align-1（2026-12-14）：围观泵隔帧抽取（everyNthFrame=2，降 CDP→引擎流量）。
+      everyNthFrame = 2
     )
     @volatile var pageUnsub: () => Unit = () => ()
     @volatile var dead: Boolean = false
@@ -68,11 +70,27 @@ private[nebflow] final class BrowserWatchHub:
     /**
      * 泵帧扇出入口（CDP listener 线程内联；只做内存写）。帧字符串与
      * `BrowserScreencast.take()` 的产出同型：`{"data":…,"metadata":…}`。
+     * cu-align-1（2026-12-14）：帧哈希（FNV-1a 64 over data）同帧跳过扇出——
+     * Ack 语义不受影响（`BrowserScreencast.drain` 独立照回，跳帧绝不能落成
+     * 不 Ack，否则 CDP 整条流卡死；设计稿 §6 R5）。
      */
+    private var lastFrameHash: Option[Long] = None
+
+    private def fnv1a64(s: String): Long =
+      var h = 0xcbf29ce484222325L
+      var i = 0
+      while i < s.length do
+        h = (h ^ s.charAt(i).toLong) * 0x100000001b3L
+        i += 1
+      h
+
     private def fanOut(data: String, metadata: Json): Unit =
-      val frame = Json.obj("data" -> data.asJson, "metadata" -> metadata).noSpaces
-      val snapshot = synchronized(subs.values.toList)
-      snapshot.foreach(_.push(frame))
+      val h = fnv1a64(data)
+      if lastFrameHash.forall(_ != h) then
+        lastFrameHash = Some(h)
+        val frame = Json.obj("data" -> data.asJson, "metadata" -> metadata).noSpaces
+        val snapshot = synchronized(subs.values.toList)
+        snapshot.foreach(_.push(frame))
 
     /**
      * 泵失败（终态）：在场订户全部标记失败。由 `BrowserScreencast.onFailure`

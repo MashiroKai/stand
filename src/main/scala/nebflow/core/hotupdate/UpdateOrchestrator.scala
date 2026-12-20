@@ -1,10 +1,10 @@
 package nebflow.core.hotupdate
 
-import cats.effect.{IO, Ref}
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.core.hotrestart.{HotRestart, RestartMode}
+import nebflow.core.hotrestart.{GracefulRestart, HotRestart, InstallPhase, Intent, RestartMode}
 import nebflow.shared.NebflowLogger
 
 import java.util.concurrent.atomic.AtomicReference
@@ -69,7 +69,7 @@ class UpdateOrchestrator(
   latestVersionForChannel: Option[UpdateChannel => IO[Option[String]]] = None
 ):
 
-  private val logger = NebflowLogger.forName("nebflow.hotupdate")
+  private val logger = NebflowLogger.forName("stand.hotupdate")
 
   /**
    * 进程内占位 + 幂等键锚点（复用 #2 的占位语义）。
@@ -236,12 +236,11 @@ class UpdateOrchestrator(
               abort(run, UpdateReason.InstallFailed, s"install failed: $err", latest, onProgress)
           case Right(ok) =>
             // 既有完成帧（向后兼容）：成功分支（安装动作本体 #26 的文案）
-            onInstallOutcome(Right(ok)) *> runRestartPhase(run, req, latest, onProgress)
+            onInstallOutcome(Right(ok)) *> runRestartPhase(run, latest, onProgress)
         }
 
   private def runRestartPhase(
     run: ActiveUpdate,
-    req: UpdateRequest,
     latest: Option[String],
     onProgress: Json => IO[Unit]
   ): IO[Unit] =
@@ -263,35 +262,61 @@ class UpdateOrchestrator(
             onProgress
           )
         case Some(hr) =>
-          // G0 收口（批 2）：走**窄入口**（`requestRestartAwaitingHandover`）——它在
-          // 「四档健康自检通过且已触发优雅让渡」时才回 Right；中止（含自检失败）回
-          // 类型化失败。⇒ 本件不再把「交接已受理」当「已完成」（批 1 verify §11② 的
-          // 残余可见性：显示已完成而实际未起）。既有 WS 重启命令走 `requestRestart`，
-          // 语义零变；相位仍只有 `step` 一个改动点（帧契约逐字不变）。
-          hr.requestRestartAwaitingHandover(source = s"update:${run.source.wire}", mode = req.mode).flatMap {
-            case Left(err) =>
-              val reason = err.kind match
-                case HotRestart.FailureKind.HealthCheckFailed => UpdateReason.HealthCheckFailed
-                case _ => UpdateReason.RestartRefused
-              abort(run, reason, s"restart phase aborted [${err.kind.wire}]: ${err.reason}", latest, onProgress)
-            case Right(()) =>
-              // 恢复相位零新增：后继进程自己走既有开机链（崩溃恢复 #16 + 开机重入 #18）。
-              // 完成判定 = 健康自检已通过且交接已触发（旧进程即将优雅退出）。
-              step(
-                run,
-                UpdatePhase.Recovering,
-                "handover triggered after the new version passed the four-tier health self-check — the successor process runs the existing boot chain (crash recovery + dispatcher wake); zero new recovery machinery",
-                latest,
-                onProgress = onProgress
-              ) *>
-                step(
-                  run,
-                  UpdatePhase.Completed,
-                  s"update completed: package on disk, the new version passed the health self-check and the handover is running (version ${latest.getOrElse("unknown")})",
-                  latest,
-                  Some(1.0),
-                  onProgress = onProgress
-                )
+          // graceful-restart-resume B1：重启腿改走**统一门**（`GracefulRestart.request`），
+          // 模式由 `Intent.Update` 派生（本件不再选模式、不自带等待时长）。回执是同步的
+          // ——受理即回 `RestartReceipt`；需要观测交接仍用同一个 outcome 信号：门把调用方
+          // 的信号接到在途那一次上（GRR-SCN-002），故「交接已受理」仍不会被当成「已完成」
+          // （批 1 verify §11② 的残余可见性收口保持）。相位仍只有 `step` 一个改动点。
+          val restartIntent = Intent.Update(
+            runId = run.key,
+            targetVersion = latest,
+            installPhase = InstallPhase.AfterHandover
+          )
+          Deferred[IO, Either[HotRestart.HandoverFailure, Unit]].flatMap { signal =>
+            GracefulRestart.request(hr, restartIntent, Some(signal)).flatMap {
+              case Left(err) =>
+                val reason = err.kind match
+                  case HotRestart.FailureKind.HealthCheckFailed => UpdateReason.HealthCheckFailed
+                  case _ => UpdateReason.RestartRefused
+                abort(run, reason, s"restart phase aborted [${err.kind.wire}]: ${err.reason}", latest, onProgress)
+              case Right(receipt) =>
+                logger.info(
+                  s"[hotupdate] restart accepted via the unified door: restartId=${receipt.restartId} " +
+                    s"phase=${receipt.phase.wire} ${restartToken(restartIntent)}"
+                ) *>
+                  signal.get.flatMap {
+                    case Left(err) =>
+                      val reason = err.kind match
+                        case HotRestart.FailureKind.HealthCheckFailed => UpdateReason.HealthCheckFailed
+                        case _ => UpdateReason.RestartRefused
+                      abort(
+                        run,
+                        reason,
+                        s"restart phase aborted [${err.kind.wire}]: ${err.reason} " +
+                          s"(restartId=${receipt.restartId})",
+                        latest,
+                        onProgress
+                      )
+                    case Right(()) =>
+                      // 恢复相位零新增：后继进程自己走既有开机链（崩溃恢复 #16 + 开机重入 #18）。
+                      // 完成判定 = 健康自检已通过且交接已触发（旧进程即将优雅退出）。
+                      step(
+                        run,
+                        UpdatePhase.Recovering,
+                        "handover triggered after the new version passed the four-tier health self-check — the successor process runs the existing boot chain (crash recovery + dispatcher wake); zero new recovery machinery",
+                        latest,
+                        onProgress = onProgress
+                      ) *>
+                        step(
+                          run,
+                          UpdatePhase.Completed,
+                          s"update completed: package on disk, the new version passed the health self-check and the handover is running (version ${latest.getOrElse("unknown")})",
+                          latest,
+                          Some(1.0),
+                          onProgress = onProgress
+                        )
+                  }
+            }
           })
 
   // ===== 相位推进 / 中止 =====
@@ -396,7 +421,11 @@ class UpdateOrchestrator(
     }
 
   private def defaultStepFor(phase: UpdatePhase): UpdateStep = phase match
-    case UpdatePhase.Idle | UpdatePhase.Checking | UpdatePhase.Preparing | UpdatePhase.Freezing => UpdateStep.Checking
+    case UpdatePhase.Idle | UpdatePhase.Checking | UpdatePhase.Preparing => UpdateStep.Checking
+    // READY（B1）：包已落待装区、等确认 ⇒ 可视步骤停在「写入待装区」完成态。
+    case UpdatePhase.Ready => UpdateStep.Staging
+    // Freezing 在既有链里紧跟安装相位，可视步骤仍算「下载/准备」入口。
+    case UpdatePhase.Freezing => UpdateStep.Checking
     case UpdatePhase.Updating => UpdateStep.Downloading
     case UpdatePhase.Restarting => UpdateStep.Restarting
     case UpdatePhase.Recovering => UpdateStep.VerifyingHealth
@@ -407,6 +436,9 @@ class UpdateOrchestrator(
    * 统一进度帧（设计 §4）：相位 / 详情 / 来源 / 幂等键 / 当前版本 / 最新版本 / 可选进度
    * + `messageKey`（裁定 10 / D6：展示文案一律走文案键，帧内不携带展示文案）
    * + 全链路可视反馈增量字段（step/stepIndex/totalSteps/downloadedBytes/totalBytes/percent/speedBps/elapsedMs/failedStep/error）。
+   *
+   * B1：帧的**唯一构造点**搬到 [[UpdateFrames]]（协调器的准备相位必须发同一种帧），本方法
+   * 只做「运行上下文 → 帧上下文」的映射，字段与顺序逐字节不变。
    */
   private def progressFrame(
     run: ActiveUpdate,
@@ -419,34 +451,17 @@ class UpdateOrchestrator(
     stepStartMs: Long,
     nowMs: Long
   ): Json =
-    Json.obj(
-      "type" -> "updateProgress".asJson,
-      "phase" -> phase.wire.asJson,
-      "messageKey" -> phase.messageKey.asJson,
-      "state" -> phase.stateToken.asJson,
-      // 原因字段（契约对齐点 ②：失败相位以原因承载，字面 = UpdateReason 冻结枚举；
-      // 非失败相位为 null——不预设拼写、不用相位字段拼文案）
-      "reason" -> reason.map(_.wire).asJson,
-      "detail" -> detail.asJson,
-      "source" -> run.source.wire.asJson,
-      "channel" -> run.channel.wire.asJson,
-      "beta" -> (run.channel == UpdateChannel.Beta).asJson,
-      "idempotencyKey" -> run.key.asJson,
-      "currentVersion" -> currentVersion().asJson,
-      "latestVersion" -> latest.asJson,
-      "progress" -> progress.asJson,
-      "step" -> sub.step.wire.asJson,
-      "stepIndex" -> sub.stepIndex.asJson,
-      "totalSteps" -> sub.totalSteps.asJson,
-      "downloadedBytes" -> sub.downloadedBytes.asJson,
-      "totalBytes" -> sub.totalBytes.asJson,
-      "percent" -> sub.percent.asJson,
-      "speedBps" -> sub.speedBps.asJson,
-      "startedAt" -> run.startedAt.asJson,
-      "stepStartedAt" -> stepStartMs.asJson,
-      "elapsedMs" -> math.max(0L, nowMs - run.startedAt).asJson,
-      "failedStep" -> sub.failedStep.map(_.wire).asJson,
-      "error" -> sub.error.asJson
+    UpdateFrames.frame(
+      ctx = UpdateFrames.Context(run.source, run.key, run.channel, run.startedAt),
+      phase = phase,
+      detail = detail,
+      latest = latest,
+      currentVersion = currentVersion(),
+      progress = progress,
+      reason = reason,
+      sub = sub,
+      stepStartMs = stepStartMs,
+      nowMs = nowMs
     )
 
   /** 冻结原因映射（本件内单点）：既有编排器的排空失败类别 → 编排层原因字面。 */
@@ -460,6 +475,13 @@ class UpdateOrchestrator(
     case RestartMode.WaitIdle(ms) => s"wait-idle(${ms / 1000}s)"
     // 热重启恢复批 2026-11-30：更新编排器不带 RestartNow（穷尽臂，token 如实记名）。
     case RestartMode.RestartNow => "restart-now"
+
+  /**
+   * 重启腿的日志 token（graceful-restart-resume B1：`modeToken` 扩出意图维度）——
+   * 模式由意图派生，日志两者都记，运维可按意图对账同一 restartId。
+   */
+  private def restartToken(intent: Intent): String =
+    s"intent=${GracefulRestart.intentToken(intent)} mode=${modeToken(GracefulRestart.modeFor(intent))}"
 
   private def msg(e: Throwable): String = Option(e.getMessage).getOrElse(e.toString)
 end UpdateOrchestrator
@@ -511,7 +533,7 @@ end ActiveUpdate
 
 object UpdateOrchestrator:
 
-  private val logger = NebflowLogger.forName("nebflow.hotupdate")
+  private val logger = NebflowLogger.forName("stand.hotupdate")
 
   /**
    * **安装动作（复用点 #26）**的默认实现 = 既有 `RemoteUpdateAction.runInstallScript`

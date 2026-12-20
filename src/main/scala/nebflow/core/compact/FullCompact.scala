@@ -10,7 +10,7 @@ import java.nio.file.{Files, Paths}
 
 object FullCompact:
 
-  private val logger = NebflowLogger.forName("nebflow.compact")
+  private val logger = NebflowLogger.forName("stand.compact")
 
   // Continuation prompt — appended after the summary to prevent the model from
   // apologizing, recapping, or asking the user what to do.
@@ -231,7 +231,11 @@ object FullCompact:
    *
    * 纯函数（无 IO / 无 provider 依赖），spec 直接钉字节面。
    */
-  def degradedSummary(messages: List[Message], budgetChars: Int = DegradedSummaryBudgetChars): String =
+  def degradedSummary(
+    messages: List[Message],
+    budgetChars: Int = DegradedSummaryBudgetChars,
+    reason: String = "thinking-only response"
+  ): String =
     val conversation = dropTrailingCompactReminder(messages)
 
     def clip(text: String, limit: Int): String =
@@ -250,7 +254,7 @@ object FullCompact:
 
     val head =
       "<summary>\n" +
-        "[DEGRADED SUMMARY] The compaction model returned no summary TEXT (thinking-only response) — " +
+        s"[DEGRADED SUMMARY] The compaction model returned no summary TEXT ($reason) — " +
         "this summary was built mechanically from the transcript tail, no model involvement. " +
         s"${conversation.size} messages were compressed; detail is lost here, the verbatim tail rounds below " +
         "are the authoritative recent context.\n\n" +
@@ -326,12 +330,38 @@ object FullCompact:
       val cutIdx = roundStarts(roundStarts.size - k)
       if cutIdx <= 0 then None // guardrail 1
       else
-        val capped = conversation.drop(cutIdx).map(capToolResults(_, config))
+        val capped = conversation.drop(cutIdx).map(m => capToolResults(capOversizedImages(m, config), config))
         if estimateChars(capped) <= config.preservedRoundsMaxChars then Some((capped, k))
         else None // guardrail 2
 
     (maxK to 1 by -1).flatMap(candidate).headOption.getOrElse((Nil, 0))
   end preservedTail
+
+  /**
+   * 2026-12-18 auto-compaction livelock fix: an Image payload that alone exceeds
+   * the whole preserved-tail char budget must not ride verbatim. TokenEstimator
+   * prices base64 images by their conservative transport size (rawBytes/3 tokens
+   * — a 1.4 MB screenshot ≈ 350k tokens) while the tail budget proxy used to count
+   * images as a flat 4000 chars, so the tail kept a ~350k-token image and every
+   * compaction summarized only a tiny prefix (11→10 messages, estimate unchanged
+   * → immediate re-trigger). Replace such an oversized image with a text
+   * placeholder: the surrounding user text still rides the tail and the tail
+   * budget sees the true weight.
+   */
+  private def capOversizedImages(msg: Message, config: CompactConfig): Message =
+    msg.content match
+      case Right(blocks) =>
+        val capped = blocks.map {
+          case ContentBlock.Image(data, mediaType)
+              if TokenEstimator.estimateImageTokens(data, mediaType).toLong * 4L > config.preservedRoundsMaxChars =>
+            val tokens = TokenEstimator.estimateImageTokens(data, mediaType)
+            ContentBlock.Text(
+              s"[image omitted from preserved tail after compaction: $mediaType, ${data.length} base64 chars ≈ $tokens tokens]"
+            )
+          case other => other
+        }
+        if capped == blocks then msg else msg.copy(content = Right(capped))
+      case _ => msg
 
   /** Cap each ToolResult block's content at config.preservedToolResultMaxChars. */
   private def capToolResults(msg: Message, config: CompactConfig): Message =
@@ -362,7 +392,10 @@ object FullCompact:
             case ContentBlock.ToolResult(_, content, _) => content.length
             case ContentBlock.ToolUse(_, _, input, _) => input.asJson.noSpaces.length
             case ContentBlock.Thinking(t, _) => t.length
-            case ContentBlock.Image(_, _) => 4000 // rough
+            // 2026-12-18: mirror TokenEstimator's image cost (transport bound) so
+            // the guardrail-2 budget sees a 1.4 MB base64 image as ~1.4M chars,
+            // not a flat 4000-char rough value.
+            case ContentBlock.Image(data, mt) => TokenEstimator.estimateImageTokens(data, mt) * 4
           }.sum
     }.sum
 
@@ -481,16 +514,5 @@ object FullCompact:
       val root = Paths.get(projectRoot).toAbsolutePath.normalize
       resolved.startsWith(root)
     catch case _: Exception => false
-
-  /** Check if a message is a previously-generated compact summary. */
-  private def isCompactSummaryMessage(msg: Message): Boolean =
-    msg.content match
-      case Left(text) =>
-        text.startsWith("<context-compact") || text.startsWith("[System: Context was cleaned")
-      case Right(blocks) =>
-        blocks.exists {
-          case ContentBlock.Text(t) => t.startsWith("<context-compact")
-          case _ => false
-        }
 
 end FullCompact

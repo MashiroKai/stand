@@ -31,7 +31,9 @@ import scala.concurrent.duration.*
  *   W3  Toggle（glm / kimi-for-coding）enabled → thinking:{type:enabled}
  *       （**不发 budget_tokens**；glm 的 budget 处置未核实、kimi-for-coding
  *       官方对非 enabled 形态 400）
- *   W4  Toggle off → 兜底 enabled（强制思考模型 off 是错误路径，引擎不发 disabled）
+ *   W4  Toggle off → **空 fragment（省略键）**（thinking-mode-gap 阶段 2 批口径 A，
+ *       作者拍板 2026-12-14：不可关模型不发关态——旧「兜底 enabled」与端点默认档
+ *       逐字节同义却伪装成关态回应；实测 zhipu disabled 仍思考仅变短）
  *   W5  Toggle + 显式 clearThinking=false → thinking:{type:enabled,clear_thinking:false}
  *   W6  EffortTopLevel（k3.1）enabled/off → 空 fragment（K3 官方明示移除
  *       thinking 配置；恒推理无「关」可表达）
@@ -147,15 +149,12 @@ class AnthropicThinkingWireSpec extends CatsEffectSuite:
     assertEquals(thinkingKeyOf(f), Some(Json.obj("type" -> "enabled".asJson)))
   }
 
-  test("W4: toggle + off → falls back to enabled (forced-thinking off is an error path)") {
-    assertEquals(
-      thinkingKeyOf(adapter().wireThinkingFragment(params("glm-5.3-flash", off))),
-      Some(Json.obj("type" -> "enabled".asJson))
-    )
-    assertEquals(
-      thinkingKeyOf(adapter().wireThinkingFragment(params("kimi-for-coding", off))),
-      Some(Json.obj("type" -> "enabled".asJson))
-    )
+  test("W4: toggle + off → EMPTY fragment (口径 A: no fake off-wire for non-offable models)") {
+    // thinking-mode-gap 阶段 2 批（作者拍板 2026-12-14）：不可关模型**不发关态**。
+    // 旧「兜底 enabled」与端点默认档逐字节同义却伪装成关态回应（实测 zhipu
+    // thinking:disabled 仍思考仅变短）⇒ 一律省略键，UI 同步禁用「关」并说明原因。
+    assertEquals(thinkingKeyOf(adapter().wireThinkingFragment(params("glm-5.3-flash", off))), None)
+    assertEquals(thinkingKeyOf(adapter().wireThinkingFragment(params("kimi-for-coding", off))), None)
   }
 
   test("W5: toggle + explicit clearThinking=false → {type:enabled,clear_thinking:false}") {
@@ -287,14 +286,89 @@ class AnthropicThinkingWireSpec extends CatsEffectSuite:
   }
 
   test("W14: explicit thinkingKind always wins over the family heuristic") {
-    val f = adapter().wireThinkingFragment(
-      params("glm-5.3-flash", budgetOn, Some(ResolvedThinking(ThinkingKind.Budget)))
-    )
+    val p = params("glm-5.3-flash", budgetOn, Some(ResolvedThinking(ThinkingKind.Budget)))
+    val f = adapter().wireThinkingFragment(p)
+    // #5431 提交 D：显式 Budget 类仍压倒 glm Toggle 启发式（Budget 形态带
+    // budget_tokens，而非 {type:enabled}）；其数值走 outputBudgetFor 同源算式
+    // （family cap 不够时降思考预算保正文保留量，不再原样 32000 出线）。
+    val effectiveBudget = adapter().outputBudgetFor(p)._1
+    assert(effectiveBudget <= 32000, s"effective budget must not raise the request: $effectiveBudget")
     assertEquals(
       thinkingKeyOf(f),
-      Some(Json.obj("type" -> "enabled".asJson, "budget_tokens" -> 32000.asJson)),
+      Some(Json.obj("type" -> "enabled".asJson, "budget_tokens" -> effectiveBudget.asJson)),
       "explicit kind (Budget) overrides the glm toggle heuristic"
     )
+  }
+
+  // ── 阶段 2 批（2026-12-14）：内置端点能力表驱动的线上形态（136 次端点实测）──
+  // 键 = 完整请求 URL（adapter endpoint = base + /v1/messages）；glm 族 anthropic
+  // 面实发 output_config.effort（顶层 reasoning_effort 被端点忽略——2026-12-13 实测）。
+
+  private val zhipuAdapter = adapter(url = "https://open.bigmodel.cn/api/anthropic")
+  private val iricalClaudeAdapter = adapter(url = "https://sub.lrical.com")
+
+  test("T1: glm-5.4 @ zhipu + effort high → output_config.effort alongside thinking:enabled") {
+    val f = zhipuAdapter.wireThinkingFragment(
+      params(
+        "glm-5.4",
+        budgetOn,
+        Some(ResolvedThinking(ThinkingKind.Toggle, enabled = true, Some(ThinkingEffort.High)))
+      )
+    )
+    assertEquals(
+      f.hcursor.downField("output_config").downField("effort").as[String].toOption,
+      Some("high"),
+      "glm anthropic face sends output_config.effort (top-level reasoning_effort is ignored by the endpoint)"
+    )
+    assertEquals(f.hcursor.downField("reasoning_effort").focus, None)
+    assertEquals(thinkingKeyOf(f), Some(Json.obj("type" -> "enabled".asJson)), "knob and enabled travel together")
+  }
+
+  test("T2: glm-5.3-flash @ zhipu tiers pass through natively (minimal stays minimal)") {
+    val f = zhipuAdapter.wireThinkingFragment(
+      params(
+        "glm-5.3-flash",
+        budgetOn,
+        Some(ResolvedThinking(ThinkingKind.Toggle, enabled = true, Some(ThinkingEffort.Minimal)))
+      )
+    )
+    assertEquals(
+      f.hcursor.downField("output_config").downField("effort").as[String].toOption,
+      Some("minimal"),
+      "zhipu accepts the native ladder — no 400 mapping on this face"
+    )
+  }
+
+  test("T3: claude-sonnet-5-5 @ IricalClaude is unverified → NO effort keys at all") {
+    val f = iricalClaudeAdapter.wireThinkingFragment(
+      params(
+        "claude-sonnet-5-5",
+        budgetOn,
+        Some(ResolvedThinking(ThinkingKind.Budget, enabled = true, Some(ThinkingEffort.High)))
+      )
+    )
+    assertEquals(f.hcursor.downField("output_config").focus, None, "502 channel: no knob is sent")
+    assertEquals(f.hcursor.downField("reasoning_effort").focus, None)
+    assertEquals(thinkingKeyOf(f), Some(Json.obj("type" -> "enabled".asJson, "budget_tokens" -> 32000.asJson)))
+  }
+
+  test("T4: provider-level thinkingCaps override outranks the built-in table") {
+    val custom = AnthropicAdapter(
+      "https://open.bigmodel.cn/api/anthropic",
+      "k",
+      null.asInstanceOf[StreamBackend[IO, Fs2Streams[IO]]],
+      thinkingCaps = Some(
+        Map("glm-5.4" -> EndpointThinkingCap(canOff = false, knob = Some("reasoning_effort"), unverified = true))
+      )
+    )
+    val f = custom.wireThinkingFragment(
+      params(
+        "glm-5.4",
+        budgetOn,
+        Some(ResolvedThinking(ThinkingKind.Toggle, enabled = true, Some(ThinkingEffort.High)))
+      )
+    )
+    assertEquals(f.hcursor.downField("reasoning_effort").focus, None, "unverified override suppresses the knob")
   }
 
   // ── E2E：真实链路 capture mock（interface 解析 → registry → adapter）────
@@ -365,7 +439,7 @@ class AnthropicThinkingWireSpec extends CatsEffectSuite:
         agentId = "thinking-wire-spec",
         thinking = thinking,
         subagentThinkingBudgetCap = subagentCap,
-        agentModel = Some(AgentModelConfig(preferred = Some(s"$providerId/$modelId"), fallbacks = Nil))
+        agentModel = Some(AgentModelConfig(preferred = Some(s"$providerId/$modelId")))
       )
       chunks <- handle.sendStream(req).compile.toList.attempt
       _ <- release
@@ -407,7 +481,7 @@ class AnthropicThinkingWireSpec extends CatsEffectSuite:
   }
 
   test("65536 budget clamp logs requested and effective values") {
-    val log = org.slf4j.LoggerFactory.getLogger("nebflow.llm.thinking").asInstanceOf[ch.qos.logback.classic.Logger]
+    val log = org.slf4j.LoggerFactory.getLogger("stand.llm.thinking").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]()
     appender.start(); log.addAppender(appender)
     val captured = ConcurrentLinkedQueue[String]()

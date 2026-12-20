@@ -25,10 +25,10 @@ class ToolExecutionIdentityRoleSpec extends FunSuite:
     ): Option[String] =
       toolExecutionIdentityRole(agentName, depth, temp, botRecord, dispatcher, userFacingBot, ask, gitviz, delegate)
 
-  private val RootName = nebflow.actor.RootAgentIdentity.Name
+  private val RootName = nebflow.actor.MainBotIdentity.Name
 
-  test("root：Nebula 主会话 depth 0 得 root；node 形态（depth > 0）不再吃 root") {
-    assertEquals(Probe.role(RootName, 0), Some("root"))
+  test("bot：主 Bot（Nebula 身份）会话 depth 0 得 bot（去 root 化并入 bot）；node 形态（depth > 0）得 subagent") {
+    assertEquals(Probe.role(RootName, 0), Some("bot"))
     // depth > 0 的 Nebula 之名（项目节点 agent="Nebula"）是子会话：subagent 腿。
     assertEquals(Probe.role(RootName, 1, userFacingBot = false), Some("subagent"))
   }
@@ -65,8 +65,8 @@ class ToolExecutionIdentityRoleSpec extends FunSuite:
       Probe.role("custom-bot", 0, botRecord = true),
       Probe.role("subagent-worker", 1)
     ).flatten
-    assertEquals(roles, List("root", "temp", "bot", "subagent"))
-    val defs = List(RootName -> "root", "temp" -> "temp", "custom-bot" -> "bot", "subagent-worker" -> "subagent")
+    assertEquals(roles, List("bot", "temp", "bot", "subagent"))
+    val defs = List(RootName -> "bot", "temp" -> "temp", "custom-bot" -> "bot", "subagent-worker" -> "subagent")
     defs.foreach { case (name, role) =>
       val identity = nebflow.core.tools.ToolExecutionIdentity.issue(name, role)
       assertEquals(identity.role, role)

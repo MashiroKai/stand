@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // bgAgentWorkStrip.js — delegate 详情弹窗的「会话在做什么」条（#752 面板进展可见化）。
 //
 // 作者实证：「这种 delegate 显示空闲状态不理人是怎么回事，也看不到进展」——
@@ -18,6 +19,7 @@ import { t } from './i18n.js';
 import state from './state.js';
 import { statusIcon } from './utils.js';
 import { openBgTaskOutput } from './bgTaskOutputPopup.js';
+import { workStripActivity } from './subagentRevision.js';
 
 const STRIP_CSS_ID = 'bgagent-work-strip-css';
 const REFRESH_MS = 15000;
@@ -66,7 +68,7 @@ const STRIP_CSS = `<style id="${STRIP_CSS_ID}">
 function ensureCss() {
   if (!document.getElementById(STRIP_CSS_ID)) {
     const holder = document.createElement('div');
-    holder.innerHTML = STRIP_CSS;
+    setHtmlTree(holder, STRIP_CSS);
     document.head.appendChild(holder.firstElementChild);
   }
 }
@@ -107,6 +109,9 @@ function taskStateWord(task) {
   if (task.status === 'failed') return t('bg.failed');
   if (task.status === 'cancelled') return t('bg.cancelled');
   if (task.status === 'cancelling') return t('bg.cancelling');
+  // 后台处置批 B4（2026-12-15）：重启截断终态 / 远端对端已结束。
+  if (task.status === 'interrupted-by-restart') return t('bg.interruptedByRestart');
+  if (task.status === 'broken') return t('bg.broken');
   return t('bg.running');
 }
 
@@ -116,8 +121,10 @@ function taskLines(task) {
   return typeof task.outputLines === 'number' ? task.outputLines : 0;
 }
 
-/** 渲染（就地重画 strip 内容；DOM 全 textContent，无 innerHTML 插值）。 */
-function renderStrip(stripEl, nodeSessionId) {
+/** 渲染（就地重画 strip 内容；DOM 全 textContent，无 innerHTML 插值）。
+ *  fallbackEntry（#5132）：快照桶缺席（failed / pending-recovery 行不进 live 快照）时
+ *  从弹窗 durable meta 渲染真实状态与原因，不再显示「暂无状态数据」。 */
+function renderStrip(stripEl, nodeSessionId, fallbackEntry = null) {
   if (!stripEl || !stripEl.isConnected) return;
   stripEl.textContent = '';
   const info = findAgentInfo(nodeSessionId);
@@ -147,7 +154,7 @@ function renderStrip(stripEl, nodeSessionId) {
     // 「待命」（tooltip = 申报的「在等什么」）；其余（候合并/道忙停靠）照旧
     // 「等待合并轮」。
     const waitingMode = (info && info.waiting && info.waiting.mode) || '';
-    actValue.innerHTML = statusIcon('pause', 11);
+    setHtmlTree(actValue, statusIcon('pause', 11));
     actValue.appendChild(document.createTextNode(
       waitingMode === 'standby' ? t('subagents.status.standby') : t('subagents.status.waitingMerge')
     ));
@@ -173,7 +180,7 @@ function renderStrip(stripEl, nodeSessionId) {
       const idleMs = Number(info?.lastActivityMs) > 0 ? Date.now() - Number(info.lastActivityMs) : 0;
       if (idleMs > 10 * 60 * 1000) {
         actValue.className = 'bgws-value bgws-idle';
-        actValue.innerHTML = statusIcon('timer-off', 11, 'st-warn');
+        setHtmlTree(actValue, statusIcon('timer-off', 11, 'st-warn'));
         actValue.appendChild(document.createTextNode(t('subagents.longIdle', { mins: Math.floor(idleMs / 60000) })));
       } else {
         actValue.textContent = t('subagents.status.idle') + (activityAgo ? ' · ' + activityAgo : '');
@@ -182,8 +189,15 @@ function renderStrip(stripEl, nodeSessionId) {
   } else if (status) {
     actValue.textContent = status + (activityAgo ? ' · ' + activityAgo : '');
   } else {
-    actValue.className = 'bgws-value bgws-empty';
-    actValue.textContent = t('bgws.noData');
+    const fb = workStripActivity(fallbackEntry && fallbackEntry.meta);
+    if (fb) {
+      actValue.className = 'bgws-value' + (fb.kind === 'failed' ? ' bgws-idle' : '');
+      actValue.textContent = t(fb.labelKey) + (fb.reason ? ' · ' + fb.reason : '');
+      actValue.title = fb.reason || t(fb.labelKey);
+    } else {
+      actValue.className = 'bgws-value bgws-empty';
+      actValue.textContent = t('bgws.noData');
+    }
   }
   actRow.append(actLabel, actValue);
   stripEl.appendChild(actRow);
@@ -244,15 +258,15 @@ let mounted = null;
  * @param {HTMLElement} modal 弹窗 modal 元素（strip 插到聊天体之前）
  * @param {HTMLElement} chatContainer 聊天体容器（插入锚点）
  */
-export function mountSessionWorkStrip(nodeSessionId, modal, chatContainer) {
+export function mountSessionWorkStrip(nodeSessionId, modal, chatContainer, fallbackEntry = null) {
   unmountSessionWorkStrip();
   ensureCss();
   const stripEl = document.createElement('div');
   stripEl.className = 'bgws';
   stripEl.setAttribute('aria-label', t('bgws.aria'));
   modal.insertBefore(stripEl, chatContainer);
-  renderStrip(stripEl, nodeSessionId);
-  const timer = setInterval(() => renderStrip(stripEl, nodeSessionId), REFRESH_MS);
+  renderStrip(stripEl, nodeSessionId, fallbackEntry);
+  const timer = setInterval(() => renderStrip(stripEl, nodeSessionId, fallbackEntry), REFRESH_MS);
   mounted = { stripEl, timer, nodeSessionId };
 }
 

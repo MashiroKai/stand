@@ -88,6 +88,16 @@ final class ChangeQueueStore(val root: Path):
   def getQueue(queueKey: String): Option[TargetQueue] =
     readJson[TargetQueue](queuesDir.resolve(s"${safeKey(queueKey)}.json"))
 
+  def listQueues(): List[TargetQueue] =
+    listJson[TargetQueue](queuesDir)
+
+  /** 账本索引迁移（repoId/queueKey 归一）：只删旧 key 的队列索引文件，不动 git。 */
+  def deleteQueueFile(queueKey: String): Either[String, Unit] =
+    try
+      Files.deleteIfExists(queuesDir.resolve(s"${safeKey(queueKey)}.json"))
+      Right(())
+    catch case e: Exception => Left(Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
+
   def saveAttempt(attempt: Attempt): Either[String, Unit] =
     writeAtomic(attemptsDir.resolve(s"${sanitizeId(attempt.attemptId)}.json"), attempt)
 
@@ -96,9 +106,6 @@ final class ChangeQueueStore(val root: Path):
 
   def saveLandIntent(intent: LandIntent): Either[String, Unit] =
     writeAtomic(intentsDir.resolve(s"${sanitizeId(intent.intentId)}.json"), intent)
-
-  def getLandIntent(intentId: String): Option[LandIntent] =
-    readJson[LandIntent](intentsDir.resolve(s"${sanitizeId(intentId)}.json"))
 
   def listPendingLandIntents(): List[LandIntent] =
     listJson[LandIntent](intentsDir).filter { i =>
@@ -135,26 +142,6 @@ final class ChangeQueueStore(val root: Path):
 
   def listCleanupJobs(): List[CleanupJob] =
     listJson[CleanupJob](cleanupDir)
-
-  def saveBaselineCache(entry: BaselineCacheEntry): Either[String, Unit] =
-    val key = safeKey(s"${entry.targetBaseSha}|${entry.gateVersion}|${entry.toolchainEnv}|${entry.scope}")
-    writeAtomic(cacheDir.resolve(s"$key.json"), entry)
-
-  def getBaselineCache(
-    targetBaseSha: String,
-    gateVersion: String,
-    toolchainEnv: String,
-    scope: String,
-    nowEpochMs: Long
-  ): Option[BaselineCacheEntry] =
-    val key = safeKey(s"$targetBaseSha|$gateVersion|$toolchainEnv|$scope")
-    readJson[BaselineCacheEntry](cacheDir.resolve(s"$key.json")).filter { e =>
-      e.targetBaseSha == targetBaseSha &&
-      e.gateVersion == gateVersion &&
-      e.toolchainEnv == toolchainEnv &&
-      e.scope == scope &&
-      e.expiresAtEpochMs > nowEpochMs
-    }
 
   /**
    * OS-level exclusive writer lock per (repoId, fullTargetRef).

@@ -200,6 +200,10 @@ G5 的气泡腿随批改判：气泡不再挂 `.nf-glass`，判据改为「气�
 |---|---|---|
 | `.fm-avatar` | G7a | 身份头里的圆头像底：α .04 etched 环只是头像的一圈边缘感，头像图 100% cover 铺满该盒 —— 环下没有任何可读内容可「透上来」，加模糊只增加采样成本。 |
 | `.ghead` | G7a | 堆叠视角卡片的**缩略图骨架**里的窗口标题条（α .10 sapphire 示意色块）：它是卡片快照的示意图形，不是产品面，背后没有内容。 |
+| `#bgagent-indicator` | G7a | 顶栏内的后台智能体状态小胶囊（半透明 sapphire 底 + 计数），它贴在实底顶栏面上、背后无可读内容可透出；加毛玻璃只会增加采样成本。 |
+| `#pending-asks-indicator` | G7a | 顶栏内待处理 Ask 计数胶囊（warning 半透明底），贴在实底顶栏面上，非独立悬浮面。 |
+| `#held-receipts-indicator` | G7a | 顶栏内暂缓回执计数胶囊（muted 半透明底），贴在实底顶栏面上，非独立悬浮面。 |
+| `.live-disconnect-overlay` | G7a | 连接断开时的全屏遮罩层（82% 实底 + 置灰），不是悬浮工具条；已有足够不透明度阻止内容穿透。 |
 
 > 退役一条例外（mobile-canvas-tabs-c 批 2026-11-06）：旧表里的
 > `.mf-strip-chip::after` 例外（「邻签 mask × backdrop 合成器限制」）随方案 C 落地
@@ -384,8 +388,18 @@ G1–G8 判的是**源码里的配方**（单一源 / α / 配方逐值）。它
 **律四（玻璃上的玻璃 = 反模式）**：任何「玻璃面上浮一枚玻璃子件」的结构都落在律一下
 （子件永远采不到宿主同级的内容）。新面一律按律二落材质层；`check-glass-runtime.mjs`
 R2 会在祖先链上指名那一层，R1 会拿真像素复核。
+**现状口径（作者裁定 2026-12-19 10:58）**：桌面主会话顶栏 `#header` 保持现状（其上
+模糊与 `#header-actions-pill` 胶囊同在，按设计现状豁免 R2，见 §9.2），但这不改变律四
+对其他面的适用 —— 其余「玻璃上浮玻璃」的新结构仍按 R2 判红。
 
-### 9.2 具名例外（当前：无）
+### 9.2 具名例外（当前：1 条）
+
+- `header-actions-pill-under-header-backdrop-root`（R2，`desktop-canvas` dark/light）：
+  作者裁定 2026-12-19 10:58 逐字「右侧按钮可以是毛玻璃底没问题 不是整个顶栏都毛玻璃底啊
+  我们现状不是挺好的吗」—— 顶栏保持现状（#5422 已回滚），`div#header-actions-pill.header-actions-pill`
+  坐在 `div#header` 的 `backdrop-filter` 上属于设计现状，仅该选择器 × 该场景 × 该祖先根因
+  登记豁免（单源 `scripts/glass-runtime-exceptions.mjs`）。阈值不放宽、R2 不关闸，换选择器
+  或换祖先仍判红（负控见 `scripts/tests/check-glass-runtime-exceptions.test.mjs`）。
 
 `desktop-canvas` 的 `.canvas-header`（原登记
 `desktop-canvas-header-under-panel-backdrop-root`，R1+R2）**已随本批修复并撤除登记** ——

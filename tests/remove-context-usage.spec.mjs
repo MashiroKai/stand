@@ -121,7 +121,9 @@ function probe(page) {
       sessionName: !!document.getElementById('session-name'),
       searchBtn: !!document.getElementById('search-btn'),
       memoryBtn: !!document.getElementById('memory-btn'),
-      bgIndicator: !!document.getElementById('bg-indicator'),
+      bgAgentIndicator: !!document.getElementById('bgagent-indicator'),
+      // 合并面板单一化批（2026-12-12）：独立后台任务键整链退役，不得复活。
+      bgIndicatorGone: !document.getElementById('bg-indicator'),
       headerLeft: !!document.querySelector('#header .header-left'),
       // state 面：退役的是**显示**，管道与渲染钩子槽不得复活。
       pipelineAlive: !!(s.sessionModelInfo && typeof s.sessionModelInfo === 'object'),
@@ -201,7 +203,8 @@ try {
   ok('N3 #session-name present', g.sessionName === true);
   ok('N4 #search-btn present', g.searchBtn === true);
   ok('N5 #memory-btn present', g.memoryBtn === true);
-  ok('N6 #bg-indicator mount present', g.bgIndicator === true);
+  ok('N6 #bgagent-indicator mount present（合并面板唯一入口）', g.bgAgentIndicator === true);
+  ok('N6b #bg-indicator（旧独立后台任务键）已退役', g.bgIndicatorGone === true);
 
   // ── A 组：用量帧注入 ⇒ 环不复活、管道照常、出站腿不回来 ──
   console.log('── A 组：用量帧注入 ⇒ 显示不复活 ──');

@@ -33,6 +33,16 @@ function emitPreview(msg) {
 function currentSessionId() { return (state && state.activeSessionId) || ''; }
 function currentBotId() { return (state && state.activeBotId) || ''; }
 
+/** Bot-isolation scope attached to every event-task frame (#5168). */
+function scopeFields() {
+  const out = {};
+  const sid = String(currentSessionId()).trim();
+  if (sid) out.sessionId = sid;
+  const bid = String(currentBotId()).trim();
+  if (bid) out.botId = bid;
+  return out;
+}
+
 function matchesCurrentBotScope(task) {
   if (!task) return false;
   const bid = currentBotId();
@@ -48,7 +58,7 @@ function matchesCurrentBotScope(task) {
 }
 
 function refreshEventTasks() {
-  sendWs({ type: FRAME.listEvent });
+  sendWs({ type: FRAME.listEvent, ...scopeFields() });
 }
 
 function eventTaskListHandler(msg) {
@@ -91,7 +101,8 @@ function subscribePreview(fn) {
   return () => previewListeners.delete(fn);
 }
 
-function previewEventTask({ originalInput = null, cron = null, timeZone = null } = {}) {
+/** @param {{ originalInput?: string, cron?: string, timeZone?: string }} [task] */
+function previewEventTask({ originalInput, cron, timeZone } = {}) {
   const frame = {
     type: FRAME.previewEvent,
     originalInput: String(originalInput || cron || '').trim(),
@@ -139,9 +150,13 @@ function createEventTask({ title, content, kind = 'scheduled', triggerAt, repeat
   return true;
 }
 
+/** @param {string} id
+ * @param {{ title?: string, content?: string, kind?: string, triggerAt?: number|null, repeat?: string|null, cron?: string|null, probeParam?: string|null, intervalMs?: number|null }} [patch]
+ */
 function updateEventTask(id, patch = {}) {
   if (!id) return;
-  const frame = { type: FRAME.updateEvent, id };
+  /** @type {{ type: string, id: string, sessionId?: string, botId?: string, title?: string, content?: string, kind?: string, triggerAt?: number|null, repeat?: string|null, cron?: string|null, probeParam?: string, intervalMs?: number|null }} 事件任务更新帧（与 createEventTask 帧族同字段） */
+  const frame = { type: FRAME.updateEvent, id, ...scopeFields() };
   if (typeof patch.title === 'string' && patch.title.trim()) frame.title = patch.title.trim();
   if (typeof patch.content === 'string' && patch.content.trim()) frame.content = patch.content.trim();
   if (typeof patch.kind === 'string') frame.kind = patch.kind;
@@ -160,14 +175,14 @@ function toggleEventTask(id) {
     t.status = t.status === 'running' ? 'paused' : 'running';
     emit();
   }
-  sendWs({ type: FRAME.toggleEvent, id });
+  sendWs({ type: FRAME.toggleEvent, id, ...scopeFields() });
 }
 
 function deleteEventTask(id) {
   if (!id) return;
   eventTasks = eventTasks.filter((x) => x.id !== id);
   emit();
-  sendWs({ type: FRAME.deleteEvent, id });
+  sendWs({ type: FRAME.deleteEvent, id, ...scopeFields() });
 }
 
 function fireEventTaskNow(id) {
@@ -178,7 +193,7 @@ function fireEventTaskNow(id) {
     t.lastResultSummary = '已立即转发至 Bot 会话';
     emit();
   }
-  sendWs({ type: FRAME.fireEventNow, id });
+  sendWs({ type: FRAME.fireEventNow, id, ...scopeFields() });
 }
 
 export const todoStore = {

@@ -25,6 +25,20 @@ import scala.jdk.CollectionConverters.*
  */
 class NfTicketRoutesSpec extends CatsEffectSuite:
 
+  // 套件级临时 dataRoot：policy `standard()` 会读 dataRoot 下的凭据种子
+  // （auth.json / 配置文件内容哈希 / secrets/）——不得触碰真实 ~/.stand。
+  // 照 ProjectArchiveSpec:27-36 的写法：换根 + 写配置，afterAll 恢复。
+  private val originalRoot: os.Path = PathUtil.dataRoot
+  private val suiteRoot: os.Path = os.Path(Files.createTempDirectory("nf-ticket-spec-data").toRealPath())
+
+  PathUtil.setDataRoot(suiteRoot)
+  os.write.over(PathUtil.configJsonWritePath(PathUtil.dataRoot), "{}", createFolders = true)
+
+  override def afterAll(): Unit =
+    PathUtil.setDataRoot(originalRoot)
+    try os.remove.all(suiteRoot)
+    catch case _: Throwable => ()
+
   private val gatewayToken = "test-gateway-token"
 
   // Phase 3b: the criterion is Ref-based + needs a session store (the route
@@ -637,9 +651,11 @@ class NfTicketRoutesSpec extends CatsEffectSuite:
     end try
   }
 
-  test("policy: production P3 root is <cwd>/.nebflow (R1), not the workspace root") {
+  test("policy: production P3 root is <cwd>/.stand (R1), not the workspace root") {
+    // cac5c9936：工作区状态目录统一改名 .nebflow → .stand，NfFilePolicy 标准策略
+    // 的 P3 root 随之 resolve(".stand")；判据（P3 根在项目状态目录、非仓库根）不变。
     val cwd = Paths.get(System.getProperty("user.dir"))
-    val expected = NfFilePolicy.NfPathPolicy.canonicalOrSelf(cwd.resolve(".nebflow"))
+    val expected = NfFilePolicy.NfPathPolicy.canonicalOrSelf(cwd.resolve(".stand"))
     val actual = NfFilePolicy.NfPathPolicy.standard().workspaceRoot
     assertEquals(actual, expected)
     assertNotEquals(actual, NfFilePolicy.NfPathPolicy.canonicalOrSelf(cwd))

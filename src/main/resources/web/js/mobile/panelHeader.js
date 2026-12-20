@@ -16,7 +16,7 @@
 // navController 反向消费本工厂，静态互引会触发 check-circular）。
 import { t } from '../i18n.js';
 import { createIconsIn } from '../utils.js';
-import { h } from '../dom.js';
+import { h, setHtmlTree } from '../dom.js';
 export { mountCornerFabs } from '../components/viewportFabs.js';
 
 /**
@@ -40,14 +40,45 @@ export function buildPanelBackButton({ onBack, extraClass = '', dataset } = {}) 
 /**
  * 构建居中标题胶囊（单源构造原语）：页面壳顶栏与弹层（popSheet / bgAgentMobileChrome）
  * 共用同一枚 .mobile-panel-capsule.nf-glass。
+ * 文案落内层文本盒 `.mobile-panel-capsule-text`：两行封顶（-webkit-line-clamp: 2）
+ * 挂在该盒上（mobileLayer.css 单源）；flex 垂直居中仍由胶囊本体承担。
  * @param {string} [label]
  * @returns {HTMLDivElement}
  */
 export function buildPanelTitleCapsule(label = '') {
   const capsule = document.createElement('div');
   capsule.className = 'mobile-panel-capsule nf-glass';
-  capsule.textContent = label;
+  const text = document.createElement('span');
+  text.className = 'mobile-panel-capsule-text';
+  text.textContent = label;
+  capsule.appendChild(text);
   return capsule;
+}
+
+/**
+ * 更新标题胶囊文案（单源写法）：写进内层文本盒以保留两行封顶；无内盒（调用方
+ * 自建了别的子节点）时回落写胶囊本身。
+ * @param {Element|null|undefined} capsule
+ * @param {string} [label]
+ */
+export function setPanelTitleCapsuleText(capsule, label = '') {
+  if (!capsule) return;
+  const text = capsule.querySelector(':scope > .mobile-panel-capsule-text');
+  if (text) text.textContent = label;
+  else capsule.textContent = label;
+}
+
+/**
+ * 更新标题胶囊文案为「已转义词元 HTML」（录制文稿页把标题按空格切成不可拆词元时用）：
+ * 内层文本盒 `.mobile-panel-capsule-text` 仍由本工厂唯一构造，调用方只给词元串。
+ * @param {Element|null|undefined} capsule
+ * @param {string} [innerHtml] 已转义的词元 HTML（不含内层文本盒本身）
+ */
+export function setPanelTitleCapsuleHtml(capsule, innerHtml = '') {
+  if (!capsule) return;
+  // 组件契约 R5：经 dom.setHtmlTree（DOMParser(text/html) → importNode → replaceChildren）
+  // 落地，子树/属性/文本与 innerHTML 逐字相同，不写裸 innerHTML 赋值。
+  setHtmlTree(capsule, `<span class="mobile-panel-capsule-text">${innerHtml || ''}</span>`);
 }
 
 /**

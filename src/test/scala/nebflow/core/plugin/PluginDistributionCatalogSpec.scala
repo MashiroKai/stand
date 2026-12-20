@@ -400,7 +400,7 @@ class PluginDistributionCatalogSpec extends FunSuite:
       Json.obj(
         "plugins" -> Json.obj(
           "catalogs" -> Json.obj(
-            "remote" -> Json.obj("url" -> s"file://${dir / "catalog.json"}".asJson)
+            "remote" -> Json.obj("url" -> (dir / "catalog.json").toNIO.toUri.toString.asJson)
           ),
           "catalogTrust" -> Json.obj("roots" -> Json.obj("acme-release-1" -> pubHex(kp).asJson))
         )

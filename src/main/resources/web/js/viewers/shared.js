@@ -1,3 +1,5 @@
+import { setHtmlTree } from '../dom.js';
+import { EVENTS } from '../events.js';
 // viewers/shared.js — utilities shared by multiple built-in file viewers.
 // Migrated verbatim from fileViewers.js (behavior unchanged).
 
@@ -469,9 +471,10 @@ const IMG_CLICK_SCRIPT = `<script>
  *  `imgClickScript` used to be — it now lives in this module, above), so
  *  page-level handlers cannot outrun it; covers
  *  left-click, middle-click (`auxclick`) and keyboard activation (a synthetic
- *  click with detail 0). `#` anchors are left to the viewer's own in-frame
- *  scroll script, and an unresolvable local link gets a VISIBLE inline note
- *  rather than a silent dead click.
+ *  click with detail 0). `#` anchors are left to `anchorNavScript` (injected
+ *  into the same two frames — Canvas HTML viewer and chat card), and an
+ *  unresolvable local link gets a VISIBLE inline note rather than a silent
+ *  dead click.
  *
  *  The routing decision is `routeLocalHref` embedded by source, so the frame
  *  and the parent-side markdown viewer share one criterion by construction.
@@ -504,6 +507,75 @@ export function localLinkNavScript() {
 <\/script>`;
 }
 
+/** Dormant script injected into an HTML frame: `#` anchor clicks scroll within
+ *  the frame instead of letting the frame navigate.
+ *
+ *  Why it must exist on BOTH surfaces (mobile-math-card batch, 2026-12-16,
+ *  author report 手机端 22:51 IMG_2644): a srcdoc iframe inherits the parent
+ *  document's base URL, so an in-page `<a href="#s1">` is resolved against the
+ *  APP url and navigates the whole frame onto the app itself. The Canvas HTML
+ *  viewer has carried this private script since 2026-09-12 (canvas-preview nav
+ *  parity; also 2026-09-20 mdscroll r2 — no host-scroller leak); the chat card
+ *  never got it. The author's card (`<nav><a href="#s1">…`) therefore replaced
+ *  the card iframe with the app shell on tap (mobile: the messages page with
+ *  its 「搜索聊天记录」 field, at the card's full height). One definition now
+ *  lives here, injected by both `viewers/html.js` and `cardRegistry.js`.
+ *
+ *  Two scroll targets, one rule — never the host scroll chain via
+ *  `scrollIntoView`:
+ *    · the frame has its own scroll range (Canvas HTML viewer) → scroll THIS
+ *      frame's scrollingElement to the target (existing behavior, pinned by
+ *      tests/mdscroll-toc-scroll.spec.mjs R5 and canvas-preview-nav-parity);
+ *    · the frame is auto-height and has no scroll range (chat card,
+ *      `scrolling="no"`, parent owns the scroll) → post the target offset to
+ *      the parent, whose `bindLocalLinkBridge` moves only the nearest host
+ *      scroll container (`_nfFrameAnchor`).
+ *
+ *  @returns {string} */
+export function anchorNavScript() {
+  return `<script>
+(function(){
+  // Scroll one anchor target to the TOP of THIS frame's own scroller - and of
+  // nothing else. Not Element.scrollIntoView: that algorithm also leaves the
+  // frame and aligns the frame element against every scrollable box of the
+  // parent document, so one in-frame hash click moved the host client too
+  // (2026-09-20 mdscroll r2 reading: tests/mdscroll-toc-scroll.spec.mjs R5).
+  // document.scrollingElement is this document's scroller (= documentElement);
+  // writing it cannot reach the host. Returns false when the frame has no
+  // scroll range of its own (auto-height card frame).
+  function scrollAnchorToTop(target){
+    var scroller = document.scrollingElement || document.documentElement;
+    if(!scroller) return false;
+    var max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if(max <= 0) return false;
+    var delta = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    scroller.scrollTo({ top: Math.max(0, Math.min(max, scroller.scrollTop + delta)), behavior: 'smooth' });
+    return true;
+  }
+  document.addEventListener('click', function(e) {
+    var link = e.target && e.target.closest ? e.target.closest('a[href^="#"]') : null;
+    if (!link) return;
+    var href = link.getAttribute('href');
+    if (!href || href === '#') {
+      e.preventDefault();
+      var topScroller = document.scrollingElement || document.documentElement;
+      var topMax = topScroller ? Math.max(0, topScroller.scrollHeight - topScroller.clientHeight) : 0;
+      if (topMax > 0) window.scrollTo(0, 0);
+      else parent.postMessage({ _nfFrameAnchor: { top: 0 } }, '*');
+      return;
+    }
+    e.preventDefault();
+    var id = href.slice(1);
+    try { id = decodeURIComponent(id); } catch (err) { /* literal % in an id */ }
+    var target = id ? document.getElementById(id) : null;
+    if (!target) return;
+    if (scrollAnchorToTop(target)) return;
+    parent.postMessage({ _nfFrameAnchor: { top: target.getBoundingClientRect().top } }, '*');
+  });
+})();
+<\/script>`;
+}
+
 let _localLinkBridgeBound = false;
 
 /** Parent side of `localLinkNavScript`. One global listener for the whole app
@@ -522,24 +594,57 @@ export function bindLocalLinkBridge() {
   _localLinkBridgeBound = true;
   window.addEventListener('message', (e) => {
     const d = e.data;
-    if (!d || (!d._nfOpenLocalFile && !d._nfOpenExternalUrl)) return;
-    if (!isRenderedFrame(/** @type {Window|null} */ (e.source))) return;
+    if (!d) return;
+    if (d._nfFrameAnchor) {
+      const frame = renderedFrameElement(/** @type {Window|null} */ (e.source));
+      if (frame) scrollFrameAnchorIntoHost(frame, d._nfFrameAnchor);
+      return;
+    }
+    if (!d._nfOpenLocalFile && !d._nfOpenExternalUrl) return;
+    const frame = renderedFrameElement(/** @type {Window|null} */ (e.source));
+    if (!frame) return;
     const local = d._nfOpenLocalFile;
     if (local) openLocalFileTab(String(local.path || ''));
     else openExternalUrlTab(String(d._nfOpenExternalUrl.url || ''));
   });
 }
 
-/** True when `src` is the contentWindow of a frame this app renders (Canvas
- *  HTML viewer or chat card).
- *  @param {Window|null} src @returns {boolean} */
-function isRenderedFrame(src) {
-  if (!src) return false;
+/** The app-rendered frame element (Canvas HTML viewer or chat card) whose
+ *  contentWindow is `src`, or null.
+ *  @param {Window|null} src @returns {HTMLIFrameElement|null} */
+function renderedFrameElement(src) {
+  if (!src) return null;
   const frames = document.querySelectorAll('iframe[data-nf-canvas-html], iframe.html-card-iframe');
   for (const f of frames) {
-    if (/** @type {HTMLIFrameElement} */ (f).contentWindow === src) return true;
+    if (/** @type {HTMLIFrameElement} */ (f).contentWindow === src) return /** @type {HTMLIFrameElement} */ (f);
   }
-  return false;
+  return null;
+}
+
+/** Parent half of `anchorNavScript`'s card branch: an auto-height frame has no
+ *  scroller of its own, so align the target inside the nearest HOST scroll
+ *  container. Only that one container's scrollTop is written (same discipline
+ *  as the frame branch — never scrollIntoView, never the whole ancestor
+ *  chain).
+ *  @param {HTMLIFrameElement} frame
+ *  @param {{top?: number}} anchor */
+function scrollFrameAnchorIntoHost(frame, anchor) {
+  const top = Number(anchor && anchor.top);
+  if (!Number.isFinite(top)) return;
+  const targetY = frame.getBoundingClientRect().top + top;
+  let box = frame.parentElement;
+  while (box && box !== document.documentElement) {
+    const cs = getComputedStyle(box);
+    const oy = cs.overflowY;
+    if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && box.scrollHeight > box.clientHeight + 1) break;
+    box = box.parentElement;
+  }
+  if (!box) box = /** @type {HTMLElement} */ (document.scrollingElement || document.documentElement);
+  if (!box) return;
+  const max = Math.max(0, box.scrollHeight - box.clientHeight);
+  if (max <= 0) return;
+  const delta = targetY - box.getBoundingClientRect().top - 12;
+  box.scrollTo({ top: Math.max(0, Math.min(max, box.scrollTop + delta)), behavior: 'smooth' });
 }
 
 /** Open a local file as a Canvas tab.
@@ -559,7 +664,7 @@ function isRenderedFrame(src) {
  *  @param {string} [refSourceTab] */
 export function openLocalFileTab(path, anchor, refSourceTab) {
   if (!path) return;
-  window.dispatchEvent(new CustomEvent('workspace-open-item', {
+  window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
     detail: { id: 'file:' + path, itemType: '', content: '', absPath: path, anchor: anchor || undefined, refSourceTab: refSourceTab || undefined },
   }));
   revealCanvas();
@@ -575,7 +680,7 @@ export function openExternalUrlTab(url) {
   if (!/^https?:\/\//i.test(url)) return;
   let title = url;
   try { title = new URL(url).hostname || url; } catch (_) { /* keep the raw url */ }
-  window.dispatchEvent(new CustomEvent('workspace-open-item', {
+  window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
     detail: { id: 'url:' + url, itemType: 'url', title, url },
   }));
   revealCanvas();
@@ -692,7 +797,7 @@ export function addSourceToggle(pane, renderFn, ctx) {
 
   const btn = document.createElement('button');
   btn.className = 'canvas-button canvas-source-toggle';
-  btn.innerHTML = CODE_ICON_SVG;
+  setHtmlTree(btn, CODE_ICON_SVG);
   btn.title = t('canvas.viewSource');   // canvas 中文化批（2026-10-31 作者令①）：硬编码英文入 i18n
 
   let busy = false;  // guard against clicks during async Monaco load
@@ -704,10 +809,10 @@ export function addSourceToggle(pane, renderFn, ctx) {
       if (!inSource) {
         // → Source mode
         pane.dataset.sourceMode = '1';
-        btn.innerHTML = EYE_ICON_SVG;
+        setHtmlTree(btn, EYE_ICON_SVG);
         btn.title = t('canvas.viewRendered');
         if (pane._editorHandle) { pane._editorHandle.dispose(); pane._editorHandle = null; }
-        pane.innerHTML = '';
+        setHtmlTree(pane, '');
         pane.classList.remove('scrollable');
 
         const container = document.createElement('div');
@@ -715,11 +820,18 @@ export function addSourceToggle(pane, renderFn, ctx) {
         container.style.width = '100%';
         container.style.height = '100%';
         if (!window.monaco) {
-          container.innerHTML = '<div class="canvas-loading"><div class="canvas-loading-spinner"></div></div>';
+          setHtmlTree(container, '<div class="canvas-loading"><div class="canvas-loading-spinner"></div></div>');
         }
         pane.appendChild(container);
-        if (ctx.lang === 'model-rules') pane.prepend(btn);
-        else pane.appendChild(btn);  // innerHTML='' above detached it
+        // HTML 面/源码面单钮脱离修复批（2026-12-12 作者实拍报障）：上一版这里
+        // 是 `pane.appendChild(btn)` —— `pane.innerHTML = ''` 连 btn 的挂载容器
+        // `.canvas-bl-group` 一并清掉，再把钮**裸挂回 pane**，于是它带着上一态
+        // 残留的胶囊成员类（`stand-fab-pill-btn`：32px / 零边 / 透明底 / 零投影）
+        // 独自落在左下角：既不在组里（散装），又不再是标准单钮（40px 圆 + 共享
+        // 玻璃面），底锚还停在 `.canvas-source-toggle` 自己的 16px 档 —— 与右缘
+        // 浮动组不成一条中线。统一走 mountBottomLeftButton（组内成员身份与
+        // is-single / is-pill 档由它单点决定，成员类随之摘净）。
+        mountBottomLeftButton(pane, btn, ctx.lang === 'model-rules');
 
         const { createEditor, setActiveEditor } = await import('../monacoEditor.js');
         const handle = await createEditor(container, {
@@ -746,7 +858,7 @@ export function addSourceToggle(pane, renderFn, ctx) {
         // Same wiring as viewMonaco: dirty indicator + global Ctrl+S routing
         handle.onDirty((dirty) => {
           pane._dirty = dirty;
-          pane.dispatchEvent(new CustomEvent('editor-dirty-change', { detail: { dirty } }));
+          pane.dispatchEvent(new CustomEvent(EVENTS.EDITOR_DIRTY_CHANGE, { detail: { dirty } }));
         });
         // 脏点往返修复（阅读/编辑体验优化批 2026-11-01）：上一次「源码→渲染」
         // 若带着未落盘编辑离开，渲染面把最新内容当文本内容带走了，再回源码态时
@@ -820,7 +932,7 @@ export function addElementRefToggle(pane, opts) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'canvas-button canvas-ref-select';
-  btn.innerHTML = CROSSHAIR_ICON_SVG;
+  setHtmlTree(btn, CROSSHAIR_ICON_SVG);
 
   btn.title = t('ref.selectElement');
   btn.setAttribute('aria-pressed', 'false');
@@ -877,7 +989,7 @@ export function addFindToggle(pane, left = 128) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'canvas-button canvas-find-toggle';
-  btn.innerHTML = FIND_ICON_SVG;
+  setHtmlTree(btn, FIND_ICON_SVG);
   btn.title = t('find.openInFile');
   // CSS owns mobile seats; desktop keeps the caller's requested offset.
   btn.style.setProperty('--canvas-find-left', left + 'px');
@@ -1119,28 +1231,76 @@ export function readCanvasSafeAreaInsets(pane) {
 }
 
 /**
- * 监听 pane 顶部/底部安全区变化（底部浮钮实测、两行返回钮、桌面/手机切换、窗口缩放），
- * 在首帧与每次变更时以 `{ top, bottom }` 回调消费方（供 Monaco / HTML iframe 使用）。
+ * 读取当前 pane 的四边安全区尺寸（px）—— canvas 面板设计标准 `--cv-safe-*` 四边单源：
+ *   top    = 查看器面顶垫（`.canvas-viewer-safe-top`：--cv-safe-top / 手机 --mf-strip-h）
+ *   right / left / bottom = `.cv-safe-pad` 四边（bottom 走 `--cv-safe-bottom` =
+ *            max(--ds-space-4, --canvas-bottom-clearance)）。
+ * 不硬编码像素，由隐藏测量探针直接让浏览器计算最终 CSS 值。
  * @param {HTMLElement} pane
- * @param {(insets: { top: number, bottom: number }) => void} onChange
+ * @returns {{ top: number, right: number, bottom: number, left: number }}
+ */
+export function readCanvasSafeAreaEdges(pane) {
+  if (!pane || !pane.isConnected || isDiffSafeAreaExempt(pane)) {
+    return { top: 0, right: 0, bottom: 0, left: 0 };
+  }
+  const slot = /** @type {any} */ (pane);
+  let probe = slot._nfSafeAreaEdgesProbe;
+  if (!probe || probe.parentElement !== pane) {
+    probe = document.createElement('div');
+    probe.className = 'canvas-viewer-safe-top cv-safe-pad';
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;overflow:hidden;margin:0;border:0;';
+    // 手机档 dock 是悬浮浮层（不占位），mobileLayer 给自持滚动面留
+    // --mobile-scroll-end（dock + 浮钮 + 输入条）。插件 iframe 是整面宿主，
+    // 底部同样要抬到 dock 之上：与 mobileLayer `.canvas-viewer-safe-bottom`
+    // 同一 max() 形态（桌面 --mobile-scroll-end 未定义 ⇒ 0，无变化）。
+    probe.style.paddingBottom = 'max(var(--cv-safe-bottom), var(--mobile-scroll-end, 0px))';
+    pane.appendChild(probe);
+    slot._nfSafeAreaEdgesProbe = probe;
+  }
+  const cs = getComputedStyle(probe);
+  const px = (v) => Math.max(0, Math.round(parseFloat(v) || 0));
+  return {
+    top: px(cs.paddingTop),
+    right: px(cs.paddingRight),
+    bottom: px(cs.paddingBottom),
+    left: px(cs.paddingLeft),
+  };
+}
+
+/**
+ * 共享观测器：pane 样式/类、body 类（桌面↔手机）、面板类（头带档）与尺寸变化统一
+ * 合并到一帧，按读数去重后回调。
+ * @template T
+ * @param {HTMLElement} pane
+ * @param {(pane: HTMLElement) => T} reader
+ * @param {(value: T) => void} onChange
  * @returns {() => void}
  */
-export function observeCanvasSafeArea(pane, onChange) {
+function observePaneSafeArea(pane, reader, onChange) {
   let raf = 0;
-  let lastTop = -1;
-  let lastBottom = -1;
+  let lastKey = '';
   let disposed = false;
+  const disconnect = () => {
+    if (disposed) return;
+    disposed = true;
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    moPane.disconnect();
+    moBody.disconnect();
+    if (moPanel) moPanel.disconnect();
+    ro.disconnect();
+  };
   const emit = () => {
     raf = 0;
     if (disposed || !pane.isConnected) {
       disconnect();
       return;
     }
-    const { top, bottom } = readCanvasSafeAreaInsets(pane);
-    if (top !== lastTop || bottom !== lastBottom) {
-      lastTop = top;
-      lastBottom = bottom;
-      onChange({ top, bottom });
+    const value = reader(pane);
+    const key = JSON.stringify(value);
+    if (key !== lastKey) {
+      lastKey = key;
+      onChange(value);
     }
   };
   const schedule = () => {
@@ -1158,17 +1318,29 @@ export function observeCanvasSafeArea(pane, onChange) {
   }
   const ro = new ResizeObserver(schedule);
   ro.observe(pane, { box: 'border-box' });
-  const disconnect = () => {
-    if (disposed) return;
-    disposed = true;
-    if (raf) { cancelAnimationFrame(raf); raf = 0; }
-    moPane.disconnect();
-    moBody.disconnect();
-    if (moPanel) moPanel.disconnect();
-    ro.disconnect();
-  };
   emit();
   return disconnect;
+}
+
+/**
+ * 监听 pane 顶部/底部安全区变化（底部浮钮实测、两行返回钮、桌面/手机切换、窗口缩放），
+ * 在首帧与每次变更时以 `{ top, bottom }` 回调消费方（供 Monaco / HTML iframe 使用）。
+ * @param {HTMLElement} pane
+ * @param {(insets: { top: number, bottom: number }) => void} onChange
+ * @returns {() => void}
+ */
+export function observeCanvasSafeArea(pane, onChange) {
+  return observePaneSafeArea(pane, readCanvasSafeAreaInsets, onChange);
+}
+
+/**
+ * 四边安全区观测（插件查看器宿主用：把 `--cv-safe-*` 同步进 srcdoc iframe）。
+ * @param {HTMLElement} pane
+ * @param {(edges: { top: number, right: number, bottom: number, left: number }) => void} onChange
+ * @returns {() => void}
+ */
+export function observeCanvasSafeAreaEdges(pane, onChange) {
+  return observePaneSafeArea(pane, readCanvasSafeAreaEdges, onChange);
 }
 
 // ── ZIP utilities (EPUB viewer) ────────────────────────────────────────

@@ -345,6 +345,10 @@ function normalizeForwardSource(item) {
     date: normalizeText(item.date),
     body,
     attachments: atts,
+    // 录音导出件（Markdown 文件）：转发后在对话里是一张文件卡（示意 v2 画面 e）。
+    fileCard: (item.fileCard && typeof item.fileCard === 'object' && item.fileCard.name && item.fileCard.path)
+      ? { name: String(item.fileCard.name), path: String(item.fileCard.path) }
+      : null,
   };
 }
 
@@ -449,6 +453,38 @@ function buildForwardRefForSource(source, makeReferenceFn) {
             content: { preview, fullText },
             meta: { icon: 'message-circle', typeLabel: source.kind, date: refInput.source.date },
             display: { label: convName || refInput.source.friendName, preview, pageBadge: refInput.source.date },
+          },
+    };
+  }
+
+  if (source.fileCard && source.fileCard.path) {
+    // 带导出文件的源（录音文稿）：文件卡（refType=file）+ 全文进 content（Bot 拿得到正文）。
+    const fInput = {
+      refType: 'file',
+      source: {
+        kind: 'recording',
+        path: source.fileCard.path,
+        fileName: source.fileCard.name,
+        title: source.fileCard.name,
+        mimeType: 'text/markdown',
+        preview: fullText.slice(0, 160),
+      },
+      anchor: { kind: 'none' },
+      content: { fullText, preview: fullText.slice(0, 160) },
+    };
+    return {
+      locatorUri,
+      ref: typeof makeReferenceFn === 'function'
+        ? makeReferenceFn(fInput)
+        : {
+            type: 'ref',
+            refType: 'file',
+            id: `ref:file:${source.messageId}`,
+            source: fInput.source,
+            anchor: { kind: 'none' },
+            meta: { mimeType: 'text/markdown', icon: 'file-text', typeLabel: 'MD' },
+            content: { preview: fInput.content.preview, fullText },
+            display: { label: source.fileCard.name, preview: fInput.content.preview, pageBadge: '' },
           },
     };
   }

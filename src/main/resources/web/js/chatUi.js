@@ -88,7 +88,6 @@ const MAIN_COMPOSER_SHELL = `
         </div>
       <div id="input-wrap" style="position:relative;">
         <div id="attachment-preview"></div>
-        <div id="ask-indicator"><span id="ask-indicator-label">ASK</span><span id="ask-indicator-cancel">&times;</span></div>
         <div id="skill-indicator"><span id="skill-indicator-label">SKILL</span><span id="skill-indicator-cancel">&times;</span></div>
         <div id="compact-indicator"><span id="compact-indicator-label">COMPACT</span><span id="compact-indicator-cancel">&times;</span></div>
         <div id="composer-bot-chips" class="composer-bot-chips"></div>
@@ -242,7 +241,8 @@ const SEARCH_SHELL = `
         <span id="search-modal-title">Search</span>
       </div>
       <div class="search-controls">
-        <input id="search-keyword" type="text" placeholder="Keyword…" autocomplete="off"
+        <input id="search-keyword" type="text" placeholder="Keyword…" autocomplete="new-password"
+               data-form-type="other" data-lpignore="true" spellcheck="false"
                role="combobox" aria-expanded="true" aria-controls="search-results">
         <div class="search-tabs" role="tablist" aria-label="Search categories">
           <button type="button" class="search-tab" id="search-tab-all" role="tab" aria-selected="true" data-tab="all"></button>

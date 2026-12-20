@@ -132,6 +132,56 @@ for (const r of rules) {
 }
 // G-CB3d：canvas-button 是身份钩子而非面 ⇒ 每个挂它的发射点必须同时挂一个已登记
 // 族（族的几何/行中线全走 --ds-*/--cv-* 令牌）。只挂钩子 = 该钮零几何来源。
+/* ── G-CB4 · 源码态浮钮必须回组（canvas-buttons-standard-audit-20261212）──────
+   作者实拍 2026-12-12（md 源码面左下角）：一颗 32px、透明底、无描边的孤钮贴着
+   面板左缘，与右缘浮动组不成一条中线。源码层根因不是样式，而是**挂载**：
+   `addSourceToggle` 进源码态时 `pane.innerHTML = ''` 把钮的容器
+   `.canvas-bl-group` 一并清掉，随后 `pane.appendChild(btn)` 把钮裸挂回 pane ——
+   钮身上残留的胶囊成员类（stand-fab-pill-btn：32px / 零边 / 透明底 / 零投影）
+   就此在「不在组里」的位置生效。判据：该文件不得再对源码钮裸挂，且必须经
+   mountBottomLeftButton（组身份与 is-single/is-pill 档的单点决策者）。 */
+{
+  // 先剥注释再判（注释里写 `pane.appendChild(btn)` 讲根因是允许的，只有真代码算证据）
+  const sharedSrc = read('js/viewers/shared.js')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+  if (/pane\.(?:appendChild|prepend)\(\s*btn\s*\)/.test(sharedSrc)) {
+    failures.push('G-CB4 js/viewers/shared.js: source-mode toggle re-mounted raw (pane.appendChild/prepend(btn)) — must go through mountBottomLeftButton, otherwise the .canvas-bl-group container is lost and the member face leaks onto a lone button');
+  }
+  if (!/mountBottomLeftButton\(pane,\s*btn/.test(sharedSrc)) {
+    failures.push('G-CB4 js/viewers/shared.js: mountBottomLeftButton(pane, btn…) call missing (source/render toggle must be group-mounted)');
+  }
+}
+/* ── G-CB5/G-CB6 · Canvas 组几何与成员面单源 ─────────────────────────────────
+   同一 Panel 内的底角组只许**一档几何**（组 40 = --cv-size-circle / 内距 5 / 缝 2 /
+   999 圆角，手机 48 / 6，见 glass.css）与**一档成员面**（桌面 32 / 手机 36，见
+   glass.css 胶囊成员面）。此前 `.canvas-zoom-bar`（图片/PDF 缩放条）自带第二份组
+   几何（高 48 / bottom 11 / gap normal / padding 0）与第二份成员几何（48px），
+   同一面板两条底角带因此一高一矮（作者两张实拍即此）。判据：这两份几何在 split.css
+   里必须为零复制，只在 glass.css 那条共享声明里出现。 */
+{
+  const endsWith = (sel, cls) => selEndsWith(sel, cls);
+  for (const r of rules) {
+    for (const sel of r.selector.split(',').map((s) => s.trim())) {
+      if (r.file !== 'glass.css' && endsWith(sel, '.canvas-zoom-bar')
+        && /(?:^|[;\s{])(?:height|padding|gap|border-radius)\s*:/.test(r.body)) {
+        failures.push(`G-CB5 ${r.file} ${sel} copies canvas group geometry; group geometry is single-sourced in glass.css (.stand-fab-group.is-pill / .canvas-zoom-bar)`);
+      }
+      if (r.file !== 'glass.css' && endsWith(sel, '.canvas-zoom-btn')
+        && /(?:^|[;\s{])(?:width|height|border|border-radius|background)\s*:/.test(r.body)) {
+        failures.push(`G-CB6 ${r.file} ${sel} copies capsule-member geometry; member face is single-sourced in glass.css (.stand-fab-pill-btn / .canvas-zoom-btn)`);
+      }
+    }
+  }
+  const glassRules = rules.filter((r) => r.file === 'glass.css');
+  const groupGeometryHost = glassRules.some((r) => r.selector.split(',').map((s) => s.trim()).some((s) => endsWith(s, '.canvas-zoom-bar'))
+    && /(?:^|[;\s{])height\s*:/.test(r.body));
+  if (!groupGeometryHost) failures.push('G-CB5 glass.css: .canvas-zoom-bar must be a member of the shared canvas group-geometry declaration');
+  const memberFaceHost = glassRules.some((r) => r.selector.split(',').map((s) => s.trim()).some((s) => endsWith(s, '.canvas-zoom-btn'))
+    && /(?:^|[;\s{])width\s*:/.test(r.body));
+  if (!memberFaceHost) failures.push('G-CB6 glass.css: .canvas-zoom-btn must be a member of the shared capsule-member declaration');
+}
+// G-CB3d：族名单（与 check-canvas-families.mjs 台账同一份）
 const REGISTERED_FAMILIES = [
   'canvas-source-toggle', 'canvas-ref-select', 'canvas-find-toggle', 'canvas-zoom-btn',
   'canvas-pan-toggle', 'canvas-pop-btn', 'canvas-refback-btn', 'canvas-merge-btn',

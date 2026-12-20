@@ -50,6 +50,17 @@ class PendingAskDeadSessionSpec extends CatsEffectSuite:
       Db.open(DbConfig(dataRoot = root)).map(h => (root, h))
     }
 
+  private def waitUntil(timeout: FiniteDuration, every: FiniteDuration = 25.millis)(cond: IO[Boolean]): IO[Unit] =
+    def go(deadline: Long): IO[Unit] =
+      cond.flatMap {
+        case true => IO.unit
+        case false =>
+          if System.currentTimeMillis() >= deadline then
+            IO.raiseError(new AssertionError("waitUntil: condition not met in time"))
+          else IO.sleep(every) >> go(deadline)
+      }
+    go(System.currentTimeMillis() + timeout.toMillis)
+
   /** 重装捕获 sink（PendingDbWiringSpec 同款假 ActorRef）。 */
   private def captureSink(): IO[(nebflow.actor.ActorRef[InteractionHubCommand], IO[List[InteractionRequest]])] =
     Ref.of[IO, Vector[InteractionHubCommand]](Vector.empty).map { seen =>
@@ -192,7 +203,7 @@ class PendingAskDeadSessionSpec extends CatsEffectSuite:
         case _ => IO.pure(None)
     (for
       _ <- IO(PathUtil.setDataRoot(tmp))
-      gate = PendingAskSessionGate.requesterGone(port, (_: String) => IO.pure(None))
+      gate = PendingAskSessionGate.requesterGone(port)
       goneFin <- gate("delegate-fin-1")
       _ = assert(goneFin.isDefined, "终态任务行（cancelled）⇒ 请求方已死")
       aliveRun <- gate("delegate-run-1")
@@ -205,58 +216,7 @@ class PendingAskDeadSessionSpec extends CatsEffectSuite:
       _ = assertEquals(aliveOther, None, "判据外 id 形态 ⇒ 保守存活（不误清）")
     yield ()).guarantee(IO { PathUtil.setDataRoot(previous); os.remove.all(tmp) })
 
-  // ── ④ FlowMapNodeProbe：项目 / 作用域 / 归档三族落盘事实 ──────────────────
-
-  test("fix3618 ④: probe reads project/scoped/archive families; gate node branch judges terminal"):
-    val tmp = os.temp.dir()
-    def ws(name: String) = tmp / name
-    val wsA = ws("wsA"); val wsB = ws("wsB"); val wsC = ws("wsC")
-    val roots = List(wsA, wsB, wsC).map(_ / ".nebflow")
-    val write = (f: os.Path, content: String) => IO.blocking { os.makeDir.all(f / os.up); os.write.over(f, content) }
-    for
-      _ <- write(
-        wsA / ".nebflow" / "flow-map.json",
-        """{"project":"a","nodes":{"n1":{"sessionRef":"node-abc","status":"completed"}}}"""
-      )
-      _ <- write(
-        wsB / ".nebflow" / "flow-maps" / "scope-1" / "flow-map.json",
-        """{"project":"b","nodes":{"n2":{"sessionRef":"node-def","status":"running"}}}"""
-      )
-      _ <- write(
-        wsC / ".nebflow" / "flow-map-archive" / "b1.json",
-        """{"batch":"b1","nodes":{"n3":{"sessionRefVerify":"node-ghi","status":"failed"}}}"""
-      )
-      abc <- nebflow.core.project.FlowMapNodeProbe.statusOfSession("node-abc", roots)
-      _ = assertEquals(abc, Some("completed"), "项目活动区命中")
-      defg <- nebflow.core.project.FlowMapNodeProbe.statusOfSession("node-def", roots)
-      _ = assertEquals(defg, Some("running"), "作用域图命中")
-      ghi <- nebflow.core.project.FlowMapNodeProbe.statusOfSession("node-ghi", roots)
-      _ = assertEquals(ghi, Some("failed"), "归档批文件命中（sessionRefVerify 同判据）")
-      zzz <- nebflow.core.project.FlowMapNodeProbe.statusOfSession("node-zzz", roots)
-      _ = assertEquals(zzz, None, "查无此节点")
-      gate = PendingAskSessionGate.requesterGone(
-        new nebflow.core.SubAgentTaskStorePort:
-          def recordTask(task: nebflow.shared.SubAgentTask): IO[Unit] = IO.unit
-          def updateStatus(
-            parentSessionId: String,
-            taskId: String,
-            status: String,
-            retryCount: Option[Int],
-            lastError: Option[String],
-            completedAt: Option[Long]
-          ): IO[Unit] = IO.unit
-          def findRunningTasks: IO[List[nebflow.shared.SubAgentTask]] = IO.pure(Nil)
-          def findByTaskId(taskId: String): IO[Option[nebflow.shared.SubAgentTask]] = IO.pure(None)
-        ,
-        (sid: String) => nebflow.core.project.FlowMapNodeProbe.statusOfSession(sid, roots)
-      )
-      dead <- gate("node-abc")
-      _ = assert(dead.exists(_.contains("terminal")), "终态节点 ⇒ 死")
-      alive <- gate("node-def")
-      _ = assertEquals(alive, None, "非终态节点（running）⇒ 存活（不误清）")
-      vanished <- gate("node-zzz")
-      _ = assert(vanished.exists(_.contains("not-found")), "查无此会话 ⇒ 死")
-    yield ()
+  // ── ④ FlowMapNodeProbe / node 腿已随节点引擎退役删除 ──────────────────────
 
   // ── ⑤ 根会话确定性清除面：AskHostReply ────────────────────────────────────
 
@@ -357,7 +317,11 @@ class PendingAskDeadSessionSpec extends CatsEffectSuite:
         frames <- Ref.of[IO, List[Json]](Nil)
         _ <- hub ! InteractionHubCommand.RegisterRoot("root-x", j => frames.update(_ :+ j))
         _ <- hub ! InteractionHubCommand.CloseRequest("perm-orphan-hub")
-        _ <- IO.sleep(200.millis) // hub forkTurn 异步收口
+        // hub forkTurn 异步收口：askUserClosed 帧在 withdraw（文件删除 + db 闭单）完成之后
+        // 才广播 ⇒ 等帧出现即确定收口落盘，替代固定 sleep 的时序赌注。
+        _ <- waitUntil(5.seconds)(
+          frames.get.map(_.exists(_.hcursor.downField("type").as[String].toOption.contains("askUserClosed")))
+        )
         left <- ledger.load()
         _ = assertEquals(left, Nil, "持久条目已删除")
         row <- db.foldState(PendingStream.Permission, "perm-orphan-hub")

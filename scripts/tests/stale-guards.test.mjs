@@ -26,7 +26,8 @@ function fixture() {
 }
 
 function run(dir, script) {
-  const result = spawnSync(process.execPath, [join(dir, 'scripts', script)], { encoding: 'utf8', timeout: 10000 });
+  // Windows 并发跑 script-tests 时磁盘争用会把全树扫描拖过 10s（单跑 ~1.5s）⇒ 30s 上限。
+  const result = spawnSync(process.execPath, [join(dir, 'scripts', script)], { encoding: 'utf8', timeout: 30000 });
   assert.ifError(result.error);
   assert.equal(result.signal, null);
   return { status: result.status, output: result.stdout + result.stderr };
@@ -93,18 +94,19 @@ test('prompt source keeps exact live counts and rejects classifier resurrection 
   try {
     const baseline = run(dir, script);
     assert.equal(baseline.status, 0, baseline.output);
-    assert.match(baseline.output, /19 rules/);
+    // #5160 A 类清理退役 C3 Manager 规则后，单源闸规则面 = 16 条（2026-12-17）。
+    assert.match(baseline.output, /16 rules/);
     for (const literal of [
-      'You are {{agent_display_name}}, the Stand orchestrator',
-      'You are a task node running inside Stand',
+      'You are {{agent_display_name}}, a Stand bot',
       'You are a Stand delegate — a background executor spawned by',
       'Knowledge-graph landing discipline (KG audit ①, 2026-10-28; location ruling 2026-11-03)',
+      'Explicit-Request-Only Handoff (Hard Rule)',
     ]) {
       mutate(dir, script, catalog, literal, 'missing prompt sentinel');
       mutate(dir, script, catalog, literal, `${literal} ${literal}`);
     }
     const duplicate = join(dir, scala, 'DuplicatePrompt.scala');
-    writeFileSync(duplicate, 'val duplicate = "You are a task node running inside Stand"');
+    writeFileSync(duplicate, 'val duplicate = "You are a Stand delegate — a background executor spawned by"');
     assert.equal(run(dir, script).status, 1);
     rmSync(duplicate);
     for (const literal of [

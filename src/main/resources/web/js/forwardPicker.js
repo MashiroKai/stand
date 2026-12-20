@@ -1,3 +1,5 @@
+import { setHtmlTree } from './dom.js';
+import { EVENTS } from './events.js';
 /**
  * WeChat-style "Select Chat" ("选择聊天") forward target picker (C-2).
  *
@@ -15,8 +17,6 @@
  */
 
 import { t } from './i18n.js';
-import { EVENTS } from './events.js';
-import { setHtmlTree } from './dom.js';
 import state from './state.js';
 import * as api from './friendsApi.js';
 import { sendDeviceText } from './dropbox.js';
@@ -29,7 +29,14 @@ import {
   openSessionInMainWindow,
   getBotBySessionId,
 } from './botMode.js';
-import { avatarEl } from './messages/elements.js';
+import { avatarEl, deviceAvatarEl } from './messages/elements.js';
+import { buildFieldShell } from './searchFieldShell.js';
+import { fmtTime } from './messages/timeFmt.js';
+import { toPreviewPlainText } from './chat/previewPlainText.js';
+import { showToast } from './modal.js';
+import { popBackHandler, registerOverlayBack } from './gesture/backSwipe.js';
+import { isMobileLayer, mobileSheetBack } from './mobile/popSheet.js';
+import { createUiButton, createUiSegmentedBar } from './uiKit.js';
 import { createIconsIn } from './utils.js';
 import {
   buildForwardTargets,
@@ -58,10 +65,26 @@ export function registerForwardDataSource(ds) {
 }
 
 let activePicker = null;
-let toastTimer = null;
+/** 本次打开指定的「默认整理要求」（调用方给的输入，如录音转写导出腿的
+ *  suggestedPrompt）。空 ⇒ 退回通稿文案；关窗即清，无跨次遗留。 */
+let pickerDefaultPrompt = '';
+/** 本次打开是否启用「整理要求」（标注 18：发送前可改可关；关 = 退回通稿文案）。 */
+let pickerPromptEnabled = false;
+/** 本次打开随附的项目术语表（导出腿给的 terms；转发时作为文本附在文稿后）。 */
+let pickerTerms = [];
+/** 本次打开的来源文件卡（文稿名 · 时长 · 人数；弹窗底部来源行）。 */
+let pickerFileCard = null;
+
+/** 术语表文本块（附在转发内容末尾；无术语 = 空串）。 */
+function termsBlock() {
+  if (!pickerTerms.length) return '';
+  const lines = pickerTerms.slice(0, 20).map((tm) => `- ${String(tm?.name || '')}：${String(tm?.summary || '').slice(0, 80)}`);
+  return `〔${t('forwardPicker.termsHeading')}〕\n${lines.join('\n')}`;
+}
 
 function isMobileMode() {
-  return document.body.classList.contains('mobile-layer') || window.innerWidth <= 640;
+  // 判定单源 = popSheet.isMobileLayer()（panel-spec §7 判定单源；禁自写 body.classList）。
+  return isMobileLayer() || window.innerWidth <= 640;
 }
 
 function el(tag, className, text) {
@@ -69,6 +92,14 @@ function el(tag, className, text) {
   if (className) node.className = className;
   if (text != null) node.textContent = text;
   return node;
+}
+
+/** 统一按钮（js/uiKit createUiButton）的文案更新：保留 .ui-btn-label 结构，同步 aria-label。 */
+function setUiBtnLabel(btn, text) {
+  const span = btn.querySelector('.ui-btn-label');
+  if (span) span.textContent = text;
+  else btn.textContent = text;
+  btn.setAttribute('aria-label', text);
 }
 
 function groupLabelFor(key) {
@@ -93,7 +124,7 @@ function kindBadgeFor(item) {
   return t('forwardPicker.kindFriend');
 }
 
-function renderTargetAvatar(item, size = 36) {
+function renderTargetAvatar(item, size = 40) {
   if (item.targetKind === 'bot') {
     if (item.bot) {
       return renderBotAvatarNode(item.bot, size);
@@ -107,7 +138,7 @@ function renderTargetAvatar(item, size = 36) {
     return wrap;
   }
   if (item.targetKind === 'device') {
-    return avatarEl({ isDevice: true, name: item.displayName }, size);
+    return deviceAvatarEl((item.conv && item.conv.device) || { platform: item.subtitle || '' }, size);
   }
   if (item.targetKind === 'group') {
     return avatarEl({ name: item.displayName }, size);
@@ -116,34 +147,36 @@ function renderTargetAvatar(item, size = 36) {
   return avatarEl(f, size);
 }
 
-function showForwardToast({ message, isError = false, target = null }) {
-  const existing = document.querySelector('.nf-fwd-toast');
-  if (existing) existing.remove();
-  if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
-
-  const toast = el('div', `nf-fwd-toast${isError ? ' is-error' : ''}`);
-  toast.setAttribute('role', 'status');
-  toast.setAttribute('aria-live', 'polite');
-
-  const msgSpan = el('span', 'nf-fwd-toast-msg', message);
-  toast.appendChild(msgSpan);
-
-  if (!isError && target) {
-    const jumpBtn = el('button', 'nf-fwd-toast-jump', t('forwardPicker.jumpToTarget'));
-    jumpBtn.type = 'button';
-    jumpBtn.addEventListener('click', () => {
-      toast.remove();
-      if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
-      jumpToTarget(target);
-    });
-    toast.appendChild(jumpBtn);
+/** 一行目标的「最近一条 + 时间」（与消息页会话列表同一口径；纯展示，不改目标数据）。
+ *  · 好友/群/设备 = conv.lastMessage.body（toPreviewPlainText 去标记/换行）+ createdAt；
+ *  · Bot / 临时会话 = session.lastPreview + lastMessageAt（或 Bot 简介 + updatedAt）。
+ *  空摘要回落既有 subtitle（neblinkId / 群人数 / 设备 os / Bot 描述）。 */
+function previewAndTimeFor(item) {
+  const safeTime = (ts) => { try { return ts ? fmtTime(ts) : ''; } catch { return ''; } };
+  if (item.targetKind === 'bot') {
+    const s = item.session;
+    if (s) {
+      const prev = toPreviewPlainText(s.lastPreview || '') || item.subtitle || '';
+      const ts = s.lastMessageAt || s.updatedAt || s.createdAt || item.updatedAt;
+      return { preview: prev, time: safeTime(ts) };
+    }
+    let prev = item.subtitle || '';
+    if (item.bot) {
+      const intro = toPreviewPlainText(item.bot.intro || item.bot.description || '');
+      if (intro) prev = intro;
+    }
+    return { preview: prev, time: safeTime(item.updatedAt) };
   }
-
-  document.body.appendChild(toast);
-  toastTimer = setTimeout(() => {
-    toast.remove();
-    toastTimer = null;
-  }, 4500);
+  const c = item.conv;
+  if (c) {
+    const lm = c.lastMessage;
+    let prev = lm && lm.body ? toPreviewPlainText(lm.body) : '';
+    if (!prev) prev = item.subtitle || '';
+    let ts = item.updatedAt;
+    if (!ts && lm) ts = lm.createdAtMs ?? lm.createdAt ?? lm.timestamp ?? 0;
+    return { preview: prev, time: safeTime(ts) };
+  }
+  return { preview: item.subtitle || '', time: safeTime(item.updatedAt) };
 }
 
 function jumpToTarget(target) {
@@ -203,10 +236,21 @@ async function executeForward({ sources, target, note, mode = FORWARD_MODE_EACH 
       attachmentImage: t('forwardPicker.attachmentImage'),
       attachmentFile: t('forwardPicker.attachmentFile'),
     },
-    defaultPrompt: t('forwardPicker.defaultBotPrompt'),
+    defaultPrompt: (pickerPromptEnabled && pickerDefaultPrompt) ? pickerDefaultPrompt : t('forwardPicker.defaultBotPrompt'),
     makeReferenceFn: makeReference,
   });
   if (!plan.ok) throw new Error(planErrorText(plan.reason));
+  // 随附当前项目术语表：Bot 消息拼在整理要求之后；社媒/设备拼在文稿正文之后。
+  const termsText = termsBlock();
+  if (termsText) {
+    if (plan.transport === 'bot-ws' && plan.payload) {
+      plan.payload.content = `${plan.payload.content}\n\n${termsText}`;
+    } else if (plan.payload && Array.isArray(plan.payload.messages)) {
+      plan.payload.messages = plan.payload.messages.map((m) => (
+        !m.isNote && m.text ? { ...m, text: `${m.text}\n\n${termsText}`, summary: `${m.summary} · ${t('forwardPicker.termsAttached', { n: String(pickerTerms.length) })}` } : m
+      ));
+    }
+  }
 
   if (plan.transport === 'bot-ws') {
     const payload = plan.payload;
@@ -224,13 +268,29 @@ async function executeForward({ sources, target, note, mode = FORWARD_MODE_EACH 
     }));
     const chatEl = document.getElementById('chat');
     const chatWidth = chatEl ? Math.round(chatEl.clientWidth || 0) : 0;
+    // 录音文稿：随消息附一份 Markdown 文件（文件卡，示意 v2 画面 e 标注 17）。
+    // 走既有文件附件腿（base64 → 服务端落 uploads、UiMessage 带 path、对话里是文件卡，
+    // 刷新后仍在）；refs 里的 file 引用同时保留，供引擎侧结构化注入。
+    const wireAtts = [];
+    if (pickerFileCard && typeof pickerFileCard.text === 'string' && pickerFileCard.text) {
+      const bytes = new TextEncoder().encode(pickerFileCard.text);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      wireAtts.push({
+        mimeType: 'text/markdown',
+        data: btoa(bin),
+        name: String(pickerFileCard.name || 'recording.md'),
+        hash: '',
+        size: bytes.length,
+      });
+    }
     const ok = dispatchUserMessageFrames({
       sessionId: payload.sessionId,
       content: payload.content,
       clientMessageId,
       taskRefs: [],
       refs: wireRefs,
-      wireAtts: [],
+      wireAtts,
       chatWidth,
     });
     if (!ok) {
@@ -271,9 +331,16 @@ async function executeForward({ sources, target, note, mode = FORWARD_MODE_EACH 
 }
 
 export function closeForwardPicker() {
+  pickerDefaultPrompt = '';
+  pickerPromptEnabled = false;
+  pickerTerms = [];
+  pickerFileCard = null;
   if (!activePicker) return;
   if (activePicker.onKeyDown) {
     document.removeEventListener('keydown', activePicker.onKeyDown, true);
+  }
+  if (typeof activePicker.backRelease === 'function') {
+    try { activePicker.backRelease(); } catch { /* noop */ }
   }
   if (activePicker.overlay && activePicker.overlay.parentNode) {
     activePicker.overlay.remove();
@@ -304,9 +371,20 @@ export function closeForwardPicker() {
  * @param {string} [input.body]
  * @param {Array} [input.attachments]
  * @param {string} [input.sessionId]
+ * @param {string} [input.defaultPrompt] bot 目标的默认整理要求（空 = 通稿文案）
+ * @param {Array<{name: string, summary?: string}>} [input.terms] 当前项目的术语表（随附消息）
+ * @param {{name?: string, path?: string, text?: string, durationLabel?: string, speakers?: number}} [input.fileCard] 录音文稿文件卡（随转发作文件附件落对话）
+ * @param {() => void} [input.onSent] 发送成功后的宿主收口回调（多选转发自动退出多选；取消路径不调用）
  */
 export async function openForwardPicker(input) {
   closeForwardPicker();
+  const onSent = input && typeof input.onSent === 'function' ? input.onSent : null;
+  pickerDefaultPrompt = input && typeof input.defaultPrompt === 'string' ? input.defaultPrompt.trim() : '';
+  pickerPromptEnabled = !!pickerDefaultPrompt;
+  pickerTerms = (input && Array.isArray(input.terms)) ? input.terms.filter((tm) => tm && tm.name) : [];
+  pickerFileCard = (input && input.fileCard && typeof input.fileCard === 'object' && input.fileCard.name)
+    ? input.fileCard
+    : null;
 
   // Single message and message set are the same payload surface (one normalizer).
   const { sources } = normalizeForwardSources(Array.isArray(input && input.sources)
@@ -316,13 +394,14 @@ export async function openForwardPicker(input) {
   const mode = (input && input.mode === FORWARD_MODE_MERGE) ? FORWARD_MODE_MERGE : FORWARD_MODE_EACH;
   const multi = sources.length > 1;
 
-  // Ensure bot list is populated if empty
-  try {
-    await ensureBotsLoaded({ force: false, emitUpdate: false });
-  } catch { /* non-fatal */ }
-
+  // 2026-12-15 性能整改（「转发窗口弹出时也非常卡顿」根因）：原实现在建任何 DOM
+  // 之前 `await ensureBotsLoaded(...)` —— bot 缓存冷/网络慢时整张弹窗被网络等待
+  // 卡住才出现。现改为：立刻用当前缓存（getCachedBots + state.sessions + 会话列表）
+  // 同步建壳渲染首屏；bot 列表在后台加载完成后（若弹窗仍开着）原位刷新列表。
+  const mobileLayer = isMobileLayer();
   const mobile = isMobileMode();
   const overlay = el('div', `nf-fwd-overlay${mobile ? ' is-mobile' : ''}`);
+  overlay.id = 'nf-forward-picker-overlay';
   overlay.dataset.testid = 'nf-forward-picker-overlay';
 
   const dialog = el('div', 'nf-fwd-dialog');
@@ -331,36 +410,38 @@ export async function openForwardPicker(input) {
   dialog.setAttribute('aria-label', t('forwardPicker.title'));
   dialog.dataset.testid = 'nf-forward-picker';
 
-  // Header: Cancel | Select Chat | spacer
-  const header = el('div', 'nf-fwd-header');
-  const cancelBtn = el('button', 'nf-fwd-header-cancel', t('forwardPicker.cancel'));
-  cancelBtn.type = 'button';
-  cancelBtn.dataset.testid = 'nf-forward-cancel';
-  cancelBtn.addEventListener('click', () => closeForwardPicker());
+  // 顶栏（桌面层 + 无 body.mobile-layer 的窄屏兜底）：取消 | 选择聊天 | 占位。
+  // 手机层（body.mobile-layer）不建实底横条 —— 走共享顶部悬浮件 mobileSheetBack
+  // （.mfs-back.g2-fab + .mobile-panel-capsule.nf-glass，mobile-chrome-spec §3.2 #48），
+  // 与其它面板同一套返回钮/标题胶囊、同一套返回栈（sheet:nf-forward-picker-overlay）。
+  if (!mobileLayer) {
+    const header = el('div', 'nf-fwd-header');
+    const cancelBtn = el('button', 'nf-fwd-header-cancel', t('forwardPicker.cancel'));
+    cancelBtn.type = 'button';
+    cancelBtn.dataset.testid = 'nf-forward-cancel';
+    cancelBtn.addEventListener('click', () => closeForwardPicker());
 
-  const titleEl = el('div', 'nf-fwd-header-title', t('forwardPicker.title'));
-  const spacerEl = el('div', 'nf-fwd-header-spacer');
-  header.append(cancelBtn, titleEl, spacerEl);
-  dialog.appendChild(header);
+    const titleEl = el('div', 'nf-fwd-header-title', t('forwardPicker.title'));
+    const spacerEl = el('div', 'nf-fwd-header-spacer');
+    header.append(cancelBtn, titleEl, spacerEl);
+    dialog.appendChild(header);
+  }
 
-  // Sticky Search Bar
+  // Sticky Search Bar —— 复用全站搜索框单源（socialSearchCore.buildFieldShell →
+  // `.sf-field.nf-glass` 壳：44 高 / 12 圆角 / 16 图标 / 26 清空圆盘 / has-text 显隐 /
+  // autofill 加固三道防线），不再另造 `.nf-fwd-search-box` 一套。
   const searchWrap = el('div', 'nf-fwd-search-wrap');
-  const searchBox = el('div', 'nf-fwd-search-box');
-  const searchIcon = el('span', 'nf-fwd-search-icon');
-  setHtmlTree(searchIcon, '<i data-lucide="search"></i>');
   const searchInput = document.createElement('input');
   searchInput.type = 'search';
-  searchInput.className = 'nf-fwd-search-input';
-  searchInput.placeholder = t('forwardPicker.searchPlaceholder');
-  searchInput.setAttribute('aria-label', t('forwardPicker.searchPlaceholder'));
   searchInput.dataset.testid = 'nf-forward-search';
-  const clearBtn = el('button', 'nf-fwd-search-clear');
-  clearBtn.type = 'button';
-  clearBtn.hidden = true;
-  clearBtn.setAttribute('aria-label', t('forwardPicker.cancel'));
-  setHtmlTree(clearBtn, '<i data-lucide="x"></i>');
-  searchBox.append(searchIcon, searchInput, clearBtn);
-  searchWrap.appendChild(searchBox);
+  const searchField = buildFieldShell(searchInput, {
+    placeholder: t('forwardPicker.searchPlaceholder'),
+    shellClass: 'nf-fwd-search-field',
+  });
+  const clearBtn = searchField.clear;
+  clearBtn.classList.add('nf-fwd-search-clear');
+  clearBtn.dataset.testid = 'nf-forward-search-clear';
+  searchWrap.appendChild(searchField.shell);
   dialog.appendChild(searchWrap);
 
   // Scrollable List
@@ -368,15 +449,69 @@ export async function openForwardPicker(input) {
   listWrap.dataset.testid = 'nf-forward-list';
   dialog.appendChild(listWrap);
 
+  // 底部来源行（示意 v2 画面 e 标注 17）：文稿名 · 时长 · 人数（+ 随附术语表条数）。
+  if (pickerFileCard || pickerTerms.length) {
+    const srcBar = el('div', 'nf-fwd-source');
+    srcBar.dataset.testid = 'nf-forward-source';
+    if (pickerFileCard) {
+      srcBar.appendChild(el('b', 'nf-fwd-source-name', String(pickerFileCard.name)));
+      const meta = [];
+      if (pickerFileCard.durationLabel) meta.push(String(pickerFileCard.durationLabel));
+      if (Number(pickerFileCard.speakers) > 0) meta.push(t('forwardPicker.sourceSpeakers', { n: String(pickerFileCard.speakers) }));
+      if (meta.length) srcBar.appendChild(el('span', 'nf-fwd-source-meta', ` · ${meta.join(' · ')}`));
+    }
+    if (pickerTerms.length) {
+      srcBar.appendChild(el('span', 'nf-fwd-source-terms', t('forwardPicker.termsAttached', { n: String(pickerTerms.length) })));
+    }
+    dialog.appendChild(srcBar);
+  }
+
   overlay.appendChild(dialog);
   document.body.appendChild(overlay);
   createIconsIn(dialog);
 
-  const conversations = typeof dataSource.getConversations === 'function'
-    ? dataSource.getConversations()
-    : [];
-  const bots = getCachedBots();
-  const sessions = Array.isArray(state.sessions) ? state.sessions : [];
+  // 列表选中态（与消息页会话行同一 aria-selected 口径）：确认卡打开时点亮目标行。
+  let confirmBackdrop = null;
+  let selectedTargetId = null;
+  const clearRowSelection = () => {
+    selectedTargetId = null;
+    listWrap.querySelectorAll('.nf-fwd-item[aria-selected="true"]').forEach((n) => n.removeAttribute('aria-selected'));
+  };
+  const markRowSelected = (id) => {
+    selectedTargetId = id || null;
+    listWrap.querySelectorAll('.nf-fwd-item').forEach((n) => {
+      if (selectedTargetId && n.dataset.targetId === selectedTargetId) n.setAttribute('aria-selected', 'true');
+      else n.removeAttribute('aria-selected');
+    });
+  };
+  const closeConfirm = () => {
+    if (confirmBackdrop && confirmBackdrop.parentNode) {
+      confirmBackdrop.remove();
+    }
+    confirmBackdrop = null;
+    clearRowSelection();
+  };
+
+  // 手机层返回手势 / 系统返回键：确认卡开着先关确认卡（不发送），否则关整张弹窗
+  // （不发送）。手机层（body.mobile-layer）与 mobileSheetBack 共用同一条返回栈
+  // （sheet:nf-forward-picker-overlay，右滑/系统返回/点返回钮 = 同一条 onBack）；
+  // 无 body.mobile-layer 的窄屏兜底走顶栏取消 + 独立登记。
+  let backRelease = null;
+  const handleBack = () => {
+    if (confirmBackdrop) closeConfirm();
+    else closeForwardPicker();
+  };
+  if (mobileLayer) {
+    const backBtn = mobileSheetBack(overlay, handleBack, { title: t('forwardPicker.title') });
+    if (backBtn) {
+      // 手机层返回钮即本弹窗的取消出口（与桌面取消键同语义；测试/外部契约同名）。
+      backBtn.dataset.testid = 'nf-forward-cancel';
+    }
+    backRelease = () => { try { popBackHandler('sheet:nf-forward-picker-overlay'); } catch { /* noop */ } };
+  } else if (mobile) {
+    const handle = registerOverlayBack('forward-picker', handleBack, overlay);
+    backRelease = handle && typeof handle.release === 'function' ? handle.release : null;
+  }
 
   // Exclude the message-set's own conversation / session: forwarding into the window
   // it came from is not a forward. Only when the whole set comes from ONE origin —
@@ -385,25 +520,25 @@ export async function openForwardPicker(input) {
   const originSessionIds = [...new Set(sources.map((s) => s.sessionId).filter(Boolean))];
   const allBot = sources.every((s) => s.kind === 'bot');
 
-  const allGroups = buildForwardTargets({
-    conversations,
-    bots,
-    sessions,
-    currentConvId: (!allBot && originConvIds.length === 1) ? originConvIds[0] : null,
-    currentSessionId: (allBot && originSessionIds.length === 1) ? originSessionIds[0] : null,
-  });
-
-  let confirmBackdrop = null;
-
-  const closeConfirm = () => {
-    if (confirmBackdrop && confirmBackdrop.parentNode) {
-      confirmBackdrop.remove();
-    }
-    confirmBackdrop = null;
+  const buildGroupsNow = () => {
+    const conversations = typeof dataSource.getConversations === 'function'
+      ? dataSource.getConversations()
+      : [];
+    const bots = getCachedBots();
+    const sessions = Array.isArray(state.sessions) ? state.sessions : [];
+    return buildForwardTargets({
+      conversations,
+      bots,
+      sessions,
+      currentConvId: (!allBot && originConvIds.length === 1) ? originConvIds[0] : null,
+      currentSessionId: (allBot && originSessionIds.length === 1) ? originSessionIds[0] : null,
+    });
   };
+  let allGroups = buildGroupsNow();
 
   const openConfirmCard = (target) => {
     closeConfirm();
+    markRowSelected(target.id);
     confirmBackdrop = el('div', 'nf-fwd-confirm-backdrop');
     confirmBackdrop.dataset.testid = 'nf-forward-confirm-backdrop';
 
@@ -427,33 +562,33 @@ export async function openForwardPicker(input) {
     // Mode switch — the batch-2 slot. `each` is the only执行 mode in this batch;
     // `merge` is rendered and addressable but reports itself unavailable (never a
     // silent degradation): the SAME `data-phase="2"` convention the action bar uses.
+    // 组件单源 = js/uiKit.js createUiSegmentedBar（segmented-switch-bar-spec.md）：
+    // role=radiogroup + aria-checked + 方向键切换，禁再私造平行轨道/激活态样式。
     let chosenMode = mode;
-    const modeRow = el('div', 'nf-fwd-mode-row');
-    modeRow.dataset.testid = 'nf-forward-mode-row';
-    const modeEachBtn = el('button', 'nf-fwd-mode-btn', t('forwardPicker.modeEach'));
-    modeEachBtn.type = 'button';
-    modeEachBtn.dataset.mode = FORWARD_MODE_EACH;
-    modeEachBtn.dataset.testid = 'nf-forward-mode-each';
-    const modeMergeBtn = el('button', 'nf-fwd-mode-btn', t('forwardPicker.modeMerge'));
-    modeMergeBtn.type = 'button';
-    modeMergeBtn.dataset.mode = FORWARD_MODE_MERGE;
-    modeMergeBtn.dataset.phase = '2';
-    modeMergeBtn.dataset.testid = 'nf-forward-mode-merge';
     if (multi) {
       // A single message has nothing to merge — the switch is only offered for a set.
-      modeRow.append(modeEachBtn, modeMergeBtn);
-      card.appendChild(modeRow);
+      const modeBar = createUiSegmentedBar({
+        items: [
+          {
+            value: FORWARD_MODE_EACH,
+            label: t('forwardPicker.modeEach'),
+            dataset: { testid: 'nf-forward-mode-each', mode: FORWARD_MODE_EACH },
+          },
+          {
+            value: FORWARD_MODE_MERGE,
+            label: t('forwardPicker.modeMerge'),
+            dataset: { testid: 'nf-forward-mode-merge', mode: FORWARD_MODE_MERGE, phase: '2' },
+          },
+        ],
+        value: chosenMode,
+        role: 'radiogroup',
+        ariaLabel: t('forwardPicker.modeLabel'),
+        className: 'nf-fwd-mode-bar',
+        onChange: (next) => { chosenMode = next; },
+      });
+      modeBar.dataset.testid = 'nf-forward-mode-row';
+      card.appendChild(modeBar);
     }
-    const syncModeRow = () => {
-      for (const b of modeRow.querySelectorAll('.nf-fwd-mode-btn')) {
-        const on = b.dataset.mode === chosenMode;
-        b.classList.toggle('on', on);
-        b.setAttribute('aria-pressed', String(on));
-      }
-    };
-    modeEachBtn.addEventListener('click', () => { chosenMode = FORWARD_MODE_EACH; syncModeRow(); });
-    modeMergeBtn.addEventListener('click', () => { chosenMode = FORWARD_MODE_MERGE; syncModeRow(); });
-    syncModeRow();
 
     if (multi) {
       const countEl = el('div', 'nf-fwd-confirm-count', t('forwardPicker.multiCount', { n: sources.length }));
@@ -468,47 +603,97 @@ export async function openForwardPicker(input) {
     const previewBox = el('div', 'nf-fwd-confirm-preview', summaryText);
     previewBox.dataset.testid = 'nf-forward-preview';
     card.appendChild(previewBox);
+    let noteInput = null;
 
-    const noteInput = document.createElement('textarea');
-    noteInput.className = 'nf-fwd-confirm-note';
-    noteInput.rows = 2;
-    noteInput.placeholder = t('forwardPicker.notePlaceholder');
-    noteInput.setAttribute('aria-label', t('forwardPicker.notePlaceholder'));
-    noteInput.dataset.testid = 'nf-forward-note';
-    card.appendChild(noteInput);
+    // 默认整理要求（标注 18）：预填可改，也可一键去掉（回到通稿文案）。
+    let promptOn = pickerPromptEnabled;
+    if (pickerDefaultPrompt) {
+      const promptRow = el('div', 'nf-fwd-prompt-row');
+      promptRow.appendChild(el('span', 'nf-fwd-prompt-hint', t('forwardPicker.promptAttachHint')));
+      const promptToggle = createUiButton({
+        variant: 'secondary',
+        label: promptOn ? t('forwardPicker.promptDropBtn') : t('forwardPicker.promptAddBtn'),
+        className: 'nf-fwd-prompt-toggle',
+      });
+      promptToggle.dataset.testid = 'nf-forward-prompt-toggle';
+      promptRow.appendChild(promptToggle);
+      card.appendChild(promptRow);
+
+      const noteInput0 = document.createElement('textarea');
+      noteInput0.className = 'nf-fwd-confirm-note';
+      noteInput0.rows = 2;
+      noteInput0.placeholder = t('forwardPicker.notePlaceholder');
+      noteInput0.setAttribute('aria-label', t('forwardPicker.notePlaceholder'));
+      noteInput0.dataset.testid = 'nf-forward-note';
+      noteInput0.value = promptOn ? pickerDefaultPrompt : '';
+      noteInput0.hidden = !promptOn;
+      promptToggle.addEventListener('click', () => {
+        promptOn = !promptOn;
+        pickerPromptEnabled = promptOn;
+        noteInput0.hidden = !promptOn;
+        noteInput0.value = promptOn ? pickerDefaultPrompt : '';
+        setUiBtnLabel(promptToggle, promptOn ? t('forwardPicker.promptDropBtn') : t('forwardPicker.promptAddBtn'));
+      });
+      card.appendChild(noteInput0);
+      noteInput = noteInput0;
+    } else {
+      noteInput = document.createElement('textarea');
+      noteInput.className = 'nf-fwd-confirm-note';
+      noteInput.rows = 2;
+      noteInput.placeholder = t('forwardPicker.notePlaceholder');
+      noteInput.setAttribute('aria-label', t('forwardPicker.notePlaceholder'));
+      noteInput.dataset.testid = 'nf-forward-note';
+      card.appendChild(noteInput);
+    }
 
     const errorEl = el('div', 'nf-fwd-confirm-error');
     errorEl.hidden = true;
     card.appendChild(errorEl);
 
     const actions = el('div', 'nf-fwd-confirm-actions');
-    const cCancel = el('button', 'nf-fwd-btn-cancel', t('forwardPicker.cancel'));
-    cCancel.type = 'button';
+    // 按钮单源 = js/uiKit createUiButton（ui-kit-spec §1.2）：主按钮 .ui-btn-primary
+    // = 蓝宝石蓝 + 白字（亮/暗同规，禁白底黑字）；取消 = .ui-btn-secondary。
+    const cCancel = createUiButton({
+      variant: 'secondary',
+      label: t('forwardPicker.cancel'),
+      className: 'nf-fwd-btn-cancel',
+      onClick: () => closeConfirm(),
+    });
     cCancel.dataset.testid = 'nf-forward-confirm-cancel';
-    cCancel.addEventListener('click', () => closeConfirm());
 
-    const cSend = el('button', 'nf-fwd-btn-send', t('forwardPicker.send'));
-    cSend.type = 'button';
+    const cSend = createUiButton({
+      variant: 'primary',
+      label: t('forwardPicker.send'),
+      className: 'nf-fwd-btn-send',
+    });
     cSend.dataset.testid = 'nf-forward-confirm-send';
     cSend.addEventListener('click', async () => {
       cSend.disabled = true;
       cCancel.disabled = true;
-      cSend.textContent = t('forwardPicker.sending');
+      setUiBtnLabel(cSend, t('forwardPicker.sending'));
       errorEl.hidden = true;
       try {
         await executeForward({ sources, target, note: noteInput.value, mode: chosenMode });
         closeConfirm();
         closeForwardPicker();
-        showForwardToast({
-          message: multi
+        // 2026-12-15（作者令：转发成功的通知走统一通知格式）：统一通知组件
+        // modal.showToast（success 档 + action「前往查看」），删除自造 .nf-fwd-toast。
+        showToast(
+          multi
             ? t('forwardPicker.sentSuccessMulti', { n: sources.length, name: target.displayName })
             : t('forwardPicker.sentSuccess', { name: target.displayName }),
-          target,
-        });
+          'success',
+          { action: { label: t('forwardPicker.jumpToTarget'), onClick: () => jumpToTarget(target) } }
+        );
+        // 多选转发成功后自动退出多选（作者令 2026-12-15）：统一通知弹出后由宿主
+        // 收口（清勾选 + 收选择条，等同点「退出」）；取消路径不传/不调，保持多选。
+        if (onSent) {
+          try { onSent(); } catch { /* 宿主收口失败不得把成功发送判成失败 */ }
+        }
       } catch (err) {
         cSend.disabled = false;
         cCancel.disabled = false;
-        cSend.textContent = t('forwardPicker.send');
+        setUiBtnLabel(cSend, t('forwardPicker.send'));
         const errMsg = (err && err.message) ? err.message : 'Error';
         errorEl.textContent = t('forwardPicker.sentFailed', { error: errMsg });
         errorEl.hidden = false;
@@ -527,10 +712,23 @@ export async function openForwardPicker(input) {
     noteInput.focus();
   };
 
+  /** 列表行头像列（与消息页会话列表同一行族：`.fm-conv-avatar-col` 40px 头像）。 */
+  const avatarColForItem = (item) => {
+    const col = el('div', 'fm-conv-avatar-col');
+    if (item.targetKind === 'bot') {
+      const wrap = el('div', 'fm-avatar fm-avatar-40 bot-avatar-wrap');
+      if (item.bot) wrap.appendChild(renderBotAvatarNode(item.bot, 40));
+      else setHtmlTree(wrap, item.botSubKind === 'temp' ? '<i data-lucide="message-square"></i>' : '<i data-lucide="bot"></i>');
+      col.appendChild(wrap);
+      return col;
+    }
+    col.appendChild(renderTargetAvatar(item, 40));
+    return col;
+  };
+
   const renderList = () => {
     setHtmlTree(listWrap, '');
     const q = searchInput.value || '';
-    clearBtn.hidden = !q.trim();
     const filtered = filterForwardTargets(allGroups, q);
 
     if (!filtered.length) {
@@ -538,51 +736,49 @@ export async function openForwardPicker(input) {
       return;
     }
 
+    const frag = document.createDocumentFragment();
     for (const group of filtered) {
       const section = el('div', 'nf-fwd-section');
       section.dataset.groupKey = group.key;
       section.appendChild(el('div', 'nf-fwd-section-title', groupLabelFor(group.key)));
 
       for (const item of group.items) {
-        const row = el('button', 'nf-fwd-item');
+        // 2026-12-15（作者令：转发选会话弹窗像正常消息列表）：复用消息页会话行族
+        // `.fm-row.fm-conv-row`（头像 40 + 名称/时间 + 最近一条单行摘要），保留
+        // `.nf-fwd-item` / data-testid / data-target-id 既有测试与交互契约。
+        const row = el('button', 'nf-fwd-item fm-row fm-conv-row');
         row.type = 'button';
         row.dataset.testid = `nf-forward-item-${item.targetKind}`;
         row.dataset.targetId = item.id;
+        if (selectedTargetId && item.id === selectedTargetId) row.setAttribute('aria-selected', 'true');
 
-        const av = renderTargetAvatar(item, 36);
-        row.appendChild(av);
+        row.appendChild(avatarColForItem(item));
 
-        const mid = el('div', 'nf-fwd-item-mid');
-        const nameRow = el('div', 'nf-fwd-item-name-row');
-        nameRow.appendChild(el('span', 'nf-fwd-item-name', item.displayName));
+        const meta = el('div', 'fm-row-meta');
+        const top = el('div', 'fm-conv-top');
+        top.appendChild(el('span', 'fm-row-name', item.displayName));
         if (group.key === 'recent' || item.targetKind === 'bot') {
-          nameRow.appendChild(el('span', 'nf-fwd-kind-tag', kindBadgeFor(item)));
+          top.appendChild(el('span', 'nf-fwd-kind-tag', kindBadgeFor(item)));
         }
-        mid.appendChild(nameRow);
-        if (item.subtitle && item.subtitle !== item.displayName) {
-          mid.appendChild(el('div', 'nf-fwd-item-sub', item.subtitle));
-        }
-        row.appendChild(mid);
-
-        const chev = el('span', 'nf-fwd-item-chev');
-        setHtmlTree(chev, '<i data-lucide="chevron-right"></i>');
-        row.appendChild(chev);
+        const { preview, time } = previewAndTimeFor(item);
+        if (time) top.appendChild(el('span', 'fm-conv-time', time));
+        meta.appendChild(top);
+        const bottom = el('div', 'fm-conv-bottom');
+        bottom.appendChild(el('span', 'fm-conv-summary', preview));
+        meta.appendChild(bottom);
+        row.appendChild(meta);
 
         row.addEventListener('click', () => openConfirmCard(item));
         section.appendChild(row);
       }
 
-      listWrap.appendChild(section);
+      frag.appendChild(section);
     }
+    listWrap.appendChild(frag);
     createIconsIn(listWrap);
   };
 
   searchInput.addEventListener('input', renderList);
-  clearBtn.addEventListener('click', () => {
-    searchInput.value = '';
-    renderList();
-    searchInput.focus();
-  });
 
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay && !confirmBackdrop) {
@@ -603,7 +799,14 @@ export async function openForwardPicker(input) {
   };
   document.addEventListener('keydown', onKeyDown, true);
 
-  activePicker = { overlay, onKeyDown };
+  activePicker = { overlay, onKeyDown, backRelease };
   renderList();
   if (!mobile) searchInput.focus();
+
+  // 后台补 bot 清单（不阻塞首屏）：加载完成时弹窗若仍开着 ⇒ 原位刷新目标列表。
+  void ensureBotsLoaded({ force: false, emitUpdate: false }).then(() => {
+    if (!activePicker || activePicker.overlay !== overlay) return;
+    allGroups = buildGroupsNow();
+    renderList();
+  }).catch(() => { /* non-fatal */ });
 }

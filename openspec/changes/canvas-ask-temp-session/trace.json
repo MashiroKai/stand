@@ -1,0 +1,472 @@
+{
+  "version": 1,
+  "change": "canvas-ask-temp-session",
+  "mappings": [
+    {
+      "requirement": "CATS-REQ-001",
+      "scenario": "CATS-SCN-001",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/proposal.md",
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/canvas-ask-temp-session/tasks.md",
+        "openspec/changes/canvas-ask-temp-session/specs/canvas-doc-ask/spec.md",
+        "openspec/changes/canvas-ask-temp-session/trace.json",
+        "openspec/changes/canvas-ask-temp-session/figs/overview.svg",
+        "openspec/changes/canvas-ask-temp-session/figs/context-flow.svg",
+        "openspec/changes/canvas-ask-temp-session/figs/phases.svg",
+        "src/main/resources/web/js/botMode.js",
+        "src/main/resources/web/js/askDock.js",
+        "src/main/resources/web/js/canvasSelectionAsk.js",
+        "src/main/scala/nebflow/shared/SessionMeta.scala",
+        "src/main/scala/nebflow/shared/BoundTarget.scala",
+        "src/main/scala/nebflow/gateway/SessionRoutes.scala",
+        "src/main/scala/nebflow/core/SessionStore.scala",
+        "src/main/resources/web/js/boundDocAsk.js"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/shared/SessionMetaBoundTargetSpec.scala",
+          "name": "SessionMeta with boundTarget roundtrips through JSON"
+        },
+        {
+          "path": "tests/bound-doc-ask-diff-edit.spec.mjs",
+          "name": "Ask opens a bound temp session beside the document with header chip; existing session reused; flag off falls back to legacy dock"
+        }
+      ],
+      "manual": {
+        "reason": "本 change 只出设计方案，业务代码尚未实现，入口行为只能按步骤人工核验。",
+        "steps": "在桌面端打开一份可问文档（如 Markdown），点击文档上的 Ask 入口；查看聊天栏与会话元数据；关闭该会话后再次点击同一文档的 Ask 入口。",
+        "expected": "首次点击创建 sessionKind=temp 且元数据含文档路径、设备与选区快照的会话，聊天栏切到该会话且不出现独立问答窗口；再次点击进入同一会话。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-001",
+      "scenario": "CATS-SCN-002",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/canvas-ask-temp-session/specs/canvas-doc-ask/spec.md",
+        "src/main/resources/web/js/canvas.js",
+        "src/main/resources/web/js/reference.js",
+        "src/main/resources/web/js/viewers/markdown.js",
+        "src/main/scala/nebflow/shared/SessionMeta.scala",
+        "src/main/resources/web/js/boundSessionChrome.js",
+        "src/main/resources/web/css/boundDoc.css"
+      ],
+      "tests": [
+        {
+          "path": "tests/bound-doc-ask-diff-edit.spec.mjs",
+          "name": "Ask opens a bound temp session beside the document with header chip; existing session reused; flag off falls back to legacy dock"
+        }
+      ],
+      "manual": {
+        "reason": "会话头显示与点击定位属于界面行为，需在方案实现后由人工按界面状态核验。",
+        "steps": "在文档中选中一段文字并进入文档临时会话；观察会话头；点击会话头文档 chip；分别用 Markdown 与 PDF 文档重复。",
+        "expected": "会话头显示文件名与选中范围（行、页或字数）；点击后画布滚到对应位置并高亮；PDF 定位到对应页。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-002",
+      "scenario": "CATS-SCN-003",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "src/main/resources/web/js/botMode.js",
+        "src/main/scala/nebflow/shared/SessionMeta.scala"
+      ],
+      "tests": [
+        {
+          "path": "tests/bound-doc-ask-diff-edit.spec.mjs",
+          "name": "Ask opens a bound temp session beside the document with header chip; existing session reused; flag off falls back to legacy dock"
+        }
+      ],
+      "manual": {
+        "reason": "关闭画布后复用会话依赖前端状态与已落盘会话元数据，需在实现后人工走一遍。",
+        "steps": "在文档临时会话问一轮问题；关闭画布；重新打开同一文档并点击文档 Ask 入口。",
+        "expected": "仍进入同一个临时会话，已有问答记录完整保留。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-002",
+      "scenario": "CATS-SCN-004",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "src/main/resources/web/js/messages.js",
+        "src/main/scala/nebflow/shared/SessionMeta.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "主会话列表过滤属于界面数据源行为，需在实现后观察列表条目确认。",
+        "steps": "创建两个带文档绑定的临时会话；打开主会话列表并滚动检查；再从文档入口进入两个会话。",
+        "expected": "主会话列表不出现这两个文档临时会话；文档入口仍能进入它们。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-003",
+      "scenario": "CATS-SCN-005",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/canvas-ask-temp-session/figs/context-flow.svg",
+        "src/main/resources/web/js/canvasSelectionAsk.js",
+        "src/main/resources/web/js/askDock.js",
+        "src/main/scala/nebflow/core/docedit/BoundDocContext.scala",
+        "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/docedit/BoundDocContextSpec.scala",
+          "name": "short document (<= 8000 chars) first question carries the whole document text"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/docedit/BoundDocContextSpec.scala",
+          "name": "long document (> 8000 chars) carries headings + selection snippet, never the full text"
+        }
+      ],
+      "manual": {
+        "reason": "上下文注入内容与 token 量级需在实现后查看实际发往模型的首条消息。",
+        "steps": "打开一份大于 50KB 的 Markdown 文档，选中一段文字后通过文档 Ask 入口提问；抓取发往模型的首条用户消息并估算 token。",
+        "expected": "首条消息含文档路径、文件名、选区与选区窗口片段（不超过 2000 字）；不含文档全文；上下文注入量约 1–3k tokens，模型可按需 Read 或 Grep。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-003",
+      "scenario": "CATS-SCN-006",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/canvas-ask-temp-session/figs/context-flow.svg",
+        "src/main/resources/web/js/botMode.js",
+        "src/main/scala/nebflow/shared/SessionMeta.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/docedit/BoundDocContextSpec.scala",
+          "name": "subsequent turns do not re-inject the document; anchor change injects only a new selection snapshot"
+        }
+      ],
+      "manual": {
+        "reason": "跨文档上下文隔离需要在两份文档间切换并检查会话归属。",
+        "steps": "在文档 A 的文档临时会话提问；切换到文档 B 并点击文档 Ask 入口提问；分别查看两个会话的消息与元数据。",
+        "expected": "文档 B 使用自己的文档临时会话；文档 A 与 B 的上下文互不混入。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-003",
+      "scenario": "CATS-SCN-007",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "src/main/scala/nebflow/core/ask/AskSessions.scala",
+        "src/main/scala/nebflow/core/ModelRoles.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/agent/BoundTempToolFaceSpec.scala",
+          "name": "PDF binding: PdfPage added alongside diff_edit, Edit/Write closed"
+        }
+      ],
+      "manual": {
+        "reason": "工具面差异需在实现后查看模型可用工具清单或会话工具配置。",
+        "steps": "分别用 PDF 与 Markdown 文档创建文档临时会话；检查会话工具面；在 PDF 会话中要求读取其他页面。",
+        "expected": "PDF 文档临时会话工具面含 PdfPage 并可读取其他页；Markdown 文档会话工具面不含 PdfPage；两者均使用临时会话工具面与 temp 模型槽。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-004",
+      "scenario": "CATS-SCN-008",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "src/main/resources/web/js/messages.js",
+        "src/main/resources/web/js/botMode.js",
+        "src/main/scala/nebflow/core/docedit/BoundSessionHistory.scala",
+        "src/main/scala/nebflow/gateway/WsBoundTempHandlers.scala",
+        "src/main/resources/web/js/boundSessionChrome.js"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/docedit/BoundSessionHistorySpec.scala",
+          "name": "entriesFor sorts newest first, summarizes first question and turn count"
+        },
+        {
+          "path": "tests/bound-doc-ask-diff-edit.spec.mjs",
+          "name": "per-document history: chip dropdown and Ask secondary action list sessions and enter one"
+        }
+      ],
+      "manual": {
+        "reason": "文档历史聚合界面需在实现后按多段问答场景核验排序与跳转。",
+        "steps": "在同一文档创建两段文档临时会话并各提一个问题；打开文档 Ask 入口的次级动作查看历史；点击其中一条。",
+        "expected": "历史按最近活动倒序显示两条，带时间、首问摘要与轮次数；点击进入对应会话。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-004",
+      "scenario": "CATS-SCN-009",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "src/main/resources/web/js/botMode.js",
+        "src/main/resources/web/js/canvas.js",
+        "src/main/resources/web/js/boundSessionChrome.js",
+        "src/main/scala/nebflow/gateway/WsBoundTempHandlers.scala"
+      ],
+      "tests": [
+        {
+          "path": "tests/bound-doc-ask-diff-edit.spec.mjs",
+          "name": "per-document history: chip dropdown and Ask secondary action list sessions and enter one"
+        }
+      ],
+      "manual": {
+        "reason": "会话头入口与文档入口的一致性需要两端界面比对。",
+        "steps": "在文档临时会话中点击会话头文档 chip 的历史入口；与文档 Ask 入口次级动作的历史列表对比；点击另一条会话。",
+        "expected": "两处历史列表内容与顺序一致；所选会话在聊天栏打开。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-005",
+      "scenario": "CATS-SCN-010",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/canvas-ask-temp-session/figs/overview.svg",
+        "src/main/resources/web/css/split.css",
+        "src/main/resources/web/js/canvas.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/bound-doc-ask-diff-edit.spec.mjs",
+          "name": "Ask opens a bound temp session beside the document with header chip; existing session reused; flag off falls back to legacy dock"
+        }
+      ],
+      "manual": {
+        "reason": "并排布局需在真实桌面窗口观察画布与聊天栏位置。",
+        "steps": "在宽窗桌面端打开文档并点击文档 Ask 入口；观察文档与聊天栏位置，继续提问并阅读回答。",
+        "expected": "文档仍在画布内，聊天栏显示文档临时会话，两者并排可见；提问时文档不因会话切换而关闭。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-005",
+      "scenario": "CATS-SCN-011",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "src/main/resources/web/js/mobile/navController.js",
+        "src/main/resources/web/js/botMode.js",
+        "src/main/resources/web/js/boundDocAsk.js",
+        "src/main/resources/web/js/boundSessionChrome.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/bound-doc-ask-diff-edit.spec.mjs",
+          "name": "Ask enters the bound chat page in one step and the header chip returns to the original canvas document"
+        }
+      ],
+      "manual": {
+        "reason": "手机端一进一出需要真实手机视口操作并检查返回后的页面与标签。",
+        "steps": "在手机端 canvas 页打开文档，点击文档 Ask 入口进入会话；再点击会话头「返回文档」；核对返回步数与当前标签。",
+        "expected": "点 Ask 一步进入聊天页；点返回一步回到原 canvas 页与原文档标签。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-005",
+      "scenario": "CATS-SCN-012",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "src/main/resources/web/css/split.css",
+        "src/main/resources/web/js/canvas.js",
+        "src/main/resources/web/js/boundDocAsk.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/bound-doc-ask-diff-edit.spec.mjs",
+          "name": "narrow window: document overlay collapses when Ask opens the bound session, composer stays uncovered"
+        }
+      ],
+      "manual": {
+        "reason": "窄窗浮层收起与输入框可见性需在窄窗口径下观察。",
+        "steps": "把桌面窗口缩到触发 canvas-overlay 的宽度；打开文档并点击文档 Ask 入口；检查输入框与文档浮层；再点会话头文档 chip。",
+        "expected": "文档浮层收起，输入框可见可用；点文档 chip 后文档再次展开或定位到原位置。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-006",
+      "scenario": "CATS-SCN-013",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/canvas-ask-temp-session/figs/context-flow.svg",
+        "src/main/resources/web/js/reference.js",
+        "src/main/resources/web/js/canvas.js",
+        "src/main/resources/web/js/viewers/markdown.js",
+        "src/main/resources/web/js/linkLayer.js",
+        "src/main/resources/web/js/boundDocAsk.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/bound-doc-ask-diff-edit.spec.mjs",
+          "name": "Ask opens a bound temp session beside the document with header chip; existing session reused; flag off falls back to legacy dock"
+        }
+      ],
+      "manual": {
+        "reason": "引用 chip 渲染与锚点跳转需在回答产出后人工点击验证。",
+        "steps": "在文档临时会话中让回答引用文档某标题或某行；点击该引用 chip；再点击一个已失效锚点的引用。",
+        "expected": "点击后画布打开对应文档并定位到锚点且高亮；失效锚点提示已打开来源文档但未找到指定位置。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-007",
+      "scenario": "CATS-SCN-014",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/canvas-ask-temp-session/figs/phases.svg",
+        "src/main/resources/web/js/askDock.js",
+        "src/main/scala/nebflow/gateway/WsAskHandlers.scala",
+        "src/main/resources/web/js/featureFlags.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/bound-doc-ask-diff-edit.spec.mjs",
+          "name": "flag off: Ask falls back to the legacy ask dock panel and creates no bound session"
+        }
+      ],
+      "manual": {
+        "reason": "入口改道与旧窗口下线需在实现后检查点击行为与记事本可用性。",
+        "steps": "完成第一期改造后点击文档 Ask 入口；观察是否出现独立问答窗口与专属发送/停止按钮；打开记事本。",
+        "expected": "只打开主聊天栏的文档临时会话，不出现独立问答窗口与专属按钮；记事本入口正常可用。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-007",
+      "scenario": "CATS-SCN-015",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "src/main/scala/nebflow/core/ask/AskSessions.scala",
+        "src/main/scala/nebflow/gateway/WsAskHandlers.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "存量保留是数据面要求，需在实现后核对数据目录文件数量与可读性。",
+        "steps": "记录改造前 <dataRoot>/sessions 下 ask-*.json 与 ask-*.ui.json 数量及 <dataRoot>/ask/index.json 内容；完成上线后再次读取核对，并打开文档 Ask 入口及历史界面查找旧问答入口。",
+        "expected": "旧 Ask 会话文件与 index.json 原样存在且可读；未把旧 Ask 会话导入为新的文档绑定临时会话；新旧界面均不列出旧 Ask 历史入口或分组。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-008",
+      "scenario": "CATS-SCN-016",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/canvas-ask-temp-session/specs/canvas-doc-ask/spec.md",
+        "design-language/references/frontend/bound-temp-session-spec.md",
+        "src/main/scala/nebflow/core/tools/AskEditTools.scala",
+        "src/main/scala/nebflow/core/ask/AskEditReviews.scala",
+        "src/main/scala/nebflow/core/ask/AskSessions.scala",
+        "src/main/scala/nebflow/core/ask/AskPathBoundary.scala",
+        "src/main/scala/nebflow/shared/SessionMeta.scala",
+        "src/main/scala/nebflow/core/docedit/BoundDocGuard.scala",
+        "src/main/scala/nebflow/gateway/WsDiffEditHandlers.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/docedit/DocEditToolSpec.scala",
+          "name": "permission: diff_edit is allowed only for a temp session bound to that document"
+        },
+        {
+          "path": "src/test/scala/nebflow/agent/BoundTempToolFaceSpec.scala",
+          "name": "main / ask sessions never get diff_edit"
+        }
+      ],
+      "manual": {
+        "reason": "diff edit 工具权限按绑定文档的临时会话判定，本 change 只出设计，需在实现后逐个会话形态核验工具面与拒绝行为。",
+        "steps": "分别创建主会话、无绑定临时会话、绑定文档 A 的临时会话、绑定文档 B 的临时会话；检查各自工具面；在绑定文档 A 的会话请求修改文档 B，在无绑定临时会话请求修改文档 A，观察是否被拒绝。",
+        "expected": "仅绑定文档 A 的会话在请求修改文档 A 时提供并可调用 diff edit；主会话、无绑定临时会话与跨文档请求均不提供或调用被拒绝。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-008",
+      "scenario": "CATS-SCN-017",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/canvas-ask-temp-session/specs/canvas-doc-ask/spec.md",
+        "src/main/resources/web/js/askEditReview.js",
+        "src/main/resources/web/js/viewers/markdown.js",
+        "src/main/scala/nebflow/core/ask/AskEditReviews.scala",
+        "src/main/scala/nebflow/core/tools/AskEditTools.scala",
+        "src/main/scala/nebflow/gateway/WsAskHandlers.scala",
+        "src/main/scala/nebflow/core/docedit/DiffEditTool.scala",
+        "src/main/scala/nebflow/core/docedit/DocEditReviews.scala",
+        "src/main/scala/nebflow/gateway/WsDiffEditHandlers.scala",
+        "src/main/resources/web/js/diffEditReview.js",
+        "src/main/resources/web/css/boundDoc.css"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/docedit/DocEditToolSpec.scala",
+          "name": "diff_edit proposes diff blocks and a review id without writing the document"
+        },
+        {
+          "path": "tests/bound-doc-ask-diff-edit.spec.mjs",
+          "name": "pending diff mounts inline in the document pane; per-block accept refreshes the doc; per-block reject drops the last block"
+        },
+        {
+          "path": "tests/bound-doc-ask-diff-edit.spec.mjs",
+          "name": "accept all / reject all and external modification error"
+        }
+      ],
+      "manual": {
+        "reason": "内联差异审阅与逐块接受拒绝是文档页界面行为，需在实现后操作文档页审阅 UI 并核对文件实际写入结果。",
+        "steps": "在绑定文档的临时会话中让模型用 diff edit 对同一文档提出两处修改；观察文档页是否内联显示差异块且文件尚未改动；接受第一块、拒绝第二块；核对文档内容与审阅记录。",
+        "expected": "文档页内联显示删除/新增差异块与逐块接受拒绝入口；工具调用未直接写盘；接受块写入且内容正确，拒绝块保留原文未写入。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-008",
+      "scenario": "CATS-SCN-018",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/canvas-ask-temp-session/specs/canvas-doc-ask/spec.md",
+        "src/main/scala/nebflow/core/tools/AskEditTools.scala",
+        "src/main/scala/nebflow/core/ask/AskPathBoundary.scala",
+        "src/main/scala/nebflow/core/ask/AskSessions.scala",
+        "src/main/scala/nebflow/core/docedit/BoundDocGuard.scala",
+        "src/main/scala/nebflow/core/tools/EditTool.scala",
+        "src/main/scala/nebflow/core/tools/WriteTool.scala",
+        "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/docedit/DocEditToolSpec.scala",
+          "name": "ordinary Edit and Write are closed for the bound document in the bound temp session"
+        },
+        {
+          "path": "src/test/scala/nebflow/agent/BoundTempToolFaceSpec.scala",
+          "name": "temp session bound to a document: diff_edit granted, Edit/Write closed"
+        }
+      ],
+      "manual": {
+        "reason": "防绕过要求绑定文档的普通 Edit/Write 关闭，需在实现后于绑定临时会话中实际尝试写入并检查拒绝结果。",
+        "steps": "在绑定文档的临时会话中要求模型用普通 Edit 或 Write 修改绑定文档路径；观察工具面与调用结果；再要求模型用 diff edit 修改同一文档并检查是否走审阅流程。",
+        "expected": "绑定文档的普通 Edit/Write 不可用或调用被拒绝，文档未被改写；只有经 diff edit 的审阅接受流程才能写入该绑定文档。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-009",
+      "scenario": "CATS-SCN-019",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/canvas-ask-temp-session/tasks.md",
+        "openspec/changes/canvas-ask-temp-session/specs/canvas-doc-ask/spec.md",
+        "src/main/resources/web/js/botMode.js",
+        "src/main/resources/web/js/askDock.js",
+        "src/main/scala/nebflow/core/tools/AskEditTools.scala",
+        "src/main/scala/nebflow/core/docedit/BoundDocGuard.scala",
+        "src/main/scala/nebflow/core/docedit/DiffEditTool.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/docedit/DocEditToolSpec.scala",
+          "name": "ordinary Edit and Write are closed for the bound document in the bound temp session"
+        },
+        {
+          "path": "tests/bound-doc-ask-diff-edit.spec.mjs",
+          "name": "accept all / reject all and external modification error"
+        }
+      ],
+      "manual": {
+        "reason": "作者折入裁定后绑定契约、diff edit 与入口改道同批上线；自动化用例已覆盖普通 Edit/Write 关闭与 diff edit 审阅，人工只需核对界面不出现“待第二期”只读提示。",
+        "steps": "在文档绑定临时会话中要求修改绑定文档；观察回复与文档内联审阅；再让模型尝试普通 Edit/Write 写入绑定文档。",
+        "expected": "同批即可通过 diff edit 提出差异块并在文档页内联审阅；普通 Edit/Write 对绑定文档被拒绝；界面不出现“文档修改暂不可用、待第二期 diff edit 上线”的只读空窗提示。"
+      }
+    }
+  ]
+}

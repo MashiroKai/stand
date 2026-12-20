@@ -457,6 +457,12 @@ export function cachedTicket(path) {
   return hit ? hit.t : '';
 }
 
+/** 已铸票路径的字节大小（无票/未知 ⇒ 0）。媒体压缩批 P0：GIF 2MiB 阈值与按钮门槛用。 */
+export function ticketSizeOf(path) {
+  const hit = cache.get(path);
+  return hit && Number.isFinite(hit.size) ? hit.size : 0;
+}
+
 /** Build a URL from an already-known ticket (no await). */
 export function urlWithTicket(path, ticket) {
   const base = '/api/nf-file?path=' + encodeURIComponent(path);
@@ -510,6 +516,27 @@ export function objUrl(path, cid, width) {
   return `/api/nf-obj/${encodeURIComponent(cid)}/${encodeURIComponent(objNameOf(path))}${q}`;
 }
 
+/** 视频持久封面 URL（媒体压缩批 P1）：`/api/nf-obj/<cid>/<name>?poster=1`；无 cid ⇒ ''。 */
+export function posterUrl(path, cid) {
+  return cid ? objUrl(path, cid) + '?poster=1' : '';
+}
+
+/** 异步版：先合帧铸票（拿 cid），无 cid（>64MiB/不可读）⇒ ''（调用方回退抓帧）。 */
+export async function videoPosterUrl(path, opts) {
+  await mintTicketsQueued([path], opts);
+  return posterUrl(path, cidOf(path));
+}
+
+/** 视频 720p 预览码流 URL（媒体压缩批 P2）：`/api/nf-obj/<cid>/<name>?vp=1`；无 cid ⇒ ''。 */
+export function videoPreviewUrlOf(path, cid) {
+  return cid ? objUrl(path, cid) + '?vp=1' : '';
+}
+
+export async function videoPreviewUrl(path, opts) {
+  await mintTicketsQueued([path], opts);
+  return videoPreviewUrlOf(path, cidOf(path));
+}
+
 /**
  * 取字节 URL 的**内容寻址优先**形态（账本/查看器腿单点）。
  *
@@ -526,6 +553,42 @@ export async function contentAddressedUrl(path, width, opts) {
   const cid = cidOf(path);
   if (cid && !isStreamingPath(path)) return objUrl(path, cid, width);
   return urlWithTicket(path, ticket);
+}
+
+/**
+ * 同步的「cid 优先」URL（已铸票路径）：cid 在场且非流式件 ⇒ `/api/nf-obj/<cid>/<name>[?w=]`；
+ * 否则 ''（调用方走既有票据 URL）。不新增端点、不发起请求。
+ * @param {string} path @param {number} [width] @returns {string}
+ */
+export function cachedContentUrl(path, width) {
+  const cid = cidOf(path);
+  if (cid && !isStreamingPath(path)) return objUrl(path, cid, width);
+  return '';
+}
+
+/**
+ * 从「票 + 已缓存 cid」构造字节 URL（同步、cid 优先；无 cid / 流式件回落票据 URL）。
+ * 既有批量铸票消费面（mdImagePass / 文档 markdown pass）共用这一枚，零第二套判据。
+ * @param {string} path @param {string} ticket @param {number} [width] @returns {string}
+ */
+export function byteUrl(path, ticket, width) {
+  return cachedContentUrl(path, width) || urlWithTicket(path, ticket || '');
+}
+
+/**
+ * `/api/nf-obj/<cid>/<name>` URL 里 cid 对应的已铸票路径（未知 ⇒ ''）。
+ * 供灯箱/点击路由从 cid 直链还原真实路径（cid 本身不携带 path 字形）。
+ * @param {string} raw @returns {string}
+ */
+export function objUrlPath(raw) {
+  const m = /\/api\/nf-obj\/([^/?#]+)\//.exec(String(raw || ''));
+  if (!m) return '';
+  let cid = '';
+  try { cid = decodeURIComponent(m[1]); } catch { cid = m[1]; }
+  for (const [p, hit] of cache) {
+    if (hit && hit.cid === cid) return p;
+  }
+  return '';
 }
 
 // ── 大文件 LAN 直传（console-fastpath 批 2026-10-23·作者令腿③）────────────────

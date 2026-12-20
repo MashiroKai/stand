@@ -207,6 +207,9 @@ private[gateway] object NeblinkRoutes:
           for
             id <- ms.identity
             peersList <- ms.peers
+            // #5540: registered client-device snapshot (desktop/mobile apps), same
+            // message that carried peers; empty when the server has not sent one yet.
+            clientsList <- ms.clients
             // 🔴 缺陷 A（上游 §8.2 第 4 项 / 判据 G4②）：本读点**永不抛** —— 坏凭据
             // （读不开/解码坏）由 `DeviceCredentialStore.loadDiagnosed` 自愈（改名留档 +
             // 当作无凭据），本端点因此稳定回答 200 + `loggedIn=false`，而不是 500
@@ -294,18 +297,27 @@ private[gateway] object NeblinkRoutes:
             // ⇒ 不跳：版本偏斜安全，隔离开发实例不误跳）；显式点「官网个人主页」不受
             // 本读数限制（`officialSite.js` 的 explicit 腿）。
             enrollIsolated = EnrollGuard.isolatedDataRoot
+            // #5401 ①（2026-12-19 批）加法字段：本实例是否处于「同一 NebLink 设备身份冲突」
+            // 拒绝态（复制来的生产身份 / 同机另一活实例持有同一 deviceId）。`null` = 无冲突；
+            // 非 null = `{code, kind, holderHome, holderPid, message}`。默认根恒为 `null`。
+            deviceIdentityConflict <- IO.blocking(DeviceIdentityConflict.refusalJson(id.deviceId))
             r <- Ok(
               Json.obj(
                 "loggedIn" -> loggedIn.asJson,
                 "enrollIsolated" -> enrollIsolated.asJson,
+                "deviceIdentityConflict" -> deviceIdentityConflict,
                 "relay" -> relayStatus,
                 "restNetwork" -> {
                   val fact = nebflow.net.HttpFaces.neblinkRestLegFact
                   val successes = nebflow.net.HttpFaces.neblinkRestSuccessCounts
                   val failures = nebflow.net.HttpFaces.neblinkRestFailureCounts
+                  val proxyDiag = nebflow.net.HttpFaces.neblinkRestProxyDiagnostic
                   Json.obj(
                     "leg" -> fact.currentLeg.asJson,
                     "viaProxy" -> fact.viaProxy.asJson,
+                    // 代理发现来源与无凭据端点（显式配置/环境变量/系统代理/JVM 属性/无）。
+                    "proxySource" -> proxyDiag.source.asJson,
+                    "proxyEndpoint" -> proxyDiag.endpointDisplay.asJson,
                     "directSuccess" -> successes._1.asJson,
                     "proxySuccess" -> successes._2.asJson,
                     "directFailure" -> failures._1.asJson,
@@ -314,6 +326,16 @@ private[gateway] object NeblinkRoutes:
                   )
                 },
                 "friendPull" -> friendPull,
+                // P1-5（2026-12-16 大数据断链批）：主机 portal 健康面（与 `/api/health`
+                // 的 `lag` 同字段名：uplinkQueueDepth/downlinkQueueDepth/degradedReasons/
+                // writeStalls/lastWriteStallAt/portalProtocol/lastPongAgeMs + 隧道指标）。
+                "portalHealth" -> ms.relayTunnelOpt
+                  .map(_.portalHealthJson)
+                  .getOrElse(
+                    nebflow.shared.LagScorecard.current.healthJson.deepMerge(
+                      Json.obj("lastPongAgeMs" -> (-1L).asJson)
+                    )
+                  ),
                 // 缺陷 A（加法字段，老消费方忽略未知键）：本机凭据面的可判读读数。
                 // `null` = 读干净（有/无凭据都是正常态）；非 null = 出过事，带
                 // `code`/`reason`/`action` 三段（**零路径、零异常类名**，判据 G2/G3）。
@@ -325,6 +347,7 @@ private[gateway] object NeblinkRoutes:
                   "id" -> id.deviceId.asJson,
                   "name" -> id.deviceName.asJson,
                   "platform" -> id.platform.asJson,
+                  "kind" -> nebflow.shared.DeviceKind.Engine.asJson,
                   "capabilities" -> id.capabilities.asJson,
                   "userDescription" -> id.userDescription.asJson,
                   "avatarUrl" -> resolvedAvatarUrl.asJson,
@@ -339,6 +362,8 @@ private[gateway] object NeblinkRoutes:
                       "deviceId" -> p.deviceId.asJson,
                       "deviceName" -> p.deviceName.asJson,
                       "platform" -> p.platform.asJson,
+                      // #5540: optional device kind (engine / desktop-client / mobile-client).
+                      "kind" -> p.kind.asJson,
                       "address" -> p.address.asJson,
                       "capabilities" -> p.capabilities.asJson,
                       "userDescription" -> p.userDescription.asJson,
@@ -355,6 +380,23 @@ private[gateway] object NeblinkRoutes:
                         .map(_.endpoint)
                         .asJson, // C1: candidate actually dialed / won
                       "relayAvailable" -> relayAvailable.asJson // our relay tunnel is up
+                    )
+                  )
+                  .asJson,
+                // #5540（三车道契约）：已登记客户端设备全量快照，与 peers 并列；每项
+                // `{deviceId, deviceName, kind, platform, version, channel, online, lastSeen}`。
+                // 未收到服务端快照 ⇒ 空数组（旧网关无此键、旧前端忽略）。
+                "clients" -> clientsList
+                  .map(c =>
+                    Json.obj(
+                      "deviceId" -> c.deviceId.asJson,
+                      "deviceName" -> c.deviceName.asJson,
+                      "kind" -> c.kind.asJson,
+                      "platform" -> c.platform.asJson,
+                      "version" -> c.version.asJson,
+                      "channel" -> c.channel.asJson,
+                      "online" -> c.online.asJson,
+                      "lastSeen" -> c.lastSeen.asJson
                     )
                   )
                   .asJson
@@ -1006,16 +1048,30 @@ private[gateway] object NeblinkRoutes:
                           )
                         )
                     else
-                      // `takeover`（2026-11-26 作者令）：CLI `stand login --takeover`
-                      // 显式要求在本机接管另一账号的 live 登录；缺省 false = 旧行为逐字不变。
-                      performHeadlessLogin(
-                        ms,
-                        req,
-                        account,
-                        identifierType,
-                        password,
-                        body.hcursor.downField("takeover").as[Boolean].getOrElse(false)
-                      )
+                      // #5401 ①（2026-12-19 批）设备身份冲突闸：复制身份 / 同机活实例冲突
+                      // ⇒ 409 + 稳定 code，**任何网络请求之前**拒绝（密码不进入登录流程）。
+                      DeviceIdentityConflict.checkAuto("login:headless").flatMap {
+                        case Some(reason) =>
+                          IO.pure(
+                            Response[IO](Status.Conflict).withEntity(
+                              Json.obj(
+                                "error" -> reason.asJson,
+                                "code" -> DeviceIdentityConflict.ConflictCode.asJson
+                              )
+                            )
+                          )
+                        case None =>
+                          // `takeover`（2026-11-26 作者令）：CLI `stand login --takeover`
+                          // 显式要求在本机接管另一账号的 live 登录；缺省 false = 旧行为逐字不变。
+                          performHeadlessLogin(
+                            ms,
+                            req,
+                            account,
+                            identifierType,
+                            password,
+                            body.hcursor.downField("takeover").as[Boolean].getOrElse(false)
+                          )
+                      }
                   }
                 end if
               }
@@ -1092,27 +1148,40 @@ private[gateway] object NeblinkRoutes:
                   .flatMap(_.hcursor.downField("takeover").as[Boolean].toOption)
                   .getOrElse(false)
                 returnTo = bodyJson.flatMap(_.hcursor.downField("returnTo").as[String].toOption)
-                resp <-
-                  if returnTo.exists(t => !LocalAutoLoginRoutes.validReturnTo(t)) then
-                    BadRequest(Json.obj("error" -> "invalid-returnTo".asJson))
-                  else
-                    // Embedded-default fallback: missing logto block resolves to the
-                    // product's hosted auth service (fresh installs get PKCE login).
-                    // The authorize URL itself has ONE builder — [[beginPkceLogin]] —
-                    // shared with the switch-account landing continuation below.
-                    // An explicit login start supersedes any pending switch handoff
-                    // (the marker is single-use and must not survive a new attempt).
-                    AuthRoutes.switchHandoff.disarm.flatMap { _ =>
-                      AuthRoutes.beginPkceLogin(ms, forceLogin, uiLocales, provider, returnTo, takeover).flatMap {
-                        case Some((url, slotId)) =>
-                          Ok(Json.obj("authorizeUrl" -> url.asJson, "slotId" -> slotId.asJson))
-                        // Logto unconfigured, or configured without the AC app id —
-                        // the PKCE login surface treats both as "not configured".
-                        // (Defensive: effectiveLogto always resolves via the embedded
-                        // default, so this arm only fires if that invariant changes.)
-                        case None => NotFound(Json.obj("error" -> "logto-not-configured".asJson))
+                // #5401 ①（2026-12-19 批）设备身份冲突闸：发起登录前先判 —— 冲突即 409
+                // + 稳定 code，不建 PKCE 槽、不弹官网（零出站）。
+                conflictReason <- DeviceIdentityConflict.checkAuto("login:auth-start")
+                resp <- conflictReason match
+                  case Some(reason) =>
+                    IO.pure(
+                      Response[IO](Status.Conflict).withEntity(
+                        Json.obj(
+                          "error" -> reason.asJson,
+                          "code" -> DeviceIdentityConflict.ConflictCode.asJson
+                        )
+                      )
+                    )
+                  case None =>
+                    if returnTo.exists(t => !LocalAutoLoginRoutes.validReturnTo(t)) then
+                      BadRequest(Json.obj("error" -> "invalid-returnTo".asJson))
+                    else
+                      // Embedded-default fallback: missing logto block resolves to the
+                      // product's hosted auth service (fresh installs get PKCE login).
+                      // The authorize URL itself has ONE builder — [[beginPkceLogin]] —
+                      // shared with the switch-account landing continuation below.
+                      // An explicit login start supersedes any pending switch handoff
+                      // (the marker is single-use and must not survive a new attempt).
+                      AuthRoutes.switchHandoff.disarm.flatMap { _ =>
+                        AuthRoutes.beginPkceLogin(ms, forceLogin, uiLocales, provider, returnTo, takeover).flatMap {
+                          case Some((url, slotId)) =>
+                            Ok(Json.obj("authorizeUrl" -> url.asJson, "slotId" -> slotId.asJson))
+                          // Logto unconfigured, or configured without the AC app id —
+                          // the PKCE login surface treats both as "not configured".
+                          // (Defensive: effectiveLogto always resolves via the embedded
+                          // default, so this arm only fires if that invariant changes.)
+                          case None => NotFound(Json.obj("error" -> "logto-not-configured".asJson))
+                        }
                       }
-                    }
               yield resp
 
       // Login-state poll for the frontend (pending while the hosted page is
@@ -1201,6 +1270,12 @@ private[gateway] object NeblinkRoutes:
                   // P2 单任务取消远端腿（bg-cancel）：与 FileTransfer 同表同安全面
                   // （verifyPeerAccess 设备鉴权——与下发远端 Bash 同一通道）。
                   nebflow.neblink.misc.BgCancelAction.handle(params).flatMap {
+                    case Right(json) => Ok(Json.obj("output" -> json.noSpaces.asJson))
+                    case Left(err) => Ok(Json.obj("error" -> err.asJson, "output" -> "".asJson))
+                  }
+                case "BgStatus" =>
+                  // B4（GRR-12）远端后台任务只读探活：与 BgCancel 同表同安全面。
+                  nebflow.neblink.misc.BgStatusAction.handle(params).flatMap {
                     case Right(json) => Ok(Json.obj("output" -> json.noSpaces.asJson))
                     case Left(err) => Ok(Json.obj("error" -> err.asJson, "output" -> "".asJson))
                   }
@@ -1298,71 +1373,85 @@ private[gateway] object NeblinkRoutes:
               val channel =
                 if beta then nebflow.core.hotupdate.UpdateChannel.Beta
                 else nebflow.core.hotupdate.UpdateChannel.Stable
-              sharedResources.updateOrchestrator match
-                case None =>
-                  Ok(
-                    Json.obj(
-                      "ok" -> false.asJson,
-                      "error" -> "Update orchestrator is unavailable in this instance".asJson
-                    )
-                  )
-                case Some(orchestrator) =>
-                  val updateReq = nebflow.core.hotupdate.UpdateRequest(
-                    source = source,
-                    confirm = confirmed,
-                    channel = channel,
-                    mode =
-                      nebflow.core.hotrestart.RestartMode.WaitIdle(nebflow.core.hotupdate.UpdateDefaults.awaitIdleMs),
-                    idempotencyKey = idemKey
-                  )
+              // 可选 `action`（prepare|confirm|later，词汇与中继隧道逐字一致）：
+              // 带 action 的请求走协调器两段式（prepare = 读官网清单 → 从 OSS HTTPS
+              // 下载 → 校 sha256 与 sizeBytes → 落现有待装区 READY，**不装不重启**）；
+              // 缺席 = 旧编排器路径逐字节不变（会自动装+重启）。
+              val action = nebflow.core.hotupdate.UpdateTrigger.parseAction(hc)
+              val updateReq = nebflow.core.hotupdate.UpdateRequest(
+                source = source,
+                confirm = confirmed,
+                channel = channel,
+                // 重启模式取缺省 = 由 `Intent.Update` 派生（graceful-restart-resume B1）：
+                // 远端/中继触发面不自带等待时长。
+                idempotencyKey = idemKey
+              )
+              action match
+                case Some(act) =>
                   logger.info(
-                    s"[neblink] Remote update requested via P2P (source=${source.wire}, channel=${channel.wire}, key=${updateReq.effectiveKey})"
+                    s"[neblink] Remote update action requested via P2P (action=$act, source=${source.wire}, channel=${channel.wire}, key=${updateReq.effectiveKey})"
                   ) *>
-                    orchestrator.request(updateReq).flatMap {
-                      case nebflow.core.hotupdate.UpdateAdmission.Accepted(key) =>
-                        Ok(
-                          Json.obj(
-                            "ok" -> true.asJson,
-                            "accepted" -> true.asJson,
-                            "status" -> "accepted".asJson,
-                            "source" -> source.wire.asJson,
-                            "channel" -> channel.wire.asJson,
-                            "idempotencyKey" -> key.asJson,
-                            "message" -> s"Update accepted (source=${source.wire})".asJson
-                          )
+                    nebflow.core.hotupdate.UpdateTrigger
+                      .routeAction(sharedResources.updateCoordinator, act, updateReq)
+                      .flatMap(Ok(_))
+                case None =>
+                  sharedResources.updateOrchestrator match
+                    case None =>
+                      Ok(
+                        Json.obj(
+                          "ok" -> false.asJson,
+                          "error" -> "Update orchestrator is unavailable in this instance".asJson
                         )
-                      case nebflow.core.hotupdate.UpdateAdmission.AlreadyInFlight(key, phase) =>
-                        Ok(
-                          Json.obj(
-                            "ok" -> true.asJson,
-                            "accepted" -> true.asJson,
-                            "status" -> "already-in-flight".asJson,
-                            "phase" -> phase.wire.asJson,
-                            "source" -> source.wire.asJson,
-                            "idempotencyKey" -> key.asJson,
-                            "message" -> s"Update already in flight (phase=${phase.wire})".asJson
-                          )
-                        )
-                      case nebflow.core.hotupdate.UpdateAdmission.Busy(phase, activeSource, key) =>
-                        Ok(
-                          Json.obj(
-                            "ok" -> false.asJson,
-                            "status" -> "busy".asJson,
-                            "phase" -> phase.wire.asJson,
-                            "activeSource" -> activeSource.wire.asJson,
-                            "idempotencyKey" -> key.asJson,
-                            "error" -> s"Update already in flight (phase=${phase.wire}, source=${activeSource.wire}, key=$key)".asJson
-                          )
-                        )
-                      case nebflow.core.hotupdate.UpdateAdmission.Refused(reason, detail) =>
-                        Ok(
-                          Json.obj(
-                            "ok" -> false.asJson,
-                            "reason" -> reason.wire.asJson,
-                            "error" -> s"${reason.wire}: $detail".asJson
-                          )
-                        )
-                    }
+                      )
+                    case Some(orchestrator) =>
+                      logger.info(
+                        s"[neblink] Remote update requested via P2P (source=${source.wire}, channel=${channel.wire}, key=${updateReq.effectiveKey})"
+                      ) *>
+                        orchestrator.request(updateReq).flatMap {
+                          case nebflow.core.hotupdate.UpdateAdmission.Accepted(key) =>
+                            Ok(
+                              Json.obj(
+                                "ok" -> true.asJson,
+                                "accepted" -> true.asJson,
+                                "status" -> "accepted".asJson,
+                                "source" -> source.wire.asJson,
+                                "channel" -> channel.wire.asJson,
+                                "idempotencyKey" -> key.asJson,
+                                "message" -> s"Update accepted (source=${source.wire})".asJson
+                              )
+                            )
+                          case nebflow.core.hotupdate.UpdateAdmission.AlreadyInFlight(key, phase) =>
+                            Ok(
+                              Json.obj(
+                                "ok" -> true.asJson,
+                                "accepted" -> true.asJson,
+                                "status" -> "already-in-flight".asJson,
+                                "phase" -> phase.wire.asJson,
+                                "source" -> source.wire.asJson,
+                                "idempotencyKey" -> key.asJson,
+                                "message" -> s"Update already in flight (phase=${phase.wire})".asJson
+                              )
+                            )
+                          case nebflow.core.hotupdate.UpdateAdmission.Busy(phase, activeSource, key) =>
+                            Ok(
+                              Json.obj(
+                                "ok" -> false.asJson,
+                                "status" -> "busy".asJson,
+                                "phase" -> phase.wire.asJson,
+                                "activeSource" -> activeSource.wire.asJson,
+                                "idempotencyKey" -> key.asJson,
+                                "error" -> s"Update already in flight (phase=${phase.wire}, source=${activeSource.wire}, key=$key)".asJson
+                              )
+                            )
+                          case nebflow.core.hotupdate.UpdateAdmission.Refused(reason, detail) =>
+                            Ok(
+                              Json.obj(
+                                "ok" -> false.asJson,
+                                "reason" -> reason.wire.asJson,
+                                "error" -> s"${reason.wire}: $detail".asJson
+                              )
+                            )
+                        }
             }
         }
 
@@ -1513,7 +1602,13 @@ private[gateway] object NeblinkRoutes:
             case Some(ns) =>
               req.as[Json].flatMap { body =>
                 val targetDevice = body.hcursor.downField("device").as[String].getOrElse("")
-                val beta = body.hcursor.downField("beta").as[Boolean].getOrElse(false)
+                // 通道标识：CLI 发 `channel`（beta|stable）+ `beta`；此前这里只读 beta，
+                // 把 CLI 显式 `--channel stable` 在 beta 设备上的请求吞成 beta。改为与对端
+                // `/api/neblink/update` / WS 同款的 channel→beta 解析。
+                val beta = nebflow.core.hotupdate.UpdateTrigger.parseBeta(body.hcursor)
+                // 可选 `action`（prepare|confirm|later）：更新包 OSS 直拉两段式的触发报。
+                // 缺席 ⇒ 旧行为逐字节不变（自动装+重启的旧编排器路径）。
+                val action = nebflow.core.hotupdate.UpdateTrigger.parseAction(body.hcursor)
                 // 幂等键（hotupdate 批 3 · G8）：**可选**读取（缺席 = 现行为逐字节不变）；
                 // 空串归一成缺席（与「本次未带键」同语义，见契约 §B.2「缺席 = 本次未带键」）。
                 val clientRequestId = body.hcursor
@@ -1522,7 +1617,7 @@ private[gateway] object NeblinkRoutes:
                   .toOption
                   .map(_.trim)
                   .filter(_.nonEmpty)
-                doRemoteUpdate(ns, targetDevice, beta, clientRequestId).flatMap {
+                doRemoteUpdate(ns, targetDevice, beta, clientRequestId, action).flatMap {
                   // 未走 ApiJson 信封助手:remote-update 族用 success 键(非 ok),字段名属跨端契约,保持手写(2026-09-25)
                   case Right(msg) => Ok(Json.obj("success" -> true.asJson, "message" -> msg.asJson))
                   case Left(err) => Ok(Json.obj("success" -> false.asJson, "error" -> err.asJson))
@@ -1588,14 +1683,21 @@ private[gateway] object NeblinkRoutes:
     ns: nebflow.neblink.core.NeblinkService,
     targetDevice: String,
     beta: Boolean,
-    clientRequestId: Option[String] = None
+    clientRequestId: Option[String] = None,
+    action: Option[String] = None
   )(using ctx: RestApiCtx): IO[Either[String, String]] =
     import ctx.*
 
     // fleet 批（2026-11-01）收口：P2P → 中继的派发**唯一实现**在
     // [[nebflow.neblink.relay.RemoteUpdateDispatch]]（批量推送与单台点击共用同一腿）。
     // 本方法保留为薄壳：调用方（REST 路由此处）零改动，派发语义逐字不变。
-    nebflow.neblink.relay.RemoteUpdateDispatch.dispatchByName(ns, targetDevice, beta, clientRequestId)
+    nebflow.neblink.relay.RemoteUpdateDispatch.dispatchByName(
+      ns,
+      targetDevice,
+      beta,
+      clientRequestId,
+      action
+    )
 
   end doRemoteUpdate
 
@@ -1846,11 +1948,18 @@ private[gateway] object NeblinkRoutes:
   )(using ctx: RestApiCtx): IO[Either[String, Json]] =
     import ctx.*
 
-    nebflow.neblink.identity.EnrollGuard.enrollRefusal(serverUrl, explicitUserAction) match
-      case Some(reason) =>
-        logger.warn(s"enroll refused by the isolation guard: $reason").as(Left(reason))
+    // #5401 ①（2026-12-19 批）设备身份冲突闸：配对码入网（含显式用户动作）同样在
+    // **任何网络请求之前**拒绝 —— 复制来的设备身份绝不能被再次注册（服务端
+    // kick-on-re-enroll 会踢掉持有该 deviceId 的生产实例）。默认根恒放行。
+    DeviceIdentityConflict.checkAuto("enroll:pairing").flatMap {
+      case Some(reason) => IO.pure(Left(reason))
       case None =>
-        proxyPost(serverUrl, nebflow.neblink.core.Protocol.DeviceApi.enroll, body)
+        nebflow.neblink.identity.EnrollGuard.enrollRefusal(serverUrl, explicitUserAction) match
+          case Some(reason) =>
+            logger.warn(s"enroll refused by the isolation guard: $reason").as(Left(reason))
+          case None =>
+            proxyPost(serverUrl, nebflow.neblink.core.Protocol.DeviceApi.enroll, body)
+    }
 
   /**
    * Shared completion for BOTH login paths (headless password login's Logto

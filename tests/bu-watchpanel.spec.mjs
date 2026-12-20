@@ -116,9 +116,9 @@ async function injectAgents(page, agents) {
 }
 
 async function openPanel(page) {
-  // 徽标读口 = 子智能体徽标 #bgagent-indicator（sessionBgAgents/updateBgAgentIndicator
-  // 单点驱动）——#bg-indicator 是后台任务徽标（backgroundTaskUpdate 帧），本批行集
-  // 永远点不亮它（P1-P4 首跑 8s 超时的根因）。carrier 仍是共用的 #bg-dropdown。
+  // 徽标读口 = 后台面板唯一入口 #bgagent-indicator（合并面板单一化批 2026-12-12 后
+  // 它的数字 = 智能体活跃行 + 后台任务行，原独立的 #bg-indicator 已退役）；
+  // carrier 仍是共用的 #bg-dropdown。
   await page.waitForSelector('#bgagent-indicator:not(.hidden)', { timeout: 8000 });
   await page.click('#bgagent-indicator');
   await page.waitForSelector('#bg-dropdown:not(.hidden)', { timeout: 8000 });

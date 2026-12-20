@@ -77,7 +77,7 @@ final case class MigrationPlan(
 
 object RootLayout:
 
-  private val logger = NebflowLogger.forName("nebflow.root.layout")
+  private val logger = NebflowLogger.forName("stand.root.layout")
 
   /**
    * 迁移方式（账号数据隔离批 P3，2026-12-06 作者裁定「移动省磁盘」）：
@@ -363,8 +363,11 @@ object RootLayout:
   /**
    * 设备层自有条目：**绝不自迁**。分三类（账号数据隔离批 2026-12-06 定稿）：
    *  1. 布局本体 —— accounts/ · unauthenticated/ · pending-claim/ · 指针 · 布局标记 · 迁移记账；
-   *  2. 生命周期 —— `.pid` / `.pid.meta`（P5 单实例台账）、`install-manifest.json`、
-   *     `shutdown-marker.json`、`logs/`：钉设备层，迁进账号根就变成「每账号一份台账」；
+   *  2. 生命周期 —— `.pid` / `.pid.meta`、`install-manifest.json`、`shutdown-marker.json`、`logs/`：
+   *     钉在迁移名单外，迁进账号根就变成「每账号一份」。
+   *     · `logs/` 与安装/升级日志仍留机器层（裁定 5：历史日志不搬；运行日志落各自有效根）；
+   *     · `.pid` / `.pid.meta` 自 P0 根归一化（2026-12-19）起已改按**有效根**落盘（账号档 = 账号根、
+   *       平铺档 = 机器根），此处保留名单只针对旧平铺根遗留的运行态文件：迁移时旧运行态不搬。
    *  3. 设备层共享（派单口径） —— `backups/` · `apply/` · `recovery-evidence/`、`device.json`
    *     （P2 设备注册件）。共享不是复制：副本里的备份会分叉，回滚时说不清哪份是真的。
    */

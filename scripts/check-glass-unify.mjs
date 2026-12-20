@@ -547,7 +547,11 @@ if (!existsSync(ASK_DIALOG)) {
     });
   } else {
     const src = readFileSync(SOCIAL_SEARCH, 'utf8');
-    const coreSrc = readFileSync(SOCIAL_SEARCH_CORE, 'utf8');
+    // 破环批（2026-12-17）：buildFieldShell 拆到叶子 js/searchFieldShell.js，
+    // socialSearchCore.js 只 re-export（断 forwardPicker/messages/socialSearchCore 环）。
+    const shellFile = join(JS_DIR, 'searchFieldShell.js');
+    const coreSrc = readFileSync(SOCIAL_SEARCH_CORE, 'utf8')
+      + (existsSync(shellFile) ? '\n' + readFileSync(shellFile, 'utf8') : '');
     if (!/shell\.className\s*=\s*'sf-field nf-glass'/.test(coreSrc)) {
       add({
         rule: 'G5',

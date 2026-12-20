@@ -11,7 +11,6 @@ import nebflow.agent.PromptSections.*
 import nebflow.core.*
 import nebflow.core.compact.*
 import nebflow.core.hooks.*
-import nebflow.core.project.{NodeRoles, ProjectRuntimeRegistry}
 import nebflow.core.tools.*
 import nebflow.llm.{Fallback, TurnBudgetExceeded}
 import nebflow.shared.*
@@ -239,6 +238,9 @@ object StreamBatching:
               )
               take(force = true).flatMap(_.traverse_(send)) *> wsSend(json)
 
+            // Heartbeat（SSE 注释行活性帧）不携带内容：不发 WS 帧、不触 flush。
+            case StreamChunk.Heartbeat => IO.unit
+
             // Stream end: flush any remaining buffered text/thinking so no deltas are lost.
             case StreamChunk.Done(_, _, _, _) => take(force = true).flatMap(_.traverse_(send))
 
@@ -277,6 +279,8 @@ private[agent] trait AgentStreamPipelines:
       )(stream)
 
   protected def aggregateChunks(chunks: List[StreamChunk]): ConsumeResult =
+    // Heartbeat（SSE 注释行活性帧）不携带内容：下面的定向 collect 天然忽略它，
+    // 不进正文 / 思考 / 工具调用 / usage / stopReason / model / contextWindow。
     val text = chunks.collect { case StreamChunk.TextDelta(d) => d }.mkString
     val thinking = chunks.collect { case StreamChunk.ThinkingDelta(d) => d }.mkString
     val thinkingSignature = chunks.collectFirst { case StreamChunk.ThinkingSignature(s) => s }

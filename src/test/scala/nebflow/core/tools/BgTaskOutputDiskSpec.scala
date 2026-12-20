@@ -201,6 +201,66 @@ class BgTaskOutputDiskSpec extends FunSuite:
     end try
   }
 
+  // ── B·全链路脱敏（Bash 溢写治理批 · 作者拍板 2026-12-14）──────────────
+  //
+  // lineSink / fillRemote 入口单点过 SecretKeys.redactText：内存缓冲（面板回看）
+  // 与 bg-task-logs 盘面同源脱敏——明文密钥不落盘、不进回看面。
+
+  test("B: lineSink redacts memory buffer AND bg-task-logs disk log (no plaintext secret)") {
+    val root = tmpDir()
+    try
+      // 套件内既有用例（store round-trip 等）可能已占住 persistDir 且未复位——先复位
+      // 再开启，保证本用例的落盘目录确定性。
+      BgTaskOutputStore.disablePersistenceForTest()
+      BgTaskOutputStore.enablePersistence(root)
+      val id = s"redact-sink-${System.nanoTime().toString.take(8)}"
+      val buf = BgTaskOutputStore.open(id, None).unsafeRunSync()
+      val sink = BgTaskOutputStore.lineSink(id, buf)
+      sink("""{"apiKey" : "sk-SINK-SECRET-123456"}""")
+      sink("refresh_token = sinktoken9876543210")
+      sink("plain line stays")
+      BgTaskOutputStore.finalizeTask(id, "completed", Some(0), None).unsafeRunSync()
+
+      val mem = BgTaskOutputStore.read(id, 0L).unsafeRunSync().get
+      assert(mem.output.contains("<redacted>"), s"内存缓冲必须脱敏: ${mem.output}")
+      assert(!mem.output.contains("sk-SINK-SECRET"), "apiKey 明文进面板缓冲")
+      assert(!mem.output.contains("sinktoken9876543210"), "refresh_token 明文进面板缓冲")
+      assert(mem.output.contains("plain line stays"), "非敏感行不误伤")
+
+      val disk = os.read(BgTaskOutputDisk.logPath(BgTaskOutputDisk.dir(root), id))
+      assert(disk.contains("<redacted>"), s"bg-task-logs 盘面必须脱敏: ${disk.take(300)}")
+      assert(!disk.contains("sk-SINK-SECRET"), "apiKey 明文落盘")
+      assert(!disk.contains("sinktoken9876543210"), "refresh_token 明文落盘")
+    finally
+      BgTaskOutputStore.disablePersistenceForTest()
+      os.remove.all(root)
+    end try
+  }
+
+  test("B: fillRemote redacts the whole remote payload (memory AND disk)") {
+    val root = tmpDir()
+    try
+      BgTaskOutputStore.disablePersistenceForTest() // 同上：先复位再开启
+      BgTaskOutputStore.enablePersistence(root)
+      val id = s"redact-fill-${System.nanoTime().toString.take(8)}"
+      val origin = BgTaskOutputStore.Origin("remote", "KAI", "/c/remote/log", "[KAI] redact", 1234L)
+      val payload = """{"apiKey" : "sk-FILL-SECRET-987654"}""" + "\nplain tail\n"
+      BgTaskOutputStore.fillRemote(id, payload, "completed", Some(0), None, origin).unsafeRunSync()
+
+      val mem = BgTaskOutputStore.read(id, 0L).unsafeRunSync().get
+      assert(!mem.output.contains("sk-FILL-SECRET"), "远端全量灌账的明文进留存区")
+      assert(mem.output.contains("<redacted>"))
+      assert(mem.output.contains("plain tail"), "非敏感行不误伤")
+
+      val disk = os.read(BgTaskOutputDisk.logPath(BgTaskOutputDisk.dir(root), id))
+      assert(!disk.contains("sk-FILL-SECRET"), "远端全量灌账的明文落盘")
+      assert(disk.contains("<redacted>"))
+    finally
+      BgTaskOutputStore.disablePersistenceForTest()
+      os.remove.all(root)
+    end try
+  }
+
   // ── A1（bash overhaul T5，分发器裁定 2026-11-04）：通知面必须回可读绝对路径 ──
   //
   // 旧形态：`full output: background-tasks panel, job <id>` —— agent 在面板里翻不到，

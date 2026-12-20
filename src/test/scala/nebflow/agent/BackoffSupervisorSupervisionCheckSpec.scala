@@ -1,5 +1,7 @@
 package nebflow.agent
 
+import nebflow.TestPermit
+
 import cats.effect.std.Dispatcher
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
@@ -206,7 +208,6 @@ class BackoffSupervisorSupervisionCheckSpec extends CatsEffectSuite:
   test("P1 supervision-check wakes the held delegate session back to the supervisor (Completed回流)") {
     assert(
       AgentIdle.wakeContinuationApplies(
-        isFlowNode = false,
         sessionId = Some("delegate-x"),
         eventSource = "supervision-check",
         isDelegateSession = true
@@ -215,7 +216,6 @@ class BackoffSupervisorSupervisionCheckSpec extends CatsEffectSuite:
     )
     assert(
       AgentIdle.wakeContinuationApplies(
-        isFlowNode = false,
         sessionId = Some("delegate-x"),
         eventSource = "background-task",
         isDelegateSession = true
@@ -223,7 +223,6 @@ class BackoffSupervisorSupervisionCheckSpec extends CatsEffectSuite:
     )
     assert(
       !AgentIdle.wakeContinuationApplies(
-        isFlowNode = false,
         sessionId = Some("delegate-x"),
         eventSource = "supervision-check",
         isDelegateSession = false
@@ -231,7 +230,6 @@ class BackoffSupervisorSupervisionCheckSpec extends CatsEffectSuite:
     )
     assert(
       !AgentIdle.wakeContinuationApplies(
-        isFlowNode = false,
         sessionId = Some("delegate-x"),
         eventSource = "mail",
         isDelegateSession = true
@@ -416,7 +414,7 @@ class BackoffSupervisorSupervisionCheckSpec extends CatsEffectSuite:
       _ <- supervisor ! AgentEvent.Completed(childSid, List(assistantMsg("holding")))
       _ <- IO.sleep(420.millis) // 第一档检查（~300）已注入
       tCancel = System.currentTimeMillis()
-      _ <- supervisor ! AgentEvent.Cancelled(childSid, "explicit author cancel")
+      _ <- supervisor ! AgentEvent.Cancelled(childSid, "explicit author cancel", TestPermit.any())
       _ <- waitUntil(10.seconds)(terminalMail(parentSid).map(_.exists(_.event.eventType == "cancelled")))
       _ <- IO.sleep(1200.millis) // 800/1300 两档若未停将在此注入
       records <- childRec.get

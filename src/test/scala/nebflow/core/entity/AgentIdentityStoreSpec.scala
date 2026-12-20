@@ -23,6 +23,8 @@ class AgentIdentityStoreSpec extends CatsEffectSuite:
   private def agentJson(agent: String): Json =
     io.circe.parser.parse(os.read(tempRoot / "agents" / agent / "agent.json")).toOption.get
 
+  private val defaultBotSoul: os.Path = tempRoot / "bots" / "bot-default" / "Soul.md"
+
   // ── 写面：displayName（根名补底 + LWW 戳）────────────────────────────────────
 
   test("writeDisplayName stamps identityUpdatedAt and preserves existing keys"):
@@ -116,10 +118,11 @@ class AgentIdentityStoreSpec extends CatsEffectSuite:
     for
       _ <- reset()
       absent <- AgentIdentityStore.touchSoulIdentity("Nebula", Some("小雨"), avatarSet = true)
-      _ = assertEquals(absent, false) // 无 Soul.md ⇒ 跳过（不凭空造）
+      _ = assertEquals(absent, false) // 无 per-bot Soul ⇒ 跳过（不凭空造）
       _ <- IO.blocking {
+        os.makeDir.all(defaultBotSoul / os.up)
         os.write(
-          tempRoot / "Soul.md",
+          defaultBotSoul,
           """# Soul.md
               |> 未设置 · 诞生于 2026-10-04 的 Onboarding 问卷
               |
@@ -134,11 +137,12 @@ class AgentIdentityStoreSpec extends CatsEffectSuite:
       }
       applied <- AgentIdentityStore.touchSoulIdentity("Nebula", Some("小雨"), avatarSet = true)
       _ = assertEquals(applied, true)
-      soul = os.read(tempRoot / "Soul.md")
+      soul = os.read(defaultBotSoul)
       _ = assert(soul.contains("- 名字：小雨"))
       _ = assert(soul.contains("- 头像：已设置（面板会话头展示）"))
       _ = assert(soul.contains("- 我属于：你（我不属于任何一个项目，只属于你）")) // 段内他行不动
       _ = assert(soul.contains("## 成长约定")) // 段外内容不动
+      _ = assert(!os.exists(tempRoot / "Soul.md"), "全局 Soul.md 只读备份，不写")
       // 幂等：同值再跑不再落盘。
       again <- AgentIdentityStore.touchSoulIdentity("Nebula", Some("小雨"), avatarSet = true)
       _ = assertEquals(again, false)
@@ -147,10 +151,13 @@ class AgentIdentityStoreSpec extends CatsEffectSuite:
   test("touchSoulIdentity: appends a minimal section when the section is absent"):
     for
       _ <- reset()
-      _ <- IO.blocking(os.write(tempRoot / "Soul.md", "# Soul.md\n> 手写的灵魂。\n"))
+      _ <- IO.blocking {
+        os.makeDir.all(defaultBotSoul / os.up)
+        os.write(defaultBotSoul, "# Soul.md\n> 手写的灵魂。\n")
+      }
       applied <- AgentIdentityStore.touchSoulIdentity("Nebula", None, avatarSet = false)
       _ = assertEquals(applied, true)
-      soul = os.read(tempRoot / "Soul.md")
+      soul = os.read(defaultBotSoul)
       _ = assert(soul.startsWith("# Soul.md")) // 原文在前
       _ = assert(soul.contains(s"${AgentIdentityStore.SoulSectionTitle}\n- 名字：Nebula\n- 头像：未设置"))
     yield ()
@@ -161,4 +168,54 @@ class AgentIdentityStoreSpec extends CatsEffectSuite:
       AgentIdentityStore
         .touchSoulIdentity("someOtherAgent", Some("n"), avatarSet = true)
         .map(b => assertEquals(b, false))
+
+  // ── M1a: Bot profile rename linkage ─────────────────────────────────────────
+
+  test("rewriteSoulNameLineOnly rewrites only an existing name line inside 自我认知"):
+    val original =
+      "# Soul\n\n## 自我认知\n- 名字：旧名\n- 头像：未设置\n\n## 成长约定\n- 名字：段外不动\n"
+    val updated = AgentIdentityStore.rewriteSoulNameLineOnly(original, "- 名字：新名")
+    assert(updated.contains("- 名字：新名"))
+    assert(updated.contains("- 头像：未设置"))
+    assert(updated.contains("- 名字：段外不动"), "其他段的名字行不动")
+    assert(updated.endsWith("\n"), "保留结尾换行")
+    assertEquals(
+      AgentIdentityStore.rewriteSoulNameLineOnly(updated, "- 名字：新名"),
+      updated,
+      "同值幂等"
+    )
+    val noSection = "# Soul\n- 名字：旧名\n"
+    assertEquals(
+      AgentIdentityStore.rewriteSoulNameLineOnly(noSection, "- 名字：新名"),
+      noSection,
+      "缺段不新增"
+    )
+    val noNameLine = "# Soul\n\n## 自我认知\n- 头像：未设置\n"
+    assertEquals(
+      AgentIdentityStore.rewriteSoulNameLineOnly(noNameLine, "- 名字：新名"),
+      noNameLine,
+      "缺名字行不新增"
+    )
+
+  test("touchBotSoulNameLine updates that Bot's Soul name line only, never creates"):
+    val botSoul = tempRoot / "bots" / "bot-beta" / "Soul.md"
+    for
+      _ <- reset()
+      missing <- AgentIdentityStore.touchBotSoulNameLine("bot-beta", "Beta")
+      _ = assertEquals(missing, false)
+      _ <- IO.blocking {
+        os.makeDir.all(botSoul / os.up)
+        os.write(botSoul, "# Soul\n\n## 自我认知\n- 名字：旧 Beta\n- 头像：未设置\n")
+      }
+      changed <- AgentIdentityStore.touchBotSoulNameLine("bot-beta", "Beta 2")
+      _ = assertEquals(changed, true)
+      content = os.read(botSoul)
+      _ = assert(content.contains("- 名字：Beta 2"))
+      _ = assert(content.contains("- 头像：未设置"))
+      _ <- IO.blocking(os.write.over(botSoul, "# Soul\nno section here\n"))
+      noSection <- AgentIdentityStore.touchBotSoulNameLine("bot-beta", "Beta 3")
+      _ = assertEquals(noSection, false)
+      _ = assertEquals(os.read(botSoul), "# Soul\nno section here\n", "缺段不新增")
+    yield ()
+
 end AgentIdentityStoreSpec

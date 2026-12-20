@@ -11,7 +11,6 @@ import nebflow.social.outbound.{
   AskPromptCodec,
   FileDeliveryLedger,
   FileLeg,
-  OutputBlock,
   PromptAction,
   PromptView,
   RetryPolicy,
@@ -100,14 +99,6 @@ final class WeixinIlinkBridgePlugin(
    */
   pinnedAllowedIlinkUserIds: Option[List[String]] = None,
   /**
-   * Root-session scope seam for the report face (author ruling 2026-11-20:
-   * root-only). The bridge remembers the source flag carried by each event and
-   * asks this seam per outbound flush; `false` = NOT root ⇒ full text (the
-   * previous behavior). Production default reads the remembered flag; specs
-   * inject a constant.
-   */
-  rootSessionGate: Option[String => Boolean] = None,
-  /**
    * Outbound send seam factory (weixin-outbound batch, 2026-10-07). Production
    * = [[WeixinIlinkBridgePlugin.DefaultSend]] — the authenticated side-car
    * `POST /send` face carrying the production retry policy
@@ -171,7 +162,7 @@ final class WeixinIlinkBridgePlugin(
 
   import WeixinIlinkBridgePlugin.*
 
-  private val logger = NebflowLogger.forName("nebflow.social.weixin-ilink-bridge")
+  private val logger = NebflowLogger.forName("stand.social.weixin-ilink-bridge")
 
   /**
    * The armed supervisor, if any. Armed in [[start]] strictly after
@@ -247,14 +238,6 @@ final class WeixinIlinkBridgePlugin(
    */
   private[social] val richRef =
     cats.effect.Ref.unsafe[IO, Map[String, List[RichProduct]]](Map.empty)
-
-  /** Source identity carried by this session's frames (stamped by the emitting actor). */
-  private[social] val sourceRootRef = cats.effect.Ref.unsafe[IO, Map[String, Boolean]](Map.empty)
-
-  private[social] def isRootSource(sessionId: String): IO[Boolean] =
-    rootSessionGate match
-      case Some(injected) => IO.pure(injected(sessionId))
-      case None => sourceRootRef.get.map(_.getOrElse(sessionId, false))
 
   /**
    * 逐段即时推送批（2026-10-10）：段级推送的节流队列——与飞书腿同一语义面
@@ -1273,14 +1256,7 @@ final class WeixinIlinkBridgePlugin(
 
   private def onAgentEventWhenAllowed(sessionId: String, event: Json): IO[Unit] =
     val c = event.hcursor
-    val rememberSource =
-      c.downField("isRoot")
-        .as[Boolean]
-        .toOption
-        .fold(IO.unit)(root =>
-          sourceRootRef.update(m => if m.get(sessionId).contains(root) then m else m.updated(sessionId, root))
-        )
-    rememberSource *> (c.downField("type").as[String].getOrElse("") match
+    (c.downField("type").as[String].getOrElse("") match
       case "textDelta" =>
         c.downField("delta").as[String].getOrElse("") match
           case "" => IO.unit
@@ -1339,31 +1315,19 @@ final class WeixinIlinkBridgePlugin(
    * （纯工具过程、无正文）不推；推送经 [[pacer]] 排队（段间 ≥1s 按序发）且
    * `.start` 后台跑——绝不阻塞流式事件面（wsHub 广播监听是内联执行）。
    *
-   * output 块纪律渠道接线批（2026-11-01，作者令「微信端…也要做 output 块剥
-   * 离，只显示 output 块内部的内容」）：段文本先过单一提取源
-   * [[OutputBlock.extractGated]]（output-block-gate 批起闸感知——闸开=提取，
-   * 闸关=原文直通）——Extracted ⇒ 只推块内拼接（块外叙述不出站，空块
-   * 消费不推）；NoBlocks ⇒ 消费不推（整段无块 ⇒ 无可投递文本，**不回退成发
-   * 全文**）；Unbalanced（`<output>` 开而未闭的流式中间态/散标签）⇒ **HOLD**：
-   * 不消费不推——块可能在后续 delta 里闭合成形，此刻弹出即永远丢失（控制台
-   * 流式纪律「不炸不吞」的渠道面）。判定在 modify 内原子完成，并发 delta 与
-   * 弹窗互不吞段。
+   * retire-report-block PR B（design §5）：段文本**原文直通**（`<report>` 块闸
+   * 已随 `OutputBlock` 删除）。
    */
   private def flushSegment(sessionId: String): IO[Unit] =
-    isRootSource(sessionId).flatMap(root =>
-      pendingRef.modify { m =>
-        val text = m.getOrElse(sessionId, "")
-        OutputBlock.extractGated(text, root) match
-          case OutputBlock.Unbalanced => (m, IO.unit)
-          case OutputBlock.NoBlocks => (m - sessionId, IO.unit)
-          case OutputBlock.Extracted(inner) =>
-            (
-              m - sessionId,
-              if inner.trim.isEmpty then IO.unit
-              else pacer.enqueueAsync(reply(sessionId, inner, isSegment = true))
-            )
-      }.flatten
-    )
+    // retire-report-block PR B（design §5）：段文本原文直通（报告块闸已删）。
+    pendingRef.modify { m =>
+      val text = m.getOrElse(sessionId, "")
+      (
+        m - sessionId,
+        if text.trim.isEmpty then IO.unit
+        else pacer.enqueueAsync(reply(sessionId, text, isSegment = true))
+      )
+    }.flatten
 
   /**
    * 逐段即时推送批：段级失败的「注明」腿。既有频控/重发边界不动——ret=-2
@@ -1725,19 +1689,12 @@ final class WeixinIlinkBridgePlugin(
    * sender keeps the text leg (its [no-return-address] machinery) and drops
    * the media exactly as the pre-group leg did.
    *
-   * output 块纪律渠道接线批（2026-11-01）：轮尾文本先过单一提取源
-   * [[OutputBlock.extractGated]]（闸感知；闸关 = 原文直出）——文字腿与
-   * caption 都只吃块内拼接（块外叙述不出站）；无块 / 围栏内标签 / 散标签轮 ⇒
-   * 无可投递文本，文字腿与 caption 同熄（**不回退成发全文** —— 作者令），
-   * 纯媒体轮照发。
+   * retire-report-block PR B（design §5）：轮尾文本**原文直通**——文字腿与
+   * caption 都吃完整正文（报告块闸已删）。
    */
   private def flushTurnEnd(sessionId: String, text: String, richs: List[RichProduct]): IO[Unit] =
-    isRootSource(sessionId).flatMap(root => flushTurnEndScoped(sessionId, text, richs, root))
-
-  private def flushTurnEndScoped(sessionId: String, text: String, richs: List[RichProduct], root: Boolean): IO[Unit] =
-    val visible = OutputBlock.extractGated(text, root) match
-      case OutputBlock.Extracted(inner) => inner
-      case _ => ""
+    // retire-report-block PR B（design §5/§8）：文字腿与 caption 原文直通。
+    val visible = text
     if richs.isEmpty then
       val textLeg = if visible.trim.isEmpty then IO.unit else pacer.enqueue(reply(sessionId, visible))
       textLeg
@@ -1780,7 +1737,7 @@ final class WeixinIlinkBridgePlugin(
 
     end if
 
-  end flushTurnEndScoped
+  end flushTurnEnd
 
   /**
    * The turn's media runs, in payload order, inside ONE pacer slot — the whole
@@ -2111,7 +2068,7 @@ object WeixinIlinkBridgePlugin:
   val ChannelDisplay = "微信（iLink）"
 
   /** Companion-side logger (the sync leg lives here, outside any instance). */
-  private val log = NebflowLogger.forName("nebflow.social.weixin-ilink-bridge")
+  private val log = NebflowLogger.forName("stand.social.weixin-ilink-bridge")
 
   /**
    * One inbound message handed over by the side-car. The four `media*`
@@ -2182,7 +2139,6 @@ object WeixinIlinkBridgePlugin:
   val ReasonNoText = "no-text-body"
   val ReasonInjectFailed = "inject-failed"
   val ReasonNotStarted = "adapter-not-started"
-  val ReasonMalformed = "malformed-body"
   // askuser-remote P1 additions (the ask legs' consumed outcomes).
   val ReasonAskRange = "ask-index-out-of-range"
   val ReasonAskAnswered = "ask-already-answered"

@@ -1,3 +1,4 @@
+import { EVENTS } from './events.js';
 // rootName.js — the ONE display-name read point for the UI (every agent identity
 // key → what the user reads).
 //
@@ -90,6 +91,29 @@ export function isRootNamed() {
   return state.rootAgentFileNamed === true;
 }
 
+/** 会话**壳类型**读取单点（`bot` / `temp` / 空串）——「这是什么壳」的判据，
+ *  与「说话人是不是根本体」**正交**（retire-report-block PR B：`isRootAgentSession` /
+ *  `isTempSessionRow` 随 report 面一并退役）：
+ *
+ *  · DOM 优先（`#main[data-session-kind]`，botMode.js 的 `syncMainSessionChrome` 写入
+ *    = 会话壳的唯一写点），缺席退回会话清单的 `sessionKind`；两者都缺席 = 普通会话。
+ *  · 🔴 2026-12-13 二批：壳类型**不得**被当成身份判据。根会话在 bot 模式安装里就是
+ *    `bot-default` 的会话（`bots/bots.json` 的 `bot-default.sessionId`）⇒ 壳 = `bot`
+ *    而说话人仍是根 Agent。此前各面用 `kind === 'bot'` 直接否掉 report 纪律面，
+ *    结果根回复的 `<report>` 摘除面整条失效。
+ *  · 纯读取、绝不抛；`mainEl` 只给「非主窗」（弹窗/分页面）显式传入，主窗可由
+ *    `#main` 兜底。 */
+export function sessionKindOf(sessionId, mainEl) {
+  const el = mainEl || (typeof document !== 'undefined' ? document.getElementById('main') : null);
+  const domKind = el && el.dataset ? String(el.dataset.sessionKind || '') : '';
+  if (domKind) return domKind;
+  const sid = sessionId || state.activeSessionId;
+  if (!sid) return '';
+  const list = Array.isArray(state.sessions) ? state.sessions : [];
+  const meta = list.find(s => s && s.id === sid);
+  return meta && meta.sessionKind ? String(meta.sessionKind) : '';
+}
+
 /** Authoritative persisted-name probe (askuser-bubblename batch, author
  *  2026-10-06 19:43 令 B-1): reads the ONE artifact the server's own display
  *  read point reads — `agents/Nebula/agent.json`'s `displayName` KEY
@@ -121,7 +145,7 @@ export function initRootNameProbe() {
     })
     .catch(() => { state.rootAgentFileNamed = false; state.rootAgentFileName = null; })
     .then(() => {
-      window.dispatchEvent(new CustomEvent('nebflow-root-name-change'));
+      window.dispatchEvent(new CustomEvent(EVENTS.NEBFLOW_ROOT_NAME_CHANGE));
     });
   return probePromise;
 }

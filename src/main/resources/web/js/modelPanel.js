@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // modelPanel.js — the /model face: per-role model-chain configuration.
 //
 // Opened by the /model UI-only slash command (input.js). Data contract is
@@ -36,6 +37,8 @@ import { createToggle } from './toggle.js';
 import { rootNameParams } from './rootName.js';
 import { createStandSelect } from './components/standSelect.js';
 import { showConfirm, canShowConfirm, disarmConfirm } from './modal.js';
+// #5213：设置/模型面板的用户发起请求带超时，不再无限期挂起（失败给可见原因）。
+import { fetchWithTimeout } from './bgFetch.js';
 
 // ── Shared helpers (model refs + chain display) ────────────
 
@@ -77,9 +80,9 @@ export function getAllModelRefs() {
   return state.allModelRefs || [];
 }
 
-/** Chain refs from a {preferred, fallbacks} chain object. */
+/** Chain refs from a {preferred} model config object (fallbacks retired 2026-11-06). */
 export function chainRefs(chain) {
-  return [chain?.preferred, ...(chain?.fallbacks || [])].filter(Boolean);
+  return [chain?.preferred].filter(Boolean);
 }
 
 // ── 模型不可用时段（model-schedule-unavailable 批 2026-10-29）──────────────
@@ -269,6 +272,8 @@ async function fetchAllRoles(onUpdate = () => {}) {
   // GET /api/agents/:role/model），是本节唯一的串行瀑布 —— 本机实测每次 1.8–6.2ms，
   // 但公网隧道腿每趟要多付一整趟 RTT（实测 link.mystand.space 单请求 0.11–0.28s），
   // 六趟串起来就是三次「点了没反应」。并行后首屏只等一趟。
+  // temp 会话统一到智能体槽 bot-default（2026-12-17 数据根清理批裁定 6）；
+  // 独立 temp 槽退役，面板只读三类槽（bot-default / subagent / small-llm）。
   await Promise.all([...ROLES, SMALL_LLM].map((role) => fetchModelOf(role, onUpdate)));
 }
 
@@ -300,14 +305,14 @@ export function saveSlotPreferredModel(role, modelRef) {
 
 async function putChain(role, chain, opts = {}) {
   const body = chain
-    ? { model: { preferred: chain[0] || null, fallbacks: chain.slice(1) } }
+    ? { model: { preferred: chain[0] || null } }
     : { model: null };
   try {
-    const resp = await fetch(`/api/agents/${encodeURIComponent(role)}/model`, {
+    const resp = await fetchWithTimeout(`/api/agents/${encodeURIComponent(role)}/model`, {
       method: 'PUT',
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...body, applyToRunning: opts.repinRunning === true }),
-    });
+    }, 15_000);
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
       throw new Error(err.error || `HTTP ${resp.status}`);
@@ -341,7 +346,7 @@ const saveChain = (role) => putChain(role, roleState.get(role)?.chain || null);
 function flashInline(container, msg) {
   const el = container?.querySelector('.mp-inline-err');
   if (!el) return;
-  el.innerHTML = statusIcon('circle-alert', 12, 'st-err') + '<span>' + escapeHtml(msg) + '</span>';
+  setHtmlTree(el, statusIcon('circle-alert', 12, 'st-err') + '<span>' + escapeHtml(msg) + '</span>');
   el.classList.add('on');
   setTimeout(() => { el.classList.remove('on'); }, 2500);
 }
@@ -417,13 +422,13 @@ function buildChainEditor(container, role, commit) {
   const allRefs = getAllModelRefs();
   const current = st.data?.current || '';
   const restricted = restrictedMapOf(st.data);
-  editor.innerHTML = `
+  setHtmlTree(editor, `
     <div class="mp-rows">${chainRowsHtml(chain, current, restricted)}</div>
     <div class="mp-addrow">
       ${addSelectHtml(allRefs, chain, restricted)}
     </div>
     <div class="mp-inline-err" role="alert"></div>
-    <div class="mp-note">${esc(t('model.singleModelNote'))}</div>`;
+    <div class="mp-note">${esc(t('model.singleModelNote'))}</div>`);
 
   // fallback 废除批（作者令 2026-11-06 20:36「不再支持模型fallback」）：编辑面 =
   // **单模型**——下拉单选即整链替换（preferred = 选中项，fallbacks = 空）。原
@@ -478,12 +483,12 @@ function buildForkButton(body, role, commit) {
 function buildNebulaBlock(container, commit) {
   const block = document.createElement('div');
   block.className = 'mp-roleblock mp-roleblock-nebula';
-  block.innerHTML = `
+  setHtmlTree(block, `
     <div class="mp-role-head">
       <span class="mp-role-name">${esc(roleLabel(BOT_DEFAULT))}</span>
       ${statusChipHtml(BOT_DEFAULT)}
     </div>
-    <div class="mp-role-body"></div>`;
+    <div class="mp-role-body"></div>`);
   const body = /** @type {HTMLElement} */ (block.querySelector('.mp-role-body'));
 
   const noChain = (roleState.get(BOT_DEFAULT)?.chain || null) === null;
@@ -492,9 +497,9 @@ function buildNebulaBlock(container, commit) {
   if (!noChain && panelMode === 'unified') {
     const foot = document.createElement('div');
     foot.className = 'mp-foot';
-    foot.innerHTML = `
+    setHtmlTree(foot, `
       <div class="mp-note">${esc(t('model.orderNote'))}</div>
-      <div class="mp-note"><span class="mp-followers-label">${esc(t('model.followers'))}</span> ${esc(FOLLOWER_ROLES.map(roleLabel).join(' · '))}</div>`;
+      <div class="mp-note"><span class="mp-followers-label">${esc(t('model.followers'))}</span> ${esc(FOLLOWER_ROLES.map(roleLabel).join(' · '))}</div>`);
     body.appendChild(foot);
   }
   buildNebulaChainFace(body, commit);
@@ -520,7 +525,7 @@ function buildNebulaChainFace(body, commit) {
     if (st?.data) {
       const preview = document.createElement('div');
       preview.className = 'mp-preview';
-      preview.innerHTML = resolvedChainChipsHtml(st.data);
+      setHtmlTree(preview, resolvedChainChipsHtml(st.data));
       body.appendChild(preview);
     }
     buildForkButton(body, BOT_DEFAULT, commit);
@@ -536,25 +541,25 @@ function buildFollowerBlock(container, role, commit) {
   const st = roleState.get(role);
   const forked = (st?.chain || null) !== null;
   const previewRefs = st?.chain || nebulaEffectiveRefs();
-  block.innerHTML = `
+  setHtmlTree(block, `
     <div class="mp-role-head mp-role-head-toggle" role="button" tabindex="0" aria-expanded="${st?.expanded ? 'true' : 'false'}">
       <span class="mp-chev${st?.expanded ? ' open' : ''}"><svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5 5 6l2.5-2.5"/></svg></span>
       <span class="mp-role-name">${esc(roleLabel(role))}</span>
       ${statusChipHtml(role)}
       <span class="mp-head-preview">${esc(previewRefs.map(shortModel).join(' → '))}</span>
     </div>
-    <div class="mp-role-body" style="display:${st?.expanded ? '' : 'none'}"></div>`;
+    <div class="mp-role-body" style="display:${st?.expanded ? '' : 'none'}"></div>`);
   const body = /** @type {HTMLElement} */ (block.querySelector('.mp-role-body'));
 
   if (st?.expanded) {
     if (!st.data) {
-      body.innerHTML = `<div class="mp-note">${esc(t('model.loadFailed'))}</div>`;
+      setHtmlTree(body, `<div class="mp-note">${esc(t('model.loadFailed'))}</div>`);
     } else if (!forked) {
       // Follow state: live preview of the Nebula primary chain (re-read after
       // every save) + the explicit fork action. No copy is materialized here.
-      body.innerHTML = `
+      setHtmlTree(body, `
         <div class="mp-note">${esc(t('model.followsBotDefault', rootNameParams()))} — ${esc(t('model.effectivePreview'))}</div>
-        <div class="mp-preview">${resolvedChainChipsHtml(st.data)}</div>`;
+        <div class="mp-preview">${resolvedChainChipsHtml(st.data)}</div>`);
       if (role === 'kernel') {
         const kn = document.createElement('div');
         kn.className = 'mp-note';
@@ -564,7 +569,7 @@ function buildFollowerBlock(container, role, commit) {
       buildForkButton(body, role, commit);
     } else {
       // Fork state: own chain editor + the explicit re-follow control.
-      body.innerHTML = `<div class="mp-note mp-note-fork">${esc(t('model.independent'))}</div>`;
+      setHtmlTree(body, `<div class="mp-note mp-note-fork">${esc(t('model.independent'))}</div>`);
       if (role === 'kernel') {
         const kn = document.createElement('div');
         kn.className = 'mp-note';
@@ -765,374 +770,259 @@ function settingsModelCard(title, id, status, infoText = '') {
 }
 
 /**
- * 渐进披露批（2026-11-21 作者令「只有 toggle 打开才显示其他的配置项和相对应的说明」）：
- * 关档只渲染主会话卡（Nebula，唯一可写主链）；开档才追加四类 follower 卡。
- * follower 在关档**不渲染**（不是置灰）——修前的只读置灰卡分支已退役。
- * @param {string[]} [roles] 要产出的角色（顺序即行序）
+ * 「智能体默认」卡（`bot-default` 槽）——简化批后本节的唯一会话类别卡：
+ * 标题 + 一行当前态 + 「模型」格 + 「思考强度」格（作者令 2026-12-14 20:55：每个
+ * 下拉上方各一行小字标签，让人一眼分清哪个调模型、哪个调思考强度）。
+ * follower 卡（子智能体 / Temp）已移出本节，故不再按 roles 循环产出。
  */
-function renderSettingsRoleSelector(container, refreshTarget = container, roles = ROLES) {
-  // 两模式（2026-11-18）+ switch 批（2026-11-21 作者令「切到跟随就收起或置灰，
-  // 并明示跟随主会话状态」）：
-  //   separate = 五类逐个可写（修前行为，控件面逐字不变）；
-  //   （渐进披露批：unified 档不再调用本函数产出 follower 卡，故这里不再分支。）
-  // 五类行恒在册 ⇒ 行序/数量断言与 /model 面板的五类口径一致。
-  for (const role of roles) {
-    const st = roleState.get(role);
-    const titleText = role === BOT_DEFAULT
-      ? t('model.defaultBot')
-      : role === 'subagent' ? t('model.defaultSubagent') : roleLabel(role);
-    const infoText = role === BOT_DEFAULT
-      ? t('model.defaultBotInfo')
-      : role === 'subagent' ? t('model.defaultSubagentInfo') : '';
-    const row = settingsModelCard(titleText, `model-role-select-${role}`, '', infoText);
-    row.dataset.role = role;
+function renderSettingsDefaultCard(container, refreshTarget = container) {
+  const role = BOT_DEFAULT;
+  const st = roleState.get(role);
+  const row = settingsModelCard(t('model.defaultBot'), `model-role-select-${role}`, '', t('model.defaultBotInfo'));
+  row.dataset.role = role;
 
-    if (!st?.data) {
-      const status = document.createElement('div');
-      status.className = 'mp-note';
-      status.setAttribute('role', 'status');
-      status.textContent = st?.error?.kind === 'rate'
-        ? t('model.rateLimited', { n: st.error.seconds })
-        : st?.error?.kind === 'rate-exhausted' ? t('model.rateLimitedExhausted') : t('model.loadFailed');
-      row.appendChild(status);
-      if (st?.error?.kind === 'rate-exhausted') {
-        const retry = document.createElement('button');
-        retry.type = 'button';
-        retry.className = 'cfg-btn cfg-btn-sm';
-        retry.textContent = t('model.retry');
-        retry.addEventListener('click', () => void refreshChainSection(refreshTarget));
-        row.appendChild(retry);
-      }
-      if (st?.error?.detail && st.error.kind === 'error') {
-        const detail = document.createElement('code');
-        detail.textContent = st.error.detail;
-        row.appendChild(detail);
-      }
-    } else {
-      const effective = chainRefs(st.data.effectiveChain)[0] || '';
-      const status = document.createElement('div');
-      status.className = 'mp-note';
-      status.textContent = role === BOT_DEFAULT
-        ? t('model.defaultBotStatus')
-        : role === 'subagent'
-          ? (st.data.mode === 'explicit' ? t('model.defaultSubagentStatus') : t('model.defaultSubagentFollow'))
-          : (st.data.mode === 'explicit' ? t('model.independent') : t('model.followsBotDefault', rootNameParams()));
-      row.appendChild(status);
-      {
-        const select = document.createElement('select');
-        select.id = `model-role-select-${role}`;
-        select.className = 'mp-add-select mp-settings-role-model';
-        select.setAttribute('aria-label', `${roleLabel(role)} — ${t('model.addModel')}`);
-        const refs = getAllModelRefs();
-        if (role !== BOT_DEFAULT) {
-          const inherit = document.createElement('option');
-          inherit.value = '';
-          inherit.textContent = t('model.followsBotDefault', rootNameParams());
-          select.appendChild(inherit);
-        }
-        for (const ref of refs) {
-          const option = document.createElement('option');
-          option.value = ref;
-          option.textContent = ref;
-          if (ref === effective && (role === BOT_DEFAULT || st.data.mode === 'explicit')) option.selected = true;
-          select.appendChild(option);
-        }
-        if (!effective && role === BOT_DEFAULT) {
-          const placeholder = document.createElement('option');
-          placeholder.value = '';
-          placeholder.textContent = t('model.seedNote');
-          placeholder.selected = true;
-          select.insertBefore(placeholder, select.firstChild);
-        }
-        select.addEventListener('change', async () => {
-          const selectedValue = select.value;
-          const selectedChain = selectedValue ? [selectedValue] : null;
-          const previousValue = (role === BOT_DEFAULT || st.data.mode === 'explicit') ? effective : '';
-          select.disabled = true;
-          let submitted = false;
-          const dismiss = () => {
-            select.value = previousValue;
-            select.disabled = false;
-            select.focus({ preventScroll: true });
-          };
-          const onConfirm = (repinRunning) => {
-            if (submitted) return;
-            submitted = true;
-            void (async () => {
-              try { await putChain(role, selectedChain, { rethrow: true, repinRunning }); }
-              catch { /* putChain refreshes authoritative value and reports the failure */ }
-              finally { select.disabled = false; }
-            })();
-          };
-          let runningCount = typeof st.data?.runningCount === 'number' ? st.data.runningCount : null;
-          try {
-            const resp = await fetch(`/api/agents/${encodeURIComponent(role)}/model`, { headers: authHeaders() });
-            if (resp.ok) {
-              const fresh = await resp.json();
-              if (typeof fresh?.runningCount === 'number') runningCount = fresh.runningCount;
-            }
-          } catch { /* fallback to cached runningCount */ }
-          if (!select.isConnected) return;
-          if (!canShowConfirm()) { dismiss(); return; }
-          const modelLabel = selectedValue || t('model.followsBotDefault', rootNameParams());
-          const roleLabelText = roleLabel(role);
-          const message = runningCount === null
-            ? t('model.switchConfirmMessage', { role: roleLabelText, model: modelLabel })
-            : runningCount > 0
-              ? t('model.switchConfirmMessageWithCount', { role: roleLabelText, model: modelLabel, count: runningCount })
-              : t('model.switchConfirmMessageNoRunning', { role: roleLabelText, model: modelLabel });
-          try {
-            const opened = showConfirm(
-              t('model.switchConfirmTitle'),
-              message,
-              () => onConfirm(false),
-              {
-                tone: 'neutral',
-                confirmLabel: t('model.switchNewOnly'),
-                keepLabel: t('model.switchCancel'),
-                alt: { label: t('model.switchAlsoRunning'), onAlt: () => onConfirm(true) },
-                focus: 'keep',
-                failClosed: true,
-                onDismiss: dismiss,
-              }
-            );
-            if (!opened) dismiss();
-          } catch {
-            disarmConfirm(() => {});
-            dismiss();
-          }
-        });
-        row.appendChild(select);
-      }
-    }
-    container.appendChild(row);
-  }
-}
-
-/**
- * 注记的**唯一结构**：一行引导语 + 一行类别胶囊（分叉注记与跟随读数共用）。
- * 🔴 结构纪律：无 <button>（model-chain-slim spec 钉设置页节内控件面）、不带
- * data-role（五类行序断言的 [data-role] 选择器不得命中它）。
- * 为什么不再是一整句（模型设置页 switch 批 2026-11-21 作者实拍）：修前把类别名
- * 用 ` · ` 串在句子里（「kernel · 任务分发器 · node（节点） · subagent（子代理）
- * 已独立配置…」），390pt 窄屏上整句必须在括号中间折行（「node（节点） · subagent
- * （子代」/「理）」），层级也只剩一种灰。分成「引导语 + 胶囊」后：胶囊各自
- * `white-space: nowrap`，折行只发生在类别之间；引导语与类别名两个层级可分。
- * @param {HTMLElement} note 目标节点（就地重建子件，节点本身不换）
- * @param {string} lead 引导语（已本地化）
- * @param {string[]} labels 类别标签（已本地化）
- */
-function paintNoteChips(note, lead, labels) {
-  const leadEl = document.createElement('span');
-  leadEl.className = 'mp-note-lead';
-  leadEl.textContent = lead;
-  const list = document.createElement('span');
-  list.className = 'mp-note-roles';
-  for (const label of labels) {
-    const chip = document.createElement('span');
-    chip.className = 'mp-note-role';
-    chip.textContent = label;
-    list.appendChild(chip);
-  }
-  note.replaceChildren(leadEl, list);
-}
-
-/**
- * 设置页「模型（按会话类别）」节的分叉披露注记（model-route 分叉不可见批）：
- * 任一 follower 槽（kernel/dispatcher/node/subagent）显式独立配置时，在节首亮出
- * 「这些类别已独立配置，不受主链影响」——/model 面板已有同款横幅
- * （model.divergedBar），设置页此前缺失：作者在设置页把主链切成 cmdcode 后，
- * delegate 会话仍跑 subagent 槽钉住的旧标题模型，而设置页没有任何一行点破这两层
- * 的分叉。文案 = 面板同款键（model.divergedBar）的词条，类别名改由胶囊列出。
- */
-function renderChainSectionDivergedNote(container) {
-  const forked = forkedRoles();
-  const existing = /** @type {HTMLElement|null} */ (container.querySelector('#model-chain-diverged-note'));
-  if (forked.length === 0) {
-    existing?.remove();
-    return;
-  }
-  let note = existing;
-  if (!note) {
-    note = document.createElement('div');
-    note.id = 'model-chain-diverged-note';
-    note.className = 'mp-note mp-note-fork';
-    container.insertBefore(note, container.firstChild);
-  }
-  paintNoteChips(note, t('model.divergedNoteLead'), forked.map(roleLabel));
-}
-
-/**
- * 设置页「模型（按会话类别）」节的模式控件（模型设置页 switch 批 2026-11-21 作者令）。
- * 修前 = 两段式按钮（全部跟随主会话 / 分开配置）；修后 = 顶部**一个开关** + 一行
- * 当前态文字。语义按移动端惯例：开 = 分开配置，关 = 全部跟随主会话。
- * 开关本体 = 全站唯一开关组件（toggle.js 的 .nb-toggle，造型归 css/sidebar.css），
- * 本节只补落位（.mp-mode-row / .mp-mode-state，见 css/settingsRows.css）——零第二套控件。
- * 状态单点 = 本模块 panelMode（/model 面板与本节读写同一份，任一切换两面同态）。
- * @param {HTMLElement} container #model-chain-section-body
- */
-function renderSessionModeControl(container) {
-  let row = container.querySelector('#model-chain-modes');
-  if (!row) {
-    row = createSegmentedRow();
-    row.id = 'model-chain-modes';
-    row.classList.add('mp-trimode');
-    row.setAttribute('role', 'radiogroup');
-    row.setAttribute('aria-label', t('modelRules.modeLabel'));
-    for (const mode of ['follow', 'slots', 'rules']) {
-      const button = createSegmentedButton();
-      button.dataset.ruleMode = mode;
-      button.setAttribute('role', 'radio');
-      button.textContent = t('modelRules.mode.' + mode);
-      button.addEventListener('click', () => { viewedRuleMode = mode; renderChainSectionBody(container); });
-      row.appendChild(button);
-    }
-    container.insertBefore(row, container.firstChild);
-  }
-  row.querySelectorAll('button').forEach(button => {
-    button.setAttribute('aria-checked', String(button.dataset.ruleMode === viewedRuleMode));
-    button.classList.toggle('mp-mode-active', button.dataset.ruleMode === ruleMode);
-    button.disabled = ruleMode === null;
-  });
-  let status = container.querySelector('#model-chain-mode-state');
-  if (!status) {
-    status = document.createElement('div');
-    status.id = 'model-chain-mode-state';
-    status.className = 'set-row-hint mp-mode-state';
+  if (!st?.data) {
+    const status = document.createElement('div');
+    status.className = 'mp-note';
     status.setAttribute('role', 'status');
-    container.insertBefore(status, row.nextSibling);
+    status.textContent = st?.error?.kind === 'rate'
+      ? t('model.rateLimited', { n: st.error.seconds })
+      : st?.error?.kind === 'rate-exhausted' ? t('model.rateLimitedExhausted') : t('model.loadFailed');
+    row.appendChild(status);
+    if (st?.error?.kind === 'rate-exhausted') {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'cfg-btn cfg-btn-sm';
+      retry.textContent = t('model.retry');
+      retry.addEventListener('click', () => void refreshChainSection(refreshTarget));
+      row.appendChild(retry);
+    }
+    if (st?.error?.detail && st.error.kind === 'error') {
+      const detail = document.createElement('code');
+      detail.textContent = st.error.detail;
+      row.appendChild(detail);
+    }
+  } else {
+    // 说明行（作者令 2026-12-14 第二阶段「说明行去 Temp 改…」）：这一行是本卡唯一
+    // 的状态句，与 12:43「灰字都去掉」批不冲突——那批去掉的是其它卡的重复灰字；
+    // 本行承载「Bot 会话默认走此模型」这句话本身（作者逐字给出）。
+    const status = document.createElement('div');
+    status.className = 'mp-note';
+    status.textContent = t('model.defaultBotStatus');
+    row.appendChild(status);
+    // 控件面：标签 + 控件成对（顺序即「模型 → 思考强度」）。
+    row.appendChild(fieldLabel(t('model.fieldModel'), `model-role-select-${role}`));
+    row.appendChild(buildSlotModelSelect(role, st));
+    row.appendChild(fieldLabel(t('model.fieldThinking'), `thinking-slot-select-${role}`));
+    row.appendChild(buildSlotThinkingControl(role, st.data.thinking));
   }
-  status.textContent = modeError || (viewedRuleMode ? t('modelRules.mode.' + viewedRuleMode) : t('modelRules.loading'));
+  container.appendChild(row);
 }
 
 /**
- * 「使用此配置」= 本节**主操作**（作者令 2026-11-27：「使用此配置的按钮应该放在顶部」）。
- * 位置单点 = 本节顶部操作条 `.mp-mode-top`（节内第一件，DOM 位置先于模式行 ⇒ Tab 序
- * 也从这里起，键盘可达）；不再挂在底部页脚带里与次要工具并排。
- * 控件本体仍是全站唯一开关组件（css/sidebar.css 的 `.nb-toggle`），本函数只负责落位 +
- * 态投影；语义不变（开 = 当前浏览档即生效档）。
- * 390 档不压标题：卡题行（`.set-card-title`）在卡外独立成行，本条只装标签 + 开关。
- * @param {HTMLElement} container #model-chain-section-body
- * @returns {HTMLElement}
+ * 槽位模型下拉（含 change → running 重钉确认 → putChain 的完整写流）——
+ * 设置页只剩 bot-default 一格走这里（子智能体 / Temp 已移出面板）；两档语义
+ * （仅新派发 / 同时切换在跑任务）与设置页面板同源，见 `putChain` 的 `repinRunning`。
+ * @param {string} role 槽名（bot-default / subagent / temp / …）
+ * @param {object} st roleState 条目（fetchModelOf 读回的 data：effectiveChain/mode/runningCount）
+ * @returns {HTMLSelectElement}
  */
-function renderModeTop(container) {
-  let top = /** @type {HTMLElement|null} */ (container.querySelector('#mp-mode-top'));
-  if (!top) {
-    top = document.createElement('div');
-    top.id = 'mp-mode-top';
-    top.className = 'mp-mode-top';
-    top.setAttribute('role', 'group');
-    top.setAttribute('aria-label', t('modelRules.useConfig'));
-    const label = document.createElement('span');
-    label.textContent = t('modelRules.useConfig');
-    label.className = 'mp-mode-top-label';
-    const toggle = createToggle({ label: t('modelRules.useConfig') });
-    toggle.addEventListener('click', () => { if (viewedRuleMode) void setRuleMode(viewedRuleMode); });
-    top.append(label, toggle);
-    container.insertBefore(top, container.firstChild);
+function buildSlotModelSelect(role, st) {
+  const effective = chainRefs(st.data.effectiveChain)[0] || '';
+  const select = document.createElement('select');
+  select.id = `model-role-select-${role}`;
+  select.className = 'mp-add-select mp-settings-role-model';
+  select.setAttribute('aria-label', `${roleLabel(role)} — ${t('model.addModel')}`);
+  const refs = getAllModelRefs();
+  if (role !== BOT_DEFAULT) {
+    const inherit = document.createElement('option');
+    inherit.value = '';
+    inherit.textContent = t('model.followsBotDefault', rootNameParams());
+    select.appendChild(inherit);
   }
-  const toggle = /** @type {HTMLButtonElement} */ (top.querySelector('.nb-toggle'));
-  const active = viewedRuleMode === ruleMode && ruleMode !== null;
-  toggle.classList.toggle('on', active);
-  toggle.setAttribute('aria-checked', String(active));
-  toggle.disabled = modeBusy || ruleMode === null;
-  return top;
+  for (const ref of refs) {
+    const option = document.createElement('option');
+    option.value = ref;
+    option.textContent = ref;
+    if (ref === effective && (role === BOT_DEFAULT || st.data.mode === 'explicit')) option.selected = true;
+    select.appendChild(option);
+  }
+  if (!effective && role === BOT_DEFAULT) {
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = t('model.seedNote');
+    placeholder.selected = true;
+    select.insertBefore(placeholder, select.firstChild);
+  }
+  select.addEventListener('change', async () => {
+    const selectedValue = select.value;
+    const selectedChain = selectedValue ? [selectedValue] : null;
+    const previousValue = (role === BOT_DEFAULT || st.data.mode === 'explicit') ? effective : '';
+    select.disabled = true;
+    let submitted = false;
+    const dismiss = () => {
+      select.value = previousValue;
+      select.disabled = false;
+      select.focus({ preventScroll: true });
+    };
+    const onConfirm = (repinRunning) => {
+      if (submitted) return;
+      submitted = true;
+      void (async () => {
+        try { await putChain(role, selectedChain, { rethrow: true, repinRunning }); }
+        catch { /* putChain refreshes authoritative value and reports the failure */ }
+        finally { select.disabled = false; }
+      })();
+    };
+    let runningCount = typeof st.data?.runningCount === 'number' ? st.data.runningCount : null;
+    try {
+      const resp = await fetch(`/api/agents/${encodeURIComponent(role)}/model`, { headers: authHeaders() });
+      if (resp.ok) {
+        const fresh = await resp.json();
+        if (typeof fresh?.runningCount === 'number') runningCount = fresh.runningCount;
+      }
+    } catch { /* fallback to cached runningCount */ }
+    if (!select.isConnected) return;
+    if (!canShowConfirm()) { dismiss(); return; }
+    const modelLabel = selectedValue || t('model.followsBotDefault', rootNameParams());
+    const roleLabelText = roleLabel(role);
+    const message = runningCount === null
+      ? t('model.switchConfirmMessage', { role: roleLabelText, model: modelLabel })
+      : runningCount > 0
+        ? t('model.switchConfirmMessageWithCount', { role: roleLabelText, model: modelLabel, count: runningCount })
+        : t('model.switchConfirmMessageNoRunning', { role: roleLabelText, model: modelLabel });
+    try {
+      const opened = showConfirm(
+        t('model.switchConfirmTitle'),
+        message,
+        () => onConfirm(false),
+        {
+          tone: 'neutral',
+          confirmLabel: t('model.switchNewOnly'),
+          keepLabel: t('model.switchCancel'),
+          alt: { label: t('model.switchAlsoRunning'), onAlt: () => onConfirm(true) },
+          focus: 'keep',
+          failClosed: true,
+          onDismiss: dismiss,
+        }
+      );
+      if (!opened) dismiss();
+    } catch {
+      disarmConfirm(() => {});
+      dismiss();
+    }
+  });
+  return select;
+}
+
+// 模式开关 / 顶部操作条 / 页脚带 / 跟随读数 / 节首次序 五件（switch 批与渐进披露批的
+// 遗留）在简化批一并删除：它们的 DOM 早在 2026-12-10 前后就不再产出（零调用点），
+// 留着只会让下一个人以为设置页还有「全部跟随 / 分开配置」这一档。
+
+
+// ── 思考槽位面（thinking-mode-gap 阶段 2 批，2026-12-14）────────────────────────
+// 「每个槽内先选模型、紧跟选思考强度」成对控件（样张视图②）+ Temp 独立思考行（口径 B）。
+// 写面 = PUT /api/agents/:role/thinking（引擎 slot sidecar `thinking` 键热读）；
+// null = 跟随下层（temp/small-llm 语义：跟随全局默认 / 默认关）。作者令 2026-12-14：
+// 无小字注记——映射在后端做（引擎按端点能力表实发），本面不拉能力表接口。
+const THINKING_TIERS = ['minimal', 'low', 'medium', 'high', 'max'];
+const THINKING_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32768, max: 65536 };
+
+/** 槽位思考 UI 值 → wire 形（'' = 跟随下层 = null；'off' = 槽级显式关；tier = 开+档）。 */
+function thinkingUiToWire(value) {
+  if (!value) return null;
+  if (value === 'off') return { enabled: false };
+  const effort = /** @type {'minimal'|'low'|'medium'|'high'|'max'} */ (value);
+  return { enabled: true, effort, budgetTokens: THINKING_BUDGETS[effort] || 8192 };
+}
+
+/** 服务端 ThinkingConfig → UI 值（null / 'off' / tier）。 */
+function thinkingWireToUi(tc) {
+  if (!tc || typeof tc !== 'object') return '';
+  if (tc.enabled === false) return 'off';
+  return THINKING_TIERS.includes(tc.effort) ? tc.effort : '';
+}
+
+/** 槽位思考写面（与 putChain 同纪律：toast + 台账刷新 + 链节同步）。 */
+async function putSlotThinking(role, wire) {
+  try {
+    const resp = await fetch(`/api/agents/${encodeURIComponent(role)}/thinking`, {
+      method: 'PUT',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ thinking: wire }),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.error || `HTTP ${resp.status}`);
+    }
+    const fresh = await resp.json();
+    const st = roleState.get(role);
+    if (st?.data) st.data.thinking = fresh.thinking ?? null;
+    window.__showToast?.(t('model.saved'), 'success');
+    emitChainChange();
+  } catch (e) {
+    window.__showToast?.(String(e.message || e), 'error');
+    emitChainChange(); // 重渲回服务端权威值
+  }
 }
 
 /**
- * 本节底部页脚带 = **次要工具**落位（左槽 = 源/视图开关，右槽 = Ask 入口）。
- * 主操作「使用此配置」已上移顶部操作条（renderModeTop），本带不再承载主操作。
- * @param {HTMLElement} container #model-chain-section-body
- * @returns {HTMLElement}
+ * 槽内「思考强度」控件（样张视图②：紧跟模型格）。作者令 2026-12-14：无小字注记
+ * ——槽位旁只留控件本身，映射在后端做（引擎按端点能力表实发）。
+ * @param {string} role 槽名（bot-default / subagent / small-llm / temp）
+ * @param {object|null} current 服务端 thinking 值（null = 跟随下层）
+ * @returns {HTMLSelectElement}
  */
-function renderModeFooter(container) {
-  const rules = container.querySelector('#model-rules-section-body');
-  let footer = /** @type {HTMLElement|null} */ (document.querySelector('#settings-content .mp-mode-footer'));
-  if (!footer) {
-    footer = document.createElement('div');
-    footer.className = 'mp-mode-footer';
-    const left = document.createElement('span');
-    left.className = 'mp-mode-footer-left';
-    const center = document.createElement('span');
-    center.className = 'mp-mode-footer-center';
-    const right = document.createElement('span');
-    right.className = 'mp-mode-footer-right';
-    footer.append(left, center, right);
+function buildSlotThinkingControl(role, current) {
+  const select = document.createElement('select');
+  select.id = `thinking-slot-select-${role}`;
+  select.className = 'mp-add-select mp-settings-role-thinking';
+  select.setAttribute('aria-label', `${roleLabel(role)} — ${t('settings.thinkingMode')}`);
+  const follow = document.createElement('option');
+  follow.value = '';
+  follow.textContent = t('thinking.slotFollow');
+  select.appendChild(follow);
+  for (const value of ['off', ...THINKING_TIERS]) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = value === 'off' ? t('settings.thinkingEffort.off') : t(`composer.think.level.${value}`);
+    select.appendChild(option);
   }
-  const host = rules || document.querySelector('#settings-content') || container;
-  if (footer.parentElement !== host) host.appendChild(footer);
-  return footer;
+  select.value = thinkingWireToUi(current);
+  select.addEventListener('change', () => {
+    void putSlotThinking(role, thinkingUiToWire(select.value));
+  });
+  return select;
 }
 
 /**
- * unified 档的「谁在跟随」读数行（**诚实面**）：只列**真的在跟随**的类别
- * （= 服务端链为空的 follower），几类就写几类；没有一类在跟随时整行撤除。
- * 🔴 修前本行把四类 follower **一律**写成「跟随主会话」，与同节上方的分叉注记
- * （renderChainSectionDivergedNote：「任务分发器 · node · subagent 已独立配置，
- * 不受主链影响」）**同屏自相矛盾** —— 同一类别被同时断言「已独立配置」与
- * 「跟随主会话」。两行都读同一份 roleState（`chain` 字段），故一行是真相、一行
- * 是假话。读数未就绪（四类里任一没有 data）时不发言，避免加载期误报。
+ * 小模型槽行（`small-llm`）：标题 + 当前态 + 「模型」格 + 「思考强度」格。
+ * 小 LLM 槽思考**默认关**（引擎 KernelCall 单点：槽未配置 = 不发任何思考键），
+ * 显式配置才生效。
  */
-function renderFollowSummary(container) {
-  let note = /** @type {HTMLElement|null} */ (container.querySelector('#model-chain-follow-note'));
-  // 渐进披露批：仅开档调用（披露体内）；关档整体不渲染，故这里不再判 panelMode。
-  const loaded = FOLLOWER_ROLES.every((r) => roleState.get(r)?.data);
-  if (!loaded) { note?.remove(); return; }
-  const forked = new Set(forkedRoles());
-  const names = FOLLOWER_ROLES.filter((r) => !forked.has(r)).map(roleLabel);
-  if (!names.length) { note?.remove(); return; }
-  if (!note) {
-    note = document.createElement('div');
-    note.id = 'model-chain-follow-note';
-    note.className = 'mp-note mp-settings-follow-note';
-    const anchor = /** @type {HTMLElement|null} */ (container.querySelector('#model-chain-diverged-note'));
-    container.insertBefore(note, anchor ? anchor.nextSibling : container.firstChild);
-  }
-  // switch 批：与分叉注记同一结构（引导语 + 类别胶囊），折行只发生在类别之间。
-  paintNoteChips(note, t('model.followsBotDefault', rootNameParams()), names);
-}
-
-/**
- * 节首固定次序（开关行 → 当前态 → 主会话卡 → 披露体）。披露体内再分注记 / 跟随说明 / follower 卡 / 小模型。
- * 只在**实际次序**与目标序不一致时才移动节点：`insertBefore` 即使目标本来就是
- * 第一个子件也会先摘再插，而一次 DOM 摘挂会把正在跑的 CSS 过渡整条取消
- * （开关的 180ms 圆钮位移因此在改前路径上永远看不见）。
- * @param {HTMLElement} container #model-chain-section-body
- */
-function orderSectionHead(container) {
-  // 首项 = 顶部操作条（主操作「使用此配置」所在）——它必须留在节内第一件，
-  // 故列在顺序表最前；其余读数/配置面依次跟随。
-  const order = ['#mp-mode-top', '#model-chain-modes', '#model-chain-mode-state',
-    '[data-role="bot-default"]', '#model-chain-config'];
-  let anchor = container.firstElementChild;
-  for (const sel of order) {
-    const el = /** @type {HTMLElement|null} */ (container.querySelector(sel));
-    if (!el) continue;
-    if (el === anchor) { anchor = anchor.nextElementSibling; continue; }
-    container.insertBefore(el, anchor);
-  }
-}
-
-/** 小模型槽行（披露体内，开档才造）。 */
 function buildSmallLlmRow(container) {
   const small = roleState.get(SMALL_LLM);
   const row = settingsModelCard(
     t('model.smallLlm'),
     'small-llm-select',
-    small?.data ? (small.data.mode === 'explicit' ? t('model.independent') : t('model.smallLlmFallback')) : '',
+    '', // 灰字状态句退役（作者令 2026-12-14 12:43）；未配置态由空值选项自述
     t('model.defaultSmallLlmInfo')
   );
   row.id = 'small-llm-settings-row';
   const refs = getAllModelRefs();
   const selected = small?.data?.mode === 'explicit' ? chainRefs(small.data.chain)[0] : '';
-  const options = `<option value="">${esc(t('model.smallLlmFallback'))}</option>` + refs.map(ref =>
+  const options = `<option value="">${esc(t('model.followsBotDefault', rootNameParams()))}</option>` + refs.map(ref =>
     `<option value="${esc(ref)}"${ref === selected ? ' selected' : ''}>${esc(ref)}</option>`
   ).join('');
+  // 标签与控件成对（作者令 2026-12-14 20:55）：标签在控件前一行。
+  row.appendChild(fieldLabel(t('model.fieldModel'), 'small-llm-select'));
   row.insertAdjacentHTML('beforeend', `<select id="small-llm-select" class="mp-add-select mp-settings-role-model" aria-label="${esc(t('model.smallLlm'))}"${small?.data ? '' : ' disabled'}>${options}</select>`);
   row.querySelector('select').addEventListener('change', (event) => {
     const target = /** @type {HTMLSelectElement} */ (event.target);
     void putChain(SMALL_LLM, target.value ? [target.value] : null);
   });
+  row.appendChild(fieldLabel(t('model.fieldThinking'), `thinking-slot-select-${SMALL_LLM}`));
+  row.appendChild(buildSlotThinkingControl(SMALL_LLM, small?.data?.thinking));
   if (small?.error) {
     const message = document.createElement('div');
     message.className = 'mp-note';
@@ -1163,54 +1053,6 @@ function ensureGroupList(container) {
 }
 
 /**
- * 披露体（渐进披露批 2026-11-21 作者令）：分叉注记 / 跟随说明 / follower 卡 / 小模型槽
- * 统一收在 #model-chain-config 里；它是节内 .mp-group-list 的兄弟、插在其之前。
- */
-function ensureConfigFold(container, list) {
-  let fold = /** @type {HTMLElement|null} */ (container.querySelector('#model-chain-config'));
-  if (!fold) {
-    fold = document.createElement('div');
-    fold.id = 'model-chain-config';
-    fold.className = 'mp-config-fold';
-    const inner = document.createElement('div');
-    inner.className = 'mp-config-inner';
-    fold.appendChild(inner);
-    container.insertBefore(fold, list);
-  }
-  return fold;
-}
-
-/** 与 css/settingsRows.css 的 .mp-config-fold 过渡时长（--lm-dur 280ms）同档留余量。 */
-const FOLD_CLOSE_MS = 320;
-
-/**
- * 披露体开合（渐进披露批）。
- * 开：先铺内容（调用方已做），再刷一次样式让 0fr 成为过渡起点，然后加 .open ⇒ 高度过渡展开。
- * 合：去掉 .open ⇒ 高度过渡收起；过渡结束后清空内容 ⇒ 关档 DOM 里不留 follower 卡。
- * @param {HTMLElement} fold #model-chain-config
- * @param {boolean} open
- */
-function setFoldOpen(fold, open) {
-  const inner = fold.querySelector('.mp-config-inner');
-  if (open) {
-    if (fold.classList.contains('open')) return;
-    void fold.offsetHeight; // 刷样式：把收起态记为过渡起点（否则同帧内的 DOM 改动会吞掉过渡）
-    fold.classList.add('open');
-    return;
-  }
-  if (fold.classList.contains('open')) {
-    fold.classList.remove('open');
-    fold.dataset.closing = '1';
-    setTimeout(() => {
-      delete fold.dataset.closing;
-      if (!fold.classList.contains('open')) inner?.replaceChildren();
-    }, FOLD_CLOSE_MS);
-    return;
-  }
-  if (!fold.dataset.closing) inner?.replaceChildren(); // 已收起且不在收起过渡中 ⇒ 确保零残留
-}
-
-/**
  * 把 draft 里的行增量同步进 parent：已在位的原地保留（只替换内容，保焦点），
  * 缺席的新行插在 anchor 之前（anchor = null ⇒ append）。
  * @param {HTMLElement} draft
@@ -1236,25 +1078,54 @@ function syncRows(draft, parent, anchor) {
 }
 
 /**
- * 节体渲染（渐进披露批 2026-11-21 作者令「关档不要置灰展示那堆卡，只留开关；开档才展开
- * 四类配置卡与对应说明」）：
- *   · 开关行 + 当前态：两档恒在；
- *   · 主会话卡（Nebula）：两档恒在（关档下唯一可写的主链）；
- *   · 披露体（分叉注记 / 跟随说明 / 四类 follower 卡 / 小模型槽）：仅开档**铺出**，
- *     关档收起并清空（不渲染，非置灰）。
+ * 节体渲染（作者令 2026-12-14 19:02「设置页的模型配置，全部简化，只保留三类，
+ * 智能体默认，小LLM，生图」）：
+ *   · 只留三类：智能体默认（`bot-default` 槽）/ 小LLM（`small-llm` 槽）/ 生图
+ *     （提供方指针，不是会话槽）；
+ *   · 子智能体（`subagent` 槽）行移出本面板 —— 按 Bot 在 Bot 资料页调（全局值仍由
+ *     /model 面板维护），节尾留一行指引说明去向；
+ *   · Temp 临时会话行移出本面板 —— 输入框的会话模型胶囊可自行调（会话级覆写）。
+ *     两处被拿掉的槽**配置值原样保留**（不迁移、不清空）：它们仍是「Bot 没设覆盖」
+ *     与「非 Bot 派发」的兜底链。
  */
 function renderChainSectionBody(container) {
   const list = ensureGroupList(container);
   const draft = document.createElement('div');
-  renderSettingsRoleSelector(draft, container, [BOT_DEFAULT, 'subagent']);
+  renderSettingsDefaultCard(draft, container);
   draft.appendChild(buildSmallLlmRow(container));
   syncRows(draft, container, list);
-  // 分叉披露注记（model-route 分叉不可见批）：三类默认模型行恒在册 ⇒ 这行**必须**
-  // 与行同时渲染，否则子智能体独立钉住某模型时设置页没有任何一行点破「它不受
-  // Bot 默认链影响」（fe114a90d 精简档位开关时漏了这条调用，注记自此不再出现）。
-  renderChainSectionDivergedNote(container);
   // Image generation remains a separate provider selector, not a conversation role.
   renderSwitchGroups(list, { settings: true });
+  // 指引行放节尾（三类之后）：子智能体行不在册 ⇒ 得有一行说清它搬去哪。
+  renderSubagentPointer(container, null);
+}
+
+/** 「子智能体模型在 Bot 资料页调整」指引行（无控件，一行灰字）。 */
+function renderSubagentPointer(container, anchor) {
+  let note = /** @type {HTMLElement|null} */ (container.querySelector('#model-subagent-pointer'));
+  if (!note) {
+    note = document.createElement('div');
+    note.id = 'model-subagent-pointer';
+    note.className = 'mp-note mp-settings-subagent-pointer';
+    container.insertBefore(note, anchor);
+  }
+  note.textContent = t('model.subagentMovedHint');
+}
+
+/**
+ * 控件小字标签（作者令 2026-12-14 20:55「稍微加点文字，表明哪个是调整模型，哪个是
+ * 调整思考强度」）：产品既有 `.cfg-label` 小字标签族（设置页 TTL / STT 等表单同款，见
+ * sidebar.js renderTtlSection），零新样式、零图标、不加行高以外的装饰。
+ * @param {string} text 已本地化文案
+ * @param {string} forId 目标控件 id（无 id 时不发射悬空 for）
+ * @returns {HTMLLabelElement}
+ */
+function fieldLabel(text, forId) {
+  const label = document.createElement('label');
+  label.className = 'cfg-label';
+  if (forId) label.htmlFor = forId;
+  label.textContent = text;
+  return label;
 }
 
 /** 拉取 Nebula 最新读数 + 两面状态投影 → 重绘节内容（seq 守卫丢弃陈旧响应）。 */
@@ -1268,7 +1139,7 @@ async function refreshChainSection(container) {
 }
 
 /**
- * 挂载设置页「默认模型」节内容（仅保留 Bot 默认模型（含 Temp）、子智能体默认模型、小 LLM 默认模型）。
+ * 挂载设置页「默认模型」节内容（Bot 默认模型、子智能体默认模型、Temp 临时会话（10:15 令起分槽成对行）、小 LLM 默认模型）。
  * @param {HTMLElement|null} container #model-chain-section-body
  * @returns {() => void}
  */
@@ -1377,7 +1248,7 @@ function buildSwitchGroup(face, opts = {}) {
   const collapsible = opts.collapsible === true;
 
   const root = opts.settings
-    ? settingsModelCard(t(face.titleKey), 'imagegen-settings-select', names.includes(current) ? t('model.independent') : t('settings.cfgCard.keyMissing'))
+    ? settingsModelCard(t(face.titleKey), 'imagegen-settings-select', '') // 灰字状态句退役（作者令 2026-12-14 14:09「也去掉」）：只留服务商选择器本身
     : document.createElement(collapsible ? 'details' : 'div');
   if (!opts.settings) root.className = 'mp-group';
   root.dataset.group = face.group;
@@ -1401,12 +1272,9 @@ function buildSwitchGroup(face, opts = {}) {
   const body = document.createElement('div');
   body.className = 'mp-group-body';
 
-  if (names.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'mp-group-empty';
-    empty.textContent = t('settings.cfgCard.emptyHint');
-    body.appendChild(empty);
-  }
+  // 组内灰色空提示退役（作者令 2026-12-14 14:09「也去掉」）：settings 卡与 /model
+  // 面板组共用本 builder，同款「尚未配置提供方」提示一并去掉；未配置态由禁用
+  // 选择器的占位选项自述。
 
   const sel = document.createElement('select');
   sel.className = 'mp-group-switch';
@@ -1443,7 +1311,10 @@ function buildSwitchGroup(face, opts = {}) {
   if (opts.settings) {
     sel.id = 'imagegen-settings-select';
     sel.className = 'mp-add-select mp-settings-role-model';
-    if (names.length === 0) root.appendChild(body.firstChild);
+    // 旧「空提示 div 挪挂 root」腿随提示一并退役（14:09 令）——body 此时为空，
+    // appendChild(body.firstChild) 会以 null 崩。
+    // 与另两张卡同版式（作者令 2026-12-14 20:55）：下拉前一行小字「模型」。
+    root.appendChild(fieldLabel(t('model.fieldModel'), 'imagegen-settings-select'));
     root.appendChild(sel);
   } else {
     body.appendChild(sel);
@@ -1499,7 +1370,7 @@ function buildSmallLlmPanelGroup() {
   head.appendChild(title);
   const cur = document.createElement('span');
   cur.className = 'mp-group-cur';
-  cur.textContent = selected || t('model.smallLlmFallback');
+  cur.textContent = selected || t('model.followsBotDefault', rootNameParams());
   head.appendChild(cur);
 
   const body = document.createElement('div');
@@ -1515,7 +1386,7 @@ function buildSmallLlmPanelGroup() {
   sel.disabled = !small?.data;
   const ph = document.createElement('option');
   ph.value = '';
-  ph.textContent = t('model.smallLlmFallback');
+  ph.textContent = t('model.followsBotDefault', rootNameParams());
   if (!selected) ph.selected = true;
   sel.appendChild(ph);
   for (const ref of getAllModelRefs()) {
@@ -1593,11 +1464,11 @@ function imagegenSwitchPayload(name) {
 async function applyFaceSwitch(face, name) {
   const body = imagegenSwitchPayload(name);
   try {
-    const resp = await fetch(face.endpoint, {
+    const resp = await fetchWithTimeout(face.endpoint, {
       method: 'PUT',
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    });
+    }, 15_000);
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
       throw new Error(/** @type {any} */ (err).error || `HTTP ${resp.status}`);
@@ -1617,7 +1488,7 @@ function renderBannerContent() {
   const banner = panelEl?.querySelector('.mp-banner');
   if (!banner) return;
   const roles = forkedRoles().map(roleLabel).join(' · ');
-  banner.innerHTML = `<span class="mp-banner-text">${esc(t('model.divergedBar', { roles }))}</span><button type="button" class="cfg-btn cfg-btn-sm mp-banner-view">${esc(t('model.divergedView'))}</button>`;
+  setHtmlTree(banner, `<span class="mp-banner-text">${esc(t('model.divergedBar', { roles }))}</span><button type="button" class="cfg-btn cfg-btn-sm mp-banner-view">${esc(t('model.divergedView'))}</button>`);
   banner.querySelector('.mp-banner-view')?.addEventListener('click', () => setMode('separate'));
 }
 
@@ -1648,7 +1519,7 @@ function renderPanelLoadError() {
     face.setAttribute('role', 'alert');
     const icon = document.createElement('div');
     icon.className = 'mp-load-error-icon';
-    icon.innerHTML = statusIcon('circle-alert', 20, 'st-err');
+    setHtmlTree(icon, statusIcon('circle-alert', 20, 'st-err'));
     const title = document.createElement('div');
     title.className = 'mp-load-error-title';
     title.textContent = t('model.loadFailed');
@@ -1788,7 +1659,7 @@ function buildPanel() {
   const overlay = document.createElement('div');
   overlay.className = 'cfg-modal-overlay';
   overlay.id = 'model-panel-overlay';
-  overlay.innerHTML = `
+  setHtmlTree(overlay, `
     <div class="model-panel ds-layer" tabindex="-1" role="dialog" aria-label="${esc(t('model.title'))}">
       <div class="mp-header">
         <button type="button" class="mp-close ui-close-btn nf-glass" title="${esc(t('modal.close'))}" aria-label="${esc(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>
@@ -1804,7 +1675,7 @@ function buildPanel() {
         <div class="mp-followers" style="display:none"></div>
         <div class="mp-groups-slot"></div>
       </div>
-    </div>`;
+    </div>`);
   document.body.appendChild(overlay);
 // 弹窗退场批②③：返回 = 钻入态先回角色列表，列表态再关面板。
   mobileSheetBack(overlay, () => {
@@ -1909,7 +1780,7 @@ export function mountSafetyDefaultSection(container) {
     ? state.defaultSafetyMode
     : (['confirm-edits', 'auto-edits', 'auto-all'].includes(state.parsedConfig?.safety?.defaultMode)
         ? state.parsedConfig.safety.defaultMode
-        : 'confirm-edits');
+        : ''); // 服务器 GET /api/safety 回帧前不预设任何档位（#5151）
 
   const pickerHost = document.createElement('div');
   pickerHost.className = 'set-row-ctrl settings-safety-default-host';
@@ -1927,11 +1798,11 @@ export function mountSafetyDefaultSection(container) {
       const mode = String(next || '');
       if (!mode) return;
       try {
-        const res = await fetch('/api/safety/mode', {
+        const res = await fetchWithTimeout('/api/safety/mode', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({ mode }),
-        });
+        }, 15_000);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         state.defaultSafetyMode = mode;
         state.applyGlobalSafetyMode?.(mode);

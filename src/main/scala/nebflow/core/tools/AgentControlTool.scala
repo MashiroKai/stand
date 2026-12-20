@@ -40,7 +40,7 @@ import scala.concurrent.duration.*
  */
 object AgentControlTool extends Tool:
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.tools.agent-control")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.tools.agent-control")
 
   val name = "AgentControl"
 
@@ -124,7 +124,7 @@ When to use:
    * 前缀权威定义：NodeEngine.SessionPrefix / ProjectActor.DispatcherSessionPrefix。
    */
   def isProjectFlowSession(sessionId: String): Boolean =
-    sessionId.startsWith(nebflow.core.project.NodeEngine.SessionPrefix) ||
+    sessionId.startsWith("node-") ||
       sessionId.startsWith(nebflow.core.project.ProjectActor.DispatcherSessionPrefix)
 
   /**
@@ -534,9 +534,12 @@ When to use:
       // orphanRows 面覆盖：外部任务同在 runningTasks，无 registry 行即 orphan）。
       externalRows <- nebflow.core.delegate.DelegateRegistry
         .list()
-        .filter(_.executor != nebflow.core.executor.ExecutorRegistry.DefaultId)
+        .filter(rec => !nebflow.core.executor.ExecutorRegistry.isBuiltinId(rec.executor))
         .traverse(rec => nebflow.core.executor.ExternalOutputStore.read(rec.id, 0).map(_.map(o => (rec, o))))
         .map(_.flatten)
+      // 外部执行器的登记行（kind=External，ref=null，持久 status=Idle）不得把进度面
+      // 的 live status 盖成 Idle：同源取进度缓冲状态（与 externalRowList 同一权威面）。
+      externalStatusById = externalRows.map { case (rec, o) => rec.id -> o.status }.toMap
       taskMap = runningTasks.map(t => t.taskId -> t).toMap
       // 批次短名 + 续命血缘（AgentControl name/address 批 2026-11-05）：一趟
       // blocking 读把 registry 行的两个持久槽取齐——`name`（Delegate 工具 name 参数，
@@ -640,7 +643,8 @@ When to use:
             rec.kind.toString,
             agent,
             if rec.parentSessionId.nonEmpty then rec.parentSessionId.take(16) else "-",
-            rec.status.toString,
+            if rec.kind == AgentKind.External then externalStatusById.getOrElse(rec.sessionId, rec.status.toString)
+            else rec.status.toString,
             stuck,
             // 2026-09-10 换轴：当前工具相位（工具名 + 已持续时长）——「进程占死
             // 但 agent 侧零事件」的第一手可见性。
@@ -829,6 +833,9 @@ When to use:
   ): IO[Either[ToolError, String]] =
     val now = System.currentTimeMillis()
     registry.get(sessionId) match
+      // 外部执行器登记行（kind=External，ref=null，status=Idle）不是活性读数：status
+      // 详情转进度缓冲面（ExternalOutputStore，与 /api/delegates/:id/output 同源）。
+      case Some(rec) if rec.kind == AgentKind.External => externalStatusBody(sessionId)
       case Some(rec) =>
         (
           resources.subAgentTaskStore.findByTaskId(sessionId),
@@ -1342,7 +1349,7 @@ When to use:
               .handleErrorWith(e => logger.warn(s"cancel taskStore update failed: ${e.getMessage}"))
           else IO.unit
         val panelFrame =
-          if rec.kind == AgentKind.Flow && rec.sessionId.startsWith(nebflow.core.project.NodeEngine.SessionPrefix)
+          if rec.kind == AgentKind.Flow && rec.sessionId.startsWith("node-")
           then
             notifyWs.fold(IO.unit)(ws =>
               nebflow.core.node.NodeRunner
@@ -1350,19 +1357,19 @@ When to use:
                 .handleErrorWith(_ => IO.unit)
             )
           else IO.unit
-        val flowNodeCancel =
-          if rec.kind == AgentKind.Flow && rec.sessionId.startsWith(nebflow.core.project.NodeEngine.SessionPrefix)
-          then
-            rec.project.traverse_ { project =>
-              nebflow.core.project.ProjectRuntimeRegistry
-                .get(project)
-                .flatMap(_.traverse_(_.engine.failEnvLostNode(rec.sessionId, s"cancelled by $by$reasonSuffix").void))
-                .handleErrorWith(_ => IO.unit)
-            }
-          else IO.unit
+        val flowNodeCancel = IO.unit
         val stopIfLive =
           nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, rec.ref).flatMap {
-            case true => rec.ref ! AgentCommand.Stop(s"agent-control-cancel$reasonSuffix")
+            case true =>
+              rec.ref ! AgentCommand.Stop(
+                s"agent-control-cancel$reasonSuffix",
+                nebflow.shared.killgate.KillPermit.agent(
+                  by,
+                  rec.sessionId,
+                  nebflow.shared.killgate.KillPermit.Action.CancelSession,
+                  s"agent-control cancel by $by$reasonSuffix"
+                )
+              )
             case false => IO.unit
           }
         tombstoneWrite *> notify *> taskUpdate *> resources.agentRegistry.update(_ - rec.sessionId) *>
@@ -1399,11 +1406,18 @@ When to use:
                   }
               val rowReceiptApplies = rec.kind == AgentKind.Delegate
               val verifyBudget = nebflow.core.delegate.CancelReceipt.verifyBudgetMs
-              tombstoneWrite *> (sup ! AgentEvent.Cancelled(rec.sessionId, reason)).flatMap { _ =>
+              tombstoneWrite *> (sup ! AgentEvent.Cancelled(
+                rec.sessionId,
+                reason,
+                nebflow.shared.killgate.KillPermit.agent(
+                  by,
+                  rec.sessionId,
+                  nebflow.shared.killgate.KillPermit.Action.CancelSession,
+                  s"agent-control cancel by $by$reasonSuffix"
+                )
+              )).flatMap { _ =>
                 val panelFrame =
-                  if rec.kind == AgentKind.Flow && rec.sessionId.startsWith(
-                      nebflow.core.project.NodeEngine.SessionPrefix
-                    )
+                  if rec.kind == AgentKind.Flow && rec.sessionId.startsWith("node-")
                   then
                     notifyWs.fold(IO.unit)(ws =>
                       nebflow.core.node.NodeRunner
@@ -1421,7 +1435,7 @@ When to use:
                     panelFrame *> cascadeLeg(
                       if rec.kind == AgentKind.Flow then
                         s"Cancel sent for Project session '${rec.sessionId}' — it will be unregistered and the agent stopped" +
-                          (if rec.sessionId.startsWith(nebflow.core.project.NodeEngine.SessionPrefix) then
+                          (if rec.sessionId.startsWith("node-") then
                              "; the node settles to status=cancelled and its result is NOT delivered"
                            else "") + "."
                       else
@@ -1453,7 +1467,16 @@ When to use:
                           else IO.unit
                         val stopIfLive =
                           nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, rec.ref).flatMap {
-                            case true => rec.ref ! AgentCommand.Stop(s"agent-control-cancel-fallback$reasonSuffix")
+                            case true =>
+                              rec.ref ! AgentCommand.Stop(
+                                s"agent-control-cancel-fallback$reasonSuffix",
+                                nebflow.shared.killgate.KillPermit.agent(
+                                  by,
+                                  rec.sessionId,
+                                  nebflow.shared.killgate.KillPermit.Action.CancelSession,
+                                  s"agent-control cancel fallback by $by$reasonSuffix"
+                                )
+                              )
                             case false => IO.unit
                           }
                         taskUpdate *> resources.agentRegistry.update(_ - rec.sessionId) *>
@@ -1488,26 +1511,8 @@ When to use:
    * [[CancelCascade.cascade]] 统一编队/报告（非项目域 = 空集，fail-soft 零动作）。
    */
   private def projectSeeds(resources: AgentRuntimePort, rec: AgentRecord): IO[List[String]] =
-    if rec.kind != AgentKind.Flow then IO.pure(Nil)
-    else
-      rec.project match
-        case None => IO.pure(Nil)
-        case Some(project) =>
-          nebflow.core.project.ProjectRuntimeRegistry
-            .get(project)
-            .flatMap {
-              case None => IO.pure(Nil)
-              case Some(rt) =>
-                rt.store.snapshot.map { snap =>
-                  snap.nodes.values.toList
-                    .filter(n => !nebflow.core.project.NodeLifecycle.Terminal.contains(n.status))
-                    .flatMap(_.sessionRef)
-                    .filter(id => id != rec.sessionId)
-                }
-            }
-            .handleErrorWith(e =>
-              logger.warn(s"[cancel-cascade] project seeds for '${rec.sessionId}' unresolved: ${e.getMessage}").as(Nil)
-            )
+    // 项目图节点已随节点引擎退役（#5195）：项目域无级联种子。
+    IO.pure(Nil)
 
   /**
    * Restart a supervised session: kill the stuck turn, let the supervisor
@@ -1537,6 +1542,49 @@ When to use:
     rec: AgentRecord,
     reason: String
   ): IO[Either[ToolError, String]] =
+    doRestartCore(
+      resources,
+      callerSessionId = ctx.sessionId.getOrElse(""),
+      callerDesc = callerLabel(ctx),
+      wsSend = ctx.wsSend,
+      rec = rec,
+      reason = reason
+    )
+
+  /**
+   * #5247：看门狗自动出口的**同一重启入口**（与手动 AgentControl restart 逐字共用
+   * [[doRestartCore]]：task row → restarting + 向子会话发带 TerminateTurn 票的 Stop →
+   * supervisor 收 Terminated 后从最近持久化检查点续跑；已完成工作保留）。进程树销毁
+   * 不在本函数重复实现——Stop handler 走既有 `killSessionShellProcesses` →
+   * `BgTaskRegistry.reclaimSession` → `ShellSession.killSessionProcesses`。
+   */
+  def restartByWatchdog(
+    resources: AgentRuntimePort,
+    rec: AgentRecord,
+    reason: String,
+    wsSend: Option[io.circe.Json => IO[Unit]]
+  ): IO[Either[ToolError, String]] =
+    resources.executionProtection(rec.sessionId).flatMap {
+      case nebflow.shared.ExecutionProtection.Unprotected =>
+        doRestartCore(
+          resources,
+          callerSessionId = "task-stuck-watcher",
+          callerDesc = "TaskStuckWatcher",
+          wsSend = wsSend,
+          rec = rec,
+          reason = reason
+        )
+      case _ => IO.pure(Left(ToolError("Protected or unknown execution requires exact-ref recovery.")))
+    }
+
+  private def doRestartCore(
+    resources: AgentRuntimePort,
+    callerSessionId: String,
+    callerDesc: String,
+    wsSend: Option[io.circe.Json => IO[Unit]],
+    rec: AgentRecord,
+    reason: String
+  ): IO[Either[ToolError, String]] =
     for
       childAlive <- nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, rec.ref)
       supAlive <- rec.supervisorRef.fold(IO.pure(false))(sup =>
@@ -1547,13 +1595,19 @@ When to use:
           val stopStaleChild =
             if childAlive then
               (rec.ref ! AgentCommand.Stop(
-                s"agent-control-restart-orphan${if reason.nonEmpty then s": $reason" else ""}"
+                s"agent-control-restart-orphan${if reason.nonEmpty then s": $reason" else ""}",
+                nebflow.shared.killgate.KillPermit.agent(
+                  callerSessionId,
+                  rec.sessionId,
+                  nebflow.shared.killgate.KillPermit.Action.StopChild,
+                  s"agent-control restart: stale child orphan${if reason.nonEmpty then s": $reason" else ""}"
+                )
               )).handleErrorWith(_ => IO.unit)
             else IO.unit
           stopStaleChild *>
             resources.agentRegistry.update(_ - rec.sessionId) *>
             clearRegistryEscalation(resources, rec.sessionId) *>
-            resources.reviveDeadDelegate(ctx.wsSend, rec.sessionId, reason).map(_.leftMap(ToolError(_)))
+            resources.reviveDeadDelegate(wsSend, rec.sessionId, reason).map(_.leftMap(ToolError(_)))
         else
           resources.subAgentTaskStore.findByTaskId(rec.sessionId).flatMap {
             case None =>
@@ -1594,7 +1648,13 @@ When to use:
                         .transitionObserved(task, "restarting")
                         .handleErrorWith(e => logger.warn(s"restart taskStore update failed: ${e.getMessage}"))
                       _ <- rec.ref ! AgentCommand.Stop(
-                        s"agent-control-restart${if reason.nonEmpty then s": $reason" else ""}"
+                        s"agent-control-restart${if reason.nonEmpty then s": $reason" else ""}",
+                        nebflow.shared.killgate.KillPermit.agent(
+                          callerSessionId,
+                          rec.sessionId,
+                          nebflow.shared.killgate.KillPermit.Action.TerminateTurn,
+                          s"agent-control restart by $callerDesc${if reason.nonEmpty then s": $reason" else ""}"
+                        )
                       )
                       // 父决策销账（v2 反推送风暴批）：restart 即关闭其未决升级事件。
                       _ <- clearRegistryEscalation(resources, rec.sessionId)

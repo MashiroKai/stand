@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL('../..', import.meta.url));
 const script = join(root, 'scripts/check-sidebar-top.mjs');
 const fixtures = [
   ['新增文件树硬编码', 'css/split.css', '.explorer-header {', '.explorer-header { color: #123456;'],
-  ['修改文件树基线值', 'css/split.css', 'var(--ds-space-block-y) 14px var(--ds-space-1)', 'var(--ds-space-block-y) 15px var(--ds-space-1)'],
+  ['修改文件树基线值', 'css/split.css', 'var(--ds-space-block-y) 10px var(--ds-space-1)', 'var(--ds-space-block-y) 15px var(--ds-space-1)'],
   ['收藏硬编码', 'css/canvasFavorites.css', '#panel-favorites .cfp-sidebar .panel-header,', '#panel-favorites .cfp-sidebar .panel-header { padding: 7px; }\n#panel-favorites .cfp-sidebar .panel-header,'],
   ['消息硬编码', 'css/searchField.css', '#panel-messages .fm-msg-search.has-query {', '#panel-messages .fm-msg-search.has-query { padding: 9px;'],
   ['绕开共享类', 'js/canvasFavoritesPage.js', "header.className = 'panel-header';", "header.className = 'private-header';"],

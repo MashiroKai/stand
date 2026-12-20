@@ -223,8 +223,8 @@ export function runProfileCardStandardAudit(rootDir = DEFAULT_ROOT) {
     if (!/\.nf-field,\s*\.nf-tag-input\s*\{[^}]*\bcolor:\s*var\(--color-text/s.test(isCss)) {
       errors.push('css/inputSurface.css: base form control rule must declare color: var(--color-text, ...)');
     }
-    if (!/\.nf-field,\s*\.nf-tag-input\s*\{[^}]*\bcaret-color:\s*var\(--color-text/s.test(isCss)) {
-      errors.push('css/inputSurface.css: base form control rule must declare caret-color: var(--color-text, ...)');
+    if (!/\.nf-field,\s*\.nf-tag-input\s*\{[^}]*\bcaret-color:\s*var\(--color-primary\)/s.test(isCss)) {
+      errors.push('css/inputSurface.css: base form control rule must declare caret-color: var(--color-primary) (identity green)');
     }
     if (!/::placeholder/.test(isCss)) {
       errors.push('css/inputSurface.css: must define ::placeholder color rule');

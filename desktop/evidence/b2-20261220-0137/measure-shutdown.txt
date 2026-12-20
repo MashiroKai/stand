@@ -1,0 +1,44 @@
+=== Engine shutdown measurement + quit grace conclusion (B2, 2026-12-20) ===
+
+WHAT B1 SAW: shell sent POST /api/shutdown, engine did not exit inside the 15s grace, shell killed the child at 15s, `.pid` stayed in the data root.
+
+B2 MEASUREMENTS (same beta.4 jar; desktop bundle/runtime java.exe):
+
+A. No console UI connected (engine started directly by script; ws=0/1024):
+  1. measure run (port 6183, home desktop-home-b2-measure, script b2/measure_shutdown.py, log b2/measure-engine.log)
+     ready_after_s=8.09 ; POST /api/shutdown -> 202 ; exited_after_shutdown_s=0.64 rc=0 ; .pid/.pid.meta absent
+     log: 01:00:30.189 shutdown door (warming) -> 01:00:30.197 stand.gateway - shutting down...
+  2. smoke run (port 6184, home desktop-home-b2-smoke, log b2/smoke-engine.log) -> smoke-runtime.txt
+     POST 202 -> exit 1.08s rc=0 ; .pid/.pid.meta removed
+  3. installed engine (installed runtime + installed jar, pre-final package): exit 1.03s
+
+B. Console UI connected (final installed package, Quit Stand from tray menu, 01:33:50 +08:00):
+  shell log:
+    [1797701630] quit: stopping
+    [1797701661] quit: engine child stopped (graceful exit, 30869ms; grace=60s)
+  click-to-gone polling (b2/quitpoll.ps1): JAVA_GONE elapsed_ms=31106 ; SHELL_GONE elapsed_ms=31349 ; BOTH_GONE elapsed_ms=31349
+  engine log (desktop-engine.log; full window in engine-log-tail.txt):
+    01:33:50.773  stand.rest-api - shutdown door: drain/exit requested by authorized loopback owner (pid=8120)
+    01:33:50.774  POST /api/shutdown status=202 ms=4
+    01:33:50.802  Running CoordinatedShutdown with reason [ActorSystemTerminateReason]
+    ... 30.1s of normal /api/daemons, /api/subagent-tasks, /api/neblink/status polling from the UI + weixin-sidecar-supervisor rows ...
+    01:34:04.962  stand.conn-guard - conn-guard snapshot ws=1/1024 ...   <-- 1 open console WebSocket
+    01:34:20.907  stand.gateway - shutting down...
+    01:34:20.913  stand.bridge - Bridge plugin 'neblink-group' stopped
+    (~01:34:21.2 java PID 8120 gone)
+  post-quit: no stand-desktop.exe / no java 8120, :6182 no listener, no .pid/.pid.meta in the isolated home (cleanup-after-quit.txt).
+
+ROOT CAUSE (source, current branch):
+  - src/main/scala/nebflow/gateway/HealthRoutes.scala:102-108,206 — the shutdown door only completes the gatewayShutdown Deferred and answers 202.
+  - src/main/scala/nebflow/gateway/GatewayMain.scala:4059-4075 — the EmberServerBuilder `.use` body races waitForQuit vs gatewayShutdown.get; once that IO ends, releasing the server resource stops Ember gracefully.
+  - GatewayMain.scala:4030 `.withShutdownTimeout(ConnGuardConfig.ShutdownTimeout)` ; src/main/scala/nebflow/gateway/connguard.scala:113 `val ShutdownTimeout: FiniteDuration = 30.seconds`
+    -> Ember graceful stop keeps serving and waits for open client connections up to 30s. The open console WebSocket (ws=1/1024) is exactly that: during the whole 30.1s the engine still answered HTTP, then force-closed and continued at 01:34:20.907.
+  - GatewayMain.scala:4076-4098 `.guarantee(...)` teardown chain runs AFTER the server releases: `shutting down...` -> daemon stop / LLM abort / ts logout / MCP stop / bridge stop / release backend.
+  - src/main/scala/nebflow/core/ShutdownWatchdog.scala:27-30 — engine's own total budget is 60s: Ember HTTP release (connection drain) = ConnGuardConfig.ShutdownTimeout 30s ; zoneB cancel 5s ; `.guarantee` chain 4+2+2+2+6+4 = 20s.
+
+CONCLUSION:
+  - The 30.1s wait is NOT a hang: it is Ember's configured graceful-stop drain window (30s) while the console UI WebSocket stays open; the engine deliberately keeps serving HTTP until that window expires. Without any UI connected the same engine exits in 0.64-1.08s.
+  - B1's 15s grace therefore killed the child in the normal case (window open) while still draining — skipping the `.guarantee` teardown chain (daemon stop, LLM abort, ts logout, MCP stop, bridge stop, release backend) — and leaving `.pid` behind.
+  - Fix: engine.rs STOP_GRACE = 60s, matching the engine's own ShutdownWatchdog total budget (30s Ember + 20s teardown chain + 5s zoneB): long enough for the worst case, bounded so the shell cannot wait forever. Verified: graceful exit 30,869ms; shell fully gone 31,349ms; APP_EXIT=0.
+  - Stale pid cleanup: stop_child() calls clear_stale_pid(home, pid) after the child is reaped (graceful or killed). It removes `<home>/.pid` only when the file still names that child pid, and removes `.pid.meta` only when its `pid` field also matches — a foreign engine's files are never touched. Unit test `clear_stale_pid_only_removes_own_pid`; cargo test 13 passed. In practice the engine already removes its own .pid/.pid.meta on graceful exit (none left after the B2 run).
+  - Possible engine-side follow-up (out of tonight's scope): close/ignore the console WebSocket during drain so the 30s window is not hit in the common case.

@@ -14,7 +14,7 @@ object FsOps:
    * **纯核**（companion 成员，spec 直接静态调用），其**成功分支的审计留痕**必须
    * 在本层落笔 ⇒ 需要本层自己的 logger（与类侧 `nebflow.ws` 同名，日志面同源）。
    */
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.ws")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.ws")
 
   /**
    * UI 文件浏览器**删除成功分支**的审计行（#159/#176 ④「补盲区」）。
@@ -75,7 +75,7 @@ object FsOps:
               // `BatchDeleteSpec`），写 removed 会误报。
               case Right(_) =>
                 val canonical =
-                  try basePath.toIO.getCanonicalPath
+                  try resolveRealPath(basePath)
                   catch case _: Throwable => basePath.toString
                 val audit =
                   if existed then logger.info(deleteAuditLine("deletePaths", canonical, sessionId, wasDir))
@@ -92,12 +92,20 @@ object FsOps:
       else canonicalRoot + java.io.File.separator
     canonicalPath == canonicalRoot || canonicalPath.startsWith(prefix)
 
-  /** Resolve + guard one delete candidate (mirror of deletePath's checks). */
+  /**
+   * Resolve + guard one delete candidate. Shared by batch `deletePathsSafely`
+   * and the single `deletePath` WS handler so both enforce the same guard.
+   *
+   * The containment check resolves symlinks AND Windows junctions through
+   * `resolveRealPath` (Path.toRealPath on the existing prefix). Plain
+   * `File.getCanonicalPath` does not resolve junctions on JDK 21 Windows, which
+   * let a junction under the root expose targets outside it to deletion.
+   */
   private[gateway] def resolveGuardedForDelete(path: String, root: os.Path): Either[String, os.Path] =
     try
       val basePath = PathUtil.resolvePath(path, root)
-      val canonicalBase = basePath.toIO.getCanonicalPath
-      val canonicalRoot = root.toIO.getCanonicalPath
+      val canonicalBase = resolveRealPath(basePath)
+      val canonicalRoot = resolveRealPath(root)
       if !isUnderRoot(canonicalBase, canonicalRoot) then Left("path outside project root")
       else if canonicalBase == canonicalRoot then Left("cannot delete project root")
       else Right(basePath)
@@ -139,9 +147,30 @@ object FsOps:
         }
     else Nil
 
-  private def realOrCanonical(p: os.Path): String =
-    try p.wrapped.toRealPath().toString
-    catch case _: Exception => p.toIO.getCanonicalPath
+  /**
+   * Resolve a path to its real location: `Path.toRealPath` on the longest
+   * existing prefix (resolves symlinks and Windows junctions), then re-attach
+   * any missing tail lexically and normalize. Unlike `getCanonicalPath` this
+   * stays correct for a not-yet-existing target under a junction/symlink, and
+   * unlike a bare `toRealPath` on the full path it does not fall back to the
+   * junction-blind canonical path when the tail is missing.
+   */
+  private[gateway] def resolveRealPath(p: os.Path): String =
+    val absolute = p.wrapped.toAbsolutePath.normalize()
+    var probe = absolute
+    while probe != null && !java.nio.file.Files.exists(probe, java.nio.file.LinkOption.NOFOLLOW_LINKS) do
+      probe = probe.getParent
+    if probe == null then absolute.toString
+    else
+      val real =
+        try probe.toRealPath().toString
+        catch case _: Exception => probe.toFile.getCanonicalPath
+      if probe == absolute then real
+      else
+        try java.nio.file.Paths.get(real).resolve(probe.relativize(absolute)).normalize().toString
+        catch case _: Exception => absolute.toString
+
+  private def realOrCanonical(p: os.Path): String = resolveRealPath(p)
 
   /**
    * Resolve + guard + perform one move (mirror of movePath's checks).
@@ -177,6 +206,122 @@ object FsOps:
           Right(newBase.relativeTo(root).toString.replace('\\', '/'))
       end if
     catch case e: Exception => Left(Option(e.getMessage).getOrElse(e.toString))
+
+  /**
+   * Explorer rename (filetree-batch A): change one path's BASENAME in place.
+   * Guards mirror movePathSafely (source under root, never the root itself,
+   * destination under root, never overwrite). `newName` is a single path
+   * segment — separators are rejected rather than silently reinterpreted as a
+   * move, so rename and move keep one meaning each.
+   * Returns Right(relative new path) on success; Left(error) otherwise.
+   */
+  private[gateway] def renamePathSafely(path: String, newName: String, root: os.Path): Either[String, String] =
+    try
+      val basePath = PathUtil.resolvePath(path, root)
+      val canonicalBase = realOrCanonical(basePath)
+      val canonicalRoot = realOrCanonical(root)
+      val trimmed = Option(newName).getOrElse("").trim
+      if !isUnderRoot(canonicalBase, canonicalRoot) then Left("path outside project root")
+      else if canonicalBase == canonicalRoot then Left("cannot rename project root")
+      else if trimmed.isEmpty then Left("name must not be empty")
+      else if trimmed == "." || trimmed == ".." then Left("invalid name")
+      else if trimmed.contains('/') || trimmed.contains('\\') then Left("name must not contain a path separator")
+      else if !os.exists(basePath) then Left("source path not found")
+      else if trimmed == basePath.last then Left("name unchanged")
+      else
+        val parent = basePath / os.up
+        val dest = parent / trimmed
+        // Case-only renames ("a.txt" → "A.txt") are legal on case-insensitive
+        // filesystems even though os.exists(dest) reports the source itself.
+        val caseOnlyRename = trimmed != basePath.last && trimmed.equalsIgnoreCase(basePath.last)
+        if !isUnderRoot(realOrCanonical(dest), canonicalRoot) then Left("destination outside project root")
+        else if os.exists(dest) && !caseOnlyRename then Left("destination already exists")
+        else
+          // os.move refuses a case-only rename on case-insensitive filesystems
+          // (it sees the destination "inside" the source); the JDK move with
+          // REPLACE_EXISTING performs the same-entry rename those filesystems
+          // expect. Case-sensitive filesystems never take this branch.
+          if caseOnlyRename then
+            java.nio.file.Files.move(
+              basePath.toNIO,
+              dest.toNIO,
+              java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            )
+          else os.move(basePath, dest)
+          Right(dest.relativeTo(root).toString.replace('\\', '/'))
+      end if
+    catch case e: Exception => Left(Option(e.getMessage).getOrElse(e.toString))
+
+  /**
+   * VS Code / Finder style copy name: `foo copy.txt`, `foo copy 2.txt`, …
+   *  Dotfiles are never split (lastIndexOf('.') == 0). Mirrors the frontend
+   *  uniqueDropName so drag-in and paste share one naming law.
+   */
+  private[gateway] def uniqueCopyName(name: String, taken: Set[String]): String =
+    if !taken.contains(name) then name
+    else
+      val dot = name.lastIndexOf('.')
+      val stem = if dot > 0 then name.take(dot) else name
+      val ext = if dot > 0 then name.drop(dot) else ""
+      LazyList
+        .from(1)
+        .map(n => if n == 1 then s"$stem copy$ext" else s"$stem copy $n$ext")
+        .find(candidate => !taken.contains(candidate))
+        .getOrElse(s"$stem copy$ext")
+
+  /**
+   * Explorer paste (filetree-batch A): copy each explorer-relative path into
+   * `targetDir`, auto-uniquifying on collision so a paste NEVER clobbers.
+   * Per-item fault isolation: a bad item goes into `failed` and the rest of
+   * the batch still lands (same contract as deletePathsSafely).
+   * Returns (copied: (oldRel, newRel), failed: (rel, error)).
+   */
+  private[gateway] def copyPathsSafely(
+    paths: Seq[String],
+    targetDir: String,
+    root: os.Path
+  ): (Seq[(String, String)], Seq[(String, String)]) =
+    val copied = scala.collection.mutable.ListBuffer.empty[(String, String)]
+    val failed = scala.collection.mutable.ListBuffer.empty[(String, String)]
+    try
+      val targetBase = if targetDir.isEmpty then root else PathUtil.resolvePath(targetDir, root)
+      val canonicalTarget = realOrCanonical(targetBase)
+      val canonicalRoot = realOrCanonical(root)
+      if !isUnderRoot(canonicalTarget, canonicalRoot) then
+        failed += (targetDir -> "target directory outside project root")
+      else if !(os.exists(targetBase) && os.isDir(targetBase)) then
+        failed += (targetDir -> "target directory not found")
+      else
+        val taken =
+          scala.collection.mutable.Set.from(if os.exists(targetBase) then os.list(targetBase).map(_.last) else Nil)
+        paths.foreach { path =>
+          try
+            val basePath = PathUtil.resolvePath(path, root)
+            val canonicalBase = realOrCanonical(basePath)
+            if !isUnderRoot(canonicalBase, canonicalRoot) then failed += (path -> "path outside project root")
+            else if canonicalBase == canonicalRoot then failed += (path -> "cannot copy project root")
+            else if !os.exists(basePath) then failed += (path -> "source path not found")
+            // Copying a directory into itself would recurse forever.
+            else if canonicalTarget == canonicalBase ||
+              canonicalTarget.startsWith(canonicalBase + java.io.File.separator)
+            then failed += (path -> "cannot copy path into itself")
+            else
+              val name = uniqueCopyName(basePath.last, taken.toSet)
+              taken += name
+              val dest = targetBase / name
+              try
+                os.copy(basePath, dest)
+                copied += ((path, dest.relativeTo(root).toString.replace('\\', '/')))
+              catch
+                case e: Exception =>
+                  // Never leave a half-copied tree behind.
+                  try if os.exists(dest, followLinks = false) then os.remove.all(dest)
+                  catch case _: Exception => ()
+                  failed += (path -> Option(e.getMessage).getOrElse(e.toString))
+          catch case e: Exception => failed += (path -> Option(e.getMessage).getOrElse(e.toString))
+        }
+    catch case e: Exception => failed += (targetDir -> Option(e.getMessage).getOrElse(e.toString))
+    (copied.toSeq, failed.toSeq)
 
   /**
    * Move `src` to `dst`, falling back to copy-then-delete when the OS rejects a

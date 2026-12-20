@@ -67,17 +67,22 @@ class ShellOutputSpillSpec extends FunSuite:
   end SynthLinesStream
 
   /**
-   * 稳定化的已用堆读数：多轮 `System.gc` + 短眠，取**最小值**（= 保留集大小）。
+   * 稳定化的已用堆读数：多轮 `System.gc`，取**最小值**（= 保留集大小）。
    * 单轮 GC 留 eden 垃圾 ⇒ 读数会被 ~1MB 级噪声带偏；取 4 轮最小值的目的是让
    * 「100MB 输出后的保留量」这唯一被测属性可复现（改前 13MB / 改后 <1MB 量级差 10 倍，
    * 与噪声 1MB 同量级，必须压噪——本 spec 曾在 1110KB 处误红一次）。
+   *
+   * 读数在 `System.gc()` **返回后立即**取（无 sleep）：HotSpot 全量 GC 是 STW——
+   * GC 期间全体 mutator 暂停，返回瞬间的 used heap 就是真保留集；原来的
+   * `sleep(150)` 恰好把其它 suite 的并发分配重新放进来（全量测试并行跑时
+   * ~1MB/s 量级），是 2026-12-13 runner 上 1139KB 误红的直接机制。收敛轮
+   * （相邻两次差 < 128KB）继续兜底残余噪声。
    */
   private def usedHeapBytes(): Long =
     var min = Long.MaxValue
     var i = 0
     while i < 4 do
       System.gc()
-      Thread.sleep(150L)
       val rt = Runtime.getRuntime
       val v = rt.totalMemory() - rt.freeMemory()
       if v < min then min = v
@@ -161,6 +166,59 @@ class ShellOutputSpillSpec extends FunSuite:
       assert(out.trim.nonEmpty, "小输出丢失")
       assert(out.contains("hello") && out.contains("world"), s"小输出内容异常: $out")
       assert(os.list(spill).isEmpty, "小输出不该产生溢写文件（零副作用面）")
+    }
+  }
+
+  // ── B·全链路脱敏 + Q1 尾窗同步脱敏（作者拍板 2026-12-14）────────────────
+  //
+  // 直接驱动 OutputTailWindow（private[tools]，spec 同包）：append 入口单点过
+  // SecretKeys.redactText，尾窗（result() 直进模型上下文）与溢写镜像（盘面）同源。
+
+  private val SecretJson = """{"apiKey" : "sk-SUPERSECRET-0123456789abcdef"}"""
+
+  private val SecretBearer =
+    "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+
+  test("B/Q1: 含密钥的输出——进上下文尾窗同步 <redacted>，不触发溢写也无明文") {
+    withSpillDir { spill =>
+      val w = new OutputTailWindow(2000, 50L * 1024, spill) // 预算充足：全程不溢写
+      try
+        w.append(SecretJson)
+        w.append(SecretBearer)
+        w.append("plain line stays")
+        val out = w.result()
+        assert(out.contains("<redacted>"), s"尾窗必须脱敏: $out")
+        assert(!out.contains("sk-SUPERSECRET"), s"apiKey 明文漏进了模型上下文: $out")
+        assert(!out.contains("SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"), s"Bearer token 明文漏进上下文: $out")
+        assert(out.contains("plain line stays"), "非敏感行必须逐字节原样（不误伤）")
+        // Bearer 腿先跑 + 赋值腿跟上（SecretKeys 钉死顺序）⇒ label 与值双双掩码
+        assert(out.contains("Authorization: <redacted>"), s"Authorization 赋值位脱敏: $out")
+        assert(os.list(spill).isEmpty, "未超预算不产生溢写文件（脱敏不是溢写副作用）")
+      finally w.close()
+    }
+  }
+
+  test("B: 溢写镜像盘面同步 <redacted>——密钥不落盘，全文落盘口径不变（Q2）") {
+    withSpillDir { spill =>
+      val w = new OutputTailWindow(2, 32, spill) // 极小预算：首行即溢写
+      val out =
+        try
+          w.append(SecretJson)
+          w.append(SecretBearer)
+          w.append("tail line")
+          w.result()
+        finally w.close() // close 先 flush——盘面断言必须读已落盘内容
+      assert(w.overflowed, "极小预算必须触发溢写（本测针对盘面腿）")
+      val files = os.list(spill).filter(_.last.startsWith("stand-bash-")).toList
+      assert(files.nonEmpty, "溢写文件必须存在")
+      val disk = os.read(files.head)
+      assert(disk.contains("<redacted>"), s"溢写镜像必须脱敏: ${disk.take(300)}")
+      assert(!disk.contains("sk-SUPERSECRET"), "apiKey 明文落盘")
+      assert(!disk.contains("SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"), "Bearer token 明文落盘")
+      // 回执格式契约不变（提案验收 6）
+      assert(out.contains("[Output truncated: showing last "), s"回执截断注记形态改变: $out")
+      assert(out.contains("— full output: "), s"全文指针段缺失: $out")
+      assert(!out.contains("sk-SUPERSECRET"), "明文经回执漏出")
     }
   }
 end ShellOutputSpillSpec

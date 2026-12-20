@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // main.js 抽取(FE组件化批次七 2026-09-28):后台代理下拉族 模块(行为保持)。
 // 内网仓合并移植（2026-10-10）：面板体更新为本地 delegate-ui 两级化批（C2/R6 ·
 // 定稿蓝本 §1.2/§2）与「修订批（用户九点②/⑤ · 2026-10-09）」语义——远端拆分时
@@ -5,8 +6,10 @@
 // 过滤、两级组头/子行、空态自动收起），本文件骨架（indicator/uptime/fetch/stuck
 // 族）沿用远端抽取形态。
 import state from '../state.js';
-import { setHtmlTree } from '../dom.js';
 import { sendWs, onMessage } from '../ws.js';
+// 合并面板单一化批（2026-12-12）：任务侧计数只从 bgMergedPanel 的单点取（countLiveBgTasks
+// / isBgTaskTerminal）——合并面板的徽章、空态与任务行集同源，禁第二份状态集合。
+import { countLiveBgTasks } from '../bgMergedPanel.js';
 import { t } from '../i18n.js';
 import { key } from '../branding.js';
 // 术语统一批（2026-11-06 作者令逐字「统一 根据英文」）：身份/类型徽标词**只**从单源
@@ -20,7 +23,8 @@ import { escapeHtml, isBgAgentId, createIconsIn, statusIcon, bgHealthNorm, resol
 // 全产品同一图形，单源 = js/iconButtons.js 的 NF_ICON。
 import { nfIconHtml } from '../iconButtons.js';
 import { botIdentityPillHtml, hydrateBotIdentityPills } from '../components/botIdentityPill.js';
-import { initLiveSessions, openLiveSessionsPanel } from './liveSessions.js';
+import { initLiveSessions, openLiveSessionsPanel, currentLiveView, setBrowserWatchOpener } from './liveSessions.js';
+import { setBrowserWatchRequester } from './sessionLiveWatch.js';
 // 三行结构批（2026-11-05）：状态位的唯一发射点（图标 + 色调 + 无障碍文案单表）。
 import { bgStatusHtml } from '../bgRowStatus.js';
 import { findViewBySessionId, activeView, setActiveView, chatViews } from '../chatView.js';
@@ -47,7 +51,7 @@ import { ensureChildren, listScopedTasks, refreshScopedTasks, ensureMirrorLoaded
 // （与任务列/链视图/执行器选择器同一族图标），零新图形表。
 import { executorIcon } from '../executorIcons.js';
 import { EVENTS } from '../events.js';
-import { taskExecutionPresentation } from '../subagentRevision.js';
+import { taskExecutionPresentation, isRestorableRow, failureReasonOf } from '../subagentRevision.js';
 // 来源链批（作者令 2026-11-01 19:23）：孤儿行来源角标升级为名字链——父不可见行的
 // 「挂在谁下面」标注读上层 delegate 名字（bgSourceChain 单点解析；解析不到回退
 // 既有类型词）。
@@ -65,6 +69,7 @@ import {
   freezeReasonLabelKey,
   delegateFreezeWire,
   delegateFreezeIsInfra,
+  delegateFreezeFormatKind,
   delegateFreezeCodeOf,
   storeFreezeInfoOf,
 } from '../freezeState.js';
@@ -135,8 +140,13 @@ export function updateBgAgentIndicator(targetSid, opts) {
   // list (visibleBgAgentEntries) — the two must never disagree (see the view
   // resolution note above: count>0 with an empty dropdown was a real defect).
   const model = bgPanelModel(sid);
-  const count = model.activeCount;
-  if (model.total > 0) {
+  // 合并面板单一化批（2026-12-12 · 作者令「电脑端 Bot 后台智能体面板点开来也应该像
+  // 手机那样可以看到后台任务」+「桌面端徽章计数同步覆盖」）：本键 = 后台面板的**唯一**
+  // 桌面入口，徽章数字 = 面板会渲染的全部行（智能体活跃行 + 后台任务行）。任务侧数字
+  // 走 countLiveBgTasks 单点（与 renderBgDropdown 行过滤同判据），不在此再写第二份。
+  const taskCount = countLiveBgTasks(sid);
+  const count = model.activeCount + taskCount;
+  if (model.total + taskCount > 0) {
     el.classList.remove('hidden');
     el.querySelector('.bgagent-count').textContent = count;
   } else {
@@ -160,8 +170,21 @@ export function updateBgAgentIndicator(targetSid, opts) {
   const prev = lastBgAgentsDispatch.get(sid);
   if (!prev || prev.count !== count || prev.total !== model.total) {
     lastBgAgentsDispatch.set(sid, { count, total: model.total });
-    window.dispatchEvent(new CustomEvent(EVENTS.NF_BG_AGENTS_UPDATED, { detail: { sessionId: sid, activeCount: count, total: model.total } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.BG_AGENTS_UPDATED, { detail: { sessionId: sid, activeCount: count, total: model.total } }));
   }
+}
+
+/**
+ * 面板智能体行数（05 收敛模型的 total）——供**别的模块**判断「面板里还有没有
+ * 智能体行」（合并面板单一化批 2026-12-12：任务归零时是否该收面板，必须两侧都空；
+ * main.js 的 updateBgTasksUI 读本缝，不自己数一遍 state.sessionBgAgents）。
+ *
+ * @param {string} bucketSid 主会话桶 id（视图 sessionId）
+ * @returns {number} 行数（0 = 面板无智能体侧内容）
+ */
+export function bgPanelRowCount(bucketSid) {
+  if (!bucketSid) return 0;
+  return bgPanelModel(bucketSid).total;
 }
 
 /**
@@ -912,6 +935,11 @@ function bgScopeStoreInfo(child, parentSid) {
       : c.executionStatus ? { frozen: false, freeze: null, waiting: null, stuck: null } : {}),
     executionStatus: String(c.executionStatus || ''),
     terminalReason: String(c.terminalReason || ''),
+    // #5132：真实失败原因（terminalReason ∨ lastError）与可恢复位（pending-recovery ∨
+    // 重启丢失 failed；后端 /api/subagent-tasks 投影透出，镜像行缺键时按指纹回推）。
+    // 恢复按钮与状态 title 读这两键——失败行不再只写「失败」也不给死路。
+    failureReason: failureReasonOf(c),
+    restorable: isRestorableRow(c),
     // 面板残行清理批（2026-12-05）：**已失效**位（引擎判据单点，本面零推导）。行状态机
     // 与行钮语义（× = 清理而不是「停止并删除」）都读这一位；且不再把执行相位当「当前
     // 动作」上屏（`↳ frozen` / `↳ running` 是相位词漏到动作位的原始形态——失效行的
@@ -948,6 +976,16 @@ function bgTaskDiagHtml(raw) {
   return '<span class="bg-task-diag' + (emptyRun ? ' bg-task-diag-warn' : '')
     + '" role="' + (emptyRun ? 'alert' : 'note')
     + '" title="' + escapeHtml(diag) + '">' + escapeHtml(diag) + '</span>';
+}
+
+/** #5132：失败/中断原因行内短注（首行、截断；全文进 title）。空 = 零渲染。 */
+function bgFailureReasonHtml(reason, visible) {
+  if (!visible) return '';
+  const text = String(reason || '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  const short = text.length > 160 ? text.slice(0, 159) + '…' : text;
+  return '<span class="bg-task-sub bg-task-fail-reason" title="' + escapeHtml(text) + '">'
+    + escapeHtml(short) + '</span>';
 }
 
 function bgChainLossTip(chainLoss) {
@@ -1877,7 +1915,7 @@ function bgPanelModel(bucketSid) {
  * 行 id 本身。泛名行主名让位任务摘要（摘要缺席时回落 id，绝不渲染纯「subagent」
  * 空洞行——作者报障 2026-10-29 ②）。
  */
-const BG_GENERIC_NAMES = new Set(['subagent', 'nebflow', 'nebula', 'kernel', 'general', 'worker', 'step']);
+const BG_GENERIC_NAMES = new Set(['subagent', 'stand', 'nebflow', 'nebula', 'kernel', 'general', 'worker', 'step']);
 function bgGenericName(name, sid) {
   const n = String(name || '').trim();
   if (!n) return true;
@@ -2607,7 +2645,13 @@ export function bgTaskRowHtml(id, info, opts = {}) {
           ? t('manage.stuckHardAbort')
           : info.stuck.action === 'failed'
             ? t('manage.stuckFailed')
-            : t('manage.stuck', { secs: info.stuck.idleSecs ?? '' });
+            : info.stuck.action === 'frozen'
+              ? t('manage.stuckFrozen')
+              : info.stuck.action === 'inconclusive'
+                ? t('manage.stuckInconclusive')
+                : info.stuck.action === 'cannot-restart'
+                  ? t('manage.stuckCannotRestart')
+                  : t('manage.stuck', { secs: info.stuck.idleSecs ?? '' });
       const stuckDetail = String(info.frozenDetail || info.stuck.reason || '');
       return '<span class="bg-task-stuck" role="alert"' + (stuckDetail ? ' title="' + escapeHtml(stuckDetail) + '"' : '') + '>'
         + statusIcon('timer-off', 11, 'st-err')
@@ -2652,6 +2696,7 @@ export function bgTaskRowHtml(id, info, opts = {}) {
       const dwire = delegateFreezeWire(info);
       if (dwire) {
         const infra = delegateFreezeIsInfra(info);
+        const fmtKind = delegateFreezeFormatKind(info);
         const whyKey = freezeReasonLabelKey(dwire);
         const why = info.frozenReasonLabel || (whyKey ? t(whyKey) : '');
         const detail = String(info.frozenDetail || '');
@@ -2661,7 +2706,12 @@ export function bgTaskRowHtml(id, info, opts = {}) {
         // 修复批 2026-11-06：可恢复 ↔ 真失败在**词**上就不许同形。
         //   · infra（可恢复：llm-failure / 额度）⇒「等待恢复中」+ 自愈说明，无「待你处理」；
         //   · tool-failure / engine-fault（真失败）⇒「已冻结 … 待你处理」+ 唤醒按钮。
-        tip.push(t(infra ? 'subagents.freezeRecoveringTip' : 'subagents.frozenTip'));
+        // #5248：format-rejected 不用「等供应商恢复」的 InfraHint——可修 / 不可修分开说。
+        tip.push(t(fmtKind === 'repairable'
+          ? 'subagents.frozenFormatRepairTip'
+          : fmtKind === 'no-auto'
+            ? 'subagents.frozenFormatNoAutoTip'
+            : infra ? 'subagents.freezeRecoveringTip' : 'subagents.frozenTip'));
         if (why) tip.push(t('subagents.frozenReason', { reason: why }));
         if (detail) tip.push(detail);
         if (tries > 0) tip.push(t('subagents.frozenAutoResumes', { n: String(tries) }));
@@ -2680,13 +2730,19 @@ export function bgTaskRowHtml(id, info, opts = {}) {
           ? t('subagents.frozenModelHint')
           : '';
         if (muHint) tip.push(muHint);
+        // #5248：format-rejected 的可照做指引上屏（不只藏 tooltip），样式复用 .bg-task-sub。
+        const fmtHint = fmtKind
+          ? t(fmtKind === 'repairable' ? 'subagents.frozenFormatRepairTip' : 'subagents.frozenFormatNoAutoTip')
+          : '';
+        if (fmtHint) tip.push(fmtHint);
+        const hint = muHint || fmtHint;
         // Diagnostic text is appended to the existing status label; no style or layout changes.
         const labelWithDetail = label + diagnostic;
         return '<span class="bg-task-frozen" role="status" title="' + escapeHtml(tip.join('\n')) + '">'
           + statusIcon('snowflake', 11, 'st-warn')
           + escapeHtml(labelWithDetail)
           + '</span>'
-          + (muHint ? '<span class="bg-task-sub">' + escapeHtml(muHint) + '</span>' : '')
+          + (hint ? '<span class="bg-task-sub">' + escapeHtml(hint) + '</span>' : '')
           + (wakeableOf(info) ? '<button class="bg-task-wake" type="button" data-bg-wake="'
           + escapeHtml(String((info && info.sessionId) || '').replace(/^team-/, ''))
           + '" title="' + escapeHtml(t('subagents.wakeTip')) + '">'
@@ -2806,14 +2862,16 @@ export function bgTaskRowHtml(id, info, opts = {}) {
   //     （行不因空行膨胀）。
   // 旧形态的三处叠字（左侧圆点 + 中文状态词 + 词前图标）在此收成**一个状态位**。
   const actionPart = stuckPart + frozenPart + waitingPart + idlePart + toolPart;
+  // #5132：失败 / 待恢复行的真实原因上到 L3（daemon 重启丢失、取消等不再只以一个词出现）。
+  const failPart = bgFailureReasonHtml(info.failureReason, rowState === 'error' || rowState === 'pending-recovery');
   const summaryPart = taskSummary
     ? '<span class="bg-task-sub" title="' + escapeHtml(String(info.task || '')) + '">' + escapeHtml(taskSummary) + '</span>'
     : '';
   // Silent-completion diagnostic: store-backed rows only (live rows never carry
   // one — info.diagnostic is '' there, so this is a zero-diff no-op for them).
   const diagPart = bgTaskDiagHtml(info.diagnostic);
-  const line3 = (actionPart || summaryPart || diagPart)
-    ? '<div class="bg-task-line bg-task-row-line3 bg-task-subline">' + actionPart + summaryPart + diagPart + '</div>'
+  const line3 = (actionPart || failPart || summaryPart || diagPart)
+    ? '<div class="bg-task-line bg-task-row-line3 bg-task-subline">' + actionPart + failPart + summaryPart + diagPart + '</div>'
     : (!terminal ? '<div class="bg-task-line bg-task-row-line3 bg-task-line3-placeholder" aria-hidden="true"></div>' : '');
   // 行右槽（作者令 2026-11-26 17:09）：删除钮恒在；恢复钮只给真可恢复的
   // pending-recovery 行。键 = 行会话定位键（bgRowLocatorKey 同一条缝：点击删除写进
@@ -2821,7 +2879,8 @@ export function bgTaskRowHtml(id, info, opts = {}) {
   const actionsPart = bgRowActionsHtml({
     rowKey: String((info && info.sessionId) || id || '').replace(/^team-/, ''),
     state: rowState,
-    restorable: rowState === 'pending-recovery',
+    // #5132：待恢复行 + 重启丢失 failed 行都给恢复钮（ManualRevival 同一判据）。
+    restorable: rowState === 'pending-recovery' || !!(info && info.restorable),
     // BU 支2：围观钮三态随快照行 browserWatch 投影（引擎单点、前端零推导）。
     watch: (info && info.browserWatch) || null,
     agentName: (info && info.name) || '',
@@ -2846,7 +2905,7 @@ export function bgTaskRowHtml(id, info, opts = {}) {
     '<div class="bg-task-info">' +
       '<div class="bg-task-line bg-task-main bg-task-row-line1">' +
         namePart +
-        bgStatusHtml(statusState, { label: statusLabel, title: rowState === 'stale' ? t('subagents.staleSince') : (execution?.reason || chainTip), tone: statusTone }) +
+        bgStatusHtml(statusState, { label: statusLabel, title: rowState === 'stale' ? t('subagents.staleSince') : (info.failureReason || execution?.reason || chainTip), tone: statusTone }) +
         bgCuIconHtml(info) +
         endedPart +
         uptimePart +
@@ -2881,6 +2940,10 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
   // **逐个恢复**按钮（REST POST /api/delegates/restore，body {taskId}）——作者令
   // 「粒度可以是逐个点击」；点击不冒泡（行体点击仍是开详情）。
   const pendingRecovery = state === 'pending-recovery';
+  // #5132：重启丢失 failed 行同样可恢复（ManualRevival.isRestorableRow 同一判据）——
+  // 恢复钮 + 真实原因（daemon 重启丢失不再只显示一个「失败」死行）。
+  const failureReason = failureReasonOf(c);
+  const restorable = pendingRecovery || isRestorableRow(c);
   // frozen-auto-wake 批（2026-12-01）：冻结行 = 原因短名词 + 人话提示 + 唤醒钮
   // （数据源 = storeFreezeInfoOf；词与 live 冻结行同一张表，不新增第三套提示体系；
   // 唤醒钮走既有 listEl 的 [data-bg-wake] 绑定 → WS delegateWake，零新接线）。
@@ -2931,11 +2994,13 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
       + '<button class="bg-task-wake" type="button" data-bg-wake="' + escapeHtml(sid)
       + '" title="' + escapeHtml(t('subagents.wakeTip')) + '">' + escapeHtml(t('subagents.wake')) + '</button>'
     : '';
-  const line3Part = (taskSummary || diagPart || freezeHintPart)
+  const failPart = bgFailureReasonHtml(failureReason, state === 'error' || state === 'pending-recovery');
+  const line3Part = (taskSummary || failPart || diagPart || freezeHintPart)
     ? '<div class="bg-task-line bg-task-row-line3 bg-task-subline">'
       + (taskSummary
         ? '<span class="bg-task-sub" title="' + escapeHtml(desc) + '">' + escapeHtml(taskSummary) + '</span>'
         : '')
+      + failPart
       + diagPart
       + freezeHintPart
       + '</div>'
@@ -2959,20 +3024,21 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
       // 三行结构批：members 行同款（L1 名·状态图标·空 time 槽 / L2 kind+重试 / L3 摘要）。
       '<div class="bg-task-line bg-task-main bg-task-row-line1">' +
         namePart +
-        bgStatusHtml(visualState, { label: statusLabel, title: lossTip }) +
+        bgStatusHtml(visualState, { label: statusLabel, title: lossTip || failureReason }) +
         outcomePart +
       '</div>' +
       '<div class="bg-task-line bg-task-row-line2 bg-task-badges">' + kindPart + retriesPart + '</div>' +
       line3Part +
     '</div>' +
-    bgRowActionsHtml({ rowKey: sid, state, restorable: pendingRecovery }) +
+    bgRowActionsHtml({ rowKey: sid, state, restorable }) +
   '</div>';
 }
 
 /** agentflow flow 结构行（chain.nodes 的 flow-step 投影）。徽标 = 成员词
  *  （bgMemberKindWord：flow-step 是这次编排里的**节点**——术语分层批 2026-11-05 退役了
  *  此处硬编码的整体词 AgentFlow，那个词此后只作整体行身份词）。
- *  点击 = S10 per-task 链视图（flow 节点详情 = 卡面即详情，「零新增弹层」纪律）。
+ *  点击 = flow 步骤弹窗（openFlowStepPopup，与面板内其他 flow 成员行同一点击行为；
+ *  S10 per-task 链视图已随 #5195 退役）。
  *  层级缩进批（2026-11-05 腿②）：opts.depth/childCount/collapsed——flow 结构投影行也走
  *  同一套深度锚与折叠锚（投影归属 = 整体行，见 bgRowTree 源④）。
  *  @param {any} node @param {string} [delegateKey] @param {string} [agentflowKey]
@@ -3000,7 +3066,7 @@ function bgFlowChildHtml(node, delegateKey, agentflowKey, opts = {}) {
   const caretPart = childCount > 0 ? bgCaretHtml(String(n.id || ''), collapsedNow) : '';
   // 层级连接符批（2026-11-07）：flow 结构行同款导轨（产点仍唯一 = bgTreeRailHtml）。
   const railPart = String(opts.railHtml || '');
-  return '<div class="bg-task-row bg-task-row-child" data-bg-row-level="child" data-bg-agentflow="' + escapeHtml(String(agentflowKey || '')) + '"' + bgDepthAttrs(opts.depth) + bgCollapseAttrs(childCount, collapsedNow) + ' role="listitem" tabindex="0" data-flow-delegate-key="' + escapeHtml(String(delegateKey || '')) + '" title="' + escapeHtml(label) + '">' +
+  return '<div class="bg-task-row bg-task-row-child" data-bg-row-level="child" data-bg-agentflow="' + escapeHtml(String(agentflowKey || '')) + '"' + bgDepthAttrs(opts.depth) + bgCollapseAttrs(childCount, collapsedNow) + ' role="listitem" tabindex="0" data-flow-delegate-key="' + escapeHtml(String(delegateKey || '')) + '" data-flow-step-id="' + escapeHtml(String(n.id || '')) + '" title="' + escapeHtml(label) + '">' +
     bgDepthText(opts.depth) +
     railPart +
     caretPart +
@@ -3373,7 +3439,7 @@ function reconcileBgList(listEl, html) {
     return;
   }
   const tpl = document.createElement('template');
-  setHtmlTree(tpl.content, html);
+  setHtmlTree(tpl, html);
   const nextChildren = [...tpl.content.children];
   const curChildren = [...listEl.children];
   const curByKey = new Map();
@@ -3573,12 +3639,12 @@ function ensureBgListDelegation(listEl) {
     const flowRow = target.closest('[data-flow-delegate-key]');
     if (flowRow && listEl.contains(flowRow)) {
       e.stopPropagation();
-      const key = flowRow.getAttribute('data-flow-delegate-key');
-      if (!key) return;
+      const stepId = flowRow.getAttribute('data-flow-step-id');
+      if (!stepId) return;
       const dropdown = activeView && activeView.dom && activeView.dom.bgDropdownEl;
-      import('../delegateChainView.js').then(({ openDelegateChainTask }) => {
-        openDelegateChainTask(key, {});
-      }).catch(() => {});
+      const rowNameEl = flowRow.querySelector('.bg-task-name');
+      const rowName = rowNameEl ? rowNameEl.textContent : stepId;
+      openFlowStepPopup(stepId, rowName, rowName, '', stepId);
       if (dropdown) dropdown.classList.add('hidden');
       return;
     }
@@ -3678,16 +3744,28 @@ export function renderBgAgentDropdown() {
       line.title = group.reason || '';
       headerEl.appendChild(line);
     }
-    const liveBtn = document.createElement('button');
-    liveBtn.type = 'button';
-    liveBtn.id = 'live-sessions-entry-btn';
-    liveBtn.className = 'nf-ic-btn nf-ic-key bg-watch-btn';
-    liveBtn.setAttribute('data-nf-ic', 'monitor');
-    liveBtn.setAttribute('aria-label', '活动现场（BU / CU 只读）');
-    liveBtn.title = '活动现场（BU / CU 只读）';
-    liveBtn.insertAdjacentHTML('beforeend', nfIconHtml('monitor'));
-    liveBtn.addEventListener('click', () => openLiveSessionsPanel());
-    headerEl.appendChild(liveBtn);
+    // #5102 按需出现：全局面板头入口单一实例，挂在可见合并面板（#bg-dropdown）的
+    // 任务节头部右上角（ghost #bgagent-dropdown 头部恒 display:none，挂那里不可见）；
+    // 无活跃现场时隐藏（不显示灰钮占位），liveView 投影变化时由 nf:live-view-state 同步。
+    let liveBtn = document.getElementById('live-sessions-entry-btn');
+    if (!liveBtn) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'live-sessions-entry-btn';
+      // 独立类名：不复用 .bg-watch-btn（那是行内「观察」带字按钮的族类，复用会撞既有选择器）。
+      btn.className = 'nf-ic-btn nf-ic-key live-sessions-entry-btn';
+      btn.setAttribute('data-nf-ic', 'monitor');
+      btn.setAttribute('aria-label', '活动现场（BU / CU 只读）');
+      btn.title = '活动现场（BU / CU 只读）';
+      btn.insertAdjacentHTML('beforeend', nfIconHtml('monitor'));
+      btn.addEventListener('click', () => openLiveSessionsPanel());
+      liveBtn = btn;
+    }
+    liveBtn.hidden = !currentLiveView().visible;
+    // 宿主 = 合并面板载体本身（#bg-dropdown，绝对定位右上角）：任务节 0 行时整节
+    // 会 [hidden]（bgMergedPanel.js syncBgMergedChrome），挂节内会跟着消失。
+    const liveHost = document.getElementById('bg-dropdown') || headerEl;
+    if (liveBtn.parentNode !== liveHost) liveHost.insertBefore(liveBtn, liveHost.firstChild);
     if (pendingCount > 0) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -4103,25 +4181,93 @@ function findAgentWatch(sid) {
   return null;
 }
 
+/**
+ * bot / temp 现场可视批（2026-12-15 · D2）+ #5102 乐观打开：BU 围观索票单点。
+ *   - 点击瞬间先同步开占位签（加载态），ticket 到达后填充实时画面；失败在占位签内给
+ *     明确失败态 + 重试（补充需求）并 toast；
+ *   - background 由调用方给（「查看」入口前台聚焦 = false；后台面板批量开签 = true/逐窗）；
+ *   - agentName 由调用方带入（bot 名 / temp locale 标签），避免签题回落到裸 sessionId。
+ */
+export function requestBrowserWatchTicketBackground(agentSessionId, session, tabId, agentName, opts = {}) {
+  const sid = String(agentSessionId || '').trim();
+  if (!sid) return;
+  const s = String(session || '').trim();
+  const tId = String(tabId || '').trim();
+  const background = !!opts.background;
+  const title = String(opts.title || '').trim();
+  const tabKey = (s && tId) ? `browser-watch:${sid}:${s}:${tId}` : (s ? `browser-watch:${sid}:${s}` : `browser-watch:${sid}`);
+  const retry = () => requestBrowserWatchTicketBackground(sid, s, tId, agentName, { ...opts, optimistic: true });
+  const optimisticOpened = opts.optimistic === false
+    ? Promise.resolve(null)
+    : import('../canvas.js')
+        .then((c) => (c.openOptimisticWatchTab
+          ? c.openOptimisticWatchTab({
+            id: tabKey,
+            itemType: 'browser-watch',
+            title: title || t('browserWatch.tabTitle', { name: String(agentName || '').trim() }),
+          })
+          : null))
+        .catch(() => null);
+  pendingWatchFocus.set(sid, {
+    focusKey: '',
+    remaining: 1,
+    background,
+    agentName: String(agentName || '').trim(),
+    tabKey,
+    optimisticOpened,
+    retry,
+  });
+  const msg = { type: 'browserWatchTicket', agentSessionId: sid };
+  if (s) msg.session = s;
+  if (tId) msg.tabId = tId;
+  sendWs(msg);
+}
+
+// 会话头部「现场」入口（sessionLiveWatch.js）/ 全局面板（liveSessions.js）的 BU 索票走本模块单点。
+setBrowserWatchRequester(requestBrowserWatchTicketBackground);
+setBrowserWatchOpener((meta) => {
+  requestBrowserWatchTicketBackground(meta.agentSessionId, meta.session, meta.tabId, meta.agentName, {
+    background: !!meta.background,
+    title: meta.title,
+    optimistic: meta.optimistic !== false,
+  });
+});
+
 initLiveSessions();
+
+// 全局面板头「活动现场」入口（#live-sessions-entry-btn）按需显隐：无活跃现场隐藏。
+window.addEventListener(EVENTS.NF_LIVE_VIEW_STATE, () => {
+  const liveBtn = document.getElementById('live-sessions-entry-btn');
+  if (liveBtn) liveBtn.hidden = !currentLiveView().visible;
+});
 
 onMessage('browserWatchTicketResult', (msg) => {
   const sid = String((msg && msg.agentSessionId) || '');
   if (!sid) return;
+  const batch = pendingWatchFocus.get(sid);
   if (msg.error) {
-    const batch = pendingWatchFocus.get(sid);
     if (batch) {
       batch.remaining -= 1;
       if (batch.remaining <= 0) pendingWatchFocus.delete(sid);
     }
     import('../modal.js').then((m) => m.showToast(t('subagents.watchTicketError', { error: String(msg.error) }), 'error')).catch(() => {});
+    if (batch && batch.tabKey) {
+      Promise.resolve(batch.optimisticOpened).then(() => {
+        import('../canvas.js')
+          .then((c) => { if (c.failWatchTab) c.failWatchTab(batch.tabKey, String(msg.error), batch.retry); })
+          .catch(() => {});
+      });
+    }
     return;
   }
+  const optimisticOpened = batch && batch.optimisticOpened;
   import('../viewers/browserTakeover.js').then((bt) => {
-    let agentName = '';
-    for (const bucket of Object.values(state.sessionBgAgents || {})) {
-      const hit = Object.values(bucket || {}).find((e) => e && e.sessionId === sid);
-      if (hit && hit.name) { agentName = hit.name; break; }
+    let agentName = String((batch && batch.agentName) || '').trim();
+    if (!agentName) {
+      for (const bucket of Object.values(state.sessionBgAgents || {})) {
+        const hit = Object.values(bucket || {}).find((e) => e && e.sessionId === sid);
+        if (hit && hit.name) { agentName = hit.name; break; }
+      }
     }
     const session = String((msg && msg.session) || '').trim();
     const tabId = String((msg && msg.tabId) || '').trim();
@@ -4138,24 +4284,26 @@ onMessage('browserWatchTicketResult', (msg) => {
     const buStatus = winMeta && winMeta.takingOver
       ? 'takingOver'
       : ((winMeta && winMeta.pendingRequest) ? 'pending' : '');
-    const batch = pendingWatchFocus.get(sid);
-    let background = false;
+    let background = !!(batch && batch.background);
     if (batch) {
-      background = tabKey !== batch.focusKey;
+      if (batch.focusKey) background = tabKey !== batch.focusKey;
       batch.remaining -= 1;
       if (batch.remaining <= 0) pendingWatchFocus.delete(sid);
     }
-    return import('../canvas.js').then((c) => c.openWorkspaceItem({
-      id: tabKey,
-      itemType: 'browser-watch',
-      ticket: msg.ticket,
-      agentSessionId: sid,
-      agentName,
-      session,
-      tabId,
-      title,
-      buStatus,
-      background,
+    return Promise.resolve(optimisticOpened).then(() => import('../canvas.js').then(async (c) => {
+      await c.openWorkspaceItem({
+        id: tabKey,
+        itemType: 'browser-watch',
+        ticket: msg.ticket,
+        agentSessionId: sid,
+        agentName,
+        session,
+        tabId,
+        title,
+        buStatus,
+        background,
+      });
+      if (background) c.markTabUnread?.(tabKey);
     }));
   }).catch(() => { /* canvas 腿失败 = 签未开，重按面板钮即可（票一次性，重铸无副作用） */ });
 });

@@ -79,5 +79,5 @@ status: active
 | **BR1** | 共享组件单源完整 | `button-row-spec.md`、`design-system.css`（`.ds-btn-row` / `.ds-btn-row__item` 六态与双端尺寸）、`glass.css`（`.ds-btn-row` 纳入玻璃单源与 `no-backdrop`）三处齐备 |
 | **BR2** | 胶囊内钮禁常态描边/分隔/字面投影 | `.ds-btn-row__item` 及已收编/对标并排钮族规则中，常态不得声明非零 `border*` / `outline`（`:focus-visible` 除外）或字面量 `box-shadow` |
 | **BR3** | 容器圆角/间距/钮尺寸令牌化 | `.ds-btn-row` 的 `border-radius` 必须为 `var(--ds-radius-pill)`，间距与钮高必须走 `--ds-*` / `--band-*` / `--cv-*` 令牌 |
-| **BR4** | 并排按钮组收编与基线台账棘轮 | 扫描 `index.html` 与 `web/js/**/*.js` 中包含 2 个及以上并排 `<button>` 的操作容器：未挂 `.ds-btn-row` 者必须在 `scripts/button-row-baseline.json` 登记；**新代码零容忍**，存量只许降不许升 |
+| **BR4** | 并排按钮组收编与基线台账棘轮 | 扫描 `index.html` 与 `web/js/**/*.js` 中包含 2 个及以上并排 `<button>` 的操作容器：已挂 `.ds-btn-row` 或已登记同档胶囊容器 `.header-actions-pill`（侧栏 `.panel-header` 动作槽档，见 `ui-kit-spec.md` §1.7）者合规；其余未登记者必须在 `scripts/button-row-baseline.json` 登记；**新代码零容忍**，存量只许降不许升 |
 | **BR5** | 禁内联样式绕过 | `.ds-btn-row` 内 `<button>` 不得写内联 `style="...border..."` 或 `style="...outline..."` |

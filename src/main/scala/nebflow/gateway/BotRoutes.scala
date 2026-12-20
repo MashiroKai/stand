@@ -4,10 +4,12 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
+import nebflow.actor.{AgentRecord, AgentStatus}
 import nebflow.agent.BotIdentityResolver
+import nebflow.core.executor.ExecutorRegistry
 import nebflow.core.plugin.PluginRegistry
-import nebflow.core.{BotAvatar, BotOnboardingService, BotRecord, BotStore, SafetyMode}
-import nebflow.shared.{MemoryStore, MemoryWriteGate, PathUtil}
+import nebflow.core.{BotAvatar, BotOnboardingService, BotPetConfig, BotRecord, BotStore, SafetyMode}
+import nebflow.shared.{MemoryIndexPayload, MemoryStore, MemoryWriteGate, PathUtil, ThinkingConfig}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*
@@ -30,11 +32,22 @@ import java.util.Base64
  * - `GET    /api/bots/:id/avatar`  -> image bytes
  * - `PUT    /api/bots/:id/avatar`  -> `{ "bot": {...} }`
  * - `DELETE /api/bots/:id/avatar` -> `{ "bot": {...} }`
+ * - `GET    /api/bots/:id/pet/<file>`     -> 精灵表字节（白名单 sheet.png / frames.json / actions.json）
+ * - `PUT    /api/bots/:id/pet/sheet.png`  -> `{ "bot": {...} }`（JSON `{dataUrl}`，只收 PNG，≤4MB）
  */
 private[gateway] object BotRoutes:
 
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.gateway.bots")
+
   private val MaxAvatarBytes = 200 * 1024
   private val DataUrlPattern = """^data:image/(png|jpeg|jpg|webp);base64,(.+)$""".r
+  // 宠物形象 B1：精灵表写回（`PUT /api/bots/:id/pet/sheet.png`）—— 只收 PNG，上限 4MB。
+  private val MaxPetSheetBytes = 4 * 1024 * 1024
+  private val PetSheetDataUrlPattern = """^data:image/png;base64,(.+)$""".r
+
+  private def isPngBytes(bytes: Array[Byte]): Boolean =
+    bytes.length >= 4 && bytes(0) == 0x89.toByte && bytes(1) == 0x50.toByte &&
+      bytes(2) == 0x4e.toByte && bytes(3) == 0x47.toByte
 
   private def decodeAvatarDataUrl(raw: String): Either[String, Array[Byte]] =
     raw.trim match
@@ -51,6 +64,40 @@ private[gateway] object BotRoutes:
           }
       case _ => Left("Avatar must be a base64 data:image/(png|jpeg|jpg|webp) URL")
 
+  private def decodePetSheetDataUrl(raw: String): Either[String, Array[Byte]] =
+    raw.trim match
+      case PetSheetDataUrlPattern(b64) =>
+        scala.util
+          .Try(Base64.getDecoder.decode(b64))
+          .toEither
+          .left
+          .map(_ => "Invalid base64 pet sheet payload")
+          .flatMap { bytes =>
+            if bytes.isEmpty then Left("Pet sheet must not be empty")
+            else if bytes.length > MaxPetSheetBytes then Left("Pet sheet exceeds 4MB limit")
+            else if !isPngBytes(bytes) then Left("Pet sheet must be PNG (data:image/png;base64,… magic mismatch)")
+            else Right(bytes)
+          }
+      case _ => Left("Pet sheet must be a base64 data:image/png URL")
+
+  /**
+   * 宠物形象 B1：`pet` 字段的存在性纪律 —— 缺席 = 不动存量；`null` = 清空；
+   * 在场 = 解析 + `BotPetConfig.validate`（不合法由调用方回 400 可读原因）。
+   */
+  private def parseBotPet(c: io.circe.HCursor): Either[String, Option[Option[BotPetConfig]]] =
+    val field = c.downField("pet")
+    if !field.succeeded then Right(None)
+    else
+      field.as[Option[BotPetConfig]] match
+        case Left(_) => Left("pet must be a pet config object or null")
+        case Right(None) => Right(Some(None))
+        case Right(Some(cfg)) => cfg.validate.map(_ => Some(Some(cfg)))
+
+  /** 宠物资源路径判据：`/bots/<id>/pet/<tail…>` 且 tail 不止一段（单段由正式路由先吃）。 */
+  private def isBotPetPath(path: org.http4s.Uri.Path): Boolean =
+    val segs = path.segments.map(_.encoded)
+    segs.length > 4 && segs(0) == "bots" && segs(2) == "pet"
+
   private def parseProjectIds(c: io.circe.HCursor): Option[List[String]] =
     val primary = c.downField("projectIds")
     val alias = c.downField("projects")
@@ -66,6 +113,19 @@ private[gateway] object BotRoutes:
       else if alias.succeeded then alias.as[Option[List[String]]].toOption.flatten
       else None
     raw.map(_.map(_.trim).filter(_.nonEmpty).distinct)
+
+  /**
+   * #5146：Bot 默认执行器字段解析（presence 纪律：字段缺席 = 不动存量；null/空 = 清空，
+   * 跟随全局默认 `executor.default`）。按注册表动态校验——未知/不可用（未安装 / 适配
+   * 未就绪 / 已 disabled）拒绝写入，返回可读原因（路由回 400）。
+   */
+  private[gateway] def parseBotDefaultExecutor(c: io.circe.HCursor): Either[String, Option[Option[String]]] =
+    val field = c.downField("defaultExecutor")
+    if !field.succeeded then Right(None)
+    else
+      field.as[Option[String]] match
+        case Left(_) => Left("defaultExecutor must be a string or null")
+        case Right(raw) => ExecutorRegistry.validateSelectableId(raw).map(v => Some(v))
 
   private[gateway] def validateBotPlugins(plugins: List[String]): IO[Either[String, List[String]]] =
     val clean = plugins.map(_.trim).filter(_.nonEmpty).distinct
@@ -87,6 +147,76 @@ private[gateway] object BotRoutes:
           }
         }
         .map(_.sequence)
+
+  /**
+   * subagentModelScope（作者令 2026-12-14 第二阶段「仅新派发」）——**为什么不是
+   * slotModelPin**：Bot 的 subagentModelRef 在 `AgentSessionExecution.resolveEffectiveAgentModel`
+   * （:5003-5032）里是**最后一层覆盖**，写在 rule pin / slot run pin / slot 链 / spawn pin
+   * 组合出的 composed 之后（`if effectivePin.exists(_.ruleAssigned) then composed else
+   * ownerBot → resolveBotSubagentModel`）——钉槽位（`repinRunningSlot` 那套 SlotModelPin）
+   * 根本压不住它。会话级 `sessionModelOverrides` 才是所有选择路径之上的一层（llm/interface.scala
+   * 每次调用整表替换候选，:822-831 / :1044-1052），所以「仅新派发」= 把在跑会话显式钉在
+   * **旧** Bot 级 ref 上（方向与 repinRunningSlot 相反：钉旧值，不是钉新值）。
+   *
+   * 口径：该 Bot 名下、状态 ∈ Processing ∪ Frozen、且归 subagent 槽的活体会话；已存在
+   * 会话级 override 的跳过（那是用户对单会话的显式路由，不能被一次 Bot 设置悄悄改写）。
+   * 旧 ref 缺席时无需钉——此时解析根本不经过 Bot 覆盖层，Bot 一改也影响不到它们。
+   *
+   * @return 本次真正钉住的会话数（响应字段 pinnedRunningCount）
+   */
+  private def pinInFlightSubagentSessions(
+    ctx: RestApiCtx,
+    botId: String,
+    oldSubagentModelRef: Option[String]
+  ): IO[Int] =
+    import ctx.*
+    val oldRef = oldSubagentModelRef.map(_.trim).filter(_.nonEmpty)
+    if oldRef.isEmpty || sharedResources.providerRegistry == null then IO.pure(0)
+    else
+      sharedResources.providerRegistry.getCandidateForRef(oldRef.get).flatMap {
+        case None => IO.pure(0)
+        case Some(cand) =>
+          val canonical = s"${cand.providerId}/${cand.model}"
+          val broadcastPinned: String => IO[Unit] = (sid: String) =>
+            if wsHub == null then IO.unit
+            else
+              wsHub.broadcast(
+                Json.obj(
+                  "type" -> "sessionModelSet".asJson,
+                  "sessionId" -> sid.asJson,
+                  "modelRef" -> canonical.asJson
+                )
+              )
+          sharedResources.agentRegistry.get.flatMap { registry =>
+            // 槽归属以 actor 记录**自带的 modelSlot** 为准（spawn 时刻定的权威槽）；
+            // 缺席（旧记录/测试）才回退会话 id 前缀判据（ModelRoles.slotOfSessionId）。
+            val subagentSlot = nebflow.core.ModelRoles.SubagentWire
+            def inSubagentSlot(r: AgentRecord): Boolean =
+              r.modelSlot match
+                case Some(slot) => slot == subagentSlot
+                case None =>
+                  nebflow.core.ModelRoles.slotOfSessionId(Some(r.sessionId)).contains(subagentSlot)
+            val ownedInFlight = registry.values
+              .filter(r => r.status == AgentStatus.Processing || r.status == AgentStatus.Frozen)
+              .filter(inSubagentSlot)
+              .filter(r =>
+                AgentRecord
+                  .resolveBotIdFromRegistry(r.sessionId, r.parentSessionId, r.rootSessionId, registry)
+                  .contains(botId)
+              )
+              .toList
+            sharedResources.sessionModelOverrides.get.flatMap { overrides =>
+              val pending = ownedInFlight.filterNot(r => overrides.contains(r.sessionId))
+              pending
+                .traverse_ { rec =>
+                  sessionStore.updateSessionModel(rec.sessionId, Some(canonical)) *>
+                    sharedResources.sessionModelOverrides.update(_ + (rec.sessionId -> cand)) *>
+                    broadcastPinned(rec.sessionId)
+                }
+                .as(pending.size)
+            }
+          }
+      }
 
   private def syncBotRuntimeAfterUpdate(
     ctx: RestApiCtx,
@@ -151,6 +281,38 @@ private[gateway] object BotRoutes:
       syncPlugins *>
       broadcastBotUpdated).attempt.void
 
+  /**
+   * M1a rename linkage (profile write path): when the Bot name changes —
+   *  - default Bot also syncs `agents/Nebula/agent.json` displayName;
+   *  - every Bot updates the existing `## 自我认知` `- 名字：` line in its own
+   *    `Soul.md` (missing section/line ⇒ untouched, never inserted).
+   * Best-effort: failures are logged as warnings, never fail the request.
+   */
+  private def syncProfileRename(ctx: RestApiCtx, existing: BotRecord, updated: BotRecord): IO[Unit] =
+    if updated.name == existing.name then IO.unit
+    else
+      val defaultLeg =
+        if updated.isDefault then
+          nebflow.core.entity.AgentIdentityStore
+            .writeDisplayName(nebflow.actor.MainBotIdentity.Name, updated.name)
+            .attempt
+            .flatMap {
+              case Right(_) => IO.unit
+              case Left(e) =>
+                logger.warn(s"profile rename: agent.json displayName sync failed (non-fatal): ${e.getMessage}")
+            }
+        else IO.unit
+      val soulLeg =
+        nebflow.core.entity.AgentIdentityStore
+          .touchBotSoulNameLine(updated.id, updated.name)
+          .attempt
+          .flatMap {
+            case Right(_) => IO.unit
+            case Left(e) =>
+              logger.warn(s"profile rename: bot Soul name line sync failed (non-fatal): ${e.getMessage}")
+          }
+      defaultLeg *> soulLeg
+
   private def handleUpdateBot(ctx: RestApiCtx, store: BotStore, botId: String, req: Request[IO]): IO[Response[IO]] =
     req.as[Json].flatMap { body =>
       val c = body.hcursor
@@ -168,6 +330,25 @@ private[gateway] object BotRoutes:
         if subagentModelRefField.succeeded then
           Some(subagentModelRefField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
         else None
+      // 生效范围（作者令 2026-12-14 第二阶段）：只对 subagentModelRef 有意义——'new-only'
+      // = 先把在跑子智能体会话钉在旧模型上再更新；'with-running' = 不钉（下一请求自然读到
+      // 新值，今天已有的行为）。字段缺席 / 未改 subagentModelRef ⇒ 不钉。
+      val subagentModelScopeField = c.downField("subagentModelScope")
+      val parsedSubagentModelScope: Either[String, Option[String]] =
+        if !subagentModelScopeField.succeeded then Right(None)
+        else
+          subagentModelScopeField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty) match
+            case None => Right(None)
+            case Some(raw) if raw == "new-only" || raw == "with-running" => Right(Some(raw))
+            case Some(raw) => Left(s"Invalid subagentModelScope '$raw' — valid: new-only, with-running")
+      // Bot 级思考（thinking-mode-gap 阶段 2 批）：字段在场才写（与 modelRef 同一
+      // presence 纪律——缺席 = 不动存量）；null = 清空（跟随下层）。
+      val mainThinkingField = c.downField("mainThinking")
+      val mainThinking =
+        if mainThinkingField.succeeded then mainThinkingField.as[Option[ThinkingConfig]].toOption else None
+      val subagentThinkingField = c.downField("subagentThinking")
+      val subagentThinking =
+        if subagentThinkingField.succeeded then subagentThinkingField.as[Option[ThinkingConfig]].toOption else None
       val safetyModeField = c.downField("safetyMode")
       val parsedSafetyMode: Either[String, Option[Option[String]]] =
         if !safetyModeField.succeeded then Right(None)
@@ -189,44 +370,79 @@ private[gateway] object BotRoutes:
         case Some(raw) => decodeAvatarDataUrl(raw).map(Some(_))
         case None => Right(None)
       val projectIds = parseProjectIds(c)
+      // 宠物形象 B1：字段在场才写（缺席 = 不动存量）；`null` = 清空形象。
+      val parsedPet = parseBotPet(c)
+      // #5146：Bot 默认执行器（缺席 = 不动存量；null = 清空跟随全局）。
+      val parsedDefaultExecutor = parseBotDefaultExecutor(c)
       val validatedPluginsIO: IO[Either[String, Option[List[String]]]] = pluginsOpt match
         case Some(ps) => validateBotPlugins(ps).map(_.map(Some(_)))
         case None => IO.pure(Right(None))
-      (parsedSafetyMode, decodedAvatarBytes) match
-        case (Left(err), _) => BadRequest(Json.obj("error" -> err.asJson))
-        case (_, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
-        case (Right(safetyMode), Right(avatarBytesOpt)) =>
+      (parsedSafetyMode, decodedAvatarBytes, parsedPet, parsedSubagentModelScope, parsedDefaultExecutor) match
+        case (Left(err), _, _, _, _) => BadRequest(Json.obj("error" -> err.asJson))
+        case (_, Left(err), _, _, _) => BadRequest(Json.obj("error" -> err.asJson))
+        case (_, _, Left(err), _, _) => BadRequest(Json.obj("error" -> err.asJson))
+        case (_, _, _, Left(err), _) => BadRequest(Json.obj("error" -> err.asJson))
+        case (_, _, _, _, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
+        case (
+              Right(safetyMode),
+              Right(avatarBytesOpt),
+              Right(pet),
+              Right(subagentModelScope),
+              Right(defaultExecutor)
+            ) =>
           validatedPluginsIO.flatMap {
             case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
             case Right(validPlugins) =>
-              store
-                .update(
-                  botId,
-                  name = name,
-                  avatar = avatar,
-                  intro = intro,
-                  plugins = validPlugins,
-                  modelRef = modelRef,
-                  subagentModelRef = subagentModelRef,
-                  avatarUrl = avatarUrl,
-                  projectIds = projectIds,
-                  safetyMode = safetyMode
-                )
-                .flatMap {
-                  case Right(bot) =>
-                    val persistAvatarIO: IO[BotRecord] = avatarBytesOpt match
-                      case Some(bytes) => store.writeBotAvatar(bot.id, bytes).map(_.getOrElse(bot))
-                      case None => IO.pure(bot)
-                    persistAvatarIO.flatMap { savedBot =>
-                      syncBotRuntimeAfterUpdate(
-                        ctx,
-                        savedBot,
-                        modelRefUpdated = modelRefField.succeeded,
-                        pluginsUpdated = pluginsOpt.isDefined
-                      ) *> Ok(Json.obj("bot" -> savedBot.asJson))
-                    }
-                  case Left(err) => NotFound(Json.obj("error" -> err.asJson))
-                }
+              // 钉在 store.update **之前**：窗口越窄越好（update 之后到钉值之间新到的请求
+              // 会按新模型起跑，那是「仅新派发」语义本身的边界）。
+              val pinRunning: IO[Int] =
+                if subagentModelScope.contains("new-only") && subagentModelRef.isDefined then
+                  store.get(botId).flatMap {
+                    case Some(prev) => pinInFlightSubagentSessions(ctx, prev.id, prev.subagentModelRef)
+                    case None => IO.pure(0)
+                  }
+                else IO.pure(0)
+              pinRunning.flatMap { pinnedRunningCount =>
+                store
+                  .update(
+                    botId,
+                    name = name,
+                    avatar = avatar,
+                    intro = intro,
+                    plugins = validPlugins,
+                    modelRef = modelRef,
+                    subagentModelRef = subagentModelRef,
+                    avatarUrl = avatarUrl,
+                    projectIds = projectIds,
+                    safetyMode = safetyMode,
+                    mainThinking = mainThinking,
+                    subagentThinking = subagentThinking,
+                    pet = pet,
+                    defaultExecutor = defaultExecutor
+                  )
+                  .flatMap {
+                    case Right(bot) =>
+                      val persistAvatarIO: IO[BotRecord] = avatarBytesOpt match
+                        case Some(bytes) => store.writeBotAvatar(bot.id, bytes).map(_.getOrElse(bot))
+                        case None => IO.pure(bot)
+                      persistAvatarIO.flatMap { savedBot =>
+                        syncBotRuntimeAfterUpdate(
+                          ctx,
+                          savedBot,
+                          modelRefUpdated = modelRefField.succeeded,
+                          pluginsUpdated = pluginsOpt.isDefined
+                        ) *> Ok(
+                          Json.obj(
+                            "bot" -> savedBot.asJson,
+                            // 附加字段（作者令：卡上不显示在跑任务数量，数量只在这里）——
+                            // 本次「仅新派发」真正钉住的在跑子智能体会话数。
+                            "pinnedRunningCount" -> pinnedRunningCount.asJson
+                          )
+                        )
+                      }
+                    case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+                  }
+              }
           }
     }
 
@@ -292,6 +508,9 @@ private[gateway] object BotRoutes:
             val modelRef = c.downField("modelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
             val subagentModelRef =
               c.downField("subagentModelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            // Bot 级思考（thinking-mode-gap 阶段 2 批）：缺省 None = 跟随下层。
+            val mainThinking = c.downField("mainThinking").as[Option[ThinkingConfig]].toOption.flatten
+            val subagentThinking = c.downField("subagentThinking").as[Option[ThinkingConfig]].toOption.flatten
             val rawSafetyMode =
               c.downField("safetyMode").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
             val parsedSafetyMode: Either[String, Option[String]] = rawSafetyMode match
@@ -307,10 +526,20 @@ private[gateway] object BotRoutes:
             val decodedAvatarBytes: Either[String, Option[Array[Byte]]] = avatarDataUrl match
               case Some(raw) => decodeAvatarDataUrl(raw).map(Some(_))
               case None => Right(None)
-            (parsedSafetyMode, decodedAvatarBytes) match
-              case (Left(err), _) => BadRequest(Json.obj("error" -> err.asJson))
-              case (_, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
-              case (Right(safetyMode), Right(avatarBytesOpt)) =>
+            val parsedPet: Either[String, Option[BotPetConfig]] =
+              c.downField("pet").as[Option[BotPetConfig]] match
+                case Left(_) => Left("pet must be a pet config object")
+                case Right(None) => Right(None)
+                case Right(Some(cfg)) => cfg.validate.map(_ => Some(cfg))
+            // #5146：Bot 默认执行器（可空 = 跟随全局默认）；未知/不可用 400。
+            val parsedDefaultExecutor: Either[String, Option[String]] =
+              parseBotDefaultExecutor(c).map(_.flatten)
+            (parsedSafetyMode, decodedAvatarBytes, parsedPet, parsedDefaultExecutor) match
+              case (Left(err), _, _, _) => BadRequest(Json.obj("error" -> err.asJson))
+              case (_, Left(err), _, _) => BadRequest(Json.obj("error" -> err.asJson))
+              case (_, _, Left(err), _) => BadRequest(Json.obj("error" -> err.asJson))
+              case (_, _, _, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
+              case (Right(safetyMode), Right(avatarBytesOpt), Right(pet), Right(defaultExecutor)) =>
                 validateBotPlugins(plugins).flatMap {
                   case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                   case Right(validPlugins) =>
@@ -324,7 +553,11 @@ private[gateway] object BotRoutes:
                         subagentModelRef = subagentModelRef,
                         avatarUrl = avatarUrl,
                         projectIds = projectIds,
-                        safetyMode = safetyMode
+                        safetyMode = safetyMode,
+                        mainThinking = mainThinking,
+                        subagentThinking = subagentThinking,
+                        pet = pet,
+                        defaultExecutor = defaultExecutor
                       )
                       .flatMap {
                         case Right(bot) =>
@@ -410,8 +643,20 @@ private[gateway] object BotRoutes:
           store.get(botId).flatMap {
             case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
             case Some(bot) =>
-              IO.blocking(MemoryStore.loadBotSoulMemory(botId).getOrElse("")).flatMap { soul =>
-                Ok(Json.obj("bot" -> bot.asJson, "soul" -> soul.asJson))
+              IO.blocking {
+                val soul =
+                  MemoryStore.loadEffectiveBotSoulMemory(botId, nebflow.actor.MainBotIdentity.Name).getOrElse("")
+                val memory = MemoryStore.loadEffectiveBotMemoryIndex(botId).getOrElse("")
+                (soul, memory)
+              }.flatMap { case (soul, memory) =>
+                Ok(
+                  Json.obj(
+                    "bot" -> bot.asJson,
+                    "soul" -> soul.asJson,
+                    "memory" -> memory.asJson,
+                    "memoryMeta" -> MemoryIndexPayload.metaJson(memory)
+                  )
+                )
               }
           }
         }
@@ -454,12 +699,19 @@ private[gateway] object BotRoutes:
                   else None
                 val projectIds = parseProjectIds(c)
                 val soulOpt = c.downField("soul").as[Option[String]].toOption.flatten
+                val memoryOpt = c.downField("memory").as[Option[String]].toOption.flatten
+                // 宠物形象 B1：资料卡浮层也可能改形象 —— 与 PUT /api/bots/:id 同一条纪律。
+                val parsedPet = parseBotPet(c)
+                // #5146：Bot 默认执行器（与 PUT /api/bots/:id 同一条校验/清空纪律）。
+                val parsedDefaultExecutor = parseBotDefaultExecutor(c)
                 val validatedPluginsIO: IO[Either[String, Option[List[String]]]] = pluginsOpt match
                   case Some(ps) => validateBotPlugins(ps).map(_.map(Some(_)))
                   case None => IO.pure(Right(None))
-                parsedSafetyMode match
-                  case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-                  case Right(safetyMode) =>
+                (parsedSafetyMode, parsedPet, parsedDefaultExecutor) match
+                  case (Left(err), _, _) => BadRequest(Json.obj("error" -> err.asJson))
+                  case (_, Left(err), _) => BadRequest(Json.obj("error" -> err.asJson))
+                  case (_, _, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
+                  case (Right(safetyMode), Right(pet), Right(defaultExecutor)) =>
                     validatedPluginsIO.flatMap {
                       case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                       case Right(validPlugins) =>
@@ -470,41 +722,82 @@ private[gateway] object BotRoutes:
                               .saveBotSoulMemory(botId, content)
                               .as(Right(()))
                               .recover { case rej: MemoryWriteGate.Rejected => Left(rej.detail) }
+                        val saveMemoryIo: IO[Either[(String, String), Unit]] = memoryOpt match
+                          case None => IO.pure(Right(()))
+                          case Some(content) =>
+                            MemoryStore
+                              .saveBotMemoryIndex(botId, content)
+                              .as(Right(()))
+                              .recover {
+                                case rej: MemoryWriteGate.Rejected => Left((rej.code, rej.detail))
+                                case e: IllegalArgumentException =>
+                                  Left(
+                                    (
+                                      MemoryWriteGate.Code.IndexValidation,
+                                      Option(e.getMessage).getOrElse("invalid botId")
+                                    )
+                                  )
+                              }
                         saveSoulIo.flatMap {
                           case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                           case Right(_) =>
-                            val hasBotUpdate =
-                              name.isDefined || avatar.isDefined || intro.isDefined ||
-                                validPlugins.isDefined || modelRef.isDefined ||
-                                subagentModelRef.isDefined || safetyMode.isDefined ||
-                                avatarUrl.isDefined || projectIds.isDefined
-                            val updateIo =
-                              if hasBotUpdate then
-                                store.update(
-                                  botId,
-                                  name = name,
-                                  avatar = avatar,
-                                  intro = intro,
-                                  plugins = validPlugins,
-                                  modelRef = modelRef,
-                                  subagentModelRef = subagentModelRef,
-                                  avatarUrl = avatarUrl,
-                                  projectIds = projectIds,
-                                  safetyMode = safetyMode
+                            saveMemoryIo.flatMap {
+                              case Left((code, detail)) =>
+                                BadRequest(
+                                  MemoryIndexPayload.rejectedFields(memoryOpt.getOrElse(""), code, detail)
                                 )
-                              else IO.pure(Right(existing))
-                            updateIo.flatMap {
-                              case Left(err) => NotFound(Json.obj("error" -> err.asJson))
-                              case Right(updatedBot) =>
-                                syncBotRuntimeAfterUpdate(
-                                  ctx,
-                                  updatedBot,
-                                  modelRefUpdated = modelRefField.succeeded,
-                                  pluginsUpdated = pluginsOpt.isDefined
-                                ) *>
-                                  IO.blocking(MemoryStore.loadBotSoulMemory(botId).getOrElse("")).flatMap { soul =>
-                                    Ok(Json.obj("bot" -> updatedBot.asJson, "soul" -> soul.asJson))
-                                  }
+                              case Right(_) =>
+                                val hasBotUpdate =
+                                  name.isDefined || avatar.isDefined || intro.isDefined ||
+                                    validPlugins.isDefined || modelRef.isDefined ||
+                                    subagentModelRef.isDefined || safetyMode.isDefined ||
+                                    avatarUrl.isDefined || projectIds.isDefined || pet.isDefined ||
+                                    defaultExecutor.isDefined
+                                val updateIo =
+                                  if hasBotUpdate then
+                                    store.update(
+                                      botId,
+                                      name = name,
+                                      avatar = avatar,
+                                      intro = intro,
+                                      plugins = validPlugins,
+                                      modelRef = modelRef,
+                                      subagentModelRef = subagentModelRef,
+                                      avatarUrl = avatarUrl,
+                                      projectIds = projectIds,
+                                      safetyMode = safetyMode,
+                                      pet = pet,
+                                      defaultExecutor = defaultExecutor
+                                    )
+                                  else IO.pure(Right(existing))
+                                updateIo.flatMap {
+                                  case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+                                  case Right(updatedBot) =>
+                                    syncProfileRename(ctx, existing, updatedBot) *>
+                                      syncBotRuntimeAfterUpdate(
+                                        ctx,
+                                        updatedBot,
+                                        modelRefUpdated = modelRefField.succeeded,
+                                        pluginsUpdated = pluginsOpt.isDefined
+                                      ) *>
+                                      IO.blocking {
+                                        val soul =
+                                          MemoryStore
+                                            .loadEffectiveBotSoulMemory(botId, nebflow.actor.MainBotIdentity.Name)
+                                            .getOrElse("")
+                                        val memory = MemoryStore.loadEffectiveBotMemoryIndex(botId).getOrElse("")
+                                        (soul, memory)
+                                      }.flatMap { case (soul, memory) =>
+                                        Ok(
+                                          Json.obj(
+                                            "bot" -> updatedBot.asJson,
+                                            "soul" -> soul.asJson,
+                                            "memory" -> memory.asJson,
+                                            "memoryMeta" -> MemoryIndexPayload.metaJson(memory)
+                                          )
+                                        )
+                                      }
+                                }
                             }
                         }
                     }
@@ -544,13 +837,11 @@ private[gateway] object BotRoutes:
         store.readBotAvatar(botId).flatMap {
           case None => NotFound(Json.obj("error" -> s"Avatar not found for bot: $botId".asJson))
           case Some(bytes) =>
-            val isPng = bytes.length >= 4 && bytes(0) == 0x89.toByte && bytes(1) == 0x50.toByte &&
-              bytes(2) == 0x4e.toByte && bytes(3) == 0x47.toByte
             val isWebp = bytes.length >= 12 &&
               bytes(0) == 'R'.toByte && bytes(1) == 'I'.toByte && bytes(2) == 'F'.toByte && bytes(3) == 'F'.toByte &&
               bytes(8) == 'W'.toByte && bytes(9) == 'E'.toByte && bytes(10) == 'B'.toByte && bytes(11) == 'P'.toByte
             val mediaType =
-              if isPng then MediaType.image.png
+              if isPngBytes(bytes) then MediaType.image.png
               else if isWebp then MediaType.image.webp
               else MediaType.image.jpeg
             IO.pure(
@@ -559,6 +850,56 @@ private[gateway] object BotRoutes:
                 .withContentType(`Content-Type`(mediaType))
                 .putHeaders(Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "private, max-age=300"))
             )
+        }
+
+      // 宠物形象系统 B1：精灵表资源。**只放行** `BotPetConfig.ServedFiles` 白名单
+      // （sheet.png / frames.json / actions.json）；白名单之外的一切形状（`../`、
+      // 反斜杠、NUL、嵌套路径）一律 400。与 `GET .../avatar` 同口径：不带 auth
+      // —— 前端 `<img>`/CSS 背景无法附 Authorization 头，字节靠不可猜的 botId 定位。
+      case GET -> Root / "bots" / botId / "pet" / fileName =>
+        if fileName.contains("..") || fileName.contains("\\") || fileName.contains('\u0000') then
+          BadRequest(Json.obj("error" -> s"Illegal pet file name: $fileName".asJson))
+        else if !BotPetConfig.ServedFiles.contains(fileName) then
+          BadRequest(
+            Json.obj(
+              "error" -> s"Unknown pet file '$fileName' — allowed: ${BotPetConfig.ServedFiles.mkString(", ")}".asJson
+            )
+          )
+        else
+          store.readBotPetFile(botId, fileName).flatMap {
+            case None => NotFound(Json.obj("error" -> s"Pet file not found for bot $botId: $fileName".asJson))
+            case Some(bytes) =>
+              val mediaType = if fileName.endsWith(".png") then MediaType.image.png else MediaType.application.json
+              IO.pure(
+                Response[IO](Status.Ok)
+                  .withEntity(fs2.Stream.emits(bytes).covary[IO])
+                  .withContentType(`Content-Type`(mediaType))
+                  .putHeaders(Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "private, no-cache"))
+              )
+          }
+
+      // 越界 / 多段 pet 路径（`/bots/<id>/pet/../sheet.png` 等）—— 400，不落到别的域。
+      case req @ GET -> _ if isBotPetPath(req.pathInfo) =>
+        BadRequest(Json.obj("error" -> s"Illegal pet path: ${req.pathInfo.renderString}".asJson))
+
+      // 宠物形象系统 B1：写回精灵表（pet-creator 插件用）。形态照头像 PUT：JSON
+      // `{dataUrl}`（非 multipart），只收 PNG，上限 4MB。
+      case req @ PUT -> Root / "bots" / botId / "pet" / "sheet.png" =>
+        withAuth(req) {
+          store.get(botId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"Bot not found: $botId".asJson))
+            case Some(_) =>
+              req.as[Json].flatMap { body =>
+                val dataUrl = body.hcursor.downField("dataUrl").as[String].getOrElse("")
+                decodePetSheetDataUrl(dataUrl) match
+                  case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                  case Right(bytes) =>
+                    store.writeBotPetSheet(botId, bytes).flatMap {
+                      case Right(bot) => Ok(Json.obj("bot" -> bot.asJson))
+                      case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+                    }
+              }
+          }
         }
 
       case req @ PUT -> Root / "bots" / botId / "avatar" =>

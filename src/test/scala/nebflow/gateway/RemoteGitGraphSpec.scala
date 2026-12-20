@@ -186,7 +186,7 @@ class RemoteGitGraphSpec extends CatsEffectSuite:
       deviceId = remotePeerId,
       deviceName = "DESKTOP-V7EUCHT",
       platform = "windows",
-      address = "http://127.0.0.1:6138"
+      address = "http://127.0.0.1"
     )
     // 模拟远端设备注册表允许 remoteRepo（临时 dataRoot 模拟对端白名单）
     val remoteProject = ProjectDef(
@@ -231,7 +231,7 @@ class RemoteGitGraphSpec extends CatsEffectSuite:
       deviceId = remotePeerId,
       deviceName = "DESKTOP-V7EUCHT",
       platform = "windows",
-      address = "http://127.0.0.1:6138"
+      address = "http://127.0.0.1"
     )
     val remoteProject = ProjectDef(
       name = "DOSTEL",

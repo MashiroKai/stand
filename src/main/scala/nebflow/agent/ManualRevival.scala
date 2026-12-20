@@ -27,7 +27,7 @@ import nebflow.shared.{NebflowLogger, SubAgentTask}
  */
 object ManualRevival:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.manual-revival")
+  private val logger = NebflowLogger.forName("stand.agent.manual-revival")
 
   /** 可恢复状态集（`restoreAll` 的扫描窗）。 */
   val RestorableStatuses: Set[String] =
@@ -69,10 +69,6 @@ object ManualRevival:
               logger.info(s"[manual-revival] restoring $taskId (status=${t.status})").as(()) *>
                 DelegateRevival
                   .revive(deps, t)
-                  .flatTap {
-                    case Right(_) => resumeSavedScope(t.taskId)
-                    case Left(_) => IO.unit
-                  }
                   .handleErrorWith(e =>
                     IO.pure(Left(s"task $taskId revive errored: ${Option(e.getMessage).getOrElse("error")}"))
                   )
@@ -127,7 +123,7 @@ object ManualRevival:
                         .warn(s"[manual-revival] revive failed for ${t.taskId} — row left as-is for retry")
                         .as(())
                   )
-                  .flatMap(ref => ref.get.flatTap(_.traverse_(resumeSavedScope)).map(rev => (rev, skipped)))
+                  .flatMap(ref => ref.get.map(rev => (rev, skipped)))
             }
     }
 
@@ -151,12 +147,6 @@ object ManualRevival:
         store.transitionObserved(row, "failed", Some(finalReason)) *>
           IO.blocking(nebflow.core.delegate.DelegateRegistry.clearFrozen(taskId)).attempt.void *>
           store.findByTaskId(taskId).map(_.toRight(s"task '$taskId' vanished after abandon"))
-    }
-
-  private def resumeSavedScope(id: String): IO[Unit] =
-    nebflow.core.project.DelegateFlowHosts.get(id).flatMap {
-      case Some(host) => host.store.snapshot.flatMap(s => host.engine.resumeSavedNodes(s.manualRecoveryNodes)).void
-      case None => IO.unit
     }
 
 end ManualRevival

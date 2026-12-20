@@ -42,7 +42,9 @@ class AgentPanelConvergenceSpec extends CatsEffectSuite:
 
   private val TestToken = "panel-convergence-token"
 
-  private val Keepers = Set("Nebula", "nebflow", "subagent", "subagent-worker")
+  // cac5c9936 品牌统一：内置执行器 agent 名 = Branding.lowerName = "stand"
+  // （legacy 别名 "nebflow" 保留在 BuiltinAgents.LegacyExecutorName / ExecutorRegistry.LegacyId）。
+  private val Keepers = Set("Nebula", "stand", "subagent", "subagent-worker")
 
   private def writeAgentJson(dir: os.Path, name: String): Unit =
     os.makeDir.all(dir)

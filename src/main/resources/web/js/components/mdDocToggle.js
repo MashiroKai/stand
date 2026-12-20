@@ -89,7 +89,7 @@ export function createMdDocToggle(opts = {}) {
   sourceWrap.hidden = true;
 
   const textarea = document.createElement('textarea');
-  textarea.className = ['md-doc-textarea', opts.textareaClass || ''].filter(Boolean).join(' ');
+  textarea.className = ['md-doc-textarea', 'nf-field--bare', opts.textareaClass || ''].filter(Boolean).join(' ');
   textarea.rows = typeof opts.rows === 'number' ? opts.rows : 8;
   textarea.value = value;
   textarea.placeholder = placeholder;

@@ -1,5 +1,7 @@
 package nebflow.core.processor
 
+import nebflow.TestPermit
+
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
@@ -47,6 +49,13 @@ class TaskStuckWatcherControlledKillSpec extends CatsEffectSuite:
   private val watchdogLogTmp = os.temp.dir(prefix = "controlled-kill-events")
   override def beforeAll(): Unit = WatchdogEventLog.setLogDirForTest(watchdogLogTmp.toNIO)
   override def afterAll(): Unit = WatchdogEventLog.resetLogDirForTest()
+
+  override def afterEach(context: munit.AfterEach): Unit =
+    // 全局 BgTaskRegistry 清理：负控 ①②③ 故意保留探针任务（断言 isDefined），但那是
+    // 进程全局账本——留着会让别家 suite 的热重启空闲判定（HotRestart F5
+    // restartBlockers）永远非空（2026-12-18 全量：UpdateOrchestratorSpec 10 条因此红）。
+    // 每例结束注销本 spec 的探针任务（正向例已被 reclaim 注销，幂等）。
+    BgTaskRegistry.unregister(jobId).attempt.void.unsafeRunSync()
 
   private val threshold = 10 * 60 * 1000L
 
@@ -165,7 +174,7 @@ class TaskStuckWatcherControlledKillSpec extends CatsEffectSuite:
         s"reclaim must broadcast the task-cancelled frame for $sid, got ${ws.map(_.hcursor.get[String]("type").toOption)}"
       )
       assert(
-        cmds.exists { case AgentCommand.Stop(_) => true; case _ => false },
+        cmds.exists { case AgentCommand.Stop(_, _) => true; case _ => false },
         s"the ladder must still send the round's Stop, got $cmds"
       )
       assertEquals(counts.getOrElse(sid, 0), 3, "the round must be counted on the stop ladder")

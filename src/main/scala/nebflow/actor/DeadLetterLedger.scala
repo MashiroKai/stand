@@ -23,7 +23,7 @@ import nebflow.shared.NebflowLogger
  * 计数为只读观测面（面板 / spec）。
  */
 final class DeadLetterLedger private[actor] (ref: Ref[IO, Long]):
-  private val log = NebflowLogger.forName("nebflow.actor.dead-letters")
+  private val log = NebflowLogger.forName("stand.actor.dead-letters")
 
   /** 累计被拒条数（只读访问器；进程内累计，不落盘）。 */
   def count: IO[Long] = ref.get

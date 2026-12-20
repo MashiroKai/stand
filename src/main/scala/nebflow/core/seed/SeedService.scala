@@ -28,7 +28,9 @@ import scala.jdk.CollectionConverters.*
  * agent（Nebula / nebflow / subagent / subagent-worker）已整体转为**代码定义**
  * ——`nebflow.core.entity.BuiltinAgents` 单点，磁盘 agent.json/system.md 对这四名
  * 是死信，`project-dispatcher` 已在 Batch 1/2 退役移除；seed/agents/ 资源树与 `agents:` manifest 条目同批退役）：
- *  - 系统插件：收缩后默认集（visual-report / slideblocks，c7501470），
+ *  - 系统插件：默认预装集（manifest `plugins:*` items，当前为 visual-report /
+ *    web-search-toolkit / browser-use / computer-use / document-production；slideblocks
+ *    已于 2026-12-17 按作者令移出内置插件集），
  *    预装 + trusted（复用 PluginRegistry.approve）
  *  - 默认通用项目：id=general，workspace=`<root>/projects/general`，启动前挂载
  *    （`project:` 条目 + `seed/projects/general/AGENTS.md` 模板，`<DATA_ROOT>` 占位
@@ -108,7 +110,7 @@ import scala.jdk.CollectionConverters.*
  * 可被种子刷新（见 reconcile）；全程 best-effort，never crash gateway。
  */
 object SeedService:
-  private val logger = NebflowLogger.forName("nebflow.core.seed")
+  private val logger = NebflowLogger.forName("stand.core.seed")
 
   private val PluginsPrefix = "plugins:"
   private val ProjectPrefix = "project:"
@@ -769,14 +771,6 @@ object SeedService:
     }
 
   // ── helpers ──────────────────────────────────────────────
-  private def writeIfAbsent(path: os.Path, content: Option[String]): Boolean =
-    content match
-      case Some(text) if !os.exists(path) =>
-        os.makeDir.all(path / os.up)
-        os.write.over(path, text)
-        true
-      case _ => false
-
   private def join(base: os.SubPath, child: os.SubPath): os.SubPath =
     os.SubPath(s"${base.toString}/${child.toString}")
 

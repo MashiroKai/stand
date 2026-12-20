@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VCD Waveform</title>
+<style>
+  /* Theme tokens are injected by the host bootstrap (--surface/--box/--line/--text/--text-sub/--accent/--accent-soft).
+     Canvas panel safe area is injected as --cv-safe-{top,right,bottom,left}: content lays out inside the
+     Canvas header / corner FABs / bottom FAB band instead of being covered by them. */
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; box-sizing: border-box;
+    background: var(--surface, #14161c); color: var(--text, #e6e8ee);
+    font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  body { display: flex; flex-direction: column;
+    padding: var(--cv-safe-top, 0px) var(--cv-safe-right, 0px) var(--cv-safe-bottom, 0px) var(--cv-safe-left, 0px); }
+  #bar { flex: 0 0 30px; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; box-sizing: border-box;
+    background: var(--box, #1b1e26); border-bottom: 1px solid var(--line, #2a2d35); border-radius: 6px 6px 0 0; }
+  #title { font-weight: 600; color: var(--text, #e6e8ee); }
+  #meta, #cursor { color: var(--text-sub, #9aa3b2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #cursor { margin-left: auto; }
+  #export { height: 22px; padding: 0 8px; font: inherit; color: var(--text, #e6e8ee);
+    background: var(--box, #1b1e26); border: 1px solid var(--line, #2a2d35); border-radius: 6px; cursor: pointer; }
+  #export:hover { border-color: var(--accent, #6b7cff); }
+  #export:focus-visible { outline: 2px solid var(--accent, #6b7cff); outline-offset: 2px; }
+  #wrap { position: relative; flex: 1 1 auto; min-height: 0; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: var(--text-sub, #9aa3b2); }
+  #empty[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <span id="title">VCD Waveform</span>
+  <span id="meta"></span>
+  <span id="cursor"></span>
+  <button id="export" type="button" title="Export waveform as PNG">PNG</button>
+</div>
+<div id="wrap">
+  <canvas id="wave"></canvas>
+  <div id="empty" hidden></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var api = window.__standViewer;
+  var canvas = document.getElementById('wave');
+  var meta = document.getElementById('meta');
+  var cursorEl = document.getElementById('cursor');
+  var emptyEl = document.getElementById('empty');
+  var exportBtn = document.getElementById('export');
+  if (!api) {
+    emptyEl.hidden = false;
+    emptyEl.textContent = 'Host bridge unavailable';
+    return;
+  }
+
+  var fileName = 'waveform.vcd';
+  var signals = [];          // { id, name, width, changes: [{t, v}], values: [number|string] }
+  var byId = Object.create(null);
+  var timescaleText = '1ns';
+  var timeScalePs = 1000;
+  var maxTime = 0;
+  var view = { t0: 0, t1: 1 };
+  var cursorTime = null;
+
+  api.ready();
+
+  function fail(err) {
+    var msg = String((err && err.message) || err || 'render failed');
+    emptyEl.hidden = false;
+    emptyEl.textContent = msg;
+    api.error({ message: msg });
+  }
+
+  function parseTimescale(tok) {
+    var m = /^(\d+)\s*(s|ms|us|ns|ps|fs)$/i.exec(tok || '');
+    if (!m) return 1000;
+    var mult = { s: 1e12, ms: 1e9, us: 1e6, ns: 1e3, ps: 1, fs: 1e-3 };
+    return Number(m[1]) * (mult[m[2].toLowerCase()] || 1);
+  }
+
+  function normValue(raw, width) {
+    if (raw === '0' || raw === '1' || raw === 'x' || raw === 'z') return raw;
+    var s = raw.replace(/^b/i, '').toLowerCase();
+    if (s.length < width) s = s.padStart(width, s.charAt(0) || '0');
+    return s;
+  }
+
+  function parseVcd(text) {
+    signals = [];
+    byId = Object.create(null);
+    maxTime = 0;
+    var tokens = text.split(/\s+/);
+    var scope = [];
+    var now = 0;
+    var i = 0;
+    var inDefs = true;
+    while (i < tokens.length) {
+      var tok = tokens[i++];
+      if (!tok) continue;
+      if (tok === '$timescale') {
+        var ts = [];
+        while (i < tokens.length && tokens[i] !== '$end') ts.push(tokens[i++]);
+        if (i < tokens.length) i++;
+        timescaleText = ts.join('') || '1ns';
+        timeScalePs = parseTimescale(timescaleText);
+        continue;
+      }
+      if (tok === '$scope') {
+        var st = tokens[i++] || '';
+        var sn = tokens[i++] || '';
+        while (i < tokens.length && tokens[i] !== '$end') i++;
+        if (i < tokens.length) i++;
+        scope.push(sn || st);
+        continue;
+      }
+      if (tok === '$upscope') {
+        while (i < tokens.length && tokens[i] !== '$end') i++;
+        if (i < tokens.length) i++;
+        scope.pop();
+        continue;
+      }
+      if (tok === '$var') {
+        var type = tokens[i++] || '';
+        var width = Number(tokens[i++] || '1') || 1;
+        var id = tokens[i++] || '';
+        var name = tokens[i++] || '';
+        while (i < tokens.length && tokens[i] !== '$end') { name = name + (tokens[i] && tokens[i].charAt(0) !== '[' ? '' : tokens[i]); i++; }
+        if (i < tokens.length) i++;
+        if (!id) continue;
+        var s = byId[id];
+        if (!s) {
+          s = { id: id, name: scope.concat([name]).join('.'), width: width, type: type, changes: [] };
+          byId[id] = s;
+          signals.push(s);
+        }
+        continue;
+      }
+      if (tok === '$end') continue;
+      if (tok.charAt(0) === '#') {
+        now = Number(tok.slice(1)) || 0;
+        if (now > maxTime) maxTime = now;
+        if (now > 0) inDefs = false;
+        continue;
+      }
+      if (tok === '$dumpvars' || tok === '$enddefinitions' || tok === '$dumpall' || tok === '$dumpon' || tok === '$dumpoff') {
+        continue;
+      }
+      // value change: scalar (0/1/x/z + id) or vector (b... id) / real (r... id)
+      var idPart = '';
+      var valPart = '';
+      if (tok.charAt(0) === 'b' || tok.charAt(0) === 'B' || tok.charAt(0) === 'r' || tok.charAt(0) === 'R') {
+        valPart = tok;
+        idPart = tokens[i++] || '';
+      } else if (tok.length >= 2 && /^[01xz]$/i.test(tok.charAt(0))) {
+        valPart = tok.charAt(0).toLowerCase();
+        idPart = tok.slice(1);
+      } else {
+        continue;
+      }
+      var sig = byId[idPart];
+      if (!sig) continue;
+      var value = normValue(valPart, sig.width);
+      var last = sig.changes[sig.changes.length - 1];
+      if (last && last.t === now) {
+        if (last.v !== value) { last.v = value; }
+      } else {
+        sig.changes.push({ t: now, v: value });
+      }
+      if (inDefs && now === 0) { /* initial value recorded */ }
+    }
+    if (maxTime <= 0) maxTime = 1;
+    view.t0 = 0;
+    view.t1 = maxTime;
+  }
+
+  function valueAt(sig, t) {
+    var v = sig.changes.length ? sig.changes[0].v : 'x';
+    for (var i = 0; i < sig.changes.length; i++) {
+      if (sig.changes[i].t <= t) v = sig.changes[i].v; else break;
+    }
+    return v;
+  }
+
+  function isHigh(v) {
+    if (v === '1') return true;
+    if (v === '0' || v === 'x' || v === 'z') return false;
+    return /[01]/.test(v) && !/^0+$/.test(v);
+  }
+
+  function cssVar(name, fallback) {
+    var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fallback;
+  }
+
+  function draw() {
+    var dpr = window.devicePixelRatio || 1;
+    var w = canvas.clientWidth || 640;
+    var h = canvas.clientHeight || 400;
+    canvas.width = Math.max(1, Math.round(w * dpr));
+    canvas.height = Math.max(1, Math.round(h * dpr));
+    var ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var surface = cssVar('--surface', '#14161c');
+    var box = cssVar('--box', '#1b1e26');
+    var line = cssVar('--line', '#2a2d35');
+    var text = cssVar('--text', '#e6e8ee');
+    var sub = cssVar('--text-sub', '#9aa3b2');
+    var accent = cssVar('--accent', '#6b7cff');
+    ctx.fillStyle = surface;
+    ctx.fillRect(0, 0, w, h);
+
+    var padL = 150;
+    var padT = 22;
+    var rowH = 26;
+    var plotW = Math.max(10, w - padL - 12);
+    var span = Math.max(1, view.t1 - view.t0);
+    var t2x = function (t) { return padL + ((t - view.t0) / span) * plotW; };
+
+    // time axis
+    ctx.strokeStyle = line;
+    ctx.fillStyle = sub;
+    ctx.font = '11px ui-monospace, monospace';
+    ctx.beginPath();
+    ctx.moveTo(padL, 12);
+    ctx.lineTo(padL + plotW, 12);
+    ctx.stroke();
+    var ticks = 6;
+    for (var k = 0; k <= ticks; k++) {
+      var tv = view.t0 + (span * k) / ticks;
+      var x = t2x(tv);
+      ctx.beginPath();
+      ctx.moveTo(x, 8);
+      ctx.lineTo(x, 16);
+      ctx.stroke();
+      ctx.fillText(String(Math.round(tv)), Math.min(x + 2, w - 40), 22);
+    }
+
+    var visibleRows = Math.floor((h - padT - 8) / rowH);
+    var total = signals.length;
+    for (var r = 0; r < total && r < visibleRows; r++) {
+      var sig = signals[r];
+      var y = padT + r * rowH + 4;
+      if (r % 2 === 0) {
+        ctx.fillStyle = box;
+        ctx.fillRect(0, y - 2, w, rowH);
+      }
+      ctx.fillStyle = text;
+      ctx.fillText(sig.name.length > 24 ? sig.name.slice(0, 23) + '…' : sig.name, 8, y + 15);
+      var chs = sig.changes;
+      if (!chs.length) chs = [{ t: 0, v: 'x' }];
+      ctx.fillStyle = accent;
+      ctx.strokeStyle = accent;
+      var prevValue = null;
+      for (var c = 0; c < chs.length; c++) {
+        var ch = chs[c];
+        var tStart = ch.t;
+        var tEnd = c + 1 < chs.length ? chs[c + 1].t : view.t1;
+        if (tEnd < view.t0 || tStart > view.t1) { prevValue = ch.v; continue; }
+        var x0 = t2x(Math.max(tStart, view.t0));
+        var x1 = t2x(Math.min(tEnd, view.t1));
+        var high = isHigh(ch.v);
+        var yHigh = y + 4;
+        var yLow = y + 18;
+        if (sig.width === 1) {
+          var yy = high ? yHigh : yLow;
+          ctx.beginPath();
+          ctx.moveTo(x0, yy);
+          ctx.lineTo(x1, yy);
+          ctx.stroke();
+          if (prevValue !== null) {
+            var prevHigh = isHigh(prevValue);
+            var yPrev = prevHigh ? yHigh : yLow;
+            ctx.beginPath();
+            ctx.moveTo(x0, yPrev);
+            ctx.lineTo(x0, yy);
+            ctx.stroke();
+          }
+        } else {
+          // multi-bit bus: two rails + transition X, value label when wide enough
+          ctx.beginPath();
+          ctx.moveTo(x0, yHigh); ctx.lineTo(x1, yHigh);
+          ctx.moveTo(x0, yLow); ctx.lineTo(x1, yLow);
+          ctx.moveTo(x0, yHigh); ctx.lineTo(x0, yLow);
+          ctx.stroke();
+          var label = String(ch.v);
+          if (x1 - x0 > 24 && /^[01]+$/.test(label)) {
+            var hex = parseInt(label, 2).toString(16);
+            ctx.fillStyle = text;
+            ctx.fillText('0x' + hex, x0 + 3, y + 15);
+            ctx.fillStyle = accent;
+          }
+        }
+        prevValue = ch.v;
+      }
+    }
+    if (total === 0) {
+      emptyEl.hidden = false;
+      emptyEl.textContent = 'No VCD variables found';
+    } else {
+      emptyEl.hidden = true;
+    }
+    meta.textContent = total + ' signals · timescale ' + timescaleText + ' · ' + maxTime + ' ticks';
+
+    if (cursorTime !== null && cursorTime >= view.t0 && cursorTime <= view.t1) {
+      var cx = t2x(cursorTime);
+      ctx.strokeStyle = sub;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(cx, 0);
+      ctx.lineTo(cx, h);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  function updateCursor(time) {
+    cursorTime = time;
+    if (time === null) { cursorEl.textContent = ''; draw(); return; }
+    var parts = [];
+    for (var i = 0; i < signals.length && i < 4; i++) {
+      parts.push(signals[i].name.split('.').pop() + '=' + valueAt(signals[i], time));
+    }
+    cursorEl.textContent = 't=' + Math.round(time) + ' ' + parts.join(' ');
+    draw();
+  }
+
+  canvas.addEventListener('mousemove', function (e) {
+    var rect = canvas.getBoundingClientRect();
+    var padL = 150;
+    var plotW = Math.max(10, rect.width - padL - 12);
+    var x = e.clientX - rect.left;
+    if (x < padL) { updateCursor(null); return; }
+    var frac = Math.max(0, Math.min(1, (x - padL) / plotW));
+    updateCursor(view.t0 + frac * (view.t1 - view.t0));
+  });
+  canvas.addEventListener('mouseleave', function () { updateCursor(null); });
+  canvas.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    var factor = e.deltaY > 0 ? 1.2 : 1 / 1.2;
+    var mid = (view.t0 + view.t1) / 2;
+    var half = ((view.t1 - view.t0) / 2) * factor;
+    view.t0 = Math.max(0, mid - half);
+    view.t1 = Math.min(maxTime, mid + half);
+    if (view.t1 - view.t0 < 1) view.t1 = view.t0 + 1;
+    draw();
+  }, { passive: false });
+  var drag = null;
+  canvas.addEventListener('mousedown', function (e) { drag = { x: e.clientX, t0: view.t0, t1: view.t1 }; });
+  window.addEventListener('mouseup', function () { drag = null; });
+  window.addEventListener('mousemove', function (e) {
+    if (!drag) return;
+    var rect = canvas.getBoundingClientRect();
+    var plotW = Math.max(10, rect.width - 150 - 12);
+    var dt = ((e.clientX - drag.x) / plotW) * (drag.t1 - drag.t0);
+    var span = drag.t1 - drag.t0;
+    var t0 = Math.max(0, Math.min(maxTime - span, drag.t0 - dt));
+    view.t0 = t0;
+    view.t1 = t0 + span;
+    draw();
+  });
+
+  exportBtn.addEventListener('click', function () {
+    canvas.toBlob(function (blob) {
+      if (!blob) return;
+      blob.arrayBuffer().then(function (buf) {
+        return api.export({ name: fileName.replace(/\.[^.]+$/, '') + '.png', mime: 'image/png', data: buf });
+      }).catch(function (err) {
+        api.log('warn', 'export failed: ' + (err && err.message || err));
+      });
+    }, 'image/png');
+  });
+
+  function onTheme() { draw(); }
+  if (typeof api.onTheme === 'function') api.onTheme(onTheme);
+  function onSafeArea() { draw(); }
+  if (typeof api.onSafeArea === 'function') api.onSafeArea(onSafeArea);
+  if (window.ResizeObserver) {
+    try { new ResizeObserver(function () { draw(); }).observe(canvas); } catch (e) {}
+  }
+
+  var loaded = false;
+  function loadAndRender() {
+    if (loaded) return;
+    loaded = true;
+    api.getFileInfo().then(function (info) {
+      fileName = (info && info.name) || fileName;
+      document.getElementById('title').textContent = fileName;
+      return api.readFullFile();
+    }).then(function (res) {
+      var text = '';
+      if (res && typeof res.text === 'string') text = res.text;
+      else if (res && res.data) text = new TextDecoder('utf-8').decode(res.data);
+      parseVcd(text);
+      draw();
+      api.rendered({ title: fileName + ' · ' + signals.length + ' signals' });
+    }).catch(fail);
+  }
+
+  if (api.init) {
+    loadAndRender();
+  } else if (typeof api.onInit === 'function') {
+    api.onInit(loadAndRender);
+  } else {
+    fail('Host init channel missing');
+  }
+  window.addEventListener('resize', function () { draw(); });
+})();
+</script>
+</body>
+</html>

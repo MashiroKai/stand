@@ -46,13 +46,37 @@ const CHAIN = {
 const RETIRED_KEYS = [
   'model.refreshList', 'model.refreshFailed', 'model.manualInput',
   'model.manualPlaceholder', 'model.clearChain', 'model.clearChainConfirm',
+  // 灰字状态句整排退役（作者令 2026-12-14 12:43）：子智能体卡的那句随之退场。
+  // 🔴 model.defaultBotStatus **不在**退役名单里：第二阶段作者逐字点名要它（「智能体
+  // 默认」说明行 = 「Bot 会话默认走此模型。」），它由 POINTER_KEYS 反向钉「必须在册」。
+  'model.defaultSubagentStatus',
   // switch 批 2026-11-21：整句模式注记退役（类别名从句子中间挪到胶囊行，句子由
   // model.divergedNoteLead / model.followsBotDefault 作引导语，当前态走 model.modeState*）。
   'settings.modelModeUnifiedNote',
+  // 作者 2026-12-14 10:27 令：标题改「模型配置」+ 去「N 类会话模型」计数行——
+  // modelsSummary 与零消费死键 modelChainTitle 连根拔除。
+  'settings.modelsSummary', 'settings.modelChainTitle',
+  // 作者报告 2026-12-14（清残留批）：上述「说明一行 / 规则节标题」的键与 switch 档整列
+  // 当时仍留册，实际零消费——本批连根拔除，故由「在册」断言改为「退役」断言。
+  'settings.modelChainSectionHint', 'settings.modelRulesTitle', 'settings.modelRulesHint',
+  'model.modeSeparateHint', 'model.modeStateUnified', 'model.modeStateSeparate',
+  // 简化批（作者令 2026-12-14 19:02「模型配置全部简化，只保留智能体默认 / 小LLM / 生图」）：
+  // 子智能体行与 Temp 行移出本节、分叉注记整块删除 ⇒ 分叉注记引导语与「全局子智能体默认」
+  // 四键（defaultSubagent / Status / Follow / Info）引用计数归零，本批连根拔除：
+  // 由「在册」断言改「退役」断言，兼作防复活钉（谁再把它们写回字典，这里先红）。
+  'model.divergedNoteLead', 'model.defaultSubagent', 'model.defaultSubagentStatus',
+  'model.defaultSubagentFollow', 'model.defaultSubagentInfo',
 ];
-/** switch 批新增的四个键（两侧必须对称在册）。 */
-const MODE_KEYS = ['model.modeSeparateHint', 'model.modeStateUnified', 'model.modeStateSeparate', 'model.divergedNoteLead'];
-const TITLES = { 'zh-CN': '模型（按会话类别）', en: 'Model (per session class)' };
+/** 简化批新增/保留的键（两侧必须对称在册）：指引行 + 两个控件小字标签 + 说明行。 */
+const POINTER_KEYS = [
+  'model.subagentMovedHint', 'model.fieldModel', 'model.fieldThinking', 'model.defaultBotStatus',
+];
+const TITLES = { 'zh-CN': '模型配置', en: 'Models' };
+/** 控件小字标签（模型 / 思考强度）两语对照。 */
+const FIELD_LABELS = {
+  'zh-CN': { model: '模型', thinking: '思考强度' },
+  en: { model: 'Model', thinking: 'Thinking' },
+};
 
 /* ─────────────── 静态服务（真 web/ 树） ─────────────── */
 const MIME = {
@@ -199,28 +223,29 @@ async function openSettings(page, { mobile }) {
   await sleep(350);
   if (mobile) {
     const clearance = await page.evaluate(() => {
-      const cardTitle = document.querySelector('#model-chain-section > .set-card-title');
+      // 作者 2026-12-14 10:27 令后卡上无顶标题——可见性判据 = 折叠入口行（标题承载行）。
+      const entry = document.querySelector('#model-chain-section [data-settings-disclosure="models"]');
       const disclosure = document.querySelector('#model-chain-disclosure');
-      if (!cardTitle || !disclosure) return null;
-      const cardRect = cardTitle.getBoundingClientRect();
+      if (!entry || !disclosure) return null;
+      const cardRect = entry.getBoundingClientRect();
       return { cardTitleTop: cardRect.top, disclosureTop: disclosure.getBoundingClientRect().top };
     });
-    ok('mobile/clearance', '模型卡标题在视口内可见',
+    ok('mobile/clearance', '模型卡入口行在视口内可见',
       !!clearance && clearance.cardTitleTop >= 0, JSON.stringify(clearance));
   }
 }
 
-/* ─────────────── 三类会话模型行（3-model-defaults 批 2026-12-10 起无档位开关） ─────────────── */
+/* ─────────────── 三类（简化批后 = 智能体默认 / 小LLM / 生图） ─────────────── */
 /**
- * 设置页「模型（按会话类别）」节自 fe114a90d（2026-12-10）起**恒显三类**默认模型行
- * （Bot 默认模型 / 子智能体 / 小 LLM），不再有 unified/separate 档位开关与规则编辑器
- * 嵌入（规则面板另有 `tests/model-rules-panel.test.mjs` 覆盖）。本 helper 只等三类行
- * 全部铺出，替代已退役的 ensureSeparate。
+ * 设置页「模型配置」节简化批（作者令 2026-12-14 19:02「全部简化，只保留三类：智能体
+ * 默认，小LLM，生图」）后的在册控件：智能体默认卡（`bot-default` 槽，单卡 + 模型/思考
+ * 强度两格）+ 小 LLM 行（`small-llm` 槽）+ 生图分组。子智能体 / Temp 行已移出本节
+ * （子智能体按 Bot 在资料页调、Temp 走会话胶囊），故 helper 只等这三样铺出。
  */
 async function waitRows(page) {
   await page.waitForSelector('#model-role-select-bot-default', { state: 'visible', timeout: 15000 });
-  await page.waitForSelector('#model-role-select-subagent', { state: 'visible', timeout: 15000 });
-  await page.waitForSelector('#small-llm-settings-row select', { state: 'visible', timeout: 15000 });
+  await page.waitForSelector('#small-llm-select', { state: 'visible', timeout: 15000 });
+  await page.waitForSelector('#model-subagent-pointer', { state: 'visible', timeout: 15000 });
 }
 
 /* ─────────────── 单腿：断言 + 实拍 ─────────────── */
@@ -236,8 +261,8 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     await page.locator('#small-llm-settings-row').screenshot({ path: join(SHOTS_DIR, `small-llm-row-${mobile ? 'mobile' : 'desktop'}.png`) });
   }
 
-  // ① 三类默认模型行恒在册（3-model-defaults 批 2026-12-10 起无档位开关、无折叠披露、
-  //    无置灰跟随态：每类一行、各自一个单模型选择器，Bot 默认模型行是唯一的「必选」行）。
+  // ① 简化批后本节只剩三类（智能体默认 / 小LLM / 生图）：智能体默认是唯一的会话类别卡
+  //    （单卡 + 模型/思考强度两格），另加小 LLM 行与生图分组；子智能体 / Temp 行不再在册。
   await waitRows(page);
   ok(tag, '退役档位控件零残留（模式单选组 / 当前态文字 / 折叠披露体）', await page.evaluate(() =>
     document.querySelectorAll('#model-chain-modes, #model-chain-mode-state, #model-chain-config').length === 0));
@@ -250,14 +275,25 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
       small: document.querySelectorAll('#small-llm-settings-row select.mp-add-select.mp-settings-role-model').length,
       notes: document.querySelectorAll('#model-chain-diverged-note, #model-chain-follow-note').length,
       greyed: document.querySelectorAll('.mp-role-follow, .mp-follow-readout').length,
+      pointer: document.querySelectorAll('#model-subagent-pointer').length,
+      fieldLabels: [...body.querySelectorAll('.cfg-label')].map((el) => el.textContent.trim()),
+      // 组内「尚未配置提供方」空提示（14:09 令）仍须零渲染；说明行 / 指引行是 .mp-note，
+      // 属作者点名要留的两句，不能拿 .mp-note 当「灰字残留」判据。
+      groupEmpty: body.querySelectorAll('.mp-group-empty').length,
     };
   });
-  ok(tag, '① 三类行恒在册且各带单模型选择器（Bot 默认模型 / 子智能体 / 小 LLM）',
-    rowsState.roles.join(',') === 'bot-default,subagent' &&
-    rowsState.selects.join(',') === 'bot-default:SELECT,subagent:SELECT' &&
+  ok(tag, '① 只剩智能体默认一张会话类别卡 + 小LLM 行（子智能体 / Temp 行已移出本节）',
+    rowsState.roles.join(',') === 'bot-default' &&
+    rowsState.selects.join(',') === 'bot-default:SELECT' &&
     rowsState.small === 1, JSON.stringify(rowsState));
-  ok(tag, '① 零置灰跟随卡残留（跟随态由选择器的空值选项表达）',
-    rowsState.greyed === 0 && rowsState.notes === 0, JSON.stringify(rowsState));
+  ok(tag, '① 零置灰跟随卡 / 零分叉注记残留（指引行在册说明子智能体去向）',
+    rowsState.greyed === 0 && rowsState.notes === 0 && rowsState.pointer === 1, JSON.stringify(rowsState));
+  // 组内「尚未配置提供方」空提示随 14:09 令整排退役（与 12:43 灰字批同一口径）。
+  ok(tag, '组内空提示零渲染（.mp-group-empty = 0）', rowsState.groupEmpty === 0, `groupEmpty=${rowsState.groupEmpty}`);
+  ok(tag, '① 三个下拉各有小字标签、成对处才配思考强度（模型 ×3 / 思考强度 ×2，作者令 2026-12-14 20:55）',
+    rowsState.fieldLabels.filter((x) => x === FIELD_LABELS[locale].model).length === 3 &&
+    rowsState.fieldLabels.filter((x) => x === FIELD_LABELS[locale].thinking).length === 2,
+    JSON.stringify(rowsState.fieldLabels));
 
   const small = page.locator('#small-llm-settings-row');
   // 修前这里钉的是 `#small-llm-settings-row .set-row` ——两模式批（2026-11-18）之后
@@ -269,32 +305,35 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     await small.evaluate((el) => el.classList.contains('mp-settings-role-panel') &&
       el.querySelectorAll('.mp-role-name').length === 1 &&
       el.querySelectorAll('select.mp-add-select.mp-settings-role-model').length === 1));
-  const smallSelect = small.locator('select');
-  // 空值选项 = 「未配置（回退 Bot 默认模型）」（三类收敛批 2026-12-11：回退目标从
-  // 「主模型」改名为「Bot 默认模型」，文案随叫法统一）。
-  ok(tag, '小模型空值选项 = 未配置（回退 Bot 默认模型）',
+  const smallSelect = small.locator('select.mp-settings-role-model');
+  // 阶段 2 批起行内成对了思考下拉（.mp-settings-role-thinking）——裸 locator('select')
+  // 会 strict 冲突两元素，必须钉模型选择器类。
+  // 空值选项 = 「跟随智能体默认」（作者令 2026-12-14 12:11 未配置句统一：三处未配置态
+  // 同句，单源 model.followsBotDefault；简化批把这个槽名从「Bot 默认模型」改称
+  // 「智能体默认」，同一句话随叫法同步）。
+  ok(tag, '小模型空值选项 = 跟随智能体默认',
     (await smallSelect.locator('option').first().textContent()).includes(
-      locale === 'zh-CN' ? '未配置（回退 Bot 默认模型）' : 'Not configured (falls back to Bot default model)'));
+      locale === 'zh-CN' ? '跟随智能体默认' : 'Follows the agent default'));
   await smallSelect.selectOption('kimi/kimi-for-coding');
   await page.waitForFunction(() => document.querySelector('#small-llm-settings-row select')?.value === 'kimi/kimi-for-coding');
   ok(tag, '小模型选择写入独立槽', sim.puts.some(p => p.role === 'small-llm' && p.model?.preferred === 'kimi/kimi-for-coding'));
-  await page.locator('#small-llm-settings-row select').selectOption('');
+  await page.locator('#small-llm-settings-row select.mp-settings-role-model').selectOption('');
   await page.waitForFunction(() => document.querySelector('#small-llm-settings-row select')?.value === '');
   ok(tag, '清除小模型配置', sim.puts.some(p => p.role === 'small-llm' && p.model === null));
   sim.puts.length = 0;
-  // ③ 标题
-  const title = (await page.locator('#model-chain-section > .set-card-title').textContent() || '').trim();
-  const disclosureTitle = (await page.locator('#model-chain-section [data-settings-disclosure="models"]').textContent() || '').trim();
-  const summary = await page.locator('#model-chain-section [data-settings-disclosure="models"]').textContent();
-  ok(tag, '③ 标题 = 模型（按会话类别） / Model (per session class)', title === TITLES[locale] && disclosureTitle.startsWith(locale === 'zh-CN' ? '3 类会话模型' : '3 session classes'), `title="${title}" disclosure="${disclosureTitle}"`);
-  ok(tag, '④ 摘要显示可配置会话类别数量', (summary || '').includes('3'), `summary="${summary}"`);
+  // ③ 标题（作者 2026-12-14 10:27 令：卡上无顶标题（同栏目名不重复），折叠入口行
+  // 本身承载「模型配置 / Models」标题 + 展开箭头，零计数小字）。
+  const cardTitle = await page.locator('#model-chain-section > .set-card-title').count();
+  const disclosureTitle = (await page.locator('#model-chain-section [data-settings-disclosure="models"] .set-disclosure-label').textContent() || '').trim();
+  ok(tag, '③ 卡上无重复顶标题 + 入口行 = 模型配置 / Models', cardTitle === 0 && disclosureTitle === TITLES[locale], `cardTitles=${cardTitle} entry="${disclosureTitle}"`);
 
   // ④ 说明一行内：高度 = 单行行高，且横向不溢出（无 ellipsis 截断）
   //    3-model-defaults 批（fe114a90d）起披露体内只剩 `#model-chain-section-body`，
-  //    原「说明一行」的 `.set-row-hint` 行随该批退役（文案键 settings.modelChainSectionHint
-  //    仍在册，见下方 i18n 断言）；本节只保留标题/摘要与逐行控件断言。
+  //    原「说明一行」的 `.set-row-hint` 行随该批退役；其文案键 settings.modelChainSectionHint
+  //    当时留册（本文件旧断言把它当「在册」钉子），2026-12-14 清残留批已连根拔除 →
+  //    现由 RETIRED_KEYS 断言它在两侧都不存在。本节只保留标题/摘要与逐行控件断言。
 
-  // 两类角色各有独立有效值与选择器，不显示后备链编辑器。
+  // 唯一会话类别卡：自带单模型选择器（无回退链编辑器）、44px 触控高度、横向不溢出。
   const roles = await page.evaluate(() => [...document.querySelectorAll('#model-chain-section-body [data-role]')].map((row) => ({
     role: row.dataset.role,
     label: row.querySelector('label')?.textContent.trim(),
@@ -304,29 +343,26 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     height: row.querySelector('select')?.getBoundingClientRect().height || 0,
     overflow: row.scrollWidth > row.clientWidth,
   })));
-  ok(tag, '两类角色独立行齐全', roles.length === 2 && roles.map((r) => r.role).join(',') === 'bot-default,subagent', JSON.stringify(roles));
-  ok(tag, '两类角色均有单模型选择器、继承状态和44px触控高度', roles.every((r) => r.select === 'SELECT' && r.options >= 2 && r.height >= 44 && !r.overflow), JSON.stringify(roles));
+  ok(tag, '智能体默认卡独立在位（简化批后本节唯一会话类别卡）',
+    roles.length === 1 && roles.map((r) => r.role).join(',') === 'bot-default', JSON.stringify(roles));
+  ok(tag, '智能体默认卡有单模型选择器、44px 触控高度、无横向溢出',
+    roles.every((r) => r.select === 'SELECT' && r.options >= 2 && r.height >= 44 && !r.overflow), JSON.stringify(roles));
 
   // i18n 双语键：新文案在册、旧键连根拔除、两字典同长
-  const dict = await page.evaluate(async ({ retired, modeKeys }) => {
+  const dict = await page.evaluate(async ({ retired, pointerKeys }) => {
     const zh = (await import('/js/locales/zh-CN.js')).default;
     const en = (await import('/js/locales/en.js')).default;
     return {
-      zhTitle: zh['settings.modelChainTitle'], enTitle: en['settings.modelChainTitle'],
-      zhHint: zh['settings.modelChainSectionHint'], enHint: en['settings.modelChainSectionHint'],
-      zhSummary: zh['settings.modelsSummary'], enSummary: en['settings.modelsSummary'],
+      zhTitle: zh['settings.modelChainDisclosureTitle'], enTitle: en['settings.modelChainDisclosureTitle'],
       zhLeak: retired.filter((k) => k in zh), enLeak: retired.filter((k) => k in en),
-      zhMode: modeKeys.filter((k) => !zh[k]), enMode: modeKeys.filter((k) => !en[k]),
+      zhMissing: pointerKeys.filter((k) => !zh[k]), enMissing: pointerKeys.filter((k) => !en[k]),
       zhCount: Object.keys(zh).length, enCount: Object.keys(en).length,
     };
-  }, { retired: RETIRED_KEYS, modeKeys: MODE_KEYS });
-  ok(tag, 'i18n 双语标题齐', dict.zhTitle === TITLES['zh-CN'] && dict.enTitle === TITLES.en,
+  }, { retired: RETIRED_KEYS, pointerKeys: POINTER_KEYS });
+  ok(tag, 'i18n 双语标题齐（模型配置 / Models）', dict.zhTitle === TITLES['zh-CN'] && dict.enTitle === TITLES.en,
     `zh="${dict.zhTitle}" en="${dict.enTitle}"`);
-  ok(tag, '渐进披露摘要双语键齐', dict.zhSummary === '{n} 类会话模型' && dict.enSummary === '{n} session classes',
-    `zh="${dict.zhSummary}" en="${dict.enSummary}"`);
-  ok(tag, 'i18n 双语说明齐', !!dict.zhHint && !!dict.enHint, `zh="${dict.zhHint}" en="${dict.enHint}"`);
-  ok(tag, 'i18n 开关档四键双语对称在册', dict.zhMode.length === 0 && dict.enMode.length === 0,
-    JSON.stringify({ zh: dict.zhMode, en: dict.enMode }));
+  ok(tag, 'i18n 简化批新键双语对称在册（指引行 + 模型 / 思考强度）', dict.zhMissing.length === 0 && dict.enMissing.length === 0,
+    JSON.stringify({ zh: dict.zhMissing, en: dict.enMissing }));
   ok(tag, 'i18n 退役键零残留（zh/en 双向）', dict.zhLeak.length === 0 && dict.enLeak.length === 0,
     JSON.stringify({ zhLeak: dict.zhLeak, enLeak: dict.enLeak }));
   // 当前基线的字典总数差为 4（三类收敛批 2026-12-11 新增 usage.* 类别键后重钉；
@@ -334,8 +370,8 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
   ok(tag, 'i18n 字典差值 = 当前基线 4', dict.zhCount - dict.enCount === 4,
     `zh=${dict.zhCount} en=${dict.enCount} Δ=${dict.zhCount - dict.enCount}`);
 
-  // 实拍：两类角色各自独立在位，截图确认同屏可见。
-  const roleKeys = ['bot-default', 'subagent'];
+  // 实拍：智能体默认卡 + 小LLM 行 + 指引行同屏可见（简化批后的本节全貌）。
+  const roleKeys = ['bot-default'];
   for (const role of roleKeys) {
     const row = page.locator(`#model-chain-section-body [data-role="${role}"]`);
     await row.scrollIntoViewIfNeeded();
@@ -344,7 +380,7 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
   }
   const shot = join(SHOTS_DIR, `chain-${engineName}-${mobile ? 'mobile' : 'desktop'}-${theme}${locale === 'en' ? '-en' : ''}.png`);
   await page.locator('#model-chain-section').screenshot({ path: shot });
-  ok(tag, '五类别视图截图落盘', true, `${SHOTS_DIR}/role-<role>-${engineName}-${mobile ? 'mobile' : 'desktop'}-${theme}.png`);
+  ok(tag, '简化后本节全貌截图落盘', true, `${SHOTS_DIR}/role-<role>-${engineName}-${mobile ? 'mobile' : 'desktop'}-${theme}.png`);
 
   // 零 console error
   const NOISE = /favicon|net::ERR|WebSocket|404|ResizeObserver loop/i;
@@ -366,7 +402,7 @@ async function functionalLeg(browser) {
 
   // Failed writes must restore the server value in the live select control.
   for (const role of ['bot-default', 'small-llm']) {
-    const selector = role === 'small-llm' ? '#small-llm-settings-row select' : '#model-role-select-bot-default';
+    const selector = role === 'small-llm' ? '#small-llm-settings-row select.mp-settings-role-model' : '#model-role-select-bot-default';
     sim.failRole = role;
     const write = page.waitForResponse((response) => response.request().method() === 'PUT' &&
       new URL(response.url()).pathname.endsWith(`/agents/${role}/model`));
@@ -384,22 +420,25 @@ async function functionalLeg(browser) {
   }
   sim.puts.length = 0;
   errors.length = 0; // The two injected HTTP 500 responses are intentional.
-  // Each category writes through its existing role endpoint and reads back independently.
-  for (const role of ['bot-default', 'subagent']) {
-    const select = page.locator(`#model-role-select-${role}`);
+  // Each category writes through its existing role endpoint and reads back independently
+  // （简化批后本节只剩 bot-default 会话槽 + small-llm 行；subagent / temp 槽的写入面已移出）。
+  for (const role of ['bot-default', 'small-llm']) {
+    const select = role === 'small-llm' ? page.locator('#small-llm-select') : page.locator(`#model-role-select-${role}`);
     const saved = page.waitForResponse((response) => response.request().method() === 'PUT' &&
       new URL(response.url()).pathname.endsWith(`/agents/${encodeURIComponent(role)}/model`));
     await select.selectOption('kimi/kimi-for-coding');
-    await page.locator('#delete-confirm').waitFor({ state: 'visible', timeout: 5000 });
-    await page.locator('#delete-confirm').click();
+    if (role === 'bot-default') {
+      await page.locator('#delete-confirm').waitFor({ state: 'visible', timeout: 5000 });
+      await page.locator('#delete-confirm').click();
+    }
     await saved;
     await page.waitForResponse((response) => response.request().method() === 'GET' &&
       new URL(response.url()).pathname.endsWith(`/agents/${encodeURIComponent(role)}/model`));
   }
   ok(tag, '两类逐一选择、PUT并读回对应槽链', sim.puts.length === 2 &&
-    sim.puts.every((put, i) => put.role === ['bot-default', 'subagent'][i] &&
+    sim.puts.every((put, i) => put.role === ['bot-default', 'small-llm'][i] &&
       JSON.stringify(put.model) === JSON.stringify({ preferred: 'kimi/kimi-for-coding', fallbacks: [] })) &&
-    Object.values(sim.chains).every((chain) => chain?.preferred === 'kimi/kimi-for-coding'), JSON.stringify(sim.puts));
+    ['bot-default', 'small-llm'].every((role) => sim.chains[role]?.preferred === 'kimi/kimi-for-coding'), JSON.stringify(sim.puts));
 
   // /model 面板同源面同样零退役控件（同一 buildDefaultSlotChainFace）
   await page.evaluate(async () => {

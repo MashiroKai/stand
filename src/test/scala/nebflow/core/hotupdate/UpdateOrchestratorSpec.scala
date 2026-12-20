@@ -5,7 +5,7 @@ import cats.syntax.all.*
 import munit.CatsEffectSuite
 import nebflow.agent.{AgentLibrary, SharedResources}
 import nebflow.core.hotrestart.{HotRestart, HotRestartIntent, RestartMode, SuccessorGate}
-import nebflow.core.project.{FlowMapStore, NodeDef, NodeLifecycle, ProjectDef, ProjectRuntime, ProjectRuntimeRegistry}
+import nebflow.core.project.{ProjectDef, ProjectRuntime, ProjectRuntimeRegistry}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.{LlmInterface, ModelCandidate}
 import nebflow.shared.{LlmHandle, PathUtil, ThinkingConfig}
@@ -41,6 +41,46 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
   os.remove.all(tempRoot)
   os.makeDir.all(tempRoot / "sessions")
 
+  /**
+   * 跨 suite 隔离基线（2026-12-18 全量实证）：`BgTaskRegistry` 是进程全局账本，热重启
+   * F5 空闲判定读 `restartBlockers`（全表）；别的 suite 若漏注销等待型任务，本 spec 的
+   * WaitIdle 就永远非空、轮询满 300s 超时（单跑 15/15 全绿）。测试按 suite 串行
+   * （build.sbt `Test / parallelExecution := false`），故每例开工前把已在册的「别家」
+   * 任务暂存并移出（建立基线），例后原样复原——本 spec 不依赖他人残留，也不破坏别家账本。
+   */
+  private var baselineTasks: List[nebflow.core.tools.BgTaskRegistry.ActiveTask] = Nil
+
+  private def parkForeignBgTasks(): Unit =
+    baselineTasks = nebflow.core.tools.BgTaskRegistry.restartBlockers
+      .unsafeRunSync()(using cats.effect.unsafe.implicits.global)
+    baselineTasks.foreach(t =>
+      nebflow.core.tools.BgTaskRegistry
+        .unregister(t.jobId)
+        .unsafeRunSync()(using cats.effect.unsafe.implicits.global)
+    )
+
+  private def restoreForeignBgTasks(): Unit =
+    baselineTasks.foreach { t =>
+      nebflow.core.tools.BgTaskRegistry
+        .register(
+          jobId = t.jobId,
+          sessionId = t.sessionId,
+          description = t.description,
+          kind = t.kind,
+          rootSessionId = t.rootSessionId,
+          persistent = t.persistent,
+          origin = t.origin,
+          originLabel = t.originLabel,
+          deviceName = t.deviceName,
+          outputPath = t.outputPath,
+          ownerMode = t.ownerMode,
+          ownerName = t.ownerName,
+          startedAtMs = t.startedAtMs
+        )
+        .unsafeRunSync()(using cats.effect.unsafe.implicits.global)
+    }
+    baselineTasks = Nil
+
   override def afterAll(): Unit =
     PathUtil.setDataRoot(originalRoot)
 
@@ -53,6 +93,7 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
 
   override def beforeEach(context: munit.BeforeEach): Unit =
     testStartedAtMs = System.currentTimeMillis()
+    parkForeignBgTasks()
     HotRestart.resetForTest.unsafeRunSync()(using cats.effect.unsafe.implicits.global)
     ProjectRuntimeRegistry.clear.unsafeRunSync()(using cats.effect.unsafe.implicits.global)
     os.remove.all(tempRoot / "restart")
@@ -63,6 +104,7 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
     ProjectRuntimeRegistry.clear.unsafeRunSync()(using cats.effect.unsafe.implicits.global)
     LlmInterface.cancelAllInflight().unsafeRunSync()(using cats.effect.unsafe.implicits.global)
     os.remove.all(tempRoot / "subagent-tasks")
+    restoreForeignBgTasks()
 
   // ── 基建（与 HotRestartSpec 同款；本 spec 只用得到 quiesce/排空/派生面）──
 
@@ -262,8 +304,9 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
       intent <- SuccessorGate.readIntent(intentFile)
       _ = assertEquals(
         intent.map(_.triggerSource),
-        Some("update:settings"),
-        "restart phase must delegate to the existing orchestrator with the update source"
+        Some("update:" + settingsReq().effectiveKey),
+        "restart phase must delegate to the existing orchestrator with the update source " +
+          "(graceful-restart-resume B1: the door carries Intent.Update(runId = the run key))"
       )
       _ = assertEquals(intent.map(_.phase), Some("spawned"))
       // 后继门口回执 → 四档健康自检 → 优雅让渡 ⇒ 编排器此时才收「已完成」
@@ -510,38 +553,20 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
 
   // ── ⑤ 排空 = 中止（无强制档）────────────────────────────────────────
 
-  test("⑤ drain never forces: RejectIfBusy on in-flight work → Left, and no node status is flipped (no forced tier)") {
-    val ws = tempRoot / "ws-force"
+  test(
+    "⑤ drain never forces: RejectIfBusy on in-flight subtask → Left, and the running entry stays untouched (no forced tier)"
+  ) {
+    val tasksDir = tempRoot / "subagent-tasks"
+    val taskJson =
+      """[{"taskId":"task-1","parentSessionId":"parent-1","agentName":"a","prompt":"p","description":"d",
+         "status":"running","retryCount":0,"spawnedAt":1,"completedAt":null,"lastError":null,"source":"delegate"}]"""
     for
       shutdownD <- Deferred[IO, Unit]
       res <- mkResources(shutdownD)
-      _ <- IO(os.makeDir.all(ws))
-      store <- FlowMapStore.open("hot-update-force", ws.toString)
-      _ <- store.mutate { s =>
-        s.copy(nodes =
-          s.nodes.updated(
-            "n-run",
-            NodeDef(id = "n-run", name = "runner", agent = "x", createdAt = System.currentTimeMillis())
-              .copy(status = NodeLifecycle.Running)
-          )
-        )
-      }
-      rt = ProjectRuntime(
-        ProjectDef(
-          name = "hot-update-force",
-          workspace = ws.toString,
-          agentFile = (ws / "AGENTS.md").toString,
-          createdAt = System.currentTimeMillis()
-        ),
-        store,
-        null,
-        null,
-        null,
-        None
-      )
-      _ <- ProjectRuntimeRegistry.register(rt)
+      _ <- IO(os.makeDir.all(tasksDir))
+      _ <- IO(os.write.over(tasksDir / "parent-1.json", taskJson.replaceAll("\\n\\s*", "")))
       hr = new HotRestart(res, res, res.sessionStore, res.gatewayShutdown, 8080, "0.0.0.0", noopBroadcast, tinyTiming)
-      // 忙（F1：一个 Running 节点）⇒ 排队模式也拒绝，且**绝无**强制档可走
+      // 忙（F2：一个 running subtask 文件）⇒ 排队模式也拒绝，且**绝无**强制档可走
       drainResult <- hr.drainForUpdate(RestartMode.RejectIfBusy)
       _ = assert(drainResult.isLeft, s"busy must never be forced: $drainResult")
       _ = assert(
@@ -550,13 +575,8 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
           case _ => false,
         s"busy must surface as the typed Busy failure (no force tier): $drainResult"
       )
-      after <- store.snapshot
-      _ = assertEquals(
-        after.nodes("n-run").status,
-        NodeLifecycle.Running,
-        "a refused drain must not flip any node status (no forced tier, no failure write)"
-      )
-      _ = assertEquals(after.nodes("n-run").bgWait, None, "no side effects on the node")
+      after <- IO(os.read(tasksDir / "parent-1.json"))
+      _ = assert(after.contains("\"status\":\"running\""), "a refused drain must not touch running work")
       draining <- HotRestart.isDraining
       _ = assertEquals(draining, false, "a refused drain must not close admission either")
       // 忙 ⇒ 中止语义：编排器侧同样走 Aborted（而非强制）
@@ -567,11 +587,10 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
       _ <- awaitAbortFrame(frames)
       phases <- frames.progressPhases.get
       _ = assertEquals(phases, List("checking", "preparing", "freezing", "aborted"), phases.toString)
-      stillRunning <- store.snapshot
-      _ = assertEquals(
-        stillRunning.nodes("n-run").status,
-        NodeLifecycle.Running,
-        "the aborted update path must leave running work untouched (graceful-interrupt hook owns flips, not this path)"
+      stillRunning <- IO(os.read(tasksDir / "parent-1.json"))
+      _ = assert(
+        stillRunning.contains("\"status\":\"running\""),
+        "aborted update path must leave running work untouched"
       )
     yield ()
     end for
@@ -592,7 +611,9 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
       )
       _ = assertEquals(
         UpdateRequest(source = UpdateSource.Settings, confirm = true).mode,
-        RestartMode.WaitIdle(300_000L)
+        RestartMode.RestartNow,
+        "graceful-restart-resume B1: the update request default mode is derived from Intent.Update " +
+          "(restart now; no caller-supplied wait duration)"
       )
     yield ()
   }
@@ -615,7 +636,17 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
             "restart-refused",
             "health-check-failed",
             "orchestrator-unavailable",
-            "unexpected-error"
+            "unexpected-error",
+            // B1（更新入口统一）新增的 9 个冻结字面：准备相位的闸/取件/校验/待确认语义
+            "already-up-to-date",
+            "no-prepared-update",
+            "manifest-unavailable",
+            "manifest-incomplete",
+            "min-engine-too-low",
+            "artifact-download-failed",
+            "artifact-verify-failed",
+            "msi-install-unsupported",
+            "update-in-flight"
           )
         )
         // source 枚举字面 = 契约词表（设置页｜设备列表｜中继｜官网｜命令行｜心跳补推）
@@ -776,6 +807,9 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
               "percent",
               "phase",
               "progress",
+              "readyAt",
+              "readyLater",
+              "readyVersion",
               "reason",
               "source",
               "speedBps",

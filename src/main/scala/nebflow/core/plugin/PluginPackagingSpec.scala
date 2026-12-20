@@ -17,7 +17,12 @@ package nebflow.core.plugin
  */
 object PluginPackagingSpec:
 
-  /** 包根已知五件（§10 正字清单；未知条目宽容告警，不拒载）。 */
-  val KnownRootEntries: Set[String] = Set("plugin.json", "mcp.json", "skills", "org.nebflow", "Plugin.md")
+  /**
+   * 包根已知条目（§10 正字清单；未知条目宽容告警，不拒载）。
+   * `viewers/` 为 M1（插件系统 SPEC §3.7 / §11 M1a）新增的可选目录：Canvas
+   * viewer 插件入口 HTML 与随包资产（自包含，经 /api/plugin-assets 伺服）。
+   */
+  val KnownRootEntries: Set[String] =
+    Set("plugin.json", "mcp.json", "skills", "org.nebflow", "Plugin.md", "viewers")
 
 end PluginPackagingSpec

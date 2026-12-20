@@ -20,17 +20,18 @@ test('AskUser 转入组使用独立命名键，旧 grpDecision 键已退役', ()
   }
 });
 
-test('分组渲染把 decision 判据映到转入组键，计划组键与之分开', () => {
-  assert.match(sched, /\['todo\.grpAskConverted', visible\.filter\(\(r\) => todoGroupOf\(r\) === 'decision'\)\]/);
-  assert.match(sched, /\['todo\.grpPlan', visible\.filter\(\(r\) => todoGroupOf\(r\) === 'plan'\)\]/);
-  assert.doesNotMatch(sched, /todo\.grpDecision/);
+test('旧待办分组渲染已随 legacy todo 退役（问句转入面不再混入待办）', () => {
+  // s4 批（2026-12-11，c21ec9316）整批退役旧调度器/待办面：todoGroupOf / 旧待办分组渲染
+  // 与 scheduled-task.js 的待办宿主一起删除，现 scheduled-task.js 只是 EventTask 面板壳。
+  // 本组断言由「旧分组映射」改为「退役面不得回潮」：问句转入不再有待办分组入口。
+  assert.doesNotMatch(sched, /todoGroupOf|todo\.grpAskConverted|todo\.grpPlan|todo\.grpDecision/);
+  assert.match(sched, /mountAutoTaskPanel/);
 });
 
-test('decision 组只收 ask- 镜像行（即时裁定），建议/计划待办不得落入', () => {
-  assert.match(sched, /if \(askRequestIdOf\(r\)\) return 'decision';/);
-  // 计划组判据不得吞 ask 镜像：plan 只在 decision / approval 之后兜底
-  const fn = sched.slice(sched.indexOf('function todoGroupOf'), sched.indexOf('function todoGroupOf') + 400);
-  assert.ok(fn.indexOf("return 'decision'") < fn.indexOf("return 'plan'"));
+test('旧 ask- 镜像行判据已退役：todoStore 只剩 EventTask 状态仓', () => {
+  assert.doesNotMatch(sched, /askRequestIdOf|return 'decision'|return 'plan'/);
+  assert.doesNotMatch(store, /askRequestIdOf|grpAskConverted/);
+  assert.match(store, /listEventTasks/);
 });
 
 test('转入组与计划组的中文文案不同形（分离可见）', () => {
@@ -42,13 +43,13 @@ test('转入组与计划组的中文文案不同形（分离可见）', () => {
 const store = read('src/main/resources/web/js/todoStore.js');
 const prompt = read('src/main/scala/nebflow/prompts/PromptCatalog.scala');
 
-test('计数口径单点：转入的问句条目不进任何角标计数（作者 11-18 裁定）', () => {
-  assert.match(store, /function countable\(list\) \{\s*return surfaced\(list\)\.filter\(\(it\) => it\.source !== 'ask'\);/);
-  for (const fn of ['openCount', 'overdueCount', 'dueTodayCount', 'openCountOf']) {
-    const i = store.indexOf(`function ${fn}(`);
-    assert.ok(i >= 0, `${fn} 缺失`);
-    assert.match(store.slice(i, i + 400), /countable\(items\)/, `${fn} 未经 countable`);
+test('计数口径：转入问句不再进角标（旧 Legacy todo 计数器随退役面删除，见证符号不得回潮）', () => {
+  // 旧 countable/openCount/overdueCount/dueTodayCount/openCountOf 已随 legacy todo 面删除
+  // （c21ec9316）；scheduled-task.js 的角标只数 EventTask 运行态。
+  for (const sym of ['function countable(', 'function openCount(', 'function overdueCount(', 'function dueTodayCount(', 'function openCountOf(']) {
+    assert.equal(store.includes(sym), false, `旧待办计数器 ${sym} 不得回潮`);
   }
+  assert.match(sched, /todoStore\.eventTasks\(\)\.filter\(\(t\) => t\.status === 'running'\)/);
 });
 
 test('提示词不再一句话把待办与提问混为一谈，且写明待裁定优先 AskUser', () => {

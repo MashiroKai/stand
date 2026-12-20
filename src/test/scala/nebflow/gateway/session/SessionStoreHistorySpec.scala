@@ -371,22 +371,21 @@ class SessionStoreHistorySpec extends CatsEffectSuite:
         _ <- (1 to 2400).toList.traverse_(i => store.appendUiMessages(sid, List(userMsg(i))))
         _ <- store.flushPendingUiWrites
         (page, total, offset, _) <- store.getHistoryPage(sid, limit = 50, beforeIndex = None)
+        (windowMsgs, windowTotal) <- store.getUiMessages(sid, 0, 5000)
       yield
-        // Cap is 1600 (SessionStore.MaxStoredUiMessages): the search-coverage
-        // batch (commit 30ce1e108, author complaint "search does not cover all
-        // content") raised the default from 800 to 1600 and added the
-        // -Dnebflow.session.maxStoredUiMessages escape hatch, because the FTS
-        // index and the history replay read only from .ui.json — the trim was
-        // the second "search doesn't find old messages" mechanism. The strict
-        // equality is the regression guard for the duplication bug class: a
-        // dirty-drain double-write (cached + persisted copies both surviving)
-        // would land at exactly 2x the cap, never at the cap.
-        assertEquals(total, 1600, "Retained message count must equal the cap exactly (not 2x — no double-write)")
+        // 裁定 ⑥（#5317 B2）：保留窗口仍为 1600 条（MaxStoredUiMessages），被裁出的
+        // 800 条先写入分段历史归档，getHistoryPage 的 total = archivedCount + windowLen
+        // = 800 + 1600 = 2400（全局序号，一路可翻到第 0 条）。任何重复/丢行都会被
+        // 这个精确等式（或页面内容断言）抓住。
+        assertEquals(total, 2400, "Global total = archivedCount (800) + windowLen (1600)")
         assertEquals(page.length, 50)
-        // offset = total - limit = 1550, and the newest message is #2400.
-        assertEquals(offset, 1550)
+        // offset = total - limit = 2350, and the newest message is #2400.
+        assertEquals(offset, 2350)
         assertEquals(userText(page.last), "User message 2400", "Newest message must be retained")
         assertEquals(userText(page.head), "User message 2351", "Page shows the newest 50 of the retained window")
+        // 保留窗口本身仍只留 1600 条（getUiMessages 只读活跃窗口）。
+        assertEquals(windowTotal, 1600, "Active window stays capped at MaxStoredUiMessages")
+        assertEquals(userText(windowMsgs.head), "User message 801", "Oldest retained window row is #801")
       end for
     }
   }

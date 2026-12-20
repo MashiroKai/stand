@@ -7,12 +7,12 @@ import io.circe.parser.decode
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.RelayTunnelPort
-import nebflow.core.hotrestart.RestartMode
 import nebflow.core.hotupdate.{
   UpdateAdmission,
   UpdateChannel,
-  UpdateDefaults,
+  UpdateCoordinator,
   UpdateOrchestrator,
+  UpdateReason,
   UpdateRequest,
   UpdateSource
 }
@@ -23,7 +23,7 @@ import nebflow.neblink.logto.*
 import nebflow.neblink.misc.*
 import nebflow.neblink.portal.*
 import nebflow.neblink.social.*
-import nebflow.shared.{DeviceMail, NebflowLogger, PathUtil}
+import nebflow.shared.{DeviceMail, LagScorecard, NebflowLogger, PathUtil}
 
 import java.net.URI
 import java.net.http.{HttpClient, WebSocket}
@@ -123,12 +123,20 @@ final class NeblinkRelayTunnel(
    * 并经 `sendControlFrame` 回传 `remote_update_status` 状态回执。
    * None = 未装配（spec / 降级形态），`RemoteUpdate` 显式报错不绕过。
    */
-  updateOrchestrator: Option[UpdateOrchestrator] = None
+  updateOrchestrator: Option[UpdateOrchestrator] = None,
+  /**
+   * 统一更新协调器（#4841 续令 · UPDATE-UNIFIED §3.2.1）：带 `action` 的
+   * `RemoteUpdate`（prepare / confirm / later）经本实例走协调器两段式——
+   * 下载校验停 READY / 确认安装 / 稍后；不带 action 的旧请求**不经过这里**
+   * （旧编排器路径逐字节不动）。None = 未装配（spec / 降级形态），带 action 的
+   * 请求显式报错，不回退旧路径。
+   */
+  updateCoordinator: Option[UpdateCoordinator] = None
 )(dispatcher: Dispatcher[IO])
     extends RelayTunnelPort: // 严格DAG第⑥步第二批裁定(2026-09-27,R3):原地混入 core 窄视图(isAlive,RemoteExecutor 选路读数)
   import NeblinkRelayTunnel.{AckOutcome, TunnelAuthStatus, shouldHealAuthFailure}
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.relay")
+  private val logger = NebflowLogger.forName("stand.neblink.relay")
 
   @volatile private var wsRef: Option[WebSocket] = None
   @volatile private var senderRef: Option[(WebSocket, RelayFrameSender)] = None
@@ -572,14 +580,53 @@ final class NeblinkRelayTunnel(
       // 写 `enabled = true`）后本闸立刻张开；`ensureRelayTunnel` 的 `signalWake()`
       // 还会掐断这一段空转 ⇒ 无需重启。空转形态 = **不拨号**（零升级尝试、零注册
       // 流量），与既有「未配置 server URL」分支同族的安静梯子。
-      neblinkService.activityEnabled.flatMap {
-        case false => idleWhileDisabled(attempt)
-        case true =>
-          bindingTerminal.flatMap {
-            case true => probeWhileTerminal(attempt)
-            case false => connectConfigured(attempt, skipBackoffOnce)
+      // 设备身份冲突闸（#5401 ①，2026-12-19 批）：relay 建连前的最后一道自动外发腿闸。
+      // 复制来的生产身份 / 同机另一活实例持有同一 deviceId ⇒ 不拨号（零升级尝试、零注册
+      // 流量），与「未启用 / 未配置」同族的安静梯子；默认根恒放行。
+      identityConflictGate().flatMap {
+        case Some(reason) => idleWhileIdentityConflict(attempt, reason)
+        case None =>
+          neblinkService.activityEnabled.flatMap {
+            case false => idleWhileDisabled(attempt)
+            case true =>
+              bindingTerminal.flatMap {
+                case true => probeWhileTerminal(attempt)
+                case false => connectConfigured(attempt, skipBackoffOnce)
+              }
           }
       }
+
+  /** 本隧道最近一次已记日志的冲突文本（同一冲突只打一行 WARN，冲突解除即清零）。 */
+  @volatile private var lastIdentityConflict: Option[String] = None
+
+  /**
+   * 设备身份冲突判据（#5401 ①）：`Some(reason)` = 拒绝拨号；`None` = 放行。
+   * 同一冲突文本只在首次出现时打 WARN（行级防刷屏），解除后下次再犯重新记。
+   */
+  private def identityConflictGate(): IO[Option[String]] =
+    neblinkService.identity.flatMap { id =>
+      IO.blocking(DeviceIdentityConflict.currentRefusal(id.deviceId)).flatMap {
+        case Some(c) =>
+          val reason = DeviceIdentityConflict.message(c)
+          if lastIdentityConflict.contains(reason) then IO.pure(Some(reason))
+          else
+            IO { lastIdentityConflict = Some(reason) } *>
+              DeviceIdentityConflict.logConflict("relay-connect", c).as(Some(reason))
+        case None =>
+          if lastIdentityConflict.isDefined then IO { lastIdentityConflict = None } else IO.unit
+          IO.pure(None)
+      }
+    }
+
+  /** 身份冲突空转腿（与 [[idleWhileDisabled]] 同族）：不拨号，可被 `ensure()`/`stop()` 掐断。 */
+  private def idleWhileIdentityConflict(attempt: Int, reason: String): IO[Unit] =
+    val wait = math.min(60L, 10L * (1L << math.min(attempt, 3))).seconds
+    logger
+      .debug(
+        s"Relay tunnel: suppressed by device identity conflict — no dial, retrying the gate in " +
+          s"${wait.toSeconds}s ($reason)"
+      )
+      .flatMap(_ => nap(wait) *> connectLoop(attempt + 1))
 
   /**
    * 「未启用」空转腿（腿 A 闸的 false 分支）。与 `currentServerUrl = None` 分支
@@ -713,6 +760,7 @@ final class NeblinkRelayTunnel(
                                                  else NeblinkRelayTunnel.backoffSeconds(next)) * 1000L
                                               lastBackoffMs.set(backoffMs)
                                               reconnectTotal.incrementAndGet()
+                                              nebflow.shared.LagScorecard.current.recordRelayReconnect()
                                               emitConn(
                                                 nebflow.shared.ConnectionEvent(
                                                   "relay",
@@ -762,6 +810,7 @@ final class NeblinkRelayTunnel(
                                       val backoffMs = NeblinkRelayTunnel.backoffSeconds(attempt + 1) * 1000L
                                       lastBackoffMs.set(backoffMs)
                                       reconnectTotal.incrementAndGet()
+                                      nebflow.shared.LagScorecard.current.recordRelayReconnect()
                                       val reason =
                                         if failure.authRejected then
                                           s"auth-rejected${failure.statusCode.map(s => s"-$s").getOrElse("")}"
@@ -997,16 +1046,31 @@ final class NeblinkRelayTunnel(
         // =0/false/off）⇒ 不 offer = 即时回退到 v1 整帧；relay 侧灰度未放行 ⇒
         // 不 echo ⇒ 下面的 getSubprotocol 读回空 ⇒ v1 整帧，零行为漂移（「协商
         // 失败不破链」，契约 2.15 I2 纪律）。
+        // P0-1/P1-3（2026-12-16 大数据断链批）：在同一握手通道 offer 两个能力令牌：
+        // `neblink.portal.v2`（受既有总闸/毒丸门控）与 `neblink.relay.frag.v1`（应用层
+        // 大帧分片）。**顺序固定**：portal.v2 在前、relay.frag.v1 在后（v2 门关时只
+        // offer frag 令牌）。服务端只 echo 一个令牌（JDK 21 HttpClient 拒绝逗号拼接
+        // 或多行 `Sec-WebSocket-Protocol` 响应）：
+        //   · echo `neblink.relay.frag.v1`（新服务端，双方都 offer 时它选这个，但隧道
+        //     **保持 portal v2 面**）⇒ 分片启用；若本端同时 offer 了 portal.v2 ⇒
+        //     portal v2 线与分片都启用（见下方判定）。
+        //   · echo `neblink.portal.v2`（旧服务端）⇒ 只有 portal v2、不分片。
+        //   · 没看到 frag echo（含两者都不 echo 的旧旧服务端）⇒ 不分片，一律整帧。
+        // 旧服务端两者都不 echo ⇒ v1 整帧面逐字不变（灰度混跑不更糟）。
+        val offeredPortalV2 = PortalTunnelBridge.portalV2OfferEnabled
+        val offeredSubprotocols =
+          (if offeredPortalV2 then List(PortalWireCodec.PortalV2Subprotocol) else Nil) ++
+            List(RelayFragment.Subprotocol)
         val w = nebflow.net.HttpFaces
           .wsConnect(
             nebflow.net.WsConnectRequest(
               uri = URI.create(wsUri),
               listener = listener,
               headers = List("Authorization" -> s"Bearer $token"),
-              subprotocol = Option.when(PortalTunnelBridge.portalV2OfferEnabled)(PortalWireCodec.PortalV2Subprotocol),
               viaProxy = plan.viaProxy,
               connectTimeout = 15.seconds,
-              version = Some(HttpClient.Version.HTTP_1_1)
+              version = Some(HttpClient.Version.HTTP_1_1),
+              subprotocols = offeredSubprotocols
             )
           )
           .get(10, TimeUnit.SECONDS)
@@ -1049,8 +1113,22 @@ final class NeblinkRelayTunnel(
           // v1.3（契约 2.15）：能力位随连接判定——relay echo 了
           // `neblink.portal.v2` ⇒ 本连接 ws 周期应用消息走 ws_data_frame；空 ⇒
           // v1 整帧。能力位与 bridge 同生命周期（一连接一判）。
-          val portalV2 = w.getSubprotocol == PortalWireCodec.PortalV2Subprotocol
-          val sender = new RelayFrameSender(w)
+          val echoedTokens = Option(w.getSubprotocol).toList
+            .flatMap(_.split(",").toList)
+            .map(_.trim)
+            .filter(_.nonEmpty)
+          // 跨仓口径（link-server #5075 契约落地）：服务端只 echo 一个令牌。看到
+          // echo `neblink.relay.frag.v1` ⇒ 分片启用；且该隧道在服务端保持 portal v2
+          // 面 ⇒ 若本端此次也 offer 了 portal.v2（门开），portal v2 线同开。若 v2 门
+          // 关（配置/毒丸）本端没 offer portal.v2，即便服务端 echo frag 也不得打开
+          // v2 线（offeredPortalV2=false 守住回退面）。
+          val relayFrag = echoedTokens.contains(RelayFragment.Subprotocol)
+          val portalV2 =
+            echoedTokens.contains(PortalWireCodec.PortalV2Subprotocol) || (relayFrag && offeredPortalV2)
+          LagScorecard.current.setPortalProtocol(if portalV2 then "v2" else "v1")
+          LagScorecard.current.setDegradedFlag("v2-off", !portalV2)
+          LagScorecard.current.setLastPongAgeMs(0L)
+          val sender = new RelayFrameSender(w, fragmentEnabled = relayFrag)
           portalDeps.foreach { deps =>
             // 毒丸回退腿（压缩降流量方案 B 批 2026-12-01）：压缩帧**解压失败** ⇒
             // 撕本连接重连——与心跳僵尸判死同款机械（abort 只撕 socket 不回调
@@ -1096,7 +1174,7 @@ final class NeblinkRelayTunnel(
               }
             )
           }
-          logger.infoSync(s"Relay tunnel connected: $wsUri portalV2=$portalV2")
+          logger.infoSync(s"Relay tunnel connected: $wsUri portalV2=$portalV2 relayFrag=$relayFrag")
           // conn-event up：链路接通（attempt=本次建连用的梯子步，backoffMs=建连前退避基值）。
           emitConn(
             nebflow.shared.ConnectionEvent(
@@ -1139,6 +1217,7 @@ final class NeblinkRelayTunnel(
         pingSendInFlight.set(false)
         senderRef = None
         wsRef = None
+        LagScorecard.current.setLastPongAgeMs(-1L)
       }
     }
 
@@ -1158,17 +1237,19 @@ final class NeblinkRelayTunnel(
         val requestId = msg.hcursor.downField("requestId").as[String].getOrElse("")
         logger.warn(
           "Relay request refused: host binding is terminal (revoked) — the relay tool face is retired"
-        ) *> IO.blocking {
+        ) *> {
           val resp = Json.obj(
             "type" -> "relay_response".asJson,
             "requestId" -> requestId.asJson,
             "output" -> "".asJson,
             "error" -> "Host binding revoked: the relay tool face is retired on this host".asJson
           )
-          try
-            ws.sendText(resp.noSpaces, true)
-            ()
-          catch case _: Exception => ()
+          // P1-3（2026-12-16）：走统一 sender 路径（串行化 + 受控分片），不再裸 sendText。
+          sendTextSerialized(ws, resp.noSpaces).handleErrorWith(e =>
+            logger
+              .debug(s"revoked relay_response send failed (requestId=$requestId): ${NeblinkRelayTunnel.describeErr(e)}")
+              .void
+          )
         }
       case false => handleRelayRequestLive(msg, ws)
     }
@@ -1202,6 +1283,12 @@ final class NeblinkRelayTunnel(
           // P2 单任务取消远端腿（bg-cancel）relay 分发：与 P2P 腿（NeblinkRoutes
           // remote-exec）同表同语义，隧道会话鉴权。
           BgCancelAction.handle(params).map {
+            case Right(json) => (json.noSpaces, "")
+            case Left(err) => ("", err)
+          }
+        case "BgStatus" =>
+          // B4（GRR-12）远端后台任务只读探活 relay 分发：与 BgCancel 同表同语义。
+          nebflow.neblink.misc.BgStatusAction.handle(params).map {
             case Right(json) => (json.noSpaces, "")
             case Left(err) => ("", err)
           }
@@ -1259,60 +1346,188 @@ final class NeblinkRelayTunnel(
             case Some("heartbeat") => UpdateSource.Heartbeat
             case _ => UpdateSource.Relay
           val channel = if beta then UpdateChannel.Beta else UpdateChannel.Stable
-          updateOrchestrator match
+          // #4841 续令 · UPDATE-UNIFIED §3.2.1：action 三意图（prepare / confirm / later）
+          // 由 link-server 经同一 relay 通道转发。键名与 link-server #4898 的 params 表逐字
+          // 一致：action / later / version（version 原样进 UpdateRequest，不剥前导 v）。
+          // 没有 action 的请求 = 旧契约，继续走旧编排器路径（逐字节不变，见下方 case None）。
+          val actionParam = params("action").flatMap(_.asString).map(_.trim.toLowerCase).filter(_.nonEmpty)
+          val laterParam = params("later").flatMap(_.asBoolean).getOrElse(false)
+          val versionParam = params("version").flatMap(_.asString).filter(_.nonEmpty)
+          actionParam match
+            case Some(act @ ("prepare" | "confirm" | "later")) =>
+              updateCoordinator match
+                case None =>
+                  IO.pure(("", "update coordinator is not available in this instance"))
+                case Some(coordinator) =>
+                  val updateReq = UpdateRequest(
+                    source = source,
+                    confirm = confirmed,
+                    channel = channel,
+                    // 重启模式取缺省 = 由 `Intent.Update` 派生（graceful-restart-resume B1）：
+                    // 中继触发面不自带等待时长。
+                    idempotencyKey = idemKey,
+                    version = versionParam
+                  )
+                  val onProgress: Json => IO[Unit] = frame =>
+                    sendControlFrame(
+                      "remote-update-status",
+                      s"remote_update_status dropped: no live socket (requestId=$requestId)",
+                      s"remote_update_status dropped: socket output closed (requestId=$requestId)",
+                      NeblinkRelayTunnel.remoteUpdateStatusFrame(requestId, frame)
+                    ).void
+                  logger.info(
+                    s"[neblink] RemoteUpdate($act) accepted via relay tunnel (requestId=$requestId, source=${source.wire}, channel=${channel.wire}, key=${updateReq.effectiveKey}, later=$laterParam, version=${versionParam.getOrElse("<none>")})"
+                  ) *>
+                    (act match
+                      case "prepare" =>
+                        coordinator.prepare(updateReq, onProgress = onProgress).map {
+                          case UpdateCoordinator.PrepareOutcome.Ready(p) =>
+                            (
+                              Json
+                                .obj(
+                                  "accepted" -> true.asJson,
+                                  "status" -> "ready".asJson,
+                                  "action" -> "prepare".asJson,
+                                  "version" -> p.version.asJson,
+                                  "sizeBytes" -> p.sizeBytes.asJson,
+                                  "sha256" -> p.sha256.asJson,
+                                  "downloadedAt" -> p.downloadedAt.asJson,
+                                  "later" -> p.later.asJson,
+                                  "source" -> source.wire.asJson,
+                                  "channel" -> channel.wire.asJson,
+                                  "idempotencyKey" -> updateReq.effectiveKey.asJson
+                                )
+                                .noSpaces,
+                              ""
+                            )
+                          case UpdateCoordinator.PrepareOutcome.UpToDate(current, latest) =>
+                            (
+                              Json
+                                .obj(
+                                  "accepted" -> true.asJson,
+                                  "status" -> "up-to-date".asJson,
+                                  "action" -> "prepare".asJson,
+                                  "currentVersion" -> current.asJson,
+                                  "latestVersion" -> latest.asJson,
+                                  "reason" -> UpdateReason.AlreadyUpToDate.wire.asJson,
+                                  "source" -> source.wire.asJson,
+                                  "channel" -> channel.wire.asJson,
+                                  "idempotencyKey" -> updateReq.effectiveKey.asJson
+                                )
+                                .noSpaces,
+                              ""
+                            )
+                          case UpdateCoordinator.PrepareOutcome.Failed(reason, detail) =>
+                            ("", s"${reason.wire}: $detail")
+                        }
+                      case "confirm" =>
+                        coordinator.confirm(updateReq, onProgress = onProgress).map {
+                          case UpdateCoordinator.ConfirmOutcome.Installed =>
+                            (
+                              Json
+                                .obj(
+                                  "accepted" -> true.asJson,
+                                  "status" -> "installed".asJson,
+                                  "action" -> "confirm".asJson,
+                                  "source" -> source.wire.asJson,
+                                  "channel" -> channel.wire.asJson,
+                                  "idempotencyKey" -> updateReq.effectiveKey.asJson
+                                )
+                                .noSpaces,
+                              ""
+                            )
+                          case UpdateCoordinator.ConfirmOutcome.InstallFailed(detail) =>
+                            ("", s"${UpdateReason.InstallFailed.wire}: $detail")
+                          case UpdateCoordinator.ConfirmOutcome.RestartNotTriggered(kind, detail) =>
+                            ("", s"${UpdateReason.RestartRefused.wire}: restart not triggered [$kind]: $detail")
+                          case UpdateCoordinator.ConfirmOutcome.Refused(reason, detail) =>
+                            ("", s"${reason.wire}: $detail")
+                        }
+                      case "later" =>
+                        coordinator.later(Some(updateReq), onProgress).map {
+                          case Some(p) =>
+                            (
+                              Json
+                                .obj(
+                                  "accepted" -> true.asJson,
+                                  "status" -> "later".asJson,
+                                  "action" -> "later".asJson,
+                                  "version" -> p.version.asJson,
+                                  "later" -> p.later.asJson,
+                                  "source" -> source.wire.asJson,
+                                  "channel" -> channel.wire.asJson,
+                                  "idempotencyKey" -> updateReq.effectiveKey.asJson
+                                )
+                                .noSpaces,
+                              ""
+                            )
+                          case None =>
+                            (
+                              "",
+                              s"${UpdateReason.NoPreparedUpdate.wire}: nothing is waiting in the pending-update area"
+                            )
+                        })
+            case Some(other) =>
+              IO.pure(("", s"Unknown update action: $other"))
             case None =>
-              IO.pure(("", "update orchestrator is not available in this instance"))
-            case Some(orchestrator) =>
-              val updateReq = UpdateRequest(
-                source = source,
-                confirm = confirmed,
-                channel = channel,
-                mode = RestartMode.WaitIdle(UpdateDefaults.awaitIdleMs),
-                idempotencyKey = idemKey
-              )
-              val onProgress: Json => IO[Unit] = frame =>
-                sendControlFrame(
-                  "remote-update-status",
-                  s"remote_update_status dropped: no live socket (requestId=$requestId)",
-                  s"remote_update_status dropped: socket output closed (requestId=$requestId)",
-                  NeblinkRelayTunnel.remoteUpdateStatusFrame(requestId, frame)
-                ).void
-              logger.info(
-                s"[neblink] RemoteUpdate accepted via relay tunnel (requestId=$requestId, source=${source.wire}, channel=${channel.wire}, key=${updateReq.effectiveKey})"
-              ) *>
-                orchestrator.request(updateReq, onProgress = onProgress).map {
-                  case UpdateAdmission.Accepted(key) =>
-                    (
-                      Json
-                        .obj(
-                          "accepted" -> true.asJson,
-                          "status" -> "accepted".asJson,
-                          "source" -> source.wire.asJson,
-                          "channel" -> channel.wire.asJson,
-                          "idempotencyKey" -> key.asJson
+              updateOrchestrator match
+                case None =>
+                  IO.pure(("", "update orchestrator is not available in this instance"))
+                case Some(orchestrator) =>
+                  val updateReq = UpdateRequest(
+                    source = source,
+                    confirm = confirmed,
+                    channel = channel,
+                    // 重启模式取缺省 = 由 `Intent.Update` 派生（graceful-restart-resume B1）：
+                    // 中继触发面不自带等待时长。
+                    idempotencyKey = idemKey
+                  )
+                  val onProgress: Json => IO[Unit] = frame =>
+                    sendControlFrame(
+                      "remote-update-status",
+                      s"remote_update_status dropped: no live socket (requestId=$requestId)",
+                      s"remote_update_status dropped: socket output closed (requestId=$requestId)",
+                      NeblinkRelayTunnel.remoteUpdateStatusFrame(requestId, frame)
+                    ).void
+                  logger.info(
+                    s"[neblink] RemoteUpdate accepted via relay tunnel (requestId=$requestId, source=${source.wire}, channel=${channel.wire}, key=${updateReq.effectiveKey})"
+                  ) *>
+                    orchestrator.request(updateReq, onProgress = onProgress).map {
+                      case UpdateAdmission.Accepted(key) =>
+                        (
+                          Json
+                            .obj(
+                              "accepted" -> true.asJson,
+                              "status" -> "accepted".asJson,
+                              "source" -> source.wire.asJson,
+                              "channel" -> channel.wire.asJson,
+                              "idempotencyKey" -> key.asJson
+                            )
+                            .noSpaces,
+                          ""
                         )
-                        .noSpaces,
-                      ""
-                    )
-                  case UpdateAdmission.AlreadyInFlight(key, phase) =>
-                    (
-                      Json
-                        .obj(
-                          "accepted" -> false.asJson,
-                          "status" -> "already-in-flight".asJson,
-                          "phase" -> phase.wire.asJson,
-                          "source" -> source.wire.asJson,
-                          "channel" -> channel.wire.asJson,
-                          "idempotencyKey" -> key.asJson
+                      case UpdateAdmission.AlreadyInFlight(key, phase) =>
+                        (
+                          Json
+                            .obj(
+                              "accepted" -> false.asJson,
+                              "status" -> "already-in-flight".asJson,
+                              "phase" -> phase.wire.asJson,
+                              "source" -> source.wire.asJson,
+                              "channel" -> channel.wire.asJson,
+                              "idempotencyKey" -> key.asJson
+                            )
+                            .noSpaces,
+                          ""
                         )
-                        .noSpaces,
-                      ""
-                    )
-                  case UpdateAdmission.Busy(phase, activeSource, key) =>
-                    ("", s"update already in flight (phase=${phase.wire}, source=${activeSource.wire}, key=$key)")
-                  case UpdateAdmission.Refused(reason, detail) =>
-                    ("", s"${reason.wire}: $detail")
-                }
+                      case UpdateAdmission.Busy(phase, activeSource, key) =>
+                        (
+                          "",
+                          s"update already in flight (phase=${phase.wire}, source=${activeSource.wire}, key=$key)"
+                        )
+                      case UpdateAdmission.Refused(reason, detail) =>
+                        ("", s"${reason.wire}: $detail")
+                    }
         case _ =>
           toolOpt match
             case Some(tool) =>
@@ -1667,11 +1882,14 @@ final class NeblinkRelayTunnel(
               // 且已等满至少一拍（复用心跳间隔，不新增阈值轴）仍无任何入向帧」
               // 才判僵尸；否则先补发一问，下一拍再判。
               val askedAt = lastPingSentAt.get()
+              // P0-1（2026-12-16）：发送预算（15s）与服务端新死线（18–24s）同量级对齐。
+              // 写停顿宽限覆盖「主机写预算 15s + 容忍窗」= [[WriteStallGraceMs]]（24s），
+              // 不再用 9s/18s 旧口径在慢写完成前误杀活连接。
               val recentWriteStall =
                 PortalRelayMetrics.lastWriteStallAt > 0L &&
-                  (now - PortalRelayMetrics.lastWriteStallAt) <= NeblinkRelayTunnel.LivenessTimeoutMs
+                  (now - PortalRelayMetrics.lastWriteStallAt) <= NeblinkRelayTunnel.WriteStallGraceMs
               val withinStallGrace =
-                recentWriteStall && (now - lastInbound) <= NeblinkRelayTunnel.LivenessTimeoutMs * 2
+                recentWriteStall && (now - lastInbound) <= NeblinkRelayTunnel.WriteStallGraceMs
               val pingOutstanding =
                 askedAt > lastInbound && now - askedAt >= NeblinkRelayTunnel.HeartbeatIntervalSec * 1000
               if pingOutstanding && !withinStallGrace then
@@ -1701,6 +1919,8 @@ final class NeblinkRelayTunnel(
             {
               val intervalMs = nebflow.shared.ConnectionEventLog.SummaryIntervalSec * 1000L
               val bucket = now / intervalMs
+              val lpNow = lastPong.get()
+              LagScorecard.current.setLastPongAgeMs(if lpNow > 0L then math.max(0L, now - lpNow) else -1L)
               if bucket != summaryBucket.getAndSet(bucket) then
                 val lp = lastPong.get()
                 val asked = lastPingSentAt.get()
@@ -1863,21 +2083,87 @@ final class NeblinkRelayTunnel(
       catch case _: Exception => id.deviceId
     s"$wsBase/api/device/relay-ws?deviceId=$encodedId"
 
+  /** P1-5：最近入向帧年龄（ms；-1 = 无读数）。 */
+  def lastPongAgeMs: Long =
+    val lp = lastPong.get()
+    if lp <= 0L then -1L else math.max(0L, System.currentTimeMillis() - lp)
+
+  /**
+   * P1-5（2026-12-16）：主机健康面汇总（`/api/neblink/status` 的 `portalHealth`），
+   * 与 `/api/health` 顶层 `lag` 同字段名：uplinkQueueDepth / downlinkQueueDepth /
+   * degradedReasons / writeStalls / lastWriteStallAt / portalProtocol / lastPongAgeMs
+   * + 隧道侧 portal 指标。
+   */
+  def portalHealthJson: io.circe.Json =
+    val age = lastPongAgeMs
+    LagScorecard.current.setLastPongAgeMs(age)
+    LagScorecard.current.healthJson.deepMerge(
+      io.circe.Json.obj(
+        "metrics" -> PortalRelayMetrics.healthJson,
+        "lastPongAgeMs" -> age.asJson
+      )
+    )
+
 end NeblinkRelayTunnel
 
 object NeblinkRelayTunnel:
 
   /**
+   * **引擎相位 → 契约 §B.2 十值（出中继唯一映射点）** — 作者裁定 #4841（2026-12-14）。
+   *
+   * 引擎内部 `UpdatePhase.wire` 是 checking / preparing / freezing / updating /
+   * restarting / recovering / completed / aborted / rolled-back；互联服务只认契约 §B.2 的
+   * 十个逐字小写字面 `idle / check / prepare / freeze / update / restart / recover /
+   * done / failed / rolledback`，**表外值 WARN + 丢弃、从不映射**
+   * （link-server `origin/main:src/model.rs:439-460`、`src/relay.rs:1408-1420`）。
+   * 两套词表零交集 ⇒ 相位在服务端恒为空。故映射做在**出中继这一跳**：
+   * 引擎内部 wire 与它的其它用法（WS 帧、日志、幂等表）**不动**。
+   *
+   * `ready`（B1 新增相位，下载完成待确认）不在契约十值内：契约未增补该值前映射为
+   * `prepare`（仍属准备腿、尚未安装），真相由 additive 的 `state=ready` +
+   * `step=staging` + `percent=100` 承载。link-server 词表增补后再改这一行。
+   */
+  private[neblink] val ContractPhases: Map[String, String] = Map(
+    "idle" -> "idle",
+    "checking" -> "check",
+    "preparing" -> "prepare",
+    "freezing" -> "freeze",
+    "updating" -> "update",
+    "restarting" -> "restart",
+    "recovering" -> "recover",
+    "completed" -> "done",
+    "aborted" -> "failed",
+    "rolled-back" -> "rolledback",
+    "ready" -> "prepare"
+  )
+
+  /** 出中继相位映射（单点；`None` = 不在表内 ⇒ 发 null，由服务端按缺相位处理）。 */
+  private[neblink] def contractPhaseOf(phaseWire: String): Option[String] =
+    ContractPhases.get(phaseWire)
+
+  /**
    * 远端更新状态回执帧（设备 → 中继 → 官网/发起端）：把 [[UpdateOrchestrator]] 的
    * 统一进度帧 `updateProgress` 封装为带 `requestId` 的上行控制帧 `remote_update_status`，
    * 覆盖开始/校验/换包/重启/完成/中止/回滚全相位与失败原因。
+   *
+   * 相位按契约 §B.2 十值发出（[[ContractPhases]]）；其余字段逐字转发。
+   * `reason` 保持本件冻结字面（hyphen 形式）**不映射**：契约只要求 reason 随
+   * failed/rolledback 相位出现，其字面归设备侧编排层所有、服务端逐字携带
+   * （link-server `src/routes.rs:2852-2862`、`src/relay.rs:1420-1424`）；§F.4 的
+   * 四字面（device_not_found / device_offline / outbound_queue_full / relay_timeout）
+   * 是服务端自己的传输层真相，设备从不发。
    */
   def remoteUpdateStatusFrame(requestId: String, progressFrame: Json): Json =
     val hc = progressFrame.hcursor
     Json.obj(
       "type" -> "remote_update_status".asJson,
       "requestId" -> requestId.asJson,
-      "phase" -> hc.downField("phase").as[Json].getOrElse(Json.Null),
+      "phase" -> hc
+        .downField("phase")
+        .as[String]
+        .toOption
+        .flatMap(contractPhaseOf)
+        .fold(Json.Null)(_.asJson),
       "state" -> hc.downField("state").as[Json].getOrElse(Json.Null),
       "messageKey" -> hc.downField("messageKey").as[Json].getOrElse(Json.Null),
       "reason" -> hc.downField("reason").as[Json].getOrElse(Json.Null),
@@ -1900,7 +2186,13 @@ object NeblinkRelayTunnel:
       "stepStartedAt" -> hc.downField("stepStartedAt").as[Json].getOrElse(Json.Null),
       "elapsedMs" -> hc.downField("elapsedMs").as[Json].getOrElse(Json.Null),
       "failedStep" -> hc.downField("failedStep").as[Json].getOrElse(Json.Null),
-      "error" -> hc.downField("error").as[Json].getOrElse(Json.Null)
+      "error" -> hc.downField("error").as[Json].getOrElse(Json.Null),
+      // additive READY 身份（UPDATE-UNIFIED §3.2.1 · link-server #4898 以帧为准）：
+      // 设备帧三键有值原样转发；无 READY 时设备帧带显式 null（UpdateFrames.scala），
+      // 包装层不丢键、原样透传 null —— 服务端据 null 清除已存的待装身份。
+      "readyVersion" -> hc.downField("readyVersion").as[Json].getOrElse(Json.Null),
+      "readyAt" -> hc.downField("readyAt").as[Json].getOrElse(Json.Null),
+      "readyLater" -> hc.downField("readyLater").as[Json].getOrElse(Json.Null)
     )
 
   /**
@@ -1985,7 +2277,7 @@ object NeblinkRelayTunnel:
       "ttlSec" -> ttlSec.asJson
     )
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.relay")
+  private val logger = NebflowLogger.forName("stand.neblink.relay")
 
   /**
    * 异常的可读原因（`getMessage` 可为 null：如 `WebSocketHandshakeException`——
@@ -2080,6 +2372,16 @@ object NeblinkRelayTunnel:
    * live link tens of seconds after the server dropped it.
    */
   private[neblink] val LivenessTimeoutMs = HeartbeatIntervalSec * 3 * 1000
+
+  /**
+   * P0-1（2026-12-16 大数据断链批）：服务端存活窗口对齐值。link-server 把
+   * max_missed_pongs × ping 间隔放大到与主机写预算同量级（约 18–24s）；主机侧
+   * 写停顿宽限取此量级（≥ 主机 15s 写预算），避免慢写把活连接误判僵尸。
+   */
+  private[neblink] val PeerLivenessWindowMs: Long = 24_000L
+
+  /** 主机写停顿宽限 = max(服务端窗口 24s, 写预算 15s + 9s 余量) = 24s。 */
+  private[neblink] val WriteStallGraceMs: Long = math.max(PeerLivenessWindowMs, 15_000L + LivenessTimeoutMs)
 
   /**
    * 假连接首帧死线（neblink-client-tuning，2026-12-01）——外壳（数值常量），行为
@@ -2278,7 +2580,7 @@ private final class RelayWsListener(
   dispatcher: Dispatcher[IO],
   portalConn: PortalConnection
 ) extends WebSocket.Listener:
-  private val logger = NebflowLogger.forName("nebflow.neblink.relay")
+  private val logger = NebflowLogger.forName("stand.neblink.relay")
 
   /**
    * 帧内会话 id 取值（W9/W10 的 `conversationId=` 字段用）。
@@ -2326,6 +2628,8 @@ private final class RelayWsListener(
       case RelayWsListener.FrameStep.Partial | RelayWsListener.FrameStep.Discarding =>
         ()
       case RelayWsListener.FrameStep.Dropped(reason, chars) =>
+        if reason == "frag_stale" then PortalRelayMetrics.recordReasmTimeout()
+        else LagScorecard.current.recordDegradedEvent("overflow")
         // W13（fragreasm-impl，2026-09-19）：分片消息被判废 = **一条整消息**丢失的信号。
         // 修前这条消息只会以逐片 `undecodable_frame` 的形态出现 ⇒「一条大载荷没了」与
         // 「一条小帧畸形了」不可分（归因不可跳过）。字段沿用既有判据口径

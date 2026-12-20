@@ -35,7 +35,7 @@ import scala.concurrent.duration.*
  */
 object PerceptionDaemonDock:
 
-  private val logger = NebflowLogger.forName("nebflow.perception.dock")
+  private val logger = NebflowLogger.forName("stand.perception.dock")
 
   /** 托管条目 id（daemons.json 单一标识；面板行同名显示）。 */
   val EntryId: String = "perception-daemon"

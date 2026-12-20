@@ -62,7 +62,7 @@ final class PdfCache(
   python: String = PdfParser.pythonBin()
 ):
 
-  private val logger = NebflowLogger.forName("nebflow.pdf.cache")
+  private val logger = NebflowLogger.forName("stand.pdf.cache")
 
   /** In-flight/completed parses by digest (single-flight). */
   private val flights: Ref[IO, Map[String, Deferred[IO, Either[PdfFailure, PdfManifest]]]] =

@@ -374,7 +374,7 @@ class NeblinkPresenceServiceSpec extends CatsEffectSuite:
             val withPort = s"http://127.0.0.1:$listenPort" // 目标 = 候选端口 ⇒ 必成功
             val dead = peer("peer-dead", List(noPort))
             val live = peer("peer-live", List(withPort))
-            captureChannel("nebflow.neblink.presence") { lines =>
+            captureChannel("stand.neblink.presence") { lines =>
               for
                 _ <- msB.upsertPeer(dead)
                 _ <- warmup(psB, List(withPort))

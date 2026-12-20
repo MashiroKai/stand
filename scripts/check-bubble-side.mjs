@@ -77,8 +77,9 @@ const EXEMPT = new Map([
   ['__card-seat', {
     reason: '承卡泡：卡**整体取代**气泡面（`.bubble.ai.ob-ghost-seat` 剥面承 ask 卡；'
       + '`.bubble.schedule-card` 是定时任务卡，自带头行/chip/参考行/时间行材质，色相族 = '
-      + 'sapphire 结构色，2026-10-30 按钮体系批既有裁定）。卡不是「消息气泡面」，'
-      + '本批不动其材质 —— 豁免按选择器精确点名，改一处不影响别处',
+      + 'sapphire 结构色，2026-10-30 按钮体系批既有裁定；`.bubble.injected.nf-handoff-mini-wrap` '
+      + '是接端轻量移交迷你卡的透明承托壳，壳自身剥去气泡面、由内层 .nf-handoff-mini-card 自管材质）。'
+      + '卡不是「消息气泡面」，本批不动其材质 —— 豁免按选择器精确点名，改一处不影响别处',
     allow: null,
   }],
 ]);
@@ -86,6 +87,7 @@ const CARD_SEAT_SELECTORS = new Set([
   '.bubble.ai.ob-ghost-seat',
   '.bubble.schedule-card',
   '.bubble.injected.schedule-card',
+  '.bubble.injected.nf-handoff-mini-wrap',
 ]);
 const INJECTED_NOTICE_SELECTOR = '.bubble.injected';
 
@@ -315,9 +317,18 @@ notes.push(`R2 扫描气泡面底色规则 ${faceRules} 条`);
   const msgPath = join(JS_DIR, 'messages.js');
   if (existsSync(msgPath)) {
     const src = readFileSync(msgPath, 'utf8');
-    if (!/from '\.\/bubbleSide\.js'/.test(src)) violations.push('R4 js/messages.js 未从 ./bubbleSide.js 取归属方（会话窗是唯一会算出 in/out 的路径）');
-    if (!/bubbleClass\(/.test(src)) violations.push('R4 js/messages.js 未消费 bubbleClass()');
-    notes.push('R4 JS 面：零内联气泡底色 + 归属方词汇单源 + messages.js 消费 bubbleClass ✓');
+    // 统一批 2026-12-14：bubbleClass 的消费点已收进行装配器（js/chat/messageRow.js
+    // 词表，VOCAB.friend/bot 两档同源取类；会话窗的 in/out 方向证据 = resolveOut
+    // 经 spec.side 进入装配器）——消费面判据随装配点走，不再钉 messages.js 字面。
+    const rowPath = join(JS_DIR, 'chat', 'messageRow.js');
+    if (!existsSync(rowPath)) {
+      violations.push('R4 js/chat/messageRow.js 不存在（行装配器单点丢失）');
+    } else {
+      const rowSrc = readFileSync(rowPath, 'utf8');
+      if (!/from '\.\.\/bubbleSide\.js'/.test(rowSrc)) violations.push('R4 js/chat/messageRow.js 未从 bubbleSide.js 取归属方词汇');
+      if (!/bubbleClass\(/.test(rowSrc)) violations.push('R4 js/chat/messageRow.js 未消费 bubbleClass()（两窗气泡类未同源）');
+    }
+    notes.push('R4 JS 面：零内联气泡底色 + 归属方词汇单源 + 行装配器消费 bubbleClass ✓');
   }
 }
 

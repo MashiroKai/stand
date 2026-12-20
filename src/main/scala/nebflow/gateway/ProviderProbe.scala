@@ -121,11 +121,21 @@ private[gateway] object ProviderProbe:
   end probeModelList
 
   /**
-   * Extract `data[].id` from a provider reply (both OpenAI-compatible and
-   * Anthropic replies) with empty ids dropped and duplicates collapsed (first
-   * occurrence wins). Each entry is `{id}` plus `contextLength` when the
-   * provider reports one (OpenRouter `context_length`, others
-   * `context_window`).
+   * Extract a provider's model entries from a model-list reply. Entry arrays
+   * come from either top-level `data[]` (OpenAI, Anthropic, OpenRouter,
+   * NewAPI/one-api) or `models[]` (Gemini list shape); the id is `id` or
+   * `name` (a leading `models/` is stripped). Empty ids are dropped and
+   * duplicates collapse, first occurrence wins. Each entry carries `id` plus,
+   * only when the provider reports them: `contextLength` (in priority order
+   * `context_length`, `context_window`, `context_size`,
+   * `top_provider.context_length`, `inputTokenLimit`), `maxOutputTokens` (in
+   * priority order `max_output_tokens`, `max_completion_tokens`,
+   * `top_provider.max_completion_tokens`, `outputTokenLimit`), and
+   * `vision: true` when the reply lists `image` as an input modality
+   * (`architecture.input_modalities`, `input_modalities`, `modalities.input`,
+   * or an `architecture.modality` string). `vision` is emitted ONLY as `true`
+   * — the key is omitted otherwise, never `false` ("not reported" is not
+   * "unsupported").
    *
    * 案② B4（`chain-llmstall-fix`，2026-09-21）——**本函数是「per-model 真值上界」的
    * 唯一来源，零新增解析**：抽出的 `contextLength` 经 `/api/provider/models` 到前端
@@ -136,23 +146,65 @@ private[gateway] object ProviderProbe:
    * ⇒ 此处**不需要也不允许**新增第二份解析 / 第二个真值口：语义修正在消费端
    * （前后端两处），真值口保持本单点。判定面：`check-provider-modellist.mjs`
    * （AGENTS §13）钉的正是本函数所在的面。
+   *
+   * 内置模型目录（provider-model-autofill 批，作者裁定 5，2026-12-16）只用于设置
+   * 面板的展示/预填，绝不写回 `modelMaxContext`、不参与本函数；新增的
+   * `maxOutputTokens` / `vision` 仅是展示元数据（`vision` 不进入发送路径，2026-08-25
+   * 裁定）。
    */
   private[gateway] def extractModels(json: Json): List[Json] =
-    val entries = json.hcursor
+    val rawEntries = json.hcursor
       .downField("data")
       .as[List[Json]]
+      .toOption
+      .orElse(json.hcursor.downField("models").as[List[Json]].toOption)
       .getOrElse(Nil)
-      .flatMap(j => j.hcursor.downField("id").as[String].toOption.map(_.trim).filter(_.nonEmpty).map(id => (id, j)))
+
+    def idOf(raw: Json): Option[String] =
+      List("id", "name")
+        .flatMap(k => raw.hcursor.downField(k).as[String].toOption)
+        .map(_.trim.stripPrefix("models/").trim)
+        .find(_.nonEmpty)
+
+    def longAt(raw: Json, path: List[String]): Option[Long] =
+      path.foldLeft(raw.hcursor: io.circe.ACursor)((cur, key) => cur.downField(key)).as[Long].toOption
+
+    def hasImageAt(raw: Json, path: List[String]): Boolean =
+      val cur = path.foldLeft(raw.hcursor: io.circe.ACursor)((c, key) => c.downField(key))
+      cur.as[List[String]].toOption.exists(_.exists(_.toLowerCase.contains("image"))) ||
+      cur.as[String].toOption.exists(_.toLowerCase.contains("image"))
+
+    val contextPaths = List(
+      List("context_length"),
+      List("context_window"),
+      List("context_size"),
+      List("top_provider", "context_length"),
+      List("inputTokenLimit")
+    )
+    val outputPaths = List(
+      List("max_output_tokens"),
+      List("max_completion_tokens"),
+      List("top_provider", "max_completion_tokens"),
+      List("outputTokenLimit")
+    )
+    val visionPaths = List(
+      List("architecture", "input_modalities"),
+      List("input_modalities"),
+      List("modalities", "input"),
+      List("architecture", "modality")
+    )
+
     // distinct by id, first occurrence wins
     val seen = scala.collection.mutable.LinkedHashSet.empty[String]
-    entries.collect {
-      case (id, raw) if seen.add(id) =>
-        val ctx = List("context_length", "context_window")
-          .flatMap(k => raw.hcursor.downField(k).as[Long].toOption)
-          .headOption
-        ctx match
-          case Some(n) => Json.obj("id" -> id.asJson, "contextLength" -> n.asJson)
-          case None => Json.obj("id" -> id.asJson)
+    rawEntries.flatMap { raw =>
+      idOf(raw).filter(seen.add).map { id =>
+        val fields = List.newBuilder[(String, Json)]
+        fields += ("id" -> id.asJson)
+        contextPaths.flatMap(p => longAt(raw, p)).headOption.foreach(n => fields += ("contextLength" -> n.asJson))
+        outputPaths.flatMap(p => longAt(raw, p)).headOption.foreach(n => fields += ("maxOutputTokens" -> n.asJson))
+        if visionPaths.exists(p => hasImageAt(raw, p)) then fields += ("vision" -> true.asJson)
+        Json.obj(fields.result()*)
+      }
     }
 
   end extractModels

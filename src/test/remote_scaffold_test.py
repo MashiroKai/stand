@@ -44,12 +44,12 @@ class RemoteScaffoldTest(unittest.TestCase):
 
     def test_existing_rules_not_duplicated(self):
         target = self.root / '.gitignore'
-        target.write_bytes(b'.nebflow/\n')
+        target.write_bytes(b'.stand/\n')
         result = scaffold.run(str(self.root), 'test-device')
         self.assertTrue(result['ok'], result)
-        self.assertEqual(target.read_bytes().count(b'.nebflow/'), 1)
-        self.assertNotIn(b'/.nebflow/', target.read_bytes())
-        self.assertEqual(result['items']['/.nebflow/'], 'already present')
+        self.assertEqual(target.read_bytes().count(b'.stand/'), 1)
+        self.assertNotIn(b'/.stand/', target.read_bytes())
+        self.assertEqual(result['items']['/.stand/'], 'already present')
 
     def test_preserves_user_bytes(self):
         target = self.root / '.gitignore'
@@ -74,7 +74,7 @@ class RemoteScaffoldTest(unittest.TestCase):
         result = scaffold.run(str(self.root), 'test-device', concurrent_edit)
         print('CONFLICT:', result)
         print('CONFLICT BYTES:', repr(target.read_bytes()))
-        print('CONFLICT OBSERVED: attempts=%d; ok=%s; rules_present=%s' % (len(attempts), result['ok'], b'/.nebflow/' in target.read_bytes()))
+        print('CONFLICT OBSERVED: attempts=%d; ok=%s; rules_present=%s' % (len(attempts), result['ok'], b'/.stand/' in target.read_bytes()))
         self.assertFalse(result['ok'])
         self.assertIn('concurrent modification', result['reason'])
         self.assertEqual(target.read_bytes(), b'old\nexternal\nexternal\nexternal\n')
@@ -102,7 +102,7 @@ class RemoteScaffoldTest(unittest.TestCase):
         self.assertFalse(result['ok'])
         self.assertIn('readback sha256 mismatch', result['reason'])
         self.assertTrue(actual.startswith(original))
-        self.assertEqual(actual, original + b'/.nebflow/\n.stand/worktrees/\n.stand/tmp/\n')
+        self.assertEqual(actual, original + b'/.stand/\n.stand/worktrees/\n.stand/tmp/\n')
 
     def test_cross_process_lock(self):
         target = self.root / '.gitignore'
@@ -134,14 +134,14 @@ class RemoteScaffoldTest(unittest.TestCase):
         print('LOCK HOLDER:', completed)
         print('LOCK FINAL BYTES:', repr(target.read_bytes()))
         self.assertTrue(completed['ok'])
-        self.assertEqual(target.read_bytes(), original + b'/.nebflow/\n.stand/worktrees/\n.stand/tmp/\n')
+        self.assertEqual(target.read_bytes(), original + b'/.stand/\n.stand/worktrees/\n.stand/tmp/\n')
         results.close()
         results.join_thread()
 
     def test_stale_lock_takeover(self):
         target = self.root / '.gitignore'
         target.write_bytes(b'user\n')
-        lock = self.root / '.nebflow/locks/gitignore.lock'
+        lock = self.root / '.stand/locks/gitignore.lock'
         lock.parent.mkdir(parents=True)
         timestamp = time.time() - 1200
         lock.write_text(json.dumps({'pid': 123, 'host': 'old-host', 'timestamp': timestamp, 'operator': 'alice'}))
@@ -151,7 +151,7 @@ class RemoteScaffoldTest(unittest.TestCase):
         self.assertTrue(result['ok'], result)
         self.assertEqual(result['stale_lock_takeover']['host'], 'old-host')
         self.assertEqual(result['stale_lock_takeover']['timestamp'], timestamp)
-        self.assertEqual(target.read_bytes(), b'user\n/.nebflow/\n.stand/worktrees/\n.stand/tmp/\n')
+        self.assertEqual(target.read_bytes(), b'user\n/.stand/\n.stand/worktrees/\n.stand/tmp/\n')
         self.assertFalse(lock.exists())
 
     def test_conflict_retry_backoff(self):
@@ -170,7 +170,7 @@ class RemoteScaffoldTest(unittest.TestCase):
         print('BACKOFF FINAL:', repr(target.read_bytes()))
         self.assertTrue(result['ok'], result)
         pause.assert_called_once_with(0.2)
-        self.assertEqual(target.read_bytes(), b'user\nexternal\n/.nebflow/\n.stand/worktrees/\n.stand/tmp/\n')
+        self.assertEqual(target.read_bytes(), b'user\nexternal\n/.stand/\n.stand/worktrees/\n.stand/tmp/\n')
 
     def test_permission_error_report(self):
         with patch.object(scaffold.os, 'makedirs', side_effect=PermissionError('permission denied')):
@@ -180,7 +180,7 @@ class RemoteScaffoldTest(unittest.TestCase):
         self.assertEqual(result['device'], 'offline-or-denied-device')
         self.assertEqual(result['path'], str(self.root))
         self.assertIn('permission denied', result['reason'])
-        self.assertIn('failed', result['items']['.nebflow'])
+        self.assertIn('failed', result['items']['.stand'])
 
 
 if __name__ == '__main__':

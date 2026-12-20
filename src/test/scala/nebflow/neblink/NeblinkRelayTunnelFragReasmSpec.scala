@@ -70,7 +70,7 @@ class NeblinkRelayTunnelFragReasmSpec extends CatsEffectSuite:
 
   private def captureRelayLog[A](body: ConcurrentLinkedQueue[String] => IO[A]): IO[A] =
     IO {
-      LoggerFactory.getLogger("nebflow.neblink.relay") match
+      LoggerFactory.getLogger("stand.neblink.relay") match
         case lb: ch.qos.logback.classic.Logger =>
           val appender = new RelayLogAppender
           appender.setContext(lb.getLoggerContext)

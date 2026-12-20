@@ -35,6 +35,10 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 function safeUrl(value, image) {
   const compact = value.replace(/[\u0000-\u0020\u007f]+/g, '');
   if (image && /^data:image\/(?:png|gif|jpeg|webp|avif|bmp);base64,[a-z0-9+/=]+$/i.test(compact)) return true;
+  // Windows 绝对路径（`C:/…` / `C:\…` / marked 编码的 `C:%5C…`）：看起来像
+  // scheme `C:`，但它是本机绝对路径而非协议。只对 <img> 放行（供货的本机图片
+  // 管线统一走铸票端点重写；不重写时浏览器只会发同源 HTTP 请求，不触文件系统）。
+  if (image && /^[A-Za-z]:(?:[\\/]|%5c|%2f)/i.test(compact)) return true;
   if (compact.startsWith('//') || compact.startsWith('\\')) return false;
   const match = /^([a-z][a-z0-9+.-]*):/i.exec(compact);
   return !match || /^(https?|mailto)$/i.test(match[1]);

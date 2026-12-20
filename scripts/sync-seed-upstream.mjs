@@ -2,9 +2,8 @@
 // sync-seed-upstream.mjs — 种子插件上游跟随（check / apply 两模式）。
 //
 // 背景：src/main/resources/seed/plugins/<name>/ 是蒸馏管线产物——上游 skill
-// 仓库整体随迁进种子（如 slideblocks = github.com/UniUni2000/slideblocks-skill
-// 的 skills/slideblocks 逐字镜像 + 同插件内 Nebflow 特有蒸馏 skills + Nebflow
-// 定制 plugin.json）。上游演进后需人工重跑蒸馏，本脚本把「检测 + 机械镜像」
+// 仓库整体随迁进种子（上游仓的 skills/<name> 逐字镜像 + 同插件内 Nebflow 特有
+// 蒸馏 skills + Nebflow 定制 plugin.json）。上游演进后需人工重跑蒸馏，本脚本把「检测 + 机械镜像」
 // 自动化，蒸馏判断与信任门 re-approve 留给人（§ 信任门纪律）。
 //
 // 用法（仓库根执行）：

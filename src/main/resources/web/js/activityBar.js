@@ -1,3 +1,4 @@
+import { EVENTS } from './events.js';
 // activityBar.js — Vertical icon strip to the left of #sidebar.
 //
 // Layout (top → bottom):
@@ -19,13 +20,12 @@
 // stays visible when the sidebar is collapsed.
 
 import { openSettingsPanel, closeSettingsPanel, isSettingsPanelActive } from './sidebar.js';
-import { EVENTS } from './events.js';
 // 远程轻量档的「侧栏按需展开」判据（档位读数单源在 deviceTier；本模块只读不问来源）。
 import { getDeviceTier } from './deviceTier.js';
 // 登录架构批（2026-12-02）C1/C2/C7：startPkceLogin / pollPkceState / cancelPkceFlow /
 // LOCAL_FILE_CODES / openEndSessionHandoff / classifyLoginFailureCode / loginFailureText
 // 已随控制台登录卡整段退役 —— 本模块的登录入口只剩「跳官网个人主页」。
-import { fetchNeblinkStatus, getNeblinkState, avatarViewState, noteAvatarFailure, paintAvatarSlot } from './neblink.js';
+import { fetchNeblinkStatus, getNeblinkState, avatarViewState, noteAvatarFailure, paintAvatarSlot, platformDisplay } from './neblink.js';
 // setUpdateDot（settings-btn 更新绿点，updateCheck.js）已随 auth-trim 批删除 ——
 // 绿点与静默自动检查整链退役（2026-10-20 作者令，未来由官网统一检测更新取代）。
 import { createIconsIn } from './utils.js';
@@ -40,6 +40,7 @@ import { key } from './branding.js';
 // 已登录态头像菜单壳：复用既有 contextMenu.js `showPopupMenu`（个人主页 + 打开官网 + 设备切换）。
 import { showPopupMenu, isPopupMenuOpen } from './contextMenu.js';
 import { getDeviceList, switchToDevice } from './deviceSwitch.js';
+import { DEVICE_KIND, groupDevices } from './deviceKinds.js';
 // 跳官网单点（登录架构批 2026-12-02）：同窗导航 + 隔离闸判据都在彼处。
 import { jumpOfficialProfile } from './officialSite.js';
 
@@ -198,7 +199,7 @@ export function setSideBarCollapsed(collapsed) {
   // expansion on a phone viewport is announced; canvas.js closes the canvas
   // drawer on it (canvas.js owns that close path).
   if (!collapsed && isMobileViewport()) {
-    document.dispatchEvent(new CustomEvent(EVENTS.NF_MOBILE_DRAWER_EXPANDED));
+    document.dispatchEvent(new CustomEvent(EVENTS.MOBILE_DRAWER_EXPANDED));
   }
 }
 
@@ -284,7 +285,7 @@ function syncPanelDom() {
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
   }
-  window.dispatchEvent(new CustomEvent(EVENTS.NF_SIDE_PANEL_CHANGED, {
+  window.dispatchEvent(new CustomEvent(EVENTS.SIDE_PANEL_CHANGED, {
     detail: { collapsed, activePanelId },
   }));
 }
@@ -296,6 +297,18 @@ function initSidePanels() {
     panelId: 'panel-sessions',
     i18nKey: 'activity.files',
   });
+  // 录音面板批 2b（2026-12-15）：录音列表是第二个「内容面板」（收藏同款）。
+  // 入口按钮在 activity bar（标题/aria 由 i18nKey 与 index.html 静态属性给，
+  // 本模块不直查 #recording-… —— 那是 recording 面，跨面直查踩组件契约 R2），
+  // 面板体归 js/recording/recordingSidebar.js 自画：挂载即建 DOM，列表读取在
+  // 模块内部按需触发（与收藏的动态 import 同法）。
+  registerSidePanel({
+    id: 'recordings',
+    buttonId: 'recording-btn',
+    panelId: 'panel-recordings',
+    i18nKey: 'recording.list.title',
+  });
+  void import('./recording/recordingSidebar.js').then((m) => m.mountRecordingSidebar());
   registerSidePanel({ id: 'favorites', buttonId: 'favorites-btn', panelId: 'panel-favorites' });
   const favoritesButton = document.getElementById('favorites-btn');
   if (favoritesButton) {
@@ -615,32 +628,40 @@ function openAccountMenu(anchorEl) {
   const r = anchor ? anchor.getBoundingClientRect() : null;
   const x = r ? Math.round(r.right + 8) : Math.round(window.innerWidth / 2);
   const y = r ? Math.round(r.top) : Math.round(window.innerHeight / 2);
-  const { current, peers } = getDeviceList();
-  // 裁定②（作者 2026-12-12 16:25 拍板）：清单只显示 **本机 + 在线对端**——离线与
+  const { current, peers, clients } = getDeviceList();
+  const engineGrouped = groupDevices([...(current ? [current] : []), ...peers]);
+  // 裁定②（作者 2026-12-12 16:25 拍板）：引擎清单只显示 **本机 + 在线对端**——离线与
   // 未知对端整行不渲染（不置灰、不出状态词）。只剩本机时照常出本机行，零空态文案。
-  const devices = [...(current ? [current] : []), ...peers.filter((p) => p.online === true)];
-  const deviceItems = devices.length
-    ? devices.map((dev) => {
-        const switchable = !dev.current;
-        return {
-          label: dev.name,
-          online: dev.online,
-          checked: !!dev.current,
-          badge: dev.current ? t('profile.deviceCurrent') : undefined,
-          // 可切换行右槽彻底清空（裁定④：`›` 易被误读为二级目录）：可点性只由行
-          // 悬停/按压高亮承担，语义只走 aria-label（`profile.deviceSwitchTo`）。
-          ariaLabel: switchable ? t('profile.deviceSwitchTo', { name: dev.name }) : undefined,
-          disabled: !switchable,
-          data: {
-            deviceId: dev.id,
-            deviceCurrent: dev.current ? '1' : '0',
-            deviceOnline: 'online',
-            deviceSwitchable: switchable ? '1' : '0',
-          },
-          onClick: switchable ? () => switchToDevice(dev.id) : undefined,
-        };
-      })
-    : [{ label: t('profile.deviceNone'), disabled: true }];
+  const engineDevices = engineGrouped[DEVICE_KIND.ENGINE].filter((d) => d.current || d.online === true);
+  const deviceItems = engineDevices.map((dev) => {
+    const switchable = !dev.current;
+    return {
+      label: dev.name,
+      online: dev.online,
+      checked: !!dev.current,
+      badge: dev.current ? t('profile.deviceCurrent') : undefined,
+      // 可切换行右槽彻底清空（裁定④：`›` 易被误读为二级目录）：可点性只由行
+      // 悬停/按压高亮承担，语义只走 aria-label（`profile.deviceSwitchTo`）。
+      ariaLabel: switchable ? t('profile.deviceSwitchTo', { name: dev.name }) : undefined,
+      disabled: !switchable,
+      data: {
+        deviceId: dev.id,
+        deviceKind: DEVICE_KIND.ENGINE,
+        deviceCurrent: dev.current ? '1' : '0',
+        deviceOnline: 'online',
+        deviceSwitchable: switchable ? '1' : '0',
+      },
+      onClick: switchable ? () => switchToDevice(dev.id) : undefined,
+    };
+  });
+  // #5540：桌面/手机客户端分组改读 status.clients 快照（引擎行仍读 peers）。
+  const clientGrouped = groupDevices(clients);
+  const desktopClients = clientGrouped[DEVICE_KIND.DESKTOP];
+  const mobileClients = clientGrouped[DEVICE_KIND.MOBILE];
+  const total = engineDevices.length + desktopClients.length + mobileClients.length;
+  const engineSection = total === 0
+    ? [{ header: true, label: t('profile.deviceConsole') }, { label: t('profile.deviceNone'), disabled: true }]
+    : (deviceItems.length ? [{ header: true, label: t('profile.deviceConsole') }, ...deviceItems] : []);
 
   showPopupMenu(x, y, [
     {
@@ -652,8 +673,9 @@ function openAccountMenu(anchorEl) {
       onClick: () => openOfficialProfile(),
     },
     { divider: true },
-    { header: true, label: t('profile.deviceConsole') },
-    ...deviceItems,
+    ...engineSection,
+    ...clientDeviceSection(t('profile.deviceDesktopGroup'), desktopClients),
+    ...clientDeviceSection(t('profile.deviceMobileGroup'), mobileClients),
   ], {
     onClose: () => { if (anchor instanceof HTMLElement) anchor.setAttribute('aria-expanded', 'false'); },
   });
@@ -663,6 +685,42 @@ function openAccountMenu(anchorEl) {
     anchor.setAttribute('aria-haspopup', 'menu');
     anchor.setAttribute('aria-expanded', 'true');
   }
+}
+
+/** 设备在线状态文案（客户端只展示行用）。 */
+function deviceOnlineText(online) {
+  if (online === true) return t('profile.deviceOnline');
+  if (online === false) return t('profile.deviceOffline');
+  return t('profile.deviceStatusUnknown');
+}
+
+/**
+ * 纯客户端（桌面/手机）分组菜单项：名称 + 平台 + 版本 + 在线状态，只展示不切换
+ * （段 1 ④：点击不触发 switchToDevice，`deviceSwitchable:'0'`）。
+ * @param {string} label
+ * @param {Array<{id: string, name: string, platform: string, version: string, kind: string, online: boolean|null}>} list
+ */
+function clientDeviceSection(label, list) {
+  if (!list || !list.length) return [];
+  const rows = list.map((dev) => {
+    const parts = [platformDisplay(dev.platform).text, dev.version, deviceOnlineText(dev.online)].filter(Boolean);
+    return {
+      label: dev.name,
+      online: dev.online,
+      checked: false,
+      meta: parts.join(' · '),
+      disabled: true,
+      data: {
+        deviceId: dev.id,
+        deviceKind: dev.kind,
+        devicePlatform: dev.platform,
+        deviceVersion: dev.version,
+        deviceOnline: deviceOnlineText(dev.online),
+        deviceSwitchable: '0',
+      },
+    };
+  });
+  return [{ header: true, label }, ...rows];
 }
 
 /**

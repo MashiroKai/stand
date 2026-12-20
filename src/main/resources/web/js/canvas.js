@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // canvas.js — Canvas panel (画板) controller with multi-tab support.
 //
 // The canvas is a generic display container on the right side of the layout.
@@ -30,6 +31,10 @@ import { EVENTS } from './events.js';
 import { registerCanvasPanelGetter } from './viewers/shared.js';
 import { key, deviceKey, deviceScopePrefix, getDeviceScopeId, onDeviceScopeChange } from './branding.js';
 import { t } from './i18n.js';
+// 进度占位单源（pop-optimistic-canvas 批）：乐观打开腿在点击瞬间**同步**建签 +
+// 挂占位（不等 attachmentPreview 懒分片网络往返）⇒ 本模块静态 import 同一份实现。
+// 叶子模块（只连 i18n/canvasNotify），不成环。
+import { renderProgressPane, renderProgressFailure } from './progressPane.js';
 import { makeReference } from './reference.js';
 import { initCanvasDrop } from './canvasDrop.js';
 import { openTermSearch, setTermSearchOpenHandler } from './termSearch.js';
@@ -2244,7 +2249,6 @@ export function closeTab(id, opts = {}) {
     const remVis = visibleTabKeys();
     syncProjectFilterEmptyPane(remVis.length);
     syncProjectFilterUI();
-    window.dispatchEvent(new CustomEvent(CANVAS_FILTER_CHANGE_EVENT));
     // F2 (2026-08-30 作者裁定 + 方案 §8.4 F2): 关闭最后一个标签不再清空共享存档。
     // localStorage 是全浏览器共享的，多窗口下本窗口关最后一个标签即清空全局存档，
     // 其他仍开着的窗口重载后全部标签丢失（多窗口竞态）。语义改为「本窗口会话级清空」——
@@ -2262,6 +2266,10 @@ export function closeTab(id, opts = {}) {
       }
     }
     syncCanvasPanelButtons();
+    // canvas-filter-change 必须在激活页签交接之后广播：监听方（移动端
+    // navController.syncCanvasPage）读到 activeTabId=null 会自愈切到 docs[0]，
+    // 抢走邻位交接（H3a/H3c）。
+    window.dispatchEvent(new CustomEvent(CANVAS_FILTER_CHANGE_EVENT));
   };
 
   finalize();
@@ -2373,9 +2381,13 @@ function scheduleFileRefresh(entry) {
  *  @returns {any} 命中页签 entry 或 null */
 function findFileTab(absPath) {
   if (!absPath) return null;
-  for (const entry of tabs.values()) if (entry.absPath === absPath) return entry;
+  const isFileTab = (entry) => entry && entry.type !== 'askreview';
+  for (const entry of tabs.values()) {
+    if (isFileTab(entry) && entry.absPath === absPath) return entry;
+  }
   const cands = [];
   for (const entry of tabs.values()) {
+    if (!isFileTab(entry)) continue;   // 审阅签（askreview）的 absPath 是审阅目标身份回填，不是可重读的文件签
     const p = entry.absPath;
     if (p && (absPath.endsWith(p) || p.endsWith(absPath))) cands.push(entry);
   }
@@ -2433,6 +2445,13 @@ export function refreshFileTabByPath(absPath, opts = {}) {
   if (!entry) return;
   if (opts.force === true) forceRereadFileTab(entry);
   else scheduleFileRefresh(entry);
+}
+
+/** Pane element for a file tab by path (used by the inline diff edit review mount). */
+export function findFileTabPane(absPath) {
+  if (!absPath) return null;
+  const entry = findFileTab(absPath);
+  return entry && entry.paneEl ? entry.paneEl : null;
 }
 
 /** Re-read for a file tab (canvas 文件刷新批, 作者令 2026-10-25；canvas-auto-refresh
@@ -2888,7 +2907,6 @@ function formatUrlDisplay(raw) {
  *  @param {HTMLElement} pane — The tab content pane.
  *  @param {string} url      — The http(s) URL to open. */
 function renderUrlPane(pane, url) {
-  pane.classList.add('canvas-viewer-safe-top');
   if (!/^https?:\/\//i.test(url)) {
     const err = document.createElement('div');
     err.className = 'canvas-url-invalid';
@@ -3031,7 +3049,15 @@ function renderUrlPane(pane, url) {
     body.replaceChildren(box);
   };
 
-  const showFallback = (reason) => {
+  // bu-owner-restore-20261213（作者 12-13 拍板 P1 方案 B）：引擎重启后进程内归属登记
+  // 丢失，旧卡标题是硬编码「无法通过内置浏览器打开该页面」、原因行是服务端原文
+  // 「该浏览器会话没有归属记录」，而「重试」只会重跑同一段失败链路 —— 现象就是
+  // 「重试必然再失败」。现在按服务端加性 `code` 分档：归属类失败如实说「引擎刚重启
+  // 过，这个页面需要重开一次」，主按钮改成「重新打开页面」（真重开：先 browser-close
+  // 掉旧签，再走 /api/canvas/browser-open 全链路拿新票，不复现旧错误）；其余失败仍
+  // 按「真故障」口径给原因 + 在新窗口打开 + 重试。
+  const REOPEN_CODES = new Set(['browser-session-unowned', 'browser-session-owner-mismatch']);
+  const showFallback = (reason, code) => {
     if (disposed) return;
     if (streamHandle) {
       try { streamHandle.dispose(); } catch (_) {}
@@ -3043,37 +3069,54 @@ function renderUrlPane(pane, url) {
     mFwd.disabled = true;
     reloadBtn.disabled = true;
 
+    const needReopen = REOPEN_CODES.has(String(code || ''));
+
     const card = document.createElement('div');
     card.className = 'canvas-url-fallback';
     card.setAttribute('role', 'status');
 
     const title = document.createElement('div');
     title.className = 'canvas-url-fallback-title';
-    title.textContent = '无法通过内置浏览器打开该页面';
+    title.textContent = needReopen
+      ? '引擎刚重启过，这个页面需要重开一次'
+      : '无法通过内置浏览器打开该页面';
 
     const msg = document.createElement('div');
     msg.className = 'canvas-url-fallback-reason';
-    msg.textContent = String(reason || '内置浏览器不可用或连接中断');
+    msg.textContent = needReopen
+      ? '内置浏览器还在，只是引擎重启后丢了它的归属登记。点下面按钮重开一次即可，登录状态不会丢。'
+      : String(reason || '内置浏览器不可用或连接中断');
 
     const actions = document.createElement('div');
     actions.className = 'canvas-url-fallback-actions';
 
     const extBtn = document.createElement('a');
-    extBtn.className = 'canvas-url-fallback-primary';
+    extBtn.className = needReopen ? 'canvas-url-fallback-retry' : 'canvas-url-fallback-primary';
     extBtn.href = currentUrl;
     extBtn.target = '_blank';
     extBtn.rel = 'noopener noreferrer';
     extBtn.textContent = '在新窗口打开';
 
-    const retryBtn = document.createElement('button');
-    retryBtn.type = 'button';
-    retryBtn.className = 'canvas-url-fallback-retry';
-    retryBtn.textContent = '重试';
-    retryBtn.addEventListener('click', () => {
-      if (!disposed) startStream();
-    });
+    if (needReopen) {
+      const reopenBtn = document.createElement('button');
+      reopenBtn.type = 'button';
+      reopenBtn.className = 'canvas-url-fallback-primary';
+      reopenBtn.textContent = '重新打开页面';
+      reopenBtn.addEventListener('click', () => {
+        if (!disposed) startStream();
+      });
+      actions.append(reopenBtn, extBtn);
+    } else {
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'canvas-url-fallback-retry';
+      retryBtn.textContent = '重试';
+      retryBtn.addEventListener('click', () => {
+        if (!disposed) startStream();
+      });
+      actions.append(extBtn, retryBtn);
+    }
 
-    actions.append(extBtn, retryBtn);
     card.append(title, msg, actions);
     body.replaceChildren(card);
   };
@@ -3094,7 +3137,7 @@ function renderUrlPane(pane, url) {
       const data = await resp.json().catch(() => ({}));
       if (disposed) return;
       if (!resp.ok || !data.ok || !data.ticket) {
-        showFallback(data.error || `打开失败（HTTP ${resp.status}）`);
+        showFallback(data.error || `打开失败（HTTP ${resp.status}）`, data.code);
         return;
       }
 
@@ -3106,7 +3149,9 @@ function renderUrlPane(pane, url) {
       streamHost.className = 'canvas-url-stream-host';
       body.replaceChildren(streamHost);
 
+      // BEGIN BROWSER TAKEOVER VIEWER GLUE
       const { mountCanvasBrowserStream } = await import('./viewers/browserTakeover.js');
+      // END BROWSER TAKEOVER VIEWER GLUE
       if (disposed) {
         closeServerTab();
         return;
@@ -3130,8 +3175,8 @@ function renderUrlPane(pane, url) {
             mFwd.disabled = !msg.canGoForward;
           }
         },
-        onFallback: (reason) => {
-          showFallback(reason);
+        onFallback: (reason, code) => {
+          showFallback(reason, code);
         },
       });
     } catch (err) {
@@ -3252,7 +3297,33 @@ const OPTIMISTIC_FILE_TIMEOUT_MS = 30000;
  */
 async function openOptimisticFile({ id, title, absPath, pinned, device, srcPath }) {
   const remote = !!device && !!srcPath;
+  // ── 点击瞬间同步出签 + 占位（2026-12-16 报障修复）─────────────────────────
+  // 报障：点击文件后没有立即在 Canvas 出现标签页，而是过了一会儿才出现并显示加载中。
+  // 根因：旧形态在 previewWithProgress 之前先 `await import('./attachmentPreview.js')`
+  // —— 生产 esbuild 包里 attachmentPreview 的薄门面是独立懒分片（dynamic import 必发
+  // 一次网络请求）⇒ 建签被押在分片网络往返之后（源码树因 messages.js 已静态加载该
+  // 模块而隐蔽不现）。此处改用本模块的 openTab 同步先落占位签 + 进度环，再把该签
+  // 交给 previewWithProgress（preopenedEntry）续跑取数/渲染：内容与错误态仍走同一
+  // 单点，typeGuess 真源补正也在 previewWithProgress 内完成。
+  let preopenedEntry = null;
+  if (!tabs.has(id)) {
+    preopenedEntry = openTab(id, title || id, {
+      type: 'generic',
+      absPath,
+      pinned: !!pinned,
+      device: device || '',
+      filePath: srcPath || null,
+    });
+    if (preopenedEntry) {
+      preopenedEntry.paneEl.dataset.attachmentPreview = '1';
+      renderProgressPane(preopenedEntry.paneEl, t('canvas.loadingFile'));
+    }
+  }
   const { previewWithProgress } = await import('./attachmentPreview.js');
+  // 分片到达前用户已关掉页签 ⇒ 不再为已关闭的签发起取数（取消语义沿用 aborted）。
+  if (preopenedEntry && (!preopenedEntry.paneEl.isConnected || tabs.get(preopenedEntry.id) !== preopenedEntry)) {
+    return 'aborted';
+  }
   const result = await previewWithProgress({
     id,
     title,
@@ -3261,6 +3332,7 @@ async function openOptimisticFile({ id, title, absPath, pinned, device, srcPath 
     pinned,
     device: remote ? device : undefined,
     srcPath: remote ? srcPath : undefined,
+    preopenedEntry,
     cacheKey: 'nf:' + absPath,
     // Pop 交付件常是 HTML 动画：html 在附件预览腿被排除（不受信远端内容），
     // 但 Pop 文件是用户自己的本机交付件（explorer 双击同一文件即走同一 html
@@ -3346,6 +3418,59 @@ const backgroundOpenRequests = new Map();
  *  恒带 fileContentBroadcast=true（explorer 全局处理器默认参数）——不抹除会被
  *  :2773 挡住激活（人点 = 明确的切换意图，必须切）。键命中才动作，认领即删。 */
 const explicitOpenRequests = new Map();
+
+// ── #5102 「查看」乐观打开（CU / BU 只读查看页）──────────────────────────────
+// 作者 08:42 补充需求：点击「查看」后立即开标签页（不等后端 / 实时通道就绪），内容随后填充
+// （加载态 → 实时画面）；失败有明确态（可读原因 + 重试），不是空白页。范式同
+// openOptimisticFile（点击瞬间同步 openTab + renderProgressPane，再异步取票/渲染）。
+/** 点击瞬间同步建签（或聚焦已有签）并挂加载占位；ticket 到达后由查看器 replaceChildren 填充。 */
+export function openOptimisticWatchTab({ id, itemType, title }) {
+  if (!id) return null;
+  if (!isCanvasOpen()) openCanvas();
+  const fallbackTitle = itemType === 'cu-watch'
+    ? (t('cuWatch.tabTitle') || 'CU 窗口只读观察')
+    : (title || t('browserWatch.tabTitle', { name: '' }) || '浏览器只读观察');
+  let entry = tabs.get(id);
+  if (!entry) {
+    entry = openTab(id, title || fallbackTitle, { type: itemType, pinned: true });
+  } else {
+    setActiveTab(id);
+  }
+  if (!entry) return null;
+  entry._watchPending = true;
+  entry._watchState = 'loading';
+  if (entry.paneEl) entry.paneEl.dataset.liveWatchState = 'loading';
+  renderProgressPane(entry.paneEl, t('liveSessions.openingWatch') || '正在打开现场…');
+  if (activeTabId === id) renderCanvasHeader();
+  return entry;
+}
+
+/** 已存在签则幂等聚焦（单目标点击不叠第二签）；返回 entry 或 null。 */
+export function focusWatchTab(id) {
+  const entry = tabs.get(id);
+  if (!entry) return null;
+  if (!isCanvasOpen()) openCanvas();
+  setActiveTab(id);
+  return entry;
+}
+
+/** 取票失败 / 超时：在已开占位签内给明确失败态 + 重试（不空白、不静默）。 */
+export function failWatchTab(id, message, onRetry) {
+  const entry = tabs.get(id);
+  if (!entry || !entry.paneEl) return;
+  entry._watchPending = false;
+  entry._watchState = 'failed';
+  entry.paneEl.dataset.liveWatchState = 'failed';
+  const reason = String(message || '').trim() || t('liveSessions.watchFailed') || '无法打开现场';
+  renderProgressFailure(entry.paneEl, new Error(reason), entry.title || '', () => {
+    if (!entry.paneEl?.isConnected || tabs.get(id) !== entry) return;
+    entry._watchPending = true;
+    entry._watchState = 'loading';
+    entry.paneEl.dataset.liveWatchState = 'loading';
+    renderProgressPane(entry.paneEl, t('liveSessions.openingWatch') || '正在打开现场…');
+    if (typeof onRetry === 'function') onRetry();
+  });
+}
 
 /** Open a file or workspace item in a Canvas tab.
  *  Uses the file viewer registry for rendering all file types.

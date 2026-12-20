@@ -34,7 +34,7 @@ import scala.concurrent.duration.*
  */
 object EmbeddingService:
 
-  private val logger = NebflowLogger.forName("nebflow.index.embedding")
+  private val logger = NebflowLogger.forName("stand.index.embedding")
 
   /** Resolved, ready-to-call settings (`None` = the whole face is off). */
   final case class EmbeddingSettings(
@@ -200,11 +200,5 @@ object EmbeddingService:
     end if
 
   end embed
-
-  /** The common call shape: resolve hot, then embed; off/failure ⇒ `None`. */
-  def embedResolved(texts: List[String], configPath: Option[String] = None): IO[Option[List[List[Float]]]] =
-    resolveSettings(configPath) match
-      case None => IO.pure(None)
-      case Some(st) => embed(st, texts)
 
 end EmbeddingService

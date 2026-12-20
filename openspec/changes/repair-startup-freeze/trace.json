@@ -5,14 +5,24 @@
     {
       "requirement": "SR-REQ-001",
       "scenario": "SR-SCN-001",
-      "implementation": ["src/main/resources/web/js/flowAnim.js"],
-      "tests": [{"path": "scripts/tests/orbit-observer.test.mjs", "name": "orbit-less folded chain running ->"}]
+      "implementation": [{"path": "src/main/resources/web/js/flowAnim.js", "deleted": true}],
+      "tests": [],
+      "manual": {
+        "reason": "Orbit-animation frontend was retired by #5195 (854fdff8a): flowAnim.js and scripts/tests/orbit-observer.test.mjs no longer exist, so the orbit-observer regressions cannot run against a live implementation.",
+        "steps": "Confirm via git that 854fdff8a deleted src/main/resources/web/js/flowAnim.js and scripts/tests/orbit-observer.test.mjs, and that neither path exists in the worktree.",
+        "expected": "Both paths are absent; no orbit phase behavior remains in the frontend to exercise."
+      }
     },
     {
       "requirement": "SR-REQ-001",
       "scenario": "SR-SCN-002",
-      "implementation": ["src/main/resources/web/js/flowAnim.js"],
-      "tests": [{"path": "scripts/tests/orbit-observer.test.mjs", "name": "losing an orbit during a coast drops stale phase state without observer feedback"}]
+      "implementation": [{"path": "src/main/resources/web/js/flowAnim.js", "deleted": true}],
+      "tests": [],
+      "manual": {
+        "reason": "Orbit-animation frontend was retired by #5195 (854fdff8a): flowAnim.js and scripts/tests/orbit-observer.test.mjs no longer exist, so the orbit-observer regressions cannot run against a live implementation.",
+        "steps": "Confirm via git that 854fdff8a deleted src/main/resources/web/js/flowAnim.js and scripts/tests/orbit-observer.test.mjs, and that neither path exists in the worktree.",
+        "expected": "Both paths are absent; no orbit coast state remains in the frontend to exercise."
+      }
     },
     {
       "requirement": "SR-REQ-002",

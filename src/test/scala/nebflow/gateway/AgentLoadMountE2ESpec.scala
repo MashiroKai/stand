@@ -480,7 +480,7 @@ class AgentLoadMountE2ESpec extends CatsEffectSuite:
         seat = base / s"seat-$name"
         // 根会话形态（同 BrowserToolsWireGrantE2ESpec）：**无静态插件授予**——
         // agentDef.pluginMcpServers 为空 ⇒ 挂载前 tools 里没有 mountme 的任何工具。
-        childDef = AgentDef(name = nebflow.actor.RootAgentIdentity.Name, description = "agent load e2e root worker")
+        childDef = AgentDef(name = nebflow.actor.MainBotIdentity.Name, description = "agent load e2e root worker")
           .copy(model = Some(AgentModelConfig(preferred = Some("zhipu/glm-4-flash"))))
         _ <- resources.sessionStore.getOrCreateSession(parentSid, "agent load e2e parent", agentName = Some("Nebula"))
         _ <- resources.subAgentTaskStore.recordTask(

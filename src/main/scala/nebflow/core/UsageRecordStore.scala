@@ -58,7 +58,22 @@ case class LlmUsageRecord(
 
 object LlmUsageRecord:
   given Encoder[LlmUsageRecord] = deriveEncoder
-  given Decoder[LlmUsageRecord] = deriveDecoder
+
+  private val rawDecoder: Decoder[LlmUsageRecord] = deriveDecoder[LlmUsageRecord]
+
+  /**
+   * 解码容错：历史行若缺 `provider`（或缺空/非字符串），按 `"unknown"` 补齐而不是
+   * 整行丢弃 —— `dim=provider_model` 下它单独落 `unknown/<model>` 一行，不猜来源。
+   */
+  given Decoder[LlmUsageRecord] = Decoder.instance { c =>
+    val value = c.value
+    val fixed = value.asObject match
+      case Some(obj) if obj("provider").flatMap(_.asString).exists(_.trim.nonEmpty) => value
+      case Some(obj) =>
+        io.circe.Json.fromJsonObject(obj.add("provider", io.circe.Json.fromString(UsageAggCache.UnknownProvider)))
+      case None => value
+    rawDecoder.decodeJson(fixed)
+  }
 
 /** One aggregation bucket (grouped by dimension). */
 case class UsageBucket(
@@ -67,7 +82,14 @@ case class UsageBucket(
   inputTokens: Long,
   outputTokens: Long,
   cacheReadTokens: Long,
-  cacheWriteTokens: Long
+  cacheWriteTokens: Long,
+  /**
+   * Billed-token equivalent of this bucket's INPUT side (`(in - cr) + cr*0.1`,
+   * truncated — the same unit as [[UsageAggregate.costEquivalent]). task-4755:
+   * emitted per bucket so the dashboard's「最耗」ranking picks the REAL top
+   * consumer; the formula lives only on [[UsageCounters.costEquivalent]].
+   */
+  costEquivalent: Long
 )
 
 object UsageBucket:
@@ -162,7 +184,7 @@ object SessionUsageSummary:
  */
 class UsageRecordStore(baseDir: os.Path):
 
-  private val logger = NebflowLogger.forName("nebflow.usage-record")
+  private val logger = NebflowLogger.forName("stand.usage-record")
   private val lock = new ReentrantLock()
 
   /**
@@ -307,7 +329,9 @@ class UsageRecordStore(baseDir: os.Path):
    * Aggregate records over [from, to) with an optional grouping dimension —
    * incremental path (cache) with a full-recompute fallback.
    *
-   * dim: "provider" | "model" | "agent" | "hour" | "day" | absent (totals only)
+   * dim: "provider" | "model" | "provider_model" | "agent" | "category" | "hour" | "day"
+   *      | absent (totals only). `provider_model` keys buckets as `provider/model`
+   *      (missing provider ⇒ `unknown/model`); `model` keeps its bare-model semantics.
    * from/to: epoch millis, inclusive lower / exclusive upper. Both optional.
    * provider/model/agent: optional exact-match filters applied BEFORE grouping
    * (orthogonal to dim — e.g. dim=agent + provider=gw-a groups by agent within
@@ -358,6 +382,7 @@ class UsageRecordStore(baseDir: os.Path):
       val dimKey: LlmUsageRecord => String = dim.map(_.toLowerCase) match
         case Some("provider") => r => r.provider
         case Some("model") => r => r.model
+        case Some("provider_model") => r => UsageAggCache.providerModelKey(r.provider, r.model)
         case Some("agent") => r => UsageAggCache.canonicalAgent(r)
         case Some("category") => r => UsageAggCache.canonicalCategory(r)
         case Some("hour") => r => hourKey(r.timestamp)
@@ -370,13 +395,23 @@ class UsageRecordStore(baseDir: os.Path):
             .toList
             .sortBy(_._1)
             .map { case (key, rs) =>
+              val t = rs.foldLeft(UsageCounters.zero)((acc, r) =>
+                acc + UsageCounters(
+                  1L,
+                  r.inputTokens.toLong,
+                  r.outputTokens.toLong,
+                  r.cacheReadTokens.toLong,
+                  r.cacheWriteTokens.toLong
+                )
+              )
               UsageBucket(
                 key = key,
                 count = rs.size,
-                inputTokens = rs.map(_.inputTokens.toLong).sum,
-                outputTokens = rs.map(_.outputTokens.toLong).sum,
-                cacheReadTokens = rs.map(_.cacheReadTokens.toLong).sum,
-                cacheWriteTokens = rs.map(_.cacheWriteTokens.toLong).sum
+                inputTokens = t.input,
+                outputTokens = t.output,
+                cacheReadTokens = t.cacheRead,
+                cacheWriteTokens = t.cacheWrite,
+                costEquivalent = t.costEquivalent
               )
             }
         case _ => Nil
@@ -384,7 +419,8 @@ class UsageRecordStore(baseDir: os.Path):
       val totalOutput = filtered.map(_.outputTokens.toLong).sum
       val totalCacheRead = filtered.map(_.cacheReadTokens.toLong).sum
       val totalCacheWrite = filtered.map(_.cacheWriteTokens.toLong).sum
-      val costEquivalent = (totalInput - totalCacheRead) + (totalCacheRead * 0.1).toLong
+      val costEquivalent =
+        UsageCounters(filtered.size.toLong, totalInput, totalOutput, totalCacheRead, totalCacheWrite).costEquivalent
       UsageAggregate(
         totalInput = totalInput,
         totalOutput = totalOutput,

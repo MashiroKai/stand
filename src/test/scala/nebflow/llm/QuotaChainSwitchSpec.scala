@@ -170,7 +170,7 @@ class QuotaChainSwitchSpec extends CatsEffectSuite:
             messages = List(Message(MessageRole.User, Left("hi"))),
             sessionId = "provchain-quota-t1",
             agentId = "provchain-quota-t1-agent",
-            agentModel = Some(AgentModelConfig(preferred = Some("qa/m1"), fallbacks = Nil)) // 链深恒 1
+            agentModel = Some(AgentModelConfig(preferred = Some("qa/m1"))) // 链深恒 1
           )
           t0 <- IO.monotonic
           // fallback 废除批申报：单候选配额死 ⇒ 静默等待恢复面——给 8s 有界上界取终局。
@@ -241,7 +241,7 @@ class QuotaChainSwitchSpec extends CatsEffectSuite:
       ("qc", PortOk2, List("m1"))
     )
     // 链深恒 1：qb/qc 不再被链引用（fallbacks 数组退役为死数据）
-    val agentChain = AgentModelConfig(preferred = Some("qa/m1"), fallbacks = Nil)
+    val agentChain = AgentModelConfig(preferred = Some("qa/m1"))
     val program =
       for
         a <- startMock(PortQuota403, "quota403", "unused", hitsQuota403)

@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // popArtifacts.js — the Pop tool's chat-stream artifact faces (pop-upgrade
 // batch, 2026-10-03 author ruling 「去掉card工具,然后对Pop工具进行升级」+
 // 「Pop要支持一次工具调用多个Pop文件」).
@@ -57,7 +58,9 @@ import { t } from './i18n.js';
 import { EVENTS } from './events.js';
 import state from './state.js';
 import { escapeHtml, smartScroll, localizeToolLabel, localizeToolSummary } from './utils.js';
-import { ticketUrl, reMint, ticketRejects } from './nfTicket.js';
+import { ticketUrl, reMint, ticketRejects, ticketSizeOf, videoPosterUrl } from './nfTicket.js';
+// 媒体压缩批 P0（2026-12-16）：缩略宽度单源（按盒子取 ?w=）与 GIF 规则（叶子模块，零环）。
+import { resolveThumbWidth, thumbWidthForPath, formatBytes } from './mediaThumbWidth.js';
 // 跨机 Pop 批（2026-11-29）：远端引用件的媒体水合腿——每次渲染回来源设备重验
 // 授权/新鲜度后取新鲜 pickup 落点（叶子模块，零环）。
 import { popReadRemote } from './popRemoteRead.js';
@@ -70,7 +73,7 @@ import { routeMediaClick, mediaKind } from './mediaOpenRoute.js';
 // Canvas 打开账本命中零取数（预览 + 打开 = 恰一次网络抓取）。账本模块只 import
 // state/branding，本边不成环。nfViewerSource = 取字节单点（手机端长按退役批的
 // footer 下载键同腿复用，零新增取字节路）。
-import { nfViewerUrl, nfCacheDrop, nfViewerSource } from './nfFileCache.js';
+import { nfViewerUrl, nfCacheDrop, nfViewerSource, previewWidth } from './nfFileCache.js';
 // mobile-download 批（2026-11-18 作者令）：下载落点单点——手机层的媒体/文件下载键
 // 统一经此选路（图片/视频→系统分享→相册；其它→分享「存储到文件」；能力不支持→原下载
 // + 落点提示）；桌面层逐字保留原行为。
@@ -84,7 +87,8 @@ import { attachQuoteMenu, nextChatMsgId, createMsgQuoteButton, quoteMenuItemForR
 // 支持在所在设备的文件浏览器打开」）：菜单壳 = 全站通用 showPopupMenu（手机层
 // 自动变全屏动作表）；「在文件管理器打开」的 REST 单点 = revealPath.js（canvas
 // 页签同一份，含远端 device 腿）。两模块都不回 import 本文件（零环）。
-import { showPopupMenu } from './contextMenu.js';
+import { showPopupMenu, showAnchoredMenu } from './contextMenu.js';
+import { isMobileInteractionLayer } from './messageLongPress.js';
 import { revealCapability, revealNow, revealProbe, revealRefusalText, REVEAL_LABEL_KEY } from './revealPath.js';
 // footer 信息条族（手机端长按退役批 2026-10-31 作者令）：媒体行 footer 与文本
 // 消息底部信息条同族徽章（时间 + 常用操作），durationBadges 是唯一 builder。
@@ -126,8 +130,8 @@ function motionEnabled(view) {
   return typeof v?.motionEnabled === 'function' ? v.motionEnabled() : true;
 }
 
-/** True when a tool result IS a Pop artifact payload (position 0 — the URL
- *  leg returns plain text and never matches). */
+/** True when a tool result IS a Pop artifact payload (position 0 — legacy
+ *  pre-2026-12-16 URL results were plain text and never match). */
 export function isPopPayload(content) {
   return typeof content === 'string' && content.startsWith(POP_SENTINEL);
 }
@@ -155,6 +159,18 @@ export function parsePopPayload(content) {
  *  重验授权与新鲜度（openOptimisticFile 的 device 腿），绝不把 pickup 冒充
  *  原件路径。本地件四参缺省 ⇒ detail 形态与改前逐字节同值。 */
 export function openPopArtifact(filePath, title, device, srcPath, project) {
+  // URL card / legacy URL row (2026-12-16 URL card batch): clicking the card
+  // opens the Canvas iframe tab via the same single workspace-open-item point
+  // (detail shape = the retired WS popFile push: id `url:<url>`, itemType url).
+  // Only a human click reaches here — nothing opens this tab by itself.
+  if (!device && typeof filePath === 'string' && /^https?:\/\//i.test(filePath.trim())) {
+    const url = filePath.trim();
+    const label = title || url;
+    window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
+      detail: { id: 'url:' + url, itemType: 'url', title: label, url, pinned: true },
+    }));
+    return;
+  }
   const sourcePath = srcPath || filePath;
   const fileName = sourcePath.split(/[\\/]/).pop() || sourcePath;
   const remote = !!device && !!srcPath;
@@ -228,11 +244,7 @@ export function popArtifactFromInput(label, inputJson) {
 /* ─────────────── shared bits ─────────────── */
 
 function humanSize(bytes) {
-  const n = Number(bytes);
-  if (!Number.isFinite(n) || n < 0) return '';
-  if (n < 1024) return n + ' B';
-  if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10 * 1024 ? 1 : 0) + ' KB';
-  return (n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0) + ' MB';
+  return formatBytes(bytes);
 }
 
 /** Icon glyph + color family for a file-card icon (by extension). Exported for
@@ -250,19 +262,9 @@ import { fileIconStyle, extOf } from './fileIcon.js';
 
 const FWD_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.2 5.1c0-.86 1.02-1.3 1.65-.73l7.06 6.4c.44.4.44 1.08 0 1.48l-7.06 6.4c-.63.57-1.65.13-1.65-.73v-2.9c-4.3.14-7.02 1.42-9.06 4.06-.5.65-1.55.2-1.4-.6.9-4.7 3.9-8.5 10.46-8.9V5.1z"/></svg>';
 
-/** 媒体**脸**的预览目标宽（媒体加载慢批 2026-11-19 · 作者裁定 D5-A）。
- *
- *  首屏只取预览、点开才取原图：脸按「视口宽 × DPR」取缩略（服务端
- *  `/api/nf-obj/<cid>/<name>?w=<px>`），灯箱 / 查看器**不带** width ⇒ 仍取原件。
- *  封顶 1600（控制台消息列不会更宽），下限 240 防 0 / 异常值。
- *
- *  不改 Pop 语义：脸渲染的仍是同一张图（只是取回的字节按显示尺寸），点开仍是原图。 */
-function previewWidth() {
-  const vw = Number(window.innerWidth) || 0;
-  const dpr = Number(window.devicePixelRatio) || 1;
-  const px = Math.round(vw * dpr);
-  return Math.min(Math.max(px, 240), 1600);
-}
+/** 预览目标宽单源在 nfFileCache.previewWidth（Pop 叠卡 / 消息内联图 / 文档内联图
+ *  共用一枚，保证同一 path 的脸 URL 逐字相同）；此处转发供既有导入面使用。 */
+export { previewWidth };
 
 /** Error handlers installed by the last `hydrateMedia` run per element (see the retry note inside). */
 const hydrationHandlers = new WeakMap();
@@ -270,6 +272,69 @@ const hydrationHandlers = new WeakMap();
 const hydrationTimers = new WeakMap();
 const POP_HEAL_BACKOFF_MS = [300, 1000, 3000];
 const NON_RETRYABLE_REASONS = new Set(['not-found', 'outside-root', 'path-denied', 'forbidden-ext', 'too-large', 'invalid-path']);
+
+/**
+ * True when `p` is a local filesystem path — Windows drive (`D:/…` / `D:\…`),
+ * UNC (`\\server\share`), POSIX absolute (`/…`) or home-relative (`~/…`).
+ *
+ * 🔴 The drive-letter colon is NOT a URL scheme: local-path detection must run
+ * BEFORE any scheme test (same order as mdLinkImages.WIN_ABS_RE — `D:` is a
+ * drive, not protocol `d:`). A local path in a media `src` rides the
+ * `/api/nf-file` ticket leg exactly like `path`; assigning it to `el.src`
+ * directly makes the browser resolve scheme `d:` and fail with zero server
+ * requests (AskUser video previews, 2026-12-17).
+ * @param {unknown} p
+ * @returns {boolean}
+ */
+export function isLocalMediaPath(p) {
+  if (typeof p !== 'string') return false;
+  const s = p.trim();
+  if (!s) return false;
+  if (/^[a-zA-Z]:[\\/]/.test(s)) return true; // Windows drive absolute
+  if (/^\\\\[^\\]/.test(s)) return true;      // UNC \\server\share
+  if (s.startsWith('/')) return true;         // POSIX absolute (also //server/share)
+  if (s.startsWith('~/')) return true;        // home-relative
+  return false;
+}
+
+/** HTMLMediaElement.error.code → its spec name (readable in the failure note). */
+/** @type {Record<number, string>} */
+const MEDIA_ERR_NAMES = {
+  1: 'MEDIA_ERR_ABORTED',
+  2: 'MEDIA_ERR_NETWORK',
+  3: 'MEDIA_ERR_DECODE',
+  4: 'MEDIA_ERR_SRC_NOT_SUPPORTED',
+};
+
+/** Reason string for a direct-src load failure: video/audio carry a media
+ *  error code; `<img>` has none ⇒ the stable token `direct-src-load-failed`. */
+function directSrcFailureReason(el) {
+  const mediaEl = /** @type {{ error?: { code?: number } | null }} */ (/** @type {any} */ (el));
+  const code = mediaEl.error && typeof mediaEl.error.code === 'number' ? mediaEl.error.code : 0;
+  return MEDIA_ERR_NAMES[code] || 'direct-src-load-failed';
+}
+
+/** Failure face for the direct `src` leg (never silent): same failed state and
+ *  note line as the ticket leg, and the note carries the source + reason via
+ *  `dataset.nfFailSource` / `dataset.nfFailReason` (read by appendFailureNote). */
+function failDirectMedia(el, onFail, src) {
+  if (el.dataset && el.dataset.nfMediaFailed === '1') return;
+  const reason = directSrcFailureReason(el);
+  el.classList.add('nf-img-failed');
+  if (el.dataset) {
+    el.dataset.nfMediaFailed = '1';
+    el.dataset.nfFailSource = src;
+    el.dataset.nfFailReason = reason;
+  }
+  if (el.tagName === 'IMG') el.removeAttribute('src');
+  if (typeof onFail === 'function') {
+    onFail(el);
+    return;
+  }
+  // No caller onFail (e.g. quote strips): still leave a visible note line.
+  const host = el.closest('.pop-media') || el.parentElement;
+  if (host) noteMediaFailure(el, host, t('chat.popMediaFailed'), src + ' · ' + reason, null);
+}
 
 function cancelHydrationTimer(el) {
   const tid = hydrationTimers.get(el);
@@ -284,7 +349,10 @@ function healBackoffDelays() {
   return Array.isArray(custom) ? custom : POP_HEAL_BACKOFF_MS;
 }
 
-/** Hydrate one media element's bytes. `src` (data URI) wins; otherwise the
+/** Hydrate one media element's bytes. `src` (a real URL / data URI) is set
+ *  directly — and a load error there is still a visible failure note (source +
+ *  reason), never silent; a `src` that looks like a local path (Windows drive
+ *  / UNC / POSIX absolute / `~/…`) falls back to the ticket leg. Otherwise the
  *  path rides an /api/nf-file ticket, re-minted once on a load error. On the
  *  TERMINAL failure the element is marked (`nf-img-failed` +
  *  `dataset.nfMediaFailed`) and `onFail` runs — the .pop-img/.pop-video family
@@ -305,8 +373,23 @@ function healBackoffDelays() {
  *  本函数，与 Pop 脸同一取字节链；静态 import 会成环，故走动态导入）。 */
 export function hydrateMedia(el, item, onFail) {
   if (item.src) {
-    el.src = item.src;
-    return;
+    const directSrc = String(item.src).trim();
+    if (isLocalMediaPath(directSrc)) {
+      // 兜底：本地路径形态的 src 不得直连（浏览器把 `D:` 当 URL scheme `d:`）
+      // —— 折进票腿，与 item.path 同一条取字节链。
+      item = { ...item, src: '', path: item.path || directSrc };
+    } else {
+      // 真 URL 直连腿：失败不得静默 —— error 监听给可见失败占位 + 注记
+      // （来源 = 该 src，原因 = 媒体错误码 / direct-src-load-failed）。
+      const onDirectError = () => {
+        el.removeEventListener('error', onDirectError);
+        failDirectMedia(el, onFail, directSrc);
+      };
+      el.addEventListener('error', onDirectError);
+      el.dataset.nfHydrated = '1';
+      el.src = directSrc;
+      return;
+    }
   }
   // dry 腿（fm-att-card-unify 批 2026-11-02）：`item.dry` = 面先出、字节由调用方自填
   // （社交三窗的鉴权 id 路由 / 设备字节源都是异步腿，拿不到同步 URL）——本函数对
@@ -405,7 +488,7 @@ export function hydrateMedia(el, item, onFail) {
         if (!el.isConnected || el.dataset.nfMediaFailed === '1') return;
         try {
           if (el.src && el.src.startsWith('blob:')) {
-            const w = previewWidth();
+            const w = Number(el.dataset.nfThumbUsed) || previewWidth();
             await Promise.all([
               nfCacheDrop('nf:' + path),
               nfCacheDrop('nf:' + path + '@w' + w),
@@ -434,7 +517,14 @@ export function hydrateMedia(el, item, onFail) {
       return;
     }
 
-    nfViewerUrl({ absPath: path, objectUrl: null, pane: el, width: previewWidth() })
+    // 媒体压缩批 P0（修 G3）：缩略宽按**盒子**取（clamp(ceil(boxW*dpr),96,1600)）——
+    // 28px 附件格不拉 240px、气泡不拉整屏宽；GIF ≤2MiB 直Serve 原图（保持动画）。
+    resolveThumbWidth(el, previewWidth()).then((boxW) => {
+      const sizeHint = Number(item.size) || ticketSizeOf(path) || 0;
+      const width = thumbWidthForPath(path, sizeHint, boxW);
+      el.dataset.nfThumbUsed = String(width || 0);
+      return nfViewerUrl({ absPath: path, objectUrl: null, pane: el, width });
+    })
       .then(url => { if (el.isConnected && !healing && !el.dataset.nfMediaFailed) el.src = url; })
       .catch(() => { if (!healing && !el.dataset.nfMediaFailed) legacyTicketFace(); });
 
@@ -459,7 +549,12 @@ export function hydrateMedia(el, item, onFail) {
 function appendFailureNote(face, el, retry) {
   if (!face || face.querySelector('.nf-media-failed-note')) return;
   const name = (el && (el.alt || el.dataset.nfName)) || '';
-  noteMediaFailure(el, face, t('chat.popMediaFailed'), name, retry);
+  // Direct-src failures carry their source + reason (set by failDirectMedia).
+  const extra = el && el.dataset
+    ? [el.dataset.nfFailSource || '', el.dataset.nfFailReason || ''].filter(Boolean).join(' · ')
+    : '';
+  const detail = [name, extra].filter(Boolean).join(' · ');
+  noteMediaFailure(el, face, t('chat.popMediaFailed'), detail, retry);
 }
 
 /** What is shown, per failed element, besides the failed state itself: the note line and the retry
@@ -467,8 +562,12 @@ function appendFailureNote(face, el, retry) {
 const failureParts = new WeakMap();
 
 /** Append the plain-text note and, when `retry` is given, a retry button as a SIBLING of the note (the
- *  note's own text stays exactly the sentence, so what reads it keeps reading the same thing). */
-function noteMediaFailure(el, host, label, name, retry) {
+ *  note's own text stays exactly the sentence, so what reads it keeps reading the same thing).
+ *  Exported (#5236 A) so the AskUser single-image thumb slot (askMediaPreview.js
+ *  `buildThumbPreview`) reuses the ONE failure face `.nf-media-failed-note` +
+ *  `.nf-media-retry` instead of inventing a second style; `clearMediaFailure`
+ *  removes both again. */
+export function noteMediaFailure(el, host, label, name, retry) {
   const note = document.createElement('div');
   note.className = 'nf-media-failed-note';
   // The name is appended here (not interpolated) so the locale string stays a
@@ -569,7 +668,9 @@ function mediaFace(item, interactive, natural, hydrate = true) {
     const expandedFace = interactive === 'expanded';
     const video = document.createElement('video');
     video.className = 'pop-video';
-    video.preload = 'metadata';
+    // 媒体压缩批 P1（§2.3.1 / AC-5）：首屏**零视频字节** —— preload=none，封面由
+    // 持久 poster（`?poster=1`）承担；点播放/点开才走 `/api/nf-file` 票据 Range 流式。
+    video.preload = 'none';
     video.playsInline = true;
     video.dataset.nfName = item.name || item.path || '';
     // askuser-media 批（2026-11-18）：`item.poster` = 调用方自带的**静帧封面**
@@ -577,7 +678,12 @@ function mediaFace(item, interactive, natural, hydrate = true) {
     // 任何一帧」时显示，故与既有「内容封面」抓帧（videoCover.js，解出帧后覆盖层
     // 淡出让位）天然分工：poster 先行、抓帧随后、两者都缺 ⇒ 现状黑底 + 播放键。
     // 单点在此 ⇒ 叠卡面 / 展开面 / 单件 flat 面三个宿主同时获得该支持。
-    if (typeof item.poster === 'string' && item.poster.trim()) video.poster = item.poster.trim();
+    const posterRaw = typeof item.poster === 'string' && item.poster.trim() ? item.poster.trim() : '';
+    const posterPathRaw = typeof item.posterPath === 'string' && item.posterPath.trim()
+      ? item.posterPath.trim()
+      : (isLocalMediaPath(posterRaw) ? posterRaw : '');
+    const ownPoster = posterRaw && !posterPathRaw ? posterRaw : '';
+    if (ownPoster) video.poster = ownPoster;
     // Expanded face: native controls from the start. Stack face: the ring is
     // the affordance while paused; controls appear while playing.
     video.controls = expandedFace;
@@ -590,6 +696,14 @@ function mediaFace(item, interactive, natural, hydrate = true) {
     const chip = document.createElement('div');
     chip.className = 'dur-chip';
     chip.textContent = '';
+    // 媒体压缩批 P1（§2.6.7）：气泡面显示视频大小（微信式带字节数）；大小未知则隐藏。
+    const sizeChip = document.createElement('div');
+    sizeChip.className = 'media-size-chip';
+    {
+      const rawSize = Number(item.size) || (item.path ? ticketSizeOf(item.path) : 0) || 0;
+      sizeChip.textContent = rawSize > 0 ? t('media.videoSize', { size: formatBytes(rawSize) }) : '';
+      sizeChip.style.display = rawSize > 0 ? '' : 'none';
+    }
     video.addEventListener('loadedmetadata', () => {
       // The video's own frame ratio drives the box (zcode-484 D1/D3) — and it
       // is the ONLY point where `videoWidth/videoHeight` are known, so the
@@ -619,7 +733,7 @@ function mediaFace(item, interactive, natural, hydrate = true) {
     } else {
       ring.style.display = 'none';
     }
-    wrap.append(video, ring, chip, progress);
+    wrap.append(video, ring, chip, sizeChip, progress);
     // video-cover 批（2026-11-05）：播放面/叠卡面/展开面**同一处**挂内容封面
     // （本函数是视频面的唯一出口 ⇒ 三个宿主零第二套实现）。封面插在 video 之后、
     // ring 之前：DOM 层序即视觉层序（播放键与时长仍在封面上方）。
@@ -627,7 +741,42 @@ function mediaFace(item, interactive, natural, hydrate = true) {
     // UI-G 闸（与本文件 883/896 行的 motionEnabled 同一条口径）：子代理/流程弹窗
     // = 静态窗，零额外工作 —— 抓帧是一次 seek 解码 + 一条 seek 守卫定时器，属装饰性
     // 工作，静态窗一律不挂（代价：静态窗的视频面仍是现状面，已在本批报告申报）。
-    if (motionEnabled()) attachVideoCover(video, { alt: item.name || '' });
+    //
+    // 媒体压缩批 P1（§2.3.1，AC-5）：封面优先级 = 调用方自带 poster → 服务端持久
+    // poster（`?poster=1`，内容寻址 immutable）→ 无 poster 才回退 videoCover 抓帧
+    // （历史视频首见会拉一次 metadata；抓到后回传登记 → 第二台设备 0 字节）。
+    {
+      let coverAttached = false;
+      const attachCover = () => {
+        if (coverAttached || !motionEnabled()) return;
+        coverAttached = true;
+        attachVideoCover(video, { alt: item.name || '', path: item.path || '' });
+      };
+      const probeServerPoster = () => {
+        if (!item.path) { attachCover(); return; }
+        videoPosterUrl(item.path).then((url) => {
+          if (!url || !video.isConnected) { if (!url) attachCover(); return; }
+          // 先探一张图确认 poster 存在（404 ⇒ 静默回退抓帧；浏览器按 immutable 缓存）。
+          const probe = new Image();
+          probe.onload = () => { if (video.isConnected) video.poster = url; };
+          probe.onerror = () => attachCover();
+          probe.src = url;
+        }).catch(() => attachCover());
+      };
+      if (ownPoster) {
+        // 调用方已有 URL 封面：不抓帧（避免 preload=none 下无意义的 4s 等待）。
+      } else if (posterPathRaw) {
+        // 本地 poster 与媒体同一票腿（不再把盘符路径直接塞给 video.poster）；
+        // 铸票失败 ⇒ 回退既有内容封面腿（服务端 ?poster=1 → 抓帧）。
+        ticketUrl(posterPathRaw).then((url) => {
+          if (!video.isConnected) return;
+          if (/[?&]ticket=/.test(url)) video.poster = url;
+          else probeServerPoster();
+        }).catch(() => probeServerPoster());
+      } else {
+        probeServerPoster();
+      }
+    }
   } else {
     const img = document.createElement('img');
     img.className = 'pop-img';
@@ -701,17 +850,24 @@ export function closeMediaLightbox() {
 /** The per-card Canvas secondary entry (ruling: 「卡片…上的显式入口」). Rendered
  *  on flat media faces and expanded stack layers — the collapsed stack keeps
  *  click-to-advance (the retained R8 invariant), its zoom/Canvas entries live
- *  one 「展开」 away. Null when the item has no absolute path to open. */
-function canvasCornerButton(item) {
-  if (!item || !item.path) return null;
+ *  one 「展开」 away. Null when the item has no absolute path to open.
+ *  附件卡角键统一批（2026-12-14 作者裁定「统一成在 Canvas 打开」）：`opts.onClick`
+ *  = 调用方等价开件腿覆盖位（无 `path` 的条目——fm 附件 id 路由件——走自己的
+ *  Canvas 等价动作，字形/chrome/标题语义与主会话**同一工厂零分叉**；不传 =
+ *  既有主会话行为逐字不变）。 */
+function canvasCornerButton(item, opts) {
+  if (!item) return null;
+  const customOpen = opts && typeof opts.onClick === 'function';
+  if (!item.path && !customOpen) return null;
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'pop-media-canvas';
   btn.setAttribute('aria-label', item.name || 'Media');
   btn.title = item.name || 'Media';
-  btn.innerHTML = FWD_ICON;
+  setHtmlTree(btn, FWD_ICON);
   btn.addEventListener('click', e => {
     e.stopPropagation();
+    if (customOpen) { opts.onClick(); return; }
     openMediaItemClick(item, undefined, btn.closest('.pop-media-flat, .pop-stack-area') || btn);
   });
   return btn;
@@ -1020,11 +1176,19 @@ function buildMediaStack(items, opts) {
 
   /** The expanded column's natural height: the sum of its layers plus the
    *  column gap. Every layer has a definite height (its own ratio × the column
-   *  width) even while its bytes are still loading, so the value is stable. */
-  const expandHeight = () => Array.from(expandView.children).reduce((s, c) => {
-    const el = /** @type {HTMLElement} */ (c);
-    return s + el.offsetHeight;
-  }, 0) + 20 * (expandView.children.length - 1);
+   *  width) even while its bytes are still loading, so the value is stable.
+   *  展开态（chat.css `… :has(> .pop-expand-view.show)`，手机层+桌面同套）把栈区
+   *  改成列向、胶囊落在栈底独立一行 ⇒ 过渡高度同时带上行缝与胶囊高度，
+   *  否则高度过渡终点少算一行（过渡结束清 height 时跳高）。收起态横排走 base。 */
+  const expandHeight = () => {
+    const base = Array.from(expandView.children).reduce((s, c) => {
+      const el = /** @type {HTMLElement} */ (c);
+      return s + el.offsetHeight;
+    }, 0) + 20 * (expandView.children.length - 1);
+    const cs = getComputedStyle(area);
+    if (cs.flexDirection !== 'column' || !pill.offsetHeight) return base;
+    return base + (parseFloat(cs.rowGap) || 0) + pill.offsetHeight;
+  };
 
   /** 展开列宽度 = **折叠卡脸宽度**（卡面尺度单源）：主会话/好友窗的卡脸是 220
    *  ⇒ 与 EXPAND_MAX.w 同值、逐字不变；宿主把卡面尺度收小（引用牌 96 档，
@@ -1261,6 +1425,7 @@ function attachFileCardContextMenu(card, item) {
       const items = [];
       if (copyText) {
         items.push({
+          icon: 'copy',
           label: t('chat.popCopyPath'),
           onClick: () => {
             navigator.clipboard?.writeText(copyText)
@@ -1277,6 +1442,7 @@ function attachFileCardContextMenu(card, item) {
         // 引擎侧——远端卡在对端跑同一套闸）。
         const probe = revealProbe(revealPath, isRemote ? device : undefined);
         items.push({
+          icon: 'external-link',
           label,
           onClick: () => {
             Promise.resolve(probe).then((v) => {
@@ -1288,6 +1454,7 @@ function attachFileCardContextMenu(card, item) {
       }
       if (isRemote) {
         items.push({
+          icon: 'save',
           label: t('chat.popSaveSourceCopy'),
           onClick: async () => {
             try {
@@ -1303,9 +1470,21 @@ function attachFileCardContextMenu(card, item) {
         });
       }
       const rowEl = card.closest('.row');
-      const quoteItem = rowEl ? quoteMenuItemForRow(rowEl) : null;
-      if (quoteItem) items.push(quoteItem);
-      if (items.length) showPopupMenu(x, y, items);
+      // 逐件批（作者令 2026-12-12「每个文件都应该有 footer」·「绝不串项」）：卡下
+      // footer 的引用钮与右键菜单「引用」必须指同一件——描述符由装配点挂在卡上
+      // （`__nfItemQuoteDesc`，与叠卡展开卡同一载荷名）；无标注（旧行/非 Pop 调用方）
+      // ⇒ 回落行级描述符（改前语义，零回归）。
+      const itemDesc = /** @type {any} */ (card).__nfItemQuoteDesc || null;
+      const quoteItem = rowEl ? quoteMenuItemForRow(rowEl, itemDesc) : null;
+      // icon 字段（task#4749 阶段 2，加性）：锚定浮层网格的图标位；桌面玻璃面板路径忽略。
+      if (quoteItem) items.push({ ...quoteItem, icon: 'quote' });
+      if (items.length) {
+        // 手机层 = 锚定浮层（task#4749 阶段 2 · 作者令「只换消息类菜单的壳」②⑤）：
+        // 锚 = 文件卡本体（桌面右键 + Android 原生补发 contextmenu、iOS 计时腿
+        // 同一 openMenu 收口，两条腿都命中本分支）；桌面右键玻璃面板逐字不变。
+        if (isMobileInteractionLayer()) showAnchoredMenu(card, x, y, items);
+        else showPopupMenu(x, y, items);
+      }
     });
   };
 
@@ -1411,7 +1590,7 @@ function buildFileCard(item, opts) {
     btn.type = 'button';
     btn.className = 'fwd-btn';
     btn.setAttribute('aria-label', t('chat.popOpenCanvas'));
-    btn.innerHTML = FWD_ICON + '<span class="fwd-tip">' + escapeHtml(t('chat.popOpenCanvas')) + '</span>';
+    setHtmlTree(btn, FWD_ICON + '<span class="fwd-tip">' + escapeHtml(t('chat.popOpenCanvas')) + '</span>');
     // #491 主题三: a card without an absolute path (a live user attachment whose
     // bytes ride inline, path unknown until the backend resolves it) renders but
     // opens nothing — never a bogus workspace-open-item with an empty path.
@@ -1436,6 +1615,32 @@ function buildFileCard(item, opts) {
   return card;
 }
 export { buildFileCard };
+
+/** True when a Pop payload item is a URL card (2026-12-16 URL card batch:
+ *  `kind === 'url'` / `itemType === 'url'` or a non-empty `url` field). */
+function isUrlItem(item) {
+  return !!item && (item.kind === 'url' || item.itemType === 'url'
+    || (typeof item.url === 'string' && item.url.trim() !== ''));
+}
+
+/** URL card face: the SAME `.file-card` skeleton and click affordance as a file
+ *  card (icon + title + address line + 「在 Canvas 打开」 button). Clicking the
+ *  card or its button opens the Canvas iframe tab via openPopArtifact — no
+ *  Canvas tab opens by itself (same contract as file cards). */
+function buildUrlCard(item) {
+  const url = String(item.url || '').trim();
+  let host = '';
+  try { host = new URL(url).host; } catch { /* keep raw url as label */ }
+  const label = item.name || item.title || host || url;
+  const address = url.replace(/^https?:\/\//i, '').replace(/\/+$/, '') || url;
+  const card = buildFileCard({
+    kind: 'url', name: label, path: url, ext: 'url',
+    open: () => openPopArtifact(url, label),
+  }, { subNote: address });
+  card.classList.add('url-card');
+  card.dataset.url = url;
+  return card;
+}
 
 /* ── 存量「已存至」兼容渲染（媒体统一适配批 2026-10-20）──────────────────
  * 社交通道入站媒体统一前的存量行是**纯文本**注入：「[图片] 已存至 <path>
@@ -1526,7 +1731,7 @@ export function popItemFromAttachment(att, resolver) {
  *  描述符统一解析（挂点零身份算术）。 */
 function stackItemQuoteDesc(item, index, total) {
   const isMedia = item.kind === 'image' || item.kind === 'video';
-  const itemPath = item.path || item.remotePath || '';
+  const itemPath = item.path || item.remotePath || (typeof item.url === 'string' ? item.url : '');
   const itemName = item.name || itemPath.split(/[\\/]/).pop() || '';
   return {
     kind: isMedia ? 'image' : 'file',
@@ -1620,7 +1825,9 @@ export function buildUserMediaRow(attachments, opts) {
  * 用户媒体行（buildUserMediaRow）与 LLM Pop 交付行（buildPopArtifactRow）共用：
  * 时间档 + 下载键，视觉逐字同族（.duration-badge / .duration-badge-divider /
  * .msg-copy.msg-dl 全站既有规则，零新 CSS）。引用钮不在此装配——由
- * attachQuoteMenu 的 rAF 收敛（mountQuoteFooterButton）挂进已入行的徽章。
+ * attachQuoteMenu 的 rAF 收敛（mountQuoteFooterButton）挂进该条；Pop 交付行的这条
+ * 落在卡区内（`.pop-group > .pop-stack-group-footer`），因此那里就是叠卡视角的
+ * 引用入口位（与用户媒体行的整组徽章同一点装配，见 mountQuoteFooterButton 头注）。
  * 下载键只在**单件行**挂：一枚键对叠卡/多文件里哪一件负责说不清，宁缺毋假
  * （多件行 footer 仍带时间档）。字节两腿（path / 内联 data:）皆缺 ⇒ 不挂键
  * （零假按钮；attachmentsSaved 补丁腿重渲后 path 到位即补挂）。 */
@@ -1651,6 +1858,10 @@ const DL_CHECK_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none
 // 字形导出（fm-att-card-unify 批 2026-11-02）：三窗下载键与主会话 footer 下载键
 // 同一枚 SVG 单点（禁第二份拷贝——字形漂移即第二套样式）。
 export { DOWNLOAD_SVG, DL_CHECK_SVG };
+// 角键工厂导出（附件卡角键统一批 2026-12-14）：fm 媒体面角键与主会话同一工厂
+// （同字形 FWD_ICON / 同 chrome .pop-media-canvas / 同标题语义），动作由调用方
+// 给等价开件腿——禁第二份角键实现。
+export { canvasCornerButton };
 
 function hasDownloadSource(item) {
   return !!(item && ((item.device && item.remotePath) || item.path || (typeof item.src === 'string' && item.src.startsWith('data:'))));
@@ -1663,7 +1874,7 @@ function createGroupDownloadButton(items) {
   btn.className = 'msg-copy msg-dl msg-group-dl';
   btn.title = t('messages.attachDownload');
   btn.setAttribute('aria-label', btn.title);
-  btn.innerHTML = DOWNLOAD_SVG;
+  setHtmlTree(btn, DOWNLOAD_SVG);
   if (items.some(item => !hasDownloadSource(item))) {
     btn.disabled = true;
     btn.title = t('messages.groupDownloadUnavailable');
@@ -1748,7 +1959,7 @@ function createMediaDownloadButton(item) {
   const label = t('messages.attachDownload');
   btn.title = label;
   btn.setAttribute('aria-label', label);
-  btn.innerHTML = DOWNLOAD_SVG;
+  setHtmlTree(btn, DOWNLOAD_SVG);
   if (!hasDownloadSource(item)) {
     btn.disabled = true;
     btn.title = t('messages.attachUnavailable');
@@ -1761,9 +1972,9 @@ function createMediaDownloadButton(item) {
     if (busy) return;
     busy = true;
     const flash = (cls, svg, ms) => {
-      btn.innerHTML = svg;
+      setHtmlTree(btn, svg);
       btn.classList.add(cls);
-      setTimeout(() => { btn.innerHTML = DOWNLOAD_SVG; btn.classList.remove(cls); }, ms);
+      setTimeout(() => { setHtmlTree(btn, DOWNLOAD_SVG); btn.classList.remove(cls); }, ms);
     };
     let url = '';
     try {
@@ -1890,10 +2101,11 @@ const MEDIA_KINDS = new Set(['image', 'video', 'audio']);
 
 export function buildPopArtifactRow(payload, opts) {
   const ts = opts && Number(opts.ts) > 0 ? Number(opts.ts) : 0;
-  const items = (payload.items || []).filter(it => it && (typeof it.path === 'string' || typeof it.remotePath === 'string' || typeof it.src === 'string'));
+  const items = (payload.items || []).filter(it => it && (typeof it.path === 'string' || typeof it.remotePath === 'string' || typeof it.src === 'string' || isUrlItem(it)));
   if (!items.length) return null;
   const media = items.filter(it => MEDIA_KINDS.has(it.kind));
   const files = items.filter(it => !MEDIA_KINDS.has(it.kind));
+  const urlOnly = items.length === 1 && isUrlItem(items[0]);
 
   const row = document.createElement('div');
   row.className = 'row pop-artifact';
@@ -1903,7 +2115,7 @@ export function buildPopArtifactRow(payload, opts) {
   row.dataset.msgId = nextChatMsgId();
   {
     const first = items[0] || {};
-    const firstPath = first.path || first.remotePath || '';
+    const firstPath = first.path || first.remotePath || (typeof first.url === 'string' ? first.url : '');
     const firstName = first.name || firstPath.split(/[\\/]/).pop() || '';
     const d = MEDIA_KINDS.has(first.kind)
       ? { kind: 'image', fileName: firstName, path: firstPath }
@@ -1911,7 +2123,7 @@ export function buildPopArtifactRow(payload, opts) {
     attachQuoteMenu(row, {
       ...d,
       attachments: items.map(it => {
-        const itPath = it.path || it.remotePath || '';
+        const itPath = it.path || it.remotePath || (typeof it.url === 'string' ? it.url : '');
         return {
           type: MEDIA_KINDS.has(it.kind) && it.kind !== 'audio' ? it.kind : 'file',
           name: it.name || itPath.split(/[\\/]/).pop() || '',
@@ -1925,28 +2137,77 @@ export function buildPopArtifactRow(payload, opts) {
   const group = attachmentArea('pop-group');
   row.appendChild(group);
 
+  // ── 逐件 footer（作者令 2026-12-12 21:48「你一次pop多个文件 每个文件都应该有
+  // footer」+ 手机暗色截图：图片 + preview.html + docs-plan.md 三件里只有末尾那件
+  // 下方挂了 footer）────────────────────────────────────────────────────────
+  // 判据：**交付组内每一件（文件卡 / 独立媒体块 / 合起态叠卡）各有自己的 footer**，
+  // 且按钮作用于**它自己**那一件（DOM 包含关系 = 动作归属关系：footer 挂在
+  // `.pop-item-unit`（卡/媒体块 + footer 的竖列单元）内，`data-nf-item-path` 记身份）。
+  // 与 mixed-attachment-footer 批 2026-11-28（「同一条交付行只显示一套时间/操作」）
+  // 的关系 = **作者令修订**，不是回退：那次报障的实证是「N 条**完全相同**的工具栏
+  // （同 ts + 同款键）」——本批两条防线让重复不再发生：
+  //   ① 逐件 footer **不带时间档**（时间只在行信息条出现一次；基座 =
+  //      chatItem.stackCardFooter，与叠卡展开态每卡 footer 同一枚组件）；
+  //   ② 无叠卡的混排/多件组不再挂整组下载/收藏/引用操作条（它紧贴最末一张卡，正是被
+  //      误读成「最后一件的 footer」的那一条），只留时间档一枚。
+  // 单件交付组（items.length === 1）**逐字保留**改前形态：行信息条 = 该件的
+  // 时间+下载+收藏+引用（该件的 footer 与行 footer 同作用域，无需第二枚）。
+  // 叠卡（多张图折叠）合起态 = 一个可见块 ⇒ 它的**块级条就是该块唯一操作行**：
+  // **时间 + ZIP + 星标 + 引用**（作者令 2026-12-13 19:47「把时间并进叠卡条，去掉
+  // 多余时间行」——与用户发送的叠卡单行逐字同形，行末不再另出一枚孤立时间条），
+  // 作用域 = 叠卡内各件（SFP-REQ-001 的「合起态整组下载」语义按块成立）；
+  // 展开态仍是每卡自己的 footer（组件既有分态，未改），整组条退场且**时间节点移到
+  // 行末时间条**（同一节点搬迁，绝不复制）；收起即回到单行。行级引用（整条消息）与
+  // 逐件引用在 msgQuote 的 rAF 收敛里分流：叠卡在场 ⇒ 引用钮挂在**本条卡区操作条**
+  // （`.pop-group > .pop-stack-group-footer`，与用户媒体行的整组徽章同一枚组件、
+  // 同一个挂点函数 ⇒ 叠卡视角下卡片旁就是引用入口，作者令 2026-12-13 对齐）；
+  // 文件件各件自己的 footer 承载逐件引用，互不串项。
+  const multi = items.length > 1;
+  const descOf = (item) => stackItemQuoteDesc(item, items.indexOf(item), items.length);
+  /** 逐件 footer（唯一样式基座 = chatItem.stackCardFooter：下载 / 收藏 / 引用）。 */
+  const perItemFooter = (item, desc) => stackCardFooter({
+    download: createMediaDownloadButton(item),
+    favorite: (item && typeof item.path === 'string' && item.path) ? createPopFavoriteStarButton([item]) : null,
+    quote: desc ? createMsgQuoteButton(desc) : null,
+  });
+
   let stackArea = null;
-  if (media.length === 1) group.appendChild(buildMediaFlat(media[0]));
-  else if (media.length > 1) {
+  let stackFooter = null;
+  if (media.length === 1) {
+    const box = buildMediaFlat(media[0]);
+    if (multi) group.appendChild(buildItemUnit(box, perItemFooter(media[0], descOf(media[0])), media[0]));
+    else group.appendChild(box);
+  } else if (media.length > 1) {
     // 单张引用入口：叠卡每张各有描述符，footer 入口按当前 front 取该张。
     stackArea = buildMediaStack(media, {
       quoteDescFor: (it, i) => stackItemQuoteDesc(it, i, media.length),
     });
     group.appendChild(stackArea);
+    // 合起态块级条 = 该叠卡的**唯一操作行**：时间 + ZIP + 星标 + 引用（作者令 2026-12-13
+    // 19:47「把时间并进叠卡条，去掉多余时间行」）——时间档随 ts 传入本条，行末不再另出
+    // 一枚孤立时间条；作用域 = 本叠卡内的媒体件（块 = 本叠卡的可见面）。
+    if (multi) {
+      stackFooter = buildMediaRowFooterBadge(media, ts, media);
+      if (stackFooter) group.appendChild(stackFooter);
+    }
   }
-  // 文件卡**不出自己的 footer**（mixed-attachment-footer 批 2026-11-28 作者报障
-  // 「会有 footer 重复的问题」）：一次 Pop 交付 = **一个**交付组 = 行末**一套**
-  // 时间/操作（下面那枚行 footer）。per-document 的动作不靠第二套 footer 承载——
-  // 卡上的逐件引用图标已回滚（作者令 2026-12-01「pop 的文件旁边多了一个引用的
-  // 图标，这个样式需要回滚」：20b357f6b 的 `quoteRef` ⇒ `.fc-quote-btn` 撤下），
-  // 下载由行 footer 的整组键覆盖（SFP-REQ-001：合起态「下载 = 全行 ZIP」），媒体
-  // 逐件下载键在叠卡**展开态**的每卡 footer（组件 `stackCardFooter`）。
-  // 历史：81a06ef0e（"WIP preserve per-document Pop footer draft"）曾给每份文件
-  // 加一枚含时间+下载+引用的 `.pop-file-footer`，与行 footer 同 ts 同款 ⇒ 混合组
-  // 与 N 文件组各出现 N 条相同工具栏（作者手机截图实证）。
   // ctxMenu（pop-file-card-ctx 批 2026-12-01 作者令）：Pop 交付卡右键 = 复制路径 +
   // 在所在设备的文件浏览器打开（跨机卡经 device 通道让对端定位；本机卡 argv 直执行）。
-  files.forEach(f => group.appendChild(buildFileCard(f, { ctxMenu: true })));
+  // 逐件引用描述符同时挂在卡上（`__nfItemQuoteDesc` = 右键菜单「引用」的对象，
+  // 与卡下 footer 的引用钮同一件，绝不串项）。
+  files.forEach((f) => {
+    // URL card (2026-12-16 URL card batch): same card click-to-open contract as
+    // the file card — the Canvas iframe tab opens only when the user clicks.
+    const isUrl = isUrlItem(f);
+    const card = isUrl ? buildUrlCard(f) : buildFileCard(f, { ctxMenu: true });
+    if (!multi) {
+      group.appendChild(card);
+      return;
+    }
+    const desc = descOf(f);
+    /** @type {any} */ (card).__nfItemQuoteDesc = desc;
+    group.appendChild(buildItemUnit(card, perItemFooter(f, desc), f));
+  });
 
   const failed = payload.fileRefs && Number(payload.fileRefs.failed) > 0;
   if (failed) {
@@ -1960,20 +2221,61 @@ export function buildPopArtifactRow(payload, opts) {
     warn.textContent = t('chat.popFailed', { n: Number(payload.fileRefs.failed) }) + (reasons ? ' — ' + reasons : '');
     group.appendChild(warn);
   }
-  // footer 信息条（作者令 2026-11-01 16:19）：与文件/图片消息同族徽章，装配
-  // 单点 buildMediaRowFooterBadge（用户媒体行同一装配器）。**整个交付组只有这一枚**
-  // ——不论 items 是纯媒体、纯文件还是混合（mixed-attachment-footer 批 2026-11-28：
-  // 此处曾收窄成 `media.length ? … : null`，把纯文件行推给每文件 footer ⇒ N 件 N 条
-  // 相同时间工具栏；恢复为整组一枚）。
-  const badge = buildMediaRowFooterBadge(items, ts, items);
-  if (badge) {
-    row.appendChild(badge);
-    if (stackArea) stackArea.addEventListener(EVENTS.NF_POP_EXPANDED, (e) => {
+  // 行信息条：**叠卡在场时不再出**（时间已并入卡区条 = 单行，见上）；单件组 = 该件的
+  // 全套（装配单点 buildMediaRowFooterBadge，逐字保留改前形态）；无叠卡的多件组 =
+  // 只留时间档（动作逐件归各自 footer，见上方逐件批注）。
+  // URL card (single-item group): timestamp + quote footer only — no download
+  // key / star (a URL has no file bytes to download or favourite).
+  const badge = stackArea
+    ? null
+    : (urlOnly || multi ? stackGroupFooter({ items: [], ts }) : buildMediaRowFooterBadge(items, ts, items));
+  if (badge && badge.childElementCount > 0) row.appendChild(badge);
+  // 合起态块级条的显隐由叠卡的唯一态机驱动（展开 ⇒ 块级条退场，逐卡 footer 承担）。
+  // 🔴 监听挂在**块级条本身的存在性**上，不挂在行信息条上（叠卡引用入口对齐批
+  // 2026-12-13）：叠卡卡区操作条是引用钮的宿主（msgQuote.mountQuoteFooterButton
+  // 对 `.pop-group > .pop-stack-group-footer` 优先挂钮），无时间戳的行信息条会被弃
+  // （childElementCount === 0）——若仍按 `badge` 是否入行来决定是否挂监听，这类行的
+  // 块级条在展开后就不会退场，会与逐卡 footer 重复显示（作者报障的「一套工具栏」形态）。
+  // 🔴 时间**只有一个节点**（绝不复制/绝不双时间行）：合起态在卡区条内（单行 = 时间 +
+  // 下载 + 星标 + 引用，与用户发送的叠卡逐字同形）；展开态整组条退场 ⇒ 同一条时间节点
+  // 移到行末时间条（作者令 2026-12-13 19:47 第 2 条「展开时时间不丢、收起回单行」）。
+  if (stackArea && stackFooter) {
+    const timeEl = stackFooter.querySelector('.duration-badge-time');
+    let rowTimeBar = null;
+    stackArea.addEventListener(EVENTS.NF_POP_EXPANDED, (e) => {
       const d = /** @type {CustomEvent} */ (e).detail;
-      badge.style.display = d && d.expanded ? 'none' : '';
+      const expanded = !!(d && d.expanded);
+      stackFooter.style.display = expanded ? 'none' : '';
+      if (!timeEl) return;
+      if (expanded) {
+        if (!rowTimeBar) rowTimeBar = stackGroupFooter({ items: [], ts: 0 });
+        if (!rowTimeBar.isConnected) row.appendChild(rowTimeBar);
+        rowTimeBar.appendChild(timeEl);
+      } else {
+        if (rowTimeBar && rowTimeBar.contains(timeEl)) stackFooter.insertBefore(timeEl, stackFooter.firstChild);
+        if (rowTimeBar && rowTimeBar.isConnected) rowTimeBar.remove();
+      }
     });
   }
   return row;
+}
+
+/** 逐件单元（Pop 多件交付组）：卡/媒体块 + **它自己的 footer** 的竖列容器。
+ *  DOM 包含关系 = 动作归属关系（作者令 2026-12-12「每个文件都应该有 footer」：
+ *  点哪一件的 footer 就作用于哪一件）。单元只做竖排与身份标注（`data-nf-item-path`），
+ *  卡面/媒体盒几何仍由 `.file-card` / `.pop-media-flat` 既有规则给（零新几何）。
+ *  @param {HTMLElement} card 卡节点或媒体块
+ *  @param {HTMLElement|null} footer 该件的 footer（chatItem.stackCardFooter 产物）
+ *  @param {any} item 该件的 Pop 条目（取身份路径）
+ *  @returns {HTMLElement} `.pop-item-unit` */
+function buildItemUnit(card, footer, item) {
+  const unit = document.createElement('div');
+  unit.className = 'pop-item-unit';
+  const p = item && typeof item.path === 'string' ? item.path : '';
+  if (p) unit.dataset.nfItemPath = p;
+  unit.appendChild(card);
+  if (footer) unit.appendChild(footer);
+  return unit;
 }
 
 /**
@@ -2000,9 +2302,9 @@ export function renderPopToolRow(card, label, summary, isError) {
     ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M18 6L6 18M6 6l12 12"/></svg>'
     : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4caf50" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>';
   const parts = String(label || '').split('\n', 2);
-  card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+  setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
     '<div class="content"><div class="label">' + escapeHtml(parts[0] || 'Pop') + ' &mdash; ' +
-    escapeHtml(summary || '') + '</div></div>';
+    escapeHtml(summary || '') + '</div></div>');
 }
 
 /**
@@ -2033,8 +2335,8 @@ export function applyLegacyPopCard(card, label, summary, inputJson, isError) {
   const labelHtml = escapeHtml(popLabelParts[0]) + ' &mdash; ' + summaryHtml
     + (popLabelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(popLabelParts[1]) + '</span>' : '');
   card.classList.add('pop-tool-card');
-  card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-    '<div class="content"><div class="label">' + labelHtml + '</div></div>';
+  setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+    '<div class="content"><div class="label">' + labelHtml + '</div></div>');
   if (popFilePath) {
     card.addEventListener('click', () => openPopArtifact(popFilePath, popTitle));
   }

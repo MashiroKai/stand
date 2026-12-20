@@ -92,7 +92,7 @@ object SourceSnapshot:
   final case class VerifyReport(id: String, entries: Int, objects: Int, bytes: Long)
 
   /** 必须排除的目录/文件（构建缓存与本地状态：它们不是「这一版源码」的一部分）。 */
-  private val ExcludedSegments = Set(
+  private[tests] val ExcludedSegmentList: List[String] = List(
     ".git",
     "node_modules",
     "target",
@@ -112,6 +112,8 @@ object SourceSnapshot:
     ".claude",
     ".stand"
   )
+
+  private val ExcludedSegments = ExcludedSegmentList.toSet
 
   /** 凭据面：文件名命中即不入清单（值本身永远不进清单，这里连路径也不收）。 */
   private val CredentialNames = Set("credentials.json", "auth.json", ".env")

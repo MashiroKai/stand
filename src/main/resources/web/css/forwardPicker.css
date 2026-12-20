@@ -1,80 +1,39 @@
-/* forwardPicker.css — WeChat-style "Select Chat" forward target picker (C-2).
- * Solid-surface monochrome neutral palette (no translucent glass bleed-through).
- * Desktop: centered solid modal. Mobile: full-screen page with zero 390px overflow.
+/* forwardPicker.css — "Select Chat" forward target picker (C-2).
+ * 2026-12-16 面板设计标准对齐批（#4958）：
+ *   · 标题槽走面板标题三令牌（--ds-panel-title-fs/-fw/-lh，panel-spec §1.1 T6/T7）；
+ *   · 默认无分隔线（留白分隔，panel-spec §4）；间距走 --ds-space-* / --ds-panel-*；
+ *   · 列表行 = 消息页会话行族（.fm-row.fm-conv-row），选中态 = aria-selected +
+ *     --color-frame-active；搜索框 = buildFieldShell 的 `.sf-field.nf-glass`；
+ *   · 确认卡模式切换 = 标准分段切换条（js/uiKit createUiSegmentedBar，.ui-seg-*），
+ *     按钮 = createUiButton（主按钮 .ui-btn-primary = 蓝宝石蓝 + 白字，ui-kit-spec §1.2）；
+ *   · 手机层顶部悬浮件（返回钮 .mfs-back.g2-fab + 标题胶囊 .mobile-panel-capsule.nf-glass）
+ *     由 js/mobile/popSheet.js mobileSheetBack 注入（mobile-chrome-spec §3.2 #48），
+ *     弹窗体通顶滚动、内部 padding-top 让出 --mchrome-clear + 安全区（S-2）。
+ * 桌面：实底居中模态；手机（is-mobile）：全屏页面（背景 --color-bg，零横向溢出）。
  */
 
 .nf-fwd-overlay {
-  --fwd-surface: #ffffff;
-  --fwd-surface-sub: #f4f4f5;
-  --fwd-surface-hover: #f4f4f5;
-  --fwd-border: #e4e4e7;
-  --fwd-text: #18181b;
-  --fwd-text-muted: #71717a;
-  --fwd-btn-primary-bg: #18181b;
-  --fwd-btn-primary-fg: #ffffff;
-  --fwd-btn-secondary-bg: #f4f4f5;
-  --fwd-btn-secondary-fg: #18181b;
-  --fwd-tag-bg: #e4e4e7;
-  --fwd-tag-fg: #3f3f46;
-  --fwd-danger: #dc2626;
-  --fwd-shadow: 0 20px 48px rgba(0, 0, 0, 0.22);
-
   position: fixed;
   inset: 0;
   z-index: 12000;
   background: rgba(0, 0, 0, 0.45);
+  border-radius: var(--ds-radius-none);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: var(--ds-space-4);
   box-sizing: border-box;
-}
-
-@media (prefers-color-scheme: dark) {
-  html:not([data-theme="light"]) .nf-fwd-overlay {
-    --fwd-surface: #18181b;
-    --fwd-surface-sub: #27272a;
-    --fwd-surface-hover: #27272a;
-    --fwd-border: #3f3f46;
-    --fwd-text: #f4f4f5;
-    --fwd-text-muted: #a1a1aa;
-    --fwd-btn-primary-bg: #f4f4f5;
-    --fwd-btn-primary-fg: #18181b;
-    --fwd-btn-secondary-bg: #27272a;
-    --fwd-btn-secondary-fg: #f4f4f5;
-    --fwd-tag-bg: #27272a;
-    --fwd-tag-fg: #d4d4d8;
-    --fwd-danger: #f87171;
-    --fwd-shadow: 0 24px 56px rgba(0, 0, 0, 0.65);
-  }
-}
-
-html[data-theme="dark"] .nf-fwd-overlay {
-  --fwd-surface: #18181b;
-  --fwd-surface-sub: #27272a;
-  --fwd-surface-hover: #27272a;
-  --fwd-border: #3f3f46;
-  --fwd-text: #f4f4f5;
-  --fwd-text-muted: #a1a1aa;
-  --fwd-btn-primary-bg: #f4f4f5;
-  --fwd-btn-primary-fg: #18181b;
-  --fwd-btn-secondary-bg: #27272a;
-  --fwd-btn-secondary-fg: #f4f4f5;
-  --fwd-tag-bg: #27272a;
-  --fwd-tag-fg: #d4d4d8;
-  --fwd-danger: #f87171;
-  --fwd-shadow: 0 24px 56px rgba(0, 0, 0, 0.65);
 }
 
 .nf-fwd-dialog {
   width: 440px;
   max-width: 100%;
   max-height: min(640px, 86vh);
-  background: var(--fwd-surface);
-  color: var(--fwd-text);
-  border: 1px solid var(--fwd-border);
-  border-radius: 14px;
-  box-shadow: var(--fwd-shadow);
+  background: var(--ds-surface, var(--color-surface));
+  color: var(--color-text);
+  border: 1px solid var(--ds-border, var(--color-frame-border));
+  border-radius: var(--ds-radius-card-md, 14px);
+  box-shadow: var(--ds-shadow-pop);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   display: flex;
@@ -85,29 +44,36 @@ html[data-theme="dark"] .nf-fwd-overlay {
   box-sizing: border-box;
 }
 
-/* Mobile full-screen page navigation (zero horizontal overflow at 390px) */
+/* Mobile full-screen page (zero horizontal overflow at 390px) */
 .nf-fwd-overlay.is-mobile {
   padding: 0;
-  background: var(--fwd-surface);
+  background: var(--color-bg);
+  border-radius: var(--ds-radius-none);
 }
 
 .nf-fwd-overlay.is-mobile .nf-fwd-dialog {
   width: 100%;
   max-width: 100vw;
   height: 100%;
+  max-height: 100dvh;
+  background: var(--color-bg);
   border: none;
-  border-radius: 0;
+  border-radius: var(--ds-radius-none);
   box-shadow: none;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
 }
 
+/* Desktop / narrow fallback header: Cancel | Select Chat | spacer.
+   默认无分隔线（留白分隔）——不再画 border-bottom。 */
 .nf-fwd-header {
   display: grid;
   grid-template-columns: 72px 1fr 72px;
   align-items: center;
-  height: 48px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--fwd-border);
-  background: var(--fwd-surface);
+  min-height: var(--ds-panel-row-h, 48px);
+  padding: 0 var(--ds-space-3);
+  background: transparent;
   flex-shrink: 0;
   box-sizing: border-box;
 }
@@ -116,25 +82,34 @@ html[data-theme="dark"] .nf-fwd-overlay {
   justify-self: start;
   border: none;
   background: transparent;
-  color: var(--fwd-text);
-  font-size: 14px;
-  font-weight: 500;
-  padding: 6px 8px;
-  border-radius: 8px;
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: var(--ds-fs-body);
+  font-weight: var(--ds-fw-btn);
+  min-height: var(--ds-hit-control, 36px);
+  padding: var(--ds-space-1h) var(--ds-space-2);
+  border-radius: var(--ds-radius-button);
   cursor: pointer;
 }
 
 .nf-fwd-header-cancel:hover {
-  background: var(--fwd-surface-hover);
+  background: var(--color-frame-hover);
+}
+
+.nf-fwd-header-cancel:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
 .nf-fwd-header-title {
   justify-self: center;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--fwd-text);
+  font-size: var(--ds-panel-title-fs);
+  font-weight: var(--ds-panel-title-fw);
+  line-height: var(--ds-panel-title-lh);
+  color: var(--color-text);
   white-space: nowrap;
   overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .nf-fwd-header-spacer {
@@ -145,68 +120,15 @@ html[data-theme="dark"] .nf-fwd-overlay {
   position: sticky;
   top: 0;
   z-index: 2;
-  padding: 10px 14px;
-  background: var(--fwd-surface);
-  border-bottom: 1px solid var(--fwd-border);
-  flex-shrink: 0;
-  box-sizing: border-box;
-}
-
-.nf-fwd-search-box {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 10px;
-  border-radius: 8px;
-  background: var(--fwd-surface-sub);
-  border: 1px solid var(--fwd-border);
-  box-sizing: border-box;
-}
-
-.nf-fwd-search-icon {
-  display: inline-flex;
-  align-items: center;
-  color: var(--fwd-text-muted);
-  flex-shrink: 0;
-}
-
-.nf-fwd-search-icon svg {
-  width: 15px;
-  height: 15px;
-}
-
-.nf-fwd-search-input {
-  flex: 1;
-  min-width: 0;
-  border: none !important;
-  outline: none !important;
-  box-shadow: none !important;
-  background: transparent !important;
-  border-radius: 0 !important;
-  padding: 0 !important;
-  color: var(--fwd-text);
-  font-size: 14px;
-}
-
-.nf-fwd-search-input::placeholder {
-  color: var(--fwd-text-muted);
-}
-
-.nf-fwd-search-clear {
-  border: none;
+  padding: var(--ds-space-2) var(--ds-space-4) var(--ds-space-3);
   background: transparent;
-  color: var(--fwd-text-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 2px;
-  cursor: pointer;
+  flex-shrink: 0;
+  box-sizing: border-box;
 }
-
-.nf-fwd-search-clear svg {
-  width: 14px;
-  height: 14px;
+.nf-fwd-search-wrap .sf-field {
+  width: 100%;
+  margin: 0;
+  box-sizing: border-box;
 }
 
 .nf-fwd-list-wrap {
@@ -214,48 +136,80 @@ html[data-theme="dark"] .nf-fwd-overlay {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  background: var(--fwd-surface);
-  padding: 6px 0 14px;
+  background: transparent;
+  padding: var(--ds-space-1) var(--ds-space-2) var(--ds-space-block-y);
   box-sizing: border-box;
+  -webkit-overflow-scrolling: touch;
+}
+
+.nf-fwd-overlay.is-mobile .nf-fwd-search-wrap {
+  position: static;
+  top: auto;
+  z-index: auto;
+  padding: var(--ds-space-2) var(--ds-space-4) var(--ds-space-3);
+}
+
+.nf-fwd-overlay.is-mobile .nf-fwd-list-wrap {
+  flex: none;
+  overflow: visible;
+  padding-top: 0;
+  padding-bottom: var(--ds-space-4);
 }
 
 .nf-fwd-section {
-  padding: 4px 0;
+  padding: 0;
+}
+
+.nf-fwd-section + .nf-fwd-section {
+  margin-top: var(--ds-panel-group-gap);
 }
 
 .nf-fwd-section-title {
-  padding: 8px 16px 4px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--fwd-text-muted);
+  padding: var(--ds-space-2) var(--ds-space-inline-x) var(--ds-space-1);
+  font-size: var(--ds-fs-hint);
+  font-weight: var(--ds-fw-title);
+  color: var(--color-text-muted, var(--color-text-dim));
   letter-spacing: 0.02em;
 }
 
+/* 行 = .fm-row.fm-conv-row（消息页会话行族，friends.css）；这里只清掉 <button>
+   的 UA 默认样式并补 hover / 选中态（几何/字阶/内距全部由 fm-conv-row 家族给）。 */
 .nf-fwd-item {
   width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 9px 16px;
   border: none;
   background: transparent;
-  color: var(--fwd-text);
+  color: var(--color-text);
+  font-family: inherit;
   text-align: left;
   cursor: pointer;
   box-sizing: border-box;
+  -webkit-appearance: none;
+  appearance: none;
 }
 
-.nf-fwd-item:hover,
-.nf-fwd-item:focus-visible {
-  background: var(--fwd-surface-hover);
-  outline: none;
+/* 选择器前置 .nf-fwd-overlay：sapphire.css 的行族幽灵底
+   `:is(.fm-row, …, .neblink-peer.fm-device-row, …)` 因 :is() 取最高特异性 (0,2,0)
+   且加载更晚，会把同档 (0,2,0) 的 hover/选中底压回 transparent —— 前缀提到 (0,3,0)
+   让本弹窗行态真正生效。 */
+.nf-fwd-overlay .nf-fwd-item:hover,
+.nf-fwd-overlay .nf-fwd-item:focus-visible {
+  background: var(--glass-control-bg-hover);
+}
+
+.nf-fwd-overlay .nf-fwd-item[aria-selected="true"],
+.nf-fwd-overlay .nf-fwd-item[aria-selected="true"]:hover {
+  background: var(--color-frame-active);
+}
+
+.nf-fwd-overlay .nf-fwd-item[aria-selected="true"] {
+  border-radius: var(--ds-radius-button);
 }
 
 .nf-fwd-avatar-fallback {
-  border-radius: 8px;
-  background: var(--fwd-surface-sub);
-  border: 1px solid var(--fwd-border);
-  color: var(--fwd-text);
+  border-radius: 50%;
+  background: var(--glass-control-bg);
+  border: 1px solid var(--glass-control-border);
+  color: var(--color-text-muted, var(--color-text-dim));
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -267,101 +221,68 @@ html[data-theme="dark"] .nf-fwd-overlay {
   height: 18px;
 }
 
-.nf-fwd-item-mid {
-  flex: 1;
-  min-width: 0;
-}
-
-.nf-fwd-item-name-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.nf-fwd-item-name {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--fwd-text);
-  overflow-wrap: anywhere;
-}
-
 .nf-fwd-kind-tag {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: var(--ds-fs-meta);
   line-height: 1.2;
   padding: 2px 6px;
-  border-radius: 4px;
-  background: var(--fwd-tag-bg);
-  color: var(--fwd-tag-fg);
-}
-
-.nf-fwd-item-sub {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--fwd-text-muted);
-  overflow-wrap: anywhere;
-}
-
-.nf-fwd-item-chev {
-  color: var(--fwd-text-muted);
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-.nf-fwd-item-chev svg {
-  width: 16px;
-  height: 16px;
+  border-radius: var(--ds-radius-badge);
+  background: var(--glass-control-bg);
+  color: var(--color-text-muted, var(--color-text-dim));
+  border: 1px solid var(--glass-control-border);
 }
 
 .nf-fwd-empty {
-  padding: 40px 16px;
+  padding: 40px var(--ds-space-4);
   text-align: center;
-  font-size: 13px;
-  color: var(--fwd-text-muted);
+  font-size: var(--ds-fs-body);
+  color: var(--color-text-muted, var(--color-text-dim));
 }
 
-/* Confirm send card (solid surface, neutral monochrome) */
+/* Confirm send card (design-token card) */
 .nf-fwd-confirm-backdrop {
   position: absolute;
   inset: 0;
   z-index: 5;
   background: rgba(0, 0, 0, 0.5);
+  border-radius: var(--ds-radius-none);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: var(--ds-space-4);
   box-sizing: border-box;
 }
 
 .nf-fwd-confirm-card {
   width: 360px;
   max-width: 100%;
-  background: var(--fwd-surface);
-  color: var(--fwd-text);
-  border: 1px solid var(--fwd-border);
-  border-radius: 14px;
-  padding: 16px;
-  box-shadow: var(--fwd-shadow);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  background: var(--ds-surface, var(--color-surface));
+  color: var(--color-text);
+  border: 1px solid var(--ds-border, var(--color-frame-border));
+  border-radius: var(--ds-radius-card-md, 14px);
+  padding: var(--ds-space-4);
+  box-shadow: var(--ds-shadow-pop);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--ds-space-3);
   box-sizing: border-box;
 }
 
 .nf-fwd-confirm-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--fwd-text);
+  font-size: var(--ds-panel-title-fs);
+  font-weight: var(--ds-panel-title-fw);
+  line-height: var(--ds-panel-title-lh);
+  color: var(--color-text);
 }
 
 .nf-fwd-confirm-target {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--ds-space-inline-x);
   min-width: 0;
 }
 
@@ -370,164 +291,108 @@ html[data-theme="dark"] .nf-fwd-overlay {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ds-space-2);
 }
 
 .nf-fwd-confirm-target-name {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--fwd-text);
+  font-size: var(--ds-fs-subtitle);
+  font-weight: var(--ds-fw-btn);
+  color: var(--color-text);
   overflow-wrap: anywhere;
 }
 
-/* ── 多消息载荷面（forward-generalize 批 1 · 作者 2026-12-12）───────────────
-   ① 已选条数（确认卡内，仅消息集合 > 1 时出现）；
-   ② 模式切换行（逐条 / 合并）—— 批 2 的切换位：合并档在本批 `data-phase="2"`
-      且点击后由 `planForward` 明说「下一批开放」，不是灰着不动的假键。
-   零新色值：沿用本文件既有的 `--fwd-*` 私有变量（已由主题块供给）。 */
+/* ── 多消息载荷面（forward-generalize 批 1 · 作者 2026-12-12）─────────────── */
 .nf-fwd-confirm-count {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--fwd-text-muted);
+  font-size: var(--ds-fs-hint);
+  font-weight: var(--ds-fw-btn);
+  color: var(--color-text-muted, var(--color-text-dim));
   font-variant-numeric: tabular-nums;
 }
 
-.nf-fwd-mode-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.nf-fwd-mode-btn {
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  padding: 6px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--fwd-border);
-  background: transparent;
-  color: var(--fwd-text-muted);
-  cursor: pointer;
-}
-
-.nf-fwd-mode-btn.on {
-  background: var(--fwd-surface-sub);
-  border-color: var(--fwd-accent, var(--fwd-text));
-  color: var(--fwd-text);
-}
-
-.nf-fwd-mode-btn:focus-visible {
-  outline: 2px solid var(--fwd-accent, var(--fwd-text));
-  outline-offset: -2px;
-}
-
 .nf-fwd-confirm-preview {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--fwd-surface-sub);
-  border: 1px solid var(--fwd-border);
-  font-size: 13px;
+  padding: var(--ds-space-inline-x) var(--ds-space-3);
+  border-radius: var(--ds-radius-input);
+  background: var(--ds-surface-sunken, var(--color-bg));
+  border: 1px solid var(--ds-border, var(--color-frame-border));
+  font-size: var(--ds-fs-body);
   line-height: 1.45;
-  color: var(--fwd-text-muted);
-  max-height: 88px;
+  color: var(--color-text-muted, var(--color-text-dim));
   overflow-y: auto;
   word-break: break-word;
+  max-height: 88px;
 }
 
 .nf-fwd-confirm-note {
   width: 100%;
   box-sizing: border-box;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--fwd-border);
-  background: var(--fwd-surface-sub);
-  color: var(--fwd-text);
-  font-size: 13px;
-  resize: none;
+  padding: var(--ds-space-2) var(--ds-space-inline-x);
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--glass-control-border);
+  background: var(--glass-control-bg);
+  color: var(--color-text);
+  font-size: var(--ds-fs-body);
   font-family: inherit;
+  resize: none;
 }
 
 .nf-fwd-confirm-note:focus {
-  outline: 1.5px solid var(--fwd-text);
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
 .nf-fwd-confirm-error {
-  font-size: 12px;
-  color: var(--fwd-danger);
+  font-size: var(--ds-fs-hint);
+  color: var(--color-danger, var(--status-word));
 }
 
 .nf-fwd-confirm-actions {
   display: flex;
-  gap: 10px;
+  gap: var(--ds-space-2);
   justify-content: flex-end;
-  margin-top: 4px;
+  margin-top: var(--ds-space-1);
 }
 
+/* 按钮形态/配色/焦点环由 `.ui-btn`（ui-kit.css）+ createUiButton 单源给；
+   这里只做等分与整行高度。 */
 .nf-fwd-btn-cancel,
 .nf-fwd-btn-send {
-  flex: 1;
-  height: 38px;
-  border-radius: 8px;
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-  border: 1px solid var(--fwd-border);
+  flex: 1 1 0;
+  min-height: var(--ds-hit-control, 36px);
 }
 
-.nf-fwd-btn-cancel {
-  background: var(--fwd-btn-secondary-bg);
-  color: var(--fwd-btn-secondary-fg);
+/* ── 录音文稿转发（批 2c 审计 E2–E5 · 保留结构，色值改设计令牌）──────────── */
+/* 来源行（标注 17）：文稿名 · 时长 · 人数（+ 随附术语表条数）。 */
+.nf-fwd-source {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ds-space-1) var(--ds-space-1h);
+  margin: 0 var(--ds-space-3) var(--ds-space-3);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-input);
+  background: var(--ds-surface-sunken, var(--color-bg));
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text);
+  min-width: 0;
 }
+.nf-fwd-source-name { font-size: var(--ds-fs-body); font-weight: var(--ds-fw-title); min-width: 0; overflow-wrap: anywhere; }
+.nf-fwd-source-meta { color: var(--color-text-muted, var(--color-text-dim)); }
+.nf-fwd-source-terms { color: var(--color-text-muted, var(--color-text-dim)); }
 
-.nf-fwd-btn-send {
-  background: var(--fwd-btn-primary-bg);
-  color: var(--fwd-btn-primary-fg);
-  border-color: var(--fwd-btn-primary-bg);
-}
-
-.nf-fwd-btn-send:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-/* Post-send feedback toast */
-.nf-fwd-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 24px;
-  transform: translateX(-50%);
-  z-index: 12100;
-  display: inline-flex;
+/* 整理要求行（标注 18）：可改（textarea 预填）可关（去掉/附上）。 */
+.nf-fwd-prompt-row {
+  display: flex;
   align-items: center;
-  gap: 12px;
-  max-width: calc(100vw - 32px);
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: #18181b;
-  color: #ffffff;
-  border: 1px solid #3f3f46;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
-  font-size: 13px;
-  box-sizing: border-box;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  flex-wrap: wrap;
+  min-width: 0;
 }
-
-.nf-fwd-toast.is-error {
-  background: #991b1b;
-  border-color: #ef4444;
-}
-
-.nf-fwd-toast-jump {
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  background: transparent;
-  color: #ffffff;
-  font-size: 12px;
-  font-weight: 500;
-  padding: 4px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.nf-fwd-toast-jump:hover {
-  background: rgba(255, 255, 255, 0.14);
+.nf-fwd-prompt-hint {
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text);
+  opacity: 0.8;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

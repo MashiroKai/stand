@@ -62,6 +62,10 @@ async function runOnce(browser, negative, draftLines = 0) {
   s.page.on('pageerror', (e) => { throw new Error('pageerror ' + e.message); });
   await s.boot({ config: { llm: { providers: {} }, features: {} }, sessionId: 'occlusion-root', messages: HISTORY });
   await settle(s.page, 400);
+  // 4-tab dock（e6ded8a3c）后手机默认首页 = 消息页，本闸量的是对话页输入框 ⇒ 先进 chat 页。
+  await s.page.evaluate(async () => { (await import('/js/mobile/navController.js')).navigateTo('chat'); });
+  await s.page.waitForFunction(() => window.__nfMobileNav?.top === 'chat', null, { timeout: 8000 });
+  await settle(s.page, 300);
   if (negative) {
     // 陈旧 reserve 负对照：输入框被外部上移 60px（键盘/dock 位移）且**不发任何 resize 事件**，
     // 尺寸不变 ⇒ RO 不触发、reserve 停在 132。末条必被挡（O1 必红），闸据此证明非空转。
@@ -115,6 +119,9 @@ async function runSend(browser, { negative = false, keyboard = false }) {
   s.page.on('pageerror', (e) => { throw new Error('pageerror ' + e.message); });
   await s.boot({ config: { llm: { providers: {} }, features: {} }, sessionId: 'occlusion-send', messages: HISTORY });
   await settle(s.page, 400);
+  await s.page.evaluate(async () => { (await import('/js/mobile/navController.js')).navigateTo('chat'); });
+  await s.page.waitForFunction(() => window.__nfMobileNav?.top === 'chat', null, { timeout: 8000 });
+  await settle(s.page, 300);
   if (negative) {
     // 修前形态负对照：reserve 冻结在 8px（小于输入框高度 130px），屏蔽本页对 #chat
     // padding-bottom 的后续 RO 重写 ⇒ 尾气泡必被输入框盖住（O3 必红）。

@@ -41,7 +41,7 @@ object SocialReadAudit:
     }
 
   private def callerLabel(ctx: ToolContext): String =
-    if ctx.isNebulaRoot then "nebula-root"
+    if ctx.isMainBot then "nebula-root"
     else if AskSessions.isAskSession(ctx.sessionId) then "ask"
     else
       ctx.agentDef
@@ -55,6 +55,43 @@ object SocialReadAudit:
       .filter(_.nonEmpty)
       .orElse(ctx.sessionName.filter(_.nonEmpty))
 
+  private def rowJson(
+    source: String,
+    caller: String,
+    sessionId: Option[String],
+    botId: Option[String],
+    action: String,
+    target: Option[String],
+    locator: Option[String],
+    query: Option[String],
+    hitCount: Int,
+    status: String,
+    error: Option[String]
+  ): Json =
+    Json.obj(
+      "ts" -> System.currentTimeMillis().asJson,
+      "event" -> "social_read".asJson,
+      "source" -> source.asJson,
+      "caller" -> caller.asJson,
+      "sessionId" -> sessionId.asJson,
+      "botId" -> botId.asJson,
+      "action" -> action.asJson,
+      "target" -> target.filter(_.nonEmpty).asJson,
+      "locator" -> truncateSummary(locator).asJson,
+      "querySummary" -> truncateSummary(query).asJson,
+      "hitCount" -> hitCount.asJson,
+      "status" -> status.asJson,
+      "error" -> truncateSummary(error).asJson
+    )
+
+  private def write(row: Json, dataRootOverride: Option[os.Path]): Unit =
+    try
+      val file = auditFile(dataRootOverride)
+      lock.synchronized {
+        os.write.append(file, (row.noSpaces + "\n").getBytes(StandardCharsets.UTF_8), createFolders = true)
+      }
+    catch case _: Exception => ()
+
   def record(
     ctx: ToolContext,
     action: String,
@@ -64,26 +101,55 @@ object SocialReadAudit:
     hitCount: Int,
     status: String,
     error: Option[String] = None,
+    dataRootOverride: Option[os.Path] = None,
+    source: String = "tool"
+  ): Unit =
+    write(
+      rowJson(
+        source = source,
+        caller = callerLabel(ctx),
+        sessionId = ctx.sessionId,
+        botId = resolveBotId(ctx),
+        action = action,
+        target = target,
+        locator = locator,
+        query = query,
+        hitCount = hitCount,
+        status = status,
+        error = error
+      ),
+      dataRootOverride
+    )
+
+  /**
+   * CLI 直写面（group-bot 批0，2026-12-14，design §10 / GBP-SCN-024）：`stand messages`
+   * 新只读子命令的审计落盘。独立离线进程无 `ToolContext` ⇒ caller=`cli`、
+   * sessionId/botId 为空，`source=cli`（工具路径缺省 `source=tool`）。
+   */
+  def recordCli(
+    action: String,
+    target: Option[String],
+    locator: Option[String],
+    query: Option[String],
+    hitCount: Int,
+    status: String,
+    error: Option[String] = None,
     dataRootOverride: Option[os.Path] = None
   ): Unit =
-    try
-      val row = Json.obj(
-        "ts" -> System.currentTimeMillis().asJson,
-        "event" -> "social_read".asJson,
-        "caller" -> callerLabel(ctx).asJson,
-        "sessionId" -> ctx.sessionId.asJson,
-        "botId" -> resolveBotId(ctx).asJson,
-        "action" -> action.asJson,
-        "target" -> target.filter(_.nonEmpty).asJson,
-        "locator" -> truncateSummary(locator).asJson,
-        "querySummary" -> truncateSummary(query).asJson,
-        "hitCount" -> hitCount.asJson,
-        "status" -> status.asJson,
-        "error" -> truncateSummary(error).asJson
-      )
-      val file = auditFile(dataRootOverride)
-      lock.synchronized {
-        os.write.append(file, (row.noSpaces + "\n").getBytes(StandardCharsets.UTF_8), createFolders = true)
-      }
-    catch case _: Exception => ()
+    write(
+      rowJson(
+        source = "cli",
+        caller = "cli",
+        sessionId = None,
+        botId = None,
+        action = action,
+        target = target,
+        locator = locator,
+        query = query,
+        hitCount = hitCount,
+        status = status,
+        error = error
+      ),
+      dataRootOverride
+    )
 end SocialReadAudit

@@ -14,7 +14,7 @@
   background: var(--proj-bg);
   color: var(--proj-fg);
   border: 1px solid var(--proj-border);
-  border-radius: 12px;
+  border-radius: var(--ds-radius-xl);
   box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -76,7 +76,7 @@
 }
 
 .project-link-btn {
-  border-radius: 6px;
+  border-radius: var(--ds-radius-chip);
   border: none;
   background: transparent;
   padding: 0;
@@ -92,8 +92,8 @@
 }
 
 .project-link-btn:focus-visible {
-  outline: 2px solid var(--proj-fg, var(--color-text));
-  outline-offset: 2px;
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
 /* 分离式工作区打开双按钮（左：当前编辑器一键打开；右：独立选择编辑器下拉） */
@@ -103,7 +103,7 @@
   align-items: stretch;
   margin-left: auto;
   border: 1px solid var(--proj-border, var(--ds-border));
-  border-radius: 8px;
+  border-radius: var(--ds-radius-input);
   background: var(--proj-bg, var(--ds-surface));
   overflow: hidden;
 }
@@ -111,6 +111,7 @@
 .project-open-primary,
 .project-open-caret {
   border: 0;
+  border-radius: var(--ds-radius-input);
   background: transparent;
   color: var(--proj-fg, var(--color-text));
   cursor: pointer;
@@ -151,6 +152,8 @@
 .project-open-primary-label {
   overflow: hidden;
   white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
 }
 
 .project-open-caret {
@@ -170,8 +173,8 @@
 
 .project-open-primary:focus-visible,
 .project-open-caret:focus-visible {
-  outline: 2px solid var(--proj-fg, var(--color-text));
-  outline-offset: -2px;
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
 .project-open-app-icon {
@@ -210,7 +213,7 @@
   background: var(--menu-bg);
   color: var(--menu-fg);
   border: 1px solid var(--menu-border);
-  border-radius: 10px;
+  border-radius: var(--ds-radius-button);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -227,7 +230,7 @@
   -webkit-appearance: none;
   appearance: none;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--ds-radius-chip);
   background: transparent;
   color: var(--menu-fg);
   font: 400 12px/1.3 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -248,14 +251,53 @@
 }
 
 .project-open-menu button:focus-visible {
-  outline: 2px solid var(--menu-fg);
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: -2px;
 }
 
 .project-open-menu-sep {
   height: 1px;
+  border-radius: var(--ds-radius-thin);
   background: var(--menu-border);
   margin: 4px 6px;
+}
+
+/* 空态（editor-auto-detect 批 2026-12-12；作者 2026-12-12 二审：去掉「重新检测」按钮，
+   打开下拉即静默重探）：只留一行说明，不再放补救按钮。
+   open-with-fix 批 2026-12-14：三态共用此形态 —— `loading`（探测中占位，点击后的
+   即时反馈）/ `error`（探测失败，带原因）/ `editor`·`file-manager`（无结果）。 */
+.project-open-empty {
+  padding: 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--menu-muted);
+}
+
+.project-open-empty--loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--dropdown-item-height);
+}
+
+.project-open-empty--loading::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid var(--menu-muted);
+  border-top-color: transparent;
+  animation: project-open-spin 800ms linear infinite;
+}
+
+@keyframes project-open-spin {
+  to { transform: rotate(360deg); }
+}
+
+.project-open-empty--error {
+  /* 红单源 = base.css 的 --color-danger（亮/暗各有值）；不写字面量回退，
+     否则 design-token 基线门会记一笔新色值（13→14）。 */
+  color: var(--color-danger);
 }
 
 .project-custom-editor-box {
@@ -285,9 +327,6 @@
   min-width: 0;
   height: 28px;
   padding: 0 8px;
-  border: 1px solid var(--menu-border);
-  border-radius: 6px;
-  background: var(--menu-bg);
   color: var(--menu-fg);
   font: 400 12px/1 var(--font-mono, monospace);
 }
@@ -297,7 +336,7 @@
   height: 28px;
   padding: 0 10px;
   border: 1px solid var(--menu-fg);
-  border-radius: 6px;
+  border-radius: var(--ds-radius-chip);
   background: var(--menu-fg);
   color: var(--menu-bg);
   font: 500 12px/1 -apple-system, BlinkMacSystemFont, sans-serif;
@@ -332,78 +371,12 @@
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
-/* ── Flow Map 就地视图（同标签页切换，projectTab.openFlowMapInPlace）────────── */
-
-/* 顶部导航条：左上角「← 项目名」单元素返回入口（20260905 作者报告合并：
-   原「返回项目列表」文本按钮与项目名合并；整元素可点回列表，名字 ellipsis）。
-   2026-09-06 顶栏合并批：摘要迁入本行右侧（.flowmap-nav-summary），两行并一行；
-   无 flex-wrap 不换行——返回钮与摘要双 ellipsis 收缩（见下）。 */
-.flowmap-nav-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-3);
-  flex: 0 0 auto;
-  padding: var(--ds-space-block-y) 14px;
-  border-bottom: 1px solid var(--color-border);
-  background: var(--glass-bg);
-}
-
-.flowmap-back-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-1h);
-  max-width: min(60%, 420px); /* 顶栏合并批：100%→60% 给右侧摘要让位，超出由名字 span ellipsis 承接 */
-  min-width: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--ds-radius-input);
-  background: transparent;
-  color: var(--color-text);
-  font: 500 var(--ds-fs-btn)/1 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  padding: var(--ds-space-1h) var(--ds-space-inline-x);
-  cursor: pointer;
-  transition: color 150ms ease, border-color 150ms ease, background 150ms ease;
-}
-@media (hover: hover) {
-  .flowmap-back-btn:hover {
-    color: rgb(var(--sapphire) / 1);
-    border-color: rgb(var(--sapphire) / 0.45);
-    background: rgb(var(--sapphire) / 0.08);
-  }
-}
-
-.flowmap-back-btn svg { width: 14px; height: 14px; flex: 0 0 auto; }
-.flowmap-back-btn .flowmap-back-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* nav-bar 右侧摘要槽（顶栏合并批）：字号/色板继承 flowMap.css .flowmap-summary
-   （就地路径 ensureFlowCss 保证已注入），此处只承担行内布局——吃满剩余宽、右对齐、
-   自身 ellipsis 收缩与返回钮并列双截断，不换行不撑横。 */
-.flowmap-nav-summary {
-  flex: 1;
-  min-width: 0;
-  text-align: right;
-}
-/* 极窄兜底（<340px）：摘要整体让位，保住「← 项目名」返回入口可用性 */
-@media (max-width: 339px) {
-  .flowmap-nav-summary { display: none; }
-  .flowmap-back-btn { max-width: 100%; }
-}
-
-/* Flow Map 渲染体：撑满 nav-bar 以下空间，内部由 flowMapTab 渲染
-   (.flowmap-card flex:1 填满；.dag-empty height:100% 居中)
-   v3：position:relative 作为归档悬浮层（悬浮钮/面板/详情）的定位上下文
-   （规格 20260903_flowmap-archive-panel-spec.md §4.1）。 */
-.flowmap-view-body {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+/* 项目列表加载占位（原 flowMap.css `.flowmap-loading`，随 #5195 迁入本文件）。 */
+.project-loading {
+  padding: var(--ds-space-12) var(--ds-space-6);
+  text-align: center;
+  font: 400 var(--ds-fs-body)/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: var(--color-text-muted);
 }
 
 /* ── 空 Flow Map 项目：无节点 → 不可点 ─────────────────── */
@@ -470,7 +443,7 @@
    亮/暗两档只差 alpha；用 inset 形态避开卡片自身的 `overflow: hidden`
    （flowCss.js:31）与滚动容器的裁剪边缘（§F-3④ 焦点环同款判据）。 */
 .project-card.is-new {
-  border-radius: 12px;
+  border-radius: var(--ds-radius-xl);
   box-shadow: inset 0 0 0 1px var(--ds-border);
 }
 
@@ -531,11 +504,9 @@
    Seat `right:16px` (projfab-ui-impl batch, 2026-09-25 author order: anchor the
    FAB against the pane's bottom-right edge; supersedes the earlier `right:64px`
    inset). Alignment basis for the value: symmetric with the untouched
-   `bottom:16px` on the 4px grid, and it matches the sibling corner FAB in this
-   very pane — `.fm-fab` seats at `top:16px; right:16px` (flowMap.css:723), same
-   40x40 `--glass-control-*` circle family.
+   `bottom:16px` on the 4px grid.
    🔴 不改 `split.css:739-766`（那会同时动到 md/html 查看器）。
-   z-index 沿既有浮层档 45（flowMap.css `.fm-fab` 同档；本 pane 现读零竞争件）。 */
+   z-index 沿既有浮层档 45（本 pane 现读零竞争件）。 */
 .proj-create-fab {
   position: absolute;
   bottom: var(--fab-corner-bottom, 24px);
@@ -552,29 +523,6 @@
   padding: 0;
   box-shadow: var(--btn-shadow);
 }
-
-/* ── 「项目流程图」圆钮（任务列表文件夹树批 · 方案 A2 · 2026-10-09）────────────
-   L1 顶栏结构入口钮退役（R7）后，L2 唯一命名入口迁挂项目面板列表视图：叠在「+」
-   钮上方 --fab-corner-gap，材质 = .proj-create-fab 逐值克隆（Canvas 玻璃族，
-   零新色值）；icon = lucide network 同源描边（inline svg 17px）。
-   幂等+视图守卫范式复用 attachProjectsCreateFab（delegate-chain 视图摘钮早退）。 */
-.proj-flowmap-fab {
-  position: absolute;
-  bottom: calc(var(--fab-corner-bottom, 24px) + var(--fab-size, 40px) + var(--fab-corner-gap, 8px));
-  right: var(--fab-corner-right, 14px);
-  width: var(--fab-size, var(--cv-size-circle, 40px));
-  height: var(--fab-size, var(--cv-size-circle, 40px));
-  border-radius: var(--ds-radius-pill);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  z-index: 45;
-  color: var(--color-text);
-  padding: 0;
-  box-shadow: var(--btn-shadow);
-}
-.proj-flowmap-fab svg { width: 17px; height: 17px; }
 
 /* 让位：列表底部为「+」钮留空，防遮挡末行卡。
    🔴 判据（上游 §三.5 实算）：`.team-scroll` 内容盒底边 = 12 + 24 = 36（距面板底），
@@ -639,38 +587,6 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .team-scroll {
   top: 0;
   padding-top: var(--panel-head-clear);
 }
-
-/* ② Flow-Map 族就地视图（项目全景 / 委托链视图）：返回条升为**浮层玻璃胶囊**。
-   与 canvas 标题胶囊同高（--panel-head-h 36）/ 同材质（--glass-bg + blur 24 +
-   saturate 1.15 + 玻璃描边、底缘描边透明化 = 内容从条底下穿过时不衬横线）/
-   同圆角（pill），实测材质逐项 = 胶囊档。
-   🔴 行序（本块第一版踩过的坑，留档防复发）：返回条**不得**占 canvas 标题胶囊
-   那一行（top: --panel-head-top）——两件都是 z 30 浮层，会正面叠印、把页签胶囊盖掉
-   （=「元素为了腾地方而消失」，作者铁律①）。故返回条排第二行 = top: --panel-head-clear
-   （胶囊行下缘 46 + 10 呼吸缝 = 56），视图体让位 = 双行档 --panel-head-2row（102）。
-   视图体（.delegate-chain-view-body）自带 padding-top 让位 ⇒ 初态首内容在条下，
-   滚动后从条底下穿过（滚动体顶缘留在 pane 顶 = 真穿过，不是被裁在条下）。
-   pane 型页（委托链 per-task = pan/zoom 地图面，无纵向滚动轴）同一套几何：
-   只要求「初态不压」（穿过腿对 pan 面无意义，见 spec B1 N/A 注）。 */
-body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .flowmap-nav-bar {
-  position: absolute;
-  top: var(--panel-head-clear);
-  left: 14px;
-  right: 14px;
-  z-index: 30;
-  box-sizing: border-box;
-  height: var(--panel-head-h);
-  padding: 0 var(--ds-space-3);
-  border: var(--ds-border-width, 1px) solid var(--ds-border-glass);
-  border-bottom-color: transparent;
-  border-radius: var(--ds-radius-pill);
-  background: var(--glass-bg);
-}
-body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .delegate-chain-view-body {
-  padding-top: var(--panel-head-2row);
-}
-/* ②-c 地图面（per-task）同款浮层：地图无纵向滚动轴 ⇒ 只要求「初态不压」，不要求
-   穿过（pan 面不是滚动面）；视图体仍吃 padding-top 让位，地图满幅从条下起笔。 */
 
 /* 弹层专属布局（材质/玻璃/零暗化全部继承 `.wsp-*` 与共享玻璃卡组，此处只补
    `.wsp-*` 族没有的 textarea 槽位与计数行——材质仍取 `.modal-input`，零新造）。 */
@@ -959,7 +875,7 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .delegate-chain-v
   align-items: center;
   gap: var(--ds-space-1);
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: var(--ds-radius-chip);
   border: 1px solid var(--ds-border);
   background: var(--ds-surface-sunken);
   color: var(--color-text);
@@ -1073,182 +989,6 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .delegate-chain-v
   /* ui-device-faces 批：创建中 spinner 停转（语义仍在——四步 chips 静态可读）。 */
   .creating-row .spin { animation: none; }
   .dev-btn, .dev-item { transition-duration: 0.01s; }
-}
-
-/* ── delegate-chain 就地视图（S10 per-task 链视图 ＋ S11 结构总视图，
-   #1228 换源接线批 · delegateChainView.js）。骨架复用上方 .flowmap-nav-bar；
-   此处只承担视图体/泳道/卡片列表布局——零新色值（--color-* 与 sapphire token）。 */
-.delegate-chain-view-body {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-/* S10 fail-soft 态（§16 键 7）：整块可点重试（行保留在任务面板，视图体只呈现
-   重试面——FSM loaderr 终态）。muted 克制文案 + 虚线框，读作「暂不可达」非报错。 */
-.delegate-chain-failsoft {
-  align-self: stretch;
-  padding: 26px var(--ds-space-4);
-  border: 1px dashed var(--color-border);
-  border-radius: var(--ds-radius-xl);
-  background: transparent;
-  color: var(--color-text-muted);
-  font: 400 var(--ds-fs-body)/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  cursor: pointer;
-  transition: color 150ms ease, border-color 150ms ease, background 150ms ease;
-}
-.delegate-chain-failsoft:hover {
-  color: rgb(var(--sapphire) / 1);
-  border-color: rgb(var(--sapphire) / 0.45);
-  background: rgb(var(--sapphire) / 0.06);
-}
-
-.delegate-chain-mono {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: 500 var(--ds-fs-meta)/1.5 ui-monospace, SFMono-Regular, monospace;
-  color: var(--color-text-muted);
-}
-
-/* 卡片列表：fm-node 卡（fmNodeCard 单源渲染件）流式布局——plain 卡无绝对定位，
-   宽度对齐主图卡（124px，FLOW_CSS .solar-node 既有口径），横排可换行。 */
-.delegate-chain-list {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: var(--ds-space-3);
-}
-.delegate-chain-card { flex: 0 0 auto; }
-/* 卡片流内定位钉（delegate-ui 批 2026-10-08 · R3 聚合分组时实测暴露；两层架构批
-   2026-10-09 扩 L1 任务视图）：FLOW_CSS `.solar-node` 的 position:absolute（主图
-   画布口径）使 plain 卡全部压在 flex 容器 static position 上彼此叠盖（abspos flex
-   子项 = 「唯一 flex item」静位口径）——链视图卡列表（L2 平铺）改流内定位
-   （relative），分组头/多卡横排才成立；主图画布（无本组祖先）零触碰。 */
-.delegate-chain-list .solar-node.fm-node { position: relative; }
-
-/* 候定集/未知帧透传行（只透传不解读：kind + 时刻原文，弱化等宽显示）。 */
-.delegate-chain-frames {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ds-space-half);
-  padding-top: var(--ds-space-2);
-  border-top: 1px dashed var(--color-border);
-}
-.delegate-chain-frame {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: 500 var(--ds-fs-meta)/1.6 ui-monospace, SFMono-Regular, monospace;
-  color: var(--color-text-muted);
-  opacity: 0.75;
-}
-
-/* ── S11 结构总视图 ─────────────────────────────────────────────── */
-.delegate-structure-head {
-  font: 600 var(--ds-fs-title)/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  color: var(--color-text);
-  padding-bottom: var(--ds-space-half);
-}
-.delegate-structure-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ds-space-1h);
-  padding: var(--ds-space-block-y) var(--ds-space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--ds-radius-xl);
-  background: var(--color-surface);
-}
-.delegate-structure-label {
-  font: 600 var(--ds-fs-meta)/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
-  letter-spacing: 0.02em;
-  color: var(--color-text-muted);
-}
-.delegate-structure-seat,
-.delegate-structure-lane-item {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-  min-width: 0;
-}
-.delegate-seat-executor { flex: 0 0 auto; display: inline-flex; }
-.delegate-structure-lane-item.is-head .delegate-lane-pos {
-  background: rgb(var(--sapphire) / 0.14);
-  color: rgb(var(--sapphire) / 1);
-}
-.delegate-lane-pos {
-  flex: 0 0 auto;
-  min-width: 18px;
-  height: 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 var(--ds-space-1);
-  border-radius: var(--ds-radius-chip);
-  background: var(--color-frame-hover);
-  font: 600 var(--ds-fs-meta)/1 ui-monospace, SFMono-Regular, monospace;
-  color: var(--color-text-muted);
-}
-
-/* 卡内执行器徽标（fm-node head 行首占位；图标本体 = executorIcons 既有件）。 */
-.delegate-card-executor {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-}
-
-/* ── delegate-ui 修订批（用户九点②③④⑧ · 2026-10-09）────────────────────────
-   ③ 链摘要行：链小点 + 「链 N 步」同一行（多节点链；单节点链不渲染）。
-   ④ 待合并链卡名次 chip（引擎位次透传；FIFO 泳道已撤——零连线零明细行）。
-   ⑧ 结构视图右上角归档 FAB（.delegate-archive-fab 样式随 delegateChainView.js
-   自注入块——此处只放链摘要行/名次 chip 两个静态件）。 */
-.delegate-chain-meta {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-1);
-  min-width: 0;
-  flex-wrap: wrap;
-}
-.delegate-chain-dot {
-  flex: 0 0 auto;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--color-text-muted, #888);
-  opacity: 0.55;
-}
-.delegate-chain-dot.st-running { background: var(--color-primary, #07c160); opacity: 1; }
-.delegate-chain-dot.st-completed { background: var(--color-success, #4caf50); opacity: 1; }
-.delegate-chain-dot.st-failed { background: var(--status-error-icon, #f44336); opacity: 1; }
-.delegate-chain-dot.st-cancelled { background: var(--color-warning, #ff9800); }
-.delegate-chain-dot.st-blocked { background: rgb(var(--amber)); opacity: 1; }
-.delegate-chain-dot.st-pending { background: var(--color-text-muted, #888); }
-.delegate-chain-steps {
-  flex: 0 0 auto;
-  margin-left: var(--ds-space-1);
-  font: 600 var(--ds-fs-meta)/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
-  color: var(--color-text-muted);
-}
-.delegate-card-rank {
-  flex: 0 0 auto;
-  min-width: 16px;
-  height: 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 var(--ds-space-1);
-  border-radius: var(--ds-radius-chip);
-  background: rgb(var(--sapphire) / 0.14);
-  font: 600 var(--ds-fs-meta)/1 ui-monospace, SFMono-Regular, monospace;
-  font-variant-numeric: tabular-nums;
-  color: rgb(var(--sapphire));
 }
 
 /* Read-only legacy ledger rows (the managed-workspace mechanism is retired). */

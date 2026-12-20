@@ -6,8 +6,9 @@ import cats.syntax.all.*
 import io.circe.parser.decode
 import io.circe.syntax.*
 import io.circe.{Decoder, Encoder, Json, parser}
-import nebflow.actor.{AgentCommand, RootAgentIdentity}
+import nebflow.actor.{AgentCommand, MainBotIdentity}
 import nebflow.core.flow.TurnStateStore
+import nebflow.core.history.{HistorySegments, UiSidecar}
 import nebflow.core.{AtomicJson, SessionStorePort}
 import nebflow.db.format.SessionEnvelope
 import nebflow.db.{DbHandle, DbHost, Quarantine, ReadResult}
@@ -68,6 +69,29 @@ object SessionStore:
       extends RuntimeException(s"History read unconfirmed for $sessionId: $reason")
 
   /**
+   * **时间戳容差**（ms）：LLM 侧历史行与回放面同一条消息的时间戳实测可差
+   * 1~5ms（两侧各自取时/序列化），`mid` 里带 ts ⇒ 逐字节相等只覆盖「两侧同源」的
+   * 情形。此容差只用于 `mid` 的**降级段**（角色 + 正文指纹相同、ts 最接近者），
+   * 不用于指纹本身：指纹仍必须逐字节相等。见 [[SessionStore.locateUiMessageIndexByMid]]。
+   */
+  val MidTsToleranceMs: Long = 2000L
+
+  /** #5140: soft-deleted conversations are purged after 7 days by default. */
+  val DefaultDeletedTtlDays: Int = 7
+  val MillisPerDay: Long = 86_400_000L
+  val DeleteTtlSystemProperty: String = "nebflow.session.deleteTtlDays"
+
+  /** TTL in days for soft-deleted conversations (override via `nebflow.session.deleteTtlDays`). */
+  def deletedTtlDays: Int =
+    Option(System.getProperty(DeleteTtlSystemProperty))
+      .flatMap(_.trim.toIntOption)
+      .filter(_ >= 1)
+      .getOrElse(DefaultDeletedTtlDays)
+
+  /** TTL in ms for soft-deleted conversations. */
+  def deletedTtlMs: Long = deletedTtlDays.toLong * MillisPerDay
+
+  /**
    * Max chars of a tool's `content` field to persist in `.ui.json` (the frontend
    * rendering history). Aligned with `Defaults.DefaultMaxResultSizeChars`. Tool
    * content with a card marker (`___*_HTML___` / `___*_JSON___`) is NEVER
@@ -91,10 +115,13 @@ object SessionStore:
    * (2026-10-25 night, remote repair at the author's direction; Nebula).
    * On this install the fiber's full-file `loadUiMessages` parse over ~300
    * oversized `.ui.json` (sessions/ ≈ 6.5GB) raced boot and OOM'd EVERY
-   * startup 7/7 (17-26s in, ~900MB/s burst). Default stays `true`; flip via
-   * `-Dnebflow.session.shrink.enabled=false` until the migration is made
-   * streaming/bounded. Same system-prop kill-switch precedent as
-   * `Defaults.DelegateRevivalEnabled`.
+   * startup 7/7 (17-26s in, ~900MB/s burst).
+   *
+   * 2026-12-16 OOM 批：shrink 已改为流式有界（[[JsonArrayStream]] 逐元素
+   * 解析 + 只保留最新 `MaxStoredUiMessages` 条 + 流式写临时档原子替换，峰值
+   * 只与最大单条消息有关），默认 `true` 的 OOM 前提消除；杀开关继续保留，
+   * `-Dnebflow.session.shrink.enabled=false` 可随时关停迁移。Same
+   * system-prop kill-switch precedent as `Defaults.DelegateRevivalEnabled`.
    */
   private def ShrinkMigrationEnabled: Boolean =
     sys.props.getOrElse("nebflow.session.shrink.enabled", "true").toBoolean
@@ -127,6 +154,104 @@ object SessionStore:
       .flatMap(v => scala.util.Try(v.trim.toInt).toOption)
       .map(n => math.max(200, n))
       .getOrElse(1600)
+
+  /**
+   * `sessions/_index.json` 滚动备份代数（会话索引耐久批 2026-12-13，作者令 5-4）：
+   * 第 1 代 = 最近一次**可解析**落盘前的主档快照，最高代 = 最旧。
+   *
+   * 为什么需要：2026-12 本机 `_index.json` 被写坏为空字节并隔离，`loadFromIndex`
+   * 退回 `Json.obj()` ⇒ `recoverOrphans` 拿不到名字 ⇒ 478 个会话批量变
+   * `"Recovered Session"`。孤儿恢复腿只能重建**磁盘上还有转写文件的**会话，且
+   * 名字/文件夹/归档全靠猜；备份是「整档族」唯一能原样救回的来源。
+   *
+   * 落盘顺序（[[SessionStore.saveIndexDurable]]）：先按代轮换（把当前**能解析**的
+   * 主档推为第 1 代），再用 durable 写替换主档 —— 任何时刻主档坏掉，前 3 次成功
+   * 落盘的内容仍在。
+   */
+  private val IndexBackupGenerations: Int = 3
+
+  /**
+   * 索引合并写窗口（ms）。高频元数据写点（未读标记，见 [[SessionStore.setSessionUnread]]）
+   * 只标脏，窗口内合并成一次落盘；durability 点（切会话 / 保存消息 / 关机）调
+   * [[SessionStore.flushPendingIndex]] 立即落盘。
+   *
+   * 为什么不在每次 markUnread 都 fsync：索引实测约 240KB，逐条未读重写 + fsync
+   * 在慢盘上把「收到一条后台消息」放大成明显卡顿（作者令 5-4）。
+   */
+  private val IndexFlushDelayMs: Long = 2000L
+
+  /**
+   * 定位比对归一化（聊天检索统一批0，2026-12-11）：去掉一切非字母/非数字字符并
+   * 小写。与前端 `chatSearch.js#stripForMatch`（`/[^\p{L}\p{N}]/gu` + `toLowerCase`）
+   * **逐字同口径**——两侧必须是同一条规则，否则「前端能定位的行」与「后端能定位的
+   * 行」会分成两套判据。
+   *
+   * 用途单一：[[SessionStore.locateUiMessageIndex]] 的 textPrefix 比对。索引 snippet
+   * 是压平空白后的产物（`RecallEngine.trim`），原样 `contains` 在多行正文上恒假。
+   */
+  private[core] def normalizeForMatch(s: String): String =
+    if s == null || s.isEmpty then ""
+    else s.replaceAll("[^\\p{L}\\p{N}]", "").toLowerCase(java.util.Locale.ROOT)
+
+  /**
+   * OOM 根因修复（2026-12-16，作者 15:37 裁定）：sessions 目录扫描与历史预览都
+   * 必须有界并发。2026-12-16 06:36/06:58 两次 4GB 堆溢出同源：会话列表/历史预览
+   * 风暴下数百个线程同时 `os.list(sessionsDir)`（每调用物化 45,087 个项目录约
+   * 20MB 浅堆），并发自我放大直到 OOM。
+   *
+   * 目录扫描并发上限（进程内全局，跨全部 `SessionStore` 调用方）：
+   * `-Dnebflow.session.dirScanConcurrency=N` 可热调档（默认 4）。
+   * 历史预览冷加载并发上限：`-Dnebflow.session.previewConcurrency=N`（默认 4），
+   * 与按会话 single-flight 合并共同保证在飞预览 IO 不随请求数线性膨胀。
+   */
+  private def concurrencyProp(name: String, default: Int): Int =
+    sys.props
+      .get(name)
+      .flatMap(v => scala.util.Try(v.trim.toInt).toOption)
+      .filter(_ >= 1)
+      .getOrElse(default)
+
+  val SessionsDirScanConcurrency: Int =
+    concurrencyProp("nebflow.session.dirScanConcurrency", 4)
+
+  val PreviewLoadConcurrency: Int =
+    concurrencyProp("nebflow.session.previewConcurrency", 4)
+
+  /**
+   * Bounded last-preview cache entries (id → (revision key, preview)).
+   * #5161: each entry is a tiny snippet + key (hundreds of bytes), while real
+   * session lists carry ~900 bot/temp sessions. A 512 cap thrashed on every
+   * session-list refresh (first entries evicted before the scan wrapped →
+   * constant recompute + preview count drift). 4096 fits a full list with
+   * headroom and stays under ~2MB heap.
+   */
+  val PreviewCacheMaxEntries: Int = 4096
+
+  /** UI messages fetched per backward page while locating the session preview. */
+  private val PreviewPageSize: Int = 50
+
+  /** Global-ordinal history page with archive metadata (裁定 ⑥ / #5317 B2). */
+  final case class HistoryPageResult(
+    messages: List[UiMessage],
+    total: Int,
+    offset: Int,
+    hasMore: Boolean,
+    archivedCount: Int,
+    lostBefore: Option[Int],
+    lostBeforeUnknown: Boolean,
+    windowBaseOrdinal: Int,
+    archiveDegraded: Boolean
+  )
+
+  /** Metadata carried by the REST global-range reader. */
+  final case class HistoryMeta(
+    total: Int,
+    archivedCount: Int,
+    lostBefore: Option[Int],
+    lostBeforeUnknown: Boolean,
+    windowBaseOrdinal: Int,
+    archiveDegraded: Boolean
+  )
 
 end SessionStore
 
@@ -198,7 +323,7 @@ class SessionStore(
           then throw new IllegalStateException("protected-or-unknown-execution")
         } *> effect
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.session")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.session")
 
   // ── db 接线第一阶（C4 九静默面收编 / D-5；C8 UI 面影子双读 / D-11）───────────
   //
@@ -229,6 +354,7 @@ class SessionStore(
           logger.warnSync(
             s"db-wiring(D-5): $face corrupted ($why) — quarantined to ${p.getFileName}, bytes preserved (坏≠无，处置见各面标签)"
           )
+          if f.last.endsWith(".ui.json") then rememberQuarantinedUiId(f.last.stripSuffix(".ui.json"))
           os.Path(p)
         }
     catch
@@ -300,13 +426,6 @@ class SessionStore(
           )
       case None => IO.pure(Right(None))
 
-  /** 旧档 ui.json 的 db 影子恢复读（C8）：影子面 Present ⇒ 按卷序拼接后取最新窗口（MaxStoredUiMessages）。 */
-  private def uiShadow(sessionId: String): IO[List[UiMessage]] =
-    uiShadowStrict(sessionId).map {
-      case Right(Some(windowed)) => windowed
-      case _ => Nil
-    }
-
   /** UI 帧写穿（C8）：把裁剪前入队的增量帧追加进影子流（真正 append-only）；best-effort。 */
   private def shadowUiAppend(sessionId: String): IO[Unit] =
     dbHandle match
@@ -356,10 +475,96 @@ class SessionStore(
   private val uiCacheState: Ref[IO, UiCacheState] =
     Ref.unsafe[IO, UiCacheState](UiCacheState(0L, Map.empty, Set.empty, Map.empty))
 
+  /** Sessions whose last archive attempt failed (window kept untrimmed; response flag). */
+  private val archiveDegradedRef: Ref[IO, Set[String]] = Ref.unsafe[IO, Set[String]](Set.empty)
+  private def markArchiveDegraded(id: String): IO[Unit] = archiveDegradedRef.update(_ + id)
+  private def clearArchiveDegraded(id: String): IO[Unit] = archiveDegradedRef.update(_ - id)
+  private def isArchiveDegraded(id: String): IO[Boolean] = archiveDegradedRef.get.map(_.contains(id))
+
   // Per-session singleflight for cold .ui.json reads so concurrent getHistory
   // requests for the same uncached session share one disk read + JSON decode.
   private val inFlightUiLoads: Ref[IO, Map[String, cats.effect.Deferred[IO, Either[Throwable, List[UiMessage]]]]] =
     Ref.unsafe[IO, Map[String, cats.effect.Deferred[IO, Either[Throwable, List[UiMessage]]]]](Map.empty)
+
+  // Per-session single-flight for asynchronous `.ui.idx` healing (invalid/missing sidecar
+  // recovered through the tail-scan path). Values are completion signals for tests.
+  private val sidecarHeals: Ref[IO, Map[String, cats.effect.Deferred[IO, Unit]]] =
+    Ref.unsafe[IO, Map[String, cats.effect.Deferred[IO, Unit]]](Map.empty)
+
+  // ── OOM 根因修复（2026-12-16）：目录扫描/预览有界并发 + 隔离索引 + 预览缓存 ──
+
+  /** 观测/测试：sessions 目录流式扫描实际执行次数。 */
+  private val sessionsDirScanCount = new java.util.concurrent.atomic.AtomicLong(0L)
+  private[core] def sessionsDirScanCountForTest: Long = sessionsDirScanCount.get()
+
+  /** 观测/测试：lastUiPreview 实际冷加载（getHistoryPage）次数。 */
+  private val uiPreviewComputeCount = new java.util.concurrent.atomic.AtomicLong(0L)
+  private[core] def uiPreviewComputeCountForTest: Long = uiPreviewComputeCount.get()
+
+  /** 测试缝：预览冷加载前调用（行为对齐 `beforeDirtyMessageWrite` 先例）。 */
+  private[core] var beforePreviewCompute: String => IO[Unit] = _ => IO.unit
+
+  private val dirScanGateRef: Ref[IO, Option[Semaphore[IO]]] = Ref.unsafe(None)
+  private val previewLoadGateRef: Ref[IO, Option[Semaphore[IO]]] = Ref.unsafe(None)
+
+  private def gateOf(
+    ref: Ref[IO, Option[Semaphore[IO]]],
+    permits: Int
+  ): IO[Semaphore[IO]] =
+    ref.get.flatMap {
+      case Some(gate) => IO.pure(gate)
+      case None =>
+        Semaphore[IO](permits).flatMap(fresh =>
+          ref.modify {
+            case Some(existing) => (Some(existing), existing)
+            case None => (Some(fresh), fresh)
+          }
+        )
+    }
+
+  private def dirScanGate: IO[Semaphore[IO]] = gateOf(dirScanGateRef, SessionStore.SessionsDirScanConcurrency)
+  private def previewLoadGate: IO[Semaphore[IO]] = gateOf(previewLoadGateRef, SessionStore.PreviewLoadConcurrency)
+
+  // Quarantined `.ui.json` evidence index: built lazily ONCE by streaming the
+  // sessions directory, then updated O(1) on each successful quarantine.
+  // `hasQuarantinedUiFile` previously ran `os.list(sessionsDir)` per call
+  // (full 45k-entry directory materialization); 50+ missing-ui bot/temp
+  // sessions per session-list refresh turned that into the OOM storm.
+  private val quarantineLock = new AnyRef
+  @volatile private var quarantinedUiIdsCache: Set[String] = null
+
+  /** `.ui.json` disk identity (mtimeMs, size) + in-memory cache revision. */
+  private type UiPreviewKey = (Long, Long, Long)
+
+  private case class UiPreviewCache(
+    tick: Long,
+    entries: Map[String, (UiPreviewKey, Option[(String, Long)], Long)]
+  ):
+
+    def get(id: String, key: UiPreviewKey): Option[Option[(String, Long)]] =
+      entries.get(id).collect { case (k, value, _) if k == key => value }
+
+    def put(id: String, key: UiPreviewKey, value: Option[(String, Long)], maxEntries: Int): UiPreviewCache =
+      val nextTick = tick + 1
+      val updated = entries.updated(id, (key, value, nextTick))
+      val trimmed =
+        if updated.size <= maxEntries then updated
+        else updated - updated.minBy(_._2._3)._1
+      UiPreviewCache(nextTick, trimmed)
+
+  private val uiPreviewCache: Ref[IO, UiPreviewCache] =
+    Ref.unsafe[IO, UiPreviewCache](UiPreviewCache(0L, Map.empty))
+
+  private val inFlightUiPreviews: Ref[
+    IO,
+    Map[String, (UiPreviewKey, cats.effect.Deferred[IO, Either[Throwable, Option[(String, Long)]]], AnyRef)]
+  ] =
+    Ref.unsafe[IO, Map[
+      String,
+      (UiPreviewKey, cats.effect.Deferred[IO, Either[Throwable, Option[(String, Long)]]], AnyRef)
+    ]](
+      Map.empty
+    )
 
   /**
    * One cached session's UI messages.
@@ -390,7 +595,8 @@ class SessionStore(
     entries: Map[String, UiCacheEntry],
     dirty: Set[String], // sessions whose cache diverged from disk (pinned against eviction)
     revisions: Map[String, Long] = Map.empty, // monotonic per-session revision for downstream WS page cache
-    trimVersions: Map[String, Long] = Map.empty, // bumped on head-trim / recall / replacement
+    trimVersions: Map[String, Long] =
+      Map.empty, // bumped on structural mutation (recall / replacement); head-trim stays cursor-compatible
     unconfirmedCorruptUi: Set[String] = Set.empty // sessions whose .ui.json was quarantined without shadow recovery
   ):
     def size: Int = entries.size
@@ -547,37 +753,79 @@ class SessionStore(
   /** Optional hook — called with sessionId after any session data change. */
   private var sessionChangedHook: Option[String => IO[Unit]] = None
 
-  /**
-   * Optional hook — called with sessionId when a session is deleted
-   * (datalayer-spec 批 2026-10-30：索引层删片锚点——§4.3 三处写路径之一；
-   * 与 sessionChangedHook 同为既有单缝机制，不新增写面)。
-   */
-  private var sessionDeletedHook: Option[String => IO[Unit]] = None
-
   /** Register a callback invoked after session data changes (messages saved, session created/deleted). */
   def setSessionChangedHook(hook: String => IO[Unit]): Unit =
     sessionChangedHook = Some(hook)
-
-  /** Register a callback invoked when a session is deleted (index-layer prune anchor). */
-  def setSessionDeletedHook(hook: String => IO[Unit]): Unit =
-    sessionDeletedHook = Some(hook)
 
   private def notifySessionChanged(sessionId: String): IO[Unit] =
     sessionChangedHook match
       case Some(hook) => hook(sessionId).handleErrorWith(_ => IO.unit)
       case None => IO.unit
 
-  private def notifySessionDeleted(sessionId: String): IO[Unit] =
-    sessionDeletedHook match
-      case Some(hook) => hook(sessionId).handleErrorWith(_ => IO.unit)
-      case None => IO.unit
-
   private val indexFile = sessionsDir / "_index.json"
-  private val indexTempFile = sessionsDir / "_index.json.tmp"
+
+  /** 第 `gen` 代索引备份（1 = 最近一次可解析落盘前的主档；见 [[SessionStore.IndexBackupGenerations]]）。 */
+  private def indexBackupFile(gen: Int): os.Path = sessionsDir / s"_index.json.bak.$gen"
+
+  /** 备份档，按新→旧排列（恢复腿的尝试顺序）。 */
+  private def indexBackupFilesNewestFirst: List[os.Path] =
+    (1 to SessionStore.IndexBackupGenerations).map(indexBackupFile).toList
+
+  /**
+   * 把主档推为第 1 代备份并整体下移。**只有当前主档确实能解析时才轮换** ——
+   * 崩坏的主档绝不能顶掉还好的备份（作者令 5-4「绝不把刚解析失败的那份当作备份
+   * 来源」）。轮换失败（权限/占用）不阻断主档写入：备份是加固面，不是写前置。
+   */
+  private def rotateIndexBackups(): Unit =
+    try
+      val currentOk =
+        os.exists(indexFile) && (scala.util.Try(os.read(indexFile)) match
+          case scala.util.Success(raw) => parser.parse(raw).isRight
+          case scala.util.Failure(_) => false)
+      if currentOk then
+        for gen <- (SessionStore.IndexBackupGenerations - 1) to 1 by -1 do
+          val from = indexBackupFile(gen)
+          if os.exists(from) then os.copy.over(from, indexBackupFile(gen + 1), replaceExisting = true)
+        os.copy.over(indexFile, indexBackupFile(1), replaceExisting = true)
+    catch case e: Throwable => logger.warnSync(s"index backup rotation failed (non-fatal): ${e.getMessage}")
+
+  /** 备份档是否「可用」：能解析且带 `sessions` 数组（截断但可解析的档不算数）。 */
+  private def usableIndexBackup(f: os.Path): Option[Json] =
+    scala.util.Try(os.read(f)) match
+      case scala.util.Success(raw) =>
+        parser.parse(raw) match
+          case Right(j) if j.hcursor.downField("sessions").as[List[SessionMeta]].isRight => Some(j)
+          case _ => None
+      case scala.util.Failure(_) => None
+
+  /**
+   * 主档不可用时从滚动备份恢复（新→旧），并把救回的档写回主档位（durable，**不再
+   * 轮换**——轮换会把这份救回档推成第 1 代、把更旧的代挤掉，无必要）。
+   * 全军覆没 ⇒ `None`，调用方退回空索引 + `recoverOrphans` 重建腿。
+   */
+  private def restoreIndexFromBackups: Option[Json] =
+    indexBackupFilesNewestFirst.iterator
+      .flatMap(f => if os.exists(f) then usableIndexBackup(f).map(f -> _) else None)
+      .nextOption() match
+      case Some((from, json)) =>
+        logger.warnSync(
+          s"sessions/_index.json unusable — restored from rolling backup ${from.last} " +
+            s"(${json.hcursor.downField("sessions").as[List[SessionMeta]].toOption.map(_.size).getOrElse(0)} session(s))"
+        )
+        try AtomicJson.writeSyncDurable(indexFile, json.spaces2)
+        catch
+          case e: Throwable =>
+            logger.warnSync(s"index backup restore could not rewrite the primary (non-fatal): ${e.getMessage}")
+        Some(json)
+      case None => None
 
   def load: IO[Unit] =
     IO.blocking {
       if !os.exists(sessionsDir) then os.makeDir.all(sessionsDir)
+      // 主档整个丢了（隔离/误删）但滚动备份还在 ⇒ 先救回，再走正常加载腿；
+      // 没有备份可救才落到 legacy 迁移（旧单档 `last.json` 时代）。
+      if !os.exists(indexFile) then restoreIndexFromBackups.foreach(_ => ())
+      ()
     } *> (
       if os.exists(indexFile) then loadFromIndex
       else migrateFromLegacy
@@ -602,46 +850,414 @@ class SessionStore(
    * One-time startup migration: walk every `.ui.json` larger than
    * `ShrinkThresholdBytes` and rewrite it with oversized tool content capped
    * by `sanitizeForStorage` AND trimmed to `MaxStoredUiMessages`. Card content
-   * is preserved. Safe to run anytime — it's idempotent (a sanitized+trimmed
-   * file stays small).
+   * is preserved. Safe to run anytime — idempotent (a sanitized+trimmed file
+   * stays small; an in-window already-clean file is not rewritten).
    *
    * Runs in the background after load. Logs a single summary line at INFO
    * (total files shrunk + bytes saved); per-file detail only at DEBUG.
+   *
+   * 2026-12-16 OOM 批：单份 298MB `.ui.json` 在 listening 后仍经 `loadUiMessages`
+   * 整份读入（298MB 字符串 + 整棵 circe AST + 解码列表 ≈ 3.4GB GC 峰值），是
+   * P0-1 启动前流式化之后残留的同族放大器。现在按文件逐份流式处理：
+   *   - 冷缓存走盘：`JsonArrayStream.foreach` 逐元素解码 → 逐条
+   *     `sanitizeForStorage` → 仅保留最新 `MaxStoredUiMessages` 条（内存有界）；
+   *   - 写回：`AtomicJson.writeStreamingDurable` 逐条写入临时档 + fsync + 原子
+   *     替换（不拼整份输出字符串）；
+   *   - 幂等：已在窗口内且无需 sanitize 的文件零写入（不改 mtime）；
+   *   - 坏档沿用三态：`quarantineEvidence` 隔离（字节保全）后跳过，绝不写空覆盖。
+   * 命中内存缓存时仍走原有落盘 + 驱逐（`saveUiMessagesUnlocked` + removeEntry，缓存值已在堆内）。
    */
+  /** 测试缝：同步跑一遍启动收缩迁移（不依赖后台 fiber 调度）。 */
+  private[nebflow] def shrinkOversizedUiFilesForTest: IO[Unit] = shrinkOversizedUiFiles
+
   private def shrinkOversizedUiFiles: IO[Unit] =
-    IO.blocking {
-      os.list(sessionsDir).filter(p => p.last.endsWith(".ui.json")).toList
-    }.flatMap { files =>
-      files
-        .flatTraverse { f =>
-          IO.blocking(os.size(f)).flatMap { size =>
-            if size > SessionStore.ShrinkThresholdBytes then
-              val id = f.last.stripSuffix(".ui.json")
-              loadUiMessages(id)
-                .flatMap(msgs =>
-                  val reduced = trimUiMessages(sanitizeForStorage(msgs))
-                  saveUiMessages(id, reduced) *>
-                    // Boot-migration hygiene: sessions touched only by this pass are
-                    // (by definition) not being viewed — evict so the migration leaves
-                    // no long-lived copies behind (cache repopulates on real access).
-                    // Missing id = no-op; LRU order heals around the gap.
-                    uiCacheState.modify(st => (st.removeEntry(id), ())) *>
-                    IO.blocking(os.size(f)).map(newSize => List((f.last, size, newSize, msgs.length, reduced.length)))
-                )
-                .handleErrorWith(e => logger.warn(s"Failed to shrink ${f.last}: ${e.getMessage}").as(Nil))
-            else IO.pure(Nil)
+    dirScanGate
+      .flatMap(_.permit.use { _ =>
+        IO.blocking {
+          val oversized = List.newBuilder[os.Path]
+          streamSessionsDir { p =>
+            val name = p.getFileName.toString
+            if name.endsWith(".ui.json") then
+              try if java.nio.file.Files.size(p) > SessionStore.ShrinkThresholdBytes then oversized += os.Path(p)
+              catch case _: java.io.IOException => ()
+            true
           }
+          oversized.result()
         }
-        .flatMap { results =>
-          val saved = results.filter { case (_, oldSz, newSz, _, _) => newSz < oldSz }
-          val bytesSaved = results.foldLeft(0L)((acc, r) => acc + math.max(0, r._2 - r._3))
-          if saved.nonEmpty then
-            logger.info(
-              s"Shrunk ${saved.size} oversized UI file(s), saved ${bytesSaved / 1024}KB total"
+      })
+      .flatMap { files =>
+        files
+          .flatTraverse { f =>
+            IO.blocking(os.size(f)).flatMap { size =>
+              if size > SessionStore.ShrinkThresholdBytes then
+                val id = f.last.stripSuffix(".ui.json")
+                shrinkOneUiFile(id, f, size)
+                  .handleErrorWith(e => logger.warn(s"Failed to shrink ${f.last}: ${e.getMessage}").as(Nil))
+              else IO.pure(Nil)
+            }
+          }
+          .flatMap { results =>
+            val saved = results.filter { case (_, oldSz, newSz, _, _) => newSz < oldSz }
+            val bytesSaved = results.foldLeft(0L)((acc, r) => acc + math.max(0, r._2 - r._3))
+            if saved.nonEmpty then
+              logger.info(
+                s"Shrunk ${saved.size} oversized UI file(s), saved ${bytesSaved / 1024}KB total"
+              )
+            else IO.unit
+          }
+      }
+
+  /**
+   * Shrink one oversized `.ui.json` under its append semaphore. Returns the
+   * same result tuple shape as before: (fileName, oldBytes, newBytes,
+   * originalCount, reducedCount). Nil = quarantined corrupt input (left as
+   * quarantined evidence, no rewrite).
+   */
+  private def shrinkOneUiFile(
+    id: String,
+    f: os.Path,
+    oldSize: Long
+  ): IO[List[(String, Long, Long, Int, Int)]] =
+    getAppendSemaphore(id).flatMap(_.permit.use { _ =>
+      uiCacheState.get.flatMap { st =>
+        st.get(id) match
+          case Some(cached) =>
+            // Warm cache: the value is already resident. No-op when nothing was
+            // trimmed, sanitized or externalized (台账 #5496 requirement: shrink
+            // must not rewrite a file when it changes nothing).
+            val (sanitizedCached, sanitizedChanged) = sanitizeForStorageWithFlag(cached)
+            val reduced = trimUiMessages(sanitizedCached)
+            val changed = sanitizedChanged ||
+              cached.length > SessionStore.MaxStoredUiMessages ||
+              cached.exists(FileChangesOffload.needsOffload)
+            if !changed then IO.pure(List((f.last, oldSize, oldSize, cached.length, reduced.length)))
+            else
+              // 裁定 ⑥：缩容前先把将裁出的头部写入分段归档 + manifest，成功后才重写文件。
+              // （#5496 批合并注：writeUiMessagesStreamingToDisk 已收编为
+              // writeUiMessagesToDisk —— 批2 后两者逐字节同型，见写路径注释。）
+              archiveWindowIfNeeded(id, sanitizedCached).flatMap {
+                case Right(kept) =>
+                  (writeUiMessagesToDisk(id, kept) *>
+                    clearArchiveDegraded(id) *>
+                    uiCacheState.modify(s => (s.clearDirty(id).removeEntry(id), ())) *>
+                    IO.blocking(os.size(f)))
+                    .map(newSize => List((f.last, oldSize, newSize, cached.length, reduced.length)))
+                case Left(err) =>
+                  logger.warn(
+                    s"history archive failed for $id during warm shrink (file left untrimmed): ${err.getMessage}"
+                  ) *>
+                    markArchiveDegraded(id) *>
+                    IO.pure(List((f.last, oldSize, oldSize, cached.length, reduced.length)))
+              }
+          case None =>
+            IO.blocking(planShrinkUiFile(f)).flatMap {
+              case Left(err) =>
+                IO.blocking(quarantineEvidence(f, s"ui-messages $id", err)).as(Nil)
+              case Right((total, changed)) if !changed =>
+                // Idempotent no-op: already within the retention window and no
+                // message needed sanitizing/offloading — do not rewrite the file.
+                IO.pure(List((f.last, oldSize, oldSize, total, total)))
+              case Right((total, _)) =>
+                val reducedCount = math.min(total, SessionStore.MaxStoredUiMessages)
+                // 裁定 ⑥（冷路径）：先流式把将裁出的头部（及崩溃恢复时已归档但仍在
+                // .ui.json 里的重叠前缀）写入分段归档 + manifest，成功后才重写保留窗口；
+                // 归档失败则不缩容（标 archiveDegraded），避免丢消息。
+                IO.blocking(shrinkColdWithArchive(id, f, total)).flatMap {
+                  case Left(err) =>
+                    logger.warn(s"history archive failed for $id during cold shrink (file left untrimmed): $err") *>
+                      markArchiveDegraded(id) *>
+                      IO.pure(List((f.last, oldSize, oldSize, total, total)))
+                  case Right((keepFrom, _)) =>
+                    for
+                      // Streaming migration (台账 #5496): rows are sanitized + offloaded
+                      // one at a time straight into the durable temp file; only the
+                      // current row is held in heap (largest Top1 file 586 MB stays
+                      // bounded instead of retaining every parsed heavy message).
+                      // 台账 #5566 合入：重写收尾在 rewriteShrunkUiFileStreaming 内按新
+                      // 字节区间原子重建 `.ui.idx`（侧车写失败才移除旧索引，读侧回退
+                      // 扫描重建，与常规写路径同一套不变量）。
+                      _ <- IO.blocking(rewriteShrunkUiFileStreaming(id, f, keepFrom))
+                      _ <- shadowUiAppend(id)
+                      // Boot-migration hygiene: sessions touched only by this pass are
+                      // (by definition) not being viewed — evict so the migration leaves
+                      // no long-lived copies behind (cache repopulates on real access).
+                      // Missing id = no-op; LRU order heals around the gap.
+                      _ <- uiCacheState.modify(s => (s.clearDirty(id).removeEntry(id), ()))
+                      _ <- clearArchiveDegraded(id)
+                      newSize <- IO.blocking(os.size(f))
+                    yield List((f.last, oldSize, newSize, total, reducedCount))
+                }
+            }
+      }
+    })
+
+  /**
+   * Streaming shrink plan (台账 #5496): element-by-element scan that does not
+   * retain parsed messages — reports `(totalRows, changed)` where `changed` is
+   * true when a row needs sanitizing/offloading or the count exceeds
+   * `MaxStoredUiMessages`, or `Left(reason)` when the file is not a complete
+   * valid UI message array (caller quarantines — bytes preserved).
+   */
+  private def planShrinkUiFile(f: os.Path): Either[String, (Int, Boolean)] =
+    val cap = SessionStore.MaxStoredUiMessages
+    var total = 0
+    var changed = false
+    var decodeErr: String = null
+    val ok =
+      try
+        JsonArrayStream.foreach(f) { j =>
+          j.as[UiMessage] match
+            case Right(msg) =>
+              total += 1
+              val (_, sanitized) = sanitizeOneForStorage(msg)
+              if sanitized || FileChangesOffload.needsOffload(msg) then changed = true
+            case Left(err) =>
+              throw new UiElementDecodeFailure(err.getMessage)
+        }
+      catch
+        case e: UiElementDecodeFailure =>
+          decodeErr = e.getMessage
+          false
+    if ok then Right((total, changed || total > cap))
+    else Left(if decodeErr != null then s"decode: $decodeErr" else "decode: malformed JSON array or unreadable file")
+
+  /**
+   * Cold shrink step 1 (裁定 ⑥): archive rows `[prefixSkip, keepFrom)` of `f`
+   * into sealed segments + manifest before `.ui.json` is rewritten, where
+   * `prefixSkip` is the already-archived leading overlap left behind by a crash
+   * between a previous manifest update and `.ui.json` rewrite (matched by
+   * `windowHeadKey`) and `keepFrom = prefixSkip + drop` leaves the newest
+   * `MaxStoredUiMessages` rows. Returns `(keepFrom, droppedCount)` or a reason
+   * string when the file/manifest state is unsafe to shrink.
+   */
+  private def shrinkColdWithArchive(id: String, f: os.Path, total: Int): Either[String, (Int, Int)] =
+    val cap = SessionStore.MaxStoredUiMessages
+    val manifestPath = HistorySegments.manifestFile(sessionsDir, id)
+    val hadManifest = os.exists(manifestPath)
+    val (loaded, _) = HistorySegments.loadManifest(sessionsDir, id)
+    val manifestExistsNow = os.exists(manifestPath)
+    val base =
+      if !hadManifest && !manifestExistsNow then loaded.copy(lostUnknown = loaded.lostUnknown || total >= cap)
+      else loaded
+    val prefixSkipEither: Either[String, Int] =
+      if base.archivedCount <= 0 then Right(0)
+      else
+        base.windowHeadKey match
+          case None =>
+            Left("manifest has archived rows but no windowHeadKey; refusing to shrink without reconciliation")
+          case Some(k) =>
+            findUiElementIndexByKey(id, f, k) match
+              case Some(j) => Right(j)
+              case None => Left(s"manifest windowHeadKey not present in .ui.json; refusing to shrink (rows=$total)")
+    prefixSkipEither.flatMap { prefixSkip =>
+      val effective = math.max(0, total - prefixSkip)
+      val drop = math.max(0, effective - cap)
+      val keepFrom = prefixSkip + drop
+      if drop > 0 then
+        val w = new HistorySegments.BatchWriter(sessionsDir, id, base)
+        var headMsg: Option[UiMessage] = None
+        var idx = 0
+        var decodeErr: String = null
+        val ok =
+          try
+            JsonArrayStream.foreach(f) { j =>
+              if idx >= prefixSkip && idx < keepFrom then
+                j.as[UiMessage] match
+                  case Right(m) => w.add(m)
+                  case Left(e) => throw new UiElementDecodeFailure(e.getMessage)
+              else if idx == keepFrom then
+                j.as[UiMessage] match
+                  case Right(m) => headMsg = Some(m)
+                  case Left(e) => throw new UiElementDecodeFailure(e.getMessage)
+              idx += 1
+            }
+          catch
+            case e: UiElementDecodeFailure =>
+              decodeErr = e.getMessage
+              false
+        if !ok then Left(if decodeErr != null then s"decode: $decodeErr" else "decode: malformed JSON array")
+        else
+          try
+            w.finish(headMsg)
+            Right((keepFrom, drop))
+          catch case e: Throwable => Left(Option(e.getMessage).getOrElse("archive write failed"))
+      else
+        // No new rows to archive. A leftover already-archived prefix still means
+        // `.ui.json` must be healed (keepFrom > 0). New/legacy sessions without a
+        // manifest get their initial one recorded on this rewrite so future loss
+        // classification stays exact.
+        if keepFrom == 0 && !manifestExistsNow then
+          val headKeyOpt =
+            try firstUiMessageOfFile(id, f).map(HistorySegments.messageKey)
+            catch case _: Throwable => None
+          try
+            HistorySegments.writeManifest(
+              sessionsDir,
+              id,
+              base.copy(
+                schemaVersion = HistorySegments.SchemaVersion,
+                windowBaseOrdinal = base.archivedCount,
+                windowHeadKey = headKeyOpt
+              )
             )
-          else IO.unit
-        }
+            Right((keepFrom, 0))
+          catch case e: Throwable => Left(Option(e.getMessage).getOrElse("manifest write failed"))
+        else Right((keepFrom, 0))
     }
+
+  /** First decoded message of a `.ui.json` (sidecar range decode, bounded memory). */
+  private def firstUiMessageOfFile(id: String, f: os.Path): Option[UiMessage] =
+    val nio = f.toNIO
+    UiSidecar
+      .rangesFor(nio, uiIdxFile(id).toNIO)
+      .flatMap { case (starts, ends, count) =>
+        if count <= 0 then None else decodeUiElementAt(nio, starts, ends, 0)
+      }
+
+  /** 0-based index of the first row in `f` whose [[HistorySegments.messageKey]] equals `key`. */
+  private def findUiElementIndexByKey(id: String, f: os.Path, key: String): Option[Int] =
+    val nio = f.toNIO
+    UiSidecar.rangesFor(nio, uiIdxFile(id).toNIO).flatMap { case (starts, ends, count) =>
+      scala.util
+        .Try {
+          val ch = java.nio.channels.FileChannel.open(nio, java.nio.file.StandardOpenOption.READ)
+          try
+            var i = 0
+            var found = -1
+            while i < count && found < 0 do
+              val len = (ends(i) - starts(i)).toInt
+              if len > 0 then
+                val raw = new Array[Byte](len)
+                val bb = java.nio.ByteBuffer.wrap(raw)
+                var pos = starts(i)
+                while bb.hasRemaining do
+                  val n = ch.read(bb, pos)
+                  if n < 0 then throw new java.io.EOFException("unexpected EOF reading ui.json slice")
+                  pos += n
+                decode[UiMessage](new String(raw, java.nio.charset.StandardCharsets.UTF_8)).toOption.foreach { m =>
+                  if HistorySegments.messageKey(m) == key then found = i
+                }
+              i += 1
+            if found >= 0 then Some(found) else None
+          finally ch.close()
+        }
+        .toOption
+        .flatten
+    }
+
+  /**
+   * Stream rows from index `keepFrom` onward into the durable temp file,
+   * sanitizing and offloading one row at a time (sidecars are written durably
+   * BEFORE the temp file is atomically moved over the main file — the same
+   * crash-safe order as the normal write path). Only the current row's
+   * AST/payload is held in heap, independent of the total file size.
+   */
+  private def rewriteShrunkUiFileStreaming(id: String, f: os.Path, keepFrom: Int): Unit =
+    var idx = 0
+    var decodeErr: String = null
+    // 台账 #5566 合入：保留行的新 UTF-8 字节区间在同一趟流式写里记下，主文件
+    // durable 原子替换成功后随即原子重建 `.ui.idx`（v2：size+mtime+首尾采样 hash）
+    // ——收缩迁移不再把侧车打回全量扫描；侧车写失败时移除旧索引，读侧回退扫描
+    // 重建，与常规写路径（writeUiMessagesToDiskSync）同一套不变量。
+    // keepFrom 语义（#5529 合入）：保留行 = 序号 >= keepFrom；保留行数扫描前未知，
+    // 区间先收进可增长缓冲（≤ MaxStoredUiMessages 行，量级极小），收尾物化定长数组。
+    val utf8 = java.nio.charset.StandardCharsets.UTF_8
+    val ranges = scala.collection.mutable.ArrayBuffer.empty[(Long, Long)]
+    var pos = 0L
+    AtomicJson.writeSyncStreamingBytesDurable(f) { out =>
+      out.write('[')
+      pos = 1L
+      var first = true
+      val ok =
+        try
+          JsonArrayStream.foreach(f) { j =>
+            val i = idx
+            idx += 1
+            if i >= keepFrom then
+              j.as[UiMessage] match
+                case Right(msg) =>
+                  val (clean, _) = sanitizeOneForStorage(msg)
+                  val stored = FileChangesOffload.prepareOneSync(sessionsDir, id, clean)._1
+                  if !first then
+                    out.write(',')
+                    pos += 1L
+                  first = false
+                  val bytes = stored.asJson.noSpaces.getBytes(utf8)
+                  val start = pos
+                  out.write(bytes)
+                  pos += bytes.length.toLong
+                  ranges += ((start, pos))
+                case Left(err) =>
+                  throw new UiElementDecodeFailure(err.getMessage)
+          }
+        catch
+          case e: UiElementDecodeFailure =>
+            decodeErr = e.getMessage
+            false
+      if !ok then
+        throw new UiElementDecodeFailure(
+          if decodeErr != null then s"decode: $decodeErr" else "decode: malformed JSON array"
+        )
+      out.write(']')
+    }
+    val nio = uiFile(id).toNIO
+    try
+      val attrs = java.nio.file.Files.readAttributes(
+        nio,
+        classOf[java.nio.file.attribute.BasicFileAttributes]
+      )
+      val size = attrs.size()
+      val mtime = attrs.lastModifiedTime().toMillis
+      val ch = java.nio.channels.FileChannel.open(nio, java.nio.file.StandardOpenOption.READ)
+      val hash =
+        try uiSampleHash(ch, size)
+        finally ch.close()
+      val count = ranges.length
+      val starts = new Array[Long](count)
+      val ends = new Array[Long](count)
+      var k = 0
+      ranges.foreach { case (s, e) => starts(k) = s; ends(k) = e; k += 1 }
+      writeUiSidecarAtomic(
+        uiIdxFile(id).toNIO,
+        UiSidecarData(size, mtime, hash, starts, ends, count)
+      )
+    catch
+      case _: Throwable =>
+        // 侧车是派生缓存：写失败时移除旧索引（避免旧索引残留），下次冷读回退扫描重建。
+        try
+          val idxPath = uiIdxFile(id)
+          if os.exists(idxPath) then os.remove(idxPath)
+        catch case _: Exception => ()
+
+  /** Whole-array streaming read (no raw text / full AST), used by the cache-miss load path. */
+  private def streamUiMessages(f: os.Path): Either[String, List[UiMessage]] =
+    val openErr =
+      try
+        val in = java.nio.file.Files.newInputStream(f.toNIO)
+        in.close()
+        None
+      catch case scala.util.control.NonFatal(e) => Some(s"read: ${e.getMessage}")
+    openErr match
+      case Some(err) => Left(err)
+      case None =>
+        val buf = List.newBuilder[UiMessage]
+        var decodeErr: String = null
+        val ok =
+          try
+            JsonArrayStream.foreach(f) { j =>
+              j.as[UiMessage] match
+                case Right(msg) => buf += msg
+                case Left(err) => throw new UiElementDecodeFailure(err.getMessage)
+            }
+          catch
+            case e: UiElementDecodeFailure =>
+              decodeErr = e.getMessage
+              false
+        if ok then Right(buf.result())
+        else Left(if decodeErr != null then s"decode: $decodeErr" else "decode: malformed JSON array")
+
+  /** Marker exception to abort a streaming element decode without being folded into malformed. */
+  private final class UiElementDecodeFailure(msg: String) extends RuntimeException(msg)
 
   private def loadFromIndex: IO[Unit] =
     IO.blocking {
@@ -656,8 +1272,10 @@ class SessionStore(
           parser.parse(os.read(indexFile)) match
             case Right(j) => j
             case Left(err) =>
+              // 顺序不可颠倒（作者令 5-4）：先隔离坏主档（rename 走，字节保全），
+              // 再从新到旧试滚动备份，最后才退回空索引 + 孤儿恢复腿。
               quarantineEvidence(indexFile, "sessions/_index.json", s"parse: ${err.getMessage}")
-              Json.obj()
+              restoreIndexFromBackups.getOrElse(Json.obj())
       val activeId = json.hcursor.downField("activeId").as[String].getOrElse("")
       val sessions = json.hcursor.downField("sessions").as[List[SessionMeta]].getOrElse(Nil)
       val folders = json.hcursor.downField("folders").as[List[Folder]].getOrElse(Nil)
@@ -671,18 +1289,34 @@ class SessionStore(
           logger.info(
             s"Recovered ${recovered.size} orphan session(s): ${recovered.map(s => s"${s.name}(${s.id.take(8)})").mkString(", ")}"
           )
-        if activeId.nonEmpty && allSessions.exists(_.id == activeId) then
+        // #5140: soft-deleted sessions are never chosen as the active session.
+        val visible = allSessions.filter(_.deletedAt.isEmpty)
+        if activeId.nonEmpty && visible.exists(_.id == activeId) then
           loadSessionMessages(activeId).flatMap { msgs =>
             indexRef.set((activeId, allSessions, recoveredFolders)) *> activeMessagesRef.set(msgs)
           }
-        else if allSessions.nonEmpty then
-          allSessions.maxByOption(_.updatedAt) match
+        else
+          visible.maxByOption(_.updatedAt) match
             case Some(first) =>
               loadSessionMessages(first.id).flatMap { msgs =>
                 indexRef.set((first.id, allSessions, recoveredFolders)) *> activeMessagesRef.set(msgs)
               }
+            case None if allSessions.nonEmpty =>
+              // Every indexed session is in the trash: keep them and add a fresh default.
+              val id = UUID.randomUUID().toString
+              val now = System.currentTimeMillis()
+              val meta =
+                SessionMeta(
+                  id,
+                  MainBotIdentity.Name,
+                  now,
+                  now,
+                  hasUnread = false,
+                  agentName = Some(MainBotIdentity.Name)
+                )
+              indexRef.set((id, meta :: allSessions, recoveredFolders)) *> activeMessagesRef.set(Nil) *>
+                AtomicJson.write(sessionFile(id), "[]") *> saveIndex
             case None => createDefaultSession
-        else createDefaultSession
       }
     }
 
@@ -742,6 +1376,27 @@ class SessionStore(
   end recoverFolderName
 
   /**
+   * 孤儿会话取名来源 ②：主转录首条 user 消息前 50 字。
+   *
+   * db 接线收编（D-5 实测 :513 形）：坏档不再静默取 Nil——三态读（取证面②：隔离后
+   * 按缺席 ⇒ 交给下一档来源，字节已保全）。
+   */
+  private def orphanNameFromTranscript(f: os.Path): Option[String] =
+    readMessagesDocThreeState[Message](f, s"orphan-recovery ${f.last}")
+      .find(_.role == MessageRole.User)
+      .map(_.textContent.take(50).trim)
+      .filter(_.nonEmpty)
+
+  /**
+   * 孤儿会话取名来源 ③：`.ui.json` 首条用户帧前 50 字（最弱来源——回放面受
+   * `MaxStoredUiMessages` 裁剪，且主转录压缩后它与转录不再同形）。
+   */
+  private def orphanNameFromUi(id: String): Option[String] =
+    readMessagesDocThreeState[UiMessage](uiFile(id), s"orphan-recovery-ui $id")
+      .collectFirst { case u: UiMessage.User => u.text.take(50).trim }
+      .filter(_.nonEmpty)
+
+  /**
    * Scan disk for session files not in the index and recover them.
    *
    * ⚠ T-2/R1 = C（2026-09-12 作者裁定）：恢复出的会话档位**显式**取全局权威源
@@ -758,58 +1413,68 @@ class SessionStore(
     indexed: List[SessionMeta],
     authorityMode: nebflow.core.SafetyMode
   ): IO[List[SessionMeta]] =
-    IO.blocking {
-      val indexedIds = indexed.map(_.id).toSet
-      os.list(sessionsDir)
-        .filter(p => p.last.endsWith(".json") && !p.last.startsWith("_") && !p.last.endsWith(".ui.json"))
-        .filter(p => !indexedIds.contains(p.last.stripSuffix(".json")))
-        .toList
-    }.flatMap { files =>
-      files
-        .flatTraverse { f =>
-          val id = f.last.stripSuffix(".json")
-          // Skip non-UUID names (legacy files like "web.json", "last.json", etc.)
-          if id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}") then
-            IO.blocking {
-              val mtime = os.mtime(f)
-              // Try to extract name from first user message
-              // db 接线收编（D-5 实测 :513 形）：坏档不再静默取 Nil——三态读
-              // （取证面②：隔离后按缺席 ⇒ "Recovered Session" 命名，字节已保全）。
-              val name = readMessagesDocThreeState[Message](f, s"orphan-recovery ${f.last}")
-                .find(_.role == MessageRole.User)
-                .map(_.textContent.take(50))
-                .getOrElse("Recovered Session")
-              // Restore folderId from sidecar (if it exists)
-              val folderId = readMetaSidecar(id)
-              // T-2/R1 = C（2026-09-12 作者裁定 + 设计 §10 #13 / A-10）：恢复路径
-              // **不得静默 fail-open** —— 此前这里靠 `SessionMeta` 的构造缺省
-              // （字面量 "auto-all"）落盘，"恢复出的会话 = 顶档"由此而生（读盘口径
-              // 与全局值无关）。现在**显式取全局权威源**（`GlobalSafety.defaultMode`，
-              // 由外层线程下来）写入 meta：盘上值即权威源当时的值，不再是硬编码缺省。
-              //
-              // 注意：meta 本轮已降级为非权威字段（有效档位 = 覆盖 ?? 全局），因此
-              // 本改动**不改变**任何会话的有效档位；它消除的是"恢复路径写顶档"这一
-              // **可观测的 fail-open 痕迹**与"硬编码缺省冒充权威"的耦合。
-              List(
-                SessionMeta(
-                  id,
-                  name,
-                  mtime,
-                  mtime,
-                  hasUnread = false,
-                  folderId = folderId,
-                  safetyMode = nebflow.core.SafetyMode.toString(authorityMode)
-                )
-              )
-            }
-          else IO.pure(Nil)
-          end if
-        }
-        .map { candidates =>
+    dirScanGate
+      .flatMap(_.permit.use { _ =>
+        IO.blocking {
           val indexedIds = indexed.map(_.id).toSet
-          candidates.filterNot(m => indexedIds.contains(m.id))
+          val candidates = List.newBuilder[os.Path]
+          streamSessionsDir { p =>
+            val name = p.getFileName.toString
+            if name.endsWith(".json") && !name.startsWith("_") && !name.endsWith(".ui.json") &&
+              !indexedIds.contains(name.stripSuffix(".json"))
+            then candidates += os.Path(p)
+            true
+          }
+          candidates.result()
         }
-    }
+      })
+      .flatMap { files =>
+        files
+          .flatTraverse { f =>
+            val id = f.last.stripSuffix(".json")
+            // Skip non-UUID names (legacy files like "web.json", "last.json", etc.)
+            if id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}") then
+              IO.blocking {
+                val mtime = os.mtime(f)
+                // 取名顺序（名字防丢批 2026-12-13，作者令 5-5）：sidecar `<id>.meta.json`
+                // （按会话分片，索引整档坏不到它）→ 主转录首条 user 消息（主会话完整
+                // 压缩后首条可能已不在）→ `<id>.ui.json` 首条用户帧（受 MaxStoredUiMessages
+                // 裁剪影响，最弱）→ 才是 "Recovered Session"。
+                val name = readMetaSidecarName(id)
+                  .orElse(orphanNameFromTranscript(f))
+                  .orElse(orphanNameFromUi(id))
+                  .getOrElse("Recovered Session")
+                // Restore folderId from sidecar (if it exists)
+                val folderId = readMetaSidecar(id)
+                // T-2/R1 = C（2026-09-12 作者裁定 + 设计 §10 #13 / A-10）：恢复路径
+                // **不得静默 fail-open** —— 此前这里靠 `SessionMeta` 的构造缺省
+                // （字面量 "auto-all"）落盘，"恢复出的会话 = 顶档"由此而生（读盘口径
+                // 与全局值无关）。现在**显式取全局权威源**（`GlobalSafety.defaultMode`，
+                // 由外层线程下来）写入 meta：盘上值即权威源当时的值，不再是硬编码缺省。
+                //
+                // 注意：meta 本轮已降级为非权威字段（有效档位 = 覆盖 ?? 全局），因此
+                // 本改动**不改变**任何会话的有效档位；它消除的是"恢复路径写顶档"这一
+                // **可观测的 fail-open 痕迹**与"硬编码缺省冒充权威"的耦合。
+                List(
+                  SessionMeta(
+                    id,
+                    name,
+                    mtime,
+                    mtime,
+                    hasUnread = false,
+                    folderId = folderId,
+                    safetyMode = nebflow.core.SafetyMode.toString(authorityMode)
+                  )
+                )
+              }
+            else IO.pure(Nil)
+            end if
+          }
+          .map { candidates =>
+            val indexedIds = indexed.map(_.id).toSet
+            candidates.filterNot(m => indexedIds.contains(m.id))
+          }
+      }
 
   private def migrateFromLegacy: IO[Unit] =
     val legacyPath = sessionsDir / "web.json"
@@ -839,7 +1504,7 @@ class SessionStore(
     val id = UUID.randomUUID().toString
     val now = System.currentTimeMillis()
     val meta =
-      SessionMeta(id, RootAgentIdentity.Name, now, now, hasUnread = false, agentName = Some(RootAgentIdentity.Name))
+      SessionMeta(id, MainBotIdentity.Name, now, now, hasUnread = false, agentName = Some(MainBotIdentity.Name))
     indexRef.set((id, List(meta), Nil)) *> activeMessagesRef.set(Nil) *>
       AtomicJson.write(sessionFile(id), "[]") *> saveIndex
 
@@ -851,15 +1516,30 @@ class SessionStore(
    */
   private def metaSidecarFile(id: String): os.Path = sessionsDir / s"$id.meta.json"
 
-  /** Sidecar 保留 folderId，同时承载可选的运行 pin；空对象时移除文件。 */
-  private def writeMetaSidecar(id: String, folderId: Option[String], pin: Option[SlotModelPin] = None): IO[Unit] =
+  /**
+   * Sidecar 保留 folderId，同时承载可选的运行 pin 与**会话名**
+   * （`name`：名字防丢批 2026-12-13，作者令 5-5）。
+   *
+   * 为什么名字要落在 sidecar：`_index.json` 整档坏掉时，`recoverOrphans` 只能从
+   * 转写文件猜名字——主转录压缩后首条 user 消息可能已不在，`.ui.json` 又受裁剪，
+   * 于是批量变 `"Recovered Session"`。sidecar 是**按会话**分片的小档，整档坏不到它。
+   * `name = None` ⇒ 保留盘上已有的名字（folder 移动 / pin 写不会抹掉它）。
+   */
+  private def writeMetaSidecar(
+    id: String,
+    folderId: Option[String],
+    pin: Option[SlotModelPin] = None,
+    name: Option[String] = None
+  ): IO[Unit] =
     IO.blocking {
       val f = metaSidecarFile(id)
       val old = readMetaSidecarJson(id)
       val fields = old.asObject.toList.flatMap(_.toList).filterNot { case (key, _) =>
-        key == "folderId" || key == "slotModelPin"
+        key == "folderId" || key == "slotModelPin" || key == "name"
       } ++
-        folderId.map(v => "folderId" -> v.asJson).toList ++ pin.map(v => "slotModelPin" -> v.asJson).toList
+        folderId.map(v => "folderId" -> v.asJson).toList ++
+        pin.map(v => "slotModelPin" -> v.asJson).toList ++
+        name.map(v => "name" -> v.asJson).toList
       if fields.nonEmpty then AtomicJson.writeSync(f, Json.obj(fields*).noSpaces)
       else if os.exists(f) then os.remove(f)
     }
@@ -867,6 +1547,15 @@ class SessionStore(
   /** Read folderId from sidecar file (if it exists). Used by orphan recovery. */
   private def readMetaSidecar(id: String): Option[String] =
     readMetaSidecarJson(id).hcursor.downField("folderId").as[String].toOption
+
+  /** Read the durable session name from the sidecar (orphan-recovery naming source #1). */
+  private def readMetaSidecarName(id: String): Option[String] =
+    readMetaSidecarJson(id).hcursor
+      .downField("name")
+      .as[String]
+      .toOption
+      .map(_.trim)
+      .filter(_.nonEmpty)
 
   private def readMetaSidecarJson(id: String): Json =
     readJsonDocThreeState(metaSidecarFile(id), s"meta-sidecar $id")
@@ -918,7 +1607,7 @@ class SessionStore(
    * Load messages for a specific session directly from disk (bypasses activeMessagesRef).
    * Used to load history when creating a root agent for a non-active session.
    */
-  def loadMessagesForSession(id: String): IO[List[Message]] = loadSessionMessages(id)
+  override def loadMessagesForSession(id: String): IO[List[Message]] = loadSessionMessages(id)
 
   /** Check if a session has any saved messages on disk (without reading them). */
   def hasMessages(id: String): IO[Boolean] =
@@ -962,8 +1651,13 @@ class SessionStore(
     if dropped.isEmpty then None
     else Some(dropped.sorted.mkString(" "))
 
+  /**
+   * 索引落盘 = durable（fsync + 原子替换）+ 代际备份。**结构性写点**走这里：
+   * 建/删/改名/归档/切会话/文件夹变更。高频元数据写点走
+   * [[saveIndexCoalesced]]（作者令 5-4）。
+   */
   private def saveIndex: IO[Unit] =
-    indexRef.get.flatMap { case (activeId, sessions, folders) =>
+    dirtyIndex.set(false) *> indexRef.get.flatMap { case (activeId, sessions, folders) =>
       val dropped = droppedBridgeWarnings(sessions)
       val warnDropped =
         dropped.fold(IO.unit)(d =>
@@ -978,16 +1672,51 @@ class SessionStore(
             "sessions" -> sessions.asJson,
             "folders" -> folders.asJson
           )
-          // Atomic rename(2) via AtomicJson — the unique temp file per call also
-          // avoids the old shared-temp race when multiple flow agents call
-          // createSession → saveIndex simultaneously.
-          AtomicJson.writeSync(indexFile, json.spaces2)
+          // 索引耐久（会话索引耐久批 2026-12-13）：先轮换备份（只推可解析的主档），
+          // 再 durable 写替换主档。AtomicJson 的 per-call 唯一临时文件同时保住
+          // 「多 flow agent 并发 createSession → saveIndex」不共享 tmp 的既有性质。
+          rotateIndexBackups()
+          AtomicJson.writeSyncDurable(indexFile, json.spaces2)
         }
         .handleErrorWith(e =>
-          // If even the atomic write fails (extremely unlikely), log and
+          // If even the durable write fails (extremely unlikely), log and
           // continue — the in-memory Ref is the source of truth.
           logger.warn(s"saveIndex failed (non-fatal): ${e.getMessage}")
         )
+    }
+
+  // ── 索引合并写（作者令 5-4：不在高频写点逐次 fsync）─────────────────────
+  //
+  // 为什么：`_index.json` 实测约 240KB，而 `markUnread` 在每条后台消息到达时都会
+  // 触发一次整档重写。逐次 fsync 在慢盘上把「收到一条后台消息」放大成可感知卡顿。
+  // 形态：高频写点只标脏 + 起 2s 窗口定时器（与 UI/消息 flush 同一套 fiber 模式），
+  // 窗口内多次写合并成一次 durable 落盘；durability 点（切会话 / 保存消息 / 关机）
+  // 调 [[flushPendingIndex]] 立即落盘。窗口内崩溃最多丢「未读标记」这一格——会话
+  // 结构本身仍走 [[saveIndex]] 即时 durable，不受影响。
+  private val dirtyIndex: Ref[IO, Boolean] = Ref.unsafe[IO, Boolean](false)
+
+  private val indexFlushFiber: Ref[IO, Option[cats.effect.kernel.Fiber[IO, Throwable, Unit]]] =
+    Ref.unsafe[IO, Option[cats.effect.kernel.Fiber[IO, Throwable, Unit]]](None)
+
+  private def saveIndexCoalesced: IO[Unit] = dirtyIndex.set(true) *> scheduleIndexFlush
+
+  private def scheduleIndexFlush: IO[Unit] =
+    indexFlushFiber.get.flatMap {
+      case Some(prev) => prev.cancel *> startIndexTimer
+      case None => startIndexTimer
+    }
+
+  private def startIndexTimer: IO[Unit] =
+    (IO.sleep(SessionStore.IndexFlushDelayMs.millis) *> runIndexFlush()).start
+      .flatMap(fiber => indexFlushFiber.set(Some(fiber)))
+
+  private def runIndexFlush(): IO[Unit] =
+    indexFlushFiber.set(None) *> flushPendingIndex
+
+  /** durability 点入口：把窗口内的索引变更立即落盘（切会话/保存消息/关机）。 */
+  def flushPendingIndex: IO[Unit] =
+    dirtyIndex.get.flatMap { dirty =>
+      if dirty then saveIndex else IO.unit
     }
 
   def getActiveMessages: IO[List[Message]] = activeMessagesRef.get
@@ -1167,7 +1896,15 @@ class SessionStore(
   def flushIndex: IO[Unit] = saveIndex
 
   def listSessions: IO[List[SessionMeta]] =
-    indexRef.get.map { case (_, sessions, _) => sessions.sortBy(-_.updatedAt) }
+    indexRef.get.map { case (_, sessions, _) =>
+      sessions.filter(_.deletedAt.isEmpty).sortBy(-_.updatedAt)
+    }
+
+  /** #5140: sessions in the trash (soft-deleted), newest deletion first. */
+  def listDeletedSessions: IO[List[SessionMeta]] =
+    indexRef.get.map { case (_, sessions, _) =>
+      sessions.filter(_.deletedAt.nonEmpty).sortBy(s => -s.deletedAt.getOrElse(0L))
+    }
 
   /**
    * **会话记录是否还在**（存活判据的**数据面单点**；OWNER-GONE 误判修复批
@@ -1239,22 +1976,30 @@ class SessionStore(
    */
   def listSessionsIncludeUnindexed: IO[List[SessionMeta]] =
     listSessions.flatMap { indexed =>
-      IO.blocking {
-        val indexedIds = indexed.map(_.id).toSet
-        if !os.exists(sessionsDir) then Nil
-        else
-          os.list(sessionsDir)
-            .filter(p => os.isFile(p) && p.last.endsWith(".ui.json"))
-            .toList
-            .flatMap { f =>
-              val id = f.last.stripSuffix(".ui.json")
-              if id.nonEmpty && !indexedIds.contains(id) then
-                val mtime = os.mtime(f)
-                val (name, agent) = unindexedNameAndAgent(id)
-                List(SessionMeta(id, name, mtime, mtime, hasUnread = false, agentName = Some(agent)))
-              else Nil
+      // #5140: soft-deleted sessions still own `.ui.json` on disk — exclude them
+      // by their index id so the disk scan does not resurrect them as unindexed.
+      indexRef.get.flatMap { case (_, allIndexed, _) =>
+        val excludedIds = allIndexed.map(_.id).toSet
+        dirScanGate
+          .flatMap(_.permit.use { _ =>
+            IO.blocking {
+              val indexedIds = excludedIds
+              val out = List.newBuilder[SessionMeta]
+              streamSessionsDir { p =>
+                val name = p.getFileName.toString
+                if name.endsWith(".ui.json") then
+                  val id = name.stripSuffix(".ui.json")
+                  if id.nonEmpty && !indexedIds.contains(id) && java.nio.file.Files.isRegularFile(p) then
+                    val mtime = java.nio.file.Files.getLastModifiedTime(p).toMillis
+                    val (sessionName, agent) = unindexedNameAndAgent(id)
+                    out += SessionMeta(id, sessionName, mtime, mtime, hasUnread = false, agentName = Some(agent))
+                true
+              }
+              out.result()
             }
-      }.map(unindexed => (indexed ++ unindexed).sortBy(-_.updatedAt))
+          })
+          .map(unindexed => (indexed ++ unindexed).sortBy(-_.updatedAt))
+      }
     }
 
   /**
@@ -1282,7 +2027,7 @@ class SessionStore(
   def listFolders(agentName: String): IO[List[Folder]] =
     indexRef.get.map { case (_, _, folders) =>
       folders.filter { f =>
-        f.agentName == agentName || (f.agentName.isEmpty && agentName == RootAgentIdentity.Name)
+        f.agentName == agentName || (f.agentName.isEmpty && agentName == MainBotIdentity.Name)
       }
     }
 
@@ -1307,8 +2052,10 @@ class SessionStore(
     indexRef.get.map { case (_, sessions, _) =>
       sessions
         .filter { s =>
-          val effective = s.agentName.getOrElse(RootAgentIdentity.Name)
-          effective == agentName
+          s.deletedAt.isEmpty && {
+            val effective = s.agentName.getOrElse(MainBotIdentity.Name)
+            effective == agentName
+          }
         }
         .sortBy(-_.updatedAt)
     }
@@ -1316,36 +2063,13 @@ class SessionStore(
   def getActiveId: IO[String] = indexRef.get.map(_._1)
 
   def getActiveMeta: IO[Option[SessionMeta]] =
-    indexRef.get.map { case (activeId, sessions, _) => sessions.find(_.id == activeId) }
+    indexRef.get.map { case (activeId, sessions, _) =>
+      sessions.find(s => s.id == activeId && s.deletedAt.isEmpty)
+    }
 
   def getSessionMeta(id: String): IO[Option[SessionMeta]] =
-    indexRef.get.map { case (_, sessions, _) => sessions.find(_.id == id) }
-
-  /**
-   * Find an existing session by name and flowName. Used to reuse flow agent
-   *  sessions across server restarts instead of creating new (empty) ones.
-   *  Prefers sessions with actual message content (non-empty .json file).
-   */
-  def findSessionByName(name: String, flowName: String): IO[Option[SessionMeta]] =
-    indexRef.get.flatMap { case (_, sessions, _) =>
-      val matching = sessions.filter(s => s.name == name && s.flowName.contains(flowName))
-      matching match
-        case Nil => IO.pure(None)
-        case one :: Nil => IO.pure(Some(one))
-        case multiple =>
-          // Sort by updatedAt descending, prefer sessions with messages on disk
-          val sorted = multiple.sortBy(_.updatedAt)(Ordering[Long].reverse)
-          sorted
-            .foldLeft(IO.pure(None: Option[SessionMeta])) { (acc, meta) =>
-              for
-                prev <- acc
-                result <-
-                  if prev.isDefined then IO.pure(prev)
-                  else hasMessagesOnDisk(meta.id).map(if _ then Some(meta) else None)
-              yield result
-            }
-            .map(_.orElse(sorted.headOption))
-      end match
+    indexRef.get.map { case (_, sessions, _) =>
+      sessions.find(s => s.id == id && s.deletedAt.isEmpty)
     }
 
   /** Check if a session has non-empty messages on disk. */
@@ -1360,7 +2084,8 @@ class SessionStore(
     flushPendingUiWrites *> flushPendingMessages *> messageWriteGate.flatMap(_.permit.use { _ =>
       indexRef.get.flatMap { case (currentId, sessions, _) =>
         if id == currentId then activeMessagesRef.get
-        else if !sessions.exists(_.id == id) then IO.raiseError(new RuntimeException(s"Session $id not found"))
+        else if !sessions.exists(s => s.id == id && s.deletedAt.isEmpty) then
+          IO.raiseError(new RuntimeException(s"Session $id not found"))
         else
           for
             currentMsgs <- activeMessagesRef.get
@@ -1371,7 +2096,7 @@ class SessionStore(
             result <- IO.uncancelable { _ =>
               indexRef
                 .modify { case (active, currentSessions, folders) =>
-                  if active != currentId || !currentSessions.exists(_.id == id) then
+                  if active != currentId || !currentSessions.exists(s => s.id == id && s.deletedAt.isEmpty) then
                     ((active, currentSessions, folders), false)
                   else
                     val updated = currentSessions.map(s => if s.id == id then s.copy(hasUnread = false) else s)
@@ -1393,7 +2118,8 @@ class SessionStore(
     folderId: Option[String] = None,
     flowName: Option[String] = None,
     safetyMode: String = "confirm-edits",
-    sessionKind: Option[String] = None
+    sessionKind: Option[String] = None,
+    boundTarget: Option[nebflow.shared.BoundTarget] = None
   ): IO[SessionMeta] =
     val id = UUID.randomUUID().toString
     val now = System.currentTimeMillis()
@@ -1407,14 +2133,16 @@ class SessionStore(
       folderId = folderId,
       safetyMode = safetyMode,
       flowName = flowName,
-      sessionKind = sessionKind
+      sessionKind = sessionKind,
+      boundTarget = boundTarget
     )
     val writeInitialMsgs =
       if initialMsgs.isEmpty then IO.unit
       else saveSessionMessages(id, initialMsgs)
     val writeSidecar =
-      if folderId.isEmpty then IO.unit
-      else writeMetaSidecar(id, folderId)
+      // 名字防丢（2026-12-13，作者令 5-5）：建会话即写 sidecar 名字（+ 可选 folderId），
+      // 索引整档损坏时名字仍有分片来源；空名不写键（folder 移动等写点不会抹掉它）。
+      writeMetaSidecar(id, folderId, name = Some(name).filter(_.trim.nonEmpty))
     writeInitialMsgs *>
       writeSidecar *>
       indexRef.update { case (activeId, sessions, folders) =>
@@ -1468,6 +2196,9 @@ class SessionStore(
         agentName = sourceMeta.agentName,
         folderId = sourceMeta.folderId
       )
+      // 台账 #5496：旁路 sidecar 随 fork 复制（sourceUi 已外置的行只带 fcRef，
+      // 新会话目录没有对应 sidecar 就会出现「主文件在、旁路丢」的缺口）。
+      _ <- FileChangesOffload.copyReferencedSidecars(sessionsDir, sourceId, newMeta.id, sourceUi)
       _ <- saveUiMessages(newMeta.id, sourceUi, shadowDelta = sourceUi)
       // Copy modelRef and bridges so the fork inherits the same configuration
       _ <- indexRef.update { case (activeId, sessions, folders) =>
@@ -1502,7 +2233,7 @@ class SessionStore(
     // Returns (meta, action) where action is "created" | "claimed" | "exists".
     indexRef
       .modify { case (activeId, sessions, folders) =>
-        val matching = sessions.filter(_.agentName.contains(agentName))
+        val matching = sessions.filter(s => s.agentName.contains(agentName) && s.deletedAt.isEmpty)
         matching match
           case Nil =>
             // No session for this agent yet. Before creating a brand-new one, try
@@ -1512,8 +2243,8 @@ class SessionStore(
             // agentless session and then re-homing activeId (ensureActiveAgentSession)
             // used to silently strand the user on another conversation at boot.
             sessions
-              .find(s => s.id == activeId && s.agentName.isEmpty)
-              .orElse(sessions.find(_.agentName.isEmpty)) match
+              .find(s => s.id == activeId && s.agentName.isEmpty && s.deletedAt.isEmpty)
+              .orElse(sessions.find(s => s.agentName.isEmpty && s.deletedAt.isEmpty)) match
               case Some(legacy) =>
                 val claimed = legacy.copy(agentName = Some(agentName), name = agentName)
                 val claimedSessions = sessions.map(s => if s.id == legacy.id then claimed else s)
@@ -1583,7 +2314,7 @@ class SessionStore(
     yield meta
 
   def deleteSession(id: String): IO[Unit] =
-    withLegacyWrite(id)(deleteSessionData(id)) *> notifySessionDeleted(id)
+    withLegacyWrite(id)(deleteSessionData(id))
 
   private def deleteSessionData(id: String): IO[Unit] =
     indexRef
@@ -1598,7 +2329,7 @@ class SessionStore(
             updated
               .filter { s =>
                 val effectiveAgent = s.agentName
-                effectiveAgent == deletedAgent
+                s.deletedAt.isEmpty && effectiveAgent == deletedAgent
               }
               .maxByOption(_.updatedAt)
               .map(_.id)
@@ -1622,9 +2353,15 @@ class SessionStore(
             // Remove uploaded attachments directory
             val ud = PathUtil.dataRoot / "uploads" / id
             if os.exists(ud) then os.remove.all(ud)
-            // #38 Layer C (2026-09-01): tool-results 目录（M3 落盘的超大结果
-            // 全文）随会话删除——此前残留，重启后 recoverOrphans 无从知道，
-            // 但磁盘上永久占着空间；一并删除保证「删干净」。
+            // 媒体查看器统一索引（P7）：同步清理该会话的媒体出现行 / 位置 / 水位。
+            // #6354 门禁回归（train2 整合尖端）：删除侧媒体清理绝不物化 memory.db——
+            // 半成品库会把 /api/search/chat 翻到 RecallEngine 半边 ⇒ 503（详见
+            // MediaIndexStore.deleteSessionMediaIfPresent 注释）。
+            try nebflow.core.media.MediaIndexStore.deleteSessionMediaIfPresent(PathUtil.dataRoot, id)
+            catch case _: Throwable => ()
+              // #38 Layer C (2026-09-01): tool-results 目录（M3 落盘的超大结果
+              // 全文）随会话删除——此前残留，重启后 recoverOrphans 无从知道，
+              // 但磁盘上永久占着空间；一并删除保证「删干净」。
             val trd = PathUtil.dataRoot / "tool-results" / id
             if os.exists(trd) then os.remove.all(trd)
             // 消息身份牌映射（msgtokens 批 2026-10-31）：<sid>/msg-tokens.jsonl 随会话
@@ -1638,8 +2375,95 @@ class SessionStore(
       }
 
   /**
+   * #5140: soft-delete a conversation — set `deletedAt`, hide it from the normal
+   * list, and keep its files on disk until the 7-day TTL purge. If it was the
+   * active session, re-home `activeId` to the newest non-deleted session of the
+   * same agent. Returns `None` when the id is unknown or already deleted.
+   */
+  def softDeleteSession(id: String, nowMs: Long = System.currentTimeMillis()): IO[Option[SessionMeta]] =
+    indexRef
+      .modify { case (activeId, sessions, folders) =>
+        sessions.find(s => s.id == id && s.deletedAt.isEmpty) match
+          case None => ((activeId, sessions, folders), None)
+          case Some(meta) =>
+            val deleted = meta.copy(
+              deletedAt = Some(nowMs),
+              archived = None,
+              archivedAt = None,
+              hasUnread = false
+            )
+            val updated = sessions.map(s => if s.id == id then deleted else s)
+            val newActiveId =
+              if id == activeId then
+                updated
+                  .filter(s => s.deletedAt.isEmpty && s.agentName == meta.agentName)
+                  .maxByOption(_.updatedAt)
+                  .map(_.id)
+                  .getOrElse("")
+              else activeId
+            ((newActiveId, updated, folders), Some((deleted, id == activeId, newActiveId)))
+      }
+      .flatMap {
+        case None => IO.pure(None)
+        case Some((deleted, wasActive, newActiveId)) =>
+          dirtyMsgSessions.update(_ - id) *> pendingMsgs.update(_ - id) *>
+            TurnStateStore.clear(id) *>
+            (if wasActive then
+               if newActiveId.nonEmpty then
+                 loadSessionMessages(newActiveId).flatMap(msgs => activeMessagesRef.set(msgs))
+               else activeMessagesRef.set(Nil)
+             else IO.unit) *>
+            saveIndex.as(Some(deleted))
+      }
+
+  /** #5140: restore a soft-deleted conversation back to the normal session list. */
+  def restoreSession(id: String): IO[Option[SessionMeta]] =
+    indexRef
+      .modify { case (activeId, sessions, folders) =>
+        sessions.find(s => s.id == id && s.deletedAt.nonEmpty) match
+          case None => ((activeId, sessions, folders), None)
+          case Some(meta) =>
+            val restored = meta.copy(deletedAt = None)
+            val updated = sessions.map(s => if s.id == id then restored else s)
+            ((activeId, updated, folders), Some(restored))
+      }
+      .flatTap {
+        case Some(_) => saveIndex
+        case None => IO.unit
+      }
+
+  /**
+   * #5140: purge soft-deleted conversations whose TTL has elapsed
+   * (`nowMs - deletedAt >= ttlMs`). Standard/temp sessions are physically
+   * removed via [[deleteSessionData]]; resident bot sessions keep their
+   * `SessionMeta` (botId binding) and only lose their history. Returns the ids
+   * that were purged.
+   */
+  def purgeExpiredDeleted(
+    nowMs: Long = System.currentTimeMillis(),
+    ttlMs: Long = SessionStore.deletedTtlMs
+  ): IO[List[String]] =
+    listDeletedSessions.flatMap { deleted =>
+      val expired = deleted.filter(m => m.deletedAt.exists(ts => nowMs - ts >= ttlMs))
+      expired
+        .foldLeft(IO.pure(List.empty[String])) { (accIO, meta) =>
+          accIO.flatMap(acc => purgeDeletedOne(meta).as(meta.id :: acc))
+        }
+        .map(_.reverse)
+    }
+
+  private def purgeDeletedOne(meta: SessionMeta): IO[Unit] =
+    if meta.sessionKind.contains("bot") then
+      clearSessionHistoryData(meta.id) *>
+        indexRef.update { case (activeId, sessions, folders) =>
+          val updated = sessions.map(s => if s.id == meta.id then s.copy(deletedAt = None) else s)
+          (activeId, updated, folders)
+        } *> saveIndex
+    else deleteSessionData(meta.id)
+
+  /**
    * Clear a session's messages, UI history, turn state, and conversation context
-   *  while preserving the SessionMeta entry (used by resident Bot clear-history).
+   * while preserving the SessionMeta entry (used by resident Bot clear-history).
    */
   def clearSessionHistory(id: String): IO[Unit] =
     withLegacyWrite(id)(clearSessionHistoryData(id))
@@ -1659,6 +2483,12 @@ class SessionStore(
             if os.exists(td) then os.remove.all(td)
             val ud = PathUtil.dataRoot / "uploads" / id
             if os.exists(ud) then os.remove.all(ud)
+            // 媒体查看器统一索引（P7）：清空历史同步清媒体行。
+            // #6354 门禁回归（train2 整合尖端）：删除侧媒体清理绝不物化 memory.db——
+            // 半成品库会把 /api/search/chat 翻到 RecallEngine 半边 ⇒ 503（详见
+            // MediaIndexStore.deleteSessionMediaIfPresent 注释）。
+            try nebflow.core.media.MediaIndexStore.deleteSessionMediaIfPresent(PathUtil.dataRoot, id)
+            catch case _: Throwable => ()
             val trd = PathUtil.dataRoot / "tool-results" / id
             if os.exists(trd) then os.remove.all(trd)
             val mt = sessionsDir / id / "msg-tokens.jsonl"
@@ -1669,6 +2499,10 @@ class SessionStore(
           saveIndex
       }
 
+  /**
+   * 已读/未读标记（高频写点）。落盘走 [[saveIndexCoalesced]]：2s 窗口合并 + 在
+   * durability 点（[[flushPendingIndex]]）落盘，不逐条 fsync 整档索引（作者令 5-4）。
+   */
   def setSessionUnread(id: String, unread: Boolean): IO[Option[SessionMeta]] =
     indexRef
       .modify { case (activeId, sessions, folders) =>
@@ -1683,18 +2517,27 @@ class SessionStore(
         ((activeId, updated, folders), matched)
       }
       .flatTap {
-        case Some(_) => saveIndex
+        case Some(_) => saveIndexCoalesced
         case None => IO.unit
       }
 
   def markUnread(id: String): IO[Unit] =
     setSessionUnread(id, unread = true).void
 
+  /**
+   * 改名（人工改名与自动起名同走此口）。除索引外**同步写 sidecar 名字**
+   * （名字防丢批 2026-12-13，作者令 5-5）：索引整档坏掉时，孤儿恢复腿从
+   * `<id>.meta.json` 取回真名而不是造 `"Recovered Session"`。
+   */
   def renameSession(id: String, newName: String): IO[Unit] =
     indexRef.update { case (activeId, sessions, folders) =>
       val updated = sessions.map(s => if s.id == id then s.copy(name = newName) else s)
       (activeId, updated, folders)
-    } *> saveIndex
+    } *> saveIndex *> writeMetaSidecarName(id, newName)
+
+  /** 只更新 sidecar 里的名字，保留 folderId / slotModelPin。 */
+  private def writeMetaSidecarName(id: String, name: String): IO[Unit] =
+    writeMetaSidecar(id, readMetaSidecar(id), name = Some(name).filter(_.trim.nonEmpty))
 
   /**
    * Persist session archive state (`archived` / `archivedAt`) to `sessions/_index.json`.
@@ -1710,7 +2553,7 @@ class SessionStore(
       .modify { case (activeId, sessions, folders) =>
         var matched: Option[SessionMeta] = None
         val updated = sessions.map { s =>
-          if s.id == id then
+          if s.id == id && s.deletedAt.isEmpty then
             val next =
               if archived then
                 s.copy(
@@ -1775,6 +2618,29 @@ class SessionStore(
       (activeId, updated, folders)
     } *> saveIndex
 
+  /**
+   * Bound-temp-session standard §2: persist the session's bound object
+   * (anchor updates, context injection params, ...). Returns the updated meta
+   * when the session exists.
+   */
+  def updateSessionBoundTarget(
+    id: String,
+    boundTarget: Option[nebflow.shared.BoundTarget]
+  ): IO[Option[SessionMeta]] =
+    indexRef
+      .modify { case (activeId, sessions, folders) =>
+        var matched: Option[SessionMeta] = None
+        val updated = sessions.map { s =>
+          if s.id == id then
+            val next = s.copy(boundTarget = boundTarget)
+            matched = Some(next)
+            next
+          else s
+        }
+        ((activeId, updated, folders), matched)
+      }
+      .flatTap(res => if res.isDefined then saveIndex else IO.unit)
+
   def updateSessionBridge(id: String, platform: String, config: Option[Json]): IO[Unit] =
     indexRef.update { case (activeId, sessions, folders) =>
       val updated = sessions.map { s =>
@@ -1809,15 +2675,24 @@ class SessionStore(
   /**
    * Bot unify Phase 1: promote an existing (or newly created) session to a Bot session
    * in-place without touching message history files.
+   *
+   * `sessionKind`（宠物形象 B1）：默认 `Some("bot")` = 原有语义；调用方带
+   * `sessionKind = Some("temp")` 时只写归属（`botId`）而**不动** kind —— 宠物/
+   * Bot 制作会话是 temp 会话，不占 Bot 本体会话那口。
    */
-  def promoteToBotSession(id: String, botId: String, name: Option[String] = None): IO[Option[SessionMeta]] =
+  def promoteToBotSession(
+    id: String,
+    botId: String,
+    name: Option[String] = None,
+    sessionKind: Option[String] = Some("bot")
+  ): IO[Option[SessionMeta]] =
     indexRef
       .modify { case (activeId, sessions, folders) =>
         var matched: Option[SessionMeta] = None
         val updated = sessions.map { s =>
           if s.id == id then
             val next = s.copy(
-              sessionKind = Some("bot"),
+              sessionKind = sessionKind,
               botId = Some(botId),
               name = name.map(_.trim).filter(_.nonEmpty).getOrElse(s.name),
               updatedAt = System.currentTimeMillis()
@@ -1839,7 +2714,7 @@ class SessionStore(
       def isLegacyMain(s: SessionMeta): Boolean =
         s.sessionKind.isEmpty &&
           nebflow.shared.SessionScope.isMainSession(s.id) &&
-          s.agentName.forall(_ == nebflow.actor.RootAgentIdentity.Name)
+          s.agentName.forall(_ == nebflow.actor.MainBotIdentity.Name)
 
       val byPreferred = preferredId.flatMap(pid => sessions.find(s => s.id == pid && isLegacyMain(s)))
       val byActive = Option(activeId)
@@ -2108,9 +2983,204 @@ class SessionStore(
   def uiHistoryVersions(sessionId: String): IO[(Long, Long)] =
     uiCacheState.get.map(st => (st.revisionOf(sessionId), st.trimVersionOf(sessionId)))
 
+  // ── OOM 根因修复（2026-12-16）：流式目录扫描 + 隔离索引 + 预览缓存/单飞 ─────
+
+  /**
+   * Stream `sessionsDir` one entry at a time via `Files.newDirectoryStream`.
+   * NEVER call `os.list(sessionsDir)` on this directory again: the 2026-12-16
+   * OOMs came from materializing all ~45k entries into `IndexedSeq[os.Path]`
+   * (~20MB shallow heap per call) on every missing-ui history load.
+   * The visitor returns `true` to continue, `false` to stop early (stream is
+   * closed immediately).
+   */
+  private def streamSessionsDir(visit: java.nio.file.Path => Boolean): Unit =
+    if os.exists(sessionsDir) then
+      sessionsDirScanCount.incrementAndGet()
+      val stream = java.nio.file.Files.newDirectoryStream(sessionsDir.toNIO)
+      try
+        val it = stream.iterator()
+        var keep = true
+        while keep && it.hasNext do keep = visit(it.next())
+      finally stream.close()
+
+  private def rememberQuarantinedUiId(id: String): Unit =
+    quarantineLock.synchronized {
+      if quarantinedUiIdsCache != null then quarantinedUiIdsCache += id
+    }
+
+  /** Quarantined `.ui.json` session ids, built once by streaming the directory. */
+  private def quarantinedUiIds: Set[String] =
+    val cached = quarantinedUiIdsCache
+    if cached != null then cached
+    else
+      quarantineLock.synchronized {
+        if quarantinedUiIdsCache == null then quarantinedUiIdsCache = scanQuarantinedUiIds()
+        quarantinedUiIdsCache
+      }
+
+  private def scanQuarantinedUiIds(): Set[String] =
+    val out = scala.collection.mutable.HashSet.empty[String]
+    val marker = ".ui.json.corrupt-"
+    try
+      streamSessionsDir { p =>
+        val name = p.getFileName.toString
+        val idx = name.lastIndexOf(marker)
+        if idx > 0 && idx + marker.length < name.length then out += name.substring(0, idx)
+        true
+      }
+    catch case e: Throwable => logger.warnSync(s"quarantine index scan failed: ${e.getMessage}")
+    out.toSet
+
   private def hasQuarantinedUiFile(id: String): Boolean =
-    val prefix = s"$id.ui.json.corrupt-"
-    os.exists(sessionsDir) && scala.util.Try(os.list(sessionsDir).exists(_.last.startsWith(prefix))).getOrElse(false)
+    os.exists(sessionsDir) && quarantinedUiIds.contains(id)
+
+  private[core] def hasQuarantinedUiFileForTest(id: String): Boolean = hasQuarantinedUiFile(id)
+
+  /**
+   * Session-list preview (`lastPreview`) for bot/temp sessions:
+   *  - missing `.ui.json` ⇒ `None` immediately (no history load, no scan);
+   *  - cached by (mtimeMs, size, in-memory cache revision);
+   *  - concurrent calls for the same session + key share ONE in-flight load;
+   *  - cold loads run under the global `PreviewLoadConcurrency` gate.
+   */
+  def lastUiPreview(sessionId: String, fallbackTimestamp: Long): IO[Option[(String, Long)]] =
+    uiPreviewKey(sessionId).flatMap {
+      case None => IO.pure(None)
+      case Some(key) =>
+        uiPreviewCache.get.flatMap { cache =>
+          cache.get(sessionId, key) match
+            case Some(cached) => IO.pure(cached)
+            case None =>
+              cats.effect.Deferred[IO, Either[Throwable, Option[(String, Long)]]].flatMap { fresh =>
+                val ticket = new Object
+                inFlightUiPreviews
+                  .modify { m =>
+                    m.get(sessionId) match
+                      case Some((existingKey, existing, _)) if existingKey == key => (m, Left(existing))
+                      case _ => (m.updated(sessionId, (key, fresh, ticket)), Right(fresh))
+                  }
+                  .flatMap {
+                    case Left(existing) => existing.get.rethrow
+                    case Right(leader) =>
+                      val run = previewLoadGate
+                        .flatMap(_.permit.use { _ =>
+                          beforePreviewCompute(sessionId) *>
+                            IO { uiPreviewComputeCount.incrementAndGet(); () } *>
+                            computeLastUiPreview(sessionId, fallbackTimestamp)
+                        })
+                        .attempt
+                      run
+                        .flatTap {
+                          case Right(value) =>
+                            // Re-key after the load: getHistoryPage may bump the
+                            // in-memory revision (ensureRevision) on first read.
+                            uiPreviewKey(sessionId).flatMap {
+                              case Some(postKey) =>
+                                uiPreviewCache.update(
+                                  _.put(sessionId, postKey, value, SessionStore.PreviewCacheMaxEntries)
+                                )
+                              case None => IO.unit
+                            }
+                          case Left(_) => IO.unit
+                        }
+                        .flatTap(res => leader.complete(res).void)
+                        .guarantee(inFlightUiPreviews.update { m =>
+                          m.get(sessionId) match
+                            case Some((_, _, t)) if t eq ticket => m - sessionId
+                            case _ => m
+                        })
+                        .rethrow
+                  }
+              }
+        }
+    }
+
+  private def uiPreviewKey(sessionId: String): IO[Option[UiPreviewKey]] =
+    IO.blocking {
+      try
+        val attrs = java.nio.file.Files.readAttributes(
+          uiFile(sessionId).toNIO,
+          classOf[java.nio.file.attribute.BasicFileAttributes],
+          java.nio.file.LinkOption.NOFOLLOW_LINKS
+        )
+        if attrs.isRegularFile then Some((attrs.lastModifiedTime().toMillis, attrs.size()))
+        else None
+      catch case _: java.io.IOException => None
+    }.flatMap {
+      case None => IO.pure(None)
+      case Some((mtime, size)) =>
+        uiCacheState.get.map(st => Some((mtime, size, st.revisionOf(sessionId))))
+    }
+
+  /**
+   * One preview candidate from a single UI message (newest-first scan helper).
+   * System/tool/ask frames are skipped; sanitized-empty snippets are skipped too
+   * so an earlier message with real text still wins.
+   */
+  private def previewOfUiMessage(m: UiMessage, fallbackTimestamp: Long): Option[(String, Long)] =
+    val rawAndTs: Option[(String, Long)] = m match
+      case ai: UiMessage.Ai if ai.text.trim.nonEmpty =>
+        Some((ai.text, if ai.timestamp > 0L then ai.timestamp else fallbackTimestamp))
+      case u: UiMessage.User if u.text.trim.nonEmpty =>
+        Some((u.text, if u.timestamp > 0L then u.timestamp else fallbackTimestamp))
+      case u: UiMessage.User if u.attachments.nonEmpty =>
+        Some(("[附件]", if u.timestamp > 0L then u.timestamp else fallbackTimestamp))
+      case _ => None
+    rawAndTs.flatMap { case (raw, ts) =>
+      val snippet = nebflow.shared.PreviewPlainText.toSnippet(raw, 80)
+      if snippet.nonEmpty then Some((snippet, ts)) else None
+    }
+
+  private def previewFromUiMessages(msgs: List[UiMessage], fallbackTimestamp: Long): Option[(String, Long)] =
+    msgs.reverseIterator.map(previewOfUiMessage(_, fallbackTimestamp)).collectFirst { case Some(hit) => hit }
+
+  private val SystemReminderBlock = "(?is)<system-reminder\\b[^>]*>[\\s\\S]*?</system-reminder>".r
+
+  /**
+   * Last-resort preview source when the rendering history (`<id>.ui.json`) has
+   * frames but no user/assistant text frame (e.g. compaction-status-only tails):
+   * the session transcript (`<id>.json`) still holds the real conversation.
+   * Streams element-by-element via [[JsonArrayStream]] so memory stays bounded.
+   */
+  private def lastTranscriptPreview(sessionId: String, fallbackTimestamp: Long): IO[Option[(String, Long)]] =
+    IO.blocking {
+      val f = sessionFile(sessionId)
+      if !os.exists(f) then None
+      else
+        var found: Option[(String, Long)] = None
+        JsonArrayStream.foreach(f) { j =>
+          j.as[Message] match
+            case Right(msg) if msg.role == MessageRole.User || msg.role == MessageRole.Assistant =>
+              val raw = SystemReminderBlock.replaceAllIn(msg.textContent, " ")
+              if raw.trim.nonEmpty then
+                val snippet = nebflow.shared.PreviewPlainText.toSnippet(raw, 80)
+                if snippet.nonEmpty then
+                  found = Some((snippet, if msg.timestamp > 0L then msg.timestamp else fallbackTimestamp))
+            case _ => ()
+        }
+        found
+    }.handleErrorWith(_ => IO.pure(None))
+
+  /**
+   * Preview computation for one session (#5161): walk the rendering history
+   * BACKWARD page by page until a user/ai text frame is found — never just the
+   * last 10 frames (compaction adds long runs of system frames at the tail, so
+   * a fixed window returned None for healthy sessions whose history is
+   * readable). Pages only until the first hit (usually the first page); when
+   * the whole UI history has no chat text, fall back to the transcript.
+   */
+  private def computeLastUiPreview(sessionId: String, fallbackTimestamp: Long): IO[Option[(String, Long)]] =
+    def searchPage(before: Option[Int]): IO[Option[(String, Long)]] =
+      getHistoryPage(sessionId, SessionStore.PreviewPageSize, before).flatMap { case (msgs, _, offset, hasMore) =>
+        previewFromUiMessages(msgs, fallbackTimestamp) match
+          case hit @ Some(_) => IO.pure(hit)
+          case None if hasMore && offset > 0 => searchPage(Some(offset))
+          case None => IO.pure(None)
+      }
+    searchPage(None).flatMap {
+      case hit @ Some(_) => IO.pure(hit)
+      case None => lastTranscriptPreview(sessionId, fallbackTimestamp)
+    }
 
   private def loadUiMessages(id: String): IO[List[UiMessage]] =
     loadUiMessagesInternal(id, strict = false)
@@ -2171,6 +3241,9 @@ class SessionStore(
     // = 渲染史永久销毁。三态化：坏档先隔离（字节保全，坏≠无）；隔离后
     // 若有 db 影子面（C8）⇒ 从影子恢复（销毁改判为可恢复）；无影子/读失败 ⇒
     // 对历史分页严禁伪装成真空，必须显式报错。
+    //
+    // 2026-12-16 OOM 批：冷读改由 [[JsonArrayStream]] 逐元素解析（streamUiMessages），
+    // 不再 `os.read` 整份字符串 + 整棵 Json AST；三态语义（隔离/影子/严格报错）不变。
     IO.blocking {
       val f = uiFile(id)
       if !os.exists(f) then
@@ -2180,30 +3253,42 @@ class SessionStore(
           )
         else Right((Nil, true))
       else
-        scala.util.Try(os.read(f)) match
-          case scala.util.Failure(readErr) =>
+        streamUiMessages(f) match
+          case Left(err) if err.startsWith("read: ") =>
             if strict then
-              Left(Some(SessionStore.HistoryReadUnconfirmedException(id, s"read failed: ${readErr.getMessage}")))
+              Left(
+                Some(
+                  SessionStore.HistoryReadUnconfirmedException(id, s"read failed: ${err.stripPrefix("read: ")}")
+                )
+              )
             else
-              quarantineEvidence(f, s"ui-messages $id", s"read: ${readErr.getMessage}")
+              quarantineEvidence(f, s"ui-messages $id", err)
               Left(None)
-          case scala.util.Success(raw) =>
-            decode[List[UiMessage]](raw) match
-              case Right(msgs) => Right((msgs, true))
-              case Left(err) =>
-                quarantineEvidence(f, s"ui-messages $id", s"decode: ${err.getMessage}")
-                Left(None) // Corrupt（已隔离）：走影子恢复腿
+          case Left(err) =>
+            quarantineEvidence(f, s"ui-messages $id", err)
+            Left(None) // Corrupt（已隔离）：走影子恢复腿
+          case Right(msgs) => Right((msgs, true))
     }.flatMap {
       case Right((msgs, cacheable)) =>
-        (if cacheable then uiCacheState.update(_.clearUnconfirmedCorrupt(id)) *> updateUiCache(id, msgs, dirty = false)
-         else IO.unit).as(msgs)
+        val prepared = if cacheable then normalizeLoadedUiMessages(id, msgs) else IO.pure(msgs)
+        prepared.flatMap { stored =>
+          (if cacheable then reconcileLoadedUiWindow(id, stored) else IO.pure(stored)).flatMap { reconciled =>
+            (if cacheable then
+               uiCacheState.update(_.clearUnconfirmedCorrupt(id)) *> updateUiCache(id, reconciled, dirty = false)
+             else IO.unit).as(reconciled)
+          }
+        }
       case Left(Some(readErr)) =>
         uiCacheState.update(_.markUnconfirmedCorrupt(id)) *> IO.raiseError(readErr)
       case Left(None) =>
         uiShadowStrict(id).flatMap {
           case Right(Some(recovered)) =>
-            uiCacheState.update(_.clearUnconfirmedCorrupt(id)) *>
-              updateUiCache(id, recovered, dirty = false).as(recovered)
+            normalizeLoadedUiMessages(id, recovered)
+              .flatMap(reconcileLoadedUiWindow(id, _))
+              .flatMap { stored =>
+                uiCacheState.update(_.clearUnconfirmedCorrupt(id)) *>
+                  updateUiCache(id, stored, dirty = false).as(stored)
+              }
           case Right(None) =>
             uiCacheState.update(_.markUnconfirmedCorrupt(id)) *>
               (if strict then
@@ -2250,17 +3335,106 @@ class SessionStore(
   /**
    * Write messages to disk only (no cache change). Reads current cache via the
    * provided list so callers control what gets persisted.
+   *
+   * 批2（会话历史冷读）：每一条消息的 UTF-8 字节区间在写盘的同一次流式序列化里
+   * 顺手记下，原子替换 `.ui.json` 之后随即原子写 `.ui.idx` 侧车（v2：带 size+mtime+
+   * 首尾采样 hash）。旧实现的 `removeUiIdxQuietly` 让每次追加/刷盘都删掉侧车，下一次
+   * 冷读只能全文件扫描重建；现在侧车随写同步维护（首次追加即惰性补建）。写盘顺序
+   * 仍是「ui.json 先 durable 原子替换，再侧车原子替换」——中途崩溃只会留下与文件
+   * size/mtime 对不上的旧侧车，读侧判无效回退扫描重建，绝不返回错页。
    */
-  private def removeUiIdxQuietly(id: String): IO[Unit] =
+  /**
+   * Load-path offload (台账 #5496): legacy rows carrying inline heavy
+   * `fileChanges` are externalized once (durable sidecar first) so the cache
+   * holds the lightweight storage form. Best-effort: a sidecar write failure
+   * degrades to keeping the original row (history read must not fail); the
+   * next write/shrink pass retries, and the strict write path aborts the main
+   * rewrite on sidecar failure.
+   */
+  private def normalizeLoadedUiMessages(id: String, msgs: List[UiMessage]): IO[List[UiMessage]] =
+    FileChangesOffload
+      .normalize(sessionsDir, id, msgs)
+      .map(_._1)
+      .handleErrorWith(e => logger.warn(s"fileChanges offload on load failed for $id: ${e.getMessage}").as(msgs))
+
+  /**
+   * Crash-recovery reconciliation on cold load: adopt orphan segments (if any)
+   * and drop leading window messages that the manifest already archived. Updates
+   * the manifest's `windowHeadKey` when recovery changed it; the `.ui.json` file
+   * itself heals on the next flush (reads stay duplicate-free immediately).
+   */
+  private def reconcileLoadedUiWindow(id: String, loaded: List[UiMessage]): IO[List[UiMessage]] =
     IO.blocking {
-      val idx = uiIdxFile(id)
-      if os.exists(idx) then os.remove(idx)
-    }.handleErrorWith(_ => IO.unit)
+      val (manifest, _) = HistorySegments.loadManifest(sessionsDir, id)
+      val (kept, updated, dropped) = HistorySegments.reconcileWindow(sessionsDir, id, manifest, loaded)
+      if updated != manifest then
+        try HistorySegments.writeManifest(sessionsDir, id, updated)
+        catch case e: Throwable => logger.warnSync(s"history archive manifest update failed for $id: ${e.getMessage}")
+      if dropped > 0 then
+        logger.warnSync(s"history archive recovery: dropped $dropped already-archived prefix row(s) for $id")
+      kept
+    }
 
   private def writeUiMessagesToDisk(id: String, msgs: List[UiMessage]): IO[Unit] =
+    // 台账 #5496：重 fileChanges 先 durable 落旁路 sidecar，再重写主文件；
+    // sidecar 写失败会向上抛 ⇒ 主文件不动（崩溃安全：先旁路、后主档）。
     // db 接线第一阶（C8）：单点写穿影子（saveUiMessages 直写路与 scheduleFlush
     // debounce 路都过这里）。消费裁剪前入队的增量帧 ⇒ 真正 append-only；db 故障 WARN 不拦主写。
-    AtomicJson.writeDurable(uiFile(id), msgs.asJson.noSpaces) *> removeUiIdxQuietly(id) *> shadowUiAppend(id)
+    // 台账 #5566：主档流式落盘（元素逐条序列化、字节区间随写记录），`.ui.idx`
+    // 侧车随写原子重建（writeUiMessagesToDiskSync 内；侧车写失败移除旧索引，
+    // 读侧回退扫描重建）。#5496 的 writeUiMessagesStreamingToDisk 与本写路径在
+    // 批2 之后逐字节同型，收编为单一写路径（调用点见 shrinkOneUiFile 暖分支）。
+    FileChangesOffload.normalize(sessionsDir, id, msgs).flatMap { case (stored, _) =>
+      IO.blocking(writeUiMessagesToDiskSync(id, stored)) *> shadowUiAppend(id)
+    }
+
+  private def writeUiMessagesToDiskSync(id: String, msgs: List[UiMessage]): Unit =
+    val count = msgs.size
+    val starts = new Array[Long](count)
+    val ends = new Array[Long](count)
+    var pos = 0L
+    AtomicJson.writeSyncStreamingBytesDurable(uiFile(id)) { out =>
+      val utf8 = java.nio.charset.StandardCharsets.UTF_8
+      out.write('[')
+      pos = 1L
+      var idx = 0
+      val it = msgs.iterator
+      while it.hasNext do
+        val m = it.next()
+        if idx > 0 then
+          out.write(',')
+          pos += 1L
+        val bytes = m.asJson.noSpaces.getBytes(utf8)
+        starts(idx) = pos
+        out.write(bytes)
+        pos += bytes.length.toLong
+        ends(idx) = pos
+        idx += 1
+      out.write(']')
+    }
+    val nio = uiFile(id).toNIO
+    try
+      val attrs = java.nio.file.Files.readAttributes(
+        nio,
+        classOf[java.nio.file.attribute.BasicFileAttributes]
+      )
+      val size = attrs.size()
+      val mtime = attrs.lastModifiedTime().toMillis
+      val ch = java.nio.channels.FileChannel.open(nio, java.nio.file.StandardOpenOption.READ)
+      val hash =
+        try uiSampleHash(ch, size)
+        finally ch.close()
+      writeUiSidecarAtomic(
+        uiIdxFile(id).toNIO,
+        UiSidecarData(size, mtime, hash, starts, ends, count)
+      )
+    catch
+      case _: Throwable =>
+        // 侧车是派生缓存：写失败时移除旧索引（避免旧索引残留），下次冷读回退扫描重建。
+        try
+          val idx = uiIdxFile(id)
+          if os.exists(idx) then os.remove(idx)
+        catch case _: Exception => ()
 
   /**
    * Eager cache update + immediate disk write. Used by paths that need the
@@ -2272,12 +3446,16 @@ class SessionStore(
     msgs: List[UiMessage],
     shadowDelta: List[UiMessage] = Nil
   ): IO[Unit] =
-    val enqueueShadow =
-      if dbHandle.isDefined && shadowDelta.nonEmpty then
-        pendingUiShadow.update(m => m.updated(id, m.getOrElse(id, Nil) ++ shadowDelta))
-      else IO.unit
-    (enqueueShadow *> writeUiMessagesToDisk(id, msgs) *> updateUiCache(id, msgs, dirty = false) *>
-      uiCacheState.update(_.clearDirty(id))).uncancelable
+    FileChangesOffload.normalize(sessionsDir, id, msgs).flatMap { case (stored, _) =>
+      FileChangesOffload.normalize(sessionsDir, id, shadowDelta).flatMap { case (storedDelta, _) =>
+        val enqueueShadow =
+          if dbHandle.isDefined && storedDelta.nonEmpty then
+            pendingUiShadow.update(m => m.updated(id, m.getOrElse(id, Nil) ++ storedDelta))
+          else IO.unit
+        (enqueueShadow *> writeUiMessagesToDisk(id, stored) *> updateUiCache(id, stored, dirty = false) *>
+          uiCacheState.update(_.clearDirty(id))).uncancelable
+      }
+    }
 
   private def saveUiMessages(id: String, msgs: List[UiMessage], shadowDelta: List[UiMessage] = Nil): IO[Unit] =
     getAppendSemaphore(id).flatMap(_.permit.use(_ => saveUiMessagesUnlocked(id, msgs, shadowDelta)))
@@ -2314,16 +3492,48 @@ class SessionStore(
    * persistence (`~/.nebflow/tool-results/`); this only bounds the UI replay file.
    */
   private def sanitizeForStorage(msgs: List[UiMessage]): List[UiMessage] =
-    msgs.map {
+    msgs.map(m => sanitizeOneForStorage(m)._1)
+
+  /** List form of [[sanitizeOneForStorage]] reporting whether anything changed. */
+  private def sanitizeForStorageWithFlag(msgs: List[UiMessage]): (List[UiMessage], Boolean) =
+    val results = msgs.map(sanitizeOneForStorage)
+    (results.map(_._1), results.exists(_._2))
+
+  /** Single-message sanitize; the boolean reports whether this message was modified. */
+  private def sanitizeOneForStorage(msg: UiMessage): (UiMessage, Boolean) =
+    msg match
       case t: UiMessage.Tool =>
-        if isCardContent(t.content) || t.content.length <= SessionStore.MaxStoredToolContentChars then t
+        if isCardContent(t.content) || t.content.length <= SessionStore.MaxStoredToolContentChars ||
+          isAlreadyTruncatedToolContent(t.content)
+        then (t, false)
         else
-          t.copy(content =
-            t.content.take(SessionStore.MaxStoredToolContentChars) +
-              s"\n\n[...truncated, original output ${t.content.length} chars]"
+          (
+            t.copy(content =
+              t.content.take(SessionStore.MaxStoredToolContentChars) +
+                s"\n\n[...truncated, original output ${t.content.length} chars]"
+            ),
+            true
           )
-      case other => other
-    }
+      case other => (other, false)
+
+  /**
+   * True when `content` is already the exact output shape produced above
+   * (`take(MaxStoredToolContentChars) + marker`). Without this, re-sanitizing an
+   * already-shrunk file would truncate the marker and grow/replace it on every
+   * pass (breaking shrink idempotency — the 2026-12-16 streaming pass re-reads
+   * the file on every boot).
+   */
+  private def isAlreadyTruncatedToolContent(content: String): Boolean =
+    val cap = SessionStore.MaxStoredToolContentChars
+    if content.length <= cap then false
+    else
+      val suffix = content.substring(cap)
+      val prefix = "\n\n[...truncated, original output "
+      val postfix = " chars]"
+      suffix.startsWith(prefix) && suffix.endsWith(postfix) && {
+        val digits = suffix.substring(prefix.length, suffix.length - postfix.length)
+        digits.nonEmpty && digits.forall(_.isDigit)
+      }
 
   /**
    * A tool content string is "card content" if it begins with a card marker.
@@ -2349,28 +3559,42 @@ class SessionStore(
       val sanitized = sanitizeForStorage(msgs)
       getAppendSemaphore(sessionId).flatMap { sem =>
         sem.permit.use { _ =>
-          // Eager cache update (keeps getHistoryPage coherent), then mark dirty
-          // for a debounced disk flush. Trim to the retention cap so the file
-          // (and thus the cold-read decode cost) stays bounded as a session
-          // grows long.
-          loadUiMessages(sessionId).flatMap { existing =>
-            val totalBeforeTrim = existing.size + sanitized.size
-            val combined = trimUiMessages(existing ++ sanitized)
-            val trimmed = combined.size < totalBeforeTrim
-            val enqueueShadow =
-              if dbHandle.isDefined then
-                pendingUiShadow.update(m => m.updated(sessionId, m.getOrElse(sessionId, Nil) ++ sanitized))
-              else IO.unit
-            // Eager cache update (keeps getHistoryPage coherent) marks the entry
-            // dirty in the SAME atomic modify — that flag is also the eviction
-            // pin, so the unflushed value can't be dropped before it lands on
-            // disk. Then arm the debounced flush.
-            enqueueShadow *>
-              uiCacheState.update(st =>
-                val cleared = st.clearUnconfirmedCorrupt(sessionId)
-                if trimmed then cleared.bumpTrimVersion(sessionId) else cleared
-              ) *>
-              updateUiCache(sessionId, combined, dirty = true)
+          // 台账 #5496：新追加行的重 fileChanges 先在 append 内落 durable 旁路
+          // （失败则不更新缓存、append 报错，不丢载荷）；缓存只持有轻量行。
+          FileChangesOffload.normalize(sessionsDir, sessionId, sanitized).flatMap { case (storedNew, _) =>
+            // Eager cache update (keeps getHistoryPage coherent), then mark dirty
+            // for a debounced disk flush. Trim to the retention cap so the file
+            // (and thus the cold-read decode cost) stays bounded as a session
+            // grows long.
+            loadUiMessages(sessionId).flatMap { existing =>
+              FileChangesOffload.normalize(sessionsDir, sessionId, existing).flatMap { case (storedExisting, _) =>
+                // 裁定 ⑥（#5317 B2）：裁剪不再在 append 里直接丢头——拼接完整列表，
+                // 由防抖落盘 `flushOneDirty` 执行「归档事务」：先把本轮将裁出的头部写入
+                // `history/seg-*.json` + manifest，成功后才把保留窗口写回 `.ui.json`。
+                // 两次落盘之间窗口可临时超过 `MaxStoredUiMessages`；归档失败时保持
+                // 未裁窗口并标 `archiveDegraded`，下次落盘重试（不丢消息）。
+                val combined = storedExisting ++ storedNew
+                val enqueueShadow =
+                  if dbHandle.isDefined then
+                    pendingUiShadow.update(m => m.updated(sessionId, m.getOrElse(sessionId, Nil) ++ storedNew))
+                  else IO.unit
+                // Eager cache update (keeps getHistoryPage coherent) marks the entry
+                // dirty in the SAME atomic modify — that flag is also the eviction
+                // pin, so the unflushed value can't be dropped before it lands on
+                // disk. Then arm the debounced flush.
+                //
+                // 🔴 2026-12-15 P0（手机端上滑加载不出历史）：append 触发的**头部裁移**
+                // 不得 bumpTrimVersion。顶格长会话（MaxStoredUiMessages=1600）每次追加都前裁
+                // 一行；版本号随每条新消息 +1 ⇒ 读者上滑发出的 beforeIndex 请求带着上一页
+                // 的 trimVersion 恒被判 cursor_stale ⇒ 前端只能安静地 reconcile 回尾页，永远
+                // 翻不到更早页。头部裁移是纯单调左移：页游标可能与前页有 k 行重叠，前端
+                // mountedKeys 账本（historyRowKey）按内容去重后自然接续，不存在错位风险。
+                // 结构性变更（deleteLastUserMessage 召回等）仍由 bumpTrimVersion 触发对账。
+                enqueueShadow *>
+                  uiCacheState.update(_.clearUnconfirmedCorrupt(sessionId)) *>
+                  updateUiCache(sessionId, combined, dirty = true)
+              }
+            }
           }
         }
       } *> scheduleFlush
@@ -2562,6 +3786,71 @@ class SessionStore(
    * between "unpinned" and "read" can never strand the write. Returns the
    * sessionId flushed (or empty if none).
    */
+  /** Count rows in a `.ui.json` file via streaming decode (bounded memory). -1 on failure. */
+  private def countUiFileRows(f: os.Path): Int =
+    if !os.exists(f) then -1
+    else
+      var n = 0
+      val ok =
+        try JsonArrayStream.foreach(f) { _ => n += 1 }
+        catch case _: Throwable => false
+      if ok then n else -1
+
+  /**
+   * Pre-B2 loss classification for a session that has no manifest yet: a legacy
+   * window on disk that already holds `>= MaxStoredUiMessages` rows may have been
+   * trimmed before this archive existed (count unknown); anything smaller was
+   * never trimmed. A brand-new session (no `.ui.json` on disk yet) is exact: 0.
+   */
+  private def legacyLostUnknown(id: String): Boolean =
+    val f = uiFile(id)
+    if !os.exists(f) then false
+    else
+      val rows = countUiFileRows(f)
+      if rows < 0 then true else rows >= SessionStore.MaxStoredUiMessages
+
+  /**
+   * Archive transaction (裁定 ⑥): archive the head rows that this flush/trim will
+   * drop (segments → manifest, durable), returning the retained window to write
+   * into `.ui.json`. Ordering guarantees `.ui.json` is only trimmed after the
+   * archive + manifest are durable; on failure nothing was trimmed and the
+   * caller keeps the untrimmed window (marked `archiveDegraded`).
+   *
+   * A session with no manifest yet gets an initial manifest written here as well
+   * so new sessions are recorded as `lostUnknown=false` (exact accounting) before
+   * they ever reach the retention cap.
+   */
+  private def archiveWindowIfNeeded(id: String, msgs: List[UiMessage]): IO[Either[Throwable, List[UiMessage]]] =
+    val cap = SessionStore.MaxStoredUiMessages
+    val overflow = math.max(0, msgs.length - cap)
+    val dropped = if overflow > 0 then msgs.take(overflow) else Nil
+    val kept = if overflow > 0 then msgs.drop(overflow) else msgs
+    IO.blocking {
+      val manifestPath = HistorySegments.manifestFile(sessionsDir, id)
+      val hadManifest = os.exists(manifestPath)
+      val (loaded, _) = HistorySegments.loadManifest(sessionsDir, id)
+      val manifestExistsNow = os.exists(manifestPath)
+      val base =
+        if !hadManifest && !manifestExistsNow then
+          loaded.copy(lostUnknown = loaded.lostUnknown || legacyLostUnknown(id))
+        else loaded
+      if dropped.nonEmpty then
+        HistorySegments.commitDropped(sessionsDir, id, base, dropped, kept.headOption)
+        kept
+      else
+        if !manifestExistsNow then
+          HistorySegments.writeManifest(
+            sessionsDir,
+            id,
+            base.copy(
+              schemaVersion = HistorySegments.SchemaVersion,
+              windowBaseOrdinal = base.archivedCount,
+              windowHeadKey = kept.headOption.map(HistorySegments.messageKey)
+            )
+          )
+        kept
+    }.attempt
+
   private def flushOneDirty: IO[Option[String]] =
     uiCacheState.get.flatMap(_.dirty.headOption match
       case None => IO.pure(None)
@@ -2574,8 +3863,21 @@ class SessionStore(
               }
               .flatMap {
                 case Some(msgs) =>
-                  (beforeUiFlushWrite(sid) *> writeUiMessagesToDisk(sid, msgs)).uncancelable *>
-                    uiCacheState.update(_.clearDirty(sid))
+                  archiveWindowIfNeeded(sid, msgs).flatMap {
+                    case Right(kept) =>
+                      val trimmed = kept.length != msgs.length
+                      (beforeUiFlushWrite(sid) *> writeUiMessagesToDisk(sid, kept)).uncancelable *>
+                        (if trimmed then updateUiCache(sid, kept, dirty = false) else IO.unit) *>
+                        clearArchiveDegraded(sid) *>
+                        uiCacheState.update(_.clearDirty(sid))
+                    case Left(err) =>
+                      // 归档事务失败：本轮不裁剪（窗口临时超上限，下次落盘重试），
+                      // 仍把未裁窗口与新消息落盘，标 archiveDegraded 告知前端。
+                      logger.warn(s"history archive failed for $sid (keeping untrimmed window): ${err.getMessage}") *>
+                        markArchiveDegraded(sid) *>
+                        (beforeUiFlushWrite(sid) *> writeUiMessagesToDisk(sid, msgs)).uncancelable *>
+                        uiCacheState.update(_.clearDirty(sid))
+                  }
                 case None => IO.unit
               }
           })
@@ -2655,8 +3957,13 @@ class SessionStore(
         if remaining.nonEmpty then scheduleMsgFlush else IO.unit
       }
 
-  /** Flush all pending message writes to disk. Call at durability points (session switch, shutdown). */
-  def flushPendingMessages: IO[Unit] = drainDirtyMsgs
+  /**
+   * Flush all pending message writes to disk. Call at durability points (session switch, shutdown).
+   *
+   * 索引合并写同点 flush（会话索引耐久批 2026-12-13）：切会话与 HotRestart 的关机序
+   * 都经这里，未读标记等窗口内变更在此落盘，绝不跨重启丢。
+   */
+  def flushPendingMessages: IO[Unit] = drainDirtyMsgs *> flushPendingIndex
 
   /** External UI history is a read-only projection of the authoritative transcript. */
   private def loadHistoryMessages(sessionId: String): IO[List[UiMessage]] =
@@ -2788,124 +4095,216 @@ class SessionStore(
           Some((out, total))
 
   private val UiSidecarMagic: Int = 0x4e464958
-  private val UiSidecarVersion: Int = 1
+  private val UiSidecarVersionV1: Int = 1
+  private val UiSidecarVersionV2: Int = 2
+
+  private final case class UiSidecarData(
+    fileSize: Long,
+    fileMtime: Long,
+    hash: Long,
+    starts: Array[Long],
+    ends: Array[Long],
+    count: Int
+  )
+
+  private final case class UiPageReadOutcome(
+    page: Option[(List[UiMessage], Int, Int, Boolean)] = None,
+    syncSidecar: Option[UiSidecarData] = None,
+    healRequested: Boolean = false,
+    healData: Option[UiSidecarData] = None
+  )
+
+  private def readFullyAt(
+    ch: java.nio.channels.FileChannel,
+    buf: java.nio.ByteBuffer,
+    pos: Long
+  ): Boolean =
+    var p = pos
+    var ok = true
+    while ok && buf.hasRemaining do
+      val n = ch.read(buf, p)
+      if n < 0 then ok = false else p += n.toLong
+    ok && !buf.hasRemaining
 
   /**
-   * Streaming JSON array element-offset scanner: reads `path` in 64KB chunks
-   * without loading the entire file into a single byte array.
+   * Cheap content tie for a sidecar: CRC32 over the first/last 256 bytes plus file size.
+   * A replaced file of coincidentally identical size+mtime is still rejected; validating
+   * costs two tiny positional reads instead of re-reading the whole `.ui.json`.
    */
-  private[nebflow] def scanJsonArrayAllRangesStream(
-    path: java.nio.file.Path
+  private def uiSampleHash(ch: java.nio.channels.FileChannel, fileSize: Long): Long =
+    // 采样 hash 单源收编到 history.UiSidecar（#5529 合入）：归档窗口读路径与写路径
+    // 共用同一实现，避免两份 CRC32 采样逻辑漂移。
+    history.UiSidecar.sampleHashOfChannel(ch, fileSize)
+
+  /**
+   * Tail-anchored JSON array scanner: walks the file from its last byte backwards in
+   * bounded chunks (1 MiB window), counts every top-level array element and records
+   * each element's exact `[start, end)` byte range without loading the file into the
+   * heap or decoding any message. Runs against the already-open snapshot channel so a
+   * concurrent atomic replace/append cannot tear the snapshot being scanned.
+   */
+  private[nebflow] def scanJsonArrayAllRangesReverse(
+    ch: java.nio.channels.FileChannel,
+    fileSize: Long
   ): Option[(Array[Long], Array[Long], Int)] =
-    val in = new java.io.BufferedInputStream(java.nio.file.Files.newInputStream(path), 65536)
-    try
-      val buf = new Array[Byte](65536)
-      var bufLen = 0
-      var bufPos = 0
-      var fileOffset = 0L
-
-      def refill(): Boolean =
-        bufLen = in.read(buf)
-        bufPos = 0
-        bufLen > 0
-
-      def nextByte(): Int =
-        if bufPos >= bufLen && !refill() then -1
-        else
-          val b = buf(bufPos) & 0xff
-          bufPos += 1
-          fileOffset += 1L
-          b
-
+    if fileSize <= 0L then None
+    else
+      val Chunk = 1 << 20
+      val buf = new Array[Byte](Chunk)
+      val one = java.nio.ByteBuffer.allocate(1)
+      var chunkStart = 0L
+      var chunkEnd = 0L
       inline def isWs(b: Int): Boolean = b == ' ' || b == '\n' || b == '\r' || b == '\t'
 
-      var cap = 256
-      var starts = new Array[Long](cap)
-      var ends = new Array[Long](cap)
-      var total = 0
-
-      def appendRange(s: Long, e: Long): Unit =
-        if total == cap then
-          cap *= 2
-          starts = java.util.Arrays.copyOf(starts, cap)
-          ends = java.util.Arrays.copyOf(ends, cap)
-        starts(total) = s
-        ends(total) = e
-        total += 1
-
-      var b = nextByte()
-      while b >= 0 && isWs(b) do b = nextByte()
-      if b != '[' then None
-      else
-        b = nextByte()
-        while b >= 0 && isWs(b) do b = nextByte()
-        if b < 0 then None
-        else if b == ']' then
-          b = nextByte()
-          while b >= 0 && isWs(b) do b = nextByte()
-          if b < 0 then Some((starts, ends, 0)) else None
+      def byteAtAbs(pos: Long): Int =
+        if pos < 0L || pos >= fileSize then -1
+        else if pos >= chunkStart && pos < chunkEnd then buf((pos - chunkStart).toInt) & 0xff
         else
-          var invalid = false
-          var done = false
-          while !done && !invalid do
-            while b >= 0 && isWs(b) do b = nextByte()
-            if b < 0 then invalid = true
-            else
-              val elemStart = fileOffset - 1L
-              var depth = 0
-              var inString = false
-              var escaped = false
-              var elemDone = false
-              var lastNonWs = elemStart
-              if !isWs(b) then lastNonWs = fileOffset
-              while b >= 0 && !elemDone && !invalid do
-                if inString then
-                  if escaped then escaped = false
-                  else if b == '\\' then escaped = true
-                  else if b == '"' then inString = false
-                  lastNonWs = fileOffset
-                  b = nextByte()
-                else if b == '"' then
-                  inString = true
-                  lastNonWs = fileOffset
-                  b = nextByte()
-                else if b == '{' || b == '[' then
-                  depth += 1
-                  lastNonWs = fileOffset
-                  b = nextByte()
-                else if b == '}' || b == ']' then
-                  if depth == 0 then
-                    if b == ']' then elemDone = true
-                    else invalid = true
-                  else
-                    depth -= 1
-                    lastNonWs = fileOffset
-                    b = nextByte()
-                else if b == ',' && depth == 0 then elemDone = true
-                else
-                  if !isWs(b) then lastNonWs = fileOffset
-                  b = nextByte()
-              if !elemDone then invalid = true
-              else
-                val elemEnd = lastNonWs
-                if elemEnd <= elemStart then invalid = true
-                else
-                  appendRange(elemStart, elemEnd)
-                  if b == ',' then b = nextByte()
-                  else if b == ']' then
-                    b = nextByte()
-                    while b >= 0 && isWs(b) do b = nextByte()
-                    if b < 0 then done = true
-                    else invalid = true
-                  else invalid = true
-          if invalid then None else Some((starts, ends, total))
-    finally in.close()
+          one.clear()
+          val n = ch.read(one, pos)
+          if n == 1 then one.array()(0) & 0xff else -1
 
-  private def readValidUiSidecar(
+      def skipWsRight(from: Long, limit: Long): Long =
+        var q = from
+        var b = 0
+        while q < limit && { b = byteAtAbs(q); isWs(b) } do q += 1L
+        if q < limit then q else -1L
+
+      def isEscapedAt(pos: Long): Boolean =
+        var q = pos - 1L
+        var backslashes = 0
+        var go = true
+        while go && q >= 0L do
+          if byteAtAbs(q) == '\\' then
+            backslashes += 1
+            q -= 1L
+          else go = false
+        (backslashes & 1) == 1
+
+      var revStarts = new Array[Long](64)
+      var revEnds = new Array[Long](64)
+      var count = 0
+      def push(s: Long, e: Long): Unit =
+        if count == revStarts.length then
+          val nextCap = math.max(64, revStarts.length * 2)
+          revStarts = java.util.Arrays.copyOf(revStarts, nextCap)
+          revEnds = java.util.Arrays.copyOf(revEnds, nextCap)
+        revStarts(count) = s
+        revEnds(count) = e
+        count += 1
+
+      // phase 0: skip trailing ws, consume ']'; 1: skip ws, '[' (empty) or last elem end;
+      // 2: scan one element backwards; 3: skip ws left after comma to next elem end;
+      // 4: validate remaining leading ws after '['.
+      var phase = 0
+      var inString = false
+      var depth = 0
+      var elemEnd = -1L
+      var invalid = false
+      var chunkEndPos = fileSize
+      while !invalid && chunkEndPos > 0L do
+        val cStart = math.max(0L, chunkEndPos - Chunk.toLong)
+        val cLen = (chunkEndPos - cStart).toInt
+        val bb = java.nio.ByteBuffer.wrap(buf, 0, cLen)
+        var rpos = cStart
+        var readOk = true
+        while readOk && bb.hasRemaining do
+          val n = ch.read(bb, rpos)
+          if n < 0 then readOk = false else rpos += n.toLong
+        if !readOk then invalid = true
+        else
+          chunkStart = cStart
+          chunkEnd = chunkEndPos
+          var p = cLen - 1
+          while p >= 0 && !invalid do
+            if phase == 2 && inString then
+              // Tight backward scan for the next quote inside a string; large message
+              // bodies spend almost all their bytes here.
+              var q = p
+              while q >= 0 && buf(q) != '"' do q -= 1
+              if q < 0 then p = -1
+              else
+                if !isEscapedAt(cStart + q.toLong) then inString = false
+                p = q - 1
+            else
+              val c = buf(p) & 0xff
+              val abs = cStart + p.toLong
+              phase match
+                case 0 =>
+                  if isWs(c) then p -= 1
+                  else if c == ']' then
+                    phase = 1
+                    p -= 1
+                  else invalid = true
+                case 1 =>
+                  if isWs(c) then p -= 1
+                  else if c == '[' then
+                    phase = 4
+                    p -= 1
+                  else
+                    elemEnd = abs + 1L
+                    phase = 2
+                    // reprocess this byte as the element's last byte
+                case 2 =>
+                  if c == '"' then
+                    inString = true
+                    p -= 1
+                  else if c == '}' || c == ']' then
+                    depth += 1
+                    p -= 1
+                  else if c == '{' then
+                    if depth > 0 then
+                      depth -= 1
+                      p -= 1
+                    else invalid = true
+                  else if c == '[' then
+                    if depth > 0 then
+                      depth -= 1
+                      p -= 1
+                    else
+                      val start = skipWsRight(abs + 1L, elemEnd)
+                      if start < 0L || start >= elemEnd then invalid = true
+                      else
+                        push(start, elemEnd)
+                        phase = 4
+                        p -= 1
+                  else if c == ',' && depth == 0 then
+                    val start = skipWsRight(abs + 1L, elemEnd)
+                    if start < 0L || start >= elemEnd then invalid = true
+                    else
+                      push(start, elemEnd)
+                      phase = 3
+                      p -= 1
+                  else p -= 1
+                case 3 =>
+                  if isWs(c) then p -= 1
+                  else if c == ',' || c == '[' then invalid = true
+                  else
+                    elemEnd = abs + 1L
+                    depth = 0
+                    inString = false
+                    phase = 2
+                    // reprocess this byte as the previous element's last byte
+                case _ =>
+                  if isWs(c) then p -= 1 else invalid = true
+          chunkEndPos = cStart
+      if invalid || phase != 4 then None
+      else
+        val starts = new Array[Long](count)
+        val ends = new Array[Long](count)
+        var k = 0
+        while k < count do
+          starts(k) = revStarts(count - 1 - k)
+          ends(k) = revEnds(count - 1 - k)
+          k += 1
+        Some((starts, ends, count))
+
+  private def readUiSidecar(
     idxPath: java.nio.file.Path,
     expectedSize: Long,
-    expectedMtime: Long
-  ): Option[(Array[Long], Array[Long], Int)] =
+    expectedMtime: Long,
+    snapshotHash: Long
+  ): Option[UiSidecarData] =
     if !java.nio.file.Files.isRegularFile(idxPath) then None
     else
       scala.util
@@ -2919,43 +4318,52 @@ class SessionStore(
             val fSize = bb.getLong()
             val fMtime = bb.getLong()
             val count = bb.getInt()
-            if magic != UiSidecarMagic || ver != UiSidecarVersion ||
-              fSize != expectedSize || fMtime != expectedMtime ||
-              count < 0 || raw.length != 28 + count * 16
+            if magic != UiSidecarMagic ||
+              (ver != UiSidecarVersionV1 && ver != UiSidecarVersionV2) ||
+              fSize != expectedSize || fMtime != expectedMtime || count < 0
             then None
             else
-              val starts = new Array[Long](count)
-              val ends = new Array[Long](count)
-              var i = 0
-              while i < count do
-                starts(i) = bb.getLong()
-                ends(i) = bb.getLong()
-                i += 1
-              Some((starts, ends, count))
+              val hasHash = ver == UiSidecarVersionV2
+              val storedHash = if hasHash then bb.getLong() else -1L
+              val headerLen = if hasHash then 36 else 28
+              if hasHash && storedHash != snapshotHash then None
+              else if raw.length.toLong != headerLen.toLong + count.toLong * 16L then None
+              else
+                val starts = new Array[Long](count)
+                val ends = new Array[Long](count)
+                var i = 0
+                var ok = true
+                var prevEnd = -1L
+                while i < count && ok do
+                  val s = bb.getLong()
+                  val e = bb.getLong()
+                  if s < 0L || e <= s || e > expectedSize || (i > 0 && s <= prevEnd) then ok = false
+                  else
+                    starts(i) = s
+                    ends(i) = e
+                    prevEnd = e
+                    i += 1
+                if !ok then None
+                else if count > 0 && (starts(0) < 1L || ends(count - 1) >= expectedSize) then None
+                else Some(UiSidecarData(fSize, fMtime, storedHash, starts, ends, count))
         }
         .toOption
         .flatten
 
-  private def writeUiSidecarBestEffort(
-    idxPath: java.nio.file.Path,
-    fileSize: Long,
-    fileMtime: Long,
-    starts: Array[Long],
-    ends: Array[Long],
-    count: Int
-  ): Unit =
+  private def writeUiSidecarAtomic(idxPath: java.nio.file.Path, data: UiSidecarData): Unit =
     scala.util
       .Try {
-        val bb = java.nio.ByteBuffer.allocate(28 + count * 16)
+        val bb = java.nio.ByteBuffer.allocate(36 + data.count * 16)
         bb.putInt(UiSidecarMagic)
-        bb.putInt(UiSidecarVersion)
-        bb.putLong(fileSize)
-        bb.putLong(fileMtime)
-        bb.putInt(count)
+        bb.putInt(UiSidecarVersionV2)
+        bb.putLong(data.fileSize)
+        bb.putLong(data.fileMtime)
+        bb.putInt(data.count)
+        bb.putLong(data.hash)
         var i = 0
-        while i < count do
-          bb.putLong(starts(i))
-          bb.putLong(ends(i))
+        while i < data.count do
+          bb.putLong(data.starts(i))
+          bb.putLong(data.ends(i))
           i += 1
         val tmp =
           idxPath.resolveSibling(idxPath.getFileName.toString + s".tmp-${java.util.UUID.randomUUID().toString.take(8)}")
@@ -2968,6 +4376,187 @@ class SessionStore(
         )
       }
       .recover { case _ => () }
+
+  private def readUiPageFromSnapshot(
+    ch: java.nio.channels.FileChannel,
+    idxPath: java.nio.file.Path,
+    fSize: Long,
+    fMtime: Long,
+    limit: Int,
+    beforeIndex: Option[Int],
+    maxBytes: Option[Int]
+  ): UiPageReadOutcome =
+    val snapshotHash = uiSampleHash(ch, fSize)
+    val idxExists = java.nio.file.Files.isRegularFile(idxPath)
+    readUiSidecar(idxPath, fSize, fMtime, snapshotHash) match
+      case Some(sc) =>
+        decodePageFromRanges(ch, fSize, sc.starts, sc.ends, sc.count, limit, beforeIndex, maxBytes) match
+          case Some(page) => UiPageReadOutcome(Some(page))
+          case None =>
+            scanUiPageFallback(ch, fSize, fMtime, snapshotHash, limit, beforeIndex, maxBytes, asyncHeal = true)
+      case None if idxExists =>
+        // Existing sidecar is half-written / stale / corrupt: never trust it; serve this
+        // request from the scan path and heal the sidecar in the background.
+        scanUiPageFallback(ch, fSize, fMtime, snapshotHash, limit, beforeIndex, maxBytes, asyncHeal = true)
+      case None =>
+        // Missing sidecar on a legacy session: lazy-build it from this very scan (written
+        // synchronously after the snapshot check so the first cold read heals the file).
+        scanUiPageFallback(ch, fSize, fMtime, snapshotHash, limit, beforeIndex, maxBytes, asyncHeal = false)
+
+  private def scanUiPageFallback(
+    ch: java.nio.channels.FileChannel,
+    fSize: Long,
+    fMtime: Long,
+    snapshotHash: Long,
+    limit: Int,
+    beforeIndex: Option[Int],
+    maxBytes: Option[Int],
+    asyncHeal: Boolean
+  ): UiPageReadOutcome =
+    scanJsonArrayAllRangesReverse(ch, fSize) match
+      case None => UiPageReadOutcome(None)
+      case Some((starts, ends, total)) =>
+        decodePageFromRanges(ch, fSize, starts, ends, total, limit, beforeIndex, maxBytes) match
+          case None => UiPageReadOutcome(None)
+          case Some(page) =>
+            val data = UiSidecarData(fSize, fMtime, snapshotHash, starts, ends, total)
+            if asyncHeal then UiPageReadOutcome(Some(page), healRequested = true, healData = Some(data))
+            else UiPageReadOutcome(Some(page), syncSidecar = Some(data))
+
+  private def decodePageFromRanges(
+    ch: java.nio.channels.FileChannel,
+    fSize: Long,
+    starts: Array[Long],
+    ends: Array[Long],
+    total: Int,
+    limit: Int,
+    beforeIndex: Option[Int],
+    maxBytes: Option[Int]
+  ): Option[(List[UiMessage], Int, Int, Boolean)] =
+    val safeLimit = Math.max(0, limit)
+    val (rawOffset, rawEnd) = beforeIndex match
+      case None => (Math.max(0, total - safeLimit), total)
+      case Some(before) =>
+        val clamped = Math.max(0, Math.min(before, total))
+        (Math.max(0, clamped - safeLimit), clamped)
+    if rawEnd <= rawOffset then Some((Nil, total, rawOffset, rawOffset > 0))
+    else if rawOffset < 0 || rawEnd > starts.length || rawEnd > ends.length then None
+    else
+      val cap = maxBytes.filter(_ > 0)
+      var bytes = 0
+      var i = rawEnd - 1
+      var keepFrom = rawEnd
+      var stop = false
+      var ok = true
+      var acc = List.empty[UiMessage]
+      while i >= rawOffset && !stop && ok do
+        val s = starts(i)
+        val e = ends(i)
+        val lenLong = e - s
+        if lenLong <= 0L || lenLong > Int.MaxValue.toLong || e > fSize then ok = false
+        else
+          val rawBuf = new Array[Byte](lenLong.toInt)
+          val bb = java.nio.ByteBuffer.wrap(rawBuf)
+          if !readFullyAt(ch, bb, s) then ok = false
+          else
+            val sliceStr = new String(rawBuf, java.nio.charset.StandardCharsets.UTF_8)
+            decode[UiMessage](sliceStr) match
+              case Right(msg) =>
+                cap match
+                  case Some(c) if (rawEnd - rawOffset) > 1 =>
+                    val projected = msg match
+                      case u: UiMessage.User if u.fileChanges.isDefined =>
+                        u.copy(fileChanges =
+                          u.fileChanges.map(nebflow.shared.FileChangesProjection.toLightweightSummary)
+                        )
+                      case other => other
+                    val sz = projected.asJson.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                    if i == rawEnd - 1 || bytes + sz <= c then
+                      bytes += sz
+                      acc = msg :: acc
+                      keepFrom = i
+                      i -= 1
+                    else stop = true
+                  case _ =>
+                    acc = msg :: acc
+                    keepFrom = i
+                    i -= 1
+              case Left(_) => ok = false
+      if ok then Some((acc, total, keepFrom, keepFrom > 0)) else None
+
+  private def writeUiSidecarIfUnchanged(id: String, data: UiSidecarData): IO[Unit] =
+    getAppendSemaphore(id)
+      .flatMap(_.permit.use { _ =>
+        IO.blocking {
+          val f = uiFile(id)
+          if os.exists(f) then
+            val nio = f.toNIO
+            val attrs =
+              java.nio.file.Files.readAttributes(nio, classOf[java.nio.file.attribute.BasicFileAttributes])
+            if attrs.isRegularFile &&
+              attrs.size() == data.fileSize &&
+              attrs.lastModifiedTime().toMillis == data.fileMtime
+            then
+              val ch = java.nio.channels.FileChannel.open(nio, java.nio.file.StandardOpenOption.READ)
+              try
+                if uiSampleHash(ch, attrs.size()) == data.hash then writeUiSidecarAtomic(uiIdxFile(id).toNIO, data)
+              finally ch.close()
+        }
+      })
+      .handleErrorWith(e => logger.warn(s"UI sidecar write failed for $id: ${e.getMessage}"))
+
+  private def scheduleUiSidecarHeal(id: String, prebuilt: Option[UiSidecarData]): IO[Unit] =
+    cats.effect.Deferred[IO, Unit].flatMap { done =>
+      sidecarHeals
+        .modify { m =>
+          if m.contains(id) then (m, false) else (m.updated(id, done), true)
+        }
+        .flatMap { launch =>
+          if !launch then IO.unit
+          else
+            healUiSidecarSync(id, prebuilt)
+              .handleErrorWith(e => logger.warn(s"UI sidecar heal failed for $id: ${e.getMessage}"))
+              .guarantee(sidecarHeals.update(_ - id) *> done.complete(()).void)
+              .start
+              .void
+        }
+    }
+
+  private[nebflow] def awaitUiSidecarHealForTest(id: String): IO[Unit] =
+    sidecarHeals.get.flatMap(_.get(id) match
+      case Some(done) => done.get
+      case None => IO.unit)
+
+  private def healUiSidecarSync(id: String, prebuilt: Option[UiSidecarData]): IO[Unit] =
+    getAppendSemaphore(id).flatMap(_.permit.use { _ =>
+      IO.blocking {
+        val f = uiFile(id)
+        if os.exists(f) then
+          val nio = f.toNIO
+          val idxPath = uiIdxFile(id).toNIO
+          val attrsBefore =
+            java.nio.file.Files.readAttributes(nio, classOf[java.nio.file.attribute.BasicFileAttributes])
+          val ch = java.nio.channels.FileChannel.open(nio, java.nio.file.StandardOpenOption.READ)
+          try
+            val snapSize = ch.size()
+            val attrsAfter =
+              java.nio.file.Files.readAttributes(nio, classOf[java.nio.file.attribute.BasicFileAttributes])
+            if attrsBefore.isRegularFile && attrsAfter.isRegularFile &&
+              attrsBefore.size() == snapSize && attrsAfter.size() == snapSize &&
+              attrsBefore.lastModifiedTime().toMillis == attrsAfter.lastModifiedTime().toMillis
+            then
+              val fMtime = attrsAfter.lastModifiedTime().toMillis
+              val hash = uiSampleHash(ch, snapSize)
+              val data = prebuilt match
+                case Some(p) if p.fileSize == snapSize && p.fileMtime == fMtime && p.hash == hash => Some(p)
+                case _ =>
+                  scanJsonArrayAllRangesReverse(ch, snapSize).map { case (starts, ends, count) =>
+                    UiSidecarData(snapSize, fMtime, hash, starts, ends, count)
+                  }
+              data.foreach(d => writeUiSidecarAtomic(idxPath, d))
+          finally ch.close()
+      }
+    })
 
   private def loadUiPageFromSidecar(
     id: String,
@@ -2988,104 +4577,80 @@ class SessionStore(
               Left(
                 SessionStore.HistoryReadUnconfirmedException(id, "ui.json missing with quarantined corrupt evidence")
               )
-            else Right(Some((Nil, 0, 0, false)))
+            else Right(UiPageReadOutcome(Some((Nil, 0, 0, false))))
           else
             scala.util.Try {
               val nioPath = f.toNIO
-              val attrs =
-                java.nio.file.Files.readAttributes(nioPath, classOf[java.nio.file.attribute.BasicFileAttributes])
-              val fSize = attrs.size()
-              val fMtime = attrs.lastModifiedTime().toMillis
               val idxPath = uiIdxFile(id).toNIO
-              val rangesOpt = readValidUiSidecar(idxPath, fSize, fMtime).orElse {
-                scanJsonArrayAllRangesStream(nioPath).map { case (starts, ends, count) =>
-                  writeUiSidecarBestEffort(idxPath, fSize, fMtime, starts, ends, count)
-                  (starts, ends, count)
-                }
-              }
-              rangesOpt.flatMap { case (starts, ends, total) =>
-                val safeLimit = Math.max(0, limit)
-                val (rawOffset, rawEnd) = beforeIndex match
-                  case None =>
-                    val off = Math.max(0, total - safeLimit)
-                    (off, total)
-                  case Some(before) =>
-                    val clamped = Math.max(0, Math.min(before, total))
-                    val off = Math.max(0, clamped - safeLimit)
-                    (off, clamped)
-                if rawEnd <= rawOffset then Some((Nil, total, rawOffset, rawOffset > 0))
-                else
-                  val ch = java.nio.channels.FileChannel.open(nioPath, java.nio.file.StandardOpenOption.READ)
-                  try
-                    import io.circe.syntax.*
-                    val cap = maxBytes.filter(_ > 0)
-                    var bytes = 0
-                    var i = rawEnd - 1
-                    var keepFrom = rawEnd
-                    var stop = false
-                    var ok = true
-                    var acc = List.empty[UiMessage]
-                    while i >= rawOffset && !stop && ok do
-                      val len = (ends(i) - starts(i)).toInt
-                      if len <= 0 then ok = false
-                      else
-                        val rawBuf = new Array[Byte](len)
-                        val bb = java.nio.ByteBuffer.wrap(rawBuf)
-                        var pos = starts(i)
-                        while bb.hasRemaining do
-                          val n = ch.read(bb, pos)
-                          if n < 0 then throw new java.io.EOFException("unexpected EOF reading ui.json slice")
-                          pos += n
-                        val sliceStr = new String(rawBuf, java.nio.charset.StandardCharsets.UTF_8)
-                        decode[UiMessage](sliceStr) match
-                          case Right(msg) =>
-                            cap match
-                              case Some(c) if (rawEnd - rawOffset) > 1 =>
-                                val projected = msg match
-                                  case u: UiMessage.User if u.fileChanges.isDefined =>
-                                    u.copy(fileChanges =
-                                      u.fileChanges.map(nebflow.shared.FileChangesProjection.toLightweightSummary)
-                                    )
-                                  case other => other
-                                val sz =
-                                  projected.asJson.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
-                                if i == rawEnd - 1 || bytes + sz <= c then
-                                  bytes += sz
-                                  acc = msg :: acc
-                                  keepFrom = i
-                                  i -= 1
-                                else stop = true
-                              case _ =>
-                                acc = msg :: acc
-                                keepFrom = i
-                                i -= 1
-                          case Left(_) => ok = false
-                    if ok then Some((acc, total, keepFrom, keepFrom > 0)) else None
-                  finally ch.close()
-              }
+              var outcome: UiPageReadOutcome = null
+              var attempt = 0
+              var lastErr: Throwable = null
+              while outcome == null && attempt < 4 do
+                attempt += 1
+                var ch: java.nio.channels.FileChannel = null
+                try
+                  val attrsBefore =
+                    java.nio.file.Files.readAttributes(nioPath, classOf[java.nio.file.attribute.BasicFileAttributes])
+                  if !attrsBefore.isRegularFile then outcome = UiPageReadOutcome(None)
+                  else
+                    ch = java.nio.channels.FileChannel.open(nioPath, java.nio.file.StandardOpenOption.READ)
+                    val snapSize = ch.size()
+                    val attrsAfter =
+                      java.nio.file.Files.readAttributes(nioPath, classOf[java.nio.file.attribute.BasicFileAttributes])
+                    if attrsBefore.size() == snapSize && attrsAfter.size() == snapSize &&
+                      attrsBefore.lastModifiedTime().toMillis == attrsAfter.lastModifiedTime().toMillis
+                    then
+                      outcome = readUiPageFromSnapshot(
+                        ch,
+                        idxPath,
+                        snapSize,
+                        attrsAfter.lastModifiedTime().toMillis,
+                        limit,
+                        beforeIndex,
+                        maxBytes
+                      )
+                catch
+                  case _: java.nio.file.NoSuchFileException => outcome = UiPageReadOutcome(None)
+                  case scala.util.control.NonFatal(e) => lastErr = e
+                finally
+                  if ch != null then
+                    try ch.close()
+                    catch case _: Exception => ()
+              if outcome == null then
+                if lastErr != null then throw lastErr
+                else UiPageReadOutcome(None)
+              else outcome
             } match
               case scala.util.Failure(readErr) =>
                 Left(SessionStore.HistoryReadUnconfirmedException(id, s"read failed: ${readErr.getMessage}"))
               case scala.util.Success(res) => Right(res)
         }.flatMap {
           case Left(err) => IO.raiseError(err)
-          case Right(Some(page)) =>
-            (if beforeIndex.isEmpty && page._2 > 0 then uiCacheState.update(_.ensureRevision(id)) else IO.unit).as(page)
-          case Right(None) =>
-            loadUiMessagesStrict(id).map { all =>
-              val total = all.size
-              val safeLimit = Math.max(0, limit)
-              val (rawOffset, rawSlice, rawHasMore) = beforeIndex match
-                case None =>
-                  val offset = Math.max(0, total - safeLimit)
-                  (offset, all.slice(offset, total), offset > 0)
-                case Some(before) =>
-                  val clampedBefore = Math.max(0, Math.min(before, total))
-                  val offset = Math.max(0, clampedBefore - safeLimit)
-                  val actualLimit = Math.min(safeLimit, clampedBefore)
-                  (offset, all.slice(offset, offset + actualLimit), offset > 0)
-              trimHistoryPageByBytes(rawSlice, rawOffset, total, rawHasMore, maxBytes)
-            }
+          case Right(outcome) =>
+            val sidecarIO = outcome.syncSidecar match
+              case Some(data) => writeUiSidecarIfUnchanged(id, data)
+              case None => IO.unit
+            val healIO =
+              if outcome.healRequested then scheduleUiSidecarHeal(id, outcome.healData) else IO.unit
+            (sidecarIO *> healIO) *> (outcome.page match
+              case Some(page) =>
+                (if beforeIndex.isEmpty && page._2 > 0 then uiCacheState.update(_.ensureRevision(id)) else IO.unit)
+                  .as(page)
+              case None =>
+                loadUiMessagesStrict(id).map { all =>
+                  val total = all.size
+                  val safeLimit = Math.max(0, limit)
+                  val (rawOffset, rawSlice, rawHasMore) = beforeIndex match
+                    case None =>
+                      val offset = Math.max(0, total - safeLimit)
+                      (offset, all.slice(offset, total), offset > 0)
+                    case Some(before) =>
+                      val clampedBefore = Math.max(0, Math.min(before, total))
+                      val offset = Math.max(0, clampedBefore - safeLimit)
+                      val actualLimit = Math.min(safeLimit, clampedBefore)
+                      (offset, all.slice(offset, offset + actualLimit), offset > 0)
+                  trimHistoryPageByBytes(rawSlice, rawOffset, total, rawHasMore, maxBytes)
+                })
         }
     }
 
@@ -3119,13 +4684,293 @@ class SessionStore(
       case _ =>
         (rawSlice, total, rawOffset, rawHasMore)
 
+  // ── Global-ordinal history pagination across archive + active window ──────
+
+  private final case class WindowAccess(
+    len: Int,
+    slice: (Int, Int) => Either[Throwable, List[UiMessage]]
+  )
+
+  private final case class HistoryReadContext(
+    manifest: HistorySegments.Manifest,
+    access: WindowAccess,
+    hasManifestFile: Boolean
+  )
+
+  private def reconcileCacheWindow(
+    id: String,
+    manifest: HistorySegments.Manifest,
+    vec: Vector[UiMessage]
+  ): IO[(HistorySegments.Manifest, WindowAccess)] =
+    if manifest.archivedCount == 0 && manifest.windowHeadKey.isEmpty then
+      IO.pure((manifest, WindowAccess(vec.size, (a, b) => Right(vec.slice(a, b).toList))))
+    else
+      IO.blocking(HistorySegments.reconcileWindow(sessionsDir, id, manifest, vec.toList)).flatMap {
+        case (kept, updated, dropped) =>
+          val persist =
+            if updated != manifest then
+              IO.blocking {
+                try HistorySegments.writeManifest(sessionsDir, id, updated)
+                catch
+                  case e: Throwable =>
+                    logger.warnSync(s"history archive manifest update failed for $id: ${e.getMessage}")
+              }
+            else IO.unit
+          val refreshCache =
+            if dropped > 0 then
+              uiCacheState.get.flatMap { st =>
+                if st.get(id).isDefined then updateUiCache(id, kept, dirty = st.dirty.contains(id)) else IO.unit
+              }
+            else IO.unit
+          (persist *> refreshCache).as {
+            val keptVec = kept.toVector
+            (updated, WindowAccess(keptVec.size, (a, b) => Right(keptVec.slice(a, b).toList)))
+          }
+      }
+
+  private def decodeUiElementAt(
+    nioPath: java.nio.file.Path,
+    starts: Array[Long],
+    ends: Array[Long],
+    index: Int
+  ): Option[UiMessage] =
+    if index < 0 || index >= starts.length then None
+    else
+      scala.util
+        .Try {
+          val len = (ends(index) - starts(index)).toInt
+          if len <= 0 then None
+          else
+            val raw = new Array[Byte](len)
+            val ch = java.nio.channels.FileChannel.open(nioPath, java.nio.file.StandardOpenOption.READ)
+            try
+              val bb = java.nio.ByteBuffer.wrap(raw)
+              var pos = starts(index)
+              while bb.hasRemaining do
+                val n = ch.read(bb, pos)
+                if n < 0 then throw new java.io.EOFException("unexpected EOF reading ui.json slice")
+                pos += n
+            finally ch.close()
+            decode[UiMessage](new String(raw, java.nio.charset.StandardCharsets.UTF_8)).toOption
+        }
+        .toOption
+        .flatten
+
+  private def readUiSliceFromRanges(
+    nioPath: java.nio.file.Path,
+    starts: Array[Long],
+    ends: Array[Long],
+    from: Int,
+    to: Int
+  ): Either[Throwable, List[UiMessage]] =
+    val total = starts.length
+    val a = math.max(0, math.min(from, total))
+    val b = math.max(a, math.min(to, total))
+    if b <= a then Right(Nil)
+    else
+      scala.util.Try {
+        val ch = java.nio.channels.FileChannel.open(nioPath, java.nio.file.StandardOpenOption.READ)
+        try
+          val buf = List.newBuilder[UiMessage]
+          var i = a
+          while i < b do
+            val len = (ends(i) - starts(i)).toInt
+            if len <= 0 then throw new RuntimeException("empty element range")
+            val raw = new Array[Byte](len)
+            val bb = java.nio.ByteBuffer.wrap(raw)
+            var pos = starts(i)
+            while bb.hasRemaining do
+              val n = ch.read(bb, pos)
+              if n < 0 then throw new java.io.EOFException("unexpected EOF reading ui.json slice")
+              pos += n
+            decode[UiMessage](new String(raw, java.nio.charset.StandardCharsets.UTF_8)) match
+              case Right(msg) => buf += msg
+              case Left(err) => throw new RuntimeException(s"ui.json slice decode: ${err.getMessage}")
+            i += 1
+          buf.result()
+        finally ch.close()
+      }.toEither
+
+  private def sidecarWindowAccess(
+    sessionId: String,
+    manifest: HistorySegments.Manifest
+  ): IO[Option[WindowAccess]] =
+    IO.blocking[Either[Throwable, Option[WindowAccess]]] {
+      val f = uiFile(sessionId)
+      if !os.exists(f) then
+        if hasQuarantinedUiFile(sessionId) then
+          Left(
+            SessionStore.HistoryReadUnconfirmedException(
+              sessionId,
+              "ui.json missing with quarantined corrupt evidence"
+            )
+          )
+        else Right(Some(WindowAccess(0, (_, _) => Right(Nil))))
+      else
+        val nioPath = f.toNIO
+        val idxPath = uiIdxFile(sessionId).toNIO
+        UiSidecar.rangesFor(nioPath, idxPath) match
+          case None => Right(None)
+          case Some((starts, ends, count)) =>
+            val clean =
+              if count <= 0 then true
+              else
+                decodeUiElementAt(nioPath, starts, ends, 0) match
+                  case None => false
+                  case Some(first) =>
+                    manifest.windowHeadKey match
+                      case Some(k) => HistorySegments.messageKey(first) == k
+                      case None => manifest.archivedCount == 0
+            if !clean then Right(None)
+            else Right(Some(WindowAccess(count, (a, b) => readUiSliceFromRanges(nioPath, starts, ends, a, b))))
+    }.flatMap {
+      case Left(err) => IO.raiseError(err)
+      case Right(opt) => IO.pure(opt)
+    }
+
+  private def loadHistoryReadContext(sessionId: String): IO[HistoryReadContext] =
+    IO.blocking {
+      val (m, _) = HistorySegments.loadManifest(sessionsDir, sessionId)
+      val present = os.exists(HistorySegments.manifestFile(sessionsDir, sessionId)) || m.segments.nonEmpty
+      (m, present)
+    }.flatMap { case (manifest, present) =>
+      uiCacheState.get.flatMap { st =>
+        st.getVec(sessionId) match
+          case Some(vec) =>
+            reconcileCacheWindow(sessionId, manifest, vec).map { case (m2, access) =>
+              HistoryReadContext(m2, access, present)
+            }
+          case None =>
+            if st.isUnconfirmedCorrupt(sessionId) then
+              IO.raiseError(
+                SessionStore.HistoryReadUnconfirmedException(
+                  sessionId,
+                  "corrupt ui.json quarantined without shadow recovery"
+                )
+              )
+            else
+              sidecarWindowAccess(sessionId, manifest).flatMap {
+                case Some(access) => IO.pure(HistoryReadContext(manifest, access, present))
+                case None =>
+                  loadHistoryMessagesStrict(sessionId).flatMap { wins =>
+                    IO.blocking {
+                      val (m2, _) = HistorySegments.loadManifest(sessionsDir, sessionId)
+                      val present2 =
+                        os.exists(HistorySegments.manifestFile(sessionsDir, sessionId)) || m2.segments.nonEmpty
+                      (m2, present2)
+                    }.map { case (m2, present2) =>
+                      val winVec = wins.toVector
+                      HistoryReadContext(
+                        m2,
+                        WindowAccess(winVec.size, (a, b) => Right(winVec.slice(a, b).toList)),
+                        present2
+                      )
+                    }
+                  }
+              }
+      }
+    }
+
+  private def archiveRead(
+    sessionId: String,
+    manifest: HistorySegments.Manifest,
+    from: Int,
+    to: Int
+  ): IO[List[UiMessage]] =
+    if to <= from then IO.pure(Nil)
+    else
+      IO.blocking(HistorySegments.readArchiveRange(sessionsDir, sessionId, manifest, from, to)).flatMap {
+        case Right(msgs) => IO.pure(msgs)
+        case Left(err) => IO.raiseError(new RuntimeException(s"history archive read failed: $err"))
+      }
+
+  private def windowSlice(access: WindowAccess, from: Int, to: Int): IO[List[UiMessage]] =
+    if to <= from then IO.pure(Nil)
+    else access.slice(from, to).fold(IO.raiseError, IO.pure)
+
+  private def historyMetaOf(ctx: HistoryReadContext, degraded: Boolean): SessionStore.HistoryMeta =
+    val windowLen = ctx.access.len
+    val archived = ctx.manifest.archivedCount
+    val total = archived + windowLen
+    val lostUnknown =
+      if !ctx.hasManifestFile then windowLen >= SessionStore.MaxStoredUiMessages else ctx.manifest.lostUnknown
+    val lostBefore = if lostUnknown then None else Some(math.max(0L, ctx.manifest.lostCount).toInt)
+    SessionStore.HistoryMeta(total, archived, lostBefore, lostUnknown, ctx.manifest.windowBaseOrdinal, degraded)
+
+  def getHistoryPageWithMeta(
+    sessionId: String,
+    limit: Int,
+    beforeIndex: Option[Int],
+    maxBytes: Option[Int] = None
+  ): IO[SessionStore.HistoryPageResult] =
+    val safeLimit = Math.max(0, limit)
+    if sessionId.startsWith(nebflow.core.executor.ExternalSessionRunner.SessionPrefix) then
+      loadHistoryMessagesStrict(sessionId).map { all =>
+        val total = all.size
+        val (rawFrom, rawTo) = beforeIndex match
+          case None => (math.max(0, total - safeLimit), total)
+          case Some(before) =>
+            val clamped = math.max(0, math.min(before, total))
+            (math.max(0, clamped - safeLimit), clamped)
+        val (trimmed, _, finalOffset, finalHasMore) =
+          trimHistoryPageByBytes(all.slice(rawFrom, rawTo), rawFrom, total, rawFrom > 0, maxBytes)
+        SessionStore.HistoryPageResult(
+          trimmed,
+          total,
+          finalOffset,
+          finalHasMore,
+          archivedCount = 0,
+          lostBefore = Some(0),
+          lostBeforeUnknown = false,
+          windowBaseOrdinal = 0,
+          archiveDegraded = false
+        )
+      }
+    else
+      isArchiveDegraded(sessionId).flatMap { degraded =>
+        loadHistoryReadContext(sessionId).flatMap { ctx =>
+          val meta = historyMetaOf(ctx, degraded)
+          val total = meta.total
+          val archivedCount = ctx.manifest.archivedCount
+          val (rawFrom, rawTo) = beforeIndex match
+            case None => (math.max(0, total - safeLimit), total)
+            case Some(before) =>
+              val clamped = math.max(0, Math.min(before, total))
+              (math.max(0, clamped - safeLimit), clamped)
+          val rawHasMore = rawFrom > 0
+          val archiveTo = Math.min(rawTo, archivedCount)
+          val winGlobalFrom = math.max(rawFrom, archivedCount)
+          val winLocalFrom = winGlobalFrom - archivedCount
+          val winLocalTo = Math.max(winLocalFrom, rawTo - archivedCount)
+          (for
+            archivePart <- archiveRead(sessionId, ctx.manifest, rawFrom, archiveTo)
+            windowPart <- windowSlice(ctx.access, winLocalFrom, winLocalTo)
+            combined = archivePart ++ windowPart
+            (trimmed, _, finalOffset, finalHasMore) =
+              trimHistoryPageByBytes(combined, rawFrom, total, rawHasMore, maxBytes)
+          yield SessionStore.HistoryPageResult(
+            trimmed,
+            total,
+            finalOffset,
+            finalHasMore,
+            archivedCount,
+            meta.lostBefore,
+            meta.lostBeforeUnknown,
+            meta.windowBaseOrdinal,
+            degraded
+          )).flatTap { r =>
+            if beforeIndex.isEmpty && r.total > 0 then uiCacheState.update(_.ensureRevision(sessionId))
+            else IO.unit
+          }
+        }
+      }
+
   /**
-   * Single-read history page: loads UI messages once and computes slice in memory.
-   * For uncached initial loads (`beforeIndex = None`), uses fast byte-level tail
-   * scanning so large `.ui.json` files do not decode older messages.
-   * Returns (messages, total, offset, hasMore).
-   * - beforeIndex = None: return the latest `limit` messages (for initial load / session switch).
-   * - beforeIndex = Some(n): return up to `limit` messages before index n (for scroll-up pagination).
+   * Single-read history page in **global ordinals** (archive + active window):
+   * - beforeIndex = None: latest `limit` messages (initial load / session switch);
+   * - beforeIndex = Some(n): up to `limit` messages before global ordinal n;
+   *   a page crossing `archivedCount` stitches the archive tail + window head.
+   * Returns (messages, total, offset, hasMore) where total = archivedCount + windowLen.
    */
   def getHistoryPage(
     sessionId: String,
@@ -3133,60 +4978,106 @@ class SessionStore(
     beforeIndex: Option[Int],
     maxBytes: Option[Int] = None
   ): IO[(List[UiMessage], Int, Int, Boolean)] =
-    if !sessionId.startsWith(nebflow.core.executor.ExternalSessionRunner.SessionPrefix) then
-      uiCacheState
-        .modify { st =>
-          val touched = st.touch(sessionId)
-          (touched, touched.getVec(sessionId))
-        }
-        .flatMap {
-          case Some(vec) =>
-            val total = vec.size
-            val safeLimit = Math.max(0, limit)
-            val (rawOffset, rawSlice, rawHasMore) = beforeIndex match
-              case None =>
-                val offset = Math.max(0, total - safeLimit)
-                (offset, vec.slice(offset, total).toList, offset > 0)
-              case Some(before) =>
-                val clampedBefore = Math.max(0, Math.min(before, total))
-                val offset = Math.max(0, clampedBefore - safeLimit)
-                val actualLimit = Math.min(safeLimit, clampedBefore)
-                (offset, vec.slice(offset, offset + actualLimit).toList, offset > 0)
-            IO.pure(trimHistoryPageByBytes(rawSlice, rawOffset, total, rawHasMore, maxBytes))
-          case None =>
-            loadUiPageFromSidecar(sessionId, Math.max(0, limit), beforeIndex, maxBytes)
-        }
-    else
+    getHistoryPageWithMeta(sessionId, limit, beforeIndex, maxBytes)
+      .map(r => (r.messages, r.total, r.offset, r.hasMore))
+
+  /** Forward global-ordinal range reader (REST `/sessions/<id>/history`). */
+  def getHistoryRangeWithMeta(
+    sessionId: String,
+    offset: Int,
+    limit: Int
+  ): IO[(List[UiMessage], SessionStore.HistoryMeta)] =
+    val start0 = math.max(0, offset)
+    if sessionId.startsWith(nebflow.core.executor.ExternalSessionRunner.SessionPrefix) then
       loadHistoryMessagesStrict(sessionId).map { all =>
         val total = all.size
-        val safeLimit = Math.max(0, limit)
-        val (rawOffset, rawSlice, rawHasMore) = beforeIndex match
-          case None =>
-            val offset = Math.max(0, total - safeLimit)
-            (offset, all.slice(offset, total), offset > 0)
-          case Some(before) =>
-            val clampedBefore = Math.max(0, Math.min(before, total))
-            val offset = Math.max(0, clampedBefore - safeLimit)
-            val actualLimit = Math.min(safeLimit, clampedBefore)
-            (offset, all.slice(offset, offset + actualLimit), offset > 0)
-        trimHistoryPageByBytes(rawSlice, rawOffset, total, rawHasMore, maxBytes)
+        val start = math.min(start0, total)
+        val end = if limit <= 0 then total else math.min(total, start + limit)
+        (
+          all.slice(start, end),
+          SessionStore.HistoryMeta(total, 0, Some(0), false, 0, false)
+        )
+      }
+    else
+      isArchiveDegraded(sessionId).flatMap { degraded =>
+        loadHistoryReadContext(sessionId).flatMap { ctx =>
+          val meta = historyMetaOf(ctx, degraded)
+          val total = meta.total
+          val start = math.min(start0, total)
+          val end = if limit <= 0 then total else math.min(total, start + limit)
+          val archived = ctx.manifest.archivedCount
+          val archiveTo = math.min(end, archived)
+          val winGlobalFrom = math.max(start, archived)
+          val winLocalFrom = winGlobalFrom - archived
+          val winLocalTo = Math.max(winLocalFrom, end - archived)
+          for
+            archivePart <- archiveRead(sessionId, ctx.manifest, start, archiveTo)
+            windowPart <- windowSlice(ctx.access, winLocalFrom, winLocalTo)
+          yield (archivePart ++ windowPart, meta)
+        }
       }
 
   /**
    * Locate the 0-based UI message index matching an anchor (ts / role / textPrefix)
    * so search-hit jumps can fetch a single context page instead of serial 40-page walks.
+   *
+   * 文本匹配口径（聊天检索统一批0 止血，2026-12-11）：`textPrefix` 与正文**双侧
+   * 归一化**后比对（[[normalizeForMatch]]），绝不原样 `contains`。
+   *
+   * 为什么必须归一化：`textPrefix` 的唯一生产源是索引命中的 snippet，而 snippet 由
+   * [[nebflow.core.RecallEngine]] 的 `trim` 压平空白后截断产出（`\s+` → 单空格）。
+   * 正文只要在前 80 字里有换行/缩进，压平串就**不**是正文的子串 ⇒ 原样
+   * `contains` 恒假 ⇒ 定位返回 None ⇒ 前端弹「未能在会话中定位该消息」。这正是
+   * 作者报障「搜到了点进去说没找到」的根因（首屏 50 条内的命中走 DOM 归一化比对
+   * 能过，更早的多行消息必挂——所以症状看起来像「有的能跳有的不能」）。
+   *
+   * 归一化规则见 [[normalizeForMatch]]（与前端 `chatSearch.js#stripForMatch`
+   * 同口径）：空白、标点、大小写全部不计入比对。
    */
+  /**
+   * Active window + manifest with crash-recovery reconciliation applied (drops a
+   * window prefix that is already archived). Used by locate* so global ordinals
+   * never double-count a pending crash overlap.
+   */
+  private def loadReconciledWindowAndManifest(
+    sessionId: String
+  ): IO[(List[UiMessage], HistorySegments.Manifest)] =
+    loadHistoryMessagesStrict(sessionId).flatMap { all =>
+      IO.blocking {
+        val (loaded, _) = HistorySegments.loadManifest(sessionsDir, sessionId)
+        val (kept, updated, dropped) = HistorySegments.reconcileWindow(sessionsDir, sessionId, loaded, all)
+        if updated != loaded then
+          try HistorySegments.writeManifest(sessionsDir, sessionId, updated)
+          catch
+            case e: Throwable =>
+              logger.warnSync(s"history archive manifest update failed for $sessionId: ${e.getMessage}")
+        if dropped > 0 then
+          logger.warnSync(s"history archive recovery: dropped $dropped already-archived prefix row(s) for $sessionId")
+        (kept, updated, dropped)
+      }.flatMap { case (kept, updated, dropped) =>
+        (if dropped > 0 then
+           uiCacheState.get.flatMap { st =>
+             if st.getVec(sessionId).isDefined then updateUiCache(sessionId, kept, dirty = st.dirty.contains(sessionId))
+             else IO.unit
+           }
+         else IO.unit).as((kept, updated))
+      }
+    }
+
   def locateUiMessageIndex(
     sessionId: String,
     ts: Option[Long],
     role: Option[String],
     textPrefix: Option[String]
   ): IO[Option[(Int, Int)]] =
-    val normPrefix = textPrefix.map(_.trim.take(80)).filter(_.nonEmpty)
+    val normPrefix = textPrefix.map(SessionStore.normalizeForMatch).filter(_.nonEmpty).map(_.take(80))
     def msgMatches(m: UiMessage, requireTs: Boolean): Boolean =
       val (mRole, mText, mTs) = m match
-        case u: UiMessage.User => ("user", u.text, u.timestamp)
-        case a: UiMessage.Ai => ("ai", a.text, a.timestamp)
+        case u: UiMessage.User =>
+          // 索引片把注入行的附件名并进正文（ChatSearchAdapter 同源）——定位面同口径。
+          val attNames = u.attachments.flatMap(a => a.hcursor.get[String]("name").toOption).mkString(" ")
+          ("user", s"${u.text} $attNames", u.timestamp)
+        case a: UiMessage.Ai => ("ai", s"${a.text} ${a.thinking.getOrElse("")}", a.timestamp)
         case s: UiMessage.System => ("system", s.content, 0L)
         case t: UiMessage.Tool => ("tool", s"${t.label} ${t.summary} ${t.content}", 0L)
         case ag: UiMessage.Agent => ("agent", ag.text, ag.timestamp)
@@ -3197,30 +5088,100 @@ class SessionStore(
           ("mcpCard", s"${card.toolName} ${card.resultSummary.getOrElse("")}", card.createdAtMs)
       val roleOk = role.forall(r => r == mRole || (r == "assistant" && mRole == "ai"))
       val tsOk = !requireTs || ts.exists(t => t > 0L && mTs == t)
-      val textOk = normPrefix.forall(p => mText.contains(p))
+      val textOk = normPrefix.forall(p => SessionStore.normalizeForMatch(mText).contains(p))
       roleOk && tsOk && textOk
 
-    loadHistoryMessagesStrict(sessionId)
-      .map { all =>
-        val total = all.size
-        val idxByTs =
-          if ts.exists(_ > 0L) then
-            val i = all.lastIndexWhere(m => msgMatches(m, requireTs = true))
-            if i >= 0 then Some(i) else None
-          else None
-        val idx = idxByTs.orElse {
-          if normPrefix.isDefined then
-            val i = all.lastIndexWhere(m => msgMatches(m, requireTs = false))
-            if i >= 0 then Some(i) else None
-          else None
+    (for
+      (all, manifest) <- loadReconciledWindowAndManifest(sessionId)
+      result <- IO.blocking {
+        val archivedCount = manifest.archivedCount
+        val total = archivedCount + all.size
+        var idxByTs: Option[Int] = None
+        var idxByPrefix: Option[Int] = None
+        def consider(globalIdx: Int, msg: UiMessage): Unit =
+          if ts.exists(_ > 0L) && msgMatches(msg, requireTs = true) then idxByTs = Some(globalIdx)
+          if normPrefix.isDefined && msgMatches(msg, requireTs = false) then idxByPrefix = Some(globalIdx)
+        if manifest.segments.nonEmpty then
+          HistorySegments.foreachArchivedMessage(sessionsDir, sessionId, manifest)(consider)
+        var i = 0
+        all.foreach { m =>
+          consider(archivedCount + i, m)
+          i += 1
         }
-        idx.map(i => (i, total))
+        idxByTs.orElse(idxByPrefix).map(idx => (idx, total))
       }
-      .handleErrorWith(_ => IO.pure(None))
+    yield result).handleErrorWith(_ => IO.pure(None))
+
+  /**
+   * 以消息身份 `mid` 定位（聊天检索统一批1，2026-12-12）。
+   *
+   * 与 [[locateUiMessageIndex]] 的分工：那条腿以「压平文本前缀」为锚（批0 的兼容面，
+   * 索引 snippet 的产物）；本腿以 [[nebflow.shared.ChatMessageIdentity]] 为锚——
+   * `mid` 是**可从同一真源两侧独立算出**的身份，不再需要「截 80 字 + 归一化包含」。
+   *
+   * 三段匹配（从严到宽，命中即返回）：
+   *   1. `mid` 完全相等（两侧 ts 同源）；
+   *   2. 角色 + 正文指纹相等、且 |Δts| ≤ [[MidTsToleranceMs]] 里Δts 最小者
+   *      （LLM 侧与 UI 侧取时差 1~5ms 的实测场景）；
+   *   3. 无。
+   *
+   * 返回 `(index, total, canonicalMid)`：`canonicalMid` 是**回放面这一行自己**的
+   * `mid`（可能因降级段而与入参不同），前端据此在 `data-mid` 上直查高亮——这正是
+   * 「入参 mid 与 DOM 逐字节不同（ts 差几毫秒）仍要定位并高亮」的实现方式。
+   */
+  def locateUiMessageIndexByMid(sessionId: String, mid: String): IO[Option[(Int, Int, String)]] =
+    ChatMessageIdentity.split(mid) match
+      case None => IO.pure(None)
+      case Some((targetTs, targetRole, targetFp)) =>
+        (for
+          (all, manifest) <- loadReconciledWindowAndManifest(sessionId)
+          result <- IO.blocking {
+            val archivedCount = manifest.archivedCount
+            val total = archivedCount + all.size
+            var exact = -1
+            var exactMsg: Option[UiMessage] = None
+            var best = -1
+            var bestMsg: Option[UiMessage] = None
+            var bestDelta = Long.MaxValue
+            def consider(globalIdx: Int, m: UiMessage): Unit =
+              ChatMessageIdentity.partsOf(m).foreach { case (mTs, mRole, mText) =>
+                if mRole == targetRole && ChatMessageIdentity.fingerprint(mText) == targetFp then
+                  if mTs == targetTs then
+                    if exact < 0 then
+                      exact = globalIdx
+                      exactMsg = Some(m)
+                  else
+                    val delta = math.abs(mTs - targetTs)
+                    if delta <= SessionStore.MidTsToleranceMs && delta < bestDelta then
+                      best = globalIdx
+                      bestMsg = Some(m)
+                      bestDelta = delta
+              }
+            if manifest.segments.nonEmpty then
+              HistorySegments.foreachArchivedMessage(sessionsDir, sessionId, manifest)(consider)
+            var i = 0
+            all.foreach { m =>
+              consider(archivedCount + i, m)
+              i += 1
+            }
+            val picked =
+              if exact >= 0 then exactMsg
+              else if best >= 0 then bestMsg
+              else None
+            picked.flatMap(msg =>
+              ChatMessageIdentity.midOf(msg).map(canonical => (if exact >= 0 then exact else best, total, canonical))
+            )
+          }
+        yield result).handleErrorWith(_ => IO.pure(None))
 
   /**
    * Look up a full `fileChanges` payload from disk/cache `.ui.json` for on-demand
    * diff loading (WS frames strip `diffText` by default).
+   *
+   * 台账 #5496: rows stored after offload carry only the lightweight summary and
+   * `fcRef`; the full payload is read back from `sessions/<sid>.fc/<key>.json`.
+   * Legacy rows with inline heavy fields return that inline payload directly —
+   * both shapes resolve to the same full `fileChanges` JSON.
    */
   def findFileChanges(
     sessionId: String,
@@ -3228,18 +5189,35 @@ class SessionStore(
     generatedAt: Option[Long] = None,
     timestamp: Option[Long] = None
   ): IO[Option[io.circe.Json]] =
-    loadHistoryMessages(sessionId).map { all =>
+    loadHistoryMessages(sessionId).flatMap { all =>
       val candidates = all.reverseIterator.collect {
-        case u: UiMessage.User if u.fileChanges.isDefined => (u.timestamp, u.fileChanges.get)
+        case u: UiMessage.User if u.fileChanges.isDefined || u.fcRef.isDefined => u
       }.toList
-      candidates
-        .find { case (ts, fc) =>
-          val tsOk = timestamp.forall(_ == ts)
-          val nodeOk = nodeId.forall(nid => fc.hcursor.get[String]("nodeId").toOption.contains(nid))
-          val genOk = generatedAt.forall(ga => fc.hcursor.get[Long]("generatedAt").toOption.contains(ga))
-          tsOk && nodeOk && genOk
-        }
-        .map(_._2)
+      def matches(u: UiMessage.User): Boolean =
+        val tsOk = timestamp.forall(_ == u.timestamp)
+        val nodeOk =
+          nodeId.forall(nid => u.fileChanges.exists(fc => fc.hcursor.get[String]("nodeId").toOption.contains(nid)))
+        val genOk = generatedAt.forall(ga =>
+          u.fileChanges.exists(fc => fc.hcursor.get[Long]("generatedAt").toOption.contains(ga))
+        )
+        tsOk && nodeOk && genOk
+      candidates.find(matches) match
+        case None => IO.pure(None)
+        case Some(u) =>
+          u.fcRef match
+            case None => IO.pure(u.fileChanges)
+            case Some(ref) =>
+              FileChangesOffload.refKey(ref) match
+                case None =>
+                  logger.warn(s"fileChanges sidecar ref malformed: session=$sessionId").as(None)
+                case Some(key) =>
+                  FileChangesOffload.readSidecar(sessionsDir, sessionId, key).flatMap {
+                    case some @ Some(_) => IO.pure(some)
+                    case None =>
+                      logger
+                        .warn(s"fileChanges sidecar unavailable: session=$sessionId key=$key")
+                        .as(None)
+                  }
     }
 
   /** Delete UI messages file when session is deleted. Already called from deleteSession. */
@@ -3250,7 +5228,14 @@ class SessionStore(
         if os.exists(f) then os.remove(f)
         val idx = uiIdxFile(sessionId)
         if os.exists(idx) then os.remove(idx)
-      } *> uiCacheState.modify(st => (st.removeAll(sessionId), ())) *> pendingUiShadow.update(
+        // 裁定 ⑥：分段历史归档目录随会话一并删除（含清空历史/硬删/软删 TTL 清理）。
+        val hist = HistorySegments.historyDir(sessionsDir, sessionId)
+        if os.exists(hist) then os.remove.all(hist)
+        // 台账 #5496：旁路 sidecar 目录随会话一并删除（含清空历史/硬删/软删 TTL 清理）。
+        FileChangesOffload.deleteSidecars(sessionsDir, sessionId)
+      } *> clearArchiveDegraded(sessionId) *> uiCacheState.modify(st =>
+        (st.removeAll(sessionId), ())
+      ) *> pendingUiShadow.update(
         _ - sessionId
       )).uncancelable
     })

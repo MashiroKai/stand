@@ -17,7 +17,7 @@ import nebflow.core.jev.{CatalogEntry, JevAllocation, JevFallbackKind, PluginAll
 import nebflow.core.node.NodeRunner
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
-import nebflow.core.{FileChangeTracker, RateLimiter}
+import nebflow.core.{FileChangeTracker, LlmLogWriter, RateLimiter}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{
   ExecutionAdmission,
@@ -51,27 +51,35 @@ class DelegatePluginAllocationSpec extends CatsEffectSuite:
   private val tempRoot: os.Path = os.pwd / "target" / "test-delegate-plugin-alloc"
   private val originalRoot = PathUtil.dataRoot
 
+  // 全量红分诊第 3 组：`LlmLogWriter` 的 enabled 是进程级开关，别的 suite 打开后
+  // 未复位；其后台 sse/objects 写者按**当前** dataRoot 落盘 ⇒ 会在本 suite 换根后
+  // 写进 tempRoot/logs/router/objects，与 beforeEach 的清理竞态
+  // （Windows 报 DirectoryNotEmptyException）。修根因：本 suite 显式关掉写入开关、
+  // 清理前先 flushSync 排空残留队列/在飞写入，再删——删除统一走仓内 Windows 安全
+  // 清理单源 `SpecCleanup.removeTree`（放句柄 + 清只读 + 有界重试），不再自持一份副本。
   PathUtil.setDataRoot(tempRoot)
-  os.remove.all(tempRoot)
+  LlmLogWriter.setEnabled(false)
+  LlmLogWriter.flushSync()
+  nebflow.testsupport.SpecCleanup.removeTree(tempRoot)
   os.makeDir.all(tempRoot)
 
   override def afterAll(): Unit =
     PathUtil.setDataRoot(originalRoot)
 
   override def beforeEach(context: munit.BeforeEach): Unit =
-    os.remove.all(tempRoot / "plugins")
-    os.remove.all(tempRoot / "delegates")
-    os.remove.all(tempRoot / "chains")
-    os.remove.all(tempRoot / "logs")
-    os.remove.all(tempRoot / "general")
-    os.remove.all(tempRoot / "workspaces")
+    LlmLogWriter.setEnabled(false)
+    LlmLogWriter.flushSync()
+    nebflow.testsupport.SpecCleanup.removeTree(tempRoot / "plugins")
+    nebflow.testsupport.SpecCleanup.removeTree(tempRoot / "delegates")
+    nebflow.testsupport.SpecCleanup.removeTree(tempRoot / "chains")
+    nebflow.testsupport.SpecCleanup.removeTree(tempRoot / "logs")
+    nebflow.testsupport.SpecCleanup.removeTree(tempRoot / "general")
+    nebflow.testsupport.SpecCleanup.removeTree(tempRoot / "workspaces")
     os.write.over(tempRoot / nebflow.shared.Branding.configFileName, "{}", createFolders = true)
     PluginAllocator.clear()
-    nebflow.core.project.DelegateFlowHosts.clear
 
   override def afterEach(context: munit.AfterEach): Unit =
     PluginAllocator.clear()
-    nebflow.core.project.DelegateFlowHosts.clear
 
   // ── 插件夹具（skills-only 单包；$schema canonical 必填） ──────────────
 

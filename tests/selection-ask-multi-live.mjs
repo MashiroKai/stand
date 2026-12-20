@@ -5,14 +5,18 @@
 // 2026-11-21 17:24 逐字（「图标和对话框就完全使用canvas的ask。回答完要生成可以点击的词条。
 // 图标的位置……气泡框的旁边居中」）+ 2026-11-18 08:58「多选 进行ask 然后生成解释文字」。
 //
-// 判据：
+// 判据（按现契约更正；2026-12-08 `8aae5d4fb` overlay 悬浮定位 + 2026-12-09 `f9e7df7cb` direct-explain）：
 //   M1 跨两条气泡连续选区 ⇒ `.selection-ask-btn` 出场（G1）；
-//   M2 按钮纵向居中于覆盖段（|btnCenter − spanMid| ≤ 6px，G6）；
-//   M3 点击 ⇒ 共用件 Ask 对话框 `.ask-dock.selection-dock` 在场；
-//   M4 投递的 ask 帧 question 含 `<selection count="N">` 与 ≥2 条 `<quote n="i" from=…>`（G3 合并分段）；
+//   M2 按钮按 overlay 悬浮契约定位于安全区（`data-ask-pos` = overlay-above|below|inside，
+//      夹紧在会话列内；不再要求旧 G6「纵向居中」口径，非重叠矩阵另由
+//      tests/selection-ask-side-matrix.mjs 覆盖）；
+//   M3 点击 ⇒ 直接触发解释（不再打开 `.ask-dock.selection-dock` 提问对话框；
+//      `selectionAsk.js:788-845` directExplainSelection）；
+//   M4 投递的 selectionExplain 帧 question 含 `<selection count="N">` 与 ≥2 条 `<quote n="i" from=…>`（G3 合并分段）；
 //   M5 无输入框上方合并预览条（`.ask-merge-strip` 数 = 0；作者原话未要求）；
-//   M6 回答落地 + 词条钩子已执行（ai 答复气泡带 `data-nf-term-linkified="1"`，askTermLinks 接线）；
-//   M7 选区菜单零出场（复制/引用退役延续）。
+//   M6 解释卡落地 + 气泡内可点击词条 chip 已生成（`.selection-explain-chip`）；
+//   M7 选区菜单零出场（复制/引用退役延续）；
+//   M8（手机）真触摸长按选词 ⇒ `.selection-ask-btn` 出场（前置：手机层已导航到会话聊天面）。
 //
 // 运行（worktree 根）：node tests/selection-ask-multi-live.mjs
 import { spawn, spawnSync } from 'node:child_process';
@@ -181,6 +185,19 @@ try {
   });
   const token = JSON.parse(readFileSync(`${root}/auth.json`, 'utf8'));
   const base = `http://127.0.0.1:${port}`;
+  // Fast-readiness gateway binds the port while warming (phase="warming", other routes 503).
+  for (let i = 0; i < 180; i++) {
+    if (gateway.exitCode !== null) throw Error(`gateway exited ${gateway.exitCode}: ${log.slice(-1600)}`);
+    try {
+      const h = await fetch(`${base}/api/health`);
+      if (h.ok) {
+        const j = await h.json();
+        if (j && j.phase === 'ready') break;
+      }
+    } catch {}
+    if (i === 179) throw Error(`gateway ready timeout: ${log.slice(-1600)}`);
+    await new Promise(r => setTimeout(r, 500));
+  }
   const created = await fetch(`${base}/api/sessions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ name: 'multi fixture' }) });
   if (!created.ok) throw Error(`session create ${created.status}`);
   browser = await chromium.launch({ headless: true });
@@ -210,6 +227,14 @@ try {
     await establishSession(base, token, page, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__socket?.readyState === 1, null, { timeout: 30000 });
     await page.waitForFunction(() => window.__frames.some(f => f.type === 'sessionList' && f.activeId), null, { timeout: 30000 });
+    // 手机层默认停在「消息」根页（未登录态会遮住 #chat）⇒ 先把手机层导航到会话聊天面，
+    // 让 fixture 气泡真实可见、可点（否则选区造在隐藏 DOM 里，点击被静默吞掉）。
+    if (mobile) {
+      await page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 20000 });
+      await page.evaluate(async () => { const m = await import('/js/mobile/navController.js'); m.navigateTo('chat'); });
+      await page.waitForFunction(() => window.__nfMobileNav?.top === 'chat' && Array.isArray(window.__nfMobileNav.stack) && window.__nfMobileNav.stack.includes('chat'), null, { timeout: 15000 });
+      await page.waitForFunction(() => { const cr = document.getElementById('chat')?.getBoundingClientRect(); return !!cr && cr.width > 0 && cr.height > 0 && cr.top < window.innerHeight && cr.bottom > 0; }, null, { timeout: 10000 });
+    }
     const activeId = await page.evaluate(() => window.__frames.find(f => f.type === 'sessionList' && f.activeId).activeId);
     const warm = await fetch(`${base}/api/sessions/${activeId}/turn`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ content: 'fixture warmup', timeoutSec: 30 }) });
     console.log(`[${label}] warmup status=${warm.status} hits=${hits}`);
@@ -222,7 +247,7 @@ try {
       const chat = await import('/js/chat.js');
       chat.renderUserBubble('first user line for multi select', [], Date.now(), { msgId: 'multi-fixture-user' });
       const persist = await import('/js/persistence.js');
-      persist.restoreFromBackendHistory([{ type: 'ai', text: '<report>second ai line for multi select</report>', isRoot: true }], { scrollToBottom: false, busyTail: false });
+      persist.restoreFromBackendHistory([{ type: 'ai', text: 'second ai line for multi select' }], { scrollToBottom: false, busyTail: false });
     });
     await page.waitForTimeout(400);
     const aiId = await page.evaluate(() => [...document.querySelectorAll('#chat .row.ai')].find(row => row.textContent.includes('second ai line for multi select'))?.dataset.msgId || null);
@@ -235,8 +260,11 @@ try {
     try { await page.waitForFunction(() => { const b = document.querySelector('.selection-ask-btn'); return !!b && !b.hidden; }, null, { timeout: 4000 }); } catch {}
     const pre = await page.evaluate(`(${PROBE.toString()})()`);
     await page.screenshot({ path: `${artifacts}/${label}-multi-onSelect.png` });
-    await page.locator('.selection-ask-btn').click({ timeout: 4000 }).catch(() => {});
-    try { await page.locator('.ask-dock.selection-dock').waitFor({ timeout: 4000 }); } catch {}
+    const clickSelErr = await page.locator('.selection-ask-btn').click({ timeout: 4000 }).then(() => null, (e) => String(e).slice(0, 160));
+    if (clickSelErr) console.log(`[${label}] selection-ask-btn click: ${clickSelErr}`);
+    // 现契约（f9e7df7cb）：点击直接走 directExplainSelection → 发 selectionExplain 帧 + 弹解释卡，
+    // 不再打开提问对话框；这里等 selectionExplain 帧/解释卡，而不是旧 `.ask-dock.selection-dock`。
+    try { await page.waitForFunction((a) => { const c = document.querySelector('.document-term-card'); return !!c && c.style.display !== 'none' && String(c.textContent || '').includes(a); }, ANSWER, { timeout: 12000 }); } catch {}
     // M6'（point 3 契约）：原始气泡里的选中文字 = 绿色下划线词条 chip（不在面板里）；
     // 点击 chip ⇒ canvas 词条同族弹窗 .selection-explain-tip 展示解释（小模型返回的 ANSWER）。
     let answerText = null, chipCount = 0, expanded = false;
@@ -264,12 +292,14 @@ try {
     const line = {
       viewport: label, sel: sel.ok, pre,
       M1_btnVisibleAcrossBubbles: !!pre.visible,
-      // M2 = 居中（中点在列内 ⇒ |偏差| ≤ 6px）或 夹紧（中点在列外 ⇒ 按钮仍在列内）。
-      M2_centered: pre.overlap === false && pre.btnInCol === true,
-      M2_mode: 'nonoverlap',
+      // M2'（2026-12-08 `8aae5d4fb` 现契约）：按钮悬浮于选区上方/下方/可视内（overlay-*），
+      // 夹紧在会话列安全区内；旧 G6「纵向居中」口径已退役。
+      M2_overlayInColumn: /^overlay-(above|below|inside)$/.test(String(pre.askPos || '')) && pre.btnInCol === true,
+      M2_mode: 'overlay',
       M2_askPos: pre.askPos,
       M2_centerDelta: pre.centerDelta,
-      M3_dialogOpen: dlgOpen,
+      // M3'（2026-12-09 `f9e7df7cb` 现契约）：点击直接解释，不再打开提问对话框。
+      M3_directExplainNoDialog: dlgOpen === false && expanded && (answerText || []).some(t => t.includes(ANSWER)) && chipCount >= 2,
       // 顺序 = DOM 顺序（本 fixture 的 ai 行在前），断言两条来源都在、编号连续、计数为 2。
       // 段数随视口的预热行布局变化（手机端选区跨更多行）⇒ 判「≥2 段合并 + 两侧来源都在」，不钉死 2。
       M4_questionIsMerged: /<selection count="([2-9]\d*)">/.test(q) && /<quote n="1" from="(user|ai)">/.test(q) && /<quote n="2" from="(user|ai)">/.test(q) && /from="user"/.test(q) && /from="ai"/.test(q),
@@ -330,7 +360,7 @@ try {
     await context.close();
   }
   writeFileSync(`${artifacts}/selection-ask-multi-live-report.json`, JSON.stringify({ repo, report, mockHits: hits }, null, 2));
-  const ok = report.every(l => l.M1_btnVisibleAcrossBubbles && l.M2_centered && l.M3_dialogOpen && l.M4_questionIsMerged && l.M5_noMergeStrip && l.M6_termHookRan && l.M6_answerShown && l.M7_menuZero
+  const ok = report.every(l => l.M1_btnVisibleAcrossBubbles && l.M2_overlayInColumn && l.M3_directExplainNoDialog && l.M4_questionIsMerged && l.M5_noMergeStrip && l.M6_termHookRan && l.M6_answerShown && l.M7_menuZero
     && (!l.viewport.startsWith('mobile') || (l.M8_touchLongPressSelects && l.M8_touchLongPressBtn)));
   console.log(`VERDICT=${ok ? 'PASS' : 'FAIL'} report=${artifacts}/selection-ask-multi-live-report.json`);
   if (!ok) process.exitCode = 1;

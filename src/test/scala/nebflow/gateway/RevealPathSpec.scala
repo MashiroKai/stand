@@ -75,6 +75,44 @@ class RevealPathSpec extends munit.FunSuite:
     }
   }
 
+  test("argv: 空格 / 中文路径逐字保留且用完整绝对路径（macOS open -R / Windows /select, + path）") {
+    val winFile = Path.of("C:\\a b\\中文 报告 (终版).md")
+    assertEquals(
+      RevealPath.argvWith("explorer.exe", RevealPath.Platform.Windows, winFile),
+      Some(List("explorer.exe", "/select,", winFile.toString))
+    )
+    // 末参数必须是完整路径而非 basename（同名文件不会定位错）。
+    val winArgv = RevealPath.argvWith("explorer.exe", RevealPath.Platform.Windows, winFile).get
+    assertEquals(winArgv.length, 3)
+    assert(winArgv(2).contains("a b") && winArgv(2).contains("中文 报告"))
+    val macFile = Path.of("/tmp/My Docs/中文 报告 (终版).md")
+    assertEquals(
+      RevealPath.argvWith("/usr/bin/open", RevealPath.Platform.MacOS, macFile),
+      Some(List("/usr/bin/open", "-R", macFile.toString))
+    )
+  }
+
+  test("resolvePath: 相对路径一律 not-absolute（绝不按引擎 cwd 解析同名文件）；绝对不存在 = not-found") {
+    RevealPath.resolvePath("same-name.md").unsafeRunSync() match
+      case Left(r) =>
+        assertEquals(r.code, "not-absolute")
+        assertEquals(r.status.code, 400)
+      case Right(p) => fail(s"a relative path must not be revealable: $p")
+    RevealPath.resolvePath("src/main/resources/web/js/revealPath.js").unsafeRunSync() match
+      case Left(r) => assertEquals(r.code, "not-absolute")
+      case Right(p) => fail(s"a relative path must not be revealable: $p")
+    // Windows 盘符相对形态（C:foo）同样拒绝。
+    RevealPath.resolvePath("C:relative.md").unsafeRunSync() match
+      case Left(r) => assertEquals(r.code, "not-absolute")
+      case Right(p) => fail(s"a drive-relative path must not be revealable: $p")
+    val dir = Files.createTempDirectory("reveal-missing")
+    try
+      RevealPath.resolvePath(dir.resolve("gone.md").toString).unsafeRunSync() match
+        case Left(r) => assertEquals(r.code, "not-found")
+        case Right(p) => fail(s"a missing file must not be revealable: $p")
+    finally Files.deleteIfExists(dir)
+  }
+
   test("resolvePath: 目录 / 不存在的文件 / 空路径一律结构化拒绝，绝不执行") {
     val dir = Files.createTempDirectory("reveal-spec-dir")
     try
@@ -127,6 +165,10 @@ class RevealPathSpec extends munit.FunSuite:
     val (statusGone, codeGone) = RevealPathRoutes.classifyPeerRevealError("not-found: no such file")
     assertEquals(codeGone, "not-found")
     assertEquals(statusGone.code, 404)
+
+    val (statusRel, codeRel) = RevealPathRoutes.classifyPeerRevealError("not-absolute: path must be absolute")
+    assertEquals(codeRel, "not-absolute")
+    assertEquals(statusRel.code, 400)
 
     val (statusMisc, codeMisc) = RevealPathRoutes.classifyPeerRevealError("p2p: connection reset (no relay client)")
     assertEquals(codeMisc, "peer-failed")

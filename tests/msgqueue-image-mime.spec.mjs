@@ -126,7 +126,7 @@ async function enqueueViaSend(page, text, atts) {
     if (!view) throw new Error('no view for ' + sid);
     state.busySessionIds.add(sid);          // 模拟「LLM 忙」= 入队前置条件
     view.isSending = false;
-    view.skillMode = null; view.compactMode = false; view.stream.askMode = false;
+    view.skillMode = null; view.compactMode = false;
     view.pendingAttachments = atts.map((a) => ({ ...a }));
     view.dom.input.value = text;
     input.send();

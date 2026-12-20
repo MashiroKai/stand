@@ -83,35 +83,42 @@ object LogtoSilentRelogin:
             "disconnect) — no device re-registration is sent; an explicit user login is required"
         ).as(None)
       else
-        for
-          stored <- DeviceCredential.load
-          refreshToken = stored.flatMap(_.logto).map(_.refreshToken)
-          // Embedded-default fallback: missing logto block resolves to the
-          // product's hosted auth service, so a refresh token minted via the
-          // default PKCE chain stays refreshable after restart (same resolution
-          // as the auth/start endpoint).
-          logto <- ms.neblinkConfig.map(_.effectiveLogto)
-          // ===== 案 b①（2026-09-20）：目标解析门 —— 与踢下线停摆门同款「I/O 之前」=====
-          //
-          // 本腿的 `register` 发生在 `persist`（护栏）**之前**（见下 `dispatchRefresh`
-          // 的注释与 2026-09-14 踢旧批 r2 的取证），所以「无目标 ⇒ 不注册」必须挡在
-          // **本函数入口**：目标缺席时连 token 轮换都不发起（零出站）。
-          // 目标缺席 = 隔离数据根 + 无显式/配置 URL + 无 `NEBFLOW_ALLOW_PROD_ENROLL=1`
-          // ⇒ `RestApiRoutes.neblinkServerUrl` 给 `None`（生产默认不得被继承）。
-          target <- serverUrlOf
-          out <- target match
-            case Some(serverUrl) =>
-              for
-                fresh <- startRefresh(refreshToken, logto.map(_.endpoint), logto.flatMap(_.pkceClientId))
-                out <- IO.defer(dispatchRefresh(fresh, ms, discovery, gatewayPort, serverUrl, serverUrlOf))
-              yield out
-            case None =>
-              warn(
-                "silent re-login degraded to login-required: this instance has no enrollment target " +
-                  "(isolated data root with no explicit server URL — the production default is not " +
-                  s"inherited; set ${EnrollGuard.AllowProdEnrollEnv}=1 to allow it explicitly)"
-              ).as(None)
-        yield out
+        // 设备身份冲突闸（#5401 ①，2026-12-19 批）：register 的最近前驱，必须在任何
+        // I/O（token 轮换 / register / persist）之前。复制身份或同机另一活实例持有
+        // 同一 deviceId ⇒ 抑制静默重登（零出站）；默认根恒放行。
+        ms.identity.flatMap(id => DeviceIdentityConflict.check("silent-relogin", id.deviceId)).flatMap {
+          case Some(reason) => warn(s"silent re-login suppressed: $reason").as(None)
+          case None =>
+            for
+              stored <- DeviceCredential.load
+              refreshToken = stored.flatMap(_.logto).map(_.refreshToken)
+              // Embedded-default fallback: missing logto block resolves to the
+              // product's hosted auth service, so a refresh token minted via the
+              // default PKCE chain stays refreshable after restart (same resolution
+              // as the auth/start endpoint).
+              logto <- ms.neblinkConfig.map(_.effectiveLogto)
+              // ===== 案 b①（2026-09-20）：目标解析门 —— 与踢下线停摆门同款「I/O 之前」=====
+              //
+              // 本腿的 `register` 发生在 `persist`（护栏）**之前**（见下 `dispatchRefresh`
+              // 的注释与 2026-09-14 踢旧批 r2 的取证），所以「无目标 ⇒ 不注册」必须挡在
+              // **本函数入口**：目标缺席时连 token 轮换都不发起（零出站）。
+              // 目标缺席 = 隔离数据根 + 无显式/配置 URL + 无 `NEBFLOW_ALLOW_PROD_ENROLL=1`
+              // ⇒ `RestApiRoutes.neblinkServerUrl` 给 `None`（生产默认不得被继承）。
+              target <- serverUrlOf
+              out <- target match
+                case Some(serverUrl) =>
+                  for
+                    fresh <- startRefresh(refreshToken, logto.map(_.endpoint), logto.flatMap(_.pkceClientId))
+                    out <- IO.defer(dispatchRefresh(fresh, ms, discovery, gatewayPort, serverUrl, serverUrlOf))
+                  yield out
+                case None =>
+                  warn(
+                    "silent re-login degraded to login-required: this instance has no enrollment target " +
+                      "(isolated data root with no explicit server URL — the production default is not " +
+                      s"inherited; set ${EnrollGuard.AllowProdEnrollEnv}=1 to allow it explicitly)"
+                  ).as(None)
+            yield out
+        }
     }
 
   /**
@@ -216,13 +223,13 @@ object LogtoSilentRelogin:
 
   /** Production transport — same policy as LogtoTransport.jdkSend. */
   private def log(message: String): IO[Unit] =
-    nebflow.shared.NebflowLogger.forName("nebflow.neblink.relogin").info(s"[logto-ac] $message")
+    nebflow.shared.NebflowLogger.forName("stand.neblink.relogin").info(s"[logto-ac] $message")
 
   /**
    * Failure-path logging — warn level so silent-relogin breakage surfaces in
    * instance logs instead of hiding among routine info lines.
    */
   private def warn(message: String): IO[Unit] =
-    nebflow.shared.NebflowLogger.forName("nebflow.neblink.relogin").warn(s"[logto-ac] $message")
+    nebflow.shared.NebflowLogger.forName("stand.neblink.relogin").warn(s"[logto-ac] $message")
 
 end LogtoSilentRelogin

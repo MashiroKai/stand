@@ -192,7 +192,7 @@ async function boot(page, { mobile = false, theme = 'light', scenario }) {
         const introText =
           '你好！我是你的默认智能体助手。我可以帮你：\n\n• **管理项目**：绑定工作区后，我可以理解代码库、执行命令与协助开发\n• **调度任务**：拆解复杂需求、协调后台智能体并行推进\n• **联网搜索**：实时检索资料、阅读网页与整理调研结论\n• **记住偏好**：逐步了解你的工作习惯与称呼方式\n\n在开始之前，先花几秒钟完成基础设置吧。';
         const messages = [
-          { type: 'ai', text: introText, timestamp: 1700000000001, isRoot: true },
+          { type: 'ai', text: introText, timestamp: 1700000000001 },
           {
             type: 'ai',
             text: `___BOT_ONBOARDING_PROFILE___${JSON.stringify({ botId: 'bot-default', botName: scenario.bot.name })}`,

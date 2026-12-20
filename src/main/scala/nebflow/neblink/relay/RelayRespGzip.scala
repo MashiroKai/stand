@@ -49,6 +49,11 @@ object RelayRespGzip:
    * 解压帽（契约 §4：16 MiB——exec 输出是本链路最大文本载荷，帽比 body_frame 宽），
    * 同时是发送端资格上限（超帽不压）与接收端拒收面（解压超帽=协议错）——两面同钳。
    * env `NEBLINK_RESP_GZIP_MAX_BYTES` 覆写，钳位 [64KiB, 64MiB]。
+   *
+   * P1-3（2026-12-16 大数据断链批）配合：压缩输出（Marker+base64）若仍超过 relay 应用
+   * 层分片阈值（[[RelayFragment.RawSliceBytes]] 48 KiB），由 `RelayFrameSender` 在
+   * 协商了 `neblink.relay.frag.v1` 时自动分片（`relay_response` 整帧 JSON 分片后
+   * 重组）；未协商时走整帧原路径。解压帽 16 MiB < 对端重组帽 32 MiB，安全。
    */
   val MaxBytes: Int =
     val raw = sys.env.get("NEBLINK_RESP_GZIP_MAX_BYTES").map(_.trim).filter(_.nonEmpty).flatMap(_.toIntOption)

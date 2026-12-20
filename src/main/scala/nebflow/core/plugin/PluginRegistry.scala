@@ -84,7 +84,7 @@ import scala.util.matching.Regex
  */
 object PluginRegistry:
 
-  private val logger = NebflowLogger.forName("nebflow.plugin")
+  private val logger = NebflowLogger.forName("stand.plugin")
 
   /** 插件根目录（rebrand/测试 setDataRoot 均生效）。 */
   private def pluginsDir: os.Path = PathUtil.dataRoot / "plugins"
@@ -149,6 +149,16 @@ object PluginRegistry:
   val CanonicalSchema = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 
   /**
+   * M2（SPEC §2.2/§2.3，Q2 裁定）：Stand 公开 schema 1.1.0 —— 1.0.0 的超集，
+   * 在 1.0.0 之上扩展 `kind` / `engines` / `contributes.viewers`（内联 viewer
+   * 声明）。1.1.0 的 `mcp.json` 仍使用 1.0.0 canonical（`CanonicalMcpSchema`）。
+   */
+  val StandSchema110 = "https://mystand.space/schemas/plugin/1.1.0/plugin.schema.json"
+
+  /** 装载接受的 manifest `$schema` 集合（旧 1.0.0 包零改动；未知版本仍拒载）。 */
+  val AcceptedSchemas: Set[String] = Set(CanonicalSchema, StandSchema110)
+
+  /**
    * §7.2.1 canonical mcp.json $schema。缺失/非 canonical → MCP 组件 invalid
    * （插件继续装载其余组件，§6.2 边界）。
    */
@@ -183,8 +193,18 @@ object PluginRegistry:
     "license",
     "keywords",
     "useWhen",
-    "extensions"
+    "extensions",
+    // 插件系统 SPEC §2.1/§2.2 M1（零 $schema 变更）：`kind`（能力面声明，字符串或
+    // 数组，缺省按内容推断）与 `engines`（兼容下限，如 {"stand":">=2026.12.0"}）。
+    "kind",
+    "engines",
+    // M2（SPEC §2.2，schema 1.1.0）：内联贡献面 `contributes.viewers`（与
+    // org.nebflow/viewers.json 二选一；冲突取 contributes + 告警）。
+    "contributes"
   )
+
+  /** M1 `kind` 合法取值（能力面，多值）。 */
+  val KnownKinds: Set[String] = Set("agent", "canvas")
 
   /**
    * §9.1 客户端必须注入 stdio 子进程的两个占位变量；plugin mcp.json env 声明
@@ -314,6 +334,21 @@ object PluginRegistry:
      * 未声明且无默认文件 ⇒ None（非错误）。
      */
     viewerContributions: Option[Json] = None,
+    /**
+     * M1 规范化后的 viewer 贡献（插件系统 SPEC §2.3）：每个声明一个
+     * [[ViewerContribution]]（id/name/label/extensions/mimeTypes/binary/priority/
+     * entry/permissions/minEngine + executable/entryError）。保留
+     * `viewerContributions` 原样透传以兼容既有消费面（前端旧 chip / 既有测试）。
+     */
+    viewers: List[ViewerContribution] = Nil,
+    /**
+     * 能力面集合（M1，SPEC §2.1）：`agent` / `canvas` 多值；缺省按内容推断
+     * （`kindDeclared` 记录作者显式声明，用于一致性告警与面板区分）。
+     */
+    kind: List[String] = List("agent"),
+    kindDeclared: List[String] = Nil,
+    /** manifest `engines`（如 `{"stand": ">=2026.12.0"}`），宽容读法。 */
+    engines: Map[String, String] = Map.empty,
     digest: String,
     fileCount: Int,
     warnings: List[String],
@@ -452,6 +487,16 @@ object PluginRegistry:
       // 封禁包**永不内联**（fail-closed：第三方面内容不发给已点名封禁的包）——
       // 前端按 `blocked` 字段过滤的既有面（B5）不变，这里是服务端同向兜底。
       "viewerContributions" -> (if p.trust.trusted then p.viewerContributions.asJson else Json.Null),
+      // M1（SPEC §3.10）：规范化 viewer 贡献（含 executable / enabled /
+      // effective / unavailableReason）+ kind / engines 随清单下发。
+      // 封禁包同样 fail-closed（null）——与 viewerContributions 同向。
+      "viewers" -> (if p.trust.trusted then
+                      p.viewers
+                        .map(v => v.toJson(trusted = true, enabled = PluginViewerPrefs.viewerEnabled(p.name, v.id)))
+                        .asJson
+                    else Json.Null),
+      "kind" -> p.kind.asJson,
+      "engines" -> p.engines.asJson,
       "warnings" -> p.warnings.asJson,
       "flags" -> approvalFlags(p).asJson,
       "changeSummary" -> changeSummary(p)
@@ -952,6 +997,80 @@ object PluginRegistry:
   def contentTrusted(name: String): IO[Boolean] =
     scan().map(_.find(_.name == name).exists(_.trust.trusted))
 
+  // ── M1 Canvas viewer index（SPEC §3.2 服务端 itemType 判定 / §3.10 接入点）──
+
+  /** Trusted plugins' effective viewer contributions (trusted ∧ executable ∧ enabled). */
+  def viewerIndex(): IO[List[(PluginDef, ViewerContribution)]] =
+    scan().map { all =>
+      all.filter(_.trust.trusted).flatMap { p =>
+        p.viewers
+          .filter(_.executable)
+          .filter(v => PluginViewerPrefs.viewerEnabled(p.name, v.id))
+          .map(v => p -> v)
+      }
+    }
+
+  /**
+   * ext → plugin viewer override. Honors the "用其他方式打开" memory
+   * (`plugins.viewerPrefs.openWith`): `"builtin"` suppresses the plugin override,
+   * `"<plugin>/<viewerId>"` pins one viewer; absent = priority chain
+   * (priority desc, then plugin name, then viewer id — deterministic tie-break).
+   */
+  private def viewerEntryFor(
+    index: List[(PluginDef, ViewerContribution)],
+    extRaw: String
+  ): Option[nebflow.core.workspace.FileTypeRegistry.Entry] =
+    PluginViewerPrefs.normalizeExt(extRaw).flatMap { ext =>
+      PluginViewerPrefs.openWithForExt(ext) match
+        case Some(PluginViewerPrefs.BuiltInChoice) => None
+        case Some(fullId) =>
+          index.find { case (_, v) => v.fullId == fullId }.map { case (_, v) =>
+            nebflow.core.workspace.FileTypeRegistry.Entry(v.itemType, v.binary)
+          }
+        case None =>
+          index
+            .filter { case (_, v) => v.extensions.contains(ext) }
+            .sortBy { case (p, v) => (-v.priority, p.name, v.id) }
+            .headOption
+            .map { case (_, v) => nebflow.core.workspace.FileTypeRegistry.Entry(v.itemType, v.binary) }
+    }
+
+  /** Plugin viewer matching an extension (None = no plugin viewer claims it). */
+  def pluginViewerEntry(ext: String): IO[Option[nebflow.core.workspace.FileTypeRegistry.Entry]] =
+    viewerIndex().map(index => viewerEntryFor(index, ext))
+
+  /**
+   * Authoritative ext → (itemType, binary) for the readFile / pop.readFile legs:
+   * an enabled trusted plugin viewer claiming the extension wins (`itemType =
+   * "plugin:<plugin>/<viewerId>"`, `binary = viewer.binary`), otherwise the frozen
+   * [[nebflow.core.workspace.FileTypeRegistry]] built-in table. A cold data root
+   * with no plugins/ directory never scans (no protocol-marker writes on bare
+   * test roots).
+   */
+  def detectItem(ext: String): IO[nebflow.core.workspace.FileTypeRegistry.Entry] =
+    IO.blocking(os.isDir(pluginsDir)).flatMap {
+      case false => IO.pure(nebflow.core.workspace.FileTypeRegistry.detect(ext))
+      case true =>
+        viewerIndex().map { index =>
+          viewerEntryFor(index, ext).getOrElse(nebflow.core.workspace.FileTypeRegistry.detect(ext))
+        }
+    }
+
+  /** Cached-snapshot variant for synchronous byte-leg projections (never triggers a scan). */
+  def detectItemCached(ext: String): nebflow.core.workspace.FileTypeRegistry.Entry =
+    val idx = cache
+      .get()
+      .toList
+      .flatMap(_.snapshot.plugins)
+      .filter(_.trust.trusted)
+      .flatMap { p =>
+        p.viewers
+          .filter(_.executable)
+          .filter(v => PluginViewerPrefs.viewerEnabled(p.name, v.id))
+          .map(v => p -> v)
+      }
+    viewerEntryFor(idx, ext).getOrElse(nebflow.core.workspace.FileTypeRegistry.detect(ext))
+
   // ── 单插件装载（§B.2 装载校验规则 + Agent Plugins 1.0.0 §4-§8）───────
 
   private def loadPlugin(dir: os.Path): Either[(String, String), PluginDef] =
@@ -1012,10 +1131,11 @@ object PluginRegistry:
       schema = c.downField("$schema").as[String].toOption.getOrElse("")
       _ <- pass(schema.nonEmpty, name0 -> "manifest missing required field '$schema' (§5.3)")
       _ <- pass(
-        schema == CanonicalSchema,
+        AcceptedSchemas.contains(schema),
         name0 ->
-          (s"unsupported Agent Plugins version: '$schema' is not the canonical 1.0.0 identifier " +
-            s"($CanonicalSchema) — client MUST reject (§5.2) (PLUGIN_SCHEMA_UNSUPPORTED)")
+          (s"unsupported Agent Plugins version: '$schema' is not an accepted identifier " +
+            s"(1.0.0 $CanonicalSchema | 1.1.0 $StandSchema110) — declare the canonical identifier for the declared version; " +
+            s"client MUST reject (§5.2) (PLUGIN_SCHEMA_UNSUPPORTED)")
       )
 
       // name：必填 + §5.5 命名约束（违反 = manifest invalid → 拒载）
@@ -1207,6 +1327,43 @@ object PluginRegistry:
             ts.filter(allowed.contains)
           case Left(_) => Nil
 
+      // M1（插件系统 SPEC §2.1/§2.2）：能力面 `kind`（字符串或数组，缺省推断）与
+      // `engines`（兼容下限）。两键均已登记 KnownManifestKeys ⇒ 零 unknown-field 告警；
+      // 宽容读法（类型错 = 忽略 + 告警，增量键永不成为拒载面）。
+      kindDeclared =
+        c.downField("kind").focus match
+          case None => Nil
+          case Some(j) if j.isString =>
+            val v = j.asString.get.trim.toLowerCase(java.util.Locale.ROOT)
+            if KnownKinds.contains(v) then List(v)
+            else
+              warnings += s"manifest field 'kind' has unknown value '$v' — ignored (allowed: agent, canvas)"
+              Nil
+          case Some(j) if j.isArray =>
+            val vals = j.asArray.toList.flatten
+              .flatMap(_.asString)
+              .map(_.trim.toLowerCase(java.util.Locale.ROOT))
+              .filter(_.nonEmpty)
+            val bad = vals.filterNot(KnownKinds.contains)
+            if bad.nonEmpty then
+              warnings += s"manifest field 'kind' has unknown value(s) ${bad.mkString(", ")} — ignored (allowed: agent, canvas)"
+            vals.filter(KnownKinds.contains).distinct
+          case Some(_) =>
+            warnings += "manifest field 'kind' must be a string or an array of strings — treated as undeclared"
+            Nil
+      engines =
+        c.downField("engines").focus match
+          case None => Map.empty[String, String]
+          case Some(j) if j.isObject =>
+            val obj = j.asObject.get
+            val bad = obj.keys.filter(k => !obj(k).exists(_.isString))
+            if bad.nonEmpty then
+              warnings += s"manifest field 'engines' has non-string value(s) ${bad.mkString(", ")} — ignored"
+            obj.toMap.collect { case (k, v) if v.isString => k -> v.asString.get.trim }.filter(_._2.nonEmpty)
+          case Some(_) =>
+            warnings += "manifest field 'engines' must be an object ({\"stand\": \">=x.y.z\"}) — ignored"
+            Map.empty[String, String]
+
       // org.nebflow/viewers.json（canvas-media 批 2026-10-05，OD-3=K-1）：manifest
       // `extensions["org.nebflow/viewers"]` 声明文件名（字符串，与 org.nebflow/tools
       // 同形态——K-1 零 schema 变更）；未声明时回落 org.nebflow/viewers.json。
@@ -1236,31 +1393,79 @@ object PluginRegistry:
               None
             else Some(d)
         end match
-      viewerContributions <- viewersPath match
-        case None => (Right(None): Either[(String, String), Option[Json]])
-        case Some(p) =>
-          val size = os.size(p)
-          if size > MaxViewerDeclarationBytes then
-            warnings +=
-              s"viewers.json is $size bytes, over the $MaxViewerDeclarationBytes-byte inline declaration cap — viewer contribution ignored (serve heavy executor assets via /api/plugin-assets, not the control plane)"
-            (Right(None): Either[(String, String), Option[Json]])
-          else
-            io.circe.parser.parse(os.read(p)) match
-              case Left(err) =>
-                warnings += s"viewers.json unparseable (${err.message}) — viewer contribution ignored"
+      // M2（SPEC §2.2/§2.3，Q2）：schema 1.1.0 允许 `contributes.viewers` 内联声明
+      // （与 org.nebflow/viewers.json 的 viewers[] 同数组形状）。与 sidecar 二选一；
+      // 冲突时以 contributes 为准并告警。上限/畸形降级路径与 sidecar 同款（组件级降级）。
+      inlineViewers =
+        c.downField("contributes").focus match
+          case Some(cj) if cj.isObject =>
+            cj.hcursor.downField("viewers").focus match
+              case Some(vj) if vj.isArray =>
+                val wrapped = Json.obj("schema" -> 1.asJson, "viewers" -> vj)
+                val size = wrapped.noSpaces.length
+                if size > MaxViewerDeclarationBytes then
+                  warnings +=
+                    s"contributes.viewers is $size bytes, over the $MaxViewerDeclarationBytes-byte inline declaration cap — viewer contribution ignored"
+                  None
+                else
+                  if viewersPath.isDefined then
+                    warnings += "both contributes.viewers and a viewers sidecar (org.nebflow/viewers.json) are present — contributes.viewers wins"
+                  Some(wrapped)
+              case Some(_) =>
+                warnings += "manifest field 'contributes.viewers' must be an array — ignored"
+                None
+              case None => None
+          case Some(_) =>
+            warnings += "manifest field 'contributes' must be an object — ignored"
+            None
+          case None => None
+      viewerContributions <- inlineViewers match
+        case Some(vjson) => (Right(Some(vjson)): Either[(String, String), Option[Json]])
+        case None =>
+          viewersPath match
+            case None => (Right(None): Either[(String, String), Option[Json]])
+            case Some(p) =>
+              val size = os.size(p)
+              if size > MaxViewerDeclarationBytes then
+                warnings +=
+                  s"viewers.json is $size bytes, over the $MaxViewerDeclarationBytes-byte inline declaration cap — viewer contribution ignored (serve heavy executor assets via /api/plugin-assets, not the control plane)"
                 (Right(None): Either[(String, String), Option[Json]])
-              case Right(vjson) if !vjson.isObject =>
-                warnings += s"viewers.json must contain a top-level object — viewer contribution ignored"
-                (Right(None): Either[(String, String), Option[Json]])
-              case Right(vjson) =>
-                (Right(Some(vjson)): Either[(String, String), Option[Json]])
+              else
+                io.circe.parser.parse(os.read(p)) match
+                  case Left(err) =>
+                    warnings += s"viewers.json unparseable (${err.message}) — viewer contribution ignored"
+                    (Right(None): Either[(String, String), Option[Json]])
+                  case Right(vjson) if !vjson.isObject =>
+                    warnings += s"viewers.json must contain a top-level object — viewer contribution ignored"
+                    (Right(None): Either[(String, String), Option[Json]])
+                  case Right(vjson) =>
+                    (Right(Some(vjson)): Either[(String, String), Option[Json]])
 
-      // 装载校验（裁定 12）：skills 与 mcp 至少其一（Bot 型插件亦允许声明 bot prompt/capabilities 或工具扩展）
+      // M1（SPEC §2.3）：把 viewers.json 规范化为 ViewerContribution[]（id 缺省取
+      // name、fullId = <plugin>/<id>、extensions 小写带点、未知权限剔除、entry
+      // 存在性/围栏/体积/minEngine 校验）。旧声明（无 entry）继续合法但不可执行；
+      // 单项畸形只跳过该项（组件级降级，插件继续装载）。
+      viewers = viewerContributions match
+        case Some(vjson) => PluginViewerSpec.normalize(pname, dir, vjson, warnings)
+        case None => Nil
+
+      // 装载校验（裁定 12 + M1）：skills/、mcp.json、Bot 内容或 ≥1 个可执行 viewer
+      // 至少其一（canvas-only 插件无 skills/mcp 亦可装载；纯声明无 entry 仍拒载）。
       hasBotContent =
         pluginType == PluginType.Bot && (botPrompt.nonEmpty || botCapabilities.nonEmpty || toolsExtension.nonEmpty || engineTools.nonEmpty)
+      hasPluginMd = os.isFile(dir / "Plugin.md") && containedUnder(dir, dir / "Plugin.md")
+      inferredAgent = skills.nonEmpty || mcpServers.nonEmpty || hasPluginMd || toolsExtension.nonEmpty ||
+        engineTools.nonEmpty || pluginType == PluginType.Bot
+      inferredCanvas = viewers.exists(_.entry.isDefined)
+      inferredKind = (if inferredAgent then List("agent") else Nil) ++ (if inferredCanvas then List("canvas") else Nil)
+      effectiveKind = if kindDeclared.nonEmpty then kindDeclared else inferredKind
+      _ = if effectiveKind.contains("canvas") && !inferredCanvas then
+        warnings += "manifest declares kind 'canvas' but no viewer declares an entry (viewers[].entry) — nothing executable to allocate"
+      _ = if effectiveKind.contains("agent") && !(skills.nonEmpty || mcpServers.nonEmpty || hasBotContent) then
+        warnings += "manifest declares kind 'agent' but the package has neither skills/ nor mcp.json — agent face is empty"
       _ <- pass(
-        skills.nonEmpty || mcpServers.nonEmpty || hasBotContent,
-        pname -> "plugin has neither skills/ nor mcp.json — nothing to allocate (refused at load)"
+        skills.nonEmpty || mcpServers.nonEmpty || hasBotContent || viewers.exists(_.entry.isDefined),
+        pname -> "plugin has neither skills/ nor mcp.json nor an executable viewer — nothing to allocate (refused at load)"
       )
 
       digested <- computeDigest(dir).left.map(err => pname -> err)
@@ -1304,6 +1509,10 @@ object PluginRegistry:
       mcpServers = mcpServers,
       toolsExtension = toolsExtension,
       viewerContributions = viewerContributions,
+      viewers = viewers,
+      kind = effectiveKind,
+      kindDeclared = kindDeclared,
+      engines = engines,
       digest = digest,
       fileCount = fileCount,
       warnings = warnings.toList,
@@ -1941,10 +2150,6 @@ object PluginRegistry:
       val why = if reason.nonEmpty then s": $reason" else ""
       s"blocked (deny-list, recorded at $at$who)$why"
     case TrustStatus.Trusted(_, _) => "" // 调用点已按 trust.trusted 过滤
-
-  /** 「内容已变更」包名单（非拦截可见性）：装载成功、有审批记录、digest 与记录不符。 */
-  private def contentChangedNames(snap: Snapshot): List[String] =
-    snap.plugins.filter(_.contentChanged).map(_.name).sorted
 
   /** 日志用分类 slug（英文，与既有 plugin 日志行文一致）。 */
   private def kindSlug(k: AbsenceKind): String = k match

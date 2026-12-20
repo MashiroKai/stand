@@ -1,5 +1,7 @@
 package nebflow.agent
 
+import nebflow.TestPermit
+
 import cats.effect.IO
 import cats.syntax.all.*
 import munit.CatsEffectSuite
@@ -181,7 +183,7 @@ class SubagentCrashRecoverySpec extends CatsEffectSuite:
     yield
       assertEquals(disposed, List("subagent-orphan1"), "only the running child is an orphan")
       assert(
-        cmds.exists { case AgentCommand.Stop(reason) => reason.contains("orphaned"); case _ => false },
+        cmds.exists { case AgentCommand.Stop(reason, _) => reason.contains("orphaned"); case _ => false },
         s"the orphan child must receive a Stop, got $cmds"
       )
       assert(!registry.contains("subagent-orphan1"), "the orphan's registry entry must be removed")

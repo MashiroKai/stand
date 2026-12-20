@@ -1,5 +1,7 @@
 package nebflow.agent
 
+import nebflow.TestPermit
+
 import cats.effect.std.Dispatcher
 import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
@@ -293,7 +295,7 @@ class AskDeathExitCleanupSpec extends CatsEffectSuite:
     (for
       rid <- IO(ourRequestId(f.wsEvents.get.unsafeRunSync()))
       bystander <- spawnBystander(f)
-      _ <- f.actor ! AgentCommand.Stop("test-stop")
+      _ <- f.actor ! AgentCommand.Stop("test-stop", TestPermit.any())
       _ <- waitFor(
         f.wsEvents,
         evs => closedFrames(evs, rid).nonEmpty,

@@ -27,13 +27,27 @@ import java.nio.file.Files
  */
 class AgentConvergenceSpec extends FunSuite:
 
+  // 进程级 ToolRegistry + dataRoot 隔离（全量红分诊第 3 组）：其它 suite 的
+  // syncImageGenTool() 按自己的临时 dataRoot 删除 GenerateImage 会污染本 suite 的
+  // 断言面（本 suite 判的是「BotOrchestrationTools ∩ 已注册」）；begin 在 beforeAll
+  // 切到隔离根并按装配决策对齐注册态，restore 在 afterAll 还原。
+  private var toolRegistryIsolation: nebflow.testsupport.ToolRegistryIsolation.Session = null
+
+  override def beforeAll(): Unit =
+    super.beforeAll()
+    toolRegistryIsolation = nebflow.testsupport.ToolRegistryIsolation.begin()
+
+  override def afterAll(): Unit =
+    try if toolRegistryIsolation != null then toolRegistryIsolation.restore()
+    finally super.afterAll()
+
   private object CoreProbe extends AgentCore:
 
-    def toolList(defn: AgentDef, isFlowNode: Boolean = false): List[String] =
-      buildToolList(defn, isFlowNode = isFlowNode).get.map(_.name).toSet.toList.sorted
+    def toolList(defn: AgentDef): List[String] =
+      buildToolList(defn).get.map(_.name).toSet.toList.sorted
 
-    def allowed(defn: AgentDef, isFlowNode: Boolean = false): Set[String] =
-      buildAllowedToolSet(defn, isFlowNode = isFlowNode)
+    def allowed(defn: AgentDef): Set[String] =
+      buildAllowedToolSet(defn)
 
   private def mkDef(name: String, tools: List[String] = Nil): AgentDef =
     AgentDef(name = name, description = "", tools = tools)
@@ -49,14 +63,14 @@ class AgentConvergenceSpec extends FunSuite:
 
   test("Nebula LLM tool list == §C.1 NebulaSet exactly（编排/任务/通信/读三件/写手三件/可视化/用户/平台/记忆）"):
     val delivered = CoreProbe.toolList(mkDef("Nebula")).toSet
-    // 交付面期望集 = RootOrchestrationTools 的注册表实收面（friendseal strip
-    // 另加）。RootOrchestrationTools 成员资格本身是上游机制面（P1-3 归因修正
+    // 交付面期望集 = BotOrchestrationTools 的注册表实收面（friendseal strip
+    // 另加）。BotOrchestrationTools 成员资格本身是上游机制面（P1-3 归因修正
     // 2026-10-03 登记的「静态集带已注销名」缺口：MemoryNote 仍属阶段 3 收口面；
     // TaskList 缺口已由 2026-10-14 redfix 批闭合——机制集成员恢复 taskunify 合同
     // 名 Task（已注册）⇒ 本批按「交付面 = 机制集 ∩ 注册表」钉死实际交付面并显式
     // 登记残留缺口）。
     val baseExpected = Set(
-      // AskHost 双件（root 应答/澄清通道，RootOrchestrationTools 既有静态成员）
+      // AskHost 双件（root 应答/澄清通道，BotOrchestrationTools 既有静态成员）
       "AskHostReply",
       "AskHostClarify",
       "Mail",
@@ -72,7 +86,7 @@ class AgentConvergenceSpec extends FunSuite:
       "Delegate",
       // TaskSearch（task-rag 批 #1227 / §Batch 7）：任务语义检索（Nebula 面只读件）
       "TaskSearch",
-      // ConversationSearch（root on-demand 历史检索，RootOrchestrationTools 静态成员）
+      // ConversationSearch（root on-demand 历史检索，BotOrchestrationTools 静态成员）
       "ConversationSearch",
       "SendMessage",
       "ListFriends", // 通信（2026-09-12 好友消息改造批 ⑩：只读名册，+1）
@@ -85,7 +99,7 @@ class AgentConvergenceSpec extends FunSuite:
       // registration retired」；TaskList 同批「not registered (retired and removed)」）
       // ⇒ 不在 LLM 交付面（未注册名自然缺席，本 spec 判的是 buildToolList 面）。
       // P1-3 归因修正（2026-10-03）：基线既有红 3 条里有两条根因在此——
-      // RootOrchestrationTools 的 MemoryNote/TaskList 两成员从未注销 ⇒ 本批按任务书
+      // BotOrchestrationTools 的 MemoryNote/TaskList 两成员从未注销 ⇒ 本批按任务书
       // 口径「断言对齐现实，不是恢复注册」把交付面期望集对齐到注册表实收面。
       // 文件面五件（2026-09-18 18:18 作者令「恢复nebula的bash edit write glob grep」）
       "Glob",
@@ -94,10 +108,12 @@ class AgentConvergenceSpec extends FunSuite:
       "Write",
       "Edit",
       // DeviceFileTransfer（agent 跨设备文件传输批 #3425，2026-11-29）：SendMessage
-      // 设备腿的第四条工作区通道；RootExclusiveTools 防声明逃逸 + 工具内身份闸双保险
+      // 设备腿的第四条工作区通道；BotExclusiveTools 防声明逃逸 + 工具内身份闸双保险
       "DeviceFileTransfer",
-      // SocialRead（C-1 社交消息定位与读取批）：RootOrchestrationTools 新增只读社交工具
-      "SocialRead"
+      // 去 root 化批（2026-12-17）：SocialRead/ChatHistorySearch 并入统一 ConversationSearch；
+      // WebSearch/WebFetch 进入 Bot 机制集。
+      "WebSearch",
+      "WebFetch"
     )
     // friendseal (2026-09-25): flag-aware expectation — the literal above stays
     // UNTOUCHED; the sealed default strips ListFriends at the single delivery point
@@ -108,27 +124,27 @@ class AgentConvergenceSpec extends FunSuite:
     // **加入** GenerateImage（镜像单点 imageGenSealedStrip：关⇒剥除、开⇒在场；
     // 只取已注册名——MemoryNote 缺口不随入）。字面集纪律同 friendseal：baseExpected 不动。
     val imgInFace =
-      (AgentCore.RootOrchestrationTools -- AgentCore.imageGenSealedStrip)
+      (AgentCore.BotOrchestrationTools -- AgentCore.imageGenSealedStrip)
         .filter(ToolRegistry.TOOL_MAP.contains) -- baseExpected
     val expected = baseExpected ++ imgInFace -- sealStrip
     // 交叉闸：期望集必须是机制集 ∩ 注册表的**逐字节实收面**（机制面多收/漏收任何一件
     // 即红——缺口显式化，不靠断言藏住）。
     assertEquals(
       expected,
-      (AgentCore.RootOrchestrationTools -- sealStrip).filter(ToolRegistry.TOOL_MAP.contains),
-      "Nebula 交付面 = RootOrchestrationTools ∩ 已注册（friendseal strip 后）"
+      (AgentCore.BotOrchestrationTools -- sealStrip).filter(ToolRegistry.TOOL_MAP.contains),
+      "Nebula 交付面 = BotOrchestrationTools ∩ 已注册（friendseal strip 后）"
     )
     // 已知缺口显式登记（P1-3 归因）：机制面静态集 vs 注册表的差异只能随阶段 3 收口，
     // 断言层不再容忍新差异加入。
     assertEquals(
-      AgentCore.RootOrchestrationTools.filter(!ToolRegistry.TOOL_MAP.contains(_)),
-      Set("MemoryNote") ++ AgentCore.imageGenSealedStrip,
-      "机制面静态集 vs 注册表的现存差异 = {MemoryNote}（基线既有；阶段 3 收口面。TaskList 缺口已由 2026-10-14 redfix 批闭合：机制集成员改回已注册名 Task）++ 编译期 seal 关时的 GenerateImage（imagegen 双层批 2026-10-24 resume 合入适配：静态集带名、注册随 seal 形态显式登记——开形态差异收回 {MemoryNote}）"
+      AgentCore.BotOrchestrationTools.filter(!ToolRegistry.TOOL_MAP.contains(_)),
+      AgentCore.imageGenSealedStrip,
+      "机制面静态集 vs 注册表的现存差异 = 编译期 seal 关时的 GenerateImage（去 root 化批 2026-12-17 已删除未注册的 MemoryNote 条目，静态集与注册表对齐；imagegen 双层批 2026-10-24 口径不变）"
     )
     assertEquals(
-      delivered - "request_plugin_mount",
+      delivered,
       expected,
-      "Nebula 面向 LLM 的工具清单必须逐项等于「RootOrchestrationTools ∩ 已注册」的实收面（friendseal 封存期按单点 strip 派生；静态集与注册表的现存差异显式登记见上——属机制面既有缺口，非本断言放宽）"
+      "Nebula 面向 LLM 的工具清单必须逐项等于「BotOrchestrationTools ∩ 已注册」的实收面（friendseal 封存期按单点 strip 派生；静态集与注册表的现存差异显式登记见上——属机制面既有缺口，非本断言放宽）"
     )
     assert(!delivered.contains("Issue"), "交付面零 Issue（2026-09-04 终裁退役）")
     // 钉死断言（2026-09-18 18:18 作者令）：Nebula（root）面**在场**含 Glob、含
@@ -145,7 +161,7 @@ class AgentConvergenceSpec extends FunSuite:
     assert(delivered.contains("Edit"), "Nebula 含 Edit（2026-09-18 18:18 令恢复）")
 
   test(
-    "Nebula 清单含文件面六件（Read/Glob/Grep/Bash/Write/Edit 均在，2026-09-18 18:18 令）；零 NodeList、零 Web 系、零旧体系三件、零 TeamTask/SubTask/NodeEdit/NodeCancel"
+    "Nebula 清单含文件面六件（Read/Glob/Grep/Bash/Write/Edit 均在，2026-09-18 18:18 令）与 WebSearch/WebFetch；零 NodeList、零 Curl、零旧体系三件、零 TeamTask/SubTask/NodeEdit/NodeCancel"
   ):
     val delivered = CoreProbe.toolList(mkDef("Nebula")).toSet
     // 2026-09-18 18:18 作者令：root 面恢复 Bash/Edit/Write/Glob/Grep（+既有的 Read
@@ -170,8 +186,6 @@ class AgentConvergenceSpec extends FunSuite:
       // Delegate 已由 builtin-def 批 2026-10-03 作者令②恢复在场（史实 −1 ⇒ 12 的
       // 退役批被取代）——从 forbidden 集移出，改由上方 expected 集的成员资格断言。
       "TransferFile", // #145 附件腿批退役（2026-09-14）：能力并入 SendMessage 设备附件腿
-      "WebSearch",
-      "WebFetch",
       "Curl",
       "TeamTaskCreate",
       "TeamTaskUpdate",
@@ -193,33 +207,30 @@ class AgentConvergenceSpec extends FunSuite:
   test("NodeMessage 仅分发器（20260905 机制批裁定⑥）：Nebula/节点执行面均不含"):
     assert(!CoreProbe.toolList(mkDef("Nebula")).toSet.contains("NodeMessage"), "NodeMessage 已删净退役（Nebula 面不加）")
     assert(
-      !CoreProbe.toolList(mkDef(executorName), isFlowNode = true).toSet.contains("NodeMessage"),
+      !CoreProbe.toolList(mkDef(executorName)).toSet.contains("NodeMessage"),
       "NodeMessage 已删净退役（节点面不加）"
     )
     // R2 细则：节点会话**零 Mail 入口**（工具面结构性摘除）
-    assert(!CoreProbe.toolList(mkDef(executorName), isFlowNode = true).toSet.contains("Mail"), "节点面零 Mail（R2 细则）")
+    assert(!CoreProbe.toolList(mkDef(executorName)).toSet.contains("Mail"), "节点面零 Mail（R2 细则）")
 
   // ===== 执行 agent 固定工具面 =====
 
   test(
-    "执行 agent LLM tool list == NebflowFixedTools（isFlowNode 节点形态）"
+    "执行 agent LLM tool list == NebflowFixedTools"
   ):
     // P1-3 归因修正（2026-10-03）：原断言用手搓 "general" 名造节点身份——该名已
     // 非内置名（builtin-merge 批收敛名集 = {Nebula, project-dispatcher, nebflow,
     // subagent}），落 legacyFixedTools catch-all ⇒ 实测 6 件 BaseTools 全族假红。
     // 生产路径按 BuiltinAgents.ExecutorName 落名（NodeEditTool createNode），判据
     // 交付集合由注册表过滤后的固定工具集直接定义。
-    val delivered = CoreProbe.toolList(mkDef(executorName), isFlowNode = true).toSet
-    // request_plugin_mount（会话插件挂载授权批）：buildAllowedToolSet 尾段对一切身份
-    // +1；NebflowFixedTools 静态集不含它 ⇒ 交付面 = 静态集 ∩ 注册表 + 该件（注册态
-    // 条件化口径同 friendseal sealStrip）。
-    val mountToolFace =
-      if ToolRegistry.TOOL_MAP.contains("request_plugin_mount") then Set("request_plugin_mount")
-      else Set.empty[String]
+    val delivered = CoreProbe.toolList(mkDef(executorName)).toSet
+    // 去 root 化批（2026-12-17）：request_plugin_mount 工具已删除，交付面 = 静态集 ∩ 注册表。
+    // 节点执行面已随 #5195 退役：flow-node 腿曾单点追加的 Finish 收口件不再属于
+    // 通用执行 agent 固定面（`FinishToolFaceSpec` 钉 delegate/subagent 收口反向）。
     assertEquals(
       delivered,
-      AgentCore.NebflowFixedTools.filter(ToolRegistry.TOOL_MAP.contains) ++ mountToolFace,
-      "执行 agent 交付面与注册表过滤后的 NebflowFixedTools 一致（+ 全会话挂载请求件 request_plugin_mount）"
+      AgentCore.NebflowFixedTools.filter(ToolRegistry.TOOL_MAP.contains),
+      "执行 agent 交付面与注册表过滤后的 NebflowFixedTools 一致"
     )
 
   // ===== ToolRegistry 面变化 =====
@@ -272,7 +283,7 @@ class AgentConvergenceSpec extends FunSuite:
     // （tool-face-agentflow-retire 批 2026-11-05：AgentFlow 名随工具退役从防逃逸集消失；
     // 终态申报工具退役批：申报工具名随工具退役同型消失）
     assertEquals(
-      AgentCore.RootExclusiveTools -- AgentCore.DreamAdmittedTools,
+      AgentCore.BotExclusiveTools,
       Set(
         "Schedule",
         "Delegate",
@@ -280,11 +291,9 @@ class AgentConvergenceSpec extends FunSuite:
         "AskHostReply",
         "AskHostClarify",
         "Task",
-        "TaskInfo",
         "Pop",
         "ListFriends",
         "Subagent",
-        "ChainWrite",
         "TaskSearch",
         "ConversationSearch",
         // imagegen 双层批（2026-10-24）resume 合入适配：Nebula 专属防声明逃逸
@@ -295,15 +304,15 @@ class AgentConvergenceSpec extends FunSuite:
         "DeviceFileTransfer",
         "StructuredMemorySearch"
       ),
-      "dream 豁免面 = 仅 MemoryNote（builtin-merge 批 +Subagent＋新增 ChainWrite；tool-face-agentflow-retire 批 2026-11-05 −AgentFlow〔工具退役〕；task-rag 批 #1227 +TaskSearch；taskunify 合一 2026-09-24 TaskList/TaskBoard → Task/TaskInfo——防声明逃逸条目同样剥离；TaskInfo/Pop/ListFriends 对 dream 同样剥离，真实授能在 project 会话身份末段追加 / Pop 仅 Nebula / ListFriends 仅 Nebula / TaskSearch 仅 Nebula / GenerateImage 仅 Nebula〔imagegen 双层批 resume 合入〕/ WorkspaceSummary 仅 Nebula〔Priority E〕/ WorkspaceReconcile 仅 Nebula）"
+      "dream 豁免面 = 仅 MemoryNote（builtin-merge 批 +Subagent；tool-face-agentflow-retire 批 2026-11-05 −AgentFlow〔工具退役〕；task-rag 批 #1227 +TaskSearch；taskunify 合一 2026-09-24 TaskList/TaskBoard → Task/TaskInfo——防声明逃逸条目同样剥离；A 类第一批清理 2026-12-17 −ChainWrite——工具退役、名字离开防逃逸集；TaskInfo/Pop/ListFriends 对 dream 同样剥离，真实授能在 project 会话身份末段追加 / Pop 仅 Nebula / ListFriends 仅 Nebula / TaskSearch 仅 Nebula / GenerateImage 仅 Nebula〔imagegen 双层批 resume 合入〕/ WorkspaceSummary 仅 Nebula〔Priority E〕/ WorkspaceReconcile 仅 Nebula）"
     )
     val sneakyDream =
-      CoreProbe.allowed(mkDef("dream", List("Schedule", "Delegate", "AgentControl", "Task", "TaskInfo")))
+      CoreProbe.allowed(mkDef("dream", List("Schedule", "Delegate", "AgentControl", "Task")))
     assert(!sneakyDream.contains("Schedule"), "dream 对 Schedule 仍被剥")
     assert(!sneakyDream.contains("Delegate"), "dream 对 Delegate 仍被剥")
     assert(!sneakyDream.contains("AgentControl"), "dream 对 AgentControl 仍被剥（机制层 controlGrant 也只给 Nebula/lead）")
     assert(!sneakyDream.contains("Task"), "dream 对 Task 仍被剥（taskunify 合一：唯一写面 Nebula 专属，非 DreamAdmittedTools）")
-    assert(!sneakyDream.contains("TaskInfo"), "dream 对 TaskInfo 仍被剥（taskunify 合一：只读件同享防逃逸通道，声明不授能）")
+    assert(!ToolRegistry.TOOL_MAP.contains("TaskInfo"), "TaskInfo 已随孤儿工具清理批删除（2026-12-17）")
     // 单点函数全身份语义（Nebula 空 / dream 豁免 / 其余全集）
     assertEquals(AgentCore.exclusiveToolsFor("Nebula"), Set.empty[String], "Nebula 无剥离")
     assertEquals(
@@ -315,22 +324,20 @@ class AgentConvergenceSpec extends FunSuite:
         "AskHostReply",
         "AskHostClarify",
         "Task",
-        "TaskInfo",
         "Pop",
         "ListFriends",
         "Subagent",
-        "ChainWrite",
         "TaskSearch",
         "ConversationSearch",
         "GenerateImage", // imagegen 双层批 2026-10-24 resume 合入适配（仅 Nebula）
         "DeviceFileTransfer",
         "StructuredMemorySearch"
       ),
-      "dream 剥全集−豁免（原八件 + builtin-merge 批 Subagent + ChainWrite 新增 + task-rag 批 #1227 TaskSearch + taskunify 合一 Task/TaskInfo 随名 + worktree-merger 交付批 MergerRequest + imagegen 双层批 2026-10-24 GenerateImage + Priority E WorkspaceSummary + WorkspaceReconcile；tool-face-agentflow-retire 批 2026-11-05 −AgentFlow——工具退役、名字离开防逃逸集；终态申报工具退役批同型 −申报工具名——防声明逃逸，执行 agent/delegate 单点授能，dream 不在授权面）"
+      "dream 剥全集−豁免（原八件 + builtin-merge 批 Subagent + task-rag 批 #1227 TaskSearch + taskunify 合一 Task/TaskInfo 随名 + worktree-merger 交付批 MergerRequest + imagegen 双层批 2026-10-24 GenerateImage + Priority E WorkspaceSummary + WorkspaceReconcile；tool-face-agentflow-retire 批 2026-11-05 −AgentFlow——工具退役、名字离开防逃逸集；A 类第一批清理 2026-12-17 −ChainWrite——工具退役、名字离开防逃逸集；终态申报工具退役批同型 −申报工具名——防声明逃逸，执行 agent/delegate 单点授能，dream 不在授权面）"
     )
     // 2026-09-10 作者裁定：Pop 收归 Nebula 专属——dream（及一切非 Nebula 身份）
     // 拿不到 Pop：不在 DreamAdmittedTools 豁免面内
-    assert(!AgentCore.DreamAdmittedTools.contains("Pop"), "DreamAdmittedTools 不含 Pop ⇒ dream 拿不到 Pop")
+    assert(AgentCore.exclusiveToolsFor("dream").contains("Pop"), "dream 无豁免 ⇒ Pop 仍被剥")
     assert(
       !CoreProbe.allowed(mkDef("dream", List("Pop"))).contains("Pop"),
       "dream 声明 Pop 无效（非 DreamAdmittedTools；Pop 仅 Nebula）"
@@ -341,10 +348,10 @@ class AgentConvergenceSpec extends FunSuite:
     // 本集 ⇒ 豁免面收窄）；其余身份（含通用自定义名）仍剥全集（四件 Node 工具不入豁免）。
     assertEquals(
       AgentCore.exclusiveToolsFor(executorName),
-      AgentCore.RootExclusiveTools -- Set("Subagent"),
+      AgentCore.BotExclusiveTools -- Set("Subagent"),
       "执行 agent 剥全集 − {Subagent}（机制面单点授能；ChainWrite 留在剥除集——delegateSession 尾段单点授能）"
     )
-    assertEquals(AgentCore.exclusiveToolsFor("some-custom"), AgentCore.RootExclusiveTools, "其余身份剥全集")
+    assertEquals(AgentCore.exclusiveToolsFor("some-custom"), AgentCore.BotExclusiveTools, "其余身份剥全集")
 
   // ===== §C.5：Glob/Grep 缺省根 = node root =====
 

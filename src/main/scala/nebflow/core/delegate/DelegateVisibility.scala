@@ -41,7 +41,7 @@ import nebflow.shared.{NebflowLogger, PathUtil, SubAgentTask}
  */
 object DelegateVisibility:
 
-  private val logger = NebflowLogger.forName("nebflow.core.delegate.visibility")
+  private val logger = NebflowLogger.forName("stand.core.delegate.visibility")
 
   /** 轮次收口证据名（前缀 + 轮号；审计/诊断 greppable 面）。 */
   val RoundSettledPrefix: String = "round-settled:"

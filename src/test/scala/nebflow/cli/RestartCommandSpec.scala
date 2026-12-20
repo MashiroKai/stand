@@ -37,6 +37,10 @@ class RestartCommandSpec extends FunSuite:
 
   private def selfPid(): Long = java.lang.ProcessHandle.current().pid()
 
+  /** 内核分配的空闲回环口（测试纪律：不写死端口字面量）。 */
+  private def freePort(): Int =
+    scala.util.Using.resource(new java.net.ServerSocket(0))(_.getLocalPort)
+
   /** StopDeps that never signal: stop outcome shaped by `aliveAfterDestroy`. */
   private def depsRefusing(readCmd: Long => Option[String]): ProcessManager.StopDeps =
     ProcessManager.StopDeps(
@@ -58,7 +62,8 @@ class RestartCommandSpec extends FunSuite:
         .runRestart(
           ProcessManager.StopOptions(),
           depsRefusing(_ => Some("sleep 9876")),
-          (home, port, noBrowser) => IO { launches += s"$home/$port/$noBrowser"; ExitCode.Success }
+          (home, port, noBrowser) => IO { launches += s"$home/$port/$noBrowser"; ExitCode.Success },
+          precheck = () => IO.pure(Right("precheck passed (injected)"))
         )
         .unsafeRunSync()
       res match
@@ -67,6 +72,64 @@ class RestartCommandSpec extends FunSuite:
           assert(msg.contains("not starting"), msg)
         case other => fail(s"expected Error, got $other")
       assert(launches.isEmpty)
+    }
+  }
+
+  test("precheck failure ⇒ restart refuses before any stop signal, zero spawns, exit 1") {
+    withTempRoot {
+      val launches = scala.collection.mutable.ListBuffer[String]()
+      val res = RestartCommand
+        .runRestart(
+          ProcessManager.StopOptions(),
+          depsRefusing(_ => Some("sleep 9876")),
+          (home, port, noBrowser) => IO { launches += s"$home/$port/$noBrowser"; ExitCode.Success },
+          precheck = () => IO.pure(Left("canary exited before becoming healthy (exit 1)"))
+        )
+        .unsafeRunSync()
+      res match
+        case CliResult.Error(msg, code) =>
+          assertEquals(code, 1)
+          assert(msg.contains("candidate precheck failed"), msg)
+          assert(msg.contains("NOT stopped"), msg)
+          assert(msg.contains("keeps serving"), msg)
+        case other => fail(s"expected Error, got $other")
+      assert(launches.isEmpty)
+    }
+  }
+
+  test("detached face precheck failure ⇒ zero apply job registered, running instance untouched") {
+    withTempRoot {
+      val sandbox = os.temp.dir(prefix = "restart-precheck-plan-")
+      val probePort = freePort()
+      val plan = DetachedApply.Plan(
+        kind = DetachedApply.Kind.Restart,
+        dataRoot = sandbox / "data",
+        installDir = sandbox / "bin",
+        launcher = (sandbox / "bin" / "stand").toString,
+        port = probePort,
+        layout = DetachedApply.Layout.WinsortFlat,
+        oldPid = Some(selfPid())
+      )
+      val registered = scala.collection.mutable.ListBuffer.empty[DetachedApply.Plan]
+      val res = RestartCommand
+        .registerOrStart(
+          port = probePort, // 内核分配的空闲口（不碰品牌口/受保护口）
+          pidAlive = true,
+          pidOpt = Some(selfPid()),
+          register = p => IO { registered += p; Right("registered") },
+          launch = (_, _, _) => IO.pure(ExitCode.Success),
+          precheck = _ => IO.pure(Left("canary exited before becoming healthy (exit 1)")),
+          planOf = (_, _) => Right(plan)
+        )
+        .unsafeRunSync()
+      res match
+        case CliResult.Error(msg, code) =>
+          assertEquals(code, 1)
+          assert(msg.contains("candidate precheck failed"), msg)
+          assert(msg.contains("NOT stopped"), msg)
+          assert(msg.contains("no apply job was registered"), msg)
+        case other => fail(s"expected Error, got $other")
+      assert(registered.isEmpty, "precheck failure must register no apply job (zero stop→start job)")
     }
   }
 
@@ -95,7 +158,8 @@ class RestartCommandSpec extends FunSuite:
         .runRestart(
           ProcessManager.StopOptions(),
           deps,
-          (home, port, noBrowser) => IO { launches += home; ExitCode.Success }
+          (home, port, noBrowser) => IO { launches += home; ExitCode.Success },
+          precheck = () => IO.pure(Right("precheck passed (injected)"))
         )
         .unsafeRunSync()
       assert(res.isInstanceOf[CliResult.Exit], res.toString)
@@ -111,7 +175,8 @@ class RestartCommandSpec extends FunSuite:
         .runRestart(
           ProcessManager.StopOptions(),
           ProcessManager.StopDeps(),
-          (home, port, noBrowser) => IO { launches += 1; ExitCode.Success }
+          (home, port, noBrowser) => IO { launches += 1; ExitCode.Success },
+          precheck = () => IO.pure(Right("precheck passed (injected)"))
         )
         .unsafeRunSync()
       assert(res.isInstanceOf[CliResult.Exit], res.toString)
@@ -139,7 +204,12 @@ class RestartCommandSpec extends FunSuite:
       // sanity: without --force the stop is refused ⇒ no launch
       val launches1 = scala.collection.mutable.ListBuffer[Int]()
       RestartCommand
-        .runRestart(ProcessManager.StopOptions(), deps, (_, _, _) => IO { launches1 += 1; ExitCode.Success })
+        .runRestart(
+          ProcessManager.StopOptions(),
+          deps,
+          (_, _, _) => IO { launches1 += 1; ExitCode.Success },
+          precheck = () => IO.pure(Right("precheck passed (injected)"))
+        )
         .unsafeRunSync()
       assert(launches1.isEmpty)
 
@@ -151,7 +221,8 @@ class RestartCommandSpec extends FunSuite:
           (_, _, _) =>
             IO {
               launches2 += 1; ExitCode.Success
-            }
+            },
+          precheck = () => IO.pure(Right("precheck passed (injected)"))
         )
         .unsafeRunSync()
       assert(res.isInstanceOf[CliResult.Exit], res.toString)

@@ -35,6 +35,8 @@ import scala.jdk.CollectionConverters.*
 
 class PortalTunnelBrowserWsAuthSpec extends CatsEffectSuite:
 
+  private val testLoopbackPort = nebflow.testsupport.TestPort.free()
+
   override def munitIOTimeout: Duration = 120.seconds
 
   private def withIsolatedGateway[A](
@@ -152,11 +154,11 @@ class PortalTunnelBrowserWsAuthSpec extends CatsEffectSuite:
     val markedNoOrigin = Request[IO](headers = Headers(Header.Raw(CIString(TunnelOriginMark.headerName), armed)))
     val forgedNoOrigin =
       Request[IO](headers = Headers(Header.Raw(CIString(TunnelOriginMark.headerName), "0" * 64)))
-    val directNoOrigin = Request[IO](headers = Headers(Header.Raw(CIString("Host"), "127.0.0.1:6138")))
+    val directNoOrigin = Request[IO](headers = Headers(Header.Raw(CIString("Host"), s"127.0.0.1:$testLoopbackPort")))
     val directValidOrigin = Request[IO](
       headers = Headers(
-        Header.Raw(CIString("Host"), "127.0.0.1:6138"),
-        Header.Raw(CIString("Origin"), "http://127.0.0.1:6138")
+        Header.Raw(CIString("Host"), s"127.0.0.1:$testLoopbackPort"),
+        Header.Raw(CIString("Origin"), s"http://127.0.0.1:$testLoopbackPort")
       )
     )
     assert(BrowserTakeoverAuth.validRequestOrigin(markedNoOrigin, Set.empty))

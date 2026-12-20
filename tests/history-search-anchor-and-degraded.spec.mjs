@@ -1,6 +1,8 @@
 // history-search-anchor-and-degraded.spec.mjs — P1 deterministic E2E tests for:
 // 1. 1-shot locateHistoryAnchor jump (<=1 WS request instead of 40 serial getHistory)
-// 2. locateHistoryAnchor found=false (archived) stops immediately without 40-page walk
+// 2. locateHistoryAnchor found=false (archived) stops immediately without 40-page walk;
+//    since batch-0 (2026-12-11) an archived/replayable=false hit sends no locate request
+//    at all — the client shows the stored original text instead of a failure toast.
 // 3. chatSearch.js degraded=true with 0 hits renders degraded+retry notice, never false 0-hit
 // 4. chatSearch.js 503 + fallback failure renders error+retry, never false 0-hit
 //
@@ -294,9 +296,14 @@ async function run() {
     await sleep(600);
     const ghAfterArch = wsLog.filter(m => m.type === 'getHistory').length - ghBeforeArch;
     const locateArchCount = wsLog.filter(m => m.type === 'locateHistoryAnchor').length;
-    ok('archived hit stops on locateHistoryAnchor found=false with 0 extra getHistory',
-      locateArchCount === 1 && ghAfterArch === 0,
-      `locateCount=${locateArchCount}, extraGetHistory=${ghAfterArch}`);
+    const failNotice = await page.evaluate(() => document.body.textContent.includes('未能在会话中定位该消息'));
+    // 批次0（2026-12-11）改判：归档命中现在**根本不发** locateHistoryAnchor——
+    // 回放窗口里没有原位，后端标记 replayable:false / origin=archive 后前端直接
+    // 展示原文（chatSearch.js#revealArchivedResult）。旧判据「发 1 次定位并拿到
+    // found=false」是同一个症状的另一种写法，已随该改动退役。
+    ok('archived hit takes no locateHistoryAnchor, walks no pages, and reports no failure',
+      locateArchCount === 0 && ghAfterArch === 0 && !failNotice,
+      `locateCount=${locateArchCount}, extraGetHistory=${ghAfterArch}, failNotice=${failNotice}`);
 
     await context.close();
   }

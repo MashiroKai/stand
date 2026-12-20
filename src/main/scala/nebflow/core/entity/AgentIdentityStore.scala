@@ -5,7 +5,7 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.AtomicJson
-import nebflow.shared.{MemoryStore, NebflowLogger, PathUtil}
+import nebflow.shared.{MemoryPaths, MemoryStore, NebflowLogger, PathUtil}
 
 import java.nio.charset.StandardCharsets
 
@@ -34,7 +34,7 @@ import java.nio.charset.StandardCharsets
  */
 object AgentIdentityStore:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.identity")
+  private val logger = NebflowLogger.forName("stand.agent.identity")
 
   /** agent.json 内的 LWW 时间戳键（加性键；既有读点全部忽略未知键）。 */
   val UpdatedAtKey: String = "identityUpdatedAt"
@@ -99,7 +99,7 @@ object AgentIdentityStore:
         if os.exists(jsonPath) then io.circe.parser.parse(os.read(jsonPath)).toOption.getOrElse(io.circe.Json.obj())
         else io.circe.Json.obj()
       val base =
-        if agent == nebflow.actor.RootAgentIdentity.Name && !existing.asObject.exists(_.contains("name"))
+        if agent == nebflow.actor.MainBotIdentity.Name && !existing.asObject.exists(_.contains("name"))
         then existing.deepMerge(Json.obj("name" -> agent.asJson))
         else existing
       AtomicJson.writeSync(
@@ -160,7 +160,7 @@ object AgentIdentityStore:
           else io.circe.Json.obj()
         // 根名 `name` 键补底纪律与本地写面一致。
         val withName =
-          if rec.agent == nebflow.actor.RootAgentIdentity.Name && !existing.asObject.exists(_.contains("name"))
+          if rec.agent == nebflow.actor.MainBotIdentity.Name && !existing.asObject.exists(_.contains("name"))
           then existing.deepMerge(Json.obj("name" -> rec.agent.asJson))
           else existing
         val withDn = rec.displayName match
@@ -240,14 +240,16 @@ object AgentIdentityStore:
   ): IO[Boolean] =
     // Soul.md 是根 agent 的自我认知位（MemoryStore 根层单文件）——非根 agent 无
     // Soul 位面，直接跳过（它们的身份落 agent.json + 提示词面，已覆盖）。
-    if agent != nebflow.actor.RootAgentIdentity.Name then IO.pure(false)
+    if agent != nebflow.actor.MainBotIdentity.Name then IO.pure(false)
     else
       IO.blocking {
-        val soul = MemoryStore.soulMemoryPath
+        // M1a: global Soul.md is a read-only backup — the root Bot's Soul lives at
+        // bots/bot-default/Soul.md (seeded from the global file by boot migration).
+        val soul = MemoryStore.botSoulPath(MemoryPaths.DefaultBotId)
         if !os.exists(soul) then None
         else
           val nameLine =
-            s"- 名字：${displayName.map(_.trim).filter(_.nonEmpty).getOrElse(nebflow.actor.RootAgentIdentity.Name)}"
+            s"- 名字：${displayName.map(_.trim).filter(_.nonEmpty).getOrElse(nebflow.actor.MainBotIdentity.Name)}"
           val avatarLine = if avatarSet then "- 头像：已设置（面板会话头展示）" else "- 头像：未设置（面板展示首字母圆牌）"
           val original = os.read(soul)
           val updated = rewriteSoulSection(original, nameLine, avatarLine)
@@ -256,10 +258,58 @@ object AgentIdentityStore:
         case None => IO.pure(false)
         case Some(updated) =>
           // 预算闸拒绝（超软/硬线）= IO 错误通道；此处 WARN + 放弃，不外抛。
-          MemoryStore.saveSoulMemory(updated).attempt.flatMap {
+          MemoryStore.saveBotSoulMemory(MemoryPaths.DefaultBotId, updated).attempt.flatMap {
             case Right(_) => IO.pure(true)
             case Left(e) =>
               logger.warn(s"Soul identity section update refused/failed: ${e.getMessage}").as(false)
+          }
+      }
+
+  /**
+   * M1a (2026-12-19): Bot profile rename linkage — rewrite ONLY the existing
+   * `- 名字：` line inside `## 自我认知`. Missing section or missing name line
+   * ⇒ content returned unchanged (never insert a line or a section).
+   */
+  private[entity] def rewriteSoulNameLineOnly(original: String, nameLine: String): String =
+    val lines = original.linesIterator.toIndexedSeq
+    val titleIdx = lines.indexOf(SoulSectionTitle)
+    if titleIdx < 0 then original
+    else
+      val nextTitle = lines.indices
+        .drop(titleIdx + 1)
+        .find(i => lines(i).startsWith("## "))
+        .getOrElse(lines.length)
+      (titleIdx + 1 until nextTitle).find(i => lines(i).startsWith("- 名字：")) match
+        case None => original
+        case Some(i) if lines(i) == nameLine => original
+        case Some(i) =>
+          val joined = lines.updated(i, nameLine).mkString("\n")
+          if original.endsWith("\n") then joined + "\n" else joined
+
+  /**
+   * Rename linkage for any Bot: update that Bot's own `Soul.md` `- 名字：` line
+   * (no-op when the file, section or name line is absent — never creates them).
+   */
+  def touchBotSoulNameLine(botId: String, displayName: String): IO[Boolean] =
+    val clean = Option(botId).map(_.trim).getOrElse("")
+    val cleanName = Option(displayName).map(_.trim).getOrElse("")
+    if !MemoryPaths.isValidBotId(clean) || cleanName.isEmpty then IO.pure(false)
+    else
+      IO.blocking {
+        val soul = MemoryStore.botSoulPath(clean)
+        if !os.exists(soul) then None
+        else
+          val nameLine = s"- 名字：$cleanName"
+          val original = os.read(soul)
+          val updated = rewriteSoulNameLineOnly(original, nameLine)
+          Option.when(updated != original)(updated)
+      }.flatMap {
+        case None => IO.pure(false)
+        case Some(updated) =>
+          MemoryStore.saveBotSoulMemory(clean, updated).attempt.flatMap {
+            case Right(_) => IO.pure(true)
+            case Left(e) =>
+              logger.warn(s"Bot Soul name line update refused/failed: ${e.getMessage}").as(false)
           }
       }
 

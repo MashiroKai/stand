@@ -53,6 +53,25 @@ object Defaults:
   val MaxTokens = 128000
 
   /**
+   * #5431 提交 D（2026-12-19，作者追问「max_tokens 现在是不是太少了」）：
+   * **输出上限结构性保留量**——发出去的 `max_tokens` 必须 ≥ 思考预算 + 本值。
+   *
+   * 为什么需要（同一形态的第二次事故）：2026-10-21 的裁定「总输出上限不能小于
+   * 思考上限」只保证了 `budget_tokens < max_tokens`（硬不变量 = `budget + 1`），
+   * 后加的家族钳把 glm 全族钳到 32768 后，高/最高档思考预算 32768 把上限吃干：
+   * wire 上 `max_tokens = 32769` ⇒ 思考最多吃 32768，正文与工具调用只剩 1 个
+   * token 的余地（生产日志 outputTokens=32769 stopReason=max_tokens 空烧）。
+   * 只留 1 token 的「不违约」在语义上等于没有正文额度。
+   *
+   * 8192 的理由：上限不够时降的是思考预算（`budget = min(请求预算, 可用上限 −
+   * 本值)`），本值就是模型思考完之后用来写可见回复/工具调用的实际额度。取 8192
+   * 与既有 medium 档思考预算（composerCapsules.js EFFORT_BUDGETS.medium）和输入
+   * 估算余量（AnthropicAdapter.InputHeadroomTokens）同量级：足够容纳一段可读
+   * 正文与一次工具调用的参数 JSON，同时不侵占高预算模型的主要思考空间。
+   */
+  val OutputReserveTokens = 8192
+
+  /**
    * Auxiliary-face output cap (output-cap raise batch, 2026-10-21). Health
    * probes, the delegate small-judge legs and the LLM allocator are
    * single-token / tiny-JSON calls: they need no large output allowance, and
@@ -74,10 +93,14 @@ object Defaults:
    * `OpenAiAdapter.budgetToEffort` (≤8192 → medium).
    *
    * 32768 = the highest budget the product can produce
-   * (`web/js/sidebar.js` `EFFORT_BUDGETS.high`), so no reachable configuration
-   * is ever clamped; the clamp keeps its original job of bounding hand-edited /
-   * legacy values (`sidebar.js effortFromConfig` tolerates legacy > 32768) that
-   * crash some providers (zhipu/glm — see `interface.scala` thinking clamp).
+   * (the effort-tier UI budget table: 高 = 32768；最高 UI 65536 但引擎钳 32768 —
+   * see `web/js/composerCapsules.js` EFFORT_BUDGETS + the effort face), so no
+   * reachable configuration is ever clamped; the clamp keeps its original job of
+   * bounding hand-edited / legacy values (`sidebar.js effortFromConfig` tolerates
+   * legacy > 32768) that crash some providers (zhipu/glm — see `interface.scala`
+   * thinking clamp).
+   * （thinking-mode-gap 阶段 2 批订正：产品档位早已从「最高档=high」迁到六档
+   * effort 面（off/minimal/low/medium/high/max），旧注释「产品最高档=high」过时。）
    */
   val MaxThinkingBudget = 32768
 
@@ -102,6 +125,26 @@ object Defaults:
    */
   val MaxTokensStubText: String = "[Response truncated: max output tokens reached]"
 
+  /**
+   * #5431（提交 C）：空轮可见反馈文案——任何原因导致「正文与工具调用皆空」的轮次结束
+   * 都不得静默；随 maxTokens 提示帧（同既有提示卡样式）发往前端。
+   */
+  val EmptyTurnNoticeCode: String = "emptyTurn"
+
+  val EmptyTurnNoticeText: String =
+    "The model ended this turn without any visible reply (no text and no tool call)."
+
+  /**
+   * #5431（提交 B）：纯思考空烧到输出上限时的**一次性续跑指令**——追加为下一条
+   * User 消息后重新请求。明确要求直接给正文、不要再展开思考（不许形成续跑循环：
+   * 每轮最多一次，见 AgentState.execution.thinkingBurnRetries）。
+   */
+  val ThinkingBurnContinueReminder: String =
+    """|<system-reminder>
+      |Your previous reply used the entire output budget on internal reasoning and produced NO visible text and NO tool call.
+      |Reply NOW with the actual visible answer as plain text — output the user-facing content directly and do NOT expand further on reasoning.
+      |</system-reminder>""".stripMargin
+
   // ── sleep-poll 禁令批（作者令 2026-10-20，实撞案例 delegate-nebflow-747cd36a）──
   //
   // 案例复盘：747cd36a 在 `sleep 570; echo wN` 心跳循环里轮询 5h16m（27 拍），
@@ -111,12 +154,19 @@ object Defaults:
   // 变参 ⇒ 指纹恒新、永不命中（B 段护栏补位）。
 
   /**
-   * 启动注入铁律文本单点（sleep-poll 禁令批 C 段）：delegate brief /
-   * 节点 ProtocolFootnote / subagent·workflow 步首条消息三面同源注入
-   * （文字面禁字面量散落——三消费点只引本常量）。措辞三要素：禁止 +
-   * 正确姿势（run_in_background + 结束回合）+ 作者门控事件（重启/批准）处置。
+   * 执行面终态契约（retire-report-block PR A）：`Finish` 工具的唯一文本面。三条消费点
+   * （delegate brief [[nebflow.core.tools.DelegateTool.BriefReportLine]] 邻位、节点
+   * `NodeEngineContract.protocolFootnoteFor`、`BlockingSubagent` 首条消息包装）逐字
+   * 引用本常量；root / temp 面不引用（它们的回合靠纯文本收尾，没有工具终态）。
    */
-  val NoSleepPollRule: String = PromptCatalog.Shared.NoSleepPollRule
+  val FinishRule: String = PromptCatalog.Shared.FinishRule
+
+  /**
+   * 执行面等待纪律（design §4）：后台活在飞 ⇒ 回合内 bgwait，**不准**结束回合。
+   * root / temp 的「结束回合等唤醒」由 Bash 工具描述的分层句承担（旧等待铁律常量已随
+   * retire-report-block PR B 删除，不做反向注入）。
+   */
+  val ExecutorWaitingRule: String = PromptCatalog.Shared.ExecutorWaitingRule
 
   /**
    * 插件能力查询行（stand-plugins 批，作者令 2026-10-23：像记忆检索一样把插件
@@ -145,33 +195,11 @@ object Defaults:
   val DeliveryLandingLine: String = PromptCatalog.Shared.DeliveryLandingLine
 
   /**
-   * output 块语法批（作者令 2026-10-31 16:13，16:16 修订标签式）：用户可见输出
-   * 铁律单点。只有 `<output>...</output>` 成对标签包裹的内容会呈现给用户——
-   * 框外（推理、工具叙述、机器面细节）默认一概摘除不显示，用户点开角标才见
-   * 全文（且标签语法原样现形）；未包裹的历史内容照常全显（降级语义）。
-   *
-   * 注入面（同源单点，勿散落复制）：**只服务用户可见会话**——root 侧两处
-   * （`BuiltinAgents.NebulaPromptTemplate` 的 Voice 节 bullet 风格面 +
-   * `PromptSections` order-375 独立段，条件 isRootAgent；output 块注入链核验批
-   * 2026-10-31：单 bullet 显著性不足被实证，独立段为引擎编译注入的存在性保证）、
-   * temp 临时会话（`PromptSections` order-374，条件 isTempSession）、ask 面
-   * （`AskContextAssembler.promptFor` / `AskGitVizPrompt.build`——ask 提示词的单一
-   * 构造点）。**后台智能体不注入**（等级泄露修复批 2026-12-11，作者原令「后台智能体
-   * 不需要有这个提示词」）：delegate brief / 节点 ProtocolFootnote / subagent 首条
-   * 消息三处已回收——后台产出是交接（agent-to-agent 全程不过滤），指示词压在后台
-   * 面上属提示词泄露；它们的产出由 `ChildReport.body` 的全文 fallback 全文显示。
-   * 风格面：块内写法类微信（短句、结论先行、零客套）；有用户画像
-   * （`~/.stand/User.md` 交流方式段，经 ContextRefresher 注入）按画像调整，
-   * 无画像默认中文简洁直白。
-   */
-  val OutputBlockRule: String = PromptCatalog.Shared.OutputBlockRule
-
-  /**
    * SendMessage/Pop 边界（作者 2026-10-31 22:10 令 + 22:30 追加令）：SendMessage
    * 只发 NebLink 好友/群/设备；给用户走渠道（微信/飞书等社交腿）的消息与文件
    * 一律 Pop 或正常回复，不经 SendMessage。追加令明示「不能只进画像记忆，要改在
-   * 提示词源」——order-375（OutputBlockRule 同源单点）同款机制：本常量为段体
-   * 单点，PromptSections order-376 条件段（isRootAgent）逐字引用；与
+   * 提示词源」——常量为段体单点
+   * 单点，PromptSections order-376 条件段（isMainBot）逐字引用；与
    * `FriendMessageTool.FullDescription/SealedDescription` 的 Scope 节、
    * `BuiltinAgents.NebulaPromptTemplate` Tool surface 行同口径三处并存
    * （工具面 = 调用边界，提示词面 = 存在性保证）。
@@ -183,7 +211,7 @@ object Defaults:
    * 『密钥的使用与创建』一节」）：跨会话凭证纪律单点。段体 = 本常量；
    * 注入面 = `PromptSections` order-377 **always 段**（所有 agent 会话——root /
    * 分发器 / delegate / 节点 / team 成员一视同仁：凭证经任务文本流进每张面，
-   * 纪律就必须在每张面上，不按 isRootAgent 收窄）。与 order-375/376（root-only）
+   * 纪律就必须在每张面上，不按 isMainBot 收窄）。与 order-375/376（root-only）
    * 同族同体例：`── 标题 ──` 头 + 条款行，引牌不引文——机制细节（secret 问题
    * 字段、指针回执形状）的单一权威 = AskUserQuestion 工具 description，本节
    * 不复述；清单面 = `stand secrets list`（元数据面，零值）。
@@ -211,7 +239,7 @@ object Defaults:
    *
    * 注入面：`PromptSections` order-378 **always 段**（所有 agent 会话——牌经 Mail /
    * delegate brief / node 消息流进每张面，任何面上都可能引用上游消息；同
-   * order-377 SecretsRule 的收窄判据，不按 isRootAgent 收窄）。静态体落
+   * order-377 SecretsRule 的收窄判据，不按 isMainBot 收窄）。静态体落
    * systemStable（生命周期节点重建时携带，前缀缓存友好）；**随下个生命周期生效**
    * （在飞旧上下文不回改）。机制细节（铸造/消解管线）的单一权威 =
    * MsgTokenRegistry 文件头 + msgtoken reminder，本节不复述。
@@ -227,8 +255,8 @@ object Defaults:
    * **always 段**（所有 agent 会话——相对时间误判不分角色，同 order-377/378 的收窄
    * 判据）。静态体落 systemStable（生命周期节点重建时携带）。
    *
-   * 分工：**锚**由引擎发（[[TimeAnchor]]：每请求 `systemDynamic` 现取 + 每回合起始轮
-   * 持久化 `Current time:` 行），**用法**由本段规定（换算，不许计算；没锚不许说绝对
+   * 分工：**锚**由引擎发（[[TimeAnchor]]：真用户轮起始的持久化时钟行注入，无请求级
+   * `systemDynamic`），**用法**由本段规定（换算，不许计算；没锚不许说绝对
    * 日期）。两者同批落地，缺一即为半修：只有锚没有纪律 = 模型照旧按印象推算；
    * 只有纪律没有锚 = 纪律要求它读一条不存在的时间。
    */
@@ -327,6 +355,17 @@ object Defaults:
    * guard are unchanged. Override via llm.streamTimeouts.inactivitySec.
    */
   val LlmStreamInactivitySec: Int = 120
+
+  /**
+   * First-token wall-clock cap (2026-12-18, kimi first-token incident):
+   * SSE comment-line heartbeats renew the watchdog's silence timer, so an
+   * upstream that never produces content while the proxy keeps writing
+   * `: keep-alive` would otherwise hold phase 1 open forever. This caps the
+   * total wall-clock time from stream start to the first real (non-heartbeat)
+   * chunk. Override via `llm.streamTimeouts.firstTokenWallClockCapSec`
+   * (0 or absent ⇒ this default).
+   */
+  val LlmFirstTokenWallClockCapSec: Int = 600
 
   /**
    * Whole-stream no-progress watchdog (issue #31, 2026-08-20): bounds the blind
@@ -443,11 +482,32 @@ object Defaults:
   def ForegroundWaitBudgetMs: Long =
     sys.props.getOrElse("nebflow.bash.foregroundWaitBudgetMs", "300000").toLong
 
+  /**
+   * DeviceFileTransfer 提前转后台阈值（2026-12-18，作者选定「排入（推荐）」；
+   * 出处：文档库 `设备间文件传输慢与更新包分发路径__20261218_200623.md` §4）。
+   * 首块实测速率出来后立即按剩余字节预估：剩余时长 > 前台等待预算，或实测速率
+   * 低于本阈值，就立刻转后台（不再等满预算）。缺省 1 MB/s = 1_000_000 B/s
+   * （十进制，与文档同口径；可在 256 KB/s–1 MB/s 间由 system prop 覆盖）。
+   * 每次调用现读（kill-switch 先例，同 ForegroundWaitBudgetMs）。
+   */
+  def XferEarlyBackgroundMinRateBytesPerSec: Long =
+    sys.props.getOrElse("nebflow.xfer.minRateBytesPerSec", "1000000").toLong
+
+  /**
+   * DeviceFileTransfer 首判等待上限 ms：首块回执到达（有实测速率）或到达本窗口即做
+   * 首次转后台判定。缺省 20 s（文档要求压到 15–30 s 以内），实际取
+   * min(前台等待预算, 本值)；每次调用现读。超过本窗口仍无任何块确认 ⇒ 持续速率至多
+   * 一块/窗口（4 MiB ÷ 20 s ≈ 210 KB/s < 1 MB/s）⇒ 立刻转后台。
+   */
+  def XferEarlyBackgroundFirstDecisionWaitMs: Long =
+    sys.props.getOrElse("nebflow.xfer.firstDecisionWaitMs", "20000").toLong
+
+  /** DeviceFileTransfer 首判进度采样间隔 ms（缺省 250 ms；每次调用现读）。 */
+  def XferEarlyBackgroundSampleIntervalMs: Long =
+    sys.props.getOrElse("nebflow.xfer.sampleIntervalMs", "250").toLong
+
   /** Curl tool max timeout in seconds. */
   val CurlMaxTimeoutSec: Int = 120
-
-  /** WebFetch tool timeout in ms. */
-  val WebFetchTimeoutMs: Int = 120_000
 
   /** Background job heartbeat interval in seconds. */
   val BgHeartbeatIntervalSec: Int = 30
@@ -1100,61 +1160,22 @@ object Defaults:
   def BgLifecycleNudgeMaxBackoffMs: Long =
     sys.props.getOrElse("nebflow.bglifecycle.nudgeMaxBackoffMs", (40 * 60 * 1000L).toString).toLong
 
-  // ── Delegate 待命态看护（案A 批 2026-10-31：终态申报扩 standby 申报 +
-  //    显式待命停靠；状态矩阵批 2026-11-01 收编：complete×standby 停靠看护 +
-  //    complete×idle（未申报）提醒腿——作者令「system reminder 提醒它调整状态，
-  //    不终判」；JeV 判断注入（案B2）作者本轮未点名，由提醒腿承担。退避档
-  //    10s→30s→60s 各一次后转 10min 档对齐现有提醒哲学）。
-  //    全部提醒类动作，零 wall-clock 判死（「无超时」红线照旧——待命/空等挂起
-  //    绝不因超时被终态化；提醒穷尽后回纯事件驱动，Mail 随时唤醒）。
+  // ── 待命看护（finish-waiting-standby-care 阶段 1）────────────────────────
+  //
+  // 判读 = DelegateStandbyWatch：只发幂等升级给 root，不改 delegate 状态、
+  // 不终态化、不向待命会话注入。
 
-  /**
-   * 待命提醒总闸：`nebflow.delegate.standby.nudgeEnabled`，缺省 true；false =
-   * 待命/空等挂起期零提醒（纯事件驱动回退——行为对齐总闸开前的矩阵主干语义）。
-   */
-  def DelegateStandbyNudgeEnabled: Boolean =
-    sys.props.getOrElse("nebflow.delegate.standby.nudgeEnabled", "true").toBoolean
+  /** 待命看护总闸：`nebflow.delegate.standby.watchEnabled`，缺省 true。 */
+  def DelegateStandbyWatchEnabled: Boolean =
+    sys.props.getOrElse("nebflow.delegate.standby.watchEnabled", "true").toBoolean
 
-  /**
-   * 短档退避序列（ms）——审计草案 B1 档 10s→30s→60s 各一次。prop 覆写
-   * （`nebflow.delegate.standby.nudgeDelaysMs`）= 逗号分隔毫秒清单（spec 即时翻转
-   * 小档做确定性测试——caretaker 每拍现读，新停靠轮自动拾取）；解析失败/空清单 =
-   * 缺省档。
-   */
-  def DelegateStandbyNudgeDelaysMs: List[Long] =
-    sys.props
-      .get("nebflow.delegate.standby.nudgeDelaysMs")
-      .map { raw =>
-        val parsed =
-          raw.split(",").toList.map(_.trim).filter(_.nonEmpty).flatMap(s => scala.util.Try(s.toLong).toOption)
-        if parsed.nonEmpty then parsed else List(10_000L, 30_000L, 60_000L)
-      }
-      .getOrElse(List(10_000L, 30_000L, 60_000L))
+  /** 待命超阈值（ms，缺省 4h）。 */
+  def DelegateStandbyOverdueMs: Long =
+    sys.props.getOrElse("nebflow.delegate.standby.overdueMs", (4L * 3600L * 1000L).toString).toLong
 
-  /** 短档穷尽后的长档间隔（ms，缺省 10min——对齐 held/bg-lifecycle 首催档哲学）。 */
-  def DelegateStandbyNudgeLongMs: Long =
-    sys.props.getOrElse("nebflow.delegate.standby.nudgeLongMs", (10 * 60 * 1000L).toString).toLong
-
-  /**
-   * 长档重复次数（缺省 3——BgLifecycleMaxNudges 同款哲学）。短档各一次 + 长档 N 次
-   * 穷尽后停催（回纯事件驱动；Mail 到达照常唤醒——🔴 绝不因提醒穷尽给待命会话
-   * 安任何 wall-clock 终判——状态矩阵批：complete×standby/complete×idle 都不是
-   * 终态组合）。
-   */
-  def DelegateStandbyNudgeLongMax: Int =
-    sys.props.getOrElse("nebflow.delegate.standby.nudgeLongMax", "3").toInt
-
-  /**
-   * **应答后提醒下限**（ms，缺省 600000 = 10min · prop
-   * `nebflow.delegate.standby.answerFloorMs`）——作者 2026-11-03 18:14 裁定的退避
-   * 判据：「会话已经答过（重申待命/无变化）之后，绝不再 1 分钟连戳」。口径 =
-   * 同一待命期内 `answers > 0` **或** `attempt >= 2` 的相邻提醒间隔一律取
-   * `max(退避档, floor)`（见 [[nebflow.core.delegate.DelegateStandbyCare.effectiveDelay]]）；
-   * 首档（会话尚未被提醒过）照旧走短档，保留「刚空等就提醒」的及时性。
-   * prop 覆写 = 单值毫秒（spec 用 600 跑真 caretaker 验实测间隔）。
-   */
-  def DelegateStandbyNudgeAnswerFloorMs: Long =
-    sys.props.getOrElse("nebflow.delegate.standby.answerFloorMs", (10 * 60 * 1000L).toString).toLong
+  /** TTL 预提醒提前量（ms，缺省 12h）。 */
+  def DelegateStandbyTtlWarnLeadMs: Long =
+    sys.props.getOrElse("nebflow.delegate.standby.ttlWarnLeadMs", (12L * 3600L * 1000L).toString).toLong
 
   // ── Delegate 错误冻结（错误冻结批 2026-11-01 · 作者令「所有因错误状态的
   //    delegate 应该上报之后 要能保留状态 冻结态 方便被唤醒 接着做」）────────
@@ -1186,14 +1207,6 @@ object Defaults:
    */
   def DelegateFreezeDormantRemindMs: Long =
     sys.props.getOrElse("nebflow.delegate.freeze.dormantRemindMs", (24L * 3600 * 1000).toString).toLong
-
-  /**
-   * 单 delegate 冻结-唤醒循环次数上限（缺省 3）：超过则后续错误按既有 failed 终态
-   * 收殓（反复冻结-唤醒死循环的护栏——「冻结即停」不等于无限循环）。0 = 不限。
-   * prop `nebflow.delegate.freeze.maxRevives`。
-   */
-  def DelegateFreezeMaxRevives: Int =
-    sys.props.getOrElse("nebflow.delegate.freeze.maxRevives", "3").toInt
 
   // ── 可恢复冻结降噪批（2026-11-05 作者令逐字「然后frozen这种可恢复的，不需要通知，」）
   //    判定与聚合规则单点 = [[nebflow.core.delegate.FreezeNotice]]；本段只放参数面，
@@ -1470,6 +1483,29 @@ object Defaults:
     sys.props.getOrElse("nebflow.subagent.workerMaxTurns", "30").toInt
 
   /**
+   * P0-a 开关（灰度 §14 `nebflow.stuck.childActivityBridge`）：子会话的工具活动代理写
+   * 父会话正信号（见 `BashTool.touchProcessActivity`）。关 ⇒ 回到「只有本会话自己的
+   * 工具活动才算进展」的旧形态。
+   */
+  def ChildActivityBridgeEnabled: Boolean =
+    sys.props.getOrElse("nebflow.stuck.childActivityBridge", "true").trim.equalsIgnoreCase("true")
+
+  /**
+   * P0-e 开关（灰度 §14）：看门狗对「有活跃子会话」的父会话单拍豁免（与 P0-a 互为
+   * 兜底的双保险，设计 §11.1）。关 ⇒ 回到「父会话照常进嫌疑」的旧形态。
+   */
+  def ChildActiveWatchdogExemptEnabled: Boolean =
+    sys.props.getOrElse("nebflow.stuck.childActiveExempt", "true").trim.equalsIgnoreCase("true")
+
+  /**
+   * P0-d 开关（design §14 的 `supervision.killGate.breakerShape`；本仓 kill-switch 先例一律走
+   * `nebflow.*` system property，故键名取 `nebflow.stuck.breakerShape`）：关 ⇒ 回到
+   * 「`withinTimeRange` 时间窗内重启次数 ≥ maxRestarts」的旧计数（本批前的不可达形态）。
+   */
+  def BreakerShapeEnabled: Boolean =
+    sys.props.getOrElse("nebflow.stuck.breakerShape", "true").trim.equalsIgnoreCase("true")
+
+  /**
    * 工具调用自己声明的授权时长（ms）。R6 唯一取数口：读工具入参 JSON 的 `timeout`
    * 字段（Bash 工具既有授权参数，语义 = 该命令被允许跑多久）。
    *
@@ -1482,6 +1518,52 @@ object Defaults:
    */
   def declaredToolTimeoutMs(toolInput: io.circe.JsonObject): Long =
     toolInput("timeout").flatMap(_.asNumber).flatMap(_.toLong).filter(_ > 0L).getOrElse(0L)
+
+  /**
+   * **`Subagent` 工具的自身默认授权（P0-b 止血，kill-gate 变更 2026-12-12）**。
+   *
+   * == 为什么单列一个常量，而不是改 [[declaredToolTimeoutMs]] ==
+   * 该函数的纪律是「**只读调用方声明的值，不读工具内部默认值**」（见其注释）——
+   * 把工具内部默认值也算作声明，会让所有工具都变成「已声明」，把 10min 判据静默
+   * 改写。`Subagent` 是唯一例外形态：它的内部默认值**本身就是一份授权**——
+   * `core/tools` 那个 `Subagent` 原语单点里的 `Timeout`（15min）到点后工具自己会
+   * `stopChild` 并把结构化失败交给父 agent（子代理等待三缺口批 2026-10-25）。
+   * 也就是说「等一个子代理」这个
+   * 动作的合法时长由工具自己兜底，看门狗抢在它前面开火属于越权（12-11 / 12-12
+   * 两起事故的主导形态：`Subagent` 在飞 71/80 次 `level=stop`）。
+   *
+   * == 与工具侧常量的关系（镜像，非第二份实现）==
+   * 值必须恒等于该单点 `Timeout.toMillis`——
+   * `shared` 层在 `core` 之下不能反向 import，故在底层登记数值，**由单测
+   * `SubagentAuthorizationReportSpec` 断言两者相等**（漂移即红）；工具名同理对
+   * `SubagentTool.name` 断言。判据消费面唯一 = [[toolAuthorizationMs]]。
+   */
+  val SubagentToolName: String = "Subagent"
+
+  /** `Subagent` 工具自身默认授权（15min，与 `core/tools` 的 `Timeout` 为镜像，见上）。 */
+  val SubagentToolAuthorizationMs: Long = 900_000L
+
+  /**
+   * P0-b 开关（灰度 §14 `nebflow.stuck.subagentDeadlineReport`）：关 ⇒ 回到「只看
+   * 调用方声明值」的旧取数（`Subagent` 在飞按默认 600s 判）。
+   */
+  def SubagentDeadlineReportEnabled: Boolean =
+    sys.props.getOrElse("nebflow.stuck.subagentDeadlineReport", "true").trim.equalsIgnoreCase("true")
+
+  /**
+   * **工具相位授权上报的唯一取数口（P0-b）**：给定工具名与入参，返回该调用自身的
+   * 授权时长（ms；0 = 未授权，判据回落 [[ToolPhaseStuckMs]]）。
+   *
+   * 顺序：调用方显式声明的 `timeout`（[[declaredToolTimeoutMs]]）优先；未声明且是
+   * `Subagent` ⇒ 工具的自身默认授权（[[SubagentToolAuthorizationMs]]）；其余 ⇒ 0。
+   * 由此 `Subagent` 形态的有效相位阈值 = `max(600s, 900s + 60s)` = **960s**（宽限
+   * 口径见 [[ToolDeadlineSlackMs]]），即看门狗不再抢在工具自身授权之前。
+   */
+  def toolAuthorizationMs(toolName: String, toolInput: io.circe.JsonObject): Long =
+    val declared = declaredToolTimeoutMs(toolInput)
+    if declared > 0L then declared
+    else if SubagentDeadlineReportEnabled && toolName == SubagentToolName then SubagentToolAuthorizationMs
+    else 0L
 
   /**
    * 2026-09-10 卡死判据换轴（阈值解耦）：前台 no-progress ceiling 的「有进展」
@@ -1885,13 +1967,6 @@ object Defaults:
    */
   def SessionKickIdleSec: Int =
     sys.props.getOrElse("nebflow.hardRecovery.kickIdleSec", "150").toInt
-
-  /**
-   * kick/升级动作后的回验 bound（设计 P2）：发出 abort 后在此窗口内验证会话
-   * 是否离开 Processing；未通过才升级下一级。默认 60s = 2×扫描间隔。
-   */
-  def KickVerifyBoundSec: Int =
-    sys.props.getOrElse("nebflow.hardRecovery.verifyBoundSec", "60").toInt
 
   // ---- R8 看门狗自身监测（2026-09-10 机制设计 §2–§4）----
 

@@ -100,7 +100,7 @@ const enableMessageStreamRows = (page) => page.evaluate(() => {
     localStorage.setItem('stand_mainNonReport', '1');
   } catch { /* storage unavailable：下面摘类仍然生效 */ }
   // 与 js/sidebar.js#applyMainDisplayPreferences（'1' 分支）逐字同效。
-  document.documentElement.classList.remove('nf-hide-main-blue', 'nf-hide-main-non-report');
+  document.documentElement.classList.remove('nf-hide-main-blue', 'nf-hide-main-process');
 });
 
 /** 页内几何读数：只读，零假设选择器（缺失即 null，由断言侧判违例）。 */
@@ -218,19 +218,23 @@ const openCreateGroup = (page) => page.evaluate(async () => {
   m.openCreateGroupDialog();
 }).then(() => new Promise((r) => setTimeout(r, 900)));
 
-// 待办任务页进面（2026-12-03 对表批重锚：todo-v2 面板退役，tasks 页 = Apple 列表
-// 首页 .ta-*）：30 个清单标签把列表撑出滚动 → .ta-row 到齐。
-const openTodoList = async (page) => {
-  await page.evaluate(async () => {
-    const m = await import('/js/todoStore.js');
-    m.todoStore.__seed({
-      tagList: Array.from({ length: 30 }, (_, i) => ({ id: `tw${i}`, name: `清单 ${i}`, color: 'rgb(0,122,255)' })),
-      itemList: Array.from({ length: 30 }, (_, i) => ({ id: `i${i}`, tagId: 'tw0', title: `待办事项 ${i}`, due: null, priority: 0, completed: false })),
-    });
-    const nav = await import('/js/mobile/navController.js');
-    nav.pushPage('tasks');
+// 自动任务页进面（2026-12-17 重锚 c21ec9316 退役 todoFace/todoStore.__seed/tasks
+// 页后的现行手机任务面 = reminder 页 todoV2Panel `.v2-auto-shell`）：30 条自动任务
+// 把 `.v2-auto-scroll` 撑出真滚动 → `.v2-row` 到齐。
+const openTodoList = async (page, s) => {
+  await s.frame({
+    type: 'eventTaskList',
+    tasks: Array.from({ length: 30 }, (_, i) => ({
+      id: `ev${i}`, title: `自动任务 ${i}`, content: `执行第 ${i} 项巡检`, kind: 'scheduled',
+      cron: '0 9 * * *', repeat: 'cron', status: 'running',
+      targetSessionId: ROOT_SID, botId: '', lastResultSummary: '尚未触发', lastFiredAt: null,
+    })),
   });
-  await page.waitForSelector('.mobile-page[data-page="tasks"].live .ta-row-tag', { timeout: 15000 });
+  await page.evaluate(async () => {
+    const nav = await import('/js/mobile/navController.js');
+    nav.pushPage('reminder');
+  });
+  await page.waitForSelector('.mobile-page[data-page="reminder"].live .v2-row', { timeout: 15000 });
   await new Promise((r) => setTimeout(r, 300));
 };
 
@@ -270,7 +274,11 @@ const PANELS = [
           const pend = sent.filter((f) => f.type === 'getHistory' && f.sessionId === sid);
           if (pend.length > window.__histReplies) {
             window.__histReplies = pend.length;
-            window.__wsMock.onmessage({ data: JSON.stringify({ type: 'historyPage', sessionId: sid, messages: msgs, total: msgs.length, offset: 0, hasMore: false }) });
+            const req = pend.at(-1);
+            window.__wsMock.onmessage({ data: JSON.stringify({
+              type: 'historyPage', sessionId: sid, messages: msgs, total: msgs.length, offset: 0, hasMore: false,
+              ...(req && req.requestId ? { requestId: req.requestId } : {}),
+            }) });
           }
         }, 40);
       }, [BG_SID, HISTORY]);
@@ -280,7 +288,10 @@ const PANELS = [
       }, BG_SID);
       await new Promise((r) => setTimeout(r, 1200));
     },
-    cfg: { scrollSel: '.bgagent-overlay .flow-agent-chat', headerSel: null, fabSels: ['.bgagent-overlay .bgagent-stop-fab'], rowSel: '.row', bubbleSel: '.bubble' },
+    // 2026-12-17 重锚 b2dfcf1f4 统一查看器：终止钮已迁入底部控制栏
+    // #bgagent-bottom-bar（旧悬浮圆钮 .bgagent-stop-fab 退役），流底让位由
+    // --bgagent-chat-reserve 驱动。
+    cfg: { scrollSel: '.bgagent-overlay .flow-agent-chat', headerSel: null, fabSels: ['#bgagent-bottom-bar'], rowSel: '.row', bubbleSel: '.bubble' },
     // 修前形态：流底让位归零（终止钮压末条）。
     negative: '.bgagent-overlay .flow-agent-chat { padding-bottom: 12px !important; scroll-padding-bottom: 12px !important; }',
   },
@@ -325,13 +336,13 @@ const PANELS = [
     negative: '#settings-content { padding-bottom: 12px !important; scroll-padding-bottom: 12px !important; }',
   },
   {
-    name: 'P6-todo-list',
-    // 2026-12-03 对表批重锚：滚动域 = 页体 .mobile-page-body（overflow-y auto），
-    // 双浮钮 = 左快速决策 + 右新建（.ta-fab-wrap > .g2-fab），行 = 我的列表行
-    // .ta-row；净空单点 = .ta-root 内容级底垫（--mobile-scroll-end）。
+    name: 'P6-auto-tasks',
+    // 2026-12-17 重锚：手机任务面 = reminder 自动任务页（todoV2Panel）。滚动域 =
+    // .v2-auto-scroll，浮件 = 底 dock（+ 页内新建角钮），行 = .v2-row；净空单点 =
+    // .v2-auto-scroll 的 padding-bottom/scroll-padding-bottom = --cc-bottom-clearance。
     setup: openTodoList,
-    cfg: { scrollSel: '.mobile-page[data-page="tasks"] .mobile-page-body', headerSel: null, fabSels: ['.mobile-page[data-page="tasks"] .ta-fab-wrap .g2-fab', '#mobile-dock'], rowSel: '.ta-row', bubbleSel: '.ta-row' },
-    negative: 'body.mobile-layer .mobile-page[data-page="tasks"] .ta-root { padding-bottom: 12px !important; }',
+    cfg: { scrollSel: '.mobile-page[data-page="reminder"] .v2-auto-scroll', headerSel: null, fabSels: ['.mobile-page[data-page="reminder"] .auto-task-fab', '#mobile-dock'], rowSel: '.v2-row', bubbleSel: '.v2-row' },
+    negative: '.mobile-page[data-page="reminder"] .v2-auto-scroll { padding-bottom: 12px !important; scroll-padding-bottom: 12px !important; }',
   },
   {
     name: 'P7-canvas-doc',

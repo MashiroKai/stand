@@ -13,7 +13,7 @@ import nebflow.agent.*
 import nebflow.core.*
 import nebflow.core.entity.EntityLoader
 import nebflow.core.mcp.McpManager
-import nebflow.core.project.{CancelSource as ChainCancelSource, *}
+import nebflow.core.project.*
 import nebflow.core.schedule.FreezeSchedule.given
 import nebflow.core.skill.SkillService
 import nebflow.core.tools.{ToolContext, ToolRegistry}
@@ -50,6 +50,8 @@ private[gateway] object WsDispatch:
     WsDropboxHandlers.handlers,
     WsMemoryFoldersHandlers.handlers,
     WsAskHandlers.handlers,
+    WsBoundTempHandlers.handlers,
+    WsDiffEditHandlers.handlers,
     WsSystemHandlers.handlers
   ).reduce(_ ++ _)
 
@@ -93,7 +95,11 @@ final class WsDispatchCtx(
   val sessionTurnStarts: Ref[IO, Map[String, Long]],
   replayPendingAsksImpl: (String, io.circe.Json => IO[Unit]) => IO[Unit],
   listAllPendingAsksImpl: (io.circe.Json => IO[Unit]) => IO[Unit],
-  applyPermissionUpgradeImpl: (String, nebflow.core.SafetyMode) => IO[Unit],
+  /**
+   * #5151：会话级档位覆盖写入口。`Some(mode)` = 写覆盖并广播 `sessionSafetyModeSet`；
+   * `None` = 清除覆盖（回退 Bot/全局档）并广播同形帧。两条都落盘 + 写内存 + wsHub 广播。
+   */
+  applyPermissionUpgradeImpl: (String, Option[nebflow.core.SafetyMode]) => IO[Unit],
   persistGlobalSafetyModeImpl: String => IO[Unit],
   removeRootAgentImpl: String => IO[Unit],
   stopChildDelegateActorsImpl: String => IO[Unit],
@@ -162,7 +168,13 @@ final class WsDispatchCtx(
    */
   handleAskUserTextImpl: (String, String, List[Json], List[ContentBlock]) => IO[Unit] = (_, _, _, _) => IO.unit,
   /** canvas ask 附图批：已认证会话主体（落盘登记所有权；缺席 ⇒ 不落盘，与主会话同律）。 */
-  val askOwnerAccess: Option[OwnerAccess] = None
+  val askOwnerAccess: Option[OwnerAccess] = None,
+  /**
+   * 群聊 Bot 批4 项2（定案 2，GBP-SCN-022）：「提前送回」入口 —— WS 帧
+   * `groupAskEarlySend {conversationId, requestId}` 委托群 Ask 桥的 `earlySend`；
+   * 缺省空操作（既有构造点零改动）。
+   */
+  groupAskEarlySendImpl: (String, String) => IO[Unit] = (_, _) => IO.unit
 ):
 
   def replayPendingAsks(
@@ -176,7 +188,10 @@ final class WsDispatchCtx(
     sessionId: String,
     mode: nebflow.core.SafetyMode
   ): IO[Unit] =
-    applyPermissionUpgradeImpl(sessionId, mode)
+    applyPermissionUpgradeImpl(sessionId, Some(mode))
+
+  def clearSessionSafetyOverride(sessionId: String): IO[Unit] =
+    applyPermissionUpgradeImpl(sessionId, None)
   def persistGlobalSafetyMode(mode: String): IO[Unit] = persistGlobalSafetyModeImpl(mode)
   def removeRootAgent(sessionId: String): IO[Unit] = removeRootAgentImpl(sessionId)
   def stopChildDelegateActors(sessionId: String): IO[Unit] = stopChildDelegateActorsImpl(sessionId)
@@ -187,6 +202,10 @@ final class WsDispatchCtx(
     payload: io.circe.Json
   ): IO[Unit] =
     forwardInteractionAnswerImpl(requestId, sessionId, payload)
+
+  /** 群聊 Bot 批4 项2：提前送回群内问题卡（引擎侧回灌已答子集）。 */
+  def groupAskEarlySend(conversationId: String, requestId: String): IO[Unit] =
+    groupAskEarlySendImpl(conversationId, requestId)
   def isRootScopeSession(sessionId: String): IO[Boolean] = isRootScopeSessionImpl(sessionId)
   def compactThresholdInfo(sessionId: String): IO[Json] = compactThresholdInfoImpl(sessionId)
 

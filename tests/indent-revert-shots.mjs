@@ -111,7 +111,7 @@ const MSG_MD = [
 
 const HISTORY = [
   { type: 'user', text: '把缩进优化撤回吧，效果并不好。', timestamp: Date.now() - 60_000 },
-  { type: 'ai', text: `<report>\n${MSG_MD}\n</report>`, isRoot: true, timestamp: Date.now() - 30_000 },
+  { type: 'ai', text: `\n${MSG_MD}\n`, timestamp: Date.now() - 30_000 },
 ];
 
 const DOC_PATH = join(tmpdir(), `indent-revert-${process.pid}`, 'indent-sample.md');
@@ -156,7 +156,7 @@ async function boot(browser) {
       let m; try { m = JSON.parse(raw); } catch { return; }
       if (m.type === 'getHistory') {
         return ws.send(JSON.stringify({
-          type: 'historyPage', sessionId: m.sessionId, messages: HISTORY,
+          type: 'historyPage', sessionId: m.sessionId, requestId: m.requestId, messages: HISTORY,
           hasMore: false, offset: 0, total: HISTORY.length,
         }));
       }
@@ -308,7 +308,7 @@ try {
   await docPane.screenshot({ path: join(SHOTS_DIR, `${PREFIX}_doc.png`) });
 
   // ② 消息面：历史里那条 ai 消息（多级列表）
-  const MSG_SEL = '.bubble.ai:not(.nf-main-filtered)';
+  const MSG_SEL = '.bubble.ai';
   await page.waitForSelector(MSG_SEL, { timeout: 20000 });
   await sleep(400);
   report.msg = await page.evaluate(MEASURE_MSG, MSG_SEL);

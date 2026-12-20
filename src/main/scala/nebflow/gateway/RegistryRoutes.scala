@@ -5,7 +5,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, parser}
-import nebflow.actor.RootAgentIdentity
+import nebflow.actor.MainBotIdentity
 import nebflow.core.entity.EntityLoader
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
@@ -71,6 +71,27 @@ private[gateway] object RegistryRoutes:
       case req @ GET -> Root / "models" / "capabilities" =>
         withAuth(req) {
           Ok(nebflow.llm.ModelRegistry.loadForApi.asJson)
+        }
+
+      // GET /models/thinking-caps — 端点思考能力表（thinking-mode-gap 阶段 2 批，
+      // 2026-12-14）：引擎内置实测表（[[nebflow.shared.ThinkingCaps]]，136 次端点
+      // 实测）× `stand.json` provider 覆盖。消费面 = 设置页「模型 → 思考」成对控件
+      // 与输入栏思考浮层的「如实标注」（每档右侧的实发键值 / 映射去向 / 「关」
+      // 禁用原因）。这是如实标注数据，不是按模型配置面（2026-10-29 作者令）。
+      case req @ GET -> Root / "models" / "thinking-caps" =>
+        withAuth(req) {
+          IO.blocking {
+            val configPath = nebflow.shared.PathUtil.configJsonReadPath(nebflow.shared.PathUtil.dataRoot)
+            if os.exists(configPath) then
+              parser
+                .parse(os.read(configPath))
+                .toOption
+                .flatMap(_.as[nebflow.shared.NebflowServiceConfig].toOption)
+            else None
+          }.flatMap {
+            case Some(cfg) => Ok(Json.obj("caps" -> nebflow.shared.ThinkingCaps.capsNode(cfg)))
+            case None => Ok(Json.obj("caps" -> Json.arr()))
+          }
         }
 
       // PUT /models/capabilities — update a single model's capability tags
@@ -149,7 +170,7 @@ private[gateway] object RegistryRoutes:
       // Folders
       case req @ GET -> Root / "folders" =>
         withAuth(req) {
-          val agentName = req.params.get("agent").getOrElse(RootAgentIdentity.Name)
+          val agentName = req.params.get("agent").getOrElse(MainBotIdentity.Name)
           sessionStore.listFolders(agentName).flatMap { folders =>
             Ok(Json.obj("folders" -> folders.asJson))
           }
@@ -178,7 +199,7 @@ private[gateway] object RegistryRoutes:
           val scope = req.params.get("scope").getOrElse("agent")
           val botIdParam = req.params.get("botId").map(_.trim).filter(_.nonEmpty)
           sessionStore.getActiveMeta.flatMap { metaOpt =>
-            val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+            val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
             val resolvedBotIdIo: IO[Option[String]] = botIdParam match
               case some @ Some(_) => IO.pure(some)
               case None =>
@@ -191,13 +212,27 @@ private[gateway] object RegistryRoutes:
             resolvedBotIdIo.flatMap { botIdOpt =>
               val content = scope match
                 case "user" => nebflow.shared.MemoryStore.loadUserMemory.getOrElse("")
-                case "agent" | "soul" =>
-                  botIdOpt
-                    .flatMap(nebflow.shared.MemoryStore.loadBotSoulMemory)
-                    .orElse(nebflow.shared.MemoryStore.loadSoulMemory(agentName))
+                case "memory" =>
+                  nebflow.shared.MemoryStore
+                    .loadEffectiveBotMemoryIndex(
+                      botIdOpt.getOrElse(nebflow.shared.MemoryPaths.DefaultBotId)
+                    )
                     .getOrElse("")
+                case "agent" | "soul" =>
+                  botIdOpt match
+                    case Some(bid) =>
+                      nebflow.shared.MemoryStore.loadEffectiveBotSoulMemory(bid, agentName).getOrElse("")
+                    case None =>
+                      nebflow.shared.MemoryStore
+                        .loadEffectiveBotSoulMemory(nebflow.shared.MemoryPaths.DefaultBotId, agentName)
+                        .getOrElse("")
                 case _ => ""
-              Ok(Json.obj("scope" -> scope.asJson, "content" -> content.asJson))
+              val base = Json.obj("scope" -> scope.asJson, "content" -> content.asJson)
+              val body =
+                if scope == "memory" then
+                  base.deepMerge(Json.obj("memoryMeta" -> nebflow.shared.MemoryIndexPayload.metaJson(content)))
+                else base
+              Ok(body)
             }
           }
         }
@@ -227,12 +262,22 @@ private[gateway] object RegistryRoutes:
 
       case req @ POST -> Root / "memory" / "proposed-cases" / LongVar(caseId) / "approve" =>
         withAuth(req) {
-          IO.blocking {
-            val root = nebflow.shared.PathUtil.dataRoot
-            nebflow.core.memory.MemoryIndexSeed.approveProposedCase(root, root / "Memory.md", caseId, dryRun = false)
-          }.flatMap {
-            case Right(res) => Ok(res.toJson)
-            case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+          val queryBot = req.params.get("botId").map(_.trim).filter(_.nonEmpty)
+          req.as[Json].attempt.flatMap { bodyRes =>
+            val bodyBot =
+              bodyRes.toOption
+                .flatMap(_.hcursor.downField("botId").as[String].toOption)
+                .map(_.trim)
+                .filter(_.nonEmpty)
+            val botId =
+              queryBot.orElse(bodyBot).getOrElse(nebflow.shared.MemoryPaths.DefaultBotId)
+            IO.blocking {
+              val root = nebflow.shared.PathUtil.dataRoot
+              nebflow.core.memory.MemoryIndexSeed.approveProposedCaseForBot(root, botId, caseId, dryRun = false)
+            }.flatMap {
+              case Right(res) => Ok(res.toJson)
+              case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+            }
           }
         }
 

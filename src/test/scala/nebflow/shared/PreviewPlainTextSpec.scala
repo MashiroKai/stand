@@ -30,12 +30,23 @@ class PreviewPlainTextSpec extends FunSuite:
     assertEquals(PreviewPlainText.toPlainPreview("处理 {{takeover:corr-1}}"), "处理 [浏览器接管]")
   }
 
-  test("report, details, inline HTML, and Markdown are sanitized") {
+  test("details, inline HTML, legacy report block body, and Markdown are sanitized (display-time report compat)") {
     val raw =
       "过程<details><summary>思考</summary>细节</details><report><span style=\"color:red\">结论</span>：**完成** [链接](https://a.com) ![图](https://a.png) 🎉</report>"
+    // 2026-12-16 显示层兼容：旧消息带 <report> 块 ⇒ 预览取块内正文（块外过程文字不显示）；
+    // 无 <report> 块的文本原样（仅做既有纯文本清洗）。
     assertEquals(PreviewPlainText.toPlainPreview(raw), "结论：完成 链接 [图片] 🎉")
+    assertEquals(PreviewPlainText.toPlainPreview("块外 <report>块内</report>"), "块内")
+    assertEquals(PreviewPlainText.toPlainPreview("没有块的内容 **照常显示**"), "没有块的内容 照常显示")
+    assertEquals(PreviewPlainText.toPlainPreview("散标签 <report> 只剩正文"), "散标签 只剩正文")
     assertEquals(PreviewPlainText.toPlainPreview("```mermaid\ngraph TD\n```"), "[图表]")
     assertEquals(PreviewPlainText.toPlainPreview("```uicard\n{}\n```"), "[卡片]")
+    // 对话可视化 P1-A：diff/patch 统一差异围栏在文本/预览渠道一律降级为 [差异]（不再漏首行 ---）。
+    assertEquals(
+      PreviewPlainText.toPlainPreview("```diff\n--- a/x.scala\n+++ b/x.scala\n@@ -1 +1 @@\n-old\n+new\n```"),
+      "[差异]"
+    )
+    assertEquals(PreviewPlainText.toPlainPreview("```patch\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n```"), "[差异]")
     assertEquals(PreviewPlainText.toPlainPreview("# 标题\n- 项1\n1. 项2"), "标题 项1 项2")
   }
 

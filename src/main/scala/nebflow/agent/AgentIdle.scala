@@ -62,16 +62,11 @@ private[agent] object AgentIdle:
    *     ——subtask 轨无等待屏障，Completed 语义零变化）恒 false。
    */
   private[agent] def wakeContinuationApplies(
-    isFlowNode: Boolean,
     sessionId: Option[String],
     eventSource: String,
     isDelegateSession: Boolean
   ): Boolean =
-    val nodeLeg =
-      sessionId.exists(sid => isFlowNode && sid.startsWith(nebflow.core.project.NodeEngine.SessionPrefix))
-    val delegateLeg =
-      isDelegateSession && (eventSource == "background-task" || eventSource == "supervision-check")
-    nodeLeg || delegateLeg
+    isDelegateSession && (eventSource == "background-task" || eventSource == "supervision-check")
 
   /**
    * 诊断修复批 2026-10-24：delegate 终态事件注入父会话回合 ⇒ 交付回执确认
@@ -96,7 +91,7 @@ private[agent] object AgentIdle:
         nebflow.core.mail.CompletionDebtStore.checkAcceptance(owner, recipient, event).flatMap {
           case nebflow.core.mail.CompletionDebtStore.Acceptance.Conflict =>
             NebflowLogger
-              .forName("nebflow.agent.idle")
+              .forName("stand.agent.idle")
               .error(s"conflicting/untrusted terminal '$owner' withheld; completion debt retained")
           case nebflow.core.mail.CompletionDebtStore.Acceptance.Duplicate =>
             // 跨代结算验收批（#2178）：验收账已有同 (owner, generation) 同内容行 =
@@ -112,7 +107,7 @@ private[agent] object AgentIdle:
                   .flatMap { settled =>
                     IO.whenA(!settled)(
                       NebflowLogger
-                        .forName("nebflow.agent.idle")
+                        .forName("stand.agent.idle")
                         .info(s"duplicate terminal '$owner' replayed against non-matching debt; debt retained")
                     )
                   }
@@ -139,7 +134,7 @@ private[agent] object AgentIdle:
                           .flatMap { accepted =>
                             IO.whenA(!accepted)(
                               NebflowLogger
-                                .forName("nebflow.agent.idle")
+                                .forName("stand.agent.idle")
                                 .error(s"completion debt ack mismatch for '$owner'; debt retained")
                             )
                           }
@@ -147,7 +142,7 @@ private[agent] object AgentIdle:
                   case Right(None) => IO.unit
                   case _ =>
                     NebflowLogger
-                      .forName("nebflow.agent.idle")
+                      .forName("stand.agent.idle")
                       .error(s"completion debt for '$owner' is missing, corrupt, or conflicts; receipt remains unacked")
                 }
               case None => IO.unit
@@ -157,13 +152,32 @@ private[agent] object AgentIdle:
     debtAck *> nebflow.core.delegate.DelegateDeliveryReceipts
       .ackEvent(event)
       .handleErrorWith(e =>
-        NebflowLogger.forName("nebflow.agent.idle").warn(s"delegate delivery ack failed: ${e.getMessage}")
+        NebflowLogger.forName("stand.agent.idle").warn(s"delegate delivery ack failed: ${e.getMessage}")
       )
   end ackDelegateDelivery
 
   // ============================================================
   // Idle state
   // ============================================================
+
+  /**
+   * 邮箱注入裁决 → 下一行为（W1/W5 两条 idle 面腿的唯一收口）。
+   *
+   * 两态语义见 [[MailboxDrain.IdleInjection]]：`Woken` 采纳唤醒轮；`Nothing` 回原 idle。
+   * （retire-report-block PR A：过程件通道删除后「吸收态」不再存在。）
+   */
+  private[agent] def idleInjectionBehavior(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState
+  )(
+    injection: MailboxDrain.IdleInjection
+  )(using ctx: ActorContext[AgentCommand]): Behavior[AgentCommand] =
+    injection match
+      case MailboxDrain.IdleInjection.Woken(behavior) => behavior
+      case MailboxDrain.IdleInjection.Nothing => idle(agentDef, resources, depth, parentRef, state)
 
   private[agent] def idle(
     agentDef: AgentDef,
@@ -278,7 +292,7 @@ private[agent] object AgentIdle:
             if depth == 0 && parentRef.isEmpty && dedupedState.messages.isEmpty then
               LanguageDetector.detect(text) match
                 case Some(lang) =>
-                  NebflowLogger.forName("nebflow.agent").info(s"Auto-detected language: $lang")
+                  NebflowLogger.forName("stand.agent").info(s"Auto-detected language: $lang")
                   dedupedState.withLanguage(Some(lang))
                 case None => dedupedState
             else dedupedState
@@ -432,7 +446,7 @@ private[agent] object AgentIdle:
                       reason
                     )
                     NebflowLogger
-                      .forName("nebflow.agent.idle")
+                      .forName("stand.agent.idle")
                       .warn(
                         s"${InputLanding.DuplicateEvent} session=${stateWithFlush.sessionId.getOrElse("-")} $reason"
                       )
@@ -529,7 +543,7 @@ private[agent] object AgentIdle:
         closePendingInteractionsForInterruptedTurn(resources, state.sessionId.getOrElse("")) *>
           IO.pure(idle(agentDef, resources, depth, parentRef, state))
 
-      case AgentCommand.Stop(_) =>
+      case AgentCommand.Stop(_, stopPermit) =>
         for
           _ <- ctx.cancelCurrentTurn()
           // ask-death-exit 批（2026-10-28）：idle 态 Stop（会话删除/父重启/收殓）
@@ -541,7 +555,9 @@ private[agent] object AgentIdle:
             reason = "source-stopped"
           )
 
-          _ <- killSessionShellProcesses(state)
+          // 等卡暂停闸的收尾（O-12）：会话真要退场了，挂在暂停闸上的等待 fiber 没有意义。
+          _ <- state.sessionId.fold(IO.unit)(sid => nebflow.core.processor.KillGatePauses.drop(sid))
+          _ <- killSessionShellProcesses(state, stopPermit)
           _ <- fireLifecycleStopHooks(resources, state)
         yield Behaviors.stopped
 
@@ -572,7 +588,11 @@ private[agent] object AgentIdle:
             .withLatestUsage(None)
             .withPendingCompaction(None)
             .withCompactionFailures(0)
+            .withOverflowCompactionRounds(0)
             .withLastCompactionFailureAt(0L)
+            .withHardGuardExhaustedEstimate(None)
+            .withIneffectiveCompaction(None)
+            .withLastCompactReportedInputTokens(None)
             .withRecentMessageIds(Nil)
             .invalidateSystemStableCache
             .withPingpongCleared
@@ -847,7 +867,6 @@ private[agent] object AgentIdle:
               state.sessionId
                 .filter(sid =>
                   wakeContinuationApplies(
-                    isFlowNode = state.isFlowNode,
                     sessionId = Some(sid),
                     eventSource = source,
                     isDelegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(Some(sid))
@@ -994,7 +1013,7 @@ private[agent] object AgentIdle:
           .handleShadowFailed(agentDef, depth, state, cmd)
           .map(st => idle(agentDef, resources, depth, parentRef, st))
 
-      // §E-7/8/9：重启恢复（spawn 自投；非根会话经 RootAgentIdentity 谓词闸恒 no-op）。
+      // §E-7/8/9：重启恢复（spawn 自投；非根会话经 MainBotIdentity 谓词闸恒 no-op）。
       case AgentCommand.PingpongRecover =>
         AgentPingpong
           .recoverAtIdle(agentDef, resources, depth, state)
@@ -1017,7 +1036,7 @@ private[agent] object AgentIdle:
             late match
               case AgentCommand.LlmComplete(_, _, t) =>
                 s"llm-complete turnId=$t current=${state.execution.currentTurnId}"
-              case AgentCommand.LlmFailed(_, _, t, _) =>
+              case AgentCommand.LlmFailed(_, _, t, _, _) =>
                 s"llm-failed turnId=$t current=${state.execution.currentTurnId}"
               case _: AgentCommand.ToolsComplete => "tools-complete"
               case _ => "set-permission-deferred"
@@ -1076,13 +1095,13 @@ private[agent] object AgentIdle:
                     parentRef,
                     state.copy(execution = exec)
                   )
-                  .map(_.getOrElse(idle(agentDef, resources, depth, parentRef, state.copy(execution = exec))))
+                  .map(idleInjectionBehavior(agentDef, resources, depth, parentRef, state.copy(execution = exec)))
             }
           case _ =>
             // ═══ W1 邮箱扫箱（空 F2 队列腿同扫——崩溃残留邮箱件不依赖 F2 快照存在）═
             MailboxDrain
               .recoverSweep(agentDef, resources, depth, parentRef, state)
-              .map(_.getOrElse(idle(agentDef, resources, depth, parentRef, state)))
+              .map(idleInjectionBehavior(agentDef, resources, depth, parentRef, state))
         }
 
       // ── HeldDeliveryWatchdog 催注（平台修复批 fix 2 动作面，2026-10-21）────────
@@ -1170,7 +1189,7 @@ private[agent] object AgentIdle:
             MailboxDrain
               .drainIdleFace(state.sessionId.getOrElse(""))
               .flatMap(events => MailboxDrain.injectIdleTurn(agentDef, resources, depth, parentRef, state, events))
-              .map(_.getOrElse(idle(agentDef, resources, depth, parentRef, state)))
+              .map(idleInjectionBehavior(agentDef, resources, depth, parentRef, state))
         }
 
       // Immediate input arriving in idle (turn already finished) — treat as normal UserInput
@@ -1292,7 +1311,7 @@ private[agent] object AgentIdle:
                         reason
                       )
                       NebflowLogger
-                        .forName("nebflow.agent.idle")
+                        .forName("stand.agent.idle")
                         .warn(
                           s"${InputLanding.DuplicateEvent} session=${state.sessionId.getOrElse("-")} $reason"
                         )
@@ -1445,6 +1464,18 @@ private[agent] object AgentIdle:
                 case _ => IO.pure(idle(agentDef, resources, depth, parentRef, state))
         yield result
         end for
+
+      // #5248 — frozen-delegate wake handed the repaired transcript to a live idle actor.
+      case AgentCommand.ReplaceMessages(messages) =>
+        logAgentEvent(
+          agentDef,
+          depth,
+          state.sessionId,
+          state.sessionName,
+          "messages-replaced",
+          s"msgs=${messages.size}"
+        )
+        IO.pure(idle(agentDef, resources, depth, parentRef, state.withMessages(messages)))
 
       // Supervisor restart in idle state
       case AgentCommand.RestartAgent(level) =>

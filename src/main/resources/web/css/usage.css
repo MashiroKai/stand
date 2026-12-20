@@ -155,6 +155,9 @@
    2026-11-06；`.ud-select` 登记在标准的下拉成员表里，箭头 = 标准里的
    --nf-field-caret，只由 currentColor 组成）。 */
 .ud-select:disabled { opacity: 0.5; cursor: not-allowed; }
+/* 模型筛选 = standSelect 二级选择（provider → 模型）；本面只限宽，不另造外观。
+   `.stand-select-trigger/.stand-select-val` 的限宽归 css/standSelect.css 单源。 */
+.ud-model-picker { min-width: 0; max-width: 190px; flex: 0 1 auto; }
 .ud-colormode { margin-left: auto; }
 
 /* ── Heatmap (v1.3: full year, horizontal scroll) ─────────────────── */
@@ -397,6 +400,9 @@
 }
 .ud-table tbody tr:hover {
   background: var(--glass-etched-bg); }
+.ud-table tbody tr {
+  border-radius: var(--ds-radius-badge);
+}
 .ud-table .num { text-align: right; }
 .ud-drill-empty, .ud-drill-error {
   font-size: var(--ds-fs-hint);
@@ -441,6 +447,7 @@
   #usage-summary { grid-template-columns: repeat(3, 1fr); }
   #usage-heatwrap { --ud-cell: 9px; }
   .ud-colormode { margin-left: 0; }
+  .ud-model-picker { max-width: 100%; flex: 1 1 100%; }
 }
 
 /* ── 用量按 Bot 拆分（2026-12-11 拍板）───────────────────────────────
@@ -472,6 +479,8 @@
 .ud-keyname {
   display: inline-block;
   vertical-align: middle;
+  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
 }
 .ud-cat-toggle {
   margin-left: auto;
@@ -499,13 +508,80 @@
 .ud-cat-total { color: var(--color-text); }
 .ud-cat-calls { color: var(--color-text-muted); }
 .ud-cat-empty, .ud-cat-loading { font-size: var(--ds-fs-meta); color: var(--color-text-muted); }
-/* 最耗 agent：头像 + Bot 名（不截断） */
-.ud-card-value-node { white-space: normal; overflow: visible; text-overflow: clip; }
-.ud-topagent { display: inline-flex; align-items: center; gap: var(--ds-space-1h); min-width: 0; }
-.ud-topagent-name {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  overflow: visible;
-  text-overflow: clip;
+/* 最耗 agent：与最耗模型卡同构——类别小字在上、完整名字大字在下；
+   名字按自然断点（连字符/空格）折行，超过 2 行才由 JS 加 clamp 类在第二行末尾省略。 */
+.ud-topagent {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  max-width: 100%;
   line-height: 1.25;
+  white-space: normal;
+}
+.ud-topagent-head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1h);
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.25;
+}
+.ud-topagent-head .ud-bot-avatar { flex: 0 0 auto; }
+.ud-topagent-category {
+  max-width: 100%;
+  font-size: var(--ds-fs-meta);
+  font-weight: 500;
+  color: var(--color-text-muted);
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+.ud-topagent-name {
+  max-width: 100%;
+  font-size: var(--ds-fs-title);
+  font-weight: 600;
+  color: var(--color-text);
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.ud-topagent-name-clamped {
+  overflow: hidden;
+;display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
+}
+/* 最耗模型：provider 小字在上、模型名在下（模型名完整可见，不截断）。 */
+.ud-topmodel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.25;
+  white-space: normal;
+}
+.ud-topmodel-provider {
+  max-width: 100%;
+  font-size: var(--ds-fs-meta);
+  font-weight: 500;
+  color: var(--color-text-muted);
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+.ud-topmodel-name {
+  max-width: 100%;
+  font-size: var(--ds-fs-title);
+  font-weight: 600;
+  color: var(--color-text);
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+@media (max-width: 480px) {
+  .ud-topmodel-provider, .ud-topagent-category { font-size: var(--mfs-min, var(--ds-fs-body)); }
 }

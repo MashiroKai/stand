@@ -19,7 +19,6 @@ import nebflow.actor.{
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.delegate.{DelegateFreeze, DelegateJudge, DelegateRegistry, FreezeNotice}
 import nebflow.core.mail.SessionMailbox
-import nebflow.core.project.DispatchNotify
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
 import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
@@ -381,6 +380,9 @@ class FreezeSilenceSpec extends CatsEffectSuite:
         )
       )
       // 冻结腿本身一条都不推（全部交给同波聚合）。
+      // 回执入箱发生在 park 之后（asynchronous tail of the freeze leg）；固定 sleep 在
+      // 满载时会少读一条，按「三条 frozen 回执全部入箱」轮询等齐再读。
+      _ <- waitUntil(10.seconds)(mailboxEvents(parentSid).map(_.count(_.eventType == "frozen") >= children.size))
       beforeAlert <- mailboxEvents(parentSid)
       _ <- FreezeAlertSweep.alertTick(resources)
       afterFirst <- mailboxEvents(parentSid)
@@ -705,7 +707,11 @@ class FreezeSilenceSpec extends CatsEffectSuite:
       "ConnectException: Connection refused",
       "java.net.SocketTimeoutException: connect timed out",
       "cmdcode/deepseek-flash: 400 invalid request — Input too long",
-      "request rejected: maximum context length exceeded (context_length_exceeded)"
+      "request rejected: maximum context length exceeded (context_length_exceeded)",
+      // frozen-wake follow-up 批 2026-12-14（族表补全）：额度耗尽事故的原始形状——
+      // UTSC 422 budget_exceeded；旧表漏 `budget_exceeded`/422 ⇒ 判不出族（族闸挡死
+      // 健康探针自动续跑的实证缺口），现在命中 quota-balance（可恢复）。
+      "Provider UTSC/glm-5.3-flash transient failure 1/3 HttpError: statusCode: 422 error/budget_exceeded(code=422) | upstream=ExceededBudget: Key over 3h budget. Spend=$30.0513, Limit=$30.00"
     )
     recoverable.foreach { d =>
       assert(ProviderFault.isRecoverable(d), s"recoverable family missed: $d")
@@ -869,40 +875,6 @@ class FreezeSilenceSpec extends CatsEffectSuite:
         assert(FreezeNotice.isSupervisionReceipt(r), "the receipt carries the supervisionReceipt marker")
       }
     end for
-  }
-
-  // ── ⑤ flow-notify 闸（纯函数判据）────────────────────────────────────────
-
-  test("flow-notify: an infrastructure-fault node failure is never reported upward, a deterministic one still is") {
-    def node(result: String): nebflow.core.project.NodeDef =
-      nebflow.core.project.NodeDef(
-        id = "n1",
-        name = "worker",
-        agent = "Nebula",
-        status = nebflow.core.project.NodeLifecycle.Failed,
-        result = Some(result),
-        createdAt = System.currentTimeMillis()
-      )
-    assert(
-      DispatchNotify
-        .suppressFailedNotifyForInfraFault(node("provider cmdcode/deepseek: 503 all candidates exhausted"), true),
-      "provider failures are infrastructure faults ⇒ no upward report"
-    )
-    assert(
-      DispatchNotify.suppressFailedNotifyForInfraFault(node("insufficient_quota: monthly budget exhausted"), true),
-      "billing faults are infrastructure faults ⇒ no upward report"
-    )
-    assert(
-      !DispatchNotify.suppressFailedNotifyForInfraFault(node("AssertionError: expected 1 but got 2"), true),
-      "a deterministic defect still reaches the dispatcher"
-    )
-    assert(
-      !DispatchNotify.suppressFailedNotifyForInfraFault(node("provider 503"), false),
-      "the kill switch restores the old behaviour"
-    )
-    // 与 delegate 冻结面共用同一把尺。
-    assert(FreezeNotice.infraFault("provider anthropic: 529 overloaded"))
-    assert(!FreezeNotice.infraFault("no such file or directory: build.sbt"))
   }
 
 end FreezeSilenceSpec

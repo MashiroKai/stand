@@ -60,8 +60,8 @@ class PendingAskLedger(
 
   import PendingAskLedger.*
 
-  private val logger = NebflowLogger.forName("nebflow.agent.interaction")
-  private val audit = NebflowLogger.forName("nebflow.audit")
+  private val logger = NebflowLogger.forName("stand.agent.interaction")
+  private val audit = NebflowLogger.forName("stand.audit")
 
   /** db 待审单面句柄（构造期定值；None = 未接线/自开失败 ⇒ 全部腿 no-op）。 */
   private val dbHandle: Option[DbHandle] = db.orElse(

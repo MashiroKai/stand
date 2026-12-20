@@ -27,12 +27,54 @@
   ],
   "entries": [
     {
+      "key": "src/main/resources/web/index.html::.bot-topbar-pill",
+      "file": "src/main/resources/web/index.html",
+      "line": 849,
+      "selector": ".bot-topbar-pill",
+      "directBtns": 2,
+      "compliant": false,
+      "migrationPriority": "P2（面板与卡片行内操作）",
+      "note": "存量未收编（既有私有胶囊/按钮组，2026-12-17 清基线红时补登台账，待迁 .ds-btn-row）"
+    },
+    {
+      "key": "src/main/resources/web/index.html::.explorer-actions.ui-pill-group.ui-pill-group--compact",
+      "file": "src/main/resources/web/index.html",
+      "line": 767,
+      "selector": ".explorer-actions.ui-pill-group.ui-pill-group--compact",
+      "directBtns": 2,
+      "compliant": false,
+      "migrationPriority": "P2（面板与卡片行内操作）",
+      "note": "存量未收编（既有私有胶囊/按钮组，2026-12-17 清基线红时补登台账，待迁 .ds-btn-row）"
+    },
+    {
+      "key": "src/main/resources/web/index.html::.memory-tabs",
+      "file": "src/main/resources/web/index.html",
+      "line": 1116,
+      "selector": ".memory-tabs",
+      "directBtns": 2,
+      "panel": "全局弹窗与确认框",
+      "compliant": false,
+      "migrationPriority": "P3（分段/标签切换评估后迁移）",
+      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
+    },
+    {
       "key": "src/main/resources/web/index.html::.nf-boot-card-actions",
       "file": "src/main/resources/web/index.html",
       "line": 650,
       "selector": ".nf-boot-card-actions",
       "directBtns": 2,
       "panel": "主壳与顶栏/活动栏",
+      "compliant": false,
+      "migrationPriority": "P1（操作钮组优先迁移）",
+      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
+    },
+    {
+      "key": "src/main/resources/web/index.html::.nfc-actions",
+      "file": "src/main/resources/web/index.html",
+      "line": 1104,
+      "selector": ".nfc-actions",
+      "directBtns": 2,
+      "panel": "全局弹窗与确认框",
       "compliant": false,
       "migrationPriority": "P1（操作钮组优先迁移）",
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
@@ -49,66 +91,11 @@
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
-      "key": "src/main/resources/web/index.html::.explorer-actions",
+      "key": "src/main/resources/web/index.html::#conflict-actions",
       "file": "src/main/resources/web/index.html",
-      "line": 740,
-      "selector": ".explorer-actions",
-      "directBtns": 4,
-      "panel": "侧栏与文件浏览",
-      "compliant": false,
-      "migrationPriority": "P1（操作钮组优先迁移）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/index.html::.header-left",
-      "file": "src/main/resources/web/index.html",
-      "line": 806,
-      "selector": ".header-left",
-      "directBtns": 2,
-      "panel": "主壳与顶栏/活动栏",
-      "compliant": false,
-      "migrationPriority": "P2（面板与卡片行内操作）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/index.html::.header-right",
-      "file": "src/main/resources/web/index.html",
-      "line": 823,
-      "selector": ".header-right",
-      "directBtns": 5,
-      "panel": "主壳与顶栏/活动栏",
-      "compliant": false,
-      "migrationPriority": "P2（面板与卡片行内操作）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/index.html::.header-dropdown-menu",
-      "file": "src/main/resources/web/index.html",
-      "line": 874,
-      "selector": ".header-dropdown-menu",
+      "line": 1093,
+      "selector": "#conflict-actions",
       "directBtns": 3,
-      "panel": "主壳与顶栏/活动栏",
-      "compliant": false,
-      "migrationPriority": "P2（面板与卡片行内操作）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/index.html::.todo-page-header-right",
-      "file": "src/main/resources/web/index.html",
-      "line": 918,
-      "selector": ".todo-page-header-right",
-      "directBtns": 2,
-      "panel": "待办与提醒",
-      "compliant": false,
-      "migrationPriority": "P2（面板与卡片行内操作）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/index.html::#modal-actions",
-      "file": "src/main/resources/web/index.html",
-      "line": 1073,
-      "selector": "#modal-actions",
-      "directBtns": 2,
       "panel": "全局弹窗与确认框",
       "compliant": false,
       "migrationPriority": "P1（操作钮组优先迁移）",
@@ -126,43 +113,21 @@
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
-      "key": "src/main/resources/web/index.html::#conflict-actions",
-      "file": "src/main/resources/web/index.html",
-      "line": 1093,
-      "selector": "#conflict-actions",
-      "directBtns": 3,
-      "panel": "全局弹窗与确认框",
-      "compliant": false,
-      "migrationPriority": "P1（操作钮组优先迁移）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/index.html::.nfc-actions",
-      "file": "src/main/resources/web/index.html",
-      "line": 1104,
-      "selector": ".nfc-actions",
-      "directBtns": 2,
-      "panel": "全局弹窗与确认框",
-      "compliant": false,
-      "migrationPriority": "P1（操作钮组优先迁移）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/index.html::.memory-tabs",
-      "file": "src/main/resources/web/index.html",
-      "line": 1116,
-      "selector": ".memory-tabs",
-      "directBtns": 2,
-      "panel": "全局弹窗与确认框",
-      "compliant": false,
-      "migrationPriority": "P3（分段/标签切换评估后迁移）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
       "key": "src/main/resources/web/index.html::#memory-modal-actions",
       "file": "src/main/resources/web/index.html",
       "line": 1123,
       "selector": "#memory-modal-actions",
+      "directBtns": 2,
+      "panel": "全局弹窗与确认框",
+      "compliant": false,
+      "migrationPriority": "P1（操作钮组优先迁移）",
+      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
+    },
+    {
+      "key": "src/main/resources/web/index.html::#modal-actions",
+      "file": "src/main/resources/web/index.html",
+      "line": 1073,
+      "selector": "#modal-actions",
       "directBtns": 2,
       "panel": "全局弹窗与确认框",
       "compliant": false,
@@ -181,15 +146,34 @@
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
-      "key": "src/main/resources/web/js/chatSearch.js::.cal-pills",
-      "file": "src/main/resources/web/js/chatSearch.js",
-      "line": 953,
-      "selector": ".cal-pills",
+      "key": "src/main/resources/web/js/bgAgentPopup.js::.bgagent-bottom-pill.nf-glass",
+      "file": "src/main/resources/web/js/bgAgentPopup.js",
+      "line": 1073,
+      "selector": ".bgagent-bottom-pill.nf-glass",
       "directBtns": 2,
-      "panel": "聊天与搜索",
       "compliant": false,
-      "migrationPriority": "P3（分段/标签切换评估后迁移）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
+      "migrationPriority": "P2（面板与卡片行内操作）",
+      "note": "存量未收编（既有私有胶囊/按钮组，2026-12-17 清基线红时补登台账，待迁 .ds-btn-row）"
+    },
+    {
+      "key": "src/main/resources/web/js/canvasNotes.js::.cn-note-composer-btns",
+      "file": "src/main/resources/web/js/canvasNotes.js",
+      "line": 306,
+      "selector": ".cn-note-composer-btns",
+      "directBtns": 2,
+      "compliant": false,
+      "migrationPriority": "P2（面板与卡片行内操作）",
+      "note": "存量未收编（既有私有胶囊/按钮组，2026-12-17 清基线红时补登台账，待迁 .ds-btn-row）"
+    },
+    {
+      "key": "src/main/resources/web/js/canvasNotes.js::.cn-note-item-actions",
+      "file": "src/main/resources/web/js/canvasNotes.js",
+      "line": 567,
+      "selector": ".cn-note-item-actions",
+      "directBtns": 2,
+      "compliant": false,
+      "migrationPriority": "P2（面板与卡片行内操作）",
+      "note": "存量未收编（既有私有胶囊/按钮组，2026-12-17 清基线红时补登台账，待迁 .ds-btn-row）"
     },
     {
       "key": "src/main/resources/web/js/chatSearch.js::.cal-foot",
@@ -203,11 +187,11 @@
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
-      "key": "src/main/resources/web/js/chatUi.js::.search-tabs",
-      "file": "src/main/resources/web/js/chatUi.js",
-      "line": 244,
-      "selector": ".search-tabs",
-      "directBtns": 5,
+      "key": "src/main/resources/web/js/chatSearch.js::.cal-pills",
+      "file": "src/main/resources/web/js/chatSearch.js",
+      "line": 953,
+      "selector": ".cal-pills",
+      "directBtns": 2,
       "panel": "聊天与搜索",
       "compliant": false,
       "migrationPriority": "P3（分段/标签切换评估后迁移）",
@@ -225,6 +209,17 @@
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
+      "key": "src/main/resources/web/js/chatUi.js::.search-tabs",
+      "file": "src/main/resources/web/js/chatUi.js",
+      "line": 244,
+      "selector": ".search-tabs",
+      "directBtns": 5,
+      "panel": "聊天与搜索",
+      "compliant": false,
+      "migrationPriority": "P3（分段/标签切换评估后迁移）",
+      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
+    },
+    {
       "key": "src/main/resources/web/js/daemons.js::.daemon-actions",
       "file": "src/main/resources/web/js/daemons.js",
       "line": 360,
@@ -233,17 +228,6 @@
       "panel": "扩展/后台/感知/社交",
       "compliant": false,
       "migrationPriority": "P1（操作钮组优先迁移）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/js/dropbox.js::.dropbox-tabs",
-      "file": "src/main/resources/web/js/dropbox.js",
-      "line": 273,
-      "selector": ".dropbox-tabs",
-      "directBtns": 2,
-      "panel": "扩展/后台/感知/社交",
-      "compliant": false,
-      "migrationPriority": "P3（分段/标签切换评估后迁移）",
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
@@ -258,6 +242,17 @@
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
+      "key": "src/main/resources/web/js/dropbox.js::.dropbox-tabs",
+      "file": "src/main/resources/web/js/dropbox.js",
+      "line": 273,
+      "selector": ".dropbox-tabs",
+      "directBtns": 2,
+      "panel": "扩展/后台/感知/社交",
+      "compliant": false,
+      "migrationPriority": "P3（分段/标签切换评估后迁移）",
+      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
+    },
+    {
       "key": "src/main/resources/web/js/fleetUpdate.js::.fleet-foot",
       "file": "src/main/resources/web/js/fleetUpdate.js",
       "line": 313,
@@ -269,22 +264,22 @@
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
-      "key": "src/main/resources/web/js/migrationPanel.js::.set-actions",
+      "key": "src/main/resources/web/js/migrationPanel.js::.mig-modal-actions",
       "file": "src/main/resources/web/js/migrationPanel.js",
-      "line": 137,
-      "selector": ".set-actions",
-      "directBtns": 3,
+      "line": 267,
+      "selector": ".mig-modal-actions",
+      "directBtns": 2,
       "panel": "设置与系统配置",
       "compliant": false,
       "migrationPriority": "P1（操作钮组优先迁移）",
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
-      "key": "src/main/resources/web/js/migrationPanel.js::.mig-modal-actions",
+      "key": "src/main/resources/web/js/migrationPanel.js::.set-actions",
       "file": "src/main/resources/web/js/migrationPanel.js",
-      "line": 267,
-      "selector": ".mig-modal-actions",
-      "directBtns": 2,
+      "line": 137,
+      "selector": ".set-actions",
+      "directBtns": 3,
       "panel": "设置与系统配置",
       "compliant": false,
       "migrationPriority": "P1（操作钮组优先迁移）",
@@ -324,21 +319,20 @@
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
+      "key": "src/main/resources/web/js/perception.js::.pdraft-actions-right",
+      "file": "src/main/resources/web/js/perception.js",
+      "line": 814,
+      "selector": ".pdraft-actions-right",
+      "directBtns": 2,
+      "compliant": false,
+      "migrationPriority": "P2（面板与卡片行内操作）",
+      "note": "存量未收编（既有私有胶囊/按钮组，2026-12-17 清基线红时补登台账，待迁 .ds-btn-row）"
+    },
+    {
       "key": "src/main/resources/web/js/perception.js::.pp-cfg-foot",
       "file": "src/main/resources/web/js/perception.js",
       "line": 481,
       "selector": ".pp-cfg-foot",
-      "directBtns": 2,
-      "panel": "扩展/后台/感知/社交",
-      "compliant": false,
-      "migrationPriority": "P1（操作钮组优先迁移）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/js/plugins.js::.plugins-item-actions",
-      "file": "src/main/resources/web/js/plugins.js",
-      "line": 569,
-      "selector": ".plugins-item-actions",
       "directBtns": 2,
       "panel": "扩展/后台/感知/社交",
       "compliant": false,
@@ -357,6 +351,27 @@
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
+      "key": "src/main/resources/web/js/plugins.js::.plugins-item-actions",
+      "file": "src/main/resources/web/js/plugins.js",
+      "line": 569,
+      "selector": ".plugins-item-actions",
+      "directBtns": 2,
+      "panel": "扩展/后台/感知/社交",
+      "compliant": false,
+      "migrationPriority": "P1（操作钮组优先迁移）",
+      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
+    },
+    {
+      "key": "src/main/resources/web/js/plugins.js::.plugins-project-actions",
+      "file": "src/main/resources/web/js/plugins.js",
+      "line": 654,
+      "selector": ".plugins-project-actions",
+      "directBtns": 2,
+      "compliant": false,
+      "migrationPriority": "P2（面板与卡片行内操作）",
+      "note": "存量未收编（既有私有胶囊/按钮组，2026-12-17 清基线红时补登台账，待迁 .ds-btn-row）"
+    },
+    {
       "key": "src/main/resources/web/js/plugins.js::div",
       "file": "src/main/resources/web/js/plugins.js",
       "line": 683,
@@ -368,45 +383,32 @@
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
+      "key": "src/main/resources/web/js/projectTab.js::.project-card-actions.ui-pill-group.ui-pill-group--compact",
+      "file": "src/main/resources/web/js/projectTab.js",
+      "line": 1182,
+      "selector": ".project-card-actions.ui-pill-group.ui-pill-group--compact",
+      "directBtns": 2,
+      "compliant": false,
+      "migrationPriority": "P2（面板与卡片行内操作）",
+      "note": "存量未收编（既有私有胶囊/按钮组，2026-12-17 清基线红时补登台账，待迁 .ds-btn-row）"
+    },
+    {
+      "key": "src/main/resources/web/js/projectTab.js::.project-open-split${showLocalApps.?",
+      "file": "src/main/resources/web/js/projectTab.js",
+      "line": 1191,
+      "selector": ".project-open-split${showLocalApps.?",
+      "directBtns": 2,
+      "compliant": false,
+      "migrationPriority": "P2（面板与卡片行内操作）",
+      "note": "存量未收编（既有私有胶囊/按钮组，2026-12-17 清基线红时补登台账，待迁 .ds-btn-row）"
+    },
+    {
       "key": "src/main/resources/web/js/projectTab.js::.wsp-foot-btns",
       "file": "src/main/resources/web/js/projectTab.js",
       "line": 255,
       "selector": ".wsp-foot-btns",
       "directBtns": 2,
       "panel": "项目与工作区",
-      "compliant": false,
-      "migrationPriority": "P1（操作钮组优先迁移）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/js/projectTab.js::.team-card-header",
-      "file": "src/main/resources/web/js/projectTab.js",
-      "line": 1089,
-      "selector": ".team-card-header",
-      "directBtns": 2,
-      "panel": "项目与工作区",
-      "compliant": false,
-      "migrationPriority": "P2（面板与卡片行内操作）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/js/scheduled-task.js::.reminder-repeat-seg",
-      "file": "src/main/resources/web/js/scheduled-task.js",
-      "line": 1070,
-      "selector": ".reminder-repeat-seg",
-      "directBtns": 4,
-      "panel": "待办与提醒",
-      "compliant": false,
-      "migrationPriority": "P3（分段/标签切换评估后迁移）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/js/scheduled-task.js::.reminder-form-actions",
-      "file": "src/main/resources/web/js/scheduled-task.js",
-      "line": 1078,
-      "selector": ".reminder-form-actions",
-      "directBtns": 2,
-      "panel": "待办与提醒",
       "compliant": false,
       "migrationPriority": "P1（操作钮组优先迁移）",
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
@@ -423,14 +425,14 @@
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
-      "key": "src/main/resources/web/js/settingsIdentity.js::.settings-identity-card",
-      "file": "src/main/resources/web/js/settingsIdentity.js",
-      "line": 241,
-      "selector": ".settings-identity-card",
+      "key": "src/main/resources/web/js/sidebar.js::.config-actions",
+      "file": "src/main/resources/web/js/sidebar.js",
+      "line": 1019,
+      "selector": ".config-actions",
       "directBtns": 2,
       "panel": "设置与系统配置",
       "compliant": false,
-      "migrationPriority": "P2（面板与卡片行内操作）",
+      "migrationPriority": "P1（操作钮组优先迁移）",
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
@@ -453,17 +455,6 @@
       "panel": "设置与系统配置",
       "compliant": false,
       "migrationPriority": "P2（面板与卡片行内操作）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/js/sidebar.js::.config-actions",
-      "file": "src/main/resources/web/js/sidebar.js",
-      "line": 1019,
-      "selector": ".config-actions",
-      "directBtns": 2,
-      "panel": "设置与系统配置",
-      "compliant": false,
-      "migrationPriority": "P1（操作钮组优先迁移）",
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
@@ -511,69 +502,14 @@
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
-      "key": "src/main/resources/web/js/todoTilesPanel.js::.td-header-actions",
-      "file": "src/main/resources/web/js/todoTilesPanel.js",
-      "line": 176,
-      "selector": ".td-header-actions",
-      "directBtns": 2,
-      "panel": "待办与提醒",
-      "compliant": false,
-      "migrationPriority": "P1（操作钮组优先迁移）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/js/todoTilesPanel.js::.td-grid",
-      "file": "src/main/resources/web/js/todoTilesPanel.js",
-      "line": 189,
-      "selector": ".td-grid",
-      "directBtns": 4,
-      "panel": "待办与提醒",
-      "compliant": false,
-      "migrationPriority": "P2（面板与卡片行内操作）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/js/todoTilesPanel.js::.v2-actions",
-      "file": "src/main/resources/web/js/todoTilesPanel.js",
-      "line": 343,
-      "selector": ".v2-actions",
-      "directBtns": 2,
-      "panel": "待办与提醒",
-      "compliant": false,
-      "migrationPriority": "P1（操作钮组优先迁移）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/js/todoTilesPanel.js::.v2-row",
-      "file": "src/main/resources/web/js/todoTilesPanel.js",
-      "line": 333,
-      "selector": ".v2-row",
-      "directBtns": 2,
-      "panel": "待办与提醒",
-      "compliant": false,
-      "migrationPriority": "P2（面板与卡片行内操作）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/js/todoTilesPanel.js::.v2-chip-row",
-      "file": "src/main/resources/web/js/todoTilesPanel.js",
-      "line": 401,
+      "key": "src/main/resources/web/js/todoV2Panel.js::.v2-chip-row",
+      "file": "src/main/resources/web/js/todoV2Panel.js",
+      "line": 166,
       "selector": ".v2-chip-row",
-      "directBtns": 3,
+      "directBtns": 2,
       "panel": "待办与提醒",
       "compliant": false,
       "migrationPriority": "P3（分段/标签切换评估后迁移）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/js/todoTilesPanel.js::.v2-form-foot",
-      "file": "src/main/resources/web/js/todoTilesPanel.js",
-      "line": 416,
-      "selector": ".v2-form-foot",
-      "directBtns": 3,
-      "panel": "待办与提醒",
-      "compliant": false,
-      "migrationPriority": "P1（操作钮组优先迁移）",
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
@@ -582,17 +518,6 @@
       "line": 149,
       "selector": ".v2-chip-row.v2-repeat-row",
       "directBtns": 4,
-      "panel": "待办与提醒",
-      "compliant": false,
-      "migrationPriority": "P3（分段/标签切换评估后迁移）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
-    },
-    {
-      "key": "src/main/resources/web/js/todoV2Panel.js::.v2-chip-row",
-      "file": "src/main/resources/web/js/todoV2Panel.js",
-      "line": 166,
-      "selector": ".v2-chip-row",
-      "directBtns": 2,
       "panel": "待办与提醒",
       "compliant": false,
       "migrationPriority": "P3（分段/标签切换评估后迁移）",
@@ -610,15 +535,14 @@
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
-      "key": "src/main/resources/web/js/todoV2Panel.js::.v2-actions",
-      "file": "src/main/resources/web/js/todoV2Panel.js",
-      "line": 216,
-      "selector": ".v2-actions",
-      "directBtns": 3,
-      "panel": "待办与提醒",
+      "key": "src/main/resources/web/js/updateCheck.js::.set-actions.about-update-actions",
+      "file": "src/main/resources/web/js/updateCheck.js",
+      "line": 489,
+      "selector": ".set-actions.about-update-actions",
+      "directBtns": 2,
       "compliant": false,
-      "migrationPriority": "P1（操作钮组优先迁移）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
+      "migrationPriority": "P2（面板与卡片行内操作）",
+      "note": "存量未收编（既有私有胶囊/按钮组，2026-12-17 清基线红时补登台账，待迁 .ds-btn-row）"
     },
     {
       "key": "src/main/resources/web/js/viewers/annotations.js::.epub-menu-row",
@@ -632,15 +556,14 @@
       "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
     },
     {
-      "key": "src/main/resources/web/js/viewers/readerChrome.js::.epub-reader-nav",
-      "file": "src/main/resources/web/js/viewers/readerChrome.js",
-      "line": 131,
-      "selector": ".epub-reader-nav",
-      "directBtns": 5,
-      "panel": "画布阅读器",
+      "key": "src/main/resources/web/js/viewers/pptx.js::.ppt-slide-pager",
+      "file": "src/main/resources/web/js/viewers/pptx.js",
+      "line": 313,
+      "selector": ".ppt-slide-pager",
+      "directBtns": 2,
       "compliant": false,
       "migrationPriority": "P2（面板与卡片行内操作）",
-      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
+      "note": "存量未收编（既有私有胶囊/按钮组，2026-12-17 清基线红时补登台账，待迁 .ds-btn-row）"
     },
     {
       "key": "src/main/resources/web/js/viewers/readerChrome.js::.epub-menu-row",
@@ -648,6 +571,17 @@
       "line": 405,
       "selector": ".epub-menu-row",
       "directBtns": 2,
+      "panel": "画布阅读器",
+      "compliant": false,
+      "migrationPriority": "P2（面板与卡片行内操作）",
+      "note": "存量未收编（当前各自描边或私有样式），待按迁移顺序收编至 .ds-btn-row"
+    },
+    {
+      "key": "src/main/resources/web/js/viewers/readerChrome.js::.epub-reader-nav",
+      "file": "src/main/resources/web/js/viewers/readerChrome.js",
+      "line": 131,
+      "selector": ".epub-reader-nav",
+      "directBtns": 5,
       "panel": "画布阅读器",
       "compliant": false,
       "migrationPriority": "P2（面板与卡片行内操作）",

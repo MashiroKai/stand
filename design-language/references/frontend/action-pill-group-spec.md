@@ -10,8 +10,15 @@
    - 任意工具栏、顶栏角位、面板头部、卡片角位或角落悬浮区，只要在同一行存在 **2 个及以上相邻的纯图标操作按钮**（icon-only action buttons），**必须**包裹在统一的圆角胶囊组容器内，严禁散装独立圆钮/方钮并排或无容器裸排。
    - **唯一标准容器与 API**：
      - 通用标准容器：`.ui-pill-group.nf-glass` / `.action-pill-group`（JS 动态创建优先调用 `createUiPillGroup(items, { ariaLabel, className })` 或视角角位挂载器 `mountCornerFabs`；密集面板/卡片头部使用 `.ui-pill-group.ui-pill-group--compact`）。
-     - 已登记域胶囊容器（均在 `css/glass.css` 共享单源胶囊材质）：`.action-pill-group`、`.bot-topbar-pill`（`#bot-topbar-pill` / `#bot-mobile-topbar-pill`）、`.header-actions-pill`（`#header-actions-pill`）、`.stand-fab-group.is-pill`（`mountCornerFabs`）、`.canvas-zoom-bar`、`.ta-pill`。
+     - 已登记域胶囊容器（均在 `css/glass.css` 共享单源胶囊材质）：`.action-pill-group`、`.bot-topbar-pill`（`#bot-topbar-pill` / `#bot-mobile-topbar-pill`）、`.header-actions-pill`（`#header-actions-pill`）、`.stand-fab-group.is-pill`（`mountCornerFabs`）、`.canvas-zoom-bar`、`.ta-pill`。顶部胶囊的数量分端规则（手机 ≤3 / 电脑允许 >3、显式 `data-pill-item` 登记表、禁设备无关子序号截断）单源在 [[top-pill-spec]]。
+   - **侧栏面板顶栏动作槽档（2026-12-17 补）**：实底侧栏 `.panel-header` 右侧动作槽（如 `#recording-panel .recording-panel-head-actions`）登记为 `.header-actions-pill` 同档胶囊容器：高 `32`、内距 `0 3px`、缝 `2`、成员 `26×26`、图标 `16`、全圆角；它是「面板头部」的合法胶囊槽，不适用悬浮顶带 / 左上关闭钮 / 居中标题胶囊条款。同槽 `>= 2` 颗纯图标按钮必须入该胶囊，不得散装并排。
+   - **组成员禁挂单钮族**：胶囊成员（`.ui-pill-btn` / `.bot-pill-btn` / `.stand-fab-pill-btn` / `.td-hdr-btn` / `.header-actions-pill` 成员 / 上述侧栏槽成员）不得兼挂 `.g2-fab` / `.stand-fab` / `.ui-fab`；兼挂者视为逃逸，按「散装独立圆钮」违例处理（视觉即两枚 40px 圆钮并排）。
    - **单钮退化与多钮合并**：同角位仅 **1 枚**可见按钮时，`mountCornerFabs`（`js/components/viewportFabs.js`）自动渲染标准圆形悬浮按钮（`.g2-fab.stand-fab--<corner>`）；当存在 **≥ 2 枚**可见按钮时自动收口合成为 `.stand-fab-group.is-pill.action-pill-group` 组合胶囊（胶囊内子按钮无独立圆形边框/背景边缘）。`.ui-pill-group` 在动态 1 颗按钮时同样退化为紧凑圆/胶囊单钮，无需调用方手写双份样式。
+   - **Canvas 面板档（`canvas-buttons-standard-audit-20261212` 批，2026-12-12 定版）**：Canvas 面板内一切角位钮只许**两档**，且两档都由 `css/glass.css` 单点供给，不许任何族自带第二份几何：
+     - 组容器（`.stand-fab-group.is-pill` / `.action-pill-group` / `.canvas-zoom-bar`）= 桌面 `--cv-size-circle`（40）、内距 5、缝 2、999 圆角；手机 `--band-d`（48）、内距 6；
+     - 组内成员（`.stand-fab-pill-btn` / `.ui-pill-btn` / `.canvas-zoom-btn`）= 桌面 32、手机 36，图标 `--cv-icon`（18）；
+     - 单钮退化档 = 桌面 `--cv-size-circle`（40）、手机 `--band-d`（48），走「Canvas 单钮共享面」。
+     **成员类只能出现在已登记胶囊容器内**（`canvas-bl-group` / `stand-fab-group` / `canvas-zoom-bar` / `canvas-tr-pill` / `mf-cv-tr-pill`）—— 成员类落在容器外 = 逃逸（该钮既不是标准单钮、也不再是组成员，实测形态即「32px 透明孤钮」）。这条由 `tests/canvas-buttons-standard-audit.spec.mjs` A1 运行期判据守。
 
 2. **纯图标 + 透明子钮 + 亮暗一致 + 角标不裁切**：
    - **纯图标**：胶囊组内操作按钮只放 SVG 图标 + `title`/`aria-label`，不放可见文字（`createUiPillGroup` 已在运行期校验）。
@@ -29,7 +36,7 @@
 
 ## 2. 全站已落地胶囊组与迁移台账
 
-- **聊天顶栏（桌面 + 手机）**：`#bot-topbar-pill` / `#bot-mobile-topbar-pill`（`.bot-topbar-pill`，含搜索 / 自动任务 / 后台智能体 3 图标 + `.bot-pill-badge`）、`#header-actions-pill`（`.header-actions-pill`）。
+- **聊天顶栏（桌面 + 手机）**：`#bot-topbar-pill` / `#bot-mobile-topbar-pill`（`.bot-topbar-pill`，含搜索 / 自动任务 / 后台智能体 + 条件项「现场查看」`live-view` + `.bot-pill-badge`；**数量分端规范见 [[top-pill-spec]]**：手机端硬上限 3 枚、电脑端允许 >3）、`#header-actions-pill`（`.header-actions-pill`）。
 - **角落悬浮与模态底栏**：`mountCornerFabs`（`.stand-fab-group.is-pill`）、`createUiPillGroup`（Bot 资料卡、Live Browser 接管/围观 `.live-viewer-pills`）。
 - **本批巡检整改落盘**：
   - 侧边栏资源管理器顶栏 `.explorer-actions`（`index.html` + `css/split.css`）→ `.ui-pill-group.ui-pill-group--compact` + `.ui-pill-btn`。

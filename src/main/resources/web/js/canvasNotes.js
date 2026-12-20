@@ -1,14 +1,16 @@
+import { setHtmlTree } from './dom.js';
 // canvasNotes.js — Canvas 阅读面统一做笔记（PDF / Markdown / HTML 荧光高亮与批注）
 // 侧车 JSON 独立持久化（/api/canvas/notes -> <dataRoot>/notes/<docKey>.json），零侵入原文档。
 
 import { authHeaders } from './flowHelpers.js';
-import { setHtmlTree } from './dom.js';
 import { activeCanvasEntry } from './canvas.js';
 import { showToast } from './modal.js';
 import { copyToClipboard } from './clipboard.js';
 import { createIconsIn } from './utils.js';
 import { setCanvasBrExtraFab, syncBrFabGroup } from './askDock.js';
-import { isMdHtmlFile, isPdfFile } from './mdHtmlGate.js';
+// 范围收紧批（2026-12-12 作者令）：圆钮可见范围判据一律走 canvasNotesScope 单点
+// （文档身份 ∧ 视图可控 ∧ 落笔渲染面在场）；扩展名白名单本身仍在 mdHtmlGate 单点内。
+import { notesDocPath, notesScope } from './canvasNotesScope.js';
 import {
   setSelectionToolbarHandler,
   explainSelection,
@@ -53,29 +55,12 @@ function escHtml(s) {
   ));
 }
 
-const NON_DOC_TYPES = new Set([
-  'url',
-  'browser-takeover',
-  'browser-watch',
-  'cu-watch',
-  'projects',
-  'flows',
-  'teams',
-  'filechanges',
-  'flow-run',
-  'terminals',
-]);
-
-function isNotesEligibleEntry(entry) {
-  if (!entry) return false;
-  if (NON_DOC_TYPES.has(entry.type)) return false;
-  return Boolean(entry.absPath || entry.filePath);
-}
-
+// 类型/路径判定一律走 canvasNotesScope 单点（本档零扩展名表、零非文档类型集合）：
+// getActiveDocInfo 只做「标题 + 页签身份」的取件，不再自带第二份资格判据。
 function getActiveDocInfo() {
   const entry = activeCanvasEntry();
-  if (!isNotesEligibleEntry(entry)) return { docPath: '', pane: null, title: '' };
-  const docPath = entry.absPath || entry.filePath || '';
+  const docPath = notesDocPath(entry);
+  if (!docPath) return { docPath: '', pane: null, title: '' };
   const pane = entry.paneEl || document.querySelector('.canvas-tab-pane.active') || document.querySelector('.mf-canvas-page .canvas-tab-pane');
   const title = entry.title || docPath.split(/[\\/]/).pop() || 'document';
   return { docPath, pane, title };
@@ -212,7 +197,8 @@ function applyNotesToRoot(root, notes) {
 
 function hydratePane(pane, notes) {
   if (!pane) return;
-  ensureFabMounted();
+  // 圆钮挂载**只**由 syncActiveDocument 的闸决定（本函数不再自己 ensureFabMounted：
+  // 第二条挂载腿会绕过范围判据，2026-12-12 范围收紧批删除）。
   const md = pane.querySelector('.canvas-md-viewer, .md-viewer');
   if (md) applyNotesToRoot(md, notes);
 
@@ -715,12 +701,26 @@ function isMobilePageOk(e) {
   return !!(nav && nav.top === 'canvas');
 }
 
-function isNoteableEntry(entry, pane) {
-  const docPath = entry && (entry.absPath || entry.filePath);
-  if (!docPath) return false;
-  if (!(isMdHtmlFile(docPath) || isPdfFile(docPath))) return false;
-  if (pane && pane.dataset && pane.dataset.diffMode === '1') return false;
-  return true;
+/** 圆钮可见范围（文档身份 ∧ 视图可控 ∧ 落笔渲染面在场）——判据单点见
+ *  canvasNotesScope.notesScope；本档只叠加「入口位置语义」两腿（手机端须停在
+ *  canvas 根页／阅读器面板打开时归阅读器自己管），不写第二份类型/视图判据。 */
+function fabScope(e) {
+  if (!isMobilePageOk(e)) return { ok: false, docPath: '', pane: null, reason: 'view-not-canvas' };
+  if (readerPanelOpen) return { ok: false, docPath: '', pane: null, reason: 'view-reader-panel' };
+  const entry = activeCanvasEntry();
+  const pane = (entry && entry.paneEl)
+    || document.querySelector('.canvas-tab-pane.active')
+    || document.querySelector('.mf-canvas-page .canvas-tab-pane');
+  return notesScope(entry, pane);
+}
+
+/** 关闸：清归属 + 摘钮 + 收口胶囊（隐藏后由 askDock.syncBrFabGroup 重新合并
+ *  剩余按钮，胶囊不留空位、不改周边钮位置）。 */
+function closeFabScope() {
+  currentDocPath = '';
+  currentPane = null;
+  updateFabBadge(0);
+  unmountFab();
 }
 
 function unmountFab() {
@@ -733,29 +733,71 @@ function unmountFab() {
   if (popoverEl) popoverEl.hidden = true;
 }
 
+/** 落笔渲染面是**异步挂载**的（md viewer 先建节点后入库、pdf 页容器随首帧、
+ *  html iframe 随后注入）。门禁只是「面还没到」时，用 pane 上的 MutationObserver
+ *  等到它出现再重估——本功能唯一的等待机制，不起定时轮询。面到位/换页签/
+ *  换成别的否决原因即断开。 */
+let surfaceWatch = null;
+
+function stopSurfaceWatch() {
+  if (surfaceWatch) {
+    surfaceWatch.obs.disconnect();
+    surfaceWatch = null;
+  }
+}
+
+/** @param {HTMLElement|null} pane */
+function watchSurface(pane) {
+  if (surfaceWatch && surfaceWatch.pane === pane) return;
+  stopSurfaceWatch();
+  if (!pane) return;
+  let queued = false;
+  const obs = new MutationObserver(() => {
+    if (queued) return;
+    queued = true;
+    const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+    raf(() => {
+      queued = false;
+      resyncFabScope();
+    });
+  });
+  obs.observe(pane, { childList: true, subtree: true });
+  surfaceWatch = { obs, pane };
+}
+
+/** 轻量重估（零网络）：视图态/渲染面就绪事件用。仅在「新开闸」或「换了文档」
+ *  时升级为完整同步，渲染期高频事件（PDF 逐页文本层）不会重复取件。 */
+function resyncFabScope(e) {
+  const scope = fabScope(e);
+  // 有 pane 就盯着它的落笔面（面挂上/被换掉都即刻重估）；无 pane 才断观察。
+  if (scope.pane) watchSurface(scope.pane);
+  else stopSurfaceWatch();
+  if (!scope.ok) {
+    if (notesFabBtn || currentDocPath) closeFabScope();
+    return;
+  }
+  if (notesFabBtn && notesFabBtn.isConnected && !notesFabBtn.hidden
+    && currentDocPath === scope.docPath && currentPane === scope.pane) return;
+  void syncActiveDocument(e);
+}
+
 async function syncActiveDocument(e) {
-  const entry = activeCanvasEntry();
-  const { docPath, pane } = getActiveDocInfo();
-  if (!isNoteableEntry(entry, pane) || readerPanelOpen || !isMobilePageOk(e)) {
-    currentDocPath = '';
-    currentPane = null;
-    updateFabBadge(0);
-    unmountFab();
+  const scope = fabScope(e);
+  if (scope.pane) watchSurface(scope.pane);
+  else stopSurfaceWatch();
+  if (!scope.ok) {
+    if (notesFabBtn || currentDocPath) closeFabScope();
     return;
   }
-  currentDocPath = docPath;
-  currentPane = pane;
-  if (!docPath) {
-    unmountFab();
-    return;
-  }
+  currentDocPath = scope.docPath;
+  currentPane = scope.pane;
   ensureFabMounted();
   if (notesFabBtn) notesFabBtn.hidden = false;
   syncBrFabGroup();
-  const notes = await fetchNotes(docPath);
-  if (currentDocPath !== docPath) return;
+  const notes = await fetchNotes(scope.docPath);
+  if (currentDocPath !== scope.docPath) return;
   updateFabBadge(notes.length);
-  hydratePane(pane, notes);
+  hydratePane(currentPane, notes);
   if (popoverEl && !popoverEl.hidden) renderPopoverList();
 }
 
@@ -861,6 +903,12 @@ export function initCanvasNotes() {
     readerPanelOpen = !!(d && d.open);
     syncActiveDocument();
   });
+  // 视图态变化也要重估圆钮：源码视图 ⇄ 渲染视图（canvas-source-mode-changed，
+  // shared.js addSourceToggle 双向派发）、刷新重渲（canvas-viewer-rerendered）
+  // 都换掉了落笔面 —— 这是「视图腿」的唯一挂点，不在别处再判一次。
+  document.addEventListener('canvas-source-mode-changed', () => resyncFabScope());
+  document.addEventListener('canvas-viewer-rerendered', () => resyncFabScope());
+
   document.addEventListener('nf-pdf-textlayer-rendered', (/** @type {CustomEvent} */ e) => {
     const pane = e.detail?.pane;
     const tl = e.detail?.textLayer;
@@ -869,18 +917,23 @@ export function initCanvasNotes() {
     const notes = notesCache.get(currentDocPath) || [];
     const pageNotes = notes.filter((n) => !n.quote?.page || n.quote.page === pageNum);
     applyNotesToRoot(tl, pageNotes);
+    resyncFabScope();
   });
   document.addEventListener('nf-md-rendered', (/** @type {CustomEvent} */ e) => {
     const md = e.detail?.mdHost;
-    if (!md) return;
-    const notes = notesCache.get(currentDocPath) || [];
-    applyNotesToRoot(md, notes);
+    if (md) {
+      const notes = notesCache.get(currentDocPath) || [];
+      applyNotesToRoot(md, notes);
+    }
+    resyncFabScope();
   });
   document.addEventListener('nf-html-iframe-ready', (/** @type {CustomEvent} */ e) => {
     const iframe = e.detail?.iframe;
-    if (!iframe?.contentWindow) return;
-    const notes = notesCache.get(currentDocPath) || [];
-    try { iframe.contentWindow.postMessage({ _nfNotesSync: notes }, '*'); } catch { /* noop */ }
+    if (iframe?.contentWindow) {
+      const notes = notesCache.get(currentDocPath) || [];
+      try { iframe.contentWindow.postMessage({ _nfNotesSync: notes }, '*'); } catch { /* noop */ }
+    }
+    resyncFabScope();
   });
 
   syncActiveDocument();

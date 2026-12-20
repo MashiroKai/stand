@@ -108,6 +108,81 @@ class UsageRecordStoreSpec extends FunSuite:
     assertEquals(byAgent.buckets.map(b => b.key -> b.inputTokens).toMap, Map("X" -> 400L, "Y" -> 200L))
   }
 
+  test("provider_model splits same-named models by provider; incremental == full and totals unchanged") {
+    val dir = os.temp.dir()
+    val s = store(dir)
+    s.record(record(1000L, provider = "zhipu", model = "glm-5.4", input = 100, output = 10, cacheRead = 0))
+      .unsafeRunSync()
+    s.record(record(2000L, provider = "Zai", model = "glm-5.4", input = 200, output = 20, cacheRead = 0))
+      .unsafeRunSync()
+    s.record(record(3000L, provider = "zhipu", model = "glm-5.3-flash", input = 300, output = 30, cacheRead = 0))
+      .unsafeRunSync()
+    // dim=model keeps the old bare-model semantics: same-named models collapse into one bucket
+    val byModel = s.aggregate(Some("model"), None, None).unsafeRunSync()
+    assertEquals(
+      byModel.buckets.map(b => b.key -> b.inputTokens).toMap,
+      Map("glm-5.4" -> 300L, "glm-5.3-flash" -> 300L)
+    )
+    val inc = s.aggregate(Some("provider_model"), None, None).unsafeRunSync()
+    val full = s.aggregateFull(Some("provider_model"), None, None).unsafeRunSync()
+    assertEquals(inc, full, "incremental and full paths must match literally")
+    assertEquals(
+      inc.buckets.map(b => b.key -> b.inputTokens).toMap,
+      Map("zhipu/glm-5.4" -> 100L, "Zai/glm-5.4" -> 200L, "zhipu/glm-5.3-flash" -> 300L)
+    )
+    assertEquals(inc.buckets.map(_.key), List("Zai/glm-5.4", "zhipu/glm-5.3-flash", "zhipu/glm-5.4"))
+    // totals are unchanged by the extra dimension split
+    assertEquals(inc.totalInput, 600L)
+    assertEquals(inc.totalOutput, 60L)
+    assertEquals(inc.count, 3)
+    assertEquals(inc.totalInput, byModel.totalInput)
+    assertEquals(inc.count, byModel.count)
+    // provider + model filters bind together: only the selected provider's same-named model remains
+    val zai = s
+      .aggregate(Some("provider_model"), None, None, provider = Some("Zai"), model = Some("glm-5.4"))
+      .unsafeRunSync()
+    assertEquals(zai.buckets.map(_.key), List("Zai/glm-5.4"))
+    assertEquals(zai.totalInput, 200L)
+  }
+
+  test("missing provider legacy line decodes as unknown and keeps its row") {
+    val dir = os.temp.dir()
+    val s = store(dir)
+    val line =
+      """{"timestamp":1000,"model":"glm-5.4","agent":"Nebula","sessionId":null,"inputTokens":100,"outputTokens":10,"cacheReadTokens":0,"cacheWriteTokens":0}"""
+    os.write.over(dir / "usage-records.jsonl", line + "\n", createFolders = true)
+    val loaded = s.loadAll().unsafeRunSync()
+    assertEquals(loaded.size, 1)
+    assertEquals(loaded.head.provider, "unknown")
+    val inc = s.aggregate(Some("provider_model"), None, None).unsafeRunSync()
+    val full = s.aggregateFull(Some("provider_model"), None, None).unsafeRunSync()
+    assertEquals(inc.buckets.map(_.key), List("unknown/glm-5.4"))
+    assertEquals(inc, full)
+    assertEquals(inc.count, 1)
+    assertEquals(inc.totalInput, 100L)
+  }
+
+  test("buckets carry costEquivalent and the real top consumer wins the ranking pin (task-4755)") {
+    // The lexically-first bucket is deliberately NOT the biggest: with the bucket
+    // cost field present, the dashboard's pickTop (max by costEquivalent) must
+    // select the real Top instead of degenerating to the first bucket — the
+    // field-less contract before task-4755 made that comparison vacuous.
+    val dir = os.temp.dir()
+    val s = store(dir)
+    s.record(record(1000L, agent = "agent-alpha", input = 10_000, cacheRead = 0)).unsafeRunSync()
+    s.record(record(2000L, agent = "subagent", input = 2_000_000, cacheRead = 1_500_000)).unsafeRunSync()
+    s.record(record(3000L, agent = "temp", input = 50_000, cacheRead = 25_000)).unsafeRunSync()
+    val agg = s.aggregate(Some("agent"), None, None).unsafeRunSync()
+    val byKey = agg.buckets.map(b => b.key -> b).toMap
+    // exact per-bucket billing: cacheRead bills once at 0.1x
+    assertEquals(byKey("agent-alpha").costEquivalent, 10_000L)
+    assertEquals(byKey("subagent").costEquivalent, (2_000_000L - 1_500_000L) + (1_500_000L * 0.1).toLong)
+    assertEquals(byKey("temp").costEquivalent, (50_000L - 25_000L) + (25_000L * 0.1).toLong)
+    // the trap shape + the ranking outcome
+    assertEquals(agg.buckets.head.key, "agent-alpha")
+    assertEquals(agg.buckets.maxBy(_.costEquivalent).key, "subagent")
+  }
+
   test("aggregate from/to filters by timestamp (inclusive lower, exclusive upper)") {
     val dir = os.temp.dir()
     val s = store(dir)
@@ -382,6 +457,7 @@ class UsageRecordStoreSpec extends FunSuite:
     val mainUuid = "d7c3cb54-dd90-4f3f-bbf6-e7898c425cff"
     // 根会话（历史记成 Nebula）-> bot:bot-default
     s.record(record(1000L, agent = "Nebula", sessionId = Some(mainUuid), input = 100)).unsafeRunSync()
+    // canvas 文档会话（ask-*）= temp 第三类 -> temp 桶（D1 归位 2026-12-17）
     s.record(record(2000L, agent = "Nebula", sessionId = Some("ask-1234"), input = 200)).unsafeRunSync()
     s.record(record(3000L, agent = mainUuid, sessionId = Some(mainUuid), input = 300)).unsafeRunSync()
     // Bot session -> bot:<id>
@@ -402,7 +478,8 @@ class UsageRecordStoreSpec extends FunSuite:
     assertEquals(
       byAgent.buckets.map(b => b.key -> b.inputTokens).toMap,
       Map(
-        "bot:bot-default" -> 600L,
+        "bot:bot-default" -> 400L,
+        "temp" -> 200L,
         "bot:bot-alpha" -> 400L,
         "subagent" -> 4500L,
         "session-auto-title" -> 50L
@@ -428,8 +505,9 @@ class UsageRecordStoreSpec extends FunSuite:
   ) {
     // The cache schema version is part of the contract: a canonical-agent change
     // invalidates every persisted cell table, so rows written under v2 would keep
-    // the old (subagent-folded) keys. v4 adds the category dimension + bot keys.
-    assertEquals(UsageAggCache.SchemaVersion, 4)
+    // the old (subagent-folded) keys. v4 adds the category dimension + bot keys;
+    // v5 moves canvas doc sessions (ask-*) into the temp bucket (D1 2026-12-17).
+    assertEquals(UsageAggCache.SchemaVersion, 5)
 
     val dir = os.temp.dir()
     val s = store(dir)

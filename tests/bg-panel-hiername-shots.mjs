@@ -211,7 +211,9 @@ for (const colorScheme of ['light', 'dark']) {
       doneGreyed: headDone ? getComputedStyle(headDone).opacity : '',
     };
   });
-  ok(`desktop-agents(${colorScheme}): 智能体键 = 单族视图（任务节 display:none）`, checks.viewClass.includes('bg-view-agents') && checks.tasksSectionDisplay === 'none');
+  // 2026-12-12 合一批：任务节不再被视图类隐，而是按**行集**（本夹具无后台任务 ⇒
+  // 该节整节 hidden）——与手机层同一判据，零分叉。
+  ok(`desktop-agents(${colorScheme}): 合并面两节按行集显隐（无任务行 ⇒ 任务节隐藏）`, checks.tasksSectionDisplay === 'none');
   ok(`desktop-agents(${colorScheme}): 行首短名「液体玻璃批」（非 nebflow），标题降次行`,
     checks.namedName === '液体玻璃批' && !checks.namedIsNebflow && checks.namedSub.includes('液体玻璃实现批'));
   ok(`desktop-agents(${colorScheme}): 无名批回退标题显示`, checks.unnamedName.includes('ask mode'));
@@ -247,7 +249,8 @@ for (const colorScheme of ['light', 'dark']) {
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
   await seedScene(page);
-  await page.click('#bg-indicator');
+  // 合并面板单一化批（2026-12-12）：独立任务键退役 → 两张取证面都从同一入口开。
+  await page.evaluate(() => document.getElementById('bgagent-indicator').click());
   await page.waitForTimeout(400);
   const checks = await page.evaluate(() => {
     const c = document.getElementById('bg-dropdown');
@@ -258,7 +261,9 @@ for (const colorScheme of ['light', 'dark']) {
       taskRowCount: c.querySelectorAll('.bg-section-tasks .bg-task-row').length,
     };
   });
-  ok(`desktop-tasks(${colorScheme}): 任务键 = 单族视图（智能体节 display:none）`, checks.viewClass.includes('bg-view-tasks') && checks.agentsSectionDisplay === 'none');
+  // 视图拆分退役后，「只看任务节」不再是视图类而是**行集**：本夹具无子智能体
+  // ⇒ 智能体节整节 hidden（display:none），任务节照常在场（同屏合并面的一态）。
+  ok(`desktop-tasks(${colorScheme}): 仅任务行在场（智能体节按行集隐藏）`, checks.agentsSectionDisplay === 'none');
   ok(`desktop-tasks(${colorScheme}): 只列 bg 任务行（${checks.tasksHeader}，${checks.taskRowCount} 行）`,
     checks.tasksHeader.includes('后台任务') && checks.taskRowCount === 2 && !checks.tasksHeader.includes('智能体'));
   await noHScroll(page, `desktop-tasks(${colorScheme})`);

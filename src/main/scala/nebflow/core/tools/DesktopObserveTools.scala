@@ -12,7 +12,7 @@ import nebflow.core.desktop.{DesktopObserve, DesktopPolicy}
  * desktop_open（后台启动） / desktop_displays。执行体 = nebflow.core.desktop.DesktopObserve
  * （入口平台分派：macOS=osascript 族，Windows=PowerShell+UIA 族，cu-windows-observe 批）。
  *
- * 授权面（插件分发裁定，作者 2026-11-22）：六动词**不在** builtins 与 RootExclusiveTools；
+ * 授权面（插件分发裁定，作者 2026-11-22）：六动词**不在** builtins 与 BotExclusiveTools；
  * 由 seed 插件 computer-use 的 `org.nebflow/engine-tools` 声明经 PluginMcpManager 前缀来源
  * （`plugin_computer-use_engine`）挂载授予，按插件查表 PluginRegistry.EngineToolsByPlugin。
  * 工具内侧仅做身份基本校验：DesktopPolicy.callerAllowed（挂载即授权）。
@@ -25,6 +25,12 @@ import nebflow.core.desktop.{DesktopObserve, DesktopPolicy}
 abstract class DesktopVerbTool extends Tool:
 
   override def requiresTrustedExecutionIdentity: Boolean = true
+  override def allowsTempSessionIdentity: Boolean = true
+  // bot / temp 现场可视批（2026-12-15 · D1）：bot 层同样放行，与 BU（BrowserTools.scala:49-52）
+  // 同一 opt-in 口径。`toolExecutionIdentityRole` 判据下 depth 0 的非 root / 非 temp 主会话
+  // （bot 账号 / 分发器 / 用户可见 bot / Canvas Ask / GitViz / depth-0 delegate）role 都是
+  // `bot`，放行面即该口径；subagent（depth>0，role=subagent）不放行，匿名 REST 照旧 fail-closed。
+  override def allowsBotSessionIdentity: Boolean = true
 
   override def summarizeResult(input: JsonObject, result: String): String =
     if result.length > 160 then result.take(157) + "..." else result
@@ -32,8 +38,11 @@ abstract class DesktopVerbTool extends Tool:
   protected def str(input: JsonObject, key: String): Option[String] =
     input(key).flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
 
-  protected def guarded(ctx: ToolContext)(body: IO[Either[String, String]]): IO[Either[ToolError, String]] =
-    if !DesktopPolicy.callerAllowed(ctx.isNebulaRoot, ctx.sessionId) then
+  protected def guarded(
+    ctx: ToolContext,
+    input: JsonObject = JsonObject.empty
+  )(body: IO[Either[String, String]]): IO[Either[ToolError, String]] =
+    if !DesktopPolicy.callerAllowed(ctx.isMainBot, ctx.sessionId) then
       IO.pure(
         Left(
           ToolError(
@@ -42,11 +51,19 @@ abstract class DesktopVerbTool extends Tool:
         )
       )
     else
-      body.attempt.map[Either[ToolError, String]] {
-        case Right(Right(out)) => Right(out)
-        case Right(Left(err)) => Left(ToolError(s"$name: $err"))
-        case Left(e) => Left(ToolError(s"$name: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"))
-      }
+      // bot / temp 现场可视批（2026-12-15 · D3）：动词开始与完成都按操作窗口登记 / 刷新
+      // live target（best-effort，失败不影响动词结果；只对 bot / temp 身份层面生效）。
+      // #5102：开始即登记使「查看」入口在动词进行中 ≤1s 出现（不再只在完成后才可见）。
+      val hints = CuSessionTarget.hintsFromInput(input)
+      CuSessionTarget.registerBestEffort(ctx, hints) *> body.attempt
+        .flatMap { res =>
+          CuSessionTarget.registerBestEffort(ctx, hints).as(res)
+        }
+        .map[Either[ToolError, String]] {
+          case Right(Right(out)) => Right(out)
+          case Right(Left(err)) => Left(ToolError(s"$name: $err"))
+          case Left(e) => Left(ToolError(s"$name: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"))
+        }
 
   protected def hostRefusal(what: String): String =
     s"${DesktopPolicy.HostProtectedCode}: $what is a host target (Stand/engine/sbt/java) — refused before any system call. Not retried."
@@ -75,7 +92,7 @@ object DesktopListAppsTool extends DesktopVerbTool:
   override def summarize(input: JsonObject): String = "desktop_list_apps()"
 
   override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
-    guarded(ctx) {
+    guarded(ctx, input) {
       DesktopObserve.listApps.map(_.map { apps =>
         if apps.isEmpty then "no visible applications"
         else apps.map(a => s"${a.name} · ${a.pid}").mkString("\n")
@@ -97,7 +114,7 @@ object DesktopListWindowsTool extends DesktopVerbTool:
 
   override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     val app = str(input, "app")
-    guarded(ctx) {
+    guarded(ctx, input) {
       DesktopObserve
         .listWindows(app)
         .map(_.map { ws =>
@@ -127,7 +144,7 @@ object DesktopScreenshotTool extends DesktopVerbTool:
     val mode = str(input, "mode").getOrElse("")
     val app = str(input, "app")
     val region = str(input, "region")
-    guarded(ctx) {
+    guarded(ctx, input) {
       mode match
         case "full" =>
           IO.pure(
@@ -163,7 +180,7 @@ object DesktopClipboardReadTool extends DesktopVerbTool:
   override def summarize(input: JsonObject): String = "desktop_clipboard_read()"
 
   override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
-    guarded(ctx) {
+    guarded(ctx, input) {
       DesktopObserve.clipboardRead.map(_.map { case (text, truncated) =>
         if text.isEmpty then "(clipboard empty or non-text)"
         else if truncated then text + "\n[truncated at 64 KB]"
@@ -186,7 +203,7 @@ object DesktopOpenTool extends DesktopVerbTool:
 
   override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     val app = str(input, "app").getOrElse("")
-    guarded(ctx) {
+    guarded(ctx, input) {
       if DesktopPolicy.isHostName(app) then IO.pure(Left(hostRefusal(s"app `$app`")))
       else
         DesktopPolicy.validAppName(app) match
@@ -207,7 +224,7 @@ object DesktopDisplaysTool extends DesktopVerbTool:
   override def summarize(input: JsonObject): String = "desktop_displays()"
 
   override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
-    guarded(ctx)(DesktopObserve.displays)
+    guarded(ctx, input)(DesktopObserve.displays)
 
 /** 插件分发的桌面工具实现登记（computer-use 插件挂载后可用；不进 builtins 默认面）。 */
 object DesktopPluginTools:

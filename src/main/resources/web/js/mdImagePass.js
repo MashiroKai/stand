@@ -13,8 +13,15 @@
 //     文档所在目录——「所问文档所在目录」正是回答正文相对路径的语义）。
 //
 // 纪律（两消费面同守，与文档查看器批 2026-11-05 同源）：
-//   · 字节路由零新增：终局 URL 始终 `/api/nf-file?path&ticket`，票据经
-//     POST /api/nf-ticket 批量铸；直连文件系统一律不经前端。
+//   · 字节出口零新增：终局 URL = **既有**内容寻址出口 `/api/nf-obj/<cid>/<name>[?w=]`
+//     （铸票应答带回 cid 且非流式件时优先；可复用的既有端点，不新增端点），
+//     无 cid / 流式件回落**既有** `/api/nf-file?path&ticket`；票据经既有
+//     POST /api/nf-ticket 批量铸；凭据不进 URL（cookie / Authorization 头）；
+//     直连文件系统一律不经前端。
+//     （作者裁定 2026-12-16 聊天图片 cid 腿批：原纪律「终局 URL 始终
+//      `/api/nf-file?path&ticket`」与「不新增端点」在本批按下述解释统一：
+//      「不新增端点」= 复用既有 `/api/nf-obj` 出口，不新建字节路由；原句按此更新，
+//      无 cid / 视频 / >64MiB / 失败回落仍逐字走票据 URL。）
 //   · 失败不许静默：路径解析不到 / 404 / 票据被拒 ⇒ 一块明确的失败占位
 //     （nf-md-img-fail 族，class 与文档查看器共用一份），绝不留白。
 //   · 无文档上下文（选区档 Ask 无 cfg.docPath）且引用是相对路径 ⇒ 同样落
@@ -22,10 +29,12 @@
 //
 // 本模块不认识任何消费面（不查画布 DOM、不开面级事件）；作用域一律由调用方传入。
 
-import { mintTickets, ticketRejects, reMint, stripCredentialParams, decodePathParam, urlWithTicket } from './nfTicket.js';
+import { mintTickets, ticketRejects, reMint, cachedContentUrl, byteUrl, stripCredentialParams, decodePathParam, ticketSizeOf } from './nfTicket.js';
+// 媒体压缩批 P0（Q8）：markdown 正文图也走 ?w= 缩略（宽度单源 = mediaThumbWidth 叶子）。
+import { thumbWidthForPath } from './mediaThumbWidth.js';
 // 账本单点（二次加载清剿批 2026-10-24 语义原样）：nfViewerUrl 命中零抓取 / 未命中
 // 取数即入账；blob 解码失败自愈逐出（nfCacheDrop，见下方 mdImgFail ①）。
-import { nfViewerUrl, nfCacheDrop } from './nfFileCache.js';
+import { nfViewerUrl, nfCacheDrop, previewWidth } from './nfFileCache.js';
 import { t } from './i18n.js';
 
 /** 图片扩展名（决定 `![[…]]` 是「图片嵌入」还是「文档引用」）。 */
@@ -82,8 +91,9 @@ export function decodeImgRef(raw) {
  *    `docs/attachments/x.png`（既不在文档同目录、也不在 vault 根），只按 ①② 解析
  *    必然 404 —— 这正是「截图在里面但不渲染」的那条离线路径。
  *  ④绝对路径 / `~`（`~` 由 /api/nf-file 端点展开成 user.home）= 单候选
- *  ⑤此表之外唯一的字节路由始终是 `/api/nf-file?path&ticket`（消费面铸票），
- *    不新增端点、直连文件系统一律不经前端。
+ *  ⑤此表之外的字节出口 = 既有内容寻址出口 `/api/nf-obj/<cid>/<name>[?w=]`
+ *    （有 cid 且非流式件优先）或既有 `/api/nf-file?path&ticket`（无 cid / 流式件 /
+ *    >64MiB / 失败回落）；不新增端点、凭据不进 URL、直连文件系统一律不经前端。
  *  @param {string} ref 文档里写的原始引用
  *  @param {string} docDir 文档自身目录（'' = 无路径上下文）
  *  @param {string} vaultRoot vault 根（'' = 不在 vault 里）
@@ -131,6 +141,17 @@ export function readAltUrls(ds) {
   try {
     const parsed = JSON.parse(decodeURIComponent(ds.nfMdAlt || ''));
     return Array.isArray(parsed) ? parsed.filter((u) => typeof u === 'string' && u) : [];
+  } catch (e) { return []; }
+}
+
+/** 读 `data-nf-md-alt-paths`（与 alt URL 表同序并行；cid URL 本身不含 path，
+ *  级联切换后仍需把真实生效路径写回 `nfMdPath` 供灯箱/点击路由使用）。 */
+export function readAltPaths(ds) {
+  try {
+    const raw = ds && ds.nfMdAltPaths;
+    if (!raw) return [];
+    const parsed = JSON.parse(decodeURIComponent(raw));
+    return Array.isArray(parsed) ? parsed.filter((p) => typeof p === 'string' && p) : [];
   } catch (e) { return []; }
 }
 
@@ -216,6 +237,8 @@ export function mdImageFailHtml(ref, status, detail) {
 export function showMdImageFailure(img) {
   if (!img || !img.isConnected) return;
   const ds = img.dataset || {};
+  // 链接图（md-link-image 批）：失败回退成原普通链接，不落图片失败占位。
+  if (ds.nfLinkHref && replaceWithLinkImageFallback(img)) return;
   const authored = ds.nfMdEmbed ? `![[${ds.nfMdEmbed}]]` : (ds.nfMdSrc || img.getAttribute('src') || '');
   const box = document.createElement('div');
   box.className = 'nf-md-img-fail';
@@ -278,6 +301,104 @@ export function mdImageNoDocNode(ref) {
   return box;
 }
 
+// ── 链接形式图片的回退（md-link-image 批，2026-12-16）─────────────────────────
+// markdown 把图片写成链接（`[说明](https://…/x.png)` / 裸图片 URL）时，渲染器
+// （utils.js + mdLinkImages.js）产出 `<img class="nf-zoom-img nf-md-link-img" …>`，
+// 并用 data-nf-link-* 记住原链接三要素（href / 文本 / title）。**链接图失败 ⇒
+// 退回原普通链接**（作者要求「失败时要有优雅回退（显示为普通链接）」），而标准
+// 图片语法 `![alt](url)` 仍走既有 nf-md-img-fail 明确占位（零行为变更）。
+//   · 远端链接图经同源代理 `/api/link/img?u=` 取字节（CSP / SSRF / content-type
+//     嗅探与缓存都在既有端点一侧）——代理失败 ⇒ 文档级 error 捕获立刻换回 <a>；
+//   · 本地/相对路径链接图走既有候选级联（vault 根自愈保留），走到终局失败时
+//     （铸票全拒 / 无文档上下文 / 级联终局）换回 <a>；
+//   · Canvas viewer 的字符串级铸票失败面用 linkFallbackHtmlFromTag 同口径。
+
+/** 回退链接 href 纵深校验：http(s) 或安全相对/本机路径；其余（javascript:/data:/
+ *  protocol-relative / 控制字符）一律拒绝。 */
+export function isSafeLinkImageHref(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s || s.length > 2048) return false;
+  if (/[\u0000-\u001f\u007f]/.test(s)) return false;
+  if (s.startsWith('//') || s.startsWith('\\')) return false;
+  if (/^[A-Za-z]:(?:[\\/]|%5c|%2f)/i.test(s)) return true; // Windows 绝对路径（非 scheme）
+  const m = /^([a-z][a-z0-9+.-]*):/i.exec(s);
+  if (m) return /^(https?)$/i.test(m[1]);
+  return true; // 相对路径
+}
+
+/** 解 HTML 属性转义（linkFallbackHtmlFromTag 读回的 data-* 值）。 */
+function decodeHtmlAttrValue(raw) {
+  return String(raw == null ? '' : raw)
+    .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
+/** 由一枚链接图 <img> 构造回退 <a>（不替换节点；非链接图 / href 不安全 ⇒ null）。 */
+export function linkImageFallbackAnchor(img) {
+  if (!img || !img.dataset) return null;
+  const href = String(img.dataset.nfLinkHref || '');
+  if (!href || !isSafeLinkImageHref(href)) return null;
+  const a = document.createElement('a');
+  a.className = 'nf-md-link-img-fallback';
+  a.setAttribute('href', href);
+  a.setAttribute('target', '_blank');
+  a.setAttribute('rel', 'noopener noreferrer nofollow');
+  const title = String(img.dataset.nfLinkTitle || '');
+  if (title) a.setAttribute('title', title);
+  a.textContent = String(img.dataset.nfLinkText || href);
+  return a;
+}
+
+/** 把链接图 <img>（连同聊天块级图外壳 .nf-md-figure / .nf-md-img-wrap）换回普通
+ *  链接 <a>。成功 true；非链接图 / 无父节点 ⇒ false（调用方继续既有失败面）。 */
+export function replaceWithLinkImageFallback(img) {
+  if (!img || !img.dataset || !img.dataset.nfLinkHref) return false;
+  const a = linkImageFallbackAnchor(img);
+  if (!a) return false;
+  const fig = img.closest ? img.closest('.nf-md-figure') : null;
+  if (fig && fig.parentNode) { fig.replaceWith(a); return true; }
+  const wrap = img.closest ? img.closest('.nf-md-img-wrap') : null;
+  if (wrap && wrap.parentNode) { wrap.replaceWith(a); return true; }
+  if (img.parentNode) { img.replaceWith(a); return true; }
+  return false;
+}
+
+/** 字符串级回退：从一枚链接图 <img ... data-nf-link-href="…"> 的标签片段产出
+ *  与原链接等价的 <a> HTML；非链接图 / href 不安全 ⇒ null。 */
+export function linkFallbackHtmlFromTag(tagHtml) {
+  const src = String(tagHtml == null ? '' : tagHtml);
+  const hrefM = /data-nf-link-href="([^"]*)"/.exec(src);
+  if (!hrefM) return null;
+  const href = decodeHtmlAttrValue(hrefM[1]);
+  if (!isSafeLinkImageHref(href)) return null;
+  const textM = /data-nf-link-text="([^"]*)"/.exec(src);
+  const titleM = /data-nf-link-title="([^"]*)"/.exec(src);
+  const text = textM ? decodeHtmlAttrValue(textM[1]) : href;
+  const title = titleM ? decodeHtmlAttrValue(titleM[1]) : '';
+  return `<a class="nf-md-link-img-fallback" href="${escapeAttr(href)}"`
+    + (title ? ` title="${escapeAttr(title)}"` : '')
+    + ` target="_blank" rel="noopener noreferrer nofollow">${escapeAttr(text || href)}</a>`;
+}
+
+let _linkImgFallbackBound = false;
+
+/** 文档级 error 捕获：远端链接图（经 /api/link/img?u= 同源代理）加载失败 ⇒ 立即
+ *  退回普通链接。本地/相对链接图的失败由候选级联走到终局后回退（保留 vault 根
+ *  自愈腿），这里只接管代理腿并拦下后续失败面（不让它再落 nf-md-img-fail）。 */
+export function installMdLinkImageFallback() {
+  if (_linkImgFallbackBound || typeof document === 'undefined') return;
+  _linkImgFallbackBound = true;
+  document.addEventListener('error', (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLImageElement)) return;
+    const ds = target.dataset || {};
+    if (!ds.nfLinkHref) return;
+    const src = target.getAttribute('src') || '';
+    if (!src.startsWith('/api/link/img?')) return;
+    if (replaceWithLinkImageFallback(target)) event.stopPropagation();
+  }, true);
+}
+
 // ── onerror 级联（与文档查看器逐字同源）─────────────────────────────────────
 // 顺序：①账本 blob 解码失败的自愈腿（逐出账本 + 回落票据 URL 恰一次）→ ①′ 票据
 // 自愈（401/403 重铸 ≤3 次）→ ②候选级联（文档目录腿失败 ⇒ vault 根腿，一次一张、
@@ -293,12 +414,18 @@ function mdImgFail(img) {
   if (!img || !img.dataset) return;
   const ds = img.dataset;
   const fallback = ds.nfMdFb || '';
-  // ① 账本 blob 解码失败：坏字节逐出账本，回落票据 URL 恰一次。
+  // ① 账本 blob 解码失败：坏字节逐出账本，回落（cid 优先的）候选 URL 恰一次。
+  // 路径优先取 ds.nfMdPath（cid URL 没有 path= 参数，解析 fallback 拿不到路径）。
   if (img.src && img.src.startsWith('blob:') && fallback && !ds.nfMdRetried) {
     ds.nfMdRetried = '1';
     const q = /[?&]path=([^&]*)/.exec(fallback);
-    const p = q ? decodePathParam(q[1]) : null;
-    if (p) void nfCacheDrop('nf:' + p).catch(() => {});
+    const p = ds.nfMdPath || (q ? decodePathParam(q[1]) : null);
+    if (p) {
+      const drops = [nfCacheDrop('nf:' + p).catch(() => {})];
+      const w = previewWidth();
+      drops.push(nfCacheDrop('nf:' + p + '@w' + w).catch(() => {}));
+      void Promise.all(drops);
+    }
     img.src = fallback;
     return;
   }
@@ -321,25 +448,38 @@ function mdImgFail(img) {
   const carryingBlob = (img.getAttribute('src') || '').startsWith('blob:');
   if (rerolls < 3 && !carryingBlob) {
     const p = ds.nfMdPath || '';
-    const known = Number(ds.nfMdErr || 0);
+    const failing = img.getAttribute('src') || '';
+    // #5381：状态码只对**被诊断的那枚 URL** 有效（nfMdErrUrl）。同一 URL 的后续重试复用
+    // 读数（不重复白探）；URL 一旦换掉（重铸后新票 URL / 外部重赋 src）旧读数作废、重新探。
+    const known = (ds.nfMdErrUrl && ds.nfMdErrUrl === failing) ? Number(ds.nfMdErr || 0) : 0;
     if (p && (known === 0 || known === 401 || known === 403)) {
       ds.nfMdRerolls = String(rerolls + 1);
-      const failing = img.getAttribute('src') || '';
       const decide = known ? Promise.resolve(known) : probeMdImageUrl(failing).catch(() => 0);
       decide.then((s) => {
         if (!img.isConnected) return;
         const st = Number(s) || 0;
         if (st === 401 || st === 403) {
+          // #5381：401/403 也是「已知状态」，必须回填 ds.nfMdErr —— 否则重铸耗尽
+          // （或重铸拿不到新 URL 直接交回 ②/③）时 ③ 仍读到 0，把「没拿到票」误报成
+          // 「读不到这张图（路径无效或无权限）」（作者 2026-12-18 实拍）；同时避免
+          // 每次重试都再白探一遍（同 URL ⇒ known 非 0，decide 直接复用）。
+          ds.nfMdErr = String(st);
+          ds.nfMdErrUrl = failing;
+          // 自愈后的 URL：cid 优先（重铸带回 cid），无 cid/流式回落新票 URL。
+          // 但若失败的就是 cid URL（内容寻址不可变，同 URL 再请求只在凭据面变了才
+          // 可能恢复），先走新票 URL（既有端点，凭据随 URL）确保能恢复。
+          const failingWasObj = /\/api\/nf-obj\//.test(failing);
           return reMint(p)
-            .then((url) => {
+            .then((ticketUrl) => {
               if (!img.isConnected) return;
-              const next = String(url || '');
-              if (next && next !== img.getAttribute('src')) img.src = next; // 新票 ⇒ 再试
-              else if (/** @type {any} */ (window).__nfMdImgFail) /** @type {any} */ (window).__nfMdImgFail(img); // 拿不到新票 ⇒ 走 ②/③
+              const cidUrl = failingWasObj ? '' : cachedContentUrl(p, previewWidth());
+              const next = cidUrl || String(ticketUrl || '');
+              if (next && next !== img.getAttribute('src')) img.src = next; // 新 URL ⇒ 再试
+              else if (/** @type {any} */ (window).__nfMdImgFail) /** @type {any} */ (window).__nfMdImgFail(img); // 拿不到新 URL ⇒ 走 ②/③
             })
             .catch(() => { if (/** @type {any} */ (window).__nfMdImgFail) /** @type {any} */ (window).__nfMdImgFail(img); });
         }
-        if (st) ds.nfMdErr = String(st);            // 回填（③ 不再白探）
+        if (st) { ds.nfMdErr = String(st); ds.nfMdErrUrl = failing; } // 回填（③ 不再白探）
         if (/** @type {any} */ (window).__nfMdImgFail) /** @type {any} */ (window).__nfMdImgFail(img); // 非票因 ⇒ 交回 ②/③
       });
       return;
@@ -348,10 +488,13 @@ function mdImgFail(img) {
   // ② 候选级联：vault 根腿（或反过来的文档目录腿）再试恰一次/候选。
   const alts = readAltUrls(ds);
   if (alts.length) {
+    const altPaths = readAltPaths(ds);
     ds.nfMdAlt = encodeURIComponent(JSON.stringify(alts.slice(1)));
+    if (ds.nfMdAltPaths) ds.nfMdAltPaths = encodeURIComponent(JSON.stringify(altPaths.slice(1)));
     // 这个候选就是**真实生效**的路径了：看原图（lightbox）要拿它。
+    // 并行路径表优先（cid URL 无 path= 参数）；老 DOM 退回从 URL 解析。
     const q2 = /[?&]path=([^&]*)/.exec(alts[0]);
-    const np = q2 ? decodePathParam(q2[1]) : null;
+    const np = altPaths[0] || (q2 ? decodePathParam(q2[1]) : null);
     if (np) ds.nfMdPath = np;
     img.src = alts[0];
     return;
@@ -442,6 +585,8 @@ export async function resolveRelativeImages(scope, opts = {}) {
   const targets = [];
   for (const el of Array.from(scope.querySelectorAll('img'))) {
     const img = /** @type {HTMLImageElement} */ (el);
+    // 已在处理中 / 已落位（同一气泡内增补渲染对同一 root 再跑一次 pass 时幂等跳过）。
+    if (img.dataset.nfMdInFlight === '1' || img.dataset.nfMdPath) continue;
     const raw = img.dataset.nfMdSrc != null ? String(img.dataset.nfMdSrc) : img.getAttribute('src');
     if (raw == null || !raw) continue;
     const ref = decodeImgRef(raw);
@@ -449,8 +594,9 @@ export async function resolveRelativeImages(scope, opts = {}) {
     if (MD_IMG_BROWSER_RE.test(String(ref).trim())) continue; // 浏览器的事
     const absolute = ref.startsWith('/') || ref.startsWith('~') || /^[A-Za-z]:[\\/]/.test(ref);
     // 无文档上下文 + 相对引用 ⇒ 明确占位，零网络（不发明页面相对 404）。
+    // 链接形式图片（[说明](x.png)）无文档上下文 ⇒ 退回普通链接。
     if (!docDir && !vaultRoot && !absolute) {
-      img.replaceWith(mdImageNoDocNode(ref));
+      if (!replaceWithLinkImageFallback(img)) img.replaceWith(mdImageNoDocNode(ref));
       continue;
     }
     // 同步摘 src（见头注）；dataset 载荷与字符串级 pass 同名同义（nf-md-src 一律
@@ -458,6 +604,7 @@ export async function resolveRelativeImages(scope, opts = {}) {
     img.removeAttribute('src');
     img.dataset.nfMdSrc = raw;
     img.dataset.nfMdErr = '';
+    img.dataset.nfMdInFlight = '1';
     targets.push({ img, ref, cands: imageCandidates(ref, docDir, vaultRoot).filter((candidate) => typeof candidate === 'string') });
   }
   if (!targets.length) return;
@@ -479,23 +626,28 @@ export async function resolveRelativeImages(scope, opts = {}) {
     const unknown = all.filter((p) => !tickets.get(p) && !rejects.has(p));
     const usable = live.concat(unknown);
     if (!usable.length) {
-      // 全部候选被端点拒绝 ⇒ 零请求，当场给明确失败占位（原因来自服务端判决）。
+      // 全部候选被端点拒绝 ⇒ 零请求，当场给明确失败占位（原因来自服务端判决）；
+      // 链接形式图片退回原普通链接（md-link-image 批）。
+      if (replaceWithLinkImageFallback(t.img)) return;
       const first = all.find((p) => rejects.has(p)) || all[0];
       t.img.replaceWith(mdImageFailNode(t.ref, reasonStatus(rejects.get(first)), rejects.get(first)));
       return;
     }
+    const width = previewWidth();
     /** @param {string} p */
     const urlOf = (p) => {
       const tk = tickets.get(p);
-      return urlWithTicket(p, tk || '');
+      return byteUrl(p, tk || '', width); // cid 优先（既有 /api/nf-obj 出口）；无 cid 回落票据
     };
     const urls = usable.map(urlOf);
     t.img.dataset.nfMdPath = usable[0];
     t.img.dataset.nfMdAlt = encodeURIComponent(JSON.stringify(urls.slice(1)));
+    t.img.dataset.nfMdAltPaths = encodeURIComponent(JSON.stringify(usable.slice(1)));
     // 级联入口（onerror）：DOM 级直接持模块引用（不依赖全局发布）。
     t.img.addEventListener('error', () => mdImgFail(t.img));
     try {
-      const finalUrl = await nfViewerUrl({ absPath: usable[0], objectUrl: null, pane });
+      const mdWidth = thumbWidthForPath(usable[0], ticketSizeOf(usable[0]), previewWidth());
+      const finalUrl = await nfViewerUrl({ absPath: usable[0], objectUrl: null, pane, width: mdWidth });
       if (!t.img.isConnected || !alive()) return; // 迟到 ⇒ 弃写
       // blob 回落腿（与字符串级 pass 同义）：账本 src 失败时回落的那枚票据 URL。
       if (finalUrl && finalUrl !== urls[0]) t.img.dataset.nfMdFb = urls[0];

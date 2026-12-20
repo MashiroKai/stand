@@ -104,9 +104,11 @@ object ApiGzipMiddleware:
    * `application/octet-stream`（媒体/二进制，`StaticFile` 族已自带压缩或无收益）、
    * `text/html`（走静态树）。
    *
-   * 另外按**已声明的** `Content-Length` 把 [[MinCompressBytes]] 以下的小体挡在外面
-   * ——gzip 壳对它们是净增肥。没有 `Content-Length`（chunked/流）时一律**不压**：
-   * 判不出上界就等于判不出「是不是流」，这正是本条最保守的一面。
+   * P1-2（2026-12-16 大数据断链批）：**不再依赖 `Content-Length` 存在**。修前无
+   * `Content-Length`（http4s 流式应答 / 经 portal 桥的 chunked JSON）一律不压，
+   * 大历史页在隧道腿上裸传；现无长度时也走流式 gzip（`Compression.forSync` 流式
+   * 编码，内容类型白名单已排除 SSE 无限流）。显式 `Content-Length < MinCompressBytes`
+   * 的小体仍不压（gzip 壳净增肥）。
    */
   private def compressible(resp: Response[IO]): Boolean =
     sizeOk(resp) && resp.contentType.exists { ct =>
@@ -116,9 +118,11 @@ object ApiGzipMiddleware:
       (mt.mainType == "image" && mt.subType == "svg+xml")
     }
 
-  /** 有界且过门槛：只认显式 `Content-Length`（无长度 ⇒ 视为流 ⇒ 不压）。 */
+  /** 过门槛：有显式 `Content-Length` ⇒ 须 ≥ [[MinCompressBytes]]；无长度（流式）⇒ 允许（流式压缩）。 */
   private def sizeOk(resp: Response[IO]): Boolean =
-    resp.headers.get[`Content-Length`].exists(_.length >= MinCompressBytes)
+    resp.headers.get[`Content-Length`] match
+      case Some(cl) => cl.length >= MinCompressBytes
+      case None => true
 
   private def compress(resp: Response[IO]): Response[IO] =
     // 字节长度变了：必须丢掉 Content-Length，改走 chunked，否则体被截断。

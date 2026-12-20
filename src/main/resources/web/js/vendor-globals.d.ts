@@ -63,6 +63,13 @@ interface Window {
   copyTable(btn: HTMLElement): void;
 }
 
+/** 全局表格复制入口（表格复制批：utils.js 模块体末尾 `window.copyTable = function`
+ *  挂载，同文件 `md-table-block` 的委托点击消费；与上面的 copyCode 同体例——
+ *  既有 inline onclick 面也有模块内调用，故按 window 成员声明，不改调用形态）。 */
+interface Window {
+  copyTable(btn: HTMLElement): void;
+}
+
 /** Global toast helper (set by modal.js initModals). Signature mirrors
  *  modal.js showToast — the single transient-notice source (notice-unify batch
  *  2026-11-18): `opts` carries the shape switches only (closable = hand-close
@@ -255,18 +262,12 @@ interface NfAdaptApi {
       onSave: (name: string, data: any) => void
     ) => void;
   };
-  readonly loadFlowMapTab: () => Promise<{ openFlowMapTab(projectName: string): void }>;
-  readonly loadDelegateChainView: () => Promise<{
-    openDelegateChainTask(
-      taskKey: string,
-      meta?: Record<string, any>,
-      opts?: Record<string, any>
-    ): void;
-  }>;
 }
 
 interface Window {
   __nfAdaptApi?: NfAdaptApi;
+  /** composerCapsules.js 只读快照钩子（可调用 + .refresh 立即刷新；#5151）。 */
+  __composerCapsules?: (() => Record<string, any>) & { refresh?: () => void };
 }
 
 /** 遗留的跨模块 API 面（main.js 末尾一次性装配 window.Nebflow = {...}：卡片渲染

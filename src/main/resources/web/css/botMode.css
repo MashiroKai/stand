@@ -96,8 +96,12 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   left: 50%;
   transform: translateX(-50%);
   min-height: var(--fab-size, 40px);
-  max-width: calc(100% - 128px);
-  padding: 0 var(--ds-space-4, 16px);
+  /* #5173: 侧栏面板宽约 206px；左右各让 52px（返回钮 12+40）⇒ 100% - 104px，
+     5 字中文标题 15px/600 + 左右 8px 内垫 + 1px 描边 = 93px，完整单行不折行
+     不截断且与返回钮留 4.5px 呼吸缝。原 100% - 128px 只剩 78px，把标题挤成
+     竖排（8e8233a7b 误改 normal 后暴露）。 */
+  max-width: calc(100% - 104px);
+  padding: 0 var(--ds-space-2, 8px);
   border-radius: var(--ds-radius-pill);
   display: inline-flex;
   align-items: center;
@@ -115,6 +119,37 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
 
 .fm-archive-empty {
   padding: 36px 16px;
+}
+
+/* #5140: "Recently deleted" section at the bottom of the archive panel */
+.fm-deleted-section {
+  margin-top: var(--ds-space-3, 12px);
+  padding-top: var(--ds-space-2, 8px);
+  border-top: 1px solid var(--ds-border-hairline);
+}
+
+.fm-deleted-header {
+  padding: 0 var(--ds-space-2, 8px) var(--ds-space-1, 4px);
+  font-size: var(--ds-fs-meta, 12px);
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+/* #5260: deleted rows reuse the .bot-conv-row skeleton — only the clickable
+   affordance is suppressed (category row is not openable; actions live in the
+   shared swipe / context-menu surface). */
+.fm-deleted-row,
+.fm-conv-row.fm-deleted-row,
+#fm-conversations .fm-conv-row.fm-deleted-row {
+  cursor: default;
+}
+
+.fm-conv-row.fm-deleted-row:hover {
+  background: transparent;
+}
+
+.fm-deleted-empty {
+  padding: var(--ds-space-3, 12px) var(--ds-space-2, 8px);
 }
 
 .bot-fab-btn {
@@ -174,6 +209,23 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
 
 .bot-avatar-img {
   object-fit: cover;
+}
+
+/* 头像面宠物（#4868）：js/petAvatar.js 只在两个头像面（对话窗头 #bot-header-avatar /
+   消息列表 Bot 会话行）且「有合法 pet 且表 200」时把可回落头像节点换成这枚单帧盒；
+   帧位移/表总尺寸在 JS（列数/行号来自 pet 数据），这里管盒子与像素风渲染。无 pet /
+   表失败时节点不存在，原像素/图片头像原样保留。 */
+.bot-avatar-pet {
+  box-sizing: border-box;
+  display: block;
+  flex-shrink: 0;
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  overflow: hidden;
+  background-color: var(--avatar-bg);
+  background-repeat: no-repeat;
+  /* 像素风素材必须最近邻缩放。 */
+  image-rendering: pixelated;
 }
 
 .bot-avatar-wrap {
@@ -264,6 +316,15 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   color: var(--color-text);
 }
 
+/* 次级面板换板修复（task#4749 阶段 2 · 作者令 2026-12-14 方案 A「面板内下钻」）：
+   上一块的 `display:flex` 恒压 UA `[hidden]{display:none}` ⇒ `modal.hidden = true`
+   （profileCardKit.openProfileSubPage 桌面腿）视觉失效——父面板不隐藏、子面板
+   竖向堆叠在其下方被挤进剩余高度。家族全部入口（Bot 资料 Soul/人设/飞书、Bot
+   表单、好友资料自我介绍、群资料）的模态类串都带本类，一条规则覆盖。 */
+.bot-modal[hidden] {
+  display: none !important;
+}
+
 .bot-textarea {
   resize: vertical;
   min-height: 68px;
@@ -325,7 +386,7 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   align-items: center;
   gap: 14px;
   padding: 12px;
-  border-radius: var(--ds-radius-card);
+  border-radius: var(--ds-radius-xl);
   border: 1px solid var(--ds-border);
   background: var(--ds-surface-sunken);
   box-sizing: border-box;
@@ -455,7 +516,7 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   min-height: 0;
   padding: 0;
   border: none;
-  border-radius: 2px;
+  border-radius: var(--ds-radius-thin);
   background: var(--ds-etched-bg);
   cursor: crosshair;
   touch-action: none;
@@ -519,8 +580,7 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   opacity: 0;
   cursor: pointer;
   margin: 0;
-  padding: 0;
-  border: none;
+  padding: 0; overflow-y: auto;
 }
 
 .bot-custom-color-dot {
@@ -648,7 +708,6 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
 
 /* Hide engineering/orchestration controls only in lightweight temp sessions */
 #main[data-session-kind="temp"] #reminder-btn,
-#main[data-session-kind="temp"] #bg-indicator,
 #main[data-session-kind="temp"] #held-receipts-indicator,
 #main[data-session-kind="temp"] #bgagent-indicator,
 #main[data-session-kind="temp"] #task-list,
@@ -656,38 +715,9 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
   display: none !important;
 }
 
-/* Bot & temp sessions are conversational — never hide non-<report> assistant bubbles */
-#main[data-session-kind="bot"] #chat .row.ai,
-#main[data-session-kind="temp"] #chat .row.ai,
-#main[data-session-kind="bot"] #chat .row.nf-main-no-report,
-#main[data-session-kind="temp"] #chat .row.nf-main-no-report {
-  display: flex !important;
-}
-
-#main[data-session-kind="bot"] #chat .bubble.ai[data-nf-zero-output],
-#main[data-session-kind="temp"] #chat .bubble.ai[data-nf-zero-output] {
-  display: block !important;
-}
-
-#main[data-session-kind="bot"] #chat .row:has(> .bubble[data-nf-zero-output]) > .duration-badge,
-#main[data-session-kind="temp"] #chat .row:has(> .bubble[data-nf-zero-output]) > .duration-badge {
-  display: inline-flex !important;
-}
-
-#main[data-session-kind="bot"] #chat .row:has(> .bubble[data-nf-empty-output]),
-#main[data-session-kind="temp"] #chat .row:has(> .bubble[data-nf-empty-output]) {
-  display: flex !important;
-}
-
-#main[data-session-kind="bot"] #chat .nf-main-original,
-#main[data-session-kind="temp"] #chat .nf-main-original {
-  display: block !important;
-}
-
-#main[data-session-kind="bot"] #chat .nf-main-filtered,
-#main[data-session-kind="temp"] #chat .nf-main-filtered {
-  display: none !important;
-}
+/* retire-report-block PR B（design §5/§6）：bot / temp 壳的「report 面复原档」整段
+   删除——没有 report 面、没有 dual face、没有零块/空面戳，也就没有任何东西需要在
+   bot / temp 壳里掀开。过程行显隐仍是 chat.css 的 nf-hide-main-process 一条规则。 */
 
 /* Mixed Bot/Temp session rows in Messages (#fm-conversations) — 消费统一 --conv-row-* 令牌 */
 .bot-conv-row {
@@ -959,7 +989,7 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
   flex-direction: column;
   --fab-corner-bottom: 16px;
   --fab-corner-left: 16px;
-  --fab-corner-right: 16px;
+  --fab-corner-right: 16px; overflow-y: auto;
 }
 
 .bot-profile-modal-frame > .bot-profile-modal {
@@ -967,6 +997,28 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
   max-height: 88vh;
   overflow-y: auto;
   padding-bottom: 84px;
+}
+
+/* 悬浮钮安全区（nf4800 追加批，panel-spec.md §3.2.3「三端防遮挡与安全区」）：
+   Bot 资料卡桌面玻璃卡壳固定不滚，滚动域收进 .bot-profile-modal-scroll；卡壳
+   底部预留带高 = 悬浮钮槽位同一对令牌（--fab-corner-bottom + --fab-size，
+   与 ui-kit.css .ui-panel-fab-bar 消费口径同源）——✓ 悬浮钮任何滚动位都压不到
+   内容，最后一行（置顶聊天）完整露出、可点。仅作用主资料卡
+   [data-profile-card="bot-profile"]，子页面板（.bot-profile-subpage-panel）与
+   手机层（.bot-subpage-scroll 既有结构）不受影响。 */
+.bot-profile-modal-frame > .bot-profile-modal[data-profile-card="bot-profile"] {
+  padding: 0 0 calc(var(--fab-corner-bottom, 16px) + var(--fab-size, 40px));
+}
+
+.bot-profile-modal-frame > .bot-profile-modal[data-profile-card="bot-profile"] > .bot-profile-modal-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* 18px 内衬承接 .bot-modal 原卡壳内衬（滚动条贴卡缘不变）；64px = 滚域尾部
+     净空（原 settingsRows.css 同值口径迁移），与 scroll-padding-bottom 成对。 */
+  padding: 18px 18px 64px;
+  scroll-padding-bottom: 64px;
 }
 
 body.mobile-layer .bot-mobile-subpage[data-subpage="bot-profile"] {
@@ -1055,7 +1107,7 @@ body.mobile-layer .bot-subpage-scroll {
   color: var(--color-text);
   border: 1px solid var(--color-border);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
-  pointer-events: none;
+  pointer-events: none; overflow-y: auto;
 }
 
 .bot-profile-avatar-box:hover .bot-profile-avatar-badge {
@@ -1116,23 +1168,8 @@ body.mobile-layer .bot-subpage-scroll {
   font-size: var(--ds-fs-body);
   padding: 5px 10px;
   text-align: right;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--ds-radius-chip);
   color: var(--ds-text, var(--color-text));
   caret-color: var(--ds-text, var(--color-text));
-  transition: border-color var(--dur-2) ease, background var(--dur-2) ease;
-}
-
-.bot-profile-name-input:hover {
-  background: var(--ds-control-bg);
-  border-color: var(--ds-border-hairline);
-}
-
-.bot-profile-name-input:focus {
-  outline: none;
-  background: var(--ds-control-bg);
-  border-color: rgb(var(--sapphire) / 0.55);
 }
 
 .bot-profile-pixel-panel {
@@ -1140,7 +1177,7 @@ body.mobile-layer .bot-subpage-scroll {
   box-sizing: border-box;
   margin-top: 6px;
   padding: 10px 12px;
-  border-radius: var(--ds-radius-card);
+  border-radius: var(--ds-radius-xl);
   border: 1px solid var(--ds-border);
   background: var(--ds-surface-sunken);
   display: flex;
@@ -1220,21 +1257,16 @@ body.mobile-layer .bot-subpage-scroll {
   padding: var(--set-row-pad-y) var(--set-row-pad-x);
 }
 
-.bot-subpage-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--set-group-gap, 14px);
-}
-
-.bot-subpage-back-btn {
-  flex-shrink: 0;
-}
+/* .bot-subpage-body / .bot-subpage-back-btn 已随 openBotSubPage 并回
+   profileCardKit.openProfileSubPage 删除（task#4749 阶段 2）——子页体/返回键
+   统一走 settingsRows.css 的 .profile-subpage-body / .profile-subpage-back-btn。 */
 
 .bot-profile-delete-btn {
   width: 100%;
   min-height: var(--set-row-h, 44px);
   padding: var(--set-row-pad-y) var(--set-row-pad-x);
   border: none;
+  border-radius: var(--ds-radius-button);
   background: transparent;
   color: var(--color-danger, #ef4444);
   font-family: inherit;
@@ -1262,10 +1294,6 @@ body.mobile-layer .bot-subpage-scroll {
   line-height: 1.45;
 }
 
-.bot-profile-intro-input:focus {
-  border-color: rgb(var(--sapphire) / 0.55);
-  box-shadow: 0 0 0 2px rgb(var(--sapphire) / 0.14);
-}
 
 /* Phase 3: Shared User.md / Memory.md personal entry (Desktop Profile & Mobile Me) */
 .shared-personal-memory {
@@ -1300,17 +1328,8 @@ body.mobile-layer .bot-subpage-scroll {
   font-family: inherit;
   font-size: var(--ds-fs-body);
   line-height: 1.55;
-  border-radius: var(--ds-radius-input);
-  border: 1px solid var(--color-frame-input-border);
-  background: var(--color-bg);
   color: var(--color-text);
   box-sizing: border-box;
-}
-
-.spm-textarea:focus {
-  outline: none;
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px rgb(var(--sapphire) / 0.12);
 }
 
 .spm-footer {
@@ -1340,7 +1359,7 @@ body.mobile-layer .bot-subpage-scroll {
 }
 
 body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
-  padding-bottom: calc(var(--fab-corner-bottom, 90px) + 96px);
+  padding-bottom: var(--mobile-scroll-end);
 }
 
 .me-memory-source-fab,
@@ -1407,7 +1426,7 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   justify-content: center;
   border-radius: 50%;
   flex-shrink: 0;
-  background: var(--color-surface-2, rgba(128, 128, 128, 0.12));
+  background: var(--color-surface-2, rgba(128, 128, 128, 0.12)); overflow-y: auto;
 }
 
 /* 圆形裁切落在子图上（父级不再 overflow:hidden —— 浮层不截断，铁律 9 静态闸）。 */
@@ -1424,6 +1443,8 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   overflow: hidden;
   white-space: nowrap;
   min-width: 0;
+  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
 }
 
 .project-bot-badge {
@@ -1745,7 +1766,7 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   max-width: 100%;
   min-width: 0;
   padding: 8px 12px;
-  border-radius: var(--ds-radius-card, 12px);
+  border-radius: var(--ds-radius-xl, 12px);
   background: linear-gradient(180deg, var(--ask-card-top), var(--ask-card-bot));
   border: 1px solid var(--ask-card-bd);
   box-shadow: var(--ask-card-shadow), var(--ask-card-highlight);
@@ -1764,8 +1785,8 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
 }
 
 .nf-delegate-card:focus-visible {
-  outline: 2px solid rgb(var(--sapphire) / 0.6);
-  outline-offset: 2px;
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
 .nf-dc-top {
@@ -1787,7 +1808,7 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
 .nf-delegate-card[data-status="running"] .nf-dc-dot,
 .nf-delegate-card[data-status="restarting"] .nf-dc-dot {
   background: #10b981;
-  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45);
+  box-shadow: 0 0 0 0 rgb(var(--brand-green) / 0.45);
   animation: nf-dc-pulse 1.8s ease-in-out infinite;
 }
 
@@ -1820,13 +1841,13 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
 
 @keyframes nf-dc-pulse {
   0% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.48);
+    box-shadow: 0 0 0 0 rgb(var(--brand-green) / 0.48);
   }
   70% {
-    box-shadow: 0 0 0 5px rgba(16, 185, 129, 0);
+    box-shadow: 0 0 0 5px rgb(var(--brand-green) / 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+    box-shadow: 0 0 0 0 rgb(var(--brand-green) / 0);
   }
 }
 
@@ -2155,7 +2176,7 @@ html[data-theme="dark"] .nf-hr-badge[data-target-kind="device"] {
   display: inline-flex;
   align-items: center;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   font-size: 11px;
   font-weight: 500;
   background: var(--color-surface-3, rgba(128, 128, 128, 0.14));
@@ -2206,7 +2227,7 @@ html[data-theme="dark"] .nf-hr-badge[data-target-kind="device"] {
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  border-radius: var(--ds-radius-card, 10px);
+  border-radius: var(--ds-radius-xl, 10px);
   border: 1px solid var(--ask-card-bd, rgba(128, 128, 128, 0.22));
   background: linear-gradient(180deg, var(--ask-card-top, rgba(59, 130, 246, 0.06)), var(--ask-card-bot, rgba(59, 130, 246, 0.02)));
   padding: 8px 11px;
@@ -2283,7 +2304,7 @@ html[data-theme="dark"] .nf-hr-badge[data-target-kind="device"] {
   border: 1px solid rgb(var(--sapphire, 59 130 246) / 0.35);
   background: rgb(var(--sapphire, 59 130 246) / 0.08);
   color: rgb(var(--sapphire, 59 130 246));
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   padding: 1px 8px;
   font-size: 11px;
   font-weight: 500;
@@ -2571,16 +2592,8 @@ html[data-theme="dark"] .nf-hr-badge[data-target-kind="device"] {
   width: 100%;
   box-sizing: border-box;
   padding: 8px 10px;
-  border-radius: var(--ds-radius-input);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg);
   color: var(--color-text);
   font-size: var(--ds-fs-body);
-}
-
-.nf-bot-ob-input:focus {
-  outline: none;
-  border-color: var(--color-primary);
 }
 
 .nf-bot-ob-status-msg {
@@ -2658,8 +2671,11 @@ html[data-theme="dark"] .nf-hr-badge[data-target-kind="device"] {
   overflow: visible;
 }
 
-/* 硬性布局约束：横排胶囊按钮组最多支持 3 枚按钮 */
-.bot-topbar-pill .bot-pill-btn:nth-child(n+4) {
+/* 分端胶囊数量规则（top-pill-spec §2.1，作者 2026-12-17 裁定）：
+   - 手机端（body.mobile-layer）整容器硬上限 3 枚，由显式让位实现（现场活跃时 P4 自动任务
+     加 [hidden]）——不用子序号计数；
+   - 电脑端允许 >3（空闲 3 / 活跃 4）；第 4 枚不再被设备无关的 nth-child(n+4) 吃掉。 */
+.bot-topbar-pill .bot-pill-btn[hidden] {
   display: none !important;
 }
 
@@ -2694,7 +2710,6 @@ body.mobile-layer .mh-chrome-btn[hidden] {
 .bot-pill-btn:hover,
 .bot-pill-btn:focus-visible {
   background: var(--ds-control-bg-hover, color-mix(in srgb, var(--color-text) 8%, transparent));
-  outline: none;
 }
 
 .bot-pill-btn:active {
@@ -2708,8 +2723,70 @@ body.mobile-layer .mh-chrome-btn[hidden] {
   pointer-events: none;
 }
 
-.bot-pill-badge[hidden] {
+.bot-pill-badge[hidden],
+.nf-ic-btn[hidden] {
   display: none !important;
+}
+
+/* #5102 「查看」按需出现按钮（live-view · P1 · 胶囊内最左位；无活跃现场时不渲染） */
+.bot-pill-btn.session-live-watch-btn {
+  width: 32px;
+  height: 32px;
+  margin-inline: 0;
+  color: var(--color-text);
+  transition: background-color 0.16s ease, transform 0.12s ease, opacity 0.16s ease-out;
+  animation: liveWatchBtnIn 0.16s ease-out;
+}
+.bot-pill-btn.session-live-watch-btn .live-watch-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+/* 圆点与计数角标都复用设计系统 .bot-pill-badge 基座（绝对定位在单一基座里，
+   本组只覆写几何/配色，不再各自声明 position）。 */
+.bot-pill-btn.session-live-watch-btn .live-watch-dot {
+  top: auto;
+  right: 4px;
+  bottom: 4px;
+  min-width: 0;
+  height: 6px;
+  width: 6px;
+  padding: 0;
+  font-size: 0;
+  line-height: 0;
+  border-radius: 50%;
+  background: var(--color-primary);
+  box-shadow: none;
+}
+.bot-pill-btn.session-live-watch-btn .live-watch-count {
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  min-height: 16px;
+  height: auto;
+  padding: 0 4px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--color-primary-soft, color-mix(in srgb, var(--color-primary) 18%, transparent));
+  color: var(--color-primary);
+  font-size: var(--ds-fs-meta);
+  font-weight: 600;
+  line-height: 1;
+}
+.bot-pill-btn:focus-visible {
+  outline: 2px solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+@keyframes liveWatchBtnIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bot-pill-btn.session-live-watch-btn,
+  .bot-pill-btn,
+  .bot-mobile-topbar-pill .bot-pill-btn {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 /* 手机端右侧 3 钮悬浮胶囊：高度 48px（--band-d）与左侧返回圆钮严格对齐 */
@@ -2733,6 +2810,76 @@ body.mobile-layer .mh-chrome-btn[hidden] {
 .bot-mobile-topbar-pill .bot-pill-btn svg {
   width: var(--band-icon, 20px);
   height: var(--band-icon, 20px);
+}
+
+.bot-mobile-topbar-pill .bot-pill-btn.session-live-watch-btn {
+  width: 36px;
+  height: 36px;
+}
+
+/* 多目标选择层（手机底部面板）：mobileSheetBack 共享返回钮 + 标题胶囊（mobileSheetBack 注入）。
+   定位/满屏遮罩复用 .live-sessions-backdrop（既有 fixed inset:0 基座），本组只改手机底部抽屉布局。 */
+body.mobile-layer .session-live-watch-sheet {
+  z-index: 320;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-end;
+  padding: 0;
+  border-radius: var(--ds-radius-none);
+  background: rgba(0, 0, 0, 0.32);
+}
+body.mobile-layer .session-live-watch-sheet-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 72vh;
+  overflow-y: auto;
+  padding: 72px 12px calc(16px + env(safe-area-inset-bottom, 0px));
+  border-radius: var(--ds-radius-shell) var(--ds-radius-shell) 0 0;
+  /* 不透明实体底（--glass-bg 是 0.16 玻璃底，底下面板/输入区会透出来） */
+  background: var(--ds-surface, var(--color-bg, #fff));
+  border-top: 1px solid var(--ds-border, var(--glass-border, var(--color-border)));
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.12);
+  animation: liveWatchSheetIn 0.16s ease-out;
+}
+/* 面板打开时页面壳胶囊让位：标题胶囊（居中）与右侧 3 钮胶囊同顶带，会互相压住。 */
+body.mobile-layer.live-watch-sheet-open .bot-mobile-topbar-pill {
+  visibility: hidden;
+}
+.session-live-watch-sheet .live-session-row,
+.session-live-watch-row {
+  min-height: 44px;
+  border-radius: var(--ds-radius-chip);
+}
+.session-live-watch-sheet .live-session-row {
+  min-height: 48px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.session-live-watch-sheet .live-session-row.is-inactive {
+  opacity: 0.5;
+  cursor: default;
+}
+.session-live-watch-row:focus-visible,
+.session-live-watch-sheet .live-session-row:focus-visible {
+  outline: 2px solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.session-live-watch-row.is-inactive {
+  opacity: 0.5;
+  cursor: default;
+}
+@keyframes liveWatchSheetIn {
+  from { transform: translateY(8px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.mobile-layer .session-live-watch-sheet-panel {
+    animation: none;
+  }
 }
 
 .bot-conv-sub-row {
@@ -2809,6 +2956,7 @@ body:not(.mobile-layer) #header.bot-frameless-header #session-name {
   overflow-wrap: anywhere;
   cursor: pointer;
   pointer-events: auto;
+  text-overflow: ellipsis;
 }
 
 body:not(.mobile-layer) #header.bot-frameless-header .header-right {
@@ -2845,12 +2993,11 @@ body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #he
   display: none !important;
 }
 
-body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #header.bot-frameless-header :is(#bypass-dropdown, #voice-toggle-btn, #reminder-btn, #bg-indicator, #pending-asks-indicator, #held-receipts-indicator, #bgagent-indicator, #canvas-toggle-btn) {
+body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #header.bot-frameless-header :is(#bypass-dropdown, #voice-toggle-btn, #reminder-btn, #pending-asks-indicator, #held-receipts-indicator, #bgagent-indicator, #canvas-toggle-btn) {
   display: none !important;
 }
 
 #main:not(.fm-social-main)[data-session-kind="bot"] #header .header-right > #header-actions-pill,
-#main:not(.fm-social-main)[data-session-kind="bot"] #header .header-right > #bg-indicator,
 #main:not(.fm-social-main)[data-session-kind="bot"] #header .header-right > #pending-asks-indicator,
 #main:not(.fm-social-main)[data-session-kind="bot"] #header .header-right > #held-receipts-indicator,
 #main:not(.fm-social-main)[data-session-kind="bot"] #header .header-right > #bgagent-indicator,
@@ -3014,7 +3161,8 @@ html[data-theme="light"] .bot-conv-row .bot-conv-status {
   line-height: 0;
   white-space: nowrap;
   border: 0;
-  pointer-events: none;
+  pointer-events: none; overflow-y: auto;
+  clip-path: inset(50%);
 }
 
 /* 摘要行状态词（`.bot-conv-sub-row` 首个子节点 + 其后「 · 」分隔）：空闲不显示。
@@ -3091,261 +3239,3 @@ html[data-theme="light"] .bot-conv-row .bot-conv-status {
   justify-content: center;
 }
 
-/* ── A-P2: First-user onboarding checklist (solid opaque, monochrome, dual-surface) ── */
-.nf-ob-host[hidden] {
-  display: none !important;
-}
-
-.nf-ob-host--mobile {
-  display: none;
-}
-
-body.mobile-layer .nf-ob-host--mobile {
-  display: block;
-  width: 100%;
-  max-width: 100%;
-  box-sizing: border-box;
-  padding: calc(var(--mobile-top-measured, 44px) + 18px) 12px 12px;
-}
-
-.nf-ob-host--chat {
-  width: 100%;
-  max-width: 680px;
-  margin: 12px auto 16px;
-  box-sizing: border-box;
-}
-
-.nf-ob-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: 100%;
-  max-width: 100%;
-  box-sizing: border-box;
-  padding: 16px 18px;
-  border-radius: var(--ds-radius-card-lg, 14px);
-  background: var(--ds-surface);
-  color: var(--color-text);
-  border: 1px solid var(--ds-border, var(--color-border));
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  opacity: 1;
-}
-
-.nf-ob-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.nf-ob-title-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.nf-ob-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.35;
-  color: var(--color-text);
-}
-
-.nf-ob-progress {
-  flex-shrink: 0;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  background: color-mix(in srgb, var(--color-text) 8%, transparent);
-  color: var(--color-text-secondary);
-}
-
-.nf-ob-close {
-  flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  border-radius: 999px;
-  border: 0;
-  background: transparent;
-  color: var(--color-text-secondary);
-  font-size: 16px;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: color var(--btn-dur-state, 0.14s) ease, transform var(--btn-dur-press, 0.14s) ease;
-}
-
-.nf-ob-close:hover {
-  color: var(--color-text);
-  background: transparent;
-  border-color: transparent;
-  transform: scale(1.12);
-}
-
-.nf-ob-close:active {
-  background: transparent;
-  border-color: transparent;
-  transform: scale(0.92);
-}
-
-.nf-ob-subtitle {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--color-text-secondary);
-}
-
-.nf-ob-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.nf-ob-step {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 12px;
-  border-radius: 10px;
-  border: 1px solid var(--ds-border, var(--color-border));
-  background: var(--ds-surface);
-  box-sizing: border-box;
-  max-width: 100%;
-}
-
-.nf-ob-step.is-done {
-  border-color: color-mix(in srgb, var(--color-text) 24%, var(--ds-border, var(--color-border)));
-}
-
-.nf-ob-step-mark {
-  flex-shrink: 0;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 1px solid var(--ds-border, var(--color-border));
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  margin-top: 1px;
-}
-
-.nf-ob-step.is-done .nf-ob-step-mark {
-  background: var(--color-text);
-  border-color: var(--color-text);
-  color: var(--ds-surface);
-}
-
-.nf-ob-step-body {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  flex: 1;
-}
-
-.nf-ob-step-title-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.nf-ob-step-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  line-height: 1.35;
-  color: var(--color-text);
-}
-
-.nf-ob-step-done-tag {
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  background: color-mix(in srgb, var(--color-text) 10%, transparent);
-  color: var(--color-text);
-}
-
-.nf-ob-step-desc {
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: var(--color-text-secondary);
-}
-
-.nf-ob-step-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 2px;
-}
-
-.nf-ob-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 30px;
-  padding: 5px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--ds-border, var(--color-border));
-  background: var(--ds-surface);
-  color: var(--color-text);
-  font-size: 12.5px;
-  font-weight: 500;
-  line-height: 1.2;
-  text-decoration: none;
-  cursor: pointer;
-  white-space: nowrap;
-  max-width: 100%;
-  box-sizing: border-box;
-}
-
-.nf-ob-btn:hover {
-  background: color-mix(in srgb, var(--color-text) 6%, var(--ds-surface));
-}
-
-.nf-ob-btn.is-primary {
-  background: var(--color-text);
-  border-color: var(--color-text);
-  color: var(--ds-surface);
-}
-
-.nf-ob-btn.is-primary:hover {
-  opacity: 0.9;
-  background: var(--color-text);
-}
-
-.nf-ob-footer {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-}
-
-.nf-ob-dismiss {
-  border: none;
-  background: transparent;
-  color: var(--color-text-secondary);
-  font-size: 12.5px;
-  padding: 4px 6px;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.nf-ob-dismiss:hover {
-  color: var(--color-text);
-}
-
-body.mobile-layer .nf-ob-card {
-  padding: 14px;
-}

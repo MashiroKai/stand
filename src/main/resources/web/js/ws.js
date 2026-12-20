@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 import state from './state.js';
 import { findViewBySessionId, setActiveView, activeView, chatViews } from './chatView.js';
 import { isBgAgentId } from './utils.js';
@@ -8,8 +9,8 @@ import { armSessionKeepalive, takeReseatSlot } from './sessionGate.js';
 // 的 miss 走传输遮蔽同款旁路（不放松 HB_MAX_MISSES 与 sessionGate 重座阈值）。
 // renderGate 是零依赖叶子模块 —— 静态环零增量（check-circular）。
 import { renderGateBegin, renderGateEnd, renderGateBusy } from './chat/renderGate.js';
-import { key, setDeviceScopeId } from './branding.js';
-import { getActiveDeviceId, setActiveDeviceId } from './deviceScope.js';
+import { key } from './branding.js';
+import { getActiveDeviceId, seedActiveDeviceId, admitInboundFrame } from './deviceScope.js';
 import { t } from './i18n.js';
 // 设备识别快速通道（console-fastpath 批 2026-10-23·作者令腿①）：nearpath.js
 // 只依赖 deviceIdentity/branding（无 ws.js 回边——零环）；ws.js 负责「何时
@@ -38,6 +39,9 @@ import {
 // 旧域回跳批 2026-12-03：同模块另给**控制台域闸** `consoleNavAllowed`——重座腿把
 // 服务端 mint 回来的 consoleUrl 交给 location.href 之前先过闸，旧域/异源地址不跟随。
 import { readReseatContext, resolveReseatTarget, consoleNavAllowed } from './reseatTarget.js';
+// 本机直连腿的握手前会话续期（作者 2026-12-14 20:15）：叶子模块，纯函数判决
+// （端点/头/兑换 URL），网络与导航留在 ws.js —— 与 reseatTarget.js 同款纪律。
+import { localTicketMintRequest, localTicketSeatUrl } from './localTicketSeat.js';
 
 // Long-lived token cookie name follows the brand namespace. This is one of
 // the legacy credential copies the B' hook retires (purgeLongLivedCopies
@@ -251,7 +255,7 @@ export function updateConnBanner() {
     ? (pending > 0 ? t('ws.connBanner.offlinePending', { n: pending }) : t('ws.connBanner.offline'))
     : (pending > 0 ? t('ws.connBanner.pending', { n: pending }) : t('ws.connBanner.reconnecting'));
   el.dataset.connState = offline ? 'offline' : 'reconnecting';
-  el.innerHTML = CONN_BANNER_GLYPH + '<span class="conn-banner-text"></span>';
+  setHtmlTree(el, CONN_BANNER_GLYPH + '<span class="conn-banner-text"></span>');
   const span = el.querySelector('.conn-banner-text');
   if (span) span.textContent = text;
   el.classList.remove('hidden');
@@ -274,6 +278,13 @@ var handlers = handlers || {};
 // the main thread is busy).
 const GLOBAL_MSG_TYPES = new Set([
   'sessionList', 'serverConfig', 'toolsList', 'agentList', 'agentSessionList', 'sessionRenamed',
+  // #5140: soft-delete / restore broadcasts (sessionId-scoped but app-wide UI state).
+  'sessionDeleted', 'sessionRestored',
+  // Bound temp session (canvas-ask-temp-session): header chip context update + per-document history
+  // reply + inline diff edit review frames (session-scoped temp session ids, must survive the
+  // active-session filter while the Canvas document tab stays open).
+  'boundTargetUpdated', 'boundDocHistory',
+  'diffEditPending', 'diffEditState', 'diffEditResolved',
   'agentSystemPrompt', 'agentSystemPromptSaved',
   'configData', 'configUpdated', 'configUpdateFailed',
   'toolResultTtl', 'toolResultTtlSaved', 'modelOptions',
@@ -327,10 +338,8 @@ const GLOBAL_MSG_TYPES = new Set([
   'remoteAgents',
   'dropbox-message', 'dropbox-file-response', 'dropbox-file-complete', 'dropbox-file-progress', 'dropbox-file-probe', 'dropbox-history', 'dropboxError',
   'friend_event',
-  // Project 域节点广播（#28 0b 契约 §2）：{type,project,nodeId,node}，无 sessionId，
-  // 是全应用级广播。入 GLOBAL 使 onmessage 路由不把他们当会话内事件（不 setActiveView
-  // 为 primary），保持当前视图；多个 onMessage 订阅者（projectTab / flowMapTab）都收。
-  'nodeCreated', 'nodeUpdated', 'nodeCompleted', 'nodeRemoved',
+  // Project 域节点广播（nodeCreated/nodeUpdated/nodeCompleted/nodeRemoved）已随
+  // #5195 节点引擎退役摘除（Step4）；同族项目级事件保留如下。
   // Project 域**项目级**事件（tabrealtime 批 2026-09-17，作者裁定 (b)/(e)）：
   //   projectCreated  {type,project,row{name,workspace,agentFile,description,createdAt},mounted}
   //   projectArchived {type,project,archivedAt}
@@ -355,18 +364,6 @@ const GLOBAL_MSG_TYPES = new Set([
   // 弹窗私有请求-响应。必须 GLOBAL——无 sessionId 时 GLOBAL 保视图不换（:457 语义），
   // TERMINAL 会把 activeView 换成 primary。
   'wsBrowseList', 'wsBrowseMkdir',
-  // 链控状态广播（chainview 批 2026-10-01 · 引擎面单点 ProjectActor.chainStateFrame）：
-  //   {type:'chainState', project, chainId, status:'active'|'paused'|'cancelled',
-  //    pausedAt|null, cancelledAt|null} —— 无 sessionId 的全应用广播（引擎面每条链控
-  //   成功腿经既有 wsHub.broadcast 发一帧）。🔴 必须入 GLOBAL：否则 :647 会把无
-  //   sessionId 的非 GLOBAL 帧当会话内事件 ⇒ setActiveView(null)，把用户正在看的
-  //   会话/面板视图抢走（每次链控动作抢一次）——与上方 projectCreated/nodeCreated 同款。
-  'chainState',
-  // 链级取消回帧（chaincancel 批 2026-09-17，R2）：{type, ok, chainId, chainTitle?,
-  // cancelled[]/preserved[]/skipped[]/injected/notified, error?}——无 sessionId 的
-  // 弹窗私有请求-响应（与 cancelAgentResult 同族）；必须 GLOBAL：无 sessionId 时
-  // GLOBAL 保视图不换（flow-map 面板正在看的项目不该被取消动作切走视图）。
-  'chainCancelResult',
   // askucancel 批位2（2026-10-08）：askUserCancel 帧的裁决回执 {type, ok,
   // requestId, state, error?} —— 无 sessionId 的**本连接**直回帧（与
   // chainCancelResult 同「弹窗私有请求-响应」族）。🔴 必须入 GLOBAL：无 sessionId
@@ -385,7 +382,7 @@ const GLOBAL_MSG_TYPES = new Set([
   'nf-cache-invalidate', 'fileProgress', 'fileTransferCancelResult',
   // 修复批 2026-10-25「待答徽章常显」顺带面：pendingAsksSnapshot（#250 ③ 全局
   // 待答快照，hub ListAllPendingAsks 的直回帧）——无 sessionId 的**本连接**直回
-  // 帧，与 askUserCancelResult / chainCancelResult 同「弹窗私有请求-响应」族。
+  // 帧，与 askUserCancelResult 同「弹窗私有请求-响应」族。
   // 🔴 必须入 GLOBAL：无 sessionId 的非 GLOBAL 帧会被下方视图路由当会话内事件
   // ⇒ 每次对账（现在还有可见期节拍，比改前频繁）都 setActiveView(primary)，
   // 把用户正在看的视图抢走。消费点 = main.js（applyPendingAskSnapshot，零
@@ -456,6 +453,10 @@ const TERMINAL_MSG_TYPES = new Set([
   'frozen', 'resumed', 'agentFrozen', 'agentResumed',
   'errorEscalated', // error-recovery escalation → parent/user decision card
   'taskStuck', // sub-agent management panel (2026-08-22): stuck visibility for any session
+  // #5247：stuck 自动出口通知帧（frozen 超预算冻结 / inconclusive 拿不准仅通知 /
+  // cannot-restart 自动重启被拒）——sessionId = 被处理的 delegate 自身，往往不是用户
+  // 正在看的会话；不入门面过滤集会被入口过滤器静默丢弃（taskStuck 同律先例）。
+  'stuckAutoNotice',
   // 子代理/父会话生命周期状态帧（sessionId = 委派子会话自身 / 持有积压的父会话，
   // 往往不是用户正在看的会话）——不入门面过滤集就会被入口过滤器静默丢弃，
   // 处理器饥饿。taskStuck 同律先例。
@@ -478,7 +479,9 @@ const TERMINAL_MSG_TYPES = new Set([
   'cancelAgentResult', // management panel stop action result (2026-08-23 upgrade)
   'historyPage', // flow agent popups receive historyPage with their own sessionId
   'historyPageError',
-  'historyAnchorResult'
+  'historyAnchorResult',
+  // 媒体统一索引批 P6：getArchivedMessageWindow 应答（±25 条只读归档窗口）。
+  'archivedMessageWindow'
 ]);
 const STREAM_MSG_TYPES = new Set([
   'thinkingDelta', 'textDelta', 'textDone', 'streamReset',
@@ -722,11 +725,21 @@ function handleInboundFrame(e) {
     // 白名单 = 接管协议帧（takeover 重弹 / takeoverResult 裁决 / consoleRecovery 自愈
     // 提示 / consoleRecoveryClear 撤自愈卡 / takeoverClear 撤接管卡）。放在 pong 之后：
     // 通道活性水位（lastWsInboundAt）已推进，心跳面不受影响。
-    if (state.consoleSuperseded && msg.type !== 'takeover' && msg.type !== 'takeoverResult' && msg.type !== 'consoleRecovery' && msg.type !== 'takeoverClear') {
+    if (state.consoleSuperseded && msg.type !== 'takeover' && msg.type !== 'takeoverResult' && msg.type !== 'consoleRecovery' && msg.type !== 'consoleRecoveryClear' && msg.type !== 'takeoverClear') {
       return;
     }
 
     if (durableTaskFrameObserver?.(msg)) return;
+
+    // ── 设备作用域帧闸（2026-12-13 设备切换稳定性批）───────────────────────
+    // 切设备后（或带手选作用域启动时）在来源确认窗口内，本连接还可能是**旧设备**
+    // 的连接——它的 sessionList / configData / 历史帧一旦落到新作用域就是「消息串台」。
+    // 判据单点 = `deviceScope.admitInboundFrame`（来源已自证 / 无切换 / 老引擎 ⇒ 恒放行）。
+    // 放在 pong 与顶出闸之后：通道活性水位与接管协议帧不受影响。
+    if (!admitInboundFrame(msg.type)) {
+      state.deviceFrameDropped = (Number(state.deviceFrameDropped) || 0) + 1;
+      return;
+    }
 
     // ── BUG 6 fix: save/restore activeView ────────────────────────────
     // activeView is a module-global (chatView.js). The bg-agent/flow
@@ -1022,8 +1035,14 @@ function showTicketEntry() {
   // WS 握手 403 且静默重座失败 ⇒ 浏览器缺少有效会话 cookie（即使宿主守护进程
   // `st.loggedIn === true`，也不应弹出「个人资料」浮层遮挡界面，而应直接走
   // 官网个人主页入口重铸一次性票据；隔离实例由 officialSite 隔离闸拦截）。
-  // 动态 import 保持 ws.js ↔ activityBar.js 无模块环（同 micOrb 模式）。
-  import('./activityBar.js').then((m) => m.openOfficialProfile()).catch(() => {});
+  // 自动腿只走 officialSite 的隔离闸判据（#5156 手机端「会话卡死后退到官网」：
+  // 旧形态调 openOfficialProfile() = explicit:true 绕过隔离闸、无条件 location.assign，
+  // 于是任何瞬态握手失败（中继 portal_cycle_timeout / host 重启窗口）都把用户直跳官网。
+  // 现在只有数据根明确非隔离（enrollIsolated === false）时才跳官网重铸票据；
+  // 隔离实例 / status 不可达 ⇒ 留在控制台（通知横幅 + 既有重连梯子继续）。
+  import('./officialSite.js')
+    .then((m) => (m && typeof m.exitToOfficialProfile === 'function' ? m.exitToOfficialProfile() : false))
+    .catch(() => {});
 }
 
 // Silent host-session re-establishment (same-origin console). The relay's own
@@ -1066,10 +1085,70 @@ function reseatTarget(target) {
 }
 
 /**
+ * 本机直连腿的「握手前续期会话」（作者 2026-12-14 20:15 令，见 localTicketSeat.js 头注）。
+ *
+ * 为什么需要这一腿：环回直连腿（http://127.0.0.1:<port>）没有 portal 面
+ * （`/api/portal/status` 404），上一条 remint 腿必失败 ⇒ 页面落票门（粘贴一次性票）。
+ * 但页面手上已经有本机 file token（REST 全线在用它），因此可以**用同一份凭据**走
+ * 既有的 break-glass 铸票 + 兑换面，把会话 cookie 拿到手再重进——这正是作者给的
+ * 「在握手前续期会话」，零新鉴权轨，安全性不弱于现状（铸票面只认 file token）。
+ *
+ * 单飞与防摆闸：沿用调用方已取到的同一枚重座名额（`takeReseatSlot` 60s），
+ * 本腿不再自持第二套闸（与预览空白修复批同纪律）。
+ *
+ * @returns {Promise<'navigating'|'auth_failed'>}
+ */
+async function remintLocalTicketSessionOutcome() {
+  /** @type {string} 本机 file token（REST 全线在用的同一份凭据） */
+  let token = '';
+  try {
+    token = localStorage.getItem(key('token')) || '';
+  } catch (_) {
+    return 'auth_failed'; // 隐私模式/存储禁用：无凭据 ⇒ 保持修前形态（票门）
+  }
+  /** @type {import('./localTicketSeat.js').LocalTicketMintRequest | null} */
+  const mint = localTicketMintRequest(token);
+  if (!mint) return 'auth_failed';
+  try {
+    /** @type {Response} */
+    const resp = await fetch(mint.url, {
+      method: mint.method,
+      // 同源带 cookie（与 ws.js 其余 fetch 同一口径）；凭据本体走 Authorization 头。
+      credentials: 'same-origin',
+      headers: mint.headers,
+    });
+    if (!resp.ok) return 'auth_failed'; // 401/403（token 轮换过）/429（铸票限流）⇒ 既有失败面
+    /** @type {{ ticket?: unknown } | null} 铸票应答（异形/非 JSON 体 ⇒ null，绝不抛） */
+    const minted = await resp.json().catch(() => null);
+    /** @type {string | null} 兑换 URL（null = 无票/异形 location ⇒ 既有失败面） */
+    const seat = localTicketSeatUrl(minted?.ticket, location.href);
+    if (!seat) return 'auth_failed';
+    // 旧域回跳批的域闸复用（同一条纪律：只跟随本控制台域）。
+    if (!consoleNavAllowed(seat, location.href)) return 'auth_failed';
+    // 卡窗契约由既有单一出口补齐（弹窗回跳批：重座不得把卡窗升级成整控制台）。
+    window.location.href = reseatTarget(seat);
+    return 'navigating';
+  } catch (_) {
+    return 'auth_failed'; // 网络失败/异形应答：静默落既有失败面，绝不阻断重连梯子
+  }
+}
+
+/**
  * 尝试静默会话重座。
- * @returns {Promise<'navigating'|'offline'|'auth_failed'>}
+ * @returns {Promise<'navigating'|'offline'|'auth_failed'|'transient'>}
  */
 async function remintHostSessionOutcome() {
+  const outcome = await remintPortalSessionOutcome();
+  if (outcome !== 'auth_failed') return outcome;
+  // portal 腿不可用（本地直连源 / 链路被拒）⇒ 本机 file token 腿（作者 2026-12-14 20:15）。
+  return remintLocalTicketSessionOutcome();
+}
+
+/**
+ * portal（relay 腿）的静默重座链：portal status → console-ticket → consoleUrl 导航。
+ * @returns {Promise<'navigating'|'offline'|'auth_failed'|'transient'>}
+ */
+async function remintPortalSessionOutcome() {
   if (isBrowserOffline()) return 'offline';
   // 台账 522 键盘点收尾：GUARD 原 `nebflow_ws_remint_at` 裸字面随品牌迁移失效——
   // 与台账 500 同族迁 `key()`（branding.js 单一真源）。
@@ -1077,11 +1156,21 @@ async function remintHostSessionOutcome() {
   // sessionGate 的 HTTP 403 自愈腿共用一枚跨 reload 的单飞名额（`takeReseatSlot`
   // 60s）—— 修前两套闸互不知情，同一段会话死亡会让页面导航两次（作者 20:38
   // 手机：20:38:26 与 20:38:31 两条 relay-mint 兑换）。
-  if (!takeReseatSlot()) return 'auth_failed';
+  if (!takeReseatSlot()) return 'transient';
   try {
     const status = await fetch('/api/portal/status', { credentials: 'same-origin' });
     networkUnreachable = false;
     if (!status.ok) {
+      // #5156 瞬态 vs 鉴权拒绝分态：中继/link-server 对 portal 状态返回 5xx/429
+      // （典型 = 504 portal_cycle_timeout：Host did not answer in time）或网关错误
+      // 时**绝不是会话失效**——旧形态把它当 ingress 拒绝，会把人送去 /api/auth/login
+      // （官网登录腿）甚至票门/官网个人主页 = 作者报障「手机端会话卡死后退到官网」。
+      // 只有 401/403 才是 ingress 会话失效（relay 登录腿）；404 = 本机直连源无 portal
+      // 面（保持 'auth_failed' 以落到本机 file-token 腿）；其余一律 'transient'
+      // （横幅 + 继续重连，不导航、不跳官网）。
+      const st = status.status;
+      if (st === 404) return 'auth_failed';
+      if (st !== 401 && st !== 403) return 'transient';
       // Ingress-plane refusal (relay session dead/expired): hand the page to
       // the relay's own login leg when this origin serves one. return_to is
       // same-origin validated server-side; an already-logged-in caller is
@@ -1100,17 +1189,21 @@ async function remintHostSessionOutcome() {
     const tabDeviceId = getActiveDeviceId();
     const deviceId = tabDeviceId || (typeof boundDeviceId === 'string' ? boundDeviceId.trim() : '');
     if (typeof deviceId !== 'string' || deviceId === '') return 'auth_failed';
-    if (!tabDeviceId) {
-      setDeviceScopeId(deviceId);
-      setActiveDeviceId(deviceId);
-    }
+    if (!tabDeviceId) seedActiveDeviceId(deviceId);
     const mint = await fetch('/api/portal/console-ticket', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ deviceId }),
     });
-    if (!mint.ok) return 'auth_failed';
+    if (!mint.ok) {
+      // #5156：铸票端点分态——404 host_offline / 409 link_unstable / 429 rate_limited /
+      // 5xx 都是**瞬态**（主机暂时离线/链路抖动/限流），不得归为 auth_failed 触发跳官网；
+      // 只有 401/403（not_bound / 鉴权拒绝）才是真失败面。
+      const ms = mint.status;
+      if (ms === 401 || ms === 403) return 'auth_failed';
+      return 'transient';
+    }
     const consoleUrl = (await mint.json())?.consoleUrl;
     if (typeof consoleUrl !== 'string' || consoleUrl === '') return 'auth_failed';
     // 旧域回跳批 2026-12-03（作者 12:53「掉线重连误入旧域名 /settings」）：中继 mint
@@ -1143,6 +1236,22 @@ async function remintHostSessionAndReload() {
 // 本出口把链暴露成**单飞**的模块 API：同页并发 403 共享同一次重座尝试（页面
 // 随导航卸载，无需复位窗口）；30s 防摆闸仍由 remintHostSessionAndReload 自持。
 let reseatInFlight = null;
+let reseatOutcomeInFlight = null;
+
+/**
+ * 静默重座的分态入口（#5156）：除 `attemptSilentReseat` 的布尔面外，把「瞬态失败」
+ * 与「真鉴权失败」区分给 sessionGate 消费——瞬态（portal 504/5xx、主机离线、链路
+ * 不稳、限流、单飞冷却中）不跳官网，只落可见横幅并继续重连。
+ * @returns {Promise<'navigating'|'transient'|'offline'|'auth_failed'>}
+ */
+export function attemptSilentReseatOutcome() {
+  if (reseatOutcomeInFlight) return reseatOutcomeInFlight;
+  reseatOutcomeInFlight = remintHostSessionOutcome().finally(() => {
+    // 失败后允许后续 403/onclose 再试（remint 自带 60s 单飞闸兜底防环）。
+    setTimeout(() => { reseatOutcomeInFlight = null; }, 0);
+  });
+  return reseatOutcomeInFlight;
+}
 
 /**
  * 尝试一次静默会话重座（不弹任何登录面）。返回：
@@ -1153,8 +1262,8 @@ let reseatInFlight = null;
  */
 export function attemptSilentReseat() {
   if (reseatInFlight) return reseatInFlight;
-  reseatInFlight = remintHostSessionAndReload().finally(() => {
-    // 导航失败（false）时允许后续 403 再试（remint 自带 30s 防摆闸兜底防环）。
+  reseatInFlight = attemptSilentReseatOutcome().then((o) => o === 'navigating').finally(() => {
+    // 导航失败（false）时允许后续 403 再试（remint 自带 60s 防摆闸兜底防环）。
     setTimeout(() => { reseatInFlight = null; }, 0);
   });
   return reseatInFlight;
@@ -1417,7 +1526,7 @@ async function attemptLoopbackNearPath() {
       if (typeof id !== 'string' || id === '') return { ok: false, reason: 'no_bound_host' };
       const tabDev = getActiveDeviceId();
       if (tabDev && tabDev !== id) return { ok: false, reason: 'tab_device_mismatch' };
-      if (!tabDev) setActiveDeviceId(id);
+      if (!tabDev) seedActiveDeviceId(id);
       return { ok: true, deviceId: id };
     }).catch(() => ({ ok: false, reason: 'portal_status_unreachable' }));
 
@@ -1539,7 +1648,7 @@ async function attemptLanNearPathJump() {
     if (typeof deviceId !== 'string' || deviceId === '') return false;
     const tabDev = getActiveDeviceId();
     if (tabDev && tabDev !== deviceId) return false;
-    if (!tabDev) setActiveDeviceId(deviceId);
+    if (!tabDev) seedActiveDeviceId(deviceId);
     const mint = await fetch('/api/portal/console-ticket', {
       method: 'POST',
       credentials: 'same-origin',
@@ -1733,8 +1842,11 @@ function hbProbe() {
 }
 
 /** 唤醒/回网探针（原 :706-713 平 2s 单次即 force reconnect 的容错化）：
- *  同一 ping/pong 口径，连续 maxMisses 次未回才判死。 */
-function probeSocketAfterWake(maxMisses) {
+ *  同一 ping/pong 口径，连续 maxMisses 次未回才判死。
+ *  #5156 手机端「会话卡死」：手机回前台常见半开连接（TCP 未断、pong 永不到），
+ *  旧参数 3 misses × ≥5s grace = 至少 15s 完全无反馈；现在调用方传 2 misses +
+ *  ≤3s grace（最慢 ~6s 判死重连），既保留「单次抖动不误杀」又明显缩短假死窗。 */
+function probeSocketAfterWake(maxMisses, graceMs = Math.min(hbGraceMs(), 3000)) {
   let misses = 0;
   const attempt = () => {
     if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;    // onclose 路径已接管
@@ -1754,7 +1866,7 @@ function probeSocketAfterWake(maxMisses) {
         return;
       }
       attempt();
-    }, hbGraceMs());
+    }, graceMs);
   };
   attempt();
 }
@@ -1961,7 +2073,10 @@ export function connect() {
         // 钩子 —— 无会话开窗在秒级落「登录过期」引导卡，不等 12s 通用超时）。
         try { document.dispatchEvent(new CustomEvent('nebflow-ws-rejected')); } catch (_) { /* 早于 document 就绪等 */ }
         remintHostSessionOutcome().then((outcome) => {
-          if (outcome === 'navigating' || outcome === 'offline' || isBrowserOffline()) {
+          // #5156：瞬态（portal 504/5xx、主机离线、链路不稳、限流）与离线一样只落
+          // 连接横幅并继续重连梯子——不弹票据通知、不跳官网（旧形态把它们全归
+          // auth_failed ⇒ showTicketEntry ⇒ 无条件跳官网个人主页）。
+          if (outcome === 'navigating' || outcome === 'offline' || outcome === 'transient' || isBrowserOffline()) {
             updateConnBanner();
             return;
           }
@@ -2004,7 +2119,7 @@ function checkConnection() {
     // connection in a half-open state where the browser hasn't fired onclose yet.
     // freezetimeout B2: 平 2s 单次 miss 即 force reconnect 改为连续 HB_MAX_MISSES
     // 次未回才判死（承压期单次 2s 太短，误伤健康 socket ⇒ 断连抖动 + 静默累积）。
-    probeSocketAfterWake(HB_MAX_MISSES);
+    probeSocketAfterWake(2, Math.min(hbGraceMs(), 3000));
   }
 }
 
@@ -2072,6 +2187,18 @@ document.addEventListener('visibilitychange', () => {
   // 旧读数做判断（探活若判死重连，onopen 腿会把同一份挂起申报带上）。
   declareSeatIdentity();
   if (document.visibilityState === 'visible') { checkConnection(); notifyWake('visibility'); }
+});
+
+// bfcache 恢复（iOS Safari 前进/后退回到缓存的页面，`pageshow.persisted=true`）：
+// 页面按原 DOM 与旧 JS 状态复活，不能假设系统一定再补一次 visibilitychange。
+// 与回前台同款收口——重申身份（带挂起申报）→ 探活 → 唤醒数据面；否则旧座位/旧接管卡
+// 会原样留在屏幕上。非 bfcache 的首次 pageshow（persisted=false）不重复触发。
+window.addEventListener('pageshow', (ev) => {
+  if (!ev.persisted) return;
+  if (hiddenSince) { pendingResumeMs = Math.max(1, Date.now() - hiddenSince); hiddenSince = 0; }
+  declareSeatIdentity();
+  checkConnection();
+  notifyWake('pageshow');
 });
 
 window.addEventListener('offline', () => {

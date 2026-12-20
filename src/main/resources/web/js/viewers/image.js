@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // viewers/image.js — Image viewer (/api/nf-file) with pan & zoom.
 // Zoom: transform scale on the <img> (layout-free), wheel/keys/toolbar via the
 // shared viewers/zoom.js engine; pan via pointer drag.
@@ -12,7 +13,9 @@
 //     fit（S5/S6，作者「正正好的最终比例」）；
 //   · 单击零动作（§2.6，微信式单击关闭不采纳——页面级导航已有 ✕/边缘返回）；
 //   · reduced-motion 双击/回弹直切（S8/§2.8，HIG Accessibility Reduce Motion）；
-//   · 桌面腿零触碰：hand 钮 / Space 平移 / 双击 fit↔100% / Ctrl 滚轮 全保留（§2.7）。
+//   · 桌面腿：hand 钮 / Space 平移 / Ctrl 滚轮 全保留（§2.7）；双击档在图像查看
+//     统一手势批（2026-12-15）对齐为 fit ↔ 2.5×fit（锚 = 双击点，220ms 缓动，
+//     reduced-motion 直切）——与灯箱统一手势同一套参数，不再切 100% 像素档。
 
 import { renderCanvasError } from '../canvasNotify.js';
 import { createIconsIn } from '../utils.js';
@@ -286,8 +289,12 @@ async function viewImage(pane, { absPath, fileName, size, objectUrl, device, rem
     // itself — a dropped host connection (relay tunnel flap) fails the
     // /api/nf-file fetch exactly like a broken file does. Say both, and give
     // a manual retry (the automatic re-mint above already ran once).
-    let reason = 'Could not load the image. The host connection may have dropped, or the file is not a valid image format.';
-    if (size && size < 500) reason += ` (File is only ${size} bytes — likely an error page or placeholder, not a real image.)`;
+    // 离线（S0-3）时明确说明网络不可用，而不是把原因含糊归到「连接可能断了/文件损坏」。
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    let reason = offline
+      ? t('canvas.loadOffline')
+      : 'Could not load the image. The host connection may have dropped, or the file is not a valid image format.';
+    if (!offline && size && size < 500) reason += ` (File is only ${size} bytes — likely an error page or placeholder, not a real image.)`;
     renderCanvasError(pane, {
       kind: 'viewer-error',
       tone: 'error',
@@ -308,7 +315,7 @@ async function viewImage(pane, { absPath, fileName, size, objectUrl, device, rem
   };
   img.onload = () => {
     if (!pane.isConnected) return;  // tab closed while the image was loading
-    pane.innerHTML = '';
+    setHtmlTree(pane, '');
     pane.classList.remove('scrollable'); // zoom/pan viewport manages its own overflow
 
     const wrap = document.createElement('div');
@@ -423,7 +430,7 @@ async function viewImage(pane, { absPath, fileName, size, objectUrl, device, rem
       const hand = document.createElement('button');
       hand.type = 'button';
       hand.className = 'canvas-button canvas-zoom-btn canvas-pan-toggle';
-      hand.innerHTML = '<i data-lucide="hand"></i>';
+      setHtmlTree(hand, '<i data-lucide="hand"></i>');
       hand.title = t('canvas.pan');
       hand.setAttribute('aria-label', t('canvas.pan'));
       hand.classList.toggle('is-on', panEnabled);
@@ -560,10 +567,12 @@ async function viewImage(pane, { absPath, fileName, size, objectUrl, device, rem
     const endDrag = () => { drag = null; viewport.classList.remove('panning'); };
     viewport.addEventListener('pointerup', endDrag);
     viewport.addEventListener('pointercancel', endDrag);
-    // Double-click: toggle fit ↔ 100% (cursor-anchored) — DESKTOP ONLY.
-    // 手机层的双击由 bindMobileGestures 的 tap 判定接管（fit ↔ 2.5×fit，带锚点
-    // 动画）；触屏上浏览器同样会合成 dblclick，两路都会跑 ⇒ 这里按「触屏起手」
-    // 让路（lastPointerType 由手机管线维护；鼠标腿恒为 mouse）。
+    // Double-click (desktop mouse): fit ↔ 2.5×fit anchored at the cursor point,
+    // 220ms ease-out (reduced-motion instant) — 图像查看统一手势批 2026-12-15，
+    // 与灯箱 galDoubleTap / mediaZoom.doubleTapTarget 同一套参数（2.5× / 回 fit）。
+    // 手机层的双击由 bindMobileGestures 的 tap 判定接管（同一档位）；触屏上浏览器
+    // 同样会合成 dblclick，两路都会跑 ⇒ 这里按「触屏起手」让路（lastPointerType
+    // 由手机管线维护；鼠标腿恒为 mouse）。
     viewport.addEventListener('dblclick', (e) => {
       if (mobileGestures) {
         if (isMobileLayer()) return;                     // 手机层 = 手势管线单一真值
@@ -571,8 +580,18 @@ async function viewImage(pane, { absPath, fileName, size, objectUrl, device, rem
       }
       const rect = viewport.getBoundingClientRect();
       const pivot = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-      if (Math.abs(s - 1) < 0.01) { userTouched = false; fit(); } // toggle to fit = re-arm follow
-      else applyScale(1, pivot);
+      const fit = fitScaleOf();
+      const dur = prefersReducedMotion() ? 0 : ANIM_MS;
+      if (s <= fit * 1.05) {
+        userTouched = true;                              // 放大档：停 auto re-fit
+        const target = clampScale(fit * DBL_TAP_ZOOM);
+        const k = target / s;
+        animateTo({ s: target, tx: pivot.x - (pivot.x - tx) * k, ty: pivot.y - (pivot.y - ty) * k }, dur);
+      } else {
+        userTouched = false;                             // 回 fit = 重新武装几何跟随
+        const vb = boundsFor(fit);
+        animateTo({ s: fit, tx: (vb.minX + vb.maxX) / 2, ty: (vb.minY + vb.maxY) / 2 }, dur);
+      }
     });
 
     // 卸载（阅读/编辑体验优化批 2026-11-01）：修前三件在关页签后都不回收 ——

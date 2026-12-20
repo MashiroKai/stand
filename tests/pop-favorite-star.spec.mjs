@@ -20,7 +20,7 @@
 //   P9 零 pageerror；
 //   截图：桌面 1440 / 手机 375 × 明 / 暗。
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT, loadPlaywright, launchBrowser, createSession, settle } from '../scripts/lib/visual-harness.mjs';
 
@@ -97,15 +97,29 @@ async function wireMedia(page) {
   });
   await page.route(/\/api\/nf-file/, (route) => {
     const p = new URL(route.request().url()).searchParams.get('path') || '';
+    // 内容协商：同一 nf-file URL 被 <img> 取（Accept: image/*，缩略）与 <video> 取
+    // （Accept: video/*，正片）——桩按 Accept 回对应格式，否则缩略 <img> 拿 mp4 字节
+    // 解不出图（resource load failed ⇒ P9 假红）。
+    const accept = route.request().headers()['accept'] || '';
     if (/\.png$/i.test(p)) return route.fulfill({ status: 200, contentType: 'image/png', body: PNG_1PX });
+    if (/image\//i.test(accept)) return route.fulfill({ status: 200, contentType: 'image/png', body: PNG_1PX });
+    // 视频必须回**真可解码**的容器：Bin 'demo-bytes' 会让 <video>/<img> 报 resource
+    // load failed（P9 假红，2026-12-12 查明）。仓内既有 1 帧 tiny.mp4 直接复用。
+    if (/\.mp4$/i.test(p)) return route.fulfill({ status: 200, contentType: 'video/mp4', body: readFileSync(join(PRIMARY, 'tests', 'fixtures', 'attcard-component-lib', 'tiny.mp4')) });
     return route.fulfill({ status: 200, contentType: 'application/octet-stream', body: Buffer.from('demo-bytes') });
   });
 }
 
+// 星定位：单件交付组 = 行信息条内的星（`:scope > .duration-badge`）；多件交付组
+// （作者令 2026-12-12「每个文件都应该有 footer」逐件 footer 批）行条只留时间档，
+// 收藏星随块级动作条挂在组内（叠卡合起态 = 一个可见块 ⇒ 块级键作用域 = 块内各件）。
+const STAR_SEL = ':scope > .duration-badge .msg-fav';
 const starOf = (page, rowIdx) => page.$$eval('#chat > .row.pop-artifact', (rows, i) => {
   const row = rows[i];
   if (!row) return null;
-  const star = row.querySelector(':scope > .duration-badge .msg-fav');
+  const star = row.querySelector(':scope > .duration-badge .msg-fav')
+    || row.querySelector('.pop-group > .duration-badge .msg-fav')
+    || row.querySelector('.msg-fav');
   return star ? { cls: star.className, pressed: star.getAttribute('aria-pressed'), inBadge: !!star.closest('.duration-badge') } : null;
 }, rowIdx);
 const starCount = (page) => page.$$eval('#chat .msg-fav', (els) => els.filter((el) => {
@@ -117,7 +131,10 @@ const aiRowStarCount = (page) => page.$$eval('#chat > .row.ai .msg-fav', (els) =
 async function clickStar(page, rowIdx) {
   // 守卫点击：红阶段星可能不存在（返回 false 而不是抛未捕获异常，让全壳跑完出全量红清单）。
   const ok = await page.$$eval('#chat > .row.pop-artifact', (rows, i) => {
-    const el = rows[i]?.querySelector(':scope > .duration-badge .msg-fav');
+    const row = rows[i];
+    const el = row?.querySelector(':scope > .duration-badge .msg-fav')
+      || row?.querySelector('.pop-group > .duration-badge .msg-fav')
+      || row?.querySelector('.msg-fav');
     if (!el) return false;
     el.click();
     return true;
@@ -152,7 +169,7 @@ async function runShell(browser, { width, height, colorScheme, tag, shots }) {
   // P2 三个 Pop 行各一枚星（整组一枚，footer 徽章内）。
   const r0 = await starOf(page, 0), r1 = await starOf(page, 1), r2 = await starOf(page, 2);
   check(`${tag} P2a 单文件行星在场（footer 徽章内）`, !!r0 && r0.inBadge, JSON.stringify(r0));
-  check(`${tag} P2b 叠卡行星在场（一枚管全组）`, !!r1 && r1.inBadge, JSON.stringify(r1));
+  check(`${tag} P2b 叠卡块级星在场（一枚管块内各件）`, !!r1 && r1.inBadge, JSON.stringify(r1));
   check(`${tag} P2c 视频行星在场`, !!r2 && r2.inBadge, JSON.stringify(r2));
   check(`${tag} P2d 星总数 = 3（每交付行一枚）`, (await starCount(page)) === 3, `got ${await starCount(page)}`);
 
@@ -184,7 +201,8 @@ async function runShell(browser, { width, height, colorScheme, tag, shots }) {
   const expandInfo = await page.$$eval('#chat > .row.pop-artifact', (rows) => {
     const row = rows[1];
     if (!row) return null;
-    const groupStar = row.querySelector(':scope > .duration-badge .msg-fav');
+    const groupStar = row.querySelector(':scope > .duration-badge .msg-fav')
+      || row.querySelector('.pop-group > .duration-badge .msg-fav');
     const groupRect = groupStar ? groupStar.getBoundingClientRect() : null;
     const cardStars = Array.from(row.querySelectorAll('.pop-expanded-card > .duration-badge.pop-item-footer .msg-fav'));
     const visibleCardStars = cardStars.filter((el) => {
@@ -196,7 +214,7 @@ async function runShell(browser, { width, height, colorScheme, tag, shots }) {
       visibleCards: visibleCardStars.length,
     };
   });
-  check(`${tag} P4b 展开后整组 footer 不可见且每卡 footer 各 1 颗星可见`,
+  check(`${tag} P4b 展开后块级 footer 不可见且每卡 footer 各 1 颗星可见`,
     !!expandInfo && expandInfo.groupHidden && expandInfo.visibleCards === 3, JSON.stringify(expandInfo));
   await page.$$eval('#chat > .row.pop-artifact', (rows) => rows[1]?.querySelectorAll('.pop-expanded-card > .duration-badge.pop-item-footer .msg-fav')[0]?.click());
   await settle(page, 400);

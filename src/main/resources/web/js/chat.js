@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // chat.js — Chat rendering module for Stand
 // All DOM manipulation for messages, bubbles, tool cards, option boxes, and status.
 
@@ -23,12 +24,14 @@ import { voiceEnabled } from './featureFlags.js';
 // 今天仍为纯时钟（formatHm），更早按本地日历日加日期层（昨天/星期X/M月D日/跨年）。
 import { formatHm, formatFooterTime, toggleTimeFormat, bindTimeToggle } from './timeFormat.js';
 import { activeView, setActiveView, findViewBySessionId, chatViews } from './chatView.js';
-import { renderMarkdownWithMath, extractOutputInner, escapeHtml, appendTextWithMentions, appendTextWithRefs, hydrateRefsInElement, appendUserTextWithFences, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
+import { renderMarkdownWithMath, markdownRenderEnvKey, escapeHtml, reportFaceText, appendTextWithMentions, appendTextWithRefs, hydrateRefsInElement, appendUserTextWithFences, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
+import { splitStreamBlocks, STREAM_TAIL_BLOCKS } from './chat/streamBlocks.js';
 import { renderWithRegistry } from './cardRegistry.js';
 // schedule-created-card 批（2026-11-05）：Schedule 工具创建/编辑成功后落卡片行。
 // 单一调用点 = 本文件 renderTool + persistence.js 两条历史重放腿（同一个 builder）。
 import { scheduleCardRowForTool } from './scheduleCard.js';
 import { delegateCardRowForTool } from './delegateCard.js';
+import { isFinishToolLabel, normalizeFinishPayload, renderFinishCard, finishPendingHtml } from './finishCard.js';
 import { stampBgWaitRow, collapseConsecutiveBgWaits } from './bgWaitCollapse.js';
 import { t } from './i18n.js';
 // mobile-download 批（2026-11-18 作者令）：「下载落点」单点——AskUser 附件下载腿
@@ -41,11 +44,15 @@ import { askSourceParts, botDisplayNameForSession, removePendingAsk, askAnswerFr
 import { renderRefBlock, normalizeTaskRef, parseTaskReturnText, buildTaskRefLine } from './reference.js';
 // 附件面单源组件（社交同标准批 2026-11-30）：主会话附件条 / AskUser 卡附件区 /
 // 消息窗三面 composer 预发送条消费同一实现（js/chat/attachmentFace.js，纯 DOM 叶子）。
-import { renderAttachmentFace as attachmentFace, attachmentRemoveButton } from './chat/attachmentFace.js';
+import { renderAttachmentFace as attachmentFace, attachmentRemoveButton, attachmentProgressRing, updateAttachmentProgressRing } from './chat/attachmentFace.js';
+// composer-quote-attachment-unify 批（作者令 2026-12-12）：「引用胶囊 + 其归属附件独立
+// 成组」的**唯一**装配点（消息窗三面 composer 消费同一实现；数据面仍各自的 store）。
+import { composerStrip, removeQuoteAttachment, isMessageQuoteRef } from './input/quoteAttachmentGroup.js';
 // quote-message 一期（spec §7）：主聊天区右键引用 —— 菜单/引用条/引用块/跳转收口在
 // msgQuote.js 单模块（chat.js 只挂点，不复制逻辑）。
 import { attachQuoteMenu, renderQuoteBlock, quoteFromRef, nextChatMsgId, syncQuoteJumpStates, scheduleQuoteButtonMount, revealQuoteTarget } from './msgQuote.js';
-import { createMessageSelect, registerPrimaryMessageSelect } from './messageSelect.js';
+import { createMessageSelect, registerPrimaryMessageSelect, registerPrimaryMessageSelectFactory } from './messageSelect.js';
+import { watchComposerFootprint } from './mobile/bottomChrome.js';
 // 图标眼单源（设计语言批 2026-10-21）：AskUser 密钥题的「显示」眼与设置页
 // provider 密码域（sidebar.js）同一份 SVG——providersUi.js 单向提供，无环。
 import { eyeSvg, eyeOffSvg } from './sidebar/providersUi.js';
@@ -94,9 +101,12 @@ function worklineLabel(rawLabel) {
 // 五簇实现迁至 ./chat/*.js。以下显式转发保持公共导出面不缩水(全部符号仍可自 ./chat.js 取得,
 // 含动态 import('./chat.js') 解构形态);import 方文件零改动。主体自用符号另行 import。
 import { createMsgFooterBadge, renderDurationBadge } from './chat/durationBadges.js';
-// output 块语法批（作者令 2026-10-31）：<output> 包裹内容 = 用户可见全部——
-// 正常态只渲染块内（框外正文摘除），turn-header 角标展开见 outputTag.js。
-import { applyOutputFace, markZeroBlockFace } from './outputTag.js';
+// retire-report-block PR B（design §5）：assistant 文本原文直通——没有 report 面，
+// 没有 dual face，没有零块戳；turn-header 角标只剩过程行折叠（turnGroup.js）。
+// 聊天消息正文图片（chat-markdown-inline-images 原型批）：第三消费面 = mdImagePass
+// DOM 级 pass 的聊天挂点；开关默认 ON（featureFlags.chatMarkdownImagesEnabled）。
+import { enhanceChatMarkdownImages, installChatMdImagesObserver } from './chatMdImages.js';
+installChatMdImagesObserver();
 import { bindCollapsibleToggle } from './chat/collapsible.js';
 // 输入行为包批（2026-11-02 作者令）：busy↔idle 按钮 chrome = input/composer.js
 // 统一状态机（主会话 setBusy/clearBusy 与 canvas ask 共用同一实现）。
@@ -104,14 +114,14 @@ import { applyTurnChrome, setComposerText } from './input/composer.js';
 import { withFocusKey } from './focusTrap.js';
 // 审批卡三要素（命令正文 / 为什么危险 / 作用域）单点 —— 报障批 2026-11-19。
 // live 渲染与两条历史重放腿共用同一个 builder，卡面形态不得分叉。
-import { permDetailFrom, renderPermDetail, writeFaceOf } from './permDetail.js';
+import { permDetailFrom, renderPermDetail, writeFaceOf, mountCmdFold } from './permDetail.js';
 export { formatDuration, formatLiveDuration, pickThinkingPhrase, createMsgFooterBadge, createDurationBadgeElement, renderDurationBadge } from './chat/durationBadges.js';
 // Pop 族合流（A 侧 pop-upgrade 批单源化）：`popArtifactFromInput` / `openPopArtifact`
 // 的再导出改由下方 A 侧 `./popArtifacts.js` 单源承担（chatSearch.js 既有 import 面
 // 不缩水，取到的即 A 侧新语义）；本行只留 B 侧独有的 `applyPopCard` 兼容名——
 // 同时保持 ./chat/popArtifact.js 在 bundle 图内（禁孤儿化）。
 export { applyPopCard } from './chat/popArtifact.js';
-export { renderAskBubble, renderSkillBubble } from './chat/askBubbles.js';
+export { renderSkillBubble } from './chat/askBubbles.js';
 export { bindCollapsibleToggle, chevronSvg } from './chat/collapsible.js';
 export { injectedSourceLabel, buildInjectedRow, renderInjectedBubble } from './chat/injectedRows.js';
 
@@ -171,17 +181,27 @@ function ensureChatSelect() {
   if (chatSelect) return chatSelect;
   const inputArea = document.getElementById('input-area');
   const host = (inputArea && inputArea.parentElement) || document.getElementById('main') || document.body;
+  // 手机层：主会话 `#input-area` 是 bottom:0 绝对定位（含 dock 座位内距）⇒
+  // 多选动作条在 mobileLayer.css 里按本变量绝对定位到输入条之上（不再被 dock
+  // 盖住/拦截点击）。桌面层写了也只是 body 上一个自定义属性，无消费方。
+  if (inputArea) {
+    try { watchComposerFootprint(inputArea, '--mobile-main-composer-measured'); } catch { /* noop */ }
+  }
   chatSelect = createMessageSelect({
     getFlow: () => document.getElementById('chat'),
     rowSelector: '#chat > .row',
     barHost: host,
     barAnchor: inputArea,
     getSource: chatForwardSourceOfRow,
-    onForward: (sources) => { void import('./forwardPicker.js').then(({ openForwardPicker }) => openForwardPicker({ sources })); },
+    onForward: (sources) => { void import('./forwardPicker.js').then(({ openForwardPicker }) => openForwardPicker({ sources, onSent: () => ensureChatSelect().exit() })); },
   });
   registerPrimaryMessageSelect(chatSelect);
   return chatSelect;
 }
+// 历史-only 会话（全量经 persistence 重放，不经过 appendChatRow）里点「多选转发」
+// 也要有实例可进（2026-12-15 复现：懒注册缺席 ⇒ 菜单点击无反应）。工厂在首次
+// 点击时按需实例化（DOM 必已就绪，实例只建一次）。
+registerPrimaryMessageSelectFactory(ensureChatSelect);
 
 /** THE single row-append path for this module. #491 (author 2026-10-05
  *  「Pop的文件和媒体，要按时间顺序显示，不要总是在文字的最下方」): appends are
@@ -394,12 +414,12 @@ const VOICE_SVG_OFF = '<svg width="20" height="20" viewBox="0 0 24 24" fill="non
 document.querySelectorAll('.voice-toggle').forEach(btn => {
   if (VoicePlayer.muted) {
     btn.classList.add('muted');
-    btn.innerHTML = VOICE_SVG_OFF;
+    setHtmlTree(btn, VOICE_SVG_OFF);
   }
   btn.addEventListener('click', () => {
     const muted = VoicePlayer.toggleMute();
     btn.classList.toggle('muted', muted);
-    btn.innerHTML = muted ? VOICE_SVG_OFF : VOICE_SVG_ON;
+    setHtmlTree(btn, muted ? VOICE_SVG_OFF : VOICE_SVG_ON);
   });
 });
 
@@ -533,7 +553,7 @@ function createPendingSendMark() {
   mark.className = 'msg-pending-mark';
   mark.title = t('chat.pendingSend');
   mark.setAttribute('aria-label', t('chat.pendingSend'));
-  mark.innerHTML = statusIcon('clock', 11, '');
+  setHtmlTree(mark, statusIcon('clock', 11, ''));
   return mark;
 }
 
@@ -738,7 +758,7 @@ export function fmTextNode(body, spec = {}) {
   if (typeof spec.looksLikeMarkdown === 'function' && spec.looksLikeMarkdown(text)) {
     const wrap = document.createElement('div');
     wrap.className = 'fm-msg-text fm-msg-md';
-    wrap.innerHTML = window.renderMarkdown(text, { parseVoice: false, security: 'external' });
+    setHtmlTree(wrap, window.renderMarkdown(text, { parseVoice: false, security: 'external' }));
     if (typeof spec.bindExtLinks === 'function') spec.bindExtLinks(wrap);
     return wrap;
   }
@@ -909,7 +929,7 @@ export function appendAiText(text, mark) {
   if (view.stream.currentAiBubble && view.stream.currentAiBubble.classList.contains('thinking-placeholder')) {
     if (window.__stopThinkingTimer) window.__stopThinkingTimer();
     view.stream.currentAiBubble.classList.remove('thinking-placeholder');
-    view.stream.currentAiBubble.innerHTML = '';
+    setHtmlTree(view.stream.currentAiBubble, '');
   }
   if (!view.stream.currentAiBubble) {
     // 行壳 / 气泡 = messageRow 单点（批3）；流式帧写入的行内气泡由 bubbleOfRow 定位，
@@ -929,7 +949,6 @@ export function appendAiText(text, mark) {
   // Deltas 仍旧累积进 view.stream.aiText + 节点 _nfText（bgAgentPopup 的 reopen-adopt
   // 读它），增量渲染只是**多了一条逐帧腿**，终态收口渲染点仍唯一在 finishAi()。
   const bubble = view.stream.currentAiBubble;
-  if (mark && typeof mark.isRoot === 'boolean') bubble._nfIsRoot = mark.isRoot;
   bubble._nfText = view.stream.aiText || '';
   // B2 consumption ②: the bubble carries the identity of the frame that last
   // wrote it. `finishAi`/`finishThinking` clear the mark when the segment ends,
@@ -949,18 +968,8 @@ export function appendAiText(text, mark) {
         if (!target.bubble.isConnected) return;
         const stats = _aiStreamStats;
         const t0 = stats ? performance.now() : 0;
-        // Report face is opt-in by POSITIVE source stamp (author ruling
-        // 2026-11-20: root-only, unknown identity is never guessed). Only a frame
-        // that said `isRoot: true` gets the extracted body; anything else —
-        // `false`, or an unstamped legacy frame — renders its full text exactly
-        // as before (the tags then stay literal: no `opts.report` below).
-        // 流式期：root 无 report 块的文本先照常流出（不吞）；仅当出现了标签但尚未配平
-        // （流式中间态）时才隐藏，免得裸标签闪现。终态（finishAi）零块 root 折进角标。
-        const rawStream = target.bubble._nfText || '';
-        const isConv = isConversationalSession(view);
-        const streamInner = (!isConv && target.bubble._nfIsRoot === true) ? extractOutputInner(rawStream) : null;
-        const visible = (isConv || target.bubble._nfIsRoot !== true) ? rawStream
-          : (streamInner !== null ? streamInner : (/<\/?report>/.test(rawStream) ? '' : rawStream));
+        // 显示层兼容旧数据（2026-12-16）：旧消息的 `<report>` 块只显块内正文；无块原样。
+        const visible = reportFaceText(target.bubble._nfText || '', true);
         target.bubble.hidden = !visible;
         renderStreamMarkdown(target.bubble, visible, true,
           imgKeepFor(target.bubble), false, target.mark || null);
@@ -987,18 +996,6 @@ export function appendAiText(text, mark) {
   }
 }
 
-function isConversationalSession(view) {
-  const kind = view?.dom?.main?.dataset?.sessionKind
-    || (view?.dom?.chat?.id === 'chat' ? document.getElementById('main')?.dataset?.sessionKind : '');
-  if (kind === 'bot' || kind === 'temp') return true;
-  const sid = view?.sessionId || state.activeSessionId;
-  if (sid && Array.isArray(state.sessions)) {
-    const meta = state.sessions.find((s) => s && s.id === sid);
-    if (meta && (meta.sessionKind === 'bot' || meta.sessionKind === 'temp')) return true;
-  }
-  return false;
-}
-
 export function finishAi(durationMs, model) {
   // Cancel any pending throttled render — this final render supersedes it.
   // stream-latency 批（2026-11-19）：本腿现在是**主窗正文**的常规在飞渲染槽
@@ -1016,31 +1013,15 @@ export function finishAi(durationMs, model) {
     const askBox = activeView.stream.aiStreamAskBox || activeView.stream.currentAiBubble.querySelector('.option-box');
     if (askBox) askBox.remove();
     const bubble = activeView.stream.currentAiBubble;
+    // 终态全量渲染校正前清掉流式块缓存（P0 块级冻结 #5183）：本气泡此后不再有
+    // 增量状态，避免下一段复用同一节点时 tailIndex 与整段重建的 DOM 失配。
+    _streamMdState.delete(bubble);
     const firstPaint = !bubble._nfRendered;
-    // report 块可见性批（作者令 2026-11-20）：可见性只作用于**源头身份为 root**
-    // 的那条消息——帧上 `isRoot === true` 才走摘除面；`false` 或旧帧（无戳）一律
-    // 全文渲染，与改前逐字一致。无平衡块 ⇒ 全文渲染，但 root 面仍以 `report:true`
-    // 过管线（散标签转义为字面文本，防被当成 HTML 块吞文）。
-    const rootFace = !isConversationalSession(activeView) && bubble._nfIsRoot === true;
-    if (!rootFace || !applyOutputFace(bubble, activeView.stream.aiText || '')) {
-      // 零块 root（无平衡块）：过程叙述 ⇒ 盖零块戳并**折进角标**（markZeroBlockFace 置
-      // hidden；turn-header 角标展开见原文，turnGroup 读戳）。非 root 逐字不变。
-      bubble.innerHTML = renderMarkdownWithMath(activeView.stream.aiText || '', true, rootFace ? { report: true } : undefined);
-      if (rootFace) markZeroBlockFace(bubble, activeView.stream.aiText || '');
-    }
-    if (activeView.dom.chat.id === 'chat' && !rootFace) {
-      const row = bubble.closest('.row');
-      const inner = extractOutputInner(activeView.stream.aiText || '');
-      if (row) {
-        row.classList.toggle('nf-main-no-report', inner === null);
-        const filtered = document.createElement('div');
-        filtered.className = 'bubble ai nf-main-filtered';
-        if (inner !== null) filtered.innerHTML = renderMarkdownWithMath(inner);
-        bubble.classList.add('nf-main-original');
-        row.appendChild(filtered);
-      }
-    }
-    if (rootFace) renderTakeoverCards(bubble);
+    // 显示层兼容旧数据（2026-12-16 作者裁定）：旧消息的 `<report>` 块显示时取块内
+    // 正文（标签不现形）；无 report 块的内容原样渲染。启动期不再迁移历史数据。
+    setHtmlTree(bubble, renderMarkdownWithMath(reportFaceText(activeView.stream.aiText || ''), true));
+    void enhanceChatMarkdownImages(bubble);
+    renderTakeoverCards(bubble);
     if (activeView.dom.chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(el => el.remove());
     bubble._nfText = activeView.stream.aiText || '';
     const termText = bubble._nfText;
@@ -1217,7 +1198,10 @@ export function appendAgentText(agentId, text) {
       if (!target.bubble.isConnected) return;
       // stream:true — 这是逐帧重渲的流式快照：图围栏保持代码块，消息收尾腿才出图
       // （rich-render 批判据，见 utils.js renderMarkdownWithMath 的 opts.stream）。
-      target.bubble.innerHTML = renderMarkdownWithMath(target.bubble._nfText || '', true, { cache: false, stream: true }) + '<span class="cursor"></span>';
+      // P0 块级冻结 (#5183)：与主窗正文/思考流共用同一增量渲染器，只重解析尾块。
+      const visible = reportFaceText(target.bubble._nfText || '', true);
+      renderStreamMarkdown(target.bubble, visible, true, imgKeepFor(target.bubble), false, null);
+      target.bubble.insertAdjacentHTML('beforeend', '<span class="cursor"></span>');
       rafScrollChat(target);
     });
 }
@@ -1229,7 +1213,9 @@ export function finishAgent(agentId) {
     if (!a.text || a.text.trim() === '') {
       if (a.row) a.row.remove();
     } else {
-      a.bubble.innerHTML = renderMarkdownWithMath(a.text);
+      _streamMdState.delete(a.bubble);
+      setHtmlTree(a.bubble, renderMarkdownWithMath(reportFaceText(a.text)));
+      void enhanceChatMarkdownImages(a.bubble);
       // v1.2 unified footer (2026-09-06 补齐批): agent rows get time + copy.
       // footer 落位 = messageRow 的归属实现（单点；与首帧同一条装配路径）。
       if (a.row) applyRowFooter(a.row, { variant: 'bot', ts: Date.now(), footer: { copyText: a.text } });
@@ -1254,6 +1240,7 @@ export function finishAgent(agentId) {
 // popArtifacts.js).
 export { openPopArtifact, popArtifactFromInput } from './popArtifacts.js';
 import { isPopPayload, parsePopPayload, buildPopArtifactRow, renderPopToolRow, applyLegacyPopCard, buildUserMediaRow, registerUserMediaRow, patchUserMediaRow, unifyUserMediaFace, fileIconStyle, extOf, buildFileCard, openPopArtifact } from './popArtifacts.js';
+import { isGenerateImageLabel, ensureImagegenPlaceholder, removeImagegenPlaceholder } from './imagegenPlaceholder.js';
 // ui-unification-20261103-askuser-attach（作者令 2026-11-04）：AskUser 卡内附件的
 // 媒体档 = **卡语言标准组件**（叠卡 `.ds-media-stack` 族 / 平面 `.pop-media-flat`）；
 // 预览层 = 灯箱单点。禁在本文件再写第二套媒体卡 / 叠卡 / 预览实现。
@@ -1338,6 +1325,9 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
       if (c.dataset.toolLabel === label || !c.dataset.toolLabel) { pending = c.closest('.row'); break; }
     }
   }
+  // GenerateImage 占位图片框（#5217）：完成/失败统一先收掉占位行（成功时下方
+  // isPopPayload 腿紧跟工具行直出真图 → 视觉原位替换；失败时走既有错误卡）。
+  if (pending) removeImagegenPlaceholder(pending);
   // Only clear the slot if we're consuming the card it points to
   if (pending === state.sessionToolCards[sid]) delete state.sessionToolCards[sid];
   let row, card;
@@ -1345,7 +1335,7 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
     row = pending;
     card = row.querySelector('.tool-card');
     card.classList.remove('tool-card--pending', 'ds-tool-card--pending');
-    card.innerHTML = '';
+    setHtmlTree(card, '');
   } else {
     row = document.createElement('div');
     // Pre-tucked (stream-ux redesign 2026-10-03): the card is the expand face;
@@ -1397,8 +1387,8 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
     const cLabelParts = cLocalLabel.split('\n', 2);
     const cLabelHtml = escapeHtml(cLabelParts[0]) + ' &mdash; ' + escapeHtml(cLocalSummary)
       + (cLabelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(cLabelParts[1]) + '</span>' : '');
-    card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + cIcon + '</span>' +
-      '<div class="content"><div class="label">' + cLabelHtml + '</div></div>';
+    setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + cIcon + '</span>' +
+      '<div class="content"><div class="label">' + cLabelHtml + '</div></div>');
     // Card iframe in a separate row below the tool card
     const cardRow = document.createElement('div');
     cardRow.className = 'row card-content';
@@ -1475,9 +1465,9 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
       const msg = inp.message || '';
       mailBody = msg ? '<div class="tool-mail-msg">' + renderMarkdownWithMath(msg) + '</div>' : '';
     } catch {}
-    card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+    setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
       '<div class="content"><div class="label">' + labelHtml + '</div>' +
-      (mailBody ? '<div class="body">' + mailBody + '</div>' : '') + '</div>';
+      (mailBody ? '<div class="body">' + mailBody + '</div>' : '') + '</div>');
     // 工具卡图片引用面（tool-card-image-face 批 2026-11-04）：Mail 卡 markdown
     // 正文里的图片语法被 marked 渲成真 <img> —— 工具卡是摘要面，图片一律折叠为
     // 「🖼 图片 ×N」引用件（灯箱单点），绝不内嵌渲染。utils 单点兜底。
@@ -1507,8 +1497,8 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
     const cgLabelParts = cgLocalLabel.split('\n', 2);
     const cgLabelHtml = escapeHtml(cgLabelParts[0]) + ' &mdash; ' + escapeHtml(cgLocalSummary)
       + (cgLabelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(cgLabelParts[1]) + '</span>' : '');
-    card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-      '<div class="content"><div class="label">' + cgLabelHtml + '</div></div>';
+    setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+      '<div class="content"><div class="label">' + cgLabelHtml + '</div></div>');
     // (i) Best effort: hand everything from the sentinel onward to the single
     // registry parser (cardRegistry owns the parse rules — no second copy of
     // them here). It writes nothing into the container when the payload does
@@ -1556,9 +1546,25 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
   }
   const labelHtml = escapeHtml(labelParts[0]) + ' &mdash; ' + escapeHtml(localSummary) + truncBadge + deviceTag
     + (labelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(labelParts[1]) + '</span>' : '');
-  card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-    '<div class="content"><div class="label">' + labelHtml + '</div></div>';
-  const { hasBody } = mountToolCardBody(card, { detailHtml, promptText, content, label, labelTail: labelParts[1] || '' });
+  setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+    '<div class="content"><div class="label">' + labelHtml + '</div></div>');
+  // ═══ Finish 卡（retire-report-block PR A，design §6）══════════════════════
+  // 执行面的 `Finish` 调用不画通用工具卡：参数就是交付本体，卡面 = 状态 pill +
+  // summary（走同一套 markdown 管线）+ artifacts 文件片 + verification/issues 折叠。
+  // 载荷来源 = 那条 tool_use 的**参数**（转录里的 tool_result 只有 "accepted"）。
+  const finishPayload = isFinishToolLabel(_toolName) ? normalizeFinishPayload(inputJson) : null;
+  let hasBody = false;
+  if (finishPayload) {
+    const host = renderFinishCard(finishPayload, {
+      renderMarkdown: (md) => renderMarkdownWithMath(md, false, { cache: false }),
+    });
+    if (host) {
+      card.querySelector('.content').appendChild(host);
+      card.classList.add('nf-finish-tool-card');
+    }
+  } else {
+    ({ hasBody } = mountToolCardBody(card, { detailHtml, promptText, content, label, labelTail: labelParts[1] || '' }));
+  }
   smartScroll();
 
   if (hasBody) attachToolClick(card);
@@ -1609,8 +1615,8 @@ export function renderToolPending(label, sessionId) {
     if (labelEl) {
       const localLabel = localizeToolLabel(label);
       const labelParts = localLabel.split('\n', 2);
-      labelEl.innerHTML = escapeHtml(labelParts[0])
-        + (labelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(labelParts[1]) + '</span>' : '');
+      setHtmlTree(labelEl, escapeHtml(labelParts[0])
+        + (labelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(labelParts[1]) + '</span>' : ''));
     }
   }
 
@@ -1637,6 +1643,7 @@ export function renderToolPending(label, sessionId) {
     if (!existingLabel || existingLabel === label) {
       updateLabel(existing);
       refreshWorklineDetail();
+      if (isGenerateImageLabel(label)) ensureImagegenPlaceholder(existing);
       return;
     }
     // Label mismatch — the slot holds a different tool's card.
@@ -1648,6 +1655,7 @@ export function renderToolPending(label, sessionId) {
         state.sessionToolCards[sid] = matchedRow;
         updateLabel(matchedRow);
         refreshWorklineDetail();
+        if (isGenerateImageLabel(label)) ensureImagegenPlaceholder(matchedRow);
         return;
       }
     }
@@ -1662,6 +1670,7 @@ export function renderToolPending(label, sessionId) {
         state.sessionToolCards[sid] = matchedRow;
         updateLabel(matchedRow);
         refreshWorklineDetail();
+        if (isGenerateImageLabel(label)) ensureImagegenPlaceholder(matchedRow);
         return;
       }
     }
@@ -1685,10 +1694,18 @@ export function renderToolPending(label, sessionId) {
   const labelParts = localLabel.split('\n', 2);
   const labelHtml = escapeHtml(labelParts[0])
     + (labelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(labelParts[1]) + '</span>' : '');
-  card.innerHTML = '<span class="icon"><span class="spinner"></span></span>' +
-    '<div class="content"><div class="label">' + labelHtml + '</div></div>';
+  setHtmlTree(card, '<span class="icon"><span class="spinner"></span></span>' +
+    '<div class="content"><div class="label">' + labelHtml + '</div></div>');
+  if (isFinishToolLabel(label)) {
+    // Finish 在飞：参数还在到达 —— 「submitting result…」占位（design §6），
+    // 解析成功后由完成面换成整卡。
+    card.classList.add('nf-finish-tool-card');
+    card.querySelector('.content').insertAdjacentHTML('beforeend', finishPendingHtml());
+  }
   row.appendChild(card);
   appendChatRow(chat, row);
+  // GenerateImage：调用即渲染占位图片框（D1 涟漪点阵）在 pending 工具行下方。
+  if (isGenerateImageLabel(label)) ensureImagegenPlaceholder(row);
   smartScroll();
   state.sessionToolCards[sid] = row;
   refreshWorklineDetail();
@@ -2012,7 +2029,7 @@ export function appendToolStreamDelta(toolName, delta) {
       if (cgSentinelIdx >= 0) {
         let cgPh = bodyEl.querySelector('[data-cardguard="placeholder"]');
         if (!cgPh) {
-          bodyEl.innerHTML = '';
+          setHtmlTree(bodyEl, '');
           cgPh = document.createElement('div');
           cgPh.className = 'body open';
           cgPh.dataset.cardguard = 'placeholder';
@@ -2020,9 +2037,9 @@ export function appendToolStreamDelta(toolName, delta) {
         }
         cgPh.textContent = t('chat.toolCardUnavailable');
       } else if (highlighted) {
-        bodyEl.innerHTML = highlighted.replace(/<\/code><\/pre>$/, '<span class="cursor"></span></code></pre>');
+        setHtmlTree(bodyEl, highlighted.replace(/<\/code><\/pre>$/, '<span class="cursor"></span></code></pre>'));
       } else {
-        bodyEl.innerHTML = '<pre class="tool-body-pre">' + escapeHtml(displayContent) + '<span class="cursor"></span></pre>';
+        setHtmlTree(bodyEl, '<pre class="tool-body-pre">' + escapeHtml(displayContent) + '<span class="cursor"></span></pre>');
       }
 
       // Auto-scroll tool body to keep latest content visible
@@ -2055,7 +2072,7 @@ export function renderError(msg) {
   const card = document.createElement('div');
   card.className = 'error-card';
   // ui-status-redesign（S8 / 盘点 #30）：行首 circle-x 红图标 + 中性正文。
-  card.innerHTML = statusIcon('circle-x', 14, 'st-err') + '<span>' + escapeHtml(msg) + '</span>';
+  setHtmlTree(card, statusIcon('circle-x', 14, 'st-err') + '<span>' + escapeHtml(msg) + '</span>');
   row.appendChild(card);
   appendChatRow(chat, row);
   smartScroll();
@@ -2295,7 +2312,7 @@ function renderTerminalRow(sid, i18nKey, dataset = {}) {
   // ui-status-redesign（S8 同卡）：行首 circle-x 红图标，正文中性字。
   const iconSpan = document.createElement('span');
   iconSpan.setAttribute('aria-hidden', 'true');
-  iconSpan.innerHTML = statusIcon('circle-x', 14, 'st-err');
+  setHtmlTree(iconSpan, statusIcon('circle-x', 14, 'st-err'));
   card.appendChild(iconSpan);
   const text = document.createElement('span');
   text.textContent = t(i18nKey);
@@ -2379,7 +2396,7 @@ export function buildCompactCardRow(kind, label) {
   const icon = kind === 'done'
     ? `<span class="compact-card-icon ok">${compactCheckSvg}</span>`
     : `<span class="compact-card-icon err">${compactFailSvg}</span>`;
-  card.innerHTML = icon + `<span class="compact-card-label">${escapeHtml(label)}</span>`;
+  setHtmlTree(card, icon + `<span class="compact-card-label">${escapeHtml(label)}</span>`);
   row.appendChild(card);
   return row;
 }
@@ -2746,7 +2763,7 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
 
     const q = document.createElement('div');
     q.className = 'option-q';
-    q.innerHTML = item.question;
+    setHtmlTree(q, item.question);
     hydrateRefsInElement(q);
     wrapper.appendChild(q);
 
@@ -2911,14 +2928,14 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
       const eye = document.createElement('button');
       eye.type = 'button';
       eye.className = 'option-secret-eye';
-      eye.innerHTML = eyeSvg;
+      setHtmlTree(eye, eyeSvg);
       eye.setAttribute('aria-label', t('askUser.secretShow'));
       eye.setAttribute('aria-pressed', 'false');
       eye.title = t('askUser.secretShow');
       eye.onclick = () => {
         const show = pw.type === 'password';
         pw.type = show ? 'text' : 'password';
-        eye.innerHTML = show ? eyeOffSvg : eyeSvg;
+        setHtmlTree(eye, show ? eyeOffSvg : eyeSvg);
         eye.setAttribute('aria-pressed', String(show));
         const label = show ? t('askUser.secretHide') : t('askUser.secretShow');
         eye.setAttribute('aria-label', label);
@@ -2956,9 +2973,9 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
       const target = document.createElement('button');
       target.type = 'button';
       target.className = 'ws-pick-target';
-      target.innerHTML = WS_FOLDER_SVG +
+      setHtmlTree(target, WS_FOLDER_SVG +
         '<span class="ws-pick-texts"><span class="ws-pick-title">' + escapeHtml(t('workspacePicker.pickTitle')) + '</span>' +
-        '<span class="ws-pick-hint">' + escapeHtml(t('workspacePicker.pickHint')) + '</span></span>';
+        '<span class="ws-pick-hint">' + escapeHtml(t('workspacePicker.pickHint')) + '</span></span>');
       const echo = document.createElement('div');
       echo.className = 'ws-pick-echo';
       echo.style.display = 'none';
@@ -3148,7 +3165,7 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
       otherBtn.className = 'option-btn opt-other';
       if (isMulti) {
         otherBtn.dataset.other = '1';
-        otherBtn.innerHTML = '<span class="option-check"></span><span class="option-text">' + escapeHtml(t('chat.other')) + '</span>';
+        setHtmlTree(otherBtn, '<span class="option-check"></span><span class="option-text">' + escapeHtml(t('chat.other')) + '</span>');
         if (savedVal) {
           otherBtn.classList.add('picked');
           customInput.style.display = '';
@@ -3253,7 +3270,7 @@ export function showOptions(container, questions, onConfirm, doneLabel, onCancel
 
   const confirmBtn = document.createElement('button');
   confirmBtn.className = 'option-confirm';
-  confirmBtn.innerHTML = '<i data-lucide="check"></i><span>' + escapeHtml(confirmLabel) + '</span>';
+  setHtmlTree(confirmBtn, '<i data-lucide="check"></i><span>' + escapeHtml(confirmLabel) + '</span>');
   confirmBtn.disabled = !questions.every((_, qi) => !shouldShow(qi) || isAnswered(qi));
   // askuser-dragdrop 实施批（2026-10-19，批 #551）：答复附件面。只在**活卡**（有
   // onConfirm 的 live 腿；历史腿传 null）+ 有 requestId + 入口判据（`mounted` ——
@@ -3488,8 +3505,8 @@ function askAttOriginLabel(items, requestId) {
  *  Canvas 打开」）：下载腿从「未认领类型的兜底」升格为**全部非图片附件的默认开法**。 */
 async function downloadAttachmentFile(path, base) {
   try {
-    const { ticketUrl } = await import('./nfTicket.js');
-    const resp = await fetch(await ticketUrl(path));
+    const { contentAddressedUrl } = await import('./nfTicket.js');
+    const resp = await fetch(await contentAddressedUrl(path));
     if (!resp.ok) return false;
     const blob = await resp.blob();
     // mobile-download 批（2026-11-18 作者令）：落点收归单点——手机层图片/视频走系统
@@ -3623,13 +3640,21 @@ function renderAskAttachments(box, attachments, originLabel, opts = {}) {
     });
   }
 
-  /** 非图片档：类型小图标 + 文件名 chip（截断走可见省略号，不靠渐隐）。 */
+  /** 非图片档：类型小图标 + 文件名 chip（截断走可见省略号，不靠渐隐）。
+   *  视频档仍用同一张脸（视觉不变），但不挂下载 onClick —— 由 attachmentFace 单源
+   *  默认激活走统一视频播放路径（与正常视频消息同一条开法）。 */
   function attachFileFace(item) {
-    const chip = renderAttachmentFace({ name: item.base }, {
-      className: 'ask-att-file',
-      ariaLabel: t('askUser.attachmentDownload', { name: item.base }),
-      onClick: () => { downloadAttachmentFile(item.path, item.base).then(ok => { if (!ok) degradeAskAttachment(item, 'network'); }); },
-    });
+    const isVideo = item.kind === 'video';
+    const chip = renderAttachmentFace(
+      isVideo ? { name: item.base, path: item.path, mime: 'video/mp4' } : { name: item.base },
+      {
+        className: 'ask-att-file',
+        ariaLabel: isVideo ? item.base : t('askUser.attachmentDownload', { name: item.base }),
+        ...(isVideo ? {} : {
+          onClick: () => { downloadAttachmentFile(item.path, item.base).then(ok => { if (!ok) degradeAskAttachment(item, 'network'); }); },
+        }),
+      },
+    );
     chip.dataset.askAttPath = item.path;
     return chip;
   }
@@ -4256,7 +4281,14 @@ function formatHistoryAnswer(answerText) {
 }
 
 // ---------- Permission prompt ----------
-export function renderPermissionPrompt(toolName, summary, inputJson, permSessionId, dangerLevel, sourceAgent, sourceSession, sourceTeam, requestId, safetyMode, retargetedFrom, permDetail) {
+// 裁决卡可答批（2026-12-14）：第 13 参 `decision` = HumanDecision 转人工卡的裁决载荷
+// （`{title, question, detail, kind, options}`；普通工具权限卡 = null，逐字节走既有面）。
+// decision 在场 ⇒ 卡面 = 标题（.option-q 问句位）+ 问句全文（.perm-decision-question）
+// + 可折叠详情（.perm-cmd + mountCmdFold 既有折叠单点）+ 后端下发的选项（不再硬编
+// 允许/拒绝）；作答映射：选首项（继续）+ 确认 = approved:true，选「放弃」+ 确认 =
+// approved:false，取消键 = 本地收起不帧（沉默不是裁决——引擎侧绝不因超时/关卡触发
+// 唤醒或取消）。授权类 gate（无 decisionEscalation）不受任何影响。
+export function renderPermissionPrompt(toolName, summary, inputJson, permSessionId, dangerLevel, sourceAgent, sourceSession, sourceTeam, requestId, safetyMode, retargetedFrom, permDetail, decision) {
   const chat = activeView.dom.chat;
   const row = document.createElement('div');
   row.className = 'row ai';
@@ -4303,7 +4335,7 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     // 横幅只说**命中的规则**（后端判定给的人话标签），命令正文走下方正文块
     // —— 改前这里塞的是整条命令（且因解析失败恒为空），既不全也不该在这行。
     const bannerText = t(dangerConf.i18nKey, { detail: riskLabel });
-    banner.innerHTML = dangerConf.icon + '<span>' + escapeHtml(bannerText) + '</span>';
+    setHtmlTree(banner, dangerConf.icon + '<span>' + escapeHtml(bannerText) + '</span>');
     bubble.appendChild(banner);
   }
 
@@ -4324,8 +4356,8 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     const agentLabel = sourceTeam
       ? `${sourceTeam}/${sourceAgent}`
       : (botPermLabel || agentDisplayName(sourceAgent));
-    sourceBadge.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17l9.2-9.2M17 17V7H7"/></svg>' +
-      '<span>' + escapeHtml(t('chat.permSource', { agent: agentLabel, session: fullSession })) + '</span>';
+    setHtmlTree(sourceBadge, '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17l9.2-9.2M17 17V7H7"/></svg>' +
+      '<span>' + escapeHtml(t('chat.permSource', { agent: agentLabel, session: fullSession })) + '</span>');
     sourceBadge.title = t('chat.permSource', { agent: agentLabel, session: fullSession });
     bubble.appendChild(sourceBadge);
   }
@@ -4362,6 +4394,25 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
 
   const targetSid = permSessionId || activeView.sessionId;
 
+  // ── 裁决卡分流（decision 在场 = HumanDecision 转人工卡；工具权限卡走既有面）──
+  const isDecision = !!(decision && typeof decision.title === 'string' && decision.title.trim());
+  const decisionOptions = isDecision && Array.isArray(decision.options)
+    ? decision.options.map(o => String(o)).filter(s => s.trim())
+    : [];
+  // 裁决卡文案本地化（作者 2026-12-14 19:51 裁定「改成用户口吻」）：delegate-life 的
+  // 固定文案（标题 / 两个选项 / 白话说明）走 locale 键，中英文案同一处维护；引擎侧
+  // 中文原文仍在帧里（非 Web 消费方与日志用），这里只覆盖卡面。notify 档照旧用帧文字。
+  const isDelegateLife = isDecision && decision.kind === 'delegate-life';
+  const decisionLabels = isDelegateLife
+    ? [t('chat.decisionContinueRun'), t('chat.decisionAbandon')]
+    : decisionOptions;
+  // 作答映射的「继续」= 卡面**实际渲染**的首项（本地化后可能与帧里 options 文字不同，
+  // 所以必须比对渲染标签，不能比对帧里的原文）。
+  const decisionContinueLabel = decisionLabels[0] || t('chat.decisionContinue');
+  const decisionStuckText = isDelegateLife
+    ? t('chat.decisionStuck', { n: (decision.retryCount || 2) })
+    : (decision && typeof decision.question === 'string' ? decision.question : '');
+
   // 🔴 Silent auto-approve REMOVED (permshield F1, 2026-09-13): this is where
   // `state.bypassSessions` used to answer `permissionAnswer{approved:true}` for
   // the user with no interaction and no visible card. Per S1's backend
@@ -4374,9 +4425,14 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
   // Build the question text（命令正文已在三要素块里完整给出 ⇒ 问句只问「允许谁？」）
   // 写类卡（cu-write-card 批 · 样张）：问句按动词派生「允许这次桌面键入吗？」，
   // 允许键「允许执行」（写类是系统级动作，「允许」二字不足以说明批准的是什么）。
-  const questionText = writeFace
-    ? t('chat.allowToolWrite', { action: t('perm.detail.write.action.' + writeFace.actionKey) })
-    : t('chat.allowTool', { tool: toolName });
+  // 裁决卡：问句位 = 标题（delegate-life 走 locale「这个任务卡住了，需要你决定」；
+  // notify 用帧内 title）——修前这里用不存在的 toolName 派生出通用「允许 ?」，
+  // title/question/detail 全被丢掉（缺陷一）。
+  const questionText = isDecision
+    ? escapeHtml(isDelegateLife ? t('chat.decisionTitle') : decision.title)
+    : writeFace
+      ? t('chat.allowToolWrite', { action: t('perm.detail.write.action.' + writeFace.actionKey) })
+      : t('chat.allowTool', { tool: toolName });
 
   const allowLabel = writeFace ? t('chat.allowExecute') : t('chat.allow');
   const denyLabel = t('chat.deny');
@@ -4384,33 +4440,46 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
   // 卡上**没有任何事实块**（旧帧无 permDetail 且无可派生正文）时作为唯一信息回落 ——
   // 有事实块时它就是同一条调用的复述，不得再出现。
   const hasFacts = !!(detailInfo.command || detailInfo.reason || detailInfo.scope);
-  const permOptions = [
-    { label: allowLabel, desc: hasFacts ? '' : (summary || '') },
-    { label: denyLabel, desc: '' }
-  ];
-  /* Permission escalation chain (Backend contract a56f7437; target changed by
-     permshield S1, 2026-09-13): when the card's mode is one step below the
-     tool's class, offer an upgrade option that approves this call AND changes
-     the mode — now the **application-level persisted** mode (global), not a
-     session override, so it applies to every session and survives a restart
-     (`WebSocketRoutes.applyPermissionUpgrade` → `setSafetyDefaultMode`):
-       confirm-edits + Write/Edit -> auto-edits; auto-edits + Bash/Curl -> auto-all.
+  // 裁决卡：选项 = 本地化后的标签（delegate-life = 继续运行/放弃任务；notify = 帧内单
+  // 「继续」），不再硬编允许/拒绝——按钮语义必须与引擎实际执行的动作一致（缺陷二）。
+  const permOptions = isDecision
+    ? (decisionLabels.length
+        ? decisionLabels.map(label => ({ label }))
+        : [{ label: decisionContinueLabel }])
+    : [
+      { label: allowLabel, desc: hasFacts ? '' : (summary || '') },
+      { label: denyLabel, desc: '' }
+    ];
+  /* Permission escalation chain (Backend contract a56f7437; #5151 口径对齐):
+     when the card's mode is one step below the tool's class, offer an upgrade
+     option that approves this call AND changes the mode — the mode is the
+     **session-level persisted override** (3-tier model, ba6f1bebb; backend
+     `WebSocketRoutes.applyPermissionUpgrade` writes SessionMeta.safetyModeOverride
+     + Ask registry + broadcasts `sessionSafetyModeSet`). It applies to THIS
+     session only and survives a restart; it does NOT change the global default
+     (Settings / `safety.defaultMode`). The old copy promised "全局档位·所有
+     会话生效" while the backend wrote a session override — that lie was one of
+     the #5151 display-vs-actual mismatches.
+       confirm-edits + Write/Edit/ask_edit/ask_write -> auto-edits;
+       auto-edits + Bash/Curl -> auto-all.
      Missing/unknown safetyMode (older backend) -> no upgrade option.
-     The card frame's mode is the same global value the shield renders
-     (`AgentCore.askUserPermission` → `SharedResources.effectiveSafetyMode`). */
+     The card frame's mode is the session's effective mode
+     (`AgentCore.askUserPermission` → `SharedResources.effectiveSafetyModeFor`). */
   let upgradeLabel = null;
   let upgradeMode = null;
-  if (toolName === 'stand plugin mount') {
+  if (isDecision) {
+    // 裁决卡没有档位升级梯——按钮 = 后端 options，作答映射见下方 approved。
+  } else if (toolName === 'stand plugin mount') {
     /* 2026-12-12（插件挂载审批统一批，作者令「插件加载改为跟权限卡一样，如果全部放行
        之后，就应该不弹卡」）：`stand plugin mount` 是宿主合成的会话级动作卡，引擎侧
        判定（`ToolReversibility.askReason`）在全部放行档**根本不出卡** ⇒ 这张卡只可能
        出现在 confirm-edits / auto-edits 两档，故唯一的升级落点就是 auto-all（点了即
-       经 applyPermissionUpgrade 落全局档位，后续挂载走「不弹卡」腿）。其余工具类
-       （Write/Edit、Bash/Curl）仍走下面那张既有的逐级梯子。 */
+       经 applyPermissionUpgrade 落**本会话**覆盖档位，后续挂载走「不弹卡」腿）。其余工具类
+       （Write/Edit/ask_edit/ask_write、Bash/Curl）仍走下面那张既有的逐级梯子。 */
     upgradeMode = 'auto-all';
     upgradeLabel = t('chat.permUpgradeAutoAll');
     permOptions.splice(1, 0, { label: upgradeLabel, desc: t('chat.permUpgradeAutoAllDesc'), cls: 'perm-upgrade-option' });
-  } else if (safetyMode === 'confirm-edits' && (toolName === 'Write' || toolName === 'Edit')) {
+  } else if (safetyMode === 'confirm-edits' && (toolName === 'Write' || toolName === 'Edit' || toolName === 'ask_edit' || toolName === 'ask_write')) {
     upgradeMode = 'auto-edits';
     upgradeLabel = t('chat.permUpgradeAutoEdits');
     permOptions.splice(1, 0, { label: upgradeLabel, desc: t('chat.permUpgradeAutoEditsDesc'), cls: 'perm-upgrade-option' });
@@ -4426,7 +4495,11 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
   const items = [{
     question: questionText,
     options: permOptions,
-    otherAttach: false
+    otherAttach: false,
+    // 裁决卡禁「其他…」自由输入（裁决卡可答批 2026-12-14）：Other 文本会写进
+    // answers[0] ⇒ 按「非首项」映射成 approved:false ⇒ delegate-life 卡上误触
+    // 取消 delegate。裁决卡的答案只有卡上那几个显式选项，禁死路自由文本。
+    ...(isDecision ? { allowOther: false, freeInput: false } : {})
   }];
   const cardBox = showOptions(bubble, items, (answers) => {
     // permcard 批（2026-12-01，#3619）：点击闸（终局兜底；正常路径 = 快照清扫已先行
@@ -4441,8 +4514,12 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     }
     // approved only on Allow or the upgrade option (Other/custom text stays
     // non-approving, same as the pre-escalation semantics).
-    const approved = answers[0] === allowLabel || (upgradeLabel !== null && answers[0] === upgradeLabel);
-    const doUpgrade = approved && upgradeMode && answers[0] === upgradeLabel ? upgradeMode : null;
+    // 裁决卡：approved = 选中的是首选项（「继续」）——第二项「放弃」= approved:false
+    // ⇒ 引擎侧 DelegateDecisionActions 消费（true = 唤醒 / false = 取消该 delegate）。
+    const approved = isDecision
+      ? answers[0] === decisionContinueLabel
+      : answers[0] === allowLabel || (upgradeLabel !== null && answers[0] === upgradeLabel);
+    const doUpgrade = !isDecision && approved && upgradeMode && answers[0] === upgradeLabel ? upgradeMode : null;
     // ③ 重连窗口（作者 2026-12-12）：WS 不在 OPEN ⇒ 入队 + 卡面待发送态，行**不摘**
     // （补发成功后由 onSent 摘行 —— 修前整帧丢失而卡照常消失）。
     const sentAllow = sendAnswerFrame({ type: 'permissionAnswer', sessionId: targetSid, approved, ...(requestId && { requestId }), ...(doUpgrade && { upgradeMode: doUpgrade }) }, {
@@ -4451,16 +4528,20 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     });
     if (requestId) removePendingAsk(requestId);
     if (doUpgrade) {
-      // The escalation lands on the SAME application-level persisted mode as the
-      // shield (permshield S1: `applyPermissionUpgrade` → ConfigService
-      // `.setSafetyDefaultMode` + `configUpdated` broadcast) — it is NOT a
-      // session-scoped override and it survives a restart. Mirror it globally
-      // (optimistic; the configData broadcast is authoritative) and refresh the
-      // shield so the header agrees with the card the user just answered.
-      if (state.applyGlobalSafetyMode) state.applyGlobalSafetyMode(doUpgrade);
-      // 🔴 No silent persistence: the option label no longer promises "this time
-      // only", so the click has to say what actually happened — the app-wide
-      // mode changed and it stays changed after a restart.
+      // #5151: escalation writes a **session-level** persisted override on the
+      // backend (SessionMeta.safetyModeOverride / Ask registry). Mirror it on
+      // THIS session only (optimistic; the server's `sessionSafetyModeSet`
+      // broadcast is authoritative) — never applyGlobalSafetyMode(), which used
+      // to paint every session with the new mode while the global default was
+      // untouched.
+      state.sessionSafetyOverrides ||= {};
+      state.safetyModes ||= {};
+      state.sessionSafetyOverrides[targetSid] = doUpgrade;
+      state.safetyModes[targetSid] = doUpgrade;
+      state.updateSafetyToggle?.();
+      window.__composerCapsules?.refresh?.();
+      // 🔴 No silent persistence: say exactly what changed — this session's
+      // mode, and that it survives a restart.
       window.__showToast?.(t('chat.permUpgradeApplied', { mode: t(UPGRADE_MODE_LABEL[doUpgrade] || 'bypass.autoEdits') }), 'success');
     }
     // Track answered permission: prevents re-creating interactive prompt on
@@ -4471,6 +4552,14 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     if (sentAllow) row.remove();
     window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
   }, t('chat.confirm'), () => {
+    // 裁决卡：取消键 = 本地收起，**不发帧**——沉默不是裁决（引擎侧对超时/关卡一律
+    // 零动作）；「放弃」必须走显式选项 + 确认（approved:false）才会下达取消。
+    // 权限卡照旧：取消 = 拒绝腿（既有语义不变）。
+    if (isDecision) {
+      if (requestId) removePendingAsk(requestId);
+      window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, { detail: { sessionId: targetSid, attention: false } }));
+      return;
+    }
     // permcard 批（2026-12-01，#3619）：拒绝腿同一点击闸——超时/撤回的死卡点了拒绝
     // 同样不发帧、不摘行，锁卡 + 明确反馈。
     if (requestId && isAskCertainlyClosed(requestId)) {
@@ -4495,7 +4584,38 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
   // 再往下才是「允许 Bash？」与选项 —— 先看清事实，再作答。
   // 同一事实只落一处：Write/Edit 的正文（内容 / -+ 行）由本块唯一给出，原先并列的
   // `permissionDetails` 第二份「完整区」已退役（见 permissionDetails.js 删除批注）。
-  if (cardBox && cardBox.firstElementChild) {
+  // 裁决卡：不渲染工具三要素（无工具调用可解析），改渲染自己的事实面——问句全文
+  // （完整可见）+ 详情折叠块（mountCmdFold 既有折叠单点，默认 6 行，展开不截断）。
+  // 不用成排灰色小字 kv 堆卡面（作者 2026-12-14 报障点）。
+  // 作者 2026-12-14 19:51（改用户口吻）：delegate-life 卡面只留一句白话（发生了什么 +
+  // 两个选择的后果，locale 模板 `chat.decisionStuck`，次数 = 帧内 retryCount）；
+  // 空烧判定/冻结机制/worktree/段键等机制词语只进日志，**不上卡面**——detail 不渲染。
+  // notify 档照旧：帧内 question + 折叠 detail。
+  if (isDecision && cardBox) {
+    const facts = document.createElement('div');
+    facts.className = 'perm-decision-facts';
+    if (decisionStuckText && decisionStuckText.trim()) {
+      const qLine = document.createElement('div');
+      qLine.className = 'perm-decision-question';
+      qLine.textContent = decisionStuckText;
+      facts.appendChild(qLine);
+    }
+    if (!isDelegateLife && typeof decision.detail === 'string' && decision.detail.trim()) {
+      const detailPre = document.createElement('pre');
+      detailPre.className = 'perm-cmd';
+      detailPre.textContent = decision.detail;
+      detailPre.tabIndex = 0;
+      detailPre.setAttribute('aria-label', t('perm.detail.expand', { lines: decision.detail.split('\n').length }));
+      facts.appendChild(detailPre);
+      mountCmdFold(facts, detailPre, decision.detail.split('\n').length, t);
+    }
+    // 裁决卡的标题（.option-q 问句位）必须**居首**——事实块（问句全文 + 折叠详情）
+    // 插到标题之后、选项之前；普通权限卡仍按既有口径插在最前（事实 → 「允许 Bash？」）。
+    const titleEl = cardBox.querySelector('.option-q');
+    if (titleEl) titleEl.insertAdjacentElement('afterend', facts);
+    else if (cardBox.firstElementChild) cardBox.insertBefore(facts, cardBox.firstElementChild);
+    else cardBox.appendChild(facts);
+  } else if (cardBox && cardBox.firstElementChild) {
     renderPermDetail(cardBox, detailInfo, t, { before: cardBox.firstElementChild, labelShown: level >= 2 && !!riskLabel });
   } else if (cardBox) {
     renderPermDetail(cardBox, detailInfo, t, { labelShown: level >= 2 && !!riskLabel });
@@ -4603,7 +4723,7 @@ export function clearAttachmentStripAnimated(target) {
   animateStripClear(attPreview, () => {
     if (attPreview.dataset.attClearing !== '1') return; // 动画窗内来了新渲染 ⇒ 本轮清空作废
     delete attPreview.dataset.attClearing;
-    attPreview.innerHTML = '';
+    setHtmlTree(attPreview, '');
   });
 }
 
@@ -4650,6 +4770,19 @@ function syncDraftAfterAttachmentRemoval(attachments, att, target) {
       if (byMsg >= 0) v.pendingAttachments.splice(byMsg, 1);
     }
   }
+  syncDraftAfterStripChange(target, attachments);
+}
+
+/** 条带数据变更后的草稿落盘（**唯一**实现：直接附件移除与引用携带附件移除共用，
+ *  禁第二条落盘链 —— 两条路径改的都是「待发送载荷」这一份数据）。
+ *  @param {{attPreviewEl?:HTMLElement, attachments?:Array}} [target]
+ *  @param {Array} [attachments] 非主条带时调用方持有的载荷（须与视图同一份） */
+function syncDraftAfterStripChange(target, attachments) {
+  const v = activeView;
+  if (!v) return;
+  const isPrimaryStrip = !target || !target.attPreviewEl || target.attPreviewEl === v.dom?.attPreview;
+  if (!isPrimaryStrip && attachments && attachments !== v.pendingAttachments) return;
+  if (!isPrimaryStrip && !attachments && target && target.attachments && target.attachments !== v.pendingAttachments) return;
   const sid = v.sessionId || state.activeSessionId;
   if (!sid) return;
   if (typeof v.saveDraft === 'function') v.saveDraft(sid);
@@ -4670,6 +4803,18 @@ function removeAttachmentFromStrip(attachments, att, idx, target) {
   syncDraftAfterAttachmentRemoval(attachments, att, target);
 }
 
+/** 引用携带附件的单件移除（composer-quote-attachment-unify 批，作者令 2026-12-12）。
+ *
+ *  语义边界（规格第 4 条逐字：「移除整条引用联动清理其归属附件，单独移除某个附件仅删
+ *  该附件」）：本函数**只**动这一个 ref 的 `content.attachments` 里被点的那一件 ——
+ *  引用牌本身、别的引用牌、直接附件、上传队列一律不碰。归属关系因此始终成立：
+ *  该 ref 还在 ⇒ 组里剩几件就是几件；该 ref 被移除 ⇒ 组随 ref 一起消失。 */
+function removeQuotedAttachmentFromStrip(ref, qatt, qidx, target) {
+  if (!removeQuoteAttachment(ref, qatt, qidx)) return;
+  renderAttachmentPreview(target);
+  syncDraftAfterStripChange(target);
+}
+
 function renderAttachmentPreviewInner(target) {
   const attPreview = (target && target.attPreviewEl) || activeView.dom.attPreview;
   const attachments = (target && target.attachments) || activeView.pendingAttachments;
@@ -4680,13 +4825,18 @@ function renderAttachmentPreviewInner(target) {
   // 重建（pending done 靠 dataset 闸自灭）。常规路径零动画、瞬时重建。
   if (attPreview.dataset.attClearing === '1' && attachments.length === 0) return;
   if (attPreview.dataset.attClearing) delete attPreview.dataset.attClearing;
-  attPreview.innerHTML = '';
+  setHtmlTree(attPreview, '');
   // 多选引用批（2026-11-22 作者令「多选的就自动缩小为小图标」）：引用牌**条数**决定
   // 形态 —— 1 条 = 现状整卡预览（逐字节不变）；≥2 条 = 每枚缩成图标 chip（类型图标 +
   // 选择顺序号 + 定长短名 + ✕），选择顺序 = 数组顺序（= 发送时 refs 顺序）。
   // 顺序号在这里现算（不落数据面：移除中间一条后幸存者按新序重排，牌面与现实一致）。
   const quoteRefs = attachments.filter(a => a && a.type === 'ref' && a.refType === 'chat-message');
   const compactQuotes = quoteRefs.length >= 2;
+  // 两行装配点（作者验收打回 2026-12-12 返修：「第一行独占整行只放引用胶囊；第二行
+  // 所有附件（引用携带组 + 直接附件）排在同一水平行内」）。行结构唯一产出处 =
+  // js/input/quoteAttachmentGroup.js composerStrip；本文件不再自拼第二套。
+  const strip = composerStrip(attPreview);
+  strip.reset();
   attachments.forEach((att, idx) => {
     // ── 全局引用（#303 v1.1）：type='ref'（新统一模型）与旧 type='taskRef'
     // 都走 renderRefBlock —— 输入框引用块定高/截断/可展开（A1-A6）。旧 taskRef
@@ -4702,21 +4852,25 @@ function renderAttachmentPreviewInner(target) {
       // refType 逐字走原整卡面（零回归）。
       const isQuoteRef = att.type === 'ref' && att.refType === 'chat-message';
       const quoteOrder = isQuoteRef ? quoteRefs.indexOf(att) + 1 : 0;
-      const card = renderRefBlock(ref,
-        isQuoteRef
-          ? {
-            mode: 'input', closeStyle: 'disc',
-            compact: compactQuotes,
-            order: quoteOrder,
-            // 点牌回看原消息：与气泡引用块点击同一条定位/高亮实现（msgQuote 单点）。
-            // 目标不在页内（跨刷新/被裁剪）⇒ 返回 false ⇒ 牌面就地展开快照摘要。
-            onOpen: (r) => revealQuoteTarget(
-              r?.source?.messageId, r?.content ? r.content.itemIndex : undefined,
-            ),
-          }
-          : { mode: 'input' },
-        remove);
-      attPreview.appendChild(card);
+      // composer-quote-attachment-unify 批（作者令 2026-12-12）：消息引用的落面 =
+      // 「胶囊（上）+ 其归属附件独立成组（下）」**单一实现**
+      // （js/input/quoteAttachmentGroup.js；消息窗三面 composer 走同一个），
+      // 本文件不再自拼第二套结构。
+      if (isMessageQuoteRef(att)) {
+        strip.addQuote(att, {
+          compact: compactQuotes,
+          order: quoteOrder,
+          // 点牌回看原消息：与气泡引用块点击同一条定位/高亮实现（msgQuote 单点）。
+          // 目标不在页内（跨刷新/被裁剪）⇒ 返回 false ⇒ 牌面就地展开快照摘要。
+          onOpen: (r) => revealQuoteTarget(
+            r?.source?.messageId, r?.content ? r.content.itemIndex : undefined,
+          ),
+          onRemoveQuote: remove,
+          onRemoveAttachment: (qatt, qidx) => removeQuotedAttachmentFromStrip(att, qatt, qidx, target),
+        });
+      } else {
+        strip.quotesRow.appendChild(renderRefBlock(ref, { mode: 'input' }, remove));
+      }
     } else if (att.type === 'image' && att.preview && typeof att.preview === 'string' && (att.preview.startsWith('data:') || att.preview.startsWith('blob:'))) {
       // ✕ 圆盘 = attachmentFace 单源（几何对称 SVG ✕；修正②语义同前）。
       const rm = attachmentRemoveButton(() => {
@@ -4725,63 +4879,34 @@ function renderAttachmentPreviewInner(target) {
       });
       // 面本体 = 单源组件（图片档 ⇒ .att-thumb 真缩略帧 + ✕；卡区同函数同面）。
       const wrap = renderAttachmentFace(
-        { name: String(att.name || ''), src: att.preview, mime: att.mimeType || 'image/jpeg' },
-        { rm },
+        { name: String(att.name || ''), src: att.preview, mime: att.mimeType || 'image/jpeg', path: att.path || '' },
+        { rm, iconOnly: true },
       );
       decorateUploadState(wrap, att, idx);
-      attPreview.appendChild(wrap);
+      strip.addDirect(wrap);
     } else {
       const nameText = String(att.name || '');
       const rm = attachmentRemoveButton(() => {
         if (typeof att.abortUpload === 'function') att.abortUpload();
         removeAttachmentFromStrip(attachments, att, idx, target);
       });
-      const wrap = renderAttachmentFace({ name: nameText }, { rm });
+      // 视频附件：面仍是类型图标档，但把字节源/路径交给单源默认激活（点开走统一
+      // 视频播放路径）；普通文件仍不传媒体字段 ⇒ 面上行为逐字不变。
+      const wrap = renderAttachmentFace(
+        { name: nameText, mime: att.mimeType || '', path: att.path || '', src: att.preview || '' },
+        { rm, iconOnly: true },
+      );
       decorateUploadState(wrap, att, idx);
-      attPreview.appendChild(wrap);
+      strip.addDirect(wrap);
     }
   });
   renderUploadSummaryEl(attPreview, attachments);
 }
 
-const ATT_RING_CIRCUMFERENCE = 2 * Math.PI * 13;
-
-function buildProgressRing(pct) {
-  const ring = document.createElement('span');
-  ring.className = 'att-progress-ring';
-  ring.setAttribute('role', 'progressbar');
-  ring.setAttribute('aria-valuemin', '0');
-  ring.setAttribute('aria-valuemax', '100');
-  ring.setAttribute('aria-valuenow', String(pct));
-
-  const svgNs = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(svgNs, 'svg');
-  svg.setAttribute('class', 'att-progress-svg');
-  svg.setAttribute('viewBox', '0 0 32 32');
-  svg.setAttribute('aria-hidden', 'true');
-
-  const track = document.createElementNS(svgNs, 'circle');
-  track.setAttribute('class', 'att-progress-track');
-  track.setAttribute('cx', '16');
-  track.setAttribute('cy', '16');
-  track.setAttribute('r', '13');
-
-  const arc = document.createElementNS(svgNs, 'circle');
-  arc.setAttribute('class', 'att-progress-arc');
-  arc.setAttribute('cx', '16');
-  arc.setAttribute('cy', '16');
-  arc.setAttribute('r', '13');
-  arc.style.strokeDasharray = `${ATT_RING_CIRCUMFERENCE.toFixed(2)}`;
-  arc.style.strokeDashoffset = `${(ATT_RING_CIRCUMFERENCE * (1 - pct / 100)).toFixed(2)}`;
-
-  svg.append(track, arc);
-
-  const pctEl = document.createElement('span');
-  pctEl.className = 'att-progress-pct';
-  pctEl.textContent = `${pct}%`;
-
-  ring.append(svg, pctEl);
-  return ring;
+/** 上传阶段：`finalizing` = 字节已全部发出，等待服务端确认/落盘/提交。
+ *  该阶段必须在环上明确显示「确认中」，不得把 99% 当作无期限终态。 */
+function isUploadFinalizing(att) {
+  return !!(att && att.uploadPhase === 'finalizing');
 }
 
 function decorateUploadState(wrap, att, idx) {
@@ -4789,8 +4914,12 @@ function decorateUploadState(wrap, att, idx) {
   wrap.dataset.attIdx = String(idx);
   if (att.uploadState === 'uploading') {
     wrap.classList.add('att-uploading');
-    const pct = Math.min(99, Math.max(0, Math.round((att.uploadProgress || 0) * 100)));
-    const ring = buildProgressRing(pct);
+    const finalizing = isUploadFinalizing(att);
+    wrap.dataset.uploadPhase = finalizing ? 'finalizing' : 'uploading';
+    const pct = finalizing ? 99 : Math.min(99, Math.max(0, Math.round((att.uploadProgress || 0) * 100)));
+    const ring = attachmentProgressRing(pct, { finalizing, finalizingLabel: t('messages.attachFinalizing') });
+    ring.dataset.uploadPhase = wrap.dataset.uploadPhase;
+    if (finalizing && att.name) wrap.title = `${att.name}: ${t('messages.attachFinalizing')}`;
     if (wrap.classList.contains('att-file')) {
       wrap.prepend(ring);
     } else {
@@ -4798,7 +4927,10 @@ function decorateUploadState(wrap, att, idx) {
     }
   } else if (att.uploadState === 'error') {
     wrap.classList.add('att-upload-error');
-    if (att.uploadError) wrap.title = `${att.name || ''}: ${att.uploadError}`;
+    if (att.uploadError) {
+      wrap.title = `${att.name || ''}: ${att.uploadError}`;
+      wrap.dataset.uploadError = String(att.uploadError);
+    }
     if (typeof att.retryUpload === 'function') {
       const retry = document.createElement('button');
       retry.type = 'button';
@@ -4832,10 +4964,11 @@ function renderUploadSummaryEl(attPreview, attachments) {
 
   const label = document.createElement('span');
   label.className = 'att-upload-summary-text';
+  const firstError = failed[0] && failed[0].uploadError ? `：${failed[0].uploadError}` : '';
   if (uploading.length === 0) {
-    label.textContent = `${failed.length} 个文件上传失败`;
+    label.textContent = `${failed.length} 个文件上传失败${firstError}`;
   } else {
-    label.textContent = `上传中 (${files.length - uploading.length - failed.length}/${files.length} · ${totalPct}% · ${failed.length} 失败)`;
+    label.textContent = `上传中 (${files.length - uploading.length - failed.length}/${files.length} · ${totalPct}% · ${failed.length} 失败${firstError})`;
   }
   summary.appendChild(label);
 
@@ -4860,84 +4993,13 @@ export function updateAttachmentProgressUI(target) {
     if (!att || att.uploadState !== 'uploading') return;
     const chip = attPreview.querySelector(`[data-att-idx="${idx}"]`);
     if (!chip) return;
-    const pct = Math.min(99, Math.max(0, Math.round((att.uploadProgress || 0) * 100)));
-    const ring = chip.querySelector('.att-progress-ring');
-    if (ring) ring.setAttribute('aria-valuenow', String(pct));
-    const arc = chip.querySelector('.att-progress-arc');
-    if (arc) arc.style.strokeDashoffset = `${(ATT_RING_CIRCUMFERENCE * (1 - pct / 100)).toFixed(2)}`;
-    const pctEl = chip.querySelector('.att-progress-pct');
-    if (pctEl) pctEl.textContent = `${pct}%`;
+    const finalizing = isUploadFinalizing(att);
+    chip.dataset.uploadPhase = finalizing ? 'finalizing' : 'uploading';
+    const pct = att.uploadProgress || 0;
+    updateAttachmentProgressRing(chip.querySelector('.att-progress-ring'), pct, { finalizing, finalizingLabel: t('messages.attachFinalizing') });
+    if (finalizing && att.name) chip.title = `${att.name}: ${t('messages.attachFinalizing')}`;
   });
   renderUploadSummaryEl(attPreview, attachments);
-}
-
-// ---------- /ask bubble rendering ----------
-
-export function appendAskAnswer(delta) {
-  const view = activeView;
-  const chat = view.dom.chat;
-  view.stream.askAnswerText += delta;
-  if (!view.stream.currentAskBubble) {
-    const row = document.createElement('div');
-    row.className = 'row ai';
-    view.stream.currentAskBubble = document.createElement('div');
-    view.stream.currentAskBubble.className = mainBubbleClass('ai');
-    const label = document.createElement('div');
-    label.className = 'ask-label';
-    label.textContent = t('chat.askLabel');
-    const content = document.createElement('div');
-    view.stream.currentAskBubble.appendChild(label);
-    view.stream.currentAskBubble.appendChild(content);
-    row.appendChild(view.stream.currentAskBubble);
-    appendChatRow(chat, row);
-  }
-  // rAF-throttled render (same scheduler as appendAiText)
-  const bubble = view.stream.currentAskBubble;
-  bubble._nfText = view.stream.askAnswerText || '';
-  scheduleStreamRender(view, 'ask',
-    { view, bubble, chat },
-    (target) => {
-      if (!target.bubble.isConnected) return;
-      const contentEl = target.bubble.querySelector('div:not(.ask-label)');
-      if (contentEl) {
-        contentEl.innerHTML = renderMarkdownWithMath(target.bubble._nfText || '', true, { cache: false, stream: true }) + '<span class="cursor"></span>';
-      }
-      rafScrollChat(target);
-    });
-}
-
-export function finishAskAnswer(durationMs, model) {
-  cancelStreamRender(activeView, 'ask');
-  if (activeView.stream.currentAskBubble) {
-    const contentEl = activeView.stream.currentAskBubble.querySelector('div:not(.ask-label)');
-    if (contentEl) {
-      contentEl.innerHTML = renderMarkdownWithMath(activeView.stream.askAnswerText || '');
-    }
-    if (durationMs != null && durationMs > 0) {
-      const seed = activeView.dom.chat.querySelectorAll('.duration-badge').length;
-      // v1.2 footer ruling: time + copy only (metadata lives in the summary row)
-      renderDurationBadge(activeView.stream.currentAskBubble, durationMs, model, seed, Date.now(), activeView.stream.askAnswerText);
-    } else {
-      // v1.2 unified footer (2026-09-06 补齐批): no-duration ask answers
-      // still get time + copy (mirrors finishAi's no-duration fallback).
-      const askRow = activeView.stream.currentAskBubble.closest('.row');
-      if (askRow) askRow.appendChild(createMsgFooterBadge(Date.now(), activeView.stream.askAnswerText));
-    }
-    activeView.stream.currentAskBubble = null;
-    activeView.stream.askAnswerText = '';
-  }
-}
-
-export function renderAskError(msg) {
-  cancelStreamRender(activeView, 'ask');
-  // Clean up any in-progress ask bubble
-  if (activeView.stream.currentAskBubble) {
-    const row = activeView.stream.currentAskBubble.closest('.row');
-    if (row) row.remove();
-    activeView.stream.currentAskBubble = null;
-    activeView.stream.askAnswerText = '';
-  }
-  renderError(msg || t('chat.askFailed'));
 }
 
 // ---------- Thinking bubble rendering ----------
@@ -4989,12 +5051,12 @@ function imgKeepFor(bubble) {
  *  - 首次出现的图才真正拿到 src 去加载，失败时挂 `.nf-img-failed`（稳定失败占位，
  *    CSS 在 chat.css）——**不重试**（🔴 禁无限重试）。
  *
- * 修法 1（渲染路径优化，2026-09-30）：流式帧**不再**对整段累积文本做全量
- * `renderMarkdownWithMath` —— 那是 O(n²) 自旋（诊断 chain-fe-perf：rAF 回调内整段
- * 重解析，单帧成本随 streak 变长而超过帧预算 ⇒ 100% 单核）。改为**只重画变化尾段**：
- * 文本按「安全块边界」切成**已闭合块**与**未闭合尾块**，已闭合块的 HTML 逐块缓存、
- * 每帧复用，只有尾块重解析。安全边界判定见 streamSplitPoint（保守 —— 拿不准就不用，
- * 退回全量路径），因此结果与全量路径**逐字节等价**（判据 1/2 的 oracle）。
+ * 修法 1（渲染路径优化，2026-09-30）→ P0 块级冻结（#5183）：流式帧**不再**对整段
+ * 累积文本做全量 `renderMarkdownWithMath` —— 那是 O(n²) 自旋（诊断 chain-fe-perf）。
+ * 改为**块级冻结**：顶层块按 Markdown 语义切分（chat/streamBlocks.js：空行边界，
+ * 围栏/数学块/HTML 块/宽松列表/引用/缩进代码内部空行不切），已闭合块 HTML 逐块缓存，
+ * 每帧只重解析尾部 STREAM_TAIL_BLOCKS(=2) 个顶层块（含未闭合围栏，整块留在尾段）。
+ * 定稿帧走全量渲染校正（保证最终 DOM 与一次性全量渲染逐字节等价）。
  *
  * @param {HTMLElement} contentEl 流式渲染目标（.thinking-content）
  * @param {string} text 累积文本
@@ -5017,7 +5079,7 @@ function renderStreamMarkdown(contentEl, text, parseVoice, keep, useCache, mark)
   });
   const plan = streamRenderPlan(contentEl, text, parseVoice, useCache === true, mark);
   if (plan.mode === 'full') {
-    contentEl.innerHTML = plan.html.replace(/<img\b([^>]*?)\ssrc=/g, '<img$1 data-nf-keep-src=');
+    setHtmlTree(contentEl, plan.html.replace(/<img\b([^>]*?)\ssrc=/g, '<img$1 data-nf-keep-src='));
     adoptFreshImgs(contentEl, keep);
     return;
   }
@@ -5029,7 +5091,7 @@ function renderStreamMarkdown(contentEl, text, parseVoice, keep, useCache, mark)
   const old = Array.prototype.slice.call(contentEl.childNodes, st.tailIndex);
   if (plan.append.length) {
     const tpl = document.createElement('div');
-    tpl.innerHTML = plan.append.join('').replace(/<img\b([^>]*?)\ssrc=/g, '<img$1 data-nf-keep-src=');
+    setHtmlTree(tpl, plan.append.join('').replace(/<img\b([^>]*?)\ssrc=/g, '<img$1 data-nf-keep-src='));
     const frag = document.createDocumentFragment();
     let added = 0;
     while (tpl.firstChild) { frag.appendChild(tpl.firstChild); added++; }
@@ -5045,7 +5107,7 @@ function renderStreamMarkdown(contentEl, text, parseVoice, keep, useCache, mark)
   // at most once for the tail — the same repair cost as the previous assignment,
   // minus the rebuild of every already-closed block above it.
   const holder = document.createElement('div');
-  holder.innerHTML = plan.tail.replace(/<img\b([^>]*?)\ssrc=/g, '<img$1 data-nf-keep-src=');
+  setHtmlTree(holder, plan.tail.replace(/<img\b([^>]*?)\ssrc=/g, '<img$1 data-nf-keep-src='));
   for (let n = holder.firstChild; n; n = holder.firstChild) contentEl.appendChild(n);
   adoptFreshImgs(contentEl, keep);
 }
@@ -5075,165 +5137,173 @@ function adoptFreshImgs(root, keep) {
   });
 }
 
-// ── 修法 1：增量流式渲染状态 ──────────────────────────────────────────
-// 每个流式容器一份状态：已闭合块（文本长度 + 其 HTML）与已渲染前缀长度。键为容器
-// 元素（WeakMap ⇒ 随气泡回收，无跨气泡 / 跨会话泄漏）。
+// ── 修法 1（P0 块级冻结，#5183）：增量流式渲染状态 ──────────────────────
+// 每个流式容器一份状态：已冻结的顶层块（源偏移 + HTML）、冻结前缀结束偏移
+// `frozenEnd`、已写入 DOM 的冻结块数 `rendered`、DOM 里属于冻结块的前缀节点数
+// `tailIndex`，以及缓存失效用的源前缀 `prevText` / 渲染环境指纹 `env` / 段标识
+// `seg`。键为容器元素（WeakMap ⇒ 随气泡回收，无跨气泡 / 跨会话泄漏）。
+//
+// 块界线的唯一来源 = chat/streamBlocks.js 的 splitStreamBlocks（Markdown 块语义
+// 保守切分：围栏/数学块/HTML 块/宽松列表/引用/缩进代码跨空行不切）。每帧只切
+// 未冻结的后缀，保留尾部 STREAM_TAIL_BLOCKS(=2) 个顶层块在尾段重解析；其余全部
+// 冻结并只渲染一次。最终帧（finish* 的 full 腿）走一次性全量渲染校正，保证与
+// 「整段一次渲染」逐字节等价（跨块引用式链接/脚注在流式期按字面显示、定稿帧自愈）。
+/**
+ * @typedef {{ start: number, end: number, html: string }} FrozenBlock
+ * @typedef {{
+ *   blocks: FrozenBlock[], frozenEnd: number, rendered: number, tailIndex: number,
+ *   prevText: string, env: string, seg: string
+ * }} StreamState
+ * @typedef {{
+ *   frames: number, finalFrames: number, resets: number, frozenBlocks: number,
+ *   tailChars: number, parseCalls: number, parsedChars: number,
+ *   maxParseCallsPerFrame: number, maxParsedCharsPerFrame: number
+ * }} StreamBlockStats
+ */
+/** @type {WeakMap<HTMLElement, StreamState>} */
 const _streamMdState = new WeakMap();
 
-// 链接引用定义是**文档级**的：[a]: /x 出现在前面而 [y][a] 出现在后面时，前缀/尾块
-// 分开解析会得到与整段解析不同的结果。检测到任一引用定义 ⇒ 本段文本退回全量路径。
-const RE_REF_DEF = /^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*\S/m;
-// 行首「块级构造」判据：列表项 / 引用 / 围栏 / 表格行 / 缩进代码。安全边界两侧都不
-// 得是这些（宽松列表、跨空行引用会在空行处继续，分开解析会改变结构）。
-const RE_BLOCK_OPEN = /^[ \t]*(?:[-*+][ \t]|\d+[.)][ \t]|>|```|~~~|\||(?:[ \t]{4,}\S))/;
-
-/** Last non-blank line of `s` (trimmed), or '' when there is none. */
-function lastNonBlankLine(s) {
-  const lines = s.split('\n');
-  for (let i = lines.length - 1; i >= 0; i--) if (lines[i].trim() !== '') return lines[i];
-  return '';
-}
-
-/** First non-blank line of `s` (trimmed), or '' when there is none. */
-function firstNonBlankLine(s) {
-  for (const line of s.split('\n')) if (line.trim() !== '') return line;
-  return '';
-}
-
-/** True when `s`'s math delimiters are balanced (no dangle across a split). */
-function mathBalanced(s) {
-  const noCode = s.split(/(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`+[^`\n]*?`+)/g)
-    .map((seg, i) => (i % 2 === 1 ? '' : seg)).join('');
-  if (noCode.includes('$$')) return false;
-  if ((noCode.match(/\\\(/g) || []).length !== (noCode.match(/\\\)/g) || []).length) return false;
-  if ((noCode.match(/\\\[/g) || []).length !== (noCode.match(/\\\]/g) || []).length) return false;
-  if ((noCode.match(/(^|[^\\$])\$/g) || []).length % 2 !== 0) return false;
-  return true;
-}
-
-/** True when `s` has no unclosed `<report>` tag outside code blocks. */
-function reportBalanced(s) {
-  if (s.indexOf('<report>') === -1 && s.indexOf('</report>') === -1) return true;
-  const noCode = s.split(/(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`+[^`\n]*?`+)/g)
-    .map((seg, i) => (i % 2 === 1 ? '' : seg)).join('');
-  let open = false;
-  const re = /<\/?report>/g;
-  let m;
-  while ((m = re.exec(noCode)) !== null) {
-    if (m[0] === '<report>') {
-      if (open) return false;
-      open = true;
-    } else {
-      if (!open) return false;
-      open = false;
-    }
-  }
-  return !open;
-}
+/** @type {StreamBlockStats|null} */
+let _streamBlockStats = null;
 
 /**
- * Offset just past the LAST blank-line boundary in `text` that is provably safe
- * to split at, or -1 when none qualifies. Conservative by design: any ambiguity
- * (list/quote/fence/table/code adjacency, unclosed math, reference definitions)
- * disqualifies the boundary, and a disqualified split means the caller falls
- * back to the full-render path — never a guess.
+ * Enable/reset block-freeze diagnostics (spec/bench hook; zero cost when off).
+ * Counts how much source each stream frame actually sends through the markdown
+ * parser, plus how many top-level blocks are frozen for reuse.
+ * @returns {StreamBlockStats}
  */
-function streamSplitPoint(text) {
-  if (text.length < 2) return -1;
-  if (RE_REF_DEF.test(text)) return -1;      // document-level refs ⇒ never split
-  let best = -1;
-  let idx = 0;
-  while (true) {
-    const b = text.indexOf('\n\n', idx);
-    if (b < 0) break;
-    const p = b + 2;
-    const before = text.slice(0, p);
-    const after = firstNonBlankLine(text.slice(p));
-    const prev = lastNonBlankLine(text.slice(0, p));
-    if (
-      after !== '' &&
-      !RE_BLOCK_OPEN.test(after) &&
-      !RE_BLOCK_OPEN.test(prev) &&
-      mathBalanced(before) &&
-      reportBalanced(before) &&
-      !hasOpenFence(before)
-    ) {
-      best = p;
-    }
-    idx = p;
-  }
-  return best;
+export function enableStreamBlockStats() {
+  _streamBlockStats = {
+    frames: 0, finalFrames: 0, resets: 0, frozenBlocks: 0, tailChars: 0,
+    parseCalls: 0, parsedChars: 0, maxParseCallsPerFrame: 0, maxParsedCharsPerFrame: 0,
+  };
+  return _streamBlockStats;
 }
 
-/** True when `s` contains an odd number of fence-opening lines (unclosed fence). */
-function hasOpenFence(s) {
-  let n = 0;
-  for (const line of s.split('\n')) if (/^\s{0,3}(?:```|~~~)/.test(line)) n++;
-  return n % 2 === 1;
+/** Stop block-freeze diagnostics and return the accumulated counters. */
+export function disableStreamBlockStats() {
+  const s = _streamBlockStats;
+  _streamBlockStats = null;
+  return s;
 }
 
 /**
- * Plan for one stream frame. Same decision tree as before, but expressed as a
- * *write plan* so the caller can touch only the DOM that actually changed:
+ * Plan for one stream frame, expressed as a *write plan* so the caller touches
+ * only the DOM that actually changed:
  *   { mode: 'full', html }                       — replace the whole subtree
- *   { mode: 'incr', append: [html…], tail, st }  — append new closed chunks,
- *                                                  re-render only the open tail
+ *   { mode: 'incr', append: [html…], tail, st }  — append newly frozen block HTML,
+ *                                                  re-render only the tail
  *
- * Why the DOM has to be incremental too (2026-10-01, 判据 3): the old path
- * assigned `contentEl.innerHTML` every frame, which destroys and rebuilds the
- * whole subtree — Layout + RecalcStyle dominated the frame cost (measured
- * 21.4 s / 7.3 s of 57 s CPU over a 426-frame stream) and did NOT shrink when
- * only the parse was cached. Chunk HTML is therefore appended ONCE and never
+ * P0 block-level freeze (#5183): the accumulated source is split into top-level
+ * Markdown blocks (splitStreamBlocks). Every closed block except the trailing
+ * STREAM_TAIL_BLOCKS blocks is rendered ONCE and cached in `st.blocks`; each
+ * frame re-parses only the tail slice (last 2 blocks, including any unclosed
+ * fence / list / table / math / uicard / mermaid block). The split is
+ * append-only: `frozenEnd` only advances, so the per-frame work is bounded by
+ * the tail size instead of the whole reply length.
+ *
+ * Why the DOM has to be incremental too (2026-10-01, 判据 3): assigning
+ * `contentEl.innerHTML` every frame destroyed and rebuilt the whole subtree —
+ * Layout + RecalcStyle dominated the frame cost and did NOT shrink when only
+ * the parse was cached. Frozen block HTML is therefore appended ONCE and never
  * rewritten; only the tail's nodes are swapped (they start at `st.tailIndex`).
- * The resulting innerHTML is byte-identical to the concatenation the previous
- * implementation produced, so 判据 1/2 equivalence is preserved.
+ *
+ * Cache invalidation (all three drop the cache and rebuild from offset 0):
+ *   - segment mark (B2): a new (round, block) identity that does not continue
+ *     the cached segment;
+ *   - source prefix: `text` is no longer an append-only extension of
+ *     `prevText` (shrink / rewrite / message switch);
+ *   - render environment: locale, loaded marked/katex, mention/todo list
+ *     generation, safe/stream/images flags (`markdownRenderEnvKey`), so a
+ *     mid-stream locale switch can never serve stale frozen HTML.
+ * The final frame (`final=true`) deletes the cache and does one full render
+ * with the LRU cache on, self-healing document-level constructs (reference
+ * links / footnotes) across freeze boundaries.
+ *
  * @param {HTMLElement} contentEl
  * @param {string} text
  * @param {boolean} parseVoice
  * @param {boolean} final
  * @param {{round:number,block:number}|null} [mark] B2 frame identity (see
- *   renderStreamMarkdown). When it is present and does NOT continue the identity
- *   the cache was built under, the segment is provably new ⇒ the closed-chunk
- *   cache is dropped. That makes the reset DETERMINISTIC: B1 could only infer a
- *   new segment from `text` shrinking (`split < st.closedLen`), so a new segment
- *   whose text happens to be longer than the previous one's closed prefix kept a
- *   stale chunk cache. An absent/equal-or-advancing mark leaves B1's behavior
- *   byte-for-byte unchanged (the conservative fallback path is untouched).
+ *   renderStreamMarkdown). When present and NOT continuing the identity the
+ *   cache was built under, the segment is new ⇒ the frozen-block cache is
+ *   dropped deterministically.
+ * @returns {{ mode: 'full', html: string } | { mode: 'incr', append: string[], tail: string, st: StreamState }}
  */
 function streamRenderPlan(contentEl, text, parseVoice, final, mark) {
+  const stats = _streamBlockStats;
   if (final) {
+    if (stats) stats.finalFrames += 1;
     _streamMdState.delete(contentEl);
     return { mode: 'full', html: renderMarkdownWithMath(text, parseVoice, { cache: true }) };
   }
   let st = _streamMdState.get(contentEl);
-  if (!st) { st = { chunks: [], closedLen: 0, rendered: 0, tailIndex: 0, seg: '' }; _streamMdState.set(contentEl, st); }
-  const reset = () => { st.chunks.length = 0; st.closedLen = 0; st.rendered = 0; st.tailIndex = 0; };
-  // B2: `sameSegment` says whether this frame continues the segment the cache was
-  // built under — same round AND a strictly larger block. Anything else (round
-  // moved on, block did not advance, or either side carries no identity) means
-  // the cached closed chunks belong to a DIFFERENT segment and must be dropped.
-  // B1 could only infer this from `text` shrinking, so a new segment whose text
-  // is longer than the old closed prefix (e.g. a second thinking block reusing
-  // the container) silently kept stale chunks; the mark closes that gap.
+  if (!st) {
+    st = { blocks: [], frozenEnd: 0, rendered: 0, tailIndex: 0, prevText: '', env: '', seg: '' };
+    _streamMdState.set(contentEl, st);
+  }
+  const reset = () => {
+    st.blocks.length = 0;
+    st.frozenEnd = 0;
+    st.rendered = 0;
+    st.tailIndex = 0;
+  };
   const seg = segKey(mark);
-  if (seg && st.seg && !sameSegment(st.seg, seg)) reset();
-  const split = streamSplitPoint(text);
-  if (split <= 0) {
-    // Not safely splittable — drop the cache and do the honest full render.
+  const env = markdownRenderEnvKey(parseVoice, { stream: true });
+  let didReset = false;
+  if (
+    (st.env && st.env !== env) ||
+    (st.prevText && !text.startsWith(st.prevText)) ||
+    (seg && st.seg && !sameSegment(st.seg, seg))
+  ) {
     reset();
-    st.seg = seg;
-    return { mode: 'full', html: renderMarkdownWithMath(text, parseVoice, { cache: false, stream: true }) };
+    didReset = true;
   }
-  if (split < st.closedLen) reset();  // text shrank ⇒ new message
   st.seg = seg;
-  if (split > st.closedLen) {
-    st.chunks.push({ len: split, html: renderMarkdownWithMath(text.slice(st.closedLen, split), parseVoice, { cache: false, stream: true }) });
-    st.closedLen = split;
+  st.env = env;
+  st.prevText = text;
+
+  let calls = 0;
+  let chars = 0;
+  /** @param {string} slice @returns {string} */
+  const renderSlice = (slice) => {
+    calls += 1;
+    chars += slice.length;
+    return renderMarkdownWithMath(slice, parseVoice, { cache: false, stream: true });
+  };
+
+  if (text) {
+    // Only the unfrozen suffix is tokenized each frame; the last 2 top-level
+    // blocks stay in the tail, everything before them freezes permanently.
+    const blocks = splitStreamBlocks(text, st.frozenEnd);
+    const freezeCount = Math.max(0, blocks.length - STREAM_TAIL_BLOCKS);
+    for (let i = 0; i < freezeCount; i++) {
+      const b = blocks[i];
+      if (b.open) break; // an unclosed construct is never frozen
+      const html = renderSlice(text.slice(b.start, b.end));
+      st.blocks.push({ start: b.start, end: b.end, html });
+      st.frozenEnd = b.end;
+    }
   }
+
+  /** @type {string[]} */
   const append = [];
-  for (let i = st.rendered; i < st.chunks.length; i++) append.push(st.chunks[i].html);
-  st.rendered = st.chunks.length;
-  return { mode: 'incr', append, tail: renderMarkdownWithMath(text.slice(split), parseVoice, { cache: false, stream: true }), st };
+  for (let i = st.rendered; i < st.blocks.length; i++) append.push(st.blocks[i].html);
+  st.rendered = st.blocks.length;
+  const tailSlice = text.slice(st.frozenEnd);
+  const tail = tailSlice ? renderSlice(tailSlice) : '';
+
+  if (stats) {
+    stats.frames += 1;
+    if (didReset) stats.resets += 1;
+    stats.frozenBlocks = st.blocks.length;
+    stats.tailChars = tailSlice.length;
+    stats.parseCalls += calls;
+    stats.parsedChars += chars;
+    if (calls > stats.maxParseCallsPerFrame) stats.maxParseCallsPerFrame = calls;
+    if (chars > stats.maxParsedCharsPerFrame) stats.maxParsedCharsPerFrame = chars;
+  }
+  return { mode: 'incr', append, tail, st };
 }
 
 // ── §③ 思考窗硬上限（stream-919-unify 批 · 作者 2026-10-07 10:10 澄清令）──────
@@ -5543,8 +5613,7 @@ export function renderModelUnavailable(msg) {
   const fail = msg.failureCode ? `${c(msg.failureLabel)}（code ${c(msg.failureCode)}）` : c(msg.failureLabel);
   host.dataset.cardType = 'modelUnavailable';
   host.dataset.cardKind = 'unified';
-  host.innerHTML =
-    `<div class="muc-head">模型不可用 · 槽 ${c(msg.slotLabel)}(${c(msg.slot)})</div>` +
+  setHtmlTree(host, `<div class="muc-head">模型不可用 · 槽 ${c(msg.slotLabel)}(${c(msg.slot)})</div>` +
     `<div class="muc-body">` +
     `<div class="muc-row">provider/model：<b>${c(msg.modelRef)}</b></div>` +
     `<div class="muc-row">失败分类：<b>${fail}</b></div>` +
@@ -5552,7 +5621,7 @@ export function renderModelUnavailable(msg) {
     (msg.test ? `<div class="muc-test">测试 LLM：${msg.test.ok ? '成功' : '失败'} · ${c(msg.test.latencyMs)}ms` +
       (msg.test.ok ? '' : ` · ${c(msg.test.failureLabel)}`) + `</div>` : '') +
     (msg.note ? `<div class="muc-note">${c(msg.note)}</div>` : '') +
-    `</div>`;
+    `</div>`);
   if (!msg.reportOnly) {
     const acts = document.createElement('div');
     acts.className = 'muc-actions';

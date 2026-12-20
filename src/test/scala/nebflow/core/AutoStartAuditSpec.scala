@@ -154,7 +154,7 @@ class AutoStartAuditSpec extends FunSuite:
   test("classify 产品任务: 登记包 = 在役包 ⇒ ok；安装目录有更新包 ⇒ info 建议重登记") {
     val dirPrefix =
       if scala.util.Properties.isWin then "C:\\Users\\admin\\AppData\\Local\\stand\\"
-      else "/Users/admin/AppData/Local/stand/"
+      else "/opt/stand/"
     val findings = AutoStartAudit.classify(
       "NebflowAutoStart",
       liveSnap,

@@ -42,7 +42,7 @@ final class NeblinkUpdateConvergence(
   selfChannel: () => String = () => nebflow.Version.channel
 ):
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.update")
+  private val logger = NebflowLogger.forName("stand.neblink.update")
 
   /** 最近一次见账（含见账时刻；staleness 可见性的取数点）。 */
   final case class SeenTarget(target: NeblinkUpdateTarget, seenAtMs: Long)
@@ -90,8 +90,9 @@ final class NeblinkUpdateConvergence(
           IO.pure(Decision("orchestrator-missing", Some("no UpdateOrchestrator wired in this instance"), now))
         case Some(orch) =>
           val channel = if target.channel == UpdateChannel.Beta.wire then UpdateChannel.Beta else UpdateChannel.Stable
-          // mode 用契约默认（WaitIdle(awaitIdleMs)）；幂等键钉 target 身份——同一
-          // target 的重复心跳自然合并为「已在途/窗口内同键」，绝不装第二次。
+          // mode 用契约默认（由 `Intent.Update` 派生，graceful-restart-resume B1）；
+          // 幂等键钉 target 身份——同一 target 的重复心跳自然合并为「已在途/窗口内同键」，
+          // 绝不装第二次。
           val req = UpdateRequest(
             source = UpdateSource.Heartbeat,
             confirm = true, // 自动档 = 准入闸通过即装；忙/在飞 ⇒ 既有 Aborted 腿

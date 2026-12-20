@@ -56,10 +56,7 @@ class ProviderChainDepthSpec extends CatsEffectSuite:
 
   /** 现读真源镜像：`model-presets.json` 的 `general` preset（三个 preset 同形）。 */
   private def generalChain: AgentModelConfig =
-    AgentModelConfig(
-      preferred = Some("kimi/kimi-k3"),
-      fallbacks = List("zhipu/GLM-5.3-Flash", "deepseek/deepseek-flash")
-    )
+    AgentModelConfig(preferred = Some("kimi/kimi-k3"))
 
   // 授权链（fallback 废除批，作者令 2026-11-06 20:36「不再支持模型fallback」）：
   // `generalChain` 里声明过的 fallbacks 两根是**死数据**——本 spec 把它们留在判床里

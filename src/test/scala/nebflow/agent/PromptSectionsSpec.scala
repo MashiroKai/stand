@@ -338,7 +338,7 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("Mounted Projects section injected for root agent with a non-empty list"):
     val ctx = PromptContext(
-      isRootAgent = true,
+      isMainBot = true,
       mountedProjectsText = "- nebflow: Scala version\n- voice-recognition-test: STT"
     )
     val blocks = buildConditionalBlocks(ctx)
@@ -348,15 +348,19 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("Mounted Projects section still injected for root agent when the list is the empty placeholder"):
     // Empty list must be explicitly presented ("当前无挂载项目"), not silently dropped.
-    val ctx = PromptContext(isRootAgent = true, mountedProjectsText = MountedProjectList.EmptyText)
+    val ctx = PromptContext(isMainBot = true, mountedProjectsText = MountedProjectList.EmptyText)
     val blocks = buildConditionalBlocks(ctx)
     assert(blocks.contains("# Mounted Projects"))
     assert(blocks.contains(MountedProjectList.EmptyText))
 
-  test("Mounted Projects section NOT injected for non-root agents (dispatcher/node sessions)"):
-    val ctx = PromptContext(isRootAgent = false, mountedProjectsText = "- nebflow: Scala version")
-    val blocks = buildConditionalBlocks(ctx)
-    assert(!blocks.contains("# Mounted Projects"), "non-root agents must not see the mounted-projects section")
+  test("Mounted Projects section NOT injected for non-root agents (dispatcher/node/temp sessions)"):
+    for ctx <- List(
+        PromptContext(isMainBot = false, mountedProjectsText = "- nebflow: Scala version"),
+        PromptContext(isMainBot = false, isTempSession = true, mountedProjectsText = "- nebflow: Scala version")
+      )
+    do
+      val blocks = buildConditionalBlocks(ctx)
+      assert(!blocks.contains("# Mounted Projects"), "non-root agents must not see the mounted-projects section")
 
   test("MountedProjectList.renderLinesWithLocation pins assigned projects before [只读] projects"):
     val entries = List(
@@ -387,7 +391,7 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("Mounted Projects section injects ReadOnlyBoundaryRule iff [只读] is present"):
     val roCtx = PromptContext(
-      isRootAgent = true,
+      isMainBot = true,
       mountedProjectsText = "- zeta-rw (local): /ws/zeta-rw\n- alpha-ro (local): /ws/alpha-ro [只读]"
     )
     val roBlocks = buildConditionalBlocks(roCtx)
@@ -395,121 +399,45 @@ class PromptSectionsSpec extends munit.FunSuite:
     assert(roBlocks.contains("严禁"))
 
     val rwOnlyCtx = PromptContext(
-      isRootAgent = true,
+      isMainBot = true,
       mountedProjectsText = "- zeta-rw (local): /ws/zeta-rw"
     )
     val rwOnlyBlocks = buildConditionalBlocks(rwOnlyCtx)
     assert(!rwOnlyBlocks.contains(MountedProjectList.ReadOnlyBoundaryRule))
 
   // ============================================================
-  // Report block discipline (output 块注入链核验批 2026-10-31):
-  // order-375 独立段，逐字承载 Defaults.OutputBlockRule，root-only。
-  // 钉因：注入链核验实证 Voice 节单 bullet 已在根上下文（builtin 代码解析 +
-  // 重启 lifecycle 重建），但根回复零包裹、模型自述「规则没进我
-  // 的上下文」——显著性不足；本段为引擎编译注入的存在性保证。
-  //
-  // report 块可见性批（作者令 2026-11-20）：`outputBlock.enabled` 总闸**整体
-  // 退役**（设计稿 proposal 逐字「retired ... rather than allowing a full-text
-  // leak」）。判据从「两态参数化」翻转为**恒注入**：段条件只剩 isRootAgent，
-  // 配置里写不写那个键都不影响组装——「关 ⇒ 全文泄漏」的回退面已不存在。
+  // retire-report-block PR B（design §5/§9）：order-375（root）/ order-374（temp）
+  // 两段 report 块纪律已随 `Defaults.OutputBlockRule` 一并删除；用户可见面一律
+  // 原文直通，组装出的提示词里不再出现任何 report 块纪律文本。
   // ============================================================
 
-  test("Report discipline section injected for root agent (order 375, verbatim OutputBlockRule)"):
+  test("root prompt carries no report discipline section (order-375 deleted)"):
     withIsolatedDataRoot {
-      val ctx = PromptContext(isRootAgent = true)
-      val blocks = buildConditionalBlocks(ctx)
-      assert(
-        blocks.contains(nebflow.shared.Defaults.OutputBlockRule),
-        "root agent systemStable must carry the report rule as its own section"
-      )
-      assert(blocks.contains("<report>...</report>"), "section body is the paired-tag rule text")
-      // 段序钉：必须排在 order-370 根路由纪律段之后、order-500 voice 段之前
-      assert(
-        blocks.indexOf("## Routing discipline (root agent)") < blocks.indexOf("── Report discipline ──"),
-        "report discipline section must follow the root routing discipline section (order 375 > 370)"
-      )
+      val blocks = buildConditionalBlocks(PromptContext(isMainBot = true))
+      assert(!blocks.contains("── Report discipline ──"), "the report discipline section is gone from root")
+      assert(!blocks.contains("<report>"), "no block teaches the retired paired tag")
     }
 
-  test("Retired kill switch: the section is injected whether or not `outputBlock.enabled` exists in config"):
-    withIsolatedDataRoot {
-      val cfg = PathUtil.configJsonReadPath(PathUtil.dataRoot)
-      os.write(cfg, """{"outputBlock":{"enabled":false}}""", createFolders = true)
-      val blocks = buildConditionalBlocks(PromptContext(isRootAgent = true))
-      assert(
-        blocks.contains(nebflow.shared.Defaults.OutputBlockRule),
-        "the retired gate key must NOT be able to suppress the section (no full-text-leak fallback face)"
-      )
-      assert(blocks.contains("── Report discipline ──"), "the section header is present regardless of config")
-    }
-
-  test("Report discipline section NOT injected for non-root agents (root scoping holds)"):
-    withIsolatedDataRoot {
-      val dispatcher = buildConditionalBlocks(PromptContext(isRootAgent = false))
-      assert(
-        !dispatcher.contains(nebflow.shared.Defaults.OutputBlockRule),
-        "dispatcher/node sessions carry no rule: they are background faces (reclaimed 2026-12-11)"
-      )
-      val nodeCtx = PromptContext(isRootAgent = false, availableTools = Set("NodeEdit"))
-      val node = buildConditionalBlocks(nodeCtx)
-      assert(
-        !node.contains(nebflow.shared.Defaults.OutputBlockRule),
-        "flow-node sessions must not receive the section"
-      )
-    }
-
-  // ============================================================
-  // 等级泄露修复批（2026-12-11，作者裁定②「temp / ask 补注入」）：
-  // report 块纪律只服务**用户可见会话**——root（order-375）之外，temp 临时会话是
-  // 用户与 agent 直接对话的第二张可见面（显示面按 sessionKind=temp 认领），此前
-  // 只有 root 被注入 ⇒ 等级不对称。order-374 与 order-375 **同源同文本**（同一
-  // Defaults.OutputBlockRule 单点），且两段条件互斥：任一会话至多命中一段。
-  // ============================================================
-
-  test("Report discipline section injected for temp sessions (order 374, verbatim OutputBlockRule)"):
+  test("temp prompt carries no report discipline section (order-374 deleted)"):
     withIsolatedDataRoot {
       val blocks = buildConditionalBlocks(PromptContext(isTempSession = true))
-      assert(
-        blocks.contains(nebflow.shared.Defaults.OutputBlockRule),
-        "temp session systemStable must carry the report rule as its own section"
-      )
-      assert(blocks.contains("── Report discipline ──"), "temp face gets the same header text (single source)")
-      // 单次注入：temp 段与 root 段互斥（condition 已排除 isRootAgent），不重复。
-      val once = blocks
-        .sliding(nebflow.shared.Defaults.OutputBlockRule.length)
-        .count(_ == nebflow.shared.Defaults.OutputBlockRule)
-      assertEquals(once, 1, "the constant appears exactly once (no duplicate injection path)")
-      // 反面：temp 面拿不到 root 专属段（路由纪律），可见等级注入不是把 root 面
-      // 整段抄给 temp ——只有 report 纪律这一段按可见性下发。
-      assert(!blocks.contains("## Routing discipline (root agent)"), "root-only routing discipline stays root-only")
+      assert(!blocks.contains("── Report discipline ──"), "the report discipline section is gone from temp")
+      assert(!blocks.contains("<report>"), "no block teaches the retired paired tag")
+      assert(!blocks.contains("## Routing discipline (bot agent)"), "main-bot routing discipline stays main-bot-only")
     }
 
-  test("temp sessions and root sessions never both receive the rule (mutually exclusive conditions)"):
-    withIsolatedDataRoot {
-      // root 会话（isRootAgent=true 且 isTempSession=false）只有 root 段。
-      val rootOnly = buildConditionalBlocks(PromptContext(isRootAgent = true))
-      assertEquals(
-        rootOnly
-          .sliding(nebflow.shared.Defaults.OutputBlockRule.length)
-          .count(_ == nebflow.shared.Defaults.OutputBlockRule),
-        1,
-        "root sessions carry the constant once"
-      )
-      // bot 会话（isBotSession 且非 temp/root）：后台/历史面不注入，行为逐字不变。
-      val bot = buildConditionalBlocks(PromptContext(isBotSession = true))
-      assertEquals(
-        bot.sliding(nebflow.shared.Defaults.OutputBlockRule.length).count(_ == nebflow.shared.Defaults.OutputBlockRule),
-        0,
-        "bot-only contexts stay byte-identical (bot injection is out of this batch's scope)"
-      )
-    }
-
-  test("joined root prompt carries the report rule once from the section, and teaches no `<output>` tag"):
+  test("joined root prompt carries no report discipline and the Voice guidance is the visualization advice"):
     withIsolatedDataRoot {
       val base = nebflow.core.entity.BuiltinAgents.entry("Nebula").map(_.systemPrompt).getOrElse("")
-      val joined = PromptSections.assembleSystemPrompt(base, buildConditionalBlocks(PromptContext(isRootAgent = true)))
-      assert(joined.contains(nebflow.shared.Defaults.OutputBlockRule), "order-375 section in the assembly")
-      assert(joined.contains("User-visible output: wrap everything"), "Voice bullet in the base prompt")
-      assert(joined.contains("<report>...</report>"), "the paired report tag is the only taught form")
+      val joined = PromptSections.assembleSystemPrompt(base, buildConditionalBlocks(PromptContext(isMainBot = true)))
+      assert(!joined.contains("── Report discipline ──"), "order-375 section is not in the assembly")
+      assert(!joined.contains("<report>...</report>"), "the retired paired tag is not taught")
+      assert(!joined.contains("<details><summary>过程</summary>"), "the process-details line is retired")
+      assert(!joined.contains("wrap everything"), "the wrap-everything Voice bullet is retired")
+      assert(
+        joined.contains("Visualization is advice, not a gate"),
+        "the visualization-advice Voice bullet replaced it"
+      )
       assert(
         !joined.contains("<output>"),
         s"the retired tag must not be taught anywhere: ${joined.linesIterator.filter(_.contains("output")).mkString("\n")}"
@@ -523,7 +451,7 @@ class PromptSectionsSpec extends munit.FunSuite:
   test("assembled root prompt teaches no `<voice>` block while voice teaching is parked"):
     withIsolatedDataRoot {
       val base = nebflow.core.entity.BuiltinAgents.entry("Nebula").map(_.systemPrompt).getOrElse("")
-      val joined = PromptSections.assembleSystemPrompt(base, buildConditionalBlocks(PromptContext(isRootAgent = true)))
+      val joined = PromptSections.assembleSystemPrompt(base, buildConditionalBlocks(PromptContext(isMainBot = true)))
       assert(!joined.contains("## Voice Output"), s"order-500 段不得出现在组装结果里：$joined")
       assert(!joined.contains("<voice></voice>"), "组装结果不得教 `<voice></voice>` 标签")
       assert(!joined.contains("played as audio, stripped from the display"), "教段判据句不得出现")
@@ -591,7 +519,7 @@ class PromptSectionsSpec extends munit.FunSuite:
         ),
         MountedProjectList.MountedProjectEntry(
           name = "ios-app",
-          workspace = "/Users/kai/ios-app",
+          workspace = "/tmp/kai/ios-app",
           deviceDisplay = "MacBook",
           platform = Some("macos"),
           description = None
@@ -607,7 +535,7 @@ class PromptSectionsSpec extends munit.FunSuite:
     )
     assertEquals(
       lines,
-      "- ios-app (MacBook · macos): /Users/kai/ios-app\n" +
+      "- ios-app (MacBook · macos): /tmp/kai/ios-app\n" +
         "- legacy (linux-box): /srv/legacy — 遗留服务\n" +
         "- stand (DESKTOP-SPE3UDA · windows): D:\\stand\\stand — 主仓"
     )
@@ -619,37 +547,70 @@ class PromptSectionsSpec extends munit.FunSuite:
   // SendMessage/Pop 边界（渠道文件出站+工具说明批 2026-10-31，作者 22:10 令
   // + 22:30 追加令）：order-376 独立段，逐字承载 Defaults.SendMessageScopeRule，
   // root-only。追加令明示「不能只进画像记忆，要改在提示词源」——order-375
-  // （OutputBlockRule）同款存在性保证机制。
+  // 同款存在性保证机制（原 order-375 report 段已随 PR B 删除）。
   // ============================================================
 
-  test("SendMessage scope section injected for root agent (order 376, verbatim SendMessageScopeRule)"):
+  test(
+    "SendMessage scope section injected for sessions holding BOTH SendMessage and Pop (order 376, verbatim SendMessageScopeRule)"
+  ):
     withIsolatedDataRoot {
-      val ctx = PromptContext(isRootAgent = true)
-      val blocks = buildConditionalBlocks(ctx)
-      assert(
-        blocks.contains(nebflow.shared.Defaults.SendMessageScopeRule),
-        "root agent systemStable must carry the SendMessage scope rule as its own section"
+      val rootCtx = PromptContext(isMainBot = true, availableTools = Set("SendMessage", "Pop"))
+      val tempCtx = PromptContext(
+        isTempSession = true,
+        availableTools = nebflow.core.ask.AskSessions.TempSessionAllowedTools
       )
-      assert(blocks.contains("── SendMessage scope ──"), "section body is the scope-rule text")
-      // 段序钉：必须排在 order-375 report 块纪律段之后
+      for (who, ctx) <- Seq("main-bot" -> rootCtx, "temp" -> tempCtx) do
+        val blocks = buildConditionalBlocks(ctx)
+        assert(
+          blocks.contains(nebflow.shared.Defaults.SendMessageScopeRule),
+          s"$who systemStable must carry the SendMessage scope rule as its own section"
+        )
+        assert(blocks.contains("── SendMessage scope ──"), s"$who: section body is the scope-rule text")
+      val rootBlocks = buildConditionalBlocks(rootCtx)
+      // 段序钉：必须排在 order-370 根路由纪律段之后（PR B 删除了 375 report 段）
       assert(
-        blocks.indexOf("── Report discipline ──") < blocks.indexOf("── SendMessage scope ──"),
-        "SendMessage scope section must follow the report discipline section (order 376 > 375)"
+        rootBlocks.indexOf("## Routing discipline (bot agent)") < rootBlocks.indexOf("── SendMessage scope ──"),
+        "SendMessage scope section must follow the root routing discipline section (order 376 > 370)"
       )
     }
 
-  test("SendMessage scope section NOT injected for non-root agents (dispatcher/node sessions)"):
+  test(
+    "SendMessage scope section NOT injected for sessions lacking either tool (SendMessage-only canvas doc / Pop-only / dispatcher/node / delegate)"
+  ):
     withIsolatedDataRoot {
-      val dispatcher = buildConditionalBlocks(PromptContext(isRootAgent = false))
+      val sendMessageOnly = PromptContext(isMainBot = true, availableTools = Set("SendMessage"))
+      assert(
+        !buildConditionalBlocks(sendMessageOnly).contains(nebflow.shared.Defaults.SendMessageScopeRule),
+        "a SendMessage-only face (no Pop) must not receive the SendMessage/Pop boundary section"
+      )
+      val popOnly = PromptContext(availableTools = Set("Pop"))
+      assert(
+        !buildConditionalBlocks(popOnly).contains(nebflow.shared.Defaults.SendMessageScopeRule),
+        "a Pop-only face (no SendMessage) must not receive the SendMessage/Pop boundary section"
+      )
+      val canvasDoc = PromptContext(
+        isCanvasDocSession = true,
+        availableTools = nebflow.core.ask.AskSessions.AllowedTools
+      )
+      assert(
+        !buildConditionalBlocks(canvasDoc).contains(nebflow.shared.Defaults.SendMessageScopeRule),
+        "canvas document ask-* sessions hold SendMessage but no Pop — section must not leak"
+      )
+      val dispatcher = buildConditionalBlocks(PromptContext(isMainBot = false))
       assert(
         !dispatcher.contains(nebflow.shared.Defaults.SendMessageScopeRule),
-        "dispatcher/node sessions carry no SendMessage tool at all — the root-only section must not leak"
+        "dispatcher/node sessions carry neither tool — section must not leak"
       )
-      val nodeCtx = PromptContext(isRootAgent = false, availableTools = Set("NodeEdit"))
+      val nodeCtx = PromptContext(isMainBot = false, availableTools = Set("NodeEdit"))
       val node = buildConditionalBlocks(nodeCtx)
       assert(
         !node.contains(nebflow.shared.Defaults.SendMessageScopeRule),
-        "flow-node sessions must not receive the root-only section"
+        "flow-node sessions carry neither tool — section must not leak"
+      )
+      val delegateCtx = PromptContext(depth = 1, availableTools = Set("Mail", "Finish"))
+      assert(
+        !buildConditionalBlocks(delegateCtx).contains(nebflow.shared.Defaults.SendMessageScopeRule),
+        "delegate sessions carry neither tool — section must not leak"
       )
     }
 
@@ -662,10 +623,13 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("Secrets discipline section injected for EVERY agent session (order 377, always, verbatim SecretsRule)"):
     withIsolatedDataRoot {
-      val root = buildConditionalBlocks(PromptContext(isRootAgent = true))
-      val dispatcher = buildConditionalBlocks(PromptContext(isRootAgent = false))
+      // order-376 边界段按「同时持有 SendMessage + Pop」注入，root 必须带齐两件工具才能钉住 376→377 的段序
+      val root = buildConditionalBlocks(
+        PromptContext(isMainBot = true, availableTools = Set("SendMessage", "Pop"))
+      )
+      val dispatcher = buildConditionalBlocks(PromptContext(isMainBot = false))
       val node = buildConditionalBlocks(
-        PromptContext(isRootAgent = false, availableTools = Set("NodeEdit"))
+        PromptContext(isMainBot = false, availableTools = Set("NodeEdit"))
       )
       for (who, blocks) <- Seq("root" -> root, "dispatcher" -> dispatcher, "node" -> node) do
         assert(
@@ -689,7 +653,7 @@ class PromptSectionsSpec extends munit.FunSuite:
     val sec = s377.head
     assert(sec.shouldInclude(PromptContext()), "always: included on the minimal context")
     assert(
-      sec.shouldInclude(PromptContext(isRootAgent = true, voiceEnabled = false)),
+      sec.shouldInclude(PromptContext(isMainBot = true, voiceEnabled = false)),
       "always: included on any context"
     )
     assertEquals(sec.render(PromptContext()), nebflow.shared.Defaults.SecretsRule, "static body = the constant")
@@ -702,8 +666,8 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("Msg quote doctrine section injected for EVERY agent session (order 378, always, verbatim MsgQuoteRule)"):
     withIsolatedDataRoot {
-      val root = buildConditionalBlocks(PromptContext(isRootAgent = true))
-      val dispatcher = buildConditionalBlocks(PromptContext(isRootAgent = false))
+      val root = buildConditionalBlocks(PromptContext(isMainBot = true))
+      val dispatcher = buildConditionalBlocks(PromptContext(isMainBot = false))
       for (who, blocks) <- Seq("root" -> root, "dispatcher" -> dispatcher) do
         assert(
           blocks.contains(nebflow.shared.Defaults.MsgQuoteRule),
@@ -761,8 +725,8 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("Time discipline section injected for EVERY agent session (order 379, always, verbatim TimeDisciplineRule)"):
     withIsolatedDataRoot {
-      val root = buildConditionalBlocks(PromptContext(isRootAgent = true))
-      val dispatcher = buildConditionalBlocks(PromptContext(isRootAgent = false))
+      val root = buildConditionalBlocks(PromptContext(isMainBot = true))
+      val dispatcher = buildConditionalBlocks(PromptContext(isMainBot = false))
       val child = buildConditionalBlocks(PromptContext(depth = 1))
       for (who, blocks) <- Seq("root" -> root, "dispatcher" -> dispatcher, "child" -> child) do
         assert(
@@ -849,7 +813,7 @@ class PromptSectionsSpec extends munit.FunSuite:
       assertEquals(sec.render(PromptContext()), PromptSections.traceSection, "render 不依赖 PromptContext")
       assertEquals(
         sec.content,
-        sec.render(PromptContext(agentCategory = "team", isRootAgent = true, voiceEnabled = false)),
+        sec.render(PromptContext(agentCategory = "team", isMainBot = true, voiceEnabled = false)),
         "任意上下文渲染结果相同 ⇒ 无动态字段"
       )
     }
@@ -942,7 +906,7 @@ class PromptSectionsSpec extends munit.FunSuite:
         ),
         MountedProjectList.entryFor(
           name = "ios-app",
-          workspace = "/Users/kai/ios-app",
+          workspace = "/tmp/kai/ios-app",
           rawDevice = "mac-1",
           isLocal = false,
           deviceNameOf = Map("mac-1" -> "M4-MacBook").get,
@@ -955,13 +919,13 @@ class PromptSectionsSpec extends munit.FunSuite:
       val selfName =
         nebflow.core.project.ProjectStore.displayDevice("self", Map("dev-self" -> "DESKTOP-SPE3UDA").get).trim
       // 本机 Windows 项目：设备名 + 平台 + 绝对路径齐备
-      assert(text.contains("- ios-app (M4-MacBook · macos): /Users/kai/ios-app"), text)
+      assert(text.contains("- ios-app (M4-MacBook · macos): /tmp/kai/ios-app"), text)
       // 远端 macOS 项目：平台取自名册、路径为设备盘绝对路径
       assert(text.contains(s"- stand ($selfName · windows): D:\\stand\\stand — 引擎主仓"), text)
       // 段装配面（根会话）：`# Mounted Projects` 头 + 上述各行
-      val blocks = buildConditionalBlocks(PromptContext(isRootAgent = true, mountedProjectsText = text))
+      val blocks = buildConditionalBlocks(PromptContext(isMainBot = true, mountedProjectsText = text))
       assert(blocks.contains("# Mounted Projects"), blocks)
-      assert(blocks.contains("- ios-app (M4-MacBook · macos): /Users/kai/ios-app"), blocks)
+      assert(blocks.contains("- ios-app (M4-MacBook · macos): /tmp/kai/ios-app"), blocks)
       // systemStable 字节级稳定：同一输入两次渲染完全相同（前缀缓存红线）
       assertEquals(MountedProjectList.renderLinesWithLocation(entries), text)
     }
@@ -990,13 +954,13 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("4a: macOS delegate target renders macOS facts and POSIX path convention (no host Windows leaks)"):
     withIsolatedDataRoot {
-      val macBinding = bindingFor("ios-app", "mac-1", "M4-MacBook", "/Users/kai/ios-app", macTarget)
+      val macBinding = bindingFor("ios-app", "mac-1", "M4-MacBook", "/tmp/kai/ios-app", macTarget)
       val blocks = buildConditionalBlocks(PromptContext(projectBinding = Some(macBinding)))
       assert(blocks.contains("- Device: M4-MacBook"), blocks)
       assert(blocks.contains("- Platform: macos"), blocks)
       assert(blocks.contains("- OS: Darwin 24.0"), blocks)
       assert(blocks.contains("- Shell: bash 5.2"), blocks)
-      assert(blocks.contains("- Project root: /Users/kai/ios-app"), blocks)
+      assert(blocks.contains("- Project root: /tmp/kai/ios-app"), blocks)
       assert(blocks.contains("`/` 开头的绝对路径，无盘符"), blocks)
       assert(!blocks.contains("D:\\"), s"no Windows drive letter: $blocks")
       assert(!blocks.contains("MINGW"), s"no MINGW: $blocks")
@@ -1024,7 +988,7 @@ class PromptSectionsSpec extends munit.FunSuite:
       os.write.over(envDir / "prompt.md", "## Environment\n\nHOST_WINDOWS_LEAK D:\\host")
       val blocks = buildConditionalBlocks(
         PromptContext(projectBinding =
-          Some(bindingFor("ios-app", "mac-1", "M4-MacBook", "/Users/kai/ios-app", macTarget))
+          Some(bindingFor("ios-app", "mac-1", "M4-MacBook", "/tmp/kai/ios-app", macTarget))
         )
       )
       assert(blocks.contains("- Platform: macos"), blocks)
@@ -1042,9 +1006,9 @@ class PromptSectionsSpec extends munit.FunSuite:
         )
       // 子会话被派到 macOS 设备：继承的是「自己那份」绑定，环境栏必须按它重算
       val childCtx = PromptContext(
-        projectBinding = Some(bindingFor("ios-app", "mac-1", "M4-MacBook", "/Users/kai/ios-app", macTarget)),
-        projectRoot = Some("/Users/kai/ios-app"),
-        sessionCwd = Some("/Users/kai/ios-app")
+        projectBinding = Some(bindingFor("ios-app", "mac-1", "M4-MacBook", "/tmp/kai/ios-app", macTarget)),
+        projectRoot = Some("/tmp/kai/ios-app"),
+        sessionCwd = Some("/tmp/kai/ios-app")
       )
       val parentEnv = envInfoSection(parentCtx)
       val childEnv = envInfoSection(childCtx)
@@ -1069,7 +1033,7 @@ class PromptSectionsSpec extends munit.FunSuite:
   test("red-line: systemStable assembly stays byte-identical across ordinary turns (prefix cache intact)"):
     withIsolatedDataRoot {
       val ctx = PromptContext(
-        isRootAgent = true,
+        isMainBot = true,
         mountedProjectsText = "- stand (DESKTOP-SPE3UDA · windows): D:\\stand\\stand",
         targetEnvironment = Some(winTarget),
         sessionCwd = Some("D:\\stand\\stand")
@@ -1082,12 +1046,18 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("AskUserHardRule (order 383) is injected for all user-facing bot sessions and excluded for background workers"):
     withIsolatedDataRoot {
-      val rootBlocks = buildConditionalBlocks(PromptContext(isRootAgent = true))
+      val rootBlocks = buildConditionalBlocks(
+        PromptContext(isMainBot = true, availableTools = Set("AskUserQuestion"))
+      )
       val botBlocks = buildConditionalBlocks(PromptContext(availableTools = Set("AskUserQuestion", "Pop")))
-      val tempBlocks = buildConditionalBlocks(PromptContext(isTempSession = true))
+      val tempBlocks = buildConditionalBlocks(
+        PromptContext(isTempSession = true, availableTools = Set("AskUserQuestion", "Pop"))
+      )
       val standaloneBlocks = buildConditionalBlocks(PromptContext(availableTools = Set("Read", "AskUserQuestion")))
       val workerBlocks = buildConditionalBlocks(PromptContext(availableTools = Set("Read", "Bash", "AskHost")))
       val subagentBlocks = buildConditionalBlocks(PromptContext(availableTools = Set("Read", "Glob", "Bash")))
+      val mainWithoutTool = buildConditionalBlocks(PromptContext(isMainBot = true))
+      val tempWithoutTool = buildConditionalBlocks(PromptContext(isTempSession = true))
 
       assert(rootBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
       assert(botBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
@@ -1095,10 +1065,13 @@ class PromptSectionsSpec extends munit.FunSuite:
       assert(standaloneBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
       assert(!workerBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
       assert(!subagentBlocks.contains(nebflow.shared.Defaults.AskUserHardRule))
+      // Role flags alone never inject the rule: it follows the AskUserQuestion tool face.
+      assert(!mainWithoutTool.contains(nebflow.shared.Defaults.AskUserHardRule))
+      assert(!tempWithoutTool.contains(nebflow.shared.Defaults.AskUserHardRule))
     }
 
   test(
-    "temp session receives project-responsible Bot priority rule and # Mounted Projects with path, device, and responsible Bot"
+    "temp session receives the handoff rule but NOT # Mounted Projects (root-only project list)"
   ):
     withIsolatedDataRoot {
       val mounted = MountedProjectList.renderLinesWithLocation(
@@ -1110,62 +1083,37 @@ class PromptSectionsSpec extends munit.FunSuite:
             platform = Some("windows"),
             description = Some("立方体项目"),
             responsibleBots = List(("bot-pscube", "PsCube"))
-          ),
-          MountedProjectList.MountedProjectEntry(
-            name = "SharedProj",
-            workspace = "/srv/shared",
-            deviceDisplay = "MacBook",
-            platform = Some("macos"),
-            description = None,
-            responsibleBots = List(("bot-a", "BotA"), ("bot-b", "BotB"))
-          ),
-          MountedProjectList.MountedProjectEntry(
-            name = "StandCore",
-            workspace = "D:\\stand\\stand",
-            deviceDisplay = "DESKTOP-SPE3UDA",
-            platform = Some("windows"),
-            description = None,
-            responsibleBots = Nil,
-            defaultBot = Some(("bot-default", "Stand"))
           )
         )
       )
       val blocks = buildConditionalBlocks(PromptContext(isTempSession = true, mountedProjectsText = mounted))
-      assert(blocks.contains("Default Self-Handling (Non-Modification Tasks — DO NOT Hand Off)"), blocks)
+      assert(blocks.contains("Explicit-Request-Only Handoff (Hard Rule)"), blocks)
+      assert(blocks.contains("ONLY when the user explicitly asks for it in this conversation"), blocks)
+      assert(blocks.contains("NEVER initiate a handoff on your own initiative"), blocks)
+      assert(blocks.contains("Requiring a modification is **not by itself** a handoff trigger"), blocks)
+      assert(blocks.contains("Default Self-Handling (Everything the User Did Not Ask to Hand Off)"), blocks)
       assert(blocks.contains("`#<project>` Is Scoping Only, Not a Handoff Trigger"), blocks)
+      // 归属 Bot 仓库改动闸（作者令 2026-12-14 18:43:38；2026-12-19 改真闸）：条件段只做口径
+      // 衔接，规则本体在基础提示词（BotIdentityResolver.buildTempSessionSystemPrompt）。
+      assert(blocks.contains("Owned-Repo Modification Gate"), blocks)
+      assert(blocks.contains("「授权我直接改」") && blocks.contains("「转发给 <Bot名>」"), blocks)
+      assert(blocks.contains("the user's answer, not the ownership marker alone, decides"), blocks)
       assert(blocks.contains("SendMessage"), blocks)
       assert(!blocks.contains("HandoffToBot"), blocks)
-      assert(blocks.contains("modifying code/files"), blocks)
+      assert(!blocks.contains("2. The task requires"), "the modification-based auto-handoff clause must be gone")
       assert(!blocks.contains("prioritize forwarding the task to that responsible Bot"), blocks)
-      assert(blocks.contains("# Mounted Projects"), blocks)
+      assert(!blocks.contains("# Mounted Projects"), blocks)
+      assert(!blocks.contains("PsCubeProj"), blocks)
       assert(
-        !buildConditionalBlocks(PromptContext(isTempSession = false, isRootAgent = false)).contains(
+        !buildConditionalBlocks(PromptContext(isTempSession = false, isMainBot = false)).contains(
           "Temporary Session Scope & Bot Handoff"
         )
-      )
-      assert(
-        blocks.contains(
-          "- PsCubeProj (DESKTOP-SPE3UDA · windows): D:\\proj\\pscube — 立方体项目 [负责 Bot: PsCube (id: bot-pscube)]"
-        ),
-        blocks
-      )
-      assert(
-        blocks.contains(
-          "- SharedProj (MacBook · macos): /srv/shared [负责 Bot: BotA (id: bot-a)、BotB (id: bot-b)]"
-        ),
-        blocks
-      )
-      assert(
-        blocks.contains(
-          "- StandCore (DESKTOP-SPE3UDA · windows): D:\\stand\\stand [负责 Bot: 无专属 Bot，默认主控 Stand (id: bot-default)]"
-        ),
-        blocks
       )
     }
 
   test("bot session receives bidirectional handoff reporting obligations while non-bot sessions do not"):
     withIsolatedDataRoot {
-      val botBlocks = buildConditionalBlocks(PromptContext(isBotSession = true, isRootAgent = true))
+      val botBlocks = buildConditionalBlocks(PromptContext(isBotSession = true, isMainBot = true))
       assert(botBlocks.contains("转交任务回报义务"), botBlocks)
       assert(botBlocks.contains("replyTo"), botBlocks)
       assert(botBlocks.contains("禁止静默执行"), botBlocks)
@@ -1177,13 +1125,46 @@ class PromptSectionsSpec extends munit.FunSuite:
       val tempBlocks = buildConditionalBlocks(PromptContext(isTempSession = true, isBotSession = false))
       assert(!tempBlocks.contains("转交任务回报义务"), tempBlocks)
 
-      val rootOnlyBlocks = buildConditionalBlocks(PromptContext(isRootAgent = true, isBotSession = false))
+      val rootOnlyBlocks = buildConditionalBlocks(PromptContext(isMainBot = true, isBotSession = false))
       assert(!rootOnlyBlocks.contains("转交任务回报义务"), rootOnlyBlocks)
     }
 
+  test("uicard selection section advertises chart (bar/line) schema and limits"):
+    val sec = PromptSections.uiCardSelectionSection
+    assert(sec.contains("流程/层级/对比/指标/数据图表"), sec)
+    assert(sec.contains("`chart` = `{\"kind\":\"bar\"|\"line\""), sec)
+    assert(sec.contains("labels 1–8 categories"), sec)
+    assert(sec.contains("series 1–3"), sec)
+    assert(sec.contains("values: [numbers]`"), sec)
+    assert(sec.contains("single series shows value labels"), sec)
+    assert(sec.contains("multi-series shows a legend + tooltips"), sec)
+    assert(sec.contains("chart >8 labels / >3 series"), sec)
+    assert(sec.contains("the whole block stays as a code block"), sec)
+
+  test("#5210 presentation section covers all nine scenarios"):
+    val sec = PromptSections.uiCardSelectionSection
+    List(
+      "流程/层级/对比/指标/数据图表",
+      "复杂图表/曲线/大拓扑/可交互演示（uicard 装不下时）",
+      "要留存的交付物（报告/文档/数据/图片/可复用 HTML 工具）",
+      "文件树/握手图",
+      "少量多维数据",
+      "真实截图/生成示意图",
+      "结构图/流程图/时序图",
+      "重点提醒",
+      "其余"
+    ).foreach(label => assert(sec.contains(label), s"missing scenario '$label' in:\n$sec"))
+    assert(sec.contains("Applies to Bot and Temp sessions"), sec)
+    assert(sec.contains("use plain `![alt](path)`"), sec)
+    assert(sec.contains("do not wrap the image in a link"), sec)
+    assert(
+      sec.contains("Canvas document sessions (`ask-*`, the temp canvas-document branch) are NOT granted `Pop`"),
+      sec
+    )
+
   test("temp session conditional block carries Default Plain Visual Output requirement"):
     withIsolatedDataRoot {
-      val tempBlocks = buildConditionalBlocks(PromptContext(isTempSession = true, isRootAgent = false))
+      val tempBlocks = buildConditionalBlocks(PromptContext(isTempSession = true, isMainBot = false))
       assert(tempBlocks.contains("Default Plain Visual Output"), tempBlocks)
       assert(tempBlocks.contains("uicard"), tempBlocks)
       assert(tempBlocks.contains("mermaid"), tempBlocks)

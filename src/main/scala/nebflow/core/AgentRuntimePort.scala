@@ -28,6 +28,30 @@ import java.util.concurrent.atomic.AtomicReference
 
 // 严格DAG第⑥步第三批A裁定(dwfq-5c7a31ea-1,R-A/R-C):窄视图倒置,成员=core 消费点
 // 实读实调面,签名镜像现实现(类型窄化仅限裁定明示),行为保持。
+
+/**
+ * 唤醒前路由预检三态（frozen-wake follow-up 批 2026-12-14 · 作者裁定①「冻结的任务
+ * 被唤醒时一律用当前生效路由重试」的推论面）。签名零 llm/agent 符号（core 层判据面，
+ * 生产实现 = agent.SharedResources 读 providerRegistry 的热读 configRef——与下次
+ * dispatch 的候选解析同一真相）。
+ */
+enum RouteProbe:
+
+  /** 端口未接线（测试 / 简化装配 / 非槽会话）⇒ 闸旁路，行为与改前逐字一致。 */
+  case NotEquipped
+
+  /**
+   * 会话**当前**生效路由解析不出任何已配置候选（候选全 not-configured）⇒ 保持冻结
+   * 不唤醒，原因如实落面板 / lastError；**绝不回退旧绑定**（旧绑定正是裁定①废除的
+   * 形态——唤醒后按冻结时刻的运行快照重试）。
+   */
+  case Unresolvable
+
+  /** 至少一个已配置候选可用（chain = 可读的 provider/model 序，日志与拒绝文案用）。 */
+  case Resolved(chain: String)
+
+end RouteProbe
+
 /**
  * `agent.SharedResources` 的窄视图(严格DAG第⑥步第三批A)。core 侧(flow/entity/node/
  * processor/project/tools 家族)经本视图消费:会话存储(core.SessionStore)、统一注册表
@@ -57,6 +81,22 @@ trait AgentRuntimePort extends AgentRegistryPort:
   ): IO[Either[String, String]] = IO.pure(Left("Delegate revival unavailable"))
 
   def externalThinkingConfig: IO[ThinkingConfig] = IO.pure(ThinkingConfig())
+
+  /**
+   * 思考解析链（thinking-mode-gap 阶段 2 批，2026-12-14）：会话手选 > Bot 面
+   * （Bot 主会话 mainThinking / 子智能体 owner bot subagentThinking）> 槽位面
+   * （temp / subagent / bot-default 槽 sidecar）> 全局。外部执行器腿同链跟进
+   * （ExternalSessionRunner 单点消费）。缺省实现 = 全局（既有测试夹具零改动）。
+   */
+  def effectiveThinkingForSession(sessionId: Option[String]): IO[ThinkingConfig] = externalThinkingConfig
+
+  /**
+   * 唤醒前路由预检（frozen-wake follow-up 批 2026-12-14 · 作者裁定①推论：解析不出
+   * 有效路由 ⇒ 保持冻结不唤醒，不回退旧绑定）。缺省 NotEquipped = 端口未接线的既有
+   * 调用方/测试装配零改动；生产实现 = SharedResources（providerRegistry 热读 configRef
+   * ∪ 会话模型胶囊，与下次 dispatch 的候选解析同源）。
+   */
+  def probeWakeRoute(sessionId: String): IO[RouteProbe] = IO.pure(RouteProbe.NotEquipped)
 
   def executionCommitPort: ExecutionCommitPort = ExecutionCommitPort.unsupported
   def delegateRecoveryMode: Option[String] = None
@@ -128,12 +168,49 @@ trait AgentRuntimePort extends AgentRegistryPort:
   def pendingAskClear: IO[Option[String => IO[Option[String]]]] = IO.pure(None)
 
   /**
+   * #5247：该会话是否**已有挂起的待裁决卡 / pending ask**（人裁决卡 / 权限卡 /
+   * AskUser 等由 InteractionHub + pending-asks 台账登记的未闭条目）。
+   *
+   * 消费点 = TaskStuckWatcher 的「无卡自动出口」：判官回 escalate_human 但本次
+   * 卡面未返回卡号时，先问本方法——有卡在场 ⇒ 维持现状（继续等人，不越过人工
+   * 裁决）；无卡 ⇒ 才允许自动重启/通知。缺省 `false`（测试/未接线实现零改动）。
+   * 生产装配 = GatewayMain（读 PendingAskLedger.load：sourceSession 或 rootSessionId
+   * 命中即视为该会话有挂起裁决）。
+   */
+  def hasPendingAdjudicationCard(sessionId: String): IO[Boolean] = IO.pure(false)
+
+  /**
+   * #5175 持久化主会话（Nebula root / 自定义 Bot / temp / ask）的**规范唤醒面**：
+   * 生产装配 = `SharedResources.ensureSessionActorRef`（GatewayMain 接
+   * `WebSocketRoutes.ensureSessionActor` ⇒ 单一 depth-0 root spawn 点
+   * `doSpawnRootAgent`）——自根（rootSessionId = sessionId）、录制 wsSend 落本会话
+   * `.ui.json`、并向 InteractionHub `RegisterRoot`。
+   *
+   * 缺省 `None` = 未接线（测试 / 早期 boot）⇒ Mail 冷激活腿回落 MailTool.activateAgent
+   * 的 legacy spawn 腿。接线在位时以本入口为准（不回落 legacy 腿，避免绕过规范
+   * 归属/注册语义）。
+   */
+  def mainSessionEnsurer: IO[Option[String => IO[Option[ActorRef[AgentCommand]]]]] = IO.pure(None)
+
+  /**
    * 共享 spawn(R-C 镜像):readTracker/fileHistory 创建 + AgentActor spawn。
    * 方法体 = core.node.NodeRunner.spawnAgentActor 原体逐字迁 SharedResources
    * (resources 以 this 代入——委托式保证 receiver == p.resources,零行为差);
    * NodeRunner 侧改为一行委托。
    */
   def spawnAgentActor(system: ActorSystem, p: NodeRunner.SpawnParams): IO[ActorRef[AgentCommand]]
+
+  /**
+   * Role-aware agent definition for an existing/revived session (#5138).
+   *
+   * A stored session's `sessionKind` fixes its role: a temp session (`sessionKind =
+   * "temp"`) must be revived with the temp role definition (temp prompt + `temp`
+   * agent name), never with the root Nebula definition. Default = identity (`fallback`)
+   * so ports/fakes without role knowledge keep their previous behaviour; the production
+   * implementation lives in `agent.SharedResources` (core cannot import the agent layer).
+   */
+  def resolveSessionRoleAgentDef(session: nebflow.shared.SessionMeta, fallback: AgentDef): IO[AgentDef] =
+    IO.pure(fallback)
 
   /**
    * 共享 BackoffSupervisor adapter spawn(R-C 镜像):delegate/subtask 的崩溃自动重启
@@ -183,14 +260,8 @@ trait AgentRuntimePort extends AgentRegistryPort:
     expectsMail: Boolean = false,
     rootSessionId: String = "",
     freezeExempt: Boolean = false,
-    isFlowNode: Boolean = false,
-    userFacingNode: Boolean = false,
-    flowNodeId: Option[String] = None,
     isDispatcher: Boolean = false,
-    flowNodeRole: Option[String] = None,
     projectName: Option[String] = None,
-    flowNodeName: Option[String] = None,
-    flowChainId: Option[String] = None,
     sandboxEnabled: Boolean = false,
     sandboxRoot: Option[String] = None,
     sessionCwd: Option[String] = None,
@@ -228,6 +299,15 @@ trait SubAgentTaskStorePort:
   ): IO[Either[String, SubAgentTask]] =
     IO.pure(Left("run-lifecycle-unsupported"))
 
+  /**
+   * 台账行注记（frozen-wake follow-up 批 2026-12-14）：**覆盖**写行面 diagnostic +
+   * lastError，行状态零改动。`updateRun` 的「首错为准」（orElse）会把唤醒腿的后到注记
+   * （`[wake-refused:…]` 拒绝原因 / `[auto-wake:…]` 续跑留痕）丢掉——park 永远先写
+   * `[frozen:…]`，而裁定①要求「为什么没醒」必须落面板 / lastError：注记必须后到后写。
+   * 行不存在 = no-op（与 setDiagnostic 同纪律）。缺省 no-op = 简化装配零改动。
+   */
+  def noteLedgerRow(parentSessionId: String, taskId: String, note: String): IO[Unit] = IO.unit
+
   def findAllTasks(): IO[List[SubAgentTask]] = IO.pure(Nil)
 
   def updateRun(
@@ -238,7 +318,8 @@ trait SubAgentTaskStorePort:
     activityAt: Option[Long] = None,
     activityKind: Option[String] = None,
     activityLabel: Option[String] = None,
-    diagnostic: Option[String] = None
+    diagnostic: Option[String] = None,
+    lastError: Option[String] = None
   ): IO[Either[String, SubAgentTask]] = IO.pure(Left("run-lifecycle-unsupported"))
 
   def completeRun(
@@ -327,7 +408,12 @@ trait SubAgentTaskStorePort:
           case None => java.util.UUID.randomUUID().toString
       }
       .flatMap { runId =>
-        beginRun(task, runId, task.rootSessionId.getOrElse(task.parentSessionId), task.executor.getOrElse("nebflow"))
+        beginRun(
+          task,
+          runId,
+          task.rootSessionId.getOrElse(task.parentSessionId),
+          task.executor.getOrElse(nebflow.core.executor.ExecutorRegistry.DefaultId)
+        )
           .flatMap(_.fold(reason => IO.raiseError(new IllegalStateException(reason)), _ => IO.unit))
       }
 
@@ -472,7 +558,7 @@ end SendConfirmPort
  * 转交通道统一（作者 2026-12-12 裁定）：本端口是**唯一**的交办投递面。此前的
  * 「文件问答 → 主会话」第二条原语（旧 `AskHandoff*` 端口 + ask 专属自由文本转交
  * 工具 + ask 专属回执帧）已随本裁定整体退役——ask 与 gitviz 的交办一律经本端口
- * 投递，回执帧统一为 `handoffReceipt`（工具侧 HandoffToBotTool 单点发出）。
+ * 投递，回执帧统一为 `handoffReceipt`（工具侧 BotHandoff 单点发出）。
  */
 object HandoffToBotPort:
 

@@ -43,7 +43,7 @@ final class P2PChunkTransport(
   rateHintBytesPerSec: Long = 0L
 ) extends ChunkTransport:
 
-  private val logger = NebflowLogger.forName("nebflow.dropbox")
+  private val logger = NebflowLogger.forName("stand.dropbox")
 
   def leg: String = "p2p"
 

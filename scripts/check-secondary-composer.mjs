@@ -40,7 +40,6 @@ const FACTORY = 'js/input/secondaryComposer.js';
 /** 次级输入面的消费方登记（每一面都必须走同一装配点）。 */
 const CONSUMERS = [
   { file: 'js/askDialog.js', face: 'Canvas Ask 输入条（.ask-input）' },
-  { file: 'js/mobile/todoAppleFace.js', face: '待办详情页回复条（.ta-reply-input）+ 快速决策卡页悬浮控件带（.ta-qd-answer-input）' },
 ];
 
 /** 已登记的次级输入面身份类（S3 的判据锚）。 */
@@ -49,14 +48,9 @@ const SURFACE_CLASSES = ['ta-qd-answer-input', 'ta-reply-input', 'tfl-hit-replyr
  *  scripts/check-input-surface.mjs 的 I1–I4 统管，本闸不另立第二套判据）。 */
 const BATCH_SURFACES = ['ta-qd-answer-input', 'ta-reply-input'];
 
-/** 具名台账：先于模板存在、本批不动的面（只许缩短；新增须作者裁定）。 */
-const LEGACY = [
-  {
-    file: 'js/todoFace.js',
-    reason: '桌面待办行内互动框（ui-unify-panels E 批 2026-11-17）先于模板存在，'
-      + '走同一套裸件/外壳登记但未走工厂；模板迁移另批排期',
-  },
-];
+/** 具名台账：先于模板存在、本批不动的面（只许缩短；新增须作者裁定）。
+ *  2026-12-11 旧调度器/待办面整批退役（todoFace.js / todoAppleFace.js 已删除），台账清零。 */
+const LEGACY = [];
 
 /** 仓内前端规范正文的候选落点（作者侧 feat/design-spec-in-repo 批次的落点顺序）。 */
 const IN_REPO_SPEC_CANDIDATES = [
@@ -117,8 +111,11 @@ const jsFiles = [];
 })(join(WEB, 'js'));
 const legacyFiles = new Set(LEGACY.map((l) => l.file));
 /** 形态指纹：**同一处**既造 textarea 又挂次级输入面身份类（避免把「只是提到类名」
- *  的文件误判成第二套装配）。 */
-const makesSurfaceTextarea = (src) => src.split('\n').some((line) => {
+ *  的文件误判成第二套装配）。注释先剥掉——注释里的 `.ta-* textarea` 描述不是装配。 */
+const stripJsComments = (src) => src
+  .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
+  .replace(/(^|[^:])\/\/[^\n]*/g, (m, p1) => p1 + ' '.repeat(m.length - p1.length));
+const makesSurfaceTextarea = (src) => stripJsComments(src).split('\n').some((line) => {
   if (!/textarea/.test(line)) return false;
   const near = line;
   return SURFACE_CLASSES.some((c) => near.includes(c));

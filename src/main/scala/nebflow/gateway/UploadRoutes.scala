@@ -4,6 +4,7 @@ import cats.effect.{IO, Ref, Resource}
 import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Decoder, Json}
+import nebflow.core.tools.ImageInject
 import nebflow.shared.{NebflowLogger, PathUtil}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
@@ -32,7 +33,7 @@ import java.util.UUID
  */
 private[gateway] object UploadRoutes:
 
-  private val logger = NebflowLogger.forName("nebflow.uploads")
+  private val logger = NebflowLogger.forName("stand.uploads")
 
   val ChunkSizeBytes: Int = 2 * 1024 * 1024
   val MinChunkSizeBytes: Int = 256 * 1024
@@ -57,6 +58,22 @@ private[gateway] object UploadRoutes:
   )
 
   private val sessionsRef: Ref[IO, Map[String, UploadSession]] = Ref.unsafe(Map.empty)
+
+  // complete 是幂等终局：客户端超时重试时首次提交可能已成功并清掉会话，重放必须拿到
+  // 同一份成功响应（而不是 404「unknown uploadId」把已落盘的文件误报成失败）。
+  private val CompletedReplayTtlMs: Long = 10L * 60 * 1000
+  private val CompletedReplayMaxEntries: Int = 64
+  private val completedRef: Ref[IO, Map[String, (Long, Json)]] = Ref.unsafe(Map.empty)
+
+  private def rememberCompleted(uploadId: String, body: Json): IO[Unit] =
+    IO(System.currentTimeMillis()).flatMap { now =>
+      completedRef.update { m =>
+        val live = m.filter { case (_, (ts, _)) => now - ts <= CompletedReplayTtlMs }
+        val withNew = live + (uploadId -> (now, body))
+        if withNew.size <= CompletedReplayMaxEntries then withNew
+        else withNew.toSeq.sortBy(_._2._1).takeRight(CompletedReplayMaxEntries).toMap
+      }
+    }
 
   private final case class InitReq(
     sessionId: String,
@@ -94,6 +111,38 @@ private[gateway] object UploadRoutes:
       Response[IO](status = status)
         .withEntity(Json.obj("ok" -> false.asJson, "code" -> code.asJson, "error" -> msg.asJson))
     )
+
+  /**
+   * #5432: decide the stored filename + outward MIME from the uploaded bytes'
+   * magic header, not from client-declared name/mimeType. A recognised image
+   * type (PNG/JPEG/GIF/WebP/BMP) wins: if the name's extension is not a valid
+   * spelling for that type it is replaced by the canonical one, and the
+   * outward mime is corrected. Unknown/unreadable signatures keep the client
+   * name and mimeType untouched.
+   */
+  private def correctedUploadMeta(
+    rawName: String,
+    declaredMime: String,
+    stagedFile: Path
+  ): IO[(String, String)] =
+    IO.blocking(ImageInject.sniffMimeFile(stagedFile)).map { magic =>
+      magic match
+        case None => (rawName, declaredMime)
+        case Some(actualMime) =>
+          val trimmed = Option(rawName).map(_.trim).filter(_.nonEmpty).getOrElse("file")
+          val dotIdx = trimmed.lastIndexOf('.')
+          val (stem, ext) =
+            if dotIdx > 0 && dotIdx < trimmed.length - 1 then
+              (trimmed.substring(0, dotIdx), trimmed.substring(dotIdx + 1))
+            else (trimmed, "")
+          val correctedName =
+            if ImageInject.extensionMatchesMime(ext, actualMime) then trimmed
+            else
+              ImageInject.canonicalExtension.get(actualMime) match
+                case Some(canonical) if canonical.nonEmpty => s"$stem.$canonical"
+                case _ => trimmed
+          (correctedName, actualMime)
+    }
 
   private def buildResourceKey(rawName: String, sha: String): ResourceKey =
     val trimmed = Option(rawName).map(_.trim).filter(_.nonEmpty).getOrElse("file")
@@ -304,28 +353,32 @@ private[gateway] object UploadRoutes:
                       if expectedSha.exists(_ != sha256) then
                         errJson(Status.BadRequest, "UPLOAD_SHA_MISMATCH", "uploaded file sha256 mismatch")
                       else
-                        val key = buildResourceKey(rawName, sha256)
-                        val root = uploadRootFor(sessionId)
-                        Resource
-                          .fromAutoCloseable(IO.blocking(new BufferedInputStream(Files.newInputStream(temp))))
-                          .use { in =>
-                            AttachmentCommitService.at(root).commit(access, key, s"$sid/${key.value}", in)
-                          }
-                          .flatMap { target =>
-                            logger.info(s"single upload committed: sid=$sid name='$rawName' size=$size path=$target") *>
-                              Ok(
-                                Json.obj(
-                                  "ok" -> true.asJson,
-                                  "uploadId" -> uploadId.asJson,
-                                  "path" -> target.toString.asJson,
-                                  "resourceKey" -> key.value.asJson,
-                                  "name" -> rawName.asJson,
-                                  "mimeType" -> mimeType.asJson,
-                                  "size" -> size.asJson,
-                                  "sha256" -> sha256.asJson
+                        correctedUploadMeta(rawName, mimeType, temp).flatMap { case (effectiveName, effectiveMime) =>
+                          val key = buildResourceKey(effectiveName, sha256)
+                          val root = uploadRootFor(sessionId)
+                          Resource
+                            .fromAutoCloseable(IO.blocking(new BufferedInputStream(Files.newInputStream(temp))))
+                            .use { in =>
+                              AttachmentCommitService.at(root).commit(access, key, s"$sid/${key.value}", in)
+                            }
+                            .flatMap { target =>
+                              logger.info(
+                                s"single upload committed: sid=$sid name='$rawName' stored='$effectiveName' mime=$effectiveMime size=$size path=$target"
+                              ) *>
+                                Ok(
+                                  Json.obj(
+                                    "ok" -> true.asJson,
+                                    "uploadId" -> uploadId.asJson,
+                                    "path" -> target.toString.asJson,
+                                    "resourceKey" -> key.value.asJson,
+                                    "name" -> effectiveName.asJson,
+                                    "mimeType" -> effectiveMime.asJson,
+                                    "size" -> size.asJson,
+                                    "sha256" -> sha256.asJson
+                                  )
                                 )
-                              )
-                          }
+                            }
+                        }
                   }
                   .guarantee(IO.blocking(Files.deleteIfExists(temp)).void.handleError(_ => ()))
         }
@@ -430,7 +483,13 @@ private[gateway] object UploadRoutes:
           case Right(access) =>
             sessionsRef.get.map(_.get(uploadId)).flatMap {
               case None =>
-                errJson(Status.NotFound, "UPLOAD_NOT_FOUND", s"unknown uploadId=$uploadId")
+                completedRef.get.flatMap { replay =>
+                  IO(System.currentTimeMillis()).flatMap { now =>
+                    replay.get(uploadId) match
+                      case Some((ts, body)) if now - ts <= CompletedReplayTtlMs => Ok(body)
+                      case _ => errJson(Status.NotFound, "UPLOAD_NOT_FOUND", s"unknown uploadId=$uploadId")
+                  }
+                }
               case Some(s) if s.owner != access.principal =>
                 errJson(Status.Forbidden, "UPLOAD_FORBIDDEN", "upload belongs to a different account")
               case Some(s) =>
@@ -468,34 +527,37 @@ private[gateway] object UploadRoutes:
                               if expectedSha.exists(_ != sha256) then
                                 errJson(Status.BadRequest, "UPLOAD_SHA_MISMATCH", "final file sha256 mismatch")
                               else
-                                val key = buildResourceKey(s.name, sha256)
-                                val root = uploadRootFor(s.sessionId)
-                                Resource
-                                  .fromAutoCloseable(
-                                    IO.blocking(new BufferedInputStream(Files.newInputStream(s.partFile)))
-                                  )
-                                  .use { in =>
-                                    AttachmentCommitService
-                                      .at(root)
-                                      .commit(access, key, s"${s.scopeSegment}/${key.value}", in)
-                                  }
-                                  .flatMap { target =>
-                                    logger.info(
-                                      s"chunked upload committed: sid=${s.sessionId} name='${s.name}' size=${s.size} chunks=${s.totalChunks} path=$target"
-                                    ) *>
-                                      Ok(
-                                        Json.obj(
+                                correctedUploadMeta(s.name, s.mimeType, s.partFile).flatMap {
+                                  case (effectiveName, effectiveMime) =>
+                                    val key = buildResourceKey(effectiveName, sha256)
+                                    val root = uploadRootFor(s.sessionId)
+                                    Resource
+                                      .fromAutoCloseable(
+                                        IO.blocking(new BufferedInputStream(Files.newInputStream(s.partFile)))
+                                      )
+                                      .use { in =>
+                                        AttachmentCommitService
+                                          .at(root)
+                                          .commit(access, key, s"${s.scopeSegment}/${key.value}", in)
+                                      }
+                                      .flatMap { target =>
+                                        val okBody = Json.obj(
                                           "ok" -> true.asJson,
                                           "uploadId" -> uploadId.asJson,
                                           "path" -> target.toString.asJson,
                                           "resourceKey" -> key.value.asJson,
-                                          "name" -> s.name.asJson,
-                                          "mimeType" -> s.mimeType.asJson,
+                                          "name" -> effectiveName.asJson,
+                                          "mimeType" -> effectiveMime.asJson,
                                           "size" -> s.size.asJson,
                                           "sha256" -> sha256.asJson
                                         )
-                                      )
-                                  }
+                                        logger.info(
+                                          s"chunked upload committed: sid=${s.sessionId} name='${s.name}' stored='$effectiveName' mime=$effectiveMime size=${s.size} chunks=${s.totalChunks} path=$target"
+                                        ) *>
+                                          rememberCompleted(uploadId, okBody) *>
+                                          Ok(okBody)
+                                      }
+                                }
                           yield resp).guarantee(
                             sessionsRef.update(_ - uploadId) *>
                               IO.blocking(Files.deleteIfExists(s.partFile)).void.handleError(_ => ())

@@ -1,3 +1,5 @@
+import { setHtmlTree } from './dom.js';
+import { EVENTS } from './events.js';
 // settingsIdentity.js — 设置页身份卡 + App 内「个人资料」面（件四 · 2026-11-02 作者令）。
 //
 // 作者原令（逐字）：「设置里，头像在上，下面是用户名和邮箱。点击用户和邮箱的这个
@@ -277,7 +279,7 @@ function ensureProfileFace() {
     <div class="cfg-modal settings-profile-modal ds-layer sp-panel" role="dialog" aria-modal="true"
       aria-label="${escapeHtml(t('settings.profileSelf'))}">
       <div class="cfg-modal-title sp-panel-header sp-modal-head">
-        ${isMobileLayer() ? '' : `<button class="settings-profile-close ui-close-btn nf-glass" id="settings-profile-close" type="button"
+        ${isMobileLayer() ? '' : `<button class="settings-profile-close ds-close-btn ui-close-btn nf-glass" id="settings-profile-close" type="button"
           title="${escapeHtml(t('settings.profileClose'))}" aria-label="${escapeHtml(t('settings.profileClose'))}">${nfIconHtml('delete', 12)}</button>`}
         <span class="sp-modal-title nf-glass">${escapeHtml(t('settings.profileSelf'))}</span>
       </div>

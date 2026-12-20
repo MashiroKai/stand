@@ -49,13 +49,16 @@ const OUT = join(ROOT, 'build', 'web-dist');
 // Every entry MUST carry a reason.
 const ORPHAN_EXEMPTIONS = new Map([
   // ['js/example.js', 'reason'],
+  // filetree-batch B (2026-12-12, author-ordered): the explorer header's
+  // 「打开外部文件」button was replaced by 「添加文件到项目」 ⇒ this dialog lost its
+  // only user face and now has zero live importers. Kept on disk (not deleted here)
+  // because the family is backend-backed: /api/nf-external/open (ExternalOpenRoutes
+  // + policy specs), scripts/verify-external-open.sh and tests/external-open-shots.mjs
+  // are all still in tree — retiring the whole family is a separate batch, not this one.
+  ['js/externalOpen.js', 'filetree-batch B: explorer entry replaced by add-files; whole external-open family (routes + verify script + shots test) still in tree — deletion is a separate batch'],
   // imgpreview decoupled package (eaa9221c9) — friends/group family, flag-sealed; wiring intentionally deferred pending neblink-server attachment DTO leg. Do not delete, do not wire while sealed.
   ['js/attachImagePreview.js', 'imgpreview decoupled package (eaa9221c9): flag-sealed family, wiring intentionally deferred (see comment above)'],
   ['js/attachPreviewField.js', 'imgpreview decoupled package (eaa9221c9): flag-sealed family, wiring intentionally deferred (see comment above)'],
-  // flowMap/badges.js: flowMapTab.js's import was replaced by the fmNodeCard.js
-  // single-source pin ⇒ zero live importers — a true orphan. Do not re-wire (the
-  // badge family is single-sourced in fmNodeCard.js per the T6 pin).
-  ['js/flowMap/badges.js', 'flowmaptab-retire (#1228): flowMapTab.js import dropped in favour of the fmNodeCard.js single-source pin ⇒ zero live importers in tree; module kept on disk pending the #1229 batch'],
   // s14-executor-userface-retire (ui-train-threefix A, 2026-10-07): the last two
   // entry points (sidebar settings panel-entry button + /agents command) left the
   // user faces with their locale keys; the Canvas-tab panel module is intentionally
@@ -64,11 +67,6 @@ const ORPHAN_EXEMPTIONS = new Map([
   // above: do not re-wire; do not delete early).
   ['js/executorsPanel.js', 's14-executor-userface-retire (ui-train-threefix A): settings entry + /agents command removed, module disconnected pending the executor-panel deletion batch'],
   ['js/sidebar/modelRulesPanel.js', 'settings-3-model-defaults: model routing rules UI removed from Settings; module kept on disk for check-model-rules-panel'],
-  // tasklist-flowmap batch (2026-10-10): the L1 delegate view switched to the
-  // flowmap engine face (delegateFlowMap.js) — the engine's .fm-detail card is the
-  // node detail layer now (its diff section mounts via flowMapArchive), so this
-  // card-list-era entry shim has zero live importers. Kept on disk, do not re-wire.
-  ['js/chainDetailEntry.js', 'tasklist-flowmap batch (2026-10-10): L1 switched to the flowmap engine face; the fm-detail card supersedes this shim — zero live importers, kept on disk'],
   // portalEnc.js (portal-gzip-b24, 8bcd03773, contract v1.4 §2.5/§2.15): the panel-side
   // body_frame/ws_data_frame decode single point. Wiring intentionally DEFERRED — its
   // importer arrives with the server pass-through (ingress enc) batch per the B4 batch

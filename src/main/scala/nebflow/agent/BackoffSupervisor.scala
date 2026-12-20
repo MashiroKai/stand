@@ -30,7 +30,7 @@ import scala.concurrent.duration.*
  */
 object BackoffSupervisor:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.supervisor")
+  private val logger = NebflowLogger.forName("stand.agent.supervisor")
 
   /**
    * Completion-gate ②b child-row statuses: a spawned descendant counts as in flight
@@ -211,10 +211,11 @@ object BackoffSupervisor:
       // 现为墓碑壳 no-op（见 DelegateBudget.scala），下方三处调用仅作调用点兼容
       // 保留、永不产生 "timeout"/"merge-window-timeout" 取消。delegate 治理 =
       // TaskStuckWatcher 无进展判据（与 node 节点同哲学：无超时、只治真卡死）。
-      val budgetArmedIO: IO[Unit] =
-        if source == "delegate" then
-          DelegateBudget.register(subagentId)(ctx.self ! AgentEvent.Cancelled(subagentId, "timeout"))
-        else IO.unit
+      // P3（kill-gate 变更 2026-12-13，签票清零）：原 `DelegateBudget.register(...)` 包装已删。
+      // 理由：`DelegateBudget` 已是墓碑壳（2026-10-09 拆除），`register` 只落一行 debug 而
+      // **不执行** 传入的 `onTimeout: IO[Unit]`（`ActorRef.!` 返回惰性 `IO`）——包在里面的
+      // `AgentEvent.Cancelled(..., "timeout", detectorKill(...))` 永远不会发出，那张检测器票
+      // 是死票。删除即行为等价（不产生 timeout 取消），检测器签票 −1。
       // sleep-poll 禁令批 A 段（等待屏障）：hold 期状态——首 hold 单发标记 +
       // 兜底计时器句柄（每等待期重臂，NodeStarter 桥 bg-wait 同款形态）+ cap
       // 触发闩（到点强制终判的复检回合路由）。
@@ -228,10 +229,12 @@ object BackoffSupervisor:
       val checksDoneRef = Ref.unsafe[IO, Long](0L)
       val lastSeenWaitRef = Ref.unsafe[IO, Int](0)
       val nextCheckAtRef = Ref.unsafe[IO, Long](0L)
+      // P0-d：熔断形态计数（跨重启保留；进程重启从零开始 = 新 episode）。
+      val breakerRef = Ref.unsafe[IO, RestartBreaker.State](RestartBreaker.State())
       resources.subAgentTaskStore.findByTaskId(subagentId).flatMap { admittedTask =>
         val runMetadata =
           admittedTask.flatMap(_.runId).fold(extraMetadata)(id => extraMetadata.add("taskRunId", id.asJson))
-        budgetArmedIO *> ctx.watch(childRef) *>
+        ctx.watch(childRef) *>
           logger
             .info(s"BackoffSupervisor: watching $childName for crash recovery (maxRestarts=$maxRestarts)") *>
           nebflow.core.mail.CompletionDebtStore
@@ -271,6 +274,7 @@ object BackoffSupervisor:
                 wsSend,
                 restartCount = 0,
                 restartHistory = Nil,
+                breaker = breakerRef,
                 minBackoff,
                 maxBackoff,
                 maxRestarts,
@@ -370,6 +374,12 @@ object BackoffSupervisor:
     wsSend: Option[Json => IO[Unit]],
     restartCount: Int,
     restartHistory: List[Long],
+    /**
+     * P0-d 熔断形态计数状态（kill-gate 变更 2026-12-12，见 [[RestartBreaker]]）：
+     * 跨重启保留的**形态指纹 + 连续同形无进展次数**。时间窗 `withinTimeRange` 自本批
+     * 起只作日志描述，不再参与计数。
+     */
+    breaker: Ref[IO, RestartBreaker.State],
     minBackoff: FiniteDuration,
     maxBackoff: FiniteDuration,
     maxRestarts: Int,
@@ -393,7 +403,11 @@ object BackoffSupervisor:
               case Some(run) =>
                 resources.subAgentTaskStore.findByTaskId(subagentId).flatMap {
                   case Some(task) if task.runId.contains(run) => receiveCurrent(ctx, event)
-                  case _ => (childRef ! AgentCommand.Stop(s"$source-stale-run")).as(Behaviors.stopped[AgentEvent])
+                  case _ =>
+                    (childRef ! AgentCommand.Stop(
+                      s"$source-stale-run",
+                      nebflow.shared.killgate.KillPermit.retiredTeardown(subagentId)
+                    )).as(Behaviors.stopped[AgentEvent])
                 }
           case nebflow.shared.ExecutionProtection.Protected(List(run)) if event.isInstanceOf[AgentEvent.Completed] =>
             resources.executionCommitPort.committedTerminal(subagentId, run).flatMap {
@@ -482,17 +496,24 @@ object BackoffSupervisor:
         def completeNormally(
           messages: List[Message],
           backgroundWaitNote: Option[String] = None,
-          turnFinal: Option[Message] = None
+          turnFinal: Option[Message] = None,
+          finish: Option[nebflow.shared.FinishPayload] = None
         ): IO[Behavior[AgentEvent]] =
           // 终文提取以生产者显式携带的本轮终稿为准（None ⇒ 保守尾部读法，
           // 绝不回扫旧终稿——#3372 二次返修判据，见 [[extractLastAssistantText]]）。
           val text = extractLastAssistantText(messages, turnFinal)
-          val hasText = text.trim.nonEmpty && text.trim != Defaults.MaxTokensStubText
+          // Finish 腿（design §3）：交付本体 = 结构化参数（五个字段），父载荷的模型可见
+          // 形态由 [[nebflow.shared.FinishPayload.textPayload]] 拼；卡片面板读
+          // `metadata.finish`。旧的文本末轮语义逐字保留给 `finish = None`。
+          val hasText = finish.exists(_.summary.trim.nonEmpty) ||
+            (text.trim.nonEmpty && text.trim != Defaults.MaxTokensStubText)
           // trim guard: a whitespace-only tail ("\n\n") is NOT a real output —
           // render "(no text output)" instead of an empty-shell payload
-          val payload =
-            if hasText then s""""$description":\n${text.trim}"""
-            else s""""$description" (no text output)"""
+          val payload = finish match
+            case Some(p) => nebflow.shared.FinishPayload.textPayload(description, p)
+            case None =>
+              if hasText then s""""$description":\n${text.trim}"""
+              else s""""$description" (no text output)"""
           // delegate 轨的 Completed 在等待屏障放行后，将最终 assistant 文本直接作为
           // 完成载荷交给父会话；后台任务等待由下方 completion barrier 负责，不要求额外
           // report 工具或终态判定中转。subtask 轨保留原通知形态。
@@ -514,7 +535,8 @@ object BackoffSupervisor:
               face <- settlementFace()
               chainLossOpt <- resources.subAgentTaskStore.readChainLoss(subagentId)
               chainLossNote = chainLossOpt.fold("")(SubAgentTaskStore.formatChainLossReceipt)
-              metaWithLoss = chainLossOpt.fold(face._1)(cl => face._1.add("chainLoss", cl.asJson))
+              metaWithFinish = finish.fold(face._1)(p => face._1.add("finish", p.toJson))
+              metaWithLoss = chainLossOpt.fold(metaWithFinish)(cl => metaWithFinish.add("chainLoss", cl.asJson))
               result <- notifyParentAndStop(
                 "completed",
                 receiptPrefix + payload + diagnostic + note + chainLossNote,
@@ -888,7 +910,18 @@ object BackoffSupervisor:
             // 消费端按保守尾部读法判（尾条 Assistant 才算本轮产出，绝不回扫
             // 旧终稿——#3372 二次返修）。
             latestMessages(subagentId, messages)
-              .flatMap(latest => (ctx.self ! AgentEvent.Completed(subagentId, latest)).void)
+              .flatMap { latest =>
+                // A9（design §2 Recovery）：转录尾部若是一条 `Finish` tool_use，载荷就是
+                // 已发生的终态事实——按同一 `Completed(finish = …)` 形态交给终判链，
+                // 绝不因为 actor 死在批边界与收口之间就降级成文本终态。
+                val trailing = nebflow.core.tools.FinishTool.trailingFrom(latest)
+                (ctx.self ! AgentEvent.Completed(
+                  subagentId,
+                  latest,
+                  trailing.map(_._2),
+                  trailing.map(_._1)
+                )).void
+              }
 
         /**
          * cap 触发的强制终判用消息快照：优先会话持久层的最新 transcript
@@ -918,63 +951,53 @@ object BackoffSupervisor:
         final case class CompletionForce(note: String) extends CompletionDecision
 
         /**
-         * 可信后代段（三段闸的 ②）：作用域图在飞节点 ②a（DelegateInflightGate 读数
-         * 单点——图内节点即「我派出的工作」）∪ 子代理任务行在飞 ②b（parentSessionId
-         * == 本会话、status ∈ {running, restarting}——行先于 actor 注册落盘，排队/
-         * 启动中/派生竞态天然被行覆盖）∪ 会话启动 lease 在持 ②c（revival/续起在飞 ⇒
-         * 短暂 defer，锁释放后重评）。任何一段命中 ⇒ hold：不终态化、不归档、不卸载
-         * ——中途回复按进度消息投递（[[deliverProgressMessage]]），绝不冒充完成。
+         * 可信后代段（三段闸的 ②）：子代理任务行在飞 ②b（parentSessionId == 本会话、
+         * status ∈ {running, restarting}——行先于 actor 注册落盘，排队/启动中/派生竞态
+         * 天然被行覆盖）∪ 会话启动 lease 在持 ②c（revival/续起在飞 ⇒ 短暂 defer，锁释放
+         * 后重评）。任何一段命中 ⇒ hold：不终态化、不归档、不卸载——中途回复按进度消息投
+         * 递（[[deliverProgressMessage]]），绝不冒充完成。
+         * 作用域图在飞节点段（原 ②a）随节点引擎退役删除。
          * 本段**不设强制终态 cap**：卡死后代由 ChildOrphanWatch/BgTaskReaper 既有
          * 看护收割；cap（completionCapMs/bgIdleCapMs）只服务后台作业段 ①。
          */
         def trustedDescendantHold: IO[Option[String]] =
-          nebflow.core.delegate.DelegateInflightGate.read(subagentId).flatMap { reading =>
-            if reading.inFlight then
-              IO.pure(
-                Some(
-                  s"${reading.nodes.size} in-flight chain node(s): " +
-                    reading.nodes.map(n => s"${n.name}(${n.status})").take(5).mkString(", ")
-                )
-              )
-            else
-              resources.subAgentTaskStore.findRunningTasks
-                .map(_.filter(t => t.parentSessionId == subagentId && InFlightChildStatuses.contains(t.status)))
-                .flatMap { inflight =>
-                  if inflight.nonEmpty then
-                    // Bounded escalation: a child row with no live actor and no progress beyond the
-                    // escalation window is flagged (never terminalized); a parked child keeps its
-                    // registry entry and therefore stays a legitimate hold.
-                    val escalationMs = Defaults.DelegateDescendantHoldEscalationMs
-                    val description =
-                      s"${inflight.size} child task row(s) in flight: " +
-                        inflight.map(t => s"${t.taskId}(${t.status})").take(5).mkString(", ")
-                    if escalationMs <= 0L then IO.pure(Some(description))
-                    else
-                      resources.agentRegistry.get.flatMap { registry =>
-                        val now = System.currentTimeMillis()
-                        val (live, orphaned) = inflight.partition(t => registry.contains(t.taskId))
-                        val stalled = orphaned.filter { t =>
-                          val since = t.activityAt.orElse(t.statusAt).getOrElse(t.spawnedAt)
-                          now - since >= escalationMs
-                        }
-                        if live.isEmpty && stalled.nonEmpty && stalled.size == inflight.size then
-                          stalled.traverse_(t => resources.subAgentTaskStore.markSuspectedLostTerminal(t)) *>
-                            logger
-                              .warn(
-                                s"BackoffSupervisor: delegate $subagentId descendant hold escalated — " +
-                                  s"${stalled.size} child row(s) have no live actor after ${escalationMs}ms " +
-                                  s"(${stalled.map(t => s"${t.taskId}(${t.status})").mkString(", ")}); " +
-                                  "flagged for manual review, completion released instead of held silently"
-                              )
-                              .as(None)
-                        else IO.pure(Some(description))
-                      }
-                    end if
-                  else if nebflow.core.delegate.SessionStartLease.isHeld(subagentId) then
-                    IO.pure(Some("session start lease held (revival/continuation in progress)"))
-                  else IO.pure(None)
-                }
-          }
+          resources.subAgentTaskStore.findRunningTasks
+            .map(_.filter(t => t.parentSessionId == subagentId && InFlightChildStatuses.contains(t.status)))
+            .flatMap { inflight =>
+              if inflight.nonEmpty then
+                // Bounded escalation: a child row with no live actor and no progress beyond the
+                // escalation window is flagged (never terminalized); a parked child keeps its
+                // registry entry and therefore stays a legitimate hold.
+                val escalationMs = Defaults.DelegateDescendantHoldEscalationMs
+                val description =
+                  s"${inflight.size} child task row(s) in flight: " +
+                    inflight.map(t => s"${t.taskId}(${t.status})").take(5).mkString(", ")
+                if escalationMs <= 0L then IO.pure(Some(description))
+                else
+                  resources.agentRegistry.get.flatMap { registry =>
+                    val now = System.currentTimeMillis()
+                    val (live, orphaned) = inflight.partition(t => registry.contains(t.taskId))
+                    val stalled = orphaned.filter { t =>
+                      val since = t.activityAt.orElse(t.statusAt).getOrElse(t.spawnedAt)
+                      now - since >= escalationMs
+                    }
+                    if live.isEmpty && stalled.nonEmpty && stalled.size == inflight.size then
+                      stalled.traverse_(t => resources.subAgentTaskStore.markSuspectedLostTerminal(t)) *>
+                        logger
+                          .warn(
+                            s"BackoffSupervisor: delegate $subagentId descendant hold escalated — " +
+                              s"${stalled.size} child row(s) have no live actor after ${escalationMs}ms " +
+                              s"(${stalled.map(t => s"${t.taskId}(${t.status})").mkString(", ")}); " +
+                              "flagged for manual review, completion released instead of held silently"
+                          )
+                          .as(None)
+                    else IO.pure(Some(description))
+                  }
+                end if
+              else if nebflow.core.delegate.SessionStartLease.isHeld(subagentId) then
+                IO.pure(Some("session start lease held (revival/continuation in progress)"))
+              else IO.pure(None)
+            }
 
         /**
          * 闸 hold 时的进度消息：本轮末条 assistant 文本按 `kind="delegate-progress"`
@@ -1117,7 +1140,7 @@ object BackoffSupervisor:
             }
 
         event match
-          case AgentEvent.Completed(sessionId, _, _) if sessionId.nonEmpty && sessionId != subagentId =>
+          case AgentEvent.Completed(sessionId, _, _, _) if sessionId.nonEmpty && sessionId != subagentId =>
             logger
               .warn(s"BackoffSupervisor: ignored completion for foreign session '$sessionId' (owner=$subagentId)")
               .as(this)
@@ -1132,7 +1155,7 @@ object BackoffSupervisor:
           //      摘要 reminder 已在失败腿摘除，恢复轮不会一上来就被要求写摘要）；
           //   ② 预算耗尽 ⇒ 显式 failed 终态：lastError 带 `compact_failed` 原因码 +
           //      failureType 元数据（监督面/stuck 面/面板一律可见），投递不成功也不谎称回投。
-          case AgentEvent.Completed(_, messages, turnFinal)
+          case AgentEvent.Completed(_, messages, turnFinal, _)
               if CompactionTerminal.failureReason(messages, turnFinal).isDefined =>
             val reason = CompactionTerminal.failureReason(messages, turnFinal).getOrElse("")
             val now = System.currentTimeMillis()
@@ -1155,7 +1178,133 @@ object BackoffSupervisor:
                 CompactionTerminal.failureMetadata.add("failedSessionId", subagentId.asJson)
               )
 
-          case AgentEvent.Completed(_, messages, turnFinal) =>
+          case AgentEvent.Completed(_, messages, turnFinal, finish) if finish.exists(_.isWaiting) =>
+            // ═══ Finish(waiting)（design §3）：显式申报待命 ═══════════════════════
+            // 任务行留 running、会话停靠（standbySince），父会话**不收到**完成回执——
+            // Mail 唤醒它续跑（`MailTool` 的 deliverToDelegate live 腿清停靠槽）。外部
+            // 等待之外的 `waiting` 已在工具侧拒绝（有后台活在飞 ⇒ ToolError）。
+            // 批-1：停靠成功后向直接父会话（非 delegate）持久邮箱写 1 条幂等待命回执
+            // （eventType=standby，不是完成回执、不释放完成槽、不写 CompletionDebtStore）。
+            val detail = finish.map(_.summary.trim).getOrElse("")
+            val waitFor = finish.flatMap(_.waitFor)
+            val waitUntil = finish.flatMap(_.waitUntil)
+            for
+              _ <- logger.info(
+                s"BackoffSupervisor: $subagentId declared standby via Finish(waiting) parent=$parentSessionId " +
+                  s"detailLen=${detail.length} detail=${detail.take(120)}" +
+                  waitFor.fold("")(w => s" waitFor=${w.take(120)}") +
+                  waitUntil.fold("")(u => s" waitUntil=$u")
+              )
+              _ <- IO
+                .blocking {
+                  nebflow.core.delegate.DelegateRegistry
+                    .updateReport(subagentId, nebflow.core.delegate.DelegateRegistry.StandbyValue, detail, "")
+                  nebflow.core.delegate.DelegateRegistry.parkStandby(subagentId, waitFor, waitUntil)
+                }
+                .flatMap {
+                  case Right(since) =>
+                    // 直接父会话路由：父是另一个 delegate 时跳过回执（避免打断父 delegate
+                    // 回合；由 DelegateStandbyWatch 在阈值/TTL 临近时升级 root）。
+                    resources.agentRegistry.get.flatMap { reg =>
+                      val parentIsDelegate: IO[Boolean] =
+                        if reg.get(parentSessionId).exists(_.kind == AgentKind.Delegate) then IO.pure(true)
+                        else
+                          IO.blocking(nebflow.core.delegate.DelegateRegistry.find(parentSessionId).isDefined)
+                            .handleErrorWith(_ => IO.pure(false))
+                      parentIsDelegate.flatMap {
+                        case true =>
+                          logger.info(
+                            s"BackoffSupervisor: standby receipt skipped for $subagentId — parent $parentSessionId " +
+                              "is another delegate (watchdog escalates root)"
+                          )
+                        case false =>
+                          val identity = s"standby:$subagentId:$since"
+                          val summaryHead = detail.take(300)
+                          val waitBits =
+                            List(
+                              waitFor.map(w => s"waitFor: $w"),
+                              waitUntil.map(u => s"waitUntil: $u")
+                            ).flatten.mkString("\n")
+                          val payload =
+                            s"""[delegate-standby] delegate '$subagentId' declared Finish(waiting) via "$description" and is now parked on standby (standbySince=$since).
+                               |This is NOT a completion receipt: the task is still running and the completion slot has NOT been released.
+                               |Waiting summary: ${if summaryHead.nonEmpty then summaryHead else "(no summary)"}${
+                                if waitBits.nonEmpty then "\n" + waitBits else ""
+                              }
+                               |Wake address: delegate:$subagentId — send Mail(address="delegate:$subagentId") to wake it; this is the only wake leg (an engine restart does not resume a pure standby).""".stripMargin
+                          val event = AgentCommand.ExternalEvent(
+                            source = "delegate-standby",
+                            eventType = "standby",
+                            payload = payload,
+                            metadata = JsonObject(
+                              "delegateId" -> subagentId.asJson,
+                              "standbySince" -> since.asJson,
+                              "parentSessionId" -> parentSessionId.asJson,
+                              "description" -> description.asJson,
+                              "wakeAddress" -> s"delegate:$subagentId".asJson,
+                              "waitFor" -> waitFor.asJson,
+                              "waitUntil" -> waitUntil.asJson
+                            ),
+                            correlationId = Some(identity)
+                          )
+                          MailboxProducer
+                            .deliver(
+                              resources,
+                              parentSessionId,
+                              event,
+                              identity = identity,
+                              kind = "delegate-standby",
+                              coalesce = false,
+                              producer = "backoff-supervisor"
+                            )
+                            .flatMap {
+                              case SessionMailbox.MailResult.Failed(cause) =>
+                                logger.warn(s"standby receipt not delivered for $subagentId: $cause")
+                              case other =>
+                                logger.info(s"standby receipt delivered for $subagentId: $other")
+                            }
+                            .handleErrorWith(e =>
+                              logger.warn(s"standby receipt failed for $subagentId: ${e.getMessage}")
+                            )
+                      }
+                    }
+                  case Left(err) =>
+                    logger.warn(s"standby record failed for $subagentId: $err")
+                }
+                .handleErrorWith(e => logger.warn(s"standby record failed for $subagentId: ${e.getMessage}"))
+            yield active(
+              childRef,
+              childSpawnFn,
+              childName,
+              parentRef,
+              description,
+              agentName,
+              subagentId,
+              parentSessionId,
+              resources,
+              initialPrompt,
+              source,
+              extraMetadata,
+              wsSend,
+              restartCount,
+              restartHistory,
+              breaker,
+              minBackoff,
+              maxBackoff,
+              maxRestarts,
+              withinTimeRange,
+              completionCapMs,
+              bgIdleCapMs,
+              checkBackoffMs,
+              backgroundHeld,
+              completionCapArm,
+              completionCapFired,
+              checksDoneRef,
+              lastSeenWaitRef,
+              nextCheckAtRef
+            )
+
+          case AgentEvent.Completed(_, messages, turnFinal, finish) =>
             if !isEmptyBurnCompletion(messages, turnFinal) then
               // A 段等待屏障先于终判：有未结等待型后台作业 ⇒ hold 唤醒复检；
               // cap 兜底触发 ⇒ 带注记强制终判。turnFinal（生产者显式携带的本轮
@@ -1179,6 +1328,7 @@ object BackoffSupervisor:
                       wsSend,
                       restartCount,
                       restartHistory,
+                      breaker,
                       minBackoff,
                       maxBackoff,
                       maxRestarts,
@@ -1194,8 +1344,8 @@ object BackoffSupervisor:
                       nextCheckAtRef
                     )
                   )
-                case CompletionProceed => completeNormally(messages, turnFinal = turnFinal)
-                case CompletionForce(note) => completeNormally(messages, Some(note), turnFinal)
+                case CompletionProceed => completeNormally(messages, turnFinal = turnFinal, finish = finish)
+                case CompletionForce(note) => completeNormally(messages, Some(note), turnFinal, finish)
               }
             else
               val now = System.currentTimeMillis()
@@ -1203,26 +1353,96 @@ object BackoffSupervisor:
               // 回合级空终轮（末轮零工具 ∧ 终文空/stub）：先重试（respawn 续推，
               // 指数退避，fresh LLM 调用）；预算耗尽 ⇒ 显式失败（retryable），绝不
               // 静默 completed（取代旧 delegate 轨 completeNormally 收尾）。
-              if recent.length < maxRestarts then
-                logger.warn(
-                  s"BackoffSupervisor: child $childName ended with an EMPTY final turn (no text, zero tool calls this turn — empty burn), " +
-                    s"retry #${recent.length + 1}/$maxRestarts instead of reporting completion"
-                )
-                respawnSafely(ctx, "empty-completion", now, recent)
-              else
-                logger.warn(
-                  s"BackoffSupervisor: child $childName ended with an EMPTY final turn; retry budget exhausted ($maxRestarts) — explicit failed terminal (empty-final-turn), never a silent completion"
-                )
-                notifyParentAndStop(
-                  "failed",
-                  s""""$description": empty-final-turn (provider stream empty after $maxRestarts retries) — the final turn produced no text and made no tool calls (empty burn)""",
-                  JsonObject(
-                    "failedSessionId" -> subagentId.asJson,
-                    "retryable" -> true.asJson,
-                    "failureType" -> "empty-burn".asJson
-                  )
-                )
-              end if
+              // P0-d：是否重试由**形态计数**（连续同形且无新进展，[[breakerDecision]]）
+              // 决定；`recent` 只作日志描述与退避台账（时间窗不再计数）。
+              breakerDecision("empty-completion", now, recent.length).flatMap {
+                case RestartBreaker.Decision.Trip =>
+                  logger.warn(
+                    s"BackoffSupervisor: child $childName ended with an EMPTY final turn; the same-shape retry " +
+                      s"breaker tripped ($maxRestarts consecutive retries without progress) — " +
+                      "empty-burn budget exhausted, handing over to human (never a silent completion)"
+                  ) *>
+                    // P4 A5（作者裁定 O-4「弹卡交给你」）——**空烧预算用完转人工卡、不自动判 failed**：
+                    // delegate 轨改就地冻结（`DelegateFreeze.Reason.EngineFault` 头注定明「空烧预算
+                    // 耗尽」属本档；工作现场/分支/worktree 全在，人可以继续或放弃），并落一张卡告诉人
+                    // 「它连续几轮空转、卡在哪」。subtask 轨保留既有 failed 终态（重派成本低、无留态
+                    // 价值），但同样弹卡——两条轨道都不再是「静默吞」。
+                    // 裁决卡可答批（2026-12-14）：卡按轨道分型——delegate 轨（冻结生效）
+                    // = `delegate-life` 生死裁决卡（继续 = 唤醒同 id 复活 / 放弃 = 取消，
+                    // 答复由装配层 [[DelegateDecisionActions]] 消费）；其余（subtask 轨 /
+                    // 冻结关闭）= 既有 `notify` 告知卡（答复仅留痕，语义零变化）。
+                    // 段纪元：去重段键带上**上一次冻结**的 `frozenSince`（本拍冻结尚未写槽
+                    // ⇒ 读到的是上一轮冻结的时间戳；首烧 = 0）。同 delegate 复活后再烧 ⇒
+                    // 纪元必然不同 ⇒ 新卡不被进程级去重台账吞掉（修前固定段键 = 一辈子
+                    // 一张卡，唤醒→再烧后卡再不出现，裁决闭环断裂）。纪元随
+                    // `DelegateRegistry` 冻结槽落盘，跨监督者重建（复活腿）仍成立。
+                    IO.blocking(nebflow.core.delegate.DelegateRegistry.find(subagentId))
+                      .map(_.flatMap(_.frozenSince).getOrElse(0L))
+                      .handleError(_ => 0L)
+                      .flatMap { priorFreezeSince =>
+                        val delegateTrack = source == "delegate" && Defaults.DelegateFreezeEnabled
+                        val cardRequest =
+                          if delegateTrack then
+                            nebflow.core.processor.HumanDecision.Request(
+                              gate = "BackoffSupervisor.emptyBurn",
+                              sessionId = subagentId,
+                              rootSessionId = parentSessionId,
+                              segment = s"empty-burn:$subagentId@$priorFreezeSince",
+                              // 卡面文案（作者 2026-12-14 19:51 裁定「改成用户口吻」）：
+                              // 标题/问句/选项只讲发生了什么、两个选择的后果；空烧判定、
+                              // 冻结机制、worktree、段键、gate 名等机制词语只进日志面
+                              // （本 Request 的 detail 落 HumanDecision 审计行）。
+                              title = "这个任务卡住了，需要你决定",
+                              question = s"它连续 $maxRestarts 次没有任何进展，已先停下来等你决定。" +
+                                "继续运行会从它停下的地方接着做；放弃任务会结束它，已写出的文件保留。",
+                              detail = s"空烧判定：连续 $maxRestarts 次同形重试，末轮既无文本也无工具调用" +
+                                "（isEmptyBurnCompletion）。delegate 已就地冻结" +
+                                "（DelegateFreeze.Reason.EngineFault），状态/分支/worktree 全保留；" +
+                                s"段键 empty-burn:$subagentId@$priorFreezeSince。" +
+                                "答复消费 = DelegateDecisionActions（true 唤醒 / false 取消）。",
+                              kind = nebflow.core.processor.HumanDecision.Kind.DelegateLife,
+                              options = List("继续运行", "放弃任务"),
+                              taskName = description,
+                              retryCount = maxRestarts
+                            )
+                          else
+                            nebflow.core.processor.HumanDecision.Request(
+                              gate = "BackoffSupervisor.emptyBurn",
+                              sessionId = subagentId,
+                              rootSessionId = parentSessionId,
+                              segment = s"empty-burn:$subagentId@$priorFreezeSince",
+                              title = s"「$description」连续空转，需要你裁决",
+                              question = s"$maxRestarts 次同形重试都没有新进展（末轮既无文本也无工具调用 = 空烧）",
+                              detail = "按作者裁定 O-4：引擎不再自动判失败，交给你。subtask 轨已按既有契约报" +
+                                "`empty-final-turn`（retryable），可从任务面板重派。"
+                            )
+                        nebflow.core.processor.HumanDecision.raise(cardRequest).void
+                      } *>
+                    (if source == "delegate" && Defaults.DelegateFreezeEnabled then
+                       freezeAndHold(
+                         s"the agent burned $maxRestarts turns with an empty final turn " +
+                           "(no text, zero tool calls — empty burn)",
+                         nebflow.core.delegate.DelegateFreeze.Reason.EngineFault,
+                         childAlive = true,
+                         trigger = "empty-burn-exhausted",
+                         errorType = "empty-burn"
+                       )
+                     else
+                       notifyParentAndStop(
+                         "failed",
+                         s""""$description": empty-final-turn (provider stream empty after $maxRestarts retries) — the final turn produced no text and made no tool calls (empty burn)""",
+                         JsonObject(
+                           "failedSessionId" -> subagentId.asJson,
+                           "retryable" -> true.asJson,
+                           "failureType" -> "empty-burn".asJson
+                         )
+                       ))
+                case _ =>
+                  logger.warn(
+                    s"BackoffSupervisor: child $childName ended with an EMPTY final turn (no text, zero tool calls this turn — empty burn), " +
+                      s"retry #${recent.length + 1}/$maxRestarts instead of reporting completion"
+                  ) *> respawnSafely(ctx, "empty-completion", now, recent)
+              }
 
           case AgentEvent.Failed(sessionId, error) =>
             val sessionInfo =
@@ -1245,11 +1465,15 @@ object BackoffSupervisor:
               // 分类兜底（[[DelegateFreeze.classify]] 落 engine-fault 档）**永不吞掉原始
               // errorType**：rawType 逐字进诊断前缀（触发源 + 原始错误类别），在记录
               // （frozenDetail / frozenTrigger 槽）、回执与面板文案全部可见。
+              // 结构化故障族随行（frozen-wake follow-up 批 2026-12-14）：AgentError 在
+              // 致命路径携带 ProviderFault 族线值（familyOfFailover 投影），这里原样传递。
               freezeAndHold(
                 s"${error.message}$sessionInfo",
                 fzReason,
                 trigger = "failed-event",
-                errorType = rawType
+                errorType = rawType,
+                familyWire = error.failureFamily,
+                failureExcerpt = error.failureExcerpt
               )
             else
               val retryable = error.errorType match
@@ -1292,7 +1516,7 @@ object BackoffSupervisor:
           case _: AgentEvent.BgCompletionCapTick =>
             IO.pure(this) // 别家子会话的 Tick（本监督者是 per-child 实例，正常到不了这里）
 
-          case AgentEvent.Cancelled(_, reason) =>
+          case AgentEvent.Cancelled(_, reason, _) =>
             // 错误冻结批（2026-11-01）：**配额/额度类取消**是「外部条件不足」而非作者
             // 意图——delegate 轨就地冻结（可等额度恢复后唤醒续做），显式取消（作者
             // AgentControl cancel / 项目卸载 / 父会话删除 / 卡死硬取消）仍走 cancelled
@@ -1306,7 +1530,11 @@ object BackoffSupervisor:
                 s"cancelled by the engine: ${if reason.nonEmpty then reason else "quota/budget exhausted"}",
                 nebflow.core.delegate.DelegateFreeze.Reason.CancelledByQuota,
                 trigger = "cancelled-by-quota",
-                errorType = "Cancelled"
+                errorType = "Cancelled",
+                // 结构化族 = quota-balance（语义自明；健康探针闸对 cancelled-by-quota
+                // 整族关闭——frozen-wake follow-up 批裁定③的触发口径只在路由指纹面，
+                // 这里的结构化族只服务审计/面板读数）。
+                familyWire = Some("quota-balance")
               )
             else
               // AgentControl cancel（spec §3.2）：与自然终态同路清理——父
@@ -1372,46 +1600,117 @@ object BackoffSupervisor:
               .as(Behaviors.stopped[AgentEvent])
         }
 
+      /**
+       * P0-d（kill-gate 变更 2026-12-12）：熔断形态判词。读本会话 registry 记录的当前
+       * 在飞工具名与正信号读数，喂给 [[RestartBreaker]]（纯函数），由 `Ref` 持有跨重启
+       * 状态；触顶时落一条**人可见**的提醒（WARN + `subagentBreaker` 帧），然后交回
+       * 调用方走既有出口。
+       *
+       * 为什么把「人可见提醒」放在这里：P0 期还没有转人工卡（卡在 P2/P4），但「长循环
+       * 必然被人看见」这条收益必须现在就成立——所以触顶时**一定要**留一条能被人和面板
+       * 看见的行，而不是像旧熔断那样静默继续。
+       *
+       * fail-soft：读 registry / 写 Ref 失败 ⇒ 当 Allow（绝不因为熔断器故障拦住恢复）。
+       */
+      private def breakerDecision(trigger: String, now: Long, recentInWindow: Int): IO[RestartBreaker.Decision] =
+        // 开关关 ⇒ 逐字回到本批前的「时间窗计数」判据（design §14 的回退路径：
+        // `nebflow.stuck.breakerShape=false`）。
+        if !Defaults.BreakerShapeEnabled then
+          IO.pure(
+            if recentInWindow < maxRestarts then RestartBreaker.Decision.Allow
+            else RestartBreaker.Decision.Trip
+          )
+        else
+          resources.agentRegistry.get
+            .map(reg => reg.get(subagentId))
+            .flatMap { recOpt =>
+              val fp = RestartBreaker.fingerprint(trigger, recOpt.flatMap(_.currentToolName))
+              val progressNow = recOpt.map(_.lastProgressSignalAt).getOrElse(0L)
+              breaker
+                .modify { st =>
+                  val (decision, next) = RestartBreaker.decide(st, fp, progressNow, maxRestarts)
+                  (next, (decision, st.consecutive))
+                }
+                .flatMap { case (decision, before) =>
+                  if decision == RestartBreaker.Decision.Trip then
+                    val note =
+                      s"child $childName tripped the same-shape restart breaker ($before consecutive " +
+                        s"'$fp' restarts with no new progress signal) — escalating to a human instead of restarting again"
+                    logger.warn(s"BackoffSupervisor: $note") *>
+                      (wsSend match
+                        case Some(send) =>
+                          send(
+                            Json.obj(
+                              "type" -> "subagentBreaker".asJson,
+                              "agentName" -> agentName.asJson,
+                              "childSessionId" -> subagentId.asJson,
+                              "shape" -> fp.asJson,
+                              "consecutive" -> before.asJson,
+                              "cap" -> maxRestarts.asJson,
+                              "at" -> now.asJson,
+                              "description" -> description.asJson,
+                              "note" -> note.asJson
+                            )
+                          ).handleErrorWith(e => logger.warn(s"subagentBreaker WS event failed: ${e.getMessage}"))
+                        case None => IO.unit
+                      ).as(decision)
+                  else IO.pure(decision)
+                }
+            }
+            .handleErrorWith(e =>
+              logger
+                .warn(
+                  s"BackoffSupervisor: restart breaker probe failed for $subagentId (restart proceeds): ${e.getMessage}"
+                )
+                .as(RestartBreaker.Decision.Allow)
+            )
+
       private def onCurrentSignal(ctx: ActorContext[AgentEvent], signal: SystemSignal): IO[Behavior[AgentEvent]] =
         signal match
           case SystemSignal.Terminated(_) =>
             val now = System.currentTimeMillis()
+            // P0-d：`restartHistory` 与 `withinTimeRange` 自本批起**只作日志描述**
+            // （设计 §10.1「时间窗不再作为计数窗口」）；计数改由 [[breakerDecision]]
+            // 的形态判据给出。`recentRestarts` 仍原样传入 respawn（真实重启时刻台账，
+            // 供退避延迟与既有事件面使用）。
             val recentRestarts = restartHistory.filter(t => now - t < withinTimeRange.toMillis)
 
-            if recentRestarts.length < maxRestarts then
-              logger.info(
-                s"BackoffSupervisor: child $childName crashed, restarting #${recentRestarts.length + 1}/$maxRestarts"
-              )
-              respawnSafely(ctx, "crashed", now, recentRestarts)
-            else
-              logger.warn(
-                s"BackoffSupervisor: child $childName exceeded maxRestarts " +
-                  s"($maxRestarts in ${withinTimeRange}), giving up"
-              ) *>
-                (if source == "delegate" && Defaults.DelegateFreezeEnabled then
-                   // 错误冻结批（2026-11-01）：监督耗尽 = **引擎侧故障**——delegate 轨
-                   // 不再落 failed（工作现场/分支/worktree 全在，重派即整段白干），
-                   // 就地冻结等唤醒（唤醒 = 同 id 复活，见 DelegateRevival 冻结腿）。
-                   // child 已死（Terminated 触发）⇒ 冻结后本监督者自停（registry 记录
-                   // 保留 = 面板与 Mail 唤醒的地址锚）。
-                   freezeAndHold(
-                     s"the agent crashed and could not recover after $maxRestarts restarts",
-                     nebflow.core.delegate.DelegateFreeze.Reason.EngineFault,
-                     childAlive = false,
-                     trigger = "supervision-exhausted",
-                     errorType = "Terminated"
-                   )
-                 else
-                   notifyParentAndStop(
-                     "failed",
-                     s""""$description": agent crashed and could not recover after $maxRestarts restarts""",
-                     JsonObject(
-                       "failedSessionId" -> subagentId.asJson,
-                       "retryable" -> false.asJson,
-                       "failureType" -> "supervision-exhausted".asJson
+            breakerDecision("crashed", now, recentRestarts.length).flatMap {
+              case RestartBreaker.Decision.Trip =>
+                logger.warn(
+                  s"BackoffSupervisor: child $childName exceeded the same-shape restart breaker " +
+                    s"($maxRestarts consecutive restarts without progress; ${recentRestarts.length} restart(s) " +
+                    s"logged in the descriptive ${withinTimeRange} window), giving up"
+                ) *>
+                  (if source == "delegate" && Defaults.DelegateFreezeEnabled then
+                     // 错误冻结批（2026-11-01）：监督耗尽 = **引擎侧故障**——delegate 轨
+                     // 不再落 failed（工作现场/分支/worktree 全在，重派即整段白干），
+                     // 就地冻结等唤醒（唤醒 = 同 id 复活，见 DelegateRevival 冻结腿）。
+                     // child 已死（Terminated 触发）⇒ 冻结后本监督者自停（registry 记录
+                     // 保留 = 面板与 Mail 唤醒的地址锚）。
+                     freezeAndHold(
+                       s"the agent crashed and could not recover after $maxRestarts restarts",
+                       nebflow.core.delegate.DelegateFreeze.Reason.EngineFault,
+                       childAlive = false,
+                       trigger = "supervision-exhausted",
+                       errorType = "Terminated"
                      )
-                   ))
-            end if
+                   else
+                     notifyParentAndStop(
+                       "failed",
+                       s""""$description": agent crashed and could not recover after $maxRestarts restarts""",
+                       JsonObject(
+                         "failedSessionId" -> subagentId.asJson,
+                         "retryable" -> false.asJson,
+                         "failureType" -> "supervision-exhausted".asJson
+                       )
+                     ))
+              case _ =>
+                logger.info(
+                  s"BackoffSupervisor: child $childName crashed, restarting " +
+                    s"#${recentRestarts.length + 1}/$maxRestarts"
+                ) *> respawnSafely(ctx, "crashed", now, recentRestarts)
+            }
         end match
       end onCurrentSignal
 
@@ -1449,13 +1748,46 @@ object BackoffSupervisor:
         reason: nebflow.core.delegate.DelegateFreeze.Reason,
         childAlive: Boolean = true,
         trigger: String = "",
-        errorType: String = ""
+        errorType: String = "",
+        /** 结构化故障族线值（frozen-wake follow-up 批 2026-12-14；失败事件携带时写前缀）。 */
+        familyWire: Option[String] = None,
+        /** #5248 ③ — 脱敏截断的原始错误摘录（format-rejected 冻结留住 N/M 与 tool_call_id 证据）。 */
+        failureExcerpt: Option[String] = None
       ): IO[Behavior[AgentEvent]] =
-        // 诊断前缀只在触发源/错误类别在场时拼（`trigger=<t>; errorType=<e>; <正文>`）。
-        val diagnosis = nebflow.core.delegate.DelegateFreeze.triggerDiagnosis(trigger, errorType)
+        // 诊断前缀只在触发源/错误类别在场时拼（`trigger=<t>; errorType=<e>; family=<f>; <正文>`）
+        // ——family 段 = 冻结时刻的结构化故障族（作者裁定②「冻结时记下故障族」），健康
+        // 探针自动续跑的族闸读它，不再事后从中性化包装详情猜族。族线值不在词表 = 忽略。
+        val familySeg = familyWire
+          .flatMap(nebflow.core.delegate.ProviderFault.familyFromWire)
+          .map(f => s"family=${nebflow.core.delegate.ProviderFault.familyWire(f)}")
+        val diagnosis =
+          val base = nebflow.core.delegate.DelegateFreeze.triggerDiagnosis(trigger, errorType)
+          (base, familySeg) match
+            case ("", None) => ""
+            case ("", Some(f)) => f
+            case (b, None) => b
+            case (b, Some(f)) => s"$b; $f"
         val d =
           val c = nebflow.core.delegate.DelegateFreeze.compactDetail(detail)
-          if diagnosis.isEmpty then c else s"$diagnosis; $c"
+          val base = if diagnosis.isEmpty then c else s"$diagnosis; $c"
+          // #5248 ③：raw 摘录必须排在正文最前且不被 400 截断吃掉——诊断前缀照旧
+          // 最前（既有断言 startsWith 不变），其后紧跟 `400: <raw>`，再接压缩后的旧正文。
+          // 总长压在 400 内，使 DelegateFreeze.park 的 compactDetail 不再裁尾。
+          // 入口再脱敏一次（调用方可能直接带原始摘录；sanitize 幂等）。
+          val raw = failureExcerpt
+            .map(x => nebflow.shared.ProviderFailureDetail.sanitize(x).trim)
+            .filter(_.nonEmpty)
+          if raw.isEmpty then base
+          else
+            val prefixLen = if diagnosis.isEmpty then 0 else diagnosis.length + 2
+            val tailCap = math.min(c.length, 80)
+            val tail = if c.length <= tailCap then c else c.take(tailCap)
+            val sepLen = if tail.nonEmpty then 3 else 0 // " | "
+            val rawFull = s"400: ${raw.get}"
+            val room = 400 - prefixLen - sepLen - tail.length
+            val rawPart = if rawFull.length <= room then rawFull else rawFull.take(math.max(0, room))
+            val body = if tail.nonEmpty then s"$rawPart | $tail" else rawPart
+            if diagnosis.isEmpty then body else s"$diagnosis; $body"
         val workspace = nebflow.core.delegate.DelegateRegistry
           .find(subagentId)
           .map(r => r.worktree.getOrElse(r.cwd))
@@ -1602,6 +1934,7 @@ object BackoffSupervisor:
                   wsSend,
                   restartCount,
                   restartHistory,
+                  breaker,
                   minBackoff,
                   maxBackoff,
                   maxRestarts,
@@ -1746,14 +2079,15 @@ object BackoffSupervisor:
             s"child $childName crashed, restarting #$newRestartCount/$maxRestarts after ${delay}ms backoff"
           else
             s"child $childName ended empty (no text, zero tool calls — empty burn), pushing again #$newRestartCount/$maxRestarts after ${delay}ms backoff"
-        val nudgeText =
-          if trigger == "crashed" then
-            "[system] Your previous turn was interrupted by a crash. " +
-              "Please continue your task from where you left off."
-          else
-            "[system] Your previous turn ended with NO output and NO tool calls " +
-              "(the output budget was likely burned on thinking). Continue the task now: " +
-              "use tools to make real progress and produce the deliverable as text."
+        // P0-c（kill-gate 变更 2026-12-12）：**崩溃腿的提示语不再手写**。原来这里是一句
+        // 固定文案「interrupted by a crash」——对 watchdog-stop / 人点 / 判官判词三种
+        // 掐断形态全是假话，而模型正需要「谁掐的、已经做完了什么、在飞的是什么」这三件
+        // 事实（12-11 事故第 ④⑤ 环）。现在改由 [[InterruptedTurn]] 台账生成，见下方
+        // `interruptedNudge`。空烧续推腿的 nudge 语义不同（它是一条**指令**），逐字保留。
+        val emptyBurnNudge =
+          "[system] Your previous turn ended with NO output and NO tool calls " +
+            "(the output budget was likely burned on thinking). Continue the task now: " +
+            "use tools to make real progress and produce the deliverable as text."
 
         // P3.3: emit observability WS event so the frontend can show
         // "sub-agent restarting (1/2)…" in the UI.
@@ -1810,26 +2144,6 @@ object BackoffSupervisor:
           // 预算：旧通道释放（respawn 视为一次新的执行窗口 → 重新计时）。
           _ <- DelegateBudget.release(subagentId)
           oldRecord <- resources.agentRegistry.get.map(_.get(subagentId))
-          // Flush prepared child progress before the recovered actor can dispatch a new request.
-          _ <-
-            val journal =
-              ChildReportJournal.open((nebflow.shared.PathUtil.dataRoot / "child-report-journal").toNIO, subagentId)
-            IO.blocking((journal.openRequests(), journal.pendingRecovery())).flatMap { case (open, prepared) =>
-              open.traverse_(slot => IO.blocking(journal.closeNoReportIfOpen(slot))) *>
-                prepared.traverse_ { case (id, body) =>
-                  // 恢复重投 = 同一构造点（[[ChildReport.event]]）+ 同一持久身份：
-                  // 崩溃前已投过的进度按原 id 重投，父端既有判重把它折叠成一件
-                  // （at-least-once + 父端按 correlation id 折叠，不做父端事务确认）。
-                  val event = ChildReport.event(id, body, agentName)
-                  MailboxProducer
-                    .deliver(resources, parentSessionId, event, id, "child-report", producer = "child-report-recovery")
-                    .flatMap {
-                      case nebflow.core.mail.SessionMailbox.MailResult.Failed(reason) =>
-                        IO.raiseError(new IllegalStateException(s"child report recovery delivery failed: $reason"))
-                      case _ => IO.blocking(journal.markFlushed(id.substring(id.lastIndexOf(':') + 1).toLong))
-                    }
-                }
-            }
           // Crash recovery: load persisted messages from the session store
           // so the child can resume from where it left off (断点续跑).
           // If no messages are found (e.g. first turn crashed before any
@@ -1847,6 +2161,23 @@ object BackoffSupervisor:
           //      result（恢复会话看见失败事实，自行重试该步或绕行）；
           //   ③ registry 恢复记录清幽灵工具相位（下方 refreshed 处）。
           _ <- SubagentCrashRecovery.disposeOrphanChildren(resources, subagentId)
+          // P0-c：**重启之前**把「被掐那一轮」落盘，并用转录补齐已完成/已派出两栏（design
+          // §10.2「落盘时机：动手之前」）。停止方（watchdog / 人点）在本轮停手前可能已经
+          // 落过一条——`recordCrash` 保留它的 cause 与 permitId，只补两栏，绝不把
+          // 「watchdog-stop」改写成「crash」。
+          interruptedRecord <- nebflow.core.InterruptedTurn
+            .recordCrash(
+              subagentId,
+              recoveredMessages,
+              now,
+              newRestartCount,
+              oldRecord.flatMap(_.currentToolName),
+              oldRecord
+                .map(r => if r.currentToolStartedAt > 0L then math.max(0L, now - r.currentToolStartedAt) else 0L)
+                .getOrElse(0L)
+            )
+            .flatMap(_ => nebflow.core.InterruptedTurn.load(subagentId))
+          interruptedNudge = nebflow.core.InterruptedTurn.nudge(interruptedRecord)
           // ② 续跑交接单（无感恢复批 2026-11-07，单点 [[nebflow.core.ResumeHandoff]]）：
           //    断点停在工具调用中途时，模型收到的是**那次调用的 tool_result**（无感续跑，
           //    作者令「把那一轮的工具调用结果发过去」）；中段悬挂就地修补；无悬挂 ⇒
@@ -1864,8 +2195,8 @@ object BackoffSupervisor:
             // 空烧 nudge 必须随行（它就是「你上一轮没产出，继续干」这条指令），故走 instruction。
             // 崩溃腿保持 legacyText 逐字不变（RecoveryRollbackIntegrationSpec 钉「crash 提示
             // 不进 User 边界」）。
-            instruction = if trigger == "empty-completion" then nudgeText else "",
-            legacyText = if trigger == "empty-completion" then "" else nudgeText
+            instruction = if trigger == "empty-completion" then emptyBurnNudge else "",
+            legacyText = if trigger == "empty-completion" then "" else interruptedNudge
           )
           handoff <- nebflow.core.ResumeHandoff.resolveAskHost(subagentId, handoff0)
           _ <- IO(nebflow.core.ResumeHandoff.logPlan(subagentId, handoff, nebflow.core.ResumeHandoff.Cause.Crash))
@@ -1959,10 +2290,9 @@ object BackoffSupervisor:
                     (if handoff.transcript.nonEmpty then " (resuming from normal boundary)"
                      else " (re-injected original prompt)")
                 )
-                _ <-
-                  if source == "delegate" then
-                    DelegateBudget.register(subagentId)(ctx.self ! AgentEvent.Cancelled(subagentId, "timeout"))
-                  else IO.unit
+                // P3（签票清零）：respawn 侧的 `DelegateBudget.register(...)` 墓碑壳已删
+                // （同 spawn 侧注释：`onTimeout` 从不执行，那张检测器票是死票）。
+                _ <- IO.unit
               yield active(
                 newChild,
                 childSpawnFn,
@@ -1979,6 +2309,7 @@ object BackoffSupervisor:
                 wsSend,
                 newRestartCount,
                 newHistory,
+                breaker,
                 minBackoff,
                 maxBackoff,
                 maxRestarts,
@@ -2200,8 +2531,7 @@ object BackoffSupervisor:
         val taskStatus = taskStatusOverride.getOrElse(
           if eventType == "completed" then "completed" else "failed"
         )
-        // delegate 轨终态统一清理（幂等）：failed/cancelled 的补判词行
-        // （completed 腿的判词行由 DelegateTerminal.onCompleted 写，此处不重复）。
+        // delegate 轨终态统一清理（幂等）：failed/cancelled 的补判词行；completed 腿零判词。
         // subtask 轨零变化。
         val delegateCleanup =
           if source == "delegate" then
@@ -2552,13 +2882,20 @@ object BackoffSupervisor:
                   case Some(record) if record.ref == childRef => registry - subagentId
                   case _ => registry
               } *>
-                (childRef ! AgentCommand.Stop(s"$source-stale-round")) *>
+                (childRef ! AgentCommand.Stop(
+                  s"$source-stale-round",
+                  nebflow.shared.killgate.KillPermit.retiredTeardown(subagentId)
+                )) *>
                 IO.pure(Behaviors.stopped[AgentEvent]))
                 .handleErrorWith(_ => IO.pure(Behaviors.stopped[AgentEvent]))
           else
             falseCompleteGuard *> taskUpdate
               .flatMap { accepted =>
-                if !accepted then (childRef ! AgentCommand.Stop(s"$source-stale-run")).as(Behaviors.stopped[AgentEvent])
+                if !accepted then
+                  (childRef ! AgentCommand.Stop(
+                    s"$source-stale-run",
+                    nebflow.shared.killgate.KillPermit.retiredTeardown(subagentId)
+                  )).as(Behaviors.stopped[AgentEvent])
                 else
                   (delegateCleanup *> clearCancelledDebt *> roundSettleWrite) *>
                     // P0-2（2026-12-12 作者令）：台账的「结果已回投派发会话」注记必须等
@@ -2574,7 +2911,10 @@ object BackoffSupervisor:
                       ) *>
                         DelegateBudget.release(subagentId) *>
                         resources.agentRegistry.update(_ - subagentId) *>
-                        (childRef ! AgentCommand.Stop(s"$source-complete")) *>
+                        (childRef ! AgentCommand.Stop(
+                          s"$source-complete",
+                          nebflow.shared.killgate.KillPermit.retiredTeardown(subagentId)
+                        )) *>
                         nebflow.core.delegate.DelegateLedgerReconcile
                           .ledgerSettlementNote(
                             resources.subAgentTaskStore,

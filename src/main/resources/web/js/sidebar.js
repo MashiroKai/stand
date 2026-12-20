@@ -1,16 +1,17 @@
+import { setHtmlTree } from './dom.js';
 // sidebar.js — Left panel management: nav tabs, agent list, settings, session sidebar
 
 import state, { getLsSessionsKey, getLsDraftsKey, uiBridge } from './state.js';
 import { brand, getHomeUrl, HOME_URL, standSymbolSvg } from './brand.js';
 import { key } from './branding.js';
-import { deviceScopedKey } from './deviceScope.js';
+import { deviceScopedKey, onDeviceSwitch } from './deviceScope.js';
 import { clearBotUnread, getBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused, persistSessionUnread, markSessionUnread } from './botUnread.js';
 import { captureMainUnreadOnOpen } from './utils.js';
 import { getDraft, setDraft, clearDraft, draftKeyForSession, formatDraftPreview } from './input/draftStore.js';
 import { setComposerText } from './input/autosize.js';
 import { unarchiveBotSession, syncBotArchivedFromSessions, persistBotSessionArchive } from './components/convSwipeActions.js';
 import { EVENTS } from './events.js';
-import { sendTrackedGetHistory } from './chat/historyPagination.js';
+import { fetchPrimaryHistory } from './chat/primaryHistoryFetch.js';
 import {
   cleanVersion,
   autoCheckOnSettingsOpen,
@@ -39,29 +40,34 @@ function applyMainDisplayPreferences() {
   try {
     // hide 类 = 「关」；缺省（无值）现在也归关，故两条 class 都按 !on 发。
     document.documentElement.classList.toggle('nf-hide-main-blue', !mainDisplayOn('mainBlueMessages'));
-    document.documentElement.classList.toggle('nf-hide-main-non-report', !mainDisplayOn('mainNonReport'));
+    document.documentElement.classList.toggle('nf-hide-main-process', !mainDisplayOn('mainNonReport'));
   } catch { /* Local storage may be unavailable. */ }
 }
 applyMainDisplayPreferences();
-import { sendWs, onMessage } from './ws.js';
+import { sendWs, onMessage, forceReconnect } from './ws.js';
 // Lazy wrapper - P2-4 cycle cut (sidebar <-> modal): modal.js statically
 // imports sidebar.js, so this module must not statically import modal.js.
 function showBatchDeleteModalLazy() {
   import('./modal.js').then(({ showBatchDeleteModal }) => showBatchDeleteModal());
 }
-import { renderMarkdownWithMath, smartScroll, stopSpinner, createIconsIn, statusIcon, syncScrollPill } from './utils.js';
+import { renderMarkdownWithMath, reportFaceText, smartScroll, stopSpinner, createIconsIn, statusIcon, syncScrollPill, resumeScrollFollow, pinChatToBottom } from './utils.js';
 import { syncNotificationsForSession } from './notificationBanner.js';
 import { syncAskPlacement } from './askPending.js';
-import { applyReplayFace } from './outputTag.js';
 import { finishAgent, setStatus, renderToolPending, cancelThinkingRAF, bindCollapsibleToggle } from './chat.js';
+// 切窗单行流式恢复（stream-visible-restore 批 2026-12-14）：工作线是流式期唯一
+// 可见过程面，切会话重放不会自动重建它——恢复腿只补「线上什么都没在跑」的那一档
+// （判据与补件实现都在 workline.js，本文件不另写一套）。
+import { ensureWorklineDots, startWorklineItem, streamTextWorklineItem, thinkingWorklineItem, worklineItemOf } from './workline.js';
 import { restoreFromStorage, loadMsgs } from './persistence.js';
 import { clearMemoryCache } from './memory.js';
 import { chatViews, setActiveView, activeView } from './chatView.js';
 import { emit } from './events.js';
 import { cleanupCardIframes, resetCardAccumulator } from './cardRegistry.js';
 import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
-import { getCachedSessionHistory, getCachedSessionHistoryAsync, saveSessionScrollState, evictSessionHistoryCache, getLocalBotHistoryPage } from './chat/sessionHistoryCache.js';
-import { hideHistoryLoader } from './main/historyIndicators.js';
+import { applyHistoryMeta, pickHistoryMeta } from './chat/historyArchive.js';
+import { getCachedSessionHistory, getCachedSessionHistoryAsync, evictSessionHistoryCache, getLocalBotHistoryPage } from './chat/sessionHistoryCache.js';
+import { settleBottom, cancelSettleBottom } from './chat/settleBottom.js';
+import { hideHistoryLoader, showInitialHistoryLoadingIn } from './main/historyIndicators.js';
 import { pauseSessionPrefetch } from './chat/sessionPrefetch.js';
 import { t, getLocale, setLocale, getAvailableLocales } from './i18n.js';
 // neblink 设置页取数/绑定面（`fetchNeblinkStatus` / `neblinkSettingsHTML` /
@@ -73,6 +79,10 @@ import { t, getLocale, setLocale, getAvailableLocales } from './i18n.js';
 // （account-hero-dedupe 批 2026-11-07）；本文件身份面零残留。
 // settings-ios-rows 批（2026-11-06 作者令）：设置页行/卡/chevron/动作钮的结构单点。
 import { setCard, setGroup, setNavRow, setRow } from './settingsRows.js';
+// 录音面板批 2a（2026-12-14）：设置页「录音转写引擎」节——多引擎配置 / 默认与备用 /
+// 测试连通（实测能力覆盖协议默认值）/ 凭据缺失与 45000030 分态提示。结构与交互单点
+// 归 js/recording/recordingEngineSettings.js，本节只给它在「通用」卡里留位置。
+import { renderRecordingEngineSection, initRecordingEngineSection } from './recording/recordingEngineSettings.js';
 // 统一图标钮批（2026-11-26 18:40 作者令「为什么重置按钮有些不统一」）：设置面的
 // 重置/删除键不再自选图形（重置曾是纯文字、段删除曾是一个 `×` 字符），一律经
 // js/iconButtons.js 的语义键取图标——与面板行右槽的恢复/删除圆钮同一张表。
@@ -230,20 +240,27 @@ export function switchToSession(sessionId) {
     persistMarkedUnread();
     updateSessionStatus(sessionId);
     renderSessionSidebar(state.sessions, state.activeSessionId);
-    if (chatViews.primary?.dom?.chat) {
-      chatViews.primary.dom.chat.scrollTop = chatViews.primary.dom.chat.scrollHeight;
+    const pv = chatViews.primary;
+    const chat = pv?.dom?.chat;
+    if (chat) {
+      // Re-selecting the active session is an explicit "open at latest" gesture:
+      // resume follow intent (a reader who had scrolled up stays followed) and
+      // arm the settle window for late layout growth.
+      resumeScrollFollow(pv);
+      chat.scrollTop = chat.scrollHeight;
+      settleBottom(chat);
+      syncScrollPill(pv, true);
     }
     return;
   }
 
-  // Different session: save draft & scroll, switch, reset
+  // Different session: save draft, switch, reset
   const prevId = state.activeSessionId;
-  saveSessionScrollState(prevId, chatViews.primary?.dom?.chat);
   state.activeSessionId = sessionId;
   setActiveView(chatViews.primary);
   saveInputDraft(prevId);
   resetChatForActiveSession();
-  window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId } }));
+  window.dispatchEvent(new CustomEvent(EVENTS.SESSION_CHANGE, { detail: { sessionId } }));
   restoreInputDraft(sessionId);
   clearMemoryCache();
   // Card iframes die with the previous session's chat DOM — their pending
@@ -304,7 +321,7 @@ function agentDisplayLabel(agentName) {
 export function renderAgentList() {
   const list = document.getElementById('nav-agent-list');
   if (!list) return;
-  list.innerHTML = '';
+  setHtmlTree(list, '');
   // ⑧ root agent (orchestrator) pinned first with a separator before the rest
   // (entity-icons-visual-spec §3.3). It always renders the orbit icon —
   // its identity marker must stay stable, so custom avatars are ignored.
@@ -326,7 +343,7 @@ export function renderAgentList() {
       : avatar
         ? `<span class="nav-agent-icon">${avatar}</span>`
         : `<span class="nav-agent-icon agent-letter-icon">${escapeHtml(displayName.charAt(0).toUpperCase())}</span>`;
-    el.innerHTML = `${iconHtml}<span class="nav-agent-label">${escapeHtml(displayName.slice(0, 6))}</span>`;
+    setHtmlTree(el, `${iconHtml}<span class="nav-agent-label">${escapeHtml(displayName.slice(0, 6))}</span>`);
     el.addEventListener('click', () => selectAgent(a.name));
     el.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -647,7 +664,7 @@ function renderTtlSection() {
 function refreshTtlSectionDom() {
   const wrap = document.getElementById('ttl-section-wrap');
   if (!wrap) return; // settings panel not open
-  wrap.innerHTML = renderTtlSection();
+  setHtmlTree(wrap, renderTtlSection());
   bindTtlEvents();
 }
 
@@ -821,7 +838,7 @@ function collectSegments() {
 function renderScheduleEditorRows(segs) {
   const list = document.getElementById('segment-list');
   if (!list) return;
-  list.innerHTML = segs.map((s, i) => buildSegmentRowHtml(s, i)).join('');
+  setHtmlTree(list, segs.map((s, i) => buildSegmentRowHtml(s, i)).join(''));
 }
 
 /**
@@ -899,9 +916,13 @@ function effortFromConfig() {
 
 // 权限模式（全局档位）设置页控件已于 permshield F1（2026-09-13，作者重裁
 // 「候选 B」①「删设置页，盾牌改成写全局」）**整体删除**——控件、事件绑定与
-// 7 个 i18n 键一并移除；`PUT /api/safety/mode` 的前端调用点随之归零（REST 端点
-// 由后端保留，供外部/脚本使用）。档位的**唯一 UI 入口 = 顶栏盾牌**
-// （`web/js/main.js` `initSafetyToggle`，写的是同一条全局持久路径）。
+// 7 个 i18n 键一并移除。
+// 🔴 更正（cu-bu-gaps-20261213 核对）：本段两条旧断言已不成立——
+//   ① 「唯一 UI 入口 = 顶栏盾牌」：`#bypass-toggle/#bypass-menu` 的 DOM 已不在
+//      index.html 里（main.js `initSafetyToggle` 的 `if (btn && menu)` 恒空转），
+//      真正在用的档位入口是 composer 盾牌胶囊（`js/composerCapsules.js`）；
+//   ② 「PUT /api/safety/mode 前端调用点归零」：设置页「默认权限模式」行
+//      （`js/modelPanel.js` `mountSafetyDefaultSection`）就在调它。
 // 账户栏整件退役（作者令 2026-11-18 16:36「设置里的账户这一栏完全移除」）：
 // 设置页原有 `[data-panel-group="account"]` 分组（`<h2>账号</h2>` + `accountCardHTML`
 // 账号卡）**整栏移除**——不是隐藏、不留空容器、不留死样式/i18n 键。账号读数与设备子区
@@ -918,7 +939,6 @@ export function renderSettings() {
   const llmProviders = cfg.llm?.providers || {};
   const providerCount = Object.values(llmProviders).filter(Boolean).length
     + Object.keys(cfg.imagegen?.providers || {}).length;
-  const modelCount = 3;
   const langOpts = locales.map(code =>
     `<option value="${code}" ${code === getLocale() ? 'selected' : ''}>${localeLabels[code] || code}</option>`
   ).join('');
@@ -941,7 +961,7 @@ export function renderSettings() {
   // 项在卡内各自成组（setGroup），组间靠 settingsRows.css 的组间分隔线区分。
   // 卡内不再发射第二个卡标题（栏目名去重：分区头 = 唯一栏目名，机检见
   // scripts/check-settings-section-dedupe.mjs）。
-  content.innerHTML = `
+  setHtmlTree(content, `
     <section class="sp-panel-group" data-panel-group="general">
     ${setCard({ body: `
       ${setGroup(setRow({ title: t('settings.language'), control: `<select class="cfg-select set-field" id="cfg-language" style="width:auto">${langOpts}</select>` }))}
@@ -967,6 +987,7 @@ export function renderSettings() {
       )}
       ${renderWorkScheduleSection()}
       ${renderSttSection()}
+      ${renderRecordingEngineSection()}
       <div id="ttl-section-wrap">${renderTtlSection()}</div>
       ${setGroup(
         setRow({
@@ -989,10 +1010,14 @@ export function renderSettings() {
         <!-- 服务商面板的类型标签、列表和表单骨架唯一归 sidebar/providerPanel.js。 -->
         <div id="${PROVIDER_PANEL_HOST_ID}"></div>
       </div>` })}
-    ${setCard({ title: t('settings.modelChainDisclosureTitle'), id: 'model-chain-section', body: `
+    <!-- 模型面板卡（作者 2026-12-14 10:27 令：标题改「模型配置」+ 去「N 类会话模型」
+         计数小字）。同栏目名去重口径 = desktop-write-section 同款：卡上无顶标题，
+         折叠入口行本身承载「模型配置」标题（set-disclosure-label）+ 右侧展开箭头 ›，
+         aria-expanded/data-settings-disclosure 与整页折叠卡一致。 -->
+    ${setCard({ id: 'model-chain-section', body: `
       <button type="button" class="set-disclosure" data-settings-disclosure="models"
         aria-expanded="${settingsDisclosure.models ? 'true' : 'false'}" aria-controls="model-chain-disclosure">
-        <span>${t('settings.modelsSummary', { n: modelCount })}</span><span class="set-disclosure-chevron" aria-hidden="true">›</span>
+        <span class="set-disclosure-label">${t('settings.modelChainDisclosureTitle')}</span><span class="set-disclosure-chevron" aria-hidden="true">›</span>
       </button>
       <div id="model-chain-disclosure" class="set-disclosure-body"${settingsDisclosure.models ? '' : ' hidden'}>
         <!-- 模型回退链节的状态与保存通道仍单点归 modelPanel.js，/model 同步不变。 -->
@@ -1077,7 +1102,7 @@ export function renderSettings() {
         </div>
       </div>
       ${renderAboutUpdateRows()}
-    ` })}</section>`;
+    ` })}</section>`);
 
   for (const name of ['general', 'models', 'advanced', 'migration', 'about']) {
     const group = content.querySelector(`[data-panel-group="${name}"]`);
@@ -1086,6 +1111,8 @@ export function renderSettings() {
   bindSettingsDisclosure(content);
   initWebSearchSettings();
   bindSettingsEvents(content, cfg);
+  // 录音转写引擎节（批 2a）：每次重渲重绑 + 读一次服务端配置（手机层同一份 DOM）。
+  initRecordingEngineSection(content);
   bindMigrationEvents(() => renderSettings());
   // Secrets entry count pill (secrets-ui-redesign, 2026-10-08): read/cached
   // module-side, repainted on every render and on `secrets-changed`.
@@ -1118,7 +1145,7 @@ export function renderSettings() {
     if (providerList) {
       providerList.querySelectorAll('.cfg-model-vision').forEach(el => {
         const ref = (/** @type {HTMLElement|null} */ (el.closest('.cfg-model-row')))?.dataset.modelRef;
-        if (ref) el.innerHTML = renderVisionBadge(ref);
+        if (ref) setHtmlTree(el, renderVisionBadge(ref));
       });
     }
   });
@@ -1641,8 +1668,7 @@ function renderOneSessionItem(s, container, opts = {}) {
     ? '<div class="session-draft ds-side-meta ds-side-meta--dim">' + escapeHtml(draftClean.slice(0, 60)) + '</div>'
     : '';
   const deleteBtnHtml = '<button class="session-delete ds-side-danger" title="' + t('session.delete') + '"><i data-lucide="x"></i></button>';
-  item.innerHTML =
-    '<div class="session-info">' +
+  setHtmlTree(item, '<div class="session-info">' +
     '<div class="session-name ds-side-title">' + escapeHtml(s.name) + '</div>' +
     (draftHtml || '<div class="session-time ds-side-meta">' + formatSessionTime(s.updatedAt || s.createdAt) + '</div>') +
     '</div>' +
@@ -1650,7 +1676,7 @@ function renderOneSessionItem(s, container, opts = {}) {
     '<div class="status-spinner"><i data-lucide="loader-2"></i></div>' +
     '<div class="status-dot"></div>' +
     '</div>' +
-    deleteBtnHtml;
+    deleteBtnHtml);
   // Double-click to rename (only in normal mode)
   const nameEl = /** @type {HTMLElement} */ (item.querySelector('.session-name'));
   if (state.selectedSessionIds.size === 0) {
@@ -1782,7 +1808,7 @@ function renderSessionSidebarInner(sessionData, activeId) {
   const prevActiveId = state.activeSessionId;
   if (activeId) {
     state.activeSessionId = activeId;
-    window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: activeId } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.SESSION_CHANGE, { detail: { sessionId: activeId } }));
   }
   const focusedSid = activeId || state.activeSessionId;
   if (focusedSid && isBotOrTempSessionId(focusedSid) && isBotSessionFocused(focusedSid)) {
@@ -1790,7 +1816,6 @@ function renderSessionSidebarInner(sessionData, activeId) {
   }
   // If active session changed (new session, agent session, delete active), reset chat area
   if (activeId && activeId !== prevActiveId) {
-    saveSessionScrollState(prevActiveId, chatViews.primary?.dom?.chat);
     emit(window, 'AGENT_VIEW_REQUESTED', { sessionId: activeId });
     setActiveView(chatViews.primary);
     saveInputDraft(prevActiveId);
@@ -1845,7 +1870,7 @@ function renderSessionSidebarInner(sessionData, activeId) {
     updateHeaderSessionName();
     return;
   }
-  sessionList.innerHTML = '';
+  setHtmlTree(sessionList, '');
 
   // Setup unified drop handler on sessionList (once)
   // VS Code-style: folder-wrapper is a "scope" — drop inside = move into folder, drop outside = move to root
@@ -1986,7 +2011,7 @@ function renderSessionSidebarInner(sessionData, activeId) {
   computeAgentStates();
 }
 
-// Persist sessionInputDrafts to localStorage (strip transient skill/ask mode)
+// Persist sessionInputDrafts to localStorage (strip transient skill mode)
 function persistDrafts() {
   const stripped = {};
   for (const [sid, draft] of Object.entries(state.sessionInputDrafts)) {
@@ -2007,13 +2032,11 @@ export function saveInputDraft(sessionId, view) {
     desc: view.skillModeDesc,
     argHint: view.skillModeArgHint,
   } : null;
-  const askMode = !!view.stream.askMode;
-  if (text.trim() !== '' || attachments.length > 0 || skillMode || askMode) {
+  if (text.trim() !== '' || attachments.length > 0 || skillMode) {
     state.sessionInputDrafts[sessionId] = {
       text,
       attachments: JSON.parse(JSON.stringify(attachments)),
       skillMode,
-      askMode,
     };
     if (unarchiveBotSession(sessionId)) {
       void persistBotSessionArchive(sessionId, false);
@@ -2024,6 +2047,33 @@ export function saveInputDraft(sessionId, view) {
   }
   persistDrafts();
   updateSessionDraftDisplay(sessionId);
+  // 临时会话假壳（作者 2026-12-18）：「草稿也算」——假壳里出现草稿（文字/附件）才真正
+  // 创建会话；空切换（离开假壳）不触发。
+  if (typeof sessionId === 'string' && sessionId.startsWith('pending-temp-')
+      && (text.trim() !== '' || attachments.length > 0)) {
+    import('./botMode.js')
+      .then(({ awaitPendingTempSession }) => awaitPendingTempSession(sessionId))
+      .catch(() => {});
+  }
+}
+
+/** 假壳落成真会话后，把既有草稿从 pendingId 迁到真会话 id（不丢草稿，刷新可恢复）。 */
+export function migrateSessionDraft(fromId, toId) {
+  if (!fromId || !toId || fromId === toId) return;
+  const fromKey = draftKeyForSession(fromId);
+  const toKey = draftKeyForSession(toId);
+  const draft = state.sessionInputDrafts[fromId];
+  const text = getDraft(fromKey);
+  if (draft) {
+    state.sessionInputDrafts[toId] = draft;
+    delete state.sessionInputDrafts[fromId];
+  } else if (text) {
+    state.sessionInputDrafts[toId] = { text, attachments: [], skillMode: null };
+  }
+  if (text) setDraft(toKey, text);
+  clearDraft(fromKey);
+  persistDrafts();
+  updateSessionDraftDisplay(toId);
 }
 
 /** Lightweight in-place update of a single session's draft/time display in the sidebar.
@@ -2086,13 +2136,134 @@ export function restoreInputDraft(sessionId, view) {
   } else {
     setComposerText(input, '');
     view.pendingAttachments = [];
-    if (view.dom.attPreview) view.dom.attPreview.innerHTML = '';
+    if (view.dom.attPreview) setHtmlTree(view.dom.attPreview, '');
   }
   import('./input.js').then(({ applyInputModes }) => {
     setActiveView(view);
-    applyInputModes(draft?.skillMode, draft?.askMode);
+    applyInputModes(draft?.skillMode);
   });
 }
+
+// ── #5156 设备切换：清空上一控制台内容 + 加载态 ────────────────────────────
+// 作者报障「切换控制台残留上一个控制台的内容」：设备切换只清 state 不清 DOM，
+// 旧控制台的聊天内容/侧栏/草稿留在屏上，直到（且仅当）目标设备的帧到达；中继
+// 未按 `?device=` 路由时旧帧又会被帧闸漏放 —— 旧内容永久残留。
+// 本区在切换瞬间清掉全部可见控制台面，并给出「正在切换到…」加载态；超过
+// SWITCH_LOADING_SLOW_MS 仍无目标设备帧则提示并给「重试」（forceReconnect）。
+// 目标设备帧到达（main.js 在 sessionList/configData 落点）调用
+// `clearDeviceSwitchLoading()` 撤加载态。
+const SWITCH_LOADING_SLOW_MS = 6000;
+let switchLoadingEl = null;
+let switchLoadingTimer = 0;
+
+/** 切换加载态是否在场（spec / 诊断读数）。 */
+export function isDeviceSwitchLoading() {
+  return !!switchLoadingEl && switchLoadingEl.isConnected;
+}
+
+/** 撤掉切换加载态（目标设备帧落地 / 下次切换清理时调用；幂等）。 */
+export function clearDeviceSwitchLoading() {
+  if (switchLoadingTimer) { clearTimeout(switchLoadingTimer); switchLoadingTimer = 0; }
+  if (switchLoadingEl) {
+    try { switchLoadingEl.remove(); } catch (_) { /* 已脱离文档 */ }
+    switchLoadingEl = null;
+  }
+  document.querySelectorAll('.console-switch-loading').forEach((n) => n.remove());
+}
+
+function buildDeviceSwitchLoadingCard() {
+  const card = document.createElement('div');
+  card.className = 'console-switch-loading';
+  card.setAttribute('role', 'status');
+  card.setAttribute('aria-live', 'polite');
+  const spinner = document.createElement('div');
+  spinner.className = 'console-switch-spinner';
+  spinner.setAttribute('aria-hidden', 'true');
+  const title = document.createElement('div');
+  title.className = 'console-switch-title';
+  title.textContent = t('console.switching');
+  const slow = document.createElement('div');
+  slow.className = 'console-switch-slow';
+  slow.textContent = t('console.switchSlow');
+  slow.hidden = true;
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.className = 'glass-control console-switch-retry';
+  retry.textContent = t('console.switchRetry');
+  retry.hidden = true;
+  retry.addEventListener('click', () => {
+    retry.disabled = true;
+    try { forceReconnect(); } catch (_) { /* 重连腿不可用：保持加载态等待下一拍 */ }
+    setTimeout(() => { retry.disabled = false; }, 1500);
+  });
+  card.append(spinner, title, slow, retry);
+  return card;
+}
+
+/** 设备切换瞬间的控制台全量清屏 + 加载态（幂等；订阅在 deviceScope 总线）。 */
+function resetConsoleForDeviceSwitch() {
+  clearDeviceSwitchLoading();
+  const pv = chatViews.primary;
+  if (pv) {
+    try { cancelSettleBottom(pv.dom.chat); } catch (_) { /* ignore */ }
+    pv.sessionId = null;
+    pv.stream.userPausedFollow = false;
+    pv.stream.scrollSnapped = true;
+    pv.stream.aiText = '';
+    pv.stream.currentAiBubble = null;
+    pv.stream.currentThinkingBubble = null;
+    pv.stream.thinkingText = '';
+    pv.stream.agentBubbles = {};
+    pv.stream.activeAgentId = null;
+    try { cleanupCardIframes(pv.dom.chat); } catch (_) { /* ignore */ }
+    try { cancelThinkingRAF(); } catch (_) { /* ignore */ }
+    try { hideHistoryLoader(); } catch (_) { /* ignore */ }
+    try { pauseSessionPrefetch(); } catch (_) { /* ignore */ }
+    setHtmlTree(pv.dom.chat, '');
+    pv.dom.chat.scrollTop = 0;
+    try { pv.resetPagination(); } catch (_) { /* ignore */ }
+    if (pv.pagination) {
+      pv.pagination.offset = 0;
+      pv.pagination.total = 0;
+      pv.pagination.hasMore = false;
+      pv.pagination.pendingInitialLoad = false;
+      pv.pagination.pendingReconcile = false;
+    }
+    if (pv.dom.queueBar) {
+      setHtmlTree(pv.dom.queueBar, '');
+      pv.dom.queueBar.classList.remove('visible');
+    }
+    if (pv.dom.input) setComposerText(pv.dom.input, '');
+    pv.pendingAttachments = [];
+    if (pv.dom.attPreview) setHtmlTree(pv.dom.attPreview, '');
+    setActiveView(pv);
+    const card = buildDeviceSwitchLoadingCard();
+    pv.dom.chat.appendChild(card);
+    switchLoadingEl = card;
+    switchLoadingTimer = setTimeout(() => {
+      switchLoadingTimer = 0;
+      if (switchLoadingEl !== card || !card.isConnected) return;
+      card.classList.add('is-slow');
+      const slow = card.querySelector('.console-switch-slow');
+      if (slow instanceof HTMLElement) slow.hidden = false;
+      const retry = card.querySelector('.console-switch-retry');
+      if (retry instanceof HTMLElement) retry.hidden = false;
+    }, SWITCH_LOADING_SLOW_MS);
+  }
+  Object.keys(state.sessionToolCards || {}).forEach((sid) => {
+    try { state.sessionToolCards[sid]?.remove?.(); } catch (_) { /* ignore */ }
+  });
+  state.sessionToolCards = {};
+  const list = state.dom.sessionList;
+  if (list) {
+    list._lastFingerprint = '';
+    setHtmlTree(list, '');
+  }
+  try { clearMemoryCache(); } catch (_) { /* ignore */ }
+  updateHeaderSessionName();
+}
+
+onDeviceSwitch(() => { resetConsoleForDeviceSwitch(); });
 
 // Reset chat area for the current activeSessionId (used after session list updates)
 export function resetChatForActiveSession() {
@@ -2102,6 +2273,14 @@ export function resetChatForActiveSession() {
   // historyPage and streaming events to this view after session switch.
   pv.sessionId = state.activeSessionId;
   setActiveView(pv);
+  // Author ruling 2026-12-16 01:17: clicking a session always opens at the bottom.
+  // The chat view is shared across sessions, so the follow-intent latch from the
+  // session we are leaving (a reader who had scrolled up sets userPausedFollow=true)
+  // must not leak into the newly opened session, and any still-armed settle window
+  // from the previous session belongs to that session only.
+  cancelSettleBottom(pv.dom.chat);
+  pv.stream.userPausedFollow = false;
+  pv.stream.scrollSnapped = true;
   pv.stream.aiText = '';
   pv.stream.currentAiBubble = null;
   pv.stream.currentThinkingBubble = null;
@@ -2121,12 +2300,13 @@ export function resetChatForActiveSession() {
   pv.pagination.offset = cached ? cached.offset : 0;
   pv.pagination.total = cached ? cached.total : 0;
   pv.pagination.hasMore = cached ? !!cached.hasMore : false;
+  if (cached) applyHistoryMeta(pv.pagination, cached);
   pv.pagination.pendingInitialLoad = !cached;
   pv.pagination.pendingReconcile = !!cached;
   cancelThinkingRAF();
   // Clear queue bar for the new session and re-render with this session's queue
   if (pv.dom.queueBar) {
-    pv.dom.queueBar.innerHTML = '';
+    setHtmlTree(pv.dom.queueBar, '');
     pv.dom.queueBar.classList.remove('visible');
   }
   window.dispatchEvent(new CustomEvent('queuebar-refresh', { detail: { sessionId: state.activeSessionId } }));
@@ -2134,7 +2314,11 @@ export function resetChatForActiveSession() {
   syncAskPlacement();
 
   if (cached && Array.isArray(cached.messages)) {
-    // Cache HIT: render immediately (0ms), keep spinner hidden, and reconcile silently in background.
+    // Cache HIT: render the snapshot immediately, then reconcile in the background.
+    // #5250（reload-vanish 批 2026-12-17）：旧实现「keep spinner hidden, reconcile
+    // silently」在回包迟到/丢失时让旧快照静默滞留（用户零提示、无重试、无失败态）
+    // ⇒ 对账窗必须显示同一条 `.history-loader`（挂流尾，贴底时也在视口内），并走
+    // fetchPrimaryHistory 的同等 hooks（onRetry/onFailed/onTimeout）。
     replayHistoryPageInitialLoad({
       type: 'historyPage',
       sessionId: sid,
@@ -2143,19 +2327,20 @@ export function resetChatForActiveSession() {
       offset: cached.offset,
       hasMore: cached.hasMore,
       pageFingerprint: cached.pageFingerprint,
+      ...pickHistoryMeta(cached),
       _fromCache: true,
-      _scrollTop: cached.scrollTop,
-      _atBottom: cached.atBottom,
     }, pv);
     pv.pagination.pendingReconcile = true;
-    sendTrackedGetHistory(pv, sid, {
+    showInitialHistoryLoadingIn(pv.dom.chat);
+    pinChatToBottom(pv, pv.dom.chat);
+    fetchPrimaryHistory(pv, sid, {
       limit: 20,
       maxBytes: 512 * 1024,
       ...(cached.pageFingerprint ? { knownFingerprint: cached.pageFingerprint } : {}),
     });
   } else {
     cleanupCardIframes(pv.dom.chat);
-    pv.dom.chat.innerHTML = '';
+    setHtmlTree(pv.dom.chat, '');
     pv.dom.chat.scrollTop = 0;
     pv.dom.chat.querySelectorAll('.history-loader, .history-end').forEach(el => el.remove());
     syncScrollPill(pv, true);
@@ -2174,7 +2359,6 @@ export function resetChatForActiveSession() {
         const paginationAtStart = pv.pagination;
         void getLocalBotHistoryPage(sid, 'tail').then((bHit) => {
           if (bHit && Array.isArray(bHit.messages) && pv.sessionId === sid && pv.pagination === paginationAtStart && pv.pagination.pendingInitialLoad) {
-            hideHistoryLoader();
             pv.pagination.pendingInitialLoad = false;
             pv.pagination.pendingReconcile = true;
             replayHistoryPageInitialLoad({
@@ -2185,34 +2369,28 @@ export function resetChatForActiveSession() {
               offset: bHit.offset,
               hasMore: bHit.hasMore,
               pageFingerprint: bHit.pageFingerprint,
+              ...pickHistoryMeta(bHit),
               _fromCache: true,
-              _scrollTop: bHit.scrollTop,
-              _atBottom: bHit.atBottom,
             }, pv);
-            sendTrackedGetHistory(pv, sid, {
+            showInitialHistoryLoadingIn(pv.dom.chat);
+            pinChatToBottom(pv, pv.dom.chat);
+            fetchPrimaryHistory(pv, sid, {
               limit: 20,
               maxBytes: 512 * 1024,
               ...(bHit.pageFingerprint ? { knownFingerprint: bHit.pageFingerprint } : {}),
-            }, { onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} } });
-          } else {
-            sendTrackedGetHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 }, {
-              onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} },
             });
+          } else {
+            fetchPrimaryHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 });
           }
         }).catch(() => {
-          sendTrackedGetHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 }, {
-            onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} },
-          });
+          fetchPrimaryHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 });
         });
       } else {
-        sendTrackedGetHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 }, {
-          onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} },
-        });
+        fetchPrimaryHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 });
         const paginationAtStart = pv.pagination;
         getCachedSessionHistoryAsync(sid).then((idbHit) => {
           if (!idbHit || !Array.isArray(idbHit.messages)) return;
           if (pv.sessionId !== sid || pv.pagination !== paginationAtStart || !pv.pagination.pendingInitialLoad) return;
-          hideHistoryLoader();
           pv.pagination.pendingInitialLoad = false;
           pv.pagination.pendingReconcile = true;
           replayHistoryPageInitialLoad({
@@ -2223,10 +2401,11 @@ export function resetChatForActiveSession() {
             offset: idbHit.offset,
             hasMore: idbHit.hasMore,
             pageFingerprint: idbHit.pageFingerprint,
+            ...pickHistoryMeta(idbHit),
             _fromCache: true,
-            _scrollTop: idbHit.scrollTop,
-            _atBottom: idbHit.atBottom,
           }, pv);
+          showInitialHistoryLoadingIn(pv.dom.chat);
+          pinChatToBottom(pv, pv.dom.chat);
         });
       }
     }
@@ -2268,7 +2447,7 @@ export function resetChatForActiveSession() {
         }
         // 残片清理批：重放补发的 thinking 段按历史渲染，不带流式游标（与
         // historyReplay 同批语义；真仍在飞的轮次由 live 增量帧的 rAF 自带游标）。
-        content.innerHTML = renderMarkdownWithMath(pv.stream.thinkingText, true, { cache: done });
+        setHtmlTree(content, renderMarkdownWithMath(pv.stream.thinkingText, true, { cache: done }));
         bubble.appendChild(label);
         bubble.appendChild(content);
         row.appendChild(bubble);
@@ -2282,13 +2461,8 @@ export function resetChatForActiveSession() {
         row.className = 'row ai';
         pv.stream.currentAiBubble = document.createElement('div');
         pv.stream.currentAiBubble.className = 'bubble ai';
-        // 追加批（2026-11-22）：身份取服务端戳（sessionTextIdentity 与 sessionTexts 同写；
-        // 仅剩 pendingRestore 时取其落盘的 isRoot）。root ⇒ 报告面（与主腿同款）；
-        // 非 root / 缺戳 ⇒ 下方原全文渲染逐字不变。
-        const txtRoot = state.sessionTexts[sid] ? state.sessionTextIdentity[sid] === true : pendingData?.isRoot === true;
-        if (!applyReplayFace(pv.stream.currentAiBubble, pv.stream.aiText, { root: txtRoot, streaming: isStreaming, cache: !isStreaming })) {
-          pv.stream.currentAiBubble.innerHTML = renderMarkdownWithMath(pv.stream.aiText, true, { cache: !isStreaming, stream: isStreaming }) + (isStreaming ? '<span class="cursor"></span>' : '');
-        }
+        // retire-report-block PR B（design §5）：侧栏弹窗重放原文直通（无 report 面）。
+        setHtmlTree(pv.stream.currentAiBubble, renderMarkdownWithMath(reportFaceText(pv.stream.aiText, isStreaming), true, { cache: !isStreaming, stream: isStreaming }) + (isStreaming ? '<span class="cursor"></span>' : ''));
         row.appendChild(pv.stream.currentAiBubble);
         chat.appendChild(row);
         if (!isStreaming) {
@@ -2313,6 +2487,24 @@ export function resetChatForActiveSession() {
 
     if (state.sessionPendingTools[sid]) {
       renderToolPending(state.sessionPendingTools[sid].label, sid);
+    }
+
+    // ── 切窗单行流式恢复（stream-visible 批 2026-12-14）────────────────────────
+    // 作者报「切换窗口之后就只有一个干巴巴的思考中，可能需要等待很久才有单行
+    // 流式过程」：切会话重建 chat DOM 会把在飞的工作线一并拆掉，而恢复腿只补了
+    // 折叠的思考气泡/半截正文 —— 下一枚流式帧到来前过程面是**零**。这里按在飞
+    // 事实立刻补回同一枚行（只补空线；历史重放腿自己建过项就不动）：
+    //   · 工具在跑   ⇒ 工具项（与 live 同一入口）；
+    //   · 有思考缓冲 ⇒ 单行思维揭示（同一累积文本）；
+    //   · 只有正文   ⇒ 正文预览（最新一行 + 光标）；
+    //   · 什么都没有 ⇒ dots +「思考中」+ 从段锚连续计时（不重置）。
+    if (isStreaming && !worklineItemOf(pv)) {
+      const pendingTool = state.sessionPendingTools[sid];
+      const startedAt = state.phaseStartAt[sid] || state.turnStartTimes[sid] || Date.now();
+      if (pendingTool && pendingTool.label) startWorklineItem(pv, pendingTool.label);
+      else if (thinkingBuf) thinkingWorklineItem(pv, thinkingBuf);
+      else if (textBuf) streamTextWorklineItem(pv, textBuf);
+      else ensureWorklineDots(pv, startedAt);
     }
   }
 
@@ -2352,7 +2544,6 @@ export function deleteSession(sessionId) {
   if (state.lastSelectedSessionId === sessionId) state.lastSelectedSessionId = null;
   delete state.sessionBusyTimeouts[sessionId];
   delete state.sessionTexts[sessionId];
-  delete state.sessionAskBuffers[sessionId];
   delete state.sessionToolCards[sessionId];
   delete state.sessionPendingTools[sessionId];
   delete state.sessionPendingAiMessages[sessionId];
@@ -2479,12 +2670,11 @@ function showSessionCtxMenu(x, y, sessionId) {
 
   const menu = document.createElement('div');
   menu.className = 'session-ctx-menu';
-  menu.innerHTML =
-    '<div class="ctx-item" data-action="mark-unread">' + t('ctx.markUnread') + '</div>' +
+  setHtmlTree(menu, '<div class="ctx-item" data-action="mark-unread">' + t('ctx.markUnread') + '</div>' +
     '<div class="ctx-item" data-action="toggle-pin">' + (isPinned ? t('ctx.unpin') : t('ctx.pin')) + '</div>' +
     '<div class="ctx-separator"></div>' +
     '<div class="ctx-item ctx-has-sub" data-action="move-to-folder">' + t('ctx.moveToFolder') + ' <span style="float:right;color:var(--color-frame-text-muted)">▸</span></div>' +
-    '<div class="ctx-submenu" id="ctx-folder-submenu">' + folderSubHtml + '</div>';
+    '<div class="ctx-submenu" id="ctx-folder-submenu">' + folderSubHtml + '</div>');
   document.body.appendChild(menu);
   menu.style.left = x + 'px';
   menu.style.top = y + 'px';
@@ -2544,11 +2734,10 @@ function showBatchCtxMenu(x, y) {
   const allCount = state.sessions.length;
   const menu = document.createElement('div');
   menu.className = 'session-ctx-menu';
-  menu.innerHTML =
-    '<div class="ctx-item" data-action="batch-select-all">' + (count === allCount ? t('ctx.deselectAll') : t('ctx.selectAll', { count: allCount })) + '</div>' +
+  setHtmlTree(menu, '<div class="ctx-item" data-action="batch-select-all">' + (count === allCount ? t('ctx.deselectAll') : t('ctx.selectAll', { count: allCount })) + '</div>' +
     '<div class="ctx-separator"></div>' +
     '<div class="ctx-item" data-action="batch-delete">' + t('ctx.batchDelete', { count }) + '</div>' +
-    '<div class="ctx-item" data-action="batch-cancel">' + t('ctx.batchCancel') + '</div>';
+    '<div class="ctx-item" data-action="batch-cancel">' + t('ctx.batchCancel') + '</div>');
   document.body.appendChild(menu);
   menu.style.left = x + 'px';
   menu.style.top = y + 'px';
@@ -2653,9 +2842,8 @@ function showDeleteZone() {
   const zone = document.createElement('div');
   zone.className = 'delete-drop-zone';
   const count = state.selectedSessionIds.size;
-  zone.innerHTML =
-    '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
-    '<span>' + (count > 1 ? t('session.dropDeleteCount', { count }) : t('session.dropDelete')) + '</span>';
+  setHtmlTree(zone, '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
+    '<span>' + (count > 1 ? t('session.dropDeleteCount', { count }) : t('session.dropDelete')) + '</span>');
   zone.addEventListener('dragover', (e) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
@@ -2935,13 +3123,12 @@ export function createNewFolder(parentFolderId) {
 
   const row = document.createElement('div');
   row.className = 'folder-new-row';
-  row.innerHTML =
-    '<div class="creation-path">' + escapeHtml(targetPath) + ' &gt;</div>' +
+  setHtmlTree(row, '<div class="creation-path">' + escapeHtml(targetPath) + ' &gt;</div>' +
     '<div class="folder-new-row-inner">' +
     '<div class="folder-new-arrow"><i data-lucide="chevron-right"></i></div>' +
     '<div class="folder-new-icon"><i data-lucide="folder"></i></div>' +
     '<input class="folder-new-input" placeholder="' + t('folder.newPlaceholder') + '">' +
-    '</div>';
+    '</div>');
   container.insertBefore(row, container.firstChild);
 
   const input = /** @type {HTMLInputElement} */ (row.querySelector('.folder-new-input'));
@@ -3038,8 +3225,7 @@ function renderFolderItem(folder, sessions, container) {
   // sessions are included in the status calculation.
   const statusCls = getFolderStatusClass(folder.id);
 
-  folderEl.innerHTML =
-    '<div class="folder-arrow">' +
+  setHtmlTree(folderEl, '<div class="folder-arrow">' +
       (isExpanded
         ? '<i data-lucide="chevron-down"></i>'
         : '<i data-lucide="chevron-right"></i>') +
@@ -3051,7 +3237,7 @@ function renderFolderItem(folder, sessions, container) {
       '<div class="status-spinner"><i data-lucide="loader-2"></i></div>' +
       '<div class="folder-status-dot"></div>' +
     '</div>' +
-    '<button class="folder-delete ds-side-danger" title="' + t('sidebar.folderDelete') + '"><i data-lucide="x"></i></button>';
+    '<button class="folder-delete ds-side-danger" title="' + t('sidebar.folderDelete') + '"><i data-lucide="x"></i></button>');
 
   // Drag: folder itself can be dragged (into another folder) or to delete zone
   folderEl.addEventListener('dragstart', (e) => {
@@ -3141,9 +3327,8 @@ function renderFolderItem(folder, sessions, container) {
     if (state.foldersWithRules && state.foldersWithRules.has(folder.id)) {
       const rulesItem = document.createElement('div');
       rulesItem.className = 'session-item in-folder rules-item ds-side-row ds-side-row--tree';
-      rulesItem.innerHTML =
-        '<div class="session-icon"><i data-lucide="file-text" style="width:14px;height:14px;color:var(--color-text-muted)"></i></div>' +
-        '<div class="session-name ds-side-title">rules.md</div>';
+      setHtmlTree(rulesItem, '<div class="session-icon"><i data-lucide="file-text" style="width:14px;height:14px;color:var(--color-text-muted)"></i></div>' +
+        '<div class="session-name ds-side-title">rules.md</div>');
       rulesItem.addEventListener('click', (e) => {
         e.stopPropagation();
         openRulesEditor(folder.id, folder.name);
@@ -3215,7 +3400,7 @@ function showFolderCtxMenu(x, y, folderId) {
     // ui-status-redesign（S10 / 盘点 #47）：常显危险文字项字转常规色，危险语义由
     // 行首 trash-2 红图标承载；hover 时刻字转红（ctx.css :hover 交互红保留）。
     '<div class="ctx-item" data-action="delete">' + statusIcon('trash-2', 12, 'st-err') + '<span>' + t('ctx.deleteFolder') + '</span></div>';
-  menu.innerHTML = html;
+  setHtmlTree(menu, html);
   createIconsIn(menu);
 
   menu.querySelector('[data-action="toggle-pin"]').addEventListener('click', () => {

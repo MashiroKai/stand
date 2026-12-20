@@ -11,12 +11,20 @@ import java.nio.charset.StandardCharsets
  * frontend (`web/js/socialLocator.js`).
  *
  * Contract (MUST stay byte-for-byte consistent with `socialLocator.js`):
- *   - Valid `kind` values: `"friend"`, `"group"`, `"device"` (exact lowercase).
+ *   - Accepted locator `kind` values: `"friend"`, `"group"`, `"device"`, `"bot"`
+ *     (exact lowercase). `ValidKinds` stays the social three; `LocatorKinds` adds `bot`
+ *     (see their doc — the split keeps `FriendService`/`SocialReadCore` untouched).
  *   - Structured fields:
  *     `{ kind, conversationId, messageId, createdAt?, senderId?, displayName? }`
  *     where `displayName` prefers local remark > displayName > username/title.
  *   - Canonical URI form:
  *     `nfmsg://<kind>/<encodeComponent(conversationId)>?m=<encodeComponent(messageId)>`
+ *   - **聊天会话定位（聊天检索统一批1，2026-12-12）**：`kind="bot"` 时
+ *     `conversationId` = 会话 id（`<sid>`，主会话/Bot/临时会话同一词汇），
+ *     `messageId` = 消息身份 `mid`（[[ChatMessageIdentity.mid]]，
+ *     `ts:role:fingerprint`）——**不是**数字消息 id。定位符
+ *     `nfmsg://bot/<sid>?m=<mid>` 是「跳转到某会话的某条消息」的唯一线上形态；
+ *     数字 id 语义只属于社交三面（friend/group/device）。
  *   - Superset of the legacy `(replyToConversationId, replyToMessageId)` pair:
  *     `fromReplyPair` upgrades it into a locator and `toReplyPair` projects it back.
  */
@@ -38,7 +46,27 @@ end SocialMessageLocator
 object SocialMessageLocator:
   val Scheme = "nfmsg"
   val Prefix = "nfmsg://"
+
+  /**
+   * **社交会话**种类（好友/群/设备）——语义边界，非定位符词汇边界。
+   *
+   * 消费者（`FriendService.listConversationEntries`、
+   * `SocialReadCore`）据此判定「这是不是一个社交会话」，所以**不能**把 `bot`
+   * 并进来（那会让 Bot 会话冒充社交会话）。
+   */
   val ValidKinds: Set[String] = Set("friend", "group", "device")
+
+  /**
+   * **定位符**可接受的种类（聊天检索统一批1）：社交三面 + `bot`。
+   *
+   * `kind="bot"` 的 `conversationId` = 会话 id（主会话/Bot/临时会话同一词汇），
+   * `messageId` = 消息身份 `mid`（[[ChatMessageIdentity]]，`ts:role:fingerprint`）
+   * ——**不是**数字消息 id。线上唯一形态 `nfmsg://bot/<sid>?m=<mid>`。
+   */
+  val LocatorKinds: Set[String] = ValidKinds + "bot"
+
+  private def invalidKind(kind: String): String =
+    s"Invalid locator kind '$kind' (expected one of: friend, group, device, bot)."
 
   private val UnreservedBytes: Array[Boolean] =
     val arr = new Array[Boolean](128)
@@ -97,8 +125,7 @@ object SocialMessageLocator:
     val normKind = Option(kind).map(_.trim).getOrElse("")
     val normConv = Option(conversationId).map(_.trim).getOrElse("")
     val normMsg = Option(messageId).map(_.trim).getOrElse("")
-    if !ValidKinds.contains(normKind) then
-      Left(s"Invalid locator kind '$normKind' (expected one of: friend, group, device).")
+    if !LocatorKinds.contains(normKind) then Left(invalidKind(normKind))
     else if normConv.isEmpty then Left("Invalid locator: conversationId must be non-empty.")
     else if normMsg.isEmpty then Left("Invalid locator: messageId must be non-empty.")
     else
@@ -132,8 +159,7 @@ object SocialMessageLocator:
           else
             val kind = authAndPath.take(slashIdx)
             val rawConv = authAndPath.drop(slashIdx + 1)
-            if !ValidKinds.contains(kind) then
-              Left(s"Invalid locator kind '$kind' (expected one of: friend, group, device).")
+            if !LocatorKinds.contains(kind) then Left(invalidKind(kind))
             else if rawConv.isEmpty || rawConv.indexOf('/') >= 0 then
               Left("Invalid locator URI: conversationId must be a single non-empty path segment.")
             else
@@ -201,7 +227,7 @@ object SocialMessageLocator:
   }
 end SocialMessageLocator
 
-/** Lightweight message DTO for `SocialReadTool` / `FriendServicePort` (strict DAG: zero neblink dependency). */
+/** Lightweight message DTO for `SocialReadCore` / `FriendServicePort` (strict DAG: zero neblink dependency). */
 final case class SocialMessageEntry(
   id: Long,
   senderId: String,
@@ -217,7 +243,7 @@ final case class SocialMessageWindow(
   hasAfter: Boolean
 )
 
-/** Lightweight conversation DTO for `SocialReadTool` / `FriendServicePort`. */
+/** Lightweight conversation DTO for `SocialReadCore` / `FriendServicePort`. */
 final case class SocialConversationEntry(
   conversationId: String,
   kind: String,

@@ -55,7 +55,7 @@ import scala.concurrent.duration.FiniteDuration
  */
 class ProcessRecorder(sessionStore: SessionStore):
 
-  private val logger = NebflowLogger.forName("nebflow.process-recorder")
+  private val logger = NebflowLogger.forName("stand.process-recorder")
 
   // ── per-会话缓冲（键 = 规整后 nodeSessionId；语义同 wrapper 既有三缓冲）──────
   /** Per-session accumulator for text deltas (emitted one-by-one, saved on tool round / done). */
@@ -153,6 +153,9 @@ class ProcessRecorder(sessionStore: SessionStore):
             val input = hc.downField("input").as[Json].getOrElse(Json.Null).noSpaces
             // Flush any accumulated text + thinking before recording the tool, so the AI
             // message bubble (with thinking) appears above the tool card in history.
+            // A pure thinking→tool round (no assistant text) still carries a thinking
+            // block; gate on text OR thinking so the block is persisted (same rule as
+            // agentDone / sweepOrphans) instead of being dropped with the buffers.
             textBuffers
               .modify(m => (m - nsid, m.getOrElse(nsid, "")))
               .flatMap { text =>
@@ -160,7 +163,7 @@ class ProcessRecorder(sessionStore: SessionStore):
                   .modify(m => (m - nsid, m.getOrElse(nsid, "")))
                   .flatMap { thinking =>
                     val flushMsg =
-                      if text.nonEmpty then
+                      if text.nonEmpty || thinking.nonEmpty then
                         sessionStore.appendUiMessages(
                           nsid,
                           List(

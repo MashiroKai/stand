@@ -1,10 +1,18 @@
 // scalafix:off DisableSyntax.return
 package nebflow.core.tools
 
+import cats.effect.IO
+import cats.effect.unsafe.implicits.global
+import cats.syntax.all.*
+import nebflow.core.util.ProcessTree
+
 import java.io.{BufferedReader, File, InputStreamReader}
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 import scala.collection.mutable.StringBuilder
+import scala.concurrent.duration.*
 
 /**
  * Shared helpers for running ripgrep (rg) subprocesses.
@@ -16,10 +24,33 @@ import scala.collection.mutable.StringBuilder
  * rgLocalPaths). Falls back to PATH lookup and, after it, to curated
  * well-known prefixes (launchd/systemd service contexts run with a minimal
  * PATH that strips the login shell's entries).
+ *
+ * 2026-12-17 修复批（Grep/Glob Windows 永久卡死）：
+ *  - 动态参数（pattern / glob / type）不再经 Windows 命令行传递：pattern 写入
+ *    临时文件经 `-f <file>`，glob/type 写入 `RIPGREP_CONFIG_PATH` 配置文件（一行
+ *    一参，原样保留引号/空格/中文等）；固定 flag 与路径参数仍走 argv（Java 在
+ *    Windows 上只对有引号的参数撕错，路径非法字符 `"` 在 Windows 文件系统本就不存在）。
+ *  - 子进程启动后立即关闭 stdin（`proc.getOutputStream.close()`），rg 缺路径时也
+ *    不会转去读 stdin 而永久阻塞。
+ *  - stdin 复位/超时/取消清理走同一套 bracket：读 stdout/stderr 与 waitFor 在独立
+ *    线程并发执行，总时限（60s，可经 `nebflow.rg.timeoutMs` 测试覆盖）由独立看门狗
+ *    覆盖整个等待周期；到点/取消都会杀进程树并给出可行动错误文案。
  */
 object RgHelper:
 
   private val MAX_STDOUT_BYTES = 500 * 1024
+
+  private val DEFAULT_TIMEOUT_MS = 60_000L
+
+  /** 测试缝：仓库既有的 sys.props 测试覆盖先例；生产缺省 60s。 */
+  private val TIMEOUT_PROP = "nebflow.rg.timeoutMs"
+
+  private def timeoutMillis: Long =
+    sys.props
+      .get(TIMEOUT_PROP)
+      .flatMap(_.trim.toLongOption)
+      .filter(_ > 0L)
+      .getOrElse(DEFAULT_TIMEOUT_MS)
 
   class OutputTooLargeException extends Exception("rg output exceeded size limit")
 
@@ -45,7 +76,7 @@ object RgHelper:
       sys.props(
         "user.home"
       ) + File.separator + nebflow.shared.Branding.homeDirName + File.separator + "bin" + File.separator + rgBinName,
-      sys.props("user.home") + File.separator + ".nebflow" + File.separator + "bin" + File.separator + rgBinName
+      sys.props("user.home") + File.separator + ".stand" + File.separator + "bin" + File.separator + rgBinName
     ).distinct
 
   /**
@@ -178,6 +209,219 @@ object RgHelper:
     (sb.toString, truncated)
   end readWithLimit
 
+  private def sizeLimitMessage: String =
+    "Search results exceeded size limit (500KB). Use a more specific path, glob, type, or head_limit to narrow the search."
+
+  private def timeoutMessage(elapsedMs: Long, timeoutMs: Long): String =
+    val elapsed = f"${elapsedMs / 1000.0}%.1fs"
+    val limit = f"${timeoutMs / 1000.0}%.1fs"
+    s"Search timed out after $elapsed (limit $limit): ripgrep was stopped and its process tree was terminated. " +
+      "Narrow the search so it can finish: pass a specific `path`, add a `glob` or `type` filter, " +
+      "or set output_mode to \"files_with_matches\"."
+
+  /**
+   * Actionable error text for rg's exit code 2 diagnostics. Every branch keeps
+   * the original stderr verbatim and appends one sentence the agent can act on
+   * (parse error / missing path).
+   */
+  def formatRgError(stderr: String, exitCode: Int): String =
+    val raw = if stderr.trim.nonEmpty then stderr.trim else s"rg exited with code $exitCode"
+    val lower = stderr.toLowerCase(java.util.Locale.ROOT)
+    val hint =
+      if lower.contains("regex parse error") || lower.contains("error parsing regex") || lower.contains("unclosed") ||
+        lower.contains("unrecognized escape")
+      then
+        Some(
+          "Hint: ripgrep rejected the regex — check unbalanced character classes [] or groups (), " +
+            "escape literal quotes/backslashes, or simplify the pattern and retry on a narrower path."
+        )
+      else if lower.contains("no such file") || lower.contains("could not find") || lower.contains("os error 2") ||
+        lower.contains("os error 3") || lower.contains("系统找不到")
+      then
+        Some(
+          "Hint: a searched path does not exist — verify the path with Glob, or omit `path` to search the project root."
+        )
+      else None
+    hint.fold(raw)(h => s"$raw\n$h")
+
+  private final case class TempFiles(
+    dir: java.nio.file.Path,
+    config: Option[java.nio.file.Path],
+    pattern: Option[java.nio.file.Path]
+  )
+
+  /**
+   * Temp channel for dynamic rg arguments. ripgrep's config file is line-based
+   * with NO shell/command-line splitting: each line is one argv element, so
+   * quotes, spaces, `|`, `^`, `&`, brackets, CJK and trailing backslashes
+   * survive verbatim on every OS (including Windows where Java's ProcessBuilder
+   * destroys embedded quotes). Patterns go to a separate `-f` file so no
+   * newline escaping is involved; an empty pattern writes one empty line to
+   * preserve the "match everything" semantics of `rg ""`.
+   */
+  private def prepareTempFiles(configLines: List[String], pattern: Option[String]): IO[TempFiles] =
+    IO.blocking {
+      val dir = java.nio.file.Files.createTempDirectory("stand-rg-")
+      val config =
+        if configLines.nonEmpty then
+          val f = dir.resolve("rg.conf")
+          java.nio.file.Files.writeString(f, configLines.mkString("\n") + "\n", StandardCharsets.UTF_8)
+          Some(f)
+        else None
+      val pat = pattern.map { p =>
+        val f = dir.resolve("pattern.txt")
+        val bytes = if p.isEmpty then "\n".getBytes(StandardCharsets.UTF_8) else p.getBytes(StandardCharsets.UTF_8)
+        java.nio.file.Files.write(f, bytes)
+        f
+      }
+      TempFiles(dir, config, pat)
+    }
+
+  private def cleanupTempFiles(t: TempFiles): IO[Unit] =
+    IO.blocking {
+      try
+        java.nio.file.Files.deleteIfExists(t.dir.resolve("rg.conf"))
+        java.nio.file.Files.deleteIfExists(t.dir.resolve("pattern.txt"))
+        java.nio.file.Files.deleteIfExists(t.dir)
+      catch case _: Exception => ()
+    }.attempt
+      .void
+
+  private def closeStdin(proc: Process): IO[Unit] =
+    IO.delay {
+      try proc.getOutputStream.close()
+      catch case _: java.io.IOException => ()
+    }
+
+  private def killIfAlive(proc: Process): IO[Unit] =
+    IO.delay(proc.isAlive)
+      .flatMap { alive =>
+        if alive then ProcessTree.killProcessTree(proc).attempt.void else IO.unit
+      }
+      .handleError(_ => ())
+
+  /**
+   * Cancel-safe run of an already-started process:
+   *  - stdout/stderr readers and waitFor each run on a blocking thread (started
+   *    as fibers) so neither pipe filling nor a stuck child blocks the caller;
+   *  - one watchdog covers the whole deadline (read + wait together);
+   *  - timeout or fiber cancellation kills the whole process tree;
+   *  - stdin is closed before anything else (rg falls back to stdin when no
+   *    path is present — that was the permanent hang).
+   */
+  private def runStartedProcess(
+    proc: Process,
+    unregister: IO[Unit],
+    timeoutMs: Long,
+    truncateOnOverflow: Boolean,
+    startedAtNanos: Long
+  ): IO[Either[ToolError, (String, String, Int, Boolean)]] =
+    val timedOut = new AtomicBoolean(false)
+    val watchdog =
+      IO.sleep(timeoutMs.millis) *>
+        IO.delay(timedOut.set(true)) *>
+        killIfAlive(proc)
+    IO.uncancelable { poll =>
+      for
+        outF <- IO.blocking(readWithLimit(proc.getInputStream)).attempt.start
+        errF <- IO.blocking(readWithLimit(proc.getErrorStream)).attempt.start
+        waitF <- IO.blocking(proc.waitFor()).attempt.start
+        watchdogF <- watchdog.start
+        result <- poll(collectResult(outF, errF, waitF, timedOut, startedAtNanos, timeoutMs, truncateOnOverflow))
+          .guarantee(
+            watchdogF.cancel.timeout(3.seconds).attempt.void *>
+              killIfAlive(proc) *>
+              unregister.attempt.void *>
+              outF.cancel.timeout(2.seconds).attempt.void *>
+              errF.cancel.timeout(2.seconds).attempt.void *>
+              waitF.cancel.timeout(2.seconds).attempt.void
+          )
+      yield result
+    }
+
+  private def collectResult(
+    outF: cats.effect.Fiber[IO, Throwable, Either[Throwable, (String, Boolean)]],
+    errF: cats.effect.Fiber[IO, Throwable, Either[Throwable, (String, Boolean)]],
+    waitF: cats.effect.Fiber[IO, Throwable, Either[Throwable, Int]],
+    timedOut: AtomicBoolean,
+    startedAtNanos: Long,
+    timeoutMs: Long,
+    truncateOnOverflow: Boolean
+  ): IO[Either[ToolError, (String, String, Int, Boolean)]] =
+    for
+      outR <- outF.joinWithNever
+      errR <- errF.joinWithNever
+      waitR <- waitF.joinWithNever
+    yield
+      val elapsedMs = (System.nanoTime() - startedAtNanos) / 1_000_000L
+      if timedOut.get() then Left(ToolError(timeoutMessage(elapsedMs, timeoutMs)))
+      else
+        outR match
+          case Left(e) =>
+            Left(ToolError(s"Failed to read rg output: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"))
+          case Right((stdout, truncated)) =>
+            if truncated && !truncateOnOverflow then Left(ToolError(sizeLimitMessage))
+            else
+              waitR match
+                case Left(e) =>
+                  Left(ToolError(s"Failed to wait for rg: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"))
+                case Right(exitCode) =>
+                  val stderr = errR.getOrElse(("", false))._1
+                  Right((stdout, stderr, exitCode, truncated))
+
+  private def runProcessIO(
+    executable: String,
+    finalArgs: List[String],
+    workDir: String,
+    processCwd: Option[String],
+    truncateOnOverflow: Boolean,
+    configPath: Option[java.nio.file.Path],
+    timeoutMs: Long,
+    sessionId: Option[String]
+  ): IO[Either[ToolError, (String, String, Int, Boolean)]] =
+    val pb = new ProcessBuilder((executable :: finalArgs)*)
+    // 显式 processCwd 已在调用方 fail-closed 校验；仅当 processCwd=None（GrepTool
+    // 搜索根由 rg 位置参数承担）时，若 workDir 是有效目录则设 cwd，否则交给父进程 cwd。
+    val cwd = new File(processCwd.getOrElse(workDir))
+    if cwd.isDirectory then pb.directory(cwd)
+    configPath.foreach(p => pb.environment().put("RIPGREP_CONFIG_PATH", p.toString))
+    val startedAt = System.nanoTime()
+    IO.blocking(pb.start()).attempt.flatMap {
+      case Left(e) =>
+        IO.pure(Left(ToolError(s"Failed to run rg: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")))
+      case Right(proc) =>
+        IO.uncancelable { poll =>
+          val body =
+            closeStdin(proc) *>
+              // 进程启动即关 stdin；随后登记进会话活动表，让 restart/Stop 的
+              // killSessionProcesses 也能直接回收该 rg 进程树（与 fiber 取消双保险）。
+              ShellSession
+                .registerAuxiliaryProcess(sessionId, proc)
+                .handleErrorWith(_ => IO.pure(IO.unit))
+                .flatMap { unregister =>
+                  runStartedProcess(proc, unregister, timeoutMs, truncateOnOverflow, startedAt)
+                }
+          poll(body).guarantee(killIfAlive(proc))
+        }
+    }
+
+  /**
+   * Tool-facing cancellable runner. Dynamic arguments that contain user text
+   * must be passed through `configLines` (rg flags, one per line — e.g.
+   * `--glob=...`, `--type=...`) and `pattern` (written to a temp file and
+   * passed as `-f <file>`), never through Windows argv.
+   */
+  def runRgIO(
+    args: List[String],
+    workDir: String,
+    processCwd: Option[String] = None,
+    truncateOnOverflow: Boolean = false,
+    sessionId: Option[String] = None,
+    configLines: List[String] = Nil,
+    pattern: Option[String] = None
+  ): IO[Either[ToolError, (String, String, Int, Boolean)]] =
+    runRgWithPathIO(args, workDir, processCwd, truncateOnOverflow, resolveRgPath, sessionId, configLines, pattern)
+
   /**
    * Run rg with the given args. Returns (stdout, stderr, exitCode, stdoutTruncated)
    * or a ToolError. Enforces 60s timeout and 500KB output limit.
@@ -198,7 +442,7 @@ object RgHelper:
     processCwd: Option[String] = None,
     truncateOnOverflow: Boolean = false
   ): Either[ToolError, (String, String, Int, Boolean)] =
-    runRgWithPath(args, workDir, processCwd, truncateOnOverflow, resolveRgPath)
+    runRgWithPathIO(args, workDir, processCwd, truncateOnOverflow, resolveRgPath).unsafeRunSync()
 
   /** Test seam: resolve the executable in the caller, leaving production resolution unchanged. */
   private[tools] def runRgWithPath(
@@ -208,44 +452,56 @@ object RgHelper:
     truncateOnOverflow: Boolean,
     rgPath: Option[String]
   ): Either[ToolError, (String, String, Int, Boolean)] =
+    runRgWithPathIO(args, workDir, processCwd, truncateOnOverflow, rgPath).unsafeRunSync()
+
+  /** Cancellable core with an explicit executable seam (also drives spec fixtures). */
+  private[tools] def runRgWithPathIO(
+    args: List[String],
+    workDir: String,
+    processCwd: Option[String],
+    truncateOnOverflow: Boolean,
+    rgPath: Option[String],
+    sessionId: Option[String] = None,
+    configLines: List[String] = Nil,
+    pattern: Option[String] = None
+  ): IO[Either[ToolError, (String, String, Int, Boolean)]] =
     rgPath match
-      case None => Left(ToolError(notFoundMessage))
+      case None => IO.pure(Left(ToolError(notFoundMessage)))
       case Some(rgPath) =>
-        processCwd match
+        val cwdCheck: Either[ToolError, Unit] = processCwd match
           case Some(explicitDir) =>
             val explicitFile = new File(explicitDir)
             if !explicitFile.exists() then
-              return Left(ToolError(s"Search directory does not exist: ${explicitFile.getPath}"))
-            else if !explicitFile.isDirectory then
-              return Left(ToolError(s"Search path is not a directory: ${explicitFile.getPath}"))
-          case None => ()
-        try
-          // 显式 processCwd 已在上面 fail-closed 校验；仅当 processCwd=None（GrepTool
-          // 搜索根由 rg 位置参数承担）时，若 workDir 是有效目录则设 cwd，否则交给父进程 cwd。
-          val pb = new ProcessBuilder((rgPath :: args)*)
-          val cwd = new File(processCwd.getOrElse(workDir))
-          if cwd.isDirectory then pb.directory(cwd)
-          val proc = pb.start()
-          try
-            val (stdoutStr, stdoutTruncated) = readWithLimit(proc.getInputStream)
-            if stdoutTruncated && !truncateOnOverflow then throw new OutputTooLargeException
-            // stderr is diagnostic-only: truncation never fails the call
-            val (stderrStr, _) = readWithLimit(proc.getErrorStream)
-            val exited = proc.waitFor(60, TimeUnit.SECONDS)
-            val exitCode =
-              if exited then proc.exitValue()
-              else
-                proc.destroyForcibly(); -1
-            Right((stdoutStr, stderrStr, exitCode, stdoutTruncated))
-          finally proc.destroy()
-        catch
-          case _: OutputTooLargeException =>
-            Left(
-              ToolError(
-                "Search results exceeded size limit (500KB). Use a more specific path, glob, type, or head_limit to narrow the search."
+              Left(
+                ToolError(
+                  s"Search path does not exist: ${explicitFile.getPath}. " +
+                    "Verify the path (for example with Glob), or omit `path` to search the project root."
+                )
               )
-            )
-          case e: Exception =>
-            Left(ToolError(s"Failed to run rg: ${e.getMessage}"))
+            else if !explicitFile.isDirectory then
+              Left(
+                ToolError(
+                  s"Search path is not a directory: ${explicitFile.getPath}. " +
+                    "Pass a directory (or the project root); to search a single file pass its parent directory with a glob filter."
+                )
+              )
+            else Right(())
+          case None => Right(())
+        cwdCheck match
+          case Left(err) => IO.pure(Left(err))
+          case Right(_) =>
+            prepareTempFiles(configLines, pattern).flatMap { temp =>
+              val finalArgs = temp.pattern.fold(args)(p => List("-f", p.toString) ++ args)
+              runProcessIO(
+                rgPath,
+                finalArgs,
+                workDir,
+                processCwd,
+                truncateOnOverflow,
+                temp.config,
+                timeoutMillis,
+                sessionId
+              ).guarantee(cleanupTempFiles(temp))
+            }
 
 end RgHelper

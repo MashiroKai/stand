@@ -19,10 +19,9 @@ class CompactServiceSpec extends FunSuite:
 
   private def promptOf(
     depth: Int,
-    isLead: Boolean = false,
     sessionId: Option[String] = None
   ): String =
-    CompactService.buildCompactReminder(depth, isLead, sessionId).content.left.getOrElse("")
+    CompactService.buildCompactReminder(depth, sessionId).content.left.getOrElse("")
 
   // Preamble rule shared by all five profiles.
   private def assertTailFidelityRule(prompt: String, profile: String): Unit =
@@ -46,17 +45,8 @@ class CompactServiceSpec extends FunSuite:
     )
   }
 
-  test("Manager reminder carries the tail-fidelity rule + Current Work anchor") {
-    val p = promptOf(depth = 1, isLead = true)
-    assertTailFidelityRule(p, "Manager")
-    assert(
-      p.contains("LAST instruction/Mail you received"),
-      "Manager: §6 Current Work must open with the verbatim last instruction"
-    )
-  }
-
   test("Worker reminder carries the tail-fidelity rule + Current Task anchor") {
-    val p = promptOf(depth = 1, isLead = false)
+    val p = promptOf(depth = 1)
     assertTailFidelityRule(p, "Worker")
     assert(
       p.contains("QUOTE IT VERBATIM"),
@@ -72,7 +62,7 @@ class CompactServiceSpec extends FunSuite:
   }
 
   test("ProjectNode reminder falls back to Root reminder after retirement (preamble level)") {
-    val p = promptOf(depth = 1, sessionId = Some(s"${nebflow.core.project.NodeEngine.SessionPrefix}abc12345"))
+    val p = promptOf(depth = 1, sessionId = Some(s"node-abc12345"))
     assertTailFidelityRule(p, "ProjectNode")
     assertEquals(p, promptOf(depth = 0))
   }
@@ -80,11 +70,10 @@ class CompactServiceSpec extends FunSuite:
   test("isCompactReminder recognizes every profile reminder and rejects ordinary text") {
     val reminderMsgs = List(
       CompactService.buildCompactReminder(depth = 0),
-      CompactService.buildCompactReminder(depth = 1, isLead = true),
-      CompactService.buildCompactReminder(depth = 1, isLead = false),
+      CompactService.buildCompactReminder(depth = 1),
       CompactService.buildCompactReminder(
         depth = 1,
-        sessionId = Some(s"${nebflow.core.project.NodeEngine.SessionPrefix}abc12345")
+        sessionId = Some("node-abc12345")
       )
     )
     reminderMsgs.zipWithIndex.foreach { (m, i) =>

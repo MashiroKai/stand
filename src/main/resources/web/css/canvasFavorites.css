@@ -178,8 +178,11 @@ body.mobile-layer #canvas-fav-page .cfp-search-row.is-open + .cfp-tabs {
 }
 body.mobile-layer #canvas-fav-page .cfp-tab {
   flex: 0 0 auto;
+  /* 分类签在横向滚动胶囊条内按内容取宽：基类的 max-width:100% 会把长标签钉在
+     条宽内，nowrap 文本自溢（sw>cw）被裁；放开上限交给父条横向滚动。 */
+  max-width: none;
   height: 32px;
-  padding: 0 var(--ds-space-3h, 14px);
+  padding: 0 var(--ds-space-3, 14px);
   border-radius: var(--ds-radius-pill);
   font-size: 14px;
   font-weight: 500;
@@ -239,6 +242,7 @@ body.mobile-layer .mobile-panel-actions .cfp-search-btn {
    不做 镜/叉 图标切换（作者 2026-12-05 11:54：顶栏右侧的叉号意义不明确 ⇒ 撤销）。
    × 只属于搜索输入框内的清空键（.sf-field-clear，有词才出现）。 */
 .cfp-search-btn[aria-expanded="true"] {
+  border-radius: 50%;
   background: var(--cv-hover-bg, var(--glass-control-bg-hover));
   color: var(--color-text-bright, var(--color-text));
 }

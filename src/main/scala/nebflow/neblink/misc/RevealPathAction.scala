@@ -30,11 +30,15 @@ import nebflow.shared.PathUtil
  * == 语义 ==
  *
  *   - `dryRun = true` ⇒ 只跑两道闸与 argv 解析、**不执行任何进程**（前端右键菜单
- *     「文件还在吗」的置灰探测腿，与本地 /api/reveal-path dryRun 同语义）；
+ *     「文件还在吗」的置灰探测腿，与本地 /api/reveal-path dryRun 同语义）。
+ *     探测问的是「文件还在不在」，不是「本机装没装打开器」——打开器缺失的宿主
+ *     （无桌面 Linux 等）照样回 `{ok,exists,dryRun,platform,target,path}` 放行
+ *     回执（否则置灰探测腿在无打开器宿主上恒拒绝，与 spec 钉死的契约相悖）；
+ *     真「揭示」动作在打开器缺失时仍走 `unsupported-platform` 稳定拒绝；
  *   - 放行 ⇒ 平台打开器定位该文件（win `explorer /select,`、mac `open -R`、
  *     linux 打开父目录），回执 `{ok:true, revealed:true, platform, target, path}`；
- *   - 本机没有打开器 ⇒ `Left("unsupported-platform: …")`——**前缀稳定**，发送侧
- *     据此给「对端不支持」的显式文案（禁静默失败）；
+ *   - 本机没有打开器（非 dryRun）⇒ `Left("unsupported-platform: …")`——**前缀稳定**，
+ *     发送侧据此给「对端不支持」的显式文案（禁静默失败）；
  *   - 旧引擎（无本 action）在分发层落 `Unknown tool: RevealPath`——发送侧的
  *     「对端引擎过旧」判据（见 [[nebflow.core.tools.RemoteExecutor.revealPathOnPeer]]）。
  */
@@ -71,19 +75,21 @@ object RevealPathAction:
                     "target" -> p.target.asJson,
                     "path" -> real.toString.asJson
                   )
-                  nebflow.gateway.RevealPath.argvFor(p, real) match
-                    case None =>
-                      IO.pure(Left(unsupported(s"no file-manager opener on this host (${p.id})")))
-                    case Some(argv) =>
-                      if dryRun then
-                        IO.pure(
-                          Right(
-                            descriptor.deepMerge(
-                              Json.obj("ok" -> true.asJson, "exists" -> true.asJson, "dryRun" -> true.asJson)
-                            )
-                          )
+                  if dryRun then
+                    // 探测腿先于打开器判据：dryRun 只答「文件还在」（两道闸已过），
+                    // 打开器缺失不构成拒绝（见类 doc「dryRun」段）。
+                    IO.pure(
+                      Right(
+                        descriptor.deepMerge(
+                          Json.obj("ok" -> true.asJson, "exists" -> true.asJson, "dryRun" -> true.asJson)
                         )
-                      else
+                      )
+                    )
+                  else
+                    nebflow.gateway.RevealPath.argvFor(p, real) match
+                      case None =>
+                        IO.pure(Left(unsupported(s"no file-manager opener on this host (${p.id})")))
+                      case Some(argv) =>
                         nebflow.gateway.RevealPath.launch(argv).map {
                           case 0 =>
                             Right(descriptor.deepMerge(Json.obj("ok" -> true.asJson, "revealed" -> true.asJson)))

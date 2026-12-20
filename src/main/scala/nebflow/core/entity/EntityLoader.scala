@@ -13,7 +13,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  *  `agents/<name>/agent.json`. All writes are atomic (temp file + rename).
  */
 object EntityLoader:
-  private val logger = NebflowLogger.forName("nebflow.entity.loader")
+  private val logger = NebflowLogger.forName("stand.entity.loader")
 
   private def teamsDir: os.Path = PathUtil.dataRoot / "teams"
   private def flowsDir: os.Path = PathUtil.dataRoot / "flows"
@@ -64,13 +64,6 @@ object EntityLoader:
       if os.exists(p) then os.read(p) else ""
     }
 
-  /** Load team lead system.md from `teams/<name>/agents/lead/system.md`. */
-  def loadTeamLeadPrompt(name: String): IO[String] =
-    IO.blocking {
-      val p = teamsDir / name / "agents" / "lead" / "system.md"
-      if os.exists(p) then os.read(p) else ""
-    }
-
   // ==========================================================
   // Flow DAG
   // ==========================================================
@@ -118,13 +111,6 @@ object EntityLoader:
         (dirFlows ++ fileFlows).toMap
     }
 
-  /** Load flow lead system.md from `flows/<name>/agents/lead/system.md`. */
-  def loadFlowLeadPrompt(name: String): IO[String] =
-    IO.blocking {
-      val p = flowsDir / name / "agents" / "lead" / "system.md"
-      if os.exists(p) then os.read(p) else ""
-    }
-
   // ==========================================================
   // Agent
   // ==========================================================
@@ -167,7 +153,12 @@ object EntityLoader:
    * 仍按用户的定义解析（磁盘是用户面）；只有磁盘落空时才回落到内建执行器。
    */
   def loadAgent(name: String): IO[Option[AgentEntry]] =
-    if BuiltinAgents.isRetiredRemoved(name) then IO.pure(None)
+    // 空名/危险段守卫（同 [[loadTeam]] 先例）：`agentsDir / name` 要求单一路径段，
+    // 空串进 os-lib 即 PathError$InvalidSegment（`[] is not a valid path segment`）。
+    // 2026-12-14 生产 Mail 冷激活事故（task-4802）的崩点正在此——返回 None 交由
+    // 调用方按「def 不可加载」处置，绝不抛 os-lib 异常。
+    if name.isEmpty || name.contains("/") || name.contains("\\") || name == "." || name == ".." then IO.pure(None)
+    else if BuiltinAgents.isRetiredRemoved(name) then IO.pure(None)
     else if BuiltinAgents.isBuiltin(name) then IO.blocking { BuiltinAgents.entry(name) }
     else
       IO.blocking { loadAgentFromDir(agentsDir / name) }.flatMap {
@@ -358,91 +349,8 @@ object EntityLoader:
     yield globalOpt.orElse(teamOpt).orElse(flowOpt)
 
   // ==========================================================
-  // Write operations (atomic: temp file + rename)
-  // ==========================================================
-
-  /** Atomically write JSON to a file path. */
-  def writeJson(path: os.Path, json: String): IO[Unit] =
-    IO.blocking {
-      os.makeDir.all(path / os.up)
-      val tmp = path / os.up / s".${path.last}.${System.nanoTime()}.tmp"
-      os.write(tmp, json)
-      os.move.over(tmp, path)
-    }
-
-  /**
-   * Write `teams/<name>/team.json`.
-   *
-   * @deprecated W3 decision (2026-08-15): the entity write path is retired —
-   *   after the flow-creator team was archived no production caller remains
-   *   (verified by grep: zero call sites in src/main). EntityLoader is
-   *   read-only now; entity files are written by their owning creation
-   *   surfaces (REST routes / user editing on disk). Do not add new callers;
-   *   slated for removal.
-   */
-  @deprecated(
-    "W3: entity write path retired — EntityLoader is read-only; teams are created via their owning surfaces",
-    "since 2026-08-15"
-  )
-  def writeTeam(team: TeamDef): IO[Unit] =
-    writeJson(teamsDir / team.name / "team.json", team.asJson.noSpaces)
-
-  /**
-   * Write `flows/<name>.json`.
-   *
-   * @deprecated W3 decision (2026-08-15): same retirement as [[writeTeam]] —
-   *   no production caller; flows are created/edited as flow.json files by
-   *   their owning surfaces. Do not add new callers; slated for removal.
-   */
-  @deprecated(
-    "W3: entity write path retired — EntityLoader is read-only; flows are created via their owning surfaces",
-    "since 2026-08-15"
-  )
-  def writeFlow(flow: FlowDagDef): IO[Unit] =
-    writeJson(flowsDir / s"${flow.name}.json", flow.asJson.noSpaces)
-
-  /**
-   * Write `agents/<name>/agent.json` + `system.md`.
-   *
-   * @deprecated W3 decision (2026-08-15): same retirement as [[writeTeam]] —
-   *   no production caller; agent definitions are written by their owning
-   *   surfaces (AgentLibrary update methods, REST PUT endpoints). Do not add
-   *   new callers; slated for removal.
-   */
-  @deprecated(
-    "W3: entity write path retired — EntityLoader is read-only; agents are created via their owning surfaces",
-    "since 2026-08-15"
-  )
-  def writeAgent(entry: AgentEntry): IO[Unit] =
-    IO.blocking {
-      val dir = agentsDir / entry.name
-      os.makeDir.all(dir)
-      val json = entry.copy(systemPrompt = "").asJson.noSpaces
-      val tmpJson = dir / s".agent.json.${System.nanoTime()}.tmp"
-      os.write(tmpJson, json)
-      os.move.over(tmpJson, dir / "agent.json")
-      if entry.systemPrompt.nonEmpty then
-        val tmpMd = dir / s".system.md.${System.nanoTime()}.tmp"
-        os.write(tmpMd, entry.systemPrompt)
-        os.move.over(tmpMd, dir / "system.md")
-    }
-
-  /** Delete agent directory. */
-  def deleteAgent(name: String): IO[Unit] =
-    IO.blocking {
-      val dir = agentsDir / name
-      if os.exists(dir) then os.remove.all(dir)
-    }
-
-  // ==========================================================
   // Validation
   // ==========================================================
-
-  /** Validate a TeamDef: check lead and all members exist in agent library. */
-  def validateTeam(team: TeamDef, agents: Set[String]): List[String] =
-    val missingLead = if !agents.contains(team.lead) then List(s"lead agent '${team.lead}' not found") else Nil
-    val missingMembers = team.members.filterNot(agents.contains).map(m => s"member agent '$m' not found")
-    missingLead ++ missingMembers
 
   /** Validate a FlowDagDef: check all node agents exist, entry is valid, routes are valid. */
   def validateFlow(flow: FlowDagDef, agents: Set[String]): List[String] =
@@ -465,15 +373,6 @@ object EntityLoader:
     entryMissing ++ missingAgents.distinct ++ badRoutes
 
   end validateFlow
-
-  /** Check if an agent is referenced by any team or flow. */
-  def agentReferenced(name: String): IO[Boolean] =
-    for
-      teams <- listTeams()
-      flows <- listFlows()
-      inTeams = teams.values.exists(t => t.lead == name || t.members.contains(name))
-      inFlows = flows.values.exists(_.nodes.values.exists(_.agent == name))
-    yield inTeams || inFlows
 
   // ==========================================================
   // Parsers

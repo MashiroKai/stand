@@ -66,7 +66,7 @@ object ImageGenAdapters:
 
     def authHeader(token: String): (String, String) = "Authorization" -> s"Bearer $token"
 
-    def buildBody(model: String, req: ImageGenRequest): Json =
+    def buildBody(model: String, req: ImageGenRequest, responseFormat: String): Json =
       val d = parseSize(req.size)
       Json
         .obj(
@@ -75,8 +75,10 @@ object ImageGenAdapters:
           "n" -> 1.asJson,
           "size" -> openAiImagesSize(d).asJson,
           // gpt-image-1 只收 b64_json；兼容端点两种都给时 url 省一次下载——
-          // 声明 url 对只认 b64 的端点是安全忽略（实测 gpt-image-1 忽略多余键）。
-          "response_format" -> "url".asJson
+          // 但「url 声明被安全忽略」不是普适假设：Gateway litellm 网关对声明值
+          // 强校验 400，responseFormat 须可配（stand.json providers.<n>.responseFormat，
+          // Gateway 生图批 2026-12-14）；两种声明值 parseResult 都认。
+          "response_format" -> responseFormat.asJson
         )
         .deepDropNullValues
 
@@ -99,13 +101,13 @@ object ImageGenAdapters:
 
     def authHeader(token: String): (String, String) = "Authorization" -> s"Bearer $token"
 
-    def buildBody(model: String, req: ImageGenRequest): Json =
+    def buildBody(model: String, req: ImageGenRequest, responseFormat: String): Json =
       val d = parseSize(req.size)
       Json.obj(
         "model" -> model.asJson,
         "prompt" -> req.prompt.asJson,
         "size" -> cogviewSize(model, d).asJson,
-        "response_format" -> "url".asJson
+        "response_format" -> responseFormat.asJson
       )
 
     def parseResult(json: Json): Either[ImageGenError, ImageRef] =
@@ -129,7 +131,8 @@ object ImageGenAdapters:
 
     def authHeader(token: String): (String, String) = "x-goog-api-key" -> token
 
-    def buildBody(model: String, req: ImageGenRequest): Json =
+    def buildBody(model: String, req: ImageGenRequest, responseFormat: String): Json =
+      // imagen 协议无 response_format 位（响应恒 bytesBase64Encoded）——参数仅对齐 trait 签名。
       val d = parseSize(req.size)
       Json.obj(
         "instances" -> Json.arr(Json.obj("prompt" -> req.prompt.asJson)),

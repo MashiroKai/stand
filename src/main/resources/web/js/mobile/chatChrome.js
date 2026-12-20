@@ -1,3 +1,4 @@
+import { EVENTS } from '../events.js';
 // mobile/chatChrome.js — 聊天根顶缘悬浮双键 + 页标题入流（liquid-glass-v2 批
 // 2026-10-31，作者 08:43 裁定② + 09:03 拍板 v2 + 追加折射令；取代 dock 批的
 // 「顶栏双键」形态 —— 顶栏本体随本批退役，见 mobileLayer.css 顶栏退役块）。
@@ -54,6 +55,8 @@ import { paintSlot } from '../agentProfile.js';
 import { brand } from '../brand.js';
 import { canUseChatSearch } from '../deviceTier.js';
 import state, { uiBridge } from '../state.js';
+// 合并面板单一化批（2026-12-12）：后台任务计数单点（与桌面徽章/面板行集同源）。
+import { countLiveBgTasks } from '../bgMergedPanel.js';
 
 /** @type {HTMLButtonElement|null} */
 let taskBtn = null;
@@ -65,6 +68,8 @@ let fabLayer = null;
 let chatHead = null;
 /** @type {MutationObserver|null} 聊天清空路径守望（见 activateChatChrome 注记）。 */
 let headMo = null;
+/** 现场活跃时手机端 P4 自动任务让位（top-pill-spec §2.1 分端规则；数据源 = liveView 投影）。 */
+let liveViewVisible = false;
 /** @type {Array<() => void>} */
 let unsubs = [];
 
@@ -90,58 +95,6 @@ function paintAgentSlotLogo(slot) {
   setHtmlTree(pic, `<source media="(prefers-color-scheme: dark)" srcset="${brand.logoDarkUrl}">` +
     `<img class="agent-avatar-logo-img" src="${brand.logoUrl}" alt="">`);
   slot.replaceChildren(pic);
-}
-
-/* 待办徽标读数（作者令 2026-11-05 17:02 附图：入口右上角 = **未完成数**）——
-   🔴 根因修复（灵动岛批 2026-11-05）：读数原走 `taskPanel.taskBadgeCount()`，而
-   该函数带一道会话门（`sessionShowsNodeEntries(activeSessionId)`，见
-   taskPanel.js:108）——只有「显示节点条目的会话」才非零，普通会话恒 0 ⇒
-   `hidden` 恒真 ⇒ **角标永不出现**（作者附图里那枚「8」在本实现下渲染不出来）。
-   手机端这颗圆钮是**全局待办入口**（面板体 todoFace 读的就是 todoStore 全量
-   scope:all），读数门与会话无关 ⇒ 直接取真源 `todoStore.openCount()`（与面板头
-   `.tfl-cap-faces` 同一个读数源，零第二份计数逻辑）。
-   沿革：入口收敛批 2026-11-04 撤过该圆钮，端区分批 2026-11-05 09:28 恢复时
-   照抄了旧读数口（连带旧门）；本批只换读数源，建层/落位/角标形态零改。
-
-   角标数字变化走**同一套弹簧**（作者「角标数字变化也要走同一套弹簧，不许瞬间
-   跳变」）：参数与桌面岛形变同档（response 0.38 / ζ 0.82 / mass 1，k=ω²≈273.4，
-   c=2ζω≈27.1），四条通道（scale / 位移 / 透明度……本处用 scale + 垂直位移两条）
-   同拍；本地 6 行积分器（不新增模块边，check-circular 友好），定步长子步进
-   保证帧率无关（与 todoFace.springAnimate 同一口径）。 */
-const BADGE_SPRING = { response: 0.38, damping: 0.82 };
-const REDUCED_MOTION = typeof matchMedia === 'function' &&
-  matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-/** 徽标读数脉冲：scale 1→1.22→1（弹簧，非关键帧）—— 数字变了才有动作。 */
-function badgePulse(el) {
-  if (!el || REDUCED_MOTION) return;
-  const w0 = (2 * Math.PI) / BADGE_SPRING.response;
-  const k = w0 * w0;
-  const c = 2 * BADGE_SPRING.damping * w0;
-  let x = 0.78; // 起始收缩档（新读数从「小」弹回 1，超调 ~1%）
-  let v = 0;
-  let raf = 0;
-  let last = performance.now();
-  const tick = (now) => {
-    const frame = Math.min((now - last) / 1000, 1 / 30);
-    last = now;
-    const steps = Math.max(1, Math.ceil(frame / (1 / 240)));
-    const dt = frame / steps;
-    for (let i = 0; i < steps; i++) {
-      const a = -k * (x - 1) - c * v;
-      v += a * dt;
-      x += v * dt;
-    }
-    el.style.scale = String(x);
-    if (Math.abs(x - 1) < 0.004 && Math.abs(v) < 0.02) {
-      el.style.scale = '';
-      cancelAnimationFrame(raf);
-      return;
-    }
-    raf = requestAnimationFrame(tick);
-  };
-  cancelAnimationFrame(el.__badgeRaf || 0);
-  el.__badgeRaf = requestAnimationFrame(tick);
 }
 
 function syncTaskBadge() {
@@ -275,21 +228,23 @@ export function activateChatChrome() {
     popPage();
   });
 
-  // 手机端右侧横排悬浮胶囊：最多 3 枚按钮（① 搜索 ② 自动任务 ③ 后台智能体），高度 48px 与左侧返回圆钮严格对齐
+  // 手机端右侧横排悬浮胶囊：整容器硬上限 3 枚（top-pill-spec 分端规范）：
+  // 空闲 = 搜索(P3) / 自动任务(P4) / 后台智能体(P2)；现场活跃时 live-view(P1) 占最左位，
+  // P4 自动任务让位（淡出），仍 3 枚；高度 48px 与左侧返回圆钮严格对齐。
   const botMobilePill = document.createElement('div');
   botMobilePill.id = 'bot-mobile-topbar-pill';
   botMobilePill.className = 'bot-topbar-pill bot-mobile-topbar-pill';
   botMobilePill.setAttribute('role', 'toolbar');
   botMobilePill.setAttribute('aria-label', 'Bot Actions');
   setHtmlTree(botMobilePill, [
-    '<button type="button" class="bot-pill-btn" data-bot-action="search" title="搜索" aria-label="搜索">',
+    '<button type="button" class="bot-pill-btn" data-pill-item="search" data-pill-priority="3" data-bot-action="search" title="搜索" aria-label="搜索">',
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m20 20-3.5-3.5"/></svg>',
     '</button>',
-    '<button type="button" class="bot-pill-btn" data-bot-action="auto-tasks" title="自动任务" aria-label="自动任务">',
+    '<button type="button" class="bot-pill-btn" data-pill-item="auto-tasks" data-pill-priority="4" data-bot-action="auto-tasks" title="自动任务" aria-label="自动任务">',
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5"/><circle cx="8.5" cy="9.5" r="1.2" fill="currentColor" stroke="none"/><path d="M12 9.5h4"/><circle cx="8.5" cy="14.5" r="1.2"/><path d="M12 14.5h1.5"/><circle cx="17.5" cy="17.5" r="4" fill="currentColor" stroke="none"/><path d="M17.5 15.8v3.4M15.8 17.5h3.4" stroke="var(--bot-pill-plus-fg, #fff)" stroke-width="1.8"/></svg>',
     '  <span class="bot-pill-badge" hidden>0</span>',
     '</button>',
-    '<button type="button" class="bot-pill-btn" data-bot-action="bg-agents" title="后台智能体" aria-label="后台智能体">',
+    '<button type="button" class="bot-pill-btn" data-pill-item="bg-agents" data-pill-priority="2" data-bot-action="bg-agents" title="后台智能体" aria-label="后台智能体">',
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4"/><circle cx="9.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><path d="M2 13h2M20 13h2"/></svg>',
     '  <span class="bot-pill-badge" hidden>0</span>',
     '</button>'
@@ -319,10 +274,10 @@ export function activateChatChrome() {
   tempMobilePill.setAttribute('role', 'toolbar');
   tempMobilePill.setAttribute('aria-label', 'Temp Session Actions');
   setHtmlTree(tempMobilePill, [
-    '<button type="button" class="bot-pill-btn" data-temp-action="search" title="搜索" aria-label="搜索">',
+    '<button type="button" class="bot-pill-btn" data-pill-item="search" data-pill-priority="3" data-temp-action="search" title="搜索" aria-label="搜索">',
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m20 20-3.5-3.5"/></svg>',
     '</button>',
-    '<button type="button" class="bot-pill-btn" data-temp-action="bg-tasks" title="后台任务" aria-label="后台任务">',
+    '<button type="button" class="bot-pill-btn" data-pill-item="bg-agents" data-pill-priority="2" data-temp-action="bg-tasks" title="后台任务" aria-label="后台任务">',
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 10 3 2.5L7 15"/><path d="M13 15h4"/></svg>',
     '  <span class="bot-pill-badge" hidden>0</span>',
     '</button>'
@@ -342,19 +297,29 @@ export function activateChatChrome() {
     }
   });
 
+  const applyMobileLiveViewYield = () => {
+    const autoBtn = botMobilePill.querySelector('[data-pill-item="auto-tasks"]');
+    if (autoBtn instanceof HTMLElement) autoBtn.hidden = liveViewVisible;
+  };
+
   const syncMobileBotPill = () => {
     const isBot = main.dataset.sessionKind === 'bot';
     const isTemp = main.dataset.sessionKind === 'temp';
     botMobilePill.hidden = !isBot;
     tempMobilePill.hidden = !isTemp;
+    applyMobileLiveViewYield();
     const tempSearchBtn = tempMobilePill.querySelector('[data-temp-action="search"]');
     if (tempSearchBtn) /** @type {HTMLElement} */ (tempSearchBtn).hidden = !canUseChatSearch();
     searchBtn.hidden = (isBot || isTemp) ? true : !canUseChatSearch();
+    // 合并面板单一化批（2026-12-12）：手机 pill 与桌面同一枚面板入口，徽章口径
+    // 逐字同源（智能体活跃行 + 后台任务行；任务侧走 countLiveBgTasks 单点）——
+    // 原两段各自拼的过滤表达式（含 3s finishedAt 子句）随之删除。
+    const taskCount = countLiveBgTasks(state.activeSessionId);
     const badge = botMobilePill.querySelector('[data-bot-action="bg-agents"] .bot-pill-badge');
     if (badge) {
       const sid = state.activeSessionId;
       const agents = (sid && state.sessionBgAgents && state.sessionBgAgents[sid]) || null;
-      let count = 0;
+      let count = taskCount;
       if (agents) {
         for (const aid of Object.keys(agents)) {
           const a = agents[aid];
@@ -368,20 +333,6 @@ export function activateChatChrome() {
     }
     const tempBadge = tempMobilePill.querySelector('[data-temp-action="bg-tasks"] .bot-pill-badge');
     if (tempBadge) {
-      const sid = state.activeSessionId;
-      let taskCount = 0;
-      if (sid && state.bgTaskCountBySession && typeof state.bgTaskCountBySession[sid] === 'number') {
-        taskCount = state.bgTaskCountBySession[sid];
-      } else if (sid && Array.isArray(state.sessionBgTasks?.[sid])) {
-        const now = Date.now();
-        taskCount = state.sessionBgTasks[sid].filter((task) => {
-          if (!task) return false;
-          if (task.evictAt && now >= task.evictAt) return false;
-          return task.status === 'running' || task.status === 'cancelling' ||
-            task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled' ||
-            (task.finishedAt && (now - task.finishedAt < 3000));
-        }).length;
-      }
       tempBadge.textContent = taskCount > 99 ? '99+' : String(taskCount);
       /** @type {HTMLElement} */ (tempBadge).hidden = taskCount <= 0;
     }
@@ -397,11 +348,17 @@ export function activateChatChrome() {
   window.addEventListener('nf:session-switched', syncMobileBotPill);
   window.addEventListener('nf:bg-agents-updated', syncMobileBotPill);
   window.addEventListener('nf:bg-tasks-updated', syncMobileBotPill);
+  const onLiveViewState = (ev) => {
+    liveViewVisible = !!(ev && ev.detail && ev.detail.visible);
+    applyMobileLiveViewYield();
+  };
+  window.addEventListener(EVENTS.NF_LIVE_VIEW_STATE, onLiveViewState);
   unsubs.push(() => {
     kindMo.disconnect();
     window.removeEventListener('nf:session-switched', syncMobileBotPill);
     window.removeEventListener('nf:bg-agents-updated', syncMobileBotPill);
     window.removeEventListener('nf:bg-tasks-updated', syncMobileBotPill);
+    window.removeEventListener(EVENTS.NF_LIVE_VIEW_STATE, onLiveViewState);
   });
 
   const onTierChanged = () => {

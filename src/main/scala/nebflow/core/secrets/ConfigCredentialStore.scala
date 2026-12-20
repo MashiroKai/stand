@@ -40,7 +40,15 @@ object ConfigCredentialStore:
   def persist(root: os.Path, value: String): String =
     if value.isEmpty || value.startsWith("secret:") then value else mint(root, value)
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.config.credentials")
+  /**
+   * Managed reference shape check (`secret:config-<32 lowercase hex>`) — value-free,
+   * reads nothing. Cloud-synced config payloads may carry ONLY such a pointer; a
+   * plaintext apiKey must never ride a plaintext config payload.
+   */
+  def isManagedReference(value: String): Boolean =
+    value.startsWith(Prefix) && Name.matches(value.stripPrefix("secret:"))
+
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.config.credentials")
 
   def resolveManaged(root: os.Path, value: String, reader: String): String =
     resolve(root, value, reader, (who, ref) => logger.infoSync(s"credential read: reader=$who reference=$ref"))

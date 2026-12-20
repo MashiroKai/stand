@@ -83,7 +83,22 @@ case class SessionMeta(
   /** Epoch ms when the session was archived (`None` when unarchived). */
   archivedAt: Option[Long] = None,
   /** Per-session safety mode override (`None` = inherit Bot default / global default). */
-  safetyModeOverride: Option[String] = None
+  safetyModeOverride: Option[String] = None,
+  /**
+   * Bound-temp-session standard §2: the object this temp session is bound to
+   * (document / bot / image / task). `None` = unbound session. Stored in
+   * `_index.json`; old files decode with zero migration. Deliberately last to
+   * keep positional-argument construction compatible.
+   */
+  boundTarget: Option[BoundTarget] = None,
+  /**
+   * #5140: soft-delete marker (epoch ms). `Some(ts)` = conversation sits in the
+   * archive panel's "Recently deleted" section and is physically purged after
+   * the 7-day TTL. Stored in `_index.json`; old files decode with zero
+   * migration. Deliberately last to keep positional-argument construction
+   * compatible.
+   */
+  deletedAt: Option[Long] = None
 )
 
 object SessionMeta:
@@ -207,8 +222,12 @@ object SessionMeta:
       else withThinking
     val withSafetyOverride =
       m.safetyModeOverride.fold(withArchived)(s => withArchived.deepMerge(Json.obj("safetyModeOverride" -> s.asJson)))
-    if m.bridges.nonEmpty then withSafetyOverride.deepMerge(Json.obj("bridges" -> m.bridges.asJson))
-    else withSafetyOverride
+    val withBound =
+      m.boundTarget.fold(withSafetyOverride)(b => withSafetyOverride.deepMerge(Json.obj("boundTarget" -> b.asJson)))
+    val withDeleted =
+      m.deletedAt.fold(withBound)(ts => withBound.deepMerge(Json.obj("deletedAt" -> ts.asJson)))
+    if m.bridges.nonEmpty then withDeleted.deepMerge(Json.obj("bridges" -> m.bridges.asJson))
+    else withDeleted
   }
 
   given Decoder[SessionMeta] = Decoder.instance { c =>
@@ -248,6 +267,8 @@ object SessionMeta:
       archived <- c.downField("archived").as[Option[Boolean]]
       archivedAt <- c.downField("archivedAt").as[Option[Long]]
       safetyModeOverride <- c.downField("safetyModeOverride").as[Option[String]]
+      boundTarget <- c.downField("boundTarget").as[Option[BoundTarget]]
+      deletedAt <- c.downField("deletedAt").as[Option[Long]]
     yield
       val mode = safetyMode.getOrElse(if legacyBypass.getOrElse(false) then "auto-all" else "confirm-edits")
       SessionMeta(
@@ -272,7 +293,9 @@ object SessionMeta:
         thinking,
         archived.filter(identity),
         if archived.contains(true) then archivedAt else None,
-        safetyModeOverride.map(_.trim).filter(_.nonEmpty)
+        safetyModeOverride.map(_.trim).filter(_.nonEmpty),
+        boundTarget,
+        deletedAt
       )
   }
 

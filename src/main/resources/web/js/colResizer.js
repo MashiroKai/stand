@@ -324,10 +324,6 @@ function restoreWidths() {
   }
 }
 
-function clearWidths() {
-  try { localStorage.removeItem(LS_KEY); } catch (_) {}
-}
-
 /** Notify other modules (flowCanvas) that column sizes changed so they can
  *  re-fit their content. Dispatched on window for easy listening. */
 function notifyResize() {

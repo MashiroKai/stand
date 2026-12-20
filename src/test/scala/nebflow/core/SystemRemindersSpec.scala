@@ -2,7 +2,7 @@ package nebflow.core
 
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
-import nebflow.core.eventtask.EventTaskStore
+import nebflow.core.eventtask.{EventTask, EventTaskKind, EventTaskStore, EventTriggerSpec}
 import nebflow.shared.{Message, MessageRole}
 
 /**
@@ -109,7 +109,7 @@ class SystemRemindersSpec extends FunSuite:
 
   // ============================================================
   // Mounted projects reminder (progressive disclosure, 2026-09-07):
-  // fires only when a non-empty delta is supplied; none otherwise.
+  // fires only for the main-bot role and when a non-empty delta is supplied; none otherwise.
   // ============================================================
 
   test("projects reminder fires when mountedProjectsDelta is non-empty"):
@@ -119,6 +119,7 @@ class SystemRemindersSpec extends FunSuite:
         isUserTurn = true,
         taskStore = taskStore,
         sessionId = None,
+        isMainBot = true,
         mountedProjectsDelta = "+ - voice-recognition-test: STT\n- - czt-project"
       )
       .unsafeRunSync()
@@ -134,12 +135,29 @@ class SystemRemindersSpec extends FunSuite:
         isUserTurn = true,
         taskStore = taskStore,
         sessionId = None,
+        isMainBot = true,
         mountedProjectsDelta = ""
       )
       .unsafeRunSync()
     assert(
       !reminders.exists(_.category == "projects"),
       s"must not inject a projects reminder: ${reminders.map(_.category)}"
+    )
+
+  test("projects reminder is main-bot exclusive (#5138 role isolation)"):
+    val taskStore = new EventTaskStore(os.temp.dir() / "scheduled-tasks")
+    val reminders = SystemReminders
+      .collectAllIO(
+        isUserTurn = true,
+        taskStore = taskStore,
+        sessionId = Some("temp-abc"),
+        isMainBot = false,
+        mountedProjectsDelta = "+ - voice-recognition-test: STT"
+      )
+      .unsafeRunSync()
+    assert(
+      !reminders.exists(_.category == "projects"),
+      s"non-main role must not receive the projects reminder: ${reminders.map(_.category)}"
     )
 
   // ============================================================
@@ -160,7 +178,7 @@ class SystemRemindersSpec extends FunSuite:
 
   /** Capture the `nebflow.reminders` channel while `body` runs. */
   private def captureRemindersLog[A](body: java.util.concurrent.ConcurrentLinkedQueue[String] => A): A =
-    org.slf4j.LoggerFactory.getLogger("nebflow.reminders") match
+    org.slf4j.LoggerFactory.getLogger("stand.reminders") match
       case lb: ch.qos.logback.classic.Logger =>
         val appender = new RemindersAppender
         appender.setContext(lb.getLoggerContext)
@@ -175,6 +193,49 @@ class SystemRemindersSpec extends FunSuite:
 
   private def freshTaskStore(): EventTaskStore =
     new EventTaskStore(os.temp.dir() / "scheduled-tasks")
+
+  test("schedule reminder is bot-scoped: foreign-bot pending tasks never enter this bot's reminder (#5168)"):
+    val taskStore = freshTaskStore()
+    val now = System.currentTimeMillis()
+    def task(id: String, botId: Option[String]): EventTask =
+      EventTask(
+        id = id,
+        title = id,
+        content = s"reminder-$id",
+        targetSessionId = "sess-root",
+        kind = EventTaskKind.Scheduled,
+        triggerSpec = EventTriggerSpec.Scheduled(now + 600000L),
+        nextTriggerAt = Some(now + 600000L),
+        createdAt = now,
+        updatedAt = now,
+        botId = botId
+      )
+    (
+      taskStore.create(task("t-default", Some("bot-default"))) *>
+        taskStore.create(task("t-b", Some("bot-b"))) *>
+        taskStore.create(task("t-legacy", None))
+    ).unsafeRunSync()
+    val scoped = SystemReminders
+      .collectAllIO(
+        isUserTurn = true,
+        taskStore = taskStore,
+        sessionId = Some("sess-root"),
+        isMainBot = true,
+        sessionBotId = Some("bot-default")
+      )
+      .unsafeRunSync()
+    val content =
+      scoped.find(_.category == "schedule").map(_.content).getOrElse(fail(s"expected schedule reminder: $scoped"))
+    assert(content.contains("t-default"), content)
+    assert(content.contains("t-legacy"), content)
+    assert(!content.contains("t-b"), s"foreign bot task leaked into reminder: $content")
+    val unscoped = SystemReminders
+      .collectAllIO(isUserTurn = true, taskStore = taskStore, sessionId = Some("sess-root"), isMainBot = true)
+      .unsafeRunSync()
+    assert(
+      unscoped.find(_.category == "schedule").exists(_.content.contains("t-b")),
+      "legacy callers without sessionBotId keep unscoped behavior"
+    )
 
   test("devices reminder is neither logged nor emitted on compact/ask turns"):
     SystemReminders.DeviceChangeCount.reset()

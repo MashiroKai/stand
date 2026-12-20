@@ -13,9 +13,9 @@ import nebflow.shared.PathUtil
  * allowing a full-text leak」⇒ 闸与剥除腿**整体退役**：`NebulaOutputVoiceBullet`
  * 常量删除、`nebflow.shared.OutputBlockGate` 删除、配置键不再被任何一侧读取。
  *
+ * retire-report-block PR B：report 块本身已退役，配置键同样不被读取。
  * 判据两面：
- *  - 正面：基座**恒**携带块纪律（配对 `<report>` 标签 + 画像面），`## Voice`
- *    节与相邻 bullet 逐字保全；
+ *  - 正面：基座不携带任何 report 块纪律，`## Voice` 节与相邻 bullet 逐字保全；
  *  - 反向：配置里把退役键写成 false / true / 垃圾类型，基座字节**不变**——
  *    这就是「无回退面」的机械证明（旧 spec 的两态参数化随之作废）。
  *
@@ -40,13 +40,12 @@ class NebulaPromptOutputStyleGateRetiredSpec extends FunSuite:
       PathUtil.setDataRoot(prev)
       os.remove.all(home)
 
-  test("基座恒携带 Voice 节 report 块 bullet（原文逐字，无闸态）"):
+  test("基座不再携带 report 块 bullet；Voice 节与可视化建议行仍在（PR B 退役后）"):
     val p = nebulaPrompt
-    assert(
-      p.contains("User-visible output: wrap everything the user should read in paired `<report>...</report>` tags"),
-      "the Voice bullet is present verbatim"
-    )
+    assert(!p.contains("<report>"), "block discipline retired with the report block")
+    assert(!p.contains("wrap everything"), "the wrap-everything bullet is retired")
     assert(p.contains("## Voice"), "Voice section stays")
+    assert(p.contains("Visualization is advice, not a gate"), "the visualization-advice bullet is present")
 
   test("退役锚：基座零 `<output>` 教学（旧标签按普通文本处理，无过渡别名）"):
     val p = nebulaPrompt
@@ -56,13 +55,13 @@ class NebulaPromptOutputStyleGateRetiredSpec extends FunSuite:
     )
     assert(!p.contains("Output discipline"), "the old discipline header is gone")
 
-  test("退役键写 false 也不剥除 bullet（无「关 = 全文泄漏」回退面）"):
+  test("退役键写 false 也不改变基座（无「关 = 全文泄漏」回退面，也无 report 块复活）"):
     withConfigJson("""{"outputBlock":{"enabled":false}}"""):
       val p = nebulaPrompt
-      assert(p.contains("<report>...</report>"), "the bullet survives a false kill-switch value")
+      assert(!p.contains("<report>"), "no report-block rule can come back through config")
       assert(p.contains("## Voice"), "Voice section stays")
-      assert(p.contains("Sound like a real human chatting on WeChat"), "style bullet intact")
-      assert(p.contains("Terse does not mean robotic"), "terse bullet intact")
+      assert(p.contains("Sound like a real human chatting"), "style bullet intact")
+      assert(p.contains("Conclusion first"), "conclusion-first bullet intact")
 
   test("退役键写 true / 垃圾类型 / 无键：基座逐字节相同"):
     // Baseline and every variant are read under their own temp data root — the

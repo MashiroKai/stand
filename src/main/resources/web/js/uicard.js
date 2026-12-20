@@ -18,6 +18,14 @@ export const UICARD_ICON_WHITELIST = Object.freeze([
 
 const MAX_FLOW_STEPS = 6;
 const MAX_COMPARE_POINTS = 4;
+const MAX_CHART_POINTS = 8;
+const MAX_CHART_SERIES = 3;
+
+// P1-B #5180: chart (bar/line) caps — kept in sync with PromptSections.scala schema text.
+export const UICARD_CHART_LIMITS = Object.freeze({
+  maxPoints: MAX_CHART_POINTS,
+  maxSeries: MAX_CHART_SERIES,
+});
 
 // Compact Lucide-compatible 24x24 stroke paths for the 13 whitelisted icons.
 const ICON_PATHS = {
@@ -53,6 +61,40 @@ function _scalarStr(v) {
   if (typeof v === 'string') return v.trim() ? v.trim() : null;
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
   return null;
+}
+
+function _fmtValue(v, unit = '') {
+  const abs = Math.abs(v);
+  let s;
+  if (abs >= 1e6) s = `${(v / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
+  else s = String(Number(v.toFixed(2)));
+  return unit ? `${s}${unit}` : s;
+}
+
+function _fmtTick(v, digits) {
+  const abs = Math.abs(v);
+  if (abs >= 1e6) return `${(v / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
+  return String(Number(v.toFixed(digits)));
+}
+
+function _niceStep(span, intervals) {
+  const raw = span / Math.max(1, intervals);
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const norm = raw / mag;
+  const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+  return nice * mag;
+}
+
+function _niceScale(lo, hi) {
+  if (!(hi > lo)) hi = lo + 1;
+  const step = _niceStep(hi - lo, 4);
+  const nlo = Math.floor(lo / step + 1e-9) * step;
+  const nhi = Math.ceil(hi / step - 1e-9) * step;
+  const count = Math.max(1, Math.round((nhi - nlo) / step));
+  const ticks = [];
+  for (let i = 0; i <= count; i++) ticks.push(Number((nlo + i * step).toPrecision(12)));
+  const digits = step >= 1 ? 0 : Math.min(4, Math.ceil(-Math.log10(step) - 1e-9));
+  return { lo: nlo, hi: nhi, ticks, digits };
 }
 
 function _renderIcon(name, forceDefault = false) {
@@ -148,6 +190,45 @@ function _validateAndNormalize(spec) {
     return { type, title, cap, items };
   }
 
+  if (type === 'chart') {
+    const kind = _nonEmptyStr(spec.kind);
+    if (kind !== 'bar' && kind !== 'line') return null;
+    if (!Array.isArray(spec.labels) || spec.labels.length === 0 || spec.labels.length > MAX_CHART_POINTS) return null;
+    const labels = [];
+    for (const l of spec.labels) {
+      const s = _scalarStr(l);
+      if (!s) return null;
+      labels.push(s);
+    }
+    const hasSeries = spec.series !== undefined;
+    const hasValues = spec.values !== undefined;
+    if (hasSeries === hasValues) return null; // exactly one of series / values shorthand
+    const parseValues = (raw) => {
+      if (!Array.isArray(raw) || raw.length !== labels.length) return null;
+      const out = [];
+      for (const v of raw) {
+        if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+        out.push(v);
+      }
+      return out;
+    };
+    let series = [];
+    if (hasValues) {
+      const values = parseValues(spec.values);
+      if (!values) return null;
+      series = [{ label: null, values }];
+    } else {
+      if (!Array.isArray(spec.series) || spec.series.length === 0 || spec.series.length > MAX_CHART_SERIES) return null;
+      for (const sr of spec.series) {
+        if (!sr || typeof sr !== 'object' || Array.isArray(sr)) return null;
+        const values = parseValues(sr.values);
+        if (!values) return null;
+        series.push({ label: _nonEmptyStr(sr.label), values });
+      }
+    }
+    return { type, title, cap, kind, labels, series, unit: _nonEmptyStr(spec.unit) };
+  }
+
   return null;
 }
 
@@ -187,6 +268,19 @@ export function uicardToFallbackMarkdown(rawOrObj) {
       lines.push(`| ${escCell(it.k)} | ${escCell(v)} |`);
     }
     body = lines.join('\n');
+  } else if (n.type === 'chart') {
+    const unit = n.unit || '';
+    const single = n.series.length === 1;
+    const head = ['类别', ...n.series.map((sr, i) => sr.label || (single ? '值' : `系列 ${i + 1}`))];
+    const lines = [
+      `| ${head.map(escCell).join(' | ')} |`,
+      `|${head.map(() => '---').join('|')}|`,
+    ];
+    for (let i = 0; i < n.labels.length; i++) {
+      const cells = [n.labels[i], ...n.series.map((sr) => _fmtValue(sr.values[i], unit))];
+      lines.push(`| ${cells.map(escCell).join(' | ')} |`);
+    }
+    body = lines.join('\n');
   }
 
   let out = '';
@@ -194,6 +288,128 @@ export function uicardToFallbackMarkdown(rawOrObj) {
   out += body;
   if (n.cap) out += `\n\n> ${n.cap}`;
   return out;
+}
+
+function _renderChart(n) {
+  const N = n.labels.length;
+  const S = n.series.length;
+  const all = [];
+  for (const sr of n.series) for (const v of sr.values) all.push(v);
+  const minV = Math.min(...all);
+  const maxV = Math.max(...all);
+  let lo;
+  let hi;
+  if (n.kind === 'bar') {
+    lo = Math.min(0, minV);
+    hi = Math.max(0, maxV);
+    if (lo === hi) hi = lo + 1;
+  } else if (minV === maxV) {
+    const pad = Math.abs(minV) > 0 ? Math.abs(minV) * 0.15 : 1;
+    lo = minV - pad;
+    hi = maxV + pad;
+  } else {
+    const pad = (maxV - minV) * 0.12;
+    lo = minV - pad;
+    hi = maxV + pad;
+  }
+  const scale = _niceScale(lo, hi);
+  const span = scale.hi - scale.lo;
+  const yOf = (v) => ((scale.hi - v) / span) * 100;
+  const slot = 100 / N;
+  const unit = n.unit || '';
+  const svgParts = [];
+  for (const t of scale.ticks) {
+    const y = yOf(t).toFixed(2);
+    svgParts.push(`<line class="nf-chart-grid" x1="0" x2="100" y1="${y}" y2="${y}" vector-effect="non-scaling-stroke"/>`);
+  }
+  if (scale.lo < 0 && scale.hi > 0) {
+    const zy = yOf(0).toFixed(2);
+    svgParts.push(`<line class="nf-chart-zero" x1="0" x2="100" y1="${zy}" y2="${zy}" vector-effect="non-scaling-stroke"/>`);
+  }
+  // Positioned chart marks use <div>, not <span>: sanitizeMarkdownHtml only keeps
+  // left/right/top/bottom for non-span elements (span style whitelist is color/
+  // weight/decoration), so a positioned <span> loses left/top and stacks at 0,0.
+  const yTicks = scale.ticks
+    .map((t) => `<div class="nf-chart-ytick" style="top:${yOf(t).toFixed(2)}%">${_esc(_fmtTick(t, scale.digits))}</div>`)
+    .join('');
+  const overlay = [];
+  const tipFor = (si, li, v) => {
+    const sr = n.series[si];
+    const sLabel = sr.label || (S > 1 ? `系列 ${si + 1}` : '');
+    const base = `${n.labels[li]}: ${_fmtValue(v, unit)}`;
+    return sLabel ? `${sLabel} · ${base}` : base;
+  };
+  const edgeClass = (li) => (N > 1 ? (li === 0 ? ' nf-chart-edge-l' : li === N - 1 ? ' nf-chart-edge-r' : '') : '');
+
+  if (n.kind === 'bar') {
+    const groupFrac = N <= 2 ? 0.36 : N <= 4 ? 0.56 : 0.68;
+    const groupW = slot * groupFrac;
+    const gapRatio = 0.18;
+    const barW = groupW / (S + (S - 1) * gapRatio);
+    const zeroY = yOf(0);
+    const bars = [];
+    for (let si = 0; si < S; si++) {
+      for (let li = 0; li < N; li++) {
+        const v = n.series[si].values[li];
+        const yv = yOf(v);
+        const top = Math.min(yv, zeroY);
+        const h = Math.abs(yv - zeroY);
+        const groupLeft = li * slot + (slot - groupW) / 2;
+        const x = groupLeft + si * barW * (1 + gapRatio);
+        const isMax = S === 1 && maxV > 0 && v === maxV;
+        const dim = S === 1 && maxV > 0 && v !== maxV ? ' nf-chart-bar-dim' : '';
+        bars.push(
+          `<rect class="nf-chart-bar nf-chart-s${si + 1}${dim}" x="${x.toFixed(2)}" y="${top.toFixed(2)}" width="${barW.toFixed(2)}" height="${h.toFixed(2)}"><title>${_esc(tipFor(si, li, v))}</title></rect>`
+        );
+        if (S === 1) {
+          overlay.push(
+            `<div class="nf-chart-vlabel nf-chart-s1${edgeClass(li)}${isMax ? ' nf-chart-vmax' : ''}" style="left:${(x + barW / 2).toFixed(2)}%;top:${top.toFixed(2)}%" title="${_esc(tipFor(si, li, v))}">${_esc(_fmtValue(v, unit))}</div>`
+          );
+        }
+      }
+    }
+    svgParts.push(bars.join(''));
+  } else {
+    for (let si = 0; si < S; si++) {
+      const pts = [];
+      for (let li = 0; li < N; li++) {
+        const v = n.series[si].values[li];
+        const x = (li + 0.5) * slot;
+        const y = yOf(v);
+        const isMax = S === 1 && v === maxV;
+        pts.push(`${x.toFixed(2)},${y.toFixed(2)}`);
+        overlay.push(
+          `<div class="nf-chart-dot nf-chart-s${si + 1}${isMax ? ' nf-chart-dot-max' : ''}" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%" title="${_esc(tipFor(si, li, v))}"></div>`
+        );
+        if (S === 1) {
+          overlay.push(
+            `<div class="nf-chart-vlabel nf-chart-s1${edgeClass(li)}${isMax ? ' nf-chart-vmax' : ''}" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%" title="${_esc(tipFor(si, li, v))}">${_esc(_fmtValue(v, unit))}</div>`
+          );
+        }
+      }
+      svgParts.push(`<polyline class="nf-chart-line nf-chart-s${si + 1}" points="${pts.join(' ')}" vector-effect="non-scaling-stroke"/>`);
+    }
+  }
+
+  const xLabels = n.labels.map((l) => `<span class="nf-chart-xlabel" title="${_esc(l)}">${_esc(l)}</span>`).join('');
+  const showLegend = S > 1 || !!n.series[0].label;
+  const legend = showLegend
+    ? `<div class="nf-chart-legend">${n.series
+        .map((sr, i) => `<span class="nf-chart-legend-item"><i class="nf-chart-swatch nf-chart-s${i + 1}" aria-hidden="true"></i>${_esc(sr.label || `系列 ${i + 1}`)}</span>`)
+        .join('')}</div>`
+    : '';
+  const aria = n.title ? `${n.title}（${n.kind === 'bar' ? '柱状图' : '折线图'}）` : n.kind === 'bar' ? '柱状图' : '折线图';
+  return (
+    `<div class="nf-chart nf-chart-${n.kind}" role="img" aria-label="${_esc(aria)}">` +
+      `<div class="nf-chart-plot">` +
+        `<div class="nf-chart-yaxis" aria-hidden="true">${yTicks}</div>` +
+        `<svg class="nf-chart-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${svgParts.join('')}</svg>` +
+        `<div class="nf-chart-overlay">${overlay.join('')}</div>` +
+      `</div>` +
+      `<div class="nf-chart-xaxis" style="--nf-chart-cols:${N}">${xLabels}</div>` +
+      legend +
+    `</div>`
+  );
 }
 
 export function renderUiCard(rawJson) {
@@ -285,6 +501,8 @@ export function renderUiCard(rawJson) {
       )
       .join('');
     inner = `<div class="nf-uicard-kv">${itemsHtml}</div>`;
+  } else if (n.type === 'chart') {
+    inner = _renderChart(n);
   }
 
   const titleHtml = n.title ? `<div class="nf-uicard-title">${_esc(n.title)}</div>` : '';

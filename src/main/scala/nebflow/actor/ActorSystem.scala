@@ -144,7 +144,7 @@ final class LocalActorSystem(
 
   override def scheduleOnce(delay: FiniteDuration, delivery: IO[Unit]): IO[Unit] =
     timers.fold(super.scheduleOnce(delay, delivery))(_.scheduleOnce(delay, delivery))
-  private val log = NebflowLogger.forName("nebflow.actor")
+  private val log = NebflowLogger.forName("stand.actor")
 
   private case class RegistryEntry(
     ref: ActorRef[?],
@@ -207,7 +207,7 @@ final class LocalActorSystem(
     releaseByName: Boolean
   ): IO[ActorRef[Msg]] =
     val path = ActorPath(localDevice, name)
-    val ctxLog = NebflowLogger.forName(s"nebflow.actor.$name")
+    val ctxLog = NebflowLogger.forName(s"stand.actor.$name")
     for
       // 刀三·爆炸保护（审计件 §3 刀三 + 作者裁定）：有界而非无界——满则不挂起
       // （不传染阻塞给发送方）、不丢弃静默（死信 ERROR + 计数），TTL/限流一概不引入。

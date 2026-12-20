@@ -107,7 +107,7 @@
   padding: 0;
   z-index: 20;
   pointer-events: none;
-  background: transparent;
+  background: transparent; overflow-y: auto;
 }
 .reminder-panel-title {
   position: absolute;
@@ -129,6 +129,7 @@
   color: var(--color-text);
   letter-spacing: -0.02em;
   pointer-events: none;
+  text-overflow: ellipsis;
 }
 .reminder-panel-header-right {
   display: none;

@@ -111,7 +111,23 @@ class DesktopObserveWindowsSpec extends FunSuite:
     assert(sta.contains("-STA"), "clipboard leg must run STA")
   }
 
+  test("list_windows 脚本防御：BoundingRectangle 有限值守卫 + 逐窗口 try/catch + ProgressPreference 静默") {
+    val s = DesktopObserveWindows.ListWindowsScript
+    assert(s.contains("IsInfinity"), "list_windows must skip Infinity bounds instead of throwing")
+    assert(s.contains("IsNaN"), "list_windows must skip NaN bounds instead of throwing")
+    assert(s.contains("catch { }"), "list_windows must isolate per-window failures")
+    assert(s.contains("-ErrorAction SilentlyContinue"), "process lookup must tolerate vanished windows")
+    assert(
+      DesktopObserveWindows.ScriptPreamble.contains("$ProgressPreference='SilentlyContinue'"),
+      "preamble must suppress progress stream (CLIXML pollution on stderr)"
+    )
+  }
+
   // ══════════ 4. 只读探针（本机 Windows；截图/剪贴板/启动不进测试） ══════════
+
+  // 本机真实执行取证不进 in-sbt 单测（该 PowerShell 子进程在 sbt in-process runner 下会让
+  // sbt 批处理 JVM 提前以 0 退出，属 runner 环境问题；真实执行证据见 batch 证据目录的
+  // list-windows-forensics.txt 与隔离实例 desktop_list_windows 回执）。
 
   private lazy val onWindows: Boolean =
     sys.props("os.name") != null && sys.props("os.name").toLowerCase.contains("windows")
@@ -208,6 +224,28 @@ class DesktopObserveWindowsSpec extends FunSuite:
         assert(leak.isEmpty, s"host windows leaked: $leak")
         assert(ws.forall(w => w.hwnd != 0L && w.pid > 0L && w.processStartTimeMs > 0L))
     }
+  }
+
+  // ══════════ 6. bot / temp 现场可视批（2026-12-15 · D3）前台窗口身份 ══════════
+
+  test("前台窗口脚本只读（GetForegroundWindow 非写原语），parseForegroundWindow 同行格式解析并剔除宿主") {
+    val script = DesktopObserveWindows.ForegroundWindowScript
+    assert(script.contains("GetForegroundWindow"))
+    assert(!script.contains("CopyFromScreen"))
+    writePrimitives.foreach { p =>
+      assert(!script.contains(p), s"ForegroundWindowScript must not contain write primitive `$p`")
+    }
+    val raw = "notepad\tDoc A\t1048576\t1234\t1700000000000\t10\t20\t800\t600"
+    val r = DesktopObserveWindows.parseForegroundWindow(raw).getOrElse(fail("expected foreground row"))
+    assertEquals(r.app, "notepad")
+    assertEquals(r.hwnd, 1048576L)
+    assertEquals(r.targetKey, "hwnd:100000:pid:1234:start:1700000000000")
+    assertEquals(
+      DesktopObserveWindows.parseForegroundWindow("java\tHost\t2097152\t5678\t1700000000001\t0\t0\t400\t300"),
+      None
+    )
+    assertEquals(DesktopObserveWindows.parseForegroundWindow(""), None)
+    assertEquals(DesktopObserveWindows.parseForegroundWindow("garbage"), None)
   }
 
 end DesktopObserveWindowsSpec

@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // workspacePicker.js — the ONE in-app directory picker (pickeruni batch, 2026-09-26).
 //
 // Every directory-picking entry point in the app opens THIS dialog:
@@ -87,6 +88,7 @@ import { sendWs, onMessage } from './ws.js';
 import { setHtmlTree } from './dom.js';
 import { t } from './i18n.js';
 import { escapeHtml, statusIcon } from './utils.js';
+import { hardenSearchInput } from './searchFieldGuard.js';
 import state from './state.js';
 // ⑤ Chinese-IME takeover (author ruling 2026-09-12): the ONE composition source = imeGuard.js.
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
@@ -527,6 +529,8 @@ export function openPicker(opts = {}) {
       '</div>');
     gotoEl = /** @type {HTMLInputElement} */ (chromeEl.querySelector('.wsp-goto-input'));
     searchEl = /** @type {HTMLInputElement} */ (chromeEl.querySelector('.wsp-search-input'));
+    // autofill-guard 批（2026-12-12）：同类搜索框属性加固（js/searchFieldGuard.js 防线①）。
+    if (searchEl) hardenSearchInput(searchEl);
     if (ctx.mode !== 'file') {
       const mkdir = document.createElement('button');
       mkdir.type = 'button';

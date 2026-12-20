@@ -50,6 +50,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="favicon-192.png?v=71a456e2d388b27e">
   <link rel="icon" type="image/png" sizes="512x512" href="favicon-512.png?v=71a456e2d388b27e">
   <link rel="apple-touch-icon" sizes="180x180" href="favicon-180.png?v=71a456e2d388b27e">
+  <link rel="manifest" href="manifest.webmanifest">
   <!-- KaTeX 样式改为按需注入（rich-render 批 2026-11-05）：首个公式进视口时
        由 js/mathRender.js 插入 <link data-nf-katex>，23KB 不进开屏关键路径。 -->
   <link rel="stylesheet" href="vendor/highlight-github.min.css" media="(prefers-color-scheme: light)">
@@ -76,8 +77,7 @@
   <link rel="stylesheet" href="css/dropbox.css">
   <!-- #27 Project 面板 + Flow Map 视图（§3.5，试点期与旧面板并列） -->
   <link rel="stylesheet" href="css/projectPanel.css">
-  <link rel="stylesheet" href="css/changeQueuePanel.css">
-  <link rel="stylesheet" href="css/flowMap.css">
+  <link rel="stylesheet" href="css/deliveryConfigPanel.css">
   <link rel="stylesheet" href="css/friends.css">
   <link rel="stylesheet" href="css/forwardPicker.css">
   <link rel="stylesheet" href="css/split.css">
@@ -85,6 +85,7 @@
        token = 样张 v2 + token 规格页 E 表（品牌蓝/紫/几何材质档）；玻璃基底
        引用 sapphire.css 单源（sapphire 仍最后加载，同特异性胜出）。 -->
   <link rel="stylesheet" href="css/ask.css">
+  <link rel="stylesheet" href="css/boundDoc.css">
   <link rel="stylesheet" href="css/botMode.css">
   <link rel="stylesheet" href="css/mdDocToggle.css">
   <link rel="stylesheet" href="css/voice.css">
@@ -112,8 +113,7 @@
   <!-- Executors panel (/Agents canvas tab + settings rows; executor-registry
        batch, 2026-10-03) -->
   <link rel="stylesheet" href="css/executors.css">
-  <!-- Per-node changed-file diff section (file-diff feature; mounted by
-       diffView.js into the Flow Map node detail panel) -->
+  <!-- Shared diff faces (file list rows + unified diff rows; Canvas/panel readers) -->
   <link rel="stylesheet" href="css/diffView.css">
   <!-- sapphire.css loads LAST: it is the design-system standard layer.
        Its grouped glass-control rules must win equal-specificity ties
@@ -143,6 +143,10 @@
        令牌 --set-* 在 css/stand-tokens.css。置于各面文件之后 ⇒ 行族造型不被
        旧面覆写；手机层尺寸档在 mobileLayer.css 里按移动令牌换档。 -->
   <link rel="stylesheet" href="css/settingsRows.css">
+  <!-- 录音面板批 2a（2026-12-14）：设置页「录音转写引擎」节自有造型（状态读数 /
+       能力胶囊 / 测试结果行 / 编辑面间距）。行与按钮几何仍归 settingsRows.css。 -->
+  <link rel="stylesheet" href="css/recordingEngines.css">
+  <link rel="stylesheet" href="css/recordingPanel.css">
   <!-- 卡片样式包供门入场加载卡使用；置于 mobile 层之前。 -->
   <link rel="stylesheet" href="css/cards.css">
   <link rel="stylesheet" href="css/mcp-card.css">
@@ -720,6 +724,9 @@
          unrelated to the friends feature) — the button stays mounted and
          functional in every friends-flag state. -->
     <button id="social-btn" class="activity-btn" data-panel-btn="social" title="Phone access" aria-pressed="false" hidden><i data-lucide="smartphone"></i></button>
+    <!-- 录音面板批 2b（2026-12-15）：侧栏录音列表入口，插在「收藏」之后——
+         同为内容面板（registerSidePanel 注册，面板体 = #panel-recordings）。 -->
+    <button id="recording-btn" class="activity-btn" data-panel-btn="recordings" title="Recordings" aria-label="Recordings" aria-pressed="false"><i data-lucide="audio-lines"></i><span class="activity-badge" hidden></span></button>
     <button id="favorites-btn" class="activity-btn" data-panel-btn="favorites" title="Favorites" aria-label="Favorites" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 21 7.5v9L12 21.5l-9-5v-9z"/><path d="m3 7.5 9 5 9-5M12 12.5v9"/></svg></button>
     <div class="activity-spacer"></div>
     <!-- 2026-09-05 旧 UI 退役：v5 §3.5 二级入口（#legacy-btn/#legacy-pop 与
@@ -762,9 +769,10 @@
               <button class="explorer-action-btn ui-pill-btn" id="explorer-new-folder-btn" type="button" title="New Folder" aria-label="New Folder">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="M9 13h6"/></svg>
               </button>
-              <button class="explorer-action-btn ui-pill-btn" id="explorer-open-external-btn" type="button" title="Open External File" aria-label="Open External File">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>
+              <button class="explorer-action-btn ui-pill-btn" id="explorer-add-file-btn" type="button" title="Add Files to Project" aria-label="Add Files to Project">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M2 15h10"/><path d="m9 18 3-3-3-3"/></svg>
               </button>
+              <input id="explorer-add-file-input" type="file" multiple hidden>
               <button id="explorer-folder-btn" class="explorer-folder-btn ui-pill-btn" type="button" title="Open Folder" aria-label="Open Folder">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
               </button>
@@ -776,6 +784,7 @@
         </div>
       </div>
       <div id="panel-favorites" class="panel" data-panel-id="favorites"></div>
+      <div id="panel-recordings" class="panel" data-panel-id="recordings"></div>
       <div id="panel-messages" class="panel" data-panel-id="messages">
         <div class="panel-header"><span class="panel-title" data-i18n="panel.messages">Messages</span></div>
         <div id="fm-conversations" role="listbox" aria-label="Messages"></div>
@@ -834,38 +843,41 @@
         <span id="session-name"></span>
       </div>
       <div class="header-right">
-        <!-- 横排胶囊按钮组最多 3 枚按钮（① 搜索 ② 自动任务 ③ 后台智能体），高度 40px 与四角悬浮圆钮严格对齐 -->
+        <!-- 顶部胶囊（分端规范见 design-language/references/frontend/top-pill-spec.md）：
+             电脑端允许 >3（空闲 3 / 活跃 4，扩展位 >5 收「更多」）；手机端硬上限 3 枚（#bot-mobile-topbar-pill）。
+             每枚按钮携带 data-pill-item + data-pill-priority；视觉顺序固定：
+             现场(条件 P1 live-view) → 搜索(P3) → 自动任务(P4) → 后台智能体(P2) → 扩展位。 -->
         <div id="bot-topbar-pill" class="bot-topbar-pill" hidden role="toolbar" aria-label="Bot Actions">
-          <button type="button" class="bot-pill-btn" data-bot-action="search" title="搜索" aria-label="搜索">
+          <button type="button" class="bot-pill-btn" data-pill-item="search" data-pill-priority="3" data-bot-action="search" title="搜索" aria-label="搜索">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m20 20-3.5-3.5"/></svg>
           </button>
-          <button type="button" class="bot-pill-btn" data-bot-action="auto-tasks" title="自动任务" aria-label="自动任务">
+          <button type="button" class="bot-pill-btn" data-pill-item="auto-tasks" data-pill-priority="4" data-bot-action="auto-tasks" title="自动任务" aria-label="自动任务">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5"/><circle cx="8.5" cy="9.5" r="1.2" fill="currentColor" stroke="none"/><path d="M12 9.5h4"/><circle cx="8.5" cy="14.5" r="1.2"/><path d="M12 14.5h1.5"/><circle cx="17.5" cy="17.5" r="4" fill="currentColor" stroke="none"/><path d="M17.5 15.8v3.4M15.8 17.5h3.4" stroke="var(--bot-pill-plus-fg, #fff)" stroke-width="1.8"/></svg>
             <span class="bot-pill-badge" hidden>0</span>
           </button>
-          <button type="button" class="bot-pill-btn" data-bot-action="bg-agents" title="后台智能体" aria-label="后台智能体">
+          <button type="button" class="bot-pill-btn" data-pill-item="bg-agents" data-pill-priority="2" data-bot-action="bg-agents" title="后台智能体" aria-label="后台智能体">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4"/><circle cx="9.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><path d="M2 13h2M20 13h2"/></svg>
             <span class="bot-pill-badge" hidden>0</span>
           </button>
         </div>
         <div id="header-actions-pill" class="header-actions-pill" role="toolbar" aria-label="Header Actions">
-          <button id="search-btn" title="搜索"><i data-lucide="search"></i></button>
-          <button type="button" id="temp-bg-tasks-btn" class="bot-pill-btn temp-bg-tasks-btn" hidden title="后台任务" aria-label="后台任务" aria-haspopup="true" aria-expanded="false" aria-controls="bg-dropdown">
+          <button id="search-btn" data-pill-item="search" data-pill-priority="3" data-header-action="search" title="搜索"><i data-lucide="search"></i></button>
+          <button type="button" id="temp-bg-tasks-btn" class="bot-pill-btn temp-bg-tasks-btn" data-pill-item="bg-agents" data-pill-priority="2" hidden title="后台任务" aria-label="后台任务" aria-haspopup="true" aria-expanded="false" aria-controls="bg-dropdown">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 10 3 2.5L7 15"/><path d="M13 15h4"/></svg>
             <span class="bot-pill-badge" hidden>0</span>
           </button>
           <button class="voice-toggle" id="voice-toggle-btn" title="Voice output">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
           </button>
-          <button id="reminder-btn" title="Scheduled Tasks"><i data-lucide="clock"></i></button>
+          <button id="reminder-btn" data-header-action="reminder" title="Scheduled Tasks"><i data-lucide="clock"></i></button>
         </div>
-        <div id="bg-indicator" class="hidden" role="button" tabindex="0" aria-haspopup="true" aria-expanded="false" aria-controls="bg-dropdown">
-          <span class="bg-dot"></span>
-          <span class="bg-count">0</span>
-        </div>
-        <!-- D6 批 F2: pending AskUser count — same capsule pattern as bg-indicator,
-             warning hue (pending question = blocked task chain). Click jumps to
-             the oldest pending card. -->
+        <!-- 后台合并面板单入口（2026-12-12 作者令）：原绿色「后台任务」胶囊已整链
+             退役 —— 后台任务并入下面的后台智能体键（同一 #bg-dropdown 载体、同一
+             合并面板），桌面/手机一个入口一套数据面。防复活钉：
+             tests/bg-desktop-unify.spec.mjs。 -->
+        <!-- D6 批 F2: pending AskUser count — same capsule pattern as the retired
+             bg-indicator, warning hue (pending question = blocked task chain).
+             Click jumps to the oldest pending card. -->
         <div id="pending-asks-indicator" class="hidden" role="button" tabindex="0" aria-live="polite">
           <span class="pa-dot"></span>
           <span class="pa-count">0</span>
@@ -922,7 +934,7 @@
     <!-- Daemon Panel — floating dropdown from header button -->
     <div id="daemon-panel" class="scroll-under-glass">
       <div class="daemon-panel-header">
-        <button class="daemon-close-btn ui-close-btn nf-glass" id="daemon-close-btn" type="button" title="Close" aria-label="Close">
+        <button class="daemon-close-btn ds-close-btn ui-close-btn nf-glass" id="daemon-close-btn" type="button" title="Close" aria-label="Close">
           <i data-lucide="x"></i>
         </button>
         <div class="daemon-panel-title" data-i18n="daemons.title">Heartbeat</div>
@@ -955,6 +967,12 @@
       <!-- D6 批 F2: pending-AskUser persistent bar (one row per unanswered
            question: source · summary, click = scroll to card + highlight) -->
       <div id="ask-pending-bar" class="hidden" role="list" aria-live="polite"></div>
+      <!-- 密钥缺失中文横幅（台账 #5492，js/secretsBanner.js 渲染；缺 N 个配置密钥时
+           显示「本机缺 N 个模型密钥，模型暂时不可用」+ 立即补配/查看详情；零缺失 =
+           恒空不占位）。#top-overlays 宿主 = 桌面/手机层同渲染（notification-banner 同款）。 -->
+      <div id="secrets-banner"></div>
+      <!-- 段 1 ①：超窗只读降级置顶升级入口（clientReadOnly.js 填充；正常/窗口内 hidden） -->
+      <div id="client-upgrade-pin" hidden></div>
       <div id="notification-banner"></div>
     </div>
     <!-- daemonpanel Phase A: daemon config-panel overlay. BODY-LEVEL on purpose
@@ -1238,10 +1256,19 @@
              an AND filter) and a live count line. Text-free shell: every
              caption/placeholder is applied by js/secretsPanel.js through t(). -->
         <div class="secrets-toolbar">
-          <div class="secrets-searchbox">
+          <!-- autofill-guard 批（2026-12-12）：搜索框走 js/searchFieldGuard.js 的两道
+               静态防线 —— ① 加固属性（type=search + autocomplete=new-password：Chrome/
+               Edge 对「用户名候选」无视 off，new-password 是唯一有效退出码 + 扩展忽略
+               标记 + aria-autocomplete=none）；② 结构隔离（本行自体是 form：页面零 form
+               时浏览器会把散落输入并进合成登录表单，而设置面有 type=password）。 -->
+          <form class="secrets-searchbox" autocomplete="off" novalidate>
             <i data-lucide="search" class="secrets-search-glyph"></i>
-            <input type="search" id="secrets-search-input" class="secrets-input" autocomplete="off" spellcheck="false">
-          </div>
+            <input type="search" id="secrets-search-input" class="secrets-input"
+                   autocomplete="new-password" autocapitalize="off" autocorrect="off"
+                   spellcheck="false" enterkeyhint="search" aria-autocomplete="none"
+                   data-lpignore="true" data-1p-ignore="true" data-bwignore="true"
+                   data-form-type="other">
+          </form>
           <div id="secrets-tagbar" class="secrets-tagbar"></div>
         </div>
         <div id="secrets-count" class="secrets-count" role="status" aria-live="polite"></div>

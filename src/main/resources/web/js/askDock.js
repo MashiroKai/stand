@@ -1,3 +1,4 @@
+import { EVENTS } from './events.js';
 // askDock.js — Canvas 文件 ask mode（2026-10-28 实施批；同日 22:42 v2.1 简化修订；
 // 2026-10-29 三修批②：FAB 通知点改绿点未读条件显示）。
 //
@@ -95,6 +96,9 @@ import state, { uiBridge } from './state.js';
 import { sendWs, setAskFrameSink, onReconnect, onDisconnect } from './ws.js';
 import { activeCanvasEntry, activeCanvasPane } from './canvas.js';
 import { isAskableFile, isPdfFile } from './mdHtmlGate.js';
+// canvas-ask-temp-session：文档 Ask 改道绑定临时会话（开关默认 ON；关掉回退旧面板）。
+import { askBoundTempEnabled } from './featureFlags.js';
+import { openBoundDocAsk } from './boundDocAsk.js';
 // ask-file-identity 批（2026-11-30）：会话号派生单点（规范拼写哈希，服务端同口径）。
 import { askSidFor } from './askSid.js';
 // PDF note/ask 批残留面收口（文本层批 2026-11-19）：侧边栏面板全链已删净（见
@@ -455,7 +459,7 @@ function mountHost() {
 function buildFab() {
   return createAskFab({
     className: 'ask-fab',
-    title: tt('问这份文件（ask mode）', 'Ask this file (ask mode)'),
+    title: tt('问这份文件（文档临时会话）', 'Ask this file (doc temp session)'),
     label: tt('问这份文件', 'Ask this file'),
   });
 }
@@ -862,7 +866,52 @@ function reclampSize() {
 // ── 元素级监听（只绑一次：节点跨宿主迁移复用，重绑会叠双份）─────────────────
 
 function wireElements() {
-  el.fab.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
+  el.fab.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (askBoundTempEnabled()) {
+      const entry = activeCanvasEntry();
+      const absPath = entry?.absPath || currentFile;
+      if (absPath && isAskableFile(absPath)) {
+        const fileName = entry?.title || String(absPath).replace(/\\/g, '/').split('/').pop() || absPath;
+        void openBoundDocAsk({
+          absPath,
+          fileName,
+          device: entry?.device || currentFileDevice || '',
+        }).then((ok) => { if (!ok && !askBoundTempEnabled()) toggle(); }).catch(() => { /* ignore */ });
+        return;
+      }
+    }
+    toggle();
+  });
+  // Document Ask secondary action: right-click / long-press opens this document's
+  // bound Q&A history list (standard §5; the other entry is the header doc chip).
+  const openDocHistorySecondary = (x, y) => {
+    if (!askBoundTempEnabled()) return;
+    const entry = activeCanvasEntry();
+    const absPath = entry?.absPath || currentFile;
+    if (!absPath || !isAskableFile(absPath)) return;
+    window.dispatchEvent(new CustomEvent(EVENTS.BOUND_DOC_HISTORY, {
+      detail: { ref: absPath, device: entry?.device || currentFileDevice || '', x, y },
+    }));
+  };
+  el.fab.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openDocHistorySecondary(e.clientX, e.clientY);
+  });
+  let boundLongPressTimer = 0;
+  el.fab.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    const x = e.clientX;
+    const y = e.clientY;
+    boundLongPressTimer = window.setTimeout(() => openDocHistorySecondary(x, y), 550);
+  });
+  const cancelBoundLongPress = () => {
+    if (boundLongPressTimer) { window.clearTimeout(boundLongPressTimer); boundLongPressTimer = 0; }
+  };
+  el.fab.addEventListener('pointerup', cancelBoundLongPress);
+  el.fab.addEventListener('pointercancel', cancelBoundLongPress);
+  el.fab.addEventListener('pointerleave', cancelBoundLongPress);
   // Ask 对话框内核（发送/中断钮、输入条按键与 IME、多行长高、贴底跟随/胶囊、
   // 气泡穿入输入条的中线实测）全部随内核搬进 askDialog.js —— 这里只把画布侧
   // 「窗内点击/按下不外溢」的一条补上（内核的 wire() 已挡一次，与记事本同写法）。
@@ -978,6 +1027,48 @@ function wireObserversOnce() {
     // 画布开合（宽度过渡）会移动右下角座位——面板尺寸变化即重算。
     const panel = document.getElementById('canvas-panel');
     if (panel) new ResizeObserver(() => syncSeat()).observe(panel);
+    /* 座位滞后修复（canvas-buttons-standard-audit-20261212 批，作者「左右均衡」
+     * 判据实测点）：左下文档工具簇（源码/引用/查找）晚于本组挂载 —— readFile
+     * 异步渲染腿才把钮插进 pane。此前的兜底重算只在**手机层**（见下方 body
+     * childList 观察器里的 `mobile-layer` 前置判据）⇒ 桌面腿首次同步时簇还不在，
+     * 走「无簇常量」兜底，之后簇挂上也永不重算：实测左右两条底角带中线差 8–9px
+     * （md 阅读面 837 vs 845），肉眼即一高一低。桌面腿改观察**面板子树**（簇的
+     * 挂载/摘除面，比 document.body 窄得多），rAF 合帧、座位写入幂等（同值不重排）。 */
+    if (typeof MutationObserver === 'function') {
+      let seatRafDesk = 0;
+      const deskSync = () => {
+        if (document.body.classList.contains('mobile-layer') || seatRafDesk) return;
+        seatRafDesk = requestAnimationFrame(() => {
+          seatRafDesk = 0;
+          syncSeat();
+          // 二拍：查看器把簇挂上之后还有一段异步腿（Monaco/iframe/图片取数），
+          // 首拍可能仍落「无簇常量」兜底 —— 一次延迟补算让座位在查看器就绪后
+          // 收敛到实测中线（写入幂等，值不变即无重排）。
+          setTimeout(() => { if (!document.body.classList.contains('mobile-layer')) syncSeat(); }, 260);
+        });
+      };
+      /* 面板元素随画布开合**重建**（closeCanvas 摘整棵 #canvas-panel）⇒ 一次性
+       * observe 会在第二次开画布后指向已脱管节点、静默失效（首轮全量实测即此：
+       * 单跑 html 绿、连跑 html 读回兜底常量 24，左右差 8px）。故观察器按面板
+       * 身份重绑：切卡/关卡/查看器挂载各拍一次重绑，身份未变则零动作。 */
+      let seatPanelEl = null;
+      let seatPanelObs = null;
+      const bindSeatPanel = () => {
+        const pan = document.getElementById('canvas-panel');
+        if (!pan || pan === seatPanelEl) return;
+        seatPanelEl = pan;
+        if (seatPanelObs) seatPanelObs.disconnect();
+        seatPanelObs = new MutationObserver(deskSync);
+        seatPanelObs.observe(pan, { childList: true, subtree: true });
+        deskSync();
+      };
+      bindSeatPanel();
+      for (const ev of ['canvas-tab-switched', 'canvas-tab-closed', 'nf-reader-mounted']) {
+        // 本函数是应用级一次性接线，作用域内没有组件 ctx（wire() 里才有）——
+        // 直接用 document 监听，避免把组件作用域的 helper 带进全局腿。
+        document.addEventListener(ev, () => setTimeout(bindSeatPanel, 0));
+      }
+    }
     // 气泡穿入输入条批（作者令 2026-11-05 16:50「气泡消息要能从输入框底下穿过，
     // 截止位置为输入框中间部分」）的中线实测（`--ask-under = 输入条高 / 2`）随
     // 「Ask 对话框内核」搬进 askDialog.js 的 wire()——单点一份，两个消费者同律。
@@ -1185,7 +1276,13 @@ function syncToActiveTab() {
       // 切卡即切 session（作者令⑦）：新文件的会话未回放过 → 即刻 askOpen
       // （绑定 + 历史回放；服务端为权威，重复帧幂等）。
       ensureActiveSession().then((loaded) => {
-        if (isOpen() && loaded && !loaded.bound && currentFile) askOpen(loaded, { force: true });
+        if (!isOpen() || !loaded || !currentFile) return;
+        if (!loaded.bound) askOpen(loaded, { force: true });
+        // 切卡即对账（stream-visible 批 2026-12-14）：本卡的服务端回合可能在
+        // 本页没有本地事实（刷新后首次切到、或在别的设备发起）——只按本地
+        // s.busy 落按钮会显示「发送」而服务端其实在跑。每切一次就拉一次权威
+        // 状态；running 回帧经 armTurn 同时纠正状态行与按钮（幂等）。
+        if (loaded.sid && state.connected) requestAskStatus(loaded);
       }).catch(() => {});
     } else close();
   }
@@ -1275,11 +1372,34 @@ function syncSeat() {
   // 现口径：中线 = 面板底 → 簇钮盒中线（实测），fab 底距 = 中线 − fab 半高 ⇒ 尺寸档
   // 再改也不会漂；簇钮缺席（无活动内容页签）时按 token 兜底 壳底垫 8 + 行底距 16 + 半钮高。
   const fabH = (el.fab && el.fab.getBoundingClientRect().height) || 48;
+  // 座位基准 = **浮钮带**（fab 所在的胶囊组）中线，不是 fab 自身半高
+  // （canvas-buttons-standard-audit-20261212 批，作者「左右均衡」判据实测点）：
+  // fab 收进 `.stand-fab-group.is-pill.action-pill-group` 后是**组成员**
+  // （桌面 32 / 手机 36，见 glass.css 胶囊成员面），组高是另一档（40 / 48）。
+  // 用成员半高推组底 ⇒ 整组被顶高 (组高 − 成员径)/2 = 4px（桌面实测左右两条
+  // 底角带中线差 5px，左簇 pane 内锚、右缘组 body 锚，肉眼即「一高一低」）。
+  // 取组的实测高：成员在组内居中 ⇒ 组中线 = 成员中线，两种成员档同式成立。
+  const bandRect = el.fabGroup && el.fabGroup.getBoundingClientRect();
+  const bandH = (bandRect && bandRect.height) || fabH;
   const rowBtn = panel.querySelector('.canvas-source-toggle, .canvas-ref-select, .canvas-find-toggle');
   const rowR = rowBtn ? rowBtn.getBoundingClientRect() : null;
-  const tokenSize = parseFloat(getComputedStyle(panel).getPropertyValue('--cv-size-circle-lg')) || 40;
-  const rowMid = rowR && rowR.height > 0 ? panelRect.bottom - (rowR.top + rowR.height / 2) : (24 + tokenSize / 2);
-  const FAB_BOTTOM_BASE = Math.max(8, Math.round(rowMid - fabH / 2));
+  /* 兜底腿（簇不可测：pane 尚 hidden / 该视图无簇）不得再写常量 ——
+   * 2026-12-12 批实测：html 面首次同步时 pane 仍 display:none，`rowR.height` 为 0
+   * 走旧常量 `24 + 20 = 44`，而簇真实行（pane 内距 24 + 组半高 20）落在面板底
+   * 53 ⇒ 右缘组整条带高 8–9px（作者实拍「一高一低」的第二来源）。兜底改
+   * **同一套 token 派生**：pane 底内距 + --fab-corner-bottom + --cv-size-circle/2。 */
+  const paneEl = panel.querySelector('.canvas-tab-pane.active');
+  const paneR = paneEl ? paneEl.getBoundingClientRect() : null;
+  const tokenOf = (host, name, d) => parseFloat(getComputedStyle(host).getPropertyValue(name)) || d;
+  const paneInset = paneR && paneR.height > 0
+    ? Math.max(0, panelRect.bottom - paneR.bottom)
+    : tokenOf(panel, '--canvas-pane-inset-bottom', 9);
+  const cornerB = tokenOf(paneEl || panel, '--fab-corner-bottom', 24);
+  const circleSize = tokenOf(paneEl || panel, '--cv-size-circle', 40);
+  const rowMid = rowR && rowR.height > 0
+    ? panelRect.bottom - (rowR.top + rowR.height / 2)
+    : paneInset + cornerB + circleSize / 2;
+  const FAB_BOTTOM_BASE = Math.max(8, Math.round(rowMid - bandH / 2));
   let bottomPx = FAB_BOTTOM_BASE;
   // 通栏底栏（可见者取最上沿）：电子书阅读器底栏——批⑩ 2026-10-31：epub/mobi/
   // azw3 可问面 fab 上阅读器页（底栏 ⋯ 钮在右端，fab 不抬必拦截其命中，
@@ -2302,6 +2422,11 @@ function syncTurnStatus() {
   el.stateDiag.hidden = !diag;
   if (el.stateFoot) el.stateFoot.hidden = !actNow && !diag;
   seamSettle(shiftProbe);
+  // 按钮补拍（stream-visible 批 2026-12-14）：状态行每秒重投影、服务端快照也会
+  // 纠正回合事实，按钮却只在切卡/宿主迁移两处落——把 chrome 重放并到同一条投影
+  // 腿上（幂等，判据仍是内核 busy 位）。重载/刷新后服务端还在跑的回合由切卡/开窗
+  // 主动拉 askStatus（running ⇒ armTurn ⇒ busy ⇒ 这里落中止钮）。
+  dlg?.setTurnChrome(s);
   lastTurnView = view;
   return view;
 }
@@ -2557,6 +2682,17 @@ function consumeFrame(msg) {
     applyAskStatusSnapshot(entry, msg, { fromSnapshot: !!msg.requestId });
     return;
   }
+  if (msg.type === 'streamReset') {
+    // 流中途重试（stream-drop / stream-inactivity）：服务端录制缓冲已清，本页
+    // 也必须丢弃半截草稿——否则重发的新正文会拼接在旧残文后面（半句残留）。
+    entry.askBufferedText = '';
+    entry.askThinking = '';
+    entry.askTool = '';
+    entry.askToolDetail = '';
+    entry.askLastKind = '';
+    if (entry.busy && entry === activeSession() && isOpen()) dlg.appendTyping();
+    return;
+  }
   if (msg.type === 'askState') {
     if (sid && entry.sid !== sid) {
       entry.sid = sid;
@@ -2689,6 +2825,19 @@ export function measureAskPanelChromeHeight(panel) {
     + (addr && !addr.hidden ? addr.offsetHeight : 0)
     + padY + 12;
 }
+/**
+ * 页面级 Ask 入口钮当前是否可见（组件对外查询面；外部做避让量测时用，
+ * 不直查组件内部类名）。
+ * @returns {boolean}
+ */
+export function hasVisibleAskFab() {
+  const fab = document.querySelector('.ask-fab:not(.gate-off):not([hidden])');
+  if (!fab) return false;
+  const cs = getComputedStyle(fab);
+  return cs.display !== 'none' && cs.visibility !== 'hidden';
+}
+
 uiBridge.isInsideAskDock = isInsideAskDock;
+uiBridge.hasVisibleAskFab = hasVisibleAskFab;
 uiBridge.measureAskPanelChromeHeight = measureAskPanelChromeHeight;
 uiBridge.openAskWithSelection = openAskWithSelection;

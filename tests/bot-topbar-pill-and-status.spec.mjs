@@ -349,13 +349,27 @@ test('Desktop: Bot topbar pill, strict bot isolation, temp session unchanged, an
   const scenario = createScenario();
   const { getWs } = await boot(page, { mobile: false, theme: 'light', scenario });
 
-  // 1. Desktop Bot topbar pill visible, max 3 buttons (no more button), 40px height aligned with left 40px FAB, centered avatar+name
+  // 1. Desktop Bot topbar pill visible: #5102 device-split — desktop allows >3 (idle 3, active 4);
+  // idle has 3 buttons (no more button, no on-demand live-view); 40px height aligned with left 40px FAB.
   const pill = page.locator('#bot-topbar-pill');
   await expect(pill).toBeVisible();
   await expect(pill.locator('.bot-pill-btn')).toHaveCount(3);
   await expect(pill.locator('[data-bot-action="more"]')).toHaveCount(0);
   await expect(page.locator('#bot-topbar-more-menu')).toHaveCount(0);
   await expect(pill.locator('[data-bot-action="bg-agents"] .bot-pill-badge')).toHaveText('2');
+  await expect(pill.locator('[data-bot-action="bg-agents"]')).toBeVisible();
+  // #5102 A1/A6: 每枚胶囊携带 data-pill-item / data-pill-priority；无活跃现场时「查看」不渲染（无灰钮占位）。
+  const pillItems = await page.evaluate(() =>
+    [...document.querySelectorAll('#bot-topbar-pill .bot-pill-btn')].map((b) => ({
+      item: b.getAttribute('data-pill-item'),
+      priority: b.getAttribute('data-pill-priority'),
+      visible: !b.hidden && getComputedStyle(b).display !== 'none',
+    }))
+  );
+  expect(pillItems.map((b) => b.item)).toEqual(['search', 'auto-tasks', 'bg-agents']);
+  expect(pillItems.map((b) => b.priority)).toEqual(['3', '4', '2']);
+  expect(pillItems.every((b) => b.visible)).toBe(true);
+  await expect(page.locator('#session-live-watch-btn')).toHaveCount(0);
 
   const desktopGeom = await page.evaluate(() => {
     const header = document.getElementById('header');
@@ -464,13 +478,27 @@ test('Mobile: Bot topbar pill, isolation, temp session unchanged, and live messa
   await expect(botBRow.locator('.bot-conv-status')).toHaveAttribute('data-status-state', 'bgagents');
   await page.screenshot({ path: join(evidenceDir, '07-mobile-message-list-status.png') });
 
-  // 2. Open Bot A chat -> Mobile Bot topbar pill visible, 3 buttons only, 48px height aligned with back FAB, no overlap
+  // 2. Open Bot A chat -> Mobile Bot topbar pill visible: hard cap 3 (idle: search/auto-tasks/bg-agents),
+  // 48px height aligned with back FAB, no overlap; data-pill-item registry present on each button.
   await botARow.click();
   const mobilePill = page.locator('#bot-mobile-topbar-pill');
   await expect(mobilePill).toBeVisible();
   await expect(mobilePill.locator('.bot-pill-btn')).toHaveCount(3);
   await expect(mobilePill.locator('[data-bot-action="more"]')).toHaveCount(0);
   await expect(mobilePill.locator('[data-bot-action="bg-agents"] .bot-pill-badge')).toHaveText('2');
+  await expect(mobilePill.locator('[data-bot-action="bg-agents"]')).toBeVisible();
+  const mobileItems = await page.evaluate(() =>
+    [...document.querySelectorAll('#bot-mobile-topbar-pill .bot-pill-btn')].map((b) => ({
+      item: b.getAttribute('data-pill-item'),
+      priority: b.getAttribute('data-pill-priority'),
+    }))
+  );
+  expect(mobileItems.map((b) => b.item)).toEqual(['search', 'auto-tasks', 'bg-agents']);
+  expect(mobileItems.map((b) => b.priority)).toEqual(['3', '4', '2']);
+  await expect(page.locator('#session-live-watch-btn')).toHaveCount(0);
+  // Regression (2026-12-16): the hidden bound-doc chip must stay hidden in a non-bound
+  // mobile session (it used to display an empty ▾ capsule under the avatar).
+  await expect(page.locator('.g2-chat-head .bound-doc-chip')).toBeHidden();
   await expect(page.locator('.mh-chrome-btn[data-chrome="search"]')).toBeHidden();
 
   const mobileGeom = await page.evaluate(() => {

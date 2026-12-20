@@ -5,13 +5,27 @@ import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 
+/**
+ * 真实外网学术/通用搜索的联调钉子（arXiv / Crossref / Sogou）。
+ *
+ * 默认 **skip**（不发真实搜索请求、离线/CI 可跑）：显式注入测试系统属性
+ * `-DNEBFLOW_LIVE_E2E=1` 才跑（不读进程环境变量，密闭性门禁要求显式注入）。运行：
+ * `sbt -DNEBFLOW_LIVE_E2E=1 "testOnly nebflow.core.tools.AcademicSearchSpec"`。
+ */
 class AcademicSearchSpec extends CatsEffectSuite:
+
+  private def requireLive(): Unit =
+    assume(
+      sys.props.get("NEBFLOW_LIVE_E2E").contains("1"),
+      "set -DNEBFLOW_LIVE_E2E=1 to run live academic search (default: no network)"
+    )
 
   private def search(query: String, engine: String) =
     val input = JsonObject("query" -> query.asJson, "engine" -> engine.asJson)
     WebSearchTool.call(input, ToolContext(projectRoot = "/tmp"))
 
   test("arXiv: search CdZnTe pixel detector") {
+    requireLive()
     search("CdZnTe pixel detector 3D position", "arXiv").map {
       case Right(result) =>
         assert(result.contains("arXiv"), s"should mention arXiv")
@@ -27,6 +41,7 @@ class AcademicSearchSpec extends CatsEffectSuite:
   }
 
   test("Crossref: search NuSTAR CdZnTe") {
+    requireLive()
     search("NuSTAR CdZnTe detector X-ray", "Crossref").map {
       case Right(result) =>
         assert(result.contains("**"), s"should have titles: ${result.take(200)}")
@@ -37,6 +52,7 @@ class AcademicSearchSpec extends CatsEffectSuite:
   }
 
   test("general search still works (no academic engine)") {
+    requireLive()
     search("react hooks tutorial", "Sogou").map {
       case Right(result) =>
         assert(result.nonEmpty, "general search should return results")

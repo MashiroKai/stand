@@ -273,4 +273,56 @@ class ThinkingInheritanceSpec extends FunSuite:
     )
     assertEquals(ThinkingFamily.requiresPassback("cmdcode", under), false)
   }
+
+  // ── 阶段 2 批（2026-12-14）：角色级解析链 —— 会话手选 > Bot > 槽位 > 全局 ─────
+
+  test("R1: session→thinking-slot routing mirrors the model router (temp shares bot-default)") {
+    import nebflow.core.ModelRoles
+    assertEquals(ModelRoles.thinkingSlotOfSessionId(Some("temp-abc123")), Some(ModelRoles.BotDefaultWire))
+    assertEquals(ModelRoles.thinkingSlotOfSessionId(Some("delegate-9e5e2394")), Some(ModelRoles.SubagentWire))
+    assertEquals(ModelRoles.thinkingSlotOfSessionId(Some("kernel-12345678")), Some(ModelRoles.SubagentWire))
+    assertEquals(ModelRoles.thinkingSlotOfSessionId(Some("node-1")), Some(ModelRoles.SubagentWire))
+    assertEquals(ModelRoles.thinkingSlotOfSessionId(Some("dispatcher-1")), Some(ModelRoles.SubagentWire))
+    assertEquals(ModelRoles.thinkingSlotOfSessionId(Some("ask-777")), Some(ModelRoles.BotDefaultWire))
+    assertEquals(
+      ModelRoles.thinkingSlotOfSessionId(Some("main-session")),
+      None,
+      "main sessions fall back to bot-default at the caller"
+    )
+    assertEquals(ModelRoles.thinkingSlotOfSessionId(None), None)
+  }
+
+  test("R2: slot thinking hot-reads agents/<slot>/agent.json (absent/invalid = None = follow-lower)") {
+    import nebflow.core.ModelRoles
+    import nebflow.core.SchemePolicy
+    val dir = os.temp.dir()
+    val prev = PathUtil.dataRoot
+    try
+      PathUtil.setDataRoot(dir)
+      assertEquals(SchemePolicy.ownThinkingOf("bot-default"), None, "missing sidecar = follow-lower")
+      val subagentDir = dir / "agents" / "subagent"
+      os.makeDir.all(subagentDir)
+      os.write.over(
+        subagentDir / "agent.json",
+        """{"name":"subagent","thinking":{"enabled":true,"effort":"low","budgetTokens":2048}}"""
+      )
+      assertEquals(SchemePolicy.ownThinkingOf("subagent").map(_.effort), Some(Some(ThinkingEffort.Low)))
+      assertEquals(SchemePolicy.smallLlmThinking(), None, "small-llm slot unconfigured = default-off")
+      // 坏 JSON fail-safe（与 ownChainOf 同款：None，不抛）
+      val subagentDir2 = dir / "agents" / "subagent"
+      os.write.over(subagentDir2 / "agent.json", "{not-json")
+      assertEquals(SchemePolicy.ownThinkingOf("subagent"), None)
+      // 槽名归一：main/Nebula 历史写面落 bot-default；temp 已并入 bot-default
+      val botDir = dir / "agents" / "bot-default"
+      os.makeDir.all(botDir)
+      os.write.over(
+        botDir / "agent.json",
+        """{"name":"bot-default","thinking":{"enabled":true,"effort":"max","budgetTokens":65536}}"""
+      )
+      assertEquals(SchemePolicy.ownThinkingOf("main").map(_.effort), Some(Some(ThinkingEffort.Max)))
+      assertEquals(ModelRoles.thinkingSlotOfSessionId(Some("temp-abc123")), Some(ModelRoles.BotDefaultWire))
+    finally
+      PathUtil.setDataRoot(prev)
+      os.remove.all(dir)
+  }
 end ThinkingInheritanceSpec

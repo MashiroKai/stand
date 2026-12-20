@@ -1,3 +1,4 @@
+import { EVENTS } from './events.js';
 // attachmentPreview.js — 好友/设备对话框附件卡 → Canvas 面板预览（作者令 2026-09-15：
 // 「然后对好友/设备对话框里的附件，点击附件要能直接在 canvas 里预览」）。
 //
@@ -233,7 +234,7 @@ export function previewLocalPath({ path, title }) {
   if (!path) return 'unsupported';
   const itemType = itemTypeForFileName(path);
   if (!itemType || EXCLUDED_ITEM_TYPES.has(itemType)) return 'unsupported';
-  window.dispatchEvent(new CustomEvent('workspace-open-item', {
+  window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
     detail: {
       id: `file:${path}`,
       title: title || String(path).split('/').pop(),
@@ -483,25 +484,37 @@ async function runProgressAttempt(paneEl, args) {
  *   device/srcPath = 跨机 Pop 批（2026-11-29）：远端引用页签的来源身份，
  *   随 openTab 落 entry（device/filePath）——后续刷新/存档按来源身份回到
  *   来源设备重验授权与新鲜度。本地件不传 = 逐字现状。
- * @param {PreviewWithProgressArgs} p
+ * @param {PreviewWithProgressArgs & { preopenedEntry?: any }} p
+ *   preopenedEntry = 调用方（canvas.js::openOptimisticFile）为「点击瞬间同步出签」
+ *   预先建好的签对象（含 paneEl）。在场 ⇒ 跳过 alreadyOpen/openTab，直接把取数/
+ *   渲染跑在这块 pane 上；typeGuess 仍在此按同一真源补正到签上（不复制判据）。
  * @returns {Promise<'ok'|'unsupported'|'failed'|'aborted'>}
  */
-export async function previewWithProgress({ id, title, fileName, itemType, load, cacheKey, absPath, pinned, timeoutMs, allowExcluded, device, srcPath }) {
+export async function previewWithProgress({ id, title, fileName, itemType, load, cacheKey, absPath, pinned, timeoutMs, allowExcluded, device, srcPath, preopenedEntry }) {
   if (!id || typeof load !== 'function') return 'failed';
-  if (alreadyOpen(id)) return 'ok';
+  if (!preopenedEntry && alreadyOpen(id)) return 'ok';
   // 判据先行（同步、零取数）：与 previewBlob 同一真源。openTab 的 type 用它，
   // 使 persistTabs/restore 的形态与改前 previewBlob 腿一致（restore 后重渲染同型）。
   const typeGuess = itemType || itemTypeForFileName(fileName || '');
   // 🔴 tab-first：openTab 同步执行（面板 + 标签当帧可见），取数在其后 ——
   // 「取到了才开 tab」正是 pop-optimistic-canvas 批要修的缺陷本体。
-  const entry = openTab(id, title || id, {
-    type: typeGuess || 'generic',
-    absPath,
-    pinned: !!pinned,
-    // 跨机 Pop 批：来源身份随页签落账（远端刷新腿 tabReadRequest 消费）。
-    device: device || '',
-    filePath: srcPath || null,
-  });
+  let entry = preopenedEntry || null;
+  if (entry) {
+    // 预开签（同步建签发生在动态 import 之前）：把真源判定的 type 补正到签上。
+    if (typeGuess) {
+      entry.type = typeGuess;
+      if (entry.paneEl) entry.paneEl.dataset.type = typeGuess;
+    }
+  } else {
+    entry = openTab(id, title || id, {
+      type: typeGuess || 'generic',
+      absPath,
+      pinned: !!pinned,
+      // 跨机 Pop 批：来源身份随页签落账（远端刷新腿 tabReadRequest 消费）。
+      device: device || '',
+      filePath: srcPath || null,
+    });
+  }
   if (!entry) return 'failed';
   entry.paneEl.dataset.attachmentPreview = '1';
   // absPath 必须随取数腿一起进渲染上下文（ask-image-ticket 批 2026-11-24，S1 红

@@ -91,6 +91,18 @@ export function growComposerInput(input, max = COMPOSER_MAX_PX, opts = {}) {
   if (measure) input.style.height = 'auto';
   const contentH = input.scrollHeight;
   input.style.height = Math.min(contentH, max) + 'px';
+  // ①b 滚动状态由**内容与上限的关系**推导，封顶时切回 `overflow-y: auto`
+  //    （输入框滚动缺陷批 2026-12-13，作者报障「输入框不能上下滚动了……滚动条
+  //    好像被去掉了」）。为什么必须在这里写：封顶这条契约的唯一持有者就是本原语
+  //    （它就是写 `height = min(contentH, max)` 的那一行），而「滚不滚」是这份
+  //    契约的另一半 —— 任何宿主 CSS 里残留的 `overflow: hidden`（`ask.css` 的
+  //    `.ask-input textarea` 正是如此）都会让**超出上限的那部分内容既无滚动条
+  //    也滚不动**（实测滚轮前后 scrollTop 恒 568、offsetWidth−clientWidth = 0）。
+  //    状态只有两档、且与内容同源：装得下 ⇒ hidden（紧凑、不留空槽），装不下
+  //    ⇒ auto（滚轮/滚动条/触屏都能查看之前的输入）。横轴恒 hidden：折行文本
+  //    不需要横向滚动口，也绝不让横条吃掉 6px 纵轴空间。
+  input.style.overflowX = 'hidden';
+  input.style.overflowY = contentH > max ? 'auto' : 'hidden';
   // ② 锚定：内容没超出视口 ⇒ 回到顶部（没有可滚的东西，留旧值只会造成空白错觉）；
   //    超出 ⇒ 保证光标行（含其上一行）在视口内。`scrollTop` 的写必须在高度落定之后。
   if (!scroll) return;

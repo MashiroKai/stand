@@ -568,9 +568,7 @@ function lexicalText(line, rel, arm) {
       return '\u0000'.repeat(text.length);
     });
   };
-  if (arm.pattern === 'ustc') {
-    mask(/\badjustCap\b/g);
-  } else if (arm.pattern === '\\b107\\b') {
+  if (arm.pattern === '\\b107\\b') {
     const number = String.raw`[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?`;
     // RGB components are numeric data, not gateway identifiers.
     mask(new RegExp(String.raw`\brgba?\(\s*${number}\s*,\s*${number}\s*,\s*${number}(?:\s*,\s*${number})?\s*\)`, 'g'));

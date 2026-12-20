@@ -48,10 +48,11 @@
 ),
 .nf-field,
 .nf-tag-input {
-  /* 文字/光标色（2026-12-11 dark-input-contrast 根治）：表单控件不继承 body color，
-     未显式声明时浏览器 UA FieldText 落回纯黑 #000，在暗色底上黑底黑字。 */
+  /* 文字色（2026-12-11 dark-input-contrast 根治）：表单控件不继承 body color，
+     未显式声明时浏览器 UA FieldText 落回纯黑 #000，在暗色底上黑底黑字。
+     光标色（2026-12-15 作者令回滚）：统一回到身份绿 --color-primary（#07c160）。 */
   color: var(--color-text, var(--text));
-  caret-color: var(--color-text, var(--text));
+  caret-color: var(--color-primary);
   /* 底：与 #input-bar 同一个玻璃底（--nf-glass-bg 单源，逐值同） */
   background: var(--nf-field-bg);
   /* 边：中性灰细边（正文色 14% 混色，两主题自适应，**永不是品牌蓝**） */
@@ -114,7 +115,7 @@
 .nf-field:-webkit-autofill:hover,
 .nf-field:-webkit-autofill:focus {
   -webkit-text-fill-color: var(--color-text, var(--text));
-  caret-color: var(--color-text, var(--text));
+  caret-color: var(--color-primary);
   transition: background-color 999999s ease-in-out 0s;
 }
 
@@ -216,6 +217,7 @@ body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-notes,
   background-repeat: no-repeat;
 }
 :where(select) option {
+  border-radius: var(--ds-radius-badge);
   background-color: var(--color-modal-bg, var(--surface));
   color: var(--color-text, var(--text));
 }
@@ -368,6 +370,25 @@ html[data-nf-modality="pointer"] .nf-tag-input:has(.nf-tag-input-field:focus-vis
 .note-body textarea {
   padding: var(--nf-field-pad-y) var(--nf-field-pad-x);
 }
+
+/* ── 触摸内滚安全：按下不得让滚动件的 border-radius 跳变（2026-12-17 作者实拍报障：
+   「手机端的输入框不可上下滑动」「通过多选来进行上下滑动是可以的，但是通过手势触摸
+   就不太行」）。根因（iOS 18.1 Simulator 实测，harness 真实 CSS + 真实 composer DOM）：
+   裸件静息 border-radius = 0（--nf-field-bare-radius），touchstart 命中上一条 :active
+   规则后圆角在起手瞬间 0 → 12px；iOS WebKit 在滚动手势发起时重算滚动区域圆角裁剪 ⇒
+   原生内滚被取消（触摸事件仍到达 #input、defaultPrevented=0、scrollTop 始终 0、scroll
+   事件 0 次；非聚焦/聚焦同病）。多选选区手柄可滚是因为触摸不在 textarea 本体，:active
+   不命中、圆角不变。回归 commit = 49e437c3b（12-12 把按下灰底从外壳收窄到可输入区域
+   自身并加上 border-radius 变化）；此前 #input 静息圆角 0 且按下不变圆角，无此缺陷。
+   修法：仅触摸设备（coarse pointer）把这些裸件的静息圆角预对齐到按压圆角 —— 静息底
+   透明（--nf-field-bare-bg: transparent）⇒ 外观零变化；内距 6/12 ≥ 圆角 12 ⇒ 圆弧
+   侵入 <1.6px，不裁字（同上一条安全内距判据）。按下时圆角不再跳变 ⇒ 12px 柔圆角灰底
+   与 -webkit-tap-highlight-color 反馈逐值保留，iOS 原生内滚恢复；桌面鼠标形态零变化。
+   回归闸：tests/ios-composer-unfocused-scroll.spec.mjs F（触屏上下文静息圆角 = 按压
+   圆角）；桌面静息 0 圆角仍由 tests/input-radius-focus-clip.spec.mjs S1/S5 钉住。 */
+/* 触屏裸件静息圆角预对齐按压圆角（#5128，2026-12-17）的唯一实现移到
+   stand-tokens.css 的变量覆写块（`--nf-field-*` 令牌只许在该文件定义；同层再写
+   一份 border-radius 会撞 message-item-unify M6–M11 基座单定义）。 */
 
 /* ── 状态档（同一种形态的状态，不是第二套形态）────────────────────────────
    disabled：只掉不透明度，不改底/边/影；

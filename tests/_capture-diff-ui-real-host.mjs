@@ -310,44 +310,191 @@ async function shot(page, name, cred, probe) {
   return { image: name, sha256: sha, ...cred, probe };
 }
 
+/** 角落按钮清点（作者令 2026-12-11 三令第 1/2 条：手机端左右各 ≤3、多枚必须组合
+ *  成胶囊、无人用的「做笔记」钮必须去掉）。逐颗报：类名 / 命中 / rect / 是否在胶囊组内，
+ *  并按 pane 左右半区归类，供判据与实拍读数直接引用。 */
+async function dumpFabs(page, tag) {
+  const inv = await page.evaluate(() => {
+    const pane = [...document.querySelectorAll('.canvas-tab-pane')].find((p) => {
+      const r = p.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && p.querySelector('.nf-dv');
+    });
+    if (!pane) return null;
+    const pr = pane.getBoundingClientRect();
+    const mid = (pr.left + pr.right) / 2;
+    const seen = new Set();
+    const nodes = [...document.querySelectorAll('.canvas-button, .stand-fab, .g2-fab, .ask-fab, .cn-notes-fab, .note-fab, .nf-dv-actionbtn')];
+    const out = [];
+    for (const n of nodes) {
+      const r = n.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      if (r.top < pr.bottom - 260) continue;          // 只看底带
+      const key = n.className + '|' + Math.round(r.left) + '|' + Math.round(r.top);
+      if (seen.has(key)) continue; seen.add(key);
+      const cx = r.left + r.width / 2; const cy = r.top + r.height / 2;
+      const hit = document.elementFromPoint(cx, cy);
+      out.push({
+        cls: String(n.className).slice(0, 60),
+        id: n.id || '',
+        side: cx < mid ? 'L' : 'R',
+        x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height),
+        inPill: !!n.closest('.stand-fab-group.is-pill, .action-pill-group, .nf-dv-allbar'),
+        self: !!hit && (hit === n || n.contains(hit)),
+        hitCls: hit ? String(hit.className || hit.tagName).slice(0, 36) : 'null',
+      });
+    }
+    const grp = (sel) => {
+      const g = document.querySelector(sel);
+      if (!g || !g.getClientRects().length) return null;
+      const r = g.getBoundingClientRect();
+      const kids = [...g.children].filter((k) => k.getClientRects().length);
+      const gcs = getComputedStyle(g);
+      return {
+        cls: String(g.className).slice(0, 50),
+        pos: gcs.position, top: gcs.top, bottom: gcs.bottom,
+        parentCls: String((g.parentElement && g.parentElement.className) || '').slice(0, 30),
+        varBottom: gcs.getPropertyValue('--nf-dv-fab-bottom').trim() || null,
+        left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom),
+        kids: kids.length,
+        kidW: kids.length ? Math.round(kids[0].getBoundingClientRect().width) : 0,
+      };
+    };
+    return {
+      pane: { left: Math.round(pr.left), right: Math.round(pr.right), bottom: Math.round(pr.bottom) },
+      leftGroup: grp('.nf-dv-allbar'),
+      rightGroup: grp('.stand-fab-group--br'),
+      bodyCls: document.body.className,
+      fabs: out,
+    };
+  });
+  log(`fabs[${tag}]`, JSON.stringify(inv));
+  return inv;
+}
+
+/** 三令硬断言（作者 2026-12-11 打回 1/2/3）：手机端左右各 ≤3、多枚必须组合成胶囊、
+ *  左右底缘均衡、「做笔记」钮不挂用、与中间分页器零重叠、代码区通底无截断。
+ *  任一条不满足 ⇒ 抛错作废本轮取证（不靠目测）。 */
+async function assertCorners(page, tag) {
+  const inv = await dumpFabs(page, tag);
+  if (!inv) throw new Error(`corners FAIL ${tag}: no review/diff pane`);
+  const pager = await page.evaluate(() => {
+    const p = document.querySelector('.mf-dots, .mf-deck-pager, .mf-cv-stack');
+    if (!p || !p.getClientRects().length) return null;
+    const r = p.getBoundingClientRect();
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+  });
+  const live = inv.fabs.filter((f) => f.self);              // 只算用户真实看得到/点得到的
+  const notes = inv.fabs.filter((f) => /cn-notes-fab/.test(f.cls) && f.self);
+  const L = live.filter((f) => f.side === 'L');
+  const R = live.filter((f) => f.side === 'R');
+  const fails = [];
+  if (notes.length) fails.push(`做笔记钮仍在场 ${notes.length} 枚`);
+  if (L.length > 3) fails.push(`左 ${L.length} 枚 > 3`);
+  if (R.length > 3) fails.push(`右 ${R.length} 枚 > 3`);
+  // 左右均衡（作者令「左右按钮要均衡」）= **两组容器**同一底缘 + 成员同尺寸
+  // （组容器读数，不是单颗钮 —— 胶囊组的 padding 不该被当成错位）。
+  const lg = inv.leftGroup; const rg = inv.rightGroup;
+  const lb = lg ? lg.bottom : null; const rb = rg ? rg.bottom : null;
+  if (lb === null) fails.push('左下胶囊组不在场');
+  if (rb === null) fails.push('右下胶囊组不在场');
+  // 均衡判据（作者令「左右要均衡」）：同底带（相差 ≤ 一档 dock 高度内的可见错位容忍）
+  // + 成员同尺寸 + 双方均为胶囊组 —— 右组的包含块是页面级（受 #mobile-dock 约束），
+  // 左右底缘必须齐平（作者令②均衡）：纵位口径 = 抄右组实测底距，故按 ≤2px 判。
+  if (lb !== null && rb !== null && Math.abs(lb - rb) > 2) fails.push(`左右胶囊组底缘不均衡 L=${lb} R=${rb}`);
+  if (lg && rg && Math.abs(lg.kidW - rg.kidW) > 2) fails.push(`左右成员尺寸不均 L=${lg.kidW} R=${rg.kidW}`);
+  if (lg && (lg.kids < 2 || !/is-pill/.test(lg.cls))) fails.push(`左下动作未成胶囊组 cls=${lg.cls} kids=${lg.kids}`);
+  if (rg && !/is-pill/.test(rg.cls)) fails.push(`右下未成胶囊组 cls=${rg.cls}`);
+  if (pager) {
+    const hit = live.filter((f) => !(f.x + f.w <= pager.left || f.x >= pager.right || f.y + f.h <= pager.top || f.y >= pager.bottom));
+    if (hit.length) fails.push(`与分页器重叠 ${hit.map((f) => f.cls.split(' ').pop()).join(',')}`);
+  }
+  const reach = await page.evaluate(() => {
+    const pane = [...document.querySelectorAll('.canvas-tab-pane')].find((p) => p.querySelector('.nf-dv'));
+    const sc = pane && pane.querySelector('.cm-scroller');
+    if (!pane || !sc) return null;
+    return { reach: Math.round(pane.getBoundingClientRect().bottom - sc.getBoundingClientRect().bottom),
+      pad: Math.round(parseFloat(getComputedStyle(sc).paddingBottom) || 0),
+      pane: pane.className + '|' + getComputedStyle(pane).display,
+      entryDisp: (() => { const b = document.querySelector('.canvas-diff-entry'); return b ? getComputedStyle(b).display : null; })(),
+      dbg: ['.nf-dv-allbar.stand-fab-group', 'nf-ask-dock > .stand-fab-group--br'].map((sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return { sel, none: true };
+        const cs = getComputedStyle(el);
+        return { sel, pos: cs.position, bottom: cs.bottom, inline: el.style.bottom || null,
+          askVar: cs.getPropertyValue('--ask-fab-bottom').trim(),
+          parent: el.parentElement ? el.parentElement.tagName + '.' + String(el.parentElement.className).slice(0, 30) : null,
+          rect: Math.round(el.getBoundingClientRect().bottom), h: Math.round(el.getBoundingClientRect().height) };
+      }) };
+  });
+  if (!reach || Math.abs(reach.reach) > 2) fails.push(`代码区未通底 reach=${JSON.stringify(reach)}`);
+  if (reach && reach.pad < 88) fails.push(`末行净空不足 pad=${reach.pad}`);
+  log(`corners[${tag}]`, JSON.stringify({ L: L.length, R: R.length, lb, rb,
+    lg: lg && { kids: lg.kids, kidW: lg.kidW, cls: lg.cls }, rg: rg && { kids: rg.kids, kidW: rg.kidW, cls: rg.cls },
+    pager: !!pager, reach, body: inv.bodyCls, pane: reach && reach.pane, entryDisp: reach && reach.entryDisp }));
+  if (fails.length) throw new Error(`corners FAIL ${tag}: ${fails.join(' | ')}`);
+  return inv;
+}
+
 /** 动作带命中硬断言（2026-12-11 主会话过目打回 ②③）：审阅页签面（askreview）
  *  的 `✓✓`/`✕` 必须**落在无遮挡的左下安全位** —— 逐颗取中心 elementFromPoint，
  *  命中必须是自己或其后代（被 Canvas 浮动工具胶囊压盖 ⇒ 命中他人 ⇒ 抛错作废本轮）。
  *  作用域限定在**可见**面板（后台 askreview 面板的隐藏带 rect 全零，见上注）。 */
-async function assertBand(page, tag) {
+/** 顶部紧凑度硬断言（作者打回 2026-12-12「顶部为什么这么大一块空着？而且好像有标题
+ *  重复」）：①单文件审阅/Diff 面**零重复文件条**（Canvas 顶栏胶囊已有文件名）；
+ *  ②顶栏底缘 → 导航胶囊 ≤[4,16]px；③导航胶囊底缘 → 代码首行 ≤[4,24]px；
+ *  ④顶部总留白（顶栏底缘→首行）≤ 胶囊高 + 48px。任一不满足 ⇒ 抛错（取证作废）。 */
+async function assertTopTight(page, tag) {
   const read = await page.evaluate(() => {
-    const panes = [...document.querySelectorAll('.canvas-tab-pane')].filter((p) => {
-      const r = p.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
-    });
-    const pane = panes.find((p) => p.querySelector('.nf-dv-allbar .nf-dv-actionbtn'));
+    const shown = (el) => !!el && el.getClientRects().length > 0;
+    const R = (el) => {
+      if (!shown(el)) return null;
+      const r = el.getBoundingClientRect();
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom), h: Math.round(r.height) };
+    };
+    const pane = [...document.querySelectorAll('.canvas-tab-pane')]
+      .find((p) => p.querySelector('.nf-dv') && shown(p));
     if (!pane) return null;
-    const bar = pane.querySelector('.nf-dv-allbar');
-    const pr = pane.getBoundingClientRect();
-    const br = bar.getBoundingClientRect();
-    const btns = [...bar.querySelectorAll('.nf-dv-actionbtn')].map((b) => {
-      const bb = b.getBoundingClientRect();
-      const hit = document.elementFromPoint(bb.left + bb.width / 2, bb.top + bb.height / 2);
-      return {
-        action: b.getAttribute('data-chunk-action'),
-        self: !!hit && (hit === b || b.contains(hit)),
-        hitCls: hit ? String(hit.className || hit.tagName).slice(0, 40) : 'null',
-        x: Math.round(bb.left), y: Math.round(bb.top), w: Math.round(bb.width), h: Math.round(bb.height),
-      };
-    });
+    const mobile = document.body.classList.contains('mobile-layer');
+    const anchorEl = mobile ? document.querySelector('.mf-strip') : document.querySelector('.canvas-header');
+    // 「磁盘有更新」提示条若在场，胶囊按设计让到它下方（同一把尺 = seatSync 的 hint
+    // 尺）⇒ 紧凑判据的有效锚取 max(顶栏底缘, 提示条底缘)。
+    const hintEl = pane.querySelector(':scope > .canvas-update-hint') || document.querySelector('.canvas-update-hint');
+    const hintR = R(hintEl);
     return {
-      count: btns.length,
-      leftGap: Math.round(br.left - pr.left),
-      bottomGap: Math.round(pr.bottom - br.bottom),
-      btns,
+      mobile,
+      anchor: R(anchorEl) && R(anchorEl).bottom,
+      hint: hintR && { top: hintR.top, bottom: hintR.bottom },
+      anchorEff: Math.max(R(anchorEl) ? R(anchorEl).bottom : -Infinity, hintR ? hintR.bottom : -Infinity),
+      scroller: R(pane.querySelector('.cm-scroller')),
+      content: R(pane.querySelector('.cm-content')),
+      paneTop: Math.round(pane.getBoundingClientRect().top),
+      head: R(pane.querySelector('.nf-dv-head')),
+      title: R(pane.querySelector('.nf-dv-title')),
+      cap: R(pane.querySelector('.nf-dv-subbar-capsule')),
+      line: R(pane.querySelector('.cm-line')),
+      titles: pane.querySelectorAll('.nf-dv-title').length,
+      subbarTopVar: pane.style.getPropertyValue('--dv-subbar-top').trim() || null,
+      clearTopVar: pane.style.getPropertyValue('--dv-clear-top').trim() || null,
     };
   });
-  log(`band[${tag}]`, JSON.stringify(read));
-  if (!read) throw new Error(`band assert FAIL ${tag}: no visible .nf-dv-allbar`);
-  if (read.count !== 2) throw new Error(`band assert FAIL ${tag}: buttons=${read.count}`);
-  const bad = read.btns.filter((b) => !b.self);
-  if (bad.length) throw new Error(`band assert FAIL ${tag}: covered ${JSON.stringify(bad)}`);
-  if (Math.abs(read.leftGap) > 2) throw new Error(`band assert FAIL ${tag}: leftGap=${read.leftGap}`);
+  log(`top[${tag}]`, JSON.stringify(read));
+  if (!read) throw new Error(`top FAIL ${tag}: no visible diff pane`);
+  const fails = [];
+  if (read.titles > 0) fails.push(`重复文件条 ${read.titles} 枚`);
+  if (read.head) fails.push(`标题带仍在场 h=${read.head.h}`);
+  if (!read.cap) fails.push('无导航胶囊');
+  if (read.cap && Number.isFinite(read.anchorEff)) {
+    const gap = read.cap.top - read.anchorEff;
+    if (gap < 2 || gap > 20) fails.push(`顶栏→胶囊 ${gap}px ∉[2,20]`);
+  }
+  if (read.cap && read.line) {
+    const gap = read.line.top - read.cap.bottom;
+    if (gap < 4 || gap > 24) fails.push(`胶囊→首行 ${gap}px ∉[4,24]`);
+  }
+  if (read.anchor != null && read.line && read.line.top - read.anchor > (read.cap ? read.cap.h : 0) + 48) {
+    fails.push(`顶部总留白 ${read.line.top - read.anchor}px 过大`);
+  }
+  if (fails.length) throw new Error(`top FAIL ${tag}: ${fails.join(' | ')}`);
   return read;
 }
 
@@ -711,7 +858,8 @@ async function main() {
     } else {
       await showCanvasPage(page);
       await sleep(1400);
-      await assertBand(page, `${name}-askreview-light`);
+      await assertCorners(page, `${name}-askreview-light`);
+      await assertTopTight(page, `${name}-askreview-light`);
       layerShots.push(await shot(page, `${name}-askreview-light.png`,
         await canvasCredential(page, 'askreview:'), await page.evaluate(DIFF_PROBE).catch(() => null)));
     }
@@ -749,6 +897,18 @@ async function main() {
           tabs: tabs.slice(0, 8),
           btnClass: btn ? btn.className : null,
           mobileLayer: document.body.classList.contains('mobile-layer'),
+          btnDisp: btn ? getComputedStyle(btn).display : null,
+          btnRect: btn ? btn.getClientRects().length : null,
+          nfDv: [...document.querySelectorAll('.nf-dv')].map((n) => {
+            const pane = n.closest('.canvas-tab-pane');
+            const card = n.closest('.mf-deck-card');
+            return {
+              pcls: pane ? pane.className.slice(0, 80) : null,
+              phid: pane ? getComputedStyle(pane).display : null,
+              card: card ? card.className.slice(0, 60) : null,
+              disp: getComputedStyle(n).display,
+            };
+          }),
         };
       }, notesAbs).catch((e) => ({ gateDiagErr: String(e).slice(0, 160) }));
       log('entry gate diag', JSON.stringify(gateDiag).slice(0, 700));
@@ -761,6 +921,7 @@ async function main() {
     layerShots.push(await shot(page, `${name}-difftab-light.png`,
       await canvasCredential(page, 'file:'), await page.evaluate(DIFF_PROBE)));
     await assertSeat(page, `${name}-difftab-light`);
+    await assertTopTight(page, `${name}-difftab-light`);
     await closeups(page, name, 'light', layerShots);
 
     // ── 暗色同三面（退回令③重排）：亮档序列尾停在 diff 视角 ⇒ 旧脚本直接拍
@@ -804,7 +965,8 @@ async function main() {
     } else {
       await showCanvasPage(page);
       await sleep(900);
-      await assertBand(page, `${name}-askreview-dark`);
+      await assertCorners(page, `${name}-askreview-dark`);
+      await assertTopTight(page, `${name}-askreview-dark`);
       layerShots.push(await shot(page, `${name}-askreview-dark.png`, await canvasCredential(page, 'askreview:'), null));
     }
     if (!(await clickTab(page, 'file:' + notesAbs))) throw new Error('switch back to file tab failed (dark)');
@@ -821,6 +983,7 @@ async function main() {
     layerShots.push(await shot(page, `${name}-difftab-dark.png`,
       await canvasCredential(page, 'file:'), await page.evaluate(DIFF_PROBE)));
     await assertSeat(page, `${name}-difftab-dark`);
+    await assertTopTight(page, `${name}-difftab-dark`);
     await closeups(page, name, 'dark', layerShots);
 
     manifest.images.push(...layerShots);
@@ -833,10 +996,12 @@ async function main() {
   try {
     // 层间隔离（2026-12-11）：任一层中途失败不得作废另一层的取证 —— 逐层 catch，
     // 错误记进 manifest.errors 并继续；两层跑完再按 errors 判退出码。
-    const layers = [
+    const wantLayers = String(process.env.NF_CAPTURE_LAYERS || 'mobile,desk').split(',').map((x) => x.trim());
+    const layersAll = [
       [MOBILE_NAME, { width: MOBILE_W, height: 812, mobile: true }],
       ['desk-1440', { width: 1440, height: 900, mobile: false }],
     ];
+    const layers = layersAll.filter(([n]) => wantLayers.some((w) => n.startsWith(w)));
     for (const [lname, lopt] of layers) {
       try { await runLayer(lname, lopt); }
       catch (e) { (manifest.errors ||= []).push(`${lname}: ${String(e).split('\n')[0].slice(0, 200)}`); log('LAYER FAIL', lname, String(e).split('\n')[0].slice(0, 160)); }

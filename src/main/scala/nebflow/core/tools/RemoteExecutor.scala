@@ -260,7 +260,7 @@ private[nebflow] object RemoteImage:
     ImageInject.imageMimeType(fileName).flatMap { mediaType =>
       try
         ImageInject.prepareImage(bytes, mediaType, fileName) match
-          case ImageInject.TooLarge(_) => None
+          case ImageInject.TooLarge(_) | ImageInject.Invalid(_) => None
           case ImageInject.Prepared(prepared, preparedMime, _) =>
             Some(List(ContentBlock.Image(java.util.Base64.getEncoder.encodeToString(prepared), preparedMime)))
       catch case _: Exception => None
@@ -282,7 +282,7 @@ class RemoteExecutor(
   relayClient: Option[NeblinkClientPort] = None
 ):
 
-  private val logger = NebflowLogger.forName("nebflow.remote-executor")
+  private val logger = NebflowLogger.forName("stand.remote-executor")
 
   /**
    * 在飞远端后台任务的 **等待 fiber 句柄图**（P2 单任务取消 + death-watch）：
@@ -293,6 +293,19 @@ class RemoteExecutor(
    * 与完成路径同点出图，无双写）。
    */
   private val bgWaitFibers = Ref.unsafe[IO, Map[String, Fiber[IO, Throwable, Unit]]](Map.empty)
+
+  /**
+   * B4 收尾（作者裁定⑤）：重挂等待腿**落位保护集**。
+   *
+   * 上一实例快照里 alive 的远端任务在 boot 被重新登记进 `BgTaskRegistry` 时，
+   * 我们还没有重新挂上等待 fiber（`runRemoteBgFiber` 的 fiber 入图是异步的，
+   * 且重挂腿的首次对端探活尚未完成）——这段窗口里 [[BgTaskLiveness.probeRemote]]
+   * 若只看 bgWaitFibers 会判 `Dead("remote wait leg gone")`（不在输出增长二次确认
+   * 集内 ⇒ Reaper 直接收回）。本集合由重挂腿在**登记行之前**置位、在等待 fiber
+   * 退出（`runRemoteBgFiber` guarantee）时清除；`bgWaitAlive` 认它在册 ⇒ 重挂行
+   * 在首次探活完成（及等待腿整个生命周期）期间不会被 Liveness/Reaper 误收。
+   */
+  private val reattachPending = Ref.unsafe[IO, Set[String]](Set.empty)
 
   /**
    * 在线证据打断装配（第 2 阶段条目 1，作者裁定 2026-12-01）：本实例承担
@@ -310,7 +323,14 @@ class RemoteExecutor(
   import RemoteExecutor.XferDispatch
 
   private[tools] def bgWaitAlive(jobId: String): IO[Boolean] =
-    bgWaitFibers.get.map(_.contains(jobId))
+    bgWaitFibers.get.flatMap(m => reattachPending.get.map(pending => m.contains(jobId) || pending.contains(jobId)))
+
+  /** B4 收尾：重挂保护置位/清除（与 [[bgWaitAlive]] 同源；清除在 runRemoteBgFiber 的 guarantee）。 */
+  private[tools] def markReattachPending(jobId: String): IO[Unit] =
+    reattachPending.update(_ + jobId)
+
+  private[tools] def clearReattachPending(jobId: String): IO[Unit] =
+    reattachPending.update(_ - jobId)
 
   /**
    * T7（作者令 2026-11-04）：**外部腿的等待句柄登记**——设备腿（`BashTool` 的
@@ -340,6 +360,32 @@ class RemoteExecutor(
    */
   private[tools] def requestPeerCancel(deviceName: String, jobId: String): IO[Either[String, String]] =
     requestPeerCancel(deviceName, jobId, cancelLocalWait = true)
+
+  /**
+   * B4（GRR-12）：远端后台任务**只读探活**（经既有已鉴权通道下发 `BgStatus` 动作，
+   * 对端只答 `{jobId, alive}` 绝不取消/杀进程）。重启后继 boot 按 `jobId + deviceName`
+   * 对快照里的 remote 行分流：alive ⇒ 重挂输出腿；已结束（alive=false）⇒ 标 broken。
+   * Left = 探活失败/不可达（无法证明对端已结束——调用方按 interrupted 处理）。
+   */
+  private[tools] def probeRemoteBgStatus(deviceName: String, jobId: String): IO[Either[String, Boolean]] =
+    resolvePeerByName(deviceName).flatMap {
+      case None => IO.pure(Left(s"device '$deviceName' not found among peers (already unpaired/offline?)"))
+      case Some(peer) =>
+        executeViaBestPath(
+          peer,
+          "BgStatus",
+          JsonObject("jobId" -> jobId.asJson),
+          RemoteExecutor.BgStatusTimeout,
+          "",
+          kind = "bg-status"
+        ).map {
+          case Left(err) => Left(err.message)
+          case Right(out) =>
+            io.circe.parser.parse(out).toOption.flatMap(_.hcursor.get[Boolean]("alive").toOption) match
+              case Some(alive) => Right(alive)
+              case None => Left(s"unexpected BgStatus reply: ${out.take(160)}")
+        }
+    }
 
   private[tools] def requestPeerCancel(
     deviceName: String,
@@ -1853,10 +1899,10 @@ class RemoteExecutor(
       joinResult(execFiber).attempt
         .flatMap {
           case Right(res) =>
-            remoteTerminalLeg(peer, ctx, jobId, description, res, outputPath, startedAtMs)
+            remoteTerminalLeg(peer.deviceName, ctx, jobId, description, res, outputPath, startedAtMs)
           case Left(e) =>
             remoteTerminalLeg(
-              peer,
+              peer.deviceName,
               ctx,
               jobId,
               description,
@@ -1888,7 +1934,7 @@ class RemoteExecutor(
   ): Unit =
     val completionIO =
       executeViaBestPath(peer, toolName, params, waitTimeout, ctx.projectRoot)
-        .flatMap(res => remoteTerminalLeg(peer, ctx, jobId, description, res, outputPath, startedAtMs))
+        .flatMap(res => remoteTerminalLeg(peer.deviceName, ctx, jobId, description, res, outputPath, startedAtMs))
         .flatMap(_ => doneRef.set(true))
     runRemoteBgFiber(completionIO, jobId, ctx, description, doneRef)
   end startRemoteBgFiber
@@ -1910,7 +1956,7 @@ class RemoteExecutor(
    *    不再伪装成「跑完」。
    */
   private def remoteTerminalLeg(
-    peer: PeerInfo,
+    deviceName: String,
     ctx: ToolContext,
     jobId: String,
     description: String,
@@ -1921,20 +1967,20 @@ class RemoteExecutor(
     res match
       case Right(out) if RemoteExecutor.isPeerAdoptionReceipt(jobId, out) =>
         logger.info(
-          s"Remote background task $jobId was adopted by ${peer.deviceName} first (peer foreground budget) — " +
+          s"Remote background task $jobId was adopted by $deviceName first (peer foreground budget) — " +
             "settling the host-side proxy row with the handoff body"
         ) *>
           notifyRemoteBgResult(
             ctx,
             jobId,
             description,
-            Right(RemoteExecutor.peerAdoptionHandoffBody(jobId, peer.deviceName, out)),
-            peer.deviceName,
+            Right(RemoteExecutor.peerAdoptionHandoffBody(jobId, deviceName, out)),
+            deviceName,
             outputPath,
             startedAtMs
           )
       case Right(out) =>
-        notifyRemoteBgResult(ctx, jobId, description, Right(out), peer.deviceName, outputPath, startedAtMs)
+        notifyRemoteBgResult(ctx, jobId, description, Right(out), deviceName, outputPath, startedAtMs)
       case Left(err) if RemoteExecutor.isWaitCapTimeout(err.message) =>
         // 契约 3：行仍在运行才发取消（行已不在册 ⇒ 终态已有人落，直接如实收行）。
         BgTaskRegistry.find(jobId).flatMap {
@@ -1943,9 +1989,9 @@ class RemoteExecutor(
               s"Remote background task $jobId hit the HTTP wait cap but its registry row is already gone — " +
                 "terminal already settled elsewhere, no peer cancel"
             ) *>
-              notifyRemoteBgResult(ctx, jobId, description, Left(err.message), peer.deviceName, outputPath, startedAtMs)
+              notifyRemoteBgResult(ctx, jobId, description, Left(err.message), deviceName, outputPath, startedAtMs)
           case Some(_) =>
-            requestPeerCancel(peer.deviceName, jobId, cancelLocalWait = false).attempt
+            requestPeerCancel(deviceName, jobId, cancelLocalWait = false).attempt
               .map(
                 _.fold(
                   e =>
@@ -1959,14 +2005,14 @@ class RemoteExecutor(
                   jobId,
                   description,
                   Left(err.message + note),
-                  peer.deviceName,
+                  deviceName,
                   outputPath,
                   startedAtMs
                 )
               )
         }
       case Left(err) =>
-        notifyRemoteBgResult(ctx, jobId, description, Left(err.message), peer.deviceName, outputPath, startedAtMs)
+        notifyRemoteBgResult(ctx, jobId, description, Left(err.message), deviceName, outputPath, startedAtMs)
   end remoteTerminalLeg
 
   /**
@@ -1987,22 +2033,210 @@ class RemoteExecutor(
     doneRef: Ref[IO, Boolean]
   ): Unit =
     dispatcher.unsafeRunAndForget(
-      completionIO
-        .handleErrorWith(e =>
-          logger.warn(s"Remote background fiber $jobId crashed: ${e.getMessage}") *>
-            emitBgTaskFinished(ctx, jobId, description, "failed") *>
-            // P2 残留收口：崩溃腿此前只发 WS failed 不收 registry 行——终态事
-            // 件绝路 + 行残留 = 合并闸卡死病灶形态之一。此处补注销（幂等）。
-            BgTaskRegistry.unregister(jobId).handleErrorWith(_ => IO.unit) *>
-            doneRef.set(true)
-        )
-        .guarantee(bgWaitFibers.update(_ - jobId))
-        .start
-        .flatMap(fib => bgWaitFibers.update(_ + (jobId -> fib)))
-        .void
+      (for
+        // 注册闸（B4 收尾）：fiber 先挂在闸上，由外层把句柄写入 bgWaitFibers 后才放行
+        // ——「句柄入图」严格先于 fiber 体执行，消灭极快终态（例如重挂→对端已结束）
+        // 时旧 `.start.flatMap(入图)` 把已死句柄永久留在图里的残留键竞态。
+        gate <- Deferred[IO, Unit]
+        fib <- (gate.get *> completionIO
+          .handleErrorWith(e =>
+            logger.warn(s"Remote background fiber $jobId crashed: ${e.getMessage}") *>
+              emitBgTaskFinished(ctx, jobId, description, "failed") *>
+              // P2 残留收口：崩溃腿此前只发 WS failed 不收 registry 行——终态事
+              // 件绝路 + 行残留 = 合并闸卡死病灶形态之一。此处补注销（幂等）。
+              BgTaskRegistry.unregister(jobId).handleErrorWith(_ => IO.unit) *>
+              doneRef.set(true)
+          )
+          // 出图与重挂保护清点同点（正常完成/异常/取消三路都走这里）。
+          .guarantee(bgWaitFibers.update(_ - jobId) *> reattachPending.update(_ - jobId))).start
+        _ <- bgWaitFibers.update(_ + (jobId -> fib))
+        _ <- gate.complete(()).void
+      yield ()).void
         .handleErrorWith(e => logger.warn(s"Remote background fiber registration failed for $jobId: ${e.getMessage}"))
     )
   end runRemoteBgFiber
+
+  /**
+   * 远端日志全量拉取（B4 收尾 · 重挂终态收输出）：经既有 `readBgLogChunk` 腿按
+   * generation + offset 分片收集到末尾（大文件首读只给尾窗 ⇒ 拿到 generation 后
+   * 从头以 64KB 分片收全）。fallback tail 腿返回其文本；`outputPath` 缺席 ⇒ 如实
+   * Left（不猜路径）。
+   */
+  private[tools] def fetchRemoteBgOutput(deviceName: String, outputPath: String): IO[Either[String, String]] =
+    if outputPath.trim.isEmpty then
+      IO.pure(Left("no output log path was recorded for this remote task (output unavailable after host restart)"))
+    else
+      def collect(
+        gen: Option[String],
+        offset: Long,
+        acc: StringBuilder,
+        restarts: Int
+      ): IO[Either[String, String]] =
+        readBgLogChunk(deviceName, outputPath, gen, offset, RemoteBgOutputLog.TailMaxBytes).flatMap {
+          case Left(err) => IO.pure(Left(err))
+          case Right(Left(tailText)) => IO.pure(Right(tailText))
+          case Right(Right(chunk)) =>
+            chunk.kind match
+              case "missing" | "unchanged" => IO.pure(Right(acc.toString))
+              case "reset" if restarts == 0 =>
+                // 首读可能只给尾窗（大文件 reset from>0）——拿到 generation 后从头分片收全。
+                collect(Some(chunk.generation).filter(_.nonEmpty), 0L, new StringBuilder, restarts + 1)
+              case _ =>
+                val sb = if chunk.kind == "reset" then new StringBuilder else acc
+                sb.append(chunk.data)
+                if chunk.more && chunk.next > chunk.from then
+                  collect(Some(chunk.generation).filter(_.nonEmpty), chunk.next, sb, restarts)
+                else IO.pure(Right(sb.toString))
+        }
+      collect(None, 0L, new StringBuilder, 0).handleErrorWith(e =>
+        IO.pure(Left(s"output fetch error: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"))
+      )
+
+  /**
+   * B4 收尾（作者裁定⑤「远端重挂进 B4」）：boot 探活 alive=true 后的远端-task
+   * **重挂等待/轮询腿**。复用新发起远端任务那条腿（同一 `startRemoteHeartbeat` /
+   * `runRemoteBgFiber` / `remoteTerminalLeg` / `notifyRemoteBgResultOwned`——
+   * 心跳、句柄图活性、fillRemote 输出灌账、unregister、账本、ExternalEvent、WS
+   * 终态帧全部同一落点，不另造协议）：
+   *   1. 先置重挂保护（`reattachPending`）再登记行 ⇒ 行一可见即 Alive（Liveness/
+   *      Reaper 在首次探活完成前不会回收它）；
+   *   2. 幂等 open 输出账（origin 沿用快照字段）；
+   *   3. 起心跳 + 起等待 fiber（入 `bgWaitFibers` 图）；轮询 `probe`（默认
+   *      `probeRemoteBgStatus` 只读 BgStatus）：
+   *        - Right(true) 对端仍活 ⇒ 继续等；
+   *        - Right(false) 对端结束 ⇒ `fetchOutput` 收全输出 → `remoteTerminalLeg`
+   *          Right(output) 落 completed（fillRemote + 通知 + 账本）；
+   *        - 探活不可达（Left）继续等到等待上限；上限到点 ⇒ 走既有契约 3
+   *          （`isWaitCapTimeout` 文案 ⇒ 先 bg-cancel 再落终态）。
+   */
+  private[tools] def reattachRemoteBackground(
+    entry: nebflow.core.RestartNotice.BgTaskSnapshotEntry,
+    ctx: ToolContext,
+    resolveAgentRef: Option[String => IO[Option[nebflow.actor.ActorRef[AgentCommand]]]],
+    probe: () => IO[Either[String, Boolean]],
+    fetchOutput: () => IO[Either[String, String]],
+    pollInterval: FiniteDuration,
+    waitTimeout: FiniteDuration,
+    nowMs: () => Long
+  ): IO[Unit] =
+    val jobId = entry.jobId
+    (for
+      _ <- markReattachPending(jobId)
+      _ <- BgTaskRegistry.registerFromSnapshotEntry(entry)
+      _ <- BgTaskOutputStore.open(
+        jobId,
+        Some(
+          BgTaskOutputStore.Origin(
+            "remote",
+            deviceName = entry.deviceName,
+            outputPath = entry.outputPath,
+            description = entry.description,
+            startedAtMs = entry.startedAtMs,
+            sessionId = Option(entry.sessionId).filter(_.nonEmpty)
+          )
+        )
+      )
+      doneRef <- IO.ref(false)
+      _ <- startRemoteHeartbeat(ctx, jobId, entry.description, doneRef)
+      _ <- logger.info(
+        s"Remote background task $jobId reattached on ${entry.deviceName} (previous-instance snapshot) — " +
+          s"polling BgStatus every ${pollInterval.toMillis}ms (wait cap ${waitTimeout.toMillis}ms)"
+      )
+      _ <- IO(
+        dispatchReattachBgFiber(
+          entry,
+          ctx,
+          doneRef,
+          resolveAgentRef,
+          probe,
+          fetchOutput,
+          pollInterval,
+          waitTimeout,
+          nowMs
+        )
+      )
+    yield ()).handleErrorWith(e =>
+      // 登记/预置阶段失败：清保护 + 退回行（交给 boot 处置按 interrupted 如实展示）。
+      clearReattachPending(jobId) *> BgTaskRegistry.unregister(jobId).handleErrorWith(_ => IO.unit) *>
+        logger.warn(s"Remote bg reattach registration failed for $jobId: ${e.getMessage}") *>
+        IO.raiseError(e)
+    )
+  end reattachRemoteBackground
+
+  private def dispatchReattachBgFiber(
+    entry: nebflow.core.RestartNotice.BgTaskSnapshotEntry,
+    ctx: ToolContext,
+    doneRef: Ref[IO, Boolean],
+    resolveAgentRef: Option[String => IO[Option[nebflow.actor.ActorRef[AgentCommand]]]],
+    probe: () => IO[Either[String, Boolean]],
+    fetchOutput: () => IO[Either[String, String]],
+    pollInterval: FiniteDuration,
+    waitTimeout: FiniteDuration,
+    nowMs: () => Long
+  ): Unit =
+    val deadline = nowMs() + waitTimeout.toMillis
+    def terminalCtx: IO[ToolContext] =
+      (ctx.agentActorRef, resolveAgentRef, ctx.sessionId) match
+        case (None, Some(resolve), Some(sid)) if sid.trim.nonEmpty =>
+          resolve(sid).attempt.map(r => ctx.copy(agentActorRef = r.toOption.flatten))
+        case _ => IO.pure(ctx)
+    def settle(res: Either[ToolError, String]): IO[Unit] =
+      terminalCtx.flatMap(tc =>
+        remoteTerminalLeg(
+          entry.deviceName,
+          tc,
+          entry.jobId,
+          entry.description,
+          res,
+          entry.outputPath,
+          entry.startedAtMs
+        )
+      )
+    val timeoutMessage =
+      s"Command timed out on ${entry.deviceName} after ${waitTimeout.toSeconds}s: " +
+        "the reattached wait leg reached its wait cap (the command may still be running on the device)"
+    def loop: IO[Unit] =
+      BgTaskRegistry.find(entry.jobId).flatMap {
+        case None =>
+          logger.info(
+            s"Reattached remote task ${entry.jobId}: registry row is gone (cancelled/reaped) — stop polling"
+          )
+        case Some(_) =>
+          probe().attempt.flatMap {
+            case Right(Right(true)) =>
+              if nowMs() >= deadline then settle(Left(ToolError(timeoutMessage)))
+              else IO.sleep(pollInterval) *> loop
+            case Right(Right(false)) =>
+              fetchOutput().attempt.flatMap {
+                case Right(Right(out)) => settle(Right(out))
+                case Right(Left(err)) =>
+                  settle(
+                    Left(
+                      ToolError(
+                        s"Remote task ended on ${entry.deviceName}, but its output could not be retrieved " +
+                          s"after the host restart: $err"
+                      )
+                    )
+                  )
+                case Left(e) =>
+                  settle(
+                    Left(
+                      ToolError(
+                        s"Remote task ended on ${entry.deviceName}, but its output could not be retrieved " +
+                          s"after the host restart: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"
+                      )
+                    )
+                  )
+              }
+            case _ =>
+              // 探活失败/不可达（无法证明对端已结束）：继续等到等待上限，不误判终态。
+              if nowMs() >= deadline then settle(Left(ToolError(timeoutMessage)))
+              else IO.sleep(pollInterval) *> loop
+          }
+      }
+    val completionIO = loop.flatMap(_ => doneRef.set(true))
+    runRemoteBgFiber(completionIO, entry.jobId, ctx, entry.description, doneRef)
+  end dispatchReattachBgFiber
 
   // ---- WS helpers (match BashTool's backgroundTaskUpdate format) ----
 
@@ -2551,7 +2785,24 @@ class RemoteExecutor(
    *
    * One P2P HTTP dispatch against one concrete endpoint.
    */
-  private def p2pExecuteAt(
+  /**
+   * 沿 cause 链找超时特征：sttp sync backend 会把 JDK HttpTimeoutException 包成
+   *  「Exception when sending request」而丢掉顶层 timeout 字样。
+   */
+  private def timeoutLike(t: Throwable): Boolean =
+    var cur = t
+    var depth = 0
+    var found = false
+    while cur != null && depth < 8 && !found do
+      val cls = cur.getClass.getName.toLowerCase
+      val msg = Option(cur.getMessage).getOrElse("").toLowerCase
+      found = cls.contains("timeout") || cls.contains("sockettimeout") ||
+        msg.contains("timeout") || msg.contains("timed out")
+      cur = cur.getCause
+      depth += 1
+    found
+
+  private[tools] def p2pExecuteAt(
     peer: PeerInfo,
     endpoint: String,
     selfDeviceId: String,
@@ -2600,6 +2851,9 @@ class RemoteExecutor(
         .header(nebflow.shared.DeviceHeader, selfDeviceId)
         .headers(hmacHeaders*)
         .body(bodyStr)
+        // sttp HttpClient backend 把 readTimeout 映射为 JDK HttpRequest.timeout（请求总时限，
+        // 覆盖连接+等待响应+读 body）——挂死对端在 timeout 到点必然返回。2026-12-17 对等
+        // 项测试 ProcessHangYellowSpec 用挂死本地 HTTP server 钉死这一读数。
         .readTimeout(timeout)
         .response(asStringAlways)
         .send(backendFor(budget))
@@ -2616,8 +2870,7 @@ class RemoteExecutor(
             Left(ToolError(s"Invalid response from remote: ${err.getMessage}"))
     }.handleErrorWith { e =>
       val msg = Option(e.getMessage).getOrElse(e.getClass.getSimpleName)
-      val lower = msg.toLowerCase
-      if lower.contains("timeout") || lower.contains("timed out") then
+      if timeoutLike(e) then
         IO.pure(Left(ToolError(s"Command timed out on ${peer.deviceName} after ${timeout.toSeconds}s: $msg")))
       else IO.pure(Left(ToolError(s"Cannot reach ${peer.deviceName} at $endpoint: $msg")))
     }
@@ -2971,7 +3224,7 @@ object RemoteExecutor:
   /** 单次 xfer 派发事实：实际承载腿（"p2p" | "relay"）+ 对端 JSON 回执。 */
   final case class XferDispatch(leg: String, reply: Json)
 
-  private val logger = NebflowLogger.forName("nebflow.remote-executor")
+  private val logger = NebflowLogger.forName("stand.remote-executor")
 
   @volatile private var instance: Option[RemoteExecutor] = None
 
@@ -3067,6 +3320,9 @@ object RemoteExecutor:
 
   /** `GitGraph` 只读远端采集动作往返等待上限（fix/remote-git-graph-20261206）。 */
   val GitGraphTimeout: FiniteDuration = 30.seconds
+
+  /** `BgStatus` 只读探活动作往返等待上限（B4 GRR-12）：轻量控制帧，短档。 */
+  val BgStatusTimeout: FiniteDuration = 20.seconds
 
   /**
    * 本侧生命周期旗标摘除（下发对端前）：`run_in_background`（execute 分流已消费）
@@ -3228,6 +3484,54 @@ object RemoteExecutor:
 
   /** Get the current instance, or None if neblink is not initialized. */
   def current: Option[RemoteExecutor] = instance
+
+  /**
+   * B4（GRR-12）：远端后台任务只读探活（公开包装；boot 处置腿调用）。未初始化
+   * （NebLink 关）⇒ Left（不可判别 ⇒ 调用方按 interrupted 如实呈现，不误标 broken）。
+   */
+  def probeRemoteBgStatus(deviceName: String, jobId: String): IO[Either[String, Boolean]] =
+    current match
+      case None => IO.pure(Left("remote executor not initialized (NebLink disabled?)"))
+      case Some(exec) => exec.probeRemoteBgStatus(deviceName, jobId)
+
+  /** B4 收尾：重挂等待腿的对端探活轮询间隔。 */
+  val ReattachPollInterval: FiniteDuration = 2.seconds
+
+  /**
+   * B4 收尾（作者裁定⑤「远端重挂进 B4」）：重挂已在 `BgTaskRegistry` 探活为 alive
+   * 的远端后台任务（公开包装，boot 处置腿与 spec 共用）。语义与复用面见实例方法
+   * [[RemoteExecutor.reattachRemoteBackground]]。
+   *
+   * `probe` / `fetchOutput` 缺省走真通道（`probeRemoteBgStatus` 只读 BgStatus /
+   * `fetchRemoteBgOutput` 既有日志分片腿）；spec 可注入桩驱动三分支。未初始化 ⇒
+   * 抛错（调用方 boot 处置腿按 fail-soft 兜底为 interrupted 行，不假称已重挂）。
+   */
+  def reattachRemoteBackground(
+    entry: nebflow.core.RestartNotice.BgTaskSnapshotEntry,
+    ctx: ToolContext,
+    resolveAgentRef: Option[String => IO[Option[nebflow.actor.ActorRef[AgentCommand]]]] = None,
+    probe: Option[() => IO[Either[String, Boolean]]] = None,
+    fetchOutput: Option[() => IO[Either[String, String]]] = None,
+    pollInterval: FiniteDuration = ReattachPollInterval,
+    waitTimeout: Option[FiniteDuration] = None,
+    nowMs: () => Long = () => System.currentTimeMillis()
+  ): IO[Unit] =
+    current match
+      case None =>
+        IO.raiseError(
+          new IllegalStateException("remote executor not initialized — cannot reattach remote background task")
+        )
+      case Some(exec) =>
+        exec.reattachRemoteBackground(
+          entry,
+          ctx,
+          resolveAgentRef,
+          probe.getOrElse(() => exec.probeRemoteBgStatus(entry.deviceName, entry.jobId)),
+          fetchOutput.getOrElse(() => exec.fetchRemoteBgOutput(entry.deviceName, entry.outputPath)),
+          pollInterval,
+          waitTimeout.getOrElse(bgHttpWaitTimeout(entry.persistent)),
+          nowMs
+        )
 
   /**
    * 测试接缝（存量红清欠批 2026-10-30）：全量闸门单 JVM 内多套件经

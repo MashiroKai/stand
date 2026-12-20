@@ -70,6 +70,8 @@
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
 }
 .stand-select-wrap.is-full .stand-select-val {
   flex: 1 1 auto;
@@ -108,9 +110,6 @@
   background: transparent;
   color: var(--color-text);
   font: 400 var(--ds-fs-meta) inherit;
-}
-.stand-select-search:focus-visible {
-  outline: none;
 }
 .stand-select-clear {
   flex-shrink: 0;
@@ -242,4 +241,47 @@ body.mobile-layer .stand-select-item {
 }
 body.mobile-layer .stand-select-menu {
   max-height: min(360px, 65vh);
+}
+/* 宽度纪律（裁定二·移动端下拉不越界）：长设备名单行省略，行宽由菜单 maxWidth 封顶
+   （placeStandPopover 已把 left/maxWidth 钳在视口内）⇒ 名称再长也不撑破下拉。 */
+body.mobile-layer #mobile-device-switch-menu .stand-select-item-name {
+  white-space: nowrap;
+  overflow: hidden;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
+
+/* 消费方限宽：用量面板模型筛选（provider → 模型）；只限宽，不另造外观。 */
+.ud-model-picker .stand-select-trigger { max-width: 100%; }
+.ud-model-picker .stand-select-val { max-width: 162px; }
+@media (max-width: 480px) {
+  .ud-model-picker .stand-select-trigger { width: 100%; justify-content: space-between; }
+  .ud-model-picker .stand-select-val { max-width: none; }
+}
+
+/* ── 可选原生图形槽（#5146 执行器 logo 等）：菜单项与触发胶囊同源同尺寸 ────── */
+.stand-select-icon,
+.stand-select-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  line-height: 0;
+}
+.stand-select-icon[hidden] { display: none; }
+.stand-select-icon .executor-icon,
+.stand-select-item-icon .executor-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.stand-select-icon img,
+.stand-select-icon svg,
+.stand-select-item-icon img,
+.stand-select-item-icon svg {
+  display: block;
+  width: 16px;
+  height: 16px;
 }

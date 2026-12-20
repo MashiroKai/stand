@@ -18,8 +18,26 @@ for (const [file, patterns] of [
 // 行号重钉（2026-12-01，mobile-no-truncate 批）：browser-takeover 批在 split.css
 // 头部前置 .takeover-* 块（base 497c51e56 已含），.explorer-header 10 → 40 行；
 // 声明值逐字未变（padding 同值），按闸纪律人工核值后重钉行号。
+// 重钉（2026-12-17，任务 #4980 清基线红）：48d0689ac「prevent explorer header title
+// truncation at 208px sidebar width」把 .explorer-header 水平内距 14→10px 并新增
+// .explorer-actions 紧凑胶囊与 .dev-chip 紧凑内距（同批 picker-device-switch 头部
+// 设备 chip 常驻导致侧栏变窄）；同时文件头前置块使 .explorer-header 行号 133 → 424。
+// 声明值逐字核对后登记，基线仍只许减不许升。
+// 行号重钉（2026-12-17，任务 #4980 第13波 round-corners 收口）：在 split.css 前述
+// 位置插入 border-radius 声明（值未变），三处基线分别 +6/+6/+8 行，人工核值后重钉。
+// 行号重钉（2026-12-19，clamp-rollback-20261219，作者裁定回滚 12-17 第 15 波删掉的钳制）：
+// 前序恢复声明使 split.css 行数增加，四处基线分别 389→395、432→438（两条）、933→943 行；
+// 声明选择器/属性/值逐字核对未变，按闸纪律人工核值后重钉行号（未新增/放宽任何基线条目）。
+// 行号重钉（2026-12-20，train2-fix-visual：列车 2 整合 r1 门红修正）：.explorer-header
+// .dev-chip 规则声明值逐字未变（gap: 3px 自 48d0689ac 起未动，git log -S 'gap: 3px' 在
+// 143592512..3c88d9212 为空），仅行号位移——范围基（landing-1 合入点）上已在 982（943 的
+// 钉死先于该位移，属主线侧无意漂移），列车成员 f0a9a0b0d（desktop-mobile stage1）又上移
+// 6 行至 988（门禁去注释后实测 950）。按闸纪律人工核值后重钉 943→950，未新增/放宽条目。
 const baseline = [
-  { file: 'split.css', line: 133, selector: '.explorer-header', prop: 'padding', value: 'var(--ds-space-block-y) 14px var(--ds-space-1)', reason: '文件树标题旧水平间距，待作者决定是否统一' },
+  { file: 'split.css', line: 395, selector: '.explorer-header', prop: 'padding', value: 'var(--ds-space-block-y) 10px var(--ds-space-1)', reason: '48d0689ac 侧栏头部窄宽防截断，旧水平间距 14→10px' },
+  { file: 'split.css', line: 438, selector: '.explorer-header .explorer-actions.ui-pill-group--compact', prop: 'padding', value: '2px', reason: '48d0689ac 头部动作紧凑胶囊（26px 高）' },
+  { file: 'split.css', line: 438, selector: '.explorer-header .explorer-actions.ui-pill-group--compact', prop: 'gap', value: '1px', reason: '48d0689ac 头部动作紧凑胶囊（26px 高）' },
+  { file: 'split.css', line: 950, selector: '.explorer-header .dev-chip', prop: 'gap', value: '3px', reason: '48d0689ac 头部常驻设备 chip 紧凑内距' },
 ];
 const seen = new Set();
 const dir = join(web, 'css');
@@ -52,9 +70,9 @@ for (const [index, b] of baseline.entries()) if (!seen.has(index)) errors.push(`
 // 文件树搜索内联造型为已知旧账：逐行精确定位，改变或移动都需要重新裁定。
 const explorerLines = read('js/explorer.js').split('\n');
 for (const [line, value] of [
-  [1076, "  input.setAttribute('style', 'flex:1 1 auto;min-width:0;padding:var(--ds-space-1) var(--ds-space-2);border-radius:var(--ds-radius-input);'"],
-  [1077, "    + 'border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);'"],
-  [1078, "    + 'color:inherit;font:var(--ds-fs-hint)/1.4 inherit;');"],
+  [1131, "  input.setAttribute('style', 'flex:1 1 auto;min-width:0;padding:var(--ds-space-1) var(--ds-space-2);border-radius:var(--ds-radius-input);'"],
+  [1132, "    + 'border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);'"],
+  [1133, "    + 'color:inherit;font:var(--ds-fs-hint)/1.4 inherit;');"],
 ]) if (explorerLines[line - 1] !== value) errors.push(`js/explorer.js:${line}: 文件树搜索旧账发生改动或移动`);
 // 已知装配点不得注入顶部内联造型；不声称可静态证明任意跨模块 DOM 写入。
 for (const [file, start, end] of [

@@ -121,8 +121,9 @@ class ConfigServiceSpec extends FunSuite:
     val coder = parse(os.read(tmpRoot / "agents" / "Coder" / "agent.json")).toOption.get
     assertEquals(coder.hcursor.downField("model").downField("preferred").focus, None)
     assertEquals(
-      coder.hcursor.downField("model").downField("fallbacks").as[Option[List[String]]],
-      Right(Some(List("glm/m1")))
+      coder.hcursor.downField("model").downField("fallbacks").focus,
+      None,
+      "fallbacks field is retired; scrubbing the preferred ref removes the model key"
     )
 
     // ── Team agent: same ──
@@ -131,8 +132,8 @@ class ConfigServiceSpec extends FunSuite:
     ).toOption.get
     assertEquals(backend.hcursor.downField("model").downField("preferred").focus, None)
     assertEquals(
-      backend.hcursor.downField("model").downField("fallbacks").as[Option[List[String]]],
-      Right(Some(List("glm/m1")))
+      backend.hcursor.downField("model").downField("fallbacks").focus,
+      None
     )
 
     // ── Flow agent: same ──
@@ -141,14 +142,13 @@ class ConfigServiceSpec extends FunSuite:
     ).toOption.get
     assertEquals(scanner.hcursor.downField("model").downField("preferred").focus, None)
     assertEquals(
-      scanner.hcursor.downField("model").downField("fallbacks").as[Option[List[String]]],
-      Right(Some(List("glm/m1")))
+      scanner.hcursor.downField("model").downField("fallbacks").focus,
+      None
     )
 
-    // ── Explorer: preferred kept, emptied fallbacks key dropped ──
+    // ── Explorer: preferred not deleted-provider ⇒ file stays byte-identical ──
     val explorer = parse(os.read(tmpRoot / "agents" / "Explorer" / "agent.json")).toOption.get
     assertEquals(explorer.hcursor.downField("model").downField("preferred").as[String], Right("glm/m1"))
-    assertEquals(explorer.hcursor.downField("model").downField("fallbacks").as[Option[List[String]]], Right(None))
 
     // ── Nebula: untouched ──
     assertEquals(os.read(tmpRoot / "agents" / "Nebula" / "agent.json"), nebulaJson)
@@ -156,7 +156,7 @@ class ConfigServiceSpec extends FunSuite:
 
   test("updateConfig ignores dangling llm.model refs (#339: field retired, validation removed)") {
     // #339：llm.model 链校验段已删——字段退役（decoder 容忍、boot 迁移剥离）。
-    // 悬空引用不再拒绝：preset 引用的清理由 scrubPresetRefs 承担。
+    // 悬空引用不再拒绝。
     val cfg =
       """{"llm":{"providers":{"Zai":null},"model":{"default":"Zai/m1","fallbacks":[]}}}"""
     val result = ConfigService.updateConfig(cfg).unsafeRunSync()
@@ -237,8 +237,9 @@ class ConfigServiceSpec extends FunSuite:
     val coder = parse(os.read(coderDir / "agent.json")).toOption.get
     assertEquals(coder.hcursor.downField("model").downField("preferred").as[String], Right("zai-new/m1"))
     assertEquals(
-      coder.hcursor.downField("model").downField("fallbacks").as[List[String]],
-      Right(List("zai-new/m2", "glm/m1"))
+      coder.hcursor.downField("model").downField("fallbacks").focus,
+      None,
+      "the rewrite is preferred-only; the retired fallbacks field is not carried forward"
     )
   }
 
@@ -274,69 +275,12 @@ class ConfigServiceSpec extends FunSuite:
 
     val result = ConfigService.updateConfig("""{"llm":{"providers":{"Zai":null}}}""").unsafeRunSync()
     assertEquals(result, Right(()))
-    // Provider cleanup must NOT initialize the presets store (PresetStore.load
-    // owns the create/re-init semantics)
+    // Provider cleanup never touches the retired model-presets.json path
     assert(!os.exists(presetsFile), "model-presets.json must not be created by provider cleanup")
   }
 
-  test("updateConfig pure delete scrubs preset refs with fallback promotion") {
-    val seed =
-      s"""{"llm":{"providers":{"Zai":${validProvider("Zai").noSpaces},"glm":${validProvider(
-          "glm"
-        ).noSpaces}},"model":{"default":"glm/m1","fallbacks":[]}}}"""
-    os.write.over(PathUtil.dataRoot / nebflow.shared.Branding.configFileName, seed)
-
-    val presets =
-      """{"defaultPreset":"general","presets":{
-        "coding":{"name":"coding","description":"d","preferred":"Zai/m1","fallbacks":["glm/m1","Zai/m2"]},
-        "writing":{"name":"writing","description":"w","preferred":"glm/m1","fallbacks":["Zai/m2"]},
-        "clean":{"name":"clean","description":"c","preferred":"glm/m1","fallbacks":["glm/m2"]}
-      }}""".replaceAll("\n\\s*", "")
-    os.write.over(PathUtil.dataRoot / "model-presets.json", presets)
-
-    val result = ConfigService.updateConfig("""{"llm":{"providers":{"Zai":null}}}""").unsafeRunSync()
-    assertEquals(result, Right(()))
-
-    val saved = parse(os.read(PathUtil.dataRoot / "model-presets.json")).toOption.get
-    assertEquals(saved.hcursor.downField("defaultPreset").as[String], Right("general"))
-    val presetsHc = saved.hcursor.downField("presets")
-    // coding: scrubbed preferred promotes from fallbacks head; Zai/m2 filtered
-    assertEquals(presetsHc.downField("coding").downField("preferred").as[String], Right("glm/m1"))
-    assertEquals(presetsHc.downField("coding").downField("fallbacks").as[List[String]], Right(Nil))
-    // writing: preferred kept, Zai fallback filtered
-    assertEquals(presetsHc.downField("writing").downField("preferred").as[String], Right("glm/m1"))
-    assertEquals(presetsHc.downField("writing").downField("fallbacks").as[List[String]], Right(Nil))
-    // clean: untouched — other fields preserved
-    assertEquals(presetsHc.downField("clean").downField("preferred").as[String], Right("glm/m1"))
-    assertEquals(presetsHc.downField("clean").downField("fallbacks").as[List[String]], Right(List("glm/m2")))
-    assertEquals(presetsHc.downField("clean").downField("description").as[String], Right("c"))
-  }
-
-  test("updateConfig rename rewrites preset refs and preserves other fields") {
-    val seed =
-      s"""{"llm":{"providers":{"Zai":${validProvider("Zai").noSpaces},"glm":${validProvider(
-          "glm"
-        ).noSpaces}},"model":{"default":"glm/m1","fallbacks":[]}}}"""
-    os.write.over(PathUtil.dataRoot / nebflow.shared.Branding.configFileName, seed)
-
-    val presets =
-      """{"defaultPreset":"general","presets":{
-        "coding":{"name":"coding","description":"d","preferred":"Zai/m1","fallbacks":["glm/m1","Zai/m2"]}
-      }}""".replaceAll("\n\\s*", "")
-    os.write.over(PathUtil.dataRoot / "model-presets.json", presets)
-
-    val incoming = s"""{"llm":{"providers":{"Zai":null,"zai-new":$zaiMasked}}}"""
-    val result = ConfigService.updateConfig(incoming).unsafeRunSync()
-    assertEquals(result, Right(()))
-
-    val saved = parse(os.read(PathUtil.dataRoot / "model-presets.json")).toOption.get
-    val coding = saved.hcursor.downField("presets").downField("coding")
-    assertEquals(coding.downField("preferred").as[String], Right("zai-new/m1"))
-    assertEquals(coding.downField("fallbacks").as[List[String]], Right(List("glm/m1", "zai-new/m2")))
-    // untouched sibling fields survive the rewrite
-    assertEquals(coding.downField("name").as[String], Right("coding"))
-    assertEquals(coding.downField("description").as[String], Right("d"))
-  }
+  // (preset scrub/rewrite tests removed 2026-12-17: the preset subsystem retired;
+  //  model-presets.json is no longer read or rewritten by provider maintenance.)
 
   // ── runtime-authoritative overrides（冻结修复 2026-08-27）：陈旧快照不得回滚 ──
 

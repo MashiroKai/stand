@@ -565,7 +565,7 @@ body:not(.mobile-layer) #settings-modal .settings-modal-header {
   padding: var(--ds-space-3, 12px) var(--ds-space-4, 16px);
   border-bottom: none;
   background: transparent;
-  pointer-events: none;
+  pointer-events: none; overflow-y: auto;
 }
 body:not(.mobile-layer) #settings-modal .settings-modal-header > * {
   pointer-events: auto;
@@ -590,6 +590,8 @@ body:not(.mobile-layer) #settings-modal #settings-modal-title {
   white-space: nowrap;
   overflow: hidden;
   pointer-events: none;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
 }
 body:not(.mobile-layer) #settings-modal #settings-content {
   padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
@@ -1020,6 +1022,49 @@ body:not(.mobile-layer) #settings-modal #settings-content {
   padding: 0 var(--ds-space-hair);
 }
 
+/* 归档/不可回放命中（聊天检索统一批0，2026-12-11）：这类命中在回放面
+   （.ui.json）里没有原位，点击**不跳转**——行头挂「归档」标识，行体就地展开
+   完整可读原文（点击已展开的行收回）。几何沿用结果行既有栅格，不新增悬浮
+   尺寸变化（radius/尺寸在 hover 前后不变，见 check-no-hover-radius-morph）。 */
+.search-result-archived-badge {
+  font-size: var(--ds-fs-meta);
+  color: var(--color-frame-text-muted);
+  background: rgba(127, 127, 127, 0.14);
+  border-radius: var(--ds-radius-badge);
+  padding: var(--ds-space-hair) var(--ds-space-1h);
+  flex-shrink: 0;
+}
+.search-result-archived-body {
+  margin-top: var(--ds-space-1h);
+  padding: var(--ds-space-1h) var(--ds-space-2);
+  border-left: 2px solid rgba(127, 127, 127, 0.4);
+  border-radius: var(--ds-radius-badge);
+  background: rgba(127, 127, 127, 0.08);
+  font-size: var(--ds-fs-hint);
+  line-height: 1.6;
+  color: var(--color-frame-text-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+/* 消息页 Bot 行的同款「完整原文」摊开块（聊天检索统一批1）：语义与
+   .search-result-archived-body 逐条一致，只是宿主不是搜索面板的结果行。 */
+.mh-sr-archived-body {
+  padding: var(--ds-space-1h) var(--ds-space-2);
+  border-left: 2px solid rgba(127, 127, 127, 0.4);
+  border-radius: var(--ds-radius-badge);
+  background: rgba(127, 127, 127, 0.08);
+  font-size: var(--ds-fs-hint);
+  line-height: 1.6;
+  color: var(--color-frame-text-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
 /* Group header — session name + hit count (scope=all only).
    Reuses .search-result-session for the name (600/12px, ellipsis). */
 .search-group-header {
@@ -1138,7 +1183,7 @@ body.canvas-open .nebflow-toast-stack {
   width: fit-content;
   max-width: 100%;
   padding: var(--ds-space-2, 8px) var(--ds-space-3, 12px);
-  border-radius: var(--ds-radius-lg, 10px);
+  border-radius: var(--ds-radius-button, 10px);
   font-size: var(--ds-fs-body, 13px);
   line-height: 1.4;
   opacity: 0;
@@ -1181,7 +1226,7 @@ body.canvas-open .nebflow-toast-stack {
 .nebflow-toast-count {
   flex-shrink: 0;
   padding: 1px 6px;
-  border-radius: var(--ds-radius-sm, 6px);
+  border-radius: var(--ds-radius-chip, 6px);
   font-size: 11px;
   font-weight: 600;
   line-height: 1.3;
@@ -1241,7 +1286,7 @@ body.canvas-open .nebflow-toast-stack {
   height: 22px;
   min-width: 22px;
   min-height: 22px;
-  border-radius: var(--ds-radius-sm, 6px);
+  border-radius: var(--ds-radius-chip, 6px);
   display: inline-flex;
   align-items: center;
   justify-content: center;

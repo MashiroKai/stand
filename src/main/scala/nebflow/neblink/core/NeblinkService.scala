@@ -48,6 +48,12 @@ class NeblinkService private (
   identityRef: Ref[IO, DeviceIdentity],
   configRef: Ref[IO, NeblinkConfig],
   peersRef: Ref[IO, Map[String, PeerInfo]],
+  /**
+   * #5540: registered client devices (desktop/mobile apps) snapshot from the
+   * same server message that carried `peers` — surfaced on `/api/neblink/status`
+   * as `clients`. Empty until the first login/heartbeat lands.
+   */
+  clientsRef: Ref[IO, List[nebflow.shared.ClientDeviceInfo]],
   peerDescRef: Ref[IO, Map[String, String]],
   serverPort: Int,
   private val syncQueue: Queue[IO, SyncCommand],
@@ -55,7 +61,7 @@ class NeblinkService private (
   private val relayTunnelEnsureGate: Semaphore[IO],
   private val peerRemovalGracePeriod: FiniteDuration = 15.seconds
 ) extends NeblinkServicePort: // 严格DAG第⑥步第二批裁定(2026-09-27,R3):原地混入 core 窄口(identity/peers/scanNow/addDataHandler/sendData/relayClientOpt/httpBackend/relayTunnelOpt/presenceServiceOpt,签名镜像,行为保持)
-  private val logger = NebflowLogger.forName("nebflow.neblink")
+  private val logger = NebflowLogger.forName("stand.neblink")
 
   /** IPs of peers discovered via NebLink Server. Trusted for incoming connections. */
   @volatile private var trustedPeerIps: Set[String] = Set.empty
@@ -524,9 +530,16 @@ class NeblinkService private (
 
   def peers: IO[List[PeerInfo]] = peersRef.get.map(_.values.toList)
 
+  /** #5540: latest registered-client snapshot (desktop/mobile apps); empty when unbeknownst. */
+  def clients: IO[List[nebflow.shared.ClientDeviceInfo]] = clientsRef.get
+
+  /** #5540: replace the client snapshot (called by NeblinkDiscovery after a successful login/heartbeat). */
+  def setClients(list: List[nebflow.shared.ClientDeviceInfo]): IO[Unit] =
+    clientsRef.set(list)
+
   /** Clear all peers (used on logout). Triggers peer-change callbacks. */
   def clearPeers: IO[Unit] =
-    peersRef.set(Map.empty) *> notifyPeersChanged
+    peersRef.set(Map.empty) *> clientsRef.set(Nil) *> notifyPeersChanged
 
   /** Apply any persisted description override to a peer. */
   private def applyDescOverride(peer: PeerInfo): IO[PeerInfo] =
@@ -648,15 +661,20 @@ class NeblinkService private (
   def applyServerPeerStatus(deviceId: String, online: Boolean): IO[Unit] =
     for
       _ <- if online then pendingRemovals.update(_ - deviceId) else IO.unit
-      known <- peersRef.modify { peers =>
+      status <- peersRef.modify { peers =>
         peers.get(deviceId) match
           case Some(p) =>
+            val wasOnline = p.lastSeen > 0L
             val updated =
               if online then p.copy(lastSeen = System.currentTimeMillis())
               else p.copy(lastSeen = 0L)
-            (peers + (deviceId -> updated), true)
-          case None => (peers, false)
+            (peers + (deviceId -> updated), (true, !online && wasOnline))
+          case None => (peers, (false, false))
       }
+      known = status._1
+      wentOffline = status._2
+      // 卡顿记分卡（2026-12-16 批）：只在在线→离线翻转时记一次，避免重复离线写覆盖计数。
+      _ <- if wentOffline then IO(nebflow.shared.LagScorecard.current.recordDeviceOffline()) else IO.unit
       // 在线证据打断（第 2 阶段条目 1，作者裁定 2026-12-01）：名册在线翻转 = 服务端
       // 确认的新鲜在线证据 ⇒ 清负缓存＋（确有清账才）触发付费探测。离线分支不碰账本
       // （门控不放宽：离线判死语义原样）。
@@ -893,7 +911,7 @@ class NeblinkService private (
 end NeblinkService
 
 object NeblinkService:
-  private val logger = NebflowLogger.forName("nebflow.neblink")
+  private val logger = NebflowLogger.forName("stand.neblink")
 
   /**
    * Peer "online" freshness window (millis). A peer counts as online only if
@@ -940,6 +958,7 @@ object NeblinkService:
       idRef <- Ref.of[IO, DeviceIdentity](identity)
       cfgRef <- Ref.of[IO, NeblinkConfig](config)
       peersRef <- Ref.of[IO, Map[String, PeerInfo]](Map.empty)
+      clientsRef <- Ref.of[IO, List[nebflow.shared.ClientDeviceInfo]](Nil)
       descRef <- Ref.of[IO, Map[String, String]](peerDescs)
       syncQueue <- Queue.unbounded[IO, SyncCommand]
       relayTunnelGate <- Semaphore[IO](1)
@@ -947,6 +966,7 @@ object NeblinkService:
         idRef,
         cfgRef,
         peersRef,
+        clientsRef,
         descRef,
         serverPort,
         syncQueue,

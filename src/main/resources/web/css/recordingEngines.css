@@ -1,0 +1,101 @@
+/* recordingEngines.css — 设置页「录音转写引擎」节（录音面板批 2a，2026-12-14）。
+ *
+ * 面 = `recording`：本文件的主导类前缀（js/recording/* 与本节 DOM 的 #recording-…
+ * 同属这一面，组件契约 R2 的同面口径据此判定）。
+ *
+ * 范围：只放本节**自有**造型（状态读数着色 / 能力胶囊 / 测试结果行 / 编辑面间距）。
+ * 行 / 卡 / chevron / 动作钮几何仍归 css/settingsRows.css（--set-* 令牌出生地 =
+ * css/stand-tokens.css，本文件不定义任何 --set-* 令牌——设置页机检 R4）。
+ * 按钮族：成组动作钮走 .ds-btn-row（design-system.css），单钮走 .cfg-btn/.set-btn；
+ * 本文件零新按钮族、零字面量色值（一律 var(--ds-*) / 既有语义令牌）。
+ */
+
+/* 引擎行右侧的状态读数（默认/备用 + 连通读数）：一个节点一句话，颜色分语义。 */
+.recording-status { white-space: nowrap; }
+/* 读数位优先完整（短而语义强），长引擎名先让步：共享行族的 .set-nav-val 是
+ * flex:0 1 auto ⇒ 手机层窄屏上两侧一起被截成「默认 · …」。这里只给本节列表
+ * 的读数位加一道上限：不缩，最多占 58%，超了才省略。 */
+#recording-list .set-nav-val { flex: 0 0 auto; max-width: 58%; }
+.recording-status--ok { color: var(--status-success-icon); }
+.recording-status--err { color: var(--color-danger); }
+.recording-status--warn { color: var(--ds-warn-icon); }
+.recording-status--muted { color: var(--ds-text-muted); }
+
+/* 就地警示（凭据缺失怎么配 / 读配置失败）：与 .set-row-hint 同字号，只换墨色。 */
+.recording-warn { color: var(--ds-warn-icon); }
+
+/* 编辑面：同一张卡里的原地表单（电脑端与手机层同一份 DOM）。
+ * 横向内距：折叠体里放的是表单（不是 .set-row 行族），不补内距会让标签/输入框
+ * 与卡缘重合 —— 与 #stt-advance-body 的既有修法同源，取同一个 --set-row-pad-x。 */
+.recording-form {
+  padding: var(--ds-space-2) var(--set-row-pad-x) 0;
+}
+.recording-form-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--ds-space-2); }
+.recording-form-title { font-size: var(--ds-fs-body); font-weight: 600; color: var(--ds-text); }
+
+/* 本地 MOSS 部署提示词块：紧邻协议说明，只在 OpenAI 兼容协议下显示。
+ * 单钮走 .cfg-btn.set-btn 标准族，这里只给纵向排布（不写任何按钮几何）。 */
+.recording-moss-help {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ds-space-1);
+  margin: var(--ds-space-1) 0 var(--ds-space-2);
+}
+.recording-moss-help[hidden] { display: none; }
+.recording-moss-help > .set-row-hint { padding-left: 0; }
+
+/* 成组动作钮（.ds-btn-row 玻璃胶囊组）：本节把它从左对齐、与表单同宽。 */
+.recording-form-actions { align-self: flex-start; margin-top: var(--ds-space-3); }
+/* 删除 = 破坏性语义：只换墨色，几何仍归 .ds-btn-row__item（零描边、零自写尺寸）。 */
+.recording-form-actions .recording-danger { color: var(--color-danger); }
+
+/* 协议 / 用途单选胶囊宿主（.ui-seg-bar 由 uiKit 建，这里只给上下留白）。
+ * 词面恒单行：组件默认按「词面换行而不是撑宽」处理极窄视口，四格协议在 390px 上
+ * 会被压成两行、第二行溢出胶囊底色 ⇒ 本节收成单行省略（词面已按格宽定过）。 */
+#recording-proto, #recording-role { margin: var(--ds-space-2) 0 var(--ds-space-1); }
+#recording-proto .ui-seg-tab, #recording-role .ui-seg-tab {
+  white-space: nowrap;
+  overflow: hidden;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
+/* 手机层四格装不下「OpenAI 兼容」的默认内距 ⇒ 只把本节胶囊的横向内距收一档，
+ * 词面保持完整（不改文案、不动共享组件的默认值）。 */
+body.mobile-layer #recording-proto .ui-seg-tab,
+body.mobile-layer #recording-role .ui-seg-tab {
+  padding-left: var(--ds-space-1);
+  padding-right: var(--ds-space-1);
+}
+
+/* 能力胶囊：四项一组，on = 支持、off = 不支持（面板按能力裁剪的读数面）。 */
+.recording-caps { margin-top: var(--ds-space-3); }
+.recording-caps-head { font-size: var(--ds-fs-meta); color: var(--ds-text-muted); margin-bottom: var(--ds-space-1); }
+.recording-caps-row { display: flex; flex-wrap: wrap; gap: var(--ds-space-1); }
+.recording-cap {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-hair);
+  padding: var(--ds-space-hair) var(--ds-space-2);
+  font-size: var(--ds-fs-meta);
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border-hairline);
+  color: var(--ds-text-muted);
+}
+.recording-cap.is-on {
+  color: rgb(var(--sapphire));
+  border: 1px solid var(--nf-hairline-tint-sapphire);
+  background: rgb(var(--sapphire) / 0.08);
+}
+.recording-cap.is-off { opacity: 0.7; }
+.recording-cap em { font-style: normal; font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
+
+/* 测试连通结果行：成功带耗时与实测能力，失败带原因与该怎么办。 */
+.recording-test { margin-top: var(--ds-space-2); font-size: var(--ds-fs-meta); color: var(--ds-text-muted); }
+.recording-test:empty { display: none; }
+.recording-test.is-ok { color: var(--status-success-icon); }
+.recording-test.is-err { color: var(--color-danger); }
+
+/* 手机层：能力胶囊可换行，动作钮组随表单铺满。 */
+body.mobile-layer .recording-cap { max-width: 100%; }
+body.mobile-layer .recording-form-actions { align-self: stretch; }

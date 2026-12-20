@@ -239,14 +239,6 @@ const state = {
   // Per-session streaming text buffer: sessionId -> accumulated text
   sessionTexts: {},
 
-  // Per-session identity of the in-flight text buffer (report-filter-gap 追加批
-  // 2026-11-22）：sessionId -> boolean，取自**服务端帧戳** `isRoot`（AgentActor
-  // stampSourceIdentity 逐帧落戳）。只在 textDelta 写入、且与 sessionTexts 同帧
-  // 同写 ⇒ 读取端只在 sessionTexts 存在时读它，陈旧值不可达。缺戳帧 ⇒ false（不猜）。
-  sessionTextIdentity: {},
-
-  // Per-session ask streaming buffer: sessionId -> { question, answer, model }
-  sessionAskBuffers: {},
 
   // Per-session turn start time: sessionId -> timestamp (ms)
   turnStartTimes: {},
@@ -263,7 +255,7 @@ const state = {
   phaseStartAt: {},
 
   // resend-dedup 批（修复批 #569）：每会话最近一次**真人派发**的 clientMessageId。
-  // 写点 = input.js 的真人派发点（send() 普通/ask/skill 三支 + drainMessageQueue）。
+  // 写点 = input.js 的真人派发点（send() 普通/skill 两支 + drainMessageQueue）。
   // 读点 = chat.js resendLastInput（重试/重发腿）——同一条逻辑消息的任何重发都
   // 复用**同一个** id：服务端按 id 去重（recentMessageIds 命中 ⇒ 丢弃 + 回执），
   // 已送达的重发因此天然无害；真未送达时服务端没见过该 id ⇒ 正常受理。断线重连
@@ -357,7 +349,6 @@ const state = {
 
   // Per-session background tasks: sessionId -> [{ taskId, description, status }]
   sessionBgTasks: {},
-  bgTaskCountBySession: {},
 
   // Per-session background sub-agents: sessionId -> { [agentId]: { name, task, currentTool, done } }
   // Global (not per-view) so agentDone events are processed even when the
@@ -412,7 +403,10 @@ const state = {
   defaultModelRef: '',
   sessionSafetyOverrides: {},
   botSafetyDefaults: {},
-  defaultSafetyMode: 'confirm-edits',
+  // 服务器权威（configData / modelOptions / sessionList）到达前 = 空串「未知」。
+  // 不得预填 'confirm-edits'：那会在后端实际是 auto-all 时显示「逐次确认」——
+  // 正是 #5151「显示逐条确认但实际全部放行」的显示面伪装。
+  defaultSafetyMode: '',
   updateBypassToggle: null,
   updateSafetyToggle: null,
 
@@ -475,6 +469,18 @@ onDeviceSwitch(() => {
   state.sessions = [];
   state.folders = [];
   state.agentsData = [];
+  // #5156 切控制台残留：除会话清单外，设备作用的运行态缓存同样必须清零——
+  // 旧控制台的流式文本、工具卡、忙态、会话元信息与待恢复缓冲不得带进新作用域。
+  state.initialSessionListReceived = false;
+  state.busySessionIds = new Set();
+  state.sessionAgentMap = {};
+  state.sessionTexts = {};
+  state.sessionThinkingBuffers = {};
+  state.pendingRestore = {};
+  state.sessionToolCards = {};
+  state.sessionModelSelections = {};
+  state.sessionThinkingSelections = {};
+  state.deviceFrameDropped = 0;
   state.rootDisplayName = null;
   state.rootAgentFileName = null;
   state.rootAgentFileNamed = null;
@@ -493,19 +499,25 @@ onDeviceSwitch(() => {
  * 跨面 UI 桥接槽（由各面模块在初始化时注入，避免静态循环依赖）。
  * @type {{
  *   isInsideAskDock?: (target: EventTarget|null, includeFabs?: boolean) => boolean,
+ *   hasVisibleAskFab?: () => boolean,
  *   measureAskPanelChromeHeight?: (panel: HTMLElement) => number,
+ *   openAskWithSelection?: (selText?: string) => Promise<boolean>,
  *   getMobileDockRect?: () => DOMRect|null,
  *   focusMobileChatDock?: () => void,
  *   setMobileChromeTaskHidden?: (hidden: boolean) => void,
- *   openAskWithSelection?: (selText?: string) => Promise<boolean>,
- *   getBotForSession?: (sid: string) => any,
- *   getBotDisplayNameForSession?: (s: any) => string,
+ *   isMobileChatActive?: () => boolean,
+ *   popMobilePage?: () => void,
+ *   openMobileMePage?: () => void,
+ *   getBotForSession?: (sid: string) => { id?: string, name?: string, sessionId?: string } | null,
+ *   getBotById?: (botId: string) => { id?: string, name?: string, sessionId?: string } | null,
+ *   getBotBySessionId?: (sid: string, botId?: string) => any,
+ *   getBotDisplayNameForSession?: (session: any) => string,
  *   getActiveSessionBotScope?: () => {isResidentBot: boolean, botId: string|null, projectIds: string[]|null},
+ *   getCachedBots?: () => any[],
+ *   ensureBotsLoaded?: () => any,
+ *   syncUpdatedBotCache?: (bot: any) => any,
  *   renderBotAvatarNode?: (botOrAvatar: any, size?: number) => HTMLElement | SVGSVGElement,
  *   openBotProfileModal?: (bot: any) => void,
- *   isMobileChatActive?: () => boolean,
- *   openMobileMePage?: () => void,
- *   popMobilePage?: () => void,
  * }}
  */
 export const uiBridge = {};

@@ -12,7 +12,7 @@ import nebflow.agent.*
 import nebflow.core.*
 import nebflow.core.entity.EntityLoader
 import nebflow.core.mcp.McpManager
-import nebflow.core.project.{CancelSource as ChainCancelSource, *}
+import nebflow.core.project.*
 import nebflow.core.schedule.FreezeSchedule.given
 import nebflow.core.skill.SkillService
 import nebflow.core.tools.*
@@ -69,7 +69,7 @@ class WebSocketRoutes(
   sttService: Option[SttService] = None,
   /**
    * C2-6: the `/api/nf-file` ticket store, created (TTL from
-   * `nebflow.json`) and injected by GatewayMain. The default keeps every
+   * `stand.json`) and injected by GatewayMain. The default keeps every
    * existing construction site (specs, tooling) compiling.
    */
   nfTicketStore: NfTicketStore = NfTicketStore.unsafeDefault(),
@@ -97,15 +97,28 @@ class WebSocketRoutes(
    */
   takeover: ConsoleTakeover = ConsoleTakeover.disabled,
   browserTakeoverQueryFixture: Option[BrowserTakeoverQueryFixture.Dependencies] = None,
-  cuWindowSource: nebflow.core.desktop.CuWindowSource = nebflow.core.desktop.LiveCuWindowSource
+  cuWindowSource: nebflow.core.desktop.CuWindowSource = nebflow.core.desktop.LiveCuWindowSource,
+  /**
+   * 群聊 Bot 批4 项2（定案 2，GBP-SCN-022）：「提前送回」入口缝 —— WS 帧
+   * `groupAskEarlySend` 委托该回调（生产 = 群 Ask 桥 `earlySend`）；缺省空操作
+   * （既有测试构造点零改动）。
+   */
+  groupAskEarlySend: (String, String) => IO[Unit] = (_, _) => IO.unit
 ):
-  private val logger = NebflowLogger.forName("nebflow.ws")
+  private val logger = NebflowLogger.forName("stand.ws")
   private val attachmentOwnerStore = OwnerStore.forDataRoot(PathUtil.dataRoot.toNIO)
 
   val browserTakeoverTickets =
     new nebflow.core.browser.BrowserTakeoverTickets(() => System.currentTimeMillis(), 120000L)
 
   private val cuWatchHub = new nebflow.core.desktop.CuWatchHub(() => cuWindowSource.openCaptureSession())
+  // cu-align-1（2026-12-14）：写类执行 → 观测泵 ACTIVE 提升的单点装配（DesktopWriteTools
+  // 经 CuWatchSignal.poke 调进来；缺省 no-op，装配即生效）。
+  nebflow.core.desktop.CuWatchSignal.handler = () => cuWatchHub.pokeAllActive()
+  // bot / temp 现场可视批（2026-12-15 · D3）：引擎侧 CU target 自动登记的 ownerKey 锚读缝
+  // ——与 WS liveSessions / cuSelectTarget / cuWatchTicket 三处门同一条 ownerKey 公式
+  // （LiveSessions.ownerKey；core 不得反向依赖 gateway，故在此装配）。
+  nebflow.core.livesession.LiveSessions.localAnchorSub = () => OwnerIdentity.localAnchor.map(_.map(_.sub))
 
   private val cuWatchTickets =
     new nebflow.core.browser.BrowserTakeoverTickets(() => System.currentTimeMillis(), 120000L)
@@ -126,6 +139,23 @@ class WebSocketRoutes(
    * 走新配置，无需重启。构造参数保留为初始值（GatewayMain 启动时装载）。
    */
   private val sttServiceRef: Ref[IO, Option[SttService]] = Ref.unsafe(sttService)
+
+  // 账号云同步拉取 stt-config.json 后的热更装配：与 setSttConfig 写后重建同一条腿
+  // （SttService.create → sttServiceRef.set → broadcastServerConfig），设备 B 无需
+  // 重启/手配即生效。按数据根登记；失败只记类名，不打印配置/凭据内容。
+  SpeechConfigReload.registerStt(
+    PathUtil.dataRoot,
+    () =>
+      import cats.effect.unsafe.implicits.global
+      SttService
+        .create()
+        .attempt
+        .flatMap {
+          case Right(svc) => sttServiceRef.set(svc) *> broadcastServerConfig
+          case Left(e) => logger.warn(s"STT config hot reload failed: ${e.getClass.getSimpleName}")
+        }
+        .unsafeRunSync()
+  )
   private val rootSystem = sharedResources.actorSystem
 
   /** Map of sessionId -> root AgentActor ref. Concurrent-safe via Ref. */
@@ -155,7 +185,7 @@ class WebSocketRoutes(
         case None =>
           IO.raiseError(new RuntimeException(s"ask session $sessionId: ask services unavailable"))
     else if nebflow.agent.BotIdentityResolver.isTempSessionMeta(metaOpt) then
-      sharedResources.agentLibrary.get(RootAgentIdentity.Name).flatMap {
+      sharedResources.agentLibrary.get(MainBotIdentity.Name).flatMap {
         case Some(d) =>
           IO.pure(
             d.copy(
@@ -178,13 +208,13 @@ class WebSocketRoutes(
             case None => rootFallback(agentName)
           }
         case None =>
-          sharedResources.agentLibrary.get(RootAgentIdentity.Name).flatMap {
+          sharedResources.agentLibrary.get(MainBotIdentity.Name).flatMap {
             case Some(d) => IO.pure(d)
             case None => IO.raiseError(new RuntimeException("No default agent available"))
           }
 
   private def rootFallback(agentName: String): IO[AgentDef] =
-    sharedResources.agentLibrary.get(RootAgentIdentity.Name).flatMap {
+    sharedResources.agentLibrary.get(MainBotIdentity.Name).flatMap {
       case Some(d) => IO.pure(d)
       case None => IO.raiseError(new RuntimeException(s"Agent not found: $agentName, and no default agent"))
     }
@@ -242,7 +272,9 @@ class WebSocketRoutes(
    * root 会话 boot 续跑（GatewayMain 装配点调用）。返回已续跑的会话 id（boot 汇总读数；
    * 第二次调用恒 Nil）。失败只 WARN 不抛——续跑腿绝不阻塞 boot（delegate sweep 同款纪律）。
    */
-  def bootResumeInterruptedRootSessions(): IO[List[String]] =
+  def bootResumeInterruptedRootSessions(
+    waitingSubagentCalls: Map[String, Set[String]] = Map.empty
+  ): IO[List[String]] =
     rootResumeDone
       .modify:
         case false => (true, true)
@@ -250,9 +282,35 @@ class WebSocketRoutes(
       .flatMap:
         case false => IO.pure(Nil)
         case true =>
-          RootSessionRevival
-            .resumeAll(RootSessionRevival.Deps(sessionStore, ensureRootAgent))
-            .attempt
+          // B3：热重启后继 boot（SuccessorContext 在场）才扫「干净工具边界尾部」（B2 park
+          // 让出的盘上形态）；普通冷启动只扫悬挂尾部——不得把用户手动 Interrupt 停掉的
+          // 边界会话自动续回去。
+          val hotRestartSuccessor = nebflow.core.hotrestart.SuccessorContext.get.isDefined
+          // B4 缺口③ + 裁定①：在重启通报腿 consume 之前**只读窥视**上一实例留下的
+          // 停机标记（parked/unparked 名单）与在途后台任务快照（被截断任务终态告知）。
+          // 后继 boot 的 parked 名单缺失/为空 ⇒ 干净边界尾一律按「不属名单」带截断行
+          // （宁可如实告知截断，不静默当 parked）。
+          (for
+            markerOpt <- nebflow.core.RestartNotice
+              .peekShutdownMarker(nebflow.shared.PathUtil.dataRoot)
+              .attempt
+              .map(_.toOption.flatten)
+            bgSnapshot <- nebflow.core.RestartNotice
+              .peekBgTasksInFlight(nebflow.shared.PathUtil.dataRoot, System.currentTimeMillis())
+              .attempt
+              .map(_.getOrElse(Nil))
+            parkedSessions =
+              if hotRestartSuccessor then Some(markerOpt.map(_.parked.toSet).getOrElse(Set.empty[String]))
+              else None
+            deps = RootSessionRevival.Deps(
+              sessionStore,
+              ensureRootAgent,
+              waitingSubagentCalls,
+              parkedSessions,
+              bgSnapshot
+            )
+            resumed <- RootSessionRevival.resumeAll(deps, includeBoundaryTail = hotRestartSuccessor)
+          yield resumed).attempt
             .flatMap:
               case Right(resumed) => logger.info(RootSessionRevival.summary(resumed)).as(resumed)
               case Left(e) =>
@@ -294,8 +352,8 @@ class WebSocketRoutes(
       // Resolve folder-level projectRoot and inherited rules
       folderId = metaOpt.flatMap(_.folderId)
       resolvedProjectRoot <- sharedResources.sessionStore.resolveProjectRoot(folderId)
-      agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
-      // Compute effective projectRoot: folder setting → unified ~/.nebflow/projects
+      agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
+      // Compute effective projectRoot: folder setting → unified ~/.stand/projects
       effectiveProjectRoot <- resolvedProjectRoot match
         case Some(pr) => IO.pure(Some(pr))
         case None =>
@@ -303,10 +361,30 @@ class WebSocketRoutes(
           IO.blocking {
             if !os.exists(projectsDir) then os.makeDir.all(projectsDir)
           }.as(Some(projectsDir.toString))
-      // Ask uses the same initial-directory selection as other WebSocket sessions.
-      sessionCwd = Option.empty[String]
+      // ── ask 会话的初始目录（`#4670` P6 拍板补修，2026-12-13 作者放行「同意顺手补修」）──
+      // 此前恒 `None` ⇒ 只读 Bash 执行器回落到**进程 cwd**（数据根/启动目录）：既不是
+      // 「工作区根」的读面口径（`AskSessions.sessionCwd` 的 2026-11-23 裁定），也让
+      // `grep -rn … .` 这类查询在 Windows 上撞到不可读目录而如实报 `grep exited 2`。
+      // 这里把 `AskSessions.sessionCwd`（绑定文件 → 工作区根，缺省回落文件父目录）接进 spawn；
+      // 非 ask 会话保持原行为（`None`，由各自的 cwd 语义决定）。ask 服务未装配/绑定缺失 ⇒
+      // `None`（fail-narrow：沿用旧行为，不因 ask 面故障挡住会话创建）。
+      sessionCwd <-
+        if !nebflow.core.ask.AskSessions.isAskSession(sessionId) then IO.pure(Option.empty[String])
+        else
+          nebflow.core.ask.AskGatewayServices.instance match
+            case None => IO.pure(Option.empty[String])
+            case Some(svc) =>
+              nebflow.core.ask.AskSessions
+                .sessionCwd(sessionId, Some(svc.registry), effectiveProjectRoot)
+                .attempt
+                .map {
+                  case Right(cwdOpt) => cwdOpt
+                  case Left(e) =>
+                    logger.warn(s"ask session $sessionId cwd resolution failed (kept None): ${e.getMessage}")
+                    None
+                }
       // 2026-09-13（permshield S1）权限档位 = **应用级持久值**：agent 参数取唯一有效
-      // 档位（`SharedResources.effectiveSafetyMode` ⇒ `nebflow.json` 的
+      // 档位（`SharedResources.effectiveSafetyMode` ⇒ `stand.json` 的
       // `safety.defaultMode`）。这里既不消费 `SessionMeta.safetyMode`（盘上遗留值，
       // 非权威），也没有"本会话覆盖"可保留——档位对**所有**会话一致（作者 09-13
       // 「落全局持久，重启后仍生效」）。
@@ -341,14 +419,14 @@ class WebSocketRoutes(
           safetyMode = nebflow.core.SafetyMode.toString(effectiveMode),
           gitBranch = metaOpt.flatMap(_.gitBranch),
           rootSessionId = sessionId,
-          // Nebula 会话沙箱启用（2026-09-05 作者裁定 13:09）：写根=~/.nebflow
+          // Nebula 会话沙箱启用（2026-09-05 作者裁定 13:09）：写根=~/.stand
           // 数据根（root 特判在 AgentCore，按 SandboxPolicy.isNebulaRootSession
           // 取 PathUtil.dataRoot）。判定基准=WS 根会话 ∧ agent==Nebula——此处
           // 是 depth=0 全仓唯一 spawn 点，agentDef.name 是 agent 身份权威
           // （metaOpt.agentName 是可缺省的会话元数据）。其余 WS 根会话
           // （standalone 非 Nebula 聊天 / team Manager / flow 入口）保持
           // sandboxEnabled=false 现状零变化；沙箱 root 推导仍归 AgentCore。
-          sandboxEnabled = agentDef.name == RootAgentIdentity.Name,
+          sandboxEnabled = agentDef.name == MainBotIdentity.Name,
           // ctxthresh 批：会话级压缩阈值比例覆盖（仅本 root spawn 注入，见上方注释）。
           compactThresholdRatio = compactThresholdRatio,
           actorName = s"agent-$sessionId",
@@ -371,7 +449,7 @@ class WebSocketRoutes(
         .onSessionStart(hookCtx)
         .handleErrorWith { e =>
           nebflow.shared.NebflowLogger
-            .forName("nebflow.hooks")
+            .forName("stand.hooks")
             .warn(s"SessionStart hook failed: ${e.getMessage}")
             .as(nebflow.core.hooks.HookResult.allow)
         }
@@ -569,42 +647,73 @@ class WebSocketRoutes(
     }
 
   /**
-   * 递进式放行链 (2026-08-30)：把确认卡上选定的升级档**落为全局持久档位**。
+   * 递进式放行链 (2026-08-30)：把确认卡上选定的升级档落为**该会话的持久覆盖**
+   * （`SessionMeta.safetyModeOverride` / Ask registry，3 层继承的会话层）。
    *
-   * permshield S1（2026-09-13，作者重裁「保留递进链路…落全局持久，跟盾牌走同一条
-   * 路，重启后仍生效」）：递进链**保留**，但写入目标由"本会话内存覆盖"改为
-   * `nebflow.json` 的 `safety.defaultMode` —— 与 WS 盾牌 / REST
-   * `PUT /api/safety/mode` 共用同一个持久函数（`ConfigService.setSafetyDefaultMode`
-   * 内 `writeLocked` 串行），因此升级立即对所有会话生效且**重启后仍生效**。
+   * ba6f1bebb（2026-12-11）起档位恢复 3 层模型（会话覆盖 → Bot 默认 → 全局默认），
+   * 确认卡属于**发起该卡的那个会话**，升级也只应改写该会话的覆盖 —— 不再改写
+   * `safety.defaultMode`（改前注释里的「落全局持久」是 permshield S1 时代的口径，
+   * 且与前端文案/乐观态不一致，正是 #5151「显示与实际不符」的一处来源：卡片选了
+   * 升级后前端误以为全局档位变了）。前端对应改法：只更新本会话 state + 文案写明
+   * 「仅当前会话生效」。
    *
-   * 顺序契约：落盘（权威源）→ 广播 `configUpdated`。判定侧每次热读该键，故下一次
-   * 工具判定即看到新档位；无需（也没有）向 agent 发状态通知。
+   * 顺序契约：先落盘（SessionStore / Ask registry）→ 写内存 overrides → 广播
+   * `sessionSafetyModeSet`（所有连接同步该会话的新档位）。
    */
-  private def applyPermissionUpgrade(sessionId: String, mode: nebflow.core.SafetyMode): IO[Unit] =
-    val modeStr = nebflow.core.SafetyMode.toString(mode)
+  private def applyPermissionUpgrade(
+    sessionId: String,
+    modeOpt: Option[nebflow.core.SafetyMode]
+  ): IO[Unit] =
     val persistAsk =
       if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
         nebflow.core.ask.AskGatewayServices.instance
-          .map(_.registry.updateSessionSafetyMode(sessionId, Some(mode)))
+          .map(_.registry.updateSessionSafetyMode(sessionId, modeOpt))
           .getOrElse(IO.unit)
       else IO.unit
-    for
-      _ <- sessionStore.updateSessionSafetyMode(sessionId, Some(mode))
-      _ <- persistAsk
-      _ <- sharedResources.sessionSafetyOverrides.update(_ + (sessionId -> mode))
-      _ <- wsHub.broadcast(
-        io.circe.Json.obj(
-          "type" -> "sessionSafetyModeSet".asJson,
-          "sessionId" -> sessionId.asJson,
-          "safetyMode" -> modeStr.asJson,
-          "safetyModeOverride" -> modeStr.asJson,
-          "source" -> "override".asJson
-        )
-      )
-      _ <- logger.info(
-        s"Permission upgrade (session $sessionId): session safety mode → $modeStr (persisted per-session)"
-      )
-    yield ()
+    modeOpt match
+      case Some(mode) =>
+        val modeStr = nebflow.core.SafetyMode.toString(mode)
+        for
+          _ <- sessionStore.updateSessionSafetyMode(sessionId, Some(mode))
+          _ <- persistAsk
+          _ <- sharedResources.sessionSafetyOverrides.update(_ + (sessionId -> mode))
+          _ <- wsHub.broadcast(
+            io.circe.Json.obj(
+              "type" -> "sessionSafetyModeSet".asJson,
+              "sessionId" -> sessionId.asJson,
+              "safetyMode" -> modeStr.asJson,
+              "safetyModeOverride" -> modeStr.asJson,
+              "source" -> "override".asJson
+            )
+          )
+          _ <- logger.info(
+            s"Permission upgrade (session $sessionId): session safety mode → $modeStr (persisted per-session)"
+          )
+        yield ()
+      case None =>
+        // #5151：清除会话覆盖（回退 Bot 默认 / 全局）也走同一广播路径 —— 改前清
+        // 除分支只回请求连接，其余窗口/设备仍显示旧覆盖档。
+        for
+          _ <- sessionStore.updateSessionSafetyMode(sessionId, None)
+          _ <- persistAsk
+          _ <- sharedResources.sessionSafetyOverrides.update(_ - sessionId)
+          effective <- sharedResources.effectiveSafetyModeFor(Some(sessionId))
+          botOpt <- nebflow.agent.BotIdentityResolver.resolveForSession(Some(sessionId), sessionStore)
+          botDefault = botOpt.flatMap(_.safetyMode.flatMap(nebflow.core.SafetyMode.fromWire))
+          source = if botDefault.isDefined then "bot" else "follow"
+          _ <- wsHub.broadcast(
+            io.circe.Json.obj(
+              "type" -> "sessionSafetyModeSet".asJson,
+              "sessionId" -> sessionId.asJson,
+              "safetyMode" -> nebflow.core.SafetyMode.toString(effective).asJson,
+              "safetyModeOverride" -> io.circe.Json.Null,
+              "source" -> source.asJson
+            )
+          )
+          _ <- logger.info(
+            s"Session safety override cleared (session $sessionId): effective ${nebflow.core.SafetyMode.toString(effective)} ($source)"
+          )
+        yield ()
 
   /**
    * 全局档位的**单一持久写入口**（permshield S1）：WS 盾牌 `setSafetyMode` /
@@ -639,7 +748,15 @@ class WebSocketRoutes(
           case Some(ref) =>
             (
               agents - sessionId,
-              ref ! AgentCommand.Stop(s"session $sessionId deleted")
+              ref ! AgentCommand.Stop(
+                s"session $sessionId deleted",
+                nebflow.shared.killgate.KillPermit.humanCommand(
+                  s"ws:deleteSession:$sessionId",
+                  sessionId,
+                  nebflow.shared.killgate.KillPermit.Action.CancelSession,
+                  s"session $sessionId deleted by the user (WS deleteSession)"
+                )
+              )
             )
           case None => (agents, IO.unit)
       }.flatten
@@ -821,13 +938,13 @@ class WebSocketRoutes(
    */
   private def isRootIdentitySession(sessionId: String): IO[Boolean] =
     sessionStore.getSessionMeta(sessionId).map {
-      case Some(meta) => meta.agentName.getOrElse(RootAgentIdentity.Name) == RootAgentIdentity.Name
+      case Some(meta) => meta.agentName.getOrElse(MainBotIdentity.Name) == MainBotIdentity.Name
       case None => false
     }
 
   /**
    * ctxthresh 批：**作用域闸**（口径①/③；静态泄漏判据见
-   * `.nebflow/tools/20260915_ctxthresh_leak-check.sh`）——本功能**仅对 Nebula 的
+   * `.stand/tools/20260915_ctxthresh_leak-check.sh`）——本功能**仅对 Nebula 的
    * root 会话开放**。判据 = 下列合取（全部为真才放行）：
    *
    *   ① **身份面**：`isRootIdentitySession`（上）——排除主窗口切过去的 standalone
@@ -847,7 +964,7 @@ class WebSocketRoutes(
    * `_index.json` 落盘 `compactThresholdRatio=0.5`；且原实现只有 kind 闸，主窗口
    * 切到 general agent 会话时点环即写进该会话并持久化（违反作者逐字口径③）。
    * 现改为 fail-closed + Nebula 身份门（返工探针见
-   * `.nebflow/tools/20260915_ctxthresh_scope-recheck.mjs`）。
+   * `.stand/tools/20260915_ctxthresh_scope-recheck.mjs`）。
    */
   private def isRootScopeSession(sessionId: String): IO[Boolean] =
     if sessionId.isEmpty then IO.pure(false)
@@ -1006,18 +1123,63 @@ class WebSocketRoutes(
             val idleMs = System.currentTimeMillis() - rec.lastActivityMs
             logger.info(
               s"SessionKick ($trigger): session $sessionId Processing with no agent-side activity for " +
-                s"${idleMs / 1000}s — force-aborting in-flight LLM transport"
+                s"${idleMs / 1000}s — asking the kill gate for a transport abort"
             ) *>
-              nebflow.llm.LlmInterface
-                .transportAbortFor(sessionId)
-                .flatMap { n =>
-                  logger.info(s"SessionKick ($trigger): aborted $n in-flight LLM request(s) of $sessionId")
-                }
+              // 作者裁定 R1（2026-12-12）：会话踢**不再自己签票**（那是检测器自签，等于
+              // 「系统自己判自己」），改走 `KillGate.request` 的嫌疑面——判官说 pass 就不踢，
+              // 说 act 就由门禁派活；判官不可用按 O-13 出卡（`escalateWhenJudgeAbsent`），
+              // 用户看得到卡面，人在回路。
+              nebflow.core.processor.KillGate
+                .request(
+                  suspect = nebflow.core.processor.KillGate.Suspect(
+                    suspectId = sessionId,
+                    sessionId = sessionId,
+                    kind = rec.kind.toString,
+                    suspicion = nebflow.core.processor.KillGate.Suspicion.Stuck,
+                    requestedLadder = List(nebflow.shared.killgate.KillPermit.Action.TransportAbort),
+                    evidence = io.circe.JsonObject.fromIterable(
+                      List(
+                        "trigger" -> io.circe.Json.fromString(trigger),
+                        "idleMs" -> io.circe.Json.fromLong(idleMs),
+                        "toolName" -> io.circe.Json.fromString(rec.currentToolName.getOrElse("")),
+                        "status" -> io.circe.Json.fromString(rec.status.toString),
+                        "source" -> io.circe.Json.fromString("session-kick")
+                      )
+                    )
+                  ),
+                  ladder = List(nebflow.shared.killgate.KillPermit.Action.TransportAbort),
+                  port = Some(kickPort(sessionId)),
+                  escalateWhenJudgeAbsent = true
+                )
+                .flatMap(outcome =>
+                  logger.info(
+                    s"SessionKick ($trigger): kill gate outcome for $sessionId = $outcome " +
+                      s"(idle ${idleMs / 1000}s)"
+                  )
+                )
                 .handleErrorWith(e =>
-                  logger.warn(s"SessionKick ($trigger) transport abort failed for $sessionId: ${e.getMessage}")
+                  logger.warn(s"SessionKick ($trigger) kill gate failed for $sessionId: ${e.getMessage}")
                 )
           case _ => IO.unit
       }
+
+  /** SessionKick 的执行端口：门禁授权后**恰好一次** transport abort（动作只此一条腿）。 */
+  private def kickPort(sessionId: String): nebflow.core.processor.KillGate.Port =
+    new nebflow.core.processor.KillGate.Port:
+      def perform(
+        action: nebflow.shared.killgate.KillPermit.Action,
+        suspectId: String,
+        permit: nebflow.shared.killgate.KillPermit.Permit
+      ): IO[Unit] =
+        action match
+          case nebflow.shared.killgate.KillPermit.Action.TransportAbort =>
+            nebflow.core.LlmRuntimePort.transportAbortFor(suspectId, permit.derived()).flatMap { n =>
+              logger.info(s"SessionKick: aborted $n in-flight LLM request(s) of $suspectId")
+            }
+          case other =>
+            logger
+              .info(s"SessionKick: kill-gate approved '$other' for $suspectId — not a kick leg (ignored)")
+              .void
 
   /**
    * **口径如实（wd-fix 批 2026-09-12 实读订正）**：本函数**不调用**
@@ -1179,7 +1341,7 @@ class WebSocketRoutes(
    */
   def installHandoffToBotFace(): Unit =
     nebflow.core.HandoffToBotPort.install { req =>
-      val (rendered, metadata) = nebflow.core.tools.HandoffToBotTool.renderHandoffEnvelope(req)
+      val (rendered, metadata) = nebflow.core.tools.BotHandoff.renderHandoffEnvelope(req)
       handleBridgeAgentCommand(
         req.targetSessionId,
         AgentCommand.ExternalEvent("handoff", "inject", rendered, metadata, None)
@@ -1217,9 +1379,14 @@ class WebSocketRoutes(
       nfPathPolicy,
       sessions,
       objects = nfObjStore
+    ) <+> NfFileRoutes.nfObjPosterRoutes(
+      tokenRef,
+      nfObjStore,
+      sessions,
+      nfPathPolicy
     ) <+> NfFileRoutes.nfCacheMetricsRoutes <+> new LocalPrivateCacheRoutes().routes <+> ExternalOpenRoutes
       .externalOpenRoutes(tokenRef, sessions, nfPathPolicy) <+> NfOfficeRoutes
-      .officeRoutes(nfTicketStore, nfPathPolicy) <+> NfFileRoutes.nfReachRoutes <+> HttpRoutes
+      .officeRoutes(nfTicketStore, tokenRef, sessions, nfPathPolicy) <+> NfFileRoutes.nfReachRoutes <+> HttpRoutes
       .of[IO] {
         case req @ GET -> Root / "ws" / "browser-takeover" =>
           (
@@ -1297,6 +1464,11 @@ class WebSocketRoutes(
                                 binding match
                                   case None => send(Json.obj("type" -> "status".asJson, "error" -> "接管票无效或已过期".asJson))
                                   case Some(b) =>
+                                    // 归属自愈（bu-owner-restore-20261213）：引擎重启后进程内
+                                    // 登记为空，先按 sessions/<name>.json 的持久化 owner 复原，
+                                    // 再走 beginDirect/admit——闸判据与错误文案都不动。
+                                    nebflow.core.browser.BrowserSessions
+                                      .restoreOwnershipFromRecord(b.session)
                                     val admitAndTimedOutIO: IO[Either[String, Boolean]] =
                                       if !b.askHost then
                                         IO(
@@ -1318,7 +1490,14 @@ class WebSocketRoutes(
                                         }
                                     admitAndTimedOutIO.flatMap {
                                       case Left(error) =>
-                                        send(Json.obj("type" -> "status".asJson, "error" -> error.asJson))
+                                        // 加性 code：前端按码分档（unowned ⇒「引擎刚重启过，需重开一次」）。
+                                        send(
+                                          Json.obj(
+                                            "type" -> "status".asJson,
+                                            "error" -> error.asJson,
+                                            "code" -> WebSocketRoutes.takeoverFailureCode(error).asJson
+                                          )
+                                        )
                                       case Right(_) if browserTakeoverTickets.consume(ticket, _ => true).isEmpty =>
                                         IO(
                                           nebflow.core.browser.BrowserSessions.takeoverRegistry.finish(b.request)
@@ -1707,7 +1886,7 @@ class WebSocketRoutes(
               !BrowserTakeoverAuth.validRequestOrigin(req)
             then Forbidden("CU 观察未授权")
             else
-              val ownerKey = anchor.map(_.sub).orElse(subject).getOrElse("local")
+              val ownerKey = nebflow.core.livesession.LiveSessions.ownerKey(anchor.map(_.sub), subject)
               for
                 outbound <- Queue.bounded[IO, WebSocketFrame](16)
                 started <- Ref.of[IO, Boolean](false)
@@ -1965,6 +2144,11 @@ class WebSocketRoutes(
                       )
                   case None => (
                     for
+                      // 设备切换作用域诊断（2026-12-13 设备切换稳定性批）：只在本连接显式
+                      // 带了作用域参数且本机身份不满足它时告警——正常拓扑下中继应把这个
+                      // 升级路由到目标设备；落到本引擎 = 中继没按作用域路由，前端只能靠
+                      // 帧来源守卫兜底。零参数/一致 ⇒ 零日志（不刷屏）。
+                      _ <- logDeviceScopeUpgrade(req, cred)
                       // R-960（僵尸会话回收批 · #954 presence 同款平移）：共享装配核
                       // [[WsZombieGuard]]——入站活跃钟 + 10s 判死拍 + deadSig 双侧直达。
                       // console 口径（[[WsZombieGuard.ConsoleLiveness]]）：deadAfter=90s
@@ -2283,65 +2467,90 @@ class WebSocketRoutes(
                                         Json.obj(
                                           "type" -> "liveSessionsResult".asJson,
                                           "sessions" -> Json.arr(),
+                                          "liveView" -> nebflow.core.livesession.LiveViewProjection.empty.asJson,
                                           "error" -> "未授权".asJson
                                         )
                                       )
                                     else
-                                      IO.blocking {
-                                        val ownerKey =
-                                          anchor.map(_.sub).orElse(sessionIdentity.map(_.accountSub)).getOrElse("local")
-                                        val activeSids = filterAgentSid match
-                                          case Some(sid) => List(sid)
-                                          case None =>
-                                            nebflow.core.browser.BrowserSessions.takeoverRegistry.activeOwners()
-                                        activeSids.foreach { sid =>
-                                          val agentName = nebflow.core.delegate.DelegateRegistry
-                                            .find(sid)
-                                            .flatMap(_.name)
-                                            .map(_.trim)
-                                            .filter(_.nonEmpty)
-                                          val liveSessions =
-                                            nebflow.core.browser.BrowserSessions.watchableSessionsOf(sid)
-                                          liveSessions.foreach { bSession =>
-                                            val targets = nebflow.core.browser.BrowserSessions.livePageTargets(bSession)
-                                            targets.foreach { t =>
-                                              val pending =
-                                                nebflow.core.tools.AskHostLedger.pendingTakeoverId(bSession, Some(t.id))
-                                              nebflow.core.livesession.LiveSessions.registry.registerTarget(
-                                                owner = ownerKey,
-                                                taskSessionId = sid,
-                                                kind = nebflow.core.livesession.LiveKind.Bu,
-                                                deviceId = "local",
-                                                targetKey = s"$bSession:${t.id}",
-                                                agentName = agentName,
-                                                title = t.title,
-                                                redactedUrl = Some(nebflow.core.browser.BrowserPolicy.redactUrl(t.url)),
-                                                pendingAskHostId = pending,
-                                                canObserve = true,
-                                                canTakeover = pending.isDefined
-                                              )
+                                      val ownerKey = nebflow.core.livesession.LiveSessions.ownerKey(
+                                        anchor.map(_.sub),
+                                        sessionIdentity.map(_.accountSub)
+                                      )
+                                      val activeSids = filterAgentSid match
+                                        case Some(sid) => List(sid)
+                                        case None =>
+                                          nebflow.core.browser.BrowserSessions.takeoverRegistry.activeOwners()
+                                      // agentName 补全（bot / temp 现场可视批 2026-12-15 · D2）：
+                                      // delegate 名 → bots 表名 → None（temp 会话的「临时会话」标签由
+                                      // 前端 locale 按会话种类显示，避免行里出现裸 UUID）。
+                                      activeSids
+                                        .traverse(sid =>
+                                          nebflow.core.livesession.LiveSessions
+                                            .agentNameOf(sid)
+                                            .map(name => sid -> name)
+                                        )
+                                        .flatMap { namePairs =>
+                                          val names = namePairs.toMap
+                                          IO.blocking {
+                                            activeSids.foreach { sid =>
+                                              val agentName = names.getOrElse(sid, None)
+                                              val liveSessions =
+                                                nebflow.core.browser.BrowserSessions.watchableSessionsOf(sid)
+                                              liveSessions.foreach { bSession =>
+                                                val targets =
+                                                  nebflow.core.browser.BrowserSessions.livePageTargets(bSession)
+                                                targets.foreach { t =>
+                                                  val pending =
+                                                    nebflow.core.tools.AskHostLedger.pendingTakeoverId(
+                                                      bSession,
+                                                      Some(t.id)
+                                                    )
+                                                  nebflow.core.livesession.LiveSessions.registry.registerTarget(
+                                                    owner = ownerKey,
+                                                    taskSessionId = sid,
+                                                    kind = nebflow.core.livesession.LiveKind.Bu,
+                                                    deviceId = "local",
+                                                    targetKey = s"$bSession:${t.id}",
+                                                    agentName = agentName,
+                                                    title = t.title,
+                                                    redactedUrl =
+                                                      Some(nebflow.core.browser.BrowserPolicy.redactUrl(t.url)),
+                                                    pendingAskHostId = pending,
+                                                    canObserve = true,
+                                                    canTakeover = pending.isDefined,
+                                                    // #5102：轮询登记只刷新身份/标题，不刷活跃钟（活跃只由
+                                                    // 浏览器动词与在途接管请求驱动，否则按钮永不消失）。
+                                                    touchActive = false
+                                                  )
+                                                }
+                                              }
                                             }
+                                            val list = nebflow.core.livesession.LiveSessions.registry.listForOwner(
+                                              ownerKey,
+                                              filterAgentSid.map(Set(_))
+                                            )
+                                            // 「查看」按需出现投影（#5102 · 设计稿 §2.2）：引擎单点给出
+                                            // visible/count/kinds/targets，前端零推导。
+                                            val liveView = nebflow.core.livesession.LiveSessions.registry
+                                              .liveViewForOwner(ownerKey, filterAgentSid.map(Set(_)))
+                                            Json.obj(
+                                              "type" -> "liveSessionsResult".asJson,
+                                              "sessions" -> list.asJson,
+                                              "liveView" -> liveView.asJson,
+                                              "capabilities" -> Json.obj(
+                                                "bu" -> Json.obj("observe" -> true.asJson, "takeover" -> true.asJson),
+                                                "cu" -> Json.obj(
+                                                  "observe" -> cuWindowSource.isWindowsPlatform.asJson,
+                                                  "takeover" -> false.asJson,
+                                                  "platform" -> cuWindowSource.platformName.asJson,
+                                                  "reason" -> (if cuWindowSource.isWindowsPlatform then Json.Null
+                                                               else "当前平台未验证 CU 实时窗口观察，默认不开放".asJson)
+                                                )
+                                              )
+                                            )
                                           }
                                         }
-                                        val list = nebflow.core.livesession.LiveSessions.registry.listForOwner(
-                                          ownerKey,
-                                          filterAgentSid.map(Set(_))
-                                        )
-                                        Json.obj(
-                                          "type" -> "liveSessionsResult".asJson,
-                                          "sessions" -> list.asJson,
-                                          "capabilities" -> Json.obj(
-                                            "bu" -> Json.obj("observe" -> true.asJson, "takeover" -> true.asJson),
-                                            "cu" -> Json.obj(
-                                              "observe" -> cuWindowSource.isWindowsPlatform.asJson,
-                                              "takeover" -> false.asJson,
-                                              "platform" -> cuWindowSource.platformName.asJson,
-                                              "reason" -> (if cuWindowSource.isWindowsPlatform then Json.Null
-                                                           else "当前平台未验证 CU 实时窗口观察，默认不开放".asJson)
-                                            )
-                                          )
-                                        )
-                                      }.flatMap(perConnJsonSend)
+                                        .flatMap(perConnJsonSend)
                                   }
                                 else if parsedJson(text).hcursor
                                     .get[String]("type")
@@ -2479,10 +2688,10 @@ class WebSocketRoutes(
                                         case (Some(hwnd), Some(pid), Some(startMs)) =>
                                           cuWindowSource.probeWindowAlive(hwnd, pid, startMs).flatMap {
                                             case Right(true) =>
-                                              val ownerKey = anchor
-                                                .map(_.sub)
-                                                .orElse(sessionIdentity.map(_.accountSub))
-                                                .getOrElse("local")
+                                              val ownerKey = nebflow.core.livesession.LiveSessions.ownerKey(
+                                                anchor.map(_.sub),
+                                                sessionIdentity.map(_.accountSub)
+                                              )
                                               val targetKey =
                                                 s"hwnd:${java.lang.Long.toHexString(hwnd)}:pid:$pid:start:$startMs"
                                               val agentName = nebflow.core.delegate.DelegateRegistry
@@ -2591,8 +2800,10 @@ class WebSocketRoutes(
                                         )
                                       )
                                     else
-                                      val ownerKey =
-                                        anchor.map(_.sub).orElse(sessionIdentity.map(_.accountSub)).getOrElse("local")
+                                      val ownerKey = nebflow.core.livesession.LiveSessions.ownerKey(
+                                        anchor.map(_.sub),
+                                        sessionIdentity.map(_.accountSub)
+                                      )
                                       (
                                         nebflow.core.livesession.LiveSessions.registry.authorizeObserver(
                                           ownerKey,
@@ -2830,7 +3041,7 @@ class WebSocketRoutes(
                         false
                       )
                       activeMeta <- sessionStore.getActiveMeta
-                      agentName = activeMeta.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+                      agentName = activeMeta.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
                       // ⑦ (2026-08-24) 的「WS connect 即恢复已挂团队」腿已随团队面删除
                       // （团队功能删除批阶段 1），此处**只保留** root agent 的确保
                       // （ensureRootAgent 幂等，冷启 spawn / 热路径原样返回）。
@@ -3023,6 +3234,7 @@ class WebSocketRoutes(
               "style.css",
               "app.js",
               "sw.js", // console-load-perf 批 2026-10-21: 温访问秒开 SW（根 scope 注册要求根路径脚本；no-cache 保证 SW 更新即时可见）
+              "manifest.webmanifest", // 段 0 S0-5（2026-12-19）：PWA 安装清单（index <link rel="manifest"> 同目录相对引用）
               "favicon-32.png",
               "favicon-16.png",
               "favicon.svg",
@@ -3034,10 +3246,19 @@ class WebSocketRoutes(
           if allowed.contains(fileName) then
             StaticFile
               .fromResource(s"web/$fileName", Some(req))
-              // 缓存击穿批 2026-10-25：favicon 族引用自带内容 digest（?v=…，换 logo
-              // 即变）⇒ 版本化请求 immutable 长效；sw.js 等根文件引用不带 v ⇒ 仍
-              // no-cache（SW 更新即时可见语义不动）。
-              .map(_.putHeaders("Cache-Control" -> StaticRoutes.assetCacheControl(req)))
+              // 段 0 S0-5（2026-12-19）：.webmanifest 不在 http4s 的扩展名词表里
+              // （会落 octet-stream / 缺失），显式钉规范媒体类型。
+              .map { resp =>
+                val typed =
+                  if fileName == "manifest.webmanifest" then
+                    resp.withContentType(`Content-Type`(MediaType.unsafeParse("application/manifest+json")))
+                  else resp
+                typed
+                  // 缓存击穿批 2026-10-25：favicon 族引用自带内容 digest（?v=…，换 logo
+                  // 即变）⇒ 版本化请求 immutable 长效；sw.js 等根文件引用不带 v ⇒ 仍
+                  // no-cache（SW 更新即时可见语义不动）。
+                  .putHeaders("Cache-Control" -> StaticRoutes.assetCacheControl(req))
+              }
               .getOrElseF(NotFound())
           else NotFound()
 
@@ -3080,7 +3301,7 @@ class WebSocketRoutes(
           end if
 
         case req @ GET -> _ if req.uri.path.renderString.startsWith("/voice-models/") =>
-          // Serve pre-downloaded voice model files from ~/.nebflow/voice-models/
+          // Serve pre-downloaded voice model files from ~/.stand/voice-models/
           // Allows offline Whisper inference without CDN dependency.
           val segs = req.uri.path.segments.map(_.encoded).toList
           if segs.sizeIs < 2 then NotFound()
@@ -3152,6 +3373,39 @@ class WebSocketRoutes(
   private def sendToolsList(wsSend: io.circe.Json => IO[Unit]): IO[Unit] =
     wsSend(io.circe.Json.obj("type" -> "toolsList".asJson, "tools" -> toolsListJson))
 
+  /**
+   * 设备切换作用域诊断（2026-12-13 设备切换稳定性批，作者报障「切到对端后弹回原设备 +
+   * 消息串台」）。判据与边界：
+   *   · 只在握手**显式带了作用域参数**（`?device=` / `?deviceId=`，`ws.js connect()` 每次
+   *     连接都带本标签页当前作用域）时记账；
+   *   · 本机身份 == 作用域 ⇒ 正常（本引擎就是用户要的设备）⇒ 零日志；
+   *   · 本机身份 != 作用域 ⇒ 这条 WS 想要「另一个设备」的控制台却由本引擎serving
+   *     —— 中继未按作用域路由（前端此时只能靠帧来源守卫丢旧设备帧）⇒ WARN 一条，
+   *     带本机 deviceId 与凭据侧记录的设备，绝不静默吞掉；
+   *   · 本机尚无身份（无 `device.json` / 未登录层）⇒ 无判据，零日志。
+   * 只读、零写盘、零铸造（`readDeviceIdOnly` 同族），与 [[LocalDeviceReport]] 同纪律。
+   */
+  private def logDeviceScopeUpgrade(req: Request[IO], cred: Credential): IO[Unit] =
+    req.params
+      .get("device")
+      .orElse(req.params.get("deviceId"))
+      .map(_.trim)
+      .filter(_.nonEmpty) match
+      case None => IO.unit
+      case Some(target) =>
+        IO.blocking(nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly).flatMap {
+          case Some(own) if own == target => IO.unit
+          case own =>
+            val credDevice = cred match
+              case Credential.ViaSession(record) => record.deviceId.getOrElse("-")
+              case _ => "-"
+            logger.warn(
+              s"[device-scope] ws upgrade scope=$target 未由本机身份满足" +
+                s"(ownDeviceId=${own.getOrElse("-")} credDevice=$credDevice) " +
+                s"——中继未按作用域路由到目标设备；客户端已按帧来源守卫丢弃旧设备帧"
+            )
+        }
+
   private def broadcastServerConfig: IO[Unit] =
     for
       thinkingCfg <- sharedResources.thinkingConfigRef.get
@@ -3197,7 +3451,7 @@ class WebSocketRoutes(
   end broadcastServerConfig
 
   /**
-   * Persist thinking config to nebflow.json — targeted field update.
+   * Persist thinking config to stand.json — targeted field update.
    * 冻结修复（2026-08-27）：不再吞写盘错误——失败必须上浮给调用方回执
    * configUpdateFailed，否则用户看到「已保存」而重启后配置回滚（off 假成功）。
    * 调用方负责 writeLocked 串行化。
@@ -3281,7 +3535,7 @@ class WebSocketRoutes(
   /** Send unified session list by looking up the session's agent name (for agentName field only). */
   private def sendAgentSessionList(wsSend: io.circe.Json => IO[Unit], sessionId: String): IO[Unit] =
     sessionStore.getSessionMeta(sessionId).flatMap { metaOpt =>
-      val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+      val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
       sendAgentSessionListByName(wsSend, agentName)
     }
 
@@ -3308,7 +3562,7 @@ class WebSocketRoutes(
   /** Push memory status for the current session to the frontend. */
   private def sendMemoryStatus(wsSend: io.circe.Json => IO[Unit], sessionId: String): IO[Unit] =
     sessionStore.getSessionMeta(sessionId).flatMap { metaOpt =>
-      val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+      val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
       wsSend(
         io.circe.Json.obj(
           "type" -> "memoryStatus".asJson,
@@ -3486,207 +3740,160 @@ class WebSocketRoutes(
             val msgSessionId = json.hcursor.downField("sessionId").as[String].getOrElse("")
             val chatWidth = json.hcursor.downField("chatWidth").as[Int].getOrElse(0)
 
-            if content.nonEmpty || attachments.nonEmpty then
-              rateLimiter.check("ws").flatMap { allowed =>
-                if !allowed then
-                  logger.warn("Rate limit exceeded") *>
-                    wsSend(
-                      io.circe.Json.obj(
-                        "type" -> "error".asJson,
-                        "message" -> NebflowError.toUserMessage(NebflowError.RateLimited("websocket")).asJson,
-                        "sessionId" -> (if msgSessionId.nonEmpty then msgSessionId.asJson else io.circe.Json.Null)
-                      )
-                    )
-                else
-                  // P1 2026-08-27: user-message handling must survive a client
-                  // disconnect. The receive pipe evalMap cancels in-flight
-                  // handlers when the WebSocket closes (user refresh after
-                  // seeing no response). Attachment resolution (fs walk +
-                  // Spotlight) can take 5-30s, during which a refresh cancels
-                  // the chain *after* the upload file is saved but *before*
-                  // history/dispatch run — the message is then silently lost
-                  // (observed: uploads/<sid>/pasted-text-*.txt written, no
-                  // input_history entry, no LLM turn). Uncancelable guarantees
-                  // the persist+dispatch tail completes; clientMessageId dedup
-                  // in AgentActor makes a client resend idempotent.
-                  IO.uncancelable(_ =>
-                    // Resolve projectRoot for local file search before processing attachments
-                    // device-provenance 批：帧 `device` 键解析（缺席 ⇒ None ⇒ 下方
-                    // 构块/派发逐字节不变；解析面 fail-open，绝不阻塞消息本身）。
-                    // 门户身份透传批（方案 A3）：会话身份同行（owner 等值 ⇒ 已认证
-                    // 级标记）；None（Bearer 轨/CLI/REST headless）⇒ 现状逐字节。
-                    deviceProvenanceOf(json, sessionIdentity).flatMap { deviceResolved =>
-                      (for
-                        metaOpt <- sessionStore.getSessionMeta(msgSessionId)
-                        folderId = metaOpt.flatMap(_.folderId)
-                        projectRoot <- sessionStore.resolveProjectRoot(folderId)
-                      yield (metaOpt, projectRoot)).flatMap { (metaOpt, projectRoot) =>
-                        val blocks = scala.collection.mutable.ListBuffer.empty[ContentBlock]
-                        if content.nonEmpty then blocks += ContentBlock.Text(content)
+            // 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6 裁定 C / GBP-SCN-014）：
+            // typeless 腿（输入框直投 / 附件帧）的只读态引擎闸 —— 群绑定 Bot 会话拒收
+            // **所有者直接输入**（控制台帧，非 injected 程序帧；桥注入 ExternalEvent
+            // 不走本腿）：不落盘、不派发、不发确认卡。引擎反馈 = WARN（composer 只读态
+            // UI 在批 3）。出群/移出清绑后自动恢复（GBP-SCN-016，判据读 bridges+绑定）。
+            val typelessIsUserOrigin = !json.hcursor.downField("injected").as[Boolean].getOrElse(false)
+            groupBotReadonlyBot(msgSessionId, typelessIsUserOrigin).flatMap {
+              case Some(rbot) =>
+                logger.warn(
+                  s"group_bot_readonly_input_refused sessionId=$msgSessionId bot=${rbot.id} " +
+                    s"group=${rbot.group.get.conversationId} leg=typeless chars=${content.length}"
+                )
+              case None =>
+                if content.nonEmpty || attachments.nonEmpty then
+                  rateLimiter.check("ws").flatMap { allowed =>
+                    if !allowed then
+                      logger.warn("Rate limit exceeded") *>
+                        wsSend(
+                          io.circe.Json.obj(
+                            "type" -> "error".asJson,
+                            "message" -> NebflowError.toUserMessage(NebflowError.RateLimited("websocket")).asJson,
+                            "sessionId" -> (if msgSessionId.nonEmpty then msgSessionId.asJson else io.circe.Json.Null)
+                          )
+                        )
+                    else
+                      // P1 2026-08-27: user-message handling must survive a client
+                      // disconnect. The receive pipe evalMap cancels in-flight
+                      // handlers when the WebSocket closes (user refresh after
+                      // seeing no response). Attachment resolution (fs walk +
+                      // Spotlight) can take 5-30s, during which a refresh cancels
+                      // the chain *after* the upload file is saved but *before*
+                      // history/dispatch run — the message is then silently lost
+                      // (observed: uploads/<sid>/pasted-text-*.txt written, no
+                      // input_history entry, no LLM turn). Uncancelable guarantees
+                      // the persist+dispatch tail completes; clientMessageId dedup
+                      // in AgentActor makes a client resend idempotent.
+                      IO.uncancelable(_ =>
+                        // Resolve projectRoot for local file search before processing attachments
+                        // device-provenance 批：帧 `device` 键解析（缺席 ⇒ None ⇒ 下方
+                        // 构块/派发逐字节不变；解析面 fail-open，绝不阻塞消息本身）。
+                        // 门户身份透传批（方案 A3）：会话身份同行（owner 等值 ⇒ 已认证
+                        // 级标记）；None（Bearer 轨/CLI/REST headless）⇒ 现状逐字节。
+                        deviceProvenanceOf(json, sessionIdentity).flatMap { deviceResolved =>
+                          (for
+                            metaOpt <- sessionStore.getSessionMeta(msgSessionId)
+                            folderId = metaOpt.flatMap(_.folderId)
+                            projectRoot <- sessionStore.resolveProjectRoot(folderId)
+                          yield (metaOpt, projectRoot)).flatMap { (metaOpt, projectRoot) =>
+                            val blocks = scala.collection.mutable.ListBuffer.empty[ContentBlock]
+                            if content.nonEmpty then blocks += ContentBlock.Text(content)
 
-                        // Map attachment index → saved/local path (only non-image files get entries)
-                        val savedPaths = scala.collection.mutable.Map.empty[Int, String]
-                        val ownerAccess = handshakeCredential.collect { case Credential.ViaSession(record) =>
-                          OwnerAccess.fromAuthenticatedSession(record, attachmentOwnerStore)
-                        }
-                        // attachment-persistence 批（2026-11-18，P0「已发送的文件过一会失效」）：
-                        // 落盘身份必须与**读取面**（StaticRoutes.uploadsRoutes 的
-                        // `ownsResource("attachment", "<sid>/<file>")`）同一把钥匙。
-                        // 修前两处错：① 准入用 `access.ownsSession(msgSessionId)` 拿**聊天会话
-                        // id**去查 owner 台账的 `session:<id>` 行 —— 那些行按**网关会话 id**
-                        // （GatewaySessionStore.newSessionId()，32B base64url，例
-                        // `1lau2fyJhwUO_C0UMypAVqHwFLKOx7YteP0-uzocQjo`）注册，而 msgSessionId 是
-                        // 会话 UUID（例 `1b3416b2-09df-44a8-b8b3-d15aa75dfa98`），两个 id 空间从不
-                        // 相交 ⇒ 恒 false ⇒ 附件永不落盘；② 落盘登记用 2 参 commit（resourceId
-                        // = 裸文件名），而读取面要的是 `<sid>/<file>` ⇒ 即使落了盘也 403（2 参
-                        // commit 见 AttachmentCommitService.commit(access,key,content)）。
-                        // 现在：准入 = 已认证会话主体（ownerAccess 在场；Bearer/未知主体由
-                        // OwnerStore.createResource 的 fail-closed 拦下），落盘登记一律用
-                        // **URL 形状**的 resourceId —— 读取面的按账号授权因此真正生效。
-                        val attachmentScope: Option[String] = AttachmentScope.segmentOf(msgSessionId)
-                        val uploadRoot = Config.NebflowHome.toNIO.resolve("uploads").resolve(msgSessionId)
-                        val attachmentWrites = attachments.zipWithIndex.traverse_ { case (att, attIdx) =>
-                          val mimeType = att.hcursor.downField("mimeType").as[String].getOrElse("")
-                          val data = att.hcursor.downField("data").as[String].getOrElse("")
-                          val name = att.hcursor.downField("name").as[String].getOrElse("")
-                          val hash = att.hcursor.downField("hash").as[String].getOrElse("")
-                          val fileSize = att.hcursor.downField("size").as[Long].getOrElse(0L)
-                          val uploadPath = att.hcursor
-                            .downField("path")
-                            .as[String]
-                            .orElse(att.hcursor.downField("uploadPath").as[String])
-                            .getOrElse("")
-                            .trim
-                          val resolvedUploadIO: IO[Option[java.nio.file.Path]] =
-                            if uploadPath.nonEmpty && data.isEmpty then
-                              IO.blocking {
-                                val candidate = java.nio.file.Paths.get(uploadPath)
-                                if !java.nio.file.Files.isDirectory(uploadRoot) ||
-                                  java.nio.file.Files.isSymbolicLink(candidate) ||
-                                  !java.nio.file.Files.isRegularFile(candidate)
-                                then None
-                                else
-                                  val realRoot = uploadRoot.toRealPath()
-                                  val realTarget = candidate.toRealPath()
-                                  if realTarget.getParent == realRoot && realTarget.startsWith(realRoot) then
-                                    Some(realTarget)
-                                  else None
-                              }.handleError(_ => None)
-                                .flatMap {
-                                  case Some(realTarget) =>
-                                    (ownerAccess, attachmentScope) match
-                                      case (Some(access), Some(sid)) =>
-                                        access
-                                          .ownsResource("attachment", s"$sid/${realTarget.getFileName.toString}")
-                                          .map {
-                                            case true => Some(realTarget)
-                                            case false => None
-                                          }
-                                      case _ => IO.pure(Some(realTarget))
-                                  case None => IO.pure(None)
-                                }
-                            else IO.pure(None)
-
-                          resolvedUploadIO.flatMap {
-                            case Some(preUploaded) =>
-                              IO.blocking {
-                                savedPaths(attIdx) = preUploaded.toString
-                                if mimeType.startsWith("image/") then
-                                  val size = java.nio.file.Files.size(preUploaded)
-                                  if size > 0 && size <= 20L * 1024 * 1024 then
-                                    val b64 = java.util.Base64.getEncoder
-                                      .encodeToString(java.nio.file.Files.readAllBytes(preUploaded))
-                                    blocks += ContentBlock.Image(b64, mimeType)
-                                  blocks += ContentBlock.Text(s"[用户附加图片: $preUploaded]")
-                                else blocks += ContentBlock.Text(s"[用户附加文件: $preUploaded]")
-                              } *> logger.info(s"Resolved pre-uploaded attachment '$name' at $preUploaded")
-                            case None =>
-                              val warnPreUploadMissing: IO[Unit] =
+                            // Map attachment index → saved/local path (only non-image files get entries)
+                            val savedPaths = scala.collection.mutable.Map.empty[Int, String]
+                            val ownerAccess = handshakeCredential.collect { case Credential.ViaSession(record) =>
+                              OwnerAccess.fromAuthenticatedSession(record, attachmentOwnerStore)
+                            }
+                            // attachment-persistence 批（2026-11-18，P0「已发送的文件过一会失效」）：
+                            // 落盘身份必须与**读取面**（StaticRoutes.uploadsRoutes 的
+                            // `ownsResource("attachment", "<sid>/<file>")`）同一把钥匙。
+                            // 修前两处错：① 准入用 `access.ownsSession(msgSessionId)` 拿**聊天会话
+                            // id**去查 owner 台账的 `session:<id>` 行 —— 那些行按**网关会话 id**
+                            // （GatewaySessionStore.newSessionId()，32B base64url，例
+                            // `1lau2fyJhwUO_C0UMypAVqHwFLKOx7YteP0-uzocQjo`）注册，而 msgSessionId 是
+                            // 会话 UUID（例 `1b3416b2-09df-44a8-b8b3-d15aa75dfa98`），两个 id 空间从不
+                            // 相交 ⇒ 恒 false ⇒ 附件永不落盘；② 落盘登记用 2 参 commit（resourceId
+                            // = 裸文件名），而读取面要的是 `<sid>/<file>` ⇒ 即使落了盘也 403（2 参
+                            // commit 见 AttachmentCommitService.commit(access,key,content)）。
+                            // 现在：准入 = 已认证会话主体（ownerAccess 在场；Bearer/未知主体由
+                            // OwnerStore.createResource 的 fail-closed 拦下），落盘登记一律用
+                            // **URL 形状**的 resourceId —— 读取面的按账号授权因此真正生效。
+                            val attachmentScope: Option[String] = AttachmentScope.segmentOf(msgSessionId)
+                            val uploadRoot = Config.NebflowHome.toNIO.resolve("uploads").resolve(msgSessionId)
+                            val attachmentWrites = attachments.zipWithIndex.traverse_ { case (att, attIdx) =>
+                              val mimeType = att.hcursor.downField("mimeType").as[String].getOrElse("")
+                              val data = att.hcursor.downField("data").as[String].getOrElse("")
+                              val name = att.hcursor.downField("name").as[String].getOrElse("")
+                              val hash = att.hcursor.downField("hash").as[String].getOrElse("")
+                              val fileSize = att.hcursor.downField("size").as[Long].getOrElse(0L)
+                              val uploadPath = att.hcursor
+                                .downField("path")
+                                .as[String]
+                                .orElse(att.hcursor.downField("uploadPath").as[String])
+                                .getOrElse("")
+                                .trim
+                              val resolvedUploadIO: IO[Option[java.nio.file.Path]] =
                                 if uploadPath.nonEmpty && data.isEmpty then
-                                  logger.warn(
-                                    s"Pre-uploaded attachment '$name' could not be resolved (uploadPath='$uploadPath', sid='$msgSessionId')"
-                                  )
-                                else IO.unit
-                              warnPreUploadMissing *> {
-                                if mimeType.startsWith("image/") && data.nonEmpty then
-                                  val ext =
-                                    if mimeType.contains("png") then "png"
-                                    else if mimeType.contains("webp") then "webp"
-                                    else "jpg"
-                                  val stem = name.replaceAll("\\.[a-zA-Z0-9]+$", "").replaceAll("[^A-Za-z0-9._-]", "_")
-                                  val keyResult = ResourceKey.from(s"${System.nanoTime()}_$stem.$ext")
-                                  val decoded = scala.util.Try(java.util.Base64.getDecoder.decode(data)).toOption
-                                  (ownerAccess, attachmentScope, decoded, keyResult.toOption) match
-                                    case (Some(access), Some(sid), Some(bytes), Some(key)) =>
-                                      AttachmentCommitService
-                                        .at(uploadRoot)
-                                        .commit(
-                                          access,
-                                          key,
-                                          s"$sid/${key.value}",
-                                          new java.io.ByteArrayInputStream(bytes)
-                                        )
-                                        .attempt
-                                        // flatMap（不是 map）：分支体必须**产出** IO 而不是被
-                                        // 顺手当成值丢掉。修前用 `.map { … logger.info(…) }`，
-                                        // 分支末表达式是 IO[Unit] ⇒ 整个 map 变成 IO[IO[Unit]]，
-                                        // 内层 IO 永不被执行 ⇒ "Saved image/not persisted" 两条
-                                        // 日志在落盘腿静默消失（本 P0 因此 9 天不可见）。
-                                        .flatMap {
-                                          case Right(path) =>
-                                            IO {
-                                              savedPaths(attIdx) = path.toString
-                                              blocks += ContentBlock.Image(data, mimeType)
-                                              blocks += ContentBlock.Text(s"[用户附加图片: $path]")
-                                            } *> logger.info(s"Saved image '$name' to $path")
-                                          case Left(error) =>
-                                            IO(blocks += ContentBlock.Image(data, mimeType)) *>
-                                              logger.warn(s"Image '$name' was not persisted: ${error.getMessage}")
-                                        }
-                                    case _ =>
-                                      blocks += ContentBlock.Image(data, mimeType)
+                                  IO.blocking {
+                                    val candidate = java.nio.file.Paths.get(uploadPath)
+                                    if !java.nio.file.Files.isDirectory(uploadRoot) ||
+                                      java.nio.file.Files.isSymbolicLink(candidate) ||
+                                      !java.nio.file.Files.isRegularFile(candidate)
+                                    then None
+                                    else
+                                      val realRoot = uploadRoot.toRealPath()
+                                      val realTarget = candidate.toRealPath()
+                                      if realTarget.getParent == realRoot && realTarget.startsWith(realRoot) then
+                                        Some(realTarget)
+                                      else None
+                                  }.handleError(_ => None)
+                                    .flatMap {
+                                      case Some(realTarget) =>
+                                        (ownerAccess, attachmentScope) match
+                                          case (Some(access), Some(sid)) =>
+                                            access
+                                              .ownsResource("attachment", s"$sid/${realTarget.getFileName.toString}")
+                                              .map {
+                                                case true => Some(realTarget)
+                                                case false => None
+                                              }
+                                          case _ => IO.pure(Some(realTarget))
+                                      case None => IO.pure(None)
+                                    }
+                                else IO.pure(None)
+
+                              resolvedUploadIO.flatMap {
+                                case Some(preUploaded) =>
+                                  IO.blocking {
+                                    savedPaths(attIdx) = preUploaded.toString
+                                    var degraded: Option[String] = None
+                                    if mimeType.startsWith("image/") then
+                                      val size = java.nio.file.Files.size(preUploaded)
+                                      if size > 0 && size <= 20L * 1024 * 1024 then
+                                        val b64 = java.util.Base64.getEncoder
+                                          .encodeToString(java.nio.file.Files.readAllBytes(preUploaded))
+                                        val (blk, warn) =
+                                          nebflow.core.tools.ImageInject.wireImageBlock(b64, mimeType, name)
+                                        blocks += blk
+                                        degraded = warn
+                                      blocks += ContentBlock.Text(s"[用户附加图片: $preUploaded]")
+                                    else blocks += ContentBlock.Text(s"[用户附加文件: $preUploaded]")
+                                    degraded
+                                  }.flatMap {
+                                    case Some(reason) =>
                                       logger.warn(
-                                        s"Image '$name' was not persisted: owner access unavailable or invalid data"
+                                        s"Pre-uploaded image '$name' degraded to text placeholder (sid='$msgSessionId'): $reason"
                                       )
-                                  end match
-                                else if mimeType.startsWith("image/") then
-                                  // Image without data — cannot process
-                                  blocks += ContentBlock.Text(s"[image: $name (无数据)]")
-                                  IO.unit
-                                else
-                                  // Non-image: try to find the file locally by name + size + hash
-                                  // Search priority: project root → common user dirs → full home → Spotlight
-                                  // P1 2026-08-27: attachments generated in-memory by the frontend
-                                  // (large paste → pasted-text-*.txt, input.js paste handler) never
-                                  // exist on disk — the fs walk + Spotlight search below is a
-                                  // guaranteed miss costing 5-30s of silent processing. Skip
-                                  // straight to the data-save branch when base64 data is in hand.
-                                  val isFrontendBlob = name.startsWith("pasted-text-") && data.nonEmpty
-                                  val home = os.home.toString
-                                  val commonDirs = List("Downloads", "Desktop", "Documents")
-                                    .map(d => s"$home/$d")
-                                    .filter(d => java.nio.file.Files.isDirectory(java.nio.file.Path.of(d)))
-                                  val searchPaths = projectRoot.toList ::: commonDirs ::: List(home)
-                                  val localPath =
-                                    if !isFrontendBlob && hash.nonEmpty && fileSize > 0 then
-                                      findLocalFile(name, hash, fileSize, searchPaths)
-                                    else None
-                                  // Fallback: macOS Spotlight (finds files in Library, Containers, etc.)
-                                  val spotlightPath = localPath match
-                                    case Some(_) => localPath
-                                    case None if !isFrontendBlob && hash.nonEmpty && fileSize > 0 =>
-                                      spotlightSearch(name, hash, fileSize)
-                                    case None => None
-                                  spotlightPath match
-                                    case Some(path) =>
-                                      IO {
-                                        savedPaths(attIdx) = path
-                                        blocks += ContentBlock.Text(s"[用户附加文件: $path]")
-                                        logger.info(s"Attachment '$name' resolved to local file: $path")
-                                      }
-                                    case None if data.nonEmpty =>
-                                      val safeName = name.replaceAll("[/\\\\]", "_").replace("..", "_")
-                                      val keyResult = ResourceKey.from(s"${System.nanoTime()}_$safeName")
+                                    case None => IO.unit
+                                  } *> logger.info(s"Resolved pre-uploaded attachment '$name' at $preUploaded")
+                                case None =>
+                                  val warnPreUploadMissing: IO[Unit] =
+                                    if uploadPath.nonEmpty && data.isEmpty then
+                                      logger.warn(
+                                        s"Pre-uploaded attachment '$name' could not be resolved (uploadPath='$uploadPath', sid='$msgSessionId')"
+                                      )
+                                    else IO.unit
+                                  warnPreUploadMissing *> {
+                                    if mimeType.startsWith("image/") && data.nonEmpty then
+                                      val ext =
+                                        if mimeType.contains("png") then "png"
+                                        else if mimeType.contains("webp") then "webp"
+                                        else "jpg"
+                                      val stem =
+                                        name.replaceAll("\\.[a-zA-Z0-9]+$", "").replaceAll("[^A-Za-z0-9._-]", "_")
+                                      val keyResult = ResourceKey.from(s"${System.nanoTime()}_$stem.$ext")
                                       val decoded = scala.util.Try(java.util.Base64.getDecoder.decode(data)).toOption
                                       (ownerAccess, attachmentScope, decoded, keyResult.toOption) match
                                         case (Some(access), Some(sid), Some(bytes), Some(key)) =>
@@ -3699,188 +3906,303 @@ class WebSocketRoutes(
                                               new java.io.ByteArrayInputStream(bytes)
                                             )
                                             .attempt
+                                            // flatMap（不是 map）：分支体必须**产出** IO 而不是被
+                                            // 顺手当成值丢掉。修前用 `.map { … logger.info(…) }`，
+                                            // 分支末表达式是 IO[Unit] ⇒ 整个 map 变成 IO[IO[Unit]]，
+                                            // 内层 IO 永不被执行 ⇒ "Saved image/not persisted" 两条
+                                            // 日志在落盘腿静默消失（本 P0 因此 9 天不可见）。
                                             .flatMap {
                                               case Right(path) =>
                                                 IO {
                                                   savedPaths(attIdx) = path.toString
-                                                  blocks += ContentBlock.Text(s"[用户附加文件: $path]")
-                                                } *> logger.info(s"Saved attachment '$name' to $path")
+                                                  val (blk, warn) =
+                                                    nebflow.core.tools.ImageInject.wireImageBlock(data, mimeType, name)
+                                                  blocks += blk
+                                                  blocks += ContentBlock.Text(s"[用户附加图片: $path]")
+                                                  warn
+                                                }.flatMap {
+                                                  case Some(reason) =>
+                                                    logger.warn(
+                                                      s"Inline image '$name' degraded to text placeholder: $reason"
+                                                    )
+                                                  case None => IO.unit
+                                                } *> logger.info(s"Saved image '$name' to $path")
                                               case Left(error) =>
-                                                logger.warn(s"Failed to save attachment '$name': ${error.getMessage}")
+                                                IO {
+                                                  val (blk, warn) =
+                                                    nebflow.core.tools.ImageInject.wireImageBlock(data, mimeType, name)
+                                                  blocks += blk
+                                                  warn
+                                                }.flatMap {
+                                                  case Some(reason) =>
+                                                    logger.warn(
+                                                      s"Inline image '$name' degraded to text placeholder: $reason"
+                                                    )
+                                                  case None => IO.unit
+                                                } *>
+                                                  logger.warn(s"Image '$name' was not persisted: ${error.getMessage}")
                                             }
                                         case _ =>
-                                          logger.warn(
-                                            s"Attachment '$name' was not persisted: owner access unavailable or invalid data"
-                                          )
+                                          val (blk, warn) =
+                                            nebflow.core.tools.ImageInject.wireImageBlock(data, mimeType, name)
+                                          blocks += blk
+                                          (warn match
+                                            case Some(reason) =>
+                                              logger.warn(
+                                                s"Inline image '$name' degraded to text placeholder: $reason"
+                                              )
+                                            case None => IO.unit
+                                          ) *>
+                                            logger.warn(
+                                              s"Image '$name' was not persisted: owner access unavailable or invalid data"
+                                            )
                                       end match
-                                    case None =>
-                                      IO {
-                                        logger
-                                          .warn(s"Attachment '$name' not found locally (hash=$hash, size=$fileSize)")
-                                        blocks += ContentBlock.Text(s"[用户附加文件: $name (未找到本地路径，请用工具搜索)]")
-                                      }
-                                  end match
-                                end if
-                              }
-                          }
-                        }
-
-                        // IO.defer：本块**必须**在 attachmentWrites 跑完之后才求值。
-                        // `*>` 的右参数是 by-value 的 IO（cats-effect `def *>[B](that: IO[B])`），
-                        // 直接写 `attachmentWrites *> { … val attJson = … savedPaths … }` 会在
-                        // **构造**期就 eager 求值整块 —— 那时 savedPaths 还是空 Map，attJson
-                        // 落 path:null，即使落盘成功也照样断裂。这正是本 P0 的第二处根因
-                        // （第一处是上面的 owner 身份错配）；defer 之后读盘与写盘才同序。
-                        attachmentWrites *> IO.defer {
-                          val sessionName = metaOpt.map(_.name).getOrElse("-")
-                          val agentName = metaOpt.flatMap(_.agentName).getOrElse("")
-                          logger.info(s"${logger.hl(sessionName)} User message: ${content
-                              .take(60)}${if content.length > 60 then "..." else ""}") *>
-                            logInputHistory(content, attachments, msgSessionId, sessionName, agentName) *>
-                            // Record user message as UiMessage for history
-                            (if msgSessionId.nonEmpty then
-                               val attJson = attachments.zipWithIndex.map { case (att, idx) =>
-                                 val name = att.hcursor.downField("name").as[String].getOrElse("")
-                                 val mimeType = att.hcursor.downField("mimeType").as[String].getOrElse("")
-                                 val savedPath = savedPaths.getOrElse(idx, "")
-                                 io.circe.Json.obj(
-                                   "name" -> name.asJson,
-                                   "type" -> (if mimeType.startsWith("image/") then "image" else "file").asJson,
-                                   "path" -> (if savedPath.nonEmpty then savedPath.asJson else Json.Null)
-                                 )
-                               }
-                               // quote-message 一期（2026-10-09，spec §3.3）：帧 refs 里
-                               // refType==='chat-message' 的快照落盘。多选引用批
-                               // （2026-11-22）起**全量有序**产出：
-                               //   · quote  = 首条（旧读法/旧前端逐字可用，单条行字节形态不变）
-                               //   · quotes = ≥2 条时的全量有序数组（新前端逐条渲染）
-                               // 缺席 ⇒ 两个键都不落 ⇒ 无引用行字节形态与旧 .ui.json 逐字相同。
-                               val quoteSnaps = quotesFromRefs(json)
-                               val quoteJson = quoteSnaps.headOption
-                               val quotesJson =
-                                 if quoteSnaps.sizeIs >= 2 then Some(io.circe.Json.fromValues(quoteSnaps))
-                                 else None
-                               val injected = json.hcursor.downField("injected").as[Boolean].getOrElse(false)
-                               // tool-card-leak-on-reload 批（2026-11-02）：与
-                               // dispatchUserText 同一落盘判据——回合进行中送来的输入
-                               // 落 midTurn=true（回放折叠段边界的数据面依据；注入行
-                               // 由 injected 自辨，本键只对真人输入有意义）。
-                               midTurnAtPersist(msgSessionId).flatMap { midTurn =>
-                                 sharedResources.sessionStore
-                                   .appendUiMessages(
-                                     msgSessionId,
-                                     List(
-                                       UiMessage.User(
-                                         content,
-                                         attJson,
-                                         injected,
-                                         timestamp = System.currentTimeMillis(),
-                                         quote = quoteJson,
-                                         quotes = quotesJson,
-                                         midTurn = if injected then None else midTurn
-                                       )
-                                     )
-                                   )
-                                   .handleErrorWith(e =>
-                                     logger.warn(s"Failed to record user UiMessage: ${e.getMessage}")
-                                   )
-                               }
-                               // attachmentsSaved（用户附件点击统一批 2026-10-08）：live 渲染腿
-                               // 前端只有 data/preview、没有落盘 path —— Pop 面的点击开 Canvas
-                               // 依赖 item.path（popArtifacts.openMediaItemClick / buildFileCard
-                               // 的 `if (item.path)` 闸）。把与 ui.json 同形的 [{name,type,path}]
-                               // 回传请求方连接，前端据此原位重渲用户媒体行。纯文本帧（无附件）
-                               // 不发；旧前端未知帧类型 = handlers 无登记 = no-op，协议零破坏。
-                                 *> (if attJson.nonEmpty then
-                                       wsSend(
-                                         io.circe.Json.obj(
-                                           "type" -> "attachmentsSaved".asJson,
-                                           "sessionId" -> msgSessionId.asJson,
-                                           "attachments" -> attJson.asJson
-                                         )
-                                       )
-                                     else IO.unit)
-                             else IO.unit) *> {
-                              // 任务工具重做（2026-08-30）：打回语义退役——
-                              // taskRefs/refs(refType=task) 的 processTaskReturns
-                              // 路径整体移除。#303 D1: resolve non-task refs
-                              // (file/document/html-element) into [引用: …]
-                              // injection blocks; refType=task fail-open 跳过。
-                              processRefs(json, blocks, msgSessionId).flatMap { _ =>
-                                resolveConsoleUserInput(msgSessionId, content)
-                                  .flatMap { resolvedContent =>
-                                    if content.nonEmpty then blocks.update(0, ContentBlock.Text(resolvedContent))
-                                    // device-provenance 批：标记块前插为首块（正文块逐字不动；
-                                    // 会话显示面已在上方 appendUiMessages 落裸正文）。None =
-                                    // 未声明设备 ⇒ 逐字节现状。
-                                    val blocksList = deviceResolved.fold(blocks.toList)(
-                                      nebflow.bridge.DeviceProvenance.prependMarker(_, blocks.toList)
-                                    )
-                                    // 输入框直通退役（2026-09-14 作者令）：typeless 帧不再探
-                                    // hub 的 pending AskUser 槽位 —— 文本一律按普通消息投
-                                    // AgentCommand.UserInput（= 引入直通之前的既有通道）。
-                                    // 曾以直通覆盖的「刷新后 busy 标志丢失」窗口（#43-domain）
-                                    // 随之回到功能前口径：pending 卡保持 pending、须点卡作答。
-                                    // ref/附件携带帧本就只走本通道，形态逐字节不变。
-                                    val isUserOrigin = !json.hcursor.downField("injected").as[Boolean].getOrElse(false)
-                                    val titleSourceText =
-                                      if resolvedContent.trim.nonEmpty then resolvedContent
-                                      else
-                                        attachments.headOption
-                                          .flatMap(_.hcursor.downField("name").as[String].toOption)
-                                          .map(_.trim)
-                                          .filter(_.nonEmpty)
-                                          .getOrElse("")
-                                    ensureAgent(msgSessionId)(ref =>
-                                      ref ! AgentCommand
-                                        .UserInput(
-                                          content,
-                                          None,
-                                          clientMessageId,
-                                          Some(blocksList).filter(_.nonEmpty),
-                                          chatWidth,
-                                          deviceZone = nebflow.core.eventtask.DeviceZone.deviceZoneFromFrame(json)
-                                        )
-                                    ) *>
-                                      (if isUserOrigin && msgSessionId.nonEmpty && titleSourceText.nonEmpty then
-                                         nebflow.llm.decision.SessionAutoTitleLeg
-                                           .autoTitleFromUserText(
-                                             sharedResources.sessionStore,
-                                             sharedResources.providerRegistry,
-                                             wsHub.broadcast,
-                                             msgSessionId,
-                                             titleSourceText
-                                           )
-                                           .void
-                                           .handleErrorWith(_ => IO.unit)
-                                           .start
-                                           .void
-                                       else IO.unit)
+                                    else if mimeType.startsWith("image/") then
+                                      // Image without data — cannot process
+                                      blocks += ContentBlock.Text(s"[image: $name (无数据)]")
+                                      IO.unit
+                                    else
+                                      // Non-image: try to find the file locally by name + size + hash
+                                      // Search priority: project root → common user dirs → full home → Spotlight
+                                      // P1 2026-08-27: attachments generated in-memory by the frontend
+                                      // (large paste → pasted-text-*.txt, input.js paste handler) never
+                                      // exist on disk — the fs walk + Spotlight search below is a
+                                      // guaranteed miss costing 5-30s of silent processing. Skip
+                                      // straight to the data-save branch when base64 data is in hand.
+                                      val isFrontendBlob = name.startsWith("pasted-text-") && data.nonEmpty
+                                      val home = os.home.toString
+                                      val commonDirs = List("Downloads", "Desktop", "Documents")
+                                        .map(d => s"$home/$d")
+                                        .filter(d => java.nio.file.Files.isDirectory(java.nio.file.Path.of(d)))
+                                      val searchPaths = projectRoot.toList ::: commonDirs ::: List(home)
+                                      val localPath =
+                                        if !isFrontendBlob && hash.nonEmpty && fileSize > 0 then
+                                          findLocalFile(name, hash, fileSize, searchPaths)
+                                        else None
+                                      // Fallback: macOS Spotlight (finds files in Library, Containers, etc.)
+                                      val spotlightPath = localPath match
+                                        case Some(_) => localPath
+                                        case None if !isFrontendBlob && hash.nonEmpty && fileSize > 0 =>
+                                          spotlightSearch(name, hash, fileSize)
+                                        case None => None
+                                      spotlightPath match
+                                        case Some(path) =>
+                                          IO {
+                                            savedPaths(attIdx) = path
+                                            blocks += ContentBlock.Text(s"[用户附加文件: $path]")
+                                            logger.info(s"Attachment '$name' resolved to local file: $path")
+                                          }
+                                        case None if data.nonEmpty =>
+                                          // ResourceKey 只收 ASCII 文件名字母表（[A-Za-z0-9._-]）：
+                                          // 中文/带空格的文件名（录音文稿 xxx.md、截图）原样拼进去会
+                                          // 让 from() 返回 Left ⇒ 附件永不落盘（path=null，对话里
+                                          // 「无文件来源，无法下载」）。落盘键只做 ASCII 清洗，显示名
+                                          // 仍用原 name（UiMessage 里保存的是原 name）。
+                                          val safeName = name
+                                            .replaceAll("[^A-Za-z0-9._-]", "_")
+                                            .replace("..", "_")
+                                            .take(80)
+                                          val keyResult = ResourceKey.from(s"${System.nanoTime()}_$safeName")
+                                          val decoded =
+                                            scala.util.Try(java.util.Base64.getDecoder.decode(data)).toOption
+                                          (ownerAccess, attachmentScope, decoded, keyResult.toOption) match
+                                            case (Some(access), Some(sid), Some(bytes), Some(key)) =>
+                                              AttachmentCommitService
+                                                .at(uploadRoot)
+                                                .commit(
+                                                  access,
+                                                  key,
+                                                  s"$sid/${key.value}",
+                                                  new java.io.ByteArrayInputStream(bytes)
+                                                )
+                                                .attempt
+                                                .flatMap {
+                                                  case Right(path) =>
+                                                    IO {
+                                                      savedPaths(attIdx) = path.toString
+                                                      blocks += ContentBlock.Text(s"[用户附加文件: $path]")
+                                                    } *> logger.info(s"Saved attachment '$name' to $path")
+                                                  case Left(error) =>
+                                                    logger
+                                                      .warn(s"Failed to save attachment '$name': ${error.getMessage}")
+                                                }
+                                            case _ =>
+                                              logger.warn(
+                                                s"Attachment '$name' was not persisted: owner access unavailable or invalid data"
+                                              )
+                                          end match
+                                        case None =>
+                                          IO {
+                                            logger
+                                              .warn(
+                                                s"Attachment '$name' not found locally (hash=$hash, size=$fileSize)"
+                                              )
+                                            blocks += ContentBlock.Text(s"[用户附加文件: $name (未找到本地路径，请用工具搜索)]")
+                                          }
+                                      end match
+                                    end if
                                   }
                               }
                             }
-                        }
-                      }
-                    } // end deviceResolved flatMap (device-provenance 批)
-                  ) // end IO.uncancelable
-              }
-            else
-              // fwdguard-impl (2026-09-17): 本准入谓词只数 `content`/`attachments`，
-              // 而转发腿的载荷只走 `refs`（前端 input.js:672-673 又把 ref 剔出
-              // attachments）⇒「转发后不附言直接发送」的帧在此被判为空帧丢弃。
-              // 与 handleUserText 的 EMPTY 内容 WARN（:4309-4312）同族：那条只覆盖
-              // immediateInput / userMessage 两条腿，本 typeless 腿此前**全静默**
-              // （零日志零 turn，而前端已乐观置 busy ⇒ 会话永久转圈，且用户消息在
-              // 所有台账里都不留痕）。此处只补**可观测性**：🔴 准入谓词与投递腿一字
-              // 不改（作者 2026-09-17 Q1 取向：闸住前端，不放宽网关）。
-              val frameHasRefsKey = json.hcursor.downField("refs").focus.isDefined
-              logger.warn(
-                "handleMessage(typeless): dropped frame with no content and no attachments " +
-                  s"for session '$msgSessionId' — nothing dispatched " +
-                  s"(frame was sent but carried no text; refs=$frameHasRefsKey, " +
-                  s"clientMessageId=${clientMessageId.getOrElse("")})"
-              ) *> IO.unit
-            end if
+
+                            // IO.defer：本块**必须**在 attachmentWrites 跑完之后才求值。
+                            // `*>` 的右参数是 by-value 的 IO（cats-effect `def *>[B](that: IO[B])`），
+                            // 直接写 `attachmentWrites *> { … val attJson = … savedPaths … }` 会在
+                            // **构造**期就 eager 求值整块 —— 那时 savedPaths 还是空 Map，attJson
+                            // 落 path:null，即使落盘成功也照样断裂。这正是本 P0 的第二处根因
+                            // （第一处是上面的 owner 身份错配）；defer 之后读盘与写盘才同序。
+                            attachmentWrites *> IO.defer {
+                              val sessionName = metaOpt.map(_.name).getOrElse("-")
+                              val agentName = metaOpt.flatMap(_.agentName).getOrElse("")
+                              logger.info(s"${logger.hl(sessionName)} User message: ${content
+                                  .take(60)}${if content.length > 60 then "..." else ""}") *>
+                                logInputHistory(content, attachments, msgSessionId, sessionName, agentName) *>
+                                // Record user message as UiMessage for history
+                                (if msgSessionId.nonEmpty then
+                                   val attJson = attachments.zipWithIndex.map { case (att, idx) =>
+                                     val name = att.hcursor.downField("name").as[String].getOrElse("")
+                                     val mimeType = att.hcursor.downField("mimeType").as[String].getOrElse("")
+                                     val savedPath = savedPaths.getOrElse(idx, "")
+                                     io.circe.Json.obj(
+                                       "name" -> name.asJson,
+                                       "type" -> (if mimeType.startsWith("image/") then "image" else "file").asJson,
+                                       "path" -> (if savedPath.nonEmpty then savedPath.asJson else Json.Null)
+                                     )
+                                   }
+                                   // quote-message 一期（2026-10-09，spec §3.3）：帧 refs 里
+                                   // refType==='chat-message' 的快照落盘。多选引用批
+                                   // （2026-11-22）起**全量有序**产出：
+                                   //   · quote  = 首条（旧读法/旧前端逐字可用，单条行字节形态不变）
+                                   //   · quotes = ≥2 条时的全量有序数组（新前端逐条渲染）
+                                   // 缺席 ⇒ 两个键都不落 ⇒ 无引用行字节形态与旧 .ui.json 逐字相同。
+                                   val quoteSnaps = quotesFromRefs(json)
+                                   val quoteJson = quoteSnaps.headOption
+                                   val quotesJson =
+                                     if quoteSnaps.sizeIs >= 2 then Some(io.circe.Json.fromValues(quoteSnaps))
+                                     else None
+                                   val injected = json.hcursor.downField("injected").as[Boolean].getOrElse(false)
+                                   // tool-card-leak-on-reload 批（2026-11-02）：与
+                                   // dispatchUserText 同一落盘判据——回合进行中送来的输入
+                                   // 落 midTurn=true（回放折叠段边界的数据面依据；注入行
+                                   // 由 injected 自辨，本键只对真人输入有意义）。
+                                   midTurnAtPersist(msgSessionId).flatMap { midTurn =>
+                                     sharedResources.sessionStore
+                                       .appendUiMessages(
+                                         msgSessionId,
+                                         List(
+                                           UiMessage.User(
+                                             content,
+                                             attJson,
+                                             injected,
+                                             timestamp = System.currentTimeMillis(),
+                                             quote = quoteJson,
+                                             quotes = quotesJson,
+                                             midTurn = if injected then None else midTurn
+                                           )
+                                         )
+                                       )
+                                       .handleErrorWith(e =>
+                                         logger.warn(s"Failed to record user UiMessage: ${e.getMessage}")
+                                       )
+                                   }
+                                   // attachmentsSaved（用户附件点击统一批 2026-10-08）：live 渲染腿
+                                   // 前端只有 data/preview、没有落盘 path —— Pop 面的点击开 Canvas
+                                   // 依赖 item.path（popArtifacts.openMediaItemClick / buildFileCard
+                                   // 的 `if (item.path)` 闸）。把与 ui.json 同形的 [{name,type,path}]
+                                   // 回传请求方连接，前端据此原位重渲用户媒体行。纯文本帧（无附件）
+                                   // 不发；旧前端未知帧类型 = handlers 无登记 = no-op，协议零破坏。
+                                     *> (if attJson.nonEmpty then
+                                           wsSend(
+                                             io.circe.Json.obj(
+                                               "type" -> "attachmentsSaved".asJson,
+                                               "sessionId" -> msgSessionId.asJson,
+                                               "attachments" -> attJson.asJson
+                                             )
+                                           )
+                                         else IO.unit)
+                                 else IO.unit) *> {
+                                  // 任务工具重做（2026-08-30）：打回语义退役——
+                                  // taskRefs/refs(refType=task) 的 processTaskReturns
+                                  // 路径整体移除。#303 D1: resolve non-task refs
+                                  // (file/document/html-element) into [引用: …]
+                                  // injection blocks; refType=task fail-open 跳过。
+                                  processRefs(json, blocks, msgSessionId).flatMap { _ =>
+                                    resolveConsoleUserInput(msgSessionId, content)
+                                      .flatMap { resolvedContent =>
+                                        if content.nonEmpty then blocks.update(0, ContentBlock.Text(resolvedContent))
+                                        // device-provenance 批：标记块前插为首块（正文块逐字不动；
+                                        // 会话显示面已在上方 appendUiMessages 落裸正文）。None =
+                                        // 未声明设备 ⇒ 逐字节现状。
+                                        val blocksList = deviceResolved.fold(blocks.toList)(
+                                          nebflow.bridge.DeviceProvenance.prependMarker(_, blocks.toList)
+                                        )
+                                        // 输入框直通退役（2026-09-14 作者令）：typeless 帧不再探
+                                        // hub 的 pending AskUser 槽位 —— 文本一律按普通消息投
+                                        // AgentCommand.UserInput（= 引入直通之前的既有通道）。
+                                        // 曾以直通覆盖的「刷新后 busy 标志丢失」窗口（#43-domain）
+                                        // 随之回到功能前口径：pending 卡保持 pending、须点卡作答。
+                                        // ref/附件携带帧本就只走本通道，形态逐字节不变。
+                                        val isUserOrigin =
+                                          !json.hcursor.downField("injected").as[Boolean].getOrElse(false)
+                                        val titleSourceText =
+                                          if resolvedContent.trim.nonEmpty then resolvedContent
+                                          else
+                                            attachments.headOption
+                                              .flatMap(_.hcursor.downField("name").as[String].toOption)
+                                              .map(_.trim)
+                                              .filter(_.nonEmpty)
+                                              .getOrElse("")
+                                        ensureAgent(msgSessionId)(ref =>
+                                          ref ! AgentCommand
+                                            .UserInput(
+                                              content,
+                                              None,
+                                              clientMessageId,
+                                              Some(blocksList).filter(_.nonEmpty),
+                                              chatWidth,
+                                              deviceZone = nebflow.core.eventtask.DeviceZone.deviceZoneFromFrame(json)
+                                            )
+                                        ) *>
+                                          (if isUserOrigin && msgSessionId.nonEmpty && titleSourceText.nonEmpty then
+                                             nebflow.llm.decision.SessionAutoTitleLeg
+                                               .autoTitleFromUserText(
+                                                 sharedResources.sessionStore,
+                                                 sharedResources.providerRegistry,
+                                                 wsHub.broadcast,
+                                                 msgSessionId,
+                                                 titleSourceText
+                                               )
+                                               .void
+                                               .handleErrorWith(_ => IO.unit)
+                                               .start
+                                               .void
+                                           else IO.unit)
+                                      }
+                                  }
+                                }
+                            }
+                          }
+                        } // end deviceResolved flatMap (device-provenance 批)
+                      ) // end IO.uncancelable
+                  }
+                else
+                  // fwdguard-impl (2026-09-17): 本准入谓词只数 `content`/`attachments`，
+                  // 而转发腿的载荷只走 `refs`（前端 input.js:672-673 又把 ref 剔出
+                  // attachments）⇒「转发后不附言直接发送」的帧在此被判为空帧丢弃。
+                  // 与 handleUserText 的 EMPTY 内容 WARN（:4309-4312）同族：那条只覆盖
+                  // immediateInput / userMessage 两条腿，本 typeless 腿此前**全静默**
+                  // （零日志零 turn，而前端已乐观置 busy ⇒ 会话永久转圈，且用户消息在
+                  // 所有台账里都不留痕）。此处只补**可观测性**：🔴 准入谓词与投递腿一字
+                  // 不改（作者 2026-09-17 Q1 取向：闸住前端，不放宽网关）。
+                  val frameHasRefsKey = json.hcursor.downField("refs").focus.isDefined
+                  logger.warn(
+                    "handleMessage(typeless): dropped frame with no content and no attachments " +
+                      s"for session '$msgSessionId' — nothing dispatched " +
+                      s"(frame was sent but carried no text; refs=$frameHasRefsKey, " +
+                      s"clientMessageId=${clientMessageId.getOrElse("")})"
+                  ) *> IO.unit
+                end if
+            }
       yield ()
       end for
     end if
@@ -3946,7 +4268,8 @@ class WebSocketRoutes(
       projectCreateBroadcastImpl = (json: io.circe.Json) => wsHub.broadcast(json),
       // canvas ask 附图批：附图提问腿 + 已认证主体（落盘登记所有权）。
       handleAskUserTextImpl = handleAskUserText,
-      askOwnerAccess = askOwner
+      askOwnerAccess = askOwner,
+      groupAskEarlySendImpl = groupAskEarlySend
     )
   end wsDispatchContext
 
@@ -4146,6 +4469,24 @@ class WebSocketRoutes(
    * renders as a bogus TOOL card. `fromUser` is a required parameter so no
    * caller can silently inherit the wrong origin.
    */
+  /**
+   * 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6 裁定 C / GBP-SCN-014/016）：
+   * 只读态判定 —— 该会话存在 `bridges["neblink-group"]` 桥绑定 **且** 会话的 Bot
+   * 记录 `BotRecord.group` 与桥配置匹配（[[nebflow.neblink.social.GroupBotReadOnly]]）
+   * ⇒ 返回 Some(bot)（只读，拒收直接输入）。绑定清空（出群/移出对账）后两侧缺一
+   * ⇒ 恢复输入（GBP-SCN-016）。`userInput=true` 限定只判控制台输入腿。
+   */
+  private def groupBotReadonlyBot(sessionId: String, userInput: Boolean): IO[Option[nebflow.core.BotRecord]] =
+    if sessionId.isEmpty || !userInput then IO.pure(None)
+    else
+      sharedResources.sessionStore.getSessionMeta(sessionId).flatMap {
+        case Some(meta) if meta.bridges.contains(nebflow.neblink.social.GroupBotBridge.BridgeKey) =>
+          nebflow.core.BotStore.default.findBySessionId(sessionId).map { botOpt =>
+            botOpt.filter(bot => nebflow.neblink.social.GroupBotReadOnly.isReadOnly(meta.bridges, Some(bot)))
+          }
+        case _ => IO.pure(None)
+      }
+
   private def dispatchUserText(
     sessionId: String,
     content: String,
@@ -4161,6 +4502,44 @@ class WebSocketRoutes(
     attachments: List[io.circe.Json] = Nil,
     mediaBlocks: List[ContentBlock] = Nil,
     deviceZone: Option[String] = None
+  ): IO[Unit] =
+    // 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6 裁定 C / GBP-SCN-014）：
+    // 只读态引擎闸 —— 群绑定 Bot 会话拒收**所有者直接输入**（fromUser=true 的
+    // 控制台腿：immediateInput / userMessage / canvas ask 附图；程序腿 rest-turn
+    // 的 fromUser=false 与桥注入 ExternalEvent 不走本闸 —— 转交 / @Bot / 项目派活
+    // / Mail 照常）。不落盘、不注入。引擎反馈 = WARN（composer 只读态 UI 在批 3）。
+    // 出群/移出清绑后自动恢复（GBP-SCN-016，判据 = bridges + BotRecord.group 匹配）。
+    groupBotReadonlyBot(sessionId, fromUser).flatMap {
+      case Some(rbot) =>
+        logger.warn(
+          s"group_bot_readonly_input_refused sessionId=$sessionId bot=${rbot.id} " +
+            s"group=${rbot.group.get.conversationId} source=$source chars=${content.length}"
+        )
+      case None =>
+        dispatchUserTextTail(
+          sessionId,
+          content,
+          source,
+          fromUser,
+          device,
+          clientMessageId,
+          attachments,
+          mediaBlocks,
+          deviceZone
+        )
+    }
+
+  /** dispatchUserText 的既有正文（只读闸判 None 后的原路径，逐字未动）。 */
+  private def dispatchUserTextTail(
+    sessionId: String,
+    content: String,
+    source: String,
+    fromUser: Boolean,
+    device: Option[nebflow.bridge.ResolvedDevice],
+    clientMessageId: Option[String],
+    attachments: List[io.circe.Json],
+    mediaBlocks: List[ContentBlock],
+    deviceZone: Option[String]
   ): IO[Unit] =
     logger.info(s"User text ($source) for session $sessionId (${content.length} chars)") *>
       // tool-card-leak-on-reload 批（2026-11-02）：回合内插话判定在**落盘这一瞬**
@@ -4263,48 +4642,13 @@ class WebSocketRoutes(
     // 已于 2026-09-14 退役，此处不再有来源分叉）。
     handleUserText(sessionId, content, source = "rest-turn", fromUser = false)
 
-  // ============================================================
-  // Local file search for smart attachment resolution
-  // ============================================================
-
-  /** Directories to skip during filesystem search — build artifacts, caches, system dirs. */
-  private val skipDirs = Set(
-    "node_modules",
-    ".git",
-    "build",
-    "target",
-    "dist",
-    ".cache",
-    "__pycache__",
-    ".gradle",
-    ".idea",
-    ".vscode",
-    ".nebflow",
-    // L3 rebrand compat: the brand data dir name must be ignored too
-    // (identical to ".nebflow" today; duplicate entries are harmless here)
-    Branding.homeDirName,
-    "Library",
-    "Applications",
-    "Trash",
-    ".Trash",
-    ".npm",
-    ".yarn",
-    ".pnpm-store",
-    ".cargo",
-    ".rustup",
-    ".conda",
-    ".venv",
-    "venv",
-    "DerivedData",
-    ".m2",
-    ".ivy2",
-    ".sbt",
-    ".coursier",
-    "Pods",
-    "vendor",
-    "bower_components",
-    "Movies"
-  )
+  private def findLocalFile(
+    name: String,
+    expectedHash: String,
+    expectedSize: Long,
+    searchPaths: List[String]
+  ): Option[String] =
+    WebSocketRoutes.findLocalFile(name, expectedHash, expectedSize, searchPaths)
 
   private def resolveConsoleUserInput(sessionId: String, content: String): IO[String] =
     for
@@ -4480,91 +4824,6 @@ class WebSocketRoutes(
   end quotesFromRefs
 
   /**
-   * Search for a file by name and verify its SHA-256 hash matches.
-   * Searches directories in priority order. Does NOT follow symlinks.
-   * First matches by filename + size (cheap), then verifies by SHA-256 (expensive).
-   *
-   * @param name filename to search for
-   * @param expectedHash SHA-256 hex hash of the uploaded file
-   * @param expectedSize file size in bytes (used for fast pre-filtering)
-   * @param searchPaths directories to search in priority order
-   * @return absolute path of a matching local file, or None
-   */
-  private def findLocalFile(
-    name: String,
-    expectedHash: String,
-    expectedSize: Long,
-    searchPaths: List[String]
-  ): Option[String] =
-    import java.nio.file.{FileVisitResult, Files, Path, SimpleFileVisitor}
-    import java.security.MessageDigest
-
-    val targetName = name.replaceAll("[/\\\\]", "_").replace("..", "_")
-    if targetName.isEmpty then None
-    else
-      val candidates = scala.collection.mutable.ListBuffer.empty[(Path, Long, Long)] // (path, mtime, size)
-
-      for searchRoot <- searchPaths if candidates.isEmpty do
-        val rootPath = Path.of(searchRoot)
-        if Files.isDirectory(rootPath) then
-          try
-            // No FOLLOW_LINKS — avoids symlink loops on macOS bundles (.fcpcache etc.)
-            Files.walkFileTree(
-              rootPath,
-              java.util.EnumSet.noneOf(classOf[java.nio.file.FileVisitOption]),
-              Integer.MAX_VALUE,
-              new SimpleFileVisitor[Path]:
-                override def preVisitDirectory(
-                  dir: Path,
-                  attrs: java.nio.file.attribute.BasicFileAttributes
-                ): FileVisitResult =
-                  if skipDirs.contains(dir.getFileName.toString) then FileVisitResult.SKIP_SUBTREE
-                  else FileVisitResult.CONTINUE
-
-                override def visitFile(
-                  file: Path,
-                  attrs: java.nio.file.attribute.BasicFileAttributes
-                ): FileVisitResult =
-                  // Fast filter: match filename + size before expensive hash computation
-                  if file.getFileName.toString == targetName && attrs.isRegularFile && attrs.size == expectedSize then
-                    candidates += ((file, attrs.lastModifiedTime.toMillis, attrs.size))
-                  FileVisitResult.CONTINUE
-
-                override def visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult =
-                  FileVisitResult.CONTINUE
-            )
-          catch
-            case _: Exception => // skip inaccessible directories
-        end if
-      end for
-      if candidates.isEmpty then None
-      else
-        // Verify SHA-256 for each candidate (already pre-filtered by name + size)
-        val hashMatches = candidates.toList.filter { (path, _, _) =>
-          try
-            val bytes = Files.readAllBytes(path)
-            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-            val hex = digest.map(b => String.format("%02x", b)).mkString
-            hex == expectedHash
-          catch case _: Exception => false
-        }
-
-        hashMatches match
-          case Nil => None
-          case (p, _, _) :: Nil => Some(p.toString)
-          case multiple =>
-            // Multiple identical copies: pick the most recently modified with shortest path
-            val sorted = multiple.sortBy { (path, mtime, _) =>
-              (-mtime, path.toString.length)
-            }
-            val chosen = sorted.head._1.toString
-            logger.info(s"Attachment '$name': ${multiple.size} local copies with same hash, chose: $chosen")
-            Some(chosen)
-      end if
-    end if
-  end findLocalFile
-
-  /**
    * macOS Spotlight fallback — finds files that the filesystem walk misses
    *  (e.g. files inside ~/Library/Containers for WeChat, Telegram, etc.).
    */
@@ -4633,6 +4892,42 @@ class WebSocketRoutes(
   ): io.circe.Json => IO[Unit] = json =>
     val hc = json.hcursor
     val eventType = hc.downField("type").as[String].getOrElse("")
+
+    /**
+     * Flush whatever the current attempt streamed into a partial Ai row and clear
+     * the per-session buffers + turn start. Used on terminal `interrupted`: the
+     * turn fiber is cancelled without a `done`, so without this the half-sentence
+     * stayed in `sessionTextBuffers` and got concatenated into the NEXT turn's
+     * reply (or flushed at its next toolStart). Matches the frontend ask dock's
+     * settleTurn → flushBufferedText behavior (partial answer, once).
+     */
+    def flushPartialAndClear(): IO[Unit] =
+      sessionTextBuffers
+        .modify(m => (m - sessionId, m.getOrElse(sessionId, "")))
+        .flatMap { text =>
+          sessionThinkingBuffers
+            .modify(m => (m - sessionId, m.getOrElse(sessionId, "")))
+            .flatMap { thinking =>
+              sessionTurnStarts.update(_ - sessionId) *>
+                (Option.when(thinking.nonEmpty)(thinking) match
+                  case thinkingOpt if text.nonEmpty || thinkingOpt.isDefined =>
+                    sharedResources.sessionStore.appendUiMessages(
+                      sessionId,
+                      List(
+                        UiMessage.Ai(
+                          text,
+                          None,
+                          None,
+                          thinkingOpt,
+                          System.currentTimeMillis(),
+                          isRoot = hc.get[Boolean]("isRoot").toOption
+                        )
+                      )
+                    )
+                  case _ => IO.unit)
+            }
+        }
+
     val record = eventType match
       case "thinkingDelta" =>
         val delta = hc.downField("delta").as[String].getOrElse("")
@@ -4701,8 +4996,7 @@ class WebSocketRoutes(
                             None,
                             None,
                             Option.when(thinking.nonEmpty)(thinking),
-                            System.currentTimeMillis(),
-                            isRoot = hc.get[Boolean]("isRoot").toOption
+                            System.currentTimeMillis()
                           )
                       )
                     )
@@ -4737,8 +5031,7 @@ class WebSocketRoutes(
                           None,
                           None,
                           Option.when(thinking.nonEmpty)(thinking),
-                          System.currentTimeMillis(),
-                          isRoot = hc.get[Boolean]("isRoot").toOption
+                          System.currentTimeMillis()
                         )
                     )
                   )
@@ -4785,8 +5078,7 @@ class WebSocketRoutes(
                                 model,
                                 thinkingOpt,
                                 System.currentTimeMillis(),
-                                terminal = Some(true),
-                                isRoot = hc.get[Boolean]("isRoot").toOption
+                                terminal = Some(true)
                               )
                           )
                         )
@@ -4833,23 +5125,24 @@ class WebSocketRoutes(
           }
 
       case "interrupted" =>
-        if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
-          val now = System.currentTimeMillis()
-          nebflow.core.ask.AskGatewayServices.instance.traverse_(
-            _.registry.recordTerminal(
-              sessionId,
-              nebflow.core.ask.AskTerminalStatus.Cancelled,
-              endedAt = now
-            )
-          ) *>
-            underlying(
-              WsAskHandlers.askStatusJson(
-                sessionId,
-                status = "cancelled",
-                endedAt = now
-              )
-            ).handleError(_ => ())
-        else IO.unit
+        flushPartialAndClear() *>
+          (if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+             val now = System.currentTimeMillis()
+             nebflow.core.ask.AskGatewayServices.instance.traverse_(
+               _.registry.recordTerminal(
+                 sessionId,
+                 nebflow.core.ask.AskTerminalStatus.Cancelled,
+                 endedAt = now
+               )
+             ) *>
+               underlying(
+                 WsAskHandlers.askStatusJson(
+                   sessionId,
+                   status = "cancelled",
+                   endedAt = now
+                 )
+               ).handleError(_ => ())
+           else IO.unit)
 
       case "error" =>
         if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
@@ -4993,7 +5286,9 @@ class WebSocketRoutes(
     )
 
   // ============================================================
-  // /ask — isolated LLM Q&A (does not affect agent context)
+  // ask — isolated ephemeral Q&A (does not affect agent context).
+  // 共用底层：选区 Ask（selectionAsk.js）仍发 {type:'ask'} 帧；主会话 /ask 命令入口
+  // 与 CLI `stand ask` 已于 2026-12-17 D2 退役。
   // ============================================================
 
   private def executeAsk(
@@ -5001,7 +5296,7 @@ class WebSocketRoutes(
     question: String,
     wsSend: io.circe.Json => IO[Unit]
   ): IO[Unit] =
-    // Route /ask to the agent actor — it handles inline via pipeLlmCall with askMode
+    // Route the shared ask frame to the agent actor — inline via pipeLlmCall with askMode
     ensureAgent(sessionId)(ref => ref ! AgentCommand.AskQuestion(question, sessionId))
 
   private def executeSkill(
@@ -5133,6 +5428,152 @@ class WebSocketRoutes(
 end WebSocketRoutes
 
 object WebSocketRoutes:
+
+  // ============================================================
+  // Local file search for smart attachment resolution
+  // ============================================================
+
+  /** Directories to skip during filesystem search — build artifacts, caches, system dirs. */
+  private[gateway] val skipDirs: Set[String] = Set(
+    "node_modules",
+    ".git",
+    "build",
+    "target",
+    "dist",
+    ".cache",
+    "__pycache__",
+    ".gradle",
+    ".idea",
+    ".vscode",
+    // L3 rebrand compat: both brand state dir names must be ignored
+    // (canonical Branding.homeDirName + the legacy ".nebflow" spelling kept
+    // for the migration window; duplicate entries are harmless here)
+    ".nebflow",
+    Branding.homeDirName,
+    "Library",
+    "Applications",
+    "Trash",
+    ".Trash",
+    ".npm",
+    ".yarn",
+    ".pnpm-store",
+    ".cargo",
+    ".rustup",
+    ".conda",
+    ".venv",
+    "venv",
+    "DerivedData",
+    ".m2",
+    ".ivy2",
+    ".sbt",
+    ".coursier",
+    "Pods",
+    "vendor",
+    "bower_components",
+    "Movies"
+  )
+
+  /**
+   * Search for a file by name and verify its SHA-256 hash matches.
+   * Searches directories in priority order. Does NOT follow symlinks.
+   * First matches by filename + size (cheap), then verifies by SHA-256 (expensive).
+   *
+   * @param name filename to search for
+   * @param expectedHash SHA-256 hex hash of the uploaded file
+   * @param expectedSize file size in bytes (used for fast pre-filtering)
+   * @param searchPaths directories to search in priority order
+   * @return absolute path of a matching local file, or None
+   */
+  private[gateway] def findLocalFile(
+    name: String,
+    expectedHash: String,
+    expectedSize: Long,
+    searchPaths: List[String]
+  ): Option[String] =
+    import java.nio.file.{FileVisitResult, Files, Path, SimpleFileVisitor}
+    import java.security.MessageDigest
+
+    val targetName = name.replaceAll("[/\\\\]", "_").replace("..", "_")
+    if targetName.isEmpty then None
+    else
+      val candidates = scala.collection.mutable.ListBuffer.empty[(Path, Long, Long)] // (path, mtime, size)
+
+      for searchRoot <- searchPaths if candidates.isEmpty do
+        val rootPath = Path.of(searchRoot)
+        if Files.isDirectory(rootPath) then
+          try
+            // No FOLLOW_LINKS — avoids symlink loops on macOS bundles (.fcpcache etc.)
+            Files.walkFileTree(
+              rootPath,
+              java.util.EnumSet.noneOf(classOf[java.nio.file.FileVisitOption]),
+              Integer.MAX_VALUE,
+              new SimpleFileVisitor[Path]:
+                override def preVisitDirectory(
+                  dir: Path,
+                  attrs: java.nio.file.attribute.BasicFileAttributes
+                ): FileVisitResult =
+                  if skipDirs.contains(dir.getFileName.toString) then FileVisitResult.SKIP_SUBTREE
+                  else FileVisitResult.CONTINUE
+
+                override def visitFile(
+                  file: Path,
+                  attrs: java.nio.file.attribute.BasicFileAttributes
+                ): FileVisitResult =
+                  // Fast filter: match filename + size before expensive hash computation
+                  if file.getFileName.toString == targetName && attrs.isRegularFile && attrs.size == expectedSize then
+                    candidates += ((file, attrs.lastModifiedTime.toMillis, attrs.size))
+                  FileVisitResult.CONTINUE
+
+                override def visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult =
+                  FileVisitResult.CONTINUE
+            )
+          catch
+            case _: Exception => // skip inaccessible directories
+        end if
+      end for
+      if candidates.isEmpty then None
+      else
+        // Verify SHA-256 for each candidate (already pre-filtered by name + size)
+        val hashMatches = candidates.toList.filter { (path, _, _) =>
+          try
+            val bytes = Files.readAllBytes(path)
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            val hex = digest.map(b => String.format("%02x", b)).mkString
+            hex == expectedHash
+          catch case _: Exception => false
+        }
+
+        hashMatches match
+          case Nil => None
+          case (p, _, _) :: Nil => Some(p.toString)
+          case multiple =>
+            // Multiple identical copies: pick the most recently modified with shortest path
+            val sorted = multiple.sortBy { (path, mtime, _) =>
+              (-mtime, path.toString.length)
+            }
+            val chosen = sorted.head._1.toString
+            NebflowLogger
+              .forName("stand.ws")
+              .info(s"Attachment '$name': ${multiple.size} local copies with same hash, chose: $chosen")
+            Some(chosen)
+      end if
+    end if
+  end findLocalFile
+
+  /**
+   * 接管/直连失败码（bu-owner-restore-20261213）：前端 fallback 卡按码分档，而不是
+   * 拿中文串做子串匹配。`error` 字段的中文原文保持不变（既有契约不动），本函数只做
+   * 加性的 `code` 投影——未登记的原因一律落到 `browser-stream-failed`（不猜）。
+   */
+  def takeoverFailureCode(error: String): String =
+    Option(error).getOrElse("").trim match
+      case "该浏览器会话没有归属记录" => "browser-session-unowned"
+      case "浏览器会话归属不匹配" => "browser-session-owner-mismatch"
+      case "浏览器会话已有接管" => "browser-session-busy"
+      case "请求不存在" => "takeover-request-missing"
+      case "接管输入未授权" => "takeover-input-unauthorized"
+      case "接管查询未授权" => "takeover-query-unauthorized"
+      case _ => "browser-stream-failed"
 
   /**
    * getSessionBusy 的纯映射：仅 Processing 是 composer「回复中/工具执行中」。
@@ -5456,7 +5897,8 @@ object WebSocketRoutes:
     // 缺省 [[BrowserWatchRow.None]] = 未投影（旧调用方逐字节兼容，前端不渲染钮）。
     browserWatch: BrowserWatchRow = BrowserWatchRow.None,
     ownerBotId: Option[String] = None,
-    ownerBotName: Option[String] = None
+    ownerBotName: Option[String] = None,
+    frozenDetail: Option[String] = None
   ): Json =
     // 冻结态诚实呈现批（2026-11-05）：快照行的**呈现分类**随快照出帧——与线包
     // （AgentStreamEvent.Frozen）/ 工具面（AgentControl status）同判定单点
@@ -5472,11 +5914,24 @@ object WebSocketRoutes:
     // （保留键名只为旧前端兼容，值不再能自相矛盾）。
     val truth: nebflow.actor.FreezeTruth =
       freezeTruth.getOrElse(
-        nebflow.actor.FreezeTruth.of(Some(rec), frozenReason, frozenSince, System.currentTimeMillis())
+        nebflow.actor.FreezeTruth.of(
+          Some(rec),
+          frozenReason,
+          frozenSince,
+          System.currentTimeMillis(),
+          slotDetail = frozenDetail
+        )
       )
     val freezeOf =
       if truth.frozen then
-        Some(nebflow.actor.FreezeDisplay.ofWire(truth.reasonWire, truth.since, System.currentTimeMillis()))
+        Some(
+          nebflow.actor.FreezeDisplay.ofWire(
+            truth.reasonWire,
+            truth.since,
+            System.currentTimeMillis(),
+            detail = frozenDetail.getOrElse("")
+          )
+        )
       else None
     // 面板行活性位批（2026-11-18 · 方案 A · 作者令「行集一字不动，只加一个权威活性位」）：
     // 本行的「此刻是否真在跑」由 [[panelRowActivity]] 单点给（与 sessionBusyStates 同一条
@@ -5572,6 +6027,7 @@ object WebSocketRoutes:
       // 于是「面板给按钮、后端拒绝」的同屏矛盾有了土壤）。
       "frozenSince" -> (if truth.frozen then truth.since else None).asJson,
       "frozenReason" -> (if truth.frozen then Option(truth.reasonWire).filter(_.nonEmpty) else None).asJson,
+      "frozenDetail" -> (if truth.frozen then frozenDetail.getOrElse("") else "").asJson,
       // 唤醒地址 = 可操作性本身：只有「冻结且需人」才给地址（自动恢复族给地址 =
       // 教用户去做一件引擎正在自己做的事）。
       "wakeAddress" -> (if truth.wakeable then Some(s"delegate:${rec.sessionId}") else None).asJson,
@@ -5761,9 +6217,13 @@ object WebSocketRoutes:
     val before = hc.downField("before").as[Int].getOrElse(0)
     val after = hc.downField("after").as[Int].getOrElse(0)
     val emergency = hc.downField("emergency").as[Boolean].getOrElse(false)
+    // #5110：mode=pingpong 帧携模式键落盘（重放腿 restoreCompactCardRow 据此
+    // 抑制完成卡）；旧帧/普通帧无该键 ⇒ 落盘载荷逐字节不变。
+    val mode = hc.downField("mode").as[String].toOption.map(_.trim).filter(_.nonEmpty)
     val params = io.circe.Json
       .obj("before" -> before.asJson, "after" -> after.asJson)
       .deepMerge(if emergency then io.circe.Json.obj("emergency" -> io.circe.Json.True) else io.circe.Json.obj())
+      .deepMerge(mode.fold(io.circe.Json.obj())(m => io.circe.Json.obj("mode" -> m.asJson)))
     UiMessage.System(
       s"Context compacted: $before → $after messages",
       Some("chat.compacted"),

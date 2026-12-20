@@ -25,19 +25,12 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object FleetConfig:
 
-  private val logger = NebflowLogger.forName("nebflow.core.device.fleet")
+  private val logger = NebflowLogger.forName("stand.core.device.fleet")
 
   final case class Settings(enforceExplicitDevice: Boolean)
 
   /** 缺省设置（开关关 = 现状零变化——向后兼容的硬要求）。 */
   val Default: Settings = Settings(enforceExplicitDevice = false)
-
-  /**
-   * 六件远端工具的展示名单（强制模式报错文案用；与
-   * `RemoteExecutor.remoteableTools` 同集合——此处按展示序手写，禁运行期依赖
-   * tools 包以避免 core.device → core.tools 反向耦合）。
-   */
-  val RemoteableToolNames: List[String] = List("Bash", "Read", "Write", "Edit", "Glob", "Grep")
 
   // ── 热读（executor 节同款宽容读）────────────────────────────────────
 

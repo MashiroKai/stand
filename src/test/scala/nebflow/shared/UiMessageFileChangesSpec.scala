@@ -53,6 +53,7 @@ class UiMessageFileChangesSpec extends CatsEffectSuite:
     ): UiMessage).asJson
     val keys = encoded.asObject.map(_.keys.toList).getOrElse(Nil)
     assert(!keys.contains("fileChanges"), "缺席载荷绝不落键（旧 .ui.json 行字节形态逐字不变）")
+    assert(!keys.contains("fcRef"), "无旁路引用绝不落键（旧 .ui.json 行字节形态逐字不变）")
 
   test("User row with fileChanges round-trips encode → decode with the same payload"):
     val row = UiMessage.User(
@@ -65,6 +66,7 @@ class UiMessageFileChangesSpec extends CatsEffectSuite:
     val decoded = (row: UiMessage).asJson.as[UiMessage].toOption.get
     val u = decoded.asInstanceOf[UiMessage.User]
     assertEquals(u.fileChanges, Some(diffPayload))
+    assertEquals(u.fcRef, None)
     // 与 quote/intake 同款：既有键不被载荷挤掉
     assertEquals(u.source, Some("delegate"))
 
@@ -101,7 +103,7 @@ class UiMessageFileChangesSpec extends CatsEffectSuite:
       if Files.exists(tmp) then
         Files.walk(tmp).sorted(java.util.Comparator.reverseOrder()).iterator().asScala.foreach(Files.deleteIfExists)
 
-  test("fileChanges survives appendUiMessages → getHistoryPage verbatim"):
+  test("heavy fileChanges is offloaded on persist and resolves verbatim via findFileChanges"):
     withStore { store =>
       val sid = "filechanges-roundtrip-1"
       val row = UiMessage.User(
@@ -116,10 +118,17 @@ class UiMessageFileChangesSpec extends CatsEffectSuite:
         _ <- store.createSession("filechanges rt")
         _ <- store.appendUiMessages(sid, List(row))
         (page, total, _, _) <- store.getHistoryPage(sid, limit = 10, beforeIndex = None)
+        found <- store.findFileChanges(sid, Some("delegate-nebflow-539d2db2"), Some(1791514151292L), Some(300L))
       yield
         assertEquals(total, 1)
         val u = page.head.asInstanceOf[UiMessage.User]
-        assertEquals(u.fileChanges, Some(diffPayload))
+        // 落盘/缓存形态 = 轻量摘要 + fcRef（全量载荷在 sessions/<sid>.fc/<key>.json）
+        assertEquals(
+          u.fileChanges,
+          Some(FileChangesProjection.toLightweightSummary(diffPayload))
+        )
+        assert(u.fcRef.isDefined, "offloaded row carries fcRef")
+        assertEquals(found, Some(diffPayload), "on-demand lookup returns the full payload verbatim")
     }
 
 end UiMessageFileChangesSpec

@@ -11,7 +11,7 @@ import nebflow.shared.NebflowLogger
 
 /** Enrich author input without changing the stored transcript. */
 object ConsoleQuoteResolver:
-  private val logger = NebflowLogger.forName("nebflow.console-quotes")
+  private val logger = NebflowLogger.forName("stand.console-quotes")
   val Threshold = 4000
   val SummaryLength = 500
 

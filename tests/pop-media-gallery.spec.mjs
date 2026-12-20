@@ -240,7 +240,7 @@ try {
         on: lb?.classList.contains('on'),
         index: Number(lb?.getAttribute('data-nf-lb-gal-index')),
         total: Number(lb?.getAttribute('data-nf-lb-gal-total')),
-        pager: lb?.querySelector('.nf-lightbox-pager')?.textContent?.trim(),
+        pagerEl: !!lb?.querySelector('.nf-lightbox-pager'),
         prevDisabled: !!prev?.disabled,
         nextDisabled: !!next?.disabled,
         hasVideo: !!vid,
@@ -252,21 +252,21 @@ try {
     let s = await state();
     assert.equal(s.total, 6, 'Ask card media must be excluded; session total should be 6');
     assert.equal(s.index, 2);
-    assert.equal(s.pager, '3 / 6');
+    assert.equal(s.pagerEl, false, 'bottom counter removed (P1): no .nf-lightbox-pager node');
     assert.equal(s.prevDisabled, false);
     assert.equal(s.nextDisabled, false);
 
     // Next button -> index 3 (p2.png)
     await page.locator('.nf-lightbox-nav.next').click();
     await page.waitForFunction(() => document.querySelector('.nf-lightbox')?.getAttribute('data-nf-lb-gal-index') === '3');
-    assert.equal((await state()).pager, '4 / 6');
+    assert.equal((await state()).pagerEl, false);
 
     // ArrowRight -> index 4 (clip.webm video across Pop stack boundary!)
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction(() => document.querySelector('.nf-lightbox video.nf-lightbox-av')?.readyState >= 2, { timeout: 10000 });
     s = await state();
     assert.equal(s.index, 4);
-    assert.equal(s.pager, '5 / 6');
+    assert.equal(s.pagerEl, false);
     assert.equal(s.hasVideo, true);
     assert.equal(s.videoControls, true);
 
@@ -274,7 +274,7 @@ try {
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction(() => document.querySelector('.nf-lightbox')?.getAttribute('data-nf-lb-gal-index') === '5');
     s = await state();
-    assert.equal(s.pager, '6 / 6');
+    assert.equal(s.pagerEl, false);
     assert.equal(s.nextDisabled, true, 'last item next button must be disabled');
 
     // Boundary: clicking disabled next or pressing ArrowRight stays at 5 and does NOT close lightbox
@@ -291,7 +291,7 @@ try {
     }
     await page.waitForFunction(() => document.querySelector('.nf-lightbox')?.getAttribute('data-nf-lb-gal-index') === '0');
     s = await state();
-    assert.equal(s.pager, '1 / 6');
+    assert.equal(s.pagerEl, false);
     assert.equal(s.prevDisabled, true, 'first item prev button must be disabled');
 
     // Boundary: clicking disabled prev or pressing ArrowLeft stays at 0 and does NOT close lightbox
@@ -363,6 +363,12 @@ try {
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
     await seedSessionStream(page, { includeAsk: false });
     await page.waitForSelector('.pop-stack-view img.pop-img[src^="blob:"]', { timeout: 10000 });
+    // 显式等待 p2 预览水合完成（初始 hydration 晚于首个 blob 时，后续失效/覆盖会被
+    // 迟到的旧字节写回，造成 60x80 旧预览常驻的竞态）。
+    await page.waitForFunction(() => {
+      const p2 = Array.from(document.querySelectorAll('img.pop-img')).find((i) => i.alt === 'p2.png');
+      return !!p2 && p2.complete && p2.naturalWidth === 60 && String(p2.src).startsWith('blob:');
+    }, { timeout: 10000 });
 
     // Reset byte request counters after initial hydration
     srv.byteRequests.clear();
@@ -383,10 +389,36 @@ try {
     assert.equal(srv.byteRequests.get('/tmp/md1.png'), beforeSwitchCount, 'switching to prefetched item must hit cache with zero extra byte requests');
 
     // Overwrite /tmp/p2.png on disk before switching to index 3 -> contentCid changes!
+    // 引擎写路径的真形 = nf-cache-invalidate（前端账本逐出）+ 新一轮票据 metadata 刷新
+    // （freshMeta ⇒ cid 跟着内容变）；测试显式触发两者，避免等 TTL/事件竟态。
     const p2Before = srv.byteRequests.get('/tmp/p2.png') || 0;
-    srv.files.set('/tmp/p2.png', makePng(64, 64, [10, 240, 240, 255]));
+    const newP2 = makePng(64, 64, [10, 240, 240, 255]);
+    srv.files.set('/tmp/p2.png', newP2);
+    const p2Cid = srv.shaCid(newP2);
+    await page.evaluate(async (p) => {
+      const cache = await import('/js/nfFileCache.js');
+      await cache.nfCacheInvalidatePath(p);
+      const ticket = await import('/js/nfTicket.js');
+      await ticket.contentAddressedUrl(p, undefined, { freshMeta: true });
+    }, '/tmp/p2.png');
     await page.keyboard.press('ArrowRight'); // 2 (p1)
     await page.waitForFunction(() => document.querySelector('.nf-lightbox')?.getAttribute('data-nf-lb-gal-index') === '2');
+    // 显式等待 index 2 的相邻项预取把 p2 新字节水合进账本（contentCid = 新 cid 且字节
+    // 真能解码为 64×64），再切过去——切图瞬间 presentImage 的同步账本快路必须有货。
+    // 注意：不能把 async 谓词交给 waitForFunction（Playwright 不等其 Promise，首个 poll
+    // 即真 ⇒ 竞态）；用 Node 侧轮询 evaluate 显式等账本就绪。
+    let p2Ready = false;
+    for (let i = 0; i < 100 && !p2Ready; i++) {
+      p2Ready = await page.evaluate(async ({ p, cid }) => {
+        const cache = await import('/js/nfFileCache.js');
+        const blob = await cache.nfCachedBlob('nf:' + p, cid);
+        if (!blob) return false;
+        const bmp = await createImageBitmap(blob);
+        return bmp.width === 64 && bmp.height === 64;
+      }, { p: '/tmp/p2.png', cid: p2Cid });
+      if (!p2Ready) await page.waitForTimeout(100);
+    }
+    assert.ok(p2Ready, 'p2 prefetch must hydrate new bytes (64x64) into the cache ledger before switching');
     await page.keyboard.press('ArrowRight'); // 3 (p2)
     await page.waitForFunction(() => document.querySelector('.nf-lightbox')?.getAttribute('data-nf-lb-gal-index') === '3');
     await page.waitForFunction(() => {
@@ -395,10 +427,26 @@ try {
     }, { timeout: 10000 });
     assert.ok((srv.byteRequests.get('/tmp/p2.png') || 0) > p2Before, 'contentCid change must invalidate stale cache and fetch updated file');
 
-    // Switch to index 4 (clip.webm) with transient 403 armed -> must self-heal and become ready!
+    // Switch to index 4 (clip.webm) with transient 403 armed:
+    // 预览脸已 hydrated ⇒ 同源复用接管该元素，点开零追加请求（不消费 failOnce）；
+    // 这正是作者 2026-12-16 10:21「预览已加载/已播，点开又重下」缺陷的回归面。
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction(() => document.querySelector('.nf-lightbox video.nf-lightbox-av')?.readyState >= 2, { timeout: 10000 });
-    assert.equal(srv.failOncePaths.get('/tmp/clip.webm'), 0, 'transient 403 on video must self-heal via reMint');
+    assert.equal(srv.failOncePaths.get('/tmp/clip.webm'), 1,
+      'hydrated preview video must be reused as-is (zero new request on open)');
+
+    // 预览元素终态失败（无可用句柄）时，画廊旧腿仍须取数并经 reMint 自愈（原 T3 语义）：
+    // 无 previewEl 的裸视频项直开画廊（不经过 Pop 预览元素复用面）；用新路径避开旧 URL 缓存。
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.nf-lightbox.on'));
+    srv.files.set('/tmp/clip2.webm', srv.files.get('/tmp/clip.webm'));
+    srv.failOncePaths.set('/tmp/clip2.webm', 1);
+    await page.evaluate(async () => {
+      const { openImageGallery } = await import('/js/lightbox.js');
+      openImageGallery([{ kind: 'video', name: 'clip2.webm', path: '/tmp/clip2.webm' }], 0);
+    });
+    await page.waitForFunction(() => document.querySelector('.nf-lightbox video.nf-lightbox-av')?.readyState >= 2, { timeout: 10000 });
+    assert.equal(srv.failOncePaths.get('/tmp/clip2.webm'), 0, 'transient 403 on video must self-heal via reMint');
 
     console.log('PASS T3: 相邻项预取 + 票据自愈 + 内容版本校验 (contentCid)');
     await ctx.close();

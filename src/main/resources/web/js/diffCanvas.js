@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // diffCanvas.js — Canvas diff reader for a delegate batch's fileChanges payload
 // (2026-10-10 裁定：聊天卡 diff 不再在气泡内联展开——点开 → 在 Canvas 打开；
 // 2026-10-22 拆面板批（作者令「摘要上移+左右分体」）：旧 master-detail 一体大
@@ -63,7 +64,12 @@ async function fetchFileDiffOnDemand(payload, file, opts = {}) {
     headers: /** @type {Record<string,string>} */ (headers),
   });
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
+    // 台账 #5496：404（按需回执缺失/旁路不可用）由 renderReader 转成用户可读的
+    // 双行降级提示；其他状态码仍保留诊断信息，不静默吞错。
+    // （TS2339 收窄：Error 类型上没有 status，显式交型带上它，而非 any。）
+    const err = /** @type {Error & {status: number}} */ (new Error(`HTTP ${res.status}`));
+    err.status = res.status;
+    throw err;
   }
   const data = await res.json();
   const fullFile = data?.file || null;
@@ -115,7 +121,7 @@ function renderDiffShared(host, diffText) {
 function ensureReaderShell(pane) {
   let view = /** @type {HTMLElement | null} */ (pane.querySelector('.fcv-view'));
   if (!view) {
-    pane.innerHTML = '';
+    setHtmlTree(pane, '');
     view = document.createElement('div');
     view.className = 'fcv-view';
     pane.appendChild(view);
@@ -134,7 +140,7 @@ function renderReader(pane, payload, focus, opts = {}) {
   const view = ensureReaderShell(pane);
   const gen = (renderGen.get(view) || 0) + 1;
   renderGen.set(view, gen); // invalidate any in-flight chunked render
-  view.innerHTML = '';
+  setHtmlTree(view, '');
   const f = files[focus] || files[0];
   const path = String(f?.path || '(unknown)');
   const added = Number(f?.added) || 0;
@@ -145,11 +151,11 @@ function renderReader(pane, payload, focus, opts = {}) {
   //   .fcv-filehead 仍 contains 路径/+/−（胶囊为其子节点）。
   const head = document.createElement('div');
   head.className = 'fcv-filehead';
-  head.innerHTML = `<div class="fcv-headpill">` +
+  setHtmlTree(head, `<div class="fcv-headpill">` +
     `<span class="nf-fc-path" title="${esc(path)}">${esc(path)}</span>` +
     `<span class="nf-fc-counts"><span class="nf-fc-added">+${added}</span> <span class="nf-fc-removed">−${removed}</span></span>` +
     (f?.source ? `<span class="nf-fc-src" title="diff source">${esc(String(f.source))}</span>` : '') +
-    `</div>`;
+    `</div>`);
   view.appendChild(head);
   // 手机层文件条（桌面不渲染——左栏 #panel-filechanges 承载切换）。
   if (document.body.classList.contains('mobile-layer') && files.length > 1) {
@@ -163,10 +169,9 @@ function renderReader(pane, payload, focus, opts = {}) {
       row.setAttribute('role', 'option');
       row.setAttribute('tabindex', '0');
       row.setAttribute('aria-selected', i === focus ? 'true' : 'false');
-      row.innerHTML =
-        (file?.changeType ? `<span class="nf-fc-badge nf-fc-badge-${esc(String(file.changeType))}">${esc(String(file.changeType))}</span>` : '') +
+      setHtmlTree(row, (file?.changeType ? `<span class="nf-fc-badge nf-fc-badge-${esc(String(file.changeType))}">${esc(String(file.changeType))}</span>` : '') +
         `<span class="nf-fc-path" title="${esc(String(file?.path || ''))}">${esc(String(file?.path || '(unknown)'))}</span>` +
-        `<span class="nf-fc-counts"><span class="nf-fc-added">+${Number(file?.added) || 0}</span> <span class="nf-fc-removed">−${Number(file?.removed) || 0}</span></span>`;
+        `<span class="nf-fc-counts"><span class="nf-fc-added">+${Number(file?.added) || 0}</span> <span class="nf-fc-removed">−${Number(file?.removed) || 0}</span></span>`);
       const open = () => { openFileChangesCanvas(payload, { ...opts, focusIndex: i }); };
       row.addEventListener('click', open);
       row.addEventListener('keydown', (e) => {
@@ -237,7 +242,17 @@ function renderReader(pane, payload, focus, opts = {}) {
         fail.className = 'nf-fc-empty';
         fail.setAttribute('data-cv-hint', 'empty');
         fail.setAttribute('data-diff-mount-fail', '1');
-        fail.textContent = `Diff not available (${String((err && err.message) || err)}).`;
+        if (err && err.status === 404) {
+          // 只有 404（按需回执不可用）走用户可读双行降级；文案不暴露内部实现词。
+          const mainLine = document.createElement('div');
+          mainLine.textContent = t('panel.diffUnavailable');
+          const detailLine = document.createElement('div');
+          detailLine.textContent = t('panel.diffUnavailableHint');
+          fail.appendChild(mainLine);
+          fail.appendChild(detailLine);
+        } else {
+          fail.textContent = `Diff not available (${String((err && err.message) || err)}).`;
+        }
         view.appendChild(fail);
       });
   } else {

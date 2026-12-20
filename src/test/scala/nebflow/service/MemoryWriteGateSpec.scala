@@ -250,4 +250,75 @@ class MemoryWriteGateSpec extends FunSuite:
     assert(byteLen(os.read(memPath)) > MemoryBudget.UserHardBytes, "本项**不覆盖**直写通道：直写不受本闸影响（如实登记，非缺陷承诺）")
   }
 
+  // ── M1a: index target + per-bot Memory.md ──────────────────────
+
+  private def caseContentOfBytes(minBytes: Int): String =
+    val line = "- 需要查常见场景 → stand profile user.K1\n"
+    val n = math.max(1, (minBytes / byteLen(line)).toInt + 1)
+    line * n
+
+  test("M1a index gate: non-case content ⇒ Code.IndexValidation reject, zero write, no snapshot") {
+    val path = home / "bots" / "bot-beta" / "Memory.md"
+    os.write.over(path, "- 旧场景 → stand profile user.K1\n", createFolders = true)
+    val snapshotsBefore = snapshotDirsFor(MemorySnapshot.backupFileName(path)).size
+
+    val err = intercept[MemoryWriteGate.Rejected](
+      MemoryStore.saveBotMemoryIndex("bot-beta", "- 作者喜欢蓝色界面\n").unsafeRunSync()
+    )
+    assertEquals(err.code, MemoryWriteGate.Code.IndexValidation)
+    assertEquals(os.read(path), "- 旧场景 → stand profile user.K1\n", "被拒 ⇒ 零写")
+    assertEquals(snapshotDirsFor(MemorySnapshot.backupFileName(path)).size, snapshotsBefore, "被拒 ⇒ 不快照")
+  }
+
+  test(
+    "M1a per-bot index budget: >4KB case growth refused (Code.Budget, zero write); within budget saves with snapshot"
+  ) {
+    val small = "- 新场景 → stand profile user.K1\n"
+    MemoryStore.saveBotMemoryIndex("bot-beta", small).unsafeRunSync()
+    val path = home / "bots" / "bot-beta" / "Memory.md"
+    assertEquals(os.read(path), small)
+    assert(snapshotDirsFor(MemorySnapshot.backupFileName(path)).nonEmpty, "允许路径落写前快照")
+
+    val before = snapshotDirsFor(MemorySnapshot.backupFileName(path)).size
+    val big = caseContentOfBytes(MemoryBudget.IndexHardBytes.toInt + 512)
+    assert(byteLen(big) > MemoryBudget.IndexHardBytes, s"fixture over 4KB: ${byteLen(big)}")
+    val err = intercept[MemoryWriteGate.Rejected](
+      MemoryStore.saveBotMemoryIndex("bot-beta", big).unsafeRunSync()
+    )
+    assertEquals(err.code, MemoryWriteGate.Code.Budget)
+    assertEquals(os.read(path), small, "被拒 ⇒ 零写")
+    assertEquals(snapshotDirsFor(MemorySnapshot.backupFileName(path)).size, before, "被拒 ⇒ 备份面零写")
+  }
+
+  test("M1a per-bot index isolation: each Bot reads/writes its own file") {
+    MemoryStore.saveBotMemoryIndex("bot-a", "- A 的场景 → stand profile user.K1\n").unsafeRunSync()
+    MemoryStore.saveBotMemoryIndex("bot-b", "- B 的场景 → stand profile user.K2\n").unsafeRunSync()
+    assertEquals(MemoryStore.loadBotMemoryIndex("bot-a"), Some("- A 的场景 → stand profile user.K1"))
+    assertEquals(MemoryStore.loadBotMemoryIndex("bot-b"), Some("- B 的场景 → stand profile user.K2"))
+    assertEquals(MemoryStore.loadBotMemoryIndex("bot-c"), None)
+    assert(
+      intercept[IllegalArgumentException](
+        MemoryStore.saveBotMemoryIndex("../evil", "- x → stand profile").unsafeRunSync()
+      ) != null
+    )
+  }
+
+  test("M1a index advisory count: 26 case lines under budget saves (count never blocks)") {
+    val line = "- 场景 → stand profile user.K1\n"
+    val content = line * 26
+    assert(byteLen(content) < MemoryBudget.IndexSoftBytes, s"fixture must stay under soft line: ${byteLen(content)}")
+    MemoryStore.saveBotMemoryIndex("bot-count-advisory", content).unsafeRunSync()
+    val meta = MemoryBudget.indexMeta(content)
+    assertEquals(meta.caseCount, 26)
+    assertEquals(meta.caseLimit, 25)
+    assertEquals(meta.advisoryOnly, true)
+    assert(meta.advisoryReasons.contains("caseCount"), meta.advisoryReasons.toString)
+    assertEquals(MemoryStore.loadBotMemoryIndex("bot-count-advisory"), Some(content.trim))
+
+    val within = line * 25
+    val metaWithin = MemoryBudget.indexMeta(within)
+    assertEquals(metaWithin.caseCount, 25)
+    assertEquals(metaWithin.advisoryOnly, false, "exactly 25 cases has no count advisory")
+  }
+
 end MemoryWriteGateSpec

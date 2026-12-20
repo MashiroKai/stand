@@ -14,12 +14,11 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const SHOT_PATH = process.env.SHOT_PATH || join(ROOT, '..', '..', 'tmp', 'fix-chat-md-partial-render-20261208', 'evidence', 'mobile-light-md-fixed.png');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// retire-report-block PR B：assistant 文本原文直通，夹具不再包 <report> 块。
 const SCREENSHOT_MSG = [
-  '<report>',
   '**大文件多附件传输修复与提速已完成**（`8c9216fe4`，Scala 26/26 + 10 文件 26.1MB 压测 930ms / 28 MB/s，10/10 SHA-256 零丢失）：',
   '',
   '- **根因**：旧版 ≥5MB 文件直接置空导致缺来源、JSON 帧分片与公式 $O(n)$ 渲染均已对齐，详见 {{delegate:del-002|压测报告}}。',
-  '</report>',
 ].join('\n');
 
 const INTRO_MSG = [
@@ -132,7 +131,6 @@ try {
     };
 
     const nonRoot = wrap(renderMarkdownWithMath(msg, true, { cache: false }));
-    const rootOpt = wrap(renderMarkdownWithMath(msg, true, { cache: false, report: true }));
     const unclosed = wrap(renderMarkdownWithMath('<report>\n**流式未闭合加粗**（`deadbeef`）：\n\n- **列表**：正常', true, { cache: false }));
     const customTag = wrap(renderMarkdownWithMath('<output>\n**自定义标签加粗**（`cafebabe`）：\n\n- **列表**：正常\n</output>', true, { cache: false }));
     const fencedReport = wrap(renderMarkdownWithMath('```xml\n<report>\n**code**\n</report>\n```', true, { cache: false }));
@@ -140,10 +138,10 @@ try {
     const unresolvedChip = wrap(renderMarkdownWithMath('[引用未能解析：{{msg:abcd1234-000001|短名}}] 原因：格式残缺\n\n**加粗** `code`', true, { cache: false }));
     const xss = wrap(renderMarkdownWithMath('**安全** <script>alert(1)</script><img src=x onerror="alert(1)"><a href="javascript:alert(1)">x</a>', true, { cache: false }));
 
-    return { nonRoot, rootOpt, unclosed, customTag, fencedReport, cjkPunct, unresolvedChip, xss };
+    return { nonRoot, unclosed, customTag, fencedReport, cjkPunct, unresolvedChip, xss };
   }, SCREENSHOT_MSG);
 
-  for (const [label, r] of [['nonRoot', pipeline.nonRoot], ['rootOpt', pipeline.rootOpt]]) {
+  for (const [label, r] of [['nonRoot', pipeline.nonRoot]]) {
     assert.ok(r.strongs.includes('大文件多附件传输修复与提速已完成'), `${label}: first paragraph bold rendered`);
     assert.ok(r.strongs.includes('根因'), `${label}: list item bold rendered`);
     assert.ok(r.codes.includes('8c9216fe4'), `${label}: inline code rendered`);
@@ -152,7 +150,6 @@ try {
     assert.ok(r.hasMath, `${label}: math rendered`);
     assert.ok(!r.text.includes('**'), `${label}: no raw ** in text`);
     assert.ok(!r.text.includes('`'), `${label}: no raw backtick in text`);
-    assert.ok(!r.text.includes('<report>'), `${label}: no raw <report> in text`);
   }
   assert.ok(pipeline.unclosed.strongs.includes('流式未闭合加粗'), 'unclosed <report> does not swallow first paragraph');
   assert.ok(pipeline.unclosed.codes.includes('deadbeef'), 'unclosed <report> keeps inline code');
@@ -170,13 +167,13 @@ try {
     const chat = document.getElementById('chat');
     chat.innerHTML = '';
     const mid = Math.floor(msg.length / 2);
-    appendAiText(msg.slice(0, mid), { isRoot: false });
-    appendAiText(msg.slice(mid), { isRoot: false });
+    appendAiText(msg.slice(0, mid));
+    appendAiText(msg.slice(mid));
     finishAi(1200, 'gemini-4-neon');
   }, SCREENSHOT_MSG);
   await sleep(1200);
   const liveHtml = await page.evaluate(() => {
-    const b = document.getElementById('chat').querySelector('.row.ai .bubble.ai:not(.nf-main-filtered)');
+    const b = document.getElementById('chat').querySelector('.row.ai .bubble.ai');
     if (!b) return '';
     const clone = b.cloneNode(true);
     clone.querySelectorAll('.nf-math, .katex').forEach((m) => { const s = document.createElement('span'); s.className = 'katex-ok'; m.replaceWith(s); });
@@ -186,15 +183,15 @@ try {
   await page.evaluate(async ({ intro, msg }) => {
     const { restoreFromBackendHistory } = await import('/js/persistence.js');
     restoreFromBackendHistory([
-      { type: 'ai', text: intro, terminal: true, durationMs: 800, model: 'gemini-4-neon', isRoot: false, timestamp: Date.now() - 60000 },
-      { type: 'ai', text: msg, terminal: true, durationMs: 1200, model: 'gemini-4-neon', isRoot: false, timestamp: Date.now() - 1000 },
+      { type: 'ai', text: intro, terminal: true, durationMs: 800, model: 'gemini-4-neon', timestamp: Date.now() - 60000 },
+      { type: 'ai', text: msg, terminal: true, durationMs: 1200, model: 'gemini-4-neon', timestamp: Date.now() - 1000 },
     ], { scrollToBottom: true });
   }, { intro: INTRO_MSG, msg: SCREENSHOT_MSG });
   await sleep(1200);
 
   const historyCheck = await page.evaluate(() => {
     const chat = document.getElementById('chat');
-    const bubbles = Array.from(chat.querySelectorAll('.row.ai .bubble.ai:not(.nf-main-filtered)'));
+    const bubbles = Array.from(chat.querySelectorAll('.row.ai .bubble.ai'));
     const target = bubbles[bubbles.length - 1];
     if (!target) return { found: false };
     const text = target.textContent || '';
@@ -213,7 +210,7 @@ try {
       hasMath: !!target.querySelector('.katex, .nf-math'),
       hasRawStars: text.includes('**'),
       hasRawTicks: text.includes('`'),
-      hasRawReport: text.includes('<report>'),
+      hasRawReport: text.includes('<report>') || text.includes('</report>'),
     };
   });
 

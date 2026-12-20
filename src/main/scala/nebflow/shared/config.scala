@@ -201,6 +201,14 @@ case class ProviderConfig(
   /** Exact full endpoint URL -> model ID -> allowed effort tiers; absence denies all. */
   effortAllowlist: Option[Map[String, Map[String, List[ThinkingEffort]]]] = None,
   /**
+   * provider 级思考能力覆盖（thinking-mode-gap 阶段 2 批，2026-12-14；键 = 模型
+   * id）。内置实测表（[[ThinkingCaps.builtIn]]）的外覆面——显式配置永远赢（与
+   * `thinkingKind` 同一铁律）。缺省 None = 只用内置表。🔴 形状纪律同上：Option 形
+   * （deriveDecoder 不认默认值）。🔴 深合并存活面：provider 对象键，
+   * `ConfigService.mergeConfig` 天然保留。
+   */
+  thinkingCaps: Option[Map[String, EndpointThinkingCap]] = None,
+  /**
    * 隐式前缀缓存的**路由粘性键**能力（cache-attribution 修复批，2026-11-28）。
    *
    * OpenAI 兼容面是隐式前缀缓存：部分供应商额外接受 `prompt_cache_key`，用它把同一
@@ -222,8 +230,7 @@ object ProviderConfig:
   given Decoder[ProviderConfig] = deriveDecoder[ProviderConfig]
 
 case class ModelChainConfig(
-  default: String,
-  fallbacks: List[String] = Nil
+  default: String
 )
 
 object ModelChainConfig:
@@ -238,10 +245,7 @@ object ModelChainConfig:
         Left(io.circe.DecodingFailure("Missing field 'default' (alias 'primary' also accepted)", c.history))
       case (Left(err), _) => Left(err)
       case (_, Left(err)) => Left(err)
-    for
-      d <- default
-      fallbacks <- c.downField("fallbacks").as[Option[List[String]]].map(_.getOrElse(Nil))
-    yield ModelChainConfig(d, fallbacks)
+    default.map(d => ModelChainConfig(d))
   }
 
 end ModelChainConfig
@@ -486,7 +490,9 @@ case class ImageGenProviderConfig(
   model: String,
   baseUrl: Option[String] = None,
   keyRef: Option[String] = None,
-  timeoutMs: Option[Long] = None
+  timeoutMs: Option[Long] = None,
+  /** images 协议 response_format 声明值；"url"（缺省）|"b64_json"——Gateway litellm 等网关强校验，只认 b64_json（Gateway 生图批 2026-12-14）。 */
+  responseFormat: Option[String] = None
 )
 
 object ImageGenProviderConfig:
@@ -549,14 +555,18 @@ object CollabSyncConfig:
 
 /**
  * Stream watchdog thresholds override (flow-node supervision P3, 2026-08-26):
- * llm.streamTimeouts { firstTokenSec, inactivitySec, noProgressSec } — each
- * independently optional; None → Defaults. Applied at boot (LlmInterface
+ * llm.streamTimeouts { firstTokenSec, inactivitySec, noProgressSec,
+ * firstTokenWallClockCapSec } — each independently optional; None → Defaults.
+ * `firstTokenWallClockCapSec` (2026-12-18, SSE heartbeat liveness) caps the
+ * total wall-clock wait for the first real content chunk; 0 or absent ⇒
+ * Defaults.LlmFirstTokenWallClockCapSec. Applied at boot (LlmInterface
  * .applyStreamTimeouts in GatewayMain); config changes take effect on restart.
  */
 case class StreamTimeoutsConfig(
   firstTokenSec: Option[Int] = None,
   inactivitySec: Option[Int] = None,
-  noProgressSec: Option[Int] = None
+  noProgressSec: Option[Int] = None,
+  firstTokenWallClockCapSec: Option[Int] = None
 )
 
 object StreamTimeoutsConfig:
@@ -573,16 +583,17 @@ case class ServiceLlmConfig(
    */
   model: Option[ModelChainConfig] = None,
   /**
-   * **fallback 链单一源**（config-single-source 批，作者裁定①③ 2026-11-05）：
-   * `llm.fallback = {"preferred": "<provider>/<model>", "fallbacks": [...]}` ——
-   * 与 agent.json 的 `model` 键同一词汇，写进本文件后即**唯一真相**：
-   *   · 有至少一个 ref ⇒ 全局候选链就是它（顺序 = 文件顺序），不再由代码常量
-   *     或侧车文件决定（见 [[nebflow.llm.ProviderRegistry.getCandidatesUnfiltered]]）；
-   *   · 缺省（None）⇒ 零行为变化：仍走 Nebula 侧车 / provider 推导种子链；
-   *   · 引用不存在的 provider/model ⇒ 启动时 WARN（[[FallbackChain.validate]]），
-   *     不静默跳过。
+   * **全局默认模型单一源**（config-single-source 批 2026-11-05；2026-12-17 清理批
+   * 把键名 `llm.fallback` 改为 `llm.default` 并去掉死字段 `fallbacks`）：
+   * `llm.default = {"preferred": "<provider>/<model>"}` —— 写进本文件后即**唯一真相**：
+   *   · 有 ref ⇒ 全局候选就是它，不再由代码常量或侧车文件决定
+   *     （见 [[nebflow.llm.ProviderRegistry.getCandidatesUnfiltered]]）；
+   *   · 缺省（None）⇒ 仍走 Bot 默认槽 / provider 推导种子链；
+   *   · 引用不存在的 provider/model ⇒ 启动时 WARN（[[FallbackChain.validate]]）。
+   * 存量兼容：旧键 `llm.fallback` 仍被读取（读面 `effectiveDefault`）一版。
    * 形状纪律：Option 形（deriveDecoder 不认 case class 默认值）。
    */
+  default: Option[AgentModelConfig] = None,
   fallback: Option[AgentModelConfig] = None,
   streamTimeouts: Option[StreamTimeoutsConfig] = None,
   /**
@@ -603,6 +614,10 @@ case class ServiceLlmConfig(
 
 object ServiceLlmConfig:
   given Decoder[ServiceLlmConfig] = deriveDecoder[ServiceLlmConfig]
+
+  /** Global default model section: `llm.default` preferred, legacy `llm.fallback` tolerated. */
+  def effectiveDefault(llm: ServiceLlmConfig): Option[AgentModelConfig] =
+    llm.default.orElse(llm.fallback)
 
 /**
  * 全局思考配置（`nebflow.json` 顶层 `thinkingConfig` 节）。
@@ -832,7 +847,13 @@ case class NebflowServiceConfig(
    * 跨设备控制台持久缓存配置节（[[CrossDeviceCacheConfig]]）：含 `privateFileCacheEnabled`、
    * `messageCacheEnabled`、`diskBudgetBytes`、`maxEntryBytes`、`allowedOrigins`。缺省全开。
    */
-  crossDeviceCache: Option[io.circe.Json] = None
+  crossDeviceCache: Option[io.circe.Json] = None,
+  /**
+   * 群聊 Bot 配置节（group-bot 批4 · [[GroupBotConfig]]）：顶层 `groupBot` 节原样 JSON，
+   * 键 `contextN` = 注入附带前文条数（缺省 10，合法 1..50，越界/非法回退 10）。
+   * 缺省 `None` ⇒ 全部取默认值（零迁移）。
+   */
+  groupBot: Option[io.circe.Json] = None
 )
 
 /**
@@ -869,21 +890,6 @@ case class MemoryMergeConfig(
   def resolvedUrgencyWeight: Double = activeUrgencyWeight.filter(_ >= 0.0).getOrElse(0.5)
   def resolvedImportanceWeight: Double = activeImportanceWeight.filter(_ >= 0.0).getOrElse(0.3)
   def resolvedRecencyWeight: Double = activeRecencyWeight.filter(_ >= 0.0).getOrElse(0.0)
-  def isExtractionEnabled: Boolean = extractionEnabled.getOrElse(false)
-
-  def resolvedConfidenceThreshold: Double =
-    extractionConfidenceThreshold.filter(v => v >= 0.0 && v <= 1.0).getOrElse(0.6)
-  def isReminderEnabled: Boolean = reminderEnabled.getOrElse(false)
-  def resolvedReminderOverdueMode: String = reminderOverdueMode.getOrElse("daily")
-  def isReminderLowImportanceSilent: Boolean = reminderLowImportanceSilent.getOrElse(false)
-
-  def resolvedBackfillStaleOpenDefaultPhase: String =
-    backfillStaleOpenDefaultPhase.getOrElse("waiting-author")
-  def resolvedBackfillStaleDaysThreshold: Int = backfillStaleDaysThreshold.filter(_ > 0).getOrElse(30)
-  def resolvedBackfillMaxConcurrency: Int = backfillMaxConcurrency.filter(_ > 0).getOrElse(4)
-  def resolvedBackfillTokenBudget: Int = backfillTokenBudget.filter(_ > 0).getOrElse(500000)
-  def isMemoryMapEnabled: Boolean = memoryMapEnabled.getOrElse(false)
-  def isMemoryMapLexicalGuardEnabled: Boolean = memoryMapLexicalGuardEnabled.getOrElse(false)
 
 object MemoryMergeConfig:
   given Decoder[MemoryMergeConfig] = deriveDecoder
@@ -962,7 +968,7 @@ object Config:
         else parse(raw).toOption
     catch case _: Throwable => None
 
-  private val envVarLogger = nebflow.shared.NebflowLogger.forName("nebflow.config")
+  private val envVarLogger = nebflow.shared.NebflowLogger.forName("stand.config")
 
   def resolveEnvVars(str: String): String =
     """\$\{([^}]+)\}""".r.replaceAllIn(

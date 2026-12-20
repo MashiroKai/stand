@@ -3,7 +3,7 @@ package nebflow.gateway
 
 import cats.effect.std.Queue
 import cats.effect.unsafe.implicits.global
-import cats.effect.{IO, Ref}
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import fs2.{Pipe, Stream}
 import io.circe.syntax.*
@@ -18,7 +18,6 @@ import nebflow.core.schedule.FreezeSchedule.given
 import nebflow.core.seed.SeedService
 import nebflow.core.skill.SkillService
 import nebflow.core.task.{FileTaskStore, TaskStore}
-import nebflow.core.tools.NodeTools
 import nebflow.llm.*
 import nebflow.llm.imagegen.{ImageGenAdapters, ImageGenProbe}
 import nebflow.llm.providers.ModelListFaces
@@ -53,6 +52,9 @@ private[gateway] object PresenceRoutes:
    */
   private val MaxChildBatchIds = 128
 
+  /** `POST /provider/model-info` 单请求批量 id 上限（超限截断，不报错）。 */
+  private val MaxModelInfoIds = 200
+
   /**
    * 绑定即通批 (weixin bind-through, 2026-10-11): the per-channel
    * default-session whitelist — the two cards that carry a defaultSessionId
@@ -71,6 +73,42 @@ private[gateway] object PresenceRoutes:
   private val modelTestGate = new ProviderModelProbe.Gate
 
   private val imagegenTestGate = new ImageGenProbe.Gate
+
+  /** Plugin Hub 失败统一信封 `{ok:false,error,code?}`：不可达 → 503；id 不在索引 → 404；其余 → 400。 */
+  private def hubFailure(err: String): IO[Response[IO]] =
+    val codes = List(
+      nebflow.core.plugin.PluginHub.CodeUnreachable,
+      nebflow.core.plugin.PluginHub.CodeIdNotFound,
+      nebflow.core.plugin.PluginHub.CodeVersionNotFound,
+      nebflow.core.plugin.PluginHub.CodeArtifactUnusable,
+      nebflow.core.plugin.PluginHub.CodeDigestMismatch
+    )
+    val code = codes.find(err.contains)
+    val body = code.fold(Json.obj("ok" -> false.asJson, "error" -> err.asJson))(c =>
+      Json.obj("ok" -> false.asJson, "error" -> err.asJson, "code" -> c.asJson)
+    )
+    if code.contains(nebflow.core.plugin.PluginHub.CodeUnreachable) then ServiceUnavailable(body)
+    else if code.contains(nebflow.core.plugin.PluginHub.CodeIdNotFound) then NotFound(body)
+    else BadRequest(body)
+
+  // provider 套餐额度查询（provider-quota-chip 批 2026-12-13）的进程内缓存 + 每
+  // provider 单飞闸：60s 成功读数 / 15s 失败读数（失败短缓存——设置页多卡片同刷
+  // 不至于打满上游，又不至于每次重画都重探）。形态照 subagentSnapshotCache /
+  // modelTestGate 同族：进程内存态（重启即空，无害）。
+  private val quotaCache =
+    new java.util.concurrent.ConcurrentHashMap[String, (Long, io.circe.Json, Boolean)]()
+
+  private val quotaGates =
+    new java.util.concurrent.ConcurrentHashMap[String, ProviderModelProbe.Gate]()
+
+  // 搭车注册表（quota-swr 批 2026-12-14）：撞单飞闸的请求挂起等在途探测的共享
+  // 结果（Deferred），不再 409 拒绝——上游恒只被打一次，防打爆语义不变；N 个
+  // 并发打开面板全部拿到同一份读数（根治「智谱慢 → 撞 409 → 前端安静放弃 →
+  // 等重画」的体验坑，作者令 2026-12-14 10:56）。
+  private val quotaRides =
+    new java.util.concurrent.ConcurrentHashMap[String, Deferred[IO, Response[IO]]]()
+  private val QuotaOkTtlMs: Long = 60_000L
+  private val QuotaFailTtlMs: Long = 15_000L
 
   /**
    * Shared probe shell for POST /provider/test（fourfix 批 ②件起为存储配置腿
@@ -692,7 +730,7 @@ private[gateway] object PresenceRoutes:
         val policy = nebflow.gateway.NfFilePolicy.NfPathPolicy.current()
         val roots = List(
           java.nio.file.Paths.get(PathUtil.dataRoot.toString),
-          java.nio.file.Paths.get(os.pwd.toString).resolve(".nebflow")
+          java.nio.file.Paths.get(os.pwd.toString).resolve(".stand")
         )
         def extOf(p: java.nio.file.Path): String =
           val name = p.getFileName.toString
@@ -977,13 +1015,16 @@ private[gateway] object PresenceRoutes:
               .handleErrorWith(_ => IO.pure((Nil, Map.empty[String, String])))
               .flatMap { case (taskRows, statuses) =>
                 nebflow.core.delegate.DelegateLiveness.adopted(sharedResources.actorSystem, reg).flatMap { adopted =>
-                  ChainsReadFace.rowsJson(reg, archived, statuses, taskRows, adopted).flatMap { body =>
-                    // M2 缓存语义小刀（v2 §3.1 ① · 链集合行）：ETag = 载荷内容寻址。
-                    // 行投影由不可变事实流组成（DelegateRegistry 落盘记录 × 台账判词行 ×
-                    // 任务状态读数）——`live` 只是 {status:"running"}|null 的活性提示位
-                    // （ChainsReadFace delegateJson 同源），无逐秒漂移字段 ⇒ 内容 hash
-                    // 稳定（服务端本无 gen 计数器——flowMapTab.bumpGen 是前端概念）。
-                    HttpCache.conditionalOk(req, body, HttpCache.ofJson(body))
+                  nebflow.core.executor.ExternalOutputStore.liveIds.flatMap { externalLiveIds =>
+                    ChainsReadFace.rowsJson(reg, archived, statuses, taskRows, adopted, externalLiveIds).flatMap {
+                      body =>
+                        // M2 缓存语义小刀（v2 §3.1 ① · 链集合行）：ETag = 载荷内容寻址。
+                        // 行投影由不可变事实流组成（DelegateRegistry 落盘记录 × 台账判词行 ×
+                        // 任务状态读数）——`live` 只是 {status:"running"}|null 的活性提示位
+                        // （ChainsReadFace delegateJson 同源），无逐秒漂移字段 ⇒ 内容 hash
+                        // 稳定（服务端本无 gen 计数器——flowMapTab.bumpGen 是前端概念）。
+                        HttpCache.conditionalOk(req, body, HttpCache.ofJson(body))
+                    }
                   }
                 }
               }
@@ -1515,7 +1556,7 @@ private[gateway] object PresenceRoutes:
                                 case Right(_) => true
                                 case Left(err) =>
                                   nebflow.shared.NebflowLogger
-                                    .forName("nebflow.gateway.presence")
+                                    .forName("stand.gateway.presence")
                                     .warnSync(s"remove-task: retire '$taskId' failed: $err")
                                   false
                         }
@@ -1615,7 +1656,7 @@ private[gateway] object PresenceRoutes:
                         case Right(_) => true
                         case Left(err) =>
                           nebflow.shared.NebflowLogger
-                            .forName("nebflow.gateway.presence")
+                            .forName("stand.gateway.presence")
                             .warnSync(s"clear-stale: retire '$id' failed: $err")
                           false
                     }
@@ -1656,17 +1697,20 @@ private[gateway] object PresenceRoutes:
               .handleErrorWith(_ => IO.pure((Nil, Map.empty[String, String])))
               .flatMap { case (taskRows, statuses) =>
                 nebflow.core.delegate.DelegateLiveness.adopted(sharedResources.actorSystem, reg).flatMap { adopted =>
-                  ChainsReadFace
-                    .delegatesJson(
-                      reg,
-                      archived,
-                      statuses,
-                      project,
-                      sharedResources.subAgentTaskStore.findByParent,
-                      taskRows,
-                      adopted
-                    )
-                    .flatMap(body => HttpCache.conditionalOk(req, body, HttpCache.ofJson(body)))
+                  nebflow.core.executor.ExternalOutputStore.liveIds.flatMap { externalLiveIds =>
+                    ChainsReadFace
+                      .delegatesJson(
+                        reg,
+                        archived,
+                        statuses,
+                        project,
+                        sharedResources.subAgentTaskStore.findByParent,
+                        taskRows,
+                        adopted,
+                        externalLiveIds
+                      )
+                      .flatMap(body => HttpCache.conditionalOk(req, body, HttpCache.ofJson(body)))
+                  }
                 }
               }
           }
@@ -1686,25 +1730,27 @@ private[gateway] object PresenceRoutes:
             sharedResources.agentRegistry.get.flatMap { reg =>
               sharedResources.subAgentTaskStore.findByParent(id).flatMap { children =>
                 nebflow.core.delegate.DelegateLiveness.adopted(sharedResources.actorSystem, reg).flatMap { adopted =>
-                  ChainsReadFace.delegateJson(id, reg, children.size, adopted).flatMap {
-                    case None =>
-                      NotFound(Json.obj("error" -> s"no delegate record for id '$id'".asJson))
-                    case Some(core) =>
-                      nebflow.core.executor.ExternalOutputStore.read(id, 0L).flatMap {
-                        case None =>
-                          HttpCache.conditionalOk(
-                            req,
-                            core.deepMerge(Json.obj("output" -> Json.Null)),
-                            HttpCache.ofJson(core.deepMerge(Json.obj("output" -> Json.Null)))
-                          )
-                        case Some(o) =>
-                          val body = core.deepMerge(Json.obj("output" -> externalOutputJson(o)))
-                          // M2 缓存语义小刀（v2 §3.1 ① · 台账行）：ETag = 载荷内容寻址。
-                          // 台账 = 不可变事实流（TaskLedger/ChainStore 条目只增不改；
-                          // output 为留存首窗只增）⇒ 未追加时载荷逐字节稳定。`live` 同
-                          // `/api/chains` 行（{status:"running"}|null，无逐秒漂移）。
-                          HttpCache.conditionalOk(req, body, HttpCache.ofJson(body))
-                      }
+                  nebflow.core.executor.ExternalOutputStore.isLive(id).flatMap { externalLive =>
+                    ChainsReadFace.delegateJson(id, reg, children.size, adopted, externalLive).flatMap {
+                      case None =>
+                        NotFound(Json.obj("error" -> s"no delegate record for id '$id'".asJson))
+                      case Some(core) =>
+                        nebflow.core.executor.ExternalOutputStore.read(id, 0L).flatMap {
+                          case None =>
+                            HttpCache.conditionalOk(
+                              req,
+                              core.deepMerge(Json.obj("output" -> Json.Null)),
+                              HttpCache.ofJson(core.deepMerge(Json.obj("output" -> Json.Null)))
+                            )
+                          case Some(o) =>
+                            val body = core.deepMerge(Json.obj("output" -> externalOutputJson(o)))
+                            // M2 缓存语义小刀（v2 §3.1 ① · 台账行）：ETag = 载荷内容寻址。
+                            // 台账 = 不可变事实流（TaskLedger/ChainStore 条目只增不改；
+                            // output 为留存首窗只增）⇒ 未追加时载荷逐字节稳定。`live` 同
+                            // `/api/chains` 行（{status:"running"}|null，无逐秒漂移）。
+                            HttpCache.conditionalOk(req, body, HttpCache.ofJson(body))
+                        }
+                    }
                   }
                 }
               }
@@ -1737,29 +1783,30 @@ private[gateway] object PresenceRoutes:
                   else if recOpt.exists(_.status == nebflow.actor.AgentStatus.Waiting) then Some("standby")
                   else None
                 }
-                nebflow.core.delegate.DelegateCard
-                  .load(
-                    id,
-                    tid => sharedResources.subAgentTaskStore.findByTaskId(tid),
-                    IO.pure(
-                      nebflow.core.delegate.DelegateLiveness
-                        .verdictOf(recOpt, adopted.contains(id))
-                        .running
-                    ),
-                    usageSummary = sharedResources.usageRecordStore.sessionUsage(id),
-                    liveWaiting = waitingIO
-                  )
-                  .flatMap {
-                    case None =>
-                      NotFound(
-                        Json.obj(
-                          "found" -> false.asJson,
-                          "id" -> id.asJson,
-                          "reason" -> "no-record".asJson
+                nebflow.core.executor.ExternalOutputStore.isLive(id).flatMap { externalLive =>
+                  nebflow.core.delegate.DelegateCard
+                    .load(
+                      id,
+                      tid => sharedResources.subAgentTaskStore.findByTaskId(tid),
+                      IO.pure(
+                        nebflow.core.delegate.DelegateLiveness
+                          .running(recOpt, adopted.contains(id), externalLive)
+                      ),
+                      usageSummary = sharedResources.usageRecordStore.sessionUsage(id),
+                      liveWaiting = waitingIO
+                    )
+                    .flatMap {
+                      case None =>
+                        NotFound(
+                          Json.obj(
+                            "found" -> false.asJson,
+                            "id" -> id.asJson,
+                            "reason" -> "no-record".asJson
+                          )
                         )
-                      )
-                    case Some(body) => Ok(body)
-                  }
+                      case Some(body) => Ok(body)
+                    }
+                }
               }
             }
         }
@@ -2008,7 +2055,7 @@ private[gateway] object PresenceRoutes:
           else
             IO.blocking(nebflow.core.delegate.DelegateRegistry.find(id)).flatMap {
               case None => NotFound(Json.obj("error" -> s"No delegate '$id' on record".asJson))
-              case Some(rec) if rec.executor == nebflow.core.executor.ExecutorRegistry.DefaultId =>
+              case Some(rec) if nebflow.core.executor.ExecutorRegistry.isBuiltinId(rec.executor) =>
                 NotFound(Json.obj("error" -> s"Delegate '$id' is the built-in executor — no native app to open".asJson))
               case Some(rec) =>
                 val (bin, args) = nebflow.core.executor.ExternalOpenNative.templateFor(
@@ -2100,12 +2147,91 @@ private[gateway] object PresenceRoutes:
       // chain-face (modelcfg batch): this is the ONE shape the /model panel and
       // the CLI read (`web/js/modelPanel.js` keys on `effectiveChain` and
       // `resolvedFrom`; `cli/ModelCommand.scala` builds its write body from
-      // `chain | effectiveChain`). The older flat shape it replaces (model /
-      // preferred / fallbacks / default / preset) has no consumer left in the
-      // tree, and its `resolvedFrom` vocabulary was a different one
-      // ("preset"|"legacy-model"|…) — the chain face reports
-      // own-chain|nebula-chain|seed, so merging the two would make the field
-      // mean two things at once.
+      // GET /agents/:name/thinking — 思考解析链的槽位面读点（thinking-mode-gap
+      // 阶段 2 批，2026-12-14）。合法面 = 三类槽（bot-default/subagent/small-llm；
+      // temp 已于 2026-12-17 并入智能体槽 bot-default）。`thinking` null =
+      // 未配置（跟随下层，不是「关」）。
+      case req @ GET -> Root / "agents" / agentName / "thinking" =>
+        withAuth(req) {
+          if !isValidAgentName(agentName) then BadRequest(Json.obj("error" -> "Invalid agent name".asJson))
+          else if !nebflow.core.SchemePolicy.isThinkingSlot(agentName) then
+            NotFound(Json.obj("error" -> s"'$agentName' is not a thinking slot".asJson))
+          else
+            val slotName = nebflow.core.ModelRoles.canonicalSlotName(agentName)
+            Ok(
+              Json.obj(
+                "name" -> slotName.asJson,
+                "requestedName" -> agentName.asJson,
+                "settable" -> true.asJson,
+                "thinking" -> nebflow.core.SchemePolicy.ownThinkingOf(slotName).asJson
+              )
+            )
+        }
+
+      // PUT /agents/:name/thinking — 槽位思考写面。Body {"thinking": {...}|null}：
+      // null = 移除键（跟随下层/跟随全局默认）；{enabled:false} = 槽级显式关。
+      // 落 `agents/<槽>/agent.json` 的 `thinking` 键（与 `model` 键同文件、同一
+      // sidecar 纪律），逐轮热读生效（与模型槽「同类会话都变」同语义）。模型写闸
+      // （isSettable）不受影响——本面只认 isThinkingSlot。
+      case req @ PUT -> Root / "agents" / agentName / "thinking" =>
+        withAuth(req) {
+          val slotName = nebflow.core.ModelRoles.canonicalSlotName(agentName)
+          if !isValidAgentName(agentName) then BadRequest(Json.obj("error" -> "Invalid agent name".asJson))
+          else if !nebflow.core.SchemePolicy.isThinkingSlot(slotName) then
+            BadRequest(
+              Json.obj(
+                "error" ->
+                  (s"Agent '$agentName' does not accept a thinking config: only "
+                    + // 作者 2026-12-14 10:15 令后 temp 已入 Slots（模型+思考成对槽），
+                      // 槽清单 = Slots 全集（temp 不再需要 `:+ TempThinkingSlot` 追加）。
+                      nebflow.core.ModelRoles.Slots
+                        .map(_._1)
+                        .mkString(", ")
+                      + " are thinking slots.").asJson
+              )
+            )
+          else
+            req.as[Json].flatMap { body =>
+              val parsed: Either[String, Option[nebflow.shared.ThinkingConfig]] =
+                body.asObject.flatMap(_.apply("thinking")) match
+                  case Some(t) =>
+                    t.as[Option[nebflow.shared.ThinkingConfig]]
+                      .left
+                      .map(e => s"Invalid thinking config: ${e.getMessage}")
+                  case None => Left("Body must carry a \"thinking\" key ({\"thinking\": {...}|null})")
+              parsed match
+                case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                case Right(thinkingOpt) =>
+                  IO
+                    .blocking {
+                      val dir = nebflow.shared.PathUtil.dataRoot / "agents" / slotName
+                      os.makeDir.all(dir)
+                      val jsonPath = dir / "agent.json"
+                      val parsedJson =
+                        if os.exists(jsonPath) then
+                          io.circe.parser.parse(os.read(jsonPath)).toOption.getOrElse(io.circe.Json.obj())
+                        else io.circe.Json.obj("name" -> slotName.asJson)
+                      val stripped = parsedJson.asObject
+                        .map(obj => Json.fromFields(obj.toMap.removed("thinking")))
+                        .getOrElse(parsedJson)
+                      val updated = thinkingOpt match
+                        case Some(tc) => stripped.deepMerge(Json.obj("thinking" -> tc.asJson))
+                        case None => stripped
+                      AtomicJson.writeSync(jsonPath, updated.noSpaces)
+                      nebflow.core.SchemePolicy.ownThinkingOf(slotName)
+                    }
+                    .flatMap { own =>
+                      Ok(
+                        Json.obj(
+                          "name" -> slotName.asJson,
+                          "requestedName" -> agentName.asJson,
+                          "thinking" -> own.asJson
+                        )
+                      )
+                    }
+            }
+        }
+
       case req @ GET -> Root / "agents" / agentName / "model" =>
         withAuth(req) {
           if !isValidAgentName(agentName) then BadRequest(Json.obj("error" -> "Invalid agent name".asJson))
@@ -2157,6 +2283,9 @@ private[gateway] object PresenceRoutes:
                         "current" -> current.asJson,
                         "settable" -> policy.isSettable(agentName).asJson,
                         "runningCount" -> runningCount.asJson,
+                        // 思考槽位面（thinking-mode-gap 阶段 2 批）：同一热读源，
+                        // 设置页「模型 → 思考」成对控件与 /thinking 写面共用。
+                        "thinking" -> nebflow.core.SchemePolicy.ownThinkingOf(slotName).asJson,
                         "scheduleRestricted" -> scheduleRestricted.collect {
                           case (ref, windows, active) if windows.nonEmpty =>
                             Json.obj(
@@ -2273,21 +2402,18 @@ private[gateway] object PresenceRoutes:
                               val configLeg =
                                 if slotName != nebflow.core.SchemePolicy.BotDefaultName then IO.unit
                                 else
-                                  // fallback 废除批：镜像进 llm.fallback 的链只带 preferred
-                                  // （该段已退役为「全局默认模型」面，fallbacks 不再被读——
-                                  // 不再往盘上写死数据）。
+                                  // fallback 废除批（2026-11-06）：全局默认模型面只带 preferred；
+                                  // 2026-12-17 清理批键名 llm.default。
                                   nebflow.service.ConfigService
-                                    .setFallbackChain(own.map(c => c.copy(fallbacks = Nil)))
+                                    .setFallbackChain(own)
                                     .attempt
                                     .flatMap {
                                       case Right(_) =>
-                                        sharedResources.providerRegistry.setGlobalModel(
-                                          own.map(_.copy(fallbacks = Nil))
-                                        )
+                                        sharedResources.providerRegistry.setGlobalModel(own)
                                       case Left(e) =>
                                         IO.delay(
                                           nebflow.shared.NebflowLogger
-                                            .forName("nebflow.config.fallback")
+                                            .forName("stand.config.fallback")
                                             .warnSync(
                                               s"[fallback-chain] mirroring the Nebula chain into llm.fallback failed: ${e.getMessage}"
                                             )
@@ -2301,6 +2427,21 @@ private[gateway] object PresenceRoutes:
                                 _ <- configLeg
                                 _ <- persistedLeg
                                 repinnedRunning <- runPinUpdate
+                                // route-refresh wake 批（2026-12-14）：槽位模型切换落盘成功 =
+                                // 作者的显式路由信号——立即对候选冻结（model-unavailable /
+                                // llm-failure）各尝试一次唤醒（锚/间隔/上限闸在 kick 内，
+                                // 绝不循环；失败只 WARN，不影响本请求）。
+                                routeRefreshWakes <- nebflow.agent.FrozenAutoWake
+                                  .routeRefreshKick(sharedResources, None)
+                                  .handleErrorWith(e =>
+                                    IO.delay(
+                                      nebflow.shared.NebflowLogger
+                                        .forName("stand.gateway.model-slot")
+                                        .warnSync(
+                                          s"[route-refresh-wake] kick after slot model switch failed: ${e.getMessage}"
+                                        )
+                                    ).as(0)
+                                  )
                                 res <- Ok(
                                   Json.obj(
                                     "updated" -> true.asJson,
@@ -2308,7 +2449,8 @@ private[gateway] object PresenceRoutes:
                                     "chain" -> own.asJson,
                                     "effectiveChain" -> effective.asJson,
                                     "resolvedFrom" -> resolvedFrom.asJson,
-                                    "repinnedRunning" -> repinnedRunning.asJson
+                                    "repinnedRunning" -> repinnedRunning.asJson,
+                                    "routeRefreshWakes" -> routeRefreshWakes.asJson
                                   )
                                 )
                               yield res
@@ -2531,20 +2673,187 @@ private[gateway] object PresenceRoutes:
             .get("scope")
             .map(_.trim.toLowerCase)
             .filter(_.nonEmpty)
+          // M1（配置 §2.1 Q1 裁定）：`face=agent|canvas` 按能力面筛选；旧 `type/kind`
+          // 查询参数保持旧义（manifest `type` ∈ project|bot），不改语义。
+          val faceFilter = req.params
+            .get("face")
+            .map(_.trim.toLowerCase)
+            .filter(_.nonEmpty)
           for
             (plugins, rejected) <- nebflow.core.plugin.PluginRegistry.listWithRejected()
             byType = typeFilter match
               case Some(t) => plugins.filter(_.pluginType.wireName.equalsIgnoreCase(t))
               case None => plugins
-            filtered = scopeFilter match
-              case Some(s) => byType.filter(p => nebflow.core.plugin.PluginRegistry.scopeOf(p).equalsIgnoreCase(s))
+            byFace = faceFilter match
+              case Some(f) => byType.filter(_.kind.contains(f))
               case None => byType
+            filtered = scopeFilter match
+              case Some(s) => byFace.filter(p => nebflow.core.plugin.PluginRegistry.scopeOf(p).equalsIgnoreCase(s))
+              case None => byFace
             entries = filtered.sortBy(_.name).map(nebflow.core.plugin.PluginRegistry.approvalManifest)
             rejectedEntries = rejected.sortBy(_._1).map { case (n, r) =>
               Json.obj("name" -> n.asJson, "reason" -> r.asJson)
             }
-            result <- Ok(Json.obj("plugins" -> entries.asJson, "rejected" -> rejectedEntries.asJson))
+            result <- Ok(
+              Json.obj(
+                "plugins" -> entries.asJson,
+                "rejected" -> rejectedEntries.asJson,
+                "viewerPrefs" -> Json.obj(
+                  "openWith" -> nebflow.core.plugin.PluginViewerPrefs.openWithTable.asJson
+                )
+              )
+            )
           yield result
+        }
+
+      // ── Plugin Hub 市场面（M2 T3 #5282；静态 JSON 目录，见 core/plugin/PluginHub.scala）──
+
+      // GET /plugins/hub?q=&face=&tag=&page=&refresh=1 — 市场列表：index + listing 合并、
+      // 过滤分页、与已装注册表合流给出 installed/updateAvailable/compatible。
+      case req @ GET -> Root / "plugins" / "hub" =>
+        withAuth(req) {
+          val q = req.params.getOrElse("q", "")
+          val face = req.params.getOrElse("face", "")
+          val tag = req.params.getOrElse("tag", "")
+          val page = req.params.get("page").flatMap(s => scala.util.Try(s.trim.toInt).toOption).getOrElse(1)
+          val refresh = req.params.get("refresh").exists(v => v == "1" || v.equalsIgnoreCase("true"))
+          nebflow.core.plugin.PluginHub.list(q, face, tag, page, refresh).flatMap {
+            case Left(err) => hubFailure(err)
+            case Right(res) =>
+              nebflow.core.plugin.PluginRegistry.scan().flatMap { installed =>
+                val byName = installed.map(p => p.name -> p).toMap
+                val entries = res.plugins.map(lp =>
+                  nebflow.core.plugin.PluginHub.listedPluginJson(lp.entry, lp.listing, byName.get(lp.entry.id))
+                )
+                Ok(
+                  Json.obj(
+                    "sequence" -> res.sequence.asJson,
+                    "updatedAt" -> res.updatedAt.asJson,
+                    "minCompatibleEngine" -> res.minCompatibleEngine.asJson,
+                    "plugins" -> entries.asJson,
+                    "total" -> res.total.asJson,
+                    "page" -> res.page.asJson,
+                    "pageSize" -> res.pageSize.asJson,
+                    "totalPages" -> res.totalPages.asJson,
+                    "query" -> Json.obj("q" -> q.asJson, "face" -> face.asJson, "tag" -> tag.asJson)
+                  )
+                )
+              }
+          }
+        }
+
+      // GET /plugins/hub/:id?refresh=1 — 市场详情：listing 原样 + 版本历史（manifest，
+      // 取不到降级为空）+ 已装态/可更新/引擎兼容。
+      case req @ GET -> Root / "plugins" / "hub" / id =>
+        withAuth(req) {
+          val refresh = req.params.get("refresh").exists(v => v == "1" || v.equalsIgnoreCase("true"))
+          nebflow.core.plugin.PluginHub.detail(id, refresh).flatMap {
+            case Left(err) => hubFailure(err)
+            case Right(d) =>
+              nebflow.core.plugin.PluginRegistry.scan().flatMap { installed =>
+                val inst = installed.find(_.name == d.id)
+                val versions = d.manifest.map(_.versions).getOrElse(Nil)
+                val versionsJson = versions.map { v =>
+                  Json.obj(
+                    "version" -> v.version.asJson,
+                    "publishedAt" -> v.publishedAt.asJson,
+                    "notesUrl" -> v.notesUrl.asJson,
+                    "requires" -> Json.obj(
+                      "minEngine" -> v.minEngine.asJson,
+                      "manifestSchema" -> v.manifestSchema.asJson
+                    ),
+                    "artifacts" -> v.artifacts.map { a =>
+                      Json.obj(
+                        "format" -> a.format.asJson,
+                        "sizeBytes" -> a.sizeBytes.asJson,
+                        "sha256" -> a.sha256.asJson,
+                        "digest" -> a.digest.asJson,
+                        "url" -> a.url.asJson,
+                        "mirror" -> a.mirror.asJson
+                      )
+                    }.asJson
+                  )
+                }
+                Ok(
+                  Json.obj(
+                    "id" -> d.id.asJson,
+                    "listing" -> nebflow.core.plugin.PluginHub.listingJson(d.listing),
+                    "versions" -> versionsJson.asJson,
+                    "latest" -> versions.headOption.map(_.version).asJson,
+                    "installed" -> inst.map(nebflow.core.plugin.PluginHub.installedPluginJson).asJson,
+                    "updateAvailable" -> inst
+                      .exists(p => versions.headOption.exists(_.version != p.version))
+                      .asJson,
+                    "compatible" -> nebflow.core.plugin.PluginHub.engineCompatible(d.listing.minEngine).asJson
+                  )
+                )
+              }
+          }
+        }
+
+      // POST /plugins/hub/:id/install {"version"?: "..."} — 市场安装：先与安装源逐字段比对
+      // sha256/digest（不一致拒装零副作用），通过才走既有 installOfficial。
+      case req @ POST -> Root / "plugins" / "hub" / id / "install" =>
+        withAuth(req) {
+          req
+            .as[Json]
+            .attempt
+            .map(_.toOption.flatMap(_.hcursor.get[String]("version").toOption).map(_.trim).filter(_.nonEmpty))
+            .flatMap { versionOpt =>
+              nebflow.core.plugin.PluginHub.install(id, versionOpt).flatMap {
+                case Left(err) => hubFailure(err)
+                case Right(msg) => Ok(ApiJson.okMessage(msg))
+              }
+            }
+        }
+
+      // POST /plugins/:name/viewers/:viewerId/toggle — M1 Canvas 查看器开关
+      // （`nebflow.json → plugins.viewerPrefs.enabled.<plugin>.<viewer>`；关 = 不参与
+      // 匹配，回落下一优先级 / 内置查看器）。body `{enabled?: bool}` 缺省 = 取反。
+      case req @ POST -> Root / "plugins" / pluginName / "viewers" / viewerId / "toggle" =>
+        withAuth(req) {
+          req.as[Json].attempt.flatMap { body =>
+            val enabledOpt = body.toOption.flatMap(_.hcursor.get[Boolean]("enabled").toOption)
+            nebflow.core.plugin.PluginViewerPrefs.setViewerEnabled(pluginName, viewerId, enabledOpt).flatMap {
+              case Left(err) => BadRequest(Json.obj("ok" -> false.asJson, "error" -> err.asJson))
+              case Right(on) =>
+                Ok(
+                  Json.obj(
+                    "ok" -> true.asJson,
+                    "plugin" -> pluginName.asJson,
+                    "viewer" -> viewerId.asJson,
+                    "enabled" -> on.asJson
+                  )
+                )
+            }
+          }
+        }
+
+      // POST /plugins/viewer-prefs/open-with — 「用其他方式打开」记忆（按扩展名）。
+      // body `{ext: ".gds", viewer: "builtin" | "<plugin>/<viewerId>"}`；`viewer` 空 /
+      // `clear:true` = 清除记忆（回到默认优先级链）。
+      case req @ POST -> Root / "plugins" / "viewer-prefs" / "open-with" =>
+        withAuth(req) {
+          req.as[Json].attempt.flatMap { body =>
+            val jsonOpt = body.toOption
+            val ext = jsonOpt.flatMap(_.hcursor.get[String]("ext").toOption).map(_.trim).filter(_.nonEmpty)
+            val viewerOpt =
+              jsonOpt.flatMap(_.hcursor.get[Option[String]]("viewer").toOption.flatten).map(_.trim).filter(_.nonEmpty)
+            val clear = jsonOpt.exists(_.hcursor.get[Boolean]("clear").toOption.contains(true))
+            nebflow.core.plugin.PluginViewerPrefs
+              .setOpenWith(ext.getOrElse(""), if clear then None else viewerOpt)
+              .flatMap {
+                case Left(err) => BadRequest(Json.obj("ok" -> false.asJson, "error" -> err.asJson))
+                case Right(choice) =>
+                  Ok(
+                    Json.obj(
+                      "ok" -> true.asJson,
+                      "ext" -> ext.getOrElse("").asJson,
+                      "openWith" -> choice.asJson
+                    )
+                  )
+              }
+          }
         }
 
       // ── dynload-layer2 第二层：agent 自选插件挂载（作者令三连 02:22 两层 / 08:12
@@ -3457,9 +3766,9 @@ private[gateway] object PresenceRoutes:
       // can auto-populate model ids instead of hand-typing them. Body: {baseUrl,
       // apiKey?, protocol?, name?}. When apiKey is absent or the masked "***"
       // (edit dialog), the stored key of the matched provider is used. The face
-      // comes from the body protocol when one is sent, else from the stored
-      // provider matched by name or by baseUrl (the dialog posts {baseUrl,
-      // apiKey} only), else anthropic — the dialog's own default.
+      // comes from the body protocol when one is sent (the settings dialog now
+      // forwards the selected protocol face), else from the stored provider
+      // matched by name or by baseUrl, else anthropic — the dialog's default.
       // Best-effort: any failure returns 502 + message; the frontend falls back to
       // manual entry (失败降级).
       case req @ POST -> Root / "provider" / "models" =>
@@ -3520,6 +3829,37 @@ private[gateway] object PresenceRoutes:
                       }
               end if
             }
+        }
+
+      // POST /provider/model-info — 内置模型能力目录只读查询（provider-model-autofill
+      // 批 B）。Body: {"models":["id1", ...]}（上限 [[MaxModelInfoIds]]，超限截断）。
+      // 逐个经 ModelCatalog.resolve 查打包目录，返回：
+      //   {"models":{"<rawId>":{"matchedId":"…","contextLength":n,
+      //     "maxOutputTokens":n,"vision":true?}}}
+      // 未命中 id 不出现在 map 里（不是错误，不返回 5xx）。纯本地种子查询：**零出站**、
+      // 不设 ExecutorRoleGate（该闸只针对出站探针）；目录值只作展示/预填参考，不写回
+      // 任何配置（尤其不进 modelMaxContext）。
+      case req @ POST -> Root / "provider" / "model-info" =>
+        withAuth(req) {
+          req.as[Json].attempt.map(_.getOrElse(Json.obj())).flatMap { body =>
+            val ids = body.hcursor
+              .downField("models")
+              .as[List[String]]
+              .getOrElse(Nil)
+              .take(MaxModelInfoIds)
+            val hits = ids.distinct.flatMap { raw =>
+              ModelCatalog.resolve(raw).map { case (matchedId, entry) =>
+                val fields = List(
+                  Some("matchedId" -> matchedId.asJson),
+                  entry.context.map(v => "contextLength" -> v.asJson),
+                  entry.maxOutput.map(v => "maxOutputTokens" -> v.asJson),
+                  Option.when(entry.vision)("vision" -> true.asJson)
+                ).flatten
+                raw -> Json.obj(fields*)
+              }
+            }
+            Ok(Json.obj("models" -> Json.obj(hits*)))
+          }
         }
 
       // POST /provider/test — per-model connectivity test (settings-panel batch
@@ -3588,6 +3928,123 @@ private[gateway] object PresenceRoutes:
                 }
             end if
           }
+        }
+
+      // POST /provider/quota — provider 套餐额度查询（provider-quota-chip 批
+      // 2026-12-13，用户令「拿 cc-switch 的实现只做额度探测这一块……让每个
+      // provider 能够显示额度」）。只支持**存储配置腿**（设置页卡片显示的是已保存
+      // provider 的额度）：body {name}。探测语义照 runProviderTest 同族
+      // （ExecutorRoleGate 门 + 每 provider 单飞闸 + 错误面脱敏），出站一击在
+      // [[ProviderQuotaProbe]]（cc-switch MIT 移植：智谱 / Kimi / MiniMax +
+      // LiteLLM /key/info 兜底；端点恒挂 baseUrl 同源，key 不多送一个域）。
+      // 响应形状：
+      //   {ok:true, supported:true, quota:{family, plan, windows[]}}   支持且有读数
+      //   {ok:true, supported:false}                                   该面无已知额度端点
+      //   {ok:false, error, authDenied?}                               确定性失败（错误面已脱敏）
+      // 读数进进程内缓存（成功 60s / 失败 15s），设置页多卡片/重画零重复打点。
+      case req @ POST -> Root / "provider" / "quota" =>
+        withAuth(req) {
+          // worker-executor-only 批同族：额度探测是对 LLM 供应商的出站调用；门关闭
+          // 时明确拒绝（从机设置面板不向供应商发任何请求）。
+          if !nebflow.core.ExecutorRoleGate.allowed then
+            Forbidden(
+              Json.obj(
+                "error" -> "executor_role_denied".asJson,
+                "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); provider quota probes make outbound provider calls and are refused".asJson
+              )
+            )
+          else
+            // 额度读数腿（configRef 在 routes 域内可见 ⇒ 本 def 落在路由块内；缓存/
+            // 单飞闸状态在对象级 = 上方 quotaCache / quotaGates）。Unknown provider 腿
+            // 用 NotFound(...).map(Left(_))——http4s DSL 构造器返回 IO[Response[IO]] 而
+            // 非 Response[IO]，不能 IO.pure(Left(NotFound(...)))（compile 事故实录
+            // 2026-12-13 23:25，handoff 补报为准）。
+            def providerQuotaResponse(name: String): IO[Response[IO]] =
+              val now = System.currentTimeMillis()
+              Option(quotaCache.get(name))
+                .collect { case (at, json, ok) if now - at < (if ok then QuotaOkTtlMs else QuotaFailTtlMs) => json }
+                .map(json => Ok(json))
+                .getOrElse {
+                  val gate = quotaGates.computeIfAbsent(name, _ => new ProviderModelProbe.Gate)
+                  // 先注册搭车票再抢闸（时序契约）：持闸者与撞闸者 computeIfAbsent
+                  // 拿到的是同一个 Deferred——撞闸者挂起等它，持闸者完成时 complete，
+                  // 不存在「等一张没人写的票」的窗口。
+                  val ride = quotaRides.computeIfAbsent(name, _ => Deferred.unsafe[IO, Response[IO]])
+                  if !gate.tryAcquire() then
+                    // 搭车腿（quota-swr 批）：等在途探测的共享结果；上游恒只被打一次。
+                    // 25s 兜底 > 出站 15s 预算——complete 在 guarantee 必达，超时即
+                    // 引擎异常态，回 409 语义（前端安静纪律照旧）。
+                    ride.get
+                      .timeout(25.seconds)
+                      .handleErrorWith(_ =>
+                        IO.pure(
+                          Response[IO](org.http4s.Status.Conflict)
+                            .withEntity(Json.obj("error" -> "quota query wait timeout".asJson))
+                        )
+                      )
+                  else
+                    configRef.get
+                      .flatMap { cfg =>
+                        cfg.llm.providers.get(name) match
+                          case None =>
+                            NotFound(Json.obj("error" -> s"unknown provider '$name'".asJson)).map(resp => Left(resp))
+                          case Some(p) =>
+                            // keyRef → 实体 key（ConfigCredentialStore 单点）；脱敏池同时
+                            // 收解析出的 key 与 keyRef 字面（错误回显任一都抹掉）。
+                            IO.blocking {
+                              val key = nebflow.core.secrets.ConfigCredentialStore
+                                .resolveManaged(nebflow.shared.PathUtil.dataRoot, p.apiKey, "provider-quota")
+                              (ProviderQuotaProbe.call(p.baseUrl, key), List(key, p.apiKey))
+                            }.map { case (verdict, pool) => Right((verdict, pool)) }
+                      }
+                      .flatMap {
+                        case Left(resp) => IO.pure(resp): IO[Response[IO]]
+                        case Right((verdict, sanitizePool)) =>
+                          val out = verdict match
+                            case ProviderQuotaProbe.Verdict.Ok(snapshot) =>
+                              Json.obj("ok" -> true.asJson, "supported" -> true.asJson, "quota" -> snapshot)
+                            case ProviderQuotaProbe.Verdict.Unsupported =>
+                              Json.obj("ok" -> true.asJson, "supported" -> false.asJson)
+                            case ProviderQuotaProbe.Verdict.Failed(detail, authDenied) =>
+                              val detail2 =
+                                sanitizePool.foldLeft(detail)((acc, k) => ProviderModelProbe.sanitize(acc, k))
+                              val base = Json.obj("ok" -> false.asJson, "error" -> detail2.asJson)
+                              if authDenied then base.deepMerge(Json.obj("authDenied" -> true.asJson)) else base
+                          val cacheOk = verdict match
+                            case ProviderQuotaProbe.Verdict.Failed(_, _) => false
+                            case _ => true
+                          quotaCache.put(name, (System.currentTimeMillis(), out, cacheOk))
+                          Ok(out): IO[Response[IO]]
+                      }
+                      // 结果先写搭车票（attempt 保证异常路径也 complete——搭车者绝不永挂）
+                      // 再回探测者自己；release + 撤票在 guarantee 收口。
+                      .attempt
+                      .flatMap {
+                        case Right(resp) => ride.complete(resp).as(resp)
+                        case Left(e) =>
+                          Response[IO](org.http4s.Status.InternalServerError)
+                            .withEntity(Json.obj("error" -> "quota probe internal error".asJson))
+                            .pure[IO]
+                            .flatMap(r => ride.complete(r)) *> IO.raiseError(e)
+                      }
+                      .guarantee(
+                        IO.blocking(gate.release()) *> IO(quotaRides.remove(name))
+                      )
+                }
+            req
+              .as[Json]
+              .flatMap { body =>
+                val name = body.hcursor.downField("name").as[String].toOption.map(_.trim).getOrElse("")
+                if name.isEmpty then BadRequest(Json.obj("error" -> "Missing required field: name".asJson))
+                else providerQuotaResponse(name)
+              }
+              .handleErrorWith {
+                case e: IllegalStateException if e.getMessage == "Credential reference is missing" =>
+                  BadRequest(Json.obj("error" -> "Credential reference is missing".asJson))
+                case e: IllegalStateException if e.getMessage == "Credential reference is unreadable" =>
+                  BadRequest(Json.obj("error" -> "Credential reference is unreadable".asJson))
+                case e => IO.raiseError(e)
+              }
         }
 
       // ── 生图 provider 连接性测试（同批同令③件）——两级：轻探活（GET
@@ -3682,35 +4139,39 @@ private[gateway] object PresenceRoutes:
                 // changed under a running entry) must stop the stale process NOW,
                 // not leave a ghost holding the port until the panel's stop can
                 // no longer reach it (id changed/removed → 404).
-                svc.reconcile(configs) *> svc.getStates(configs).flatMap { states =>
-                  val cfgById = configs.map(c => c.id -> c).toMap
-                  configRef.get.flatMap { svcCfg =>
-                    // daemonpanel Phase A: publish the panel flag ONLY when the
-                    // declaration is USABLE (validated, and for `htmlFile` panels
-                    // actually carryable). A daemon without a usable panel keeps
-                    // its response key set byte-for-byte identical to the baseline
-                    // — that is the F1 / C7 zero-regression pin (an invalid
-                    // declaration is rejected whole, so its entry is hidden rather
-                    // than partially rendered).
-                    val flags: IO[List[Boolean]] =
-                      states.toList.traverse(st => panelUsable(cfgById.get(st.id), svcCfg).map(_.isDefined))
-                    flags.flatMap { flagsByIndex =>
-                      val statesJson: Json = states
-                        .zip(flagsByIndex)
-                        .map { case (st, hasPanel) =>
-                          val cfg = cfgById.get(st.id)
-                          val base: Json = Json.obj(
-                            "autoStart" -> cfg.exists(_.autoStart).asJson,
-                            "restartOnExit" -> cfg.exists(_.restartOnExit).asJson
-                          )
-                          val merged: Json =
-                            if hasPanel then base.deepMerge(Json.obj("hasConfigPanel" -> true.asJson)) else base
-                          st.asJson.deepMerge(merged)
-                        }
-                        .asJson
-                      Ok(Json.obj("daemons" -> statesJson))
+                // 内置感知守护进程**不在**可见清单里（面板显式过滤），但绝不能被
+                // 对账判成「config removed」停掉——否则本 GET 一被控制台调用，草稿/
+                // 附件/发送面立刻 503（2026-12-15 实测，作者报「卡片空白」的一半成因）。
+                svc.reconcile(configs, keep = Set(PerceptionDaemonDock.EntryId)) *> svc.getStates(configs).flatMap {
+                  states =>
+                    val cfgById = configs.map(c => c.id -> c).toMap
+                    configRef.get.flatMap { svcCfg =>
+                      // daemonpanel Phase A: publish the panel flag ONLY when the
+                      // declaration is USABLE (validated, and for `htmlFile` panels
+                      // actually carryable). A daemon without a usable panel keeps
+                      // its response key set byte-for-byte identical to the baseline
+                      // — that is the F1 / C7 zero-regression pin (an invalid
+                      // declaration is rejected whole, so its entry is hidden rather
+                      // than partially rendered).
+                      val flags: IO[List[Boolean]] =
+                        states.toList.traverse(st => panelUsable(cfgById.get(st.id), svcCfg).map(_.isDefined))
+                      flags.flatMap { flagsByIndex =>
+                        val statesJson: Json = states
+                          .zip(flagsByIndex)
+                          .map { case (st, hasPanel) =>
+                            val cfg = cfgById.get(st.id)
+                            val base: Json = Json.obj(
+                              "autoStart" -> cfg.exists(_.autoStart).asJson,
+                              "restartOnExit" -> cfg.exists(_.restartOnExit).asJson
+                            )
+                            val merged: Json =
+                              if hasPanel then base.deepMerge(Json.obj("hasConfigPanel" -> true.asJson)) else base
+                            st.asJson.deepMerge(merged)
+                          }
+                          .asJson
+                        Ok(Json.obj("daemons" -> statesJson))
+                      }
                     }
-                  }
                 }
               }
         }
@@ -4010,9 +4471,6 @@ private[gateway] object PresenceRoutes:
   // `SchemePolicy`.
 
   // ── Flow editor helpers ──────────────────────────────────
-
-  private def isValidFlowName(name: String): Boolean =
-    name.nonEmpty && name.matches("^[a-zA-Z0-9][a-zA-Z0-9._-]*$") && !name.contains("..")
 
   private def isValidAgentName(name: String): Boolean =
     name.nonEmpty && name.matches("^[a-zA-Z0-9][a-zA-Z0-9._-]*$") && !name.contains("..")

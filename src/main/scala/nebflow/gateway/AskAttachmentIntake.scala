@@ -30,7 +30,7 @@ import java.util.Base64
  * ═══════════════════════════════════════════════════════════════════════════ */
 private[gateway] object AskAttachmentIntake:
 
-  private val logger = NebflowLogger.forName("nebflow.ask.attach")
+  private val logger = NebflowLogger.forName("stand.ask.attach")
 
   /** 件数上限（全仓单一数值权威面：AttachContract.MaxAttachmentsPerMessage）。 */
   val MaxFiles: Int = AttachContract.MaxAttachmentsPerMessage
@@ -57,6 +57,7 @@ private[gateway] object AskAttachmentIntake:
         ImageInject.prepareImage(raw, mime, name) match
           case ImageInject.Prepared(bytes, preparedMime, _) => Right(Prepared(name, preparedMime, bytes))
           case ImageInject.TooLarge(detail) => Left(s"image '$name' too large after compression: $detail")
+          case ImageInject.Invalid(detail) => Left(s"image '$name' is invalid: $detail")
       }
 
   def parse(atts: List[Json]): Either[String, List[Prepared]] =

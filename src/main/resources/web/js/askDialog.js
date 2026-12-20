@@ -29,10 +29,15 @@
 // 落盘 / 拖拽改尺寸状态机 / 画布专属帧（askNote*/askEdit*/handoffReceipt）。
 
 import { h } from './dom.js';
-import { startWorklineDots, thinkingWorklineItem, startWorklineItem, worklineToolDetail, doneWorklineItem, failWorklineItem, removeWorkline } from './workline.js';
+import { startWorklineDots, thinkingWorklineItem, streamTextWorklineItem, startWorklineItem, worklineToolDetail, doneWorklineItem, failWorklineItem, removeWorkline } from './workline.js';
 import { askBubbleClass, chatComposerClass } from './chatUi.js';
+// 行组件统一批（2026-12-15 作者令「完全统一，连右下角的已回复都去掉」）：
+// ask 的 user/ai 行改由 bot 窗同一枚装配器产出 — 行壳/气泡/footer 归属全部继承
+// chat/messageRow.js 的三条铁律（R1 调用方不改结构 / R2 打开能力归 item / R3 只限
+// 消息行）；本内核只提供数据（正文节点、时间戳、复制文本）与 ask 身份尾缀。
+import { messageRow, bubbleOfRow } from './chat/messageRow.js';
 import { bindComposerPaste, bindComposerDrop } from './input/pasteDrop.js';
-import { createIconsIn, extractOutputInner } from './utils.js';
+import { createIconsIn, reportFaceText } from './utils.js';
 import './mdRender.js';
 // 图片附件（ask 附图批）：压缩管线 = 主会话同款（input/attachments.js 单点导出），
 // 上行帧形状 = 主会话 userMessage.attachments 同形（name/mimeType/data/size）。
@@ -92,26 +97,6 @@ export function svgNode(tag, attrs, children) {
 }
 
 /**
- * report 块可见面（等级泄露修复批 2026-12-11，作者裁定②「temp / ask 补注入」）。
- *
- * ask 提示词现已携带 report 块纪律（`AskContextAssembler.promptFor` /
- * `AskGitVizPrompt.build` 逐字引用 `Defaults.OutputBlockRule` 同源单点），显示面
- * 必须同等级收敛，否则 ask 气泡会裸露 `<report>` 标签：
- *   · 平衡块 ⇒ **只显块内正文**（标签零暴露，与主会话面同一可见性裁定）；
- *   · 无块 ⇒ 源文本原样（ask 面「零块」是合法形态——绝不吞文、绝不回退成空）；
- *   · 流式中间态（已出现标签但尚未配平）⇒ 先不吐裸标签（配平后照常落地）。
- * 提取器 = `utils.extractOutputInner`（与 outputTag 的控制台/历史腿**同一实现**，
- * 本文件不写第二套解析）。纯函数、绝不抛。
- */
-function reportFaceText(text, streaming) {
-  const src = String(text == null ? '' : text);
-  const inner = extractOutputInner(src);
-  if (inner !== null) return inner;
-  if (streaming && /<\/?report>/.test(src)) return '';
-  return src;
-}
-
-/**
  * markdown 正文落点 —— **本模块唯一的 HTML 落点**（业务 DOM 一律走 h()/textContent）。
  *
  * 渲染源 = `renderMarkdownWithMath`（全站唯一的 markdown→HTML 渲染腿，含净化），
@@ -127,8 +112,9 @@ function reportFaceText(text, streaming) {
  * @param {boolean} [streaming] true ⇒ 流式档（关缓存）
  */
 function setMarkdownHtml(node, text, streaming) {
-  // 唯一可见面收敛点：所有 ask 正文（终态落列 / 流式增量 / 就地换文）都经此处，
-  // 故 report 块面在此一次落地，不存在第二条渲染腿（见 reportFaceText）。
+  // 唯一可见面收敛点：所有 ask 正文（终态落列 / 流式增量 / 就地换文）都经此处。
+  // 显示层兼容旧数据（2026-12-16）：旧消息的 `<report>` 块只显块内正文；无块原样；
+  // 流式中间态已出现标签尚未配平时不吐裸标签（配平后照常落地）。
   const src = reportFaceText(text, streaming);
   const html = streaming
     ? window.renderMarkdown(src, { cache: false })
@@ -161,8 +147,8 @@ function setMarkdownHtml(node, text, streaming) {
  * @property {boolean} [busy]
  * @property {number} [lastFrameAt]
  * @property {string} [mailAddress]
- * @property {string} [replyState]
  * @property {any} [askWorklineView]
+ * @property {{sentAt?: number, lastFrameAt?: number, inflight?: boolean, unconfirmed?: boolean, delivered?: boolean}|null} [turn] 回合事实（消费者 askDock 写入；本内核只读取时锚）
  * @property {string} [askThinking]
  * @property {string} [askTool]
  * @property {string} [askToolDetail]
@@ -638,16 +624,9 @@ export function createAskDialog(cfg) {
         desired.push(d);
       });
 
-      // 回合标记（canvas ask 状态可视批 2026-11-21，作者 13:00 令）：最后一条用户问
-      // 之后挂一行「处理中 / 已回复 / 已中止 / 失败」——终态**常驻**，不随 2.6s 驻留
-      // 收回（状态行的 DONE 驻留到期即隐，正是作者「看不到已回复」的根因）。
-      // 态 = 会话内存里的 replyState（arm/settle 点写），刷新后不回放。
-      // 必须在建池/建索引**之前**插入（插入会平移 desired 下标）。
-      if (s && s.replyState) {
-        let at = -1;
-        desired.forEach((d, i) => { if (d.kind === 'bubble' && d.role === 'user') at = i; });
-        if (at >= 0) desired.splice(at + 1, 0, { kind: 'mark', state: s.replyState });
-      }
+      // 回合标记整件退役（行组件统一批 2026-12-15，作者令「连右下角的已回复都
+      // 要去掉」）：最后一条问下方的「处理中 / 已回复 / 已中止 / 失败」不再落列。
+      // 回合事实仍在（askTurnState + 面板状态行），只是不再往消息流里插第三族行。
 
       // ① 认脸：已在列的卡行按载荷建池（同载荷多张卡 = 先进先出配对）。
       /** @type {Map<string, HTMLElement[]>} */
@@ -699,51 +678,53 @@ export function createAskDialog(cfg) {
             h('span', { class: 'ask-time-divider-label' },
               [timeDividerLabel(d.ts, Date.now(), formatHm, tt)]),
           ]);
-        } else if (d.kind === 'mark') {
-          const label = {
-            working: tt('处理中…', 'Working…'),
-            replied: tt('已回复', 'Replied'),
-            stopped: tt('已中止', 'Stopped'),
-            failed: tt('失败，见上方提示', 'Failed, see the notice above'),
-          }[d.state] || '';
-          node = h('div', {
-            class: 'ask-reply-mark',
-            role: 'status',
-            'data-nf-reply-state': d.state,
-          }, [label]);
         } else {
-          // glass-unify 批 2026-11-05：气泡挂唯一毛玻璃工具类 `.nf-glass`。
-          // （`m.role` 是转录行原文：check-chat-ui / check-glass-unify 两处静态
-          //  守卫锚定这条唯一落点，故行对象按原名 `m` 传下来。）
+          // 行 = bot 窗唯一装配器（messageRow）：行壳 .row user/ai、气泡 .bubble、
+          // footer 归属全部由它给；ask 只提供正文节点与 footer 数据。
+          // `m.role` 是转录行原文：check-chat-ui / check-glass-unify 两处静态守卫
+          // 锚定 `askBubbleClass(m.role)` 这个唯一身份词落点 —— 本批把 ask-bub 降级为
+          // **纯身份钩子**（视觉全归 .bubble / .duration-badge），类串仍从同一工厂取。
           const m = d.msg;
-          // 行级身份尾缀（ask-entry-unify 批 2026-11-26）：转录行可带 `cls` 给气泡
-          // 补一枚消费者词汇（选区档 = `.selection-explain-quote` / `-answer`），
-          // 主类仍由 askBubbleClass 单点产出——消费者不自己拼气泡类，内核不认它的词。
-          // 落法 = 主类照旧 `askBubbleClass(m.role)` 单参调用（两处静态守卫的字面锚，
-          // 见上注），身份尾缀在产区外侧追加，不改工厂签名。
-          const b = h('div', { class: askBubbleClass(m.role) + (m.cls ? ' ' + m.cls : '') });
+          const identity = { class: askBubbleClass(m.role) };
+          const content = h('div', { class: 'ask-row-content' });
           if (m.role === 'user') {
             // 附图行（ask 附图批）：图在正文之上；有图不算空正文——图+无文字的行照常成泡。
             const srcs = (m.images || []).map(imageSrcOf).filter(Boolean);
             if (srcs.length) {
-              b.appendChild(h('div', { class: 'ask-msg-imgs' },
+              content.appendChild(h('div', { class: 'ask-msg-imgs' },
                 srcs.map((src) => h('img', { class: 'ask-msg-img', src, alt: '', loading: 'lazy' }))));
             }
-            if (m.text) b.appendChild(document.createTextNode(m.text));
+            if (m.text) content.appendChild(document.createTextNode(m.text));
           } else {
-            setMarkdownHtml(b, m.text, false); // 唯一 HTML 落点见 setMarkdownHtml
+            setMarkdownHtml(content, m.text, false); // 唯一 HTML 落点见 setMarkdownHtml
             // 回答词条化（多选合并 Ask 批 2026-11-23；设计正本 §5 G4「在
             // createAskDialog 增加 termLinks 钩子」）：本内核**零词表知识**——词条匹配
             // 规则、消解裁定、气泡/深链腿全在 termLexicon.js + viewers/markdown.js 那一
             // 族，消费者经 cfg 注入。只在**终态落列**（render）走一次，流式增量
             // （updateStreaming）不扫，避免每帧一次图谱遍历。
-            if (m.role === 'ai') cfg.termLinks?.(b, m);
+            if (m.role === 'ai') cfg.termLinks?.(content, m);
             // 相对路径图片 pass（ask-image-ticket 批）：ai 正文里的 <img> 以所问文档
             // 目录为基准铸票换 src（与词条化同一挂点、同轮 epoch；用户泡是纯文本面，
             // 不进 pass）。
-            if (m.role === 'ai') renderImages(b, mdEpoch);
+            if (m.role === 'ai') renderImages(content, mdEpoch);
           }
-          node = b;
+          // footer = bot 同一条基座（时间 + 复制）；「每个可见行恰好一枚 footer」
+          // 的裁定由 messageRow/chatItem 单点执行，本内核不判。
+          const row = messageRow({
+            variant: 'bot',
+            side: m.role === 'user' ? 'user' : 'ai',
+            ts: m.ts || Date.now(),
+            text: { node: content },
+            footer: m.text ? { copyText: m.text } : null,
+          });
+          const bubble = bubbleOfRow(row);
+          if (bubble) {
+            bubble.classList.add(...identity.class.split(' ').filter(Boolean));
+            // 行级身份尾缀（ask-entry-unify 批 2026-11-26）：选区档的
+            // .selection-explain-quote / -answer 仍落在气泡上，既有探针不改。
+            if (m.cls) bubble.classList.add(...String(m.cls).split(/\s+/).filter(Boolean));
+          }
+          node = row;
         }
         col.insertBefore(node, ref);
       }
@@ -755,6 +736,12 @@ export function createAskDialog(cfg) {
           startWorklineItem(view, s.askTool);
           if (s.askToolDetail) worklineToolDetail(view, s.askToolDetail);
         }
+        // 正文预览恢复（stream-visible 批 2026-12-14）：ask 正文在回合边界前只进
+        // 缓冲（防重连断句），重开窗/切卡时把已累积的最新一行立刻放回工作线——
+        // 否则要等下一枚 delta 才有可见过程（作者报的「等很久」正是这一窗）。
+        else if (s.askBufferedText) {
+          streamTextWorklineItem(view, s.askBufferedText);
+        }
       }
       // 落列后的跟随/计数由调用点经 settleCol/snapCol 单点决定（本函数只建 DOM）。
     },
@@ -764,12 +751,15 @@ export function createAskDialog(cfg) {
       if (s !== cfg.activeSession()) return;
       const last = s.msgs[s.msgs.length - 1];
       const node = col.lastElementChild;
-      if (!node || !node.classList.contains('ai')) { dlg.render(); return; }
+      // 行组件统一批：最后一项是 .row.ai，气泡节点经唯一寻址面 bubbleOfRow 取
+      //（禁调用方自拼选择器；气泡可能落在 .msg-quote-composite 内）。
+      const bubble = node ? bubbleOfRow(node) : null;
+      if (!bubble || !node.classList.contains('ai')) { dlg.render(); return; }
       if (last) {
-        setMarkdownHtml(node, last.text, true);
+        setMarkdownHtml(bubble, last.text, true);
         // 流式轮自成一轮 epoch（同 render：新轮结果落地前，旧轮的图片 pass 弃写）。
-        renderImages(/** @type {HTMLElement} */ (node), nextMdEpoch());
-      } else node.replaceChildren();
+        renderImages(/** @type {HTMLElement} */ (bubble), nextMdEpoch());
+      } else bubble.replaceChildren();
       // 钉底跟随守卫（chat-scroll-dup 批 2026-12-02）：改前每 delta 无条件
       // `col.scrollTop = col.scrollHeight` —— 用户上滑阅读时被逐帧拽回底部
       // （作者现场「上滑的时候 消息会跳」的钉底面；代码路径已证，量测 A2 因
@@ -838,7 +828,11 @@ export function createAskDialog(cfg) {
         const s = cfg.activeSession();
         if (s) {
           s.askWorklineView = { dom: { chat: host }, motionEnabled: () => true };
-          startWorklineDots(s.askWorklineView);
+          // 切会话/重开窗恢复腿（stream-visible 批 2026-12-14）：dots 的计时锚取
+          // 本回合事实（sentAt / 最后帧），否则重开窗后永远从 0s 起步——切窗回来
+          // 看到的「思考中」与真实已等时长脱节。
+          const turn = s.turn || null;
+          startWorklineDots(s.askWorklineView, (turn && (turn.sentAt || turn.lastFrameAt)) || Date.now());
         }
         return;
       }
@@ -979,7 +973,6 @@ export function createAskDialog(cfg) {
     /** 臂：该会话 turn 在飞 → 中断钮上位（活动会话才动 chrome；幂等）。 */
     armTurn(s) {
       s.busy = true;
-      s.replyState = 'working';
       s.lastFrameAt = Date.now();
       if (s === cfg.activeSession() && turnToggle) turnToggle.busy();
     },
@@ -988,8 +981,9 @@ export function createAskDialog(cfg) {
       if (!s) return;
       if (cfg.workline) dlg.flushBufferedText(s);
       s.busy = false;
-      // 只从「处理中」落到终态；已落终态（如先点停、后到的服务端 done）不被覆盖。
-      if (s.replyState === 'working') s.replyState = outcome;
+      // outcome 仍由调用方表达语义（replied/stopped/failed），但「已回复」行已退役
+      //（行组件统一批 2026-12-15），此处不再落任何列内状态面。
+      void outcome;
       if (s === cfg.activeSession() && turnToggle) turnToggle.idle();
     },
     /** 用户点停：帧出口走包单点（与主会话 #stop-btn 逐字节同帧）；UI 即刻收口。 */
@@ -1011,7 +1005,17 @@ export function createAskDialog(cfg) {
       dlg.settleCol([{ role: 'ai' }]); // 提示行 = 一条助手族消息（离底才计未读）
     },
 
-    /** 按会话的 busy 位重落发送/中断钮（切会话、宿主迁移后的补一拍；幂等）。 */
+    /**
+     * 按会话的 busy 位重落发送/中断钮（切会话、宿主迁移、状态轮询后的补一拍；
+     * 幂等）。
+     *
+     * stream-visible 批（2026-12-14，作者报「输入框的按钮状态不对」）：本函数
+     * 本身仍以内核 busy 位为唯一判据（turn.inflight 不能作判据——`askState` 回放
+     * 终态等直接收口腿只清 busy、不碰事实层，拿它判会把按钮钉在中止态）。缺的不是
+     * 第二个判据，而是**补拍时机**：状态行每秒重投影、服务端快照也会纠正回合
+     * 事实，按钮却只在切卡/宿主迁移两处落；现在 syncTurnStatus 每拍同源重落一次，
+     * 且切卡/开窗都会主动拉一次服务端状态（running ⇒ armTurn ⇒ busy）。
+     */
     setTurnChrome(s) {
       if (!turnToggle) return;
       if (s && s.busy) turnToggle.busy();
@@ -1124,6 +1128,14 @@ export function createAskDialog(cfg) {
           dlg.armTurn(entry);
           if (cfg.workline) {
             entry.askBufferedText = (entry.askBufferedText || '') + (msg.delta || '');
+            // 正文流式预览（stream-visible 批 2026-12-14）：缓冲契约（回合边界才落
+            // 气泡，防重连断句）不动，但过程面从首个 delta 起就有单行可见——与主窗
+            // 同一条工作线件，用户不再面对「已开始产出但界面完全静止」。
+            if (entry === cfg.activeSession() && dlg.isOpen()) {
+              if (!typingNode || !typingNode.isConnected) dlg.appendTyping();
+              const view = entry.askWorklineView;
+              if (view) streamTextWorklineItem(view, entry.askBufferedText);
+            }
             return consumed();
           }
           const last = entry.msgs[entry.msgs.length - 1];

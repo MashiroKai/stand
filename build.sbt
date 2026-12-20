@@ -20,6 +20,14 @@ lazy val root = (project in file("."))
     // package it into the JAR so runtime Branding reads it from the classpath.
     // No second copy under src/main/resources — single source, no drift.
     Compile / unmanagedResources += baseDirectory.value / "brand.conf",
+    // .nebflow/tools/ 卫生脚本自动装配批（nebflow-tools-autoprovision，2026-12-14，
+    // 作者裁定「引擎自动装配」）：三个卫生检查脚本的唯一源 = scripts/nebflow-tools/，
+    // 构建期原样打进 jar/classpath 根（与上方 VERSION/brand.conf 同款松散资源，
+    // NebflowToolsProvision.ClasspathToolsSource 运行期按名读取）。无 -D 开关条件、
+    // 无第二拷贝（防漂移）；逐文件显式列出，不 glob（新增脚本必须显式过本行）。
+    Compile / unmanagedResources += baseDirectory.value / "scripts" / "nebflow-tools" / "check-root-hygiene.mjs",
+    Compile / unmanagedResources += baseDirectory.value / "scripts" / "nebflow-tools" / "gen-root-index.mjs",
+    Compile / unmanagedResources += baseDirectory.value / "scripts" / "nebflow-tools" / "gen-root-whitelist.mjs",
     // 统一更新系统 M3（2026-10-20）：构建身份 BUILD_SHA —— 构建期 git short sha
     // 生成进 managed resources，`nebflow.Version.build` 从 classpath 读取（心跳
     // `build` 字段自报；DESIGN §5 `build` 字段 / 现状缺口 #4 的机器可读化）。
@@ -261,7 +269,7 @@ lazy val root = (project in file("."))
       // Seed resources pass through untouched: sbt-assembly's default strategy
       // renames license/readme files at ANY depth (even the project's own
       // resources), which corrupted the cold-start seed mirror — e.g. seed
-      // plugins/slideblocks/skills/slideblocks/LICENSE shipped as
+      // plugins/document-production/skills/pdf/LICENSE.txt shipped as
       // "LICENSE_<assemblyJarName>", breaking seed→plugin byte fidelity and
       // diverging the jar-seeded digest from the repo seed. seed/ has exactly
       // one source jar, so `first` is the faithful pass-through.

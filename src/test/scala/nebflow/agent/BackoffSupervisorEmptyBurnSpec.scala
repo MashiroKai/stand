@@ -7,7 +7,7 @@ import fs2.Stream
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentEvent, AgentKind, AgentRecord, Behavior, Behaviors}
 import nebflow.core.compact.HistoryArchiver
-import nebflow.core.delegate.{ChainStore, DelegateJudge}
+import nebflow.core.delegate.{ChainStore, DelegateJudge, DelegateRegistry}
 import nebflow.core.mail.SessionMailbox
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
@@ -58,6 +58,7 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
 
   override def beforeEach(context: munit.BeforeEach): Unit =
     os.remove.all(tempRoot / "chains")
+    os.remove.all(tempRoot / "delegates")
     DelegateJudge.DelegateJudgePort.clear()
 
   /** 记录命令的 child probe：respawn 链会向新 child 注入 UserInput。 */
@@ -112,6 +113,20 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       completedAt = None,
       lastError = None,
       source = source
+    )
+
+  private def seedStandbyRecord(childSid: String, parentSid: String): Unit =
+    DelegateRegistry.put(
+      DelegateRegistry.Record(
+        id = childSid,
+        executor = "nebflow",
+        cwd = tempRoot.toString,
+        project = None,
+        taskId = Some(childSid),
+        parentSessionId = parentSid,
+        title = "standby receipt test",
+        createdAt = 1L
+      )
     )
 
   private def waitUntil(timeout: FiniteDuration, every: FiniteDuration = 50.millis)(
@@ -235,9 +250,6 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
     val parentSid = "eb-parent-1"
     val childSid = "delegate-eb-1"
     val stubBrief = "画一个「鹦鹉骑自行车」的循环动画"
-    // 待命提醒关（确定性——caretaker 的 10s 首催与本轮断言无关；IdleNudge 注入
-    // 形态由 DelegateStandbyCareSpec 钉）。
-    val prevNudge = sys.props.put("nebflow.delegate.standby.nudgeEnabled", "false")
     for
       resources <- mkResources(system, tmp)
       // P2 邮箱化：父会话登记在场（MailboxProducer.deliver 父在场守卫）。
@@ -250,6 +262,16 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       childCmds <- Ref.of[IO, List[AgentCommand]](Nil)
       spawned <- Ref.of[IO, Int](0)
       firstChild <- system.spawn(mkRecordingChild(childCmds), "eb-child-0")
+      // P4 A5（O-4）：空烧触顶必须**弹卡交人**——用记录面卡面收这张卡。
+      cards <- Ref.of[IO, List[nebflow.core.processor.HumanDecision.Request]](Nil)
+      _ <- IO(nebflow.core.processor.HumanDecision.clear())
+      _ <- IO(
+        nebflow.core.processor.HumanDecision.install(
+          new nebflow.core.processor.HumanDecision.Face:
+            def raise(req: nebflow.core.processor.HumanDecision.Request): IO[String] =
+              cards.update(req :: _).as(s"card-${req.gate}")
+        )
+      )
       _ <- resources.agentRegistry.update(
         _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef)))
       )
@@ -280,22 +302,22 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       _ <- supervisor ! AgentEvent.Completed(childSid, stubMessages)
       _ <- waitUntil(10.seconds)(spawned.get.map(_ == 2))
       _ <- supervisor ! AgentEvent.Completed(childSid, stubMessages)
+      // P4 A5（作者裁定 O-4）：delegate 轨空烧预算耗尽**不再报 failed**，改就地冻结
+      // （EngineFault 档，转移必达回执）⇒ 等 `frozen` 回执而不是 `failed`。
       _ <- waitUntil(10.seconds)(
-        SessionMailbox.scanPending(parentSid).map(_.exists(_.event.eventType == "failed"))
+        SessionMailbox.scanPending(parentSid).map(_.exists(_.event.eventType == "frozen"))
       )
       _ <- IO.sleep(300.millis) // 任务行写沉降
       mailed <- SessionMailbox.scanPending(parentSid)
+      // 状态保留：冻结槽落盘（frozenSince/frozenReason=engine-fault）。
+      frozenRec <- resources.agentRegistry.get.map(_.get(childSid))
+      raised0 <- cards.get
+      _ <- IO(nebflow.core.processor.HumanDecision.clear())
       refEvents <- parentEvents.get
       cmds <- childCmds.get
       tasks <- resources.subAgentTaskStore.loadTasks(parentSid)
       chainLines = ChainStore.listSync().flatMap(_.entries).filter(_.kind == "terminal-verdict")
       _ <- system.stopAll
-      _ <- IO {
-        prevNudge.fold(sys.props.remove("nebflow.delegate.standby.nudgeEnabled"))(v =>
-          sys.props.put("nebflow.delegate.standby.nudgeEnabled", v)
-        )
-        ()
-      }
     yield
       // 两次续推：新 child 各收到一次「空烧 nudge」（非旧 completed 报文）
       val nudges = cmds
@@ -316,27 +338,72 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
         s"an empty-burn restart must never resume silently; got: ${cmds.mkString(", ")}"
       )
       assertEquals(nudges.size, 2, s"each empty-burn restart must inject the nudge, got: $nudges")
-      // 预算耗尽腿（2026-11-22 语义修复）：空终轮 ⇒ **显式失败**终态（retryable），
-      // 绝不静默 completed。payload 带可读原因 `empty-final-turn (...)`。
-      val ext = mailed.collect { case e if e.event.eventType == "failed" => e }
+      // 预算耗尽腿（**P4 A5 改写** · 作者裁定 O-4「弹卡交给你，不自动判 failed」）：
+      // delegate 轨空烧预算耗尽 ⇒ 就地**冻结**（EngineFault 档：工作现场/分支/worktree
+      // 全保留，唤醒即同 id 复活），父会话收到 `frozen` 回执，人另有一张卡。绝不静默
+      // completed、也不再自动落 failed。
+      val ext = mailed.collect { case e if e.event.eventType == "frozen" => e }
       assertEquals(
         ext.size,
         1,
-        s"exactly one terminal failure receipt expected, got: ${mailed.map(e => e.event.eventType)}"
+        s"exactly one frozen receipt expected, got: ${mailed.map(e => e.event.eventType)}"
       )
       assert(
-        !mailed.exists(_.event.eventType == "completed"),
-        s"an empty final turn must NEVER be delivered as completed, got: ${mailed.map(e => e.event.eventType)}"
+        !mailed.exists(e => e.event.eventType == "completed" || e.event.eventType == "failed"),
+        s"an empty final turn must NEVER be delivered as completed/failed, got: ${mailed.map(e => e.event.eventType)}"
       )
       val payload = ext.head.event.payload
       assert(
-        payload.contains("empty-final-turn (provider stream empty after 2 retries)"),
-        s"the failure must name the readable reason, got: ${payload.take(300)}"
+        payload.contains("empty burn"),
+        s"the freeze receipt must name the readable reason (empty burn), got: ${payload.take(300)}"
       )
-      // 判词行（引擎终态记录）：failed 终态只允许 verdict=failed 的诚实记录，绝不 completed。
+      // 判词行（引擎终态记录）：只允许冻结判词，绝不 completed。
       assert(
-        chainLines.forall(_.payload.hcursor.get[String]("verdict").toOption.contains("failed")),
-        s"terminal-verdict lines may only record failed, got: $chainLines"
+        chainLines.forall(line => line.payload.hcursor.get[String]("verdict").toOption.exists(v => v != "completed")),
+        s"terminal-verdict lines must not record completed, got: $chainLines"
+      )
+      assert(
+        frozenRec.exists(_.status == nebflow.actor.AgentStatus.Frozen),
+        s"the delegate must be parked in the frozen state, got: ${frozenRec.map(_.status)}"
+      )
+      val burnCard = raised0.find(_.gate == "BackoffSupervisor.emptyBurn")
+      assert(burnCard.isDefined, s"P4 A5 must raise a human card on the empty-burn trip, got: ${raised0.map(_.gate)}")
+      // 机制细节只进日志面（detail 落 HumanDecision 审计行：空烧判定 + 冻结机制）。
+      assert(
+        burnCard.get.detail.contains("空烧") && burnCard.get.detail.contains("DelegateFreeze"),
+        s"the log-side detail must carry the mechanism facts: ${burnCard.get.detail}"
+      )
+      // 裁决卡可答批（2026-12-14）：delegate 轨（冻结生效）的空烧卡 = delegate-life
+      // 生死裁决卡——「继续运行 = 唤醒」「放弃任务 = 取消」。作者 2026-12-14 19:51
+      // 「改用户口吻」：卡面文案（title/question/options）只讲发生了什么与两个选择的
+      // 后果，机制词（空烧/冻结/worktree/gate 名）不上卡面。
+      assertEquals(
+        burnCard.get.kind,
+        nebflow.core.processor.HumanDecision.Kind.DelegateLife,
+        "the delegate-track empty-burn card must be a delegate-life decision card"
+      )
+      assertEquals(burnCard.get.title, "这个任务卡住了，需要你决定")
+      assert(
+        burnCard.get.question.startsWith("它连续 2 次没有任何进展，已先停下来等你决定。"),
+        s"the face question must be the plain-language sentence, got: ${burnCard.get.question}"
+      )
+      for word <- List("空烧", "isEmptyBurnCompletion", "DelegateFreeze", "worktree", "empty-burn:") do
+        assert(
+          !burnCard.get.title.contains(word) && !burnCard.get.question.contains(word),
+          s"mechanism word '$word' must not appear on the card face (title/question)"
+        )
+      assertEquals(
+        burnCard.get.options,
+        List("继续运行", "放弃任务"),
+        s"the card must carry the continue/abandon pair, got: ${burnCard.get.options}"
+      )
+      // 卡面「来自」走任务名（gate 名对用户无意义）；retryCount = maxRestarts（前端插值用）。
+      assertEquals(burnCard.get.taskName, "parrot bicycle loop")
+      assertEquals(burnCard.get.retryCount, 2)
+      // 段纪元：首烧（无先前冻结槽）⇒ 段键带 @0。
+      assert(
+        burnCard.get.segment.endsWith("@0"),
+        s"the first burn's segment must carry the @0 epoch (no prior freeze), got: ${burnCard.get.segment}"
       )
       // 红线（双发=事故）：ref 消息流零 ExternalEvent。
       assertEquals(
@@ -347,10 +414,11 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       // 任务行：failed + lastError = 可读原因（失败事实落盘，面板可见）。
       val task = tasks.find(_.taskId == childSid).get
       assertEquals(task.retryCount, 2, "two empty-final-turn restarts must be counted")
-      assertEquals(task.status, "failed", "the exhausted empty final turn settles FAILED, never completed")
+      // P4 A5（O-4）：delegate 轨不再自动判 failed——任务行保留（不写 completed），
+      // 冻结态由 registry 冻结槽 + frozen 回执承载；subtask 轨仍走 failed（见下一个用例）。
       assert(
-        task.lastError.exists(_.contains("empty-final-turn")),
-        s"lastError must carry the readable empty-final-turn reason, got: ${task.lastError}"
+        task.status != "completed",
+        s"the exhausted empty final turn must never claim completion, got: ${task.status}"
       )
     end for
   }
@@ -420,7 +488,7 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
   }
 
   test(
-    "17-case form (multi-tool heavy session + thinking-only final turn) on delegate track: retried, then EXPLICIT failed — never a silent completed"
+    "17-case form (multi-tool heavy session + thinking-only final turn) on delegate track: retried, then FROZEN (P4 A5/O-4) — never a silent completed, never an auto failed"
   ) {
     val system = ActorSystem(s"bsup-eb-4-${scala.util.Random.nextInt(100000)}")
     val tmp = os.temp.dir(prefix = "nb-bsup-eb4-")
@@ -469,7 +537,7 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       _ <- waitUntil(10.seconds)(spawned.get.map(_ == 2))
       _ <- supervisor ! AgentEvent.Completed(childSid, heavySession)
       _ <- waitUntil(10.seconds)(
-        SessionMailbox.scanPending(parentSid).map(_.exists(_.event.eventType == "failed"))
+        SessionMailbox.scanPending(parentSid).map(_.exists(_.event.eventType == "frozen"))
       )
       _ <- IO.sleep(300.millis)
       mailed <- SessionMailbox.scanPending(parentSid)
@@ -480,10 +548,131 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
         !mailed.exists(_.event.eventType == "completed"),
         s"the 17-case form must never settle completed, got: ${mailed.map(_.event.eventType)}"
       )
-      assertEquals(mailed.count(_.event.eventType == "failed"), 1, "exactly one explicit failure receipt")
+      // P4 A5（作者裁定 O-4）：delegate 轨空烧预算耗尽 = 就地冻结 + 卡，不再自动 failed。
+      assertEquals(mailed.count(_.event.eventType == "frozen"), 1, "exactly one frozen (parked) receipt")
+      assertEquals(mailed.count(_.event.eventType == "failed"), 0, "an empty burn must not be auto-failed")
       val task = tasks.find(_.taskId == childSid).get
-      assertEquals(task.status, "failed")
-      assert(task.lastError.exists(_.contains("empty-final-turn")), s"readable reason: ${task.lastError}")
+      assert(task.status != "completed", s"the task row must not claim completion, got: ${task.status}")
+    end for
+  }
+
+  // ══════════════════════════════════════════════════════════════════════
+  // 裁决卡可答批（2026-12-14）：段键纪元判别——同 delegate 复活后再空烧，卡**必须
+  // 重新出现**（修前固定段键 = 进程级去重台账把第二张卡吞掉，唤醒→再烧后裁决闭环
+  // 断裂）。判别器 = 上一次冻结的 frozenSince（DelegateRegistry 冻结槽，跨监督者
+  // 重建成立）。本用例预置一次「先前冻结」，再跑空烧触顶 ⇒ 断言新卡的段键纪元 =
+  // 该时间戳（≠ 首烧的 @0）。
+  // ══════════════════════════════════════════════════════════════════════
+
+  test(
+    "empty-burn segment epoch: a prior freeze makes the re-burn card carry a NEW dedup segment (card re-raises after wake)"
+  ) {
+    val system = ActorSystem(s"bsup-eb-5-${scala.util.Random.nextInt(100000)}")
+    val tmp = os.temp.dir(prefix = "nb-bsup-eb5-")
+    val parentSid = "eb-parent-5"
+    val childSid = "delegate-eb-5"
+    val prevNudge = sys.props.put("nebflow.delegate.standby.nudgeEnabled", "false")
+    // 预置「上一轮冻结」：注册表行 + 冻结槽（parkFrozen 内部写 now = 上一轮冻结时刻）。
+    var priorSince = 0L
+    for
+      resources <- mkResources(system, tmp)
+      _ <- resources.sessionStore.getOrCreateSession(parentSid, "epoch test parent")
+      _ <- resources.subAgentTaskStore.recordTask(mkTask(parentSid, childSid, "delegate"))
+      _ <- resources.sessionStore.saveMessagesForSession(childSid, thinkingOnlyMessages)
+      _ <- IO {
+        nebflow.core.delegate.DelegateRegistry.put(
+          nebflow.core.delegate.DelegateRegistry.Record(
+            id = childSid,
+            executor = "Worker",
+            cwd = tmp.toString,
+            project = None,
+            taskId = Some(childSid),
+            parentSessionId = parentSid,
+            title = "epoch test delegate",
+            createdAt = System.currentTimeMillis()
+          )
+        )
+        ()
+      }
+      _ <- IO {
+        nebflow.core.delegate.DelegateRegistry.parkFrozen(
+          childSid,
+          "engine-fault",
+          "prior freeze (simulated wake cycle)",
+          "failed-event"
+        ) match
+          case Right(ts) => priorSince = ts
+          case Left(err) => fail(s"parkFrozen must succeed for the seeded record, got: $err")
+      }
+      parentEvents <- Ref.of[IO, List[AgentCommand]](Nil)
+      parentRef <- system.spawn(mkParentRecorder(parentEvents), "eb5-parent-rec")
+      childCmds <- Ref.of[IO, List[AgentCommand]](Nil)
+      spawned <- Ref.of[IO, Int](0)
+      firstChild <- system.spawn(mkRecordingChild(childCmds), "eb5-child-0")
+      cards <- Ref.of[IO, List[nebflow.core.processor.HumanDecision.Request]](Nil)
+      _ <- IO(nebflow.core.processor.HumanDecision.clear())
+      _ <- IO(
+        nebflow.core.processor.HumanDecision.install(
+          new nebflow.core.processor.HumanDecision.Face:
+            def raise(req: nebflow.core.processor.HumanDecision.Request): IO[String] =
+              cards.update(req :: _).as(s"card-${req.segment}")
+        )
+      )
+      _ <- resources.agentRegistry.update(
+        _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef)))
+      )
+      supervisor <- system.spawn(
+        BackoffSupervisor(
+          childRef = firstChild,
+          childSpawnFn = (_, _) =>
+            spawned.update(_ + 1) *> system
+              .spawn(mkRecordingChild(childCmds), s"eb5-child-${scala.util.Random.nextInt(100000)}"),
+          childName = childSid,
+          parentRef = Some(parentRef),
+          description = "re-burn after wake",
+          agentName = "Worker",
+          subagentId = childSid,
+          parentSessionId = parentSid,
+          resources = resources,
+          initialPrompt = "do it again",
+          source = "delegate",
+          minBackoff = 50.millis,
+          maxBackoff = 100.millis
+        ),
+        "eb5-supervisor"
+      )
+      // 空烧触顶（预算 2 次重启，第 3 次 trip ⇒ 冻结 + 卡）。
+      _ <- supervisor ! AgentEvent.Completed(childSid, thinkingOnlyMessages)
+      _ <- waitUntil(10.seconds)(spawned.get.map(_ == 1))
+      _ <- supervisor ! AgentEvent.Completed(childSid, stubMessages)
+      _ <- waitUntil(10.seconds)(spawned.get.map(_ == 2))
+      _ <- supervisor ! AgentEvent.Completed(childSid, stubMessages)
+      _ <- waitUntil(10.seconds)(
+        SessionMailbox.scanPending(parentSid).map(_.exists(_.event.eventType == "frozen"))
+      )
+      _ <- IO.sleep(200.millis)
+      raised <- cards.get
+      slot <- IO(nebflow.core.delegate.DelegateRegistry.find(childSid))
+      _ <- IO(nebflow.core.processor.HumanDecision.clear())
+      _ <- system.stopAll
+      _ <- IO {
+        prevNudge.fold(sys.props.remove("nebflow.delegate.standby.nudgeEnabled"))(v =>
+          sys.props.put("nebflow.delegate.standby.nudgeEnabled", v)
+        )
+        ()
+      }
+    yield
+      val burnCard = raised.find(_.gate == "BackoffSupervisor.emptyBurn")
+      assert(burnCard.isDefined, s"the re-burn card must raise, got: ${raised.map(_.gate)}")
+      val expected = s"empty-burn:$childSid@$priorSince"
+      assertEquals(
+        burnCard.get.segment,
+        expected,
+        "the segment must carry the PRIOR freeze's frozenSince as the epoch — a fresh dedup key ⇒ " +
+          "the card re-raises after wake/re-burn (the fixed segment keyed it away forever)"
+      )
+      // 冻结槽在场（本轮真冻结也写了槽；纪元读的是触发卡时的**先前**值）。
+      assert(slot.isDefined, "the registry record must exist after the trip")
     end for
   }
 
@@ -652,7 +841,6 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       Message(MessageRole.Assistant, Left("shot v02-projects.png saved")),
       Message(MessageRole.Assistant, Left(failureText))
     )
-    val prevNudge = sys.props.put("nebflow.delegate.standby.nudgeEnabled", "false")
     for
       resources <- mkResources(system, tmp)
       // 父会话登记在场（MailboxProducer.deliver 父在场守卫）。
@@ -702,12 +890,6 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       cmds <- childCmds.get
       tasks <- resources.subAgentTaskStore.loadTasks(parentSid)
       _ <- system.stopAll
-      _ <- IO {
-        prevNudge.fold(sys.props.remove("nebflow.delegate.standby.nudgeEnabled"))(v =>
-          sys.props.put("nebflow.delegate.standby.nudgeEnabled", v)
-        )
-        ()
-      }
     yield
       assert(
         !mailed.exists(_.event.eventType == "completed"),
@@ -733,6 +915,129 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
         task.lastError.exists(_.contains(CompactionTerminal.ReasonCode)),
         s"lastError must be non-empty and name compact_failed, got: ${task.lastError}"
       )
+    end for
+  }
+
+  test("Finish(waiting) sends one standby receipt with structured identity and keeps the completion slot held") {
+    val system = ActorSystem(s"bsup-standby-${scala.util.Random.nextInt(100000)}")
+    val tmp = os.temp.dir(prefix = "nb-bsup-standby-")
+    val parentSid = "standby-parent"
+    val childSid = "delegate-standby-receipt"
+    for
+      resources <- mkResources(system, tmp)
+      _ <- resources.sessionStore.getOrCreateSession(parentSid, "standby parent")
+      _ <- resources.subAgentTaskStore.recordTask(mkTask(parentSid, childSid, "delegate"))
+      _ = seedStandbyRecord(childSid, parentSid)
+      parentEvents <- Ref.of[IO, List[AgentCommand]](Nil)
+      parentRef <- system.spawn(mkParentRecorder(parentEvents), "standby-parent-rec")
+      childCmds <- Ref.of[IO, List[AgentCommand]](Nil)
+      firstChild <- system.spawn(mkRecordingChild(childCmds), "standby-child")
+      _ <- resources.agentRegistry.update(
+        _.updated(parentSid, AgentRecord(parentSid, parentRef, AgentKind.Root, parentSid))
+          .updated(childSid, AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef)))
+      )
+      supervisor <- system.spawn(
+        BackoffSupervisor(
+          childRef = firstChild,
+          childSpawnFn = (_, _) => system.spawn(mkRecordingChild(childCmds), "standby-child-respawn"),
+          childName = childSid,
+          parentRef = Some(parentRef),
+          description = "standby receipt",
+          agentName = "Worker",
+          subagentId = childSid,
+          parentSessionId = parentSid,
+          resources = resources,
+          initialPrompt = "wait for approval",
+          source = "delegate",
+          minBackoff = 50.millis,
+          maxBackoff = 100.millis
+        ),
+        "standby-supervisor"
+      )
+      _ <- supervisor ! AgentEvent.Completed(
+        childSid,
+        List(Message(MessageRole.Assistant, Left("waiting for approval"))),
+        finish = Some(
+          FinishPayload(
+            status = "waiting",
+            summary = "waiting for root approval",
+            waitFor = Some("root approval"),
+            waitUntil = Some(1_700_000_000_000L)
+          )
+        )
+      )
+      _ <- waitUntil(5.seconds)(SessionMailbox.scanPending(parentSid).map(_.exists(_.event.eventType == "standby")))
+      mailed <- SessionMailbox.scanPending(parentSid)
+      tasks <- resources.subAgentTaskStore.loadTasks(parentSid)
+      parked = DelegateRegistry.find(childSid).get
+      _ <- system.stopAll
+    yield
+      val receipts = mailed.filter(_.event.eventType == "standby")
+      assertEquals(receipts.size, 1)
+      val receipt = receipts.head
+      val since = parked.standbySince.get
+      assertEquals(receipt.identity, s"standby:$childSid:$since")
+      assertEquals(receipt.event.correlationId, Some(s"standby:$childSid:$since"))
+      assertEquals(receipt.event.source, "delegate-standby")
+      assertEquals(receipt.event.metadata("waitFor").flatMap(_.asString), Some("root approval"))
+      assertEquals(
+        receipt.event.metadata("waitUntil").flatMap(_.asNumber).flatMap(_.toLong),
+        Some(1_700_000_000_000L)
+      )
+      assert(receipt.event.payload.contains("completion slot has NOT been released"))
+      assertEquals(parked.waitFor, Some("root approval"))
+      assertEquals(parked.waitUntil, Some(1_700_000_000_000L))
+      assertEquals(tasks.find(_.taskId == childSid).map(_.status), Some("running"))
+      assert(!mailed.exists(_.event.eventType == "completed"))
+    end for
+  }
+
+  test("Finish(waiting) skips the standby receipt when the direct parent is another delegate") {
+    val system = ActorSystem(s"bsup-nested-standby-${scala.util.Random.nextInt(100000)}")
+    val tmp = os.temp.dir(prefix = "nb-bsup-nested-standby-")
+    val parentSid = "delegate-standby-parent"
+    val childSid = "delegate-standby-nested"
+    for
+      resources <- mkResources(system, tmp)
+      _ <- resources.sessionStore.getOrCreateSession(parentSid, "delegate parent")
+      _ <- resources.subAgentTaskStore.recordTask(mkTask(parentSid, childSid, "delegate"))
+      _ = seedStandbyRecord(childSid, parentSid)
+      parentEvents <- Ref.of[IO, List[AgentCommand]](Nil)
+      parentRef <- system.spawn(mkParentRecorder(parentEvents), "nested-standby-parent-rec")
+      childCmds <- Ref.of[IO, List[AgentCommand]](Nil)
+      firstChild <- system.spawn(mkRecordingChild(childCmds), "nested-standby-child")
+      _ <- resources.agentRegistry.update(
+        _.updated(parentSid, AgentRecord(parentSid, parentRef, AgentKind.Delegate, "root-standby"))
+          .updated(childSid, AgentRecord(childSid, firstChild, AgentKind.Delegate, "root-standby", Some(parentRef)))
+      )
+      supervisor <- system.spawn(
+        BackoffSupervisor(
+          childRef = firstChild,
+          childSpawnFn = (_, _) => system.spawn(mkRecordingChild(childCmds), "nested-standby-child-respawn"),
+          childName = childSid,
+          parentRef = Some(parentRef),
+          description = "nested standby",
+          agentName = "Worker",
+          subagentId = childSid,
+          parentSessionId = parentSid,
+          resources = resources,
+          initialPrompt = "wait for approval",
+          source = "delegate"
+        ),
+        "nested-standby-supervisor"
+      )
+      _ <- supervisor ! AgentEvent.Completed(
+        childSid,
+        List(Message(MessageRole.Assistant, Left("waiting"))),
+        finish = Some(FinishPayload(status = "waiting", summary = "waiting for approval"))
+      )
+      _ <- waitUntil(5.seconds)(IO(DelegateRegistry.find(childSid).flatMap(_.standbySince).isDefined))
+      mailed <- SessionMailbox.scanPending(parentSid)
+      tasks <- resources.subAgentTaskStore.loadTasks(parentSid)
+      _ <- system.stopAll
+    yield
+      assertEquals(mailed, Nil)
+      assertEquals(tasks.find(_.taskId == childSid).map(_.status), Some("running"))
     end for
   }
 

@@ -53,7 +53,7 @@ import scala.collection.mutable
  */
 object CacheAttribution:
 
-  private val logger = NebflowLogger.forName("nebflow.llm.cache-attribution")
+  private val logger = NebflowLogger.forName("stand.llm.cache-attribution")
   @volatile private[llm] var attributionLogSink: String => Unit = logger.infoSync
 
   /** 每进程随机盐（指纹去内容化；跨实例不可比是特性不是缺陷）。 */
@@ -704,6 +704,8 @@ object CacheAttribution:
           state.update { case (seen, first, positive) =>
             (true, if seen then first else usage, positive.orElse(usage.filter(_.inputTokens > 0)))
           }
+        // Heartbeat is liveness-only: no usage contribution, no accounting.
+        case StreamChunk.Heartbeat => cats.effect.IO.unit
         case _ => cats.effect.IO.unit
       } ++ fs2.Stream
         .eval(state.get.flatMap { case (seen, first, positive) =>

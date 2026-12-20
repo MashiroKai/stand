@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 import { renderProviderFailureStatus } from './providerFailureStatus.js';
 // chatView.js — Session-scoped chat view instance.
 //
@@ -134,9 +135,6 @@ export class ChatView {
       currentAiBubble: null,
       thinkingText: '',
       currentThinkingBubble: null,
-      currentAskBubble: null,
-      askAnswerText: '',
-      askMode: false,
       agentBubbles: {},
       activeAgentId: null,
       // activeSubAgents moved to state.sessionBgAgents (global, keyed by sessionId)
@@ -186,6 +184,12 @@ export class ChatView {
       hasMore: false,
       loading: false,
       pendingInitialLoad: false,
+      // 分段历史归档元数据（裁定 ⑥/⑧；默认值与旧帧等价）。
+      archivedCount: 0,
+      lostBefore: 0,
+      lostBeforeUnknown: false,
+      windowBaseOrdinal: 0,
+      archiveDegraded: false,
     };
 
     // ── Send lock (prevents rapid double-send within a single view) ──
@@ -214,9 +218,6 @@ export class ChatView {
       currentAiBubble: null,
       thinkingText: '',
       currentThinkingBubble: null,
-      currentAskBubble: null,
-      askAnswerText: '',
-      askMode: false,
       agentBubbles: {},
       activeAgentId: null,
       scrollSnapped: true,
@@ -245,31 +246,35 @@ export class ChatView {
       viewGen: this._paginationGen,
       activeRequestId: null,
       activeRequestCursor: null,
+      lastTimedOutRequestId: null,
+      lastTimedOutCursor: null,
       activeRequestTimer: null,
       retryTimer: null,
       retryCount: 0,
       windowVersion: null,
       trimVersion: null,
+      archivedCount: 0,
+      lostBefore: 0,
+      lostBeforeUnknown: false,
+      windowBaseOrdinal: 0,
+      archiveDegraded: false,
     };
   }
 
-  /** Reset input mode state (skill mode, ask mode, compact mode). */
+  /** Reset input mode state (skill mode, compact mode). */
   resetInputModes() {
     this.skillMode = false;
     this.skillModeName = '';
     this.skillModeDesc = '';
     this.skillModeArgHint = '';
     this.compactMode = false;
-    this.stream.askMode = false;
     // Reset DOM state — paddingLeft and indicator visibility from a previous
-    // session's ask/skill/compact mode must not persist into the new session.
+    // session's skill/compact mode must not persist into the new session.
     if (this.dom.input) {
       this.dom.input.style.paddingLeft = '';
     }
-    const askEl = document.getElementById('ask-indicator');
     const skillEl = document.getElementById('skill-indicator');
     const compactEl = document.getElementById('compact-indicator');
-    if (askEl) askEl.classList.remove('show');
     if (skillEl) skillEl.classList.remove('show');
     if (compactEl) compactEl.classList.remove('show');
   }
@@ -310,12 +315,12 @@ export class ChatView {
           if (node !== head) this.dom.chat.removeChild(node);
         }
       } else {
-        this.dom.chat.innerHTML = '';
+        setHtmlTree(this.dom.chat, '');
       }
     }
     // Clear queue bar — will be re-rendered by the event listener in input.js
     if (this.dom.queueBar) {
-      this.dom.queueBar.innerHTML = '';
+      setHtmlTree(this.dom.queueBar, '');
       this.dom.queueBar.classList.remove('visible');
     }
     // Restore draft for the new session
@@ -363,7 +368,7 @@ export class ChatView {
     }
     // Render attachment preview for restored image/file attachments
     if (this.dom.attPreview) {
-      this.dom.attPreview.innerHTML = '';
+      setHtmlTree(this.dom.attPreview, '');
       renderQuoteStrip({ attPreviewEl: this.dom.attPreview, attachments: this.pendingAttachments });
     }
   }

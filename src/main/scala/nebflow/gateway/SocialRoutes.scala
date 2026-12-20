@@ -28,6 +28,87 @@ import org.typelevel.ci.CIString
  */
 private[gateway] object SocialRoutes:
 
+  /** Local-mirror download SHA cache: `path|size|mtime` → hex sha256 (bounded to 256 entries). */
+  private val mirrorShaCache = new java.util.concurrent.ConcurrentHashMap[String, String]()
+  private val HttpDateFormat = java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME
+
+  /** Streamed SHA-256 of the local mirror file (bounded memory; result cached by path/size/mtime). */
+  private def mirrorSha256(file: os.Path): String =
+    val key = s"$file|${os.size(file)}|${os.mtime(file)}"
+    val cached = mirrorShaCache.get(key)
+    if cached != null then cached
+    else
+      val md = java.security.MessageDigest.getInstance("SHA-256")
+      val in = java.nio.file.Files.newInputStream(file.toNIO)
+      try
+        val buf = new Array[Byte](64 * 1024)
+        var n = in.read(buf)
+        while n >= 0 do
+          if n > 0 then md.update(buf, 0, n)
+          n = in.read(buf)
+      finally in.close()
+      val hex = md.digest().map(b => f"${b & 0xff}%02x").mkString
+      if mirrorShaCache.size() >= 256 then mirrorShaCache.clear()
+      mirrorShaCache.put(key, hex)
+      hex
+
+  /** Streamed local-mirror attachment download with single-range support (206/416) — never whole-file in memory. */
+  private[gateway] def serveMirrorAttachment(req: Request[IO], localFile: os.Path): IO[Response[IO]] =
+    IO.blocking {
+      val size = os.size(localFile)
+      val mtime = os.mtime(localFile)
+      (size, mtime, mirrorSha256(localFile))
+    }.flatMap { (size, mtime, sha) =>
+      val etag = s""""${size}-${mtime}""""
+      val baseHeaders = Headers(
+        Header.Raw(CIString("Content-Type"), "application/octet-stream"),
+        Header.Raw(CIString("Cache-Control"), "private, max-age=300"),
+        Header.Raw(CIString("X-Attachment-Sha256"), sha),
+        Header.Raw(CIString("Accept-Ranges"), "bytes"),
+        Header.Raw(CIString("ETag"), etag),
+        Header.Raw(
+          CIString("Last-Modified"),
+          HttpDateFormat.format(java.time.Instant.ofEpochMilli(mtime).atZone(java.time.ZoneOffset.UTC))
+        )
+      )
+      val real = fs2.io.file.Path(localFile.toString)
+      NfFileRoutes.requestedRange(req) match
+        case None =>
+          if NfFileRoutes.etagMatches(req, etag) then IO.pure(Response[IO](Status.NotModified).withHeaders(baseHeaders))
+          else
+            IO.pure(
+              Response[IO](Status.Ok)
+                .withHeaders(baseHeaders)
+                .withBodyStream(fs2.io.file.Files[IO].readAll(real, 64 * 1024, fs2.io.file.Flags.Read))
+            )
+        case Some(_) =>
+          IO.pure(
+            NfFileRoutes
+              .parseByteRange(NfFileRoutes.requestedRange(req).getOrElse(""), size)
+              .map { (start, end) =>
+                val len = end - start + 1
+                Response[IO](Status.PartialContent)
+                  .withHeaders(baseHeaders)
+                  .putHeaders(
+                    org.http4s.headers.`Content-Range`(
+                      org.http4s.RangeUnit.Bytes,
+                      org.http4s.headers.Range.SubRange(start, end),
+                      Some(size)
+                    ),
+                    Header.Raw(CIString("Content-Length"), len.toString)
+                  )
+                  .withBodyStream(
+                    fs2.io.file.Files[IO].readRange(real, 64 * 1024, start, end + 1)
+                  )
+              }
+              .fold(
+                Response[IO](Status.RangeNotSatisfiable)
+                  .withHeaders(baseHeaders)
+                  .putHeaders(Header.Raw(CIString("Content-Range"), s"bytes */$size"))
+              )(identity)
+          )
+    }
+
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
 
@@ -435,14 +516,24 @@ private[gateway] object SocialRoutes:
        *     补的机器可读原因键 —— **只**在本 case，`friendErr` 其余调用方的响应体
        *     逐字不变）。前端据此进错误态而非空态。
        * 200 + `[]` 自此**只**表示「服务端明确答复没有会话」。
+       *
+       * 🟢 本地优先批（2026-12-14）：本 case 的数据源换成
+       * `fs.listConversationsLocalFirst` —— 本机存储有行就**立刻**以本地为准返回，
+       * 云端只做后台对账；本地无行才直取上游（失败仍按上面的判据落 401/502）。
+       * 出参姿态保持向后兼容：**默认仍逐字返回行数组**（既有调用方零改动）；
+       * `?envelope=1` 才返回加性信封 `{conversations:[…], sync:{…}}`，`sync` 的字段
+       * 语义只此一处（`ConversationListSync`），前端据它显示「本机记录 / 离线 /
+       * 上次同步」而不是靠行数猜。
        */
       case req @ GET -> Root / "conversations" =>
         withAuth(req) {
           sharedResources.friendService match
             case None => NotFound(Json.obj("error" -> "NebLink not enabled".asJson))
             case Some(fs) =>
-              fs.listConversations.flatMap {
-                case Right(convs) => Ok(convs.asJson)
+              val envelope = req.uri.query.params.get("envelope").exists(v => v == "1" || v.equalsIgnoreCase("true"))
+              fs.listConversationsLocalFirst.flatMap {
+                case Right(res) =>
+                  if envelope then Ok(res.asJson) else Ok(res.conversations.asJson)
                 case Left(err) =>
                   // 502 = 上游失败（`friendErr` 的其余分支不动：401 未登录 / 404 未启用）。
                   friendErr(err).map { resp =>
@@ -640,6 +731,8 @@ private[gateway] object SocialRoutes:
           sharedResources.friendService match
             case None => NotFound(Json.obj("error" -> "NebLink not enabled".asJson))
             case Some(fs) =>
+              val aroundParam = req.params.get("around")
+              val aroundOpt = aroundParam.flatMap(_.toLongOption)
               val beforeOpt = req.params.get("before").flatMap(_.toLongOption)
               val after = req.params.get("after").flatMap(_.toLongOption).getOrElse(0L)
               val limit = req.params.get("limit").flatMap(_.toIntOption).getOrElse(50)
@@ -654,27 +747,55 @@ private[gateway] object SocialRoutes:
                       conversationId
                     ) match
                       case nebflow.neblink.social.LocalMediaStatus.Available(_) =>
-                        att.copy(state = "mirrored")
+                        // 线上 state 词表只有 uploading/ready/expired（AttachmentSummary 契约）；
+                        // 本地镜像有字节 = 可下载的就绪态，写 "mirrored" 会让前端 attStateOf 落 unreadable。
+                        att.copy(state = "ready")
                       case nebflow.neblink.social.LocalMediaStatus.Missing(reason) =>
                         att.copy(state = s"placeholder:$reason")
                   })
                   rec.message.copy(attachments = updatedAtts)
                 }
-              beforeOpt match
-                case Some(before) =>
-                  fs.listMessagesBeforeWithMedia(conversationId, before, limit).flatMap {
-                    case Left(err) =>
-                      InternalServerError(err.asStructuredJson)
-                    case Right((records, hasMore)) =>
-                      Ok(Json.obj("messages" -> enrichRecords(records).asJson, "hasMore" -> hasMore.asJson))
-                  }
-                case None =>
-                  fs.listMessagesWithMedia(conversationId, after, limit).flatMap {
-                    case Left(err) =>
-                      InternalServerError(err.asStructuredJson)
-                    case Right(records) =>
-                      Ok(enrichRecords(records).asJson)
-                  }
+              if aroundParam.isDefined then
+                // 媒体查看器统一索引 P5（定稿 §5.4）：around 窗口 {messages, hasMore, found}
+                aroundOpt match
+                  case None => BadRequest(Json.obj("error" -> "invalid_around".asJson))
+                  case Some(aroundId) =>
+                    val beforeCount =
+                      math.max(0, math.min(req.params.get("before").flatMap(_.toIntOption).getOrElse(25), 200))
+                    val afterCount =
+                      math.max(0, math.min(req.params.get("after").flatMap(_.toIntOption).getOrElse(25), 200))
+                    fs.historyStore
+                      .listMessagesAroundWithMedia(conversationId, aroundId, beforeCount, afterCount)
+                      .flatMap {
+                        case Left(err) => InternalServerError(err.asStructuredJson)
+                        case Right((records, hasBefore, hasAfter, found)) =>
+                          if !found then
+                            Ok(Json.obj("messages" -> Json.arr(), "hasMore" -> false.asJson, "found" -> false.asJson))
+                          else
+                            Ok(
+                              Json.obj(
+                                "messages" -> enrichRecords(records).asJson,
+                                "hasMore" -> (hasBefore || hasAfter).asJson,
+                                "found" -> true.asJson
+                              )
+                            )
+                      }
+              else
+                beforeOpt match
+                  case Some(before) =>
+                    fs.listMessagesBeforeWithMedia(conversationId, before, limit).flatMap {
+                      case Left(err) =>
+                        InternalServerError(err.asStructuredJson)
+                      case Right((records, hasMore)) =>
+                        Ok(Json.obj("messages" -> enrichRecords(records).asJson, "hasMore" -> hasMore.asJson))
+                    }
+                  case None =>
+                    fs.listMessagesWithMedia(conversationId, after, limit).flatMap {
+                      case Left(err) =>
+                        InternalServerError(err.asStructuredJson)
+                      case Right(records) =>
+                        Ok(enrichRecords(records).asJson)
+                    }
         }
 
       /** Local-authoritative conversation history delete (no server round-trip). */
@@ -726,19 +847,7 @@ private[gateway] object SocialRoutes:
                 nebflow.neblink.social.SocialMediaMirror.findMirroredFile(fs.historyStore.currentMediaDir, attachmentId)
               ).flatMap {
                 case Some(localFile) =>
-                  IO.blocking(os.read.bytes(localFile)).flatMap { bytes =>
-                    val sha = nebflow.neblink.social.SocialMediaMirror.sha256Hex(bytes)
-                    val attHeaders = Headers(
-                      Header.Raw(CIString("Content-Type"), "application/octet-stream"),
-                      Header.Raw(CIString("Cache-Control"), "private, max-age=300"),
-                      Header.Raw(CIString("X-Attachment-Sha256"), sha)
-                    )
-                    IO.pure(
-                      Response[IO](Status.Ok)
-                        .withEntity(fs2.Stream.emits(bytes).covary[IO])
-                        .withHeaders(attHeaders)
-                    )
-                  }
+                  serveMirrorAttachment(req, localFile)
                 case None =>
                   fs.downloadAttachment(attachmentId).flatMap {
                     case Left(err) => friendErr(err)
@@ -1168,7 +1277,16 @@ private[gateway] object SocialRoutes:
               }
         }
 
-      /** 标记已读。body: {lastReadMessageId} */
+      /**
+       * 标记已读。body: {lastReadMessageId}
+       *
+       * 🔴 **「已读」是一条语义、两个位**（#4702 僵尸位根治）：真实未读游标（上游
+       * `markRead`）与**本网关的手动未读位**（[[ConvManualUnreadStore]]）。两者必须
+       * 在同一拍里一起熄，否则前端 `effectiveConvUnread` 会把手动位硬渲染成绿标 `1`，
+       * 刷新后 `syncManualUnreadConversations()` 再全量覆盖复活它（#4691 现场 =
+       * 好友会话标未读后绿标永久不消）。判据与帧形**只有一处实现**：
+       * [[ConversationReadSemantics]]（本路由只做 HTTP 壳：鉴权、取参、状态码）。
+       */
       case req @ POST -> Root / "conversations" / conversationId / "read" =>
         withAuth(req) {
           sharedResources.friendService match
@@ -1178,20 +1296,8 @@ private[gateway] object SocialRoutes:
                 val lastRead = body.hcursor.downField("lastReadMessageId").as[Long].getOrElse(-1L)
                 if lastRead < 0 then BadRequest(Json.obj("error" -> "Missing lastReadMessageId".asJson))
                 else
-                  val payload = Json.obj(
-                    "type" -> "conversationUnreadChanged".asJson,
-                    "conversationId" -> conversationId.asJson,
-                    "unread" -> false.asJson,
-                    "manualUnread" -> false.asJson,
-                    "lastReadMessageId" -> lastRead.asJson
-                  )
-                  ConvManualUnreadStore.setManualUnread(conversationId, unread = false) *>
-                    fs.markRead(conversationId, lastRead)
-                      .flatTap {
-                        case Right(_) => wsHub.broadcast(payload).handleError(_ => ())
-                        case Left(_) => IO.unit
-                      }
-                      .flatMap(friendResultRaw)
+                  ConversationReadSemantics(conversationId, lastRead, fs.markRead, wsHub.broadcast)
+                    .flatMap(friendResultRaw)
               }
         }
 
@@ -1407,11 +1513,124 @@ private[gateway] object SocialRoutes:
       case req @ DELETE -> Root / "groups" / groupId =>
         groupProxy(req, "DELETE", s"/api/groups/${encSeg(groupId)}")
 
+      // ===== 群聊 Bot 两阶段入群 / 激活 / 编辑代理面（批1 补路由，2026-12-19）=====
+      //
+      // 契约真源 = link-server `main`@`237915b` `src/groups.rs:1942-1963`（生产已部署）：
+      //   · GET    /api/groups/{group_id}/bots                           → 群 Bot 名册
+      //   · POST   /api/groups/{group_id}/bots                           → 成员申请入群（201 pending）
+      //   · POST   /api/groups/{group_id}/bots/{owner}/{bot_id}/approve  → owner/admin 批准
+      //   · POST   /api/groups/{group_id}/bots/{owner}/{bot_id}/activate → 创建者激活（body `{hostDeviceId}` / `{}`）
+      //   · PATCH  /api/groups/{group_id}/bots/{owner}/{bot_id}          → 创建者编辑（displayName/intro/avatar）
+      //   · DELETE /api/groups/{group_id}/bots/{owner}/{bot_id}          → 创建者或 owner/admin 移出
+      //
+      // 全部走既有 [[groupProxy]]：**鉴权先于上游**（无 token ⇒ 403 零外发）、
+      // 未装配 friendService ⇒ 404 `NebLink not enabled`、请求体按原文透传、
+      // 上游 status + body 逐字回传（不折叠错误码、不做字段映射）。权限判定全部
+      // 留在服务端（申请 = 群成员；批准 = owner/admin；激活/编辑 = 创建者；
+      // 移出 = 创建者或 owner/admin）；本层**不复制**第二套权限逻辑。
+      //
+      // `/api/my-group-bots` 是引擎进程内对账腿（`NeblinkClient.myGroupBots` 直连
+      // 服务端），不经过浏览器 HTTP 代理面，故本文件不注册。
+      case req @ GET -> Root / "groups" / groupId / "bots" =>
+        groupProxy(req, "GET", s"/api/groups/${encSeg(groupId)}/bots")
+
+      case req @ POST -> Root / "groups" / groupId / "bots" =>
+        groupProxy(req, "POST", s"/api/groups/${encSeg(groupId)}/bots")
+
+      case req @ POST -> Root / "groups" / groupId / "bots" / ownerUserId / botId / "approve" =>
+        groupProxy(
+          req,
+          "POST",
+          s"/api/groups/${encSeg(groupId)}/bots/${encSeg(ownerUserId)}/${encSeg(botId)}/approve"
+        )
+
+      case req @ POST -> Root / "groups" / groupId / "bots" / ownerUserId / botId / "activate" =>
+        groupProxy(
+          req,
+          "POST",
+          s"/api/groups/${encSeg(groupId)}/bots/${encSeg(ownerUserId)}/${encSeg(botId)}/activate"
+        )
+
+      case req @ PATCH -> Root / "groups" / groupId / "bots" / ownerUserId / botId =>
+        groupProxy(
+          req,
+          "PATCH",
+          s"/api/groups/${encSeg(groupId)}/bots/${encSeg(ownerUserId)}/${encSeg(botId)}"
+        )
+
+      case req @ DELETE -> Root / "groups" / groupId / "bots" / ownerUserId / botId =>
+        groupProxy(
+          req,
+          "DELETE",
+          s"/api/groups/${encSeg(groupId)}/bots/${encSeg(ownerUserId)}/${encSeg(botId)}"
+        )
+
     }
 
   end routes
 
 end SocialRoutes
+
+/**
+ * 「已读」的**唯一语义实现**（#4702 僵尸位根治，2026-12-12）。
+ *
+ * 「已读」= 真实未读游标前进（上游 `markRead`）**+** 撤回本网关的手动未读位
+ * （[[ConvManualUnreadStore]]，`<dataRoot>/conv-manual-unread.json`）。两件事必须同拍，
+ * 因为前端把它们合成一个读数（`messages.js#effectiveConvUnread`：命中手动位就渲染
+ * 绿标 `1`）。只熄一半的后果是**僵尸位**：本地点绿了，服务端文件里还在，下一次刷新
+ * `syncManualUnreadConversations()` 全量覆盖 ⇒ 绿标复活且永久不消（#4691 现场）。
+ *
+ * 🔴 **撤位与上游解耦**：手动位是**本网关自己的**状态，撤它不需要上游同意。
+ * 上游 `markRead` 失败（relay 断、401、上游 5xx）时**仍然**撤位并向对端广播收敛帧 ——
+ * 但帧里**只**有 `manualUnread:false`，不谎报 `unread:false`：
+ * 真实未读没清（服务端读数回来还会亮），谎报会让别的客户端提前熄灯、随后又跳回，
+ * 两帧自相矛盾。成功帧的形状逐字不变（带 `lastReadMessageId` + `unread:false`）。
+ *
+ * 可单测 = 依赖由调用方注入（路由传 `fs.markRead` 与 `wsHub.broadcast`）：
+ * 本对象不发 HTTP、不持连接、不读全局。
+ */
+private[gateway] object ConversationReadSemantics:
+
+  /** 上游已读成功帧（既有形状，逐字不变）。 */
+  def readFrame(conversationId: String, lastReadMessageId: Long): Json =
+    Json.obj(
+      "type" -> "conversationUnreadChanged".asJson,
+      "conversationId" -> conversationId.asJson,
+      "unread" -> false.asJson,
+      "manualUnread" -> false.asJson,
+      "lastReadMessageId" -> lastReadMessageId.asJson
+    )
+
+  /** 上游已读失败时的收敛帧：**只**声明手动位已撤（不声明真实未读已清）。 */
+  def manualClearedFrame(conversationId: String): Json =
+    Json.obj(
+      "type" -> "conversationUnreadChanged".asJson,
+      "conversationId" -> conversationId.asJson,
+      "manualUnread" -> false.asJson
+    )
+
+  /**
+   * 执行一次「已读」：先撤手动未读位（拿到「原本是否存在」），再推进上游游标。
+   *
+   * @param markRead  上游已读上报（路由传 `fs.markRead`；测试注入替身）
+   * @param broadcast WS 广播（路由传 `wsHub.broadcast`；测试注入收集器）
+   * @return 上游结果原样返回（本层不改状态码/错误文案语义）
+   */
+  def apply(
+    conversationId: String,
+    lastReadMessageId: Long,
+    markRead: (String, Long) => IO[Either[String, String]],
+    broadcast: Json => IO[Unit]
+  ): IO[Either[String, String]] =
+    ConvManualUnreadStore.setManualUnread(conversationId, unread = false).flatMap { hadManual =>
+      markRead(conversationId, lastReadMessageId).flatTap {
+        case Right(_) => broadcast(readFrame(conversationId, lastReadMessageId)).handleError(_ => ())
+        case Left(_) =>
+          if hadManual then broadcast(manualClearedFrame(conversationId)).handleError(_ => ())
+          else IO.unit
+      }
+    }
+end ConversationReadSemantics
 
 /**
  * 群发路由的 `origin` 闸判据（gmsgsend 批 · 补充卡 §6.5 + §8.1(a)）。

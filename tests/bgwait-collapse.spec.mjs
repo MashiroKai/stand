@@ -75,7 +75,7 @@ const HISTORY_MESSAGES = [
   },
   {
     type: 'ai',
-    text: '<report>Docker build finished and README verified.</report>',
+    text: 'Docker build finished and README verified.',
     terminal: true,
     durationMs: 725000,
     timestamp: 1700000725000,
@@ -177,8 +177,8 @@ async function runScenario(browser, { name, viewport, theme, isMobile }) {
   }
   // Enable process row visibility (e.g. sub-agent / process view) & untuck turn rows
   await page.evaluate(() => {
-    document.documentElement.classList.remove('nf-hide-main-non-report');
-    document.body.classList.remove('nf-hide-main-non-report');
+    document.documentElement.classList.remove('nf-hide-main-process');
+    document.body.classList.remove('nf-hide-main-process');
     for (const el of document.querySelectorAll('#chat .nf-tucked')) {
       el.classList.remove('nf-tucked');
     }

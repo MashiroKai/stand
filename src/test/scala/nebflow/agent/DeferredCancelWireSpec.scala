@@ -1,5 +1,7 @@
 package nebflow.agent
 
+import nebflow.TestPermit
+
 import cats.effect.unsafe.implicits.global
 import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
@@ -232,7 +234,7 @@ class DeferredCancelWireSpec extends CatsEffectSuite:
           )
         )
         // The node-level cancel arrives while the batch is in flight.
-        _ <- agent ! AgentCommand.Stop()
+        _ <- agent ! AgentCommand.Stop(TestPermit.any("deferred-wire-d1"))
         // Give the actor time to receive the intent while the batch is still blocked.
         _ <- IO.sleep(200.millis)
         // The precondition must STILL hold at intent time: the batch is in flight.
@@ -281,7 +283,7 @@ class DeferredCancelWireSpec extends CatsEffectSuite:
     withBatchInFlight("d3") { (system, resources, agent, gate, llm) =>
       for
         _ <- IO.blocking(assert(!os.exists(gate), "precondition: the batch is in flight"))
-        _ <- agent ! AgentCommand.Stop("Node cancelled")
+        _ <- agent ! AgentCommand.Stop("Node cancelled", TestPermit.any("deferred-wire-d3"))
         stopped <- awaitTrue(20.seconds)(system.isAlive(agent.path).map(!_))
         stillBlocked <- IO.blocking(!os.exists(gate))
         msgs <- resources.sessionStore.loadMessagesForSession("deferred-wire-d3")
@@ -332,7 +334,7 @@ class DeferredCancelWireSpec extends CatsEffectSuite:
       )
       // No UserInput: the session is parked between turns, so nothing is in flight.
       _ <- IO.sleep(100.millis)
-      _ <- agent ! AgentCommand.Stop()
+      _ <- agent ! AgentCommand.Stop(TestPermit.any("deferred-wire-d4"))
       stopped <- awaitTrue(20.seconds)(system.isAlive(agent.path).map(!_))
     yield assert(
       stopped,

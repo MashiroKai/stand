@@ -28,6 +28,8 @@ object PluginCommand extends CliCommand:
 
   def subcommands = List(
     PluginList,
+    PluginSearch,
+    PluginInfo,
     PluginAvailable,
     PluginMount,
     PluginAdd,
@@ -44,6 +46,9 @@ object PluginCommand extends CliCommand:
 
   def examples = List(
     "stand plugin list",
+    "stand plugin search canvas",
+    "stand plugin search --face canvas --tag viewer",
+    "stand plugin info vcd-viewer",
     "stand plugin available",
     "stand plugin available --json",
     "stand plugin mount browser-use",
@@ -122,11 +127,152 @@ object PluginCommand extends CliCommand:
               }
               val all = (if pluginLines.nonEmpty then "Plugins:" :: pluginLines else Nil) ++
                 (if rejectedLines.nonEmpty then "Rejected at load:" :: rejectedLines else Nil)
-              if all.isEmpty then CliResult.text("No plugins installed (~/.nebflow/plugins/ is empty)")
+              if all.isEmpty then CliResult.text("No plugins installed (~/.stand/plugins/ is empty)")
               else CliResult.Text(all)
           }
 
   end PluginList
+
+  // ── 插件 Hub 市场面（M2 T3 #5282）：search / info 经 gateway /api/plugins/hub* ──
+
+  private def enc(v: String): String = java.net.URLEncoder.encode(v, "UTF-8")
+
+  private def hubLocalized(v: Option[Json]): String =
+    v match
+      case Some(j) if j.isString => j.asString.getOrElse("")
+      case Some(j) if j.isObject =>
+        val obj = j.asObject.get
+        List("zh", "en")
+          .flatMap(k => obj(k).flatMap(_.asString))
+          .headOption
+          .orElse(obj.values.flatMap(_.asString).headOption)
+          .getOrElse("")
+      case _ => ""
+
+  private object PluginSearch extends CliSubcommand:
+    def name = "search"
+
+    def description =
+      "Search the plugin hub catalog (official static directory: name/title/summary/tags); filter by face or tag"
+
+    def params = List(
+      CliParam("query", None, "Keyword (id / title / summary / tags); omitted = list all"),
+      CliParam("face", None, "Filter by capability face: agent | canvas"),
+      CliParam("tag", None, "Filter by tag"),
+      CliParam("page", None, "Page number (default 1; 24 per page)")
+    )
+
+    def run(ctx: CliContext): IO[CliResult] =
+      ctx.client match
+        case None => IO.pure(CliResult.Error("Gateway not running"))
+        case Some(client) =>
+          val q = ctx.positionalArgs.headOption.getOrElse("").trim
+          val qs = List(
+            Option.when(q.nonEmpty)("q" -> q),
+            ctx.args.get("face").map(_.trim).filter(_.nonEmpty).map("face" -> _),
+            ctx.args.get("tag").map(_.trim).filter(_.nonEmpty).map("tag" -> _),
+            ctx.args.get("page").map(_.trim).filter(_.nonEmpty).map("page" -> _)
+          ).flatten
+          val path = "/api/plugins/hub" + (if qs.isEmpty then ""
+                                           else "?" + qs.map { case (k, v) => s"$k=${enc(v)}" }.mkString("&"))
+          client.get(path).map { resp =>
+            if ctx.json then CliResult.Json(resp)
+            else
+              val entries = resp.hcursor.downField("plugins").as[List[Json]].getOrElse(Nil)
+              val total = resp.hcursor.downField("total").as[Int].toOption.getOrElse(entries.size)
+              val page = resp.hcursor.downField("page").as[Int].toOption.getOrElse(1)
+              val totalPages = resp.hcursor.downField("totalPages").as[Int].toOption.getOrElse(1)
+              val lines = entries.map { p =>
+                val id = p.hcursor.downField("id").as[String].getOrElse("?")
+                val latest = p.hcursor.downField("latest").as[String].toOption.getOrElse("?")
+                val title = p.hcursor.downField("title").as[String].toOption.getOrElse("")
+                val summary = p.hcursor.downField("summary").as[String].toOption.getOrElse("")
+                val label = if title.isEmpty then summary else if summary.isEmpty then title else s"$title — $summary"
+                val inst = p.hcursor.downField("installed")
+                val state =
+                  if inst.focus.exists(j => !j.isNull) then
+                    val iv = inst.downField("version").as[String].toOption.getOrElse("?")
+                    val upd = inst.downField("updateAvailable").as[Boolean].toOption.getOrElse(false)
+                    s"  [installed v$iv${if upd then ", update available" else ""}]"
+                  else ""
+                val compat = p.hcursor.downField("compatible").as[Boolean].toOption.getOrElse(true)
+                s"  $id  v$latest  $label$state${if compat then "" else "  [incompatible engine]"}"
+              }
+              if lines.isEmpty then CliResult.text("No plugins found in the hub catalog")
+              else CliResult.Text(s"Plugin hub (total $total, page $page/$totalPages):" :: lines)
+          }
+
+  end PluginSearch
+
+  private object PluginInfo extends CliSubcommand:
+    def name = "info"
+
+    def description =
+      "Show hub catalog details for one plugin (summary, publisher, tags, license, versions, install state)"
+    def params = List(CliParam("id", None, "Plugin id (as listed by `stand plugin search`)"))
+
+    def run(ctx: CliContext): IO[CliResult] =
+      ctx.client match
+        case None => IO.pure(CliResult.Error("Gateway not running"))
+        case Some(client) =>
+          val id = ctx.positionalArgs.headOption.getOrElse("").trim
+          if id.isEmpty then IO.pure(CliResult.Error("Plugin id required: stand plugin info <id>"))
+          else
+            client.get(s"/api/plugins/hub/${enc(id)}").map { resp =>
+              if ctx.json then CliResult.Json(resp)
+              else
+                val listing = resp.hcursor.downField("listing")
+                val title = hubLocalized(listing.downField("title").focus)
+                val summary = hubLocalized(listing.downField("summary").focus)
+                val desc = hubLocalized(listing.downField("description").focus)
+                val publisher = listing.downField("publisher")
+                val pubName = publisher.downField("displayName").as[String].toOption.getOrElse("-")
+                val pubClass = publisher.downField("class").as[String].toOption.getOrElse("")
+                val verified = publisher.downField("verified").as[Boolean].toOption.getOrElse(false)
+                val kinds = listing.downField("kind").as[List[String]].toOption.getOrElse(Nil)
+                val tags = listing.downField("tags").as[List[String]].toOption.getOrElse(Nil)
+                val license = listing.downField("license").as[String].toOption.getOrElse("-")
+                val minEngine = listing.downField("minEngine").as[String].toOption.getOrElse("-")
+                val sizeBytes = listing.downField("sizeBytes").as[Long].toOption
+                val perms = listing.downField("permissionsSummary").as[List[String]].toOption.getOrElse(Nil)
+                val latest = resp.hcursor.downField("latest").as[String].toOption.getOrElse("?")
+                val compatible = resp.hcursor.downField("compatible").as[Boolean].toOption.getOrElse(true)
+                val inst = resp.hcursor.downField("installed")
+                val installedLine =
+                  if inst.focus.exists(j => !j.isNull) then
+                    val iv = inst.downField("version").as[String].toOption.getOrElse("?")
+                    val upd = resp.hcursor.downField("updateAvailable").as[Boolean].toOption.getOrElse(false)
+                    s"installed: v$iv${if upd then s" (update available → v$latest)" else " (up to date)"}"
+                  else "installed: no"
+                val versions = resp.hcursor.downField("versions").as[List[Json]].getOrElse(Nil)
+                val versionLines = versions.map { v =>
+                  val ver = v.hcursor.downField("version").as[String].getOrElse("?")
+                  val at = v.hcursor.downField("publishedAt").as[String].toOption.getOrElse("")
+                  val req = v.hcursor.downField("requires")
+                  val me = req.downField("minEngine").as[String].toOption.getOrElse("-")
+                  s"    v$ver${if at.isEmpty then "" else s"  ($at)"}  minEngine=$me"
+                }
+                val head = List(
+                  Some(s"$id  v$latest${if compatible then "" else "  [incompatible engine]"}${
+                      if title.isEmpty then "" else s"  — $title"
+                    }"),
+                  Option.when(summary.nonEmpty)(s"  $summary"),
+                  Option.when(desc.nonEmpty && desc != summary)(s"  $desc"),
+                  Some(s"  publisher: $pubName${
+                      if pubClass.isEmpty then "" else s" ($pubClass${if verified then ", verified" else ""})"
+                    }"),
+                  Some(s"  kind: ${
+                      if kinds.isEmpty then "-" else kinds.mkString(", ")
+                    }  tags: ${if tags.isEmpty then "-" else tags.mkString(", ")}"),
+                  Some(s"  license: $license  minEngine: $minEngine  size: ${sizeBytes.fold("-")(b => s"$b bytes")}"),
+                  Option.when(perms.nonEmpty)(s"  permissions: ${perms.mkString(", ")}"),
+                  Some(s"  $installedLine")
+                ).flatten
+                val tail = if versionLines.isEmpty then Nil else "  versions:" :: versionLines
+                CliResult.Text(head ++ tail)
+            }
+
+  end PluginInfo
 
   // ── dynload-layer2 第二层（作者令三连 02:22 两层 / 08:12 CLI / 08:27 插件为单位）──
 
@@ -370,7 +516,7 @@ object PluginCommand extends CliCommand:
                 val name = u.hcursor.downField("name").as[String].getOrElse("?")
                 s"  $name  (unknown-source: provenance not recorded or unreadable)"
               }
-              if lines.isEmpty then CliResult.text("No plugins installed (~/.nebflow/plugins/ is empty)")
+              if lines.isEmpty then CliResult.text("No plugins installed (~/.stand/plugins/ is empty)")
               else CliResult.Text("Plugin sources:" :: lines)
           }
 

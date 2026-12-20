@@ -24,7 +24,8 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 mkdirSync(OUT, { recursive: true });
 
-// 样张场景逐字复刻（desktop_type · cubu-probe 测试窗 · 第 1 次/上限 3 · 120s）。
+// 样张场景逐字复刻（desktop_type · cubu-probe 测试窗；cu-align-1 2026-12-14 起
+// 卡面无「第 N 次/上限/超时」——计数/超时随熔断退役，write 仅 scope 标注）。
 // 键入正文给的是样张外的占位值——它**不上卡**（脱敏红线），卡上只有 chars 计数。
 const WRITE_FRAME = {
   type: 'askPermission', sessionId: 'visual-root', toolName: 'desktop_type',
@@ -42,7 +43,7 @@ const WRITE_FRAME = {
     },
     scope: null,
     diff: null,
-    write: { verb: 'desktop_type', sessionCount: 1, breakerLimit: 3, timeoutSec: 120, scope: 'single-action' }
+    write: { verb: 'desktop_type', scope: 'single-action' }
   }
 };
 

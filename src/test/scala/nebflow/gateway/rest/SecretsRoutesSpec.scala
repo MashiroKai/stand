@@ -599,7 +599,7 @@ class SecretsRoutesSpec extends FunSuite:
     withRoutes { routes =>
       // Capture this route's log lines (AnthropicEmptyEventWarnSpec appender shape).
       val lbLogger = org.slf4j.LoggerFactory
-        .getLogger("nebflow.gateway.secrets")
+        .getLogger("stand.gateway.secrets")
         .asInstanceOf[ch.qos.logback.classic.Logger]
       val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
       appender.start()

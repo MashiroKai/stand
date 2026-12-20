@@ -7,15 +7,7 @@ import io.circe.{Json, JsonObject}
 import munit.FunSuite
 import nebflow.actor.{ActorRef, ActorSystem, AgentDef, Behavior, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources, SubAgentTaskStore}
-import nebflow.core.project.{
-  FlowMapStore,
-  NodeEngine,
-  ProjectActor,
-  ProjectDef,
-  ProjectRuntime,
-  ProjectRuntimeRegistry,
-  TaskLedgerStore
-}
+import nebflow.core.project.{ProjectActor, ProjectDef, ProjectRuntime, ProjectRuntimeRegistry, TaskLedgerStore}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
@@ -166,26 +158,13 @@ class MailProjectTriggerDemolitionSpec extends FunSuite:
   ): IO[ActorRef[ProjectActor.ProjectCommand]] =
     for
       ref <- system.spawn(mkRecordingActor(record), s"$name-recorder")
-      store <- FlowMapStore.open(name, ws.toString)
-      engine = new NodeEngine(
-        store,
-        system,
-        res,
-        wsSendFn = (_: Json) => IO.unit,
-        workspace = ws.toString,
-        rootSessionId = "nebula-root",
-        projectName = name,
-        emitEvent = (_: String, _: String, _: Json) => IO.unit,
-        notifyTriggerOverride = Some((_: String) => IO.unit),
-        reportGateHold = Some(false)
-      )
       pd = ProjectDef(
         name = name,
         workspace = ws.toString,
         agentFile = (ws / "AGENTS.md").toString,
         createdAt = System.currentTimeMillis()
       )
-      rt = ProjectRuntime(pd, store, engine, system, res, Some(ref))
+      rt = ProjectRuntime(pd, system, res, Some(ref))
       _ <- ProjectRuntimeRegistry.register(rt)
     yield ref
 
@@ -383,6 +362,43 @@ class MailProjectTriggerDemolitionSpec extends FunSuite:
 
       val (res, record) = program.unsafeRunSync()
       assertDemolished(res, record, ledgerEntryCount())
+    finally
+      system.stopAll.handleErrorWith(_ => IO.unit).unsafeRunSync()
+      ProjectRuntimeRegistry.clear
+    end try
+
+  // ── 5b. chainId 非法 + project:（地址种类先于 chainId 校验）──
+
+  test("invalid chainId + project:<mounted> => the project-address refusal wins (address kind before chainId)"):
+    val ws = tempRoot / "ws-demo-chain"
+    os.makeDir.all(ws)
+    val system = ActorSystem(s"mail-demo-chain-${java.util.UUID.randomUUID().toString.take(6)}")
+    try
+      val program =
+        for
+          record <- Ref.of[IO, List[ProjectActor.ProjectCommand]](Nil)
+          resources <- mkResources(system)
+          _ <- mountWithRecordingActor("demo-chain", ws, system, resources, record)
+          entriesBefore <- IO.delay(ledgerEntryCount())
+          res <- MailTool.call(
+            JsonObject(
+              "address" -> Json.fromString("project:demo-chain"),
+              "message" -> Json.fromString("with an unknown chain"),
+              "chainId" -> Json.fromString("chain-does-not-exist")
+            ),
+            ctx(system)
+          )
+          _ <- IO.sleep(100.millis)
+          _ <- system.stopAll.handleErrorWith(_ => IO.unit)
+        yield (res, record, entriesBefore)
+
+      val (res, record, entriesBefore) = program.unsafeRunSync()
+      assertDemolished(res, record, entriesBefore)
+      assert(
+        res.left.exists(_.message.contains(MailTool.ErrProjectTriggerUnsupported)) &&
+          !res.left.exists(_.message.contains("chain-does-not-exist")),
+        s"address-kind refusal must precede chainId validation, got: $res"
+      )
     finally
       system.stopAll.handleErrorWith(_ => IO.unit).unsafeRunSync()
       ProjectRuntimeRegistry.clear

@@ -14,16 +14,20 @@
 // ── 数据形态（本批对外契约）──────────────────────────────────────────────
 //   pv = { type, colors?, src?, poster?, items? }
 //     type='swatch' + colors[1..5]                     → 色带（既有形态，**未动**）
-//     type='image'  + src                              → 单图小缩略 56×40（既有，**未动**）
+//     type='image'  + src                              → 单图小缩略 56×40（既有形态；本地路径
+//                                                         走 hydrateMedia 票腿 + 失败可见 #5236 A）
 //     type='video'  + src [+ poster]                   → 单段视频大面（静帧 + 点击播放）
 //     type='media'  + items[{kind,src,poster?,name?,path?}] → 媒体组（1 件 = 单件大面；
 //                                                             ≥2 件 = 叠卡组）
 //
 //   `src` / `poster` 两种来源都支持：
-//     · 远端 URL（`https://…` / `data:…` / 任意 `scheme:`）→ 元素 `src` 直取；
-//     · 本地路径（`/abs/x.png`、`~/x.png`）→ 折进 `path`，走消息面既有票腿
-//       （`hydrateMedia` 的 `/api/nf-file` 链）——字节永不进模型上下文。
-//     判据单点 = 本文件的 [[normalizeAskMedia]]（URL_SCHEME）。
+//     · 本地路径（Windows 盘符 `D:/…`/`D:\…`、UNC `\\server\share`、`/abs/x.png`、
+//       `~/x.png`）**先于** URL scheme 判定（`D:` 是盘符不是协议）⇒ 折进 `path` /
+//       `posterPath`，走消息面既有票腿（`hydrateMedia` 的 `/api/nf-file` 链）
+//       ——字节永不进模型上下文；
+//     · 其余带 scheme 的真 URL（`https://…` / `data:…` / `blob:…`）→ 元素 `src` /
+//       `poster` 直取。
+//     判据单点 = 本文件的 [[normalizeAskMedia]] + `popArtifacts.isLocalMediaPath`。
 //
 // ── 视频交互形态（本批选定，附理由）────────────────────────────────────
 //   **静帧 + 可播放**（不是自动静音循环）：
@@ -36,11 +40,21 @@
 //
 // 媒体区独立于选项选择：媒体操作打开共享画廊或操作叠卡，不触发选项。
 
-import { buildMediaStack, buildMediaFlat, openMediaLightbox } from './popArtifacts.js';
+import {
+  buildMediaStack, buildMediaFlat, openMediaLightbox, isLocalMediaPath,
+  hydrateMedia, clearMediaFailure, noteMediaFailure,
+} from './popArtifacts.js';
 import { t } from './i18n.js';
 
-/** 带 scheme 的串 = URL（`https:` / `data:` / `blob:` …）；其余视作本地路径。 */
+/** 带 scheme 的串 = URL（`https:` / `data:` / `blob:` …）；但本地路径判定必须先
+ *  行（`D:` 是 Windows 盘符，不是协议 `d:`）—— 见 [[normalizeAskMedia]]。 */
 const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+/** True URL (non-local-path with a scheme) that the element may take directly. */
+/** @param {string} s @returns {boolean} */
+function isDirectUrl(s) {
+  return !!s && !isLocalMediaPath(s) && URL_SCHEME.test(s);
+}
 
 /**
  * 预览形态分类（chat.js 据此决定「旧小缩略」还是「新媒体面」）：
@@ -66,7 +80,7 @@ export function askPreviewKind(pv) {
  * 一件媒体件的**规范化形态**（对外契约；待办等宿主按同一形状造数据即可复用）。
  * @param {any} m
  * @param {string} [fallbackKind]
- * @returns {{kind:'image'|'video', src:string, path:string, poster:string, name:string}|null}
+ * @returns {{kind:'image'|'video', src:string, path:string, poster:string, posterPath:string, name:string}|null}
  */
 export function normalizeAskMedia(m, fallbackKind) {
   if (!m || typeof m !== 'object') return null;
@@ -74,15 +88,19 @@ export function normalizeAskMedia(m, fallbackKind) {
   if (kind !== 'image' && kind !== 'video') return null;
   const src = typeof m.src === 'string' && m.src.trim() ? m.src.trim() : '';
   const path = typeof m.path === 'string' && m.path.trim() ? m.path.trim() : '';
-  const isUrl = !!src && URL_SCHEME.test(src);
+  // 本地路径先于 scheme 判定（`D:/…` 的 `D:` 是盘符，不是 URL scheme `d:`）。
+  const srcIsUrl = isDirectUrl(src);
   if (!src && !path) return null;
-  const poster = typeof m.poster === 'string' && m.poster.trim() ? m.poster.trim() : '';
+  const posterRaw = typeof m.poster === 'string' && m.poster.trim() ? m.poster.trim() : '';
+  const posterIsUrl = isDirectUrl(posterRaw);
   return {
     kind,
-    src: isUrl ? src : '',
-    // `src` 是裸本地路径（无 scheme）⇒ 折进 path 走票腿；显式 path 优先。
-    path: path || (isUrl ? '' : src),
-    poster,
+    src: srcIsUrl ? src : '',
+    // 本地路径（盘符 / UNC / POSIX 绝对 / ~/）⇒ 折进 path 走票腿；显式 path 优先。
+    path: path || (srcIsUrl ? '' : src),
+    poster: posterIsUrl ? posterRaw : '',
+    // 本地 poster 与媒体同一票腿（poster 同理，不再把盘符路径直接塞给 video.poster）。
+    posterPath: posterRaw && !posterIsUrl ? posterRaw : '',
     name: typeof m.name === 'string' ? m.name : '',
   };
 }
@@ -127,20 +145,67 @@ function buildSwatchPreview(pv) {
   return span;
 }
 
-/** 单图小缩略槽（既有形态；markup 与改前逐字一致，含 §6 淡入 / 失败隐藏）。 */
+/** 单图小缩略槽（既有形态；markup 与改前逐字一致，含 §6 淡入）。
+ *  #5236 A：本地路径（盘符 `D:/…` / `D:\…`、UNC、POSIX 绝对、`~/…`）不再直设
+ *  `img.src`（浏览器把 `D:` 当协议 `d:`，零服务端请求），改走与媒体面（#5235）
+ *  同一条票腿 `hydrateMedia` → `/api/nf-ticket` → `/api/nf-file?...&ticket=`；
+ *  真 URL 与 `data:`（含 viewBox-only SVG 兼容 [[normalizeSvgDataUri]]）保持直连。
+ *  失败态与 #5235 一致：不静默隐藏 — `.nf-media-failed-note`（含来源 + 原因）
+ *  + `.nf-media-retry` 可见，重试恢复后重新显示。 */
 function buildThumbPreview(pv) {
   if (typeof pv.src !== 'string' || !pv.src.trim()) return null;
+  const item = normalizeAskMedia({
+    kind: 'image',
+    src: pv.src,
+    name: typeof pv.name === 'string' ? pv.name : '',
+  }, 'image');
+  if (!item) return null;
   const span = document.createElement('span');
   span.className = 'option-preview';
   span.setAttribute('aria-hidden', 'true');
   const img = document.createElement('img');
   img.className = 'preview-img';
-  img.src = normalizeSvgDataUri(pv.src);
-  img.alt = '';
+  img.alt = item.name || '';
   img.loading = 'lazy';
-  img.addEventListener('load', () => img.classList.add('nf-loaded'));
-  img.addEventListener('error', () => { span.style.display = 'none'; });
+  img.addEventListener('load', () => {
+    img.classList.add('nf-loaded');
+    span.style.display = '';
+  });
+  // 图像查看统一批（2026-12-15）：旧单图缩略也点开统一灯箱（同一套手势/双击缩放）；
+  // 媒体操作独立于选项选择 —— stopPropagation 防冒泡触发选项选中，preventDefault 防默认动作。
+  img.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openMediaLightbox(item, [item], 0);
+  });
   span.appendChild(img);
+
+  const source = item.path || item.src;
+  const retry = () => {
+    clearMediaFailure(img);
+    span.style.display = '';
+    img.classList.remove('nf-loaded');
+    mount();
+  };
+  const fail = (el) => {
+    span.style.display = 'none';
+    const extra = el && el.dataset
+      ? [el.dataset.nfFailSource || '', el.dataset.nfFailReason || ''].filter(Boolean).join(' · ')
+      : '';
+    const detail = [item.name || '', source, extra].filter(Boolean)
+      .filter((v, i, arr) => arr.indexOf(v) === i)
+      .join(' · ');
+    // 失败说明挂在选项文字块里（`.option-preview` 56×40 且 overflow:hidden，
+    // 挂它会裁掉）；找不到文字块时退回槽本身。
+    const host = span.closest('.option-btn')?.querySelector('.option-text') || span;
+    noteMediaFailure(el || img, host, t('chat.popMediaFailed'), detail, retry);
+  };
+  const mount = () => {
+    // `item.src` 仅真 URL / data:；本地路径在 `item.path` ⇒ hydrateMedia 票腿。
+    const payload = item.src ? { ...item, src: normalizeSvgDataUri(item.src) } : item;
+    hydrateMedia(img, payload, fail);
+  };
+  mount();
   return span;
 }
 

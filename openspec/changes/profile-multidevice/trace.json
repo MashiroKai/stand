@@ -6,73 +6,88 @@
       "requirement": "DIS-REQ-001",
       "scenario": "DIS-SCN-001",
       "implementation": [
-        "src/main/resources/web/js/profileDevices.js",
+        {
+          "path": "src/main/resources/web/js/profileDevices.js",
+          "deleted": true
+        },
         "src/main/resources/web/js/settingsIdentity.js",
         "src/main/resources/web/js/mobile/meFace.js",
         "src/main/scala/nebflow/gateway/NeblinkRoutes.scala"
       ],
-      "tests": [
-        {
-          "path": "tests/profile-multidevice.spec.mjs",
-          "name": ": per-device independent sign-out is scoped and isolated"
-        }
-      ]
+      "tests": [],
+      "manual": {
+        "reason": "The read-only device list face (profileDevices.js and its rows) was retired by the author ruling of 2026-12-12 16:25 (commit 34df251e4); the surviving device switcher lists only this device plus online peers and has its own suite. This historical scenario stays recorded as retired, not as a live behaviour.",
+        "steps": "Inspect src/main/resources/web/js/deviceSwitch.js and tests/settings-device-switcher.spec.mjs for the surviving device switcher contract; confirm profileDevices.js no longer exists.",
+        "expected": "No device list face (and no per-device sign-out row) is rendered; the device switcher only switches between reachable devices."
+      }
     },
     {
       "requirement": "DIS-REQ-001",
       "scenario": "DIS-SCN-002",
       "implementation": [
-        "src/main/resources/web/js/profileDevices.js",
+        {
+          "path": "src/main/resources/web/js/profileDevices.js",
+          "deleted": true
+        },
         "src/main/scala/nebflow/gateway/NeblinkRoutes.scala"
       ],
-      "tests": [
-        {
-          "path": "tests/profile-devices-geometry.spec.mjs",
-          "name": "device"
-        }
-      ]
+      "tests": [],
+      "manual": {
+        "reason": "The read-only device list face (profileDevices.js and its rows) was retired by the author ruling of 2026-12-12 16:25 (commit 34df251e4); the surviving device switcher lists only this device plus online peers and has its own suite. This historical scenario stays recorded as retired, not as a live behaviour.",
+        "steps": "Inspect src/main/resources/web/js/deviceSwitch.js and tests/settings-device-switcher.spec.mjs for the surviving device switcher contract; confirm profileDevices.js no longer exists.",
+        "expected": "No device list face (and no per-device sign-out row) is rendered; the device switcher only switches between reachable devices."
+      }
     },
     {
       "requirement": "DIS-REQ-002",
       "scenario": "DIS-SCN-003",
       "implementation": [
-        "src/main/resources/web/js/profileDevices.js"
-      ],
-      "tests": [
         {
-          "path": "tests/profile-multidevice.spec.mjs",
-          "name": "mobile: one status tick repaints every live device list, not just the first"
+          "path": "src/main/resources/web/js/profileDevices.js",
+          "deleted": true
         }
-      ]
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "The read-only device list face (profileDevices.js and its rows) was retired by the author ruling of 2026-12-12 16:25 (commit 34df251e4); the surviving device switcher lists only this device plus online peers and has its own suite. This historical scenario stays recorded as retired, not as a live behaviour.",
+        "steps": "Inspect src/main/resources/web/js/deviceSwitch.js and tests/settings-device-switcher.spec.mjs for the surviving device switcher contract; confirm profileDevices.js no longer exists.",
+        "expected": "No device list face (and no per-device sign-out row) is rendered; the device switcher only switches between reachable devices."
+      }
     },
     {
       "requirement": "DIS-REQ-002",
       "scenario": "DIS-SCN-004",
       "implementation": [
-        "src/main/resources/web/js/profileDevices.js",
+        {
+          "path": "src/main/resources/web/js/profileDevices.js",
+          "deleted": true
+        },
         "src/main/resources/web/js/dom.js",
         "src/main/resources/web/js/settingsIdentity.js",
         "src/main/resources/web/js/mobile/meFace.js"
       ],
-      "tests": [
-        {
-          "path": "tests/profile-multidevice.spec.mjs",
-          "name": ": device list shows name / platform / recent activity / status / current device"
-        }
-      ]
+      "tests": [],
+      "manual": {
+        "reason": "The read-only device list face (profileDevices.js and its rows) was retired by the author ruling of 2026-12-12 16:25 (commit 34df251e4); the surviving device switcher lists only this device plus online peers and has its own suite. This historical scenario stays recorded as retired, not as a live behaviour.",
+        "steps": "Inspect src/main/resources/web/js/deviceSwitch.js and tests/settings-device-switcher.spec.mjs for the surviving device switcher contract; confirm profileDevices.js no longer exists.",
+        "expected": "No device list face (and no per-device sign-out row) is rendered; the device switcher only switches between reachable devices."
+      }
     },
     {
       "requirement": "DIS-REQ-003",
       "scenario": "DIS-SCN-005",
       "implementation": [
-        "src/main/resources/web/js/profileDevices.js"
-      ],
-      "tests": [
         {
-          "path": "tests/profile-multidevice.spec.mjs",
-          "name": ": device list shows name / platform / recent activity / status / current device"
+          "path": "src/main/resources/web/js/profileDevices.js",
+          "deleted": true
         }
-      ]
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "The read-only device list face (profileDevices.js and its rows) was retired by the author ruling of 2026-12-12 16:25 (commit 34df251e4); the surviving device switcher lists only this device plus online peers and has its own suite. This historical scenario stays recorded as retired, not as a live behaviour.",
+        "steps": "Inspect src/main/resources/web/js/deviceSwitch.js and tests/settings-device-switcher.spec.mjs for the surviving device switcher contract; confirm profileDevices.js no longer exists.",
+        "expected": "No device list face (and no per-device sign-out row) is rendered; the device switcher only switches between reachable devices."
+      }
     },
     {
       "requirement": "DIS-REQ-004",
@@ -98,13 +113,16 @@
       "scenario": "DIS-SCN-007",
       "implementation": [
         "openspec/changes/profile-multidevice/design.md",
-        "src/main/resources/web/js/profileDevices.js",
+        {
+          "path": "src/main/resources/web/js/profileDevices.js",
+          "deleted": true
+        },
         "src/main/scala/nebflow/gateway/NeblinkRoutes.scala"
       ],
       "tests": [],
       "manual": {
         "reason": "The claim is a written scope statement (which domain a change touches, with source locations), not an executable behaviour. Console sessions carry no device id in the gateway session record, so no test can assert the boundary; the source reading is the evidence.",
-        "steps": "Read openspec/changes/profile-multidevice/design.md and compare it with src/main/resources/web/js/profileDevices.js (device identity readout and sign-out scoping), src/main/scala/nebflow/gateway/NeblinkRoutes.scala (device-scoped route) and the session-record definition (no device id field).",
+        "steps": "Read openspec/changes/profile-multidevice/design.md and compare it with src/main/resources/web/js/deviceSwitch.js (device identity readout), src/main/scala/nebflow/gateway/NeblinkRoutes.scala (device-scoped route) and the session-record definition (no device id field).",
         "expected": "The writing names the device identity source and the sign-out scope with file:line, and states console-session transparency as the boundary of the change instead of leaving it implicit."
       }
     }

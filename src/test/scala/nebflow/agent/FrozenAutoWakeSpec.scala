@@ -105,9 +105,9 @@ class FrozenAutoWakeSpec extends CatsEffectSuite:
     assertEquals(FrozenAutoWake.llmSectionOf("not-json"), None)
   }
 
-  // ── 2. 候选过滤（负控①：其它冻结原因不动）───────────────────────────────
+  // ── 2. 候选过滤（负控①：候选集外的冻结原因不动）─────────────────────────
 
-  test("planEvent: 只计划 model-unavailable；其它原因一律不动（负控①）") {
+  test("planEvent: 只计划 model-unavailable 与 llm-failure；其它原因一律不动（负控①）") {
     val cands = List(
       ("d-mu", "delegate-frozen:model-unavailable[trigger=failed-event; errorType=LlmFailed]", None),
       ("d-llm", "delegate-frozen:llm-failure", None),
@@ -118,7 +118,8 @@ class FrozenAutoWakeSpec extends CatsEffectSuite:
       ("d-loop", "loop", None),
       ("d-none", "", None)
     )
-    // 全部预锚旧指纹 ⇒ 过滤语义成为唯一变量：model-unavailable 计划唤醒，其余绝不入列。
+    // 全部预锚旧指纹 ⇒ 过滤语义成为唯一变量：model-unavailable / llm-failure 计划唤醒，
+    // 其余绝不入列（tool/engine/quota 取消判词与其它冻结族不是路由刷新的唤醒对象）。
     val anchored = cands.map(c => c._1 -> "FP-A").toMap
     val (plans, updates) = FrozenAutoWake.planEvent(
       candidates = cands,
@@ -129,8 +130,46 @@ class FrozenAutoWakeSpec extends CatsEffectSuite:
       sameSessionGapMs = 30_000L,
       maxPerEvent = 50
     )
-    assertEquals(plans.map(_.sessionId).sorted, List("d-mu"), "only the model-unavailable frozen session may be woken")
-    assertEquals(updates.keySet, Set("d-mu"), "no other freeze family may get its anchor flipped")
+    assertEquals(
+      plans.map(_.sessionId).sorted,
+      List("d-llm", "d-mu"),
+      "only the model-unavailable / llm-failure frozen sessions may be woken"
+    )
+    assertEquals(updates.keySet, Set("d-mu", "d-llm"), "no other freeze family may get its anchor flipped")
+  }
+
+  // ── 2b. llm-failure 的「刷新唤醒一次 / 再冻结不风暴」（route-refresh wake 批）────
+
+  test("planEvent: llm-failure 切 provider ⇒ 唤醒一次且锚翻转；同指纹再冻结绝不重复（防风暴）") {
+    // 刷新事件：锚 FP-A（冻结时刻的配置）→ 当前 FP-B（作者切完 provider）。
+    val (plans1, updates1) = FrozenAutoWake.planEvent(
+      candidates = List(
+        ("d-llm-1", "delegate-frozen:llm-failure", Some("FP-A")),
+        ("d-llm-2", "delegate-frozen:llm-failure", Some("FP-A"))
+      ),
+      recordedFp = Map("d-llm-1" -> "FP-A", "d-llm-2" -> "FP-A"),
+      currentFp = "FP-B",
+      lastAttemptAtMs = Map.empty,
+      now = 1_000_000L,
+      sameSessionGapMs = 30_000L,
+      maxPerEvent = 50
+    )
+    assertEquals(plans1.map(_.sessionId).toSet, Set("d-llm-1", "d-llm-2"), "one wake per session per refresh event")
+    assertEquals(updates1.keySet, Set("d-llm-1", "d-llm-2"), "anchors flip to the new fingerprint on wake")
+    // 唤醒后又冻（provider 仍坏）发生在同一指纹下 ⇒ 不再唤醒（不风暴）。
+    val (plans2, _) = FrozenAutoWake.planEvent(
+      candidates = List(
+        ("d-llm-1", "delegate-frozen:llm-failure", Some("FP-B")),
+        ("d-llm-2", "delegate-frozen:llm-failure", Some("FP-B"))
+      ),
+      recordedFp = updates1,
+      currentFp = "FP-B",
+      lastAttemptAtMs = Map("d-llm-1" -> 1_000_000L, "d-llm-2" -> 1_000_000L),
+      now = 1_100_000L,
+      sameSessionGapMs = 30_000L,
+      maxPerEvent = 50
+    )
+    assertEquals(plans2, Nil, "re-freeze under the same fingerprint must not re-wake (no retry storm)")
   }
 
   // ── 3. 同指纹只唤醒一次（负控②）＋ 防循环 ───────────────────────────────
@@ -235,13 +274,98 @@ class FrozenAutoWakeSpec extends CatsEffectSuite:
 
   // ── 7. 唤醒指令面（与 DelegateWakeLeg 的契约对账）────────────────────────
 
-  test("候选判据与 DelegateFreeze.parse 单源：model-unavailable 线值（带诊断后缀）可识别") {
-    val wire = DelegateFreeze.wireValue(DelegateFreeze.Reason.ModelUnavailable)
-    assertEquals(FrozenAutoWake.isWakeCandidate(wire), true)
-    assertEquals(FrozenAutoWake.isWakeCandidate(wire + "[trigger=failed-event; errorType=LlmFailed]"), true)
-    assertEquals(FrozenAutoWake.isWakeCandidate("delegate-frozen:llm-failure"), false)
+  test("候选判据与 DelegateFreeze.parse 单源：model-unavailable / llm-failure 线值（带诊断后缀）可识别") {
+    assertEquals(FrozenAutoWake.isWakeCandidate(DelegateFreeze.wireValue(DelegateFreeze.Reason.ModelUnavailable)), true)
+    assertEquals(FrozenAutoWake.isWakeCandidate(DelegateFreeze.wireValue(DelegateFreeze.Reason.LlmFailure)), true)
+    assertEquals(
+      FrozenAutoWake.isWakeCandidate(
+        DelegateFreeze.wireValue(DelegateFreeze.Reason.LlmFailure) + "[trigger=failed-event; errorType=LlmFailed]"
+      ),
+      true,
+      "the diagnostic suffix must not demote the candidate"
+    )
+    assertEquals(FrozenAutoWake.isWakeCandidate("delegate-frozen:tool-failure"), false)
+    assertEquals(FrozenAutoWake.isWakeCandidate("delegate-frozen:engine-fault"), false)
+    assertEquals(FrozenAutoWake.isWakeCandidate("delegate-frozen:cancelled-by-quota"), false)
     assertEquals(FrozenAutoWake.isWakeCandidate(""), false)
     assertEquals(FrozenAutoWake.isWakeCandidate(null), false)
+  }
+
+  // ── 8. 路由刷新候选集（frozen-wake follow-up 批 2026-12-14 · 作者裁定③）────
+
+  test("isRouteRefreshCandidate = isWakeCandidate ∪ cancelled-by-quota；isWakeCandidate 口径不变（面板批量钮不受裁定③影响）") {
+    // 路由刷新口径（配置变化入口）：额度取消的任务是候选（裁定③「换 provider 后自动续跑」）。
+    assertEquals(FrozenAutoWake.isRouteRefreshCandidate("delegate-frozen:cancelled-by-quota"), true)
+    assertEquals(
+      FrozenAutoWake.isRouteRefreshCandidate(DelegateFreeze.wireValue(DelegateFreeze.Reason.ModelUnavailable)),
+      true
+    )
+    assertEquals(
+      FrozenAutoWake.isRouteRefreshCandidate(DelegateFreeze.wireValue(DelegateFreeze.Reason.LlmFailure)),
+      true
+    )
+    // 非 delegate 冻结族依旧不入列。
+    assertEquals(FrozenAutoWake.isRouteRefreshCandidate("delegate-frozen:engine-fault"), false)
+    assertEquals(FrozenAutoWake.isRouteRefreshCandidate("delegate-frozen:tool-failure"), false)
+    assertEquals(FrozenAutoWake.isRouteRefreshCandidate(""), false)
+    // 旧口径（面板「唤醒全部（模型不可用）」/ 通用判据）保持不变：quota 不是候选。
+    assertEquals(FrozenAutoWake.isWakeCandidate("delegate-frozen:cancelled-by-quota"), false)
+  }
+
+  test("planEvent(candidateOf = isRouteRefreshCandidate)：额度取消的任务按指纹续跑一次；同指纹再冻结绝不重复（防环）") {
+    val quota = "delegate-frozen:cancelled-by-quota"
+    // 首次变更：锚 FP-A → 当前 FP-B ⇒ 恰好一条计划（额度取消的自动续跑）。
+    val (plans1, updates1) = FrozenAutoWake.planEvent(
+      candidates = List(("d-quota-1", quota, Some("FP-A"))),
+      recordedFp = Map("d-quota-1" -> "FP-A"),
+      currentFp = "FP-B",
+      lastAttemptAtMs = Map.empty,
+      now = 1_000_000L,
+      sameSessionGapMs = 30_000L,
+      maxPerEvent = 50,
+      candidateOf = FrozenAutoWake.isRouteRefreshCandidate
+    )
+    assertEquals(plans1.map(_.sessionId), List("d-quota-1"), "one auto-resume per route fingerprint")
+    assertEquals(plans1.head.frozenReason, quota, "the frozen reason rides the plan (续跑留痕按原因分型)")
+    assertEquals(updates1.get("d-quota-1"), Some("FP-B"), "the anchor flips on resume")
+    // 续跑后再次因额度被取消（同指纹）⇒ 绝不重复（裁定③「不能形成循环」）。
+    val (plans2, _) = FrozenAutoWake.planEvent(
+      candidates = List(("d-quota-1", quota, Some("FP-B"))),
+      recordedFp = updates1,
+      currentFp = "FP-B",
+      lastAttemptAtMs = Map("d-quota-1" -> 1_000_000L),
+      now = 1_100_000L,
+      sameSessionGapMs = 30_000L,
+      maxPerEvent = 50,
+      candidateOf = FrozenAutoWake.isRouteRefreshCandidate
+    )
+    assertEquals(plans2, Nil, "re-cancel under the same fingerprint must not re-resume (no loop)")
+    // 下一次真正的配置变更（FP-C）⇒ 恰好再续跑一次。
+    val (plans3, _) = FrozenAutoWake.planEvent(
+      candidates = List(("d-quota-1", quota, Some("FP-B"))),
+      recordedFp = updates1,
+      currentFp = "FP-C",
+      lastAttemptAtMs = Map("d-quota-1" -> 1_000_000L),
+      now = 2_000_000L,
+      sameSessionGapMs = 30_000L,
+      maxPerEvent = 50,
+      candidateOf = FrozenAutoWake.isRouteRefreshCandidate
+    )
+    assertEquals(plans3.map(_.sessionId), List("d-quota-1"), "a NEW route change plans exactly one more resume")
+  }
+
+  test("planEvent 缺省口径不变：额度取消不入列（面板批量钮 / 通用判据的既有行为零漂移）") {
+    val (plans, updates) = FrozenAutoWake.planEvent(
+      candidates = List(("d-quota-2", "delegate-frozen:cancelled-by-quota", Some("FP-A"))),
+      recordedFp = Map("d-quota-2" -> "FP-A"),
+      currentFp = "FP-B",
+      lastAttemptAtMs = Map.empty,
+      now = 1_000_000L,
+      sameSessionGapMs = 30_000L,
+      maxPerEvent = 50
+    )
+    assertEquals(plans, Nil, "the default predicate keeps quota-cancels out (wake-all button unchanged)")
+    assertEquals(updates, Map.empty, "non-candidates never flip anchors")
   }
 
 end FrozenAutoWakeSpec

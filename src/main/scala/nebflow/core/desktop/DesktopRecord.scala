@@ -122,6 +122,9 @@ object DesktopRecord:
         pb.redirectErrorStream(true)
         pb.redirectOutput(ProcessBuilder.Redirect.appendTo((dir / "loop.log").toIO))
         val proc = pb.start()
+        // 启动即关 stdin：帧循环脚本不会去等标准输入。
+        try proc.getOutputStream.close()
+        catch case _: java.io.IOException => ()
         val pid = proc.pid()
         Right(pid)
       }.handleErrorWith(e =>
@@ -136,8 +139,12 @@ object DesktopRecord:
         val pb = new ProcessBuilder(cmd*)
         pb.redirectErrorStream(true)
         val proc = pb.start()
-        proc.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)
-        proc.destroyForcibly()
+        try proc.getOutputStream.close()
+        catch case _: java.io.IOException => ()
+        val finished = proc.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)
+        if !finished then
+          proc.destroyForcibly()
+          nebflow.core.util.ProcessTree.killProcessTreeNow(pid)
         ()
       }.handleErrorWith(_ => IO.unit)
 

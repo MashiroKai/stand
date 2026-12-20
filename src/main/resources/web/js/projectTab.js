@@ -1,18 +1,17 @@
-import { mountProjectWorkspaces } from './projectWorkspaces.js';
 import { setHtmlTree } from './dom.js';
-import { mountProjectDeliveryPanel, setDeliveryProjects } from './changeQueuePanel.js';
+import { mountProjectWorkspaces } from './projectWorkspaces.js';
+import { mountDeliveryConfigPanel, setDeliveryConfigProjects } from './deliveryConfigPanel.js';
 import { panelWorkspaceSectionsHidden, gitvizSealed } from './featureFlags.js';
 import { openDropdownMenu } from './dropdownMenu.js';
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 import { nfIconHtml } from './iconButtons.js';
 import { createPlusIcon } from './components/createFab.js';
 import { botIdentityPillHtml, hydrateBotIdentityPills } from './components/botIdentityPill.js';
+import { openAppIconSvg } from './openAppIcons.js';
+import { ensureLocalConsole, isLocalConsole } from './localConsole.js';
 // projectTab.js — Project 标签页（#27 方向调整：项目入口以标签页呈现，参考 team 面板设计）。
 // 点击侧边栏 Project 按钮 → 打开 `projects` Canvas 标签页；一行/卡片一个 project，
-// 沿用 .team-card 视觉与交互范式。点击 project name → 同一标签页就地切换到
-// delegate-chain 链视图（#1228 两裁②：per-project Flow Map 就地视图停用，入口改指
-// per-task 链视图）；顶栏「返回任务列表」关闭页签回任务面板。AGENTS.md 入口 → rules
-// 式查看/编辑 overlay。
+// 沿用 .team-card 视觉与交互范式。AGENTS.md 入口 → rules 式查看/编辑 overlay。
 //
 // ── 实时更新 + 载入/归档动画（tabrealtime 批 2026-09-17 · 作者五项裁定 (a)-(e)）──────
 // (a) 「项目标签页」= 本页签内的**项目卡片列表**（取证报告§主读法；代码面不存在
@@ -35,16 +34,11 @@ import { botIdentityPillHtml, hydrateBotIdentityPills } from './components/botId
 // 事件到达即起步动画（不等重拉返回）；重拉只在「名单与磁盘不一致」时产生一次定点增删。
 
 import { openTab, getTabPane } from './canvas.js';
-import { ensureFlowCss } from './flowCss.js';
 import { esc, authHeaders } from './flowHelpers.js';
 import { onMinuteTick, statusIcon } from './utils.js';
 import { t } from './i18n.js';
 import { contentText } from './contentI18n.js';
 import { fetchProjectsRaw, getCachedProjectsRaw, invalidateProjectsCache, unmountProject, fetchProjectInflight } from './nodeData.js';
-// 🔴 flowmaptab-retire（#1228 两裁② 停用清单面 1）：per-project Flow Map 就地视图停用，
-// 对 flowMapTab 渲染入口的静态 import 随之摘除——flowMapTab.js 自此脱离模块图
-// （build-web ORPHAN_EXEMPTIONS 在案），文件留盘候 #1229 per-project REST/WS 退役批
-// 随引擎面整体删除；渲染件单源 = fmNodeCard.js（S10/S11 链视图在用）。
 import { openAgentFile } from './agentFileViewer.js';
 import { playFlip, prefersReducedMotion, snapshotRects } from './listFlip.js';
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
@@ -66,9 +60,7 @@ const PROJECT_FLIP_EASE = 'cubic-bezier(0.4, 0, 0.2, 1)'; // split.css:503 flex 
 function openProjectTab() {
   const pane = getTabPane('projects');
   if (!pane) return;
-  ensureFlowCss();
-  if (pane.querySelector('.flowmap-nav-bar')) setHtmlTree(pane, '');
-  const scroll = ensureScroll(pane); // mounts the unified delivery panel + "+" FAB at one single point
+  const scroll = ensureScroll(pane); // mounts the delivery config panel + "+" FAB at one single point
   resetProjectsRetry(); // 用户动作打开面板 = 新一轮序列，重试预算重置
   renderProjectsInto(scroll);
 }
@@ -93,7 +85,7 @@ function ensureScroll(pane) {
     topHost = document.createElement('div');
     topHost.className = 'cq-top-host';
     scroll.prepend(topHost);
-    mountProjectDeliveryPanel(pane, { host: topHost });
+    mountDeliveryConfigPanel(pane, { host: topHost });
   }
   attachProjectsCreateFab(pane); // 「+」钮：同款单点挂载（DOM 重建后随之回归；幂等）
   return scroll;
@@ -162,21 +154,13 @@ function closeProjectsCreateDialog(restoreFocus) {
   if (restoreFocus && document.contains(ctx.trigger)) ctx.trigger.focus();
 }
 
-/** 挂载右下角「+」钮。幂等两重：① 已在场则不重建（`ensureScroll` 每次渲染/刷新都会
- *  被调用，重建会换节点、抢焦点）；② 视图守卫——就地 Flow Map 视图摘钮并早退
- *  （该视图自带 `.fm-fab`，同角落 16/16，两枚同锚点圆钮会互相遮挡）。
+/** 挂载右下角「+」钮。幂等：已在场则不重建（`ensureScroll` 每次渲染/刷新都会
+ *  被调用，重建会换节点、抢焦点）。
  *
  *  🔴 调用点必须落在 `ensureScroll` 内 `return scroll);` **之前**（见该处注释与
  *  §二 可达性硬约束：落在之后 = 静默死代码，零报警）。 */
 function attachProjectsCreateFab(pane) {
   if (!pane) return;
-  // 视图守卫（作者已裁⑦：「+」仅列表视图）。delegate-chain 视图（S10/S11，#1228
-  // 换源接线批；per-project Flow Map 视图已停用退役）同为非列表视图：摘钮早退
-  // （链视图无创建面，亦无同锚浮钮冲突）。
-  if (inPlaceView(pane)) {
-    pane.querySelector(`.${PROJECTS_CREATE_FAB}`)?.remove();
-    return;
-  }
   if (pane.querySelector(`.${PROJECTS_CREATE_FAB}`)) return; // 已在场 ⇒ 幂等早退
   const btn = document.createElement('button');
   btn.type = 'button';
@@ -713,7 +697,7 @@ function projectsSignature(projects) {
 
 function applyProjectsList(scroll, projects) {
   const pane = scroll.closest('.canvas-tab-pane');
-  setDeliveryProjects(pane, Array.isArray(projects) ? projects.map((p) => p.name) : []);
+  setDeliveryConfigProjects(pane, Array.isArray(projects) ? projects.map((p) => p.name) : []);
   if (!projects || projects.length === 0) {
     if (scroll.querySelector('.project-card')) {
       scroll.dataset.projectsState = 'empty';
@@ -742,7 +726,10 @@ function applyProjectsList(scroll, projects) {
 async function renderProjectsInto(scroll) {
   if (!scroll) return;
   const seq = ++renderSeq;
+  // 本机控制台标记先就位再渲卡（首次单飞一次；失败按非本机渲染，绝不阻塞）。
+  await ensureLocalConsole();
   const stale = () => seq !== renderSeq || !scroll.isConnected;
+  if (stale()) return;
   const cached = !scroll.querySelector('.project-card') ? getCachedProjectsRaw() : null;
   if (cached) {
     // SWR 热开：有内存缓存时 0ms 立即渲染上次列表，后台静默校验更新（零闪烁）。
@@ -753,7 +740,7 @@ async function renderProjectsInto(scroll) {
     scroll.dataset.projectsState = 'loading';
     clearPlaceholders(scroll);
     const loadingEl = document.createElement('div');
-    loadingEl.className = 'flowmap-loading';
+    loadingEl.className = 'project-loading';
     loadingEl.textContent = t('project.loading');
     scroll.appendChild(loadingEl);
   }
@@ -1148,13 +1135,21 @@ function projectCardHtml(p) {
   // 为什么可以安全隐藏（不是断供）：跨设备项目点这枚键时本来也只有「内置」一项
   // （系统级应用打不开远端），替代路径 = 文件浏览器切到那台设备 / 进那台设备自己的
   // 控制台（设计 §7.3）。
-  const hideOpenWorkspace = p.local === false;
+  // 本机控制台门（作者 2026-12-16 01:27 令）：「用其他编辑器打开」只应在本机控制台显示；
+  // 从别的电脑/手机（经 link.mystand.space 中继或局域网）打开控制台时隐藏所有本地应用入口，
+  // 只保留「内置浏览器打开」（内置入口对任意来源都有意义，保留）。
+  // 判据 = 引擎侧能力标记 `GET /api/console-origin`（localConsole.js），前端不自判。
+  // 手机层不提供本地应用入口（任务 #3884 既有裁定：宿主桌面动作，手机拿不到本机程序），
+  // 但内置浏览器入口保留（作者 2026-12-16：「只能使用内置浏览器打开」）。
+  const showWorkspaceOpen = p.local !== false;
+  const showLocalApps = showWorkspaceOpen && isLocalConsole() && !isMobileLayer();
+
   const desc = typeof p.description === 'string' ? p.description : '';
   return `
     <div class="team-card project-card" data-project="${esc(name)}" data-running="0">
       <div class="team-card-header">
         <!-- 入口键（project 域 Flow Map 提示键）已随晨裁②退役照荐落（§3.3 在案）：卡标题
-             不再挂「打开 Flow Map」提示（点击改指行为保留——delegate-chain 链视图，#1228 两裁②）。 -->
+             不再挂「打开 Flow Map」提示；链视图入口亦随 #5195 退役。 -->
         <div class="team-card-title"><span class="project-card-name">${esc(contentText('project', name, 'name', name))}</span>${badge}<span class="project-empty-tag" data-cv-hint="empty" hidden>${esc(t('project.noNodes'))}</span></div>
         <div class="team-card-summary is-pending"><span class="dot"></span><span class="project-summary-skeleton" aria-hidden="true"></span></div>
         <!-- Git 可视化入口（gitviz-mvp 批 2026-11-19）：卡头第二入口钮 ⇒ 卡片翻转
@@ -1172,13 +1167,13 @@ function projectCardHtml(p) {
         <div class="project-field" title="${esc(p.workspace)}">
           <span class="project-field-label">${esc(t('project.workspace'))}</span>
           <span class="project-field-value mono">${esc(p.workspace)}</span>
-          ${hideOpenWorkspace ? '' : `<div class="project-open-split" data-open-split="${esc(p.workspace || '')}">
+          ${showWorkspaceOpen ? `<div class="project-open-split${showLocalApps ? '' : ' is-builtin-only'}" data-open-split="${esc(p.workspace || '')}">
             <button type="button" class="project-open-primary" data-open-direct="${esc(p.workspace || '')}" title="${esc(t('project.openWorkspace'))}" aria-label="${esc(t('project.openWorkspace'))}">
               <span class="project-open-primary-icon" aria-hidden="true"><i data-lucide="folder-open"></i></span>
               <span class="project-open-primary-label">内置</span>
             </button>
-            <button type="button" class="project-open-caret" data-open-menu="${esc(p.workspace || '')}" title="选择编辑器" aria-label="选择编辑器" aria-haspopup="menu" aria-expanded="false">▾</button>
-          </div>`}
+            ${showLocalApps ? `<button type="button" class="project-open-caret" data-open-menu="${esc(p.workspace || '')}" title="选择编辑器" aria-label="选择编辑器" aria-haspopup="menu" aria-expanded="false">▾</button>` : ''}
+          </div>` : ''}
         </div>
         <div class="project-field">
           <span class="project-field-label">${esc(t('project.agentFileLabel'))}</span>
@@ -1295,19 +1290,32 @@ function playCardEnter(card) {
   }, reduced ? PROJECT_NEW_EMPHASIS_REDUCED_MS : PROJECT_NEW_EMPHASIS_MS);
 }
 
+// ── 打开方式偏好（editor-auto-detect 批 2026-12-12；open-with-fix 批 2026-12-14）──
+// 作者令：「这个选择编辑器打开应该自动检测而不是用户指定。」——下拉内容改为后端
+// 探测到的本机已安装编辑器（GET /api/project-open-apps），手输可执行文件路径的
+// `custom` 形态整体退役；旧偏好里的 `custom` 在读取时回落到「内置」。
+//
+// 作者 2026-12-14 二报：「点了没反应；而且连最基本的 Windows 资源管理器都没有。」
+// 两条都在这一块收口：
+//   ① 点击**同步**出菜单（先上「正在探测…」行，探测回来再填行）——旧实现把整张菜单
+//      挂在 `await fetch(...)` 之后，探测慢/挂起/抛错期间点击毫无反馈 = 「点了没反应」；
+//      探测还加了超时（旧实现没有超时，请求挂住就永远不出菜单）。
+//   ② 文件管理器行来自后端 `kind: "file-manager"`，由后端**无条件**给出（Windows
+//      explorer.exe / macOS 访达），前端把它排在第一行；内置「内置」浏览器入口沉到最后。
 const PROJECT_OPEN_STORAGE_KEY = 'stand.projectOpenApp';
-const DEFAULT_OPEN_APP = { id: 'builtin', label: '内置', customPath: '' };
+const DEFAULT_OPEN_APP = { id: 'builtin', label: '内置' };
+/** 探测往返上限：超过即按「探测失败」出显式空态（绝不无限挂起、绝不静默）。 */
+const PROJECT_OPEN_TIMEOUT_MS = 8000;
 
 function loadSelectedProjectApp() {
   try {
     const raw = localStorage.getItem(PROJECT_OPEN_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_OPEN_APP };
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.id === 'string' && parsed.id) {
+    if (parsed && typeof parsed.id === 'string' && parsed.id && parsed.id !== 'custom') {
       return {
         id: parsed.id,
         label: typeof parsed.label === 'string' && parsed.label ? parsed.label : parsed.id,
-        customPath: typeof parsed.customPath === 'string' ? parsed.customPath : '',
       };
     }
   } catch (_) {}
@@ -1317,12 +1325,10 @@ function loadSelectedProjectApp() {
 function saveSelectedProjectApp(sel) {
   selectedProjectApp = sel.id;
   selectedProjectLabel = sel.label;
-  selectedCustomPath = sel.customPath || '';
   try {
     localStorage.setItem(PROJECT_OPEN_STORAGE_KEY, JSON.stringify({
       id: selectedProjectApp,
       label: selectedProjectLabel,
-      customPath: selectedCustomPath,
     }));
   } catch (_) {}
 }
@@ -1330,25 +1336,8 @@ function saveSelectedProjectApp(sel) {
 const initialOpenApp = loadSelectedProjectApp();
 let selectedProjectApp = initialOpenApp.id;
 let selectedProjectLabel = initialOpenApp.label;
-let selectedCustomPath = initialOpenApp.customPath;
+// 已选项的原生图标 URL（后端按 appId 下发；空串 = 没有可提取的原生图标 ⇒ 通用回落）。
 let selectedProjectIcon = '';
-const projectIconCache = new Map();
-
-function shortEditorLabel(rawPath) {
-  const parts = String(rawPath || '').trim().split(/[\\/]/).filter(Boolean);
-  const base = parts[parts.length - 1] || '自定义';
-  return base.replace(/\.(exe|cmd|bat|com|app)$/i, '') || base;
-}
-
-async function projectAppIcon(app) {
-  if (!app.icon) return '';
-  if (!projectIconCache.has(app.icon)) {
-    projectIconCache.set(app.icon, fetch(app.icon, { headers: authHeaders() })
-      .then(response => response.ok ? response.blob() : Promise.reject())
-      .then(blob => URL.createObjectURL(blob)).catch(() => ''));
-  }
-  return projectIconCache.get(app.icon);
-}
 
 function updateProjectOpenSplit(split) {
   if (!split) return;
@@ -1356,34 +1345,27 @@ function updateProjectOpenSplit(split) {
   if (!primary) return;
   const iconSlot = primary.querySelector('.project-open-primary-icon');
   const labelSlot = primary.querySelector('.project-open-primary-label');
-  const displayLabel = selectedProjectApp === 'builtin'
+  // 非本机控制台 / 手机层：入口只剩「内置浏览器打开」（持久化的本地编辑器偏好在此不生效）。
+  const builtinOnly = split.classList.contains('is-builtin-only');
+  const displayLabel = builtinOnly || selectedProjectApp === 'builtin'
     ? '内置'
-    : (selectedProjectLabel || (selectedProjectApp === 'custom' ? shortEditorLabel(selectedCustomPath) : selectedProjectApp));
+    : (selectedProjectLabel || selectedProjectApp);
   if (labelSlot) labelSlot.textContent = displayLabel;
   primary.title = `使用 ${displayLabel} 打开工作区`;
   primary.setAttribute('aria-label', `使用 ${displayLabel} 打开工作区`);
   if (!iconSlot) return;
   setHtmlTree(iconSlot, '');
-  if (selectedProjectApp === 'builtin') {
-    const icon = document.createElement('i');
-    icon.dataset.lucide = 'folder-open';
-    iconSlot.append(icon);
-    import('./utils.js').then(({ createIconsIn }) => createIconsIn(primary));
-  } else if (selectedProjectIcon) {
+  // 图标单源（作者令 2026-12-12）：渲染后端从本机已安装应用本体提取的**真实原生图标**；
+  // 已选编辑器与下拉里那一条必须是同一张图。取不到就回落通用图标（不手绘任何品牌图形）。
+  if (!builtinOnly && selectedProjectIcon) {
     const image = document.createElement('img');
     image.className = 'project-open-current-icon';
     image.alt = '';
     image.src = selectedProjectIcon;
-    image.onerror = () => image.remove();
+    image.onerror = () => { setHtmlTree(iconSlot, openAppIconSvg(selectedProjectApp)); };
     iconSlot.append(image);
   } else {
-    const iconName = selectedProjectApp === 'terminal'
-      ? 'terminal'
-      : (selectedProjectApp === 'file-manager' ? 'folder-open' : 'code-2');
-    const icon = document.createElement('i');
-    icon.dataset.lucide = iconName;
-    iconSlot.append(icon);
-    import('./utils.js').then(({ createIconsIn }) => createIconsIn(primary));
+    setHtmlTree(iconSlot, openAppIconSvg(builtinOnly ? 'builtin' : selectedProjectApp));
   }
 }
 
@@ -1393,153 +1375,178 @@ function updateAllProjectOpenSplits() {
 
 async function openWorkspaceWithSelection(name, path, sel) {
   if (!path) return;
-  if (sel.id === 'builtin') {
+  // 非本机控制台：只走内置浏览器打开（不调用本机应用启动接口，哪怕偏好里存着旧编辑器）。
+  if (sel.id === 'builtin' || !isLocalConsole()) {
     const { openExplorerAt } = await import('./explorer.js');
     openExplorerAt(path);
     return;
   }
-  const payload = sel.id === 'custom'
-    ? { path, app: 'custom', customPath: sel.customPath || '' }
-    : { path, app: sel.id };
   const response = await fetch(`/api/projects/${encodeURIComponent(name)}/open-in-app`, {
     method: 'POST',
     headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ path, app: sel.id }),
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || 'Open failed');
 }
 
-let closeProjectOpenMenu = () => {};
-async function showProjectOpenMenu(caretBtn, name) {
-  closeProjectOpenMenu();
-  const path = caretBtn.getAttribute('data-open-menu') || '';
-  if (!path) return;
-  let apps = [];
+/** 本机编辑器自动检测结果（后端跨平台探测）。固定带 `?refresh=1`：下拉每次打开都
+ *  静默重探（服务端 60s 缓存只服务 `POST open-in-app` 的 id 解析），因此没有「重新
+ *  检测」按钮也不会有陈旧列表。
+ *
+ *  返回三态（三者互斥，全部**有可见出口**）：
+ *    · `{ apps: [...], error: '' }`            —— 探测成功（可能为空列表）
+ *    · `{ apps: [], error: '<原因>' }`         —— 探测失败/超时（HTTP 非 2xx、网络、超时）
+ *  超时用 AbortController：旧实现没有超时，请求挂住时点击永远没有下文。 */
+async function fetchInstalledOpenApps() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROJECT_OPEN_TIMEOUT_MS);
   try {
-    const response = await fetch('/api/project-open-apps', { headers: authHeaders() });
-    if (response.ok) apps = (await response.json()).apps || [];
-  } catch (_) { /* Built-in remains available offline. */ }
-  const menu = document.createElement('div');
-  menu.className = 'project-open-menu';
-  menu.setAttribute('role', 'menu');
-  const options = [{ id: 'builtin', label: '内置', customPath: '' }, ...apps.map(a => ({ ...a, customPath: '' }))];
-  if (selectedProjectApp === 'custom' && selectedCustomPath) {
-    options.push({
-      id: 'custom',
-      label: selectedProjectLabel || shortEditorLabel(selectedCustomPath),
-      customPath: selectedCustomPath,
+    const response = await fetch('/api/project-open-apps?refresh=1', {
+      headers: authHeaders(),
+      signal: controller.signal,
     });
+    if (!response.ok) return { apps: [], error: `HTTP ${response.status}` };
+    const data = await response.json();
+    const apps = Array.isArray(data?.apps)
+      ? data.apps.filter(app => app && typeof app.id === 'string' && app.id && app.id !== 'builtin')
+      : [];
+    return { apps, error: '' };
+  } catch (error) {
+    const timedOut = error?.name === 'AbortError';
+    return { apps: [], error: timedOut ? `timeout after ${PROJECT_OPEN_TIMEOUT_MS}ms` : String(error?.message || error) };
+  } finally {
+    clearTimeout(timer);
   }
-  await Promise.all(apps.map(async app => { app.iconUrl = await projectAppIcon(app); }));
-  for (const app of options) {
-    const isChecked = app.id === selectedProjectApp && (app.id !== 'custom' || app.customPath === selectedCustomPath);
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.setAttribute('role', 'menuitemradio');
-    item.setAttribute('aria-checked', String(isChecked));
-    item.dataset.appId = app.id;
-    setHtmlTree(item, `<span class="project-open-app-icon"></span><span class="project-open-app-label">${esc(app.label)}</span><span aria-hidden="true">${isChecked ? '✓' : ''}</span>`);
-    if (app.iconUrl) {
-      const image = document.createElement('img'); image.src = app.iconUrl; image.alt = '';
-      image.onerror = () => image.remove(); item.firstElementChild.append(image);
-    } else {
-      const iconName = app.id === 'builtin' || app.id === 'file-manager'
-        ? 'folder-open'
-        : (app.id === 'terminal' ? 'terminal' : 'code-2');
-      setHtmlTree(item.firstElementChild, `<i data-lucide="${iconName}"></i>`);
-      import('./utils.js').then(({ createIconsIn }) => createIconsIn(item));
-    }
-    item.addEventListener('click', async () => {
-      closeProjectOpenMenu();
-      try {
-        await openWorkspaceWithSelection(name, path, app);
-        selectedProjectIcon = app.iconUrl || '';
-        saveSelectedProjectApp({
-          id: app.id,
-          label: app.id === 'custom' ? shortEditorLabel(app.customPath) : app.label,
-          customPath: app.customPath || '',
-        });
-        updateAllProjectOpenSplits();
-      } catch (error) { window.__showToast?.(error.message || t('project.openWorkspaceFail'), 'error'); }
-    });
-    menu.append(item);
-  }
+}
 
+/** 行分组（后端已按 file-manager → editor → terminal 排序，这里只做防御性归桶：
+ *  老引擎的 `kind: "system"` 也能落到正确的位置，不会把文件管理器挤到编辑器后面）。 */
+function projectOpenBuckets(apps) {
+  const isFileManager = app => app.kind === 'file-manager'
+    || (app.kind === 'system' && (app.id === 'file-manager' || app.id === 'finder'));
+  return {
+    fileManagers: apps.filter(isFileManager),
+    editors: apps.filter(app => app.kind === 'editor'),
+    terminals: apps.filter(app => app.kind === 'terminal'),
+    others: apps.filter(app => !isFileManager(app) && app.kind !== 'editor' && app.kind !== 'terminal'),
+  };
+}
+
+/** 下拉行（首列原生图标 + 名称 + 勾选列），内置与探测到的编辑器同一形态。
+ *  图标单源 = 后端按 appId 下发的**本机应用真实图标**（作者令 2026-12-12：用它们的原图标）；
+ *  只有提取不到时 `openAppIcons.js` 才给通用回落。 */
+function buildProjectOpenAppItem(app, isChecked, name, path) {
+  const item = document.createElement('button');
+  item.type = 'button';
+  item.setAttribute('role', 'menuitemradio');
+  item.setAttribute('aria-checked', String(isChecked));
+  item.dataset.appId = app.id;
+  item.dataset.appKind = app.kind || '';
+  if (app.path) item.title = app.path;
+  setHtmlTree(item, `<span class="project-open-app-icon"></span><span class="project-open-app-label">${esc(app.label)}</span><span aria-hidden="true">${isChecked ? '✓' : ''}</span>`);
+  const iconSlot = item.firstElementChild;
+  if (app.iconUrl) {
+    const image = document.createElement('img');
+    image.src = app.iconUrl;
+    image.alt = '';
+    image.decoding = 'async';
+    // 加载失败 ⇒ 降级为通用回落图标（不留空槽）。
+    image.onerror = () => { setHtmlTree(iconSlot, openAppIconSvg(app.id)); };
+    iconSlot.append(image);
+  } else {
+    setHtmlTree(iconSlot, openAppIconSvg(app.id));
+  }
+  item.addEventListener('click', async () => {
+    closeProjectOpenMenu();
+    try {
+      await openWorkspaceWithSelection(name, path, app);
+      selectedProjectIcon = app.iconUrl || '';
+      saveSelectedProjectApp({ id: app.id, label: app.label });
+      updateAllProjectOpenSplits();
+    } catch (error) { window.__showToast?.(error.message || t('project.openWorkspaceFail'), 'error'); }
+  });
+  return item;
+}
+
+let closeProjectOpenMenu = () => {};
+
+/** 空态/失败行（显式文案，绝不静默）。 */
+function projectOpenNoticeRow(text, kind) {
+  const row = document.createElement('div');
+  row.className = `project-open-empty project-open-empty--${kind}`;
+  row.dataset.openAppsEmpty = kind;
+  row.textContent = text;
+  return row;
+}
+
+/** 把探测结果填成行：文件管理器 → 编辑器 → 终端 → （分隔线）内置。 */
+function fillProjectOpenRows(menu, apps, error, name, path) {
+  menu.removeAttribute('aria-busy');
+  menu.querySelector('[data-open-apps-loading]')?.remove();
+  const buckets = projectOpenBuckets(apps);
+  const ordered = [...buckets.fileManagers, ...buckets.editors, ...buckets.terminals, ...buckets.others];
+  for (const app of ordered) {
+    menu.append(buildProjectOpenAppItem(app, app.id === selectedProjectApp, name, path));
+  }
+  if (error) {
+    menu.append(projectOpenNoticeRow(
+      t('project.openAppsFailed', { reason: error }),
+      'error'
+    ));
+  } else {
+    // 文件管理器缺席只可能是 Linux 没探到（Windows/macOS 恒在，见后端 fileManagerEntry）。
+    if (buckets.fileManagers.length === 0) {
+      menu.append(projectOpenNoticeRow(t('project.openAppsNoFileManager'), 'file-manager'));
+    }
+    if (buckets.editors.length === 0) {
+      menu.append(projectOpenNoticeRow(t('project.openAppsNoEditor'), 'editor'));
+    }
+  }
   const sep = document.createElement('div');
   sep.className = 'project-open-menu-sep';
   sep.setAttribute('role', 'separator');
   menu.append(sep);
-
-  const otherBtn = document.createElement('button');
-  otherBtn.type = 'button';
-  otherBtn.className = 'project-open-other-btn';
-  otherBtn.setAttribute('role', 'menuitem');
-  otherBtn.dataset.openCustomEditor = '1';
-  setHtmlTree(otherBtn, '<span class="project-open-app-icon"><i data-lucide="sliders-horizontal"></i></span><span class="project-open-app-label">选择其他编辑器…</span><span aria-hidden="true"></span>');
-  import('./utils.js').then(({ createIconsIn }) => createIconsIn(otherBtn));
-
-  const customBox = document.createElement('form');
-  customBox.className = 'project-custom-editor-box';
-  customBox.hidden = true;
-  setHtmlTree(customBox, `
-    <div class="project-custom-editor-hint">输入本机编辑器可执行文件路径</div>
-    <div class="project-custom-editor-row">
-      <input type="text" class="project-custom-editor-input" placeholder="例如 C:\\Program Files\\...\\Code.exe" value="${esc(selectedCustomPath || '')}" />
-      <button type="submit" class="project-custom-editor-submit">打开</button>
-    </div>
-    <div class="project-custom-editor-error" hidden></div>
-  `);
-  customBox.addEventListener('click', (ev) => ev.stopPropagation());
-  otherBtn.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    customBox.hidden = !customBox.hidden;
-    if (!customBox.hidden) {
-      const input = customBox.querySelector('.project-custom-editor-input');
-      /** @type {HTMLElement} */ (input)?.focus();
-      /** @type {HTMLInputElement} */ (input)?.select();
-    }
-  });
-  customBox.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    const input = customBox.querySelector('.project-custom-editor-input');
-    const errEl = customBox.querySelector('.project-custom-editor-error');
-    const submitBtn = customBox.querySelector('.project-custom-editor-submit');
-    const customPath = (/** @type {HTMLInputElement} */ (input)?.value || '').trim();
-    if (!customPath) {
-      if (errEl) { errEl.textContent = '请输入编辑器可执行文件路径'; /** @type {HTMLElement} */ (errEl).hidden = false; }
-      return;
-    }
-    if (errEl) { errEl.textContent = ''; /** @type {HTMLElement} */ (errEl).hidden = true; }
-    if (submitBtn) /** @type {HTMLButtonElement} */ (submitBtn).disabled = true;
-    try {
-      await openWorkspaceWithSelection(name, path, { id: 'custom', customPath });
-      selectedProjectIcon = '';
-      saveSelectedProjectApp({
-        id: 'custom',
-        label: shortEditorLabel(customPath),
-        customPath,
-      });
-      updateAllProjectOpenSplits();
-      closeProjectOpenMenu();
-    } catch (error) {
-      if (errEl) {
-        errEl.textContent = error.message || t('project.openWorkspaceFail');
-        /** @type {HTMLElement} */ (errEl).hidden = false;
-      }
-    } finally {
-      if (submitBtn) /** @type {HTMLButtonElement} */ (submitBtn).disabled = false;
-    }
-  });
-
-  menu.append(otherBtn, customBox);
-  closeProjectOpenMenu = openDropdownMenu(caretBtn, menu);
+  const builtin = { id: 'builtin', label: '内置' };
+  menu.append(buildProjectOpenAppItem(builtin, selectedProjectApp === 'builtin', name, path));
 }
 
-/** 单卡事件绑定（随卡生命周期，一次）。
- *  title 的点击**总是**绑定，命中与否由 `data-open-flowmap` 在场判定——定点刷新下
- *  卡的「无节点」态会随后到达的摘要改变，按属性选择器择时绑定会漏/重。 */
+/** 下拉内容 = 文件管理器（恒在）+ 本机编辑器 + 可选终端 + 内置（末尾）。
+ *  作者令 2026-12-12：去掉手动「重新检测」按钮 —— 每次打开下拉都**静默重探**一次
+ *  （`?refresh=1` 绕过服务端 60s 缓存），用户装完编辑器重开下拉即可看到。
+ *  作者令 2026-12-14：点击必须**立刻**有反应 —— 菜单同步上屏（含「正在探测…」行），
+ *  探测结果到达后只做定点填行。 */
+function showProjectOpenMenu(caretBtn, name) {
+  if (!isLocalConsole() || isMobileLayer()) return;
+  closeProjectOpenMenu();
+  const path = caretBtn.getAttribute('data-open-menu') || '';
+  if (!path) return;
+  const menu = document.createElement('div');
+  menu.className = 'project-open-menu';
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-busy', 'true');
+  const loading = projectOpenNoticeRow(t('project.openAppsLoading'), 'loading');
+  loading.dataset.openAppsLoading = '1';
+  menu.append(loading);
+  // ① 同步上屏：点击的下一帧就有可见反馈（不再等探测往返）。
+  const close = openDropdownMenu(caretBtn, menu);
+  let cancelled = false;
+  closeProjectOpenMenu = () => { cancelled = true; close(); };
+  fetchInstalledOpenApps().then(({ apps, error }) => {
+    if (cancelled || !menu.isConnected) return;
+    // 图标直连（同源会话 cookie）：后端只按 appId 出图。
+    apps.forEach(app => { app.iconUrl = app.icon || ''; });
+    // 已选项的原生图标：把持久化的选择与本次探测结果对齐。
+    const current = apps.find(app => app.id === selectedProjectApp);
+    if (current && current.iconUrl && current.iconUrl !== selectedProjectIcon) {
+      selectedProjectIcon = current.iconUrl;
+      updateAllProjectOpenSplits();
+    }
+    fillProjectOpenRows(menu, apps, error, name, path);
+  });
+}
+
+/** 单卡事件绑定（随卡生命周期，一次）。 */
 function bindProjectCard(card) {
   if (!panelWorkspaceSectionsHidden()) mountProjectWorkspaces(card, card.dataset.project);
   card.querySelector('[data-open-agent]')?.addEventListener('click', (e) => {
@@ -1555,7 +1562,6 @@ function bindProjectCard(card) {
       await openWorkspaceWithSelection(name, path, {
         id: selectedProjectApp,
         label: selectedProjectLabel,
-        customPath: selectedCustomPath,
       });
     } catch (error) {
       window.__showToast?.(error.message || t('project.openWorkspaceFail'), 'error');
@@ -1579,7 +1585,7 @@ function bindProjectCard(card) {
     const name = card.dataset.project || '';
     if (!pane || !name) return;
     import('./gitVizView.js')
-      .then(({ openGitViz }) => openGitViz(pane, name, { fromCard: card }))
+      .then(({ openGitViz }) => openGitViz(pane, name, {}))
       .catch(() => {});
   });
   // unmount-console 面板批 2026-11-02：「取消加载」钮 —— 确认卡（含在飞计数）→
@@ -1731,14 +1737,9 @@ export function prefillProjectPrompt(text) {
  *  失去调用点的键保留，键 face 归清理批），`project.archive*` 五键调用点归零在案。 */
 
 /** 🔴 flowmaptab-retire（#1228 两裁② 停用清单面 1）：per-project Flow Map 就地视图
- *  整块退役（原 openFlowMapInPlace / openProjectFlowMapAt / openProjectFlowMapChain /
- *  showProjectsList 四件随分支删除）——projectsView='flow-map' 视图种类自此不再产生，
- *  项目卡标题入口改指 delegate-chain 链视图（见 bindProjectCard）。渲染/高亮件由上游
- *  a60af705d 单源拆出（fmNodeCard.js），本文件零重复拆出、零复制双权威；flowMapTab.js
- *  留盘候 #1229 随 REST/WS 引擎面整体退役。 */
+ *  已随 #5195 删除（链视图/流程图前端模块退役）——项目面板只保留列表视图。 */
 
-/** 供 test hook / 多标签页刷新。节点事件突发时防抖，避免每事件重拉全部项目+flowmap。
- *  视图分流：delegate-chain 视图按 pane 记忆的模式重渲（不闪回列表）；列表视图刷新卡片。 */
+/** 供 test hook / 多标签页刷新（防抖重渲项目列表卡片）。 */
 let projectsRenderTimer = null;
 let renderSeq = 0;
 /** 一次性重建闸：仅语言切换置位（卡内文案必须整体重写，定点刷新覆盖不到全部静态
@@ -1749,39 +1750,23 @@ export function rerenderProjectsTab() {
   projectsRenderTimer = setTimeout(() => {
     const pane = getTabPane('projects');
     if (!pane) return;
-    if (pane.querySelector('.delegate-chain-view')) {
-      import('./delegateChainView.js')
-        .then(({ rerenderDelegateChainPane }) => rerenderDelegateChainPane(pane))
-        .catch(() => {});
-      return;
-    }
     renderProjectsInto(ensureScroll(pane));
   }, 200);
 }
 
 // 标签页恢复（刷新/重启后 canvas.js 重建 pane 并派发 canvas-tab-restore）：
-// 没有这条监听时，恢复出来的 projects pane 是个空壳——样式没注入、卡片没渲染，
+// 没有这条监听时，恢复出来的 projects pane 是个空壳——卡片没渲染，
 // 且再点 #projects-btn 也救不回来（4 态机走 setActiveTab 分支，不会再调 openFn）。
 window.addEventListener('canvas-tab-restore', (/** @type {CustomEvent} */ e) => {
   if (e.detail?.id === 'projects') openProjectTab();
 });
 
-function inPlaceView(pane) {
-  return Boolean(pane && pane.querySelector('.delegate-chain-view'));
-}
-
 import { onMessage, onReconnect, sendWs } from './ws.js';
 function rerenderProjectsListView() {
   const pane = getTabPane('projects');
   if (!pane) return;
-  // 非列表视图（delegate-chain 链视图 / git-viz 可视化视图）不动列表 DOM。
-  if (inPlaceView(pane)) return;
   rerenderProjectsTab();
 }
-onMessage('nodeCreated', () => rerenderProjectsListView());
-onMessage('nodeUpdated', () => rerenderProjectsListView());
-onMessage('nodeCompleted', () => rerenderProjectsListView());
-onMessage('nodeRemoved', () => rerenderProjectsListView());
 
 // ── 项目级实时事件（方案 B · 裁定 (b)/(e)）──────────────────────────────────
 // 后端两处 emit（NodeTools 创建腿 / RestApiRoutes 归档腿）经既有 wsHub 广播面全连接
@@ -1793,11 +1778,10 @@ onMessage('nodeRemoved', () => rerenderProjectsListView());
 // 就地 flow-map 视图 / 仍在 loading·error）时不动 DOM：空面板会在打开时现拉，
 // loading/error 交给既有取数路径（`rerenderProjectsTab` 走防抖重拉）。
 
-/** 列表视图的滚动体（面板没开 / 处于 delegate-chain 视图 ⇒ null）。 */
+/** 列表视图的滚动体（面板没开 ⇒ null）。 */
 function projectsListScroll() {
   const pane = getTabPane('projects');
   if (!pane) return null;
-  if (inPlaceView(pane)) return null;
   const scroll = /** @type {HTMLElement | null} */ (pane.querySelector('.team-scroll'));
   return scroll && scroll.isConnected ? scroll : null;
 }
@@ -1968,8 +1952,6 @@ window.addEventListener('locale-changed', () => {
 onReconnect(() => {
   const pane = getTabPane('projects');
   if (!pane) return;
-  // 视图分流同上面的节点事件面（链视图 / 可视化视图均无列表重拉面）。
-  if (inPlaceView(pane)) return;
   const scroll = /** @type {HTMLElement | null} */ (pane.querySelector('.team-scroll'));
   if (!scroll || !scroll.isConnected) return;
   if (scroll.dataset.projectsState === 'ready') return;

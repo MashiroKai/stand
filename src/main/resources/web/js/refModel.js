@@ -91,6 +91,26 @@ export function pageBadge(anchor) {
 }
 
 /**
+ * 引用携带附件的归一化（**唯一**实现：chat-message 与 friend-message 两条引用腿
+ * 同形，禁第二份白名单）。
+ *
+ * composer-quote-attachment-unify 批（作者令 2026-12-12）起，这条清单不再只服务
+ * 「被引消息的缩略带」：输入框的引用胶囊**下方**独立成组的附件就是它 —— 所以
+ * 组的归属与数据面在此一次定型（移除整条引用 = 该 ref 连同这份清单一起消失；
+ * 移除某件 = 只改这**一个** ref 的这一个下标）。
+ * 归一化口径不变：类型只放行 image/video/file，name ≤200、path ≤600，`data:`
+ * 内联预览只在前端内存（后端落盘白名单无 preview）。
+ */
+export function normalizeQuoteAtts(raw) {
+  return (Array.isArray(raw) ? raw : []).slice(0, 8).map((a) => ({
+    type: a && (a.type === 'image' || a.type === 'video') ? a.type : 'file',
+    name: String((a && a.name) || '').slice(0, 200),
+    path: String((a && a.path) || '').slice(0, 600),
+    preview: (a && typeof a.preview === 'string' && a.preview.startsWith('data:')) ? a.preview : undefined,
+  }));
+}
+
+/**
  * 统一工厂（§2.4）：input 提供 refType + 该类型的源信息/锚点，补全成一个
  * 结构完整的 Reference。refType 判别产出；未知 refType 返回 null（调用方
  * 应兜底为普通文本/附件）。
@@ -117,7 +137,7 @@ export function makeReference(input) {
 
   if (rt === 'file') {
     const mime = src.mimeType || '';
-    return {
+    const fileRef = {
       type: 'ref', refType: 'file', id: nextRefId('file'),
       source: { kind: src.kind || 'workspace', path: src.path || '', fileName: name, title: src.title || name, mimeType: mime },
       anchor,
@@ -126,6 +146,15 @@ export function makeReference(input) {
       meta: { mimeType: mime, sizeBytes: src.sizeBytes, icon: fileIcon(name, mime), typeLabel: extLabel(src.path || name, mime) },
       display: { label: name, preview: previewOf(name, src.preview || src.text, 160), lineBadge: pageBadge(anchor) },
     };
+    // 带全文的文件引用（录音文稿交 Bot）：content 原样随引用走，渲染面不受影响。
+    const c = input.content;
+    if (c && (c.fullText || c.preview || c.excerpt)) {
+      fileRef.content = {
+        preview: String(c.preview || c.excerpt || ''),
+        fullText: String(c.fullText || ''),
+      };
+    }
+    return fileRef;
   }
 
   if (rt === 'document') {
@@ -180,7 +209,13 @@ export function makeReference(input) {
         ...(src.locator ? { locator: String(src.locator) } : {}),
       },
       anchor,
-      content: { preview, fullText },
+      content: {
+        preview, fullText,
+        // composer-quote-attachment-unify 批（作者令 2026-12-12）：被引的**好友/群/设备
+        // 消息**携带的附件同样随 ref 走（与 chat-message 同一条归一化白名单）——输入框
+        // 面据此在胶囊下方成组，归属 = 这条引用本身。空清单 ⇒ 键照常在场（零歧义）。
+        attachments: normalizeQuoteAtts(content.attachments),
+      },
       meta: { icon: 'message-circle', typeLabel, date },
       display: { label: t('ref.fromFriend', { name: conversationName || friendName }), preview, pageBadge: date },
     };
@@ -194,12 +229,7 @@ export function makeReference(input) {
     const preview = String(content.excerpt || previewOf('', fullText, 60));
     // 附件批（2026-10-31）：被引消息的附件缩略清单随 content 走（live 腿引用块
     // 渲染缩略带；后端落盘白名单化 type/name/path —— preview 只活在前端）。
-    const attachments = (Array.isArray(content.attachments) ? content.attachments : []).slice(0, 8).map((a) => ({
-      type: a.type === 'image' || a.type === 'video' ? a.type : 'file',
-      name: String(a.name || '').slice(0, 200),
-      path: String(a.path || '').slice(0, 600),
-      preview: (typeof a.preview === 'string' && a.preview.startsWith('data:')) ? a.preview : undefined,
-    }));
+    const attachments = normalizeQuoteAtts(content.attachments);
     // 叠卡单张引用批（2026-11-02 作者令「让叠卡的图片可以分开引用」）：
     // content.itemIndex/itemTotal = 「这张在第几位、组里共几张」。引用**目标**
     // 仍是 messageId（深链寻址不变）；index 只进引用牌身份与标注 ⇒ 同一叠卡里

@@ -71,6 +71,8 @@ function capsuleFace(meta) {
   if (status === 'failed') return { tone: 'error', word: t('bg.failed') };
   if (status === 'done') return { tone: 'done', word: t('bg.completed') };
   if (status === 'stopped') return { tone: 'cancelling', word: t('bg.cancelled') };
+  // #5132：重启中断 · 待恢复（非在飞，手机胶囊时长只在 tone==='active' 走表）。
+  if (status === 'pending-recovery') return { tone: 'waiting', word: t('delegate.pendingRecovery') };
   return { tone: 'idle', word: t('subagents.status.idle') };
 }
 
@@ -84,7 +86,8 @@ function capsuleIcon(tone) {
  * @param {{overlay: HTMLElement, modal: HTMLElement, bar: {stopBtn: HTMLButtonElement,
  *   retryBtn: HTMLButtonElement, retriesEl: HTMLElement, uptimeEl: HTMLElement},
  *   nodeSessionId: string, agentName: string, taskDescription?: string}} spec
- * @returns {{sheetBody: HTMLElement, sheetAnchor: HTMLElement, refresh: (meta: any) => void,
+ * @returns {{sheetBody: HTMLDivElement, sheetAnchor: HTMLDivElement, headingEl: HTMLDivElement,
+ *   statusPillEl: HTMLDivElement, refresh: (meta: any) => void, tickDuration: (meta: any) => void,
  *   autoExpandStrip: (host: HTMLElement, sid: string) => void}|null}
  */
 export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, agentName, taskDescription }) {
@@ -111,15 +114,22 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
   heading.className = 'bgagent-mobile-heading';
   const title = buildPanelTitleCapsule('');
   title.classList.add('bgagent-mobile-title');
+  // 单行收边放在内层文本盒：胶囊本体 scrollWidth 不溢出（mobile-top-chrome 闸），
+  // 文本在盒内 nowrap+clip（R3/noclip 闸禁 ellipsis）。
+  const titleText = document.createElement('span');
+  titleText.className = 'bgagent-mobile-title-text';
+  title.append(titleText);
   const setTitle = (value) => {
     const name = String(value || '').trim();
-    title.textContent = name;
+    titleText.textContent = name;
     title.title = name;
     title.hidden = !name;
     cardTitle.textContent = name;
     cardTitle.hidden = !name;
   };
-  heading.append(title);
+  // 标题胶囊（单行原高度）→ 状态胶囊（水平居中列）；实时读数（diff + token）
+  // 由 bgAgentPopup 注入状态胶囊内部（statusPillEl 出口），同胶囊同一行。
+  heading.append(title, pill);
   overlay.appendChild(heading);
 
   // ③ 右上 ⋯ 键（g2-fab；几何 = 会话页 .mh-sess-more 同一条 CSS 档）。
@@ -220,26 +230,48 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
     }).catch(() => { /* fail-soft：meta 区缺席 */ });
   }
 
-  // ① 胶囊刷新（updateFooterStatus 直呼 + 15s 节拍——时长自行走字）。
+  // ① 胶囊刷新（updateFooterStatus 直呼；时长由 bgAgentPopup 的对齐秒针
+  //    tickDuration 每秒只改时长文本，不重跑图标/宽度测量）。
+  let lastFaceKey = '';
+  let lastWord = '';
+  const applyDur = (dur) => {
+    const durText = dur ? `· ${dur}` : '';
+    if (pillDur.textContent !== durText) pillDur.textContent = durText;
+    if (pillDur.hidden !== !dur) pillDur.hidden = !dur;
+    const aria = dur ? `${lastWord} · ${dur}` : lastWord;
+    if (pill.getAttribute('aria-label') !== aria) pill.setAttribute('aria-label', aria);
+  };
   const refresh = (meta) => {
     const face = capsuleFace(meta);
+    lastWord = face.word;
+    const faceKey = `${face.tone}|${face.word}`;
     const dur = (meta && meta.startedAt && face.tone === 'active')
       ? fmtUptime(Date.now() - Number(meta.startedAt)) : '';
-    const oldWidth = pill.getBoundingClientRect().width;
-    pillIcon.className = `bgagent-pill-status bg-status-${face.tone}`;
-    pillIcon.replaceChildren(h('i', { 'data-lucide': capsuleIcon(face.tone), class: 'st-ic', style: `width:12px;height:12px` }));
-    if (typeof lucide !== 'undefined') createIconsIn(pillIcon);
-    pillWord.textContent = face.word;
-    pillDur.textContent = dur ? `· ${dur}` : '';
-    pillDur.hidden = !dur;
-    pill.setAttribute('aria-label', dur ? `${face.word} · ${dur}` : face.word);
-    pill.style.width = 'max-content';
-    const newWidth = pill.getBoundingClientRect().width;
-    if (oldWidth && Math.abs(oldWidth - newWidth) > 0.5 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      pill.animate([{ width: `${oldWidth}px` }, { width: `${newWidth}px` }], { duration: 200, easing: 'ease-out' });
+    if (faceKey !== lastFaceKey) {
+      const oldWidth = pill.getBoundingClientRect().width;
+      pillIcon.className = `bgagent-pill-status bg-status-${face.tone}`;
+      pillIcon.replaceChildren(h('i', { 'data-lucide': capsuleIcon(face.tone), class: 'st-ic', style: `width:12px;height:12px` }));
+      if (typeof lucide !== 'undefined') createIconsIn(pillIcon);
+      if (pillWord.textContent !== face.word) pillWord.textContent = face.word;
+      applyDur(dur);
+      pill.style.width = 'max-content';
+      const newWidth = pill.getBoundingClientRect().width;
+      if (oldWidth && Math.abs(oldWidth - newWidth) > 0.5 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        pill.animate([{ width: `${oldWidth}px` }, { width: `${newWidth}px` }], { duration: 200, easing: 'ease-out' });
+      }
+      lastFaceKey = faceKey;
+    } else {
+      applyDur(dur);
     }
     // ⑥ 动作区随恢复入口可达性开合（syncManageControls 刚在 updateFooterStatus 跑过）。
     if (bar && bar.retryBtn) actions.hidden = bar.retryBtn.style.display === 'none';
+  };
+  const tickDuration = (meta) => {
+    if (!active || active.overlay !== overlay) return;
+    const face = capsuleFace(meta);
+    const dur = (meta && meta.startedAt && face.tone === 'active')
+      ? fmtUptime(Date.now() - Number(meta.startedAt)) : '';
+    applyDur(dur);
   };
   refresh({});
   const timer = setInterval(() => {
@@ -249,7 +281,10 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
   const api = {
     sheetBody: card, // 摘要条 / bgws 条的挂载锚容器（bgAgentPopup 用）
     sheetAnchor: actions, // 条的插入点（恒在动作区之前；insertBefore 语义）
+    headingEl: heading, // 顶部居中栈（标题 → 状态+实时读数胶囊）
+    statusPillEl: pill, // 顶部状态胶囊（bgAgentPopup 把 diff/token 注入同一颗胶囊）
     refresh: (meta) => { if (active && active.overlay === overlay) refresh(meta); },
+    tickDuration,
     autoExpandStrip,
   };
   active = { overlay, refresh, timer, onTick: null };

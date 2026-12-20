@@ -163,6 +163,20 @@ final class AskGateSpec extends munit.FunSuite:
     assertEquals(svc.prompts.get(legacy.id), None)
   }
 
+  test("G4b assembleIfDue：组装完成即落冷却状态，冷却期内二次调用 Hold（不重复组装）") {
+    val svc = servicesWith(tempRoot())
+    val b = svc.registry.bind("/vault/笔记.md", "笔记.md").unsafeRunSync()
+    val before = svc.registry.assemblyState(b.id).unsafeRunSync()
+    assertEquals(before.lastAssembledAt, 0L)
+    val r1 = svc.assembleIfDue(b.id, b).unsafeRunSync()
+    val st1 = svc.registry.assemblyState(b.id).unsafeRunSync()
+    assert(r1.isDefined, "首次组装必须执行并返回来源标签")
+    assert(st1.lastAssembledAt > 0L, s"冷却状态未落账（setAssemblyState 的 IO 被丢弃）：$st1")
+    val r2 = svc.assembleIfDue(b.id, b).unsafeRunSync()
+    assertEquals(r2, None, "冷却期内二次 askOpen 必须 Hold")
+    assertEquals(svc.registry.assemblyState(b.id).unsafeRunSync().lastAssembledAt, st1.lastAssembledAt)
+  }
+
   // ── G5 存量绑定不回退（仅闸新问题、不清理、自然衰减 §9-8）──────────────────
 
   test("G5 预置非白名单绑定的 index.json：加载后原样在场、拒答零删除零改写") {
@@ -185,7 +199,7 @@ final class AskGateSpec extends munit.FunSuite:
     assert(txt.isDefined, "存量 .txt 绑定必须原样加载（不清理）")
     assertEquals(txt.get.file, "/vault/旧笔记.txt")
     // 转交通道统一批（2026-12-12）：历史 mainSessionId 字段读到即忽略（不迁移、不报错）
-    // ——绑定其余字段逐字保真，转交目标改由 HandoffToBotTool 按项目绑定现算。
+    // ——绑定其余字段逐字保真，转交目标改由 BotHandoff 按项目绑定现算。
     assertEquals(txt.get.fileName, "旧笔记.txt")
 
     // 新问被拒（.txt），且拒答不得触碰绑定表。

@@ -297,6 +297,35 @@ const bubbleRead = (page, mid) => page.evaluate((id) => {
   };
 }, mid);
 
+/** 统一通知（modal.showToast）在场读数：单源两种宿主——canvas 打开时发布为
+ *  `#canvas-notify-host` 胶囊 `.cnx-pill[data-cnx-kind="toast-success"]`；否则文档流
+ *  `.nebflow-toast.nebflow-toast-success`。本 helper 只统一读法，不改任何期望。 */
+const unifiedToastRead = (page) => page.evaluate(() => {
+  const pill = document.querySelector('#canvas-notify-host .cnx-pill[data-cnx-kind="toast-success"]');
+  if (pill) {
+    return {
+      host: 'canvas',
+      text: (pill.querySelector('.cnx-pill-title')?.textContent || ''),
+      action: (pill.querySelector('.cnx-act')?.textContent || ''),
+      cls: pill.className,
+    };
+  }
+  const t = document.querySelector('.nebflow-toast.nebflow-toast-success');
+  if (t) {
+    return {
+      host: 'document',
+      text: (t.textContent || ''),
+      action: (t.querySelector('.nebflow-toast-action')?.textContent || ''),
+      cls: t.className,
+    };
+  }
+  return { host: null, text: '', action: '', cls: '' };
+});
+const waitUnifiedToast = (page, timeout = 5000) => page.waitForFunction(() => !!(
+  document.querySelector('#canvas-notify-host .cnx-pill[data-cnx-kind="toast-success"]')
+  || document.querySelector('.nebflow-toast.nebflow-toast-success')
+), null, { timeout });
+
 const barRead = (page) => page.evaluate(() => {
   const bar = document.querySelector('.fm-select-bar');
   // 🔴 **D5 读点迁移**（作者 2026-09-19 04:22 照案：「计数头部」）——计数宿主由底部
@@ -337,10 +366,13 @@ async function scenarioMenu(page) {
   const menu = await rightClickBubble(page, 102);
   put('menu.1', menu);
   await shot(page, 'menu-open');
-  const expect = ['复制', '转发给 agent', '引用', '多选转发'];
+  // task#4749 终审（作者令 2026-12-14 09:54 裁定 1）：「转发给 agent」删——统一转发
+  // 入口目标已含 Spider（主 agent）/temp/自建 Bot（forwardPickerCore.buildForwardTargets）；
+  // 集合收敛为 复制 / 转发 / 引用 / 多选转发（与手机锚定浮层同一集合同一序）。
+  const expect = ['复制', '转发', '引用', '多选转发'];
   if (AFTER) {
-    ok('S1 菜单展开：4 项（复制 / 转发给智能助手 / 引用 / 多选转发）',
-      !!menu && menu.count === 4 && expect.every(l => menu.labels.includes(l)), JSON.stringify(menu && menu.labels));
+    ok('S1 菜单展开：4 项（复制 / 转发 / 引用 / 多选转发，无「转发给 agent」）',
+      !!menu && menu.count === 4 && expect.every(l => menu.labels.includes(l)) && !menu.labels.includes('转发给 agent'), JSON.stringify(menu && menu.labels));
     ok('S1 🔴 零删除/零撤回项（含文案）',
       !!menu && !menu.labels.some(l => /删除|撤回|delete|recall|revoke/i.test(l)) && menu.dangerItems === 0,
       JSON.stringify(menu && { labels: menu.labels, danger: menu.dangerItems }));
@@ -383,15 +415,18 @@ async function scenarioMenu(page) {
   await sleep(220);
   ok('S1 点外关闭菜单', await page.evaluate(() => !document.querySelector('.fm-context-menu')));
   if (AFTER) {
-    // 既有项行为一字不变：转发给 agent ⇒ 既有 toast 文案
+    // 「转发」项（终审新集）：点开统一转发选择器（目标含 Spider/Bot——「转发给
+    // agent」的直接腿已并入此入口）。
     await rightClickBubble(page, 102);
-    await clickMenuItem(page, '转发给 agent');
-    const toast = await page.evaluate(() => {
-      const el = document.querySelector('.fm-modal-toast');
-      return el && !el.hidden ? el.textContent : null;
+    await clickMenuItem(page, '转发');
+    const picker = await page.evaluate(() => {
+      const ov = document.querySelector('[data-testid="nf-forward-picker-overlay"]');
+      return ov ? { present: true, ariaLabel: ov.querySelector('[role="dialog"]')?.getAttribute('aria-label') || '' } : { present: false };
     });
-    put('menu.forwardToast', toast);
-    ok('S1 既有项「转发给智能助手」行为不变（既有落点 + 既有提示，无 pageerror）', toast === '已加入输入框，可附言后发送', JSON.stringify(toast));
+    put('menu.forwardPicker', picker);
+    ok('S1 「转发」打开统一转发选择器（含 Bot 目标，行为统一入口）', picker.present === true, JSON.stringify(picker));
+    await page.keyboard.press('Escape');   // 收选择器，还 S2 一个干净面
+    await sleep(220);
   }
 }
 
@@ -742,21 +777,23 @@ async function scenarioSelect(page, pageErrors, retrySlot = null) {
     b0.barHidden === false && b0.barDisplay === 'flex' && b0.countText === '已选 0 条' && b0.forwardDisabled === true
     && b0.checkCount === msgCount && b0.checkRoles.every(r => r.startsWith('checkbox:false')),
     JSON.stringify({ ...b0, msgCount }));
-  // 🔴 **D5 结构面**（照案）：① 计数的**唯一**落点 = 窗头（可见）；② 底部条内**零**计数件；
-  //    ③ 动作 = **4 键等分**（转发 / 逐条转发 / 合并转发（二期）/ 退出），前 3 枚 `.fm-select-act`
-  //    + 1 枚 `.fm-select-exit`；④ 合并转发 = 二期（disabled + `data-phase=2` + 标注 title）。
-  //    这条断言是**新增**（旧形态：条内「已选 N 条」+ 2 键非等分）。
+  // 🔴 **D5 结构面**（2026-12-15 手机端转发链路整改后的共享多选条新口径）：
+  //    ① 计数的**唯一**落点 = 窗头（可见）；② 底部条内**零**计数件；
+  //    ③ 动作 = **2 键等分**（转发 / 退出 = 主会话同一条共享 messageSelect 条；
+  //       旧 4 键里的「逐条转发 / 合并转发（二期）」整批退役，转发统一走 C-2 选择聊天弹窗）；
+  //    ④ 0 选时转发键 disabled。
   const acts = await page.evaluate(() => [...document.querySelectorAll('.fm-select-bar .fm-select-act, .fm-select-bar .fm-select-exit')]
     .map(b => ({ cls: b.className, disabled: b.disabled, phase: b.dataset.phase || null, title: b.title || '', w: +b.getBoundingClientRect().width.toFixed(1) })));
   put('select.d5', { ...b0, acts });
-  const mergeBtn = acts.find(a => a.cls.includes('fm-select-forward-merge'));
-  ok('S3 D5：计数落窗头（可见）+ 底部条零计数件 + 4 键等分（含二期合并转发 disabled）',
+  const forwardBtn = acts.find(a => a.cls.includes('fm-select-forward'));
+  ok('S3 D5：计数落窗头（可见）+ 底部条零计数件 + 2 键等分（转发 / 退出；无逐条/合并键）',
     b0.countHidden === false && b0.barCountPresent === false
-    && acts.length === 4
-    && acts.filter(a => a.cls.includes('fm-select-act')).length === 3
+    && acts.length === 2
+    && acts.filter(a => a.cls.includes('fm-select-act') && a.cls.includes('fm-select-forward')).length === 1
     && acts.filter(a => a.cls.includes('fm-select-exit')).length === 1
+    && acts.every(a => !a.cls.includes('fm-select-forward-each') && !a.cls.includes('fm-select-forward-merge'))
     && Math.max(...acts.map(a => a.w)) - Math.min(...acts.map(a => a.w)) <= 1.5
-    && !!mergeBtn && mergeBtn.disabled === true && mergeBtn.phase === '2' && mergeBtn.title.length > 0,
+    && !!forwardBtn && forwardBtn.disabled === true,
     JSON.stringify({ countText: b0.countText, countHidden: b0.countHidden, barCountPresent: b0.barCountPresent, acts }));
   // 🔴 勾选面真渲染判据（QA skill §5 硬断言三连：盒在视口 + elementFromPoint 命中自身
   //    + **未被 `.fm-flow` 的 overflow 裁剪**）—— in / out 两向各测一条。
@@ -904,45 +941,67 @@ async function scenarioSelect(page, pageErrors, retrySlot = null) {
   await sleep(100);
   await page.click('.fm-flow .fm-msg[data-message-id="101"] .fm-msg-check');  // 再点前面的（序判据）
   await sleep(150);
-  // 🔴 **D5/D7 改写（有据变更，非放宽）**：作者 2026-09-19 04:22 照案 ⇒ 底部条改为
-  //    **等分动作**且语义分裂：「转发」开**转发窗口**（D7，含附言 + 目标列表），
-  //    「逐条转发」才走**既有目标选择器**（`showPopupMenu`）。⇒ 本段（目标选择器 +
-  //    逐条原序）改由 `.fm-select-forward-each` 触发；等价强度：菜单组件/项集/顺序
-  //    判据逐条不变（零放宽），转发窗口另有**专段**（scenarioForwardWindow）。
-  await page.click('.fm-select-forward-each');
-  await sleep(300);
+  // 🔴 **D5/D7 改写**（2026-12-15 手机端转发链路整改后的共享多选新口径）：多选条
+  //    「转发」直接开 C-2 选择聊天弹窗（`nf-forward-picker`）→ 点目标行开确认卡 →
+  //    「发送」逐条转发并保持窗口序；成功后统一 toast + 自动退出多选。
+  await page.click('.fm-select-forward');
+  await page.waitForSelector('[data-testid="nf-forward-picker"]', { timeout: 5000 });
+  await sleep(250);
   const picker = await page.evaluate(() => {
-    const menu = document.querySelector('.fm-context-menu');
-    if (!menu) return null;
-    const r = menu.getBoundingClientRect();
+    const overlay = document.querySelector('[data-testid="nf-forward-picker-overlay"]');
+    const dialog = document.querySelector('[data-testid="nf-forward-picker"]');
+    const items = [...document.querySelectorAll('[data-testid^="nf-forward-item-"]')].map(r => ({
+      kind: r.getAttribute('data-testid'),
+      targetId: r.dataset.targetId || null,
+      text: (r.textContent || '').trim(),
+    }));
     return {
-      labels: [...menu.querySelectorAll('button[role="menuitem"]')].map(b => b.textContent),
-      anchorAboveBar: r.top <= document.querySelector('.fm-select-bar').getBoundingClientRect().bottom,
-      count: menu.querySelectorAll('button[role="menuitem"]').length,
+      overlayPresent: !!overlay,
+      dialogPresent: !!dialog,
+      ariaLabel: dialog ? dialog.getAttribute('aria-label') : null,
+      items,
+      hasOther: items.some(i => i.text.includes('另一好友')),
+      hasCurrent: items.some(i => i.text.includes('分页君')),
+      legacyWindow: !!document.querySelector('.fm-fwd-modal'),
+      barHidden: document.querySelector('.fm-select-bar')?.hidden ?? null,
     };
   });
   put('select.picker', picker);
   await shot(page, 'select-target-picker');
-  ok('S3 目标选择器 = 其他会话（既有菜单组件；当前会话不在其中）',
-    !!picker && picker.count === 1 && picker.labels.includes('另一好友') && !picker.labels.includes('分页君'),
+  ok('S3 D7 目标选择器 = C-2 选择聊天弹窗（其他会话可选；当前会话不在其中；旧转发窗口已退役）',
+    picker.overlayPresent && picker.dialogPresent && !!picker.ariaLabel
+    && picker.hasOther && !picker.hasCurrent && !picker.legacyWindow && picker.barHidden === false,
     JSON.stringify(picker));
   const targetBefore = SRV.msgs.cC.length;
-  await clickMenuItem(page, '另一好友');
-  await sleep(900);
+  await page.locator('[data-testid="nf-forward-item-friend"]', { hasText: '另一好友' }).first().click();
+  await page.waitForSelector('[data-testid="nf-forward-confirm-card"]', { timeout: 5000 });
+  await sleep(120);
+  await page.click('[data-testid="nf-forward-confirm-send"]');
+  await waitUnifiedToast(page);
+  await sleep(300);
   const targetTail = SRV.msgs.cC.slice(targetBefore).map(r => r.body);
   put('select.forwarded', { targetTail, calls: callsOf(c => c.method === 'POST').map(c => ({ p: c.p, body: c.body.body })) });
   ok('S3 逐条转发：目标会话实收 N 条 = 选中条数，且**保持原顺序**（窗口序，非点击序）',
     targetTail.length === 2 && targetTail[0] === '早上好' && targetTail[1] === '带上笔记本',
     JSON.stringify(targetTail));
   const afterFwd = await barRead(page);
-  put('select.afterForward', afterFwd);
-  ok('S3 转发后选择态收口（工具条隐藏 + 勾选面撤除）', afterFwd.barHidden === true && afterFwd.checkCount === 0, JSON.stringify(afterFwd));
+  const toastR = await unifiedToastRead(page);
+  put('select.afterForward', { afterFwd, toastR });
+  ok('S3 D7 转发成功：统一 toast 在场 + 自动退出多选（工具条隐藏 + 勾选面撤除）',
+    /已转发\s*2\s*条消息给\s*另一好友/.test(toastR.text) && afterFwd.barHidden === true && afterFwd.checkCount === 0
+    && afterFwd.selectedDataset.every(s => !s.includes('=1')),
+    JSON.stringify({ toastR, ...afterFwd }));
   // 关窗重开 ⇒ 选中归零
   await rightClickBubble(page, 102);
   await clickMenuItem(page, '多选转发');
   await page.click('.fm-flow .fm-msg[data-message-id="102"] .fm-msg-check');
   await sleep(150);
-  await page.click('#activity-avatar');
+  // 关窗手势 = 产品唯一的关窗收口（主区托管态 `.fm-modal-close` 隐藏；Esc 第一下
+  // 退多选、第二下 closeChat）。旧稿点 `#activity-avatar` 是当年「点活动条即关窗」
+  // 的旧行为，现头像点击已改为账号菜单，不再关窗——纯测试手势同步，断言零变。
+  await page.keyboard.press('Escape');
+  await sleep(150);
+  await page.keyboard.press('Escape');
   await sleep(400);
   await openConv(page, 'cA');
   const reopened = await barRead(page);
@@ -952,7 +1011,7 @@ async function scenarioSelect(page, pageErrors, retrySlot = null) {
     JSON.stringify(reopened));
   // 多选期间不误触 `.fm-retry` 的读数在进入选择态时已取（见上方 select.retry）。
   // 落点回执（真渲染）：打开**目标会话**窗口，断言实收 N 条且顺序 = 转发序。
-  await page.click('#activity-avatar');
+  await page.keyboard.press('Escape');
   await sleep(400);
   await openConv(page, 'cC');
   const received = await page.$$eval('.fm-flow .fm-msg .fm-msg-text', els => els.map(e => e.textContent));
@@ -964,150 +1023,95 @@ async function scenarioSelect(page, pageErrors, retrySlot = null) {
 }
 
 // ══════════════════════════════════════════════════════════════════════
-// S4 · **D7 转发窗口**（visup-b 批 · 本批**新增面**：附言 + 目标列表 + chip 回显）
-//   作者 2026-09-19 04:22「这个可以实施」= D1–D8 照案；D7 承 D5 的「转发」键语义。
-//   全部读数走真渲染（真 Chromium + 真指针 + 真几何 + 真 REST 落点回执）。
+// S4 · **D7 多选转发（C-2 选择聊天弹窗）**
+//   2026-12-15 手机端转发链路整改后：旧 `.fm-fwd-modal` 转发窗口整条退役，多选条
+//   「转发」统一开 C-2 选择聊天弹窗；取消（关确认卡/关弹窗）不退多选，发送成功
+//   统一 toast + 自动退出多选。全部读数走真渲染 + 真 REST 落点回执。
 // ══════════════════════════════════════════════════════════════════════
 async function scenarioForwardWindow(page, pageErrors) {
-  console.log(`\n── S4 · D7 转发窗口 · MODE=${MODE}`);
-  const panelRead = (p) => p.evaluate(() => {
-    const panel = document.querySelector('.fm-fwd-modal');
+  console.log(`\n── S4 · D7 多选转发弹窗 · MODE=${MODE}`);
+  const pickerRead = () => page.evaluate(() => {
     const bar = document.querySelector('.fm-select-bar');
-    if (!panel) return { present: false, barHidden: bar ? bar.hidden : null, checks: document.querySelectorAll('.fm-flow .fm-msg-check').length };
-    const r = panel.getBoundingClientRect();
-    const pr = getComputedStyle(panel);
-    const rows = [...panel.querySelectorAll('.fm-fwd-row')];
-    const check = rows[0] ? rows[0].querySelector('.fm-fwd-check') : null;
-    const cr = check ? check.getBoundingClientRect() : null;
-    const chip = panel.querySelector('.fm-fwd-chip');
-    const chipX = panel.querySelector('.fm-fwd-chip-x');
-    const xr = chipX ? chipX.getBoundingClientRect() : null;
-    const okBtn = panel.querySelector('.fm-fwd-ok');
+    const overlay = document.querySelector('[data-testid="nf-forward-picker-overlay"]');
+    const dialog = document.querySelector('[data-testid="nf-forward-picker"]');
+    const card = document.querySelector('[data-testid="nf-forward-confirm-card"]');
+    const rows = [...document.querySelectorAll('[data-testid^="nf-forward-item-"]')];
     return {
-      present: true,
-      cls: panel.className,
-      role: panel.getAttribute('role'),
-      ariaLabel: panel.getAttribute('aria-label'),
-      forwardMulti: panel.dataset.forwardMulti || null,
-      box: { x: +r.x.toFixed(1), y: +r.y.toFixed(1), w: +r.width.toFixed(1), h: +r.height.toFixed(1) },
-      inViewport: r.x >= 0 && r.y >= 0 && r.right <= window.innerWidth + 0.5 && r.bottom <= window.innerHeight + 0.5,
-      // 🔴 铁律 1：面板**无自带遮罩**（零背景暗化/模糊）——面板自身不是 overlay，
-      //    面板子树内零 overlay 节点；全页 overlay 计数不因开面板而改变（见断言）。
-      selfIsOverlay: panel.classList.contains('cfg-modal-overlay'),
-      panelOverlayNodes: panel.querySelectorAll('.cfg-modal-overlay').length,
-      pageOverlayNodes: document.querySelectorAll('.cfg-modal-overlay').length,
-      parentIsChatOverlay: panel.parentElement ? panel.parentElement.id : null,
-      backdrop: pr.backdropFilter || pr.webkitBackdropFilter || '',
-      note: !!panel.querySelector('.fm-fwd-note'),
-      noteRows: (panel.querySelector('.fm-fwd-note') || {}).rows || null,
-      noteFocused: document.activeElement === panel.querySelector('.fm-fwd-note'),
-      rowCount: rows.length,
-      rowNames: rows.map(x => (x.querySelector('.fm-fwd-row-name') || {}).textContent || ''),
-      rowSubs: rows.map(x => (x.querySelector('.fm-fwd-row-sub') || {}).textContent || ''),
-      rowPressed: rows.map(x => x.getAttribute('aria-pressed')),
-      rowIsButton: rows.map(x => x.tagName),
-      checkW: cr ? +cr.width.toFixed(1) : null,
-      checkH: cr ? +cr.height.toFixed(1) : null,
-      checkRole: check ? check.getAttribute('role') : null,
-      checkChecked: check ? check.getAttribute('aria-checked') : null,
-      chips: panel.querySelectorAll('.fm-fwd-chip').length,
-      chipText: chip ? chip.textContent : null,
-      chipXLabel: chipX ? chipX.getAttribute('aria-label') : null,
-      chipXRole: chipX ? chipX.tagName : null,
-      chipXW: xr ? +xr.width.toFixed(1) : null,
-      targetName: (panel.querySelector('.fm-fwd-target-name') || {}).textContent || null,
-      okDisabled: okBtn ? okBtn.disabled : null,
-      okText: okBtn ? okBtn.textContent : null,
-      cancelText: (panel.querySelector('.fm-fwd-cancel') || {}).textContent || null,
-      headerPad: (panel.querySelector('.fm-modal-header') ? getComputedStyle(panel.querySelector('.fm-modal-header')).padding : null),
-      titleWeight: (panel.querySelector('.fm-modal-name') ? getComputedStyle(panel.querySelector('.fm-modal-name')).fontWeight : null),
-      radius: pr.borderRadius,
+      picker: !!dialog,
+      overlay: !!overlay,
+      card: !!card,
+      legacyWindow: !!document.querySelector('.fm-fwd-modal'),
       barHidden: bar ? bar.hidden : null,
       checks: document.querySelectorAll('.fm-flow .fm-msg-check').length,
+      rows: rows.map(r => ({
+        kind: r.getAttribute('data-testid'),
+        targetId: r.dataset.targetId || null,
+        text: (r.textContent || '').trim(),
+      })),
+      modalAlive: !!document.getElementById('fm-chat-overlay'),
     };
   });
 
   await rightClickBubble(page, 103);
   await clickMenuItem(page, '多选转发');
+  await page.click('.fm-flow .fm-msg[data-message-id="103"] .fm-msg-check');
+  await sleep(100);
   await page.click('.fm-flow .fm-msg[data-message-id="101"] .fm-msg-check');
   await sleep(120);
-  const overlayBefore = await page.evaluate(() => document.querySelectorAll('.cfg-modal-overlay').length);
   await page.click('.fm-select-forward');
-  await sleep(300);
-  const p0 = await panelRead(page);
-  put('fwd.open', { ...p0, overlayBefore });
-  await shot(page, 'fwd-window-open');
-  ok('S4 D7 🔴 面板形态：`.cfg-modal.fm-fwd-modal`（毛玻璃 = 既有 .cfg-modal，**零自带遮罩**）+ role=dialog + 二期标注在册',
-    p0.present === true && p0.cls.includes('cfg-modal') && p0.cls.includes('fm-fwd-modal')
-    && p0.role === 'dialog' && !!p0.ariaLabel && p0.forwardMulti === 'phase2'
-    && p0.selfIsOverlay === false && p0.panelOverlayNodes === 0 && p0.pageOverlayNodes === overlayBefore
-    && p0.parentIsChatOverlay === 'fm-chat-overlay'
-    && /blur/.test(p0.backdrop)
-    && p0.inViewport === true && p0.radius !== '0px',
-    JSON.stringify({ ...p0, overlayBefore }));
-  ok('S4 D7 四段构造：附言（2 行 · 自动聚焦）+ 目标列表（真实 button + role=checkbox 勾选圆 22px）+ chip 回显位 + 动作行',
-    p0.note === true && p0.noteRows === 2 && p0.noteFocused === true
-    && p0.rowCount === 1 && p0.rowNames.join(',') === '另一好友' && p0.rowIsButton.every(t => t === 'BUTTON')
-    && p0.checkRole === 'checkbox' && p0.checkChecked === 'false' && p0.checkW === 22 && p0.checkH === 22
-    && p0.chips === 0 && p0.targetName === '未选择目标会话' && p0.okDisabled === true && !!p0.cancelText,
+  await page.waitForSelector('[data-testid="nf-forward-picker"]', { timeout: 5000 });
+  await sleep(250);
+  const p0 = await pickerRead();
+  put('fwd.open', p0);
+  await shot(page, 'fwd-picker-open');
+  ok('S4 D7 选择聊天弹窗：C-2 弹窗在场（旧 fm-fwd-modal 退役）+ 目标列表排除当前会话 + 开弹窗不退多选',
+    p0.picker === true && p0.overlay === true && p0.legacyWindow === false
+    && p0.rows.some(r => r.text.includes('另一好友')) && !p0.rows.some(r => r.text.includes('分页君'))
+    && p0.barHidden === false && p0.checks >= 3,
     JSON.stringify(p0));
-  ok('S4 D7 开面板**不**退多选（底部条仍在场 + 勾选面仍在 + 面板在场）',
-    p0.barHidden === false && p0.checks >= 3, JSON.stringify({ barHidden: p0.barHidden, checks: p0.checks }));
-  // 选目标（真实 pointer）⇒ 单选语义（点一行换目标；多目标 = 二期）
-  await page.click('.fm-fwd-modal .fm-fwd-row');
-  await sleep(220);
-  const p1 = await panelRead(page);
-  put('fwd.picked', p1);
-  ok('S4 D7 选目标：行 aria-pressed=true + 勾选圆 aria-checked=true + chip 回显（可单个移除）+ 目标行「名称 · 单聊」+ 发送键解禁',
-    p1.rowPressed.join(',') === 'true' && p1.checkChecked === 'true'
-    && p1.chips === 1 && /另一好友/.test(String(p1.chipText)) && p1.chipXRole === 'BUTTON' && p1.chipXW === 16
-    && p1.targetName === '另一好友 · 单聊' && p1.okDisabled === false && p1.okText.length > 0,
-    JSON.stringify(p1));
-  await shot(page, 'fwd-window-picked');
-  // chip 单删 ⇒ 回到未选（发送键重新禁用、行为 aria-pressed=false）
-  await page.click('.fm-fwd-modal .fm-fwd-chip-x');
+
+  // 目标行 → 确认卡；取消确认卡 = 留弹窗 + 留多选 + 零发送
+  const postsBefore = callsOf(c => c.method === 'POST').length;
+  await page.locator('[data-testid="nf-forward-item-friend"]', { hasText: '另一好友' }).first().click();
+  await page.waitForSelector('[data-testid="nf-forward-confirm-card"]', { timeout: 5000 });
+  await sleep(150);
+  const p1 = await pickerRead();
+  const confirmProbe = await page.evaluate(() => {
+    const card = document.querySelector('[data-testid="nf-forward-confirm-card"]');
+    return {
+      target: (card?.querySelector('.nf-fwd-confirm-target-name')?.textContent || '').trim(),
+      count: (card?.querySelector('[data-testid="nf-forward-count"]')?.textContent || '').trim(),
+      notePresent: !!card?.querySelector('[data-testid="nf-forward-note"]'),
+      sendDisabled: !!card?.querySelector('[data-testid="nf-forward-confirm-send"]')?.disabled,
+    };
+  });
+  put('fwd.confirmOpen', { ...p1, confirmProbe });
+  ok('S4 D7 确认卡：选择目标后弹出（目标名 + 多选条数 + 附言输入 + 发送可用）',
+    p1.card === true && p1.picker === true && confirmProbe.target.includes('另一好友')
+    && confirmProbe.count.includes('2') && confirmProbe.notePresent === true && confirmProbe.sendDisabled === false,
+    JSON.stringify({ ...confirmProbe, ...p1 }));
+  await page.click('[data-testid="nf-forward-confirm-cancel"]');
   await sleep(200);
-  const p2 = await panelRead(page);
-  put('fwd.chipRemoved', p2);
-  ok('S4 D7 chip 单删：回未选态（chip 清零 + 行 aria-pressed=false + 勾选圆 false + 发送键重禁）',
-    p2.chips === 0 && p2.rowPressed.join(',') === 'false' && p2.checkChecked === 'false' && p2.okDisabled === true,
+  const p2 = await pickerRead();
+  put('fwd.confirmCancel', p2);
+  ok('S4 D7 取消确认卡：只收确认卡（弹窗在 + 多选态保留 + 零发送）',
+    p2.card === false && p2.picker === true && p2.barHidden === false && p2.checks >= 3
+    && callsOf(c => c.method === 'POST').length === postsBefore,
     JSON.stringify(p2));
-  // 面板内 Esc ⇒ 收面板，但**不退**多选（多选态可原地重开）
+
+  // Esc 关整张弹窗 = 取消：留在多选态
   await page.keyboard.press('Escape');
   await sleep(250);
-  const p3 = await page.evaluate(() => ({
-    panel: !!document.querySelector('.fm-fwd-modal'),
-    barHidden: document.querySelector('.fm-select-bar').hidden,
-    checks: document.querySelectorAll('.fm-flow .fm-msg-check').length,
-    modalAlive: !!document.getElementById('fm-chat-overlay'),
-  }));
+  const p3 = await pickerRead();
   put('fwd.esc', p3);
-  ok('S4 D7 面板内 Esc：收面板 + 不退多选 + 窗仍在（单一 Esc 只吃一层）',
-    p3.panel === false && p3.barHidden === false && p3.checks >= 3 && p3.modalAlive === true, JSON.stringify(p3));
-  // 窗内空白一击（面板在场）⇒ 先收面板（多选态保留）
-  await page.click('.fm-select-forward');
-  await sleep(250);
-  await page.click('#fm-chat-overlay .fm-flow', { position: { x: 3, y: 120 } }); // FCC-REQ-007: blank space of the window itself (the header is no longer part of it)
-  await sleep(250);
-  const p4 = await page.evaluate(() => ({
-    panel: !!document.querySelector('.fm-fwd-modal'),
-    barHidden: document.querySelector('.fm-select-bar').hidden,
-    checks: document.querySelectorAll('.fm-flow .fm-msg-check').length,
-  }));
-  put('fwd.outsideFirst', p4);
-  ok('S4 D7 窗内空白一击：面板在场 ⇒ 只收面板（多选态保留，可原地重开）',
-    p4.panel === false && p4.barHidden === false && p4.checks >= 3, JSON.stringify(p4));
-  // 再一击（面板不在场）⇒ 既有「点外退出多选」
-  await page.click('#fm-chat-overlay .fm-flow', { position: { x: 3, y: 120 } }); // FCC-REQ-007: blank space of the window itself (the header is no longer part of it)
-  await sleep(250);
-  const p5 = await page.evaluate(() => ({
-    barHidden: document.querySelector('.fm-select-bar').hidden,
-    checks: document.querySelectorAll('.fm-flow .fm-msg-check').length,
-  }));
-  put('fwd.outsideSecond', p5);
-  ok('S4 D7 面板不在场时的窗内空白一击 = 既有「点外退出多选」（语义未被新面改动）',
-    p5.barHidden === true && p5.checks === 0, JSON.stringify(p5));
-  // 端到端：勾 2 条 + 附言 ⇒ 目标会话实收「附言 + 2 条原序」
+  ok('S4 D7 弹窗 Esc/取消：收弹窗但不退多选（选择条仍在 + 勾选面仍在 + 窗仍在）',
+    p3.picker === false && p3.barHidden === false && p3.checks >= 3 && p3.modalAlive === true,
+    JSON.stringify(p3));
+
+  // 退出本轮选择，干净进入端到端：勾 2 条（先点 103 再点 101 ⇒ 发送序仍按窗口序 101,103）
+  // + 附言 ⇒ 成功 toast + 自动退出多选。
+  await page.click('[data-testid="nf-select-exit"]');
+  await sleep(200);
   await rightClickBubble(page, 101);
   await clickMenuItem(page, '多选转发');
   await page.click('.fm-flow .fm-msg[data-message-id="103"] .fm-msg-check');
@@ -1115,28 +1119,32 @@ async function scenarioForwardWindow(page, pageErrors) {
   await page.click('.fm-flow .fm-msg[data-message-id="101"] .fm-msg-check');
   await sleep(150);
   await page.click('.fm-select-forward');
-  await sleep(250);
-  await page.fill('.fm-fwd-modal .fm-fwd-note', '见上，转发给你');
-  await page.click('.fm-fwd-modal .fm-fwd-row');
-  await sleep(180);
+  await page.waitForSelector('[data-testid="nf-forward-picker"]', { timeout: 5000 });
+  await sleep(200);
+  await page.locator('[data-testid="nf-forward-item-friend"]', { hasText: '另一好友' }).first().click();
+  await page.waitForSelector('[data-testid="nf-forward-confirm-card"]', { timeout: 5000 });
+  await sleep(120);
+  await page.fill('[data-testid="nf-forward-note"]', '见上，转发给你');
   const targetBefore = SRV.msgs.cC.length;
-  await page.click('.fm-fwd-modal .fm-fwd-ok');
-  await sleep(1200);
+  await page.click('[data-testid="nf-forward-confirm-send"]');
+  await waitUnifiedToast(page);
+  await sleep(350);
   const got = SRV.msgs.cC.slice(targetBefore).map(r => r.body);
   put('fwd.sent', { got, calls: callsOf(c => c.method === 'POST').map(c => c.body.body) });
   await shot(page, 'fwd-sent-receipt');
-  ok('S4 D7 端到端：附言先发（独立一条）+ 2 条被转消息按**窗口序**（非点击序），面板随之收口',
+  ok('S4 D7 端到端：附言先发（独立一条）+ 2 条被转消息按**窗口序**（非点击序），确认卡/弹窗收口',
     got.length === 3 && got[0] === '见上，转发给你' && got[1] === '早上好' && got[2] === '带上笔记本',
     JSON.stringify(got));
-  const after = await page.evaluate(() => ({
-    panel: !!document.querySelector('.fm-fwd-modal'),
-    barHidden: document.querySelector('.fm-select-bar').hidden,
-    checks: document.querySelectorAll('.fm-flow .fm-msg-check').length,
-  }));
-  put('fwd.afterSend', after);
-  ok('S4 D7 发送后收口：面板移除 + 退多选 + 勾选面撤除（复用同一条 exitSelection）',
-    after.panel === false && after.barHidden === true && after.checks === 0, JSON.stringify(after));
-  ok('S4 转发窗口腿零 pageerror', pageErrors.length === 0, JSON.stringify(pageErrors));
+  const after = await pickerRead();
+  const afterBar = await barRead(page);
+  const toastR = await unifiedToastRead(page);
+  put('fwd.afterSend', { after, afterBar, toastR });
+  ok('S4 D7 发送成功收口：统一 toast 在场 + 自动退出多选（弹窗移除 + 选择条隐藏 + 勾选面撤除）',
+    /已转发\s*2\s*条消息给\s*另一好友/.test(toastR.text) && after.picker === false && after.card === false
+    && after.barHidden === true && after.checks === 0
+    && afterBar.selectedDataset.every(s => !s.includes('=1')),
+    JSON.stringify({ after, afterBar, toastR }));
+  ok('S4 转发弹窗腿零 pageerror', pageErrors.length === 0, JSON.stringify(pageErrors));
 }
 
 // ══════════════════════════════════════════════════════════════════════

@@ -34,7 +34,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object PluginBlockPolicy:
 
-  private val logger = NebflowLogger.forName("nebflow.plugin.block")
+  private val logger = NebflowLogger.forName("stand.plugin.block")
 
   /** 单包封禁记录（`plugins.revoked.<name>`）。 */
   final case class Entry(at: Long, by: String, reason: String)

@@ -4,7 +4,7 @@ import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
 import nebflow.agent.{AgentLibrary, SharedResources}
-import nebflow.core.project.{FlowMapStore, NodeDef, NodeLifecycle, ProjectDef, ProjectRuntime, ProjectRuntimeRegistry}
+import nebflow.core.project.{ProjectDef, ProjectRuntime, ProjectRuntimeRegistry}
 import nebflow.core.tools.BgTaskRegistry
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.{LlmInterface, ModelCandidate}
@@ -61,6 +61,8 @@ class HotRestartSpec extends CatsEffectSuite:
     os.remove.all(tempRoot / "restart")
     os.remove.all(tempRoot / "subagent-tasks")
     os.remove.all(tempRoot / "ws-f1")
+    os.remove.all(tempRoot / "shutdown-marker.json")
+    os.remove.all(tempRoot / "bg-tasks-inflight.json")
 
   override def afterEach(context: munit.AfterEach): Unit =
     HotRestart.resetForTest.unsafeRunSync()(using cats.effect.unsafe.implicits.global)
@@ -177,6 +179,39 @@ class HotRestartSpec extends CatsEffectSuite:
       archived <- SuccessorGate.readIntent(SuccessorGate.lastRestartPath(tempRoot))
       _ = assertEquals(archived, Some(intent), "content preserved in last-restart.json")
     yield ()
+  }
+
+  test("gap10: archiveIntent(expectedGeneration) never archives a newer intent (bind-then-restart race)") {
+    val gen1 = HotRestartIntent(101, 100, "0.0.0.0", 8080, tempRoot.toString, "jar", "cmd", "web-ui", "spawned", 2)
+    val gen2 = gen1.copy(generation = 202, oldPid = 200, ts = 3)
+    for
+      // 后继消费 gen1 之后、其终态 archiveIntent 落盘之前，又收到一次重启请求：
+      // writeIntent 已把 intent.json 覆写为 gen2（新后继 spawn 读的就是这一份）。
+      _ <- SuccessorGate.writeIntent(intentFile, gen1)
+      _ <- SuccessorGate.writeIntent(intentFile, gen2)
+      // 迟到的 gen1 归档不得卷走 gen2。
+      _ <- SuccessorGate.archiveIntent(tempRoot, Some(gen1.generation))
+      stillThere <- SuccessorGate.readIntent(intentFile)
+      _ = assertEquals(stillThere, Some(gen2), "newer intent must survive the stale archive")
+      archivedAbsent <- IO(os.exists(SuccessorGate.lastRestartPath(tempRoot)))
+      _ = assertEquals(archivedAbsent, false, "last-restart.json must not be written for a foreign generation")
+      // 新后继照常读得到 intent（SuccessorContext.load 不失败 ⇒ 不会被 C1 秒死中止）。
+      loaded = SuccessorContext.load(intentFile)
+      _ = assert(loaded.isRight, s"successor must load the newer intent, got: $loaded")
+      _ = assertEquals(loaded.toOption.map(_.generation), Some(gen2.generation))
+      // 新一代后继自己走完握手时按自己的 generation 归档成功。
+      _ <- SuccessorGate.archiveIntent(tempRoot, Some(gen2.generation))
+      gone <- SuccessorGate.readIntent(intentFile)
+      _ = assertEquals(gone, None)
+      archived <- SuccessorGate.readIntent(SuccessorGate.lastRestartPath(tempRoot))
+      _ = assertEquals(archived, Some(gen2))
+      // 盘上 intent 不可解码：带 expectedGeneration 时保守保留（不毁文件）。
+      _ <- IO(os.write.over(intentFile, "{not-json", createFolders = true))
+      _ <- SuccessorGate.archiveIntent(tempRoot, Some(gen2.generation))
+      kept <- IO(os.exists(intentFile))
+      _ = assertEquals(kept, true, "unreadable intent must be kept untouched")
+    yield ()
+    end for
   }
 
   test("stale (>10min) intent archived at boot; fresh intent untouched (验收 12)") {
@@ -315,22 +350,12 @@ class HotRestartSpec extends CatsEffectSuite:
     yield ()
   }
 
-  test("quiesceReport F1: registered project with Running node → busy with node name") {
+  test("quiesceReport F1 (retired): registered project has no node domain → idle") {
     val ws = tempRoot / "ws-f1"
     for
       _ <- IO(os.makeDir.all(ws))
       shutdownD <- Deferred[IO, Unit]
       res <- mkResources(shutdownD)
-      store <- FlowMapStore.open("hot-restart-f1", ws.toString)
-      _ <- store.mutate { s =>
-        s.copy(nodes =
-          s.nodes.updated(
-            "n-run",
-            NodeDef(id = "n-run", name = "runner", agent = "x", createdAt = System.currentTimeMillis())
-              .copy(status = NodeLifecycle.Running)
-          )
-        )
-      }
       rt = ProjectRuntime(
         ProjectDef(
           name = "hot-restart-f1",
@@ -338,8 +363,6 @@ class HotRestartSpec extends CatsEffectSuite:
           agentFile = (ws / "AGENTS.md").toString,
           createdAt = System.currentTimeMillis()
         ),
-        store,
-        null,
         null,
         null,
         None
@@ -347,8 +370,8 @@ class HotRestartSpec extends CatsEffectSuite:
       _ <- ProjectRuntimeRegistry.register(rt)
       hr = new HotRestart(res, res, res.sessionStore, res.gatewayShutdown, 8080, "0.0.0.0", _ => IO.unit, tinyTiming)
       q <- hr.quiesceReport
-      _ = assert(!q.isIdle, s"F1 running node must be busy: ${q.detail}")
-      _ = assert(q.runningNodes.exists(_.contains("hot-restart-f1/runner")), q.runningNodes.toString)
+      _ = assert(q.isIdle, s"F1 node domain retired: registered project must not block: ${q.detail}")
+      _ = assert(q.runningNodes.isEmpty, q.runningNodes.toString)
     yield ()
     end for
   }

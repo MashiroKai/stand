@@ -11,11 +11,11 @@ import nebflow.shared.{NebflowLogger, PathUtil}
 /**
  * Project 实体存储（#28 阶段 0）：
  * - 磁盘 `~/.nebflow/projects/<name>/project.json`（定义）
- * - 工作区根 `AGENTS.md`（agent 指令模板）+ `.nebflow/`（flow-map.json + .gitignore）
+ * - 工作区根 `AGENTS.md`（agent 指令模板）+ `.stand/`（flow-map.json + .gitignore）
  * - ProjectRegistry：name → ProjectActor ref（挂载映射，Mail 路由/前端面板用）
  */
 object ProjectStore:
-  private val logger = NebflowLogger.forName("nebflow.project.store")
+  private val logger = NebflowLogger.forName("stand.project.store")
 
   /**
    * 脚手架**逐件**读数（作者 2026-09-17 12:09 裁定单 ③-8/③-9）。
@@ -136,7 +136,7 @@ project's OWN registration dir, not in this workspace:
 - The workspace `docs/` dir is NOT the knowledge vault (it stays for transient process
   output and is gitignored in this repo). Deliverables written there are not indexed.
 - Format: Obsidian (YAML frontmatter `type:` / `status:` + at least one `[[wikilink]]`).
-- Validate before closing: `python3 <data_root>/plugins/visual-report/skills/wiki-docs/scripts/check_wiki_docs.py --project <this project>` (exit 0 = compliant).
+- Validate before closing: follow the mounted visual-report / wiki-docs discipline (its vault checker takes `--project <this project>`, exit 0 = compliant).
 """
 
   // ============================================================
@@ -342,6 +342,11 @@ project's OWN registration dir, not in this workspace:
                   catch
                     case e: Exception =>
                       logger.warnSync(s"Project '$name': Agent.md migration failed: ${e.getMessage}")
+                  // 2026-12-17 清理批：`.nebflow/` → `.stand/` 一次性迁移（幂等，失败不阻断加载）
+                  try migrateLegacyStateDir(os.Path(pd.workspace, PathUtil.dataRoot), name)
+                  catch
+                    case e: Exception =>
+                      logger.warnSync(s"Project '$name': state dir migration failed: ${e.getMessage}")
                   // #913 ② 设备归属标注回填（缺键才写，幂等；失败只 WARN 不阻断——
                   // 手术式原位插键用同一份已解析 Json，零二次读盘）
                   val jsonAfterDev = deviceBackfillValue(pd).fold(json)(eff => backfillDevice(name, p, json, eff))
@@ -389,6 +394,52 @@ project's OWN registration dir, not in this workspace:
     end if
 
   end migrateAgentMd
+
+  /**
+   * 2026-12-17 数据根清理批：项目隐藏目录收敛为唯一 `.stand/`。
+   *
+   * 把 `<ws>/.nebflow/` 下全部条目逐项并入 `<ws>/.stand/`：同名目录递归合并；目标已存在
+   * 同名文件则保留目标、源副本留置并记 WARN（不覆盖、不阻断）；迁移后清空删除
+   * `.nebflow/`。幂等：无旧目录时 no-op。失败只 WARN，不阻断项目加载/启动。
+   */
+  private[project] def migrateLegacyStateDir(ws: os.Path, projectName: String): Unit =
+    val legacy = ws / PathUtil.LegacyProjectStateDirName
+    if os.exists(legacy) && os.isDir(legacy) then migrateLegacyStateDirInto(ws, legacy, projectName)
+
+  private def migrateLegacyStateDirInto(ws: os.Path, legacy: os.Path, projectName: String): Unit =
+    val target = ws / PathUtil.ProjectStateDirName
+    os.makeDir.all(target)
+    var conflicts = 0
+    def moveInto(src: os.Path, dstDir: os.Path): Unit =
+      os.makeDir.all(dstDir)
+      os.list(src).foreach { entry =>
+        val dst = dstDir / entry.last
+        if os.isDir(entry) then
+          if os.exists(dst) && !os.isDir(dst) then
+            conflicts += 1
+            logger.warnSync(
+              s"Project '$projectName': state dir migration conflict at '$dst' (file exists); legacy '$entry' kept"
+            )
+          else
+            os.makeDir.all(dst)
+            moveInto(entry, dst)
+            if os.exists(entry) && os.list(entry).isEmpty then os.remove(entry)
+        else if os.exists(dst) then
+          conflicts += 1
+          logger.warnSync(s"Project '$projectName': state dir migration conflict at '$dst'; legacy '$entry' kept")
+        else os.move(entry, dst)
+      }
+    try
+      moveInto(legacy, target)
+      if os.exists(legacy) && os.list(legacy).isEmpty then os.remove(legacy)
+      if conflicts == 0 then
+        logger.infoSync(s"Project '$projectName': migrated legacy .nebflow/ state dir into .stand/")
+      else
+        logger.warnSync(s"Project '$projectName': .nebflow/ -> .stand/ migration finished with $conflicts conflict(s); legacy dir kept")
+    catch
+      case e: Exception =>
+        logger.warnSync(s"Project '$projectName': .nebflow/ -> .stand/ migration failed: ${e.getMessage}")
+  end migrateLegacyStateDirInto
 
   /**
    * List all projects. 归档与已卸载项目不在列（迁移方案 v2 §6.1 归档 + N2 project-tool
@@ -703,10 +754,11 @@ project's OWN registration dir, not in this workspace:
 
   private def ensureScaffoldSync(ws: os.Path, agentMdTemplate: String): ScaffoldReport =
     os.makeDir.all(ws)
-    val nebflowDir = ws / ".nebflow"
-    val dirExisted = os.exists(nebflowDir)
-    os.makeDir.all(nebflowDir)
-    val standDirs = List(ws / ".stand" / "worktrees", ws / ".stand" / "tmp")
+    try migrateLegacyStateDir(ws, ws.last)
+    catch case _: Exception => ()
+    val stateDir = ws / PathUtil.ProjectStateDirName
+    val dirExisted = os.exists(stateDir)
+    val standDirs = List(stateDir / "worktrees", stateDir / "tmp")
     standDirs.foreach(os.makeDir.all(_))
     val agentsMd = ws / "AGENTS.md"
     val agentsExisted = os.exists(agentsMd)
@@ -715,11 +767,11 @@ project's OWN registration dir, not in this workspace:
     ScaffoldReport(
       List(
         ScaffoldItem(
-          ".nebflow/",
+          ".stand/",
           created = !dirExisted,
           detail =
             if dirExisted then "already present"
-            else "empty dir only (flow-map.json is written on mount)"
+            else "state dir only (flow-map.json is written on mount)"
         ),
         ScaffoldItem(
           "AGENTS.md",
@@ -727,10 +779,19 @@ project's OWN registration dir, not in this workspace:
           detail = if agentsExisted then "existing content kept" else ""
         ),
         writeNebflowGitignore(ws)
-      )
+      ) ++ provisionNebflowTools(ws)
     )
 
   end ensureScaffoldSync
+
+  /**
+   * `.nebflow/tools/` 卫生脚本装配（nebflow-tools-autoprovision 批，作者 2026-12-14
+   * 11:27 裁定「引擎自动装配」）：创建/挂载路径的装配入口 ① —— 与上方脚手架同一
+   * 「缺件即补、既有永不覆盖」形态，幂等四态见 [[NebflowToolsProvision]] 对象头。
+   * 逐件读数原样并进脚手架报告；装配整体 fail-soft（单点内已兜，此处不再包一层）。
+   */
+  private def provisionNebflowTools(ws: os.Path): List[ScaffoldItem] =
+    NebflowToolsProvision.provisionSync(ws).items
 
   /**
    * R6：workspace 根 .gitignore 防项目 repo 污染（`.nebflow/` 不落 repo）。
@@ -742,7 +803,7 @@ project's OWN registration dir, not in this workspace:
     if os.exists(gi) then
       val content = os.read(gi)
       val lines = content.linesIterator.map(_.trim).toSet
-      val missing = List(".nebflow/", ".stand/worktrees/", ".stand/tmp/").filterNot { entry =>
+      val missing = List(".stand/", ".stand/worktrees/", ".stand/tmp/").filterNot { entry =>
         lines.contains(entry) || lines.contains(entry.stripSuffix("/")) ||
         (entry.startsWith(".stand/") && (lines.contains(".stand/") || lines.contains(".stand")))
       }
@@ -752,7 +813,7 @@ project's OWN registration dir, not in this workspace:
         ScaffoldItem(".gitignore", created = true, detail = "appended to the existing file")
       else ScaffoldItem(".gitignore", created = false, detail = "already lists workspace directories")
     else
-      os.write.over(gi, ".nebflow/\n.stand/worktrees/\n.stand/tmp/\n")
+      os.write.over(gi, ".stand/\n.stand/worktrees/\n.stand/tmp/\n")
       ScaffoldItem(".gitignore", created = true, detail = "")
 
   end writeNebflowGitignore

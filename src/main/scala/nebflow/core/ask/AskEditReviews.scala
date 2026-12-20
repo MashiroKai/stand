@@ -92,7 +92,7 @@ object AskEditReviews:
   /** 相邻 delta 间未变行 ≤ 此值并入同一可审块（与 unified diff context=2 直觉一致）。 */
   val HunkMergeGap: Int = 2
 
-  private val logger = NebflowLogger.forName("nebflow.ask.edits")
+  private val logger = NebflowLogger.forName("stand.ask.edits")
 
   /** Device-aware remote Ask read/write delegate; installed by gateway with browse authorization. */
   trait RemoteBindingIo:
@@ -192,27 +192,6 @@ object AskEditReviews:
       java.nio.file.StandardCopyOption.REPLACE_EXISTING,
       java.nio.file.StandardCopyOption.ATOMIC_MOVE
     )
-
-  private def writeBinding(
-    binding: AskBinding,
-    path: String,
-    content: String,
-    lineSep: String
-  ): IO[Either[String, Unit]] =
-    binding.device match
-      case Some(device) =>
-        remoteBindingIo match
-          case Some(remote) => remote.write(device, path, content)
-          case None => IO.pure(Left("remote Ask write is unavailable; source was not changed"))
-      case None =>
-        IO.blocking {
-          try
-            writeAtomic(Path.of(path), content, lineSep)
-            Right(())
-          catch
-            case NonFatal(e) =>
-              Left(s"could not write $path (${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)})")
-        }
 
   /**
    * 可审块表：difflib deltas → 相邻未变行 ≤ HunkMergeGap 并块。**确定性单源**

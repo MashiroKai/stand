@@ -224,7 +224,8 @@ async function seed(page) {
 }
 
 async function openDesktopTasks(page) {
-  await page.evaluate(() => document.getElementById('bg-indicator').click());
+  // 合并面板单一化批（2026-12-12）：后台任务键退役，入口 = 后台智能体键。
+  await page.evaluate(() => document.getElementById('bgagent-indicator').click());
   await page.waitForSelector('.bg-section-tasks .bg-task-row', { timeout: 8000 });
   await page.waitForTimeout(250);
 }

@@ -233,6 +233,7 @@ async function runScenario({ browser, width, height, theme, mobile }) {
     apiStubs: {
       '/api/canvas-writer': { body: { role: 'writer', epoch: 1 } },
       '/api/canvas-tabs': { body: { v: 2, tabs: [] } },
+      '/api/console-origin': { body: { local: true } },
       '/api/nf-ticket': { body: { tickets: { 'D:/docs/sample.docx': 't-docx', 'D:/docs/budget.xlsx': 't-xlsx', 'D:/docs/deck.pptx': 't-pptx' } } }
     }
   });

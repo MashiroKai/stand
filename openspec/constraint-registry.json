@@ -5270,7 +5270,7 @@
       "testSelectors": [
         {
           "path": "src/test/scala/nebflow/core/ModelRolesSpec.scala",
-          "name": "small LLM slot is settable and resolves its own chain before main"
+          "name": "small LLM slot is settable and resolves its own chain before the Bot default slot"
         }
       ],
       "verificationMode": "automated",
@@ -5289,7 +5289,7 @@
       "testSelectors": [
         {
           "path": "src/test/scala/nebflow/core/ModelRolesSpec.scala",
-          "name": "small LLM slot is settable and resolves its own chain before main"
+          "name": "small LLM slot is settable and resolves its own chain before the Bot default slot"
         },
         {
           "path": "src/test/scala/nebflow/core/ModelRolesSpec.scala",

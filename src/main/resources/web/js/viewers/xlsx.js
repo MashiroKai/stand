@@ -1,8 +1,7 @@
+import { setHtmlTree } from '../dom.js';
 // xlsx.js — Excel (.xlsx) Stand 原生表格网格 + 公式/筛选条 + 双击原地编辑 + OOXML 轻量写回
-import { reMint } from '../nfTicket.js';
 import { escapeHtml } from '../utils.js';
-import { nfViewerSource } from '../nfFileCache.js';
-import { createOfficeShell, OFFICE_FAB_ICONS } from './officeShell.js';
+import { createOfficeShell, OFFICE_FAB_ICONS, readOfficeBlob } from './officeShell.js';
 
 function ensureXlsxLoaded() {
   if (window.XLSX) return Promise.resolve();
@@ -28,13 +27,9 @@ function colLetters(c) {
 
 export async function viewXlsx(pane, ctx) {
   const { absPath, fileName, objectUrl, readOnly } = ctx;
-  pane.innerHTML = '<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading">加载 Excel 表格中…</div>';
+  setHtmlTree(pane, '<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading">加载 Excel 表格中…</div>');
 
-  let { blob } = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
-  if (absPath && !objectUrl && blob.size === 0) {
-    await reMint(absPath);
-    ({ blob } = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false }));
-  }
+  const blob = await readOfficeBlob(pane, { absPath, objectUrl });
   const buf = await blob.arrayBuffer();
   await ensureXlsxLoaded();
 
@@ -79,13 +74,13 @@ export async function viewXlsx(pane, ctx) {
 
   const toolbar = document.createElement('div');
   toolbar.className = 'excel-toolbar nf-glass';
-  toolbar.innerHTML = `
+  setHtmlTree(toolbar, `
     <div class="excel-formula-wrap">
       <span class="excel-cell-ref">A1</span>
       <input class="excel-formula-input" type="text" aria-label="单元格内容" ${canEdit ? '' : 'readonly'} />
     </div>
     <div class="ui-seg-bar" role="tablist" aria-label="表格筛选"></div>
-  `;
+  `);
   const segBar = toolbar.querySelector('.ui-seg-bar');
   [
     { mode: 'all', label: '全部', selected: true },
@@ -171,7 +166,7 @@ export async function viewXlsx(pane, ctx) {
     });
 
     html += '</tbody>';
-    table.innerHTML = html;
+    setHtmlTree(table, html);
 
     if (sheet.rows[selected.r] && sheet.rows[selected.r][selected.c] !== undefined) {
       cellRefEl.textContent = `${colLetters(selected.c)}${selected.r + 1}`;
@@ -194,7 +189,7 @@ export async function viewXlsx(pane, ctx) {
       }
     });
 
-    sheetsBar.innerHTML = '';
+    setHtmlTree(sheetsBar, '');
     sheets.forEach((s, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -218,7 +213,7 @@ export async function viewXlsx(pane, ctx) {
     const input = document.createElement('input');
     input.className = 'excel-cell-editor';
     input.value = orig;
-    td.innerHTML = '';
+    setHtmlTree(td, '');
     td.appendChild(input);
     input.focus();
     input.select();

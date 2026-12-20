@@ -3,7 +3,7 @@ package nebflow.core
 import cats.effect.IO
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.actor.RootAgentIdentity
+import nebflow.actor.MainBotIdentity
 import nebflow.shared.{MemoryStore, NebflowLogger, PathUtil}
 
 /**
@@ -19,7 +19,7 @@ import nebflow.shared.{MemoryStore, NebflowLogger, PathUtil}
  */
 object BotMainUnifyMigration:
 
-  private val log = NebflowLogger.forName("nebflow.core.BotMainUnifyMigration")
+  private val log = NebflowLogger.forName("stand.core.BotMainUnifyMigration")
   val DefaultBotId = "bot-default"
   val MarkerFileName = ".unify-migrated-v1.json"
 
@@ -28,7 +28,7 @@ object BotMainUnifyMigration:
     case Migrated(bot: BotRecord, soulCopied: Boolean, avatarCopied: Boolean, projectCount: Int)
 
   private def readLegacyDisplayName(dataRoot: os.Path): Option[String] =
-    val agentJson = dataRoot / "agents" / RootAgentIdentity.Name / "agent.json"
+    val agentJson = dataRoot / "agents" / MainBotIdentity.Name / "agent.json"
     if !os.isFile(agentJson) then None
     else
       scala.util
@@ -47,7 +47,7 @@ object BotMainUnifyMigration:
     if os.isFile(targetSoul) && os.stat(targetSoul).size > 0 then false
     else
       val rootSoul = dataRoot / "Soul.md"
-      val legacySoul = dataRoot / "agents" / RootAgentIdentity.Name / "memory.md"
+      val legacySoul = dataRoot / "agents" / MainBotIdentity.Name / "memory.md"
       val sourceOpt =
         if os.isFile(rootSoul) && os.read(rootSoul).trim.nonEmpty then Some(rootSoul)
         else if os.isFile(legacySoul) && os.read(legacySoul).trim.nonEmpty then Some(legacySoul)
@@ -62,7 +62,7 @@ object BotMainUnifyMigration:
   private def copyAvatarIfNeeded(dataRoot: os.Path, targetAvatar: os.Path): Boolean =
     if os.isFile(targetAvatar) && os.stat(targetAvatar).size > 0 then true
     else
-      val legacyAvatar = dataRoot / "agents" / RootAgentIdentity.Name / "avatar"
+      val legacyAvatar = dataRoot / "agents" / MainBotIdentity.Name / "avatar"
       if os.isFile(legacyAvatar) && os.stat(legacyAvatar).size > 0 then
         os.makeDir.all(targetAvatar / os.up)
         os.write.over(targetAvatar, os.read.bytes(legacyAvatar), createFolders = true)
@@ -93,7 +93,7 @@ object BotMainUnifyMigration:
                 .getOrCreateSession(
                   freshSid,
                   defaultName,
-                  agentName = Some(RootAgentIdentity.Name),
+                  agentName = Some(MainBotIdentity.Name),
                   sessionKind = Some("bot")
                 )
                 .map(_._1.id)

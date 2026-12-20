@@ -34,7 +34,9 @@ import {
   loadFavorites, openFavorite, onFavoritesChange, syncFavoritesFromEngine, checkFavoriteStatus, removeFavoriteFromPage, FAV_STAR_PATH,
 } from './canvasFavorites.js';
 import { favKind, presentTabs, filterFavorites, extOf, displayPath } from './canvasFavoritesCore.js';
+import { contentAddressedUrl } from './nfTicket.js';
 import { buildFieldShell } from './socialSearchCore.js';
+import { setSearchValue } from './searchFieldGuard.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 
@@ -92,24 +94,56 @@ function formatDate(ms) {
     : { year: 'numeric', month: 'numeric', day: 'numeric' });
 }
 
-/** 右侧缩略图 / 类型角标。图片 = 真缩略图（nfTicket URL，浏览器按需拉取）；PDF = 红色文件角标；其它 = 扩展名角标。
+/** 缩略图目标宽：CSS 盒宽 32px（`--ds-space-8`）× 3x DPR = 96，取 160 留余量。
+ *  服务端 `/api/nf-obj/<cid>/<name>?w=160` 是 (cid,w) 派生的 immutable 资源。 */
+const THUMB_WIDTH = 160;
+/** 可作 `<img>` 缩略图的扩展名（视频/HEIC 等不入：`<img>` 解不了码，旧形态会为
+ *  一个 32px 角位整段拉回视频字节 ⇒ 改为扩展名角标，零请求）。 */
+const THUMB_IMG_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'avif', 'ico']);
+/** 路径 → 缩略 URL 记忆（同资源重复拉取专项 2026-12-16）。
+ *  修前：每次重绘（搜索框逐键重排、收藏变化）重建 `<img>` 且 src = 票据 URL
+ *  （`/api/nf-file`，`private, no-cache`）⇒ 每条每绘一发网络请求 + 拉整张原图。
+ *  修后：内容寻址缩略 URL（同 URL 浏览器 immutable 缓存命中）+ 本表记忆 ⇒
+ *  重绘/再次打开零追加请求；票据回落 URL（无 cid，会过期）不长期记忆。 */
+/** @type {Map<string, Promise<string>>} */
+const thumbUrlMemo = new Map();
+/** @param {string} path @returns {Promise<string>} */
+async function thumbUrlFor(path) {
+  const memo = thumbUrlMemo.get(path);
+  if (memo) return memo;
+  const pending = contentAddressedUrl(path, THUMB_WIDTH);
+  thumbUrlMemo.set(path, pending);
+  try {
+    const url = await pending;
+    if (/[?&]ticket=/.test(url)) { thumbUrlMemo.delete(path); return url; }
+    return url;
+  } catch (e) {
+    thumbUrlMemo.delete(path);
+    throw e;
+  }
+}
+
+/** 右侧缩略图 / 类型角标。图片 = 内容寻址缩略图（immutable 浏览器缓存）；PDF = 红色文件角标；其它 = 扩展名角标。
  *  @param {import('./canvasFavoritesCore.js').FavoriteEntry} entry */
 async function buildThumb(entry) {
   const kind = favKind(entry.path);
   const el = document.createElement('div');
   el.className = `cfp-thumb cfp-thumb-${kind}`;
-  if (kind === 'media') {
+  const ext = extOf(entry.path);
+  if (kind === 'media' && THUMB_IMG_EXT.has(ext)) {
     try {
-      const { ticketUrl } = await import('./nfTicket.js');
-      const url = await ticketUrl(entry.path);
+      const url = await thumbUrlFor(entry.path);
       const img = document.createElement('img');
       img.alt = '';
       img.loading = 'lazy';
+      img.decoding = 'async';
       img.src = url;
       el.appendChild(img);
     } catch (_) {
-      el.textContent = extOf(entry.path).toUpperCase();
+      el.textContent = ext.toUpperCase();
     }
+  } else if (kind === 'media') {
+    el.textContent = (ext || 'MEDIA').toUpperCase().slice(0, 4);
   } else if (kind === 'pdf') {
     const badge = document.createElement('span');
     badge.className = 'cfp-pdf-badge';
@@ -168,8 +202,8 @@ function buildPage(onClose, onOpened, opts = {}) {
   search.className = 'cfp-search cfp-search-row';
   search.id = SEARCH_ROW_ID;
   const input = document.createElement('input');
-  input.type = 'text';
-  input.autocomplete = 'off';
+  // type/autocomplete 归 buildFieldShell 的防自动填充加固（js/searchFieldGuard.js，
+  // 2026-12-12 autofill 批）：收藏页搜索框与消息面板/联系人同族同判据。
   input.className = 'cfp-search-input';
   const { shell } = buildFieldShell(input, { placeholder: t('canvas.favPage.search') });
   shell.classList.add('cfp-search-field');
@@ -211,9 +245,9 @@ function buildPage(onClose, onOpened, opts = {}) {
       return;
     }
     if (state.query) {
-      input.value = '';
-      state.query = '';
-      paintList();
+      // 清查询走 setSearchValue（守卫放行的那条 input 腿）：state.query 与列表
+      // 由本文件 input 监听收口，此处不再手工各写一遍（旧实现三行里两行是重复驱动）。
+      setSearchValue(input, '');
     }
     input.blur();
   }

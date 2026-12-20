@@ -25,13 +25,17 @@ import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk
  * 「不认识的地址」错误（`unresolvableError`），无专门错误码。
  *
  * 保留并仍钉住的面：
- *   1. Nebula 的分层地址：`node:<id|name>` 零挂载作用域 ⇒ CHAIN_NODE_NOT_FOUND；
- *      自身地址 ⇒ 显式报错；认不出的裸名 ⇒ 显式报错（禁静默兜底）。
+ *   1. Nebula 的分层地址：`node:<id|name>` 随 #5195 节点引擎退役 ⇒ 显式 node-engine-retired
+ *      拒绝（指路存活地址 delegate:<id> / Nebula）；自身地址 ⇒ 显式报错；认不出的裸名 ⇒
+ *      显式报错（禁静默兜底）。
  *   2. `project:<name>` 拆除面：任何调用者显式 MAIL_PROJECT_TRIGGER_UNSUPPORTED。
  */
 class MailToolRootSenderSpec extends FunSuite:
+  private val originalRoot: os.Path = PathUtil.dataRoot
   private val tempRoot: os.Path = os.pwd / "target" / "test-mail-root-sender"
   PathUtil.setDataRoot(tempRoot)
+
+  override def afterAll(): Unit = PathUtil.setDataRoot(originalRoot)
 
   override def beforeEach(context: BeforeEach): Unit =
     if os.exists(tempRoot) then os.remove.all(tempRoot)
@@ -52,7 +56,7 @@ class MailToolRootSenderSpec extends FunSuite:
       actorSystem = Some(system)
     )
 
-  test("R2: Nebula sender + node:<id|name> ⇒ N1 刀3 授权面扩：零挂载作用域 = 显式 CHAIN_NODE_NOT_FOUND（不猜不静默、指路 NodeList）"):
+  test("R2: Nebula sender + node:<id|name> ⇒ #5195 节点引擎退役：显式 node-engine-retired 拒绝（不猜不静默、指路 delegate:<id> / Nebula）"):
     val system = ActorSystem(s"mail-r2-neb-${java.util.UUID.randomUUID().toString.take(6)}")
     try
       val res = MailTool
@@ -63,13 +67,12 @@ class MailToolRootSenderSpec extends FunSuite:
         .unsafeRunSync()
       res match
         case Left(err) =>
-          // N1 刀3（S6=C · v3 §7.2 ①授权面扩）：root 的 node: 腿从「越界」升格为
-          // 「跨已挂载 delegate 作用域解析」——旧 R2 钉（Nebula 无 node 面 ⇒
-          // outside-your-address-face）被设计取代。零挂载作用域 = 显式
-          // CHAIN_NODE_NOT_FOUND（不猜不静默），文案指路属主 delegate 的 NodeList。
-          assert(err.message.contains("CHAIN_NODE_NOT_FOUND"), s"须显式未找到：${err.message}")
-          assert(err.message.contains("NodeList"), s"文案须指路 NodeList：${err.message}")
-        case Right(v) => fail(s"零挂载作用域必须显式报错，got: $v")
+          // #5195（4b429a8a9 / c473725e2）：node 引擎 / Flow Map / 分发器整面退役，
+          // Mail 的 node: 腿随之退役 ⇒ 显式拒绝（不猜不静默），文案指路存活地址。
+          assert(err.message.contains("chain nodes are retired"), s"须显式拒绝（节点引擎退役）：${err.message}")
+          assert(err.message.contains("delegate:<id>"), s"文案须指路 delegate:<id>：${err.message}")
+          assert(err.message.contains("Nebula"), s"文案须指路 Nebula：${err.message}")
+        case Right(v) => fail(s"node: 地址必须显式报错，got: $v")
     finally system.stopAll.unsafeRunSync()
 
     end try
@@ -334,8 +337,11 @@ class MailToolRootSenderSpec extends FunSuite:
         .unsafeRunSync()
       assert(rNudge.isRight, s"Source session nudge to botSessionId must succeed, got: $rNudge")
 
-      // Verify messages actually arrived at target actor mailboxes
-      Thread.sleep(100)
+      // Verify messages actually arrived at target actor mailboxes（有界等待邮箱出现预期条数）
+      val arrived = nebflow.testsupport.TestWait.until(10_000L, 10L) {
+        replyInbox.get.unsafeRunSync().size >= 2 && botInbox.get.unsafeRunSync().size >= 1
+      }
+      assert(arrived, "mail 消息未在截止时间内到达目标 actor 邮箱")
       val replyMsgs = replyInbox.get.unsafeRunSync().collect { case m: AgentCommand.ImmediateInput => m.text }
       val botMsgs = botInbox.get.unsafeRunSync().collect { case m: AgentCommand.ImmediateInput => m.text }
       assertEquals(replyMsgs, List("已收到转交任务，第一步开始核查。", "自定义 Bot 里程碑汇报。"))

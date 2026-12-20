@@ -62,8 +62,11 @@ export const FAMILY = {
       'width', 'backdrop-filter', '-webkit-backdrop-filter'],
   },
   attach: {
+    // 统一批 2026-12-14：容器名收敛为单一 `.pop-group`（旧 `.fm-att-list` 变体别名
+    // 随行词表退役）——成员表随之单成员化；identityProps 判据对单成员族恒绿，
+    // 「共享几何必须命名两侧面」的分叉检查保留给将来可能新增的第二容器名。
     label: '附件区',
-    members: ['.pop-group', '.fm-att-list'],
+    members: ['.pop-group'],
     identityProps: ['display', 'flex-direction', 'align-items', 'min-width'],
     variantProps: ['align-items', 'max-width', 'gap', 'margin-top'],
   },
@@ -140,7 +143,16 @@ export const FAMILY = {
       // 该文件的 `#input:active, .fm-input-bar .fm-input:active` 变体（press tint /
       // press radius 两个 --nf-field-* 令牌），`#input` 基座几何不动 ⇒ 属合法上下文
       // 变体，只登记不改判据、不改任何 CSS。
-      'background-color', 'border-radius', '-webkit-tap-highlight-color'],
+      'background-color', 'border-radius', '-webkit-tap-highlight-color',
+      // `-webkit-user-select` / `user-select` / `-webkit-touch-callout` 为具名登记
+      // （2026-12-15 iOS 非聚焦输入框内滚批，源支 fix/ios-composer-inner-scroll-20261214
+      // 7f91421aa，作者线索逐字：「在输入框上下滑动看内容还是滑动不了……点文字先来触感
+      // 反馈，而不是滚动文字」）⇒ iOS 文本交互把非聚焦 textarea 的触摸起手认领为选词/
+      // 光标拖动。落点唯一 = css/input.css 的 `#input:not(:focus), .fm-input:not(:focus)`
+      // （@media (hover:none) and (pointer:coarse)）：非聚焦态关选词/长按菜单，让触摸
+      // 回落给 textarea 自身滚动层，`:focus` 命中即自动恢复；`#input` 基座几何
+      // （identityProps）不动 ⇒ 属合法上下文变体，只登记不改判据、不改任何 CSS。
+      '-webkit-user-select', 'user-select', '-webkit-touch-callout'],
   },
 };
 

@@ -1,0 +1,269 @@
+{
+ "version": 1,
+ "change": "graceful-restart-resume",
+ "mappings": [
+  {
+   "requirement": "GRR-REQ-001",
+   "scenario": "GRR-SCN-001",
+   "implementation": [
+    "src/main/scala/nebflow/core/hotrestart/GracefulRestart.scala",
+    "src/main/scala/nebflow/core/hotrestart/HotRestart.scala",
+    "src/main/scala/nebflow/gateway/WsSystemHandlers.scala",
+    "src/main/scala/nebflow/gateway/NeblinkRoutes.scala",
+    "src/main/scala/nebflow/neblink/relay/NeblinkRelayTunnel.scala",
+    "src/main/scala/nebflow/core/hotupdate/UpdateTypes.scala",
+    "src/main/scala/nebflow/core/hotupdate/UpdateOrchestrator.scala",
+    "src/main/scala/nebflow/cli/RestartCommand.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/GracefulRestartEntrySpec.scala",
+     "name": "GRR-1 六个调用方改道同一门：mode 由 Intent 派生，任何调用方不得自带 WaitIdle 时长"
+    }
+   ]
+  },
+  {
+   "requirement": "GRR-REQ-001",
+   "scenario": "GRR-SCN-002",
+   "implementation": [
+    "src/main/scala/nebflow/core/hotrestart/GracefulRestart.scala",
+    "src/main/scala/nebflow/core/hotrestart/HotRestart.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/GracefulRestartEntrySpec.scala",
+     "name": "GRR-2 在途重启合并返回同一 restartId 并接上同一 outcome 信号"
+    }
+   ]
+  },
+  {
+   "requirement": "GRR-REQ-002",
+   "scenario": "GRR-SCN-003",
+   "implementation": [
+    "src/main/scala/nebflow/core/hotrestart/HotRestart.scala",
+    "src/main/scala/nebflow/agent/AgentProcessing.scala",
+    "src/main/scala/nebflow/core/ResumeHandoff.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/RestartParkWindowSpec.scala",
+     "name": "GRR-4 边界让出后 inFlightPlan 判为干净即计 parked"
+    }
+   ],
+   "manual": {
+    "reason": "boot 侧收尾仍需活体读数：parked 会话重启后由哪条腿续跑属实现批 B3（见交付说明的缺口清单）。",
+    "steps": "在隔离实例上触发一次重启，会话停在工具批边界；核对日志 park window closed 行与 restartResult 的 parked 数组。",
+    "expected": "该会话 id 出现在 parked；其转录末条是已配对的 tool_result，未配对 tool_use 计数为 0。"
+   }
+  },
+  {
+   "requirement": "GRR-REQ-002",
+   "scenario": "GRR-SCN-004",
+   "implementation": [
+    {"path": "src/main/scala/nebflow/core/project/ProjectCrashRecovery.scala", "deleted": true}
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/RestartParkWindowSpec.scala",
+     "name": "GRR-flownode 节点不在 park 名单内、重启后由 boot sweep 按 interrupted 认领"
+    }
+   ],
+   "manual": {
+    "reason": "flow 节点域已随 #5195 Step4（4b429a8a9）整域退役：ProjectCrashRecovery.scala 已删除，flow 节点 park/认领面不复存在，运行时无可观察行为；实现引用按 deleted:true 如实记账。",
+    "steps": "确认 4b429a8a9 删除了 src/main/scala/nebflow/core/project/ProjectCrashRecovery.scala，且仓内不再有 flow 节点重启认领的实现与调用点。",
+    "expected": "该路径在树中不存在；flow 节点重启认领行为无遗留可验证面。"
+   }
+  },
+  {
+   "requirement": "GRR-REQ-003",
+   "scenario": "GRR-SCN-005",
+   "implementation": [
+    "src/main/scala/nebflow/core/hotrestart/HotRestart.scala",
+    "src/main/scala/nebflow/core/ResumeHandoff.scala",
+    "src/main/scala/nebflow/agent/SubagentCrashRecovery.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/agent/ResumeCoverageSpec.scala",
+     "name": "GRR-8d 未知工具结局的悬挂尾部不自动续跑，boot 按 recovered-after-crash 如实收尾落盘（未配对 == 0）"
+    }
+   ],
+   "manual": {
+    "reason": "真 jar 形态活体：脚本 scripts/e2e-hotrestart-b3.mjs（两个会话：A 工具边界让出=parked / B 长工具调用里=unparked）。",
+    "steps": "从本分支打 assembly jar、隔离 --home、端口 47911/47912、stub 模型；B 用混合批（AskHost + Bash sleep 45）在盘上留悬挂尾；触发热重启。",
+    "expected": "receipt.unparked 含 B；新实例 boot 后 B 的悬挂 tool_use 配 recovered-after-crash 错误 result（未配对计数 0），不自动续跑。"
+   }
+  },
+  {
+   "requirement": "GRR-REQ-003",
+   "scenario": "GRR-SCN-006",
+   "implementation": [
+    "src/main/scala/nebflow/core/hotrestart/HotRestart.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/RestartParkWindowSpec.scala",
+     "name": "GRR-6 到期路径不复位准入、不产生 HandoverFailure"
+    }
+   ],
+   "manual": {
+    "reason": "中止腿的「已 park 会话被放回去继续」由 GRR-6b 覆盖；真机 C1/C2 中止仍需一次活体压测（未在本批执行）。",
+    "steps": "在隔离实例上注入 spawn 失败触发中止；核对日志与 restartStatus failed 帧。",
+    "expected": "准入恢复、会话从盘上边界继续；无 HandoverFailure 之外的失败形字段。"
+   }
+  },
+  {
+   "requirement": "GRR-REQ-004",
+   "scenario": "GRR-SCN-007",
+   "implementation": [
+    "src/main/scala/nebflow/agent/RootSessionRevival.scala",
+    "src/main/scala/nebflow/core/ResumeHandoff.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/agent/ResumeCoverageSpec.scala",
+     "name": "GRR-7 root 续跑注入 = 回放 tool_result + 恰好一行重启事实（含原因与时间）"
+    }
+   ],
+   "manual": {
+    "reason": "真 jar 形态活体读数由 scripts/e2e-hotrestart-b3.mjs 给出（A 被自动接回：下一轮模型请求带 park-probe-done 工具结果、恰一行 Δ 重启事实、一行断点读数）。",
+    "steps": "隔离实例上让 A 在工具批边界让出（parked）后热重启到新实例（jar 形态），读 stub 请求账本与盘上转录。",
+    "expected": "新实例 bind；A 的续跑轮带工具结果 + 恰一行重启事实（cause: engine-restart + ISO 时刻）+ 断点读数；既有 RootSessionRevival R1-R7 全绿。"
+   }
+  },
+  {
+   "requirement": "GRR-REQ-004",
+   "scenario": "GRR-SCN-008",
+   "implementation": [
+    "src/main/scala/nebflow/agent/RevivalCheckpoint.scala",
+    "src/main/scala/nebflow/agent/RootSessionRevival.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/agent/ResumeCoverageSpec.scala",
+     "name": "GRR-8 全形态续跑后未配对 tool_use 计数为 0 且断点读数进上下文"
+    }
+   ],
+   "manual": {
+    "reason": "形态覆盖 root / bot / ask（同一扫描/资格闸/断点台账单点）；阻塞 Subagent 的自动复活未实现（见 design §13 B3 偏离 9），活体读数见 scripts/e2e-hotrestart-b3.mjs。",
+    "steps": "跑 ResumeCoverageSpec 的 GRR-8 / GRR-8b（parked 边界尾仅后继 boot）/ GRR-8c（ask）/ GRR-8d（recovered-after-crash 收尾）；活体脚本断言 boot 后全会话未配对 tool_use == 0。",
+    "expected": "root/bot/ask 续跑后未配对 == 0；断点读数（cursor / completedTurns / completedToolRounds）进上下文且与盘上台账一致；台账计数单调。"
+   }
+  },
+  {
+   "requirement": "GRR-REQ-005",
+   "scenario": "GRR-SCN-009",
+   "implementation": [
+    "src/main/scala/nebflow/core/hotrestart/HotRestart.scala",
+    "src/main/scala/nebflow/core/tools/BgTaskRegistry.scala",
+    "src/main/scala/nebflow/core/RestartNotice.scala",
+    "src/main/scala/nebflow/core/ResumeHandoff.scala",
+    "src/main/scala/nebflow/agent/RootSessionRevival.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/BgDispositionAcrossRestartSpec.scala",
+     "name": "GRR-11 waiting bg task in flight: restart-now accepted (F5 removed) and tasks written to bg-tasks-inflight.json"
+    },
+    {
+     "path": "src/test/scala/nebflow/agent/ResumeCoverageSpec.scala",
+     "name": "GRR-8g bg task terminated by restart is announced as a terminal fact on the resumed session's context"
+    }
+   ],
+   "manual": {
+    "reason": "B4 已落地（提交 fc74f7d9a）：F5 硬拦删除、切换前 bg-tasks-inflight.json 记账与续跑会话的「该任务因重启终止」终态注记已由定向用例钉住；活体场景见 scripts/e2e-hotrestart-b4.mjs。",
+    "steps": "运行 BgDispositionAcrossRestartSpec 的 GRR-11（等待型 bg 任务在跑时 RestartNow 被受理、快照写入 jobId）与 ResumeCoverageSpec 的 GRR-8g（续跑上下文带「该任务因重启终止」行）；活体脚本跑同场景。",
+    "expected": "请求被受理（无 busy/draining 拒绝）；快照文件含该 jobId（含 remote 条目 deviceName/outputPath）；续跑会话上下文列出「该任务因重启终止」。"
+   }
+  },
+  {
+   "requirement": "GRR-REQ-005",
+   "scenario": "GRR-SCN-010",
+   "implementation": [
+    "src/main/scala/nebflow/core/tools/BgTaskRegistry.scala",
+    "src/main/scala/nebflow/core/tools/RemoteExecutor.scala",
+    "src/main/scala/nebflow/neblink/misc/BgStatusAction.scala",
+    "src/main/scala/nebflow/gateway/NeblinkRoutes.scala",
+    "src/main/scala/nebflow/neblink/relay/NeblinkRelayTunnel.scala",
+    "src/main/scala/nebflow/gateway/GatewayMain.scala",
+    "src/main/scala/nebflow/core/RestartNotice.scala",
+    "src/main/resources/web/js/bgRowStatus.js",
+    "src/main/resources/web/js/main.js"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/BgDispositionAcrossRestartSpec.scala",
+     "name": "GRR-12 remote bg task reattaches output leg by jobId+deviceName; peer-ended task marked broken; local rows interrupted-by-restart"
+    },
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/BgDispositionAcrossRestartSpec.scala",
+     "name": "GRR-12b BgStatus action is read-only: reports alive=false for unknown job, never cancels, rejects empty jobId"
+    },
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/BgDispositionAcrossRestartSpec.scala",
+     "name": "GRR-12c remote reattach keeps polling while peer is alive, then collects full output and settles completed"
+    },
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/BgDispositionAcrossRestartSpec.scala",
+     "name": "GRR-12d remote reattach when the peer ends mid-way still settles terminal with output"
+    },
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/BgDispositionAcrossRestartSpec.scala",
+     "name": "GRR-12e reattached remote row is NOT reaped by Liveness/Reaper before its first probe completes"
+    },
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/BgDispositionAcrossRestartSpec.scala",
+     "name": "GRR-12f boot wiring runs bg disposition after RemoteExecutor.initialize and before root resume / restart notice"
+    }
+   ],
+   "manual": {
+    "reason": "B4 已落地（提交 fc74f7d9a / c44690b67）；B4 收尾（提交 60c3d117a）补齐远端重挂等待/轮询腿：boot 处置腿按 jobId+deviceName 调只读 BgStatus 探活——alive 经 RemoteExecutor.reattachRemoteBackground 重挂等待腿（复用远端任务终态腿，轮询到对端结束收全输出落终态+通知，重挂保护使探活窗口内不被 Liveness/Reaper 回收），peer-ended 标 broken、不可达/无应答保守标 interrupted-by-restart；boot 处置腿移到 RemoteExecutor.initialize 之后（见 design §13 B4 偏离 3/9）。",
+    "steps": "运行 BgDispositionAcrossRestartSpec 的 GRR-12/12b/12c/12d/12e/12f；活体远端重挂未跑（对端生产设备不部署新 jar；见 design §13 B4 偏离 9）。",
+    "expected": "对端仍在跑：重挂等待腿跟到结束、终态 completed + 输出完整 + 通知；重挂→对端中途结束：终态+输出；重挂行在首次探活完成前 Liveness=Alive 且 Reaper 不回收；对端已结束（探活 alive=false）：终态展示行 status=broken；本地/不可达：interrupted-by-restart；BgStatus 永不取消对端任务。"
+   }
+  },
+  {
+   "requirement": "GRR-REQ-006",
+   "scenario": "GRR-SCN-011",
+   "implementation": [
+    "src/main/scala/nebflow/core/hotrestart/HotRestart.scala",
+    "src/main/scala/nebflow/core/hotrestart/GracefulRestart.scala",
+    "src/main/scala/nebflow/gateway/WsSystemHandlers.scala",
+    "src/main/scala/nebflow/cli/RestartCommand.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/GracefulRestartEntrySpec.scala",
+     "name": "GRR-13 三端文案零命中 wait for running work / up to 5 minutes / up to 300 seconds"
+    }
+   ]
+  },
+  {
+   "requirement": "GRR-REQ-006",
+   "scenario": "GRR-SCN-012",
+   "implementation": [
+    "src/main/scala/nebflow/agent/RestartRecoveryNotice.scala",
+    "src/main/scala/nebflow/agent/RootSessionRevival.scala",
+    "src/main/scala/nebflow/core/RestartNotice.scala",
+    "src/main/scala/nebflow/core/ResumeHandoff.scala",
+    "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
+    "src/main/scala/nebflow/gateway/GatewayMain.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/BgDispositionAcrossRestartSpec.scala",
+     "name": "GRR-14 one notice per owner root session, carrying cause, time, resumed count and truncated count"
+    },
+    {
+     "path": "src/test/scala/nebflow/agent/ResumeCoverageSpec.scala",
+     "name": "GRR-8f parked list crosses the restart: parked resumes clean; unparked boundary resume carries the truncation line"
+    }
+   ],
+   "manual": {
+    "reason": "B4 已落地（提交 fc74f7d9a）：通报新增「接回数 / 截断数 / 留人工 bot 会话」读数（boot 全局口径）；parked/unparked 名单经 shutdown-marker.json 跨进程传递，不在 parked 名单的干净边界尾续跑带截断事实行并计入截断数。",
+    "steps": "运行 BgDispositionAcrossRestartSpec 的 GRR-14（两 owner 各恰一条通报、含原因/时刻/接回/截断/留人工读数、不泄漏对方 bg jobId）与 ResumeCoverageSpec 的 GRR-8f（在名单/不在名单两形态）；活体脚本核对通报与实拍。",
+    "expected": "每 owner 恰一条；四项读数齐全；在名单里续跑零截断行，不在名单里续跑带截断行（恰 1 次）并计入截断数。"
+   }
+  }
+ ]
+}

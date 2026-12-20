@@ -109,7 +109,17 @@ object LlmFailureCard:
       case Some(FailoverReason.Overloaded) => "上游过载（429/529）"
       case Some(FailoverReason.ServerError) => "上游服务错误（5xx）"
       case Some(FailoverReason.ModelNotFound) => "模型不存在（404）"
-      case Some(FailoverReason.Format) => "请求形状被拒（400）"
+      case Some(FailoverReason.Format) =>
+        // #5248: name the format sub-type and whether the engine can self-heal it —
+        // never let a format-rejected 400 read like a transient provider wait.
+        val raw = a.message.getOrElse("")
+        nebflow.shared.FormatRepairText.classify(raw) match
+          case Some(nebflow.shared.FormatRepairText.Fault.OrphanToolCallId) =>
+            "请求形状被拒（400）· tool_call_id 配对失配，可自动修复"
+          case Some(nebflow.shared.FormatRepairText.Fault.ImageLimitExceeded(_, limit)) =>
+            s"请求形状被拒（400）· 图片数量超限（上限 $limit），可自动修复"
+          case None => "请求形状被拒（400）· 无法自动修复"
+      case Some(FailoverReason.ContextOverflow) => "上下文窗口超限（400 context overflow）"
       case Some(FailoverReason.EmptyStream) => "空响应（HTTP 200 无内容）"
       case Some(FailoverReason.ProviderError) => "上游错误"
       case Some(FailoverReason.Unknown) | None => "原因未知"
@@ -167,9 +177,33 @@ object LlmFailureCard:
     val text = if built.isEmpty then fallbackMessage.getOrElse("unknown") else built
     text.replaceAll("\\s+", " ").trim.take(300)
 
+  /** #5248：format-rejected 400 的可照做指引（可修 → 自动修复重试；不可修 → 看原文/唤醒/换模型/取消）。 */
+  private def formatCue(error: Throwable): Option[String] =
+    val raw = error match
+      case f: FallbackExhaustedError =>
+        f.attempts
+          .filter(_.reason.contains(FailoverReason.Format))
+          .flatMap(_.message)
+          .mkString(" | ")
+      case _ => ""
+    if raw.trim.isEmpty then None
+    else if nebflow.shared.FormatRepairText.isRepairable(raw) then Some("可自动修复：引擎修复历史后重试；也可点「唤醒」或换模型")
+    else Some("无法自动修复：请查看错误原文；点「唤醒」重试、换模型或取消任务")
+
+  private def withCue(summary: String, cue: Option[String]): String =
+    cue match
+      case None => summary
+      case Some(c) =>
+        val joined = if summary.isEmpty then c else s"$summary；$c"
+        if joined.length <= 300 then joined else s"${summary.take(math.max(0, 300 - c.length - 1))}；$c"
+
   def summaryOf(error: Throwable): String =
     error match
-      case f: FallbackExhaustedError => exhaustedSummary(f.attempts, f.disposition, Option(f.getMessage))
+      case f: FallbackExhaustedError =>
+        withCue(
+          exhaustedSummary(f.attempts, f.disposition, Option(f.getMessage)),
+          formatCue(f)
+        )
       // 全灭闸：账本在场就按「未发起任何请求 + 在役候选为何没成」写；账本缺省（老调用点）
       // 逐字回退 getMessage.take(300)，零行为变化。
       case a: AllProvidersDownTimeout => exhaustedSummary(Nil, a.disposition, Option(a.getMessage))

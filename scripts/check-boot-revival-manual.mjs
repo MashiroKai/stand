@@ -6,26 +6,28 @@
 //  agent 面板一键全部恢复」）。
 //
 // ── 为什么要有这条闸 ──────────────────────────────────────────────────────
-// 「自动复活腿不启用 / 手动腿保留可用」今天**由缺省值承载**：GatewayMain 的四个
-// boot 调用点一律传 `manual = Defaults.RestartRecoveryManual`，而该 Defaults
-// 缺省为 `"true"`（手动）。行为层已被 ManualRevivalSpec（MR1 手动不复活/零通知、
-// MR3 手动能复活、MR7 缺省为 true）钉住，但**源码接线**没有被任何闸看住：
-//   - 把任一调用点写死成 `manual = false`（或 `true`）⇒ 行为 spec 仍可能全绿；
-//   - 把 Defaults 缺省改成 `"false"` ⇒ 「自动复活腿」被静默重新打开。
+// 2026-11-30 22:57 作者令「回到 9.19 那套直接重启 + 断点续跑」取代 2026-11-06 的
+// 全手动缺省：`RestartRecoveryManual` 缺省 = `"false"`（自动复活腿 = 9.19 缺省手感），
+// system prop `nebflow.startup.recovery.manual=true` 才是手动闸。该裁定已钉在
+// ManualRevivalSpec（MR7 缺省 AUTO / MR8 接线），本闸随之重锚，只保留不变的契约：
+//   - GatewayMain 四个 boot 调用点一律传 `manual = Defaults.RestartRecoveryManual`，
+//     不得写死 manual 字面量（否则开关失效）；
+//   - 缺省字面量必须是裁定后的 `"false"`（自动），不许改回旧全手动缺省；
+//   - 收殓腿零通知、手动腿（ManualRevival + REST 臂）与自动复活实现都必须在场。
 // 本闸把这四个调用点的接线 + 两个 kill-switch 的缺省字面量 + 手动腿的存在性
 // 全部做成可执行判据；改回开启（自动）即红。
 //
 // ── Judgement table（整条闸）───────────────────────────────────────────────
 //   T1  Scan face   = 六个文件必须在场（GatewayMain / SubAgentStartupRecovery /
-//        ProjectCrashRecovery / Defaults / ManualRevival / ManualRevivalHost /
-//        PresenceRoutes）。
+//        Defaults / ManualRevival / ManualRevivalHost / PresenceRoutes）。
 //   T2  Boot wiring = GatewayMain 里 `manual = nebflow.shared.Defaults.RestartRecoveryManual`
-//        恰 4 处（四个 boot 调用点：subagentCrashSweep / projectCrashSweep /
-//        delegateScopeCrashSweep / startupRemoteRecovery），且**代码行**里
-//        零 `manual = true|false` 字面量（写死 = 绕过开关 ⇒ 红）。
+//        恰 1 处（#5195 节点引擎退役后仅剩 subagentCrashSweep 一个 boot 调用点；
+//        projectCrashSweep / delegateScopeCrashSweep / startupRemoteRecovery 已退役为 IO.unit），
+//        且**代码行**里零 `manual = true|false` 字面量（写死 = 绕过开关 ⇒ 红）。
 //   T3  Defaults    = `RestartRecoveryManual` 读 `nebflow.startup.recovery.manual`、
-//        缺省字面量 `"true"`；`DelegateRevivalEnabled` 缺省 `"true"`（kill-switch 在场）。
-//        （改回开启 = 把 `"true"` 改成 `"false"` ⇒ 红。）
+//        缺省字面量 `"false"`（2026-11-30 22:57 裁定 = 回到 9.19 自动复活缺省）；
+//        `DelegateRevivalEnabled` 缺省 `"true"`（kill-switch 在场）。
+//        （改回旧全手动缺省 = 把 `"false"` 改成 `"true"` ⇒ 红。）
 //   T4  Manual-first fork = SubAgentStartupRecovery.sweep 的 `candidates.nonEmpty && manual`
 //        手动分支在场；标注态 `PendingRecoveryStatus` 在 sweep 的 manual 腿被写；
 //        自动复活的唯一调用 `DelegateRevival.reviveAll(` 仍在场（**代码保留**，
@@ -59,7 +61,6 @@ const ROOT = rootIndex >= 0 && ARGV[rootIndex + 1] ? ARGV[rootIndex + 1] : DEFAU
 const FILES = {
   gateway: 'src/main/scala/nebflow/gateway/GatewayMain.scala',
   sweep: 'src/main/scala/nebflow/agent/SubAgentStartupRecovery.scala',
-  crashRecovery: 'src/main/scala/nebflow/core/project/ProjectCrashRecovery.scala',
   defaults: 'src/main/scala/nebflow/shared/Defaults.scala',
   manualRevival: 'src/main/scala/nebflow/agent/ManualRevival.scala',
   manualHost: 'src/main/scala/nebflow/gateway/ManualRevivalHost.scala',
@@ -72,7 +73,7 @@ const FILES = {
 const RE_LEG_MANUAL = /manual = nebflow\.shared\.Defaults\.RestartRecoveryManual/g;
 const RE_EXPLICIT_MANUAL = /manual\s*=\s*(true|false)\b/;
 const RE_DEFAULT_MANUAL =
-  /def RestartRecoveryManual: Boolean =\s*\n\s*sys\.props\.getOrElse\("nebflow\.startup\.recovery\.manual", "true"\)/;
+  /def RestartRecoveryManual: Boolean =\s*\n\s*sys\.props\.getOrElse\("nebflow\.startup\.recovery\.manual", "false"\)/;
 const RE_DEFAULT_REVIVAL_KILL =
   /def DelegateRevivalEnabled: Boolean =\s*\n\s*sys\.props\.getOrElse\("nebflow\.delegate\.revival\.enabled", "true"\)/;
 const RE_MANUAL_FORK = /case Right\(candidates\) if candidates\.nonEmpty && manual =>/;
@@ -93,7 +94,7 @@ const RE_ROUTE_ALL = /Root \/ "delegates" \/ "restore-all"/;
 const PROBES = [
   [RE_LEG_MANUAL, '  manual = nebflow.shared.Defaults.RestartRecoveryManual', 'boot-leg manual wiring'],
   [RE_EXPLICIT_MANUAL, '  manual = false', 'hard-coded manual literal'],
-  [RE_DEFAULT_MANUAL, '  def RestartRecoveryManual: Boolean =\n    sys.props.getOrElse("nebflow.startup.recovery.manual", "true").toBoolean', 'manual default literal'],
+  [RE_DEFAULT_MANUAL, '  def RestartRecoveryManual: Boolean =\n    sys.props.getOrElse("nebflow.startup.recovery.manual", "false").toBoolean', 'manual gate default literal'],
   [RE_DEFAULT_REVIVAL_KILL, '  def DelegateRevivalEnabled: Boolean =\n    sys.props.getOrElse("nebflow.delegate.revival.enabled", "true").toBoolean', 'revival kill-switch default'],
   [RE_MANUAL_FORK, '          case Right(candidates) if candidates.nonEmpty && manual =>', 'manual-first fork'],
   [RE_SWEEP_MANUAL_HELPER, '  private def sweepManualUnprotected(', 'manual sweep helper'],
@@ -161,7 +162,7 @@ const expect = (label, condition, message) => {
 
 // ── T2 boot wiring is manual (four legs read the switch) ────────────────────
 const wired = occurrences(src.gateway, RE_LEG_MANUAL);
-expect('T2', wired === 4, `GatewayMain boot legs read Defaults.RestartRecoveryManual (got ${wired}, want 4)`);
+expect('T2', wired === 1, `GatewayMain boot legs read Defaults.RestartRecoveryManual (got ${wired}, want 1)`);
 const literalHits = codeLines(src.gateway)
   .split('\n')
   .map((line, i) => [line, i])
@@ -173,7 +174,7 @@ expect(
 );
 
 // ── T3 Defaults: both switches default to the safe/manual side ──────────────
-expect('T3', RE_DEFAULT_MANUAL.test(src.defaults), 'RestartRecoveryManual defaults to "true" (manual) via nebflow.startup.recovery.manual');
+expect('T3', RE_DEFAULT_MANUAL.test(src.defaults), 'RestartRecoveryManual defaults to "false" (auto revival, 2026-11-30 ruling) via nebflow.startup.recovery.manual');
 expect('T3', RE_DEFAULT_REVIVAL_KILL.test(src.defaults), 'DelegateRevivalEnabled kill-switch default is "true" (no silent disable)');
 
 // ── T4 manual-first fork in the sweep (auto leg kept but bypassed) ──────────
@@ -209,7 +210,7 @@ expect('T7b', autoLiteral === 4, `auto-on sample exposes 4 hard-coded literals (
 for (const [label, re] of [
   ['MR1 manual boot sweep saves state / zero revive / zero notify', /MR1: manual boot sweep saves state/],
   ['MR3 restoreAll revives every eligible pending row', /MR3: restoreAll/],
-  ['MR7 Defaults.RestartRecoveryManual defaults to manual', /MR7: Defaults\.RestartRecoveryManual defaults to manual/],
+  ['MR7 Defaults.RestartRecoveryManual defaults to AUTO revival (false, 2026-11-30 ruling)', /MR7: Defaults\.RestartRecoveryManual defaults to AUTO revival/],
 ]) expect('T8', re.test(src.manualSpec), `${label} scenario present in ManualRevivalSpec`);
 expect('T8', /V1: eligible orphan revives from transcript checkpoint/.test(src.revivalSpec), 'V1 auto-revival contract still declared in DelegateRevivalSpec');
 
@@ -223,8 +224,9 @@ if (JSON_OUT) {
   console.error(`[boot-revival-manual] ${failures.length} contract violation(s):`);
   for (const f of failures) console.error(`  ✗ ${f}`);
   console.error(
-    '\n修复口径：boot 复活腿只留手动腿 —— 四个 boot 调用点必须读 Defaults.RestartRecoveryManual（缺省手动），' +
-      '不得写死 manual 字面量；收殓腿零通知；手动腿（ManualRevival + REST 臂）必须在场。'
+    '\n修复口径：四个 boot 调用点必须读 Defaults.RestartRecoveryManual（缺省自动复活 false，' +
+      'system prop=true 为手动闸，2026-11-30 22:57 裁定），不得写死 manual 字面量；' +
+      '收殓腿零通知；手动腿（ManualRevival + REST 臂）与自动复活实现都必须在场。'
   );
 }
 process.exit(failures.length === 0 ? 0 : 1);

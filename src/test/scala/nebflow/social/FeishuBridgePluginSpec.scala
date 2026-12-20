@@ -170,7 +170,6 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       send = send,
       pinnedAllowedOpenIds = allowed,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => true), // 根会话范围缝：钉住剥离行为（与机器配置解耦）
       fetchResource = fetch
     )
 
@@ -203,7 +202,7 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
   test("sensitive transport errors and identifiers do not reach bridge logs or failure responses") {
     val secret = "SENTINEL_PRIVATE_TRANSPORT_7531"
     val logger = org.slf4j.LoggerFactory
-      .getLogger("nebflow.social.feishu-bridge")
+      .getLogger("stand.social.feishu-bridge")
       .asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     val (ctx, injected) = newCtx(Nil)
@@ -268,7 +267,6 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       root,
       send = RecordingSend().fn,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => true), // 根会话范围缝：钉住剥离行为（与机器配置解耦）
       fetchResource = fetch.fn
     )
     val image = inbound("oc_bound", None, messageType = "image", contentRaw = """{"image_key":"img_v3_abc"}""")
@@ -308,7 +306,6 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       root,
       send = RecordingSend().fn,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => true), // 根会话范围缝：钉住剥离行为（与机器配置解耦）
       fetchResource = fetch.fn
     )
     for
@@ -341,7 +338,6 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       root,
       send = RecordingSend().fn,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => true), // 根会话范围缝：钉住剥离行为（与机器配置解耦）
       fetchResource = fetch.fn
     )
     for
@@ -367,7 +363,6 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       root,
       send = RecordingSend().fn,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => true), // 根会话范围缝：钉住剥离行为（与机器配置解耦）
       fetchResource = fetch.fn
     )
     for
@@ -400,7 +395,6 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       root,
       send = RecordingSend().fn,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => true), // 根会话范围缝：钉住剥离行为（与机器配置解耦）
       fetchResource = fetch.fn
     )
     val name = "面向空间载人任务的快中子能谱监测仪（PS-Cube）.pptx"
@@ -454,7 +448,6 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       root,
       send = RecordingSend().fn,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => true),
       fetchResource = fetch.fn
     )
     // JSON 形态的穿越名（\\ 是 JSON 转义）：..\..\lib <1>?.exe
@@ -493,7 +486,6 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       root,
       send = RecordingSend().fn,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => true),
       fetchResource = fetch.fn
     )
     for
@@ -532,7 +524,6 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       root,
       send = RecordingSend().fn,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => true),
       fetchResource = fetch.fn
     )
     for
@@ -563,7 +554,6 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       root,
       send = RecordingSend().fn,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => true),
       fetchResource = fetch.fn
     )
     for
@@ -586,7 +576,6 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
     val p = new FeishuBridgePlugin(
       root,
       send = RecordingSend().fn,
-      rootSessionGate = Some(_ => true),
       fetchResource = fetch.fn
     )
     for
@@ -741,8 +730,8 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
     val p = plugin(send.fn)
     for
       _ <- p.rebuildRoutes(ctx)
-      _ <- p.onAgentEvent("s1", delta("s1", "<report>he"))
-      _ <- p.onAgentEvent("s1", delta("s1", "llo</report>"))
+      _ <- p.onAgentEvent("s1", delta("s1", "he"))
+      _ <- p.onAgentEvent("s1", delta("s1", "llo"))
       _ <- p.onAgentEvent("s1", done("s1"))
       _ <- p.onAgentEvent("s1", done("s1")) // a second done must not re-send
       got <- send.calls.get
@@ -757,7 +746,7 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
     val p = plugin(send.fn)
     for
       _ <- p.rebuildRoutes(ctx)
-      _ <- p.onAgentEvent("s1", delta("s1", "<report>上文 {{msg:abcd1234-000001|输入统一令}} 下文 {{not_a_token}}</report>"))
+      _ <- p.onAgentEvent("s1", delta("s1", "上文 {{msg:abcd1234-000001|输入统一令}} 下文 {{not_a_token}}"))
       _ <- p.onAgentEvent("s1", done("s1"))
       got <- send.calls.get
     yield
@@ -800,7 +789,7 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
     val p = plugin(send.fn)
     for
       _ <- p.rebuildRoutes(ctx)
-      _ <- p.onAgentEvent("s1", delta("s1", "<report>hello</report>"))
+      _ <- p.onAgentEvent("s1", delta("s1", "hello"))
       _ <- p.onAgentEvent("s1", done("s1"))
       got <- send.calls.get
     yield assertEquals(got, List(("oc_bound", "hello")))
@@ -812,7 +801,7 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
   // `roundComplete` | `done` 帧 flush textBuf）——桥接腿接同一源：一条消息对应
   // 一条渠道消息，一条一条即时推送（作者 2026-10-09 原话）。
   //
-  // output 块纪律渠道接线批（2026-11-01）：渠道出站只投 `<report>` 块内拼接
+  // output 块纪律渠道接线批（2026-11-01）：渠道出站只投 `` 块内拼接
   // （作者令「不要回退成发全文」）——本节夹具的段文本一律裹块，块内内容即
   // 断言值；裸叙述夹具在改后是零出站，钉不住推送/节流机器。
 
@@ -825,12 +814,12 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
     val p = plugin(send.fn)
     for
       _ <- p.rebuildRoutes(ctx)
-      _ <- p.onAgentEvent("s1", delta("s1", "<report>第一段"))
-      _ <- p.onAgentEvent("s1", delta("s1", "①</report>"))
+      _ <- p.onAgentEvent("s1", delta("s1", "第一段"))
+      _ <- p.onAgentEvent("s1", delta("s1", "①"))
       _ <- p.onAgentEvent("s1", fbToolStart) // 分段提交边界 1：第一段即推
-      _ <- p.onAgentEvent("s1", delta("s1", "<report>第二段</report>"))
+      _ <- p.onAgentEvent("s1", delta("s1", "第二段"))
       _ <- p.onAgentEvent("s1", fbRoundComplete) // 分段提交边界 2：第二段即推
-      _ <- p.onAgentEvent("s1", delta("s1", "<report>第三段</report>"))
+      _ <- p.onAgentEvent("s1", delta("s1", "第三段"))
       _ <- p.onAgentEvent("s1", done("s1")) // 只补发尾段
       got <- send.calls.get
       after <- p.pendingRef.get
@@ -856,9 +845,9 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
     val p = plugin(sendFn)
     for
       _ <- p.rebuildRoutes(ctx)
-      _ <- p.onAgentEvent("s1", delta("s1", "<report>seg one</report>"))
+      _ <- p.onAgentEvent("s1", delta("s1", "seg one"))
       _ <- p.onAgentEvent("s1", fbToolStart)
-      _ <- p.onAgentEvent("s1", delta("s1", "<report>seg two</report>"))
+      _ <- p.onAgentEvent("s1", delta("s1", "seg two"))
       _ <- p.onAgentEvent("s1", done("s1"))
       ss <- stamps.get
     yield
@@ -876,11 +865,11 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
     val p = plugin(send.fn)
     for
       _ <- p.rebuildRoutes(ctx)
-      _ <- p.onAgentEvent("s1", delta("s1", "<report>第一段</report>"))
+      _ <- p.onAgentEvent("s1", delta("s1", "第一段"))
       _ <- p.onAgentEvent("s1", fbToolStart)
       _ <- p.onAgentEvent("s1", fbToolStart) // 空缓冲：纯工具过程不推
       _ <- p.onAgentEvent("s1", fbRoundComplete) // 仍空：不推
-      _ <- p.onAgentEvent("s1", delta("s1", "<report>尾段</report>"))
+      _ <- p.onAgentEvent("s1", delta("s1", "尾段"))
       _ <- p.onAgentEvent("s1", done("s1"))
       got <- send.calls.get
     yield assertEquals(
@@ -906,9 +895,9 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
     val p = plugin(send.fn)
     for
       _ <- p.rebuildRoutes(ctx)
-      _ <- p.onAgentEvent("s1", delta("s1", "<report>段一</report>"))
+      _ <- p.onAgentEvent("s1", delta("s1", "段一"))
       _ <- p.onAgentEvent("s1", fbToolStart) // 段一失败 → 注明 #1
-      _ <- p.onAgentEvent("s1", delta("s1", "<report>段二</report>"))
+      _ <- p.onAgentEvent("s1", delta("s1", "段二"))
       _ <- p.onAgentEvent("s1", fbRoundComplete) // 段二失败 → 连续失败只注明一次
       _ <- p.onAgentEvent("s1", done("s1")) // 尾失败：轮终腿保持既有仅 WARN
       got <- awaitCalls(send.calls, 3).timeout(10.seconds)
@@ -971,7 +960,6 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       tmpRoot(),
       send = RecordingSend().fn,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => true), // 根会话范围缝：钉住剥离行为（与机器配置解耦）
       readDefaultSession = _ => Some("s_default")
     )
     for
@@ -1004,7 +992,6 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       tmpRoot(),
       send = RecordingSend().fn,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => true), // 根会话范围缝：钉住剥离行为（与机器配置解耦）
       readDefaultSession = _ => None
     )
     for
@@ -1025,7 +1012,6 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       send = RecordingSend().fn,
       pinnedAllowedOpenIds = Some(List("ou_member")),
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => true), // 根会话范围缝：钉住剥离行为（与机器配置解耦）
       readDefaultSession = _ => Some("s_default")
     )
     val (ctxMember, injMember) = newCtx(Nil)
@@ -1060,7 +1046,6 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       root,
       send = RecordingSend().fn,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => true), // 根会话范围缝：钉住剥离行为（与机器配置解耦）
       readDefaultSession = _ => Some("s_default"),
       fetchResource = fetch.fn
     )
@@ -1098,7 +1083,6 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       root,
       send = RecordingSend().fn,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => true), // 根会话范围缝：钉住剥离行为（与机器配置解耦）
       readDefaultSession = _ => Some("s_default"),
       fetchResource = fetch.fn
     )

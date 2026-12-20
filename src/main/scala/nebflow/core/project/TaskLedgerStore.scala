@@ -49,7 +49,9 @@ case class TaskEntry(
   importance: Option[Int] = None,
   nextCheckAt: Option[Long] = None,
   lastEvidenceAt: Option[Long] = None,
-  staleAfter: Option[Long] = None
+  staleAfter: Option[Long] = None,
+  // 账本到期摘要归属 Bot（Task 工具写入；旧数据缺失读为 None，向后兼容）
+  ownerBotId: Option[String] = None
 )
 
 object TaskEntry:
@@ -336,7 +338,8 @@ class TaskLedgerStore private ():
     importance: Option[Int] = None,
     nextCheckAt: Option[Long] = None,
     lastEvidenceAt: Option[Long] = None,
-    staleAfter: Option[Long] = None
+    staleAfter: Option[Long] = None,
+    ownerBotId: Option[String] = None
   ): Either[ToolError, (Entry, String)] = fileLock.synchronized {
     val links = linksRaw.map(normalizeLinks).getOrElse(Nil)
     val invalid =
@@ -383,7 +386,8 @@ class TaskLedgerStore private ():
             // 四刀·①（2026-12-10 作者令）：开账即记账——create 当刻就是第一份推进证据，
             // staleAfter 缺省 7 天（承诺的核验时限）；显式传参仍以传参为准。
             lastEvidenceAt = lastEvidenceAt.orElse(Some(nowMs)),
-            staleAfter = staleAfter.orElse(Some(nowMs + StaleAfterDefaultMs))
+            staleAfter = staleAfter.orElse(Some(nowMs + StaleAfterDefaultMs)),
+            ownerBotId = ownerBotId.map(_.trim).filter(_.nonEmpty)
           )
           _ <-
             writeSync(store.copy(tasks = store.tasks :+ entry, nextId = nextId))
@@ -433,7 +437,8 @@ class TaskLedgerStore private ():
     importance: Option[Int] = None,
     nextCheckAt: Option[Long] = None,
     lastEvidenceAt: Option[Long] = None,
-    staleAfter: Option[Long] = None
+    staleAfter: Option[Long] = None,
+    ownerBotId: Option[String] = None
   ): Either[ToolError, String] =
     createCore(
       title,
@@ -455,7 +460,8 @@ class TaskLedgerStore private ():
       importance,
       nextCheckAt,
       lastEvidenceAt,
-      staleAfter
+      staleAfter,
+      ownerBotId
     ).map {
       case (entry, bannerNotes) => renderedCreateBanner(entry, bannerNotes)
     }
@@ -486,7 +492,8 @@ class TaskLedgerStore private ():
     importance: Option[Int] = None,
     nextCheckAt: Option[Long] = None,
     lastEvidenceAt: Option[Long] = None,
-    staleAfter: Option[Long] = None
+    staleAfter: Option[Long] = None,
+    ownerBotId: Option[String] = None
   ): Either[ToolError, String] =
     createCore(
       title,
@@ -508,7 +515,8 @@ class TaskLedgerStore private ():
       importance,
       nextCheckAt,
       lastEvidenceAt,
-      staleAfter
+      staleAfter,
+      ownerBotId
     ).map(_._1.id)
 
   /**
@@ -548,7 +556,8 @@ class TaskLedgerStore private ():
     importance: Option[Int] = None,
     nextCheckAt: Option[Long] = None,
     lastEvidenceAt: Option[Long] = None,
-    staleAfter: Option[Long] = None
+    staleAfter: Option[Long] = None,
+    ownerBotId: Option[String] = None
   ): Either[ToolError, String] = fileLock.synchronized {
     val (store, quarantined) = readForWriteSync()
     store.tasks.find(_.id == id) match
@@ -613,6 +622,7 @@ class TaskLedgerStore private ():
                 // recordEvidenceSync，不经过此门，其「探针不得推进证据」纪律不变。
                 lastEvidenceAt = lastEvidenceAt.orElse(Some(nowMs)),
                 staleAfter = mergeOptLong(existing.staleAfter, staleAfter),
+                ownerBotId = mergeOptStr(existing.ownerBotId, ownerBotId),
                 updatedAt = Some(now)
               )
               _ <-
@@ -1132,7 +1142,7 @@ end TaskLedgerStore
 
 object TaskLedgerStore:
 
-  private[project] val logger = NebflowLogger.forName("nebflow.taskledger")
+  private[project] val logger = NebflowLogger.forName("stand.taskledger")
 
   /**
    * The unified ledger's physical path (the value fixed by ruling L; 🔴 **never
@@ -1528,6 +1538,7 @@ object TaskLedgerStore:
     if after.links != before.links then fields += "links"
     if after.parentId != before.parentId then fields += "parentId"
     if after.project != before.project then fields += "project"
+    if after.ownerBotId != before.ownerBotId then fields += "ownerBotId"
     if after.branch != before.branch then fields += "branch"
     if after.worktree != before.worktree then fields += "worktree"
     if after.commit != before.commit then fields += "commit"

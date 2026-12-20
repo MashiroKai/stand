@@ -403,8 +403,12 @@ class SecretsStore(
    *   - managed namespace         → `403 managed_namespace` (its own panel owns the lifecycle)
    *   - referenced, non-managed   → `409 referenced` with the referrer list
    *   - otherwise                 → delete the file, never a value in the payload
+   *
+   * `source` = the trigger's origin for the delete audit trail（台账 #5492：
+   * 每次真实删除逐条留痕 — SecretsAudit.append；面板路由传 "panel"，
+   * perception 流程传 "perception"，其余默认 "api"）。
    */
-  def delete(name: String, refs: List[String] = Nil): IO[Either[Failure, Unit]] =
+  def delete(name: String, refs: List[String] = Nil, source: String = "api"): IO[Either[Failure, Unit]] =
     validateName(name) match
       case Left(f) => IO.pure(Left(f))
       case Right(_) =>
@@ -421,7 +425,11 @@ class SecretsStore(
               val meta = SecretsCatalog.load(dataRoot)
               if meta.contains(name) then SecretsCatalog.save(dataRoot, meta - name)
               refreshCatalog()
+              // 显式删除 = 唯一允许生成 secrets 墓碑的来源（账号云同步事故修复 O3）：
+              // 先记下「这条删除是用户本意」，再走常规变更通知触发防抖推送。
+              AccountCloudSyncHooks.notifySecretExplicitlyDeleted(dataRoot, name)
               AccountCloudSyncHooks.notifySecretChanged(dataRoot, name)
+              SecretsAudit.append(dataRoot, "delete", name, source)
               logger.info(s"Secret deleted: $name")
               Right(())
             catch case e: Exception => Left(Failure.Io(describe(e, name)))
@@ -515,7 +523,7 @@ class SecretsStore(
 
   // ── Internals ──────────────────────────────────────────────────────────
 
-  private def logger = nebflow.shared.NebflowLogger.forName("nebflow.core.secrets")
+  private def logger = nebflow.shared.NebflowLogger.forName("stand.core.secrets")
 
   /**
    * The validated filesystem target — the ONLY path construction in this

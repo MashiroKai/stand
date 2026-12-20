@@ -6,8 +6,9 @@
 //   BR1  共享组件单源完整（spec + design-system.css + glass.css）
 //   BR2  胶囊内钮（.ds-btn-row__item*）禁常态描边/分隔/字面投影
 //   BR3  胶囊容器（.ds-btn-row*）圆角/间距/钮高必须走令牌
-//   BR4  HTML/JS 中 ≥2 个并排 <button> 的容器必须挂 .ds-btn-row 或登记在
-//        scripts/button-row-baseline.json（新代码零容忍，存量只许降不许升）
+//   BR4  HTML/JS 中 ≥2 个并排 <button> 的容器必须挂 .ds-btn-row、或已登记同档
+//        胶囊容器 .header-actions-pill（ui-kit-spec §1.7，32px 顶栏动作槽档）、
+//        或登记在 scripts/button-row-baseline.json（新代码零容忍，存量只许降不许升）
 //   BR5  .ds-btn-row 内 <button> 禁内联 style 写 border/outline 绕过
 //
 // 用法：
@@ -189,6 +190,9 @@ const baseline = existsSync(BASELINE_PATH)
   : { entries: [] };
 const baselineMap = new Map((baseline.entries || []).map((e) => [e.key, e]));
 const seenKeys = new Set();
+// 已登记同档胶囊容器（ui-kit-spec §1.7）：侧栏 .panel-header 动作槽取 .header-actions-pill 档。
+const REGISTERED_PILL_CLASSES = new Set(['header-actions-pill']);
+const isRegisteredPill = (item) => item.classes.some((c) => REGISTERED_PILL_CLASSES.has(c));
 
 for (const item of scanned) {
   seenKeys.add(item.key);
@@ -196,8 +200,12 @@ for (const item of scanned) {
     for (const ib of item.inlineBorderButtons) {
       failures.push(`BR5: ${item.file}:${ib.line} .ds-btn-row 内按钮禁止内联 border/outline (${ib.style})`);
     }
+  } else if (isRegisteredPill(item)) {
+    for (const ib of item.inlineBorderButtons) {
+      failures.push(`BR5: ${item.file}:${ib.line} .header-actions-pill 内按钮禁止内联 border/outline (${ib.style})`);
+    }
   } else if (!baselineMap.has(item.key)) {
-    failures.push(`BR4: ${item.file}:${item.line} 发现未收编的并排按钮容器 "${item.selector}"（${item.directBtns} 钮），请改用 .ds-btn-row（新代码零容忍）`);
+    failures.push(`BR4: ${item.file}:${item.line} 发现未收编的并排按钮容器 "${item.selector}"（${item.directBtns} 钮），请改用 .ds-btn-row 或登记在册的同档胶囊容器 .header-actions-pill（新代码零容忍）`);
   }
 }
 
@@ -207,8 +215,8 @@ for (const entry of baseline.entries || []) {
   }
 }
 
-const compliantCount = scanned.filter((x) => x.hasDsBtnRow).length;
-const baselinedCount = scanned.filter((x) => !x.hasDsBtnRow && baselineMap.has(x.key)).length;
+const compliantCount = scanned.filter((x) => x.hasDsBtnRow || isRegisteredPill(x)).length;
+const baselinedCount = scanned.filter((x) => !x.hasDsBtnRow && !isRegisteredPill(x) && baselineMap.has(x.key)).length;
 const ok = failures.length === 0;
 
 if (AS_JSON) {

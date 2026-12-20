@@ -10,7 +10,6 @@ import nebflow.agent.PromptSections.*
 import nebflow.core.*
 import nebflow.core.compact.*
 import nebflow.core.hooks.*
-import nebflow.core.project.{NodeRoles, ProjectRuntimeRegistry}
 import nebflow.core.tools.*
 import nebflow.llm.{Fallback, TurnBudgetExceeded}
 import nebflow.shared.*
@@ -29,36 +28,20 @@ private[agent] trait AgentCore extends AgentRegistryEmit with AgentStreamPipelin
 
 object AgentCore:
 
-  /**
-   * Nebula-root-session identity criterion (tool-face identity batch B1 /
-   * taskunify 2026-09-24, single source): `agentDef.name == "Nebula" && depth == 0`.
-   * Deliberately NOT the wider root-ish signals (`AgentRecord.kind == AgentKind.Root`
-   * is broader -- standalone root sessions also set kind=Root; `rootSessionId ==
-   * sessionId` needs a registry lookup = IO + registration timing). Consumers:
-   * `ToolContext.isNebulaRoot` / `ToolContext.isNebulaWriter`. (W1 provisional
-   * shim: ported verbatim from main's AgentCore -- the PR blob predates B1.)
-   */
-  def isNebulaRoot(agentDef: Option[AgentDef], depth: Int): Boolean =
-    agentDef.exists(_.name == "Nebula") && depth == 0
-
-  // 严格DAG第⑥步第三批A裁定(dwfq-5c7a31ea-1,R-F):isRootAgent 下沉 actor.RootAgentIdentity、
-  // markToolProgress 下沉 actor.AgentState(签名零 agent 符号;此处不留转发别名,shim 禁令),
-  // 本对象内调用点随迁改指。
+  // 严格DAG第⑥步第三批A裁定(dwfq-5c7a31ea-1,R-F):主 Bot 身份谓词单点 = actor.MainBotIdentity
+  // （去 root 化批已合并原 AgentCore.isNebulaRoot 重复实现，此处不留转发别名，shim 禁令）、
+  // markToolProgress 下沉 actor.AgentState(签名零 agent 符号)，本对象内调用点随迁改指。
   /**
    * 会话工具面身份（Q4/Q5 批 2026-09-13）：定义期变体选择的**唯一输入**。
    *
-   * 三个分量各有**既有单点**来源（禁在任何消费点重写判据表达式）：
-   *   - `isRootAgent` ⟵ [[isRootAgent]]（含 `depth` 分量）；
-   *   - `isDispatcher` ⟵ `AgentState/session.isDispatcher`（`ProjectActor` spawn 置位）；
-   *   - `nodeRole` ⟵ `SessionContext.flowNodeRole`，经 `NodeRoles` **归一 + 白名单校验**；
-   *     **缺省 / 非法 / 未登记 ⇒ `None`**（= 基础面，fail-closed）——定义层**不**
-   *     替运行期做「缺省就是 task」的身份推断：申报值域判据（已退役）曾以本字段
-   *     运行期口径，定义层据此分化会让「无身份的旁支会话」静默落到 task 变体。
+   * 两个分量各有**既有单点**来源（禁在任何消费点重写判据表达式）：
+   *   - `isMainBot` ⟵ [[isMainBot]]（含 `depth` 分量）；
+   *   - `isDispatcher` ⟵ `AgentState/session.isDispatcher`（`ProjectActor` spawn 置位）。
+   *   节点角色维度已随 #5195 节点引擎退役删除。
    */
   private[agent] final case class ToolFaceIdentity(
-    isRootAgent: Boolean = false,
-    isDispatcher: Boolean = false,
-    nodeRole: Option[String] = None
+    isMainBot: Boolean = false,
+    isDispatcher: Boolean = false
   )
 
   private[agent] object ToolFaceIdentity:
@@ -71,13 +54,11 @@ object AgentCore:
   private[agent] def toolFaceIdentity(
     agentDef: AgentDef,
     depth: Int,
-    flowNodeRole: Option[String],
     isDispatcher: Boolean
   ): ToolFaceIdentity =
     ToolFaceIdentity(
-      isRootAgent = RootAgentIdentity.isRootAgent(Some(agentDef), depth),
-      isDispatcher = isDispatcher,
-      nodeRole = flowNodeRole.filter(NodeRoles.isValid).map(NodeRoles.normalize)
+      isMainBot = MainBotIdentity.isMainBot(Some(agentDef), depth),
+      isDispatcher = isDispatcher
     )
 
   /**
@@ -101,7 +82,7 @@ object AgentCore:
     // AskUserQuestion 的 schema 变体分支已随「非阻塞-only」裁定整体删除：该工具一律
     // 以非阻塞方式提问（含 Temp / Bot / Nebula root），参数面不再有 `mode` 键 ⇒
     // 所有合法身份面 schema 与 description 逐字节相等，无变体可分。
-    if MailTool.name == td.name then MailTool.addressFaceVariant(td, identity.isRootAgent, identity.isDispatcher)
+    if MailTool.name == td.name then MailTool.addressFaceVariant(td, identity.isMainBot, identity.isDispatcher)
     else td
 
   /**
@@ -205,6 +186,52 @@ object AgentCore:
         .timeoutTo(timeoutMs.millis, withdraw.as(Left(timeoutMs)))
 
   /**
+   * **kill-gate 等卡**（design §8.2.1，审稿 A）：**不是**权限等待。
+   *
+   * 缺省 `deadline = None` = **永不超时**（没人决定就一直等，作者裁定 O-3「永不自动放行，只提醒」）；
+   * `Some(ms)` 只由显式开关 `supervision.killGate.waitTimeoutMs`（>0）产生，到期行为是
+   * **再提醒一次**（[[KillGateWaitOutcome.StillWaiting]]），**不放行、不 deny**。
+   *
+   * 与权限等待的物理隔离：本原语不读 `permissionWaitTimeoutMs`，超时走 `remind` 分支而不是
+   * `withdraw`/deny；审计行也分开（`kill-gate-wait-tick` vs `permission-wait-timeout`）。
+   * 静态门禁 `scripts/check-permission-gate.mjs` 的 `auditWaitTimeout` 认可本形态
+   * （`deadline: Option[Long]` 且 `Some` 分支显式带超时）。
+   */
+  enum KillGateWaitOutcome:
+    /** 人真实作答（true = 动手 / false = 继续等）。 */
+    case Decided(approved: Boolean)
+
+    /** 显式截止到期：只提醒一次，**继续等**（不是放行、不是拒绝）。 */
+    case StillWaiting(afterMs: Long)
+
+  def killGateWaitTimeoutMs: Long =
+    sys.props
+      .get("nebflow.killgate.wait.timeoutMs")
+      .orElse(sys.env.get("NEBFLOW_KILLGATE_WAIT_TIMEOUT_MS"))
+      .flatMap(_.trim.toLongOption)
+      .filter(_ > 0)
+      .getOrElse(0L)
+
+  /** 把配置值转成等待原语的入参形态：0 ⇒ `None`（永不超时）。 */
+  def killGateWaitDeadline: Option[Long] =
+    Option(killGateWaitTimeoutMs).filter(_ > 0)
+
+  def awaitKillGateDecision(
+    decision: cats.effect.Deferred[IO, Boolean],
+    deadline: Option[Long],
+    remind: IO[Unit]
+  ): IO[KillGateWaitOutcome] =
+    deadline match
+      case None => decision.get.map(KillGateWaitOutcome.Decided(_))
+      case Some(ms) if ms <= 0 => decision.get.map(KillGateWaitOutcome.Decided(_))
+      case Some(ms) =>
+        // Some(ms)：到期先提醒一次，然后**继续无界等待**（提醒不等于决策）。
+        decision.get
+          .map(KillGateWaitOutcome.Decided(_))
+          .timeoutTo(ms.millis, remind.as(KillGateWaitOutcome.StillWaiting(ms))) *>
+          decision.get.map(KillGateWaitOutcome.Decided(_))
+
+  /**
    * #12 劝停: error text for the n-th user denial of `toolName` within one
    * turn. First denial stays minimal; from the second on, inject a
    * system-reminder (retryableHint pattern) so the LLM changes approach
@@ -233,7 +260,7 @@ object AgentCore:
    * exclusiveToolsFor (Nebula keeps all; dream admitted for MemoryNote only —
    * see DreamAdmittedTools below).
    * - Delegate: 极简内核入口（**builtin-def 批 2026-10-03 在場恢复进
-   *   `RootOrchestrationTools`**，作者令② Delegate 直接触发 kernel；本集条目
+   *   `BotOrchestrationTools`**，作者令② Delegate 直接触发 kernel；本集条目
    *   继续承担**防声明逃逸**剥离——非 Nebula 身份的 agent.json/`"*"` 声明授不了）。
    *   目标恒为内置 `kernel` def（代码级，BuiltinAgents 单点）；Team 成员委派走
    *   SubTaskTool（self-clone + ephemeral）。
@@ -254,13 +281,12 @@ object AgentCore:
    *   准入例外 = DreamAdmittedTools，剥离面经 exclusiveToolsFor 单点生效；
    *   Schedule/Delegate/AgentControl 对 dream 仍专属、不得放开。
    */
-  val RootExclusiveTools = Set(
+  val BotExclusiveTools = Set(
     "AskHostReply",
     "AskHostClarify",
     "Schedule",
     "Delegate",
     "AgentControl",
-    "MemoryNote",
     // Task（taskunify 合一批 2026-09-24 `75fddc5db`：TaskList/TaskBoard 双件合一
     // ⇒ 本集成员一对一改名 `TaskList`/`TaskBoard` → `Task`/`TaskInfo`）：Nebula
     // 专属写面（合一账本 tasks-v2.json）+ 项目域只读件 TaskInfo——非 Nebula 身份
@@ -271,7 +297,6 @@ object AgentCore:
     // （TaskList/TaskBoard 均已不注册，旧名条目剥了个寂寞——"Task" 反而可被 "*"
     // 声明授能）；2026-10-14 redfix 批按 taskunify 语义恢复。
     "Task",
-    "TaskInfo",
     // Pop（2026-09-10 作者裁定「我觉得把pop工具给nebula专属吧」）：Pop 收归
     // Nebula 专属——Canvas 是用户面呈现通道，节点乱 Pop 是过程件污染的入口，
     // 靠纪律不如靠工具面收口。本集同时是【防声明逃逸】通道：agent.json 声明
@@ -295,15 +320,9 @@ object AgentCore:
     // 摘除：该工具已整体退役、名字离开 TOOL_MAP ⇒ 声明该名本就零授能，留条目 =
     // 表对该名永不可达的死文本（违表零膨胀纪律）。
     "Subagent",
-    // ChainWrite（N1 刀2，v3 §5 S4）：delegate 会话专属整链登记件——同享本集
-    // 【防声明逃逸】通道：插件/agent.json 声明（含 "*"）对非 delegate 会话身份
-    // 不授能（真实授能 = buildAllowedToolSet 尾段 delegateSession 腿单点）；
-    // 工具内 DelegateSessions 身份拒绝双保险（TaskBoard 同款纪律，
-    // 剥离与授能两点不相干扰）。
-    "ChainWrite",
     // TaskSearch（task-rag 批 #1227 / §Batch 7）：Nebula 专属只读检索件——
     // 同享本集【防声明逃逸】通道：agent.json/插件声明（含 "*"）对一切非 Nebula
-    // 身份不授能（真实授能 = RootOrchestrationTools 单点；TaskList 同域纪律）。
+    // 身份不授能（真实授能 = BotOrchestrationTools 单点；TaskList 同域纪律）。
     "TaskSearch",
     // ConversationSearch is Nebula-root-only and read-only; block agent/plugin declaration escape.
     "ConversationSearch",
@@ -311,52 +330,35 @@ object AgentCore:
     "StructuredMemorySearch",
 
     // GenerateImage（imagegen 双层批 2026-10-24，调试状态）：Nebula 专属生图件——
-    // 同享本集【防声明逃逸】通道（真实授能 = RootOrchestrationTools 单点；编译期
+    // 同享本集【防声明逃逸】通道（真实授能 = BotOrchestrationTools 单点；编译期
     // seal 关时经 imageGenSealedStrip 从交付面剥除且本集条目随之不可达）。
     "GenerateImage",
     // DeviceFileTransfer（agent 跨设备文件传输批 #3425，2026-11-29）：跨设备工作区
-    // 传输件——同享本集【防声明逃逸】通道（真实授能 = RootOrchestrationTools 单点 +
-    // 工具内 isRootAgent 身份闸双保险；agent.json/插件声明含 "*" 对非 Nebula 身份
+    // 传输件——同享本集【防声明逃逸】通道（真实授能 = BotOrchestrationTools 单点 +
+    // 工具内 isMainBot 身份闸双保险；agent.json/插件声明含 "*" 对非 Nebula 身份
     // 不授能）。
     "DeviceFileTransfer"
   )
 
   // 观测/浏览器动词面（作者 2026-11-22「BU 和 CU 的能力都通过插件来分发，不落 agent 直接的默认
-  // 工具面」）：浏览器九动词与桌面六动词均**不在** RootExclusiveTools、无机制固定授能单点。
+  // 工具面」）：浏览器九动词与桌面六动词均**不在** BotExclusiveTools、无机制固定授能单点。
   // 授权 = 项目派发挂载对应插件（browser-use / computer-use），经 AgentSessionExecution.buildAllowedToolSet
   // 的 `pluginEngineGrant` 腿（前缀来源 `plugin_<p>_engine`；PluginRegistry.engineGrantFor 按插件查表）。
 
   /**
-   * dream 的 MemoryNote 准入例外（2026-09-05 作者签准，修订 2026-08-31 裁定①）：
-   * 记忆写面 = Nebula + dream，dream 严禁写新记忆——仅放行修订动作（remove/
-   * update/replace_section），append 在工具执行层拒绝（DREAM_APPEND_DENIED）。
-   * 本集只放开【授能/剥离面】；动作面白名单原在该记账工具内（两道闸独立，
-   * 摘任一道 spec 即红）——该工具与队列族已退役（memory-family-retirement 批
-   * 2026-09-29）⇒ 动作面白名单随之消失，本集仅存授能/剥离语义。
-   */
-  val DreamAdmittedTools = Set("MemoryNote")
-
-  /**
-   * 身份 → 应剥离的 Nebula 专属工具集（剥离语义单点，两消费点共用）：
-   * Nebula → 空（专属集全保留）；dream → 原集 − DreamAdmittedTools（仅
-   * MemoryNote 准入）；其余身份 → 原集（行为零变化）。
-   * 消费点：buildAllowedToolSet 的 nebulaFiltered（runtime 授能剥离）与
-   * AgentLibrary 面板/定义保存侧 strip——dream 声明 MemoryNote 保存时不再
-   * 被剥掉（否则准入形同虚设）。
+   * 身份 → 应剥离的主 Bot 专属工具集（剥离语义单点，两消费点共用）：
+   * Nebula（主 Bot）→ 空（专属集全保留）；nebflow（执行 agent）→ 原集 − Subagent
+   * （Subagent 由 NebflowFixedTools 单点授能，本集在册只为防其他身份声明逃逸）；
+   * 其余身份 → 原集（防声明逃逸）。
+   * MemoryNote 条目随工具退役与去 root 化批（2026-12-17）删除——
+   * DreamAdmittedTools 豁免面随之移除（该名本就不可解析，行为零变化）。
    */
   def exclusiveToolsFor(name: String): Set[String] =
     name match
-      // 字面量保留：case 模式匹配形态（改经常量会破坏 match）；身份名单点 = RootAgentIdentity.Name
+      // 字面量保留：case 模式匹配形态（改经常量会破坏 match）；身份名单点 = MainBotIdentity.Name
       case "Nebula" => Set.empty[String]
-      case "dream" => RootExclusiveTools -- DreamAdmittedTools
-      // builtin-merge 批（2026-10-03）：执行 agent 的机制面豁免——Subagent 是
-      // NebflowFixedTools 单点授能（本集在册只为防其他身份声明逃逸）。四件 Node
-      // 工具**不**入豁免集（防 Subagent 步会话过授能——delegate 面真实授能只在
-      // buildAllowedToolSet 尾段）。tool-face-agentflow-retire 批（2026-11-05）：
-      // AgentFlow 名随工具退役从本集消失 ⇒ 豁免面收窄为 {Subagent}（N1 复名批
-      // Workflow→AgentFlow 的随名面随之终结）。
-      case "nebflow" => RootExclusiveTools -- Set("Subagent")
-      case _ => RootExclusiveTools
+      case n if nebflow.core.entity.BuiltinAgents.isExecutorName(n) => BotExclusiveTools -- Set("Subagent")
+      case _ => BotExclusiveTools
 
   /**
    * Nebula 固定工具集（阶段 2c agent 收敛，设计文档 §C.1 角色-工具静态矩阵；
@@ -455,7 +457,7 @@ object AgentCore:
    * **恒空且非权威面**——收敛名短路（本文件 ConvergedAgentNames 分支）使它授不
    * 了任何件；要找 Nebula 的工具清单，只有本集。
    */
-  val RootOrchestrationTools = Set(
+  val BotOrchestrationTools = Set(
     "AskHostReply",
     "AskHostClarify",
     // 编排触发（NodeList 2026-09-06 00:48 裁定摘除）
@@ -484,9 +486,9 @@ object AgentCore:
     // 「一次性执行任务改路由 general 项目」；kernelgen 批 2026-09-26 又把一次性
     // 执行路由到 `Mail(address="kernel")`（kernelgen 批的 Mail kernel 腿 =
     // mailmodel 批 2026-09-25 裁定 (b)）。本集件数 18 → 19（在飞值，见
-    // RootOrchestrationToolsExpectedSize）。
+    // BotOrchestrationToolsExpectedSize）。
     // 本集之外不变：工具本体（DelegateTool）、AgentKind/子会话机制未动；
-    // `RootExclusiveTools` 的 "Delegate" 条目继续承担**防声明逃逸**剥离（非
+    // `BotExclusiveTools` 的 "Delegate" 条目继续承担**防声明逃逸**剥离（非
     // Nebula 身份声明 Delegate 仍被剥）。
     "Delegate",
     // 任务编排（taskunify 合一批 2026-09-24 `75fddc5db`：TaskList/TaskBoard 双件
@@ -502,16 +504,16 @@ object AgentCore:
     // 只读）——账本条目 + delegate 地址簿的 embedding/词法检索，返回 task #N/
     // 标题/状态/执行器图标/address(delegate:<id>)/snippet；检索到的地址可直接
     // 续派（Mail(address="delegate:<id>")）。本集件数 17 → 18（见
-    // RootOrchestrationToolsExpectedSize）。
+    // BotOrchestrationToolsExpectedSize）。
     "TaskSearch",
-    // Root Nebula on-demand history search, restricted by ConversationSearchTool to current data-root index.
+    // Unified on-demand conversation / message retrieval (self history + public chat/social).
     "ConversationSearch",
-    // Unified public chat history search across bot, friend, and group scopes.
-    "ChatHistorySearch",
-    // Read-only social conversation & message retrieval across friend, group, and device scopes.
-    "SocialRead",
-    // Root Nebula on-demand structured memory search (Phase 2).
+    // On-demand structured memory search (Phase 2).
     "StructuredMemorySearch",
+    // Web research (Bot face: the main session may search/fetch directly; plugin whitelist
+    // still also grants these to plugin-bearing nodes).
+    "WebSearch",
+    "WebFetch",
     // 通信（好友功能非旧体系）
     "SendMessage",
     // ListFriends（好友消息改造批 ⑩，2026-09-12）：SendMessage 的**只读**前置——
@@ -554,8 +556,6 @@ object AgentCore:
     "Card",
     // 平台
     "Schedule",
-    // 记忆（§C.2 MemoryNote）
-    "MemoryNote",
     // GenerateImage（imagegen 双层批 2026-10-24；交互修正批 2026-10-30 转阻塞
     // 语义）：Nebula 面阻塞生图件——调用挂起至图成、结果走 Pop 面原位直出；
     // 编译期 seal 关时由 imageGenSealedStrip 在本消费点剥除（静态集与件数常量
@@ -564,8 +564,8 @@ object AgentCore:
     // DeviceFileTransfer（agent 跨设备文件传输批 #3425，2026-11-29）：跨设备工作区
     // 传输（push/pull/status/cancel）——SendMessage 设备腿的**第四条、工作区语义**
     // 通道（设计 §5.3：人面 Downloads / 截图回拉 / 派发附件三条存量通道语义全部不动）。
-    // 授权面 = SendMessage 先例：本集单点授能 + RootExclusiveTools 防声明逃逸 +
-    // 工具内 isRootAgent 身份闸双保险（根会话专属起步；delegate 经项目绑定放宽是
+    // 授权面 = SendMessage 先例：本集单点授能 + BotExclusiveTools 防声明逃逸 +
+    // 工具内 isMainBot 身份闸双保险（根会话专属起步；delegate 经项目绑定放宽是
     // 待裁定项，不进本批——设计「待你决定的事 1」的缺省顺序）。
     "DeviceFileTransfer"
   )
@@ -629,7 +629,8 @@ object AgentCore:
    * ——本集改为引用该单点（agent → core 的既有依赖方向，零新环）。四个内置定义
    * 的 def 面同批上收进 BuiltinAgents（磁盘 agent.json/system.md 对这四名是死信）。
    */
-  val ConvergedAgentNames = nebflow.core.entity.BuiltinAgents.Names
+  val ConvergedAgentNames =
+    nebflow.core.entity.BuiltinAgents.Names + nebflow.core.entity.BuiltinAgents.LegacyExecutorName
 
   /**
    * Nebula 工具面**在飞实测件数**（单点来源：所有件数断言只许引用本常量，
@@ -684,7 +685,7 @@ object AgentCore:
    * 通信）。迁移指引 = RetiredToolGuides("AgentFlow")。
    *
    * **N1 复名批（2026-10-06，作者 23:04 授权）：Workflow → AgentFlow 复名沿革**
-   * ——本批只动执行 agent 机制面（NebflowFixedTools/RootExclusiveTools/exclusive
+   * ——本批只动执行 agent 机制面（NebflowFixedTools/BotExclusiveTools/exclusive
    * ToolsFor 随名）与墓碑表（删旧 "AgentFlow" 条目＋增 "Workflow" 条目），
    * `NebulaOrchestrationTools` 成员与件数 **17 不变**（旧 root 侧 AgentFlow 派发件
    * 2026-10-03 已退役，与本复名无涉——同名的先后两物，勿混）。复名连带细案沿
@@ -712,10 +713,10 @@ object AgentCore:
    * **agent 跨设备文件传输批（#3425，2026-11-29）**：+`DeviceFileTransfer`（22 → 23；
    * 与既有 `request_plugin_mount` 注入面的 Phase2d 钉值冲突史实见该 spec 既有红）
    * ——跨设备工作区传输件（push/pull/status/cancel），SendMessage 设备腿之外的
-   * 第四条、工作区语义通道；授权面 = SendMessage 先例（本集单点 + RootExclusiveTools
+   * 第四条、工作区语义通道；授权面 = SendMessage 先例（本集单点 + BotExclusiveTools
    * 防声明逃逸 + 工具内身份闸）。
    */
-  val RootOrchestrationToolsExpectedSize: Int = 27
+  val BotOrchestrationToolsExpectedSize: Int = 26
 
   /**
    * 退役工具迁移指引表（R2「一个 Mail 统一」批，2026-09-12；设计件 §A.3 C-1）。
@@ -747,7 +748,7 @@ object AgentCore:
     // 注册表重新注册（`ToolRegistry`，"Card" -> CardTool）⇒ 本表对该名永不可达
     // （「registry 注册即令 RetiredToolGuides 对该名失效」既有教义，Task/Project/
     // AgentFlow 同型）——留条目＝死文本，违表零膨胀纪律。**注意本批不是复活
-    // Nebula 面**：Card 的授权面收窄为 Canvas Ask 唯一，`RootOrchestrationTools`
+    // Nebula 面**：Card 的授权面收窄为 Canvas Ask 唯一，`BotOrchestrationTools`
     // 逐字不含本名。
     // Workflow（N1 复名批 v2 §6.F 候选，ChainEdit 引用随 v3 作废改 ChainWrite）：
     // 名字退役产生的新墓碑——Workflow 名已注册删除，打旧名的调用落本指引。
@@ -779,35 +780,6 @@ object AgentCore:
   )
 
   /**
-   * 分发器固定工具集（§C.1）：Node 三件（List/Edit/Cancel）+ 读四件
-   * （Read/Glob/Grep/Bash，读现状 + git worktree 管理）。不给 Write/Edit（分发器只
-   * 分解不产内容）、不给 AskUserQuestion（单次会话不阻塞等用户，§C.3）。
-   * **Mail**（R2「一个 Mail 统一」批，2026-09-12 作者裁定）：−`NodeMessage`
-   * +`Mail`，件数 9 → 9。分发器的 Mail **地址面按角色分层 = `Nebula`（root）
-   * + `node:<id>`**：不给自己项目发（`project:<name>` 形态对分发器非法 ⇒
-   * 显式报错并指明合法地址面）。旧 `NodeMessage` 已删净退役，其三态语义
-   * （running=turn 边界注入 / wiring·pending=任务追加 / 终态拒绝）整体并入
-   * `Mail(address="node:<id>")`，判据复用引擎侧单点 `NodeEngine.sendNodeMessage`。
-   * TaskBoard（20260908 任务板批 2）第九件：项目任务板全权面（§1c 挂载表——
-   * create 全量/update 全板含结构字段/close 全板/list 全板；权限判定的引擎侧
-   * 身份=isDispatcher，工具内不信客户端参数）。
-   */
-  val DispatcherFixedTools = Set(
-    "NodeList",
-    "NodeEdit",
-    "NodeCancel",
-    // agentflow 批 2026-10-02：−`Mail` +`AskUserQuestion`（件数 9 → 9）。挂载点在
-    // `buildAllowedToolSet` 末段按引擎侧身份 `isDispatcher` 追加（TaskBoard/
-    // TaskBoard 同款「挂载面 + 工具内身份拒绝」双保险）。
-    "AskUserQuestion",
-    "Read",
-    "Glob",
-    "Grep",
-    "Bash",
-    "TaskBoard"
-  )
-
-  /**
    * Base tools always available to ALL agents regardless of category.
    * These are injected automatically — agent.json does not need to list them.
    *
@@ -834,7 +806,7 @@ object AgentCore:
    * tools/mcpServers 声明整体失效，本常量即唯一来源。
    */
   // N1 复名批（v2 ①，2026-10-06）：Workflow→AgentFlow（同参数 steps =
-  // [{id, task, deps}], description）——NebflowFixedTools 随名；本集 RootExclusiveTools
+  // [{id, task, deps}], description）——NebflowFixedTools 随名；本集 BotExclusiveTools
   // 成员随名（防声明逃逸面不变）。
   // 执行 agent 固定面 = BaseTools 六件 + AskUserQuestion + Subagent。
   // 裁定一（kernel 腿补 Subagent）**本批未落**——与不变量 R-3a
@@ -918,7 +890,7 @@ object AgentCore:
       case "team" | "flow" if !converged => legacyFixedTools(agentDef)
       case _ =>
         agentDef.name match
-          // 字面量保留：case 模式匹配形态（改经常量会破坏 match）；身份名单点 = RootAgentIdentity.Name
+          // 字面量保留：case 模式匹配形态（改经常量会破坏 match）；身份名单点 = MainBotIdentity.Name
           case "Nebula" =>
             // 静态集收口（史实时点：恰十四件；**当前 = 17** = 2026-09-18 18:18
             // 作者令 +Bash/Edit/Write/Glob/Grep 后值；此前 12 = −Delegate 批、
@@ -941,13 +913,13 @@ object AgentCore:
             // source; the friends seal strips names at this one consumption
             // point (see friendsSealedStrip — currently ListFriends only).
             // imagegen 双层批（2026-10-24）：GenerateImage 编译期 seal 同此一点剥除。
-            AgentCore.RootOrchestrationTools -- AgentCore.friendsSealedStrip -- AgentCore.imageGenSealedStrip
+            AgentCore.BotOrchestrationTools -- AgentCore.friendsSealedStrip -- AgentCore.imageGenSealedStrip
           // 合并执行 agent（builtin-merge 批 2026-10-03：kernel+general ⇒ nebflow）：
           // 基础六件 + AskUserQuestion
           // + Subagent（只读侦察）。tool-face-agentflow-retire 批（2026-11-05）：
           // AgentFlow 件随工具退役摘除（九件）。
           // 机制固定单点，不经 legacyFixedTools 的 catch-all。
-          case "nebflow" => AgentCore.NebflowFixedTools
+          case n if nebflow.core.entity.BuiltinAgents.isExecutorName(n) => AgentCore.NebflowFixedTools
           // SubagentTool target: fixed six-tool reconnaissance face, including Bash.
           case "subagent" => AgentCore.SubagentFixedTools
           // SubagentTool mode="worker" target: fixed eight-tool writable face (BaseTools + WebSearch + WebFetch).

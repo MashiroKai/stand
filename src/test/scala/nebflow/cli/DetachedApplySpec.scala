@@ -1,9 +1,12 @@
 package nebflow.cli
 
 import cats.effect.IO
+import cats.effect.unsafe.implicits.global
 import munit.CatsEffectSuite
+import nebflow.core.GuardPlan
 import nebflow.core.hotrestart.InstallPointer
 import nebflow.shared.PathUtil
+import nebflow.testsupport.TestPort
 
 import java.nio.file.{Files, StandardCopyOption}
 
@@ -262,7 +265,13 @@ class DetachedApplySpec extends CatsEffectSuite:
     val p = planIn(sandbox())
     val fakeRun: DetachedApply.Run = _ => IO.pure(Right("ok"))
     for
-      r <- DetachedApply.register(p, fakeRun, forcePosix = Some(false), psParse = _ => IO.pure(None))
+      r <- DetachedApply.register(
+        p,
+        fakeRun,
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(None),
+        elevated = true
+      )
       _ = assert(r.isRight, s"register must succeed, got $r")
       ps1 = os.read(p.dataRoot / "apply" / DetachedApply.ScriptNamePs1)
       _ = assert(ps1.contains("stop --home $DataRoot"), "stop leg must pin --home explicitly")
@@ -273,6 +282,92 @@ class DetachedApplySpec extends CatsEffectSuite:
         java.nio.charset.StandardCharsets.UTF_16LE
       )
       _ = assert(xml.contains("<RunLevel>HighestAvailable</RunLevel>"), "task XML must run HighestAvailable")
+    yield ()
+    end for
+  }
+
+  test("non-elevated restart registers a LeastPrivilege task (no admin window needed)") {
+    // 事故 2026-12-16 13:25：非管理员窗口里 schtasks /Create 一个 RunLevel=HighestAvailable
+    // 的任务被系统拒绝（拒绝访问）。非提权窗口里的引擎也是普通令牌 ⇒ 任务降为
+    // LeastPrivilege 即可注册成功。已提权窗口（上一用例）仍 HighestAvailable。
+    val p = planIn(sandbox())
+    val cmds = scala.collection.mutable.ListBuffer.empty[List[String]]
+    val fakeRun: DetachedApply.Run = c => IO { cmds += c; Right("ok") }
+    for
+      r <- DetachedApply.register(
+        p,
+        fakeRun,
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(None),
+        elevated = false
+      )
+      _ = assert(r.isRight, s"register must succeed, got $r")
+      xml = new String(
+        os.read.bytes(p.dataRoot / "apply" / s"${p.winTask}.xml"),
+        java.nio.charset.StandardCharsets.UTF_16LE
+      )
+      _ = assert(xml.contains("<RunLevel>LeastPrivilege</RunLevel>"), xml)
+      _ = assert(!xml.contains("HighestAvailable"), xml)
+      _ = assert(cmds.exists(c => c.contains("/Create")), "schtasks /Create expected")
+    yield ()
+    end for
+  }
+
+  test("schtasks create failure falls back to a directly detached apply script (non-admin fallback)") {
+    // 注册面仍失败（例如策略拒绝/任务服务不可用）时的回退路径：不把「无法重启」
+    // 抛回用户，直接分离 PowerShell 进程执行同一份 apply 脚本；返回文案如实说明。
+    val p = planIn(sandbox())
+    val cmds = scala.collection.mutable.ListBuffer.empty[List[String]]
+    val created = scala.collection.mutable.ListBuffer.empty[(os.Path, List[String])]
+    val fakeRun: DetachedApply.Run = c =>
+      IO {
+        cmds += c
+        if c.contains("/Create") then Left("rc=1: 拒绝访问") else Right("ok")
+      }
+    val fakeSpawn: DetachedApply.SpawnDetached = (root, argv) => IO { created += ((root, argv)); Right(()) }
+    for
+      r <- DetachedApply.register(
+        p,
+        fakeRun,
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(None),
+        elevated = false,
+        spawnDetached = fakeSpawn
+      )
+      _ = assert(r.isRight, s"fallback must report success, got $r")
+      msg = r.toOption.get
+      _ = assert(msg.contains("non-admin fallback"), msg)
+      _ = assert(msg.contains("scheduled-task registration failed"), msg)
+      _ = assert(created.size == 1, s"direct detached spawn expected once, got $created")
+      _ = assert(created.head._2.exists(_.endsWith(DetachedApply.ScriptNamePs1)), created.head._2)
+      _ = assert(created.head._2.contains("-File"), created.head._2)
+      log = os.read(p.dataRoot / "logs" / "apply-restart.log")
+      _ = assert(log.contains("WARN scheduled-task registration failed"), log)
+      state <- IO.blocking(os.read(DetachedApply.statePath(p.dataRoot)))
+      _ = assert(state.contains("\"phase\":\"registered\""), state)
+    yield ()
+    end for
+  }
+
+  test("fallback failure keeps both causes in the error (no silent swallow)") {
+    val p = planIn(sandbox())
+    val fakeRun: DetachedApply.Run =
+      c => IO.pure(if c.contains("/Create") then Left("rc=1: access denied") else Right("ok"))
+    val fakeSpawn: DetachedApply.SpawnDetached = (_, _) => IO.pure(Left("spawn exploded"))
+    for
+      r <- DetachedApply.register(
+        p,
+        fakeRun,
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(None),
+        elevated = false,
+        spawnDetached = fakeSpawn
+      )
+      _ = assert(r.isLeft, s"register must fail when fallback also fails, got $r")
+      err = r.swap.toOption.get
+      _ = assert(err.contains("schtasks create failed"), err)
+      _ = assert(err.contains("direct detached fallback also failed"), err)
+      _ = assert(err.contains("spawn exploded"), err)
     yield ()
     end for
   }
@@ -651,14 +746,20 @@ class DetachedApplySpec extends CatsEffectSuite:
     val s = DetachedApply.renderPowerShell(p)
     assert(s.contains("$RollbackVersion = '2026.10.26-beta.1'"), "rollback version literal must be injected")
     assert(
-      s.contains("WaitHealth $HealthDeadlineSec 'rollback leg' $RollbackVersion"),
-      "rollback leg health gate must assert the ROLLBACK version"
+      s.contains("RbWaitVerified $RollbackVersion $HealthDeadlineSec"),
+      "rollback leg must verify independently with the ROLLBACK version"
     )
     assert(
       s.contains("WaitHealth $HealthDeadlineSec 'start leg' $TargetVersion"),
       "start leg health gate must assert the TARGET version"
     )
     assert(s.contains("rollback version gate:"), "the gate line must name which version it asserted")
+    // Independent rollback: own helpers, no shared WaitHealth/StartNew inside Rollback
+    val rb = rollbackBody(s, "function Rollback([string]$cause) {")
+    assert(!rb.contains("WaitHealth"), "rollback must not reuse the start-leg WaitHealth function")
+    assert(!rb.contains("StartNew"), "rollback must not reuse the start-leg StartNew function")
+    assert(!rb.contains("StopOld"), "rollback must not reuse the stop-leg StopOld function")
+    assert(rb.contains("RbWaitVerified"), "rollback must use its own verification helper")
   }
 
   test("ps1: no rollback version ⇒ status-only gate (never fabricates a version)") {
@@ -672,11 +773,27 @@ class DetachedApplySpec extends CatsEffectSuite:
     val p = planIn(sandbox(), DetachedApply.Kind.Update).copy(rollbackVersion = Some("2026.10.26-beta.1"))
     val s = DetachedApply.renderBash(p)
     assert(s.contains("ROLLBACK_VERSION='2026.10.26-beta.1'"))
-    assert(s.contains("\"$LAUNCHER\" start --port \"$PORT\""), "bash mirror: explicit-port start leg")
-    assert(s.contains("wait_health \"$HEALTH_DEADLINE\" \"rollback leg\" \"$ROLLBACK_VERSION\""))
+    assert(
+      s.contains("\"$LAUNCHER\" start --home \"$DATA_ROOT\" --port \"$PORT\" --no-browser"),
+      "bash mirror: rollback start leg pins --home/--port explicitly"
+    )
+    assert(s.contains("rb_wait_verified \"$ROLLBACK_VERSION\" \"$HEALTH_DEADLINE\""))
     assert(s.contains("wait_health \"$HEALTH_DEADLINE\" \"start leg\" \"$TARGET_VERSION\""))
     assert(s.contains("if health_ok \"$3\""), "health gate reads the expect-version argument")
+    val rb = rollbackBody(s, "rollback() { #")
+    assert(!rb.contains("wait_health"), "bash rollback must not reuse start-leg wait_health")
+    assert(!rb.contains("start_new"), "bash rollback must not reuse start-leg start_new")
+    assert(!rb.contains("stop_old"), "bash rollback must not reuse stop-leg stop_old")
+    assert(rb.contains("rb_wait_verified"), "bash rollback must use its own verification helper")
   }
+
+  /** 提取从 marker 起到下一个顶层 `}`（列 0）的脚本片段；用于断言回滚函数独立性。 */
+  private def rollbackBody(script: String, marker: String): String =
+    val idx = script.indexOf(marker)
+    assert(idx >= 0, s"marker not found: $marker")
+    val rest = script.substring(idx)
+    val end = rest.indexOf("\n}\n")
+    if end >= 0 then rest.substring(0, end + 3) else rest
 
   test("ps1: update failure paths delete ONLY an owned task (path-guard before /Delete)") {
     val p = planIn(sandbox(), DetachedApply.Kind.Update)
@@ -747,7 +864,8 @@ class DetachedApplySpec extends CatsEffectSuite:
         resolveL = () => Some((bin / "stand.cmd").toString), // 沙箱安装根（无 current-version ⇒ winsort ⇒ promote 无写面）
         doStage = (_, _, _) => IO.pure(Right(staged)),
         doRegister = p => IO { captured = Some(p); Right("registered") },
-        fetchHealthVersion = IO.pure(Some("2026.10.26-beta.1"))
+        fetchHealthVersion = IO.pure(Some("2026.10.26-beta.1")),
+        doPrecheck = Some((_, _, _) => IO.pure(Right("precheck passed (injected)")))
       )
       _ = assert(captured.isDefined, "doRegister was never called — engineRunning arm did not fire")
       plan = captured.get
@@ -758,6 +876,119 @@ class DetachedApplySpec extends CatsEffectSuite:
         case CliResult.Text(lines) => assert(lines.mkString("\n").contains("detached apply registered"), lines)
         case CliResult.Error(msg, _) => fail(s"expected success face, got error: $msg")
         case other => fail(s"unexpected CliResult: $other")
+    yield ()
+    io.guarantee(IO { PathUtil.setDataRoot(original) })
+  }
+
+  test("twoPhaseLocal: precheck failure ⇒ no promote/register, running instance NOT stopped, winsort jar quarantined") {
+    val root = sandbox()
+    val bin = root / "bin"
+    os.makeDir.all(bin)
+    val jar = root / "stand-assembly-2026.12.16-beta.1.jar"
+    os.write.over(jar, "BAD-NEW-PACKAGE")
+    val stagedJar = bin / "stand-assembly-2026.12.16-beta.1.jar"
+    os.write.over(stagedJar, "BAD-NEW-PACKAGE")
+    var registered = 0
+    val original = PathUtil.dataRoot
+    val io = for
+      _ <- IO {
+        PathUtil.setDataRoot(root / "data")
+        os.write.over(
+          root / "data" / ".pid",
+          s"${java.lang.ProcessHandle.current().pid()}\n",
+          createFolders = true
+        )
+        os.write.over(
+          nebflow.shared.PathUtil.configJsonWritePath(root / "data"),
+          """{"port":61899}""",
+          createFolders = true
+        )
+      }
+      staged = UpdateStage.Staged(
+        version = "2026.12.16-beta.1",
+        sha256 = "abc123",
+        jarName = "stand-assembly-2026.12.16-beta.1.jar",
+        stagedPath = stagedJar.toString,
+        layout = DetachedApply.Layout.WinsortFlat,
+        idempotentHit = false
+      )
+      outcome <- UpdateCommand.UpdateRun.twoPhaseLocal(
+        jar,
+        stageOnly = false,
+        resolveL = () => Some((bin / "stand.cmd").toString),
+        doStage = (_, _, _) => IO.pure(Right(staged)),
+        doRegister = _ => IO { registered += 1; Right("registered") },
+        fetchHealthVersion = IO.pure(Some("2026.12.15-beta.1")),
+        doPrecheck = Some((_, _, _) => IO.pure(Left("canary exited before becoming healthy (exit 1)")))
+      )
+      outcomeText = outcome match
+        case CliResult.Error(msg, code) =>
+          assertEquals(code, 1)
+          msg
+        case other => fail(s"expected Error, got $other")
+      _ = assert(outcomeText.contains("precheck failed"), outcomeText)
+      _ = assert(outcomeText.contains("NOT stopped and keeps serving"), outcomeText)
+      _ = assert(outcomeText.contains("quarantined"), outcomeText)
+      _ = assertEquals(registered, 0, "precheck failure must not register any apply job")
+      _ = assert(!os.exists(stagedJar), "failed staged jar must leave the winsort selection face")
+      quarantined = os.list(bin).filter(_.last.contains(".precheck-failed-")).toList
+      _ = assertEquals(quarantined.size, 1, s"expected one quarantined jar, got $quarantined")
+    yield ()
+    io.guarantee(IO { PathUtil.setDataRoot(original) })
+  }
+
+  test("twoPhaseLocal: pointer layout precheck failure leaves current-version pointer untouched") {
+    val root = sandbox()
+    val bin = root / "bin"
+    val oldV = "2026.12.15-beta.1"
+    val newV = "2026.12.16-beta.1"
+    os.makeDir.all(bin / "versions" / oldV)
+    os.write.over(bin / "current-version", oldV)
+    os.write.over(bin / "versions" / oldV / s"stand-assembly-$oldV.jar", "OLD")
+    val jar = root / s"stand-assembly-$newV.jar"
+    os.write.over(jar, "BAD-NEW")
+    val stagedJar = bin / "versions" / newV / s"stand-assembly-$newV.jar"
+    os.makeDir.all(stagedJar / os.up)
+    os.write.over(stagedJar, "BAD-NEW")
+    var registered = 0
+    val original = PathUtil.dataRoot
+    val io = for
+      _ <- IO {
+        PathUtil.setDataRoot(root / "data")
+        os.write.over(
+          nebflow.shared.PathUtil.configJsonWritePath(root / "data"),
+          """{"port":61899}""",
+          createFolders = true
+        )
+      }
+      staged = UpdateStage.Staged(
+        version = newV,
+        sha256 = "abc123",
+        jarName = stagedJar.last,
+        stagedPath = stagedJar.toString,
+        layout = DetachedApply.Layout.Pointer,
+        idempotentHit = false
+      )
+      outcome <- UpdateCommand.UpdateRun.twoPhaseLocal(
+        jar,
+        stageOnly = false,
+        resolveL = () => Some((bin / "stand").toString),
+        doStage = (_, _, _) => IO.pure(Right(staged)),
+        doRegister = _ => IO { registered += 1; Right("registered") },
+        fetchHealthVersion = IO.pure(None),
+        doPrecheck = Some((_, _, _) => IO.pure(Left("canary exited before becoming healthy (exit 1)")))
+      )
+      outcomeText = outcome match
+        case CliResult.Error(msg, code) =>
+          assertEquals(code, 1)
+          msg
+        case other => fail(s"expected Error, got $other")
+      _ = assert(outcomeText.contains("precheck failed"), outcomeText)
+      _ = assert(outcomeText.contains("engine not running"), outcomeText)
+      _ = assertEquals(registered, 0, "precheck failure must not register any apply job")
+      cur <- InstallPointer.readCurrent(bin)
+      _ = assertEquals(cur, Some(oldV), "pointer must not be promoted on precheck failure")
+      _ = assert(os.exists(stagedJar), "pointer layout keeps the staged jar on disk (not in the selection face)")
     yield ()
     io.guarantee(IO { PathUtil.setDataRoot(original) })
   }
@@ -784,7 +1015,7 @@ class DetachedApplySpec extends CatsEffectSuite:
     val failedJson = DetachedApply.renderStateJson(
       kind = "restart",
       phase = "failed",
-      port = 6138,
+      port = TestPort.free(),
       targetVersion = None,
       cause = Some("stop leg rc=1: instance ownership is unknown"),
       ts = "2026-12-10 10:49:00"
@@ -801,6 +1032,530 @@ class DetachedApplySpec extends CatsEffectSuite:
         "done phase must not emit failure notice"
       )
     yield ()
+  }
+
+  test("readState tolerates the UTF-8 BOM written by PowerShell 5.1 Set-Content") {
+    val dataRoot = sandbox() / "data"
+    os.makeDir.all(DetachedApply.applyDir(dataRoot))
+    val json =
+      DetachedApply.renderStateJson("update", "done", 61941, Some("2026.12.16-beta.2"), None, "2026-12-16 21:21:33")
+    os.write.over(DetachedApply.statePath(dataRoot), "\uFEFF" + json)
+    DetachedApply.readState(dataRoot).map { st =>
+      assertEquals(st.map(_.phase), Some("done"))
+      assertEquals(st.flatMap(_.targetVersion), Some("2026.12.16-beta.2"))
+      assertEquals(st.map(_.port), Some(61941))
+    }
+  }
+
+  // ── 换包收回产品能力批（2026-12-16）：钩子/数据门前门/有界停止/独立回滚 ────
+
+  test("hooks & post-start gate render into both apply scripts (ps1 ASCII, safe quoting)") {
+    val p = planIn(sandbox(), DetachedApply.Kind.Update).copy(
+      preStopHook = Some("D:\\hooks dir\\pre'stop.ps1"),
+      postStartHook = Some("/opt/hooks/post-start.sh"),
+      postStartHealthKeys = List("lag", "fleet"),
+      postStartLogMarker = Some("lag-scorecard:"),
+      postStartLogDeadlineSec = 90,
+      rollbackJar = Some("/install/stand-assembly-2026.10.26-beta.1.jar")
+    )
+    val ps1 = DetachedApply.renderPowerShell(p)
+    assert(ps1.contains("$PreStopHook = 'D:\\hooks dir\\pre''stop.ps1'"), "ps single-quote escape expected")
+    assert(ps1.contains("$PostStartHook = '/opt/hooks/post-start.sh'"))
+    assert(ps1.contains("$PostStartHealthKeys = @('lag', 'fleet')"))
+    assert(ps1.contains("$PostStartLogMarker = 'lag-scorecard:'"))
+    assert(ps1.contains("$PostStartLogDeadlineSec = 90"))
+    assert(ps1.contains("$RollbackJar = '/install/stand-assembly-2026.10.26-beta.1.jar'"))
+    assert(ps1.contains("function Invoke-Hook"))
+    assert(ps1.contains("function PostStartGate"))
+    assert(ps1.contains("Invoke-Hook 'pre-stop' $PreStopHook"))
+    assert(ps1.contains("Invoke-Hook 'post-start' $PostStartHook"))
+    assert(ps1.contains("WaitPostStartHealthKeys $HealthDeadlineSec"))
+    assert(ps1.contains("WaitPostStartLogMarker"))
+    val sh = DetachedApply.renderBash(p)
+    assert(sh.contains("PRE_STOP_HOOK='D:\\hooks dir\\pre'\\''stop.ps1'"), "sh single-quote escape expected")
+    assert(sh.contains("POST_START_HOOK='/opt/hooks/post-start.sh'"))
+    assert(sh.contains("POST_START_HEALTH_KEYS='lag fleet'"))
+    assert(sh.contains("POST_START_LOG_MARKER='lag-scorecard:'"))
+    assert(sh.contains("POST_START_LOG_DEADLINE=90"))
+    assert(sh.contains("ROLLBACK_JAR='/install/stand-assembly-2026.10.26-beta.1.jar'"))
+    assert(sh.contains("run_hook pre-stop \"$PRE_STOP_HOOK\""))
+    assert(sh.contains("post_start_gate"))
+    assert(DetachedApply.isPureAscii(DetachedApply.renderPowerShell(p.copy(preStopHook = Some("C:/hooks/pre.ps1")))))
+  }
+
+  test("registration refuses unsafe hook / marker / health-key / rollout literals (zero OS commands)") {
+    val base = planIn(sandbox(), DetachedApply.Kind.Update)
+    val cases = List(
+      base.copy(preStopHook = Some("bad\nline")),
+      base.copy(postStartHook = Some("bad\rline")),
+      base.copy(postStartLogMarker = Some("bad\u0000marker")),
+      base.copy(rollbackJar = Some("bad\njar")),
+      base.copy(postStartHealthKeys = List("ok", "bad key"))
+    )
+    cases.zipWithIndex.foreach { case (p, i) =>
+      val cmds = scala.collection.mutable.ListBuffer.empty[List[String]]
+      DetachedApply.register(p, c => IO { cmds += c; Right("ok") }).unsafeRunSync() match
+        case Left(_) => assert(cmds.isEmpty, s"case $i: no OS command may run for an unsafe plan: $cmds")
+        case Right(r) => fail(s"case $i: unsafe plan must be refused, got $r")
+    }
+  }
+
+  test("stop leg is bounded, checks the instance lock, and only force-stops an identity-verified oldPid") {
+    val ps1 = DetachedApply.renderPowerShell(planIn(sandbox(), DetachedApply.Kind.Update))
+    assert(ps1.contains("function LockFileHeld"))
+    assert(ps1.contains("function LockOwnerAlive"))
+    assert(ps1.contains("if ((LockOwnerAlive) -eq $false) { return $false }"))
+    assert(ps1.contains("$LockFile = Join-Path $DataRoot 'db\\INSTANCE.lock'"))
+    assert(ps1.contains("if ((PortFree) -and (-not (LockFileHeld)))"))
+    assert(ps1.contains("GetLockPid"))
+    assert(ps1.contains("IsVerifiedStandProc"))
+    assert(ps1.contains("$cand -eq $OldPid"))
+    assert(ps1.contains("Stop-Process -Id $forceTarget -Force"))
+    assert(ps1.contains("stop leg timed out: port $Port free but instance lock still held"))
+    val sh = DetachedApply.renderBash(planIn(sandbox(), DetachedApply.Kind.Update))
+    assert(sh.contains("lock_held"))
+    assert(sh.contains("LOCK_FILE=\"${DATA_ROOT}/db/INSTANCE.lock\""))
+    assert(sh.contains("if port_free && ! lock_held; then"))
+    assert(sh.contains("kill -KILL \"$__target\""))
+    assert(sh.contains("[ \"$__lp\" = \"$OLD_PID\" ] || [ \"$__lpid\" = \"$OLD_PID\" ]"))
+    assert(sh.contains("stop leg timed out: port $PORT free but instance lock still held"))
+  }
+
+  test("rollback has direct-java fallback, alert file, and pause flag is cleared in finally") {
+    val ps1 = DetachedApply.renderPowerShell(planIn(sandbox(), DetachedApply.Kind.Update))
+    assert(ps1.contains("function RbListenerPid"))
+    assert(ps1.contains("function RbHealth"))
+    assert(ps1.contains("ROLLBACK-FAILED-alert.txt"))
+    assert(ps1.contains("rollback fallback: direct java -jar $RollbackJar"))
+    assert(ps1.contains("RbWaitVerified $RollbackVersion 120"))
+    assert(ps1.contains("} finally {"))
+    assert(ps1.contains("ClearPauseFlag 'finally (always clear watchdog pause flag)'"))
+    assert(ps1.contains("function ClearPauseFlag"))
+    val sh = DetachedApply.renderBash(planIn(sandbox(), DetachedApply.Kind.Update))
+    assert(sh.contains("rb_health_check"))
+    assert(sh.contains("ROLLBACK-FAILED-alert.txt"))
+    assert(sh.contains("rollback fallback: direct java -jar $ROLLBACK_JAR"))
+    assert(sh.contains("rb_wait_verified \"$ROLLBACK_VERSION\" 120"))
+    assert(sh.contains("trap clear_pause_flag EXIT"))
+  }
+
+  test("pre-stop hook failure refuses before stop; post-start gate failure routes update to rollback") {
+    val ps1 = DetachedApply.renderPowerShell(planIn(sandbox(), DetachedApply.Kind.Update))
+    assert(ps1.contains("Invoke-Hook 'pre-stop' $PreStopHook"))
+    assert(ps1.contains("SetPhase 'failed' 'pre-stop hook failed; old instance NOT stopped'"))
+    assert(ps1.contains("exit 6"))
+    assert(ps1.contains("if (-not (PostStartGate))"))
+    assert(ps1.contains("Rollback 'new version failed the post-start gate'"))
+    val sh = DetachedApply.renderBash(planIn(sandbox(), DetachedApply.Kind.Update))
+    assert(sh.contains("run_hook pre-stop \"$PRE_STOP_HOOK\""))
+    assert(sh.contains("exit 6"))
+    assert(sh.contains("rollback \"new version failed the post-start gate\""))
+  }
+
+  test("twoPhaseLocal wires hooks, post-start verification and rollbackJar into the registered plan") {
+    val root = sandbox()
+    val bin = root / "bin"
+    os.makeDir.all(bin)
+    val oldJar = bin / "stand-assembly-2026.10.26-beta.1.jar"
+    os.write.over(oldJar, "OLD-JAR")
+    val newJar = bin / "stand-assembly-2026.10.27-beta.1.jar"
+    os.write.over(newJar, "NEW-JAR")
+    val preHook = root / "pre-stop.ps1"
+    val postHook = root / "post-start.ps1"
+    os.write.over(preHook, "exit 0")
+    os.write.over(postHook, "exit 0")
+    val settings = UpdateHooks(
+      preStopHook = Some(preHook.toString),
+      postStartHook = Some(postHook.toString),
+      requireHealthKeys = List("lag"),
+      requireLogMarker = Some("lag-scorecard:"),
+      logMarkerDeadlineSec = 42
+    )
+    assert(settings.validate.isRight, settings.validate.toString)
+    var captured: Option[DetachedApply.Plan] = None
+    val original = PathUtil.dataRoot
+    val io = for
+      _ <- IO {
+        PathUtil.setDataRoot(root / "data")
+        os.write.over(
+          root / "data" / ".pid",
+          s"${java.lang.ProcessHandle.current().pid()}\n",
+          createFolders = true
+        )
+        os.write.over(
+          nebflow.shared.PathUtil.configJsonWritePath(root / "data"),
+          """{"port":61899}""",
+          createFolders = true
+        )
+      }
+      staged = UpdateStage.Staged(
+        version = "2026.10.27-beta.1",
+        sha256 = "abc123",
+        jarName = newJar.last,
+        stagedPath = newJar.toString,
+        layout = DetachedApply.Layout.WinsortFlat,
+        idempotentHit = false
+      )
+      outcome <- UpdateCommand.UpdateRun.twoPhaseLocal(
+        newJar,
+        stageOnly = false,
+        resolveL = () => Some((bin / "stand.cmd").toString),
+        doStage = (_, _, _) => IO.pure(Right(staged)),
+        doRegister = p => IO { captured = Some(p); Right("registered") },
+        fetchHealthVersion = IO.pure(Some("2026.10.26-beta.1")),
+        settings = settings,
+        doPrecheck = Some((_, _, _) => IO.pure(Right("precheck passed (injected)")))
+      )
+      _ = assert(captured.isDefined, "doRegister was never called")
+      plan = captured.get
+      _ = assertEquals(plan.preStopHook, Some(preHook.toString))
+      _ = assertEquals(plan.postStartHook, Some(postHook.toString))
+      _ = assertEquals(plan.postStartHealthKeys, List("lag"))
+      _ = assertEquals(plan.postStartLogMarker, Some("lag-scorecard:"))
+      _ = assertEquals(plan.postStartLogDeadlineSec, 42)
+      _ = assertEquals(plan.rollbackJar, Some(oldJar.toString))
+      _ = assertEquals(plan.rollbackVersion, Some("2026.10.26-beta.1"))
+      _ = outcome match
+        case CliResult.Text(_) => ()
+        case other => fail(s"expected success face, got $other")
+    yield ()
+    io.guarantee(IO { PathUtil.setDataRoot(original) })
+  }
+
+  // ── 2026-12-16 审查修复批（P1-1 / P1-2 / P2-1 / P2-2 / P2-6 / P2-7）──────
+
+  test("P1-1: register failure clears the watchdog pause flag; success keeps it for the apply window") {
+    // parse gate failure
+    val p1 = planIn(sandbox())
+    // schtasks create + detached fallback failure
+    val p2 = planIn(sandbox())
+    // posix registration failure (uid resolve)
+    val p3 = planIn(sandbox())
+    // success
+    val p4 = planIn(sandbox())
+    for
+      r1 <- DetachedApply.register(
+        p1,
+        _ => IO.pure(Right("ok")),
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(Some("line 1: bad script"))
+      )
+      _ = assert(r1.isLeft, r1.toString)
+      _ = assert(!os.exists(GuardPlan.pauseFlagPath(p1.dataRoot)), "flag leaked after parse gate failure")
+      r2 <- DetachedApply.register(
+        p2,
+        cmd => if cmd.contains("/Create") then IO.pure(Left("access denied")) else IO.pure(Right("ok")),
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(None),
+        spawnDetached = (_, _) => IO.pure(Left("spawn failed"))
+      )
+      _ = assert(r2.isLeft, r2.toString)
+      _ = assert(!os.exists(GuardPlan.pauseFlagPath(p2.dataRoot)), "flag leaked after registration failure")
+      r3 <- DetachedApply.register(
+        p3,
+        _ => IO.pure(Left("uid resolve failed")),
+        forcePosix = Some(true)
+      )
+      _ = assert(r3.isLeft, r3.toString)
+      _ = assert(!os.exists(GuardPlan.pauseFlagPath(p3.dataRoot)), "flag leaked after posix registration failure")
+      r4 <- DetachedApply.register(
+        p4,
+        _ => IO.pure(Right("ok")),
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(None)
+      )
+      _ = assert(r4.isRight, r4.toString)
+      _ = assert(
+        os.exists(GuardPlan.pauseFlagPath(p4.dataRoot)),
+        "successful registration must keep the pause flag until the apply script's finally clears it"
+      )
+    yield ()
+  }
+
+  test(
+    "P2-6: stale in-flight state self-heals to interrupted; fresh in-flight still refuses without touching the flag"
+  ) {
+    val p1 = planIn(sandbox())
+    os.makeDir.all(DetachedApply.applyDir(p1.dataRoot))
+    os.write.over(
+      DetachedApply.statePath(p1.dataRoot),
+      DetachedApply.renderStateJson("update", "running", 6138, Some("2026.12.16-beta.1"), None, "2020-01-01 00:00:00")
+    )
+    val p2 = planIn(sandbox())
+    os.makeDir.all(DetachedApply.applyDir(p2.dataRoot))
+    val now = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+    os.write.over(
+      DetachedApply.statePath(p2.dataRoot),
+      DetachedApply.renderStateJson("update", "running", 6138, Some("2026.12.16-beta.1"), None, now)
+    )
+    for
+      r1 <- DetachedApply.register(
+        p1,
+        _ => IO.pure(Right("ok")),
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(None)
+      )
+      _ = assert(r1.isRight, s"stale in-flight state must self-heal, got $r1")
+      st <- DetachedApply.readState(p1.dataRoot)
+      _ = assertEquals(st.map(_.phase), Some("registered"))
+      r2 <- DetachedApply.register(
+        p2,
+        _ => IO.pure(Right("ok")),
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(None)
+      )
+      _ = assert(r2.isLeft && r2.left.exists(_.contains("already in flight")), r2.toString)
+      _ = assert(!os.exists(GuardPlan.pauseFlagPath(p2.dataRoot)), "refusal must not touch the pause flag")
+    yield ()
+  }
+
+  test("P1-2: winsort precheck window sets the pause flag and clears it on precheck failure") {
+    val root = sandbox()
+    val bin = root / "bin"
+    os.makeDir.all(bin)
+    val dataRoot = root / "data"
+    val jar = root / "stand-assembly-2026.12.16-beta.1.jar"
+    os.write.over(jar, "BAD-NEW-PACKAGE")
+    val stagedJar = bin / "stand-assembly-2026.12.16-beta.1.jar"
+    var flagDuringPrecheck = false
+    var registered = 0
+    val original = PathUtil.dataRoot
+    val io = for
+      _ <- IO {
+        PathUtil.setDataRoot(dataRoot)
+        os.write.over(dataRoot / ".pid", s"${java.lang.ProcessHandle.current().pid()}\n", createFolders = true)
+        os.write.over(
+          nebflow.shared.PathUtil.configJsonWritePath(dataRoot),
+          """{"port":61899}""",
+          createFolders = true
+        )
+      }
+      staged = UpdateStage.Staged(
+        "2026.12.16-beta.1",
+        "abc123",
+        stagedJar.last,
+        stagedJar.toString,
+        DetachedApply.Layout.WinsortFlat,
+        idempotentHit = false
+      )
+      outcome <- UpdateCommand.UpdateRun.twoPhaseLocal(
+        jar,
+        stageOnly = false,
+        resolveL = () => Some((bin / "stand.cmd").toString),
+        doStage = (_, _, _) =>
+          IO.blocking {
+            os.write.over(stagedJar, "BAD-NEW-PACKAGE")
+            Right(staged)
+          },
+        doRegister = _ => IO { registered += 1; Right("registered") },
+        fetchHealthVersion = IO.pure(Some("2026.12.15-beta.1")),
+        doPrecheck = Some((_, _, _) =>
+          IO.blocking {
+            flagDuringPrecheck = os.exists(GuardPlan.pauseFlagPath(dataRoot))
+            Left("canary exited before becoming healthy (exit 1)")
+          }
+        )
+      )
+      _ = assert(flagDuringPrecheck, "pause flag must be present during the winsort precheck window")
+      _ = assert(outcome.isInstanceOf[CliResult.Error], outcome.toString)
+      _ = assert(!os.exists(GuardPlan.pauseFlagPath(dataRoot)), "pause flag must be cleared on precheck failure")
+      _ = assertEquals(registered, 0)
+    yield ()
+    io.guarantee(IO { PathUtil.setDataRoot(original) })
+  }
+
+  test("P1-2: after a successful registration the pause flag stays for the apply script to clear") {
+    val root = sandbox()
+    val bin = root / "bin"
+    os.makeDir.all(bin)
+    val dataRoot = root / "data"
+    val jar = root / "stand-assembly-2026.12.16-beta.1.jar"
+    os.write.over(jar, "NEW-PACKAGE")
+    val stagedJar = bin / "stand-assembly-2026.12.16-beta.1.jar"
+    os.write.over(stagedJar, "NEW-PACKAGE")
+    var flagDuringPrecheck = false
+    val original = PathUtil.dataRoot
+    val io = for
+      _ <- IO {
+        PathUtil.setDataRoot(dataRoot)
+        os.write.over(dataRoot / ".pid", s"${java.lang.ProcessHandle.current().pid()}\n", createFolders = true)
+        os.write.over(
+          nebflow.shared.PathUtil.configJsonWritePath(dataRoot),
+          """{"port":61899}""",
+          createFolders = true
+        )
+      }
+      staged = UpdateStage.Staged(
+        "2026.12.16-beta.1",
+        "abc123",
+        stagedJar.last,
+        stagedJar.toString,
+        DetachedApply.Layout.WinsortFlat,
+        idempotentHit = false
+      )
+      outcome <- UpdateCommand.UpdateRun.twoPhaseLocal(
+        jar,
+        stageOnly = false,
+        resolveL = () => Some((bin / "stand.cmd").toString),
+        doStage = (_, _, _) => IO.pure(Right(staged)),
+        doRegister = _ => IO.pure(Right("registered")),
+        fetchHealthVersion = IO.pure(Some("2026.12.15-beta.1")),
+        doPrecheck = Some((_, _, _) =>
+          IO.blocking {
+            flagDuringPrecheck = os.exists(GuardPlan.pauseFlagPath(dataRoot))
+            Right("precheck passed (injected)")
+          }
+        )
+      )
+      _ = assert(flagDuringPrecheck, "pause flag must be present during the winsort precheck window")
+      _ = assert(outcome.isInstanceOf[CliResult.Text], outcome.toString)
+      _ = assert(
+        os.exists(GuardPlan.pauseFlagPath(dataRoot)),
+        "flag must stay after successful registration (apply script finally clears it)"
+      )
+    yield ()
+    io.guarantee(IO { PathUtil.setDataRoot(original) })
+  }
+
+  // ── bash apply 脚本执行级用例（stub 工具；Windows 走 Git bash，找不到则跳过）──
+
+  private val onWindows = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+
+  private def posixPath(p: os.Path): String =
+    if !onWindows then p.toString
+    else
+      val s = p.toString.replace('\\', '/')
+      s"/${s.charAt(0).toLower}/${s.substring(3)}"
+
+  private def bashExe: Option[String] =
+    if !onWindows then Some("/bin/bash")
+    else
+      List(
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe",
+        "C:\\Program Files\\Git\\bin\\bash.exe",
+        "C:\\Program Files (x86)\\Git\\usr\\bin\\bash.exe"
+      ).find(p => Files.exists(java.nio.file.Paths.get(p)))
+
+  private def runBashApply(plan: DetachedApply.Plan, launcherExtra: String = ""): Option[(Int, String)] =
+    bashExe.map { bash =>
+      val root = plan.dataRoot / os.up
+      val tools = root / "tools"
+      os.makeDir.all(tools)
+      val launcher = os.Path(plan.launcher)
+      os.makeDir.all(launcher / os.up)
+      val callsFile = root / "launcher.calls"
+      os.write.over(
+        launcher,
+        s"""#!/bin/sh
+           |echo "$$@" >> '$callsFile'
+           |$launcherExtra
+           |exit 0
+           |""".stripMargin
+      )
+      try os.perms.set(launcher, "rwxr-xr-x")
+      catch case _: Throwable => ()
+      os.write.over(tools / "lsof", "#!/bin/sh\nexit 0\n")
+      os.write.over(tools / "curl", "#!/bin/sh\nprintf '{\\\"status\\\":\\\"ok\\\"}'\n")
+      os.write.over(tools / "uname", "#!/bin/sh\necho Linux\n")
+      List("lsof", "curl", "uname").foreach { n =>
+        try os.perms.set(tools / n, "rwxr-xr-x")
+        catch case _: Throwable => ()
+      }
+      val scriptPath = plan.dataRoot / "apply" / DetachedApply.ScriptNameBash
+      os.makeDir.all(scriptPath / os.up)
+      os.write.over(scriptPath, DetachedApply.renderBash(plan))
+      try os.perms.set(scriptPath, "rwxr-xr-x")
+      catch case _: Throwable => ()
+      val pb = new ProcessBuilder(bash, scriptPath.toString).redirectErrorStream(true)
+      pb.environment().put("PATH", posixPath(tools) + ":/usr/bin:/bin")
+      val proc = pb.start()
+      val out = scala.io.Source.fromInputStream(proc.getInputStream).mkString
+      val code = proc.waitFor()
+      (code, out)
+    }
+
+  test("pre-stop hook non-zero exits 6 and never invokes the launcher stop leg") {
+    assume(bashExe.isDefined, "no bash available to execute the rendered apply script")
+    val root = sandbox()
+    val hook = root / "hooks" / "pre-stop.sh"
+    os.makeDir.all(hook / os.up)
+    os.write.over(hook, "#!/bin/sh\necho hook-refused\nexit 7\n")
+    val plan = planIn(root).copy(
+      port = TestPort.free(),
+      oldPid = None,
+      preStopHook = Some(hook.toString),
+      postStartLogMarker = None
+    )
+    val (code, out) = runBashApply(plan).getOrElse(fail("bash missing"))
+    assertEquals(code, 6, s"pre-stop refusal must exit 6, output:\n$out")
+    assert(!os.exists(root / "launcher.calls"), "launcher must not be invoked (no stop/start) when pre-stop fails")
+    val state = os.read(DetachedApply.statePath(plan.dataRoot))
+    assert(state.contains("\"phase\":\"failed\""), state)
+    val log = os.read(DetachedApply.logPath(plan.dataRoot))
+    assert(log.contains("old instance NOT stopped"), log)
+  }
+
+  test("stale log marker in the old log does not pass the post-start gate; fresh marker does") {
+    assume(bashExe.isDefined, "no bash available to execute the rendered apply script")
+    // stale marker only
+    val root1 = sandbox()
+    val dataRoot1 = root1 / "data"
+    os.makeDir.all(dataRoot1 / "logs")
+    os.write.over(dataRoot1 / "logs" / "stand.log", "2026-12-16 INFO lag-scorecard: STALE from previous run\n")
+    val stalePlan = planIn(root1).copy(
+      port = TestPort.free(),
+      oldPid = None,
+      postStartLogMarker = Some("lag-scorecard:"),
+      postStartLogDeadlineSec = 1,
+      stopDeadlineSec = 5,
+      healthDeadlineSec = 5
+    )
+    val (code1, out1) = runBashApply(stalePlan).getOrElse(fail("bash missing"))
+    assertEquals(code1, 4, s"stale marker must fail the post-start gate (exit 4):\n$out1")
+    val log1 = os.read(DetachedApply.logPath(stalePlan.dataRoot))
+    assert(log1.contains("NOT found in NEW log content"), log1)
+    assert(os.read(DetachedApply.statePath(stalePlan.dataRoot)).contains("post-start gate failed"))
+
+    // fresh marker appended by the new instance's start leg
+    val root2 = sandbox()
+    val dataRoot2 = root2 / "data"
+    os.makeDir.all(dataRoot2 / "logs")
+    os.write.over(dataRoot2 / "logs" / "stand.log", "old lag-scorecard: STALE\n")
+    val freshPlan = planIn(root2).copy(
+      port = TestPort.free(),
+      oldPid = None,
+      postStartLogMarker = Some("lag-scorecard:"),
+      postStartLogDeadlineSec = 5,
+      stopDeadlineSec = 5,
+      healthDeadlineSec = 5
+    )
+    val appendLine =
+      s"""if [ "$$1" = "start" ]; then echo "INFO lag-scorecard: fresh" >> '${freshPlan.dataRoot}/logs/stand.log'; fi"""
+    val (code2, out2) = runBashApply(freshPlan, appendLine).getOrElse(fail("bash missing"))
+    assertEquals(code2, 0, s"fresh marker must pass the post-start gate:\n$out2")
+    assert(os.read(DetachedApply.statePath(freshPlan.dataRoot)).contains("\"phase\":\"done\""))
+  }
+
+  test("P2-1/P2-2/P2-7: script gates fail closed, rollback checks data root, add-opens and task guard unified") {
+    val ps1 = DetachedApply.renderPowerShell(planIn(sandbox(), DetachedApply.Kind.Update))
+    assert(ps1.contains("cmdline unreadable - fail-closed"))
+    assert(ps1.contains("-not (IsVerifiedStandProc $lp0)"))
+    assert(ps1.contains("if (-not (IsVerifiedStandProc $forceTarget))"))
+    assert(ps1.contains("--add-opens java.base/java.lang=ALL-UNNAMED"))
+    assert(ps1.contains("CaptureLogMarkerBaseline"))
+    assert(ps1.contains("CheckLogForNewMarker"))
+    val directDelete = "schtasks /Delete /F /TN $TaskName 2>&1 | Out-Null"
+    assertEquals(
+      ps1.split(java.util.regex.Pattern.quote(directDelete), -1).length - 1,
+      1,
+      "only Remove-TaskIfOurs may issue schtasks /Delete"
+    )
+    val sh = DetachedApply.renderBash(planIn(sandbox(), DetachedApply.Kind.Update))
+    assert(sh.contains("cmdline unreadable (fail-closed)"))
+    assert(sh.contains("cmdline lacks data root - zero signal"))
+    assert(sh.contains("--add-opens java.base/java.lang=ALL-UNNAMED"))
+    assert(sh.contains("capture_log_baseline"))
+    assert(sh.contains("log_file_has_new_marker"))
   }
 
 end DetachedApplySpec

@@ -18,7 +18,7 @@ import scala.concurrent.duration.FiniteDuration
  *     `replyTo = None`；
  *   - 上一回合收尾已把 `owedCompletion` 清空 ⇒ 债也为空。
  * ⇒ 收尾时 `AgentEvent.Completed` 一个都不发 ⇒ `BackoffSupervisor` 收不到完成事件 ⇒
- * `DelegateTerminal.onCompleted`（终态判据本体）从不运行 ⇒ 会话挂在 Idle，被下一次
+ * 终态父回执与清理都不运行 ⇒ 会话挂在 Idle，被下一次
  * base-moved 再唤醒一轮，永不收敛。
  *
  * ==改后判据==
@@ -99,7 +99,7 @@ class DelegateSettleTargetSpec extends CatsEffectSuite:
         _ = assertEquals(targets, List[ActorRef[AgentEvent]](sup), "无 replyTo ⇒ 必须补上本会话监督者（改前为空 = 零发信）")
         _ <- targets.traverse_(_ ! AgentEvent.Completed(delegateId, Nil))
         recv <- got.get
-      yield assertEquals(recv.collect { case AgentEvent.Completed(sid, _, _) => sid }, List(delegateId))
+      yield assertEquals(recv.collect { case AgentEvent.Completed(sid, _, _, _) => sid }, List(delegateId))
     }
   }
 

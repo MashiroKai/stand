@@ -51,7 +51,7 @@ import scala.jdk.CollectionConverters.*
  */
 object MemoryRecallDaemon:
 
-  private val logger = NebflowLogger.forName("nebflow.memory-recall")
+  private val logger = NebflowLogger.forName("stand.memory-recall")
 
   /** 子进程输出里的计数行（stand recall --update 的固定首行形态）。 */
   private val IndexedLine = """indexed: \+(\d+) msgs \((\d+) total\)""".r
@@ -253,6 +253,7 @@ object MemoryRecallDaemon:
                 logLine *> state.set(st.copy(warnedNoTool = true)).as(TickOutcome.NoTool)
               case Some(tool) =>
                 fingerprintGate(dataRoot, state, st, now)(runUpdate(tool, dataRoot))
+                  .flatTap(_ => syncMedia(dataRoot))
             }
           else
             fingerprintGate(dataRoot, state, st, now) {
@@ -267,9 +268,31 @@ object MemoryRecallDaemon:
                   }
                   .map { st2 => (st2.messages.toLong, st2.totalMessages) }
               )
-            }
+            }.flatTap(_ => syncMedia(dataRoot))
         end if
     yield outcome
+
+  /**
+   * 媒体索引守护增量（P7，方案 v3 §8.1/§9）：按会话与 social.db 指纹增量
+   * （未变即跳过；归档只扫新增/变化快照），不阻塞启动、不预建全库。
+   * best-effort：失败只记 debug，绝不影响召回入库与主链路。
+   */
+  private def syncMedia(dataRoot: os.Path): IO[Unit] =
+    IO.blocking {
+      try
+        val st = nebflow.core.media.MediaIndexEngine.syncChanged(dataRoot)
+        if st.items > 0 || st.social > 0 then
+          Some(
+            s"[media-index] sync: sessions=${st.sessions} items=${st.items} archives=${st.archives} social=${st.social} (${st.durationMs}ms)"
+          )
+        else None
+      catch
+        case e: Throwable =>
+          Some(s"[media-index] sync failed: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")
+    }.flatMap {
+      case Some(line) => logger.debug(line)
+      case None => IO.unit
+    }.handleError(_ => ())
 
   /** 脏探测门：NoData / CleanSkip 短路；有增量即占窗执行（先记后跑）。 */
   private def fingerprintGate(
@@ -348,31 +371,77 @@ object MemoryRecallDaemon:
 
   private val NotifyDebounceMs: Long = 500L
   private val pendingNotifySids = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
+  private val notifyWorkerRunning = new java.util.concurrent.atomic.AtomicBoolean(false)
 
-  /** 会话落盘/压缩后增量入库（秒级可检索；仅主/问答/桥接会话触发，不阻塞写入；短窗内同 sid 合并）。 */
+  /**
+   * 会话落盘/压缩后增量入库（秒级可检索；仅主/问答/桥接会话触发，不阻塞写入；
+   * 短窗内同 sid 合并 + 跨 sid 合批**一次**落库）。
+   */
   def notifySessionChanged(sid: String): IO[Unit] =
     if !Defaults.MemoryRecallEnabled then IO.unit
-    else notifySessionChangedWith(sid, NotifyDebounceMs.millis)(s => RecallEngine.upsertSession(PathUtil.dataRoot, s))
+    else
+      notifySessionChangedWith(sid, NotifyDebounceMs.millis)(sids =>
+        RecallEngine.upsertSessions(PathUtil.dataRoot, sids)
+      )
 
+  /**
+   * 通知合并（2026-12-14 召回锁争用批）：同 sid 在防抖窗内只记一次；窗口到期后由**单**
+   * 工作纤维把当时待办的全部 sid 合成**一批**交给 `upsertFn`。
+   *
+   * 为什么不是每个 sid 一个纤维逐个 upsert：逐个 = 逐个换写锁（锁内单次实测 ≈17ms，主要
+   * 是开库 DDL + 提交），48 个会话同时落盘就排 48 次队（并发压测 max 788ms），把 UI 的
+   * 历史加载腿（`queryChatSearch` 同步 upsert）一起拖住 —— 作者「什么都加载不出来」。
+   * 合批后一批只换一次锁；批内每个会话仍各自提交（失败面与原逐个写入一致）。
+   */
   private[core] def notifySessionChangedWith(
     sid: String,
     debounce: FiniteDuration
   )(
-    upsertFn: String => Unit
+    upsertFn: Seq[String] => Unit
   ): IO[Unit] =
-    IO(pendingNotifySids.add(sid)).flatMap { added =>
-      if !added then IO.unit
+    IO(pendingNotifySids.add(sid)) *> kickWorker(debounce, upsertFn)
+
+  /** 起「单工作纤维」（已有在跑就不另起；在跑的那个会取走新到的 sid）。 */
+  private def kickWorker(debounce: FiniteDuration, upsertFn: Seq[String] => Unit): IO[Unit] =
+    IO(notifyWorkerRunning.compareAndSet(false, true)).flatMap { started =>
+      if !started then IO.unit
       else
-        (IO.sleep(debounce) *>
-          IO(pendingNotifySids.remove(sid)) *>
-          IO.blocking(upsertFn(sid)))
+        drainLoop(debounce, upsertFn)
           .handleErrorWith { e =>
-            IO(pendingNotifySids.remove(sid)) *>
-              logger.debug(
-                s"[memory-recall] incremental upsert failed ($sid): ${Option(e.getMessage).getOrElse(e.toString)}"
-              )
+            logger.debug(
+              s"[memory-recall] notify worker failed (self-heals): ${Option(e.getMessage).getOrElse(e.toString)}"
+            ) *> IO(notifyWorkerRunning.set(false))
           }
           .start
           .void
     }
+
+  /** 工作纤维主体：等一窗 → 取走整批待办 → 落库 → 还有待办就再等一窗，空了退出。 */
+  private def drainLoop(debounce: FiniteDuration, upsertFn: Seq[String] => Unit): IO[Unit] =
+    IO.sleep(debounce) *>
+      IO {
+        val batch = List.newBuilder[String]
+        val it = pendingNotifySids.iterator()
+        while it.hasNext do
+          val s = it.next()
+          batch += s
+          pendingNotifySids.remove(s)
+        batch.result()
+      }.flatMap { batch =>
+        if batch.isEmpty then IO.unit
+        else
+          IO.blocking(upsertFn(batch))
+            .handleErrorWith { e =>
+              logger.debug(
+                s"[memory-recall] incremental upsert failed (${batch.size} sessions): " +
+                  Option(e.getMessage).getOrElse(e.toString)
+              )
+            } *> IO.defer(drainLoop(debounce, upsertFn))
+      } *> IO.defer {
+        // 退出：先清「运行中」标记，再复查待办——两步之间到达的通知由新工作纤维接走（不丢）。
+        IO(notifyWorkerRunning.set(false)) *>
+          IO(pendingNotifySids.isEmpty).flatMap { empty =>
+            if empty then IO.unit else kickWorker(debounce, upsertFn)
+          }
+      }
 end MemoryRecallDaemon

@@ -115,6 +115,7 @@ function readSurface(page) {
       botConvRows: q('.bot-conv-row'),
       botConvBadges: [...document.querySelectorAll('.bot-conv-row .bot-conv-badge')].map((e) => e.textContent),
       returnBtnHidden: ret ? ret.hidden : null,
+      returnBtnPresent: !!ret,
       headerAvatarHidden: av ? av.hidden : null,
       sessionKind: main?.dataset.sessionKind ?? null,
       // 不误伤读数：联系人页好友行 / 消息页普通会话行照常存在
@@ -183,10 +184,13 @@ try {
   ok('S2 不误伤：消息页普通会话行照常渲染',
     sealedMsgs.conversationsBody === 1 && sealedMsgs.convRows >= 1, `convRows=${sealedMsgs.convRows}`);
 
-  ok('S3 封存态会话头：返回主会话钮 / bot 头像保持 hidden、无会话类型标',
-    sealedMsgs.returnBtnHidden === true && sealedMsgs.headerAvatarHidden === true
+  // e6ded8a3c（bot-unify 阶段 2）把 Bot/临时会话统一进主聊天窗后，桌面会话头的
+  // 「返回主会话钮」(#bot-return-main-btn) 已退役 ⇒ 封存态判据 = 该钮不在 DOM +
+  // bot 头像保持 hidden + 无会话类型标。
+  ok('S3 封存态会话头：无返回主会话钮 / bot 头像保持 hidden、无会话类型标',
+    sealedMsgs.returnBtnPresent === false && sealedMsgs.headerAvatarHidden === true
       && sealedMsgs.sessionKind === null,
-    JSON.stringify({ ret: sealedMsgs.returnBtnHidden, av: sealedMsgs.headerAvatarHidden, kind: sealedMsgs.sessionKind }));
+    JSON.stringify({ retPresent: sealedMsgs.returnBtnPresent, av: sealedMsgs.headerAvatarHidden, kind: sealedMsgs.sessionKind }));
 
   ok('S4 封存态零 /api/bots 请求（隐藏 ≠ 白拉一次数据）',
     botRequests.length === 0, `requests=${JSON.stringify(botRequests)}`);
@@ -235,7 +239,9 @@ try {
       const meta = { id: 'temp-new-1', name: body.name || '新对话', sessionKind: body.sessionKind || null, createdAt: Date.now(), updatedAt: Date.now() };
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(meta) });
     }
-    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"sessions":[]}' });
+    // GET 也必须回真实会话清单：refreshSessionPreviews 以 GET /api/sessions 为真源回写
+    // state.sessions；回空表会把已注入的 bot/temp 会话整批抹掉（假空数据）。
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sessions: SESSIONS }) });
   });
   await open.boot({ sessionId: 'main-1', sessions: SESSIONS, config: OPEN_CONFIG, messages: [] });
   await pushSessions(open);
@@ -254,8 +260,9 @@ try {
   await open.page.waitForFunction(() => document.querySelectorAll('.fm-bot-row').length >= 1, null, { timeout: 15000 });
   if (LIVE_SHOTS) await open.page.screenshot({ path: `${LIVE_SHOTS}/bot-enabled-desktop-contacts.png`, fullPage: false, animations: 'disabled' });
   const openContacts = await readSurface(open.page);
-  ok('O1 打开态联系人页：入口行 + 新建钮 + bot 行体都在（E1/E3/E4）',
-    openContacts.botsEntry === 1 && openContacts.botsAddBtn === 1
+  // b88ba9d92 起入口行的内联「新建」钮撤除（创建统一走 E1 悬浮 FAB，不设第二套入口）。
+  ok('O1 打开态联系人页：入口行 + bot 行体都在（E1/E3/E4）；内联新建钮已退役归 FAB',
+    openContacts.botsEntry === 1 && openContacts.botsAddBtn === 0
       && openContacts.botsList === 1 && openContacts.botRows === 1 && openContacts.contactsFab === 1,
     JSON.stringify(openContacts));
   ok('O1 bot 数据面被真实取回（/api/bots ≥ 1）', openBotRequests.length >= 1, `n=${openBotRequests.length}`);
@@ -265,29 +272,59 @@ try {
   // E1 功能可用：FAB 直达建 Bot 弹窗（产品自己的装配路径）
   await open.page.click('.bot-fab-wrap[data-bot-fab="contacts"] .bot-fab-btn');
   await open.page.waitForFunction(() => !!document.querySelector('.bot-modal-backdrop .bot-modal'), null, { timeout: 8000 });
-  const modalTitle = await open.page.locator('.bot-modal-backdrop .bot-modal-title').first().textContent();
-  ok('O2 打开态：FAB 直达建 Bot 弹窗打开（无多余选择菜单）', (modalTitle || '').includes('新建常驻 Bot'), `title=${modalTitle}`);
+  // e6ded8a3c 后建 Bot 表单并入统一 Bot Profile 卡壳（.bot-profile-modal-title，「新建 Bot」）。
+  const modalTitle = await open.page.locator('.bot-modal-backdrop .bot-profile-modal-title').first().textContent();
+  ok('O2 打开态：FAB 直达建 Bot 弹窗打开（无多余选择菜单）', (modalTitle || '').includes('新建 Bot'), `title=${modalTitle}`);
   await open.page.evaluate(() => document.querySelector('.bot-modal-backdrop')?.remove());
 
   await openPanel(open.page, 'messages');
+  await open.page.waitForFunction(() => document.querySelectorAll('.bot-conv-row').length >= 2, null, { timeout: 8000 }).catch(() => {});
   const openMsgs = await readSurface(open.page);
+  // e6ded8a3c / 方案 D（2026-12-12）：bot/temp 行统一 40px 头像，旧 .bot-conv-badge 行内徽标
+  // 退役；行身份读 data-session-kind（bot / temp 两行都在）。
+  const openKinds = await open.page.evaluate(() => [...document.querySelectorAll('.bot-conv-row')].map((r) => r.dataset.sessionKind || ''));
   if (LIVE_SHOTS) await open.page.screenshot({ path: `${LIVE_SHOTS}/bot-enabled-desktop-messages.png`, fullPage: false, animations: 'disabled' });
   ok('O3 打开态消息页：bot + 临时会话行都在（E2/E5）',
     openMsgs.botConvRows === 2 && openMsgs.messagesFab === 1
-      && openMsgs.botConvBadges.includes('Bot') && openMsgs.botConvBadges.includes('临时会话'),
-    JSON.stringify({ rows: openMsgs.botConvRows, badges: openMsgs.botConvBadges, fab: openMsgs.messagesFab }));
+      && openKinds.includes('bot') && openKinds.includes('temp'),
+    JSON.stringify({ rows: openMsgs.botConvRows, kinds: openKinds, fab: openMsgs.messagesFab }));
 
-  // E2 功能可用：临时会话 FAB → 真发 POST /api/sessions（sessionKind=temp）
-  await open.page.click('.bot-fab-wrap[data-bot-fab="messages"] .bot-fab-btn');
-  await open.page.waitForFunction(() => {
-    const m = document.querySelector('.bot-fab-wrap[data-bot-fab="messages"] .bot-fab-menu');
-    return !!m && !m.hidden;
-  }, null, { timeout: 5000 });
-  await open.page.click('.bot-fab-wrap[data-bot-fab="messages"] .bot-fab-menu-item');
-  for (let i = 0; i < 60 && tempSessionPosts.length === 0; i++) await sleep(100);
-  ok('O4 打开态：临时会话 FAB 发出 POST /api/sessions（sessionKind=temp）',
-    tempSessionPosts.length === 1 && tempSessionPosts[0].sessionKind === 'temp',
-    JSON.stringify(tempSessionPosts));
+  // E2 功能可用：临时会话 FAB → 懒创建假壳（不立刻 POST）→ 首次发送才落成真会话
+  // （d30685426 / b4ec361e4 既定行为：「点击只出假壳，没输入就当没发生」；
+  //  首次发送或非空草稿经 awaitPendingTempSession 触发 POST /api/sessions）。
+  // 现行（e6ded8a3c 后）消息页 FAB 是单键，不再有中间菜单项。
+  await open.page.click('.bot-fab-wrap[data-bot-fab="messages"] .bot-fab-btn--bubble');
+  await open.page.waitForFunction(async () => {
+    const st = (await import('/js/state.js')).default;
+    return typeof st.activeSessionId === 'string' && st.activeSessionId.startsWith('pending-temp-');
+  }, null, { timeout: 8000 });
+  // 懒创建：点开只出假壳，静置一小段仍不得提前 POST（否则违反既定懒创建语义）。
+  await sleep(600);
+  const shellState = await open.page.evaluate(async () => {
+    const st = (await import('/js/state.js')).default;
+    return { activeSessionId: st.activeSessionId, sessionKind: document.getElementById('main')?.dataset.sessionKind ?? null };
+  });
+  ok('O4a 打开态：临时会话 FAB 先开懒创建假壳（pending-temp-），不立刻 POST /api/sessions',
+    shellState.activeSessionId?.startsWith('pending-temp-') && shellState.sessionKind === 'temp' && tempSessionPosts.length === 0,
+    JSON.stringify({ shellState, posts: tempSessionPosts }));
+
+  // 首次发送：走真实产品路径（输入框填字 + 点发送）→ 触发懒创建 POST（sessionKind=temp），
+  // 假壳迁移为真会话 id（mock 返回 temp-new-1）。
+  await open.page.fill('#input', '第一条消息');
+  await open.page.click('#send-btn');
+  for (let i = 0; i < 80 && tempSessionPosts.length === 0; i++) await sleep(100);
+  await open.page.waitForFunction(async () => {
+    const st = (await import('/js/state.js')).default;
+    return st.activeSessionId === 'temp-new-1';
+  }, null, { timeout: 8000 });
+  const afterFirstSend = await open.page.evaluate(async () => {
+    const st = (await import('/js/state.js')).default;
+    return { activeSessionId: st.activeSessionId, sessionKind: document.getElementById('main')?.dataset.sessionKind ?? null };
+  });
+  ok('O4b 打开态：首次发送触发 POST /api/sessions（sessionKind=temp）并迁移到真会话',
+    tempSessionPosts.length === 1 && tempSessionPosts[0].sessionKind === 'temp'
+      && afterFirstSend.activeSessionId === 'temp-new-1' && afterFirstSend.sessionKind === 'temp',
+    JSON.stringify({ posts: tempSessionPosts, afterFirstSend }));
 
   // E6 功能可用：点 bot 行进 bot 会话 → 会话类型标 + 返回主会话钮回来
   await openPanel(open.page, 'contacts');
@@ -295,12 +332,10 @@ try {
   await open.page.waitForFunction(() => document.getElementById('main')?.dataset.sessionKind === 'bot', null, { timeout: 8000 });
   const inBot = await readSurface(open.page);
   if (LIVE_SHOTS) await open.page.screenshot({ path: `${LIVE_SHOTS}/bot-enabled-desktop-bot-session.png`, fullPage: false, animations: 'disabled' });
-  ok('O5 打开态进 bot 会话：会话类型标 + 返回主会话钮可见（E6 原样可用）',
-    inBot.sessionKind === 'bot' && inBot.returnBtnHidden === false && inBot.headerAvatarHidden === false,
-    JSON.stringify({ kind: inBot.sessionKind, ret: inBot.returnBtnHidden, av: inBot.headerAvatarHidden }));
-  await open.page.click('#bot-return-main-btn');
-  await open.page.waitForFunction(() => !document.getElementById('main')?.dataset.sessionKind, null, { timeout: 8000 });
-  ok('O5 返回主会话钮有效（回到普通会话形态）', true);
+  ok('O5 打开态进 bot 会话：会话类型标 + bot 头像可见（返回主会话钮已随统一批退役）',
+    inBot.sessionKind === 'bot' && inBot.headerAvatarHidden === false && inBot.returnBtnPresent === false,
+    JSON.stringify({ kind: inBot.sessionKind, retPresent: inBot.returnBtnPresent, av: inBot.headerAvatarHidden }));
+  // e6ded8a3c：统一主聊天窗后 bot 会话不再有独立「返回主会话」钮（主会话 = 侧栏普通会话行）。
 
   if (LIVE_SHOTS) {
     await open.page.setViewportSize({ width: 390, height: 844 });
@@ -328,7 +363,7 @@ try {
   const loggedOutSurface = await readSurface(loggedOutOpen.page);
   const hasLoginHint = await loggedOutOpen.page.evaluate(() => !!document.querySelector('#fm-contacts-body .fm-login-empty'));
   ok('C1 未登录 NebLink 但 features.bot=true：本地 Bot 栏与行体照常渲染',
-    loggedOutSurface.botsEntry === 1 && loggedOutSurface.botsAddBtn === 1 && loggedOutSurface.botRows >= 1 && hasLoginHint,
+    loggedOutSurface.botsEntry === 1 && loggedOutSurface.botsAddBtn === 0 && loggedOutSurface.botRows >= 1 && hasLoginHint,
     JSON.stringify({ entry: loggedOutSurface.botsEntry, add: loggedOutSurface.botsAddBtn, rows: loggedOutSurface.botRows, hasLoginHint }));
   ok('C2 未登录 NebLink 页面无 JS 异常', loggedOutOpen.errors.length === 0, loggedOutOpen.errors.join('; '));
   await loggedOutOpen.close();

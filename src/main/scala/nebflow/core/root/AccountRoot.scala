@@ -40,7 +40,13 @@ final case class LayoutMarker(layout: String)
 
 object AccountRoot:
 
-  private val logger = NebflowLogger.forName("nebflow.root.account")
+  // P0 根归一化（2026-12-19）**lazy 硬约束**：`Main.run` 在写 logback 根桥接
+  // （`STAND_LOG_ROOT`）之前就会碰 `isAccountRoot` / `readProfile`（`--home <账号根>`
+  // 归一化），本对象随之初始化；若这里是严格 val，`NebflowLogger.forName` 会在那一刻
+  // 初始化 logback ⇒ `<file>` 被固化到继承的 `STAND_HOME` 上（与 `PathUtil.configCompatLog`
+  // 同一处坑，见 paths.scala:558-563）。改 lazy val：只有真正要打 WARN（坏指针）时才触达 slf4j，
+  // 而坏指针路径属平铺档（有效根 == 机器根，桥接早期值即最终值）。
+  private lazy val logger = NebflowLogger.forName("stand.root.account")
 
   /** 当前唯一合法的布局标记值。 */
   val LayoutAccountsV1: String = "accounts-v1"

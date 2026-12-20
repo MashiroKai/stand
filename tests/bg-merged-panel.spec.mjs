@@ -26,9 +26,11 @@
 //      回退既有标题截断显示。
 //   ⑥ 一屏装完（10-31 ③）… 禁横向滚动：面板宽度钳进视口，信息列全槽位溢出
 //      省略（全文 tooltip 既有），桌面 + 375 双端 scrollWidth ≤ clientWidth。
-//   ⑦ 桌面拆两面板（10-31 ④ · 追加令）… 桌面端 #bg-indicator 只显任务节、
-//      #bgagent-indicator 只显智能体节（bg-view-* 视图类 + CSS 闸）；手机端
-//      （mobile-layer）维持合并单面板不变。
+//   ⑦ 合并面单一化（2026-12-12 · 作者令「电脑端的 Bot 后台智能体面板点开来也应该像
+//      手机那样可以看到后台任务，之前单独的后台任务面板删掉」）… 10-31 ④ 的桌面单族
+//      视图拆分（bg-view-* 视图类 + CSS 闸）与独立后台任务键（#bg-indicator）整链退役；
+//      桌面/手机同源 = 一张合并面板（两节由**行集**决定显隐，空节整节不出镜，两节皆空
+//      出唯一空态行）。本节断言的「拆两面板」随之改为「同屏两节」。
 //
 // 数据面 = WS activeBgTasks 快照 + state.sessionBgAgents 直种 + delegateChainStub
 // 夹具（rows/children——结构双源断言），零后端、零 sbt。
@@ -188,7 +190,8 @@ test('T1 merge structure: two sections in the carrier, ghost retired (desktop)',
   // ——载体自身 overflow-y:auto 是唯一纵向滚动上下文，两条列表按内容自然展开
   // （overflow-y:hidden 只作横向裁剪兜底，不再是滚动单元）。断言随批改锚：
   // 原 overflowYs == ['auto','auto'] 是分块滚动时代的取值，已被作者令推翻。
-  await page.click('#bg-indicator');
+  // 开面 = 后台智能体键（合并面板唯一桌面入口；JS 点击不受可视性约束）。
+  await page.evaluate(() => document.getElementById('bgagent-indicator').click());
   await expect(page.locator('#bg-dropdown')).toBeVisible();
   const layout = await page.evaluate(() => {
     const c = document.getElementById('bg-dropdown');
@@ -221,57 +224,49 @@ test('T1 merge structure: two sections in the carrier, ghost retired (desktop)',
     .toEqual(layout.scrollerIdents.filter((s) => s === '#bg-dropdown'));
 });
 
-test('T2 desktop split: bg key opens tasks-only view, bgagent key opens agents-only view', async ({ page }) => {
+test('T2 merged面: 桌面开面两节同显（旧单族视图类与独立任务键已退役）', async ({ page }) => {
   const errors = watchErrors(page);
   await seedAgents(page, ROOT_SID, [HEAD]);
 
-  // 后台任务键 → 面板开：只显任务节（智能体节 display:none——DOM 仍在，视图类闸）。
-  await page.click('#bg-indicator');
+  await page.evaluate(() => document.getElementById('bgagent-indicator').click());
   await expect(page.locator('#bg-dropdown')).toBeVisible();
-  await expect(page.locator('#bg-dropdown')).toHaveClass(/bg-view-tasks/);
-  const tasksView = await page.evaluate(() => {
+  // 视图类退役：载体恒无 bg-view-*（防复活）。
+  await expect(page.locator('#bg-dropdown')).not.toHaveClass(/bg-view-tasks/);
+  await expect(page.locator('#bg-dropdown')).not.toHaveClass(/bg-view-agents/);
+  const both = await page.evaluate(() => {
     const c = document.getElementById('bg-dropdown');
     const cs = getComputedStyle(c);
     return {
-      viewClass: c.className,
+      className: c.className,
       panelRight: cs.right,
       panelWidthWithinViewport: c.getBoundingClientRect().right <= window.innerWidth,
       agentsSectionDisplay: getComputedStyle(c.querySelector('.bg-section-agents')).display,
       tasksSectionDisplay: getComputedStyle(c.querySelector('.bg-section-tasks')).display,
     };
   });
-  expect(tasksView.viewClass).toContain('bg-view-tasks');
-  expect(tasksView.agentsSectionDisplay).toBe('none');
-  expect(tasksView.tasksSectionDisplay).not.toBe('none');
-  expect(tasksView.panelWidthWithinViewport).toBe(true);
+  // 同屏两节：任务节（夹具 1 条任务）与智能体节（组头 + store 子行）都在场。
+  expect(both.agentsSectionDisplay).not.toBe('none');
+  expect(both.tasksSectionDisplay).not.toBe('none');
+  expect(both.panelWidthWithinViewport).toBe(true);
   const taskRows = page.locator('#bg-dropdown .bg-section-tasks .bg-task-row');
   await expect(taskRows).toHaveCount(1);
   await expect(taskRows.first()).toContainText('合并面板样例任务');
   await expect(page.locator('#bg-dropdown .bg-section-tasks .bg-dropdown-header')).toHaveText('后台任务 · 1');
-
-  // Esc → 关（桌面既有 Esc 链：幽灵面（恒隐）跳过 → 载体收）。
-  await page.keyboard.press('Escape');
-  await expect(page.locator('#bg-dropdown')).toHaveClass(/hidden/);
-
-  // 智能体键 → 同一载体换智能体单族视图：任务节隐、智能体节显（组头 1 + store 子行 1）。
-  await page.click('#bgagent-indicator');
-  await expect(page.locator('#bg-dropdown')).toBeVisible();
-  await expect(page.locator('#bg-dropdown')).toHaveClass(/bg-view-agents/);
-  const agentsView = await page.evaluate(() => {
-    const c = document.getElementById('bg-dropdown');
-    return {
-      tasksSectionDisplay: getComputedStyle(c.querySelector('.bg-section-tasks')).display,
-      agentsSectionDisplay: getComputedStyle(c.querySelector('.bg-section-agents')).display,
-    };
-  });
-  expect(agentsView.tasksSectionDisplay).toBe('none');
-  expect(agentsView.agentsSectionDisplay).not.toBe('none');
   const agentRows = page.locator('#bg-dropdown .bg-section-agents .bg-task-row');
   await expect(agentRows).toHaveCount(2); // 组头 + store 子行
   await expect(agentRows.first()).toContainText('词条引用系统第二批实施');
   await expect(page.locator('#bg-dropdown .mh-bg-grp')).toBeVisible();
   await expect(page.locator('#bg-dropdown .mh-bg-grp')).toHaveText('智能体 · 2');
   await expect(page.locator('#bgagent-indicator')).toHaveAttribute('aria-expanded', 'true');
+  // 独立后台任务键退役（防复活钉）：DOM 里不再有 #bg-indicator；.bg-count/.bg-dot 同退。
+  const retired = await page.evaluate(() => ({
+    legacyBtn: !!document.getElementById('bg-indicator'),
+    legacyDot: document.querySelectorAll('.bg-dot').length,
+    legacyCount: document.querySelectorAll('.bg-count').length,
+  }));
+  expect(retired.legacyBtn).toBe(false);
+  expect(retired.legacyDot).toBe(0);
+  expect(retired.legacyCount).toBe(0);
 
   // 外点 → 关（桌面 outside-close 同源）。
   await page.mouse.click(10, 400);
@@ -297,9 +292,8 @@ test('T3 split is desktop-only: mobile layer keeps the merged single panel', asy
   });
   expect(merged.tasksSectionDisplay).not.toBe('none');
   expect(merged.agentsSectionDisplay).not.toBe('none');
-  // 任务节渲染：bgagent 键开合不渲任务列表（bg 键的 toggle 才调 renderBgDropdown）——
-  // 经开面板态补渲一次（updateBgTasksUI 的「开面板重渲」腿）。
-  await page.evaluate(() => { import('/js/state.js').then((m) => m.default.updateBgTasksUI()); });
+  // 任务节渲染：合并面单一化后开面臂同拉任务快照（原「bg 键才渲任务」的分叉已删），
+  // 手机层页面收编同一载体 ⇒ 任务行随开面即在场。
   await expect(page.locator('#bg-dropdown .bg-section-tasks .bg-task-row')).toHaveCount(1);
 
   // 空节收签语义保留（merged）：零子智能体 → 签隐藏，任务节照常。清桶走
@@ -664,14 +658,11 @@ test('T10 no horizontal scroll: panel and lists fit the viewport at desktop and 
     expect(m.rectEscape, `${label} rect escape (${m.worst})`).toBe(0);
     expect(m.panelRightBeyondViewport, `${label} panel within viewport (w=${m.viewportWidth}, panel=${m.panelWidth})`).toBe(false);
   };
-  // 桌面端：两键各开一次（单族视图），断言同样成立。
+  // 桌面端：合并面单一化批（2026-12-12）后只有一张面、一个入口 —— 开一次即可覆盖
+  // 两节同屏的横向溢出断言（原「两键各开一次」的分叉断言随视图拆分一起退役）。
   await page.click('#bgagent-indicator');
   await expect(page.locator('#bg-dropdown')).toBeVisible();
-  await assertNoHScroll('desktop-agents');
-  await page.keyboard.press('Escape');
-  await page.click('#bg-indicator');
-  await expect(page.locator('#bg-dropdown')).toBeVisible();
-  await assertNoHScroll('desktop-tasks');
+  await assertNoHScroll('desktop-merged');
 
   // 375 手机端（mobile-layer 合并单面板全内容同屏）。
   await page.setViewportSize({ width: 375, height: 812 });

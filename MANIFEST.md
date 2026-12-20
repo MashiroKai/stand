@@ -1,37 +1,276 @@
-# Worktree Manifest — card-mobile-fit-20261212
+# Worktree Manifest — 独立App段2M手机端套壳（iOS 优先）
 
-- Branch: `fix/card-mobile-fit-20261212`
-- Base: `1d202424a` (local `feat/base`), worktree `task-4637-e278df0a`
-- Task: `C:\Users\admin\.stand\projects\_diag_card\TASK-card-mobile-fit.md` (author ruling: ① write-card spec + ② platform card shell together)
-- Scope: phone-width card fit — writing spec for card authors, sandboxed-frame self-fit (native → `.nf-narrow` relief → zoom ≥ 0.8 → whole-card swipe + hint), regression gate. Payload protocol untouched.
+（本节为本批（段2M）记录；文末另附基线 `feat/base`（ecd4b475d）自带的历史 Manifest 原文——5429 先例：逐任务流程文档并存，未经改写。）
+
+
+- Branch: `feat/app-stage2m-mobile-shell-20261220`（worktree `.stand/worktrees/app-stage2m-mobile-shell-20261220`，基线 `feat/base` @ `ecd4b475d`；未合入、未 push）
+- Task: 作者 2026-12-20 00:55「手机端同步推进」→ 01:11 改令「优先 iOS 我是 iOS 我要先用上」+ AskHost 代答③（不装 Android SDK）
+- Scope: `mobile/` 手机端壳工程（Capacitor 7）：壳启动页（引擎地址 + health 检测 + 版本信息位 + 检查更新）、连接判定核心（与桌面 `desktop/src-tauri/src/engine.rs` 同语义，node --test 12/12）、iOS 平台目录（Windows 生成）+ ShellBridge 本地 Pod（info/probe/checkUpdate，对齐段1 client-check 契约）、Mac 一键构建脚本 `mobile/ios/build-on-mac.sh`、Android 工程冻结现状（模板 + ShellBridgePlugin.java，缺 SDK 未出包）。传输包在 `D:\stand\stand\.stand\tmp\app-stage2m-mobile-shell-20261220\transfer\`。
+- 红线遵守：主检出只读；未装全局软件；未跨设备操作（Mac 只读探测由作者车道完成）；未碰生产引擎（:6138 只读 health 一次）；未跑 sbt；未启动引擎实例。
+
+## Added Files（`mobile/`）
+- `package.json` / `package-lock.json` / `.gitignore` / `capacitor.config.json`（appId `space.mystand.mobile` 占位、appName `Stand`、webDir `www`、android.allowMixedContent）
+- `www/index.html` / `www/assets/shell.css` / `www/assets/shell.js` / `www/assets/shell-core.js`（壳启动页 + 判定核心）
+- `tests/shell-core.test.mjs`（12 例）
+- `ios/`（Capacitor iOS 模板：App.xcodeproj / App.xcworkspace / Podfile / App 源）+ `ios/build-on-mac.sh`（一键构建，8 步各带失败提示）
+- `ios-plugin/ShellBridge/`（Swift 插件 + CAP_PLUGIN 注册 + podspec，本地 Pod 接入）
+- `android/`（Capacitor Android 模板 + `ShellBridgePlugin.java` + MainActivity 注册 + cleartext 放行 + 占位图标）
+- `scripts/build-android.cmd`（一键脚本，SDK 缺失时给可读清单）/ `scripts/gen-icons.py`（占位图标生成）
+- `README.md`（连接规则 / Mac 步骤 / 首次启动填写项 / Android 冻结说明）
+- `evidence/m0-20261220-013500/toolchain-and-selfcheck.txt`
+
+## Verification
+- `npm test`：**12 pass / 0 fail**（node --test）
+- `npx cap add ios`：**success**（pod install 按预期跳过，留 Mac）
+- `npx cap add android`：**success**（Windows 生成）
+- `bash -n mobile/ios/build-on-mac.sh`：OK
+- `gradlew.bat --version`（JDK21）：**SSL 下载失败**（services.gradle.org）——Android 出包网络层阻断点，已记录
+- Android SDK / adb / gradle / Android Studio：**缺**（作者裁定不装）
+- 生产 `:6138`：未动（只读 health 读数各一次）
+
+## Evidence
+- `mobile/evidence/m0-20261220-013500/toolchain-and-selfcheck.txt`（工具链表、自检读数、SSL 阻断栈、红线核对）
+- 传输包：`D:\stand\stand\.stand\tmp\app-stage2m-mobile-shell-20261220\transfer\mobile-stage2m-20261220.tar.gz`（342794 B，sha256 80de44a5…c0e9）
+# Worktree Manifest — merge `#4670` 强杀改造 → 本地 `feat/base`（`task-4727-0ca6bf45`）
+
+- 合并：`feat/kill-gate-llm-judge-20261212`（`43ee0e329`）→ 本地 `feat/base`（`845bd77a1`），`--no-ff`；
+  worktree `.stand/worktrees/task-4727-0ca6bf45`（detached HEAD，未 push、未重启 `:6138`）。
+- **本文件冲突裁决：两侧全保留**（`MANIFEST.md` 是逐任务流程文档，零代码语义；合并双方各自整篇覆盖过它，
+  故按「原文并存」保留，不做内容取舍）。下方文档 A / B 为两侧原文，未经改写。
+- 本 worktree 的临时交付清单在 `.stand/tmp/task-4727-0ca6bf45/MANIFEST.md`（另一份文件，与本文无关）。
+
+---
+
+## 文档 A：`feat/base` 侧原文（task-4659 / `#4659` editor-auto-detect）
+
+# Worktree Manifest — editor-auto-detect-20261212
+
+- Branch: `fix/editor-auto-detect-20261212`
+- Base: `437710ecc` (local `feat/base`), worktree `task-4659-fa8e1042`
+- Task: 项目卡「打开方式」下拉改为**自动检测本机已安装编辑器**（作者原话：「这个选择编辑器打开应该自动检测而不是用户指定。」）
+- Scope: 后端跨平台编辑器探测（Windows/macOS/Linux 候选表 + PATH 加固 + JetBrains Toolbox/独立安装 + 去重 + TTL 缓存 + `?refresh=1`）+ 前端下拉直接列出探测项、手输路径区退役、空态 + 「重新检测」+ 三平台单测与 Playwright 合同。**不合入 `feat/base`（本批红线），未 push。**
+
+## 根因（漏检成因）
+
+旧 `ProjectOpenApps.detect()` 在 Windows 上**只查 `PATH`**（`onPath("code.cmd")` / `onPath("cursor.cmd")` /
+`onPath("wt.exe")`；`ProjectOpenApps.scala@437710ecc:239-245`）。VS Code / Cursor / Windsurf / Trae /
+Sublime / Notepad++ / JetBrains 的安装器默认**不写 PATH**（VS Code 用户版落在
+`%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe`，Cursor 落在 `%LOCALAPPDATA%\Programs\cursor\Cursor.exe`），
+因此探测结果近乎为空，下拉只剩「内置」，用户只能手输可执行文件路径。前端侧的
+「选择其他编辑器…」+「输入本机编辑器可执行文件路径」表单是这条漏检的绕行方案。
 
 ## Modified / Added Files
 
-### Platform (card shell — no payload protocol change)
-- `src/main/resources/web/js/cardRegistry.js` (+240/−2): `buildFitScript(id)` — overflow probe (`#nf-wrap` visual right edge as boundary, clip/scroll ancestors skipped, self-clipping elements use box edge), `setNarrow(on)` → `.nf-narrow`, fit ladder (relief → zoom iterations ≤3 floor 0.8 → `overflow-x:auto` whole-card swipe, relief reverted on the scroll branch), `report()` → `{_nfCardWide,id}` on resize/load/fonts.ready/ResizeObserver/`_nfCardRemeasure`; srcdoc head `#nf-wrap{min-width:0;max-width:100%}` + on-demand `.nf-narrow :where(*){min-width:0}`; srcdoc tail appends the fit script; parent-page `_nfCardWide` → `.html-card-wrap.is-wide`; render appends `.html-card-wide-hint`; `buildHeightScript` exposes `window.__nfCardResend` / `window.__nfCardScanLayout` (the 2 replaced lines).
-- `src/main/resources/web/css/chat.css` (+39): `.html-card-wrap{--card-wide-hint-h:26px}`, `.html-card-wide-hint{display:none}`, `.is-wide::after` right-edge fade, `.is-wide .html-card-wide-hint` reveal.
-- `src/main/resources/web/js/locales/zh-CN.js` / `en.js` (+1 each): `card.wideHint` = `内容较宽 · 可左右滑动` / `Wide content · swipe sideways`.
+### Backend（`src/main/scala/nebflow/gateway/`）
+- `ProjectOpenApps.scala` (+400/−30):
+  - `App` 增补 `kind/path/source`（`ProjectOpenApps.scala:15-24`）；探测面 `Probe`（`:248-263`，`RealProbe` 为唯一生产实现）
+  - `HostOs` + `hostOs()`（`:265-283`）、`expandTemplate()` 模板展开（`:289-297`，缺环境变量即整条作废）
+  - 编辑器家族表 `editors`（`:311-423`：VS Code / VS Code Insiders / Cursor / Windsurf / Trae / Antigravity / Zed / ZCode / Sublime Text / Notepad++，含 Windows 安装目录、PATH 名、mac `.app`、Linux bin）
+  - JetBrains 家族 `jetbrainsProducts`（`:424-436`）与 `jetbrainsWindows()`（Toolbox `scripts\<ide>.cmd` + `%ProgramFiles%\JetBrains\*\bin\<ide>64.exe`）
+  - `systemEntries()`（`:529-568`）保留文件管理器/终端（Windows 增 `%SYSTEMROOT%\explorer.exe` 直连回落）
+  - `detectEditors()`（`:571-579`）+ `dedupe()`（按 `toRealPath` 归一、Windows 忽略大小写去重）
+  - `detect(force)`（`:587-604`）60s TTL 缓存 + `clearDetectionCache()`；`appsJson()`（`:607-621`）为 API 返回结构单源
+  - 零子进程：不调 `reg.exe`/`where.exe`（无控制台窗口闪烁），全程文件系统探测
+- `ProjectsRoutes.scala` (+6/−6):`GET /api/project-open-apps` 支持 `?refresh=1` 并复用 `appsJson`（`:87-91`）；
+  `POST open-in-app` 删除 `custom`/`customPath` 第二解析分支（`:118-133`，id 必须来自探测结果）
 
-### Write-card spec (author-facing, byte-identical in both places)
-- `src/main/scala/nebflow/core/tools/CardTool.scala` (+10, `### Phone width is the hard constraint` section after the desktop-sizing guidance)
-- `C:\Users\admin\.stand\card-design-prompt.md` (+10, same section, verbatim equal — 817 bytes each)
+### Frontend
+- `src/main/resources/web/js/openAppIcons.js`（新增，+131）：**各编辑器专属标志的单源**（`EDITOR_ICONS`
+  `:55-121` 覆盖 VS Code/Insiders/Cursor/Windsurf/Trae/Antigravity/Zed/ZCode/Sublime/Notepad++/JetBrains 十字家；
+  `openAppIconSvg()` `:123-129` 对 builtin/file-manager 出文件夹面、terminal 出终端面、未登记 id 回落
+  `GENERIC_SVG` `:51`；VS Code 用的是官方 24 网格标志路径等比缩放进方块，不重画）。零依赖叶子模块、
+  零外网请求、零运行时解码。
+- `src/main/resources/web/js/projectTab.js`：`fetchInstalledOpenApps()`（`:1402`，固定 `?refresh=1`，每次打开
+  下拉即静默重探）、`buildProjectOpenAppItem()`（`:1420`，首列改 `openAppIconSvg(app.id)`，真实应用图标 URL 仍优先）、
+  `showProjectOpenMenu()`（`:1451`，**已删除「重新检测」按钮与分隔线**）、空态单行文案（`:1466-1472`）、
+  已选编辑器在卡片按钮上沿用同一标志（`:1367-1376`）；退役手输路径表单、`shortEditorLabel`、`customPath`
+  偏好字段；旧 `custom` 偏好在 `loadSelectedProjectApp()` 回落「内置」（`:1313`）
+- `src/main/resources/web/css/projectPanel.css`：`.project-open-empty` 收敛为单行提示（`:259-267`）；
+  删除 `.project-open-empty-title` / `-hint` / `.project-open-rescan*` 三条已死规则
+  （`.project-custom-editor-*` 保留——`viewers/officeShell.js` 的 Office 面板仍复用同一族样式）。
 
-### Tests & Gate
-- `tests/card-mobile-fit-probe.mjs` (new): single-source-of-truth fit probe (`probeCardFrame()`), run inside the card frame; boundary/clip rules documented in-file.
-- `tests/card-mobile-fit.spec.mjs` (new): M1–M7 + M5e, 25 assertions — M1 real shell geometry, M2 native, M3 element-level scroll + hint text, M4 zoom, M5 rotation recompute, M5e desktop reset, M6 desktop zero-change, M7 corpus.
-- `tests/fixtures/card-mobile-fit/`: `wide-table.html`, `phone-mockup.html` (400px fixed), `corpus-*.html` (author-data copies: bot / d11 / permcard / StandJSON / 020405).
-- `scripts/run-checks.mjs` (+6): gate `card-mobile-fit` (frontend profile, 300 s).
+### Tests
+- `src/test/scala/nebflow/gateway/ProjectOpenAppsSpec.scala` (+194/−4)：假文件系统 `FakeProbe`，覆盖
+  Windows 安装目录探测、PATH shim（`cmd /c`）、不存在路径过滤、同一真实路径去重、mac `.app`/Linux bin、
+  JetBrains Toolbox/独立安装、`HostOs` 分类与模板展开严格性、`appsJson` 结构、宿主实探测的缓存/刷新/不编造
+- `tests/project-open-detect.spec.mjs`（新增）：D1 自动检测列表 + 无「重新检测」按钮 + 打开即静默重探 /
+  D2 手输路径区不存在 / D3 点选即打开、持久化、按钮沿用同一标志 / D4 单行空态（无按钮）+ 重开即刷新 /
+  D5 旧 `custom` 偏好回落 / D6 **每个编辑器各自专属图标、互不相同、未知回落通用面**（浅/深双主题 + 截图）。
+  未知 id 也走断言（`future-editor` → `generic`），防「新编辑器借别人家标志」。
+- `tests/panel-restructure.spec.mjs`（+70/−30）：真实例 e2e 的「打开方式」腿改判自动检测（无手输区、
+  无「重新检测」按钮、内置仍是文件夹图标、探测项各有专属图标、点选探测项 200 + 持久化）。
 
 ## Verification
 
-- `node tests/card-mobile-fit.spec.mjs`: **CARD MOBILE FIT: 25 pass / 0 fail**.
-- Historical corpus sweep (149 cards, `C:\Users\admin\.stand\cards`, 393×852, real registry + real chat.css): unreachable overflow **baseline 10 → 0**; relief modes after = native 142 / whole-card swipe 5 / zoom 2 (k 0.923–0.975); `.is-wide` hint 38; pageerror 0.
-- Desktop 1280 control: 3 cards show core-pixel diffs that reproduce identically baseline-vs-baseline (render jitter; after-vs-after = 0).
-- `sbt -batch "testOnly *CardTool*"`: 8/8 passed.
-- Static gates + `npm run build`: see the delivery report (same worktree).
-- Pre-existing red outside this batch's files: `scalafmtCheckAll` flags `BotDefaultSlotMigration.scala` + `BotDefaultSlotMigrationSpec.scala` (introduced by `c81d84f57` on `feat/base`); the card specs `card-image-zoom` (47/55), `card-ticket-credential` (52/54), `card-persist-fe-search` (3/13), `cardwin-content-only` (22/23), `cardwin-local-direct` fail **identically on the unmodified baseline** (verified by stash-and-rerun).
+- `sbt -batch "testOnly nebflow.gateway.ProjectOpenAppsSpec"`：**12 passed / 0 failed**（`Total 12`）。
+- `sbt -batch scalafmtCheckAll`：**PASS**（无 `isn't formatted properly` 输出）。
+- `npm run build`：**exit 0**（385 js sources、298 registered outputs、61 css；新增 openAppIcons.js 已在图内）。
+- `node tests/project-open-detect.spec.mjs`：**49 pass / 0 fail**（浅/深 × D1–D3 + D6 + D4 + D5）。
+- `node tests/project-open-contract.test.mjs`：**PASS**（浅/深各 20 次迭代的菜单元数据不变）。
+- `node tests/panel-restructure.spec.mjs`（隔离实例，真后端）：**28/28 passed，exit 0**；其中打开方式腿
+  真机探测结果 = `file-manager`(folder) + `zcode`(zcode)，点选 ZCode 得 200 + 持久化 `{"id":"zcode"}`。
+  该 spec 的 `.cq-inline-notice` 等待改为 `state:'attached'`（行内提示已由 canvasNotify 统一接管并隐藏为
+  toast；同一断言在未改动的基线 worktree@437710ecc 上同样超时，非本批回归）。
+- 门禁：`check-dropdown.mjs` PASS / `check-ui-kit.mjs` PASS / `check-css-structure.mjs` PASS /
+  `check-selector-standard.mjs` PASS / `check-no-hover-radius-morph.mjs` PASS / `check-js-types.mjs` exit 0。
 
 ## Evidence
 
-- `D:\stand\stand\.stand\tmp\task-4637-e278df0a\evidence\` — `sweep-baseline-393x852.json`, `sweep-after-393x852.json`, `compare\` (before/after + diff composites), `compare-ctl\` (baseline-vs-baseline control), `phone-before|after\`, `desk-before|after*\`, `spec-shots\`.
-- Process scripts: `sweep.mjs`, `diff.mjs`, `diffbox.mjs` (same dir).
+- `D:\stand\stand\.stand\tmp\task-4659-fa8e1042\evidence\project-open-detect-light.png`（卡片 + 下拉，亮色）
+- `D:\stand\stand\.stand\tmp\task-4659-fa8e1042\evidence\project-open-detect-dark.png`（暗色）
+- `D:\stand\stand\.stand\tmp\task-4659-fa8e1042\evidence\project-open-detect-menu-light.png` / `-menu-dark.png`（下拉本体）
+- `D:\stand\stand\.stand\tmp\task-4659-fa8e1042\evidence\project-open-detect-empty.png`（空态单行提示，无按钮）
+- `D:\stand\stand\.stand\tmp\task-4659-fa8e1042\evidence\project-open-detect-{light,dark}-chosen.png`
+  （已选编辑器在卡片按钮上沿用同一专属标志）
+- `D:\stand\stand\.stand\tmp\task-4659-fa8e1042\evidence\open-app-icons-{light,dark}.png`
+  （全部编辑器标志的 16px / 48px 对照图，暗/亮两版）
+- `D:\stand\stand\.stand\tmp\task-4659-fa8e1042\evidence\project-open-detect-realhost-light.png`
+  （**真后端 + 真机探测**：隔离实例上本机实检结果 `File manager` + `ZCode`，各自带专属标志）
+
+---
+
+## 文档 B：`#4670` 侧原文（task-4670 / `feat/kill-gate-llm-judge-20261212`）
+
+# Worktree Manifest — kill-gate P2（`#4670` 强杀改造）
+
+- Branch: `feat/kill-gate-llm-judge-20261212`（工作树 `.stand/worktrees/task-4670-b380bace`，基线 `feat/base` = `6331262a6`；未合 `feat/base`、未 `git push`）
+- Worktree: `.stand/worktrees/task-4670-b380bace`
+- Task: 作者 P2 放行单 + 验收意见 C1–C6 + 新裁定 R1/R2
+- Scope: 判官腿生产装配（`KillGateJudge` + `KillJudgeLeg` + `GatewayMain` 接线）、执行处验票（C5，8 个真实执行点）、判官票台账（C3 `JudgeVerdictLedger`）、已答卡台账（C2 `KillCardLedger`）、转人工卡（`KillGateCardFace`）、`failNode` 传票（C4）、门禁四旁路补死（C1：V8–V11 + 4 条负控探针）、R1 SessionKick 过判官、R2 `Source.Agent`。
+
+## 本批（P4 尾批 O-14 注入 + P5 全案收尾，2026-12-13）
+
+- `src/main/scala/nebflow/core/processor/MinimalLossResume.scala`：新增 `resume(...)` 注入面（有完成点 ⇒ 重发该次 `tool_result` + 「已完成的不重做」；无完成点/次数用尽 ⇒ 出卡、零注入）。
+- `src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala`：`approvalPort` 的 `Action.TerminateTurn` 腿接成真腿（先 `cancelInflightFor` 掐在飞调用，再按 `MinimalLossResume.plan` 重发给模型）；`approvalPort` 增 `resources` 参数以读会话历史。
+- `src/main/scala/nebflow/agent/AgentSessionExecution.scala`：**`AskBashFace.runAskBash` 生产接线**——ask 会话（`AskSessions.isAskSession`）的 Bash 恒走只读执行器（白名单外 fail-closed + `AskWriteAudit`；灰区走判官腿 + 转人工卡；异常折叠为 `isError` 结果）。**（2026-12-13 18:47 作者裁定「保持旧规则，ask Bash 退回通用路径」⇒ 该接线已撤回，ask Bash 走通用执行路径；`scripts/check-ask-write-scope.mjs` 未改。）**
+- `src/test/scala/nebflow/core/processor/MinimalLossResumeSpec.scala`：+3 注入负控（成功注入逐字含契约 / 无完成点零注入 + 卡 / 用尽零注入 + 卡）⇒ 7/7。
+- 文档：`tasks.md`（P4 O-14 勾选 + 「P4 落地记录（尾批）」+「P5 落地记录」+ 七项 Verification gates 勾选）、`design.md §1.7.1`（D8 逐行复核表：六行现状/处置/符号级证据）。
+
+## 本批（P4 第二批：清零最后 3 处签发点 + A5/A6/A7/A8 行为改造，2026-12-13）
+
+- `src/main/scala/nebflow/agent/AgentSessionExecution.scala`：LoopGuard L1 终止分支——`TerminateTurn` 票改 `deadBodySettled`（硬事实终态化）+ 新增 `LoopGuard.L1` 告知卡（A7 / O-6，判死不静默吞）。
+- `src/main/scala/nebflow/core/tools/BlockingSubagent.scala`：`stopChild` 票改 `deadBodySettled`（A6；活性窗/硬超时判据零改动，票面留原判据原文）。
+- `src/main/scala/nebflow/core/project/NodeStarter.scala`：后台等待上限腿票改 `deadBodySettled`（A8）+ 冷却点仍无接手者时弹**真卡** `NodeStart.bgWaitCap`（零终态化、零自动复活）。
+- `src/main/scala/nebflow/agent/BackoffSupervisor.scala`：空烧预算触顶（A5 / O-4）不再自动 failed——delegate 轨 `freezeAndHold(EngineFault, trigger=empty-burn-exhausted)` + `BackoffSupervisor.emptyBurn` 卡；subtask 轨保留 failed 契约但同样弹卡。
+- `src/main/scala/nebflow/core/processor/MinimalLossResume.scala`（新）：O-14 最小损失续跑的**规划面**（最后一条有结果的 `tool_use` = 正常完成点、提示语逐字含「已完成的不重做」、无完成点 ⇒ `None`、次数上限复用 `DelegateRevivalMaxPerTask`）。
+- `src/test/scala/nebflow/core/processor/MinimalLossResumeSpec.scala`（新）：4 例（正常/无完成点负控/末尾悬空调用回退/上限）。
+- `src/test/scala/nebflow/agent/BackoffSupervisorEmptyBurnSpec.scala`：delegate 轨两例改判「冻结 + 卡」（frozen 回执、registry Frozen、卡片 O-4 引用），subtask 轨契约不变。
+- `src/test/scala/nebflow/agent/LoopGuardWiringSpec.scala`：escalate 用例改判「两张卡」（LoopJudgeLeg 裁决卡 + LoopGuard.L1 告知卡）。
+- `openspec/kill-gate-primitives.json`：`detectorSignSites` **空集（sum=0）**，`lifecycleAllowedFiles` +3，新增 `detectorSignSitesNote`（清零口径与再登记义务）。
+- 文档：`tasks.md`（P4 勾选 A5/A6/A7/A8/A9–A12/Flow 退役/签票 3→0 + 「P4 落地记录（第二批）」）、`design.md §2.2.1`（裁定 ② 收口注记 + 三处定性 + 未采用备选记档）。
+
+## 本批（P4 第一批：作者裁定 ② 死体收殓 + 签票清零 6 → 3，2026-12-13）
+
+- `src/main/scala/nebflow/shared/killgate/KillPermit.scala`：`Cause` 新增第 6 员 `DeadBodySettled`（死体收殓/硬事实终态化，作者 2026-12-13 裁定 ②）；新工厂 `deadBodySettled(suspectId, action, reason, nowMs)`；`lifecycle(...)` 增可选 `reason`（空则保留原句 ⇒ 既有调用点零改动）。
+- `src/main/scala/nebflow/agent/AgentFrozen.scala`：错误族冻结（`:167`）`detectorKill` → `deadBodySettled`（硬阈值已命中、无嫌疑人可问）。
+- `src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala`：`ladderTicket`（阶梯唯一取票口）→ `deadBodySettled`（`recoverUngated` 先决条件是判官闸未拦下 ⇒ 只对已判死会话收殓）。
+- `src/main/scala/nebflow/core/project/NodeRecovery.scala`：L3 挂起信号（`:598`）→ `deadBodySettled`（外层票已在 `:591` 消费，随 `AgentEvent.Cancelled` 走的是同一收尾动作的第二张凭据）。
+- `openspec/kill-gate-primitives.json`：`lifecycleCauses` + `DeadBodySettled`（六员）、`lifecycleAllowedFiles` + 上述三文件、`detectorSignSites` −3 ⇒ 实测 `sum=3`（余 `AgentSessionExecution:2440` / `NodeStarter:929` / `BlockingSubagent:231` = P4 A7/A8/A6）。
+- `scripts/check-kill-gate.mjs`：枚举扫描器不再被成员之间的注释/空行截断（实证失效：加注释即可把后面的成员藏出 V3 断言）。
+- `scripts/tests/check-kill-gate.test.mjs`：新增负控「注释不得截断枚举扫描」+ 两处 fixture 改 `deadBodySettled`（`TaskStuckWatcher` 已退出检测器名单）⇒ 负控 **13/13**。
+- `src/test/scala/nebflow/core/processor/KillGateSpec.scala`：封闭枚举钉改六员 + 新增「`deadBodySettled` 票面留 reason、`source=lifecycle`」钉。
+- 文档：`tasks.md`（P4 勾选「签票清零 6 → 3」+「P4 落地记录（第一批）」）、`design.md §2.2.1`（cause 六员 + 裁定 ② 注记 + 判定口径）、`openspec/specs/agent-supervision/spec.md`（`lifecycle.cause` 六员）。
+
+## 本批（P3：全深度判定链 + 失败语义统一 + 签票清零推进，2026-12-13）
+
+- `src/main/scala/nebflow/core/processor/SessionStructure.scala`（新）：三类会话（bot/temp/ask）结构动作集单点（`kindOf`/`permitted`/`clamp`/`clampVerdict`），判定取 sessionKind/ask 身份、不取 `AgentKind.Root`。
+- `src/main/scala/nebflow/core/processor/HumanDecision.scala`（新）：判定腿「转人工」出口（同段去重 + `decision-escalation` 审计 + 未装卡面零异常）。
+- `src/main/scala/nebflow/agent/HumanDecisionCardFace.scala`（新）：转人工卡（InteractionHub `Permission` 面，后台收答复 + 30min `CloseRequest` 收槽）。
+- `src/main/scala/nebflow/agent/AgentSessionExecution.scala`：删 `judgeScopeEnabled`（判官腿全深度）；`LoopJudgeLeg` escalate/unavailable → 真出卡；判定面 `clampStructureVerdict`（受保护形态 Freeze→Warn）；写闸/Bash 灰区三态复核（Unavailable ⇒ 权限卡 + 转人工卡）。
+- `src/main/scala/nebflow/core/tools/RuleGuardJudge.scala`：`Face.review` / `review3` 三态（Allow/Deny/Unavailable 可分）。
+- `src/main/scala/nebflow/core/ask/AskBashGuard.scala`：灰区失败改出卡（fail-closed 拒绝保留）。
+- `src/main/scala/nebflow/core/processor/KillGate.scala`：`request` 入口结构裁剪 + `kill-gate-clamp` 留痕（阶梯摘空 ⇒ 零动作）。
+- `src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala`：19 处阶梯自签票收敛为单点 `ladderTicket`；`suspectGate` 证据包补 `sessionKind`/`rootSessionId`。
+- 删 4 张死票：`BackoffSupervisor`（spawn/respawn）、`DelegateRevival`、`SessionResumption` 的 `DelegateBudget.register` 墓碑壳（其 `onTimeout` 从不执行）。
+- `src/main/scala/nebflow/gateway/GatewayMain.scala`：`HumanDecision.install(HumanDecisionCardFace)` 装配。
+- `openspec/kill-gate-primitives.json`：`detectorSignSites` 30 → 24 → **6**（上列删除 + 单点收敛），`SessionStructure.scala` 登记 `killgateImportFiles`。
+- 测试：新 `SessionStructureSpec`(5)、`HumanDecisionSpec`(4)、`KillGateStructureClampSpec`(4)；`LoopGuardWiringSpec` +3（转人工钉 / 全深度钉）、`RuleGuardWiringSpec` +1（灰区失败出卡钉）。
+- 文档：`tasks.md` P3 六项勾选 + 「P3 落地记录」；`design.md` §5.2 P3 落地锚点；`spec.md` 判定腿失败语义 + 结构动作集 SHALL。
+
+## 本批（P2 第二批补齐：作者裁定 1/3 + 2/3 + 3/3，2026-12-13）
+
+### O-12 等卡暂停（`KillGatePauses` 台账）
+- 新 `src/main/scala/nebflow/core/processor/KillGatePauses.scala`：暂停/解除/按卡计数/`awaitResumed` 停点/`drop`/`<dataRoot>/kill-gate-pauses.json` 落盘 + `restoreFromDisk` 重建（测试注入 `-Dnebflow.killgate.pauseStore`）。
+- `KillGate.scala`：`escalate` 先 pause 再挂卡（`IO.defer` 保证顺序）、`onApprove` 执行动作后 `resume`、「无卡可看」兜底 resume。
+- `AgentSessionExecution.scala`：turn 派发首环 `KillGatePauses.awaitResumed(sid)`。
+- `TaskStuckWatcher.scala`：`pauseTargets`/`projectKillGatePauses`（`WaitingForUser` + `waitKind = kill-gate-paused`）、扫描与父链过滤、门禁拦下本拍补 `recordClassification`。
+- `AgentIdle.scala`：Stop 时 `drop`；`GatewayMain.scala`：boot `restoreFromDisk`。
+- `SubagentPrimitives.scala`：`awaitResult` 暂停豁免（暂停不收窄 120s 活性窗）。
+
+### 等卡独立等待类型（审稿 A）
+- `AgentCore.scala`：`KillGateWaitOutcome`(`Decided`/`StillWaiting`)、`killGateWaitTimeoutMs`（`nebflow.killgate.wait.timeoutMs` / `NEBFLOW_KILLGATE_WAIT_TIMEOUT_MS`，缺省 0）、`awaitKillGateDecision(decision, deadline: Option[Long], remind)`（`None` = 无界；到期只提醒）。
+- `KillGateCardFace.scala`：改走该原语（`StillWaiting` ⇒ `kill-gate-wait-tick` 后继续等）。
+- `scripts/check-permission-gate.mjs`：`auditWaitTimeout` 增加「`deadline: Option[Long]` 形态必须显式写 `case None`」合法形态；`scripts/tests/check-permission-gate.test.mjs` 正/负控各一。
+
+### `lifecycle` 扩封闭枚举（作者裁定 1/3）
+- `src/main/scala/nebflow/shared/killgate/KillPermit.scala`：`Cause` 加 `ScheduleWindowClosed`/`ChildTerminalReap`（共 5 员）。
+- `AgentProcessing.scala`（schedule window closed）与 `SubagentPrimitives.scala`（subagent reaped at terminal）：改 `lifecycle(...)`，旧 `detectorKill` 清除。
+- `openspec/kill-gate-primitives.json`：`lifecycleCauses` +2、`lifecycleAllowedFiles` + `SubagentPrimitives.scala`、`detectorSignSites` −2 ⇒ 签票倒计时 30 → **28**。
+- `scripts/check-kill-gate.mjs`：V6 cause 形态正则放宽为全限定 `Cause.<成员>`（`^(?:[A-Za-z_][\w.]*\.)?Cause\.[A-Za-z]+$`）。
+
+### 测试（新增 6 个 spec）
+- `KillGatePausesSpec`（5）、`KillGateWaitSpec`（3）、`SubagentPauseExemptionSpec`（2）、`KillGatePauseWiringSpec`（4）、`TaskStuckWatcherKillGatePauseSpec`（2）、`KillGateFourStatesWiringSpec`（5，AS-SCN-001~004 四态贯穿）；`KillGateJudgeSpec` +1（R1）、`KillGateSpec` 封闭枚举 5 员。
+
+### 文档
+- `tasks.md`：P2 留空 7 项勾选 + 「P2 落地记录」小节（裁定 1/2/3 + 实测读数）。
+- `design.md` §2.2.1（cause 五员 + 裁定 1/3 注记）、§8.2.2（落地锚点）、§13（`kill-gate-permit` cause 词表五员）；`spec.md`（`lifecycle.cause` 成员列举）。
+
+## Modified / Added Files（第一批，`P2-c`）
+
+### 门禁（C1）
+- `scripts/check-kill-gate.mjs`：V8 检测器签票处数棘轮 / V9 human 棘轮 / V10 killgate 导入棘轮 + 裸 `judge(` 归口 / V11 `failNode` 无票封闭清单；`PERMIT_EXPR` 增 `humanCommand|agent|derived(`。
+- `scripts/tests/check-kill-gate.test.mjs`：4 条旁路探针负控（别名 judge、检测器签 human、登记文件多一条杀腿、`failNode` 新杀腿）⇒ 12 条负控全绿。
+- `openspec/kill-gate-primitives.json`：`detectorSignSites` 32 → 30（`AgentControlTool` 与 `WebSocketRoutes` 移出）、`humanSignSites`、`killgateImportFiles`、`failNodeNoPermitSites`、`nonPrimitives` 文字订正。
+
+### 判官腿与执行处验票（C2/C3/C4/C5）
+- `src/main/scala/nebflow/core/processor/KillGate.scala`：`consume`/`checkAndConsume`（单次 + 绑动作 + 绑对象 + 60s 时效 + 判官票/卡票台账校验）、`SegmentLedger`、`request(suspect, ladder, port, bypassDedup, escalateWhenJudgeAbsent)`（判词解析、越级下调、`Deduplicated`/`Authorized`/`Acted`/`Escalated`/`Triggered`）。
+- `src/main/scala/nebflow/llm/decision/KillJudgeLeg.scala`（新）：判官生产装配（`KernelCallSites.KillJudge`、小模型、超时/失败 `raiseError` ⇒ 门禁转人工）。
+- `src/main/scala/nebflow/core/processor/KillGateJudge.scala`、`src/main/scala/nebflow/llm/kernel/KernelCallSites.scala`、`src/main/scala/nebflow/gateway/GatewayMain.scala`：装配面与 `KillJudge` 调用点。
+- `src/main/scala/nebflow/agent/KillGateCardFace.scala`（新）：转人工卡（`InteractionHubCommand.Request` + `PermissionReply`），`true` ⇒ `onApprove(cardId, "user:kill-gate-card")`。
+- `src/main/scala/nebflow/shared/killgate/JudgeVerdictLedger.scala`、`KillCardLedger.scala`（新）：判词台账 / 已答卡台账。
+- `src/main/scala/nebflow/shared/killgate/KillPermit.scala`：`Source.Agent`、`agent(...)`、`humanCommand(...)`、`Permit.cardId/verdictId/derived(...)`、`Rejection.UnknownCard/UnknownVerdict`。
+- 执行点：`LlmRuntimePort`（`cancelInflightFor`/`transportAbortFor`）、`BgTaskRegistry.reclaimSession`、`AgentFrozen.enterFrozen`、`NodeRecovery`（suspend/hardResume/failEnvLost/failStuckRecovery）、`NodeCompletion.failNodeR`（`kill-gate-permit` + `authorized-terminate`）。
+
+### 看门狗与裁定
+- `src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala`：`suspectGate`（证据包 + 三阶阶梯 + 端口）、`approvalPort`（票 `derived()` 交真实原语）。
+- `src/main/scala/nebflow/gateway/WebSocketRoutes.scala`：R1 SessionKick 改走 `KillGate.request`（阶梯 `TransportAbort`、`kickPort`、判官未装配 ⇒ `escalateWhenJudgeAbsent` 出卡）。
+- `src/main/scala/nebflow/core/tools/AgentControlTool.scala`：R2 六处改 `agent(...)`（带发起会话 id）。
+
+### 文档与任务表（C6）
+- `openspec/changes/kill-gate-llm-judge/tasks.md`：P0/P1/P2 已落项补勾（21 项 + R1/R2 两条）。
+- `openspec/changes/kill-gate-llm-judge/design.md` §13 + `openspec/specs/agent-supervision/spec.md`：`source` 词表加 `agent`。
+
+### 测试
+- 新增：`KillGateExecutionSpec`（9 条真实执行点负控）、`KillGateJudgeSpec`（14 条判词/去重/台账/R1）。
+- 适配：`TestPermit` 增加带 `suspectId` 的显式票；`StuckRecovery*`、`NodePluginChainSpec`、`NodeSessionDeathFinalizeSpec`、`UplinkRefusedLedgerSpec`、`NodeBgReclaimSpec`、`BgOwnershipSessionLifecycleSpec`、`ShellKillOnRestartSpec`、`HardRecoveryTransportSpec`、`LlmInflightAbortSpec`、`DeferredCancelWireSpec`、`KillGateSpec`。
+
+## Evidence
+- `../../tmp/task-4670-b380bace/evidence/`（门禁 19 项、负控 12/12、三批测试实数）、
+  `../../tmp/task-4670-b380bace/delivery/P2 回报__*.md`。
+
+---
+
+## 文档 C：`fix/account-sync-deletion-guard-20261219`（2026-12-19 账号云同步删除事故客户端修复）
+
+- Branch: `fix/account-sync-deletion-guard-20261219`
+- Base: `49792a288` (local `feat/base`), worktree `.stand/worktrees/fix-account-sync-deletion-guard-20261219`
+- Task: 2026-12-19 账号云同步删除事故（86 条 secrets 墓碑）客户端修复 O1–O6（**未合入 feat/base、未 push，等作者核**）
+- Scope: 空库/半库保护、单次 >5 条 secrets 墓碑整次拒绝、secrets 墓碑仅显式删除、隔离实例保护、拉取端删除前备份+中文横幅、登录过期提示+中文横幅
+- Modified / Added Files:
+  - `src/main/scala/nebflow/gateway/AccountCloudSyncService.scala`：O1–O3/O5/O6 主逻辑 + registry `noticeSink` / 隔离拒绝注入
+  - `src/main/scala/nebflow/gateway/AccountSyncIsolationGuard.scala`（新增）：O4 隔离实例保护（纯函数矩阵 + 凭证指纹读取）
+  - `src/main/scala/nebflow/gateway/AccountCloudSyncRoutes.scala`：`statusJson.pausedNotice` + `configureNoticeSink`（wsHub 广播 `accountSyncNotice`）
+  - `src/main/scala/nebflow/core/secrets/AccountCloudSyncHooks.scala`：新增 `onSecretExplicitDelete` 通知面
+  - `src/main/scala/nebflow/core/secrets/SecretsStore.scala`：`delete` 成功路径调用 `notifySecretExplicitlyDeleted`
+  - `src/main/resources/web/js/main.js`：`accountSyncNotice` → `addNotification('account-sync', …)` 中文横幅
+  - `src/test/scala/nebflow/gateway/rest/AccountCloudSyncDeletionGuardSpec.scala`（新增）：O1–O6 共 9 用例
+- Verification:
+  - `sbt -batch "testOnly nebflow.gateway.rest.AccountCloudSyncDeletionGuardSpec nebflow.gateway.rest.AccountCloudSyncSpec nebflow.gateway.rest.AccountCloudSyncHttpE2ESpec"` → **29 passed / 0 failed**（证据 `.stand/tmp/fix-account-sync-deletion-guard-20261219/evidence/sbt-targeted-final.log`）
+  - `sbt -batch scalafmtOnly src/main/scala/nebflow/gateway/AccountCloudSyncService.scala` 已格式化（全仓 `scalafmtCheckAll` 基线已有 26+51 个未格式化文件，非本批）
+  - 全量门：未跑（许可制；定向全绿后回报「待全量门」）
+- Evidence: `.stand/tmp/fix-account-sync-deletion-guard-20261219/evidence/`（sbt-targeted-final.log、sbt-deletion-guard.log、sbt-scalafmt.log）、`delivery/account-sync-incident-report-and-recovery-runbook__20261219_151500.md`
+
+## 追加批：图标方案A落地（作者 2026-12-20 01:22 选定「A 官网原版书法 S」）
+
+- `mobile/icons/`：官网官方墨牌 1024 + 纸牌备选 + 白/墨 glyph SVG + 墨牌 SVG（只读源复制入库，Source of Record）。
+- 渲染：Playwright（`scripts/render-glyph.cjs`，透明底白 S）+ PIL（`scripts/gen-icons.py` v2 重写）→ Android mipmap 五密度（launcher/round/foreground）+ 背景色 #000000、iOS AppIcon 1024 无 alpha、www favicon/apple-touch-icon；`index.html` 已接图标位。证据 `mobile/evidence/m0-20261220-015800/icons-plan-a.txt`；npm test 仍 12/12。

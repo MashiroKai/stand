@@ -1,5 +1,7 @@
 package nebflow.core.tools
 
+import nebflow.TestPermit
+
 import cats.effect.std.Dispatcher
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
@@ -476,7 +478,7 @@ class AgentControlToolSpec extends CatsEffectSuite:
           .map(_.exists(t => t.taskId == "delegate-Worker-77778888" && t.status == "restarting"))
       )
       _ <- waitUntil(3.seconds)(childEvents.get.map(_.exists {
-        case AgentCommand.Stop(r) => r.contains("agent-control-restart")
+        case AgentCommand.Stop(r, _) => r.contains("agent-control-restart")
         case _ => false
       }))
       tasks <- resources.subAgentTaskStore.loadTasks("root-8")
@@ -488,7 +490,7 @@ class AgentControlToolSpec extends CatsEffectSuite:
       val task = tasks.find(_.taskId == "delegate-Worker-77778888").get
       assertEquals(task.status, "restarting")
       assert(
-        childCmds.exists { case AgentCommand.Stop(r) => r.contains("stuck turn"); case _ => false },
+        childCmds.exists { case AgentCommand.Stop(r, _) => r.contains("stuck turn"); case _ => false },
         s"reason must ride the Stop: $childCmds"
       )
       assert(
@@ -724,7 +726,7 @@ class AgentControlToolSpec extends CatsEffectSuite:
       _ <- IO(
         assert(
           evts.exists {
-            case AgentEvent.Cancelled(id, _) => id == sid
+            case AgentEvent.Cancelled(id, _, _) => id == sid
             case _ => false
           },
           s"supervisor got Cancelled: $evts"

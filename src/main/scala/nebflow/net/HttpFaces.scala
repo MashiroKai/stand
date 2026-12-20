@@ -106,7 +106,13 @@ final case class WsConnectRequest(
   subprotocol: Option[String] = None,
   viaProxy: Option[ProxyEndpoint] = None,
   connectTimeout: FiniteDuration = 15.seconds,
-  version: Option[HttpClient.Version] = None
+  version: Option[HttpClient.Version] = None,
+  /**
+   * 多令牌 subprotocol offer（2026-12-16 大数据断链批）：与 [[subprotocol]] 并存，
+   * 一并加入 JDK `Builder.subprotocols(...)`（`Sec-WebSocket-Protocol` 请求头）。服务端
+   * 只能回显其中一个令牌（RFC 6455 选择语义；JDK 校验回显令牌必须 ∈ offer 列表）。
+   */
+  subprotocols: List[String] = Nil
 )
 
 object HttpFaces:
@@ -156,6 +162,7 @@ object HttpFaces:
     @volatile var directCooldownUntilMs: Long = 0L
     @volatile var proxyCircuitUntilMs: Long = 0L
     @volatile var proxyAvailable: Boolean = false
+    @volatile var proxyEndpoint: Option[ProxyEndpoint] = None
 
   private val neblinkDirectPolicy = HttpPolicy("neblink-link-client", 15.seconds)
   private val neblinkProxyPolicy = HttpPolicy("neblink-link-client-proxy", 2.seconds, HttpProxyFace.Bypass)
@@ -166,7 +173,7 @@ object HttpFaces:
       2.seconds,
       HttpProxyFace.Explicit(endpoint.host, endpoint.port)
     )
-  private val httpFacesLogger = nebflow.shared.NebflowLogger.forName("nebflow.net")
+  private val httpFacesLogger = nebflow.shared.NebflowLogger.forName("stand.net")
   private def statsFor(name: String): HttpLegStats = httpLegStats.computeIfAbsent(name, _ => new HttpLegStats)
 
   private def connectionFailure(e: Throwable): Boolean = e match
@@ -191,11 +198,13 @@ object HttpFaces:
     idempotent: Boolean,
     clockMs: () => Long = () => System.currentTimeMillis(),
     transport: RestTransport = (client, req, bodyHandler) => client.send(req, bodyHandler),
-    resolver: () => Option[ProxyEndpoint] = () => nebflow.net.ProxyResolver.production().resolve
+    resolver: String => Option[ProxyEndpoint] = host => nebflow.net.ProxyResolver.shared.resolveFor(host)
   ): java.net.http.HttpResponse[String] =
     val stats = statsFor(neblinkDirectPolicy.name)
     val started = clockMs()
-    val proxyEndpoint = resolver()
+    // 目标主机感知解析：命中绕过表/回环/局域网/P2P ⇒ 直连（系统代理绝不吞本机流量）。
+    val proxyEndpoint = resolver(Option(request.uri().getHost).getOrElse(""))
+    stats.proxyEndpoint = proxyEndpoint
     val hasProxy = proxyEndpoint.isDefined
     stats.proxyAvailable = hasProxy
     val inCooldown = stats.directCooldownUntilMs > clockMs()
@@ -300,7 +309,10 @@ object HttpFaces:
       policy = neblinkDirectPolicy.name,
       legs = s"direct(bypass),proxy(${if s.proxyAvailable then "available" else "unavailable"})",
       currentLeg = s.currentLeg,
-      viaProxy = if s.currentLeg == "proxy" then "configured-proxy" else "-",
+      // 如实反映实际解析到的代理端点（无凭据）；未解析出端点时保留旧词。
+      viaProxy =
+        if s.currentLeg == "proxy" then s.proxyEndpoint.fold("configured-proxy")(ep => s"${ep.host}:${ep.port}")
+        else "-",
       fallback =
         if s.directCooldownUntilMs > System.currentTimeMillis() || s.proxyCircuitUntilMs > System.currentTimeMillis()
         then "active"
@@ -312,6 +324,13 @@ object HttpFaces:
       proxyFailure = s.proxyFailure.get(),
       lastSwitch = s.lastSwitch
     )
+
+  /**
+   * 解析面诊断读数（`/api/neblink/status` 用）：当前可解析到的代理**来源**
+   * （explicit-config / environment / windows-registry / windows-winhttp / macos-scutil /
+   * linux-gsettings / linux-kreadconfig / jvm-properties / none）与无凭据端点。
+   */
+  def neblinkRestProxyDiagnostic: ProxyResolutionDiagnostic = nebflow.net.ProxyResolver.shared.describe
 
   def neblinkRestLastSwitch: String = statsFor(neblinkDirectPolicy.name).lastSwitch
 
@@ -528,7 +547,8 @@ object HttpFaces:
   def wsConnect(req: WsConnectRequest): CompletableFuture[WebSocket] =
     val b = wsClientFor(req).newWebSocketBuilder()
     req.headers.foreach { case (k, v) => b.header(k, v); () }
-    req.subprotocol.foreach(b.subprotocols(_))
+    val tokens = (req.subprotocol.toList ++ req.subprotocols).map(_.trim).filter(_.nonEmpty).distinct
+    if tokens.nonEmpty then b.subprotocols(tokens.head, tokens.tail*)
     b.buildAsync(req.uri, req.listener)
 
   // —— 阶段 3 第三批：每调用新建的完整策略 client 与既有 client 的 WS upgrade 构造（2026-12-02）——
@@ -551,11 +571,13 @@ object HttpFaces:
   def wsBuilderOn(
     client: HttpClient,
     headers: List[(String, String)] = Nil,
-    subprotocol: Option[String] = None
+    subprotocol: Option[String] = None,
+    subprotocols: List[String] = Nil
   ): WebSocket.Builder =
     val b = client.newWebSocketBuilder()
     headers.foreach { case (k, v) => b.header(k, v); () }
-    subprotocol.foreach(b.subprotocols(_))
+    val tokens = (subprotocol.toList ++ subprotocols).map(_.trim).filter(_.nonEmpty).distinct
+    if tokens.nonEmpty then b.subprotocols(tokens.head, tokens.tail*)
     b
 
 end HttpFaces

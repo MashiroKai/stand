@@ -27,6 +27,10 @@ class PerSessionModelThinkingIsolationSpec extends CatsEffectSuite:
     PathUtil.setDataRoot(tmp)
     f(tmp).guarantee(IO(PathUtil.setDataRoot(original)) *> IO(os.remove.all(tmp)))
 
+  // provB/model-b 的 contextWindow 取足够大的现实值（200000）：本 spec 验证的是「每会话的
+  // 模型与思考覆盖项在 SessionStore 落盘重载后仍保留」，高思考预算 32768 必须原样上 wire；
+  // 若窗口帽不够，#5431 提交 D 契约（`max_tokens ≥ 思考预算 + Defaults.OutputReserveTokens`）
+  // 的窗口钳制会按比例下调思考预算，从而干扰该用例本身的验证目标。
   private def writeConfig(root: os.Path, port: Int, defaultPreferred: String): Unit =
     val json =
       s"""{
@@ -43,7 +47,7 @@ class PerSessionModelThinkingIsolationSpec extends CatsEffectSuite:
          |        "baseUrl": "http://127.0.0.1:$port",
          |        "apiKey": "k-b",
          |        "protocol": "anthropic",
-         |        "models": [{"id": "model-b", "maxTokens": 4096, "contextWindow": 32768, "vision": false}]
+         |        "models": [{"id": "model-b", "maxTokens": 4096, "contextWindow": 200000, "vision": false}]
          |      },
          |      "provC": {
          |        "baseUrl": "http://127.0.0.1:$port",

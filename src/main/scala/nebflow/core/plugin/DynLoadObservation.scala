@@ -34,7 +34,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object DynLoadObservation:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.toolload")
+  private val logger = NebflowLogger.forName("stand.agent.toolload")
 
   /** 每会话最近一次观测到的 serverId 集签名（变化才落 `observed-mounts` 事件）。 */
   private val lastMountsSignature = new ConcurrentHashMap[String, String]()

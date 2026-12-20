@@ -22,24 +22,44 @@ object DeliveryMergeCoordinator:
   final case class BranchPolicy(
     version: Int = 1,
     integrationLine: String,
+    developmentLine: String = "",
     mergeOnComplete: Boolean = true,
     protectedTargets: List[String] = Nil,
     protectedPush: List[String] = List("*"),
     gateTier: String = "two-tier-format-affected-tests",
-    acceptCheck: Option[String] = None
+    acceptCheck: Option[String] = None,
+    /** 派发座位模式（作者裁定 2026-12-14 12:24）：A = 不建树不绑定（缺省）；B = 自动绑定 /
+      * 入队 / 落地 / 回收。仅派发座位解析消费；归一见 [[BranchPolicy.normalizeMode]]。 */
+    mode: String = "A",
+    /** 排队条目超期可作废阈值（小时）。默认 168h = 7 天：与 design.md §6 的未合入过期 TTL
+      * （7 天）及 scripts/stand-wt.py 默认 TTL 同口径，避免陈旧队列条目无限挂起。 */
+    queueExpiryHours: Int = 168,
+    /** 目标线合并租约 TTL（分钟）。默认 30 分钟（design.md §4.3 / 已裁定 8）。 */
+    leaseTtlMinutes: Int = 30
   )
 
   object BranchPolicy:
+    /** mode 归一（作者裁定 2026-12-14 12:24「每个项目，默认都是使用A模式，B模式需要单独设置才生效」）：
+      * 缺省 / 未知值 / 非字符串一律 A；只有显式 "B"（大小写不敏感——显式设置就算数）进 B。 */
+    def normalizeMode(raw: Option[String]): String =
+      raw.fold("A")(m => if m.trim.equalsIgnoreCase("B") then "B" else "A")
+
     given io.circe.Decoder[BranchPolicy] = io.circe.Decoder.instance { c =>
+      // mode 归一先行：缺失 / 非字符串 / 未知值一律 A（裁定 2026-12-14；绝不因 mode 坏值拒整份策略）。
+      val mode = normalizeMode(c.downField("mode").as[Option[String]].toOption.flatten)
       for
         version <- c.downField("version").as[Option[Int]].map(_.getOrElse(1))
         integrationLine <- c.downField("integrationLine").as[String]
+        // 裁定 1a（2026-12-13）：写任务基线一律取 developmentLine 的 tip；缺省 = integrationLine。
+        developmentLine <- c.downField("developmentLine").as[Option[String]].map(_.getOrElse(integrationLine))
         mergeOnComplete <- c.downField("mergeOnComplete").as[Option[Boolean]].map(_.getOrElse(true))
         protectedTargets <- c.downField("protectedTargets").as[Option[List[String]]].map(_.getOrElse(Nil))
         protectedPush <- c.downField("protectedPush").as[Option[List[String]]].map(_.getOrElse(List("*")))
         gateTier <- c.downField("gateTier").as[Option[String]].map(_.getOrElse("two-tier-format-affected-tests"))
         acceptCheck <- c.downField("acceptCheck").as[Option[String]]
-      yield BranchPolicy(version, integrationLine, mergeOnComplete, protectedTargets, protectedPush, gateTier, acceptCheck)
+        queueExpiryHours <- c.downField("queueExpiryHours").as[Option[Int]].map(_.getOrElse(168))
+        leaseTtlMinutes <- c.downField("leaseTtlMinutes").as[Option[Int]].map(_.getOrElse(30))
+      yield BranchPolicy(version, integrationLine, developmentLine, mergeOnComplete, protectedTargets, protectedPush, gateTier, acceptCheck, mode, queueExpiryHours, leaseTtlMinutes)
     }
 
   final case class DeliveryAccepted(
@@ -62,19 +82,54 @@ object DeliveryMergeCoordinator:
   )
 
   private final case class Receipt(taskId: String, worktreeId: String, sourceSha: String)
-  private val logger = NebflowLogger.forName("nebflow.delivery.merge")
+  private val logger = NebflowLogger.forName("stand.delivery.merge")
 
   def matchesProtected(branch: String, patterns: List[String]): Boolean =
     patterns.exists(p => branch == p || (p.endsWith("*") && branch.startsWith(p.dropRight(1))))
 
+  /**
+   * 裁定 1a 防线（2026-12-13）：目标线被某个工作树当作工作分支检出时返回持有者路径列表。
+   * task-4692 根因——delegate 在树内检出 feat/base；落地前必须检出并拒绝。
+   * 主检出目录（root 本身）天然持有集成分支，不算占用（DOSTEL 等单检出仓库除外豁免）。
+   */
+  def targetLineOccupied(root: Path, target: String): List[String] =
+    val norm = (p: String) => p.replace('\\', '/').stripSuffix("/").toLowerCase
+    def realNorm(p: Path): String =
+      try norm(p.toRealPath().toString)
+      catch case _: Exception => norm(p.toAbsolutePath.normalize.toString)
+    val rootNorm = realNorm(root)
+    git(root, List("worktree", "list", "--porcelain")).toOption.getOrElse("").split("\n\n").flatMap {
+      entry =>
+        entry.split("\n").toList match
+          case wtLine :: rest if wtLine.startsWith("worktree ") =>
+            val path = wtLine.drop("worktree ".length)
+            if norm(path) == rootNorm || Try(realNorm(Path.of(path))) .getOrElse("") == rootNorm then None
+            else
+              rest.collectFirst { case b if b.startsWith("branch ") => b.drop("branch ".length) } match
+                case Some(s"refs/heads/$t") if t == target => Some(path)
+                case _ => None
+          case _ => None
+    }.toList
+
   def resolvePolicy(root: Path, fallbackBase: Option[String]): Either[String, BranchPolicy] =
-    val policyFile = root.resolve(".nebflow/branch-policy.json")
+    val canonicalPolicy = root.resolve(".stand/branch-policy.json")
+    val legacyPolicy = root.resolve(".nebflow/branch-policy.json")
+    val policyFile =
+      if Files.isRegularFile(canonicalPolicy) then canonicalPolicy
+      else if Files.isRegularFile(legacyPolicy) then legacyPolicy
+      else canonicalPolicy
     if !Files.isRegularFile(policyFile) then
       val integration = fallbackBase.map(_.trim).filter(_.nonEmpty).getOrElse("main")
+      // 策略文件缺失必须可见（task 5336-M1）：允许退默认，但显式 WARN 并写明找过的两个路径。
+      logger.warnSync(
+        s"branch-policy.json missing: searched ${canonicalPolicy.toAbsolutePath.normalize} and ${legacyPolicy.toAbsolutePath.normalize} " +
+          s"— falling back to defaults (mode=A, integrationLine=$integration, protectedTargets=[], acceptCheck=None)"
+      )
       Right(
         BranchPolicy(
           version = 1,
           integrationLine = integration,
+          developmentLine = integration,
           mergeOnComplete = true,
           protectedTargets = Nil,
           protectedPush = List("*"),
@@ -182,6 +237,14 @@ object DeliveryMergeCoordinator:
       return Result("approval_required", None, s"protected target $target requires author confirmation")
     if !policy.mergeOnComplete && event.acceptedBy == "engine-auto" then
       return Result("merge_disabled", None, "mergeOnComplete=false")
+    targetLineOccupied(root, target) match
+      case Nil => ()
+      case holders =>
+        return Result(
+          "rejected",
+          None,
+          s"TARGET_LINE_OCCUPIED: integration line '$target' is checked out as working branch in worktree(s): ${holders.mkString(", ")} — detach before delivery"
+        )
     val branch = registry("branch").flatMap(_.asString) match
       case Some(b) => b
       case None => return Result("rejected", None, "worktree branch missing")

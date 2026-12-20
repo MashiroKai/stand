@@ -1,8 +1,7 @@
+import { setHtmlTree } from '../dom.js';
 // docx.js — Word (.docx) 轻量纸面阅读 + 原位排版条 + OOXML 轻量写回
-import { reMint } from '../nfTicket.js';
 import { escapeHtml } from '../utils.js';
-import { nfViewerSource } from '../nfFileCache.js';
-import { createOfficeShell, OFFICE_FAB_ICONS } from './officeShell.js';
+import { createOfficeShell, OFFICE_FAB_ICONS, readOfficeBlob } from './officeShell.js';
 
 let mammothFramePromise = null;
 function loadMammothInSandbox() {
@@ -99,7 +98,7 @@ function serializePaperToBlocks(paperEl) {
 
 export async function viewDocx(pane, ctx) {
   const { absPath, fileName, size, objectUrl, readOnly } = ctx;
-  pane.innerHTML = '<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading">加载 Word 文档中…</div>';
+  setHtmlTree(pane, '<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading">加载 Word 文档中…</div>');
 
   const ext = String(fileName || absPath || '').toLowerCase();
   if (ext.endsWith('.doc') && !ext.endsWith('.docx')) {
@@ -111,16 +110,12 @@ export async function viewDocx(pane, ctx) {
       absPath,
       readOnly: true
     });
-    shell.mainEl.innerHTML = `<div class="word-workspace"><article class="word-paper"><h2>${escapeHtml(fileName || 'document.doc')}</h2><p>旧版 .doc 二进制格式暂不支持内嵌编辑，请使用右上角「打开方式」在本地 Word / WPS 中打开查看。</p></article></div>`;
+    setHtmlTree(shell.mainEl, `<div class="word-workspace"><article class="word-paper"><h2>${escapeHtml(fileName || 'document.doc')}</h2><p>旧版 .doc 二进制格式暂不支持内嵌编辑，请使用右上角「打开方式」在本地 Word / WPS 中打开查看。</p></article></div>`);
     shell.setFabItems([]);
     return;
   }
 
-  let { blob } = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
-  if (absPath && !objectUrl && blob.size === 0) {
-    await reMint(absPath);
-    ({ blob } = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false }));
-  }
+  const blob = await readOfficeBlob(pane, { absPath, objectUrl });
   const buf = await blob.arrayBuffer();
 
   const sandboxWin = await loadMammothInSandbox();
@@ -163,7 +158,7 @@ export async function viewDocx(pane, ctx) {
   formatBar.className = 'word-format-bar nf-glass';
   formatBar.hidden = true;
   if (!readOnly) {
-    formatBar.innerHTML = `
+    setHtmlTree(formatBar, `
       <button class="fmt-btn" type="button" data-cmd="h1" title="大标题">H1</button>
       <button class="fmt-btn" type="button" data-cmd="h2" title="小标题">H2</button>
       <button class="fmt-btn" type="button" data-cmd="p" title="正文">正文</button>
@@ -172,7 +167,7 @@ export async function viewDocx(pane, ctx) {
       <button class="fmt-btn" type="button" data-cmd="italic" title="斜体"><i>I</i></button>
       <button class="fmt-btn" type="button" data-cmd="insertUnorderedList" title="项目列表">• 列表</button>
       <button class="fmt-btn" type="button" data-cmd="highlight" title="荧光强调">荧光</button>
-    `;
+    `);
   }
 
   const paper = document.createElement('article');
@@ -182,9 +177,9 @@ export async function viewDocx(pane, ctx) {
     paper.setAttribute('spellcheck', 'false');
   }
   const html = result.value || '';
-  paper.innerHTML = html.trim()
+  setHtmlTree(paper, html.trim()
     ? html
-    : `<p>${escapeHtml('（空文档 — 点击此处开始输入）')}</p>`;
+    : `<p>${escapeHtml('（空文档 — 点击此处开始输入）')}</p>`);
 
   workspace.append(formatBar, paper);
   shell.mainEl.appendChild(workspace);

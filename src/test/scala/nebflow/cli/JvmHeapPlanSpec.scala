@@ -7,7 +7,8 @@ import io.circe.parser.parse
 /**
  * 宿主保护第一期（方案稿 4.1）：堆上限计算单点的**纯逻辑**矩阵 —— 零 IO、零
  * 磁盘、零进程。钉死：
- *  - 自动档 clamp(12.5%, 1, 4) GiB 在 8/16/64 GiB 三档的取值（方案稿图 1）；
+ *  - 自动档 clamp(ceilGiB(12.5%), 1, 8) GiB 在 8/16/64 GiB 三档的取值，以及 8 GiB 上限
+ *    （作者 2026-12-16 15:37 裁定：64891 MiB 物理内存 ⇒ 恰 8 GiB）；
  *  - 百分比档不夹取（作者 90% 裁定 = 忠实最大程度使用）；
  *  - 解析链 env > config.heapMb > config.heapPercent > auto（与端口链同序）；
  *  - 「继承面已带堆参数 ⇒ 自动计算整体让位」（build.sbt 不得与 -Xmx 并存的发行面镜像）；
@@ -20,16 +21,18 @@ class JvmHeapPlanSpec extends FunSuite:
 
   // ── 自动档 ─────────────────────────────────────────────────────────────
 
-  test("autoHeapMb: 方案稿三档取值 8/16/64 GiB → 1/2/4 GiB") {
+  test("autoHeapMb: 三档取值 8/16/64 GiB → 1/2/8 GiB（上限 8 GiB 裁定）") {
     assertEquals(JvmHeapPlan.autoHeapMb(Some(8 * GiB)), 1 * GiB)
     assertEquals(JvmHeapPlan.autoHeapMb(Some(16 * GiB)), 2 * GiB)
-    assertEquals(JvmHeapPlan.autoHeapMb(Some(64 * GiB)), 4 * GiB)
+    assertEquals(JvmHeapPlan.autoHeapMb(Some(64 * GiB)), 8 * GiB)
+    // 本机读数（64891 MiB）：12.5% = 8111 MiB，向上取整整 GiB ⇒ 恰 8 GiB
+    assertEquals(JvmHeapPlan.autoHeapMb(Some(64891L)), 8192L)
   }
 
-  test("autoHeapMb: 夹取边界 — 5 GiB 机器落 1 GiB 下限，32 GiB 落 4 GiB 上限") {
+  test("autoHeapMb: 夹取边界 — 5 GiB 机器落 1 GiB 下限，32 GiB 落 4 GiB，100 GiB 落 8 GiB 上限") {
     assertEquals(JvmHeapPlan.autoHeapMb(Some(5 * GiB)), 1 * GiB) // 640 MB → floor
-    assertEquals(JvmHeapPlan.autoHeapMb(Some(32 * GiB)), 4 * GiB) // 4096 恰在上限
-    assertEquals(JvmHeapPlan.autoHeapMb(Some(100 * GiB)), 4 * GiB) // 不随物理内存放大
+    assertEquals(JvmHeapPlan.autoHeapMb(Some(32 * GiB)), 4 * GiB) // 4096 恰在 12.5%
+    assertEquals(JvmHeapPlan.autoHeapMb(Some(100 * GiB)), 8 * GiB) // 上限 8 GiB，不随物理内存放大
   }
 
   test("autoHeapMb: 物理内存不可知 ⇒ 固定 2 GiB 回落") {
@@ -163,9 +166,12 @@ class JvmHeapPlanSpec extends FunSuite:
     )
   }
 
-  test("resolvePlan 参数拼装: Xmx + ExitOnOOM + HeapDump 随闸裁定；转储路径不在纯函数内") {
+  test("resolvePlan 参数拼装: Xmx + Xms(=Xmx) + ExitOnOOM + HeapDump 随闸裁定；转储路径不在纯函数内") {
     val plan = JvmHeapPlan.resolvePlan(Map.empty, None, Some(16 * GiB), Some(100L * 1024 * 1024 * 1024))
-    assertEquals(plan.args, List("-Xmx2048m", "-XX:+ExitOnOutOfMemoryError", "-XX:+HeapDumpOnOutOfMemoryError"))
+    assertEquals(
+      plan.args,
+      List("-Xmx2048m", "-Xms2048m", "-XX:+ExitOnOutOfMemoryError", "-XX:+HeapDumpOnOutOfMemoryError")
+    )
     assertEquals(plan.heapDumpOnOom, true)
 
     // 水位闸挡下：无 HeapDump 形参、无路径形参
@@ -177,7 +183,7 @@ class JvmHeapPlanSpec extends FunSuite:
     val noDump =
       JvmHeapPlan.resolvePlan(Map.empty, cfg("""{"jvm":{"heapDumpOnOom":false}}"""), Some(16 * GiB), None)
     assert(!noDump.args.exists(_.contains("HeapDump")))
-    // 显式关硬退出：jvm.exitOnOom=false ⇒ 只剩 Xmx（freeBytes 给小值让水位闸挡下转储）
+    // 显式关硬退出：jvm.exitOnOom=false ⇒ 只剩 Xmx+Xms（freeBytes 给小值让水位闸挡下转储）
     assertEquals(
       JvmHeapPlan
         .resolvePlan(
@@ -187,8 +193,16 @@ class JvmHeapPlanSpec extends FunSuite:
           Some(512L * 1024 * 1024)
         )
         .args,
-      List("-Xmx2048m")
+      List("-Xmx2048m", "-Xms2048m")
     )
+    // 百分比档（可逼近物理内存全量）不产 -Xms：启动即承诺巨量内存会起不来
+    val pct = JvmHeapPlan.resolvePlan(
+      Map.empty,
+      cfg("""{"jvm":{"heapPercent":90}}"""),
+      Some(64 * GiB),
+      Some(512L * 1024 * 1024)
+    )
+    assertEquals(pct.args, List("-Xmx58982m", "-XX:+ExitOnOutOfMemoryError"))
     // 路径形参由拼装方追加（依赖 home，不进纯函数）
     assertEquals(JvmHeapPlan.dumpArgs("D:\\h\\logs\\jvm\\"), List("-XX:HeapDumpPath=D:\\h\\logs\\jvm\\"))
   }
@@ -196,7 +210,7 @@ class JvmHeapPlanSpec extends FunSuite:
   test("resolvePlan: env 显式值同样吃 ExitOnOOM/转储默认（来源只改 Xmx 数字）") {
     val plan = JvmHeapPlan.resolvePlan(Map("STAND_HEAP_MB" -> "1024"), None, Some(16 * GiB), None)
     assertEquals(plan.heapMb, 1024L)
-    assertEquals(plan.args.take(1), List("-Xmx1024m"))
+    assertEquals(plan.args.take(2), List("-Xmx1024m", "-Xms1024m"))
     assertEquals(plan.exitOnOom, true)
   }
 

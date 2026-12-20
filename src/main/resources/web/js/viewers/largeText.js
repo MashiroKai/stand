@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // viewers/largeText.js — read-only virtual-scroll view for STREAMED text files
 // (design card §三.3 流式态 / §三.4 / §三.5; author ruling ① = b′+c).
 //
@@ -49,6 +50,7 @@
 
 import { t } from '../i18n.js';
 import { createTextStreamClient, WINDOW_BYTES, PREFETCH_WINDOWS } from '../textStream.js';
+import { hardenSearchInput } from '../searchFieldGuard.js';
 
 // View styles, injected from the module (same pattern as monacoEditor.js's caret
 // fix): they belong to this viewer alone and need no new static route. Colours and
@@ -150,7 +152,7 @@ class LargeTextView {
 
   build() {
     const pane = this.pane;
-    pane.innerHTML = '';
+    setHtmlTree(pane, '');
     const root = document.createElement('div');
     root.className = 'lt-root canvas-viewer-safe-top';
     root.dataset.streamPath = this.path;
@@ -173,6 +175,8 @@ class LargeTextView {
     const search = document.createElement('input');
     search.className = 'lt-search';
     search.type = 'search';
+    // autofill-guard 批（2026-12-12）：同类搜索框属性加固（js/searchFieldGuard.js 防线①）。
+    hardenSearchInput(search);
     search.placeholder = t('canvas.largeTextSearchPlaceholder');
     search.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {

@@ -8,7 +8,7 @@ agent 运行时：主循环、会话执行、交互枢纽、子代理与崩溃�
 
 **入口建议**：先读 [`AgentSessionExecution.scala`](AgentSessionExecution.scala)（本模块最大文件）。
 
-## 文件（45）
+## 文件（44）
 
 | 文件 | 说明 |
 |---|---|
@@ -37,7 +37,6 @@ agent 运行时：主循环、会话执行、交互枢纽、子代理与崩溃�
 | [`DispatchCause.scala`](DispatchCause.scala) | Dispatch 发起方分类（freeze-schedule spec D1）：决定 pipeLlmCall gate 的行为。 Gated（默认）= 系统续跑（ToolsComplete 续轮 / finishTurn |
 | [`EscalationNotifyGate.scala`](EscalationNotifyGate.scala) | 升级链通知风暴闸（v2 反推送风暴批，2026-10-28 作者报障「什么东西一直重复推送」）。 实证（stand.log 2026-10-28 19:23-20:10）：一次 provider-down 波及 root |
 | [`InjectedInboxMirror.scala`](InjectedInboxMirror.scala) | 子代理收件（卡08 裁点 2，作者 2026-09-20 07:33 批「建」）—— **投递侧增量**。 == 缺口（诊断定谳）== |
-| [`InjectionSource.scala`](InjectionSource.scala) | A named, mtime-tracked source of prompt injection content. File-backed sources use [[MtimeFileCache]] so uncha |
 | [`InteractionHub.scala`](InteractionHub.scala) | InteractionHub — the single interaction center for the whole gateway (P2). Every agent (root or sub-agent) sen |
 | [`LanguageDetector.scala`](LanguageDetector.scala) | Simple Unicode-range based language detector. Returns a human-readable language name suitable for system promp |
 | [`MailboxBootSweep.scala`](MailboxBootSweep.scala) | MailboxBootSweep —— 邮箱的 **boot 对账合成腿**（终态通知 actor 邮箱化批 P1/P2； 设计 §3.4 唤醒点⑥「引擎 boot：全会话扫箱注入 + 账面合成缺失条目」+ §3.3 |

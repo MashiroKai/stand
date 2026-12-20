@@ -64,12 +64,25 @@ private[agent] object AgentProcessing:
           )
           IO.pure(processing(agentDef, resources, depth, parentRef, state, pending))
         else
-          val updatedState = state
+          val baseUpdatedState = state
             .withLatestUsage(result.usage.orElse(state.latestUsage))
             .withLastModel(result.model.orElse(state.lastModel))
             .withLlmFailRetries(0)
             .withStreamDropRetries(0)
             .updateContextWindowIfNeeded(result.contextWindow)
+          // #5274: a successful NORMAL LLM reply clears the overflow compaction
+          // round counter (compact-turn replies carry pendingCompaction and must
+          // not clear it — the cap only resets when the model actually answers a
+          // normal turn again, or ResetSession / new session).
+          val updatedState =
+            if state.pendingCompaction.isEmpty then baseUpdatedState.withOverflowCompactionRounds(0)
+            else
+              // 2026-12-18 估算校准：采集本次 Compact 轮 provider 报告的实际 inputTokens，
+              // 供 CompactionComplete 的 `compaction-estimate` 观测行记录「估算 vs 上线」差异
+              // （provider 不报 usage 时为 None，绝不沿用旧轮值）。
+              baseUpdatedState.withLastCompactReportedInputTokens(
+                result.usage.map(_.inputTokens).filter(_ > 0)
+              )
           val isSubagent = depth > 0
           // Emit usageUpdate: use provider-reported tokens if available, otherwise
           // estimate from message history so the UI context bar always updates.
@@ -100,7 +113,8 @@ private[agent] object AgentProcessing:
           // 用量按 Bot 拆分批（2026-12-11 拍板）：行上带**归属 Bot**
           // （`botId`）+ **类别**（第二维：default / subagent / temp）。归属解析
           // 走 `BotIdentityResolver.resolveBotIdForUsageRecord`——主腿 = 本会话
-          // 自身的 Bot（根会话 / ask 归 `bot-default`）、子智能体腿沿
+          // 自身的 Bot（根会话归 `bot-default`；temp 三类 = 普通 / 绑定 / canvas
+          // 文档会话 `ask-*` 归临时会话）、子智能体腿沿
           // `AgentRecord.ownerBotId` 父链继承；解析失败只降级为 None（面板显示
           // 「未归属」），绝不丢行、绝不阻断轮次。
           val usageRecordIO: IO[Unit] =
@@ -109,7 +123,10 @@ private[agent] object AgentProcessing:
                 val idx = modelRef.indexOf('/')
                 val (provider, model) =
                   if idx > 0 then (modelRef.take(idx), modelRef.drop(idx + 1)) else ("unknown", modelRef)
-                val isTempSession = state.sessionId.exists(_.trim.startsWith("temp-"))
+                val isTempSession = state.sessionId.exists(sid =>
+                  val trimmed = sid.trim
+                  trimmed.startsWith("temp-") || nebflow.core.ask.AskSessions.isAskSession(trimmed)
+                )
                 val usageClass =
                   if isSubagent then Some(nebflow.core.ModelRoles.SubagentWire)
                   else if isTempSession then Some(nebflow.core.UsageAggCache.CategoryTemp)
@@ -148,7 +165,7 @@ private[agent] object AgentProcessing:
                   .handleErrorWith(e =>
                     // 2026-09-10 死日志修复：warn 已返回 IO[Unit]，再包 IO(...) 得 IO[IO[Unit]]（静默）。
                     NebflowLogger
-                      .forName("nebflow.agent")
+                      .forName("stand.agent")
                       .warn(s"usage record failed: ${e.getMessage}")
                   )
               case _ => IO.unit
@@ -194,7 +211,7 @@ private[agent] object AgentProcessing:
         ProtectedAgentExecution.suspend(handle, "failed-round-review-required") *>
           IO.pure(processing(agentDef, resources, depth, parentRef, state, pending))
 
-      case LlmFailed(error, replyTo, turnId, msg) =>
+      case LlmFailed(error, replyTo, turnId, msg, _) =>
         // pi-logic 接线点 2（轮 A 织入）：stale 判定经 TurnNumber 类型化（数值语义不变）。
         if PiLoopWiring.isStaleTurn(turnId, state.currentTurnId) then
           logAgentEvent(
@@ -217,6 +234,14 @@ private[agent] object AgentProcessing:
           val cleanedState = msg match
             case Some(cnt) => state.withLoopCounters(cnt) // Block 3：L1 终止的计数器写回
             case None => state
+          // #5274 overflow compaction loop cap: after the allowed number of
+          // complete overflow-triggered compaction ladder rounds, the next
+          // normal-turn context overflow must NOT start a new ladder — it
+          // falls through to the existing fatal error path below.
+          val overflowError = ContextOverflow.isError(error)
+          val overflowCapExhausted =
+            overflowError && state.pendingCompaction.isEmpty &&
+              state.overflowCompactionRounds >= CompactConfig().overflowCompactionMaxRounds
           // P4 (flow-node supervision): provider/attempt/stall-age observability
           // on llm-fail — the fields needed to tell "upstream jitter" from
           // "provider dead" in post-mortems without re-reading router logs.
@@ -283,8 +308,30 @@ private[agent] object AgentProcessing:
           // reason=llm-failure（作者 2026-11-05 10:19 现场）。单点判据见
           // Fallback.isWaitingRetryableExhaustion（网络不可达 + 5xx 两面的并集）。
           val isStreamDrop = Fallback.isStreamReadDrop(error)
-          val networkWaitable = !isStreamDrop && !state.isFlowNode && Fallback.isWaitingRetryableExhaustion(error)
-          if isStreamDrop && state.streamDropRetries < StreamDropRetryMax then
+          val networkWaitable = !isStreamDrop && Fallback.isWaitingRetryableExhaustion(error)
+          // Compaction ladder entry (author ruling 2026-12-16 00:32/00:40):
+          // context-overflow 400 (e.g. litellm.ContextWindowExceededError) or a
+          // LLM failure while a compact turn is in flight must NOT fail the turn
+          // — compact / advance the ladder (L1 slim → L2 emergencyClean → L3).
+          // task #5251 single-handler rule: an image-limit error already
+          // exhausted by the request-level generic guard (all images stripped,
+          // still rejected) takes the normal failure path instead of entering
+          // the compaction ladder's image-limit branch again.
+          if (overflowError && !overflowCapExhausted) ||
+            (ImageRequestLimit.isError(error) && !ImageLimitRetry.isExhausted(error)) ||
+            state.pendingCompaction.isDefined
+          then
+            AgentCompactionHandlers.handleCompactionLlmFailure(
+              agentDef,
+              resources,
+              depth,
+              parentRef,
+              cleanedState,
+              replyTo,
+              error,
+              (ad, r, d, p, s) => processing(ad, r, d, p, s)
+            )
+          else if isStreamDrop && state.streamDropRetries < StreamDropRetryMax then
             val retryState = state.withStreamDropRetries(state.streamDropRetries + 1)
             val delayMs = effectiveStreamDropBackoffMs(retryState.streamDropRetries)
             val resetFrame = AgentStreamEvent
@@ -350,6 +397,17 @@ private[agent] object AgentProcessing:
               "llm-fail-retry",
               s"err=${error.getMessage.take(80)} retry=${retryState.llmFailRetries}/$OverloadRetryMax backoff=${delayMs}ms"
             )
+            // 流中途停摆（StreamInactivityTimeout）时上游可能已吐出半截正文：重发前
+            // 必须发 streamReset，清掉录制缓冲与前端草稿——否则残文会与新回答拼成
+            // 一条中途截断的消息落盘（ask-29098444 ui 行 35 的实测根因）。
+            // 429/529 过载发生在出正文之前，不发 reset（StreamDropRetrySpec 集成4 钉着）。
+            val resetEffect =
+              if isStreamInactivity then
+                val resetFrame = AgentStreamEvent
+                  .StreamReset("stream-inactivity-retry", retryState.llmFailRetries, OverloadRetryMax)
+                  .toJson(ctx.self.path.name, isSubagent = depth > 0, state.sessionId)
+                state.wsSend(resetFrame).handleErrorWith(_ => IO.unit)
+              else IO.unit
             // The failed LLM call produced no content — re-dispatch with the
             // same messages from the last checkpoint, after a backoff delay.
             // The sleep must be INLINE: ctx.forkTurn is fire-and-forget
@@ -358,7 +416,7 @@ private[agent] object AgentProcessing:
             // 08-18 overload retry and the P1 inactivity retry re-sent into a
             // still-stalled upstream). Inline sleep is consistent with how
             // pipeLlmCall itself runs (whole turns block the actor loop).
-            IO.sleep(delayMs.millis) *>
+            resetEffect *> IO.sleep(delayMs.millis) *>
               pipeLlmCall(agentDef, resources, depth, parentRef, retryState, replyTo)
           else if recoverableAbortYieldsToQueued then
             // ── Hard-recovery P4「用户意图优先」（2026-09-15 ub 缺陷批改形态）──
@@ -443,7 +501,7 @@ private[agent] object AgentProcessing:
                   state
                     .wsSend(Json.obj("type" -> "roundComplete".asJson, "sessionId" -> sid.asJson))
                     .handleErrorWith(e =>
-                      NebflowLogger.forName("nebflow.agent").warn(s"roundComplete delivery failed: ${e.getMessage}")
+                      NebflowLogger.forName("stand.agent").warn(s"roundComplete delivery failed: ${e.getMessage}")
                     )
                 )
               )
@@ -478,7 +536,7 @@ private[agent] object AgentProcessing:
             // the turn (AgentError.retryable=true) so the flow executor's
             // Restart path checkpoint-resumes the node. Root/team agents keep
             // the v2 freeze-then-resume semantics for the same error class.
-            val shouldErrorFreeze = !state.isFlowNode && (effectiveError match
+            val shouldErrorFreeze = (effectiveError match
               // retryable 预算耗尽（attempts 全 overload/inactivity）：饱和或上游
               // 抖动可能恢复 → 冻结等待（与 llmFailureRetryable 同判定，单点来源）
               case _: FallbackExhaustedError => AgentActor.llmFailureRetryable(effectiveError)
@@ -494,7 +552,8 @@ private[agent] object AgentProcessing:
               // （600s 整流停摆/Format/401/403/404/400/额度）自本批起同样入冻结等待；
               // Fatal（上下文溢出/StuckAbort/RecoverableAbort 等会话本地终态条件——等不来
               // 也不该等）照旧走 fatal，flow 节点豁免（Restart 链处置）不变。
-              case _ => errCls.permanence != ErrorPermanence.Fatal)
+              case _ => errCls.permanence != ErrorPermanence.Fatal
+            )
             if shouldErrorFreeze then
               val errReason = effectiveError match
                 case _: AllProvidersDownTimeout => FreezeReason.ProviderDown
@@ -560,9 +619,24 @@ private[agent] object AgentProcessing:
               // 只写错误串，父会话/用户只看到 "loop-detected"。fullMessage 把
               // 「已完成的部分」并列进 AgentError.message（⇒ AgentEvent.Failed ⇒
               // NodeStarter FailOutcome ⇒ failNode 的 result 文件）与 WS error 帧。
+              if overflowCapExhausted then
+                logAgentEvent(
+                  agentDef,
+                  depth,
+                  state.sessionId,
+                  state.sessionName,
+                  "compaction-overflow-cap",
+                  s"rounds=${state.overflowCompactionRounds}/${CompactConfig().overflowCompactionMaxRounds} — fatal, no new compaction ladder"
+                )
+              lazy val overflowCapText =
+                ContextOverflow.compactionCapExhaustedMessage(state.overflowCompactionRounds)
               val errorText = effectiveError match
+                case _ if overflowCapExhausted => overflowCapText
                 case e: LoopDetectedError => e.fullMessage
                 case _ => effectiveError.getMessage
+              val formatFamily = nebflow.core.delegate.ProviderFault
+                .familyOfFailover(errCls.reason, errCls.quota)
+                .contains(nebflow.core.delegate.ProviderFault.Family.FormatRejected)
               val agentError =
                 AgentError(
                   ctx.self.path.name,
@@ -570,11 +644,38 @@ private[agent] object AgentProcessing:
                   depth,
                   AgentErrorType.LlmFailed,
                   errorText,
-                  retryable = Some(AgentActor.llmFailureRetryable(effectiveError)),
+                  retryable = Some(
+                    if overflowCapExhausted then false else AgentActor.llmFailureRetryable(effectiveError)
+                  ),
                   // 判据单点：LlmFailureSignal（卡片批）。团队路径与 subtask 路径共读此位。
-                  llmClass = nebflow.llm.LlmFailureSignal.isLlmClass(effectiveError)
+                  // #5274: cap-exhausted overflow is a deterministic, user-actionable
+                  // terminal (not a provider fault) → never routed into the card /
+                  // neutral-upstream path; the actionable bilingual error text is the
+                  // single user-facing message on both the error frame and Failed.
+                  llmClass =
+                    if overflowCapExhausted then false
+                    else nebflow.llm.LlmFailureSignal.isLlmClass(effectiveError),
+                  // 结构化故障族（frozen-wake follow-up 批 2026-12-14 · 作者裁定②
+                  // 「冻结时记下故障族」）：映射单点 = ProviderFault.familyOfFailover，
+                  // 输入 = 本路径已有的 errCls（Fallback.classifyError 产物）。delegate
+                  // 冻结腿据此把 `family=<线值>` 写进冻结详情诊断前缀——健康探针自动
+                  // 续跑的族闸读结构化族，不再事后从中性化包装详情猜族。None = 未分类。
+                  failureFamily =
+                    if overflowCapExhausted then None
+                    else
+                      nebflow.core.delegate.ProviderFault
+                        .familyOfFailover(errCls.reason, errCls.quota)
+                        .map(nebflow.core.delegate.ProviderFault.familyWire)
+                  ,
+                  // #5248 ③：format-rejected 冻结必须留住脱敏截断的 400 原文
+                  // （现在的中性化 message 里没有它），冻结腿的分类与自愈读此字段。
+                  failureExcerpt =
+                    if overflowCapExhausted then None
+                    else if formatFamily then nebflow.core.delegate.FormatRepair.rawExcerptOf(effectiveError)
+                    else None
                 )
               val errMsg = effectiveError match
+                case _ if overflowCapExhausted => overflowCapText
                 case e: FallbackExhaustedError =>
                   // visionfix (甲): the user-facing "images could not be sent"
                   // text is gated on whether THIS turn carried images, so the
@@ -731,7 +832,9 @@ private[agent] object AgentProcessing:
               yield
                 val compactionWasPending = state.pendingCompaction.isDefined
                 val fatalState = cleanedState
-                  .withStatus(AgentStatus.Error(error.getMessage))
+                  .withStatus(
+                    AgentStatus.Error(if overflowCapExhausted then overflowCapText else error.getMessage)
+                  )
                   .withPendingCompaction(None)
                   // #25: the debt was discharged with Failed above — never
                   // carry it into the idle state.
@@ -826,9 +929,7 @@ private[agent] object AgentProcessing:
             )
           )
           _ <- persistIfSession(resources, stoppedState)
-            .handleErrorWith(e =>
-              NebflowLogger.forName("nebflow.agent").warn(s"Persist session failed: ${e.getMessage}")
-            )
+            .handleErrorWith(e => NebflowLogger.forName("stand.agent").warn(s"Persist session failed: ${e.getMessage}"))
           _ <- persistQueues(state.sessionId, stoppedState.execution)
           // ask-death-exit 批（2026-10-28）：deferred stop 在批边界兑现 = 同一死亡
           // 出口 —— 待答槽随死收口（与即时 Stop 同 reason）。幂等。
@@ -837,7 +938,12 @@ private[agent] object AgentProcessing:
             stoppedState.sessionId.getOrElse(""),
             reason = "source-stopped"
           )
-          _ <- killSessionShellProcesses(stoppedState)
+          _ <- killSessionShellProcesses(
+            stoppedState,
+            // 延迟取消在批边界兑现：票已在 Stop 消息上，这里按「会话退休」收殓进程树
+            // （同一动作的第二段，不重复消费票面语义）
+            nebflow.shared.killgate.KillPermit.retiredTeardown(stoppedState.sessionId.getOrElse(""))
+          )
           _ <- fireLifecycleStopHooks(resources, stoppedState)
         yield Behaviors.stopped
         end for
@@ -883,15 +989,35 @@ private[agent] object AgentProcessing:
             ProtectedAgentExecution.suspend(handle, "unsupported-input-order") *>
               IO.pure(processing(agentDef, resources, depth, parentRef, state, pending))
           else
-            ProtectedAgentExecution.commitTranscriptRound(handle, cleanState) *>
-              pipeLlmCall(
-                agentDef,
-                resources,
-                depth,
-                parentRef,
-                cleanState.withMessages(cleanState.messages ++ selectedImmediate ++ selectedUsers),
-                tc.replyTo
-              )
+            // retire-report-block PR A（design §2 mechanics 3/6 + A7）：保护执行面的
+            // `Finish` 同样**调用即终态**——批里带载荷就不续轮，走 finishViaTool 的
+            // protected 分支（收据前缀 / 诊断 / 链损失注记逐字保留，metadata.finish 带上）。
+            val nextTurnState = cleanState.withMessages(cleanState.messages ++ selectedImmediate ++ selectedUsers)
+            tc.results.collectFirst { case (_, r) if r.finish.isDefined => r.finish.get } match
+              case Some(payload) =>
+                ProtectedAgentExecution.commitTranscriptRound(handle, cleanState) *>
+                  AgentFinishTurn.finishViaTool(
+                    agentDef,
+                    resources,
+                    depth,
+                    parentRef,
+                    nextTurnState,
+                    tc.replyTo,
+                    payload,
+                    turnFinal = assistantMsgOf(tc),
+                    thinking = tc.thinking,
+                    model = state.lastModel
+                  )
+              case None =>
+                ProtectedAgentExecution.commitTranscriptRound(handle, cleanState) *>
+                  pipeLlmCall(
+                    agentDef,
+                    resources,
+                    depth,
+                    parentRef,
+                    nextTurnState,
+                    tc.replyTo
+                  )
         end if
 
       case tc: ToolsComplete =>
@@ -1270,7 +1396,7 @@ private[agent] object AgentProcessing:
               )
               _ <- persistIfSession(resources, finalState)
                 .handleErrorWith(e =>
-                  NebflowLogger.forName("nebflow.agent").warn(s"Persist session failed: ${e.getMessage}")
+                  NebflowLogger.forName("stand.agent").warn(s"Persist session failed: ${e.getMessage}")
                 )
               // F2@freeze：冻结分支同样在 drain 后落队列快照（崩溃重放禁重复注入已消费队首）
               _ <- persistQueues(state.sessionId, finalState.execution)
@@ -1336,7 +1462,7 @@ private[agent] object AgentProcessing:
               _ <- ctx.forkTurn(
                 persistIfSession(resources, finalState)
                   .handleErrorWith(e =>
-                    NebflowLogger.forName("nebflow.agent").warn(s"Persist session failed: ${e.getMessage}")
+                    NebflowLogger.forName("stand.agent").warn(s"Persist session failed: ${e.getMessage}")
                   )
               )
               _ <- persistQueues(
@@ -1369,14 +1495,45 @@ private[agent] object AgentProcessing:
               // 幂等）；气泡面与既有 drainedEvents 同点补发（邮箱件没有 arrive 时点）。
               _ <- MailboxDrain.unlinkConsumed(state.sessionId.getOrElse(""), mailboxTaken)
               _ <- MailboxDrain.notifyBatch(resources, state, mailboxTaken, depth)
-              result <- pipeLlmCall(
-                agentDef,
-                resources,
-                depth,
-                parentRef,
-                finalState.copy(execution = finalState.execution.copy(childReportSlot = None)),
-                tc.replyTo
-              )
+              // ── retire-report-block PR A（design §2 mechanics 3）：终态收口 ──────
+              // 批里有 `Finish` 载荷 ⇒ **不再开模型轮**：转录已含 assistant(tool_use) +
+              // user(tool_result="accepted") 对（上面组装并随 finalState 落盘），直接走
+              // finishViaTool 收尾。这里是「批边界 + 持久记账之后、下一次模型调用之前」
+              // 的唯一漏斗，所以判定放在这一行而不是另开分支路径。
+              // 与 B2 边界让出的顺序：先判本轮是否已由 Finish 工具终态收口（已收口就
+              // 无需停驻、也不派发下一轮）；未收口才做 parkAtToolBoundary 停驻检查，
+              // 只有未停驻才派发下一轮模型调用。
+              result <- tc.results.collectFirst { case (_, r) if r.finish.isDefined => r.finish.get } match
+                case Some(payload) =>
+                  AgentFinishTurn.finishViaTool(
+                    agentDef,
+                    resources,
+                    depth,
+                    parentRef,
+                    finalState,
+                    tc.replyTo,
+                    payload,
+                    turnFinal = assistantMsg,
+                    thinking = tc.thinking,
+                    model = state.lastModel
+                  )
+                case None =>
+                  // ── 边界让出（graceful-restart-resume B2）────────────────────────────
+                  // 落点 = 本工具批**持久记账之后**、下一轮模型调用**派发之前**：批结果已配
+                  // 对落盘（finalState.messages 上面已 persistIfSession / persistQueues），
+                  // 此刻正是设计 §3 的边界形状。看到 park 信号就不再派发，停在这里。
+                  parkAtToolBoundary(agentDef, resources, depth, state, finalState).flatMap { parked =>
+                    if parked then parkStop(agentDef, resources, depth, parentRef, finalState)
+                    else
+                      pipeLlmCall(
+                        agentDef,
+                        resources,
+                        depth,
+                        parentRef,
+                        finalState,
+                        tc.replyTo
+                      )
+                  }
             yield result
         end match
 
@@ -1455,6 +1612,10 @@ private[agent] object AgentProcessing:
       case AgentCommand.Retry(reason) =>
         retryFromCheckpoint(agentDef, resources, depth, parentRef, state, reason)
 
+      // #5248 — frozen-delegate wake handed the repaired transcript to a live actor.
+      case AgentCommand.ReplaceMessages(messages) =>
+        IO.pure(processing(agentDef, resources, depth, parentRef, state.withMessages(messages), pending))
+
       // --- Supervisor restart ---
       case AgentCommand.RestartAgent(level) =>
         logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "restart", s"level=${level.toString}")
@@ -1471,13 +1632,6 @@ private[agent] object AgentProcessing:
             .flatMap(_.replyDeferred)
             .traverse_(d => d.complete(Left("Restarted by supervisor")).void.handleErrorWith(_ => IO.unit))
           _ <- emitStream(state.wsSend, AgentStreamEvent.Interrupted, isSubagent = depth > 0, state.sessionId)
-          // child-report 日志收口（restart-recovery 批 2026-11-21）：被取消的 turn 若已
-          // 消费一个 open 槽，就再没人会为它写报告 ⇒ 槽会永久 open，而 `beginRequest`
-          // 的 require（"open request must be recovered before allocation"）正是这条
-          // 不变式的门 —— 重启腿此前不收口，Soft/Full 重启后**首个** turn 立刻被打回
-          // idle（RestartRecoverySpec #13A/#13B/#13C 三红，实测日志即该 require 文本）。
-          // 口径与 BackoffSupervisor respawn 腿一致：open ⇒ no-report 收口。
-          _ <- closeAbandonedChildReports(state)
           restartState <- restartStateFor(level, state, resources)
           _ <- state
             .wsSend(
@@ -1545,7 +1699,7 @@ private[agent] object AgentProcessing:
               reason = "source-stopped"
             )
 
-            _ <- killSessionShellProcesses(state)
+            _ <- killSessionShellProcesses(state, stop.permit)
             _ <- fireLifecycleStopHooks(resources, state)
           yield Behaviors.stopped
         end if
@@ -1571,14 +1725,63 @@ private[agent] object AgentProcessing:
           val compactionPending = state.pendingCompaction
           result match
             case Right(compactedMessages) =>
+              // 2026-12-18 自动压缩死循环修复批（三条不变量）：
+              //  ① 无进展循环硬闸：压缩完成后若估算仍高于阈值且没有实质下降
+              //     （<10%），先做针对性体积收缩（shrinkVolumeHog：去掉保留尾部
+              //     的超大图片 / 超大工具结果）；收缩后仍越阈则记失效签名，
+              //     下一次触发门（maybeAutoCompact）对同一份待处理输入不再自动
+              //     触发，回合继续，交给既有 ContextOverflow 阶梯（有轮次上限
+              //     与明确报错）。
+              //  ② 估算与上线一致：触发/判定统一用 request-facing 投影口径
+              //     （estimateRequestTokens），并把 provider 报告的实际 inputTokens
+              //     （若有）与估算的差异写入 compaction-estimate 观测行。
+              val thresholdNow = state.compactThresholdTokens
+              val rawBefore = TokenEstimator.estimate(state.messages)
+              val estBefore = CompactUtils.estimateRequestTokens(state.messages)
+              val estCompacted = CompactUtils.estimateRequestTokens(compactedMessages)
+              val reportedCompactInput = state.compaction.lastCompactReportedInputTokens
+              val materialDrop = CompactUtils.compactionMadeMaterialProgress(estBefore, estCompacted)
+              val noProgress = estCompacted > thresholdNow && !materialDrop
+              val shrinkOutcome =
+                if noProgress then Some(CompactUtils.shrinkVolumeHog(compactedMessages, thresholdNow)) else None
+              val finalCompacted = shrinkOutcome.map(_.messages).getOrElse(compactedMessages)
+              val rawAfter = TokenEstimator.estimate(finalCompacted)
+              val estAfter = CompactUtils.estimateRequestTokens(finalCompacted)
+              val stillOver = estAfter > thresholdNow
+              val ineffective =
+                if stillOver then Some(IneffectiveCompaction(finalCompacted.size, estAfter)) else None
+              val dropPct = if estBefore > 0 then (estBefore - estAfter) * 100 / estBefore else 0
               logAgentEvent(
                 agentDef,
                 depth,
                 state.sessionId,
                 state.sessionName,
                 "compaction-complete",
-                s"before=${state.messages.size} after=${compactedMessages.size}"
+                s"before=${state.messages.size} after=${finalCompacted.size}"
               )
+              logAgentEvent(
+                agentDef,
+                depth,
+                state.sessionId,
+                state.sessionName,
+                "compaction-estimate",
+                s"estimatedBefore=$estBefore estimatedAfter=$estAfter rawBefore=$rawBefore rawAfter=$rawAfter " +
+                  s"reportedCompactInput=${reportedCompactInput.getOrElse(0)} threshold=$thresholdNow dropPct=$dropPct " +
+                  s"materialDrop=$materialDrop stillOverThreshold=$stillOver " +
+                  s"reportedVsEstimate=${reportedCompactInput.map(r => (r - estBefore).toString).getOrElse("n/a")} " +
+                  s"effective=${ineffective.isEmpty}"
+              )
+              shrinkOutcome.foreach { so =>
+                logAgentEvent(
+                  agentDef,
+                  depth,
+                  state.sessionId,
+                  state.sessionName,
+                  "compaction-no-progress-shrink",
+                  s"before=$estBefore afterCompacted=$estCompacted afterShrink=$estAfter threshold=$thresholdNow " +
+                    s"shrunk=${so.shrunk} freedTokens=${so.freedTokens} detail=${so.detail}"
+                )
+              }
               val archiveIO = state.sessionId match
                 case Some(sid) =>
                   resources.historyArchiver.archiveCompaction(
@@ -1586,34 +1789,33 @@ private[agent] object AgentProcessing:
                     sessionName = state.sessionName,
                     agentName = agentDef.name,
                     before = state.messages,
-                    after = compactedMessages,
+                    after = finalCompacted,
                     mode = compactionPending.map(_.mode).getOrElse("full"),
                     // 尾部保真 (2026-09-07): truthful count read back from the
                     // summary label written by FullCompact.parseResponseDetailed.
-                    extra = Map("preservedRounds" -> FullCompact.preservedRoundsOf(compactedMessages).toString)
+                    extra = Map("preservedRounds" -> FullCompact.preservedRoundsOf(finalCompacted).toString)
                   )
                 case None => IO.pure(Left("no sessionId"))
+              // #5110：pingpong 模式会话的完成帧带 mode=pingpong（前端 live 腿与
+              // ui.json 重放腿据此抑制「上下文已压缩」卡）；普通会话 mode=None ⇒
+              // 载荷逐字节不变。
+              val emitCompactComplete = AgentPingpong.compactCompleteMode(agentDef, depth).flatMap { ppMode =>
+                emitStreamIO(
+                  state.wsSend,
+                  AgentStreamEvent.CompactComplete(state.messages.size, finalCompacted.size, mode = ppMode),
+                  isSubagent = depth > 0,
+                  state.sessionId
+                )
+              }
               val compactEmitIO = archiveIO
                 .flatMap {
                   // 2026-09-15 作者令：压缩不再落 report ⇒ 不再有 reportPath 可播报，
                   // 与失败分支一致播报 None（该字段承载的「report: xxx.md」详情已随
                   // 生成链删除，见 HistoryArchiver 头注）。
-                  case Right(_) =>
-                    emitStreamIO(
-                      state.wsSend,
-                      AgentStreamEvent
-                        .CompactComplete(state.messages.size, compactedMessages.size),
-                      isSubagent = depth > 0,
-                      state.sessionId
-                    )
+                  case Right(_) => emitCompactComplete
                   case Left(err) =>
-                    NebflowLogger.forName("nebflow.agent").warn(s"Compaction archive failed: $err")
-                    emitStreamIO(
-                      state.wsSend,
-                      AgentStreamEvent.CompactComplete(state.messages.size, compactedMessages.size),
-                      isSubagent = depth > 0,
-                      state.sessionId
-                    )
+                    NebflowLogger.forName("stand.agent").warn(s"Compaction archive failed: $err")
+                    emitCompactComplete
                 }
                 .handleErrorWith(_ => IO.unit)
               // 收殓回执重感知腿（中断恢复批 2026-11-04 · 审计 D1）：压缩正是「一次
@@ -1621,14 +1823,26 @@ private[agent] object AgentProcessing:
               // `<dataRoot>/sessions/<sid>/restart-loss-ledger.json`），把一句
               // `<system-reminder>` 重述拼在压缩后历史的尾部（每条至多 2 次，24h 自清）。
               // 无账 = os.exists 快路 None（零行为漂移）。
+              // #5274: an overflow-triggered compaction round counts once when it
+              // completes. Do NOT clear the counter here (CompactionComplete(Right)
+              // only resets per-job failures); only a successful normal LLM reply
+              // or ResetSession clears it.
+              val overflowRoundsAfter =
+                if compactionPending.exists(_.overflowTriggered) then state.overflowCompactionRounds + 1
+                else state.overflowCompactionRounds
               val compactedState = state
                 .withMessages(
-                  compactedMessages ++ RestartLossLedger.restatementForTail(state.sessionId, compactedMessages).toList
+                  finalCompacted ++ RestartLossLedger.restatementForTail(state.sessionId, finalCompacted).toList
                 )
                 .withPendingCompaction(None)
                 .withCompactionFailures(0)
+                .withOverflowCompactionRounds(overflowRoundsAfter)
                 .withEmptyResponseRetries(0)
                 .withLatestUsage(None)
+                .withHardGuardExhaustedEstimate(None)
+                // 2026-12-18 死循环修复批：无进展签名 + 清本 job 的 usage 校准值。
+                .withIneffectiveCompaction(ineffective)
+                .withLastCompactReportedInputTokens(None)
                 // Cache v2: compaction shrinks history; the cached systemStable
                 // is rebuilt on the next turn (lifecycle node).
                 .invalidateSystemStableCache
@@ -1666,14 +1880,49 @@ private[agent] object AgentProcessing:
                     state.sessionId.getOrElse(""),
                     drain.drainedEvents.flatMap(_.correlationId)
                   )
-                  result <- pipeLlmCall(
-                    agentDef,
-                    resources,
-                    depth,
-                    parentRef,
-                    drainedState,
-                    compactionPending.flatMap(_.replyTo)
-                  )
+                  result <-
+                    if drain.appended.isEmpty && drain.exec.pendingUserInputs.nonEmpty then
+                      // 2026-12-18 死循环修复批（不变量②：不许饿死排队输入）：
+                      // 压缩后的续跑分支此前只 pipeLlmCall，从不转发带 replyTo 的
+                      // pendingUserInputs（现场 remainingUser=1 被永久搁置 2h40m）。
+                      // 无内联注入时把队首转回自己走 idle 全元数据路径（与 else
+                      // 分支同形），保证排队的用户输入/事件被处理。
+                      val queuedHead = drain.exec.pendingUserInputs.head
+                      logAgentEvent(
+                        agentDef,
+                        depth,
+                        state.sessionId,
+                        state.sessionName,
+                        "compact-queue-forwarded",
+                        s"queued=${queuedHead.getClass.getSimpleName} pending=${drain.exec.pendingUserInputs.size} " +
+                          s"estimated=$estAfter threshold=$thresholdNow — forwarded head to idle (preserves replyTo target)"
+                      )
+                      ctx.forkTurn(
+                        persistIfSession(resources, compactedState)
+                          .handleErrorWith(e =>
+                            NebflowLogger.forName("stand.agent").warn(s"Persist after compact failed: ${e.getMessage}")
+                          )
+                      ) *>
+                        (ctx.self ! queuedHead) *>
+                        IO.pure(
+                          idle(
+                            agentDef,
+                            resources,
+                            depth,
+                            parentRef,
+                            compactedState
+                              .copy(execution = drain.exec.copy(pendingUserInputs = drain.exec.pendingUserInputs.tail))
+                          )
+                        )
+                    else
+                      pipeLlmCall(
+                        agentDef,
+                        resources,
+                        depth,
+                        parentRef,
+                        drainedState,
+                        compactionPending.flatMap(_.replyTo)
+                      )
                 yield result
                 end for
               else
@@ -1683,7 +1932,7 @@ private[agent] object AgentProcessing:
                     persistIfSession(resources, compactedState)
                       .handleErrorWith(e =>
                         // 2026-09-10 死日志修复：去掉外层 IO(...)（内层 IO 永不执行）。
-                        NebflowLogger.forName("nebflow.agent").warn(s"Persist after compact failed: ${e.getMessage}")
+                        NebflowLogger.forName("stand.agent").warn(s"Persist after compact failed: ${e.getMessage}")
                       )
                   )
                   _ <- persistDrainIO
@@ -1740,53 +1989,8 @@ private[agent] object AgentProcessing:
                 end for
               end if
             case Left(err) =>
-              logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "compaction-failed", s"err=$err")
-              val now = System.currentTimeMillis()
-              // P1（2026-12-12）：失败轮先摘掉压缩轮临时输入（摘要 reminder）再继续——
-              // checkpoint 里留下的必须是可续跑的历史，不是「请给我摘要」这句指令。
-              val failedState = dropCompactionScratch(state)
-                .withPendingCompaction(None)
-                .withCompactionFailures(state.compactionFailures + 1)
-                .withLastCompactionFailureAt(now)
-                .withCompactionTextRetries(0)
-              val baseIO: IO[Unit] = for
-                _ <- ctx.forkTurn(
-                  emitStreamIO(
-                    state.wsSend,
-                    AgentStreamEvent.CompactFailed(
-                      err,
-                      state.compactionFailures + 1,
-                      CompactConfig().circuitBreakerMax
-                    ),
-                    isSubagent = depth > 0,
-                    state.sessionId
-                  ).handleErrorWith(_ => IO.unit)
-                )
-                _ <- compactionPending
-                  .flatMap(_.replyDeferred)
-                  .fold(IO.unit)(d => d.complete(Left(err)).void.handleErrorWith(_ => IO.unit))
-              yield ()
-              compactionPending.flatMap(_.replyTo) match
-                case Some(replyTo) =>
-                  baseIO *> finishTurn(
-                    agentDef,
-                    resources,
-                    depth,
-                    parentRef,
-                    failedState,
-                    Some(replyTo),
-                    // P0-2：终稿带 `compact_failed` 机读锚 ⇒ 监督者绝不结算 completed。
-                    CompactionTerminal.failureText(err),
-                    None,
-                    None,
-                    textAlreadyStreamed = false,
-                    None
-                  )
-                case None =>
-                  if compactionPending.exists(!_.resumeAfterCompact) then
-                    baseIO *> IO.pure(idle(agentDef, resources, depth, parentRef, failedState))
-                  else baseIO *> IO.pure(processing(agentDef, resources, depth, parentRef, failedState, pending))
-              end match
+              // 压缩失败统一入口（阶梯 L1/L2/L3 + 终态），与 handleCompactFailure 同源。
+              AgentCompactionHandlers.handleCompactFailure(agentDef, resources, depth, parentRef, state, err)
           end match
         end if
 
@@ -1844,7 +2048,7 @@ private[agent] object AgentProcessing:
                   nebflow.core.mail.CompletionDebtStore.checkAcceptance(owner, recipient, completionEvent).flatMap {
                     case nebflow.core.mail.CompletionDebtStore.Acceptance.Conflict =>
                       NebflowLogger
-                        .forName("nebflow.agent")
+                        .forName("stand.agent")
                         .error(s"conflicting duplicate terminal '$owner' withheld from parent processing")
                     case nebflow.core.mail.CompletionDebtStore.Acceptance.Duplicate =>
                       // Acceptance survived a crash before ACK; retain the atomic identity guard.
@@ -1860,7 +2064,7 @@ private[agent] object AgentProcessing:
                             .flatMap(settled =>
                               IO.whenA(!settled)(
                                 NebflowLogger
-                                  .forName("nebflow.agent")
+                                  .forName("stand.agent")
                                   .info(
                                     s"duplicate terminal '$owner' replayed against non-matching debt; debt retained"
                                   )
@@ -1884,7 +2088,7 @@ private[agent] object AgentProcessing:
                           case Right(None) => IO.unit
                           case _ =>
                             NebflowLogger
-                              .forName("nebflow.agent")
+                              .forName("stand.agent")
                               .error(s"completion debt ack withheld for '$owner': recipient mismatch/unreadable")
                         }
                       end if
@@ -1960,7 +2164,7 @@ private[agent] object AgentProcessing:
             // 自问/REPL）无此两字段，前端 badge 回落 agentName（不回归）。
             val askProject = state.projectName
             val askNodeName =
-              if state.isDispatcher then Some("dispatcher") else state.flowNodeName
+              if state.isDispatcher then Some("dispatcher") else None
             // 归属命名批（2026-11-05 作者令「问题卡片要显示 delegate / node 的名字」）：
             // 卡片归属首段 = 发起实体**自身名**，解析单点 = AgentActor.askOwnerNameOf
             // （内部走 DelegateRegistry.ownerNameOf，与后台任务归属批同源同判据）：
@@ -1993,23 +2197,7 @@ private[agent] object AgentProcessing:
             // 事件——分发器监督从实时把关变审计可见（FlowMapEventLog 既有基座，
             // NodeEngine start-aborted 等写入点先例）。仅项目节点会话留痕（分发器
             // 提问本就在监督链内）；best-effort——留痕失败绝不阻断提问链。
-            val nodeAskEventIO = (state.flowNodeId, askProject) match
-              case (Some(nodeId), Some(proj)) =>
-                val q0 = items.headOption.map(_.question).getOrElse("")
-                val short = if q0.length > 40 then q0.take(37) + "..." else q0
-                val multi = if items.length > 1 then s" (+${items.length - 1} more)" else ""
-                val summary =
-                  s"node=${askNodeName.getOrElse(nodeId)} requestId=$requestId ask: $short$multi"
-                state.sandboxRoot.orElse(state.projectRoot) match
-                  case Some(workspace) =>
-                    nebflow.core.project.FlowMapEventLog
-                      .append(workspace, proj, nodeId, "node-ask", summary)
-                      .handleErrorWith(e =>
-                        logger.warn(s"node-ask event append failed (node=$nodeId): ${e.getMessage}")
-                      )
-                  case None =>
-                    logger.warn(s"node-ask event skipped: no workspace path (node=$nodeId)")
-              case _ => IO.unit
+            val nodeAskEventIO: IO[Unit] = IO.unit
             // 🔴 本批「非阻塞-only」后**无等待态标记**：提问一律非阻塞（发起即返回），
             // 本命令的 `replyTo` 只指向答案桥（`AgentCommand.AskUser` 的答复在后续 turn
             // 边界经 `ImmediateInput` 投达）⇒ 无 `WaitingForUser` 标注、无
@@ -2290,6 +2478,71 @@ private[agent] object AgentProcessing:
   end processing
 
   // ============================================================
+  // 边界让出（graceful-restart-resume 实现批 B2）
+  // ============================================================
+
+  /**
+   * **会话侧边界自查**（B2；设计 §3 / §4 状态 2–3）：在工具批边界看到 park 信号就
+   * 停住，不再派发下一轮模型调用。
+   *
+   * 落点（唯一）：`ToolsComplete` 普通臂，本批结果已配对落盘、下一轮派发之前。判定
+   * 顺序也是语义顺序——
+   *   ① 信号读数：`HotRestart.isParking`（进程内信号面，零持久面；`drainingRef` 同款）；
+   *   ② 边界落盘：本批的状态**同步**写进持久面（不 fork——回报之前必须已落盘）；
+   *   ③ 回报：`HotRestart.noteParked`。编排器**不**据自报直接记账，它会复读转录用
+   *      `ResumeHandoff.inFlightPlan` 确认为干净边界才算 parked（落盘确认单点）。
+   *
+   * 返回 true = 本会话停在这里（调用方转 [[parkStop]]，零 LLM 派发）。
+   */
+  private def parkAtToolBoundary(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    state: AgentState,
+    finalState: AgentState
+  )(using ctx: ActorContext[AgentCommand]): IO[Boolean] =
+    nebflow.core.hotrestart.HotRestart.isParking.flatMap {
+      case false => IO.pure(false)
+      case true =>
+        state.sessionId match
+          case None => IO.pure(false)
+          case Some(sid) =>
+            persistIfSession(resources, finalState)
+              .handleErrorWith(e =>
+                NebflowLogger.forName("stand.agent").warn(s"park persist failed for $sid: ${e.getMessage}")
+              ) *>
+              nebflow.core.hotrestart.HotRestart.noteParked(sid) *>
+              IO(
+                logAgentEvent(
+                  agentDef,
+                  depth,
+                  state.sessionId,
+                  state.sessionName,
+                  "park-at-tool-boundary",
+                  "hot restart park signal seen at the tool batch boundary — next LLM turn NOT dispatched"
+                )
+              ) *>
+              IO.pure(true)
+    }
+
+  /**
+   * 停在边界：把会话交回 idle，**不**派发下一轮、**不**收束回合（进程即将让渡）。
+   *
+   * 盘上形态 = 干净的批边界（末轮 = 已配对的工具结果，零悬挂 `tool_use`），这正是
+   * 编排器复读确认的那一格；重启后该会话的历史停在「工具结果已到手、模型还没答」，
+   * 不会重做已完成的步骤（续跑腿的接线见 B3）。
+   */
+  private def parkStop(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    touchRegistryActivity(resources, state.sessionId, AgentStatus.Idle) *>
+      IO.pure(idle(agentDef, resources, depth, parentRef, state.withStatus(AgentStatus.Idle)))
+
+  // ============================================================
   // Mail check — flow agents must call Mail before finishing
   // ============================================================
 
@@ -2358,30 +2611,6 @@ private[agent] object AgentProcessing:
   // ============================================================
   // Supervisor restart helpers
   // ============================================================
-
-  /**
-   * 重启/中断收口本会话遗留的 open child-report 槽：被取消的 turn 不会再产出报告，
-   * 槽按 no-report 落终态。不这么做，`ChildReportJournal.beginRequest` 的
-   * require（open 未恢复不得分配）会让重启后的首个 turn 直接失败——重启语义本身
-   * 没有错，缺的是这条收口。与 [[BackoffSupervisor]] respawn 腿同一口径（open ⇒
-   * no-report）。
-   *
-   * 逐槽容错（restart-recovery 批 2026-11-21）：取消是**竞态**的——被取消的 turn 自己
-   * 也在收尾它的槽，于是本腿可能在 `openRequests()` 与收口之间看到槽已被对方关掉。
-   * 故一律走幂等收口 [[ChildReportJournal.closeNoReportIfOpen]]（终态之后再收口是空操作，
-   * 不是错误）；整体失败也不阻断重启（fail-soft）。
-   */
-  private def closeAbandonedChildReports(state: AgentState): IO[Unit] =
-    state.sessionId.filter(_.nonEmpty) match
-      case None => IO.unit
-      case Some(sid) =>
-        IO.blocking {
-          val journal =
-            ChildReportJournal.open((nebflow.shared.PathUtil.dataRoot / "child-report-journal").toNIO, sid)
-          journal.openRequests().foreach(journal.closeNoReportIfOpen)
-        }.handleErrorWith(e =>
-          logger.warn(s"child-report open-slot close on restart failed for ${sid}: ${e.getMessage}")
-        )
 
   /**
    * Rollback the last tool call: truncate messages from the last ToolUse
@@ -2508,7 +2737,23 @@ private[agent] object AgentProcessing:
             "freeze-enter",
             s"resumeAt=${window.nextChangeAt.map(_.toString).getOrElse("none")}"
           )
-          enterFrozen(agentDef, resources, depth, parentRef, state, replyTo, window.nextChangeAt)
+          enterFrozen(
+            agentDef,
+            resources,
+            depth,
+            parentRef,
+            state,
+            replyTo,
+            window.nextChangeAt,
+            // 作者 2026-12-13 裁定 1/3：排程关窗 = 系统按排程表确定性收工（无授权人、无嫌疑
+            // 判断）⇒ `lifecycle` + `cause=ScheduleWindowClosed`，不再记检测器自签。
+            permit = nebflow.shared.killgate.KillPermit.lifecycle(
+              nebflow.shared.killgate.KillPermit.Action.FreezeSession,
+              nebflow.shared.killgate.KillPermit.Cause.ScheduleWindowClosed,
+              state.sessionId.getOrElse(""),
+              System.currentTimeMillis()
+            )
+          )
         else
           AgentActor.corePipeLlmCall(
             agentDef,
@@ -2564,6 +2809,16 @@ private[agent] object AgentProcessing:
    * continuation a synthetic reminder would have to stand for. The produced
    * tool results are the artifact; they are kept verbatim.
    */
+  /** The assistant message of a completed batch (shared by the finish + normal arms). */
+  private def assistantMsgOf(tc: ToolsComplete): Message =
+    val blocks = scala.collection.mutable.ListBuffer.empty[ContentBlock]
+    tc.thinking.foreach(t => blocks += ContentBlock.Thinking(t, tc.thinkingSignature))
+    if !tc.originalText.isBlank then blocks += ContentBlock.Text(tc.originalText)
+    tc.results.foreach((call, _) =>
+      blocks += ContentBlock.ToolUse(call.id, call.name, call.input, tc.delegatedTo.get(call.id))
+    )
+    Message(MessageRole.Assistant, Right(blocks.toList))
+
   private def batchMessages(tc: ToolsComplete, current: List[Message]): List[Message] =
     val toolCalls = tc.results.map((call, _) => call)
     val assistantBlocks = scala.collection.mutable.ListBuffer.empty[ContentBlock]

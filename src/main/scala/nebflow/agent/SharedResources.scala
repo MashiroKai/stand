@@ -125,6 +125,12 @@ case class SharedResources(
   pendingAskClearRef: Ref[IO, Option[String => IO[Option[String]]]] =
     Ref.unsafe[IO, Option[String => IO[Option[String]]]](None),
   /**
+   * #5247：挂起裁决卡/pending ask 查询面（缺省 None = 未接线 ⇒ false，既有测试
+   * 构造零改动）：见 [[AgentRuntimePort.hasPendingAdjudicationCard]]。GatewayMain
+   * 装配期 set（读 pendingAskLedger）。
+   */
+  pendingAdjudicationRef: Ref[IO, Option[String => IO[Boolean]]] = Ref.unsafe[IO, Option[String => IO[Boolean]]](None),
+  /**
    * 跨重启 AskUser 迟到答复投递用：按 sessionId 唤醒或查找既有持久化会话（Nebula root /
    * 自定义 Bot / temp / ask 会话）的 AgentActor，绝不创建幽灵会话。GatewayMain 在
    * WebSocketRoutes 构造后装配。带默认值 → 既有测试零改动。
@@ -225,6 +231,16 @@ case class SharedResources(
    * （WebSocketRoutes）+ /api/health `update` 键（HealthRoutes）可见，零定时器。
    */
   updateConvergence: Option[nebflow.neblink.core.NeblinkUpdateConvergence] = None,
+  /**
+   * **统一更新协调器**（B1，作者令 2026-12-14 20:29「先下载安装包，下载好了，弹窗等
+   * 用户确认」）：GatewayMain 装配后注入；None = 未装配（测试 / 极早期 boot）。
+   *
+   * 三条入口（设置页 / 命令行 / 官网设备卡）**共用**它：读官网 manifest → 下载 → 校验
+   * → 落待装区（`<installDir>/update-state.json`）→ 停在 READY 等确认 → 装已就位件 →
+   * 交出重启。任何入口**不得**再有第二套取件/校验/装包实现（编排器
+   * [[updateOrchestrator]] 仍是安装相位的唯一执行体，本件只调它的既有腿）。
+   */
+  updateCoordinator: Option[nebflow.core.hotupdate.UpdateCoordinator] = None,
   /**
    * **全设备统一更新协调器**（fleet 批 2026-11-01，作者令「一键把所有设备更新到同一
    * 版本」）：GatewayMain 装配后注入；None = 未装配（测试 / 极早期 boot / neblink 关闭）。
@@ -331,8 +347,54 @@ case class SharedResources(
 
   override def externalThinkingConfig: IO[ThinkingConfig] = thinkingConfigRef.get
 
+  /**
+   * 思考解析链（thinking-mode-gap 阶段 2 批，2026-12-14）：会话手选 > Bot 面 >
+   * 槽位面 > 全局。Bot 面判据 = [[BotIdentityResolver.resolveForSession]]（Bot
+   * 主会话 → `mainThinking`）else [[BotIdentityResolver.resolveOwnerBotForSubagent]]
+   * （子智能体 → owner bot 的 `subagentThinking`）；槽位面 =
+   * `SchemePolicy.thinkingSlotFor`（temp / subagent / bot-default 槽 sidecar 热读）。
+   * 与安全链（resolveSafetyModeChain）同形；解析失败一律降级 None（fail-safe）。
+   * 外部执行器腿经 `AgentRuntimePort.effectiveThinkingForSession` 同链跟进。
+   */
+  override def effectiveThinkingForSession(sessionId: Option[String]): IO[ThinkingConfig] =
+    val sid = sessionId.map(_.trim).filter(_.nonEmpty)
+    for
+      overrides <- sessionThinkingOverrides.get
+      global <- thinkingConfigRef.get
+      botFace <-
+        sid match
+          case None => IO.pure(None: Option[ThinkingConfig])
+          case Some(s) =>
+            BotIdentityResolver
+              .resolveForSession(Some(s), sessionStore)
+              .flatMap {
+                case Some(bot) => IO.pure(bot.mainThinking)
+                case None =>
+                  BotIdentityResolver
+                    .resolveOwnerBotForSubagent(Some(s), agentRegistry, sessionStore)
+                    .map(_.flatMap(_.subagentThinking))
+              }
+              .handleErrorWith(_ => IO.pure(None))
+      slotFace = IO.pure(nebflow.core.SchemePolicy.ownThinkingOf(nebflow.core.SchemePolicy.thinkingSlotFor(sid)))
+      slot <- slotFace
+    yield sid.flatMap(overrides.get).orElse(botFace).orElse(slot).getOrElse(global)
+
   /** fix3618 清除面（端口成员实现——读装配期注入的 [[pendingAskClearRef]]）。 */
   override def pendingAskClear: IO[Option[String => IO[Option[String]]]] = pendingAskClearRef.get
+
+  /** #5247：挂起裁决卡查询（端口实现——读装配期注入的 [[pendingAdjudicationRef]]）。 */
+  override def hasPendingAdjudicationCard(sessionId: String): IO[Boolean] =
+    pendingAdjudicationRef.get.flatMap {
+      case None => IO.pure(false)
+      case Some(f) => f(sessionId).handleError(_ => false)
+    }
+
+  /**
+   * #5175 主会话规范唤醒面（端口成员实现——读装配期注入的 [[ensureSessionActorRef]]；
+   * GatewayMain 接入 `WebSocketRoutes.ensureSessionActor`）。未接线 = None。
+   */
+  override def mainSessionEnsurer: IO[Option[String => IO[Option[ActorRef[AgentCommand]]]]] =
+    ensureSessionActorRef.get
 
   override def isProtectedExecution(sessionId: String): Boolean = protectedExecutions.contains(sessionId)
 
@@ -523,31 +585,35 @@ case class SharedResources(
             }
       }
 
+  /**
+   * 会话列表出口的**批量有效档位解析**（#5151 单一权威修复）。
+   *
+   * 每一行的 wire `safetyMode` 必须与工具闸门（[[effectiveSafetyModeFor]] ⇒
+   * [[resolveSafetyModeChain]]）的读数逐字相同 —— 否则「界面显示一档、闸门执行
+   * 另一档」。改前两处出口各自实现了一版不等价的解析：
+   *   · `SessionService.sendSessionList` 只报全局档（override / bot 默认 / Ask
+   *     覆盖 / Delegate 继承全部被抹平）；
+   *   · 本类 `overlaySessionList` 的旧内联解析缺 Ask registry 覆盖与 Delegate
+   *     父链，且只看 meta.safetyModeOverride 不看内存 overrides。
+   * 现在统一调用同一个 [[resolveSafetyModeChain]]（有界并发 16），从构造上保证
+   * 列表出口 = 闸门读数。
+   */
+  def effectiveSafetyModesFor(sessions: List[nebflow.shared.SessionMeta]): IO[Map[String, String]] =
+    import cats.effect.syntax.all.*
+    sessions
+      .parTraverseN(16)(m =>
+        resolveSafetyModeChain(m.id, Set.empty).map(mode => m.id -> nebflow.core.SafetyMode.toString(mode))
+      )
+      .map(_.toMap)
+
   def overlaySessionList(sessions: List[nebflow.shared.SessionMeta]): IO[io.circe.Json] =
     for
       global <- effectiveSafetyMode
-      overrides <- sessionSafetyOverrides.get
-      bots <- botStore.list.handleErrorWith(_ => IO.pure(Nil))
-      botsById = bots.map(b => b.id -> b).toMap
-      botsBySessionId = bots.map(b => b.sessionId -> b).toMap
+      resolvedModes <- effectiveSafetyModesFor(sessions)
+      globalStr = nebflow.core.SafetyMode.toString(global)
       base = nebflow.shared.SessionMeta.withEffectiveSafetyModesFor(
         sessions,
-        m =>
-          val resolved =
-            overrides
-              .get(m.id)
-              .orElse(m.safetyModeOverride.flatMap(nebflow.core.SafetyMode.fromWire))
-              .orElse {
-                if m.sessionKind.exists(_.trim.equalsIgnoreCase("bot")) then
-                  m.botId
-                    .flatMap(botsById.get)
-                    .orElse(botsBySessionId.get(m.id))
-                    .flatMap(_.safetyMode)
-                    .flatMap(nebflow.core.SafetyMode.fromWire)
-                else None
-              }
-              .getOrElse(global)
-          nebflow.core.SafetyMode.toString(resolved)
+        m => resolvedModes.getOrElse(m.id, globalStr)
       )
       res <- agentRegistry.get.flatMap { reg =>
         val attribution =
@@ -567,24 +633,16 @@ case class SharedResources(
             if botOrTemp.isEmpty then IO.pure(withAttr)
             else
               import cats.effect.syntax.concurrent.*
+              // OOM 根因修复（2026-12-16）：预览取数不再对每个 bot/temp 无脑
+              // getHistoryPage —— 缺 .ui.json 直接空预览；按 id+revision 缓存并
+              // 单飞合并；全局有界并发（SessionStore.lastUiPreview）。
+              // #5161：预览回扫整段渲染史（不再只看末 10 帧），无聊天文本时回落
+              // 主转录；缓存容量放大到覆盖整张会话清单（不再 512 挤兑）。
               botOrTemp
-                .parTraverseN(8) { m =>
+                .parTraverseN(SessionStore.PreviewLoadConcurrency.max(1)) { m =>
                   sessionStore
-                    .getHistoryPage(m.id, 10, None)
-                    .map { case (msgs, _, _, _) =>
-                      val lastTextOpt = msgs.reverseIterator.collectFirst {
-                        case ai: nebflow.shared.UiMessage.Ai if ai.text.trim.nonEmpty =>
-                          (ai.text, if ai.timestamp > 0L then ai.timestamp else m.updatedAt)
-                        case u: nebflow.shared.UiMessage.User if u.text.trim.nonEmpty =>
-                          (u.text, if u.timestamp > 0L then u.timestamp else m.updatedAt)
-                        case u: nebflow.shared.UiMessage.User if u.attachments.nonEmpty =>
-                          ("[附件]", if u.timestamp > 0L then u.timestamp else m.updatedAt)
-                      }
-                      lastTextOpt.map { case (raw, ts) =>
-                        val snippet = nebflow.shared.PreviewPlainText.toSnippet(raw, 80)
-                        m.id -> (snippet, ts)
-                      }
-                    }
+                    .lastUiPreview(m.id, m.updatedAt)
+                    .map(_.map { case (snippet, ts) => m.id -> (snippet, ts) })
                     .handleErrorWith(_ => IO.pure(None))
                 }
                 .map(opts => nebflow.shared.SessionMeta.withLastPreviews(withAttr, opts.flatten.toMap))
@@ -599,14 +657,70 @@ case class SharedResources(
   private def writePinAndSend(rec: AgentRecord, pin: nebflow.core.SlotModelPin): IO[Unit] =
     rec.ref ! AgentCommand.UpdateRunSlotModel(pin)
 
-  /** 查询当前正在运行且属于目标模型槽的会话数。 */
+  /**
+   * 查询当前正在运行且属于目标模型槽的会话数。
+   *
+   * 口径与 [[repinRunningSlot]] **同一枚举**（Processing ∪ Frozen，2026-12-14 task#4833
+   * 第二阶段同批修）：此前只数 Processing，而「切换模型」的询问卡用它给「同时切换在跑
+   * 任务」贴数量、repin 动作却会连 Frozen 一起重钉——冻结会话被钉了却不算在数里，用户
+   * 看到 0 仍被改。两处必须同源，否则数量与动作各说各话。
+   */
   def runningSlotCount(slot: String): IO[Int] =
-    agentRegistry.get.map(_.values.count(r => r.status == AgentStatus.Processing && r.modelSlot.contains(slot)))
+    agentRegistry.get.map(
+      _.values.count(r =>
+        (r.status == AgentStatus.Processing || r.status == AgentStatus.Frozen) && r.modelSlot.contains(slot)
+      )
+    )
 
-  /** 更新正在运行且属于目标模型槽的 actor pin；在 actor mailbox 边界生效。 */
+  /**
+   * 唤醒前路由预检（frozen-wake follow-up 批 2026-12-14 · 作者裁定①推论的**生产实装**）：
+   * 会话「唤醒那一刻的生效路由」能否解析出至少一个已配置候选。判据面与下次 dispatch
+   * **同一真相**：会话模型胶囊（`sessionModelOverrides`，作者对单会话的显式路由，在场
+   * 即 Resolved）∪ 槽链解析（`ModelRoles.slotChainOf` 现读槽位 agent.json →
+   * `getCandidatesForAgentUnfiltered`——provider 在配置 ∧ 未摘除 ∧ 模型在列，链深
+   * = preferred 单根，与请求路径同一取链函数）。registry 未装配（测试/简化 fx 传
+   * null）⇒ NotEquipped，闸旁路零行为变化。全链 fail-soft：预检读数故障绝不拦住唤醒。
+   */
+  override def probeWakeRoute(sessionId: String): IO[nebflow.core.RouteProbe] =
+    if providerRegistry == null then IO.pure(nebflow.core.RouteProbe.NotEquipped)
+    else
+      val sid = Option(sessionId).getOrElse("").trim
+      if sid.isEmpty then IO.pure(nebflow.core.RouteProbe.NotEquipped)
+      else
+        val mode = nebflow.core.delegate.DelegateRegistry.rawModeOf(Some(sid))
+        sessionModelOverrides.get
+          .map(_.get(sid))
+          .flatMap {
+            case Some(cand) =>
+              IO.pure(nebflow.core.RouteProbe.Resolved(s"${cand.providerId}/${cand.model} (session model override)"))
+            case None =>
+              val chain = nebflow.core.ModelRoles.slotChainOf(Some(sid), mode)
+              providerRegistry.getCandidatesForAgentUnfiltered(chain).map { cs =>
+                if cs.isEmpty then nebflow.core.RouteProbe.Unresolvable
+                else
+                  nebflow.core.RouteProbe.Resolved(
+                    cs.map(c => s"${c.providerId}/${c.model}").mkString(" -> ")
+                  )
+              }
+          }
+          .handleError(_ => nebflow.core.RouteProbe.NotEquipped)
+
+  /**
+   * 更新正在运行**或冻结**且属于目标模型槽的 actor pin；在 actor mailbox 边界生效。
+   *
+   * 冻结腿（route-refresh wake 批 2026-12-14）：此前只 repin `Processing`——冻结会话
+   * 的 run-pin 快照停在冻结时刻，作者切槽后唤醒的会话仍按旧链重试（报障场景的最后一
+   * 公里）。Frozen 活体 actor 的 `UpdateRunSlotModel` 处理器（AgentFrozen 冻结态分支）
+   * 本就接受换 pin 并落盘——把这一既有用户动作传播到冻结态即可，钉链语义本身不变
+   * （仍走显式动作闸 `applyToRunning`，默认不动任何 pin）。
+   */
   def repinRunningSlot(slot: String, model: Option[nebflow.shared.AgentModelConfig]): IO[Int] =
     agentRegistry.get.flatMap { registry =>
-      val targets = registry.values.filter(r => r.status == AgentStatus.Processing && r.modelSlot.contains(slot)).toList
+      val targets = registry.values
+        .filter(r =>
+          (r.status == AgentStatus.Processing || r.status == AgentStatus.Frozen) && r.modelSlot.contains(slot)
+        )
+        .toList
       targets
         .traverse_ { rec =>
           val pin = nebflow.core.SlotModelPin(slot, model, rec.sessionId, System.currentTimeMillis())
@@ -644,12 +758,12 @@ case class SharedResources(
     agentDef: AgentDef,
     p: NodeRunner.SpawnParams
   ): IO[nebflow.llm.ModelDecision.Decision] =
-    val level = nebflow.llm.ModelDecision.ruleLevel(p.ruleKind, p.isFlowNode, p.isDispatcher)
+    val level = nebflow.llm.ModelDecision.ruleLevel(p.ruleKind, p.isDispatcher)
     if p.ruleKind == AgentKind.Flow && level.isEmpty then
-      org.slf4j.LoggerFactory.getLogger("nebflow.model.rules").warn(s"unclassified Flow spawn: agent=${agentDef.name}")
+      org.slf4j.LoggerFactory.getLogger("stand.model.rules").warn(s"unclassified Flow spawn: agent=${agentDef.name}")
     val mode = nebflow.core.delegate.DelegateRegistry.rawModeOf(Some(actorId))
     val context = nebflow.llm.ModelDecision
-      .ruleContext(p.ruleKind, p.isFlowNode, p.isDispatcher, Some(actorId), mode)
+      .ruleContext(p.ruleKind, p.isDispatcher, Some(actorId), mode)
       .map { case (l, slot, call) =>
         nebflow.llm.rules.ModelRuleDsl.Session(Some(l), slot, call, java.time.LocalDateTime.now())
       }
@@ -952,6 +1066,28 @@ case class SharedResources(
       case _ => Left("recovery-checkpoint-unavailable")
     }
 
+  /**
+   * #5138: role-aware revival definition. A temp session is revived with the temp role
+   * definition (single source of the temp prompt = BotIdentityResolver; same shape as
+   * WebSocketRoutes.resolveAgentDef) instead of the root Nebula definition.
+   */
+  override def resolveSessionRoleAgentDef(
+    session: nebflow.shared.SessionMeta,
+    fallback: AgentDef
+  ): IO[AgentDef] =
+    if BotIdentityResolver.isTempSessionMeta(Some(session)) then
+      agentLibrary.get(MainBotIdentity.Name).map {
+        case Some(d) =>
+          d.copy(
+            name = BotIdentityResolver.TempSessionAgentName,
+            displayName = None,
+            skills = Nil,
+            systemPrompt = BotIdentityResolver.buildTempSessionSystemPrompt
+          )
+        case None => fallback
+      }
+    else IO.pure(fallback)
+
   /** 共享 spawn:readTracker/fileHistory 创建 + AgentActor spawn(NodeRunner 原体)。 */
   def spawnAgentActor(system: ActorSystem, p: NodeRunner.SpawnParams): IO[ActorRef[AgentCommand]] =
     if p.protectedExecution.nonEmpty || protectedExecutions.contains(p.sessionId) || !p.admissionGuard then
@@ -1010,17 +1146,11 @@ case class SharedResources(
               projectRoot = p.projectRoot,
               safetyMode = p.safetyMode,
               rootSessionId = p.rootSessionId,
-              isFlowNode = p.isFlowNode,
               expectsMail = p.expectsMail,
-              userFacingNode = p.userFacingNode,
-              flowNodeId = p.flowNodeId,
               isDispatcher = p.isDispatcher,
               ruleKind = p.ruleKind,
-              flowNodeRole = p.flowNodeRole,
               projectName = p.projectName,
               taskId = p.taskId,
-              flowNodeName = p.flowNodeName,
-              flowChainId = p.flowChainId,
               sandboxEnabled = p.sandboxEnabled,
               sandboxRoot = p.sandboxRoot,
               sessionCwd = p.sessionCwd,
@@ -1123,14 +1253,8 @@ case class SharedResources(
     expectsMail: Boolean = false,
     rootSessionId: String = "",
     freezeExempt: Boolean = false,
-    isFlowNode: Boolean = false,
-    userFacingNode: Boolean = false,
-    flowNodeId: Option[String] = None,
     isDispatcher: Boolean = false,
-    flowNodeRole: Option[String] = None,
     projectName: Option[String] = None,
-    flowNodeName: Option[String] = None,
-    flowChainId: Option[String] = None,
     sandboxEnabled: Boolean = false,
     sandboxRoot: Option[String] = None,
     sessionCwd: Option[String] = None,
@@ -1161,14 +1285,8 @@ case class SharedResources(
       expectsMail = expectsMail,
       rootSessionId = rootSessionId,
       freezeExempt = freezeExempt,
-      isFlowNode = isFlowNode,
-      userFacingNode = userFacingNode,
-      flowNodeId = flowNodeId,
       isDispatcher = isDispatcher,
-      flowNodeRole = flowNodeRole,
       projectName = projectName,
-      flowNodeName = flowNodeName,
-      flowChainId = flowChainId,
       sandboxEnabled = sandboxEnabled,
       sandboxRoot = sandboxRoot,
       sessionCwd = sessionCwd,

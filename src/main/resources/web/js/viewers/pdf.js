@@ -1,3 +1,5 @@
+import { setHtmlTree } from '../dom.js';
+import { EVENTS } from '../events.js';
 // viewers/pdf.js — PDF viewer rendered with vendored pdf.js (zoomable).
 // Replaces the old <iframe src=/api/nf-file> native-plugin approach: the
 // browser's built-in PDF plugin swallows/ignores zoom gestures per-browser and
@@ -12,8 +14,6 @@
 // 可断言护栏（下方常量，改值必须连测试一起改：tests/pdf-lazy-render.spec.mjs）。
 
 import { renderCanvasError } from '../canvasNotify.js';
-import { EVENTS } from '../events.js';
-import { setHtmlTree } from '../dom.js';
 import { nfViewerSource } from '../nfFileCache.js';
 import { enableViewerZoom } from './zoom.js';
 
@@ -304,7 +304,7 @@ async function viewPdf(pane, { absPath, fileName, anchor, objectUrl }) {
     }
     tl.dataset.textLayerScale = String(scale);
     try {
-      pane.dispatchEvent(new CustomEvent(EVENTS.NF_PDF_TEXTLAYER_RENDERED, {
+      pane.dispatchEvent(new CustomEvent(EVENTS.PDF_TEXTLAYER_RENDERED, {
         bubbles: true,
         detail: { pane, page: n, textLayer: tl },
       }));

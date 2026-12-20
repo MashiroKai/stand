@@ -100,6 +100,10 @@ async function bootApp(page) {
     localStorage.setItem('fm_api_mock_delay', '0');
     localStorage.setItem('stand_sw', '0');
     localStorage.setItem('nebflow_theme', 'light');
+    // 夹具卫生（与会话真值同形的起点）：上一次跑留下的未读态/历史缓存不得跨用例污染。
+    localStorage.removeItem('session_unread_counts');
+    localStorage.removeItem('nfSessionHistCacheV1');
+    localStorage.removeItem('marked_unread');
   }, { seedJson: JSON.stringify(mockSeed) });
   const bots = [{
     id: 'bot-default',
@@ -117,6 +121,7 @@ async function bootApp(page) {
     id: bots[0].sessionId,
     name: bots[0].name,
     sessionKind: 'bot',
+    botId: bots[0].id,
     createdAt: 1700000000000,
     updatedAt: 1700000000000,
     lastMessageAt: 1700000000000,
@@ -139,13 +144,34 @@ async function bootApp(page) {
           sendSessions();
         } else if (msg.type === 'getPendingAsks') {
           ws.send(JSON.stringify({ type: 'pendingAsksSnapshot', asks: [], covers: ['askUser', 'askPermission'] }));
-        } else if (msg.type === 'getHistory' || msg.type === 'subscribeSession') {
+        } else if ((msg.type === 'getHistory' || msg.type === 'subscribeSession') && typeof msg.beforeIndex !== 'number') {
           const hist = [];
           for (let i = 1; i <= 14; i++) {
             hist.push({ type: 'user', text: `历史提问 ${i}`, timestamp: 1700000000000 + i * 2000 });
-            hist.push({ type: 'assistant', text: `历史回答 ${i}：` + '占位正文。'.repeat(12), timestamp: 1700000000000 + i * 2000 + 1000 });
+            hist.push({ type: 'ai', text: `历史回答 ${i}：` + '占位正文。'.repeat(12), timestamp: 1700000000000 + i * 2000 + 1000 });
           }
-          ws.send(JSON.stringify({ type: 'historyPage', sessionId: msg.sessionId, messages: hist, total: hist.length, offset: 0, hasMore: false }));
+          // 现行协议（见 tests/bot-session-switch-stale-messages.spec.mjs 的 negotiateHistory）：
+          // ① 行类 `ai`（不是旧 `assistant`）；② `status:'ok'`；③ `requestId` 必须回显
+          //    （客户端按 requestId 追踪在途历史请求，缺席帧 = 未追踪帧 ⇒ 直接丢弃，
+          //    这正是本夹具改前停在「加载中」、`#chat .row` 等不到的根因）；
+          // ④ `pageFingerprint` 供增量/不变帧判定。
+          ws.send(JSON.stringify({
+            type: 'historyPage',
+            status: 'ok',
+            sessionId: msg.sessionId,
+            messages: hist,
+            total: hist.length,
+            offset: 0,
+            hasMore: false,
+            ...(msg.requestId ? { requestId: msg.requestId } : {}),
+            pageFingerprint: {
+              total: hist.length,
+              offset: 0,
+              pageLen: hist.length,
+              last: hist.length - 1,
+              lastAt: hist[hist.length - 1].timestamp,
+            },
+          }));
         }
       } catch (_) {}
     });
@@ -218,8 +244,12 @@ test.describe('未读跳转胶囊：点一次直达最早未读顶部 + 手动�
     expect(onOpen.distBottom).toBeLessThanOrEqual(40);
     expect(onOpen.pillMissing).toBe(false);
     expect(onOpen.pillHidden).toBe(false);
-    expect(onOpen.pillUnread).toBe('5');
-    expect(onOpen.pillText).toContain('5');
+    // 断言改动（真未读批 2026-12-12 · 作者裁定之②「该行完整进过有效可视区即算已读，
+    // 且已读不可逆」）：开窗**贴底**那一刻，5 条未读里最后一条完整落在有效可视区内 ⇒
+    // 它已经算读过（这正是作者病历「我读过的它还是标未读」要消灭的那一条）。
+    // 改前断言 5 —— 那是「开窗前未读条数」原样照抄，把在屏内的那条也算成未读。
+    expect(onOpen.pillUnread).toBe('4');
+    expect(onOpen.pillText).toContain('4');
 
     // 2. 只点 1 次未读跳转胶囊 -> 立即滚到第 1 条（id=106）未读消息顶部且未读胶囊立即退出未读态
     const pillSel = '.fm-modal > .scroll-new-pill[data-nf-unread-jump="conv"]';
@@ -283,7 +313,8 @@ test.describe('未读跳转胶囊：点一次直达最早未读顶部 + 手动�
       return { hidden: pill ? pill.classList.contains('hidden') : true, unread: pill?.dataset.unread };
     });
     expect(pillBeforeScroll.hidden).toBe(false);
-    expect(pillBeforeScroll.unread).toBe('5');
+    // 同一裁定（见上）：开窗贴底时最末那条未读完整在屏 ⇒ 已读，5 条剩 4 条未读。
+    expect(pillBeforeScroll.unread).toBe('4');
 
     // 模拟用户手动向上滚动直到第 1 条未读消息（id=206）顶部进入安全可视区
     await page.evaluate(() => {
@@ -305,8 +336,38 @@ test.describe('未读跳转胶囊：点一次直达最早未读顶部 + 手动�
         text: pill ? pill.textContent.trim() : '',
       };
     });
-    expect(Number(pillAfterManualScroll.unread)).toBe(0);
-    expect(pillAfterManualScroll.text).not.toContain('未读');
+    // 断言口径变更（真未读批 2026-12-12 · 作者裁定之②「逐条计、已读不可逆」）：
+    // 改前「滚到最早未读顶部 ⇒ 整体清空（0）」；改后只有**完整进过有效可视区**的那几条
+    // 才算读过，剩下仍在屏外的继续计数（这正是作者病历「一滚就全清把没看的算成读了」的
+    // 反例）。所以这里逐条验证：读数必须**递减但不归零**（有行仍未进屏），
+    // 然后按真实阅读顺序往下滚完整片未读区 ⇒ 归零并收起。
+    const midCount = Number(pillAfterManualScroll.unread);
+    expect(midCount).toBeGreaterThan(0);
+    expect(midCount).toBeLessThan(5);
+    expect(pillAfterManualScroll.text).toContain('未读');
+
+    // 沿着未读区一路往下读（每步一个滚轮 + 一次滚动，模拟逐条阅读），读完整片 ⇒ 归零。
+    const afterReading = await page.evaluate(async () => {
+      const flow = document.querySelector('.fm-modal .fm-flow');
+      const step = Math.max(80, Math.round(flow.clientHeight * 0.4));
+      for (let i = 0; i < 40; i++) {
+        const before = flow.scrollTop;
+        flow.dispatchEvent(new WheelEvent('wheel', { deltaY: 200, bubbles: true }));
+        flow.scrollTop = Math.min(flow.scrollHeight - flow.clientHeight, before + step);
+        flow.dispatchEvent(new Event('scroll'));
+        await new Promise((r) => setTimeout(r, 25));
+        if (flow.scrollTop <= before) break;
+      }
+      await new Promise((r) => setTimeout(r, 120));
+      const pill = document.querySelector('.fm-modal > .scroll-new-pill[data-nf-unread-jump="conv"]');
+      return {
+        unread: pill ? pill.dataset.unread : '',
+        text: pill ? pill.textContent.trim() : '',
+        hidden: pill ? pill.classList.contains('hidden') : true,
+      };
+    });
+    expect(Number(afterReading.unread)).toBe(0);
+    expect(afterReading.text).not.toContain('未读');
   });
 
   test('主会话/Bot 窗口：离底收到 5 条消息后点 1 次直达最早未读顶部并退出未读态；手动滚到同样自动隐藏', async ({ page }) => {

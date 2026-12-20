@@ -20,11 +20,11 @@ import java.nio.file.Files
  *    预算内/非预算层 ⇒ ""；24h 同键防骚扰（同文件窗口内第二次 ⇒ ""）；
  *    resetForTest 清账后可再提醒。
  *
- * 隔离纪律：**本 spec 零写 `~/.nebflow`**——user/agent 两层用真实 home 路径字符串
- * 只做 classify/preCheck（目标文件不存在，preSize=0 ⇒ 任何投影都是净增，恰好
- * 覆盖「首写即受闸」形态；并断言 preCheck 未在盘上创建任何文件）；需要盘上实件
- * 的提醒面走 project 层（临时 workspace 下的 `.nebflow/memory.md`，classify 的
- * 判定式对任何非全局 home 的 workspace 都给 "project"）。
+ * 隔离纪律：**本 spec 零写 `~/.stand` / `~/.nebflow`**——user/agent 两层用真实 home
+ * 路径字符串只做 classify/preCheck（目标文件不存在，preSize=0 ⇒ 任何投影都是净增，
+ * 恰好覆盖「首写即受闸」形态；并断言 preCheck 未在盘上创建任何文件）；需要盘上实件
+ * 的提醒面走 project 层（临时 workspace 下的 `.stand/memory.md` 与迁移期旧位
+ * `.nebflow/memory.md`，classify 的判定式对任何非全局 home 的 workspace 都给 "project"）。
  */
 class MemoryDirectWriteGuardSpec extends FunSuite:
 
@@ -69,6 +69,62 @@ class MemoryDirectWriteGuardSpec extends FunSuite:
       Some("index"),
       "global-home Memory.md is the case-only navigation index (memory-index-layer proposal, Intent)"
     )
+
+  test("R-3: 新路径 <ws>/.stand/memory.md 走 project 分支（不被 index 分支遮蔽）"):
+    val ws = os.temp.dir(prefix = "nb-mdwg-spec-stand") / "proj-x"
+    val p = (ws / ".stand" / "memory.md").toString
+    assertEquals(MemoryDirectWriteGuard.classify(p), Some("project"))
+    // 普通项目记忆正文（非 case 白名单）在预算内必须放行：若被误判 index 会被 validateIndex 拒绝
+    assert(
+      MemoryDirectWriteGuard.preCheck(p, "项目背景：这是普通记忆正文，不是 case 行。\n").isRight,
+      "project layer must not be validated as the case-only index"
+    )
+    // 超硬顶且净增 ⇒ 仍走 project 预算闸拒绝（文案是预算码，不是 case 格式拒绝）
+    val projected = "y" * (MemoryBudget.ProjectHardBytes.toInt + 100)
+    val refused = MemoryDirectWriteGuard.preCheck(p, projected)
+    assert(refused.isLeft, "over-hard-cap project memory must be refused")
+    val msg = refused.swap.toOption.get.message
+    assert(msg.contains("MEMORYEDIT_BUDGET"), s"structured budget code: $msg")
+    assert(!msg.contains("case 格式"), s"must not take the index case-only branch: $msg")
+
+  test("R-2/R-3: 新路径 <ws>/.stand/memory.md 超软线 ⇒ 项目层提醒；旧路径 .nebflow 仍判 project"):
+    val ws = os.temp.dir(prefix = "nb-mdwg-stand-new") / "ws"
+    os.makeDir.all(ws / ".stand")
+    val p = ws / ".stand" / "memory.md"
+    assertEquals(MemoryDirectWriteGuard.classify(p.toString), Some("project"))
+    val bytes = MemoryBudget.ProjectSoftBytes + 100
+    os.write.over(p, "x" * bytes.toInt)
+    val r = MemoryDirectWriteGuard.postWriteReminder(p.toString, nowMs = Epoch + 5_000L)
+    assert(r.startsWith("<system-reminder>"), s"project reminder for new path: $r")
+    assert(r.contains(s"soft line ${MemoryBudget.ProjectSoftBytes}"), s"project soft line: $r")
+    assertEquals(
+      MemoryDirectWriteGuard.classify((ws / ".nebflow" / "memory.md").toString),
+      Some("project"),
+      "legacy .nebflow memory path stays guarded during migration"
+    )
+
+  test("R-3: 数据根索引文件走 index 分支，且与工作区项目层互不遮蔽"):
+    val savedRoot = PathUtil.dataRoot
+    val dataRoot = os.temp.dir(prefix = "nb-mdwg-index-root")
+    try
+      PathUtil.setDataRoot(dataRoot)
+      val index = dataRoot / "Memory.md"
+      assertEquals(MemoryDirectWriteGuard.classify(index.toString), Some("index"))
+      // index 分支仍执行 case-only 校验
+      assert(MemoryDirectWriteGuard.preCheck(index.toString, "- 作者偏好是蓝色\n").isLeft)
+      assert(MemoryDirectWriteGuard.preCheck(index.toString, "- 要判断偏好时 → profile-db K3\n").isRight)
+      // 大小写变体仍是全局索引
+      assertEquals(MemoryDirectWriteGuard.classify((dataRoot / "memory.md").toString), Some("index"))
+      // 同一换根下，工作区项目记忆（新旧路径）都是 project 而非 index
+      val ws = os.temp.dir(prefix = "nb-mdwg-index-ws") / "ws"
+      assertEquals(
+        MemoryDirectWriteGuard.classify((ws / ".stand" / "memory.md").toString),
+        Some("project"),
+        "<ws>/.stand/memory.md must stay project while a dataRoot is active"
+      )
+      assertEquals(MemoryDirectWriteGuard.classify((ws / ".nebflow" / "memory.md").toString), Some("project"))
+    finally PathUtil.setDataRoot(savedRoot)
+    end try
 
   test("classify: 非预算层 ⇒ None（detail 文件 / 其它 agent / 普通文件）"):
     assertEquals(
@@ -218,4 +274,90 @@ class MemoryDirectWriteGuardSpec extends FunSuite:
       )
     finally PathUtil.setDataRoot(savedRoot)
     end try
+  // ── M1a: per-bot Memory.md index ────────────────────────────────────────
+
+  test("M1a classify: per-bot bots/<botId>/Memory.md is an index; ownership/穿越拒绝"):
+    val perBot = s"$home/.nebflow/bots/bot-beta/Memory.md"
+    assertEquals(MemoryDirectWriteGuard.classify(perBot), Some("index"))
+    assertEquals(
+      MemoryDirectWriteGuard.classify(s"$home/.stand/bots/bot-beta/Memory.md"),
+      Some("index"),
+      "new default-home base also recognizes per-bot index"
+    )
+    assertEquals(
+      MemoryDirectWriteGuard.classify(s"$home/.nebflow/bots/bot-beta/memory.md"),
+      Some("index"),
+      "file name case-insensitive"
+    )
+    // ownership/traversal failures must NOT be classified as an index
+    assertEquals(MemoryDirectWriteGuard.classify(s"$home/.nebflow/bots/../Memory.md"), None)
+    assertEquals(MemoryDirectWriteGuard.classify(s"$home/.nebflow/bots/a/b/Memory.md"), None)
+    assertEquals(MemoryDirectWriteGuard.classify(s"$home/.nebflow/bots/bot-beta/Soul.md"), None)
+    assertEquals(MemoryDirectWriteGuard.classify("/tmp/whatever/bots/bot-beta/Memory.md"), None)
+
+  test("M1a preCheck: per-bot index enforces case-only rule + 4KB hard budget"):
+    val perBot = s"$home/.nebflow/bots/bot-beta/Memory.md"
+    assert(MemoryDirectWriteGuard.preCheck(perBot, "- 要查画像时 → stand profile user.K1\n").isRight)
+    assert(MemoryDirectWriteGuard.preCheck(perBot, "- 作者喜欢蓝色\n").isLeft)
+    val manyCases = ("- 需要查常见场景 → stand profile user.K1\n" * 150)
+    val bytes = manyCases.getBytes(StandardCharsets.UTF_8).length.toLong
+    assert(bytes > MemoryBudget.IndexHardBytes, s"fixture must exceed 4KB: $bytes")
+    val refused = MemoryDirectWriteGuard.preCheck(perBot, manyCases)
+    assert(refused.isLeft, "over-4KB per-bot index growth must be refused")
+    val msg = refused.swap.toOption.get.message
+    assert(msg.contains("MEMORYEDIT_BUDGET"), s"budget code: $msg")
+    assert(msg.contains(MemoryBudget.IndexHardBytes.toString), s"names the 4KB hard cap: $msg")
+
+  test("M1a postWriteReminder: per-bot index uses 4KB/3.2KB thresholds and index copy"):
+    val savedRoot = PathUtil.dataRoot
+    val dataRoot = os.temp.dir(prefix = "nb-mdwg-bot-index")
+    try
+      PathUtil.setDataRoot(dataRoot)
+      val p = dataRoot / "bots" / "bot-beta" / "Memory.md"
+      os.makeDir.all(p / os.up)
+      os.write.over(p, "x" * (MemoryBudget.IndexSoftBytes.toInt + 50))
+      val softReminder = MemoryDirectWriteGuard.postWriteReminder(p.toString, nowMs = Epoch + 20_000L)
+      assert(softReminder.startsWith("<system-reminder>"), softReminder)
+      assert(softReminder.contains("Memory index budget:"), softReminder)
+      assert(softReminder.contains(s"soft line ${MemoryBudget.IndexSoftBytes}"), softReminder)
+      MemoryDirectWriteGuard.resetForTest()
+      os.write.over(p, "x" * (MemoryBudget.IndexHardBytes.toInt + 50))
+      val hardReminder = MemoryDirectWriteGuard.postWriteReminder(p.toString, nowMs = Epoch + 30_000L)
+      assert(hardReminder.contains("Memory index HARD CAP"), hardReminder)
+      assert(hardReminder.contains("Shrink first"), hardReminder)
+      assertEquals(
+        MemoryDirectWriteGuard.postWriteReminder(s"$home/.nebflow/bots/bot-beta/Memory.md", nowMs = 1L),
+        "",
+        "missing file within budget ⇒ no reminder"
+      )
+    finally PathUtil.setDataRoot(savedRoot)
+    end try
+
+  test("M1a postWriteReminder: index case count >25 advisory-only reminder; 25 cases silent"):
+    val savedRoot = PathUtil.dataRoot
+    val dataRoot = os.temp.dir(prefix = "nb-mdwg-bot-count")
+    try
+      PathUtil.setDataRoot(dataRoot)
+      val p = dataRoot / "bots" / "bot-beta" / "Memory.md"
+      os.makeDir.all(p / os.up)
+      val line = "- 场景 → stand profile user.K1\n"
+      val over25 = line * 26
+      assert(
+        over25.getBytes(StandardCharsets.UTF_8).length < MemoryBudget.IndexSoftBytes,
+        "fixture stays below soft line so only count advisory can fire"
+      )
+      assert(MemoryDirectWriteGuard.preCheck(p.toString, over25).isRight, "count never blocks preCheck")
+      os.write.over(p, over25)
+      MemoryDirectWriteGuard.resetForTest()
+      val advisory = MemoryDirectWriteGuard.postWriteReminder(p.toString, nowMs = Epoch + 40_000L)
+      assert(advisory.contains("Memory index advisory"), advisory)
+      assert(advisory.contains("26 cases"), advisory)
+      assert(advisory.contains("never blocks a write"), advisory)
+      // 25 cases within budget ⇒ silent
+      os.write.over(p, line * 25)
+      MemoryDirectWriteGuard.resetForTest()
+      assertEquals(MemoryDirectWriteGuard.postWriteReminder(p.toString, nowMs = Epoch + 50_000L), "")
+    finally PathUtil.setDataRoot(savedRoot)
+    end try
+
 end MemoryDirectWriteGuardSpec

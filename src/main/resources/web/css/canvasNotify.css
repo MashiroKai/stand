@@ -222,3 +222,95 @@
   align-items: flex-start;
   width: 100%;
 }
+
+/* ── 浏览器接管 / 实时观察条（banner 型通知，单源宿主 = canvasNotify.css）──────
+   原在 split.css；按 notice-unify N3「banner 样式只落声明宿主」迁入（2026-12-17）。 */
+.live-banner-strip {
+  position: relative;
+  z-index: 25;
+  padding: 6px 12px;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-radius: var(--ds-radius-input);
+  margin: 0 var(--ds-space-3) var(--ds-space-2);
+}
+.live-banner-left { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; min-width: 0; }
+.live-banner-right { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.live-banner-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+.live-banner-dot.dot-live { background: rgb(var(--brand-green)); }
+.live-banner-dot.dot-human { background: rgb(var(--sapphire)); }
+.live-banner-dot.dot-off { background: var(--ds-danger-icon); }
+.live-banner-watch {
+  border-radius: var(--ds-radius-pill);
+  background: var(--color-surface);
+  color: var(--color-text-dim);
+  border: 1px solid var(--color-border);
+}
+.live-banner-human {
+  border-radius: var(--ds-radius-pill);
+  background: rgb(var(--sapphire) / 0.14);
+  color: rgb(var(--sapphire));
+  border: 1px solid rgb(var(--sapphire) / 0.25);
+}
+.live-banner-disconnected {
+  border-radius: var(--ds-radius-pill);
+  background: color-mix(in srgb, var(--color-danger) 12%, var(--color-surface));
+  color: var(--color-danger);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 32%, transparent);
+}
+[data-theme="dark"] .live-banner-disconnected {
+  background: color-mix(in srgb, var(--color-danger) 16%, transparent);
+  color: var(--color-danger);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 35%, transparent);
+}
+.live-banner-meta { font-size: 11px; opacity: 1; white-space: nowrap; }
+.live-banner-strip .takeover-finish { padding: 4px 12px; font-size: 12px; flex-shrink: 0; }
+.canvas-url-stream-host.takeover-viewer .live-banner-strip {
+  display: none;
+}
+
+/* ── 轻量 Office 视图：保存提示 toast / 外部改动冲突 banner ──────────────────── */
+.office-toast {
+  position: absolute;
+  left: 50%;
+  bottom: var(--ds-space-4, 16px);
+  transform: translateX(-50%);
+  z-index: 120;
+  padding: 7px 14px;
+  border-radius: var(--ds-radius-pill, 999px);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.office-external-banner {
+  position: relative;
+  z-index: 35;
+  margin: 0 auto 8px;
+  padding: 6px 12px;
+  border-radius: var(--ds-radius-pill, 999px);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--color-text);
+  max-width: calc(100% - 24px);
+  flex-wrap: wrap;
+}
+@media (max-width: 767px) {
+  .office-toast {
+    left: 50%;
+    bottom: calc(var(--mf-row-bottom, 20px) + 58px);
+    top: auto;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 24px);
+  }
+}

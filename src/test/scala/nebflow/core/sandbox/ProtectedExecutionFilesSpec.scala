@@ -13,6 +13,45 @@ import java.nio.file.Files
 /** Protected file tools must not write authority/task state behind the authority. */
 class ProtectedExecutionFilesSpec extends CatsEffectSuite:
 
+  private val unixNlinkSupported: Boolean =
+    java.nio.file.FileSystems.getDefault.supportedFileAttributeViews().contains("unix")
+
+  /**
+   * 必在 Windows 上执行的触发条件用例：目标文件已存在且不是符号链接。
+   * 修复前 checkWrite 无条件读 `unix:nlink`，Windows 上每次对已存在文件的写检查
+   * 都抛 UnsupportedOperationException（连放行的普通工作区写也一样）。
+   */
+  test("existing non-symlink target is decided without platform attribute exceptions") {
+    for
+      root <- IO.blocking(os.temp.dir(prefix = "protected-existing-target-"))
+      _ <- (IO
+        .blocking {
+          val engine = root / "engine"
+          val workspace = root / "workspace"
+          os.makeDir.all(engine)
+          os.makeDir.all(workspace)
+          os.write(engine / "state.json", "{}")
+          os.write(workspace / "existing.txt", "old")
+          val guard = ProtectedExecutionFiles(List(engine.toNIO))
+          val existing = workspace / "existing.txt"
+          assert(Files.exists(existing.toNIO, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+          assert(!Files.isSymbolicLink(existing.toNIO))
+          assert(
+            guard.checkWrite(existing.toNIO).isRight,
+            "writing an existing ordinary file must be allowed without throwing"
+          )
+          val engineFile = engine / "state.json"
+          val denied = guard.checkWrite(engineFile.toNIO)
+          assert(denied.isLeft, "existing engine-state file stays denied")
+          assert(
+            denied.swap.exists(_.startsWith("engine-state-write-denied")),
+            s"denial reason must be readable: $denied"
+          )
+        })
+        .guarantee(IO.blocking(os.remove.all(root)))
+    yield ()
+  }
+
   test("protected file and shell operations cannot mutate engine state through aliases or ancestors") {
     for
       root <- IO.blocking(os.temp.dir(prefix = "protected-engine-files-"))
@@ -37,18 +76,31 @@ class ProtectedExecutionFilesSpec extends CatsEffectSuite:
         assert(guard.checkWrite((workspace / "result.txt").toNIO).isRight)
         assert(guard.checkWrite((workspace / "new.txt").toNIO).isRight)
 
-        os.symlink(workspace / "engine-link", engine)
-        assert(
-          guard.checkWrite((workspace / "engine-link" / "commit.json").toNIO).isLeft,
-          "symlink components resolve before the engine-root comparison"
-        )
+        val engineLink = workspace / "engine-link"
+        // 非管理员 Windows 无 createSymbolicLink 特权 ⇒ directory link 落 junction
+        // （与符号链同解析语义；ProtectedExecutionFiles 的 toRealPath 同样解析 junction）。
+        nebflow.testsupport.WinLinks.linkDirOrJunction(engineLink.toNIO, engine.toNIO)
+        try
+          assert(
+            guard.checkWrite((engineLink / "commit.json").toNIO).isLeft,
+            "symlink components resolve before the engine-root comparison"
+          )
+        finally Files.deleteIfExists(engineLink.toNIO)
 
         os.write(workspace / "plain.txt", "plain")
         Files.createLink((workspace / "plain-link.txt").toNIO, (workspace / "plain.txt").toNIO)
-        assert(
-          guard.checkWrite((workspace / "plain-link.txt").toNIO).isLeft,
-          "a multiply linked file is rejected conservatively"
-        )
+        if unixNlinkSupported then
+          assert(
+            guard.checkWrite((workspace / "plain-link.txt").toNIO).isLeft,
+            "a multiply linked file is rejected conservatively"
+          )
+        else
+          // Windows: 无 unix 属性视图 ⇒ 硬链接计数显式降级为「放行并记录一次」
+          // （见 ProtectedExecutionFiles 类注释），根前缀/别名主闸仍生效。
+          assert(
+            guard.checkWrite((workspace / "plain-link.txt").toNIO).isRight,
+            "hard-link count unavailable on this filesystem ⇒ degraded to allow"
+          )
 
         val context =
           ToolContext(projectRoot = workspace.toString, protectedExecutionRoots = List(engine.toNIO, tasks.toNIO))

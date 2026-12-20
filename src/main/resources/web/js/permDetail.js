@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // permDetail.js — 审批卡的**唯一**事实渲染点（危险类型 / 完整调用信息 / 作用域）。
 //
 // 报障（作者 2026-11-19 17:30 实拍）：控制台的 delegate 审批卡只有
@@ -65,6 +66,7 @@ function formatDiffInner(html) {
 
 /**
  * `.perm-cmd` 折叠/展开开关（折叠纪律单点：① 调用正文与 ①′ 真实 diff 正文共用）。
+ * 裁决卡可答批（2026-12-14）：导出给裁决卡详情折叠复用（同一实现，禁第二份折叠逻辑）。
  * 行数上限只在 CSS（`--perm-cmd-lines`），JS 只翻类名与开关文案 —— 折叠/展开不写
  * 第二份尺寸。
  * @param {HTMLElement} host 开关挂载点（与正文同容器，紧随正文之后）
@@ -74,7 +76,7 @@ function formatDiffInner(html) {
  * @param {(key: string, params?: Record<string, string|number>) => string} t
  * @returns {HTMLButtonElement}
  */
-function mountCmdFold(host, pre, lines, t) {
+export function mountCmdFold(host, pre, lines, t) {
   const toggle = document.createElement('button');
   toggle.type = 'button';
   toggle.className = 'perm-cmd-toggle';
@@ -413,9 +415,8 @@ export function renderPermDetail(host, detail, t, opts = {}) {
     mountCmdFold(/** @type {HTMLElement} */ (/** @type {any} */ (frag)), pre, bodyText.split('\n').length, t);
   }
 
-  // ①′ 写类门控行（cu-write-card 批 · 样张第二事实行）：「写类门控 · 逐条确认」
-  //    （引擎 reason.label；缺省回落 i18n）+「本会话第 N 次 / 熔断上限 L 次」
-  //    （引擎 cardExtra.write 计数；缺席时只给标签——不猜数）。
+  // ①′ 写类门控行（cu-write-card 批 · 样张第二事实行；cu-align-1 2026-12-14 起仅
+  //    「写类门控 · 逐条确认」标签——第 N 次/熔断上限计数随熔断退役，不再渲染）。
   //    横幅上给的是**动词名**（levelLabel，见 chat.js 写类分支），规则标签不被横幅
   //    承载 ⇒ 这一行不复用 labelShown 跳过逻辑，恒渲染（写类卡的事实互斥分工）。
   if (write) {
@@ -426,13 +427,6 @@ export function renderPermDetail(host, detail, t, opts = {}) {
     gl.textContent = (reason && typeof reason.label === 'string' && reason.label)
       || t('perm.detail.write.gateLabel');
     gate.appendChild(gl);
-    const n = write.sessionCount;
-    const limit = write.breakerLimit;
-    if (Number.isFinite(Number(n)) && Number.isFinite(Number(limit))) {
-      const gc = document.createElement('span');
-      gc.textContent = t('perm.detail.write.count', { n: String(n), limit: String(limit) });
-      gate.appendChild(gc);
-    }
     frag.appendChild(gate);
   }
 
@@ -456,8 +450,9 @@ export function renderPermDetail(host, detail, t, opts = {}) {
 
   // ③ 作用域（细节小字，置于理由行之下）：**一行**轻量键值（设备 / 工作目录 / 目标路径），不装边框盒子。
   //    目标路径**只在这里**出现一次（正文块不再重复印）。
-  //    写类卡换写类 scope 面（样张第三事实行）：scope single-action · {sec}s 未决自动拒绝
-  //    · 宿主名单命中永不弹卡直接拒绝 —— 设备/目录/路径键对写类动词无意义（目标是窗口）。
+  //    写类卡换写类 scope 面：scope single-action · 宿主名单命中永不弹卡直接拒绝
+  //    —— 设备/目录/路径键对写类动词无意义（目标是窗口）。
+  //    （cu-align-1：{sec}s 未决自动拒绝一句随专属卡超时退役，不再渲染。）
   if (write) {
     const row = document.createElement('div');
     row.className = 'perm-scope';
@@ -477,8 +472,6 @@ export function renderPermDetail(host, detail, t, opts = {}) {
       return item;
     };
     row.appendChild(mkItem('scope', String(write.scope || 'single-action'), true));
-    const sec = Number(write.timeoutSec) || 300;
-    row.appendChild(mkItem('', '· ' + t('perm.detail.write.timeoutNote', { sec: String(sec) }), false));
     row.appendChild(mkItem('', '· ' + t('perm.detail.write.hostNote'), false));
     frag.appendChild(row);
   } else if (scope) {

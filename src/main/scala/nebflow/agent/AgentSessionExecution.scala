@@ -11,7 +11,7 @@ import nebflow.agent.PromptSections.*
 import nebflow.core.*
 import nebflow.core.compact.*
 import nebflow.core.hooks.*
-import nebflow.core.project.{NodeRoles, ProjectRuntimeRegistry, ProjectStore}
+import nebflow.core.project.{ProjectRuntimeRegistry, ProjectStore}
 import nebflow.core.tools.*
 import nebflow.llm.kernel.KernelCallSites
 import nebflow.llm.{Fallback, TurnBudgetExceeded}
@@ -110,19 +110,38 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       // found by the former SaveTurnGuardSpec P0-2). Re-checking is fine a minute later.
       val cooldownOk =
         System.currentTimeMillis() - state.lastCompactionFailureAt > EmergencyHardGuardCooldownMs
+      // Explicit hard-guard exit (2026-12-17 fix batch): an emergency clean that
+      // reported it CANNOT reduce the history below the hard limit stores its
+      // post-clean estimate; while the estimate has not grown past that value the
+      // guard stays suppressed instead of re-entering the same clean loop.
+      val hardGuardSuppressed =
+        estimatedNow > hardLimit && state.compaction.hardGuardExhaustedAt(estimatedNow)
       if (reported.exists(_ > hardLimit) || estimatedNow > hardLimit) && cooldownOk then
-        IO.pure(
-          runEmergencyCompact(
+        if hardGuardSuppressed then
+          logAgentEvent(
             agentDef,
-            resources,
             depth,
-            parentRef,
-            state,
-            replyTo,
-            processing,
-            s"P0-2 hard-guard: estimated=$estimatedNow reported=${reported.getOrElse(0)} hardLimit=$hardLimit messages=${state.messages.size}"
+            state.sessionId,
+            state.sessionName,
+            "emergency-compact-guard-suppressed",
+            s"P0-2 hard-guard suppressed: estimated=$estimatedNow reported=${reported.getOrElse(0)} " +
+              s"hardLimit=$hardLimit exhaustedEstimate=${state.compaction.hardGuardExhaustedEstimate.getOrElse(-1)} " +
+              s"messages=${state.messages.size} — an emergency clean already reported it cannot reduce below the hard limit"
           )
-        )
+          IO.pure(None)
+        else
+          IO.pure(
+            runEmergencyCompact(
+              agentDef,
+              resources,
+              depth,
+              parentRef,
+              state,
+              replyTo,
+              processing,
+              s"P0-2 hard-guard: estimated=$estimatedNow reported=${reported.getOrElse(0)} hardLimit=$hardLimit messages=${state.messages.size}"
+            )
+          )
       else
         val backoffOk =
           if state.compactionFailures == 0 then true
@@ -177,15 +196,49 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // 触发阈值逐字不变。[0.9t, t] 窗口是给影子腿 fork 内重试（刀一②）与
           // 失败退避的时间余量，避免三连败后直接被 0.95 硬守卫逮住。
           val ppForkThreshold = PingpongConfig.forkPrePositionThreshold(threshold)
+          // 2026-12-18 自动压缩死循环修复批：触发估算与上线面一致——按 request-facing
+          // 投影（request-side slim：新 5 条可重跑工具结果之外的旧结果会先被裁剪/占位）
+          // 计价；raw 与投影的差、provider 报告的 usage 一并写进触发观测行（差异留日志）。
+          val estimatedRaw = TokenEstimator.estimate(state.messages)
+          val estimatedRequest = CompactUtils.estimateRequestTokens(state.messages)
           def crossing(t: Int): Option[String] = inputTokensOpt match
             case Some(inputTokens) if inputTokens > 0 && inputTokens > t =>
               Some(s"inputTokens=$inputTokens threshold=$t")
             case _ =>
-              val estimated = TokenEstimator.estimate(state.messages)
-              if estimated > t then Some(s"estimated=$estimated threshold=$t (provider did not report inputTokens)")
+              if estimatedRequest > t then
+                Some(
+                  s"estimated=$estimatedRequest threshold=$t rawEstimate=$estimatedRaw " +
+                    s"requestTrimmed=${math.max(0, estimatedRaw - estimatedRequest)} " +
+                    s"reportedUsage=${inputTokensOpt.filter(_ > 0).getOrElse(0)} " +
+                    "(provider did not report inputTokens; estimate on request-facing projection)"
+                )
               else None
-          val legacyCrossing = crossing(threshold)
-          val ppForkCrossing = crossing(ppForkThreshold)
+          val legacyCrossing0 = crossing(threshold)
+          val ppForkCrossing0 = crossing(ppForkThreshold)
+          // 无进展循环硬闸（2026-12-18 自动压缩死循环修复批）：上一拍压缩/换入完成后
+          // 估算仍越阈（已记 lastIneffectiveCompaction），此后估算没有实质下降（<10%）⇒
+          // 不再自动触发同一份待处理输入上的空转压缩；回合继续，交给既有 ContextOverflow
+          // 阶梯兜底（该阶梯有自己的轮次上限与明确报错）。估算实质下降 ≥10% 后自动恢复。
+          val anyCrossing = legacyCrossing0.isDefined || ppForkCrossing0.isDefined
+          val ineffectiveRepeat = anyCrossing && state.compaction.lastIneffectiveCompaction.exists(sig =>
+            !CompactUtils.compactionMadeMaterialProgress(sig.estimatedTokens, estimatedRequest)
+          )
+          val (legacyCrossing, ppForkCrossing) =
+            if ineffectiveRepeat then
+              logAgentEvent(
+                agentDef,
+                depth,
+                state.sessionId,
+                state.sessionName,
+                "auto-compact-skipped",
+                s"reason=no-progress-loop messages=${state.messages.size} estimated=$estimatedRequest " +
+                  s"rawEstimate=$estimatedRaw threshold=$threshold " +
+                  s"lastIneffectiveEstimate=${state.compaction.lastIneffectiveCompaction.map(_.estimatedTokens).getOrElse(-1)} " +
+                  s"lastIneffectiveMessages=${state.compaction.lastIneffectiveCompaction.map(_.messageCount).getOrElse(-1)} " +
+                  "— continuing turn (context-overflow ladder remains)"
+              )
+              (None, None)
+            else (legacyCrossing0, ppForkCrossing0)
           // ── 乒乓门（主会话无感上下文压缩一期，2026-10-09 spec §G1/§A3/§A4）──
           // 全部行为差异收在本门之后（spec §G1 零改动论证）。门状态在本判定点
           // 单次热读（刀一④上提，见函数头注）：
@@ -333,7 +386,26 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   )(using ctx: ActorContext[AgentCommand]): Option[IO[Behavior[AgentCommand]]] =
     val config = CompactConfig()
     logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "emergency-compact-trigger", reason)
-    val (cleaned, desc) = CompactUtils.emergencyClean(state.messages, config.emergencyKeepMessages)
+    val hardLimit = (state.contextWindow.toDouble * 0.95).toInt
+    val report = CompactUtils.emergencyCleanToBudget(
+      state.messages,
+      targetTokens = hardLimit,
+      keepAtEnd = config.emergencyKeepMessages
+    )
+    val cleaned = report.messages
+    val desc = report.desc
+    // #5110：hard guard 是破坏性清历史；挂在场的乒乓 S/影子基于旧历史与旧
+    // forkMsgCount，换入会在清后列表上错位/必败 ⇒ 同拍作废全部乒乓位并清旁车，
+    // 后续判定点按新上下文自然重 fork（非乒乓会话此二字段本就空 = 零改动）。
+    val hadPingpong =
+      state.pingpong.sReadyPending.isDefined || state.pingpong.shadowPending.isDefined || state.pingpong.forkQueued
+    // #5110 + 2026-12-17 fix batch: a zero-reduction clean (message count
+    // unchanged, e.g. 26→26 — only content rewritten) must NEVER emit a
+    // 「上下文已压缩」 completion card; that false card is what the author saw as
+    // repeated Pop / re-asked questions. The card requires an actual message
+    // count reduction.
+    val changed = cleaned != state.messages
+    val countReduced = cleaned.size < state.messages.size
     val emergencyState = state
       .withMessages(cleaned)
       .withCompactionFailures(0)
@@ -341,58 +413,88 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       // Timestamp doubles as the P0-2 hard-guard cooldown anchor (compaction
       // failures are reset to 0 above, so the backoff reader is unaffected).
       .withLastCompactionFailureAt(System.currentTimeMillis())
+      // Hard-guard exit: unsatisfiable clean stores its post-clean estimate so
+      // the next dispatch on the same estimate is suppressed; a successful clean
+      // clears the suppression.
+      .withHardGuardExhaustedEstimate(if report.belowTarget then None else Some(report.estimateAfter))
+      // 2026-12-18 死循环修复批：emergencyClean 已实际改写历史（抹平无进展签名）。
+      .withIneffectiveCompaction(None)
+      .withPingpongCleared
     Some(for
-      _ <- ctx.forkTurn(
-        emitStreamIO(
-          state.wsSend,
-          // 刀二（2026-10-28 彻底零痕迹批）：emergency=true —— 0.95 硬守卫真清
-          // 上下文（数据有损）是唯一保留的可见例外（安全阀），前端据 flag 渲卡。
-          AgentStreamEvent.CompactComplete(state.messages.size, cleaned.size, emergency = true),
-          isSubagent = depth > 0,
-          state.sessionId
-        ).handleErrorWith(_ => IO.unit)
-      )
-      _ <- state.sessionId.fold(IO.unit)(sid =>
-        ctx.forkTurn(
-          resources.historyArchiver
-            .archiveCompaction(
-              sessionId = sid,
-              sessionName = state.sessionName,
-              agentName = agentDef.name,
-              before = state.messages,
-              after = cleaned,
-              mode = "emergency",
-              extra = Map("description" -> desc, "reason" -> reason)
-            )
-            .void
-            .handleErrorWith(_ => IO.unit)
+      _ <- if hadPingpong then state.sessionId.fold(IO.unit)(sid => PingpongStateFile.clear(sid)) else IO.unit
+      // #5110：pingpong 模式会话的完成帧带 mode=pingpong —— 前端 live 腿与 ui.json
+      // 重放腿据此抑制「上下文已压缩」卡（无感压缩零痕迹）；普通会话 mode=None
+      // 载荷逐字不变，0.95 安全阀 emergency 卡照旧。
+      ppMode <- AgentPingpong.compactCompleteMode(agentDef, depth)
+      _ <- IO(
+        logAgentEvent(
+          agentDef,
+          depth,
+          state.sessionId,
+          state.sessionName,
+          if countReduced then "emergency-compact-effective" else "emergency-compact-noop",
+          s"before=${state.messages.size} after=${cleaned.size} estBefore=${report.estimateBefore} " +
+            s"estAfter=${report.estimateAfter} hardLimit=$hardLimit target=${report.targetTokens} " +
+            s"belowTarget=${report.belowTarget} desc=$desc"
         )
       )
+      _ <- IO(
+        if !report.belowTarget then
+          logAgentEvent(
+            agentDef,
+            depth,
+            state.sessionId,
+            state.sessionName,
+            "emergency-compact-unsatisfiable",
+            s"estAfter=${report.estimateAfter} > hardLimit=$hardLimit after ${state.messages.size}->${cleaned.size} messages — " +
+              s"cannot reduce below the hard limit; hard-guard re-fire suppressed while estimate <= ${report.estimateAfter}"
+          )
+        else ()
+      )
+      _ <-
+        if countReduced then
+          ctx.forkTurn(
+            emitStreamIO(
+              state.wsSend,
+              // 刀二（2026-10-28 彻底零痕迹批）：emergency=true —— 0.95 硬守卫真清
+              // 上下文（数据有损）是唯一保留的可见例外（安全阀），前端据 flag 渲卡。
+              AgentStreamEvent.CompactComplete(state.messages.size, cleaned.size, emergency = true, mode = ppMode),
+              isSubagent = depth > 0,
+              state.sessionId
+            ).handleErrorWith(_ => IO.unit)
+          )
+        else IO.unit
+      _ <-
+        if changed then
+          state.sessionId.fold(IO.unit)(sid =>
+            ctx.forkTurn(
+              resources.historyArchiver
+                .archiveCompaction(
+                  sessionId = sid,
+                  sessionName = state.sessionName,
+                  agentName = agentDef.name,
+                  before = state.messages,
+                  after = cleaned,
+                  mode = "emergency",
+                  extra = Map("description" -> desc, "reason" -> reason)
+                )
+                .void
+                .handleErrorWith(_ => IO.unit)
+            )
+          )
+        else IO.unit
       result <- pipeLlmCall(agentDef, resources, depth, parentRef, emergencyState, replyTo, processing)
     yield result)
 
   end runEmergencyCompact
 
   /**
-   * B5: whether this depth-1 agent is a team lead — a registered Manager
-   * session, or name-based lead of any defined team (covers fork/temporary
-   * sessions, same fallback as the retired MailTool root-access gate).
-   * Non-lead depth-1 agents compact with the Worker profile instead of Manager.
-   *
-   * 团队功能删除批（team-feature-deletion-20261104）阶段 3：两条判据（团队会话
-   * 登记表的 managerMap / `EntityLoader.listTeams` 的 lead 名匹配）随团队面一并
-   * 退役 ⇒ **恒 false**（团队 Manager 概念不存在，depth-1 一律走 Worker 档）。
-   */
-  protected def isTeamLeadForCompaction(agentDef: AgentDef, sessionId: Option[String]): IO[Boolean] =
-    IO.pure(false)
-
-  /**
    * Team Manager task tool gating (2026-08-25): is this session the lead
    * (Manager) of its team? Strict registry lookup only — the team session
    * registry's managerMap was populated at mount by the tree actor
-   * (agentName == teamDef.lead). NO nameIsLead fallback (unlike
-   * isTeamLeadForCompaction): a team MEMBER whose agent name happens to match
-   * some other team's lead must not receive the owner toolset (U2).
+   * (agentName == teamDef.lead). NO nameIsLead fallback: a team MEMBER whose
+   * agent name happens to match some other team's lead must not receive the
+   * owner toolset (U2).
    *
    * 团队功能删除批阶段 3：团队 Manager 概念随团队面退役 ⇒ **恒 false**
    * （owner 工具集不再有团队维度；U2 的「成员不得拿 owner 工具集」由「无人拿到」
@@ -411,41 +513,47 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     processing: ProcessingFn,
     mode: String,
     resumeAfterCompact: Boolean = true,
-    postCompactInstruction: Option[String] = None
+    postCompactInstruction: Option[String] = None,
+    overflowTriggered: Boolean = false
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    val profile = CompactionProfile.fromDepth(depth)
+    val memoryExtractor =
+      if profile == CompactionProfile.Root then
+        Some { (msgs: List[Message], sid: Option[String]) =>
+          val turn = nebflow.llm.memory.SmallLlmMemoryExtractor.fromRegistry(
+            resources.providerRegistry,
+            sid,
+            Some(agentDef.name)
+          )
+          nebflow.llm.memory.SmallLlmMemoryExtractor.extract(PathUtil.dataRoot, msgs, sid, turn)
+        }
+      else None
+    val hook = PreCompactionHooks.forProfile(profile, memoryExtractor)
+
+    // ── 1. Role-based pre-compaction extraction (fire-and-forget, non-blocking) ──
+    val preHookIO = hook
+      .run(state.messages, agentDef.name, state.sessionId, None)
+      .handleErrorWith(e =>
+        // 2026-09-10 死日志修复：去掉外层 IO(...)（内层 IO 永不执行）。
+        lifecycleLog.warn(s"Pre-compaction hook failed for ${agentDef.name}: ${e.getMessage}").void
+      )
+
+    // ── 2. Single-stage compaction ──
+    //    Memory maintenance is OUT of the compaction round (2026-08-31
+    //    redesign): compaction only compresses. Every agent goes straight
+    //    to the Compact turn (tools disabled, text-only summary).
+    val jobId = s"compact-${java.util.UUID.randomUUID().toString.take(8)}"
+    val reminder = CompactService.buildCompactReminder(depth, state.sessionId)
+    val pending = CompactionJob(
+      jobId,
+      mode,
+      None,
+      replyTo,
+      resumeAfterCompact,
+      postCompactInstruction,
+      overflowTriggered = overflowTriggered
+    )
     for
-      // B5: depth 1 must distinguish lead (Manager profile) from members
-      // (Worker profile). Depths 0 / 2+ don't need the lookup.
-      isLead <- if depth == 1 then isTeamLeadForCompaction(agentDef, state.sessionId) else IO.pure(false)
-      profile = CompactionProfile.fromDepth(depth, isLead)
-      memoryExtractor =
-        if profile == CompactionProfile.Root then
-          Some { (msgs: List[Message], sid: Option[String]) =>
-            val turn = nebflow.llm.memory.SmallLlmMemoryExtractor.fromRegistry(
-              resources.providerRegistry,
-              sid,
-              Some(agentDef.name)
-            )
-            nebflow.llm.memory.SmallLlmMemoryExtractor.extract(PathUtil.dataRoot, msgs, sid, turn)
-          }
-        else None
-      hook = PreCompactionHooks.forProfile(profile, memoryExtractor)
-
-      // ── 1. Role-based pre-compaction extraction (fire-and-forget, non-blocking) ──
-      preHookIO = hook
-        .run(state.messages, agentDef.name, state.sessionId, None)
-        .handleErrorWith(e =>
-          // 2026-09-10 死日志修复：去掉外层 IO(...)（内层 IO 永不执行）。
-          lifecycleLog.warn(s"Pre-compaction hook failed for ${agentDef.name}: ${e.getMessage}").void
-        )
-
-      // ── 2. Single-stage compaction ──
-      //    Memory maintenance is OUT of the compaction round (2026-08-31
-      //    redesign): compaction only compresses. Every agent goes straight
-      //    to the Compact turn (tools disabled, text-only summary).
-      jobId = s"compact-${java.util.UUID.randomUUID().toString.take(8)}"
-      reminder = CompactService.buildCompactReminder(depth, isLead, state.sessionId)
-      pending = CompactionJob(jobId, mode, None, replyTo, resumeAfterCompact, postCompactInstruction)
       // #38 Layer B (2026-09-01): compact 轮输入先剔除超大 ToolResult（落盘
       // 已有或在此补盘）——压缩轮只需全文概貌 + 路径引用，不需要大结果本体。
       // 此前 compact turn 跳过 FastMicroCompact/TTL 携带全量历史，历史超
@@ -453,10 +561,27 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       // 本层只改喂给压缩轮的输入；产物形态原为「summary 替换历史」，2026-09-07
       // 尾部保真批起改为「summary + 尾部 N 轮原样保留」（见 FullCompact.preservedTail
       // 与 CompactConfig.preservedRounds）。
-      compactionInput <- CompactUtils.prepareCompactionInput(
+      compactionInput0 <- CompactUtils.prepareCompactionInput(
         state.messages,
         state.sessionId.getOrElse("default")
       )
+      // 2026-12-17 fix batch: full-scan pairing invariant on the L0 compact-turn
+      // input too (pre-existing orphans in a revived/frozen history would 400 a
+      // strict provider on `tool_call_id not found`).
+      compactionPair = CompactUtils.repairToolPairsWithReport(compactionInput0)
+      _ <- IO(
+        if compactionPair.repairs.nonEmpty then
+          logAgentEvent(
+            agentDef,
+            depth,
+            state.sessionId,
+            state.sessionName,
+            "compaction-tool-pair-repair",
+            s"stage=L0 repairs=${compactionPair.repairs.size}: ${compactionPair.repairs.take(8).mkString("; ")}"
+          )
+        else ()
+      )
+      compactionInput = compactionPair.messages
       firstState = state
         .withPendingCompaction(Some(pending))
         // P0-1：摘要相位 thinking-only 的重试计数按**作业**归零（每次压缩从 0 计）。
@@ -590,7 +715,49 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     if added.isEmpty && removed.isEmpty then newInfo
     else (added.map("+" + _) ++ removed.map("-" + _)).mkString("\n")
 
+  /**
+   * 派发前乒乓换入（#5110 修复）：S 就绪（sReadyPending）时优先换入，再进
+   * maybeAutoCompact。原因（事故 bot-sess-bot-06ab32b5 10:20:55 s-ready →
+   * 10:24:12 P0-2 硬守卫抢先）：长工具循环里没有 finishTurn/idle 边界，既有实现
+   * 只能在轮边界换入 → S 一直滞留，历史继续膨胀并越过 0.95 硬守卫，硬守卫先
+   * 触发 emergencyClean（有损）并发出 emergency 完成卡。现在每个 LLM 派发入口
+   * 在压缩判定之前先执行三步原子换入（S+Δ 缩回小上下文），硬守卫不再抢先；
+   * 非乒乓会话 sReadyPending 恒 None ⇒ 零行为漂移。
+   */
   protected def pipeLlmCall(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    replyTo: Option[ActorRef[AgentEvent]],
+    processing: ProcessingFn
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    val preSwap =
+      val protectedSession = state.sessionId.exists(resources.protectedExecutions.contains)
+      if !protectedSession && state.pendingCompaction.isEmpty && state.askMode.isEmpty then
+        state.pingpong.sReadyPending.flatMap(ready => state.sessionId.map(sid => (ready, sid)))
+      else None
+    preSwap match
+      case Some((ready, sid)) =>
+        IO(
+          logAgentEvent(
+            agentDef,
+            depth,
+            state.sessionId,
+            state.sessionName,
+            "pp-pre-dispatch-swap",
+            s"shadow=${ready.shadowId} forkSeq=${ready.forkMsgCount} size=${state.messages.size} — swap-in before dispatch"
+          )
+        ) *>
+          AgentPingpong.executeSwap(agentDef, resources, depth, state, sid, ready).flatMap { outcome =>
+            // executeSwap 所有分支（成功/§E-6 非法/持久化失败）都清 sReadyPending ⇒ 递归必终止。
+            pipeLlmCall(agentDef, resources, depth, parentRef, outcome.state, replyTo, processing)
+          }
+      case None =>
+        pipeLlmCallDirect(agentDef, resources, depth, parentRef, state, replyTo, processing)
+
+  private def pipeLlmCallDirect(
     agentDef: AgentDef,
     resources: SharedResources,
     depth: Int,
@@ -626,7 +793,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           new IllegalStateException("protected-runner-unavailable")
         ) *> IO.raiseWhen(
           state.pendingCompaction.nonEmpty || state.askMode.nonEmpty ||
-            state.session.sessionDevice.nonEmpty || state.isDispatcher || state.isFlowNode
+            state.session.sessionDevice.nonEmpty || state.isDispatcher
         )(
           new IllegalStateException("unsupported-execution-boundary")
         )
@@ -714,16 +881,18 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   resources.sessionStore
                 )
             isTempSession <- BotIdentityResolver.isTempSession(stateForLlm.sessionId, resources.sessionStore)
+            // bound-temp-session standard §2: bound object of this session (temp sessions only).
+            sessionMetaOpt <- stateForLlm.sessionId match
+              case Some(sid) =>
+                resources.sessionStore.getSessionMeta(sid).handleError(_ => None)
+              case None => IO.pure(None: Option[nebflow.shared.SessionMeta])
+            boundTargetOpt = sessionMetaOpt.flatMap(_.boundTarget).filter(_ => isTempSession)
             tools =
               if isCompactTurn then Some(Nil)
               else
                 buildToolList(
                   agentDef,
                   depth,
-                  runState.isFlowNode,
-                  projectBoardSession = runState.isDispatcher || runState.flowNodeId.isDefined,
-                  flowNodeSession = runState.flowNodeId.isDefined,
-                  flowNodeRole = runState.session.flowNodeRole,
                   isDispatcher = runState.isDispatcher,
                   delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(runState.sessionId),
                   askSession = nebflow.core.ask.AskSessions.isAskSession(runState.sessionId),
@@ -731,14 +900,36 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   tempSession = isTempSession,
                   delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(runState.sessionId),
                   dynCfg = dynCfg,
-                  sessionId = runState.sessionId
+                  sessionId = runState.sessionId,
+                  boundTarget = boundTargetOpt,
+                  botSession = botRecordOpt.isDefined
                 )
+            // 思考解析链的角色面（thinking-mode-gap 阶段 2 批，2026-12-14）：
+            // Bot 面 = Bot 主会话的 mainThinking；子智能体（depth>0）= owner bot 的
+            // subagentThinking（与模型面 resolveEffectiveAgentModel 的 botRecord/
+            // ownerBot 分工同形）。槽位面 = subagent / bot-default 槽 sidecar
+            // 热读（temp 与其他智能体共用 bot-default 智能体槽）。None = 跟随下层。
+            thinkingFaces <- IO {
+              val botFace = botRecordOpt
+                .filter(_ => depth == 0)
+                .flatMap(_.mainThinking)
+                .orElse(ownerBotRecordOpt.flatMap(_.subagentThinking))
+              // temp 会话与其他智能体共用智能体槽 bot-default（2026-12-17 裁定 6）
+              val slot =
+                if depth > 0 then nebflow.core.ModelRoles.SubagentWire
+                else nebflow.core.ModelRoles.BotDefaultWire
+              val slotFace = nebflow.core.SchemePolicy.ownThinkingOf(slot)
+              (botFace, slotFace)
+            }
+            (botFaceThinking, slotFaceThinking) = thinkingFaces
             turnCtx <- ContextRefresher.refreshTurn(
               stateForLlm,
               resources,
               agentDef,
               botId = botRecordOpt.map(_.id),
-              isTempSession = isTempSession
+              isTempSession = isTempSession,
+              botThinking = botFaceThinking,
+              slotThinking = slotFaceThinking
             )
             freshDef = turnCtx.agentDef
             voiceMuted <- resources.voiceMutedRef.get
@@ -804,19 +995,17 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             baseAllowedTools = buildAllowedToolSet(
               freshDef,
               depth,
-              isFlowNode = stateForLlm.isFlowNode,
               isTeamLead = isTeamLead,
-              userFacingNode = stateForLlm.userFacingNode,
               guardrailsOn = guardrailsOn,
-              projectBoardSession = stateForLlm.isDispatcher || stateForLlm.flowNodeId.isDefined,
-              flowNodeSession = stateForLlm.flowNodeId.isDefined,
               isDispatcher = stateForLlm.isDispatcher,
               delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(stateForLlm.sessionId),
               askSession = nebflow.core.ask.AskSessions.isAskSession(stateForLlm.sessionId),
               askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(stateForLlm.sessionId),
               tempSession = isTempSession,
               delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(stateForLlm.sessionId),
-              sessionId = stateForLlm.sessionId
+              sessionId = stateForLlm.sessionId,
+              boundTarget = boundTargetOpt,
+              botSession = botRecordOpt.isDefined
             )
             allowedTools = botRecordOpt match
               case Some(bot) =>
@@ -831,7 +1020,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             _ = if mcpInjected.nonEmpty then
               val servers = mcpInjected.map(_.split("__").apply(1)).toList.sorted
               NebflowLogger
-                .forName("nebflow.agent.mcp")
+                .forName("stand.agent.mcp")
                 .info(
                   s"injecting ${mcpInjected.size} MCP tools from servers: ${servers.mkString(", ")} " +
                     s"(agent=${freshDef.name}, session=${stateForLlm.sessionId.getOrElse("-")})"
@@ -857,13 +1046,18 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               )
             }
             isRealUserTurn = isUserTurn && lastMsgOpt.exists(_.source.isEmpty)
-            isRootAgent = !isTempSession && (botRecordOpt.isDefined || freshDef.name == RootAgentIdentity.Name)
+            // Message-card reminder audience: user-facing chat sessions only (main/bot,
+            // temp, ask, standalone root). Delegates / subagents / flow nodes / other
+            // background sessions never receive the card mapping reminder (#5138).
+            isUserFacingChat = depth == 0 &&
+              !nebflow.shared.SessionScope.isBackgroundAgentSession(stateForLlm.sessionId.getOrElse(""))
+            isMainBot = !isTempSession && (botRecordOpt.isDefined || freshDef.name == MainBotIdentity.Name)
             // Mounted-project list (progressive disclosure 2026-09-07): Nebula / Bot
             // unified — only projects bound to this Bot (M:N `bot.projectIds`) are
             // injected into `# Mounted Projects`.
             devInfoMap <- rosterDeviceInfo
             mountedProjectsText <-
-              if isRootAgent || isTempSession then
+              if isMainBot then
                 (ProjectRuntimeRegistry.all, nebflow.core.BotStore.default.list.handleError(_ => Nil)).parTupled
                   .flatMap { case (rts, bots) =>
                     val (taggedRts, danglingRefs) = botRecordOpt match
@@ -877,7 +1071,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                     val warnDanglingIO =
                       if danglingRefs.nonEmpty then
                         NebflowLogger
-                          .forName("nebflow.agent.bot")
+                          .forName("stand.agent.bot")
                           .warn(
                             s"bot_project_binding_dangling botId=${botRecordOpt.map(_.id).getOrElse("-")} " +
                               s"botName=${botRecordOpt.map(_.name).getOrElse("-")} " +
@@ -886,15 +1080,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                           )
                       else IO.unit
                     val nameOf: String => Option[String] = id => devInfoMap.get(id).map(_._1)
-                    val defaultBotRef =
-                      if isTempSession then
-                        bots
-                          .find(_.isDefault)
-                          .map(b => (b.id, if b.name.trim.nonEmpty then b.name.trim else b.id))
-                      else None
                     val rendered = MountedProjectList.renderLinesWithLocation(taggedRts.map { case (rt, isReadOnly) =>
                       val responsible =
-                        if isTempSession || botRecordOpt.isEmpty || isReadOnly then
+                        if botRecordOpt.isEmpty || isReadOnly then
                           bots
                             .filter(b => BotIdentityResolver.botMatchesProject(b, rt.project))
                             .map(b => (b.id, if b.name.trim.nonEmpty then b.name.trim else b.id))
@@ -909,7 +1097,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         selfDeviceId = ProjectStore.currentSelfDeviceId,
                         description = rt.project.description,
                         responsibleBots = responsible,
-                        defaultBot = defaultBotRef,
+                        defaultBot = None,
                         readOnly = isReadOnly
                       )
                     })
@@ -921,7 +1109,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // 即时反映；注入时机 = systemStable 生命周期重建——「会话装配时快照
             // 一次」口径，回报已注明）。非根会话恒空 = 段不注入。
             executorsText <-
-              if isRootAgent then
+              if isMainBot then
                 IO.blocking(
                   nebflow.core.executor.ExecutorRegistry.availableLine(
                     sys.env.getOrElse("PATH", ""),
@@ -934,9 +1122,15 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // agent 无非默认身份（未起名且无自定义头像）= 段不注入、提醒不产生 =
             // 既有会话字节零变化。
             identitySelfText <-
-              botRecordOpt match
-                case Some(bot) => BotIdentityResolver.buildBotIdentityWithPlugins(bot)
-                case None => nebflow.core.entity.AgentIdentityStore.readSelfSection(freshDef.name, freshDef.displayName)
+              if isTempSession then
+                // Temp sessions never inherit the root/bot identity section, even if a
+                // revival path loaded the root def (#5138).
+                nebflow.core.entity.AgentIdentityStore.readSelfSection(BotIdentityResolver.TempSessionAgentName, None)
+              else
+                botRecordOpt match
+                  case Some(bot) => BotIdentityResolver.buildBotIdentityWithPlugins(bot)
+                  case None =>
+                    nebflow.core.entity.AgentIdentityStore.readSelfSection(freshDef.name, freshDef.displayName)
             // 时间锚闸（时间感知修复批 2026-11-05）：见 `TimeAnchorInjection` 头注——
             // 起始轮一律注入，不再有 1 小时 gap；工具往返轮靠请求级 systemDynamic 锚。
             // Plugin surface live convergence (plugins-live 批 2026-09-12). The Plugin
@@ -1003,18 +1197,20 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               agentCategory = freshDef.category,
               agentName = freshDef.name,
               skillCatalog = turnCtx.skillCatalog,
-              flowCatalog = turnCtx.flowCatalog,
-              teamCatalog = turnCtx.teamCatalog,
               memoryBlock = turnCtx.memoryBlock,
               rulesMd = turnCtx.rulesMd,
               agentsMd = turnCtx.agentsMd,
               guardrailsOn = guardrailsOn,
-              isFlowNode = stateForLlm.isFlowNode,
-              userFacingNode = stateForLlm.userFacingNode,
               isTeamLead = isTeamLead,
-              isRootAgent = isRootAgent,
+              isMainBot = isMainBot,
               isTempSession = isTempSession,
+              isCanvasDocSession = nebflow.core.ask.AskSessions.isAskSession(stateForLlm.sessionId),
               isBotSession = !isTempSession && botRecordOpt.isDefined,
+              botId = botRecordOpt
+                .map(_.id)
+                .orElse(
+                  Option.when(freshDef.name == MainBotIdentity.Name)(nebflow.shared.MemoryPaths.DefaultBotId)
+                ),
               mountedProjectsText = mountedProjectsText,
               executorsText = executorsText,
               identitySelfText = identitySelfText,
@@ -1066,7 +1262,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 deviceDelta = changeDevices,
                 taskListText = taskListText,
                 language = changeLanguage,
-                isRootAgent = isRootAgent,
+                isMainBot = isMainBot,
                 mountedProjectsDelta = changeProjects,
                 pluginSurfaceChange = pluginSurfaceChange,
                 identityDelta = identityDeltaText,
@@ -1076,7 +1272,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 // pending（基线不动），下个真用户轮照常提示。
                 suppressContextReminders = isCompactTurn || isAskTurn,
                 // F-2 M1/M3：计数键 = 设备**成员集合**（与 `devInfo` 同帧的读数）。
-                deviceMemberKey = deviceMemberKey
+                deviceMemberKey = deviceMemberKey,
+                // #5168 自动任务按 Bot 隔离：待执行提醒只纳入归属本会话 Bot 的任务。
+                sessionBotId = Some(botRecordOpt.map(_.id).getOrElse(BotTaskIsolation.DefaultBotId))
               )
             // 消息身份牌宣告（msgtokens 批 2026-11-02）：真用户轮把本条消息的牌经
             // 请求级 reminder 下发（context 族——非持久化，compact/ask 轮被下方注入闸
@@ -1084,7 +1282,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // 零注入零噪声（机制关 / 旧会话无牌史）。铸牌点 = AgentIdle 直投腿 +
             // AgentProcessing 两入队腿，均先于本 pipeLlmCall。
             msgTokenReminder <-
-              if isRealUserTurn then
+              if isRealUserTurn && isUserFacingChat then
                 (stateForLlm.sessionId, lastMsgOpt.flatMap(_.content.swap.toOption)) match
                   case (Some(sid), Some(text)) => resources.msgTokens.reminderFor(sid, AgentActor.stripUserClock(text))
                   case _ => IO.pure(None)
@@ -1096,7 +1294,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   resources.sessionStore
                     .updateGitBranch(sid, turnCtx.currentBranch)
                     .handleErrorWith(e =>
-                      NebflowLogger.forName("nebflow.agent").warn(s"Failed to persist gitBranch: ${e.getMessage}")
+                      NebflowLogger.forName("stand.agent").warn(s"Failed to persist gitBranch: ${e.getMessage}")
                     )
                 )
               case None => IO.unit
@@ -1106,7 +1304,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             passiveTaskReminder <- IO.blocking {
               TaskLedgerPassiveReminder.forTurn(
                 isRealUserTurn = isRealUserTurn,
-                isRootAgent = isRootAgent,
+                isMainBot = isMainBot,
                 isCompactTurn = isCompactTurn,
                 isAskTurn = isAskTurn,
                 sessionId = stateForLlm.sessionId,
@@ -1150,6 +1348,44 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 stateForCold.withMessages(
                   SystemReminders.prunePluginSurfaceReminders(stateForCold.messages ++ pluginSurfaceMsg)
                 )
+            // bound-temp-session standard §6 (doc class, author ruling 1): short doc
+            // (≤ shortDocMaxChars) → full text on the first question; long doc →
+            // heading outline + selection snippet only (rest on demand); later turns
+            // never re-inject the whole document; a changed anchor injects a fresh
+            // selection snippet. `contextInjected`/`lastAnchorSig` live in
+            // boundTarget.params so the same session never repeats the injection.
+            boundCtxResult <-
+              (stateForLlm.sessionId, boundTargetOpt.filter(_.isDoc)) match
+                case (Some(sid), Some(bt)) =>
+                  IO.blocking(nebflow.core.docedit.BoundDocContext.readDocText(bt.ref)).flatMap { text =>
+                    val injected = bt.params.get("contextInjected").flatMap(_.asBoolean).getOrElse(false)
+                    val prevSig = bt.params.get("lastAnchorSig").flatMap(_.asString)
+                    nebflow.core.docedit.BoundDocContext.planInjection(bt, text, injected, prevSig) match
+                      case None => IO.pure((stateWithReminder, Some(bt)))
+                      case Some(inj) =>
+                        val updated = bt.withParams(inj.paramsUpdate)
+                        resources.sessionStore.updateSessionBoundTarget(sid, Some(updated)).handleError(_ => None) *>
+                          state
+                            .wsSend(
+                              Json.obj(
+                                "type" -> "boundTargetUpdated".asJson,
+                                "sessionId" -> sid.asJson,
+                                "boundTarget" -> updated.asJson
+                              )
+                            )
+                            .handleError(_ => ()) *>
+                          IO.pure(
+                            (
+                              stateWithReminder.withMessages(
+                                nebflow.core.docedit.BoundDocContext
+                                  .appendToLastUserMessage(stateWithReminder.messages, inj.block)
+                              ),
+                              Some(updated)
+                            )
+                          )
+                  }
+                case _ => IO.pure((stateWithReminder, boundTargetOpt))
+            stateWithBound = boundCtxResult._1
             // Cache v2: persist the rebuilt systemStable + snapshot in state at
             // lifecycle nodes (next turns reuse it). Non-lifecycle turns keep the
             // existing cache untouched — except the per-axis baselines that advance
@@ -1178,11 +1414,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             identityDeltaInjected =
               contextMsg.nonEmpty && contextReminders.exists(_.category == "identity")
             stateWithCache =
-              if isLifecycleRebuild then stateWithReminder.withSystemStableCache(systemStable, currentSnapshot)
+              if isLifecycleRebuild then stateWithBound.withSystemStableCache(systemStable, currentSnapshot)
               else
                 val withPluginBaseline =
-                  if pluginSurfaceMsg.nonEmpty then stateWithReminder.withPluginSurfaceBaseline(pluginSurfaceText)
-                  else stateWithReminder
+                  if pluginSurfaceMsg.nonEmpty then stateWithBound.withPluginSurfaceBaseline(pluginSurfaceText)
+                  else stateWithBound
                 // 三轴同一轮可各自推进（devices / identity 各自的播报判据独立，
                 // 链式 copy 而非 else-if——「双变更同一轮」不漏轴）。语义与既有
                 // `withPluginSurfaceBaseline` 逐字同构（无快照 ⇒ 空转不炸）。
@@ -1199,7 +1435,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 else withDevicesBaseline
             // Maintenance check: every N delegate/flow calls
             maintenanceMsg =
-              if MaintenanceService.shouldTrigger(stateWithReminder, depth, isCompactTurn, isAskTurn) then
+              if MaintenanceService.shouldTrigger(stateWithBound, depth, isCompactTurn, isAskTurn) then
                 List(MaintenanceService.buildReminder(stateWithReminder.delegateCount))
               else Nil
             toolPlan =
@@ -1222,13 +1458,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       buildToolPlan(
                         freshDef,
                         depth,
-                        stateForLlm.isFlowNode,
                         isTeamLead,
-                        userFacingNode = stateForLlm.userFacingNode,
                         guardrailsOn = guardrailsOn,
-                        projectBoardSession = stateForLlm.isDispatcher || stateForLlm.flowNodeId.isDefined,
-                        flowNodeSession = stateForLlm.flowNodeId.isDefined,
-                        flowNodeRole = stateForLlm.session.flowNodeRole,
                         isDispatcher = stateForLlm.isDispatcher,
                         delegateSession =
                           nebflow.core.delegate.DelegateSessions.isDelegateSession(stateForLlm.sessionId),
@@ -1237,7 +1468,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         tempSession = isTempSession,
                         delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(stateForLlm.sessionId),
                         dynCfg = dynCfg,
-                        sessionId = stateForLlm.sessionId
+                        sessionId = stateForLlm.sessionId,
+                        boundTarget = boundTargetOpt,
+                        botSession = botRecordOpt.isDefined
                       )
                     )
             maxTurnsReached = freshDef.maxTurns.exists(max => turnId >= max)
@@ -1287,7 +1520,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             ttlCfg <- resources.toolResultTtlRef.get
             ttlCleanedMessages =
               if isCompactTurn || isAskTurn then None
-              else ToolResultTtl.cleanRequestMessages(stateWithReminder.messages, ttlCfg)
+              else ToolResultTtl.cleanRequestMessages(stateWithBound.messages, ttlCfg)
             _ = ttlCleanedMessages.foreach { _ =>
               logAgentEvent(
                 agentDef,
@@ -1309,7 +1542,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // （ask- 前缀身份，AskSessions 单点）逐请求 effort 强制 low——经
             // req.thinking 语义载体的 effort 键携带（toLlmJson 主面不变；非 ask
             // 会话该键恒缺席 ⇒ 行为逐字节不变），interface.resolveThinkingFor 单点
-            // 读回后走 ThinkingEffortGate 族 gate 出口（GLM Toggle 族 / Kimi K3 顶层
+            // 读回后走端点能力表（ThinkingCaps）映射出口（GLM Toggle 族 / Kimi K3 顶层
             // 族已点亮；Budget 族无 effort wire，原预算语义不受影响）。
             askThinkingJson =
               val base = nebflow.shared.ThinkingConfig.toLlmJson(workerThinking)
@@ -1359,7 +1592,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               // 适配器把它们排在持久历史断点之后上线。旧形态「H ++ R 拼进 messages」
               // 会让尾断点落在 R 上 ⇒ 缓存写到 H+R ⇒ 下一轮（H+assistant）必 miss
               // （CachePrefixAssemblySpec 判据①②的红）。
-              messages = ttlCleanedMessages.getOrElse(stateWithReminder.messages),
+              messages = ttlCleanedMessages.getOrElse(stateWithBound.messages),
               requestOnlyContext = contextMsg ++ branchMsg ++ maintenanceMsg ++ dynAdvertMsg ++ dynMountSkillsMsg,
               sessionId = stateForLlm.sessionId.getOrElse(ctx.self.path.name),
               agentId = freshDef.name,
@@ -1413,7 +1646,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               requestId = Some(llmRequestId),
               ruleContext = nebflow.llm.ModelDecision.ruleContext(
                 stateForLlm.session.ruleKind,
-                stateForLlm.isFlowNode,
                 stateForLlm.isDispatcher,
                 stateForLlm.sessionId,
                 nebflow.core.delegate.DelegateRegistry.rawModeOf(stateForLlm.sessionId)
@@ -1439,6 +1671,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               )
             else IO.unit
           for
+            // ── 等卡暂停停点（作者裁定 O-12 / design §8.2.2）──────────────────────────
+            // 本会话被 kill-gate 卡暂停时，**下一步 LLM 派发**在这里等：在飞的工具批次
+            // 与 LLM 流都已结束（本 for 是新一轮派的入口），结果已落盘；人点「继续」
+            // （或卡被清除）才放行。无 TTL、无人就一直等——不冻结、不判死、不烧 token。
+            _ <- sessionIdOpt.fold(IO.unit)(sid => nebflow.core.processor.KillGatePauses.awaitResumed(sid))
             _ <- agentStartIO
             // P0 阶段 3：LLM 调用开始——registry 状态快照置 Processing 并 touch
             // 活动戳（流 chunk 期间由 evalTap 持续刷新，见下方 sendStream 管道）。
@@ -1454,12 +1691,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             ctxTriple <- contextIo.timeout(ContextBuildTimeout).attempt
             result <- ctxTriple match
               case Right((turnCtx, request, stateWithReminder)) =>
-                val reportJournal =
-                  if depth > 0 && !isCompactTurn && !isAskTurn then
-                    sessionIdOpt.map(sid =>
-                      ChildReportJournal.open((nebflow.shared.PathUtil.dataRoot / "child-report-journal").toNIO, sid)
-                    )
-                  else None
                 // 审计 20260903 子项⑤：逐事件 SSE 编码器——每个流 chunk 到达即
                 // 实时落盘（时间戳=到达时刻），首 token 延迟/chunk 间隙才可实测。
                 // 编码器持有单请求的 block index 状态（原批量版 chunksToSseEvents
@@ -1480,162 +1711,172 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                             math.max(0, nebflow.llm.Fallback.MaxTurnLlmCalls - stateForLlm.execution.llmCallsThisTurn)
                           )(work)
                         case None => IO.raiseError(new IllegalStateException("protected-runner-unavailable"))
-                IO.blocking(reportJournal.map(j => state.execution.childReportSlot.getOrElse(j.beginRequest())))
-                  .flatMap { reportSlot =>
-                    ctx
-                      .forkTurn(
-                        // ── Token 止损（2026-08-18 事故，方案 C）：per-turn LLM 重试预算 ──
-                        // 同 turn 内失败重试次数（仅 LlmFailed 分支递增；正常工具循环的
-                        // 成功调用不计）超限 → 抛 TurnBudgetExceeded（Permanent 分类，
-                        // llm-fail-retry 不会再触发）→ 下方 .attempt 捕获后发 LlmFailed，
-                        // turn 快速失败并给用户明确原因。
-                        // ── pi-logic 接线点 3（轮 A 织入）：per-turn LLM 重试闸 → RetryPolicy
-                        //     策略位（数值单源仍是 Fallback.MaxTurnLlmCalls，归属显式化；
-                        //     谓词等价：旧 `>= MaxTurnLlmCalls` ≡ `!allows`，阈值/异常/文案逐字）──
-                        IO.raiseWhen(PiLoopWiring.turnRetryExceeded(stateForLlm.execution.llmCallsThisTurn))(
-                          new TurnBudgetExceeded(
-                            turnId,
-                            stateForLlm.execution.llmCallsThisTurn
-                          )
-                        ) *>
-                          // 审计 20260903 子项⑤：request 行在流派发时落盘（旧批量版
-                          // 在流收集完成后才写，request→response 时间戳全部 <1.2s 失真）。
-                          LlmLogWriter.logRequest(request, llmRequestId, isSubagent, isCompactTurn) *>
-                          // pi-logic 接线点 1：LLM 流起点审计行（MessageStarted——纯增日志）。
-                          IO(piBridge.messageStart(turnId)) *>
-                          runModel(
-                            resources.llm
-                              .sendStream(request, onAttempt = Some(onAttemptCb))
-                              // B2（RC-2，2026-10-04）：携带本轮 LLM 轮次标识 (round, block)。
-                              // round 取 dispatch 序号 stateForLlm.currentTurnId——它恰好是
-                              // 「本 turn 内第几个 LLM 轮次」（每次 dispatch 取号 +1，工具续轮
-                              // 不递增），与前端 roundComplete 的轮次口径同源。这里用
-                              // stateForLlm（本轮的 state 快照）而非 state：与 state.startTurn
-                              // 的判定同一份输入，不引入新的时序面。block 由管道内的合批计数
-                              // 给出（见 StreamBatching）。后端流断开消费不到本字段（SSE 走
-                              // toSse 的字段集，本批零改动）。
-                              .through(
-                                streamEmitter(
-                                  stateForLlm.wsSend,
-                                  isSubagent,
-                                  sessionIdOpt,
-                                  isAskTurn,
-                                  isCompactTurn,
-                                  round = stateForLlm.execution.currentTurnId.toInt
-                                )
-                              )
-                              // 审计 20260903 子项⑤：逐事件实时落盘——ts 取 chunk 到达时刻。
-                              .evalTap(chunk => LlmLogWriter.logStreamEvent(sseEncoder, chunk))
-                              // P0 阶段 3：每个流 chunk touch 活动戳——流活着 = turn 有活动 =
-                              // 不判卡死。Ref.modify 是原子的，按流序逐 chunk 更新，开销可忽略。
-                              .evalTap(_ =>
-                                touchRegistryActivity(
-                                  resources,
-                                  sessionIdOpt,
-                                  AgentStatus.Processing,
-                                  modelSlot = runState.slotModelPin.map(_.slot)
-                                )
-                              )
-                              .compile
-                              .toList
-                              .flatMap { chunks =>
-                                val cr = aggregateChunks(chunks)
-                                // pi-logic 接线点 1：LLM 聚合完成位审计行（MessageEnded——纯增日志）。
-                                piBridge.messageEnd(turnId, cr.stopReason, cr.toolCalls.nonEmpty)
-                                // Track runtime model for this session
-                                val trackModel = sessionIdOpt match
-                                  case Some(sid) if cr.model.isDefined =>
-                                    resources.runtimeModels.update(_ + (sid -> cr.model.get))
-                                  case _ => IO.unit
-                                // Broadcast modelChanged if fallback occurred
-                                val notifyModelChanged = firstFailedModel.get.flatMap {
-                                  case Some(oldModel) if cr.model.isDefined && cr.model.get != oldModel =>
-                                    state.wsSend(
-                                      io.circe.Json.obj(
-                                        "type" -> "modelChanged".asJson,
-                                        "sessionId" -> sessionIdOpt.asJson,
-                                        "oldModel" -> oldModel.asJson,
-                                        "newModel" -> cr.model.get.asJson
-                                      )
-                                    )
-                                  case _ => IO.unit
-                                }
-                                trackModel *> notifyModelChanged *>
-                                  LlmLogWriter.logResponse(
-                                    requestId = llmRequestId,
-                                    resultText = cr.text,
-                                    resultToolCalls = cr.toolCalls,
-                                    resultThinking = cr.thinking,
-                                    resultStopReason = cr.stopReason,
-                                    resultUsage = cr.usage,
-                                    resultModel = cr.model
-                                  ) *> IO.pure(cr.copy(requestId = Some(llmRequestId)))
-                              }
-                          ).attempt
-                            .flatMap {
-                              // pi-logic 接线点 4（PiLoopTranslator 影子面）：完成腿事件——
-                              // Left=失败轮收束（TurnEnded(Error) 审计行）；Right 的轮收束在
-                              // 六分支/ToolsComplete（影子事件序随主链真实序）。
-                              case Right(r) => ctx.self ! LlmComplete(r, replyTo, turnId)
-                              case Left(e) =>
-                                (
-                                  sessionIdOpt.flatMap(resources.protectedExecutions.get),
-                                  sessionIdOpt.flatMap(resources.protectedRunners.get)
-                                ) match
-                                  case (Some(handle), Some(runner)) =>
-                                    ProtectedAgentExecution.suspendModel(handle, runner) *>
-                                      NebflowLogger
-                                        .forName("nebflow.agent")
-                                        .warn(
-                                          s"Protected model boundary requires review: ${e.getMessage}"
-                                        )
-                                  case (Some(_), None) =>
-                                    NebflowLogger
-                                      .forName("nebflow.agent")
-                                      .warn("Protected model runner unavailable; review required")
-                                  case _ =>
-                                    IO(piBridge.llmFailedTurnEnd(turnId)) *> (ctx.self ! LlmFailed(e, replyTo, turnId))
-                            }
-                            .handleErrorWith { e =>
-                              NebflowLogger
-                                .forName("nebflow.agent")
-                                .warn(s"pipeLlmCall failed: ${e.getMessage}")
-                                // pi-logic 接线期四件 ④（崩溃兜底）：synthesizeTruncatedEvents
-                                // 合成终态对经桥 audit 面——「循环崩溃对下游仍呈现为一次正常收尾」。
-                                .flatMap { _ =>
-                                  (
-                                    sessionIdOpt.flatMap(resources.protectedExecutions.get),
-                                    sessionIdOpt.flatMap(resources.protectedRunners.get)
-                                  ) match
-                                    case (Some(handle), Some(runner)) =>
-                                      ProtectedAgentExecution.suspendModel(handle, runner)
-                                    case (Some(_), None) =>
-                                      IO.raiseError(new IllegalStateException("protected-runner-unavailable", e))
-                                    case _ =>
-                                      PiLoopWiring
-                                        .crashTailIO(piBridge, turnId) *> (ctx.self ! LlmFailed(e, replyTo, turnId))
-                                }
-                            }
+                ctx
+                  .forkTurn(
+                    // ── Token 止损（2026-08-18 事故，方案 C）：per-turn LLM 重试预算 ──
+                    // 同 turn 内失败重试次数（仅 LlmFailed 分支递增；正常工具循环的
+                    // 成功调用不计）超限 → 抛 TurnBudgetExceeded（Permanent 分类，
+                    // llm-fail-retry 不会再触发）→ 下方 .attempt 捕获后发 LlmFailed，
+                    // turn 快速失败并给用户明确原因。
+                    // ── pi-logic 接线点 3（轮 A 织入）：per-turn LLM 重试闸 → RetryPolicy
+                    //     策略位（数值单源仍是 Fallback.MaxTurnLlmCalls，归属显式化；
+                    //     谓词等价：旧 `>= MaxTurnLlmCalls` ≡ `!allows`，阈值/异常/文案逐字）──
+                    IO.raiseWhen(PiLoopWiring.turnRetryExceeded(stateForLlm.execution.llmCallsThisTurn))(
+                      new TurnBudgetExceeded(
+                        turnId,
+                        stateForLlm.execution.llmCallsThisTurn
                       )
-                      .map { _ =>
-                        val nextState =
-                          (if MaintenanceService.shouldTrigger(stateWithReminder, depth, isCompactTurn, isAskTurn) then
-                             stateWithBranch.withLastMaintenanceDelegateCount(stateWithReminder.delegateCount)
-                           else stateWithBranch).withLastDispatch(Some(LastDispatch(isToolExecution = false)))
-                        processing(
-                          agentDef,
-                          resources,
-                          depth,
-                          parentRef,
-                          nextState.copy(
-                            execution = nextState.execution.copy(childReportSlot = reportSlot),
-                            pilogicLedger = piLedger
+                    ) *>
+                      // 审计 20260903 子项⑤：request 行在流派发时落盘（旧批量版
+                      // 在流收集完成后才写，request→response 时间戳全部 <1.2s 失真）。
+                      LlmLogWriter.logRequest(request, llmRequestId, isSubagent, isCompactTurn) *>
+                      // pi-logic 接线点 1：LLM 流起点审计行（MessageStarted——纯增日志）。
+                      IO(piBridge.messageStart(turnId)) *>
+                      runModel(
+                        resources.llm
+                          .sendStream(request, onAttempt = Some(onAttemptCb))
+                          // B2（RC-2，2026-10-04）：携带本轮 LLM 轮次标识 (round, block)。
+                          // round 取 dispatch 序号 stateForLlm.currentTurnId——它恰好是
+                          // 「本 turn 内第几个 LLM 轮次」（每次 dispatch 取号 +1，工具续轮
+                          // 不递增），与前端 roundComplete 的轮次口径同源。这里用
+                          // stateForLlm（本轮的 state 快照）而非 state：与 state.startTurn
+                          // 的判定同一份输入，不引入新的时序面。block 由管道内的合批计数
+                          // 给出（见 StreamBatching）。后端流断开消费不到本字段（SSE 走
+                          // toSse 的字段集，本批零改动）。
+                          .through(
+                            streamEmitter(
+                              stateForLlm.wsSend,
+                              isSubagent,
+                              sessionIdOpt,
+                              isAskTurn,
+                              isCompactTurn,
+                              round = stateForLlm.execution.currentTurnId.toInt
+                            )
                           )
-                          // 方案 C（2026-08-18 误杀修复）：成功调用不计入预算——llmCallsThisTurn
-                          // 仅在 AgentActor 的 LlmFailed 重试分支递增，正常工具循环（读→改→
-                          // 编译→再改）每次成功继续调用都不再 +1。
-                        )
-                      }
+                          // Heartbeat（代理 SSE 注释行）只是 LLM 连接层活性帧，上下两层看门狗
+                          // 已消费；进入 agent 管线前剥离：不落 SSE 日志、不刷 turn 活动戳、
+                          // 不进聚合（对下游零影响，不产生空 assistant 消息）。
+                          .filterNot(_ == StreamChunk.Heartbeat)
+                          // 审计 20260903 子项⑤：逐事件实时落盘——ts 取 chunk 到达时刻。
+                          .evalTap(chunk => LlmLogWriter.logStreamEvent(sseEncoder, chunk))
+                          // P0 阶段 3：每个流 chunk touch 活动戳——流活着 = turn 有活动 =
+                          // 不判卡死。Ref.modify 是原子的，按流序逐 chunk 更新，开销可忽略。
+                          .evalTap(_ =>
+                            touchRegistryActivity(
+                              resources,
+                              sessionIdOpt,
+                              AgentStatus.Processing,
+                              modelSlot = runState.slotModelPin.map(_.slot)
+                            )
+                          )
+                          .compile
+                          .toList
+                          .flatMap { chunks =>
+                            val cr = aggregateChunks(chunks)
+                            // pi-logic 接线点 1：LLM 聚合完成位审计行（MessageEnded——纯增日志）。
+                            piBridge.messageEnd(turnId, cr.stopReason, cr.toolCalls.nonEmpty)
+                            // Track runtime model for this session
+                            val trackModel = sessionIdOpt match
+                              case Some(sid) if cr.model.isDefined =>
+                                resources.runtimeModels.update(_ + (sid -> cr.model.get))
+                              case _ => IO.unit
+                            // Broadcast modelChanged if fallback occurred
+                            val notifyModelChanged = firstFailedModel.get.flatMap {
+                              case Some(oldModel) if cr.model.isDefined && cr.model.get != oldModel =>
+                                state.wsSend(
+                                  io.circe.Json.obj(
+                                    "type" -> "modelChanged".asJson,
+                                    "sessionId" -> sessionIdOpt.asJson,
+                                    "oldModel" -> oldModel.asJson,
+                                    "newModel" -> cr.model.get.asJson
+                                  )
+                                )
+                              case _ => IO.unit
+                            }
+                            trackModel *> notifyModelChanged *>
+                              LlmLogWriter.logResponse(
+                                requestId = llmRequestId,
+                                resultText = cr.text,
+                                resultToolCalls = cr.toolCalls,
+                                resultThinking = cr.thinking,
+                                resultStopReason = cr.stopReason,
+                                resultUsage = cr.usage,
+                                resultModel = cr.model
+                              ) *> IO.pure(cr.copy(requestId = Some(llmRequestId)))
+                          }
+                      ).attempt
+                        .flatMap {
+                          // pi-logic 接线点 4（PiLoopTranslator 影子面）：完成腿事件——
+                          // Left=失败轮收束（TurnEnded(Error) 审计行）；Right 的轮收束在
+                          // 六分支/ToolsComplete（影子事件序随主链真实序）。
+                          case Right(r) => ctx.self ! LlmComplete(r, replyTo, turnId)
+                          case Left(e) =>
+                            (
+                              sessionIdOpt.flatMap(resources.protectedExecutions.get),
+                              sessionIdOpt.flatMap(resources.protectedRunners.get)
+                            ) match
+                              case (Some(handle), Some(runner)) =>
+                                ProtectedAgentExecution.suspendModel(handle, runner) *>
+                                  NebflowLogger
+                                    .forName("stand.agent")
+                                    .warn(
+                                      s"Protected model boundary requires review: ${e.getMessage}"
+                                    )
+                              case (Some(_), None) =>
+                                NebflowLogger
+                                  .forName("stand.agent")
+                                  .warn("Protected model runner unavailable; review required")
+                              case _ =>
+                                IO(piBridge.llmFailedTurnEnd(turnId)) *> (ctx.self ! LlmFailed(
+                                  e,
+                                  replyTo,
+                                  turnId,
+                                  None,
+                                  None
+                                ))
+                        }
+                        .handleErrorWith { e =>
+                          NebflowLogger
+                            .forName("stand.agent")
+                            .warn(s"pipeLlmCall failed: ${e.getMessage}")
+                            // pi-logic 接线期四件 ④（崩溃兜底）：synthesizeTruncatedEvents
+                            // 合成终态对经桥 audit 面——「循环崩溃对下游仍呈现为一次正常收尾」。
+                            .flatMap { _ =>
+                              (
+                                sessionIdOpt.flatMap(resources.protectedExecutions.get),
+                                sessionIdOpt.flatMap(resources.protectedRunners.get)
+                              ) match
+                                case (Some(handle), Some(runner)) =>
+                                  ProtectedAgentExecution.suspendModel(handle, runner)
+                                case (Some(_), None) =>
+                                  IO.raiseError(new IllegalStateException("protected-runner-unavailable", e))
+                                case _ =>
+                                  PiLoopWiring
+                                    .crashTailIO(piBridge, turnId) *> (ctx.self ! LlmFailed(
+                                    e,
+                                    replyTo,
+                                    turnId,
+                                    None,
+                                    None
+                                  ))
+                            }
+                        }
+                  )
+                  .map { _ =>
+                    val nextState =
+                      (if MaintenanceService.shouldTrigger(stateWithReminder, depth, isCompactTurn, isAskTurn) then
+                         stateWithBranch.withLastMaintenanceDelegateCount(stateWithReminder.delegateCount)
+                       else stateWithBranch).withLastDispatch(Some(LastDispatch(isToolExecution = false)))
+                    processing(
+                      agentDef,
+                      resources,
+                      depth,
+                      parentRef,
+                      nextState.copy(pilogicLedger = piLedger)
+                      // 方案 C（2026-08-18 误杀修复）：成功调用不计入预算——llmCallsThisTurn
+                      // 仅在 AgentActor 的 LlmFailed 重试分支递增，正常工具循环（读→改→
+                      // 编译→再改）每次成功继续调用都不再 +1。
+                    )
                   }
               case Left(e) =>
                 // Context build timed out / failed — fail the turn loudly instead
@@ -1659,7 +1900,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         s"(file lock or blocking read?): ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"
                     ),
                     replyTo,
-                    turnId
+                    turnId,
+                    None, // 供应商/上下文失败腿：不是杀，无票
+                    None
                   )) *>
                   IO.pure(
                     processing(
@@ -1676,9 +1919,74 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       }
     }
 
-  end pipeLlmCall
+  end pipeLlmCallDirect
 
   protected def pipeToolExecutions(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    result: ConsumeResult,
+    replyTo: Option[ActorRef[AgentEvent]],
+    processing: ProcessingFn
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    // ── Finish 独调规则（retire-report-block PR A，design §2）────────────────
+    // 唯一能看见整条助手消息的地方：`Finish` 与任何别的调用同批 ⇒ **整批不执行**，
+    // 每个 tool_use 都拿一条错误 tool_result（provider 要求成对），Finish 那条点名
+    // 规则。模型据此重试一次（协议错误的 fail-safe 路径）。执行面才有 Finish 名字；
+    // 此处不判身份，只看名字——不给自己开第二条授权面。
+    if FinishTool.violatesSoleCall(result.toolCalls.map(_.name)) then
+      rejectFinishSoleCallBatch(agentDef, resources, depth, parentRef, state, result, replyTo, processing)
+    else pipeToolExecutionsInner(agentDef, resources, depth, parentRef, state, result, replyTo, processing)
+
+  /**
+   * `Finish` 独调规则被违反时的整批拒绝：零工具执行、每个调用一条错误结果、
+   * 回合照常继续（下一次模型调用即重试机会）。回合推进与 lastDispatch 记账与
+   * 正常批边界同形（否则 stale-turnId 守卫会把续轮丢掉）。
+   */
+  private def rejectFinishSoleCallBatch(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    result: ConsumeResult,
+    replyTo: Option[ActorRef[AgentEvent]],
+    processing: ProcessingFn
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    val results = result.toolCalls.map { call =>
+      val message =
+        if call.name == FinishTool.name then FinishTool.SoleCallRuleMessage
+        else s"Not executed — ${FinishTool.SoleCallRuleMessage}"
+      (call, ToolExecResult(message, isError = true))
+    }
+    val batchIO = IO {
+      logAgentEvent(
+        agentDef,
+        depth,
+        state.sessionId,
+        state.sessionName,
+        "finish-sole-call-rejected",
+        s"calls=${result.toolCalls.map(_.name).mkString(",")}"
+      )
+      ctx.self ! ToolsComplete(
+        results,
+        result.text,
+        replyTo,
+        None,
+        result.thinking,
+        result.thinkingSignature
+      )
+    }
+    for _ <- ctx.forkTurn(batchIO.void)
+    yield
+      val updatedState = state
+        .copy(execution = state.execution.copy(turnIdx = state.turnIdx + 1))
+        .withLastDispatch(Some(LastDispatch(isToolExecution = true, Some(result))))
+      processing(agentDef, resources, depth, parentRef, updatedState)
+
+  protected def pipeToolExecutionsInner(
     agentDef: AgentDef,
     resources: SharedResources,
     depth: Int,
@@ -1722,9 +2030,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       guardrailsOn <- nebflow.core.Guardrails.enabled
       botRecordOpt <- BotIdentityResolver.resolveForSession(state.sessionId, resources.sessionStore)
       isTempSession <- BotIdentityResolver.isTempSession(state.sessionId, resources.sessionStore)
-      // 会话级模型覆盖（小 LLM 档门批 2026-12-11）：`/model` 面板切换的现读值——
-      // 消费单点 = BrowserSmallLlmGate（浏览器九动词的小 LLM 档门）。
-      sessionModelOverrides <- resources.sessionModelOverrides.get
+      boundMetaOpt <- state.sessionId match
+        case Some(sid) => resources.sessionStore.getSessionMeta(sid).handleError(_ => None)
+        case None => IO.pure(None: Option[nebflow.shared.SessionMeta])
+      boundTargetOpt = boundMetaOpt.flatMap(_.boundTarget).filter(_ => isTempSession)
       // 会话形态身份（单点现读一次，授权面与执行身份发放面共用同一份读数——
       // 禁在两处各判一次，否则同一个 turn 里两份判据可能漂移）。
       delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(state.sessionId)
@@ -1736,19 +2045,17 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           val baseAllowedTools = buildAllowedToolSet(
             effectiveDef,
             depth,
-            state.isFlowNode,
             isTeamLead,
-            userFacingNode = state.userFacingNode,
             guardrailsOn = guardrailsOn,
-            projectBoardSession = state.isDispatcher || state.flowNodeId.isDefined,
-            flowNodeSession = state.flowNodeId.isDefined,
             isDispatcher = state.isDispatcher,
             delegateSession = delegateSession,
             askSession = askSession,
             askGitViz = askGitViz,
             tempSession = isTempSession,
             delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(state.sessionId),
-            sessionId = state.sessionId
+            sessionId = state.sessionId,
+            boundTarget = boundTargetOpt,
+            botSession = botRecordOpt.isDefined
           )
           botRecordOpt match
             case Some(bot) =>
@@ -1892,7 +2199,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         // warn would be discarded silently (it was, before 2026-08-15).
         if dropped.nonEmpty then
           NebflowLogger
-            .forName("nebflow.agent")
+            .forName("stand.agent")
             .warnSync(s"Tool calls filtered (not in allowed set): ${dropped.map(_.name).distinct.mkString(", ")}")
         (kept, dropped)
       freshProjectRoot <- ContextRefresher.resolveProjectRootForTool(state, resources, effectiveDef)
@@ -1937,7 +2244,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               // projectRoot 形态异常（空串/跨盘符等）——fail-open 到旧行为并留痕，
               // 不让策略构造失败打断会话。
               NebflowLogger
-                .forName("nebflow.agent")
+                .forName("stand.agent")
                 .warnSync(
                   s"sandbox policy build failed (${e.getMessage}); falling back to unsandboxed for this session"
                 )
@@ -1991,19 +2298,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         // 进 ToolContext——TaskBoardTool 权限矩阵的引擎侧判定来源（不信客户端参数）；
         // projectName 同批接通既有空置字段（分发器/节点 spawn 注入 → 节点会话内
         // Node 系工具 project 缺省解析生效，证据 §6-2 空置历史就此终结）。
-        flowNodeId = state.session.flowNodeId,
         isDispatcher = state.session.isDispatcher,
-        // 节点角色（nrloop 一期 2026-09-12，B1 透传链第三段）：SessionContext.flowNodeRole
-        // → ToolContext.flowNodeRole——终态协议角色分支与 ProtocolFootnote
-        // 角色分支的引擎侧判据来源（不信客户端参数，与 flowNodeId 同款纪律）。
-        flowNodeRole = state.session.flowNodeRole,
         projectName = state.session.projectName,
-        // 链级抽象 P2（20260910 process-doc-chain-attribution spec §9.2 项 3）：
-        // 链身份随身份三元组同路透传——节点会话内的产出据此在过程文档**文件名
-        // 尾段**写链归属 `__<chainId>`（值 = spawn 时刻快照；正文零元数据头，
-        // 2026-09-11 作者裁定 R-3）。
-        // 分发器/非项目会话/孤立单节点分量 = None（与 payload chainId 同判据）。
-        flowChainId = state.session.flowChainId,
         // B5 缺口②（作者 2026-09-17 M-1 裁定，选项①）：会话初始 cwd 信号透传——
         // NodeEngine spawn 点置座椅路径（worktree 节点），其余会话 None。消费单点
         // = BashTool.initialDir（壳层 fail-closed 见 ShellSession.resolveCwdOrFail）。
@@ -2013,9 +2309,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         // 本机项目/非项目轨 None（现状零变化）。
         sessionDevice = state.session.sessionDevice,
         sessionDeviceWorkspace = state.session.sessionDeviceWorkspace,
-        // 会话级模型覆盖（小 LLM 档门批，2026-12-11 作者裁定 ④ 方案 A）：引用形态与
-        // `/model` 面板一致（`provider/model`），只在本会话有显式覆盖时给值。
-        sessionModelOverride = sessionIdOpt.flatMap(sessionModelOverrides.get).map(c => s"${c.providerId}/${c.model}"),
         // 项目绑定批（2026-11-29）：可信绑定的透传末端——工具面据此满足 fleet 门、
         // 定默认 cwd 并做每次调用的授权再校验（详见 ToolContext.projectBinding）。
         projectBinding = state.session.projectBinding,
@@ -2035,7 +2328,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           isUserFacingStandaloneBot(
             effectiveDef,
             depth,
-            state.isFlowNode,
             delegateSession,
             askSession,
             askGitViz
@@ -2046,7 +2338,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         ).map(role => nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, role)),
         sandbox = sandboxPolicy,
         parentAllowedTools = Some(allowedTools),
-        botId = botRecordOpt.map(_.id)
+        botId = botRecordOpt.map(_.id),
+        boundTarget = boundTargetOpt
       )
       _ <- sessionIdOpt.filter(resources.protectedExecutions.contains).traverse_ { sid =>
         val execution = resources.protectedExecutions(sid)
@@ -2104,7 +2397,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               else if call.name == nebflow.llm.SearchProviderResolver.KimiWebSearchToolName then
                 IO.delay(
                   NebflowLogger
-                    .forName("nebflow.agent")
+                    .forName("stand.agent")
                     .infoSync(
                       s"[${agentDef.name}] kimi native web search round-trip (echo ${call.rawArguments
                           .map(_.length)
@@ -2131,7 +2424,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         // R6（取消静默死锁修复批 2026-09-10）：工具自己声明的授权时长
                         // （入参 `timeout`，只读声明值）随工具相位一并登记 —— 判据据此
                         // 尊重「命令被允许跑多久」，不再对带长授权的前台命令误杀。
-                        toolDeadlineMs = nebflow.shared.Defaults.declaredToolTimeoutMs(call.input),
+                        // P0-b 止血（kill-gate 变更 2026-12-12）：`Subagent` 未显式声明
+                        // `timeout` 时把**工具自身默认授权**（15min）一并上报——等子代理
+                        // 这件事的合法时长由工具自己兜底（`core/tools` 的 `Subagent`
+                        // 原语常量 `Timeout` 到点自会 stopChild），看门狗不得抢在它前面开火。
+                        // 取数口单点 = `Defaults.toolAuthorizationMs`（值镜像由单测断言）。
+                        toolDeadlineMs = nebflow.shared.Defaults.toolAuthorizationMs(call.name, call.input),
                         toolCallId = Some(call.id)
                       ) *>
                         // 审计 20260903 子项①：工具执行期心跳包裹（仅实际执行段——
@@ -2230,10 +2528,20 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       // 内容开头追加固定纠正文案（[[BgFabricationGuard.applyToBatch]]）——不拦工具、
       // 不改 isError；同一任务一轮只纠一次。loopEvents 仍吃**未纠正**原批（环检测
       // 不消费纠正前缀，判据零漂移）。
+      // ── Finish 载荷挂接（retire-report-block PR A，design §2）────────────────
+      // `Finish` 工具本身只回 "accepted"（转录里的 tool_result 配对）；结构化载荷的
+      // 权威来源是**那条 tool_use 的参数**，在这里解析一次挂到结果上，随批走到
+      // ToolsComplete 边界（那里终结回合、不回模型）。解析失败（参数不合 schema）
+      // 的那条结果本来就带 `isError=true`，不会挂载荷——模型收到错误并重试。
+      finishAnnotated = (guardedBatch ++ droppedResults).map { (call, r) =>
+        if call.name == FinishTool.name && !r.isError then
+          FinishTool.parse(call.input).toOption.fold((call, r))(p => (call, r.copy(finish = Some(p))))
+        else (call, r)
+      }
       correctedBatch <- BgFabricationGuard.applyToBatch(
         sessionIdOpt,
         result.text,
-        guardedBatch ++ droppedResults
+        finishAnnotated
       )
       transcriptResults = correctedBatch.map { (call, output) =>
         (originalCallsById.getOrElse(call.id, call), output)
@@ -2265,18 +2573,19 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         assistantText = result.text
       )
       // ── loop-guard v2 二期 + 作者裁定 Q1/Q2 接线（修复接线倒挂）────────
-      // 作用域：仅 depth == 0（主会话 / Bot / Temp）在命中 Freeze/Terminate 时
-      // 先问 LoopJudgeLeg（必须先于 downgradeForRoot，否则 root 永远被提前降级为
-      // Warn 而进不去小模型）；depth > 0 子会话/Delegate 严格维持确定性硬阈值与
-      // fail-closed 终止/冻结，不走 fail-open 的 LoopJudgeLeg。
+      // **P3（2026-12-13，tasks.md P3 第 1 项）：判官腿改为全深度**——原来的
+      // `judgeScopeEnabled = judgeEnabled && depth == 0` 作用域门已删：子会话/Delegate
+      // （depth > 0）命中 Freeze/Terminate 时与主会话走同一条判定链（先问 LoopJudgeLeg，
+      // 必须先于 `downgradeForRoot`，否则 root 永远被提前降级为 Warn 而进不去小模型）。
+      // 「全深度」只改**判定面**：动作面仍由 `loopCfg.judgeEnabled` 与 `downgradeForRoot`
+      // 决定，depth > 0 不受 rootFreezeExempt 豁免（语义不变）。
       //
       // Root 判词处理：Pass / RewindInject / Unavailable → 放行（Warn，其中
-      // RewindInject 携带回滚边界与注入消息）；Escalate → 交由 downgradeForRoot
-      // 按 rootFreezeExempt 决定是否仍降级为 Warn（rootFreezeExempt=true 时永不冻结）。
+      // RewindInject 携带回滚边界与注入消息）；Escalate → 转人工出卡（P3 第 3/4 项，
+      // 见 `escalateLoopVerdict`），再由 downgradeForRoot 按 rootFreezeExempt 决定是否降级。
       judgeEnabled = loopCfg.judgeEnabled
-      judgeScopeEnabled = judgeEnabled && depth == 0
       judgeLeg =
-        if !judgeScopeEnabled then None
+        if !judgeEnabled then None
         else
           resources.loopJudgeKernelOverride
             .map(nebflow.llm.decision.LoopJudgeLeg.withKernelCall(_, loopCfg.judgeTimeoutMs))
@@ -2288,7 +2597,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             )
       loopJudgeOutcome: Option[nebflow.llm.decision.LoopVerdict] <-
         loopVerdictRaw match
-          case f: nebflow.core.processor.LoopGuard.Verdict.Freeze if judgeScopeEnabled =>
+          case f: nebflow.core.processor.LoopGuard.Verdict.Freeze if judgeEnabled =>
             judgeLeg match
               case Some(judge) =>
                 val evidence = nebflow.llm.decision.LoopJudgeLeg.Evidence(
@@ -2307,11 +2616,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               case None =>
                 // judge 开但 registry 缺席（测试降级装配）⇒ fail-open 放行。
                 NebflowLogger
-                  .forName("nebflow.agent")
+                  .forName("stand.agent")
                   .warn("[loop-judge] enabled but no registry — fail-open release") *>
                   IO.pure(Some(nebflow.llm.decision.LoopJudgeLeg.Unavailable))
-          case t: nebflow.core.processor.LoopGuard.Verdict.Terminate if judgeScopeEnabled =>
-            // L1 终止同样先问小模型（仅 depth == 0：判非循环则放行；真循环回滚）。
+          case t: nebflow.core.processor.LoopGuard.Verdict.Terminate if judgeEnabled =>
+            // L1 终止同样先问小模型（P3 起**全深度**：判非循环则放行；真循环回滚）。
             judgeLeg match
               case Some(judge) =>
                 val evidence = nebflow.llm.decision.LoopJudgeLeg.Evidence(
@@ -2335,7 +2644,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 judge.judge(evidence).map(Some(_))
               case None =>
                 NebflowLogger
-                  .forName("nebflow.agent")
+                  .forName("stand.agent")
                   .warn("[loop-judge] enabled but no registry — fail-open release") *>
                   IO.pure(Some(nebflow.llm.decision.LoopJudgeLeg.Unavailable))
           case _ => IO.pure(None)
@@ -2348,7 +2657,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               // 判非循环 / 回滚 / 不可用 → 全部放行（回滚经 loopJudgeOutcome 交给 handler）
               case _ =>
                 NebflowLogger
-                  .forName("nebflow.agent")
+                  .forName("stand.agent")
                   .info(
                     s"[loop-judge] freeze suppressed by judge verdict: ${nebflow.llm.decision.LoopJudgeLeg.wire(judgeV)}"
                   )
@@ -2360,7 +2669,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               case _: nebflow.llm.decision.LoopJudgeLeg.EscalateVerdict => t
               case _ =>
                 NebflowLogger
-                  .forName("nebflow.agent")
+                  .forName("stand.agent")
                   .info(
                     s"[loop-judge] terminate suppressed by judge verdict: ${nebflow.llm.decision.LoopJudgeLeg.wire(judgeV)}"
                   )
@@ -2368,13 +2677,64 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   s"loop guard suspected a loop (original verdict: ${t.msg.take(160)}) — released by the small-model judge"
                 )
           case (v, _) => v
-      effectiveVerdict = nebflow.core.processor.LoopGuard.downgradeForRoot(verdictAfterJudge, depth, loopCfg)
+      // ── 判官腿的转人工（P3，tasks.md「四处判定腿失败语义统一到转人工」+「escalate_human
+      // 真正出卡」）──────────────────────────────────────────────────────────────────
+      // 语义（作者裁定 O-1「同批改，直接生效」）：
+      //  - 判官说 `escalate_human` = 「我判这是真循环，但要不要打断请人定」⇒ **真出卡**
+      //    （此前只是保留确定性原判、人什么都看不到）；
+      //  - 判官 `Unavailable`（超时/坏形/registry 缺席）⇒ 本拍仍按作者裁定 ② **fail-open
+      //    放行**（绝不因为判官答不上来就冻会话），但同时出一张卡告诉人「这次没判成」。
+      // 卡本身不执行动作（本拍的 Freeze/Terminate 落不落仍由 verdictAfterJudge +
+      // downgradeForRoot 决定）；同段（`loop-judge|<session>|turn:<loopTurnKey>`）只出一张。
+      _ <- (loopVerdictRaw, loopJudgeOutcome) match
+        case (
+              v: nebflow.core.processor.LoopGuard.Verdict,
+              Some(esc: nebflow.llm.decision.LoopJudgeLeg.EscalateVerdict)
+            ) =>
+          nebflow.core.processor.HumanDecision
+            .raise(
+              nebflow.core.processor.HumanDecision.Request(
+                gate = "LoopJudgeLeg",
+                sessionId = state.session.sessionId.getOrElse(""),
+                rootSessionId = state.session.rootSessionId,
+                segment = s"turn:${state.loopTurnKey}",
+                title = "循环判定：判官要求你裁决",
+                question = s"${v.toString.take(160)} — 判官原话：${esc.reason.take(240)}",
+                detail = "本拍按判官的『是真循环』处理（保留确定性 Freeze/Terminate；root 仍受 rootFreezeExempt " +
+                  "豁免）。这张卡只让你知情并给出裁决入口，不会自动改变本拍结论。"
+              )
+            )
+            .void
+        case (v: nebflow.core.processor.LoopGuard.Verdict, Some(nebflow.llm.decision.LoopJudgeLeg.Unavailable)) =>
+          nebflow.core.processor.HumanDecision
+            .raise(
+              nebflow.core.processor.HumanDecision.Request(
+                gate = "LoopJudgeLeg",
+                sessionId = state.session.sessionId.getOrElse(""),
+                rootSessionId = state.session.rootSessionId,
+                segment = s"turn:${state.loopTurnKey}",
+                title = "循环判定不可用：本拍已放行",
+                question = s"${v.toString.take(160)} — 小模型判官没有答上来（超时/回文不可解析/未装配）",
+                detail = "按作者裁定 ②（fail-open）：判官不可用时**不冻结、不终止**，本拍放行并继续。" +
+                  "如果你确认这一轮确实在打转，可以在面板上终止本轮。"
+              )
+            )
+            .void
+        case _ => IO.unit
+      // 结构动作集的判定面落地（P3 第 5 项 + 2026-12-03 事故回归）：bot / temp 两类
+      // 会话（含 canvas 文档临时会话）**永不冻结**——冻结要等的唤醒它们给不了（12-03 那次 Root 冻结 6h、飞书消息全排队）。
+      // 降级留痕走 `structure-clamp` 日志行（越级降级必须可回答「为什么没冻」）。
+      effectiveVerdict <- IO
+        .pure(
+          nebflow.core.processor.LoopGuard.downgradeForRoot(verdictAfterJudge, depth, loopCfg)
+        )
+        .flatMap(clampStructureVerdict(state.session.sessionId, resources, _))
       _ <-
         // Root 降级留痕（loop-guard v2 一期）：仅当小模型未拦截（Escalate 或 judge 关闭）
         // 且 rootFreezeExempt=true 时在此兜底降级并可见留痕。
         if effectiveVerdict != verdictAfterJudge then
           NebflowLogger
-            .forName("nebflow.agent")
+            .forName("stand.agent")
             .warn(s"[loop-guard] root session (depth=0) verdict downgraded to warning: $verdictAfterJudge")
         else IO.unit
       _ <- effectiveVerdict match
@@ -2406,12 +2766,41 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // WS error 帧 / 父会话失败载荷三面可见，整批工作不再随一条卡死的命令
           // 一起蒸发。工具批的产物（文件、命令输出）本就在盘上，文本是唯一
           // 会凭空消失的那部分。
-          ctx.self ! AgentCommand.LlmFailed(
-            LoopDetectedError(t.msg, salvagedText = result.text),
-            replyTo,
-            state.currentTurnId,
-            Some(loopCounters)
-          )
+          // P4 A7（作者裁定 O-6）：**不静默吞**——判死保留原判，同时落一张告知卡
+          // （同段一张，`loop-judge|<session>|turn:<key>`），人能在面板上看到「这一轮为什么被
+          // 终止、已产出文本已带出」。卡不改变本拍结论（终止已经发生）。
+          nebflow.core.processor.HumanDecision
+            .raise(
+              nebflow.core.processor.HumanDecision.Request(
+                gate = "LoopGuard.L1",
+                sessionId = state.session.sessionId.getOrElse(""),
+                rootSessionId = state.session.rootSessionId,
+                segment = s"turn:${state.loopTurnKey}",
+                title = "本轮已终止（循环判死 / 轮次重试帽用完）",
+                question = s"${t.msg.take(200)}",
+                detail = "判据是确定性硬阈值且判官腿未推翻（判官 pass 的拍不会走到这里）。本轮已产出的文本已随" +
+                  "错误带出（salvagedText），工具产物在盘上不丢；下一轮同指纹复发将升级为冻结。"
+              )
+            )
+            .void *>
+            (ctx.self ! AgentCommand.LlmFailed(
+              LoopDetectedError(t.msg, salvagedText = result.text),
+              replyTo,
+              state.currentTurnId,
+              Some(loopCounters),
+              // L1 终止本轮：走到这里意味着**判官腿已经表过态**（`verdictAfterJudge` 仍是
+              // Terminate——判官 pass/转人工的拍不会落到本分支），且判据是确定性硬阈值
+              // （同 fp 复发/轮次重试帽用完）。因此这不是检测器独断，而是「硬事实终态化」：
+              // 作者 2026-12-13 裁定 ② 口径（判官闸已问过、无人可再问）⇒ `deadBodySettled`。
+              // P4 A7：判死保留原判（不静默吞），另按 O-6 落一张告知卡（同段一张）。
+              Some(
+                nebflow.shared.killgate.KillPermit.deadBodySettled(
+                  state.sessionId.getOrElse(""),
+                  nebflow.shared.killgate.KillPermit.Action.TerminateTurn,
+                  s"loop-detected: ${t.msg}"
+                )
+              )
+            ))
         case w: nebflow.core.processor.LoopGuard.Verdict.Warn =>
           // L0：正常续轮 + loopReminder（下一轮 user system-reminder 注入，D3）。
           // loop-guard v2 二期：小模型判 RewindInject ⇒ 回滚 + 注入的执行载荷随
@@ -2506,18 +2895,20 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   )
                   .flatMap(result =>
                     NebflowLogger
-                      .forName("nebflow.agent")
+                      .forName("stand.agent")
                       .warn(s"Protected tool pipeline suspended: $msg; commit=$result")
                   )
-              case _ => NebflowLogger.forName("nebflow.agent").warn(s"Protected tool pipeline requires review: $msg")
+              case _ => NebflowLogger.forName("stand.agent").warn(s"Protected tool pipeline requires review: $msg")
             }
           case None =>
-            NebflowLogger.forName("nebflow.agent").warn(s"pipeToolExecutions failed (this should be rare): $msg") *>
+            NebflowLogger.forName("stand.agent").warn(s"pipeToolExecutions failed (this should be rare): $msg") *>
               PiLoopWiring.crashTailIO(piBridge, state.execution.currentTurnId) *>
               (ctx.self ! LlmFailed(
                 ToolPipelineError(s"Tool execution pipeline failed: $msg"),
                 replyTo,
-                state.currentTurnId
+                state.currentTurnId,
+                None,
+                None
               ))
         end match
       })
@@ -2530,7 +2921,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       processing(agentDef, resources, depth, parentRef, updatedState)
     end for
 
-  end pipeToolExecutions
+  end pipeToolExecutionsInner
 
   /**
    * 权限判定（permshield S1 / 2026-09-13 作者重裁「候选 B」）：档位只有一个来源 ——
@@ -2779,7 +3170,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             s"unavailable($reason)"
           case None => "none"
         nebflow.shared.NebflowLogger
-          .forName("nebflow.audit")
+          .forName("stand.audit")
           .info(
             s"[authoritative-root-write] session=$sessionId tool=${call.name} target=$targetPath protected=${matched.label} $diffSummary"
           )
@@ -2797,8 +3188,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       authConfig <- authoritativeConfigOf(resources)
       role = nebflow.core.tools.AuthoritativeWritePolicy.SessionRole.fromToolContext(toolContext)
       cwdOpt = effectiveAuthoritativeCwd(call, toolContext)
+      ownedRepoDenial <- OwnedRepoModificationGate.evaluate(resources, call, cwdOpt, toolContext)
       decision <-
-        if call.name == "Bash" && call
+        if ownedRepoDenial.isDefined then IO.pure(PermissionDecision.Deny(ownedRepoDenial.get))
+        else if call.name == "Bash" && call
             .input("command")
             .flatMap(_.asString)
             .exists(_.toLowerCase(java.util.Locale.ROOT).contains("memory.md"))
@@ -2820,7 +3213,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                     .getOrElse("")
                   val command = call.input("command").flatMap(_.asString).getOrElse("")
                   face
-                    .allows(
+                    .review3(
                       gate = "AgentInstructionWriteGate",
                       userIntent = userIntent,
                       toolName = call.name,
@@ -2829,12 +3222,29 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         s"heuristic write-target match on protected file (${matched.label}); command shape is opaque"
                     )
                     .flatMap {
-                      case true =>
+                      case Some(true) =>
                         NebflowLogger
-                          .forName("nebflow.audit")
+                          .forName("stand.audit")
                           .info(s"[rule-judge] AgentInstructionWriteGate allow: ${command.take(120)} — card waived")
                           .as(PermissionDecision.Allow)
-                      case false => IO.pure(PermissionDecision.Ask)
+                      case Some(false) => IO.pure(PermissionDecision.Ask)
+                      case None =>
+                        // P3（四处判定腿失败语义统一到转人工）：判官不可用 ⇒ 保守出卡 +
+                        // 转人工卡说明「没判成」（绝不静默当成 deny 或 allow）。
+                        nebflow.core.processor.HumanDecision
+                          .raise(
+                            nebflow.core.processor.HumanDecision.Request(
+                              gate = "AgentInstructionWriteGate",
+                              sessionId = sessionId,
+                              rootSessionId = toolContext.rootSessionId.getOrElse(sessionId),
+                              segment = s"cmd:${sha12(command)}",
+                              title = "写闸灰区：判官没答上来，已按保守口径出权限卡",
+                              question = s"命令：${command.take(240)}",
+                              detail = s"启发式写到受保护文件（${matched.label}），命令形态不透明；小模型判官不可用。" +
+                                "本拍按 fail-closed 出工具权限卡——你批准即放行。"
+                            )
+                          )
+                          .as(PermissionDecision.Ask)
                     }
                 case _ => IO.pure(PermissionDecision.Ask)
             case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.AllowWithAudit(matched) =>
@@ -2853,11 +3263,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       if outcome.allowed then PermissionDecision.Allow else PermissionDecision.AskMcp(outcome)
                     )
                 case None =>
-                  // cu-write-gate 批（2026-12-02）：写类五动词（click/type/key/scroll/focus）
-                  // 在 isReversible **之前**改走写类门（同 McpToolGate 的插点纪律：内置工具
-                  // 非写类名字走原路径逐字不变）。门内顺序 = 身份 → 全局开关（默认关）→
-                  // 宿主永拒 → 禁区（管理面/凭据形状）→ 只读禁区探针（密码框）→ 熔断；
-                  // 全过 ⇒ Ask（最高审确认卡），任一命中 ⇒ Deny（先于卡拒绝并落账）。
+                  // cu-write-gate 批（2026-12-02）；cu-align-1（2026-12-14）精简：
+                  // 写类六动词（click/type/key/scroll/focus/record）在 isReversible
+                  // **之前**改走写类门（同 McpToolGate 的插点纪律：内置工具非写类
+                  // 名字走原路径逐字不变）。门内顺序 = 身份 → 宿主永拒/管理面/
+                  // 凭据形状（静态）→ CU 租约（他会话持有 ⇒ CU-BUSY，先于卡）→
+                  // 只读禁区探针（密码框/目标存在性/标题复跑宿主）→ 档位（盾牌
+                  // 全部放行 ⇒ Allow；确认编辑/编辑放行 ⇒ Ask——R1 编辑放行不豁免）。
+                  // 任一命中 ⇒ Deny（先于卡拒绝并落账）。
                   if nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name) then
                     desktopWritePreCardDecision(
                       call,
@@ -2887,6 +3300,46 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
    * （level 2）与 critical（level 3 红线：数据根抹除 / 凭据 / fork 炸弹 /
    * 混淆载荷）**永不进本判定面**——谓词只认 level==1 的五条规则 id。
    */
+  /**
+   * 转人工卡的**段键指纹**（P3）：同一命令 = 同一段（`HumanDecision` 只出一张卡），
+   * 不同命令各占一段。取 12 位十六进制——段键要进审计行与去重表，不必可逆。
+   */
+  /**
+   * 结构动作集在**判定面**的落地（P3）：从注册表读该会话的形态，bot/temp（含文档临时会话）的
+   * `Freeze` 一律降级为 `Warn` 并留痕。fail-soft：读不到注册表行（测试/直调）⇒ 原样返回。
+   */
+  private def clampStructureVerdict(
+    sessionIdOpt: Option[String],
+    resources: SharedResources,
+    verdict: nebflow.core.processor.LoopGuard.Verdict
+  ): IO[nebflow.core.processor.LoopGuard.Verdict] =
+    sessionIdOpt.filter(_.trim.nonEmpty) match
+      case None => IO.pure(verdict)
+      case Some(sid) =>
+        resources.agentRegistry.get
+          .map(_.get(sid))
+          .handleErrorWith(_ => IO.pure(None))
+          .flatMap {
+            case None => IO.pure(verdict)
+            case Some(rec) =>
+              val kind = nebflow.core.processor.SessionStructure.kindOf(rec)
+              nebflow.core.processor.SessionStructure.clampVerdict(kind, verdict) match
+                case (_, None) => IO.pure(verdict)
+                case (clamped, Some(note)) =>
+                  NebflowLogger
+                    .forName("stand.agent")
+                    .warn(s"[structure-clamp] $sid — $note (verdict stays deterministic, no freeze)")
+                    .as(clamped)
+          }
+
+  private def sha12(text: String): String =
+    java.security.MessageDigest
+      .getInstance("SHA-256")
+      .digest(text.getBytes("UTF-8"))
+      .map(b => f"${b & 0xff}%02x")
+      .mkString
+      .take(12)
+
   private def bashWarningGreyZoneDecision(call: ToolCall, toolContext: ToolContext): IO[PermissionDecision] =
     val command = call.input("command").flatMap(_.asString).getOrElse("")
     val verdict = nebflow.core.tools.BashTool.dangerVerdict(command)
@@ -2898,7 +3351,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           .map(_.textContent.take(300))
           .getOrElse("")
         face
-          .allows(
+          .review3(
             gate = "BashTool",
             userIntent = userIntent,
             toolName = call.name,
@@ -2907,14 +3360,32 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               s"warning-level danger rule ${verdict.ruleId} (${verdict.label}) matched — known false-positive noise source"
           )
           .flatMap {
-            case true =>
+            case Some(true) =>
               nebflow.shared.NebflowLogger
-                .forName("nebflow.audit")
+                .forName("stand.audit")
                 .info(
                   s"[rule-judge] BashTool downgrade: ${command.take(120)} — warning ${verdict.ruleId} waived to Allow"
                 )
                 .as(PermissionDecision.Allow)
-            case false => IO.pure(PermissionDecision.Ask) // deny / unavailable = 维持 Ask
+            case Some(false) => IO.pure(PermissionDecision.Ask) // 判官明确 deny = 维持 Ask
+            case None =>
+              // P3（四处判定腿失败语义统一到转人工）：判官**答不上来**（超时/坏形/未装配）
+              // ⇒ 与 deny 同口径出卡（Ask），但额外出一张转人工卡把「没判成」告诉人——
+              // 不能静默当成 deny，也不能静默放行。
+              nebflow.core.processor.HumanDecision
+                .raise(
+                  nebflow.core.processor.HumanDecision.Request(
+                    gate = "BashTool",
+                    sessionId = toolContext.sessionId.getOrElse(""),
+                    rootSessionId = toolContext.rootSessionId.getOrElse(toolContext.sessionId.getOrElse("")),
+                    segment = s"cmd:${sha12(command)}",
+                    title = "Bash 灰区：判官没答上来，已按保守口径出权限卡",
+                    question = s"命令：${command.take(240)}",
+                    detail = s"确定性规则 ${verdict.ruleId}（${verdict.label}）命中警告级灰区；小模型判官不可用（超时/回文不可解析/未装配）。" +
+                      "本拍按 fail-closed 出工具权限卡——你批准即放行。"
+                  )
+                )
+                .as(PermissionDecision.Ask)
           }
       case _ => IO.pure(PermissionDecision.Ask)
 
@@ -2929,7 +3400,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     sessionId: String
   ): IO[Unit] =
     nebflow.shared.NebflowLogger
-      .forName("nebflow.audit")
+      .forName("stand.audit")
       .info(nebflow.core.McpToolGate.auditLine(outcome, mode, sessionId))
       .handleErrorWith(_ => IO.unit)
 
@@ -2946,7 +3417,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   ): IO[Unit] =
     val verb = call.name
     val input = call.input
-    val snap = nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.snapshot(sessionId)
     val row = nebflow.core.desktop.DesktopWriteGate.auditJson(
       ts = nebflow.core.desktop.DesktopWriteGate.nowStamp,
       verb = verb,
@@ -2959,22 +3429,21 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       execLevel = "none",
       result = result,
       code = code,
-      ms = 0L,
-      sessionCount = snap.approved,
-      consecFail = snap.consecFail
+      ms = 0L
     )
     nebflow.core.desktop.DesktopWrite.Audit.write(row) *>
       nebflow.shared.NebflowLogger
-        .forName("nebflow.audit")
+        .forName("stand.audit")
         .info(nebflow.core.desktop.DesktopWriteGate.auditLine(verb, sessionId, result, code, 0L))
         .handleErrorWith(_ => IO.unit)
 
   /**
-   * cu-write-gate（2026-12-02）· 写类动词**卡前**判定（设计稿 §四 图 3 判定流）。
-   * 顺序：身份 → 全局开关（默认关）→ 宿主永拒/管理面/凭据形状（静态面）→ 熔断 →
-   * 只读禁区探针（解析目标窗 + 密码框形状；目标不可解析 = TARGET-NOT-FOUND 计一次
-   * 连败）→ 解析后标题复跑宿主名单（fail-closed）→ 全过 ⇒ Ask（最高审确认卡）。
-   * 每个拒绝都先落一行审计（events/desktop-write.jsonl，result=denied）再返回 Deny。
+   * cu-write-gate（2026-12-02）· 写类动词**卡前**判定；cu-align-1（2026-12-14）
+   * 精简为：身份 → 宿主永拒/管理面/凭据形状（静态面）→ CU 租约（CU-BUSY 先于卡）→
+   * 只读禁区探针（解析目标窗 + 密码框形状；目标不可解析 = TARGET-NOT-FOUND）→
+   * 解析后标题复跑宿主名单（fail-closed）→ 档位（全部放行 ⇒ Allow；否则 Ask——
+   * R1 编辑放行不豁免）。每个拒绝都先落一行审计（events/desktop-write.jsonl，
+   * result=denied）再返回 Deny。
    */
   private def desktopWritePreCardDecision(
     call: ToolCall,
@@ -2987,7 +3456,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     def writeRow(result: String, code: String): IO[Unit] = writeDenyRow(call, toolContext, sessionId, result, code)
     def denyAudit(code: String): IO[Unit] = writeDenyRow(call, toolContext, sessionId, "denied", code)
 
-    val callerOk = nebflow.core.desktop.DesktopPolicy.callerAllowed(toolContext.isNebulaRoot, toolContext.sessionId)
+    val callerOk = nebflow.core.desktop.DesktopPolicy.callerAllowed(toolContext.isMainBot, toolContext.sessionId)
     nebflow.core.desktop.DesktopWriteGate.preCardDecision(callerOk, verb, input, sessionId, safetyAutoAll).flatMap {
       case nebflow.core.desktop.DesktopWriteGate.PreCardOutcome.Allow(code) =>
         writeRow("allow-all", code) *> IO.pure(PermissionDecision.Allow)
@@ -3011,10 +3480,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // （confirm-edits + Write/Edit → 升 auto-edits；auto-edits + Bash/Curl →
     // 升 auto-all）。递进链**保留**（作者 09-13 边界一）。
     //
-    // permshield S1（2026-09-13）：卡帧档位与判定（permissionDecision）**同源**，
-    // 都取应用级全局持久值（`SharedResources.effectiveSafetyMode`，唯一入口）。
-    // 升级后的落点也变了：不再是本会话内存覆盖，而是写同一个全局键（见
-    // `WebSocketRoutes.applyPermissionUpgrade` ⇒ 重启后仍生效）。
+    // #5151：卡帧档位与判定（permissionDecision）**同源**，都取本会话的有效档位
+    // （`SharedResources.effectiveSafetyModeFor` ⇒ 3 层继承：会话覆盖 → Bot 默认 →
+    // 父链/全局）。升级落点 = 该会话的持久覆盖（`WebSocketRoutes.applyPermissionUpgrade`
+    // ⇒ SessionMeta.safetyModeOverride / Ask registry + 广播 `sessionSafetyModeSet`），
+    // 不改全局默认；重启后仍生效。
     resources.effectiveSafetyModeFor(toolCtx.sessionId).flatMap { effectiveMode =>
       permissionDeferredRef.modify {
         case existing @ Some(_) =>
@@ -3058,7 +3528,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 try nebflow.neblink.core.DeviceIdentity.selfDeviceNameOrHost
                 catch case _: Throwable => ""
               val displayDeviceName = targetDeviceOpt.getOrElse(selfDeviceName)
-              // cu-write-gate 批：写类动词卡面带 write 扩展字段（第 N 次/熔断上限/120s/scope）。
+              // cu-write-gate 批：写类动词卡面带 write 扩展字段（第 N 次/熔断上限/确认卡时限/scope）。
               val isWriteVerb = nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name)
               val writeExtra =
                 if isWriteVerb then Some(nebflow.core.desktop.DesktopWriteGate.cardExtra(state.sessionId.getOrElse("")))
@@ -3111,13 +3581,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 // （迟到回答照常生效）；到期 ⇒ 先按 requestId 精确撤回槽位
                 // （CloseRequest：关卡帧广播到所有可能显卡的窗口）再以 TimedOut
                 // 失败关闭收口。
-                // cu-write-gate 批：写类确认卡专用 120s 未决超时（设计稿 §四②），
-                // 到期引擎侧自动拒绝并落账（reason=timeout，计入连败）。
+                // cu-write-gate 批：写类卡专属未决超时——cu-align-1（2026-12-14 R2）
+                // 退役：写类卡回归通用有界等待；超时/用户拒绝仍落写类审计行
+                // （result=denied），不再计连败（熔断已退役）。
                 isWriteVerb = nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name)
-                writeWaitMs = nebflow.core.desktop.DesktopWriteGate.ConfirmTimeoutMs
                 decision <- AgentCore.awaitPermissionDecisionBounded(
                   deferred,
-                  if isWriteVerb then writeWaitMs else AgentCore.permissionWaitTimeoutMs,
+                  AgentCore.permissionWaitTimeoutMs,
                   markPermissionRequestTimedOut(toolCtx.sharedResources, ridOpt)
                 )
                 _ <- permissionDeferredRef.set(None)
@@ -3129,18 +3599,16 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   case AgentCore.PermissionWaitOutcome.TimedOut(afterMs) =>
                     // 超时 = 失败关闭：按拒绝处理，但**不计入** #12 用户拒绝计数
                     // （非用户真实操作），结论文本写明原因与调参入口。
-                    // cu-write-gate 批：写类确认卡 120s 未决 = 引擎侧自动拒绝并落账
-                    // （reason=timeout，计入连败；设计稿 §四②）。
+                    // cu-align-1：写类卡超时照落审计行（result=denied）；不计连败。
                     val auditTimeout: IO[Unit] =
                       if isWriteVerb then
                         val sid = state.sessionId.getOrElse("")
-                        writeDenyRow(call, toolCtx, sid, "denied", nebflow.core.desktop.DesktopWriteGate.CodeTimeout) *>
-                          IO(nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.recordFailure(sid))
+                        writeDenyRow(call, toolCtx, sid, "denied", nebflow.core.desktop.DesktopWriteGate.CodeTimeout)
                       else IO.unit
                     val r =
                       if isWriteVerb then
                         ToolExecResult(
-                          s"写类确认卡等待超时（${afterMs / 1000}s 未决，可用环境变量 NEBFLOW_DESKTOP_WRITE_CONFIRM_TIMEOUT_SEC 调整）：引擎侧自动拒绝并落账（计入连败，2 次连败将暂停写类 10 分钟；卡片保留，用户仍可迟到答复）。",
+                          s"写类确认卡等待超时（${afterMs / 1000}s 未决）：引擎侧自动拒绝并落账（卡片保留，用户仍可迟到答复）。",
                           isError = true
                         )
                       else ToolExecResult(AgentCore.permissionWaitTimedOutMessage(afterMs), isError = true)
@@ -3148,7 +3616,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   case AgentCore.PermissionWaitOutcome.Answered(approved) =>
                     if approved then executeTool(call, toolCtx)
                     else
-                      // cu-write-gate 批：写类用户拒绝 → 落账 + 计入连败（拒绝回环熔断）。
+                      // cu-align-1：写类用户拒绝 → 落审计行（拒绝不再计连败——熔断退役）。
                       val writeAudit: IO[Unit] =
                         if isWriteVerb then
                           val sid = state.sessionId.getOrElse("")
@@ -3158,8 +3626,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                             sid,
                             "denied",
                             nebflow.core.desktop.DesktopWriteGate.CodeDenied
-                          ) *>
-                            IO(nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.recordFailure(sid))
+                          )
                         else IO.unit
                       // #12 劝停（用户 2026-08-20 批准）：第 ≥2 次用户拒绝时注入
                       // system-reminder——对齐 retryableHint 模式，防 LLM 无限重试。
@@ -3409,7 +3876,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           (IO
             .delay(
               NebflowLogger
-                .forName("nebflow.audit")
+                .forName("stand.audit")
                 .infoSync(
                   s"event=mcpGate permission-card-unavailable session=$sourceSession " +
                     s"agent=$sourceAgent tool=${cardJson.hcursor.downField("toolName").as[String].toOption.getOrElse("-")}" +
@@ -3495,7 +3962,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         )
       case Some(tool) =>
         val summary = tool.summarize(call.input)
-        val logger = NebflowLogger.forName("nebflow.handlers")
+        val logger = NebflowLogger.forName("stand.handlers")
         val agentName = ctx.agentDef.map(_.name).getOrElse("-")
         val sessionName = ctx.sessionName.getOrElse("-")
         val logCtx = logger.ctxPrefix(agentName, sessionName)
@@ -3986,25 +4453,25 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   protected def buildAllowedToolSet(
     agentDef: AgentDef,
     depth: Int = 0,
-    isFlowNode: Boolean = false,
     isTeamLead: Boolean = false,
-    userFacingNode: Boolean = false,
     guardrailsOn: Boolean = false,
-    projectBoardSession: Boolean = false,
-    flowNodeSession: Boolean = false,
     isDispatcher: Boolean = false,
     delegateSession: Boolean = false,
     askSession: Boolean = false,
     /** GitViz retains scoped extra tools in addition to ordinary grants. */
     askGitViz: Boolean = false,
-    /** Phase 3: temp session (sessionKind = "temp") gets unified kernel base + Card + WebSearch + ChatHistorySearch + SendMessage. */
+    /** Phase 3: temp session (sessionKind = "temp") gets unified kernel base + Card + WebSearch/WebFetch + ConversationSearch + SendMessage. */
     tempSession: Boolean = false,
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定——本参数全部分叉即失效）。 */
     delegateMode: Option[String] = None,
     /** dynload-layer2 批：所属会话 id（第二层挂载账本判据腿；None = 旧形态逐字节）。 */
     sessionId: Option[String] = None,
     /** 生图设置开关（默认读 AgentCore.isImageGenToolEnabled；测试可显式注入）。 */
-    imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled
+    imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled,
+    /** bound-temp-session standard §2/§8: bound object of this session (None = unbound). */
+    boundTarget: Option[nebflow.shared.BoundTarget] = None,
+    /** #5138: resident Bot session (sessionKind = bot) is a user-facing main role, never an executor. */
+    botSession: Boolean = false
   ): Set[String] =
     // Ask uses the ordinary authorization chain; scoped extras are added at the end.
     // 阶段 2c（§C.1/裁定 11）：收敛三定义（Nebula/project-dispatcher/general）
@@ -4019,10 +4486,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           case List("*") => ToolRegistry.ALL_TOOLS.map(_.name).toSet
           case names => names.toSet
     // 阶段 2d（D.1-11）：SendMessage 声明式注入通道删除——机制固定唯一
-    // 授权（RootOrchestrationTools，2c 起）。任何 agent.json 声明（含 "*"）
+    // 授权（BotOrchestrationTools，2c 起）。任何 agent.json 声明（含 "*"）
     // 不再授能（TeamTaskTools 防逃逸先例：the tool name IS the permission
     // boundary）。Root 的静态集照常携带该工具，行为零变化。
-    val declaredBase = base - "SendMessage"
+    // 同款机制（retire-report-block PR A）：`Finish` 也不得随声明或 "*" 进入任何
+    // 面——它的名字只能由下面的执行身份腿追加（否则 root / bot / temp / ask 会
+    // 通过 `tools: ["*"]` 拿到一条它们不该有的收口通道）。
+    val declaredBase = base - "SendMessage" - FinishTool.name
     // Fixed tools are auto-injected based on agent category — they don't
     // need to be listed in agent.json. Mail is team-only. 阶段 2d（D.1-1）：
     // 注入唯一入口 = fixedToolsForDef——收敛三角色直接返回静态集常量（收口），
@@ -4032,7 +4502,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 阶段 2d 子集）：agent.json flows 声明解析保留（决策 A①——legacy 授能中
     // 声明字段活到阶段 3），但不再驱动任何工具注入；FlowTrigger 工具本身已从
     // ToolRegistry 摘除。Nebula 的旧体系退役口径（2026-09-05 08:40 裁定）不变。
-    val isRoot = agentDef.name == RootAgentIdentity.Name
+    val isRoot = agentDef.name == MainBotIdentity.Name
     // Nebula 专属剥离（单点语义 AgentCore.exclusiveToolsFor）：Nebula 全保留
     // （空集）；dream 豁免 MemoryNote（2026-09-05 作者签准——动作面原受记账工具
     // 的 DREAM_APPEND_DENIED 约束、append 不可用，该约束随工具与队列族退役
@@ -4090,32 +4560,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           !t.startsWith("mcp__") || t.startsWith(agentOwnPrefix) || prefixes.exists(t.startsWith) ||
             pluginPrefixes.exists(t.startsWith)
         )
-    // Flow nodes are isolated leaves: no delegation tools and no team task-board
-    // tools left (TeamTask* retired in the B2 batch; the SubTask tool name is inert
-    // after B3 — the blocking subagent entry point is `Subagent`, so only
-    // `Delegate` remains to strip). Mail stays available to team-category nodes.
+    // Flow agents have no Mail — flow nodes report their result as plain
+    // text output consumed by the executor (the structured FlowReport
+    // verdict channel retired 2026-09-06).
+    // Structurally defends against the 08-14 P0 root cause: a flow agent
+    // whose agent.json lists Mail (or uses "*") could block forever on a
+    // Mail ask (flow callers cannot receive background notifications).
     val categoryFiltered =
-      if isFlowNode then
-        val leafStripped = mcpFiltered - "Delegate"
-        // 轨道二 #5（专用化护栏，设计 §C1）：T1 flow worker 默认剥离面向用户
-        // 的展示类工具——引擎级剥离而非提示词恳求（deck-v6 实证：提示词约束在
-        // 错位人设下会被推翻）。即使 agent.json 显式声明也扣掉；userFacing:true
-        // 节点（白名单）豁免。策略=「写文件给下游」≠「Pop 给用户」。
-        // G8（2026-09-08 作者 gate，D6 spec §3.2）：AskUserQuestion 对本剥离链
-        // （isFlowNode 会话，项目节点同走此分支）豁免——节点提问有来源标注
-        // 「项目 · 节点」+ node-ask 留痕事件对分发器审计可见（F1F2 批同窗落地），
-        // 与「错位人设下表演性交付」风险面不同；Pop 仍剥（展示交付无留痕约束）。
-        // 不豁免的暗坑：guardrails 一开即静默收回提问工具，「开着开着不能问了」。
-        if guardrailsOn && !userFacingNode then
-          leafStripped -- (nebflow.core.Guardrails.FlowWorkerStrippedTools - "AskUserQuestion")
-        else leafStripped
-      // Flow agents have no Mail — flow nodes report their result as plain
-      // text output consumed by the executor (the structured FlowReport
-      // verdict channel retired 2026-09-06).
-      // Structurally defends against the 08-14 P0 root cause: a flow agent
-      // whose agent.json lists Mail (or uses "*") could block forever on a
-      // Mail ask (flow callers cannot receive background notifications).
-      else if agentDef.category == "flow" then mcpFiltered - "Mail"
+      if agentDef.category == "flow" then mcpFiltered - "Mail"
       else mcpFiltered
     // 阶段 2b Plugins（§B.6 内建工具授予）：org.nebflow/tools 申请的 builtin 工具
     // 追加在全部角色过滤之后——信任门审批是授权权威（§B.3 审批清单必审区块），
@@ -4136,8 +4588,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 九件先被 nebulaFiltered 剥、此处按会话身份重挂，两段不冲突；双轨 flow/
     // team/Nebula 会话 flag=false 恒不挂（工具面 + 工具内身份拒绝双保险 §1d-4）。
     // Batch 1 (dispatcher + FlowMap removal): TaskBoard, isDispatcher AskUserQuestion, and
-    // DelegateNodeToolsFace (ChainWrite/NodeEdit/NodeList/NodeCancel) are no longer granted.
-    val _ = (projectBoardSession, delegateMode)
+    // the retired node tool face (ChainWrite/NodeEdit/NodeList/NodeCancel) are no longer granted.
+    val _ = delegateMode
     val withDelegateFace = pluginGranted
     // S6=C（N1 刀3 · v3 §7.2 ①授权面扩＝创建者 delegate＋root）：delegate 会话挂
     // Mail——地址面经 MailTool.layeredRoute 分层判据收窄为自己作用域的
@@ -4162,8 +4614,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         agentDef.pluginMcpServers ++ nebflow.core.plugin.SessionPluginMounts.serverIdsFor(sessionId)
       )
     val stripSet =
-      if isRoot then nebflow.core.ask.AskSessions.AskExclusiveTools
-      else nebflow.core.ask.AskSessions.AskExclusiveTools ++ nebflow.core.ask.AskSessions.UserFacingOnlyTools
+      if isRoot then nebflow.core.ask.AskSessions.AskStripTools
+      else nebflow.core.ask.AskSessions.AskStripTools ++ nebflow.core.ask.AskSessions.UserFacingOnlyTools
     val ordinary = (withDelegateMail ++ pluginEngineGrant) -- stripSet
     val imagegenTools = if imagegenEnabled then Set("GenerateImage") else Set.empty[String]
     val baseResult =
@@ -4184,24 +4636,51 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           nebflow.core.plugin.SessionPluginMounts
             .builtinToolsFor(sessionId)
             .filter(nebflow.core.plugin.PluginRegistry.BuiltinToolWhitelist)
-        nebflow.core.ask.AskSessions
-          .tempSessionAllowedTools(imagegenEnabled) ++ ledgerMcpTools ++ ledgerEngineTools ++ ledgerBuiltinTools
+        val tempTools = nebflow.core.ask.AskSessions.tempSessionAllowedTools(imagegenEnabled)
+        // canvas-ask-temp-session 2a: a temp session bound to a document keeps
+        // ordinary Edit/Write closed and gets the dedicated diff_edit tool instead
+        // (standard §8). PDF bindings additionally get PdfPage. Unbound temp sessions
+        // keep the legacy tool face unchanged.
+        val boundDocTools = boundTarget.filter(_.isDoc) match
+          case Some(bt) =>
+            val pdf = bt.ref.toLowerCase.endsWith(".pdf")
+            (tempTools - "Edit" - "Write") + "DiffEdit" ++ Option.when(pdf)("PdfPage")
+          case None => tempTools
+        boundDocTools ++ ledgerMcpTools ++ ledgerEngineTools ++ ledgerBuiltinTools
       else if agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentWorkerName || agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentName
       then ordinary
-      else if isUserFacingStandaloneBot(agentDef, depth, isFlowNode, delegateSession, askSession, askGitViz) then
-        ordinary + "request_plugin_mount" + nebflow.core.tools.AskUserQuestionTool.Name + "SendMessage" + nebflow.core.tools.SocialReadTool.Name ++ imagegenTools
-      else ordinary + "request_plugin_mount"
-    agentDef.parentAllowedTools.fold(baseResult)(baseResult.intersect)
+      else if isUserFacingStandaloneBot(agentDef, depth, delegateSession, askSession, askGitViz) then
+        ordinary + nebflow.core.tools.AskUserQuestionTool.Name + "SendMessage" + "ConversationSearch" ++ imagegenTools
+      else ordinary
+    // ── Finish（retire-report-block PR A）：执行面唯一收口工具 ──────────────────
+    // 授权面 = 单点判据 [[nebflow.agent.FinishPolicy.isExecutorSession]]（与回合边界
+    // 规则同一份谓词，禁在此内联第二份）。追加点刻意在 `parentAllowedTools` 收窄
+    // **之后**：那是「子会话工具面单向收紧」的机制（父能用的才给子），而 Finish 是
+    // 机制层终态通道、不是父会话授予的能力——被收窄掉就意味着 Subagent 永远无法
+    // 结束回合。root / bot / temp / ask 的 face 判据为 false ⇒ 名字根本进不了
+    // allowedSet ⇒ 既看不到也调不到（A3 的机制面）。
+    val executorFace = FinishPolicy.isExecutorSession(
+      Some(agentDef),
+      depth,
+      None, // 工具面没有 parentRef；depth > 0 / delegateSession 已覆盖全部受监督子会话
+      sessionId,
+      tempSession = tempSession,
+      askSession = askSession,
+      botSession = botSession
+    )
+    val narrowedTools = agentDef.parentAllowedTools.fold(baseResult)(baseResult.intersect)
+    if executorFace then narrowedTools + FinishTool.name else narrowedTools
 
   end buildAllowedToolSet
 
   /**
    * **执行身份角色抉择单点**（2026-12-11 作者令 ①②；纯函数，发放点与单测共用）。
    *
-   * 会话层面 → 身份角色（[[nebflow.core.tools.ToolExecutionIdentity.issue]] 的合法域）：
-   *   - `root`：Nebula 主会话（depth 0）；
+   * 会话层面 → 身份角色（[[nebflow.core.tools.ToolExecutionIdentity.issue]] 的合法域；
+   * 去 root 化批后主会话 = Bot，原 `root` 角色并入 `bot`）：
    *   - `temp`：临时会话（depth 0，sessionKind = temp / 名字 = temp）；
-   *   - `bot`：用户可见会话层面（depth 0：bot 账号 / 分发器 / 用户可见 bot / Canvas Ask / GitViz / depth-0 delegate 会话）；
+   *   - `bot`：用户可见会话层面（depth 0：主 Bot（Nebula 身份）/ bot 账号 / 分发器 / 用户可见 bot /
+   *     Canvas Ask / GitViz / depth-0 delegate 会话）；
    *   - `subagent`：depth > 0 的一切子会话（delegate / subagent / blocking subagent / 邮件唤醒 agent ——
    *     delegate 的 `childDepth = parentDepth + 1 ≥ 1`，故 delegate 恒走本腿）。
    *
@@ -4220,9 +4699,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     askGitViz: Boolean,
     delegateSession: Boolean
   ): Option[String] =
-    if depth == 0 && agentName == nebflow.actor.RootAgentIdentity.Name then Some("root")
-    else if depth == 0 && (tempSession || agentName == BotIdentityResolver.TempSessionAgentName) then Some("temp")
-    else if depth == 0 && (botRecordPresent || dispatcher || userFacingBot || askSession || askGitViz || delegateSession)
+    if depth == 0 && (tempSession || agentName == BotIdentityResolver.TempSessionAgentName) then Some("temp")
+    else if depth == 0 && (agentName == nebflow.actor.MainBotIdentity.Name || botRecordPresent || dispatcher ||
+        userFacingBot || askSession || askGitViz || delegateSession)
     then Some("bot")
     else if depth > 0 then Some("subagent")
     else None
@@ -4230,32 +4709,25 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   private[agent] def isUserFacingStandaloneBot(
     agentDef: AgentDef,
     depth: Int,
-    isFlowNode: Boolean,
     delegateSession: Boolean,
     askSession: Boolean,
     askGitViz: Boolean
   ): Boolean =
     depth == 0 &&
-      !isFlowNode &&
       !delegateSession &&
       !askSession &&
       !askGitViz &&
       agentDef.category != "flow" &&
       agentDef.category != "team" &&
-      agentDef.name != nebflow.core.entity.BuiltinAgents.ExecutorName &&
+      !nebflow.core.entity.BuiltinAgents.isExecutorName(agentDef.name) &&
       agentDef.name != nebflow.core.entity.BuiltinAgents.SubagentName &&
       agentDef.name != nebflow.core.entity.BuiltinAgents.SubagentWorkerName
 
   protected def buildToolList(
     agentDef: AgentDef,
     depth: Int = 0,
-    isFlowNode: Boolean = false,
     isTeamLead: Boolean = false,
-    userFacingNode: Boolean = false,
     guardrailsOn: Boolean = false,
-    projectBoardSession: Boolean = false,
-    flowNodeSession: Boolean = false,
-    flowNodeRole: Option[String] = None,
     isDispatcher: Boolean = false,
     delegateSession: Boolean = false,
     askSession: Boolean = false,
@@ -4270,19 +4742,18 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** dynload-layer2 批：所属会话 id（透传 buildToolPlan；None = 旧形态）。 */
     sessionId: Option[String] = None,
     /** 生图设置开关（默认读 AgentCore.isImageGenToolEnabled；测试可显式注入）。 */
-    imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled
+    imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled,
+    /** bound-temp-session standard §2/§8: bound object of this session (None = unbound). */
+    boundTarget: Option[nebflow.shared.BoundTarget] = None,
+    /** #5138: resident Bot session (sessionKind = bot) is a user-facing main role, never an executor. */
+    botSession: Boolean = false
   ): Option[List[ToolDefinition]] =
     Some(
       buildToolPlan(
         agentDef,
         depth,
-        isFlowNode,
         isTeamLead,
-        userFacingNode,
         guardrailsOn,
-        projectBoardSession,
-        flowNodeSession,
-        flowNodeRole,
         isDispatcher,
         delegateSession,
         askSession,
@@ -4291,7 +4762,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         delegateMode,
         dynCfg,
         sessionId,
-        imagegenEnabled
+        imagegenEnabled,
+        boundTarget,
+        botSession = botSession
       ).wireTools
     )
 
@@ -4312,13 +4785,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   protected def buildToolPlan(
     agentDef: AgentDef,
     depth: Int = 0,
-    isFlowNode: Boolean = false,
     isTeamLead: Boolean = false,
-    userFacingNode: Boolean = false,
     guardrailsOn: Boolean = false,
-    projectBoardSession: Boolean = false,
-    flowNodeSession: Boolean = false,
-    flowNodeRole: Option[String] = None,
     isDispatcher: Boolean = false,
     delegateSession: Boolean = false,
     askSession: Boolean = false,
@@ -4332,17 +4800,17 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** dynload-layer2 批：所属会话 id（观测面 / 第二层挂载账本判据；None = 旧形态）。 */
     sessionId: Option[String] = None,
     /** 生图设置开关（默认读 AgentCore.isImageGenToolEnabled；测试可显式注入）。 */
-    imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled
+    imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled,
+    /** bound-temp-session standard §2/§8: bound object of this session (None = unbound). */
+    boundTarget: Option[nebflow.shared.BoundTarget] = None,
+    /** #5138: resident Bot session (sessionKind = bot) is a user-facing main role, never an executor. */
+    botSession: Boolean = false
   ): nebflow.llm.DynamicToolLoad.Plan =
     val allowedSet = buildAllowedToolSet(
       agentDef,
       depth,
-      isFlowNode,
       isTeamLead,
-      userFacingNode,
       guardrailsOn,
-      projectBoardSession,
-      flowNodeSession,
       isDispatcher,
       delegateSession,
       askSession,
@@ -4350,16 +4818,18 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       tempSession = tempSession,
       delegateMode,
       sessionId = sessionId,
-      imagegenEnabled = imagegenEnabled
+      imagegenEnabled = imagegenEnabled,
+      boundTarget = boundTarget,
+      botSession = botSession
     )
     // 2026-09-06 工具面裁撤批：FlowReport 的 per-node contract describe 注入
     // 随工具退役一并移除（contract 数据本体仍在 AgentDef.flowContract，引擎
     // spawn 注入路径零触碰）。
     // 工具面按角色分化批 B2（2026-09-13）+ Q4/Q5 批（同日）：定义期分组——**第一性
-    // 机制**。判据 = 身份装配单点 [[toolFaceIdentity]]（内部委托 [[isRootAgent]] /
+    // 机制**。判据 = 身份装配单点 [[toolFaceIdentity]]（内部委托 [[isMainBot]] /
     // `NodeRoles`；禁在此内联第二份表达式），默认分支恒基础变体（fail-closed）。
     // 成员资格逐位不变，只有目标工具那一段 `description` 因身份不同。
-    val identity = AgentCore.toolFaceIdentity(agentDef, depth, flowNodeRole, isDispatcher)
+    val identity = AgentCore.toolFaceIdentity(agentDef, depth, isDispatcher)
     val allDefs = ToolRegistry.ALL_TOOLS.flatMap { td =>
       if !allowedSet.contains(td.name) then None
       else Some(AgentCore.schemaVariantFor(td, identity))
@@ -4400,7 +4870,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       // 腿能力闸抑制登记（ExecutionGate 档 + 闸开 ⇒ 通告面关 ⇒ 装载不可用，如实记）。
       if mode == nebflow.llm.ToolLoadMode.ExecutionGate && plan.advertisedTools.isEmpty then
         NebflowLogger
-          .forName("nebflow.agent.toolload")
+          .forName("stand.agent.toolload")
           .warnSync(
             s"dynamic tool load suppressed by leg capability gate agent=${agentDef.name} " +
               s"mode=$mode tools=[${plan.event.addedTools.mkString(",")}] — this leg cannot call " +
@@ -4409,7 +4879,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           )
       // 装载点可观测事件（前缀呼吸可见）：档位 / 新装载工具 / wire 工具数前后 / 前缀指纹。
       NebflowLogger
-        .forName("nebflow.agent.toolload")
+        .forName("stand.agent.toolload")
         .infoSync(
           s"dynamic tool load (${plan.event.mode}) agent=${agentDef.name} " +
             s"added=[${plan.event.addedTools.mkString(",")}] " +
@@ -4435,14 +4905,21 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     sessionId: Option[String]
   )(io: IO[A])(using ctx: ActorContext[AgentCommand]): IO[A] =
     val emit = emitStreamIO(wsSend, AgentStreamEvent.ToolHeartbeat(label), isSubagent, sessionId)
-      .handleErrorWith(e => NebflowLogger.forName("nebflow.agent").warn(s"toolHeartbeat emit failed: ${e.getMessage}"))
+      .handleErrorWith(e => NebflowLogger.forName("stand.agent").warn(s"toolHeartbeat emit failed: ${e.getMessage}"))
     ToolHeartbeat.span(emit, Defaults.ToolHeartbeatSec.seconds)(io)
 
   protected def buildSystemPrompt(
     agentDef: AgentDef,
     ctx: PromptContext
   ): String =
-    val rawPrompt = if agentDef.systemPrompt.nonEmpty then agentDef.systemPrompt else Repl.loadSystemPrompt()
+    // Role base prompt is authoritative by role, not by whatever def the actor was
+    // spawned/reloaded with: a temp session ALWAYS gets the temp role prompt (single
+    // source BotIdentityResolver.buildTempSessionSystemPrompt), even if a revival path
+    // loaded the Nebula def at spawn (#5138). All other roles keep their own def prompt.
+    val rawPrompt =
+      if ctx.isTempSession then BotIdentityResolver.buildTempSessionSystemPrompt
+      else if agentDef.systemPrompt.nonEmpty then agentDef.systemPrompt
+      else Repl.loadSystemPrompt()
     val cleanedPrompt = PromptSections.stripAllMigrated(rawPrompt)
     val conditionalBlocks = PromptSections.buildConditionalBlocks(ctx)
     // 数据根占位符渲染（home 硬编码 → 运行时动态化批 2026-09-11）：插在
@@ -4521,7 +4998,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         }
     read.map { case (localName, peerNames) =>
       NebflowLogger
-        .forName("nebflow.agent.tools")
+        .forName("stand.agent.tools")
         .info(s"fleet enforcement: refused $toolName without explicit device (peers=${peerNames.size})")
       ToolExecResult(
         nebflow.core.device.FleetConfig.explicitDeviceRefusal(toolName, localName, peerNames, sessionDefault),

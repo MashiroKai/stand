@@ -21,7 +21,7 @@ import scala.util.Try
  */
 object ExternalSessionRunner:
 
-  private val logger = NebflowLogger.forName("nebflow.executor.external")
+  private val logger = NebflowLogger.forName("stand.executor.external")
 
   /**
    * 外部会话 id 前缀（nodeSessionId=`external-<exec>-<id>`；前端 isBgAgentId /
@@ -268,7 +268,7 @@ You will be notified when it completes via a system message. Do NOT duplicate th
     messageId: String,
     resolve: String => Either[String, ExecutorRegistry.ResolvedSelection]
   ): IO[Either[String, String]] =
-    if record.executor == ExecutorRegistry.DefaultId then
+    if ExecutorRegistry.isBuiltinId(record.executor) then
       // 前置违例（内部记录误入外部腿）：显式拒绝，不猜路由。
       IO.pure(
         Left(
@@ -458,7 +458,10 @@ You will be notified when it completes via a system message. Do NOT duplicate th
     resumeSid: Option[String]
   ): IO[Unit] =
     (for
-      thinking <- spec.resources.externalThinkingConfig
+      // 外部执行器同链跟进（thinking-mode-gap 阶段 2 批，2026-12-14）：思考解析链
+      // （会话手选 > Bot 面 > 槽位面 > 全局）——与内置子智能体腿同一解析面；
+      // 未覆写端口（测试夹具）回落全局（`AgentRuntimePort` 缺省实现）。
+      thinking <- spec.resources.effectiveThinkingForSession(Some(sessionId))
       catalog <-
         if ex.id == "codex" && thinking.enabled && thinking.effort.nonEmpty && spec.model.exists(_.nonEmpty) then
           IO.blocking(ExternalReasoning.catalog(spec.binPath, spec.model.get))
@@ -550,8 +553,8 @@ You will be notified when it completes via a system message. Do NOT duplicate th
    *     （shell.scala 的 Windows 分支正因同一教训另走 PIPE），引擎发 Windows 版，
    *     此处引入 /dev/null 即 Windows 回归；
    *   - 语义等价：子进程读 stdin 立即得 EOF（codex 不再永等 input）；
-   *   - 三适配器零 stdin 依赖已确认：claude `-p` / zcode `-p` / codex `exec`
-   *     的任务文本全部走 argv，exec/print 模式均不读 stdin。
+   *   - 四适配器零 stdin 依赖已确认：claude `-p` / zcode `-p` / codex `exec` /
+   *     qoder-cn `-p` 的任务文本全部走 argv，exec/print 模式均不读 stdin。
    */
   private[executor] def sealChildStdin(p: java.lang.Process): Unit =
     try p.getOutputStream.close()
@@ -986,7 +989,7 @@ You will be notified when it completes via a system message. Do NOT duplicate th
       .findAllTasks()
       .flatMap(
         _.filter(t =>
-          t.executor.exists(_ != ExecutorRegistry.DefaultId) &&
+          t.executor.exists(id => !ExecutorRegistry.isBuiltinId(id)) &&
             t.notificationPending.contains(true) && t.runId.nonEmpty && t.notificationId.nonEmpty
         ).traverse_ { task =>
           val runId = task.runId.get

@@ -180,6 +180,20 @@ class NfFileRoutesSpec extends CatsEffectSuite:
     }
   }
 
+  test("serves mislabeled .png with JPEG bytes as Content-Type image/jpeg (#5432 magic correction)") {
+    val jpegHeader = Array[Byte](0xff.toByte, 0xd8.toByte, 0xff.toByte, 0xe0.toByte, 0, 16, 'J', 'F', 'I', 'F', 0, 1)
+    withSeedFile("legacy.png", jpegHeader) { p =>
+      IO {
+        val resp = get(s"/api/nf-file?path=${url(p)}&ticket=${ticketFor(p.toString)}").get
+        assertEquals(resp.status, Status.Ok)
+        assert(
+          headerOf(resp, "Content-Type").exists(_.startsWith("image/jpeg")),
+          s"expected image/jpeg, got ${headerOf(resp, "Content-Type")}"
+        )
+      }
+    }
+  }
+
   test("serves non-whitelisted executable types too (sh) — the extension gate is RETIRED (2026-10-07 flip)") {
     withSeedFile("evil.sh", "#!/bin/sh\n".getBytes(StandardCharsets.UTF_8)) { sh =>
       IO {
@@ -499,12 +513,12 @@ class NfFileRoutesSpec extends CatsEffectSuite:
   // tunnel. The contract below pins the explicit directive set.
   // ──────────────────────────────────────────────────────────────────────
 
-  test("#538: the 200 whole-file leg carries Cache-Control: private, no-cache") {
+  test("#538: the 200 whole-file leg carries Cache-Control: private, max-age=300") {
     withSeedFile("shot.png", Array[Byte](1, 2, 3)) { p =>
       IO {
         val resp = get(s"/api/nf-file?path=${url(p)}&ticket=${ticketFor(p.toString)}").get
         assertEquals(resp.status, Status.Ok)
-        assertEquals(headerOf(resp, "Cache-Control"), Some("private, no-cache"))
+        assertEquals(headerOf(resp, "Cache-Control"), Some("private, max-age=300"))
       }
     }
   }
@@ -514,7 +528,7 @@ class NfFileRoutesSpec extends CatsEffectSuite:
       IO {
         val resp = getRange(s"/api/nf-file?path=${url(mp4)}&ticket=${ticketFor(mp4.toString)}", "bytes=0-1023").get
         assertEquals(resp.status, Status.PartialContent)
-        assertEquals(headerOf(resp, "Cache-Control"), Some("private, no-cache"))
+        assertEquals(headerOf(resp, "Cache-Control"), Some("private, max-age=300"))
       }
     }
   }
@@ -534,7 +548,7 @@ class NfFileRoutesSpec extends CatsEffectSuite:
         assertEquals(second.status, Status.NotModified, "If-None-Match with the live ETag must 304")
         assertEquals(
           headerOf(second, "Cache-Control"),
-          Some("private, no-cache"),
+          Some("private, max-age=300"),
           "304 must restate the freshness policy (http4s emits a bare 304; validators ride the request)"
         )
         // Upstream nit, registered not welded: http4s's 304 does NOT restate the

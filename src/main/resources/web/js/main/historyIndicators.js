@@ -1,63 +1,98 @@
-// main.js 抽取(FE组件化批次七 2026-09-28):history 指示器族 模块(行为保持)。
+// main/historyIndicators.js — 主聊天容器的历史状态指示入口。
+// #5519 批 1b（2026-12-19）：指示器族（DOM / CSS 单源 / 保留窗判据）整体收口到
+// `chat/historyStatus.js` 共享组件（主聊天 / 好友 / 群聊 / 子代理弹窗同一份）。
+// 本文件只剩「主聊天容器寻址 + 既有导出名兼容」这一层薄封装 —— 禁第二份 DOM/样式。
 import { chatViews, activeView } from '../chatView.js';
-import { t } from '../i18n.js';
+import {
+  ensureHistoryStatusIn,
+  showHistoryLoadingIn,
+  showHistoryFailedIn,
+  showHistoryEndIn as showHistoryEndStatusIn,
+  hideHistoryStatusIn,
+} from '../chat/historyStatus.js';
 
 function targetPrimaryChat() {
   return chatViews.primary?.dom?.chat || activeView?.dom?.chat;
 }
 
-// --- History pagination indicators ---
-function setLoaderContent(loader) {
-  const spinner = document.createElement('div');
-  spinner.className = 'history-spinner';
-  const label = document.createElement('span');
-  label.textContent = t('chat.loading');
-  loader.replaceChildren(spinner, label);
+// ── 面向任意聊天容器的同一条指示器（delegate 窗口显示批 2026-12-14）────────
+// 作者令：「上滑加载消息的时候 不要做第二套设计，和主会话的spinner保持一致」。
+// 现在这同一份 DOM 也开到好友 / 群聊会话（`js/messages.js` 直接调共享组件）。
+/** 在指定聊天容器里显示「加载更早消息」的等待指示（与主会话同一枚 spinner）。 */
+export function showHistoryLoaderIn(chat) {
+  showHistoryLoadingIn(chat, { position: 'keep' });
 }
 
-function ensureHistoryLoader(chat) {
-  let loader = chat.querySelector(':scope > .history-loader');
-  if (!loader) {
-    loader = document.createElement('div');
-    loader.className = 'history-loader';
-    setLoaderContent(loader);
-    loader.style.visibility = 'hidden';
-    chat.prepend(loader);
-  }
-  return loader;
+/** 在指定聊天容器里收起等待指示（保留可见的「没有更多」面）。 */
+export function hideHistoryLoaderIn(chat) {
+  hideHistoryStatusIn(chat);
+}
+
+/**
+ * 初载/对账等待指示（#5250 reload-vanish 批 2026-12-17）：复用同一条 `.history-loader`
+ * （同一 DOM / 同一 `t('chat.loading')` 令牌 / 同一 CSS，无第二套设计），但挂到聊天流
+ * 末尾 —— 缓存快照已铺满视口且贴底时，顶部那枚在视口外，用户看不到任何「载入中」。
+ * 只用于「已有内容」的初载/对账窗；空线程仍走顶部 showHistoryLoader()。
+ */
+export function showInitialHistoryLoadingIn(chat) {
+  showHistoryLoadingIn(chat, { position: 'last' });
+}
+
+/**
+ * 失败面：同一条 `.history-loader` 行，同族文字 + 行内「重试」（共享组件单源），
+ * 点整行重试。`label` 入参随批 1b 退役（文案由组件统一取 locale）。
+ */
+export function showHistoryLoadFailedIn(chat, onRetry) {
+  showHistoryFailedIn(chat, onRetry);
+}
+
+/**
+ * 在指定聊天容器里显示到顶面（共享组件同一 `.history-end` 面，禁第二份 DOM/样式）。
+ * `meta`（可选）= 分页元数据对象（#5529 归档三态裁定：lostBefore / lostBeforeUnknown
+ * 优先）或纯 total 数字（#5519 批 1 historyEndKind 启发式）；判据单源在
+ * chat/historyStatus.js showHistoryEndIn。
+ */
+export function showHistoryEndIn(chat, meta) {
+  showHistoryEndStatusIn(chat, meta);
 }
 
 export function showHistoryLoader() {
-  const chat = targetPrimaryChat();
-  if (!chat) return;
-  const loader = ensureHistoryLoader(chat);
-  setLoaderContent(loader);
-  loader.style.visibility = 'visible';
+  showHistoryLoadingIn(targetPrimaryChat(), { position: 'keep' });
+}
+
+/**
+ * 顶部位（规范位）的加载指示：把同一条 `.history-loader` 归位到首个子节点并显示。
+ * 用于「加载更早消息」（上滑补页）——补页挂载腿按 `loader.after(container)` 把旧页
+ * 插在 loader 之后，依赖 loader 在首位的规范位；初载对账窗可能把它暂挂到了流尾
+ * （showInitialHistoryLoadingIn），补页入口必须先归位，不能把旧页接到流尾。
+ */
+export function showHistoryLoaderAtTop() {
+  showHistoryLoadingIn(targetPrimaryChat(), { position: 'first' });
+}
+
+/** 主会话容器可见失败态（P1-1：超时/重试耗尽后显示同族失败面 + 行内重试）。 */
+export function showHistoryLoadFailed(onRetry) {
+  showHistoryFailedIn(targetPrimaryChat(), onRetry);
 }
 
 export function hideHistoryLoader() {
-  document.querySelectorAll('.history-loader').forEach(el => {
-    if (!(el instanceof HTMLElement)) return;
-    if (!el.querySelector('.history-end')) el.style.visibility = 'hidden';
-  });
+  // 收窄批（delegate 窗口显示批 2026-12-14）：指示器现在也存在于子代理弹窗自己的
+  // 聊天容器里，主会话的「收指示器」不能顺手动它 —— 改为主会话容器定向。
+  hideHistoryStatusIn(targetPrimaryChat());
 }
 
-export function showHistoryEnd() {
-  const chat = targetPrimaryChat();
-  if (!chat) return;
-  const loader = ensureHistoryLoader(chat);
-  const end = document.createElement('span');
-  end.className = 'history-end';
-  end.textContent = t('chat.noMoreMessages');
-  loader.replaceChildren(end);
-  loader.style.visibility = 'visible';
+export function showHistoryEnd(meta) {
+  // #5529 合入：调用方可显式传分页元数据（含归档三态字段）；缺省时取主会话 /
+  // 当前视图的 pagination —— 纯数字 total（旧调用方）同样兼容。
+  const pv = chatViews.primary;
+  showHistoryEndIn(targetPrimaryChat(), meta || pv?.pagination || activeView?.pagination);
 }
 
 export function clearHistoryIndicators() {
   const chat = targetPrimaryChat();
   if (!chat) return;
   chat.querySelectorAll('.history-loader, .history-end').forEach(el => el.remove());
-  ensureHistoryLoader(chat);
+  ensureHistoryStatusIn(chat);
 }
 
 // --- 初载骨架卡（audit ②27，2026-10-25）→ 已整件退役（作者令 2026-11-05 12:28）---

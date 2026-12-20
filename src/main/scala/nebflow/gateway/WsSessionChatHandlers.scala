@@ -13,7 +13,7 @@ import nebflow.agent.*
 import nebflow.core.*
 import nebflow.core.entity.EntityLoader
 import nebflow.core.mcp.McpManager
-import nebflow.core.project.{CancelSource as ChainCancelSource, *}
+import nebflow.core.project.*
 import nebflow.core.schedule.FreezeSchedule.given
 import nebflow.core.skill.SkillService
 import nebflow.core.tools.{ToolContext, ToolRegistry}
@@ -55,17 +55,32 @@ private[gateway] object WsSessionChatHandlers:
   private[gateway] val DefaultHistoryPage = 50
 
   /**
-   * Portal / 中继 WS 单帧上限保护（PortalTunnelBridge.MaxWsMessageBytes = 4 MiB）：
-   * 1) `DefaultHistoryMaxBytes`：未传或超限的 `maxBytes` 夹在 2 MiB，避免多条消息合帧超 4 MiB；
-   * 2) `MaxHistorySingleMessageBytes`：单条消息 JSON 超过 1 MiB 时仅对 WS 投影裁剪重字段
-   *    （先剥离 `fileChanges.files[].diff/patch/content/before/after/hunks`，仍超则截断超长文本字段），
-   *    磁盘 `.ui.json` 保持完整；
-   * 3) `MaxHistoryPageFrameBytes`：整页 `historyPage` 消息数组总字节兜底 ≤ 3 MiB，确保经过
-   *    `PortalWsMessageAssembler` 时绝不触发 `1009 message-too-large` 断连重连。
+   * Portal / 中继 WS 单帧上限保护（NebLink 大数据断链审查 P1-1，2026-12-16 下调）：
+   * 1) `DefaultHistoryMaxBytes`：未传或超限的 `maxBytes` 夹在 **512 KiB**（原 2 MiB）——
+   *    手机弱网隧道上一页 2 MiB 的 WS 文本帧仍会堵住单发位/超时重试；
+   * 2) `MaxHistorySingleMessageBytes`：单条消息 JSON 超过 **256 KiB**（原 1 MiB）时仅对 WS
+   *    投影裁剪重字段（先剥离 `fileChanges.files[].diff/patch/content/before/after/hunks`，
+   *    仍超则截断超长文本字段），磁盘 `.ui.json` 保持完整；
+   * 3) `MaxHistoryPageFrameBytes`：整页 `historyPage` 消息数组总字节兜底 ≤ **1 MiB**
+   *    （原 3 MiB），确保经过 `PortalWsMessageAssembler`（4 MiB 硬墙）与 relay 应用层
+   *    分片阈值时远低于上限，不触发 `1009 message-too-large` 断连。
    */
-  private[gateway] val DefaultHistoryMaxBytes: Int = 2 * 1024 * 1024
-  private[gateway] val MaxHistorySingleMessageBytes: Int = 1024 * 1024
-  private[gateway] val MaxHistoryPageFrameBytes: Int = 3 * 1024 * 1024
+  private[gateway] val DefaultHistoryMaxBytes: Int = 512 * 1024
+  private[gateway] val MaxHistorySingleMessageBytes: Int = 256 * 1024
+  private[gateway] val MaxHistoryPageFrameBytes: Int = 1024 * 1024
+
+  /**
+   * 定位腿选择：`handleLocateHistoryAnchor` 的**纯判定**，单测钉在
+   * `nebflow.gateway.session.LocateLegSelectionSpec`。
+   *
+   * 请求**没带** `mid`（旧客户端 / 其它入口）才准回落批0 的 `textPrefix` 兼容腿。
+   * 带了 `mid` 时身份腿是唯一裁决者——`None` 即「不可回放」`found=false`，**不得**
+   * 用文本腿顶替：文本腿应答不带 canonical `mid`，前端只能按身份把 8s 预算等满
+   * （三审打回 2026-12-12：8138ms / 8402ms 高亮）；而且正文被索引后改写时它会
+   * 把命中硬指到同文案的邻近行（违背 CS-SCN-007「幽灵命中不得硬指」）。
+   */
+  private[gateway] def shouldUseTextFallback(requestMid: Option[String]): Boolean =
+    requestMid.isEmpty
 
   private val TruncatableTextFields = List("output", "text", "thinking", "content", "result", "error", "input")
   private val WsTruncateSuffix = "\n… [truncated for WebSocket frame size]"
@@ -108,10 +123,16 @@ private[gateway] object WsSessionChatHandlers:
     maxBytes: Int = MaxHistorySingleMessageBytes
   ): Json =
     // Always strip heavy diff payloads from fileChanges on WS frames (loaded on demand via HTTP GET).
+    // 台账 #5496：磁盘行的 `fcRef` 是落盘专用旁路引用，不走 WS 出向 —— 剥离后
+    // 迁移前后的 historyPage 帧逐字节一致。
     val projected = j.asObject match
-      case Some(obj) if obj.contains("fileChanges") =>
-        val fc = obj("fileChanges").getOrElse(Json.Null)
-        Json.fromJsonObject(obj.add("fileChanges", FileChangesProjection.toLightweightSummary(fc)))
+      case Some(obj0) =>
+        val obj = if obj0.contains("fcRef") then obj0.remove("fcRef") else obj0
+        if obj.contains("fileChanges") then
+          val fc = obj("fileChanges").getOrElse(Json.Null)
+          Json.fromJsonObject(obj.add("fileChanges", FileChangesProjection.toLightweightSummary(fc)))
+        else if obj ne obj0 then Json.fromJsonObject(obj)
+        else j
       case _ => j
     if jsonUtf8Bytes(projected) <= maxBytes then projected
     else
@@ -177,6 +198,8 @@ private[gateway] object WsSessionChatHandlers:
   private[gateway] val handlers: Map[String, WsDispatch.WsHandler] = Map(
     "askUserAnswer" -> handleAskUserAnswer,
     "askUserCancel" -> handleAskUserCancel,
+    // 群聊 Bot 批4 项2（GBP-SCN-022）：群内问题卡「提前送回」。
+    "groupAskEarlySend" -> handleGroupAskEarlySend,
     "permissionAnswer" -> handlePermissionAnswer,
     "mcpCardAction" -> handleMcpCardAction,
     "interrupt" -> handleInterrupt,
@@ -204,11 +227,32 @@ private[gateway] object WsSessionChatHandlers:
     "getHeldReceipts" -> handleGetHeldReceipts,
     "getHistory" -> handleGetHistory,
     "locateHistoryAnchor" -> handleLocateHistoryAnchor,
+    "getArchivedMessageWindow" -> handleGetArchivedMessageWindow,
     "listAgents" -> handleListAgents,
     "listAgentSessions" -> handleListAgentSessions,
     "listSessions" -> handleListSessions,
     "createAgentSession" -> handleCreateAgentSession
   )
+
+  /**
+   * 群聊 Bot 批4 项2（定案 2，GBP-SCN-022）：`groupAskEarlySend` 帧
+   * `{conversationId, requestId}` → 群 Ask 桥 `earlySend`（引擎侧校验待答与已答数、
+   * 回灌已答子集并广播 `groupAskEarlySendResult` / `groupAskClosed`）。
+   * 缺字段 ⇒ 静默忽略（结果帧由桥统一广播）。
+   */
+  private def handleGroupAskEarlySend(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: io.circe.Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    import ctx.*
+    val hc = parsedJson(text).hcursor
+    val conversationId = hc.downField("conversationId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    val requestId = hc.downField("requestId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    (conversationId, requestId) match
+      case (Some(c), Some(r)) => groupAskEarlySend(c, r)
+      case _ => IO.unit
 
   private def handleAskUserAnswer(
     ctx: WsDispatchCtx,
@@ -451,7 +495,7 @@ private[gateway] object WsSessionChatHandlers:
     detail: String
   ): IO[Unit] =
     nebflow.shared.NebflowLogger
-      .forName("nebflow.ws")
+      .forName("stand.ws")
       .warn(
         s"askUserAnswer with attachments REJECTED requestId=$requestId root=$askSessionId code=$code detail=$detail"
       ) *>
@@ -638,7 +682,7 @@ private[gateway] object WsSessionChatHandlers:
             .map(_.getOrElse(Nil))
             .handleErrorWith { e =>
               nebflow.shared.NebflowLogger
-                .forName("nebflow.ws")
+                .forName("stand.ws")
                 .warn(
                   s"secret-slot lookup failed for requestId=$requestId — proceeding on the legacy path: ${e.getMessage}"
                 )
@@ -669,7 +713,10 @@ private[gateway] object WsSessionChatHandlers:
     val json = parsedJson(text)
     val hc = json.hcursor
     val requestId = hc.downField("requestId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
-    val reason = hc.downField("reason").as[String].toOption.map(_.trim).filter(_.nonEmpty).getOrElse("user-cancelled")
+    // 修复批（2026-12-18）：缺省不再归因给用户——旧默认 "user-cancelled" 把一切
+    // 无 reason 的取消帧（旧前端、重连期误发的帧）都记成用户取消。现在只有显式
+    // 声明 reason=user-cancelled 的帧才是用户取消；未声明记 "unspecified"。
+    val reason = hc.downField("reason").as[String].toOption.map(_.trim).filter(_.nonEmpty).getOrElse("unspecified")
     val by = hc.downField("by").as[String].toOption.map(_.trim).filter(_.nonEmpty).getOrElse("web")
     def resultFrame(ok: Boolean, v: AskUserCancelRoutes.Verdict): IO[Unit] =
       wsSend(
@@ -691,7 +738,7 @@ private[gateway] object WsSessionChatHandlers:
         )
       case Some(rid) =>
         AskUserCancelRoutes.cancelOnce(sharedResources, sessionStore, rid, reason, by).flatMap { v =>
-          logger.info(s"askUserCancel requestId=$rid by=$by → ${v.state}") *>
+          logger.info(s"askUserCancel requestId=$rid by=$by reason=$reason → ${v.state}") *>
             resultFrame(v.ok, v)
         }
     end match
@@ -936,80 +983,14 @@ private[gateway] object WsSessionChatHandlers:
     // 概率可忽略但**不静默**——报可行动歧义错误）。
     val chJson = parsedJson(text)
     val chChainId = chJson.hcursor.downField("chainId").as[String].toOption.getOrElse("").trim
-    val chReason = chJson.hcursor.downField("reason").as[String].toOption.getOrElse("")
-    def entryJson(e: ChainCancelEntry): Json =
+    wsSend(
       Json.obj(
-        "id" -> e.nodeId.asJson,
-        "name" -> e.name.asJson,
-        "status" -> e.status.asJson,
-        "why" -> e.why.asJson,
-        "signalled" -> e.signalled.asJson
+        "type" -> "chainCancelResult".asJson,
+        "ok" -> false.asJson,
+        "chainId" -> chChainId.asJson,
+        "error" -> "CHAIN_RETIRED: chain-level cancel is retired with the node engine (#5195)".asJson
       )
-    def chainCancelReply(ok: Boolean, report: Option[ChainCancelReport], err: Option[String]): IO[Unit] =
-      val base = Seq(
-        ("type", "chainCancelResult".asJson),
-        ("ok", ok.asJson),
-        ("chainId", chChainId.asJson),
-        ("error", err.map(_.asJson).getOrElse(Json.Null))
-      )
-      val payload = report match
-        case None => base
-        case Some(r) =>
-          base ++ Seq(
-            ("chainTitle", r.chainTitle.asJson),
-            ("cancelled", r.cancelled.map(entryJson).asJson),
-            ("preserved", r.preserved.map(entryJson).asJson),
-            ("skipped", r.skipped.map(entryJson).asJson),
-            ("prunedReferrers", r.prunedReferrers.asJson),
-            ("injected", r.injected.asJson),
-            ("notified", r.notified.asJson)
-          )
-      wsSend(Json.obj(payload*))
-    end chainCancelReply
-    if chChainId.isEmpty then chainCancelReply(ok = false, None, Some("chainCancel requires chainId"))
-    else
-      def resolved(rt: ProjectRuntime): IO[Boolean] = rt.store.chainMembersOf(chChainId).map(_.isDefined)
-      ProjectRuntimeRegistry.all.flatMap(_.traverse(rt => resolved(rt).map(rt -> _))).flatMap { pairs =>
-        val hits = pairs.collect { case (rt, true) => rt }
-        hits match
-          case Nil =>
-            chainCancelReply(
-              ok = false,
-              None,
-              Some(
-                s"CHAIN_NOT_FOUND: no mounted project owns chain '$chChainId' " +
-                  "(chain ids come from the Flow Map chains[] payload)"
-              )
-            )
-          case one :: Nil =>
-            val reason = if chReason.nonEmpty then chReason else "cancelled from Flow Map panel (chain-level)"
-            // 2026-10-01 (chainview r3, review finding R1): this leg used to call the plain
-            // `engine.cancelChain`, so the cascade ran but the chain-control ledger was never
-            // written -> `chainControlOf` / the REST payload kept reporting the chain as
-            // `active` (or `paused`), and `resumeChain` answered the semantics-mismatched
-            // CHAIN_SINGLE_MEMBER instead of the contract's CHAIN_CANCELLED (§5.2).
-            //
-            // `cancelChainAndRecord` is the same cascade plus the single ledger write; it keeps
-            // the ledger (`ChainLedger`) as the one authoritative state projection regardless of
-            // which live entry point issued the cancel. Both live entries (this WS leg and the
-            // REST leg in ProjectsRoutes) therefore funnel into the exact same primitive.
-            logger.info(s"chainCancel (panel) for chain $chChainId in project '${one.project.name}'") *>
-              one.engine.cancelChainAndRecord(chChainId, ChainCancelSource.User, reason).flatMap {
-                case Left(err) => chainCancelReply(ok = false, None, Some(err))
-                case Right((rep, _)) => chainCancelReply(ok = true, Some(rep), None)
-              }
-          case many =>
-            chainCancelReply(
-              ok = false,
-              None,
-              Some(
-                s"AMBIGUOUS_CHAIN_ID: chain '$chChainId' exists in ${many.size} mounted projects " +
-                  s"(${many.map(_.project.name).mkString(", ")}) — refusing to guess which one to cancel"
-              )
-            )
-        end match
-      }
-    end if
+    )
   end handleChainCancel
 
   private def handleParentRestart(
@@ -1085,7 +1066,15 @@ private[gateway] object WsSessionChatHandlers:
                     nebflow.core.delegate.DelegateLiveness.isRefLive(sharedResources.actorSystem, rec.supervisorRef.get)
                   ).tupled.flatMap {
                     case (true, true) =>
-                      (rec.ref ! nebflow.actor.AgentCommand.Stop(s"parent-restart")) *>
+                      (rec.ref ! nebflow.actor.AgentCommand.Stop(
+                        s"parent-restart",
+                        nebflow.shared.killgate.KillPermit.humanCommand(
+                          s"ws:restartSession:${rec.sessionId}",
+                          rec.sessionId,
+                          nebflow.shared.killgate.KillPermit.Action.TerminateTurn,
+                          s"parent restart of ${rec.sessionId} requested by the user (WS)"
+                        )
+                      )) *>
                         nebflow.core.tools.AgentControlTool.clearRegistryEscalation(sharedResources, rec.sessionId) *>
                         prReply(
                           ok = true,
@@ -1178,7 +1167,8 @@ private[gateway] object WsSessionChatHandlers:
             val live = reg.get(wid)
             val slotReason = recordOpt.flatMap(_.frozenReason)
             val slotSince = recordOpt.flatMap(_.frozenSince)
-            val truth = nebflow.actor.FreezeTruth.of(live, slotReason, slotSince)
+            val slotDetail = recordOpt.flatMap(_.frozenDetail)
+            val truth = nebflow.actor.FreezeTruth.of(live, slotReason, slotSince, slotDetail = slotDetail)
             val parentSid = recordOpt.map(_.parentSessionId).getOrElse(live.map(_.rootSessionId).getOrElse(""))
             // 唤醒成功后的状态变更帧（任何腿都必须发；`onWoken` 也发同一款，供 Mail /
             // 自动恢复腿复用）。`freeze` 块 = 唤醒后的真相（非冻结）。
@@ -1515,7 +1505,7 @@ private[gateway] object WsSessionChatHandlers:
           case Some(an) =>
             sendAgentSessionListByName(wsSend, an)
           case None =>
-            sessionService.sendSessionList(wsSend, RootAgentIdentity.Name)
+            sessionService.sendSessionList(wsSend, MainBotIdentity.Name)
         sendList
       }
       .handleErrorWith { e =>
@@ -1540,7 +1530,7 @@ private[gateway] object WsSessionChatHandlers:
           case _ => IO.raiseError(new IllegalStateException("protected-or-unknown-session-requires-review"))
         }
         .flatMap { metaOpt =>
-          val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+          val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
           // Clean up text buffers for deleted session to prevent memory leak
           stopChildDelegateActors(sessionId) *>
             sessionTextBuffers.update(_ - sessionId) *>
@@ -1549,7 +1539,8 @@ private[gateway] object WsSessionChatHandlers:
             removeRootAgent(
               sessionId
             ) *> sessionService
-              .deleteSession(sessionId)
+              .softDeleteSession(sessionId)
+              .void
               .flatMap { _ =>
                 sendAgentSessionListByName(wsSend, agentName)
               }
@@ -1578,7 +1569,7 @@ private[gateway] object WsSessionChatHandlers:
           else IO.raiseError(new IllegalStateException("protected-or-unknown-session-requires-review"))
         }
         .flatMap { metaOpt =>
-          val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+          val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
           sessionIds
             .traverse_ { sid =>
               stopChildDelegateActors(sid) *>
@@ -1586,7 +1577,7 @@ private[gateway] object WsSessionChatHandlers:
                 sessionThinkingBuffers.update(_ - sid) *>
                 sessionTurnStarts.update(_ - sid) *>
                 removeRootAgent(sid) *>
-                sessionService.deleteSession(sid)
+                sessionService.softDeleteSession(sid).void
             }
             .flatMap { _ =>
               sendAgentSessionListByName(wsSend, agentName)
@@ -1711,17 +1702,22 @@ private[gateway] object WsSessionChatHandlers:
                         // （frozenSince / frozenReason / wakeAddress）——快照复原后的
                         // 「已冻结」徽标、原因 tooltip 与详情卡唤醒入口都靠它（缺省
                         // None ⇒ 前端零徽标，与 standby 同契约）。
-                        val freezeSlotsIO: IO[(Option[Long], Option[Long], Option[String])] =
+                        val freezeSlotsIO: IO[(Option[Long], Option[Long], Option[String], Option[String])] =
                           if rec.kind == AgentKind.Delegate then
                             IO
                               .blocking {
                                 nebflow.core.delegate.DelegateRegistry.find(rec.sessionId) match
                                   case Some(r) =>
-                                    (r.standbySince, r.frozenSince, r.frozenReason.filter(_.trim.nonEmpty))
-                                  case None => (None, None, None)
+                                    (
+                                      r.standbySince,
+                                      r.frozenSince,
+                                      r.frozenReason.filter(_.trim.nonEmpty),
+                                      r.frozenDetail.filter(_.trim.nonEmpty)
+                                    )
+                                  case None => (None, None, None, None)
                               }
-                              .handleErrorWith(_ => IO.pure((None, None, None)))
-                          else IO.pure((None, None, None))
+                              .handleErrorWith(_ => IO.pure((None, None, None, None)))
+                          else IO.pure((None, None, None, None))
                         // BU 按需围观入口批 · 支1（2026-12-02）：快照行 `browserWatch` 三态投影
                         // ——挂载读数（delegate 盘面 plugins 含 browser-use；其余 kind 无逐行挂载
                         // 记录 = false）+ 名下浏览器会话的 (在线, 接管中) 读数（归属登记 ∩ 在线
@@ -1770,7 +1766,7 @@ private[gateway] object WsSessionChatHandlers:
                             .handleErrorWith(_ => IO.pure(WebSocketRoutes.BrowserWatchRow.None))
                         delegateTitleIO.flatMap { delegateTitle =>
                           delegateNameIO.flatMap { delegateName =>
-                            freezeSlotsIO.flatMap { case (standbySince, frozenSince, frozenReason) =>
+                            freezeSlotsIO.flatMap { case (standbySince, frozenSince, frozenReason, frozenDetail) =>
                               watchRowIO.flatMap { watchRow =>
                                 nebflow.agent.BotIdentityResolver
                                   .resolveBotIdForHierarchy(
@@ -1806,6 +1802,7 @@ private[gateway] object WsSessionChatHandlers:
                                         standbySince = standbySince,
                                         frozenSince = frozenSince,
                                         frozenReason = frozenReason,
+                                        frozenDetail = frozenDetail,
                                         wakeAddress = frozenSince.map(_ => s"delegate:${rec.sessionId}"),
                                         // name/address 批（2026-11-05）：Mail 续传地址随快照出帧
                                         // ——推导单点 = MailAddress（与 AgentControl list/status 同源，
@@ -1816,7 +1813,12 @@ private[gateway] object WsSessionChatHandlers:
                                         // 出帧——内存态（rec.status/frozenReason）与落盘槽（frozenSince/
                                         // frozenReason）在这一处合流，面板与唤醒闸此后读同一份读数。
                                         freezeTruth = Some(
-                                          nebflow.actor.FreezeTruth.of(Some(rec), frozenReason, frozenSince)
+                                          nebflow.actor.FreezeTruth.of(
+                                            Some(rec),
+                                            frozenReason,
+                                            frozenSince,
+                                            slotDetail = frozenDetail
+                                          )
                                         ),
                                         // 面板行活性位批（2026-11-18 · 方案 A）：重启中断标记随行入活性位
                                         // ——SubAgentTask.status（`pending-recovery` = 执行已停、等人工恢复）
@@ -1963,7 +1965,8 @@ private[gateway] object WsSessionChatHandlers:
     offset: Int,
     hasMore: Boolean,
     fingerprint: Json,
-    frameJson: Json
+    frameJson: Json,
+    meta: SessionStore.HistoryMeta
   )
 
   private val MaxCachedWsHistoryPages = 64
@@ -1994,6 +1997,21 @@ private[gateway] object WsSessionChatHandlers:
     if extras.isEmpty then frame
     else frame.deepMerge(Json.obj(extras*))
 
+  /**
+   * 裁定 ⑥（#5317 B2）incremental protocol fields: archive/window boundary
+   * metadata added to every successful `historyPage` frame (full, unchanged,
+   * appendDelta). `lostBefore` is `null` + `lostBeforeUnknown:true` when the
+   * pre-B2 loss count cannot be reconstructed.
+   */
+  private def historyMetaJson(meta: SessionStore.HistoryMeta): Json =
+    Json.obj(
+      "archivedCount" -> meta.archivedCount.asJson,
+      "lostBefore" -> meta.lostBefore.fold(Json.Null)(_.asJson),
+      "lostBeforeUnknown" -> meta.lostBeforeUnknown.asJson,
+      "windowBaseOrdinal" -> meta.windowBaseOrdinal.asJson,
+      "archiveDegraded" -> meta.archiveDegraded.asJson
+    )
+
   private def unchangedHistoryFrame(
     sessionId: String,
     total: Int,
@@ -2001,19 +2019,22 @@ private[gateway] object WsSessionChatHandlers:
     hasMore: Boolean,
     fingerprint: Json,
     windowVersion: Long,
-    trimVersion: Long
+    trimVersion: Long,
+    meta: SessionStore.HistoryMeta
   ): Json =
-    Json.obj(
-      "type" -> "historyPage".asJson,
-      "status" -> "ok".asJson,
-      "sessionId" -> sessionId.asJson,
-      "unchanged" -> true.asJson,
-      "total" -> total.asJson,
-      "offset" -> offset.asJson,
-      "hasMore" -> hasMore.asJson,
-      "windowVersion" -> windowVersion.asJson,
-      "trimVersion" -> trimVersion.asJson,
-      "pageFingerprint" -> fingerprint
+    historyMetaJson(meta).deepMerge(
+      Json.obj(
+        "type" -> "historyPage".asJson,
+        "status" -> "ok".asJson,
+        "sessionId" -> sessionId.asJson,
+        "unchanged" -> true.asJson,
+        "total" -> total.asJson,
+        "offset" -> offset.asJson,
+        "hasMore" -> hasMore.asJson,
+        "windowVersion" -> windowVersion.asJson,
+        "trimVersion" -> trimVersion.asJson,
+        "pageFingerprint" -> fingerprint
+      )
     )
 
   private def historyPageErrorFrame(
@@ -2052,12 +2073,13 @@ private[gateway] object WsSessionChatHandlers:
     limit: Int,
     knownFingerprint: Option[Json],
     windowVersion: Long,
-    trimVersion: Long
+    trimVersion: Long,
+    meta: SessionStore.HistoryMeta
   ): Json =
     knownFingerprint match
       case None => fullFrame
       case Some(kfp) if kfp == fingerprint =>
-        unchangedHistoryFrame(sessionId, total, offset, hasMore, fingerprint, windowVersion, trimVersion)
+        unchangedHistoryFrame(sessionId, total, offset, hasMore, fingerprint, windowVersion, trimVersion, meta)
       case Some(kfp) =>
         val kc = kfp.hcursor
         val knownTotal = kc.downField("total").as[Int].getOrElse(-1)
@@ -2070,21 +2092,61 @@ private[gateway] object WsSessionChatHandlers:
             val prevTailTs =
               msgs.dropRight(delta).lastOption.flatMap(_.hcursor.downField("timestamp").as[Long].toOption).getOrElse(0L)
             if prevTailTs == knownLastAt then
-              Json.obj(
-                "type" -> "historyPage".asJson,
-                "status" -> "ok".asJson,
-                "sessionId" -> sessionId.asJson,
-                "appendDelta" -> true.asJson,
-                "messages" -> msgs.takeRight(delta).asJson,
-                "total" -> total.asJson,
-                "offset" -> (total - delta).asJson,
-                "hasMore" -> hasMore.asJson,
-                "windowVersion" -> windowVersion.asJson,
-                "trimVersion" -> trimVersion.asJson,
-                "pageFingerprint" -> fingerprint
+              historyMetaJson(meta).deepMerge(
+                Json.obj(
+                  "type" -> "historyPage".asJson,
+                  "status" -> "ok".asJson,
+                  "sessionId" -> sessionId.asJson,
+                  "appendDelta" -> true.asJson,
+                  "messages" -> msgs.takeRight(delta).asJson,
+                  "total" -> total.asJson,
+                  "offset" -> (total - delta).asJson,
+                  "hasMore" -> hasMore.asJson,
+                  "windowVersion" -> windowVersion.asJson,
+                  "trimVersion" -> trimVersion.asJson,
+                  "pageFingerprint" -> fingerprint
+                )
               )
             else fullFrame
           case _ => fullFrame
+
+  private def resultMeta(r: SessionStore.HistoryPageResult): SessionStore.HistoryMeta =
+    SessionStore.HistoryMeta(
+      r.total,
+      r.archivedCount,
+      r.lostBefore,
+      r.lostBeforeUnknown,
+      r.windowBaseOrdinal,
+      r.archiveDegraded
+    )
+
+  private def fullHistoryFrame(
+    sessionId: String,
+    msgsJson: List[Json],
+    total: Int,
+    offset: Int,
+    hasMore: Boolean,
+    windowVersion: Long,
+    trimVersion: Long,
+    fp: Json,
+    meta: SessionStore.HistoryMeta
+  ): Json =
+    historyMetaJson(meta).deepMerge(
+      Json.obj(
+        "type" -> "historyPage".asJson,
+        "status" -> "ok".asJson,
+        "sessionId" -> sessionId.asJson,
+        "messages" -> msgsJson.asJson,
+        "total" -> total.asJson,
+        "offset" -> offset.asJson,
+        "hasMore" -> hasMore.asJson,
+        "windowVersion" -> windowVersion.asJson,
+        "trimVersion" -> trimVersion.asJson,
+        // M2 缓存语义小刀（v2 §3.1 ① · 历史页行）：页指纹（append-only 历史
+        // 的对账键；语义与「候作者裁」边界见 HistoryPageFingerprint 头注）。
+        "pageFingerprint" -> fp
+      )
+    )
 
   private[gateway] def fetchHistoryPageFrame(
     store: SessionStore,
@@ -2117,33 +2179,36 @@ private[gateway] object WsSessionChatHandlers:
               limit,
               knownFingerprint,
               cached.revision,
-              cached.trimVersion
+              cached.trimVersion,
+              cached.meta
             )
             IO.pure(withRequestEcho(outFrame, requestId, None))
           case None =>
             store
-              .getHistoryPage(sessionId, limit, None, Some(effectiveMaxBytes))
+              .getHistoryPageWithMeta(sessionId, limit, None, Some(effectiveMaxBytes))
               .attempt
               .flatMap {
-                case Right((msgs, total, offset, _)) =>
+                case Right(result) =>
+                  val msgs = result.messages
+                  val total = result.total
+                  val offset = result.offset
+                  val meta = resultMeta(result)
                   val (singleCap, frameCap) = effectiveWsCaps(effectiveMaxBytes)
                   val (msgsJson, keptMsgs, finalOffset) = compactHistoryMessagesForWs(msgs, offset, singleCap, frameCap)
                   val finalHasMore = finalOffset > 0
                   val fp = HistoryPageFingerprint.of(keptMsgs, total, finalOffset)
+                  val finalMeta = meta.copy(total = total)
                   store.uiHistoryVersions(sessionId).map { case (revAfter, trimAfter) =>
-                    val frameJson = io.circe.Json.obj(
-                      "type" -> "historyPage".asJson,
-                      "status" -> "ok".asJson,
-                      "sessionId" -> sessionId.asJson,
-                      "messages" -> msgsJson.asJson,
-                      "total" -> total.asJson,
-                      "offset" -> finalOffset.asJson,
-                      "hasMore" -> finalHasMore.asJson,
-                      "windowVersion" -> revAfter.asJson,
-                      "trimVersion" -> trimAfter.asJson,
-                      // M2 缓存语义小刀（v2 §3.1 ① · 历史页行）：页指纹（append-only 历史
-                      // 的对账键；语义与「候作者裁」边界见 HistoryPageFingerprint 头注）。
-                      "pageFingerprint" -> fp
+                    val frameJson = fullHistoryFrame(
+                      sessionId,
+                      msgsJson,
+                      total,
+                      finalOffset,
+                      finalHasMore,
+                      revAfter,
+                      trimAfter,
+                      fp,
+                      finalMeta
                     )
                     val sameSnapshot = revAfter > 0L && (revAfter == revBefore || (revBefore == 0L && revAfter == 1L))
                     if sameSnapshot then
@@ -2157,7 +2222,8 @@ private[gateway] object WsSessionChatHandlers:
                           finalOffset,
                           finalHasMore,
                           fp,
-                          frameJson
+                          frameJson,
+                          finalMeta
                         )
                       )
                     val outFrame = negotiateHistoryFrame(
@@ -2170,7 +2236,8 @@ private[gateway] object WsSessionChatHandlers:
                       limit,
                       knownFingerprint,
                       revAfter,
-                      trimAfter
+                      trimAfter,
+                      finalMeta
                     )
                     withRequestEcho(outFrame, requestId, None)
                   }
@@ -2191,10 +2258,14 @@ private[gateway] object WsSessionChatHandlers:
       }
     else
       store
-        .getHistoryPage(sessionId, limit, beforeIndex, Some(effectiveMaxBytes))
+        .getHistoryPageWithMeta(sessionId, limit, beforeIndex, Some(effectiveMaxBytes))
         .attempt
         .flatMap {
-          case Right((msgs, total, offset, _)) =>
+          case Right(result) =>
+            val msgs = result.messages
+            val total = result.total
+            val offset = result.offset
+            val meta = resultMeta(result)
             store.uiHistoryVersions(sessionId).map { case (revAfter, trimAfter) =>
               val staleTrim = expectedTrimVersion.exists(_ != trimAfter)
               val staleBounds = requestId.isDefined && beforeIndex.exists(_ > total)
@@ -2216,19 +2287,18 @@ private[gateway] object WsSessionChatHandlers:
                 val fp = HistoryPageFingerprint.of(keptMsgs, total, finalOffset)
                 val outFrame =
                   if knownFingerprint.contains(fp) then
-                    unchangedHistoryFrame(sessionId, total, finalOffset, finalHasMore, fp, revAfter, trimAfter)
+                    unchangedHistoryFrame(sessionId, total, finalOffset, finalHasMore, fp, revAfter, trimAfter, meta)
                   else
-                    io.circe.Json.obj(
-                      "type" -> "historyPage".asJson,
-                      "status" -> "ok".asJson,
-                      "sessionId" -> sessionId.asJson,
-                      "messages" -> msgsJson.asJson,
-                      "total" -> total.asJson,
-                      "offset" -> finalOffset.asJson,
-                      "hasMore" -> finalHasMore.asJson,
-                      "windowVersion" -> revAfter.asJson,
-                      "trimVersion" -> trimAfter.asJson,
-                      "pageFingerprint" -> fp
+                    fullHistoryFrame(
+                      sessionId,
+                      msgsJson,
+                      total,
+                      finalOffset,
+                      finalHasMore,
+                      revAfter,
+                      trimAfter,
+                      fp,
+                      meta
                     )
                 withRequestEcho(outFrame, requestId, beforeIndex)
             }
@@ -2266,6 +2336,7 @@ private[gateway] object WsSessionChatHandlers:
     val requestId = json.hcursor.downField("requestId").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
     val expectedTrimVersion = json.hcursor.downField("expectedTrimVersion").as[Option[Long]].getOrElse(None)
     if sessionId.nonEmpty then
+      val startedNanos = System.nanoTime()
       fetchHistoryPageFrame(
         sharedResources.sessionStore,
         sessionId,
@@ -2276,12 +2347,17 @@ private[gateway] object WsSessionChatHandlers:
         requestId,
         expectedTrimVersion
       ).flatMap { frame =>
-        NfFileRoutes.recordWsHistoryBytes(frame.noSpaces.getBytes("UTF-8").length.toLong)
+        val frameBytes = frame.noSpaces.getBytes("UTF-8").length.toLong
+        NfFileRoutes.recordWsHistoryBytes(frameBytes)
         val isSuccessPage = frame.hcursor.downField("type").as[String].contains("historyPage")
+        val recordLag = IO {
+          val elapsedMs = math.max(0L, (System.nanoTime() - startedNanos) / 1000000L)
+          nebflow.shared.LagScorecard.current.recordHistoryPage(elapsedMs, frameBytes)
+        }
         wsSend(frame) *> (
           if beforeIndex.isEmpty && isSuccessPage then replayPendingAsks(sessionId, wsSend)
           else IO.unit
-        )
+        ) *> recordLag
       }.handleErrorWith { e =>
         wsSend(
           io.circe.Json
@@ -2306,11 +2382,25 @@ private[gateway] object WsSessionChatHandlers:
     val ts = c.downField("ts").as[Option[Long]].getOrElse(None).filter(_ > 0L)
     val role = c.downField("role").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
     val textPrefix = c.downField("textPrefix").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
+    val mid = c.downField("mid").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
     val currentOffset = c.downField("currentOffset").as[Option[Int]].getOrElse(None)
     if sessionId.isEmpty then IO.unit
     else
-      sharedResources.sessionStore
-        .locateUiMessageIndex(sessionId, ts, role, textPrefix)
+      // 定位腿（聊天检索统一批1）：`mid` 是**唯一真源**的锚（消息身份，可从两侧
+      // 独立算出）。请求带了 `mid` ⇒ 只认身份腿，`None` 就是 `found=false`，
+      // **不回落**文本腿（三审打回：回落会让应答缺 canonical mid，前端把 8s 预算
+      // 等满，并把幽灵命中硬指到同文案的邻近行）；`textPrefix` 腿只服务没带 `mid`
+      // 的请求（旧客户端 / 其它入口）。两条腿产出同一形状，只是 `mid` 回传有无。
+      val located: IO[Option[(Int, Int, Option[String])]] =
+        if WsSessionChatHandlers.shouldUseTextFallback(mid) then
+          sharedResources.sessionStore
+            .locateUiMessageIndex(sessionId, ts, role, textPrefix)
+            .map(_.map((idx, total) => (idx, total, Option.empty[String])))
+        else
+          sharedResources.sessionStore
+            .locateUiMessageIndexByMid(sessionId, mid.getOrElse(""))
+            .map(_.map((idx, total, canonical) => (idx, total, Some(canonical))))
+      located
         .flatMap {
           case None =>
             wsSend(
@@ -2322,7 +2412,7 @@ private[gateway] object WsSessionChatHandlers:
                 )
                 .deepMerge(requestId.fold(Json.obj())(rid => Json.obj("requestId" -> rid.asJson)))
             )
-          case Some((idx, total)) =>
+          case Some((idx, total, canonicalMid)) =>
             val (targetBefore, targetLimit, replaceMode) = currentOffset match
               case Some(curOff) if idx < curOff && (curOff - math.max(0, idx - 10)) <= MaxHistoryPage =>
                 val startIdx = math.max(0, idx - 10)
@@ -2352,6 +2442,7 @@ private[gateway] object WsSessionChatHandlers:
                     "replace" -> replaceMode.asJson,
                     "page" -> pageFrame
                   )
+                  .deepMerge(canonicalMid.fold(Json.obj())(m => Json.obj("mid" -> m.asJson)))
                   .deepMerge(requestId.fold(Json.obj())(rid => Json.obj("requestId" -> rid.asJson)))
               )
             }
@@ -2370,6 +2461,160 @@ private[gateway] object WsSessionChatHandlers:
         }
     end if
   end handleLocateHistoryAnchor
+
+  /**
+   * 媒体查看器 P6（方案 v3 §7.4）：只读归档窗口 `getArchivedMessageWindow` →
+   * `archivedMessageWindow`。目标 ±before/after 条（默认 25/25），跨段补齐 ≤100 条 /
+   * 512KB；媒体条目走 `/api/media/{itemId}`（media 数组给 itemId）。不写任何状态。
+   */
+  private def handleGetArchivedMessageWindow(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: io.circe.Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    import ctx.*
+    val json = parsedJson(text)
+    val c = json.hcursor
+    val sessionId = c.downField("sessionId").as[String].getOrElse("")
+    val requestId = c.downField("requestId").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
+    val midOpt = c.downField("mid").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
+    val tsOpt = c.downField("ts").as[Option[Long]].getOrElse(None).filter(_ > 0L)
+    val roleOpt = c.downField("role").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
+    val beforeCount = math.max(0, math.min(c.downField("before").as[Int].getOrElse(25), 100))
+    val afterCount = math.max(0, math.min(c.downField("after").as[Int].getOrElse(25), 100))
+    def withRid(j: io.circe.Json): io.circe.Json =
+      requestId.fold(j)(rid => j.deepMerge(Json.obj("requestId" -> rid.asJson)))
+    def reply(j: io.circe.Json): IO[Unit] =
+      wsSend(withRid(Json.obj("type" -> "archivedMessageWindow".asJson, "sessionId" -> sessionId.asJson).deepMerge(j)))
+    if sessionId.isEmpty then IO.unit
+    else
+      IO.blocking {
+        val dataRoot = PathUtil.dataRoot
+        val compDir = dataRoot / "sessions" / sessionId / "compaction"
+        if !os.isDir(compDir) then None
+        else
+          val parsedTarget = midOpt.flatMap(nebflow.core.media.MediaArchiveWindow.parseTarget)
+          val targetTs = parsedTarget.map(_._1).orElse(tsOpt).getOrElse(0L)
+          val targetRole = parsedTarget
+            .map(_._2)
+            .filter(_.nonEmpty)
+            .orElse(roleOpt.map { r =>
+              if r == "user" then "user" else "ai"
+            })
+            .getOrElse("")
+          val tolerance = parsedTarget.map(_._3).getOrElse(2000L)
+          val files = os
+            .list(compDir)
+            .toList
+            .filter(p => os.isFile(p) && p.last.endsWith("-before.json"))
+            .flatMap(p => nebflow.core.media.MediaArchiveWindow.snapshotTimeMs(p.last).map(t => (t, p)))
+          val ordered =
+            if targetTs > 0L then
+              val later = files.filter(_._1 >= targetTs).sortBy(_._1)
+              val earlier = files.filter(_._1 < targetTs).sortBy(-_._1)
+              later ++ earlier
+            else files.sortBy(-_._1)
+          val candidates = ordered.take(6)
+          def matchRow(row: nebflow.core.media.MediaArchiveWindow.ArchiveRow, exactMidOnly: Boolean): Boolean =
+            val byMid = midOpt.exists(m => row.mid == m)
+            if byMid then true
+            else if exactMidOnly then false
+            else
+              val tsOk = targetTs > 0L && math.abs(row.ts - targetTs) <= tolerance
+              val roleOk = targetRole.isEmpty || targetRole == row.role
+              tsOk && roleOk
+          var result: Option[(List[nebflow.core.media.MediaArchiveWindow.ArchiveRow], Int, Boolean)] = None
+          val it = candidates.iterator
+          while it.hasNext && result.isEmpty do
+            val (_, f) = it.next()
+            val rows = nebflow.core.media.MediaArchiveWindow.readArchiveRows(f)
+            val idxExact = rows.indexWhere(r => matchRow(r, exactMidOnly = true))
+            val idx = if idxExact >= 0 then idxExact else rows.indexWhere(r => matchRow(r, exactMidOnly = false))
+            if idx >= 0 then
+              val start0 = math.max(0, idx - beforeCount)
+              val end0 = math.min(rows.length, idx + afterCount + 1)
+              var ws = rows.slice(start0, end0)
+              var offset = idx - start0
+              val maxMsgs = math.min(100, beforeCount + afterCount + 1)
+              if ws.length > maxMsgs then
+                val half = maxMsgs / 2
+                val s = math.max(0, idx - half)
+                val e = math.min(rows.length, s + maxMsgs)
+                ws = rows.slice(s, e)
+                offset = idx - s
+              def rowBytes(r: nebflow.core.media.MediaArchiveWindow.ArchiveRow): Int =
+                r.mid.length + r.text.length + r.toolName.length + 64
+              var totalBytes = ws.map(rowBytes).sum
+              var from = 0
+              var to = ws.length
+              while totalBytes > 512 * 1024 && (to - from) > 1 do
+                if offset > (to - from) / 2 then
+                  totalBytes -= rowBytes(ws(from)); from += 1; offset -= 1
+                else
+                  to -= 1; totalBytes -= rowBytes(ws(to))
+              val finalWs = ws.slice(from, to)
+              val hasMore = (start0 > 0) || (end0 < rows.length)
+              result = Some((finalWs, offset, hasMore))
+          result match
+            case None => None
+            case Some((windowRows, _, hasMore)) =>
+              val mediaByKey = scala.util
+                .Try {
+                  nebflow.core.media.MediaIndexStore.withRead(dataRoot) { conn =>
+                    nebflow.core.media.MediaIndexStore
+                      .itemsByMsgKeys(conn, sessionId, windowRows.map(_.mid))
+                      .groupBy(_.msgKey)
+                  }
+                }
+                .toOption
+                .flatten
+                .getOrElse(Map.empty)
+              val msgsJson = windowRows.map { r =>
+                val media = mediaByKey.getOrElse(r.mid, Nil).map { it =>
+                  Json.obj(
+                    "itemId" -> it.itemId.asJson,
+                    "kind" -> it.mediaKind.asJson,
+                    "name" -> it.name.asJson
+                  )
+                }
+                val base = Json.obj(
+                  "mid" -> r.mid.asJson,
+                  "ts" -> r.ts.asJson,
+                  "role" -> r.role.asJson,
+                  "text" -> r.text.asJson
+                )
+                val withTool =
+                  if r.kind == "tool" then
+                    base.deepMerge(Json.obj("kind" -> "tool".asJson, "toolName" -> r.toolName.asJson))
+                  else base
+                if media.nonEmpty then withTool.deepMerge(Json.obj("media" -> Json.arr(media*))) else withTool
+              }
+              Some((msgsJson, hasMore))
+      }.attempt
+        .flatMap {
+          case Right(Some((msgs, hasMore))) =>
+            reply(
+              Json.obj(
+                "found" -> true.asJson,
+                "hasMore" -> hasMore.asJson,
+                "archived" -> true.asJson,
+                "messages" -> Json.arr(msgs*)
+              )
+            )
+          case Right(None) =>
+            reply(Json.obj("found" -> false.asJson, "hasMore" -> false.asJson, "messages" -> Json.arr()))
+          case Left(e) =>
+            reply(
+              Json.obj(
+                "found" -> false.asJson,
+                "hasMore" -> false.asJson,
+                "messages" -> Json.arr(),
+                "error" -> Option(e.getMessage).getOrElse(e.getClass.getSimpleName).asJson
+              )
+            )
+        }
+  end handleGetArchivedMessageWindow
 
   private def handleListAgents(
     ctx: WsDispatchCtx,
@@ -2419,7 +2664,7 @@ private[gateway] object WsSessionChatHandlers:
     // Manual trigger for re-fetching the unified session list on WS
     // reconnect (sessions may have been created/removed while the
     // frontend was disconnected). Same payload as the initial push.
-    sessionService.sendSessionList(wsSend, RootAgentIdentity.Name)
+    sessionService.sendSessionList(wsSend, MainBotIdentity.Name)
 
   private def handleCreateAgentSession(
     ctx: WsDispatchCtx,

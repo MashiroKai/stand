@@ -20,8 +20,9 @@
 //   P2 行级差异只有方向类 —— 两行根元素的类集合差 = {out/in} 或 {user/ai} 之一。
 //   P3 author 槽是唯一结构差异 —— 好友窗入站行有「对方是谁」头像+名，bot 窗无；移除后 P1 成立。
 //   P4 附件夹具两窗同形 —— 都产出 `data-nf-attach-area="1"` 卡区、同卡数、恰好一枚 footer。
-//   P5 引用摆放位是**登记差异** —— bot 窗 = 泡上方复合盒，好友窗 = 泡内首子节点；
-//      两行内都恰好一个引用节点（摆放位属既有视觉契约，不是隐藏的第二份实现）。
+//   P5 引用摆放位两窗**同构**（统一批 2026-12-14：好友窗词表并入 bot 档，旧「泡内
+//      首子节点」登记差异退役）—— 两行引用块都在泡上方复合盒（.msg-quote-composite），
+//      各恰好一个引用节点。
 //   P6 复用腿重组不丢 footer（批2 截图③ 真实根因钉）—— 附件行经 recomposeRow 变纯文本后
 //      仍恰好一枚 footer；重跑一次仍为一枚（禁叠加）。
 //   P7 `senderBot` 在场 ⇒ 身份件在 **footer 原「Agent 代发」位**（首件）= Bot 头像 + Bot 名字
@@ -304,17 +305,40 @@ try {
     footersOf(data.fileBot).length === 1 && footersOf(data.fileFriend).length === 1,
     `bot=${footersOf(data.fileBot).length} friend=${footersOf(data.fileFriend).length}`);
 
-  // ── P5 引用摆放位（登记差异，两行各恰好一个引用节点）──────────────────────
+  // ── P5 引用摆放位（统一批 2026-12-14：两窗同构 = 泡上方复合盒）──────────────
   const countQuote = (n) => (JSON.stringify(n).match(/msg-quote-ref/g) || []).length;
-  ok('P5 引用节点两窗各恰好一个（摆放位 = 既有视觉契约）',
+  ok('P5 引用节点两窗各恰好一个（摆放位 = 泡上方复合盒，两窗同构）',
     countQuote(data.quoteBot) === 1 && countQuote(data.quoteFriend) === 1,
     `bot=${countQuote(data.quoteBot)} friend=${countQuote(data.quoteFriend)}`);
   const bubbleOf = (n) => n.k.find((c) => c.ds && c.ds.nfBubble);
+  const deepBubbleOf = (n) => {
+    const find = (x) => {
+      if (x.ds && x.ds.nfBubble) return x;
+      for (const c of (x.k || [])) { const r = find(c); if (r) return r; }
+      return null;
+    };
+    return find(n);
+  };
   const hasQuote = (n) => JSON.stringify(n).includes('msg-quote-ref');
-  ok('P5b bot 窗引用在泡上方复合盒（.msg-quote-composite），好友窗在泡内',
-    data.quoteBot.k.some((c) => String(c.c).includes('msg-quote-composite'))
-      && !!bubbleOf(data.quoteFriend) && hasQuote(bubbleOf(data.quoteFriend)),
-    `botDirect=${data.quoteBot.k.map((c) => c.c).join('|')} friendBubbleHasQuote=${hasQuote(bubbleOf(data.quoteFriend) || {})}`);
+  const quoteAboveBubble = (n) => {
+    // 复合盒契约（#4765 引用细条修复批）：气泡**进** .msg-quote-composite（气泡驱宽），
+    // 引用块在盒内排气泡之前（泡上方）。盒缺席（无引用行/兜底）⇒ 退回行子节点序判据。
+    const composite = n.k.find((c) => String(c.c || '').includes('msg-quote-composite'));
+    if (composite) {
+      const bIdx = composite.k.findIndex((c) => c.ds && c.ds.nfBubble);
+      if (bIdx < 0) return false;
+      return composite.k.slice(0, bIdx).some((c) => hasQuote(c) || String(c.c || '').includes('msg-quote-block'));
+    }
+    const bubbleIdx = n.k.findIndex((c) => c.ds && c.ds.nfBubble);
+    if (bubbleIdx < 0) return false;
+    const before = n.k.slice(0, bubbleIdx);
+    return before.some((c) => String(c.c || '').includes('msg-quote-composite') || hasQuote(c))
+      || n.k.some((c) => String(c.c || '').includes('msg-quote-composite'));
+  };
+  ok('P5b bot 窗与好友窗引用都在泡上方（复合盒内引用块先于气泡；#4765 起气泡进盒），泡内无引用块',
+    quoteAboveBubble(data.quoteBot) && quoteAboveBubble(data.quoteFriend)
+      && !hasQuote(deepBubbleOf(data.quoteFriend)) && !hasQuote(deepBubbleOf(data.quoteBot)),
+    `botAbove=${quoteAboveBubble(data.quoteBot)} friendAbove=${quoteAboveBubble(data.quoteFriend)}`);
 
   // ── P6 复用腿重组不丢 footer ─────────────────────────────────────────────
   ok('P6 附件行重组为纯文本后恰一枚 footer（③ 根因钉）', data.recompose.footers1 === 1,

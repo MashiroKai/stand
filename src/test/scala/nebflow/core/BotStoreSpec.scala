@@ -140,6 +140,60 @@ class BotStoreSpec extends FunSuite:
     finally os.remove.all(dir)
   }
 
+  test("BotStore thinking pair roundtrip: presence-aware update, null clear, legacy decode, None-omitted encode") {
+    val dir = os.temp.dir()
+    try
+      val store = new BotStore(dir / "bots.json")
+      val low = nebflow.shared.ThinkingConfig(
+        enabled = true,
+        budgetTokens = 2048,
+        effort = Some(nebflow.shared.ThinkingEffort.Low)
+      )
+      val created = store
+        .create(
+          name = "Thinking Bot",
+          mainThinking = Some(low),
+          subagentThinking = Some(nebflow.shared.ThinkingConfig(enabled = false, budgetTokens = 32000))
+        )
+        .unsafeRunSync()
+        .toOption
+        .get
+      assertEquals(created.mainThinking, Some(low))
+      assertEquals(created.subagentThinking.map(_.enabled), Some(false))
+
+      // 往返：落盘 → 重读同值
+      val reread = new BotStore(dir / "bots.json").list.unsafeRunSync().find(_.id == created.id).get
+      assertEquals(reread.mainThinking, Some(low))
+      assertEquals(reread.subagentThinking.map(_.enabled), Some(false))
+
+      // presence 更新：只动 mainThinking；null = 清空（跟随下层）
+      val updated = store
+        .update(created.id, mainThinking = Some(None), subagentThinking = Some(Some(low)))
+        .unsafeRunSync()
+        .toOption
+        .get
+      assertEquals(updated.mainThinking, None)
+      assertEquals(updated.subagentThinking, Some(low))
+
+      // 编码面：None = **整键省略**（旧记录落盘零字节变化，不是写 null）
+      val encoded = updated.asJson
+      assertEquals(encoded.hcursor.downField("mainThinking").succeeded, false)
+      assertEquals(encoded.hcursor.downField("subagentThinking").succeeded, true)
+
+      // 旧记录 JSON（无思考键）解码 = 双 None（向后兼容）
+      val legacy = io.circe.Json
+        .obj(
+          "id" -> "bot-t0".asJson,
+          "name" -> "Old".asJson,
+          "createdAt" -> 1L.asJson,
+          "updatedAt" -> 2L.asJson
+        )
+        .as[BotRecord]
+      assertEquals(legacy.map(_.mainThinking), Right(None))
+      assertEquals(legacy.map(_.subagentThinking), Right(None))
+    finally os.remove.all(dir)
+  }
+
   test("BotStore deleteChecked protects default bot and cleans up botDir") {
     val dir = os.temp.dir()
     try
@@ -180,5 +234,37 @@ class BotStoreSpec extends FunSuite:
       // File removal must clear cache
       os.remove(storeFile)
       assertEquals(store.list.unsafeRunSync(), Nil)
+    finally os.remove.all(dir)
+  }
+
+  test("BotStore defaultExecutor roundtrip: create/update/null clear, None omits key, legacy decode") {
+    val dir = os.temp.dir()
+    try
+      val storeFile = dir / "bots" / "bots.json"
+      val store = new BotStore(storeFile)
+      val created =
+        store.create(name = "ExecBot", defaultExecutor = Some("  claude-code ")).unsafeRunSync().toOption.get
+      assertEquals(created.defaultExecutor, Some("claude-code"))
+      assert(os.read(storeFile).contains("\"defaultExecutor\""), "Some value must persist the key")
+
+      val setTo = store.update(created.id, defaultExecutor = Some(Some("codex"))).unsafeRunSync().toOption.get
+      assertEquals(setTo.defaultExecutor, Some("codex"))
+
+      // 字段缺席（None）= 不动存量
+      val untouched = store.update(created.id, name = Some("ExecBot2")).unsafeRunSync().toOption.get
+      assertEquals(untouched.defaultExecutor, Some("codex"))
+
+      // null / 空 = 清空（跟随全局默认）；落盘省键
+      val cleared = store.update(created.id, defaultExecutor = Some(None)).unsafeRunSync().toOption.get
+      assertEquals(cleared.defaultExecutor, None)
+      assert(!os.read(storeFile).contains("\"defaultExecutor\""), "None must omit the sparse key")
+
+      // 编码纪律：None 省键；旧记录缺键解码 = None
+      val plain = created.copy(defaultExecutor = None)
+      assertEquals(plain.asJson.hcursor.downField("defaultExecutor").succeeded, false)
+      val legacy = io.circe.Json
+        .obj("id" -> "bot-legacy".asJson, "name" -> "Legacy".asJson, "createdAt" -> 1L.asJson, "updatedAt" -> 2L.asJson)
+        .as[BotRecord]
+      assertEquals(legacy.map(_.defaultExecutor), Right(None))
     finally os.remove.all(dir)
   }

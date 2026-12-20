@@ -33,10 +33,12 @@ import scala.sys.process.*
  */
 object AutoStartAudit:
 
-  /** 产品自会在登录触发面注册的任务名单（大小写不敏感比较）。 */
+  /** 产品自会在登录触发面注册的任务名单（大小写不敏感比较；含品牌统一前的 legacy 名）。 */
   val ProductLogonTaskNames: Set[String] = Set(
-    RestartHelper.WinTaskName, // NebflowAutoStart
-    "NebflowGuard" // feat/hostprotect-guard 的守护巡检任务（先行占名，防本面漏判）
+    RestartHelper.WinTaskName,
+    RestartHelper.LegacyWinTaskName, // 品牌统一前的登录自启任务（迁移期仍识别为产品任务）
+    GuardPlan.WinGuardTaskName,
+    GuardPlan.LegacyWinGuardTaskName
   )
 
   /** 系统级账户 SID（机器档任务，非用户登录面；第三方系统组件如 Edge 更新）。 */
@@ -263,15 +265,22 @@ object AutoStartAudit:
         }.some
     catch case _: Throwable => None
 
-  /** 产品登记任务快照（schtasks /query /tn <名> /xml；不存在/失败 ⇒ None）。 */
-  def productTaskSnapshot: Option[TaskSnapshot] =
+  private def taskSnapshotOf(name: String): Option[TaskSnapshot] =
     try
-      val pb = new java.lang.ProcessBuilder("schtasks", "/query", "/tn", RestartHelper.WinTaskName, "/xml")
+      val pb = new java.lang.ProcessBuilder("schtasks", "/query", "/tn", name, "/xml")
       pb.redirectErrorStream(true)
       val p = pb.start()
       val out = readChild(p)
       if p.exitValue() != 0 then None else parseWindowsTaskXml(out)
     catch case _: Throwable => None
+
+  /** 产品登记任务快照：现行任务名优先，缺失时回退 legacy 名（schtasks /query /xml；不存在/失败 ⇒ None）。 */
+  def productTaskSnapshotWithName: Option[(String, TaskSnapshot)] =
+    taskSnapshotOf(RestartHelper.WinTaskName)
+      .map(RestartHelper.WinTaskName -> _)
+      .orElse(taskSnapshotOf(RestartHelper.LegacyWinTaskName).map(RestartHelper.LegacyWinTaskName -> _))
+
+  def productTaskSnapshot: Option[TaskSnapshot] = productTaskSnapshotWithName.map(_._2)
 
   /** 在役 jar（打包形态）；sbt/dev 形态 ⇒ None。 */
   def runningJar: Option[String] = RestartHelper.resolveJarPath().filter(AutoStartService.isDistributionJar)
@@ -292,12 +301,12 @@ object AutoStartAudit:
   def run(): (List[Finding], List[String]) =
     val notes = scala.collection.mutable.ListBuffer.empty[String]
     val findings = scala.collection.mutable.ListBuffer.empty[Finding]
-    productTaskSnapshot match
+    productTaskSnapshotWithName match
       case None =>
         notes +=
           "产品登记任务 \\" + RestartHelper.WinTaskName + " 不存在或不可读 —— 开机自启未启用（重登记：stand autostart enable）"
-      case Some(snap) =>
-        findings ++= classify(RestartHelper.WinTaskName, snap, runningJar, installedDirNewest)
+      case Some((taskName, snap)) =>
+        findings ++= classify(taskName, snap, runningJar, installedDirNewest)
     enumerateLogonTasks match
       case None =>
         notes += "登录自启任务枚举不可用（PowerShell/Get-ScheduledTask 失败）——非产品任务面本轮不可判"

@@ -1,0 +1,306 @@
+{
+  "version": 1,
+  "change": "unified-chat-search",
+  "mappings": [
+    {
+      "requirement": "CS-REQ-001",
+      "scenario": "CS-SCN-001",
+      "implementation": [
+        "src/main/resources/web/js/socialSearchCore.js",
+        "src/main/resources/web/js/mobile/socialSearch.js",
+        "openspec/changes/unified-chat-search/proposal.md",
+        "openspec/changes/unified-chat-search/design.md",
+        "openspec/changes/unified-chat-search/tasks.md",
+        "openspec/changes/unified-chat-search/trace.json",
+        "openspec/changes/unified-chat-search/specs/chat-search/spec.md"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-unified-b0.spec.mjs",
+          "name": "② bot scope uses the index fast path with zero per-bot /history requests"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-001",
+      "scenario": "CS-SCN-002",
+      "implementation": [
+        "src/main/resources/web/js/socialSearchCore.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-unified-b0.spec.mjs",
+          "name": "② index 503 falls back to per-bot history scan and still lists hits"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-002",
+      "scenario": "CS-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/core/SessionStore.scala",
+        "src/main/resources/web/js/chatSearch.js"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/session/LocateNormalizedAndArchiveMarkSpec.scala",
+          "name": "locateUiMessageIndex matches a whitespace-flattened index snippet against a multi-line message"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/session/HistorySidecarAndRecallP1Spec.scala",
+          "name": "locateUiMessageIndex finds middle, oldest, and missing messages accurately"
+        },
+        {
+          "path": "tests/chat-search-unified-b0.spec.mjs",
+          "name": "① magnifier lands on the off-screen multi-line message and highlights it"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-003",
+      "scenario": "CS-SCN-004",
+      "implementation": [
+        "src/main/scala/nebflow/core/search/chat/ChatSearchAdapter.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/search/chat/ChatSearchAdapterSpec.scala",
+          "name": "压缩前归档段：窗口外的 user/assistant 入索引（origin=archive、负行号），tool 不抽"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-003",
+      "scenario": "CS-SCN-005",
+      "implementation": [
+        "src/main/resources/web/js/chatSearch.js",
+        "src/main/resources/web/js/socialSearchCore.js",
+        "src/main/resources/web/js/locales/zh-CN.js",
+        "src/main/resources/web/js/locales/en.js",
+        "src/main/resources/web/css/modal.css"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-unified-b0.spec.mjs",
+          "name": "③ archived hit expands the readable original text in place"
+        },
+        {
+          "path": "tests/chat-search-unified-b0.spec.mjs",
+          "name": "③ archived hit issues no locateHistoryAnchor request"
+        },
+        {
+          "path": "tests/history-search-anchor-and-degraded.spec.mjs",
+          "name": "archived hit takes no locateHistoryAnchor, walks no pages, and reports no failure"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-004",
+      "scenario": "CS-SCN-006",
+      "implementation": [
+        "src/main/scala/nebflow/shared/ChatMessageIdentity.scala",
+        "src/main/resources/web/js/messageIdentity.js",
+        "src/main/scala/nebflow/core/SessionStore.scala",
+        "src/main/scala/nebflow/gateway/WsSessionChatHandlers.scala",
+        "src/main/resources/web/js/chatSearch.js",
+        "src/main/scala/nebflow/core/search/chat/ChatSearchAdapter.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/session/LocateByMidSpec.scala",
+          "name": "① LLM 侧与 UI 侧时间戳差 3ms 的 AI 行必须可定位（回传回放面自己的 mid）"
+        },
+        {
+          "path": "src/test/scala/nebflow/shared/ChatMessageIdentitySpec.scala",
+          "name": "mid 向量（与 tests/message-identity.test.mjs 逐字相同）"
+        },
+        {
+          "path": "tests/message-identity.test.mjs",
+          "name": "mid 向量（与 ChatMessageIdentitySpec.scala 逐字相同）"
+        },
+        {
+          "path": "tests/chat-search-unified-b1.spec.mjs",
+          "name": "① the backend had to take the tolerance leg"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-004",
+      "scenario": "CS-SCN-007",
+      "implementation": [
+        "src/main/scala/nebflow/core/SessionStore.scala",
+        "src/main/resources/web/js/chatSearch.js"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/session/LocateByMidSpec.scala",
+          "name": "② 幽灵命中（正文被改写 ⇒ 指纹不等）必须返回 None，不硬指到别的行"
+        },
+        {
+          "path": "tests/chat-search-unified-b1.spec.mjs",
+          "name": "② the ghost hit is judged unreplayable by the locate leg (found=false)"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-005",
+      "scenario": "CS-SCN-008",
+      "implementation": [
+        "src/main/resources/web/js/chatSearch.js",
+        "src/main/resources/web/js/locales/zh-CN.js",
+        "src/main/resources/web/js/locales/en.js",
+        "src/main/resources/web/css/modal.css",
+        "src/main/scala/nebflow/core/search/SearchIndexService.scala"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-unified-b1.spec.mjs",
+          "name": "② the ghost hit expands the FULL original (not the flattened snippet) in place, panel open"
+        },
+        {
+          "path": "tests/chat-search-unified-b1.spec.mjs",
+          "name": "② the ghost hit shows no \"未能在会话中定位该消息\" failure notice"
+        },
+        {
+          "path": "tests/chat-search-unified-b0.spec.mjs",
+          "name": "③ archived hit expands the readable original text in place"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-005",
+      "scenario": "CS-SCN-009",
+      "implementation": [
+        "src/main/scala/nebflow/core/search/chat/ChatSearchAdapter.scala",
+        "src/main/resources/web/js/chatSearch.js"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/search/chat/ChatSearchAdapterSpec.scala",
+          "name": "压缩前归档段：窗口外的 user/assistant 入索引（origin=archive、负行号），tool 不抽"
+        },
+        {
+          "path": "tests/chat-search-unified-b0.spec.mjs",
+          "name": "③ archived hit issues no locateHistoryAnchor request"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-006",
+      "scenario": "CS-SCN-010",
+      "implementation": [
+        "src/main/resources/web/js/chatSearch.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "click to visible highlight stays under"
+        },
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the locate frame carries the hit mid"
+        },
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the highlighted row is fully inside the chat viewport"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-007",
+      "scenario": "CS-SCN-011",
+      "implementation": [
+        "src/main/resources/web/js/chatSearch.js",
+        "src/main/resources/web/js/persistence.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the real backend branch is exercised (currentOffset => replace=false prepend)"
+        },
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the highlighted row is fully inside the chat viewport"
+        },
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the highlighted row is still inside the chat viewport after 1.5s"
+        },
+        {
+          "path": "tests/chat-search-unified-b0.spec.mjs",
+          "name": "the highlighted row is fully inside the chat viewport (deep-history prepend path)"
+        },
+        {
+          "path": "tests/chat-search-unified-b1.spec.mjs",
+          "name": "the 3ms-skewed hit is located, highlighted and fully inside the chat viewport"
+        },
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the reading-position guard never rewrites scrollTop after the click"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-008",
+      "scenario": "CS-SCN-012",
+      "implementation": [
+        "src/main/resources/web/js/chatSearch.js",
+        "src/main/resources/web/js/messageIdentity.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the highlighted row is the TARGET row, not the earlier same-text row"
+        },
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the in-window fast path stays request-free (no locate round trip)"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-009",
+      "scenario": "CS-SCN-013",
+      "implementation": [
+        "src/main/resources/web/js/chatSearch.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the landing guard yields to the first user scroll (no 1.2s scroll lock)"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-010",
+      "scenario": "CS-SCN-014",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/WsSessionChatHandlers.scala",
+        "tests/_chat-search-anchor-fixture.mjs"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/session/LocateLegSelectionSpec.scala",
+          "name": "带 mid 且身份腿 None ⇒ 裁决为 found=false（不回落文本腿）"
+        },
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the server answers found=false when the identity leg misses"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-011",
+      "scenario": "CS-SCN-015",
+      "implementation": [
+        "src/main/resources/web/js/chatSearch.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "click to highlight stays under 1000ms (no 8s identity wait)"
+        }
+      ]
+    }
+  ]
+}

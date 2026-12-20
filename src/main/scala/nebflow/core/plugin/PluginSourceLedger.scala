@@ -53,7 +53,7 @@ import scala.util.control.NonFatal
  */
 object PluginSourceLedger:
 
-  private val logger = NebflowLogger.forName("nebflow.plugin.sources")
+  private val logger = NebflowLogger.forName("stand.plugin.sources")
 
   import PluginDistributionTrust.*
 

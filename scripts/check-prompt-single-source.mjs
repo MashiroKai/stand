@@ -37,25 +37,11 @@ const CATALOG = 'nebflow/prompts/PromptCatalog.scala';
 const RULES = [
   // ── 角色正文（PromptCatalog.Roles）──
   {
-    id: 'R1 Nebula 角色正文',
-    literal: 'You are {{agent_display_name}}, the Stand orchestrator',
+    id: 'R1 Bot 角色正文',
+    literal: 'You are {{agent_display_name}}, a Stand bot',
     expectIn: { [CATALOG]: 1 },
     allowOther: [],
-    why: 'root 系统提示词只准有这一份正文；改它 = 改模型可见字节，须在 catalog 内改。',
-  },
-  {
-    id: 'R2 dispatcher 角色正文',
-    literal: 'You are project-dispatcher: the per-project task dispatcher',
-    expectIn: { [CATALOG]: 1 },
-    allowOther: [],
-    why: '项目分发器正文单源。',
-  },
-  {
-    id: 'R3 node 角色正文',
-    literal: 'You are a task node running inside Stand',
-    expectIn: { [CATALOG]: 1 },
-    allowOther: [],
-    why: 'Node-face system prompt single source (carrier of the terminal text protocol).',
+    why: 'bot（主会话）系统提示词只准有这一份正文；改它 = 改模型可见字节，须在 catalog 内改。',
   },
   {
     id: 'R4 delegate 角色正文',
@@ -74,11 +60,18 @@ const RULES = [
 
   // ── 共享片段（PromptCatalog.Shared；Defaults 侧只剩转派 val）──
   {
-    id: 'S1 等待纪律（iron rule）',
-    literal: '── Waiting discipline (iron rule) ──',
+    id: 'S8 收口契约（Finish）',
+    literal: '── Finish (your terminal call) ──',
     expectIn: { [CATALOG]: 1 },
     allowOther: [],
-    why: 'delegate brief / 节点脚注 / subagent 三面同源，正文只准一处。',
+    why: '执行面终态契约单源（delegate brief / 节点脚注 / subagent 包装三面逐字引用）。',
+  },
+  {
+    id: 'S9 等待纪律（executor）',
+    literal: '── Waiting (executor) ──',
+    expectIn: { [CATALOG]: 1 },
+    allowOther: [],
+    why: '执行面 bgwait 纪律单源——「有活在飞不准结束回合」（PR B 已删除旧 root / temp 铁律 S1 与 report 纪律 S3，两条正文永不复活）。',
   },
   {
     id: 'S2 插件能力查询行',
@@ -88,18 +81,18 @@ const RULES = [
     why: '装插件查询行单源（挂载权仍在派发侧）。',
   },
   {
-    id: 'S3 report 块纪律',
-    literal: '── Report discipline ──',
-    expectIn: { [CATALOG]: 1 },
-    allowOther: [],
-    why: '`<report>` 包裹纪律单源；多面注入（brief / 脚注 / subagent / root 两条）。',
-  },
-  {
     id: 'S4 SendMessage 边界',
     literal: '── SendMessage scope ──',
     expectIn: { [CATALOG]: 1 },
     allowOther: [],
     why: 'SendMessage 只发 NebLink 的边界声明单源。',
+  },
+  {
+    id: 'S10 临时会话交接口径（单源）',
+    literal: 'Explicit-Request-Only Handoff (Hard Rule)',
+    expectIn: { [CATALOG]: 1 },
+    allowOther: [],
+    why: 'temp handoff discipline single source, shared by PromptSections.tempSessionSection and BotIdentityResolver temp prompt.',
   },
   {
     id: 'S5 KG 落地纪律（去重后）',
@@ -132,39 +125,18 @@ const RULES = [
     why: '压缩提示头单源（ReminderSignature 由它派生，不手抄）。',
   },
   {
-    id: 'C2 Root 压缩正文',
-    literal: 'You are NEBULA — the global orchestrator',
+    id: 'C2 Bot 压缩正文',
+    literal: 'You are the main Stand bot.',
     expectIn: { [CATALOG]: 1 },
     allowOther: [],
-    why: 'Root profile 压缩正文单源。',
+    why: 'Bot（主会话）profile 压缩正文单源。',
   },
   {
-    id: 'C3 Manager 压缩正文',
-    literal: 'You are a FLOW MANAGER.',
+    id: 'C4 子会话（delegate/subagent）压缩正文',
+    literal: 'You are a task sub-session spawned by a delegating agent',
     expectIn: { [CATALOG]: 1 },
     allowOther: [],
-    why: 'Manager profile 压缩正文单源。',
-  },
-  {
-    id: 'C4 Worker 压缩正文',
-    literal: 'You are a FLOW WORKER.',
-    expectIn: { [CATALOG]: 1 },
-    allowOther: [],
-    why: 'Worker profile 压缩正文单源。',
-  },
-  {
-    id: 'C5 Dispatcher 压缩正文',
-    literal: 'You are a PROJECT DISPATCHER — a single-session task dispatcher',
-    expectIn: { [CATALOG]: 1 },
-    allowOther: [],
-    why: 'Dispatcher profile 压缩正文单源。',
-  },
-  {
-    id: 'C6 Node 压缩正文',
-    literal: 'You are a NODE WORKER — a one-shot task node',
-    expectIn: { [CATALOG]: 1 },
-    allowOther: [],
-    why: 'Node profile 压缩正文单源。',
+    why: 'Worker profile（委派子会话 delegate/subagent）压缩正文单源；旧 FLOW WORKER 文案已退役。',
   },
   {
     id: 'C7 压缩续跑句',
@@ -215,11 +187,14 @@ const files = walkScala(SRC);
 const violations = [];
 
 // Old role and location bodies must not survive as a second prompt source.
+// retire-report-block PR B：被删除的两条纪律正文（旧等待铁律 / report 块纪律头）也不得复活。
 const OLD_BODIES = [
   'You are {{agent_display_name}}, the Nebflow orchestrator',
   'You are a task node running inside Nebflow',
   'You are a Nebflow delegate — a background executor spawned by',
   'Knowledge-graph landing discipline (KG audit ①, 2026-10-28)',
+  '── Waiting discipline (iron rule) ──',
+  '── Report discipline ──',
 ];
 
 // The mode classifier has no production definition or caller; its body must not return.

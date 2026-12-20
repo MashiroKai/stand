@@ -194,6 +194,8 @@ async function bootPage({ locale = 'zh-CN', sessions = [{ id: SID, agentName: 'N
   ok('T2e Enter 发送验证消息 → 等待对方处理', cardTxt.includes('等待对方处理'), cardTxt.slice(0, 40));
 
   // ── T3 加载更早消息（c-p: 220 条，初始窗口 21..220）─────
+  // #5519 批 1b：好友/群会话顶部改用共享历史状态指示（chat/historyStatus.js），
+  // 旧的「加载更早消息」按钮行退役 ⇒ idle 无按钮行，滚到顶自动加载。
   await page.click('#messages-btn');
   await sleep(700);
   await page.click('#fm-conversations .fm-conv-row[data-conversation-id="c-p"]');
@@ -206,37 +208,60 @@ async function bootPage({ locale = 'zh-CN', sessions = [{ id: SID, agentName: 'N
       first: ids[0],
       last: ids[ids.length - 1],
       dup: new Set(ids).size !== ids.length,
-      btn: !!flow.querySelector('.fm-load-more'),
+      btnRow: !!flow.querySelector('.fm-load-more-row, .fm-load-more'),
+      indicator: !!flow.querySelector(':scope > .history-loader'),
       atBottom: flow.scrollTop >= flow.scrollHeight - flow.clientHeight - 2,
     };
   });
-  ok('T3a 初始窗口 200 条（21..220）+ 加载按钮', state.count === 200 && state.first === '21' && state.last === '220' && state.btn, JSON.stringify({ ...state, btn: state.btn }));
+  ok('T3a 初始窗口 200 条（21..220）+ 无按钮行（共享指示 idle）',
+    state.count === 200 && state.first === '21' && state.last === '220' && !state.btnRow && !state.indicator,
+    JSON.stringify(state));
   ok('T3b 无重复 id', !state.dup);
-  // 滚到顶部再点击（视口稳定断言：补偿后不停留在底部）
-  await page.$eval('.fm-flow', f => { f.scrollTop = 0; });
-  await sleep(150);
-  await page.click('.fm-load-more');
-  await sleep(900);
+  // 滚到顶部自动加载（视口稳定断言：补偿后不停留在底部）
+  // 先发一次 wheel（真实用户滚动意图 ⇒ 解除开窗 1200ms 落底武装窗，否则 rAF 会钉回底部）
+  await page.evaluate(() => {
+    document.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    const f = document.querySelector('.fm-flow');
+    f.scrollTop = 0;
+    f.dispatchEvent(new Event('scroll', { bubbles: true }));
+  });
+  await page.waitForFunction(() => document.querySelectorAll('.fm-flow .fm-msg').length === 220, null, { timeout: 10000 }).catch(() => {});
+  await sleep(300);
   state = await page.evaluate(() => {
     const flow = document.querySelector('.fm-flow');
     const ids = [...flow.querySelectorAll('.fm-msg')].map(w => w.dataset.messageId);
+    const loader = flow.querySelector(':scope > .history-loader');
+    const end = flow.querySelector('.history-end');
     return {
       count: ids.length, first: ids[0], last: ids[ids.length - 1],
       dup: new Set(ids).size !== ids.length,
-      btn: !!flow.querySelector('.fm-load-more'),
+      btnRow: !!flow.querySelector('.fm-load-more-row, .fm-load-more'),
+      endVisible: !!loader && loader.dataset.nfHistoryState === 'end' && getComputedStyle(loader).visibility !== 'hidden',
+      endKind: end?.dataset?.nfHistoryEnd || null,
+      endText: end?.textContent?.trim() || '',
       atBottom: flow.scrollTop >= flow.scrollHeight - flow.clientHeight - 2,
     };
   });
-  ok('T3c 补载后 220 条（1..220）按钮消失', state.count === 220 && state.first === '1' && state.last === '220' && !state.btn, JSON.stringify(state));
+  ok('T3c 补载后 220 条（1..220）+ 共享到顶提示（无按钮行）',
+    state.count === 220 && state.first === '1' && state.last === '220' && !state.btnRow
+    && state.endVisible && state.endKind === 'start' && state.endText === '— 没有更多消息 —',
+    JSON.stringify(state));
   ok('T3d 无重复 + 视口未跳底', !state.dup && !state.atBottom, `atBottom=${state.atBottom}`);
   // 短会话无按钮（种子 = 数字大 id 9001..9003，走生产同形判据路径：探针一路空窗
-  // → 「不自证不显示」→ 无按钮，且不会先亮后灭）
+  // → 「不自证不显示」→ 无按钮；批 1b 起确认真到最早 ⇒ 共享到顶提示 start）
   await page.click('#activity-avatar');
   await sleep(400);
   await page.click('#fm-conversations .fm-conv-row[data-conversation-id="c-few"]');
   await sleep(600);
-  const fewBtn = await page.$eval('.fm-flow .fm-load-more', () => true).catch(() => false);
-  ok('T3e 短会话（3 条，数字大 id）无加载按钮', !fewBtn);
+  const few = await page.evaluate(() => {
+    const flow = document.querySelector('.fm-flow');
+    return {
+      count: flow?.querySelectorAll('.fm-msg').length ?? 0,
+      btnRow: !!flow?.querySelector('.fm-load-more-row, .fm-load-more'),
+      endKind: flow?.querySelector('.history-end')?.dataset?.nfHistoryEnd || null,
+    };
+  });
+  ok('T3e 短会话（3 条，数字大 id）无加载按钮 + 共享到顶提示', few.count === 3 && !few.btnRow && few.endKind === 'start', JSON.stringify(few));
 
   // ── T4 转发链：引用块入框 → 发送 → chip ────────────────
   await page.click('#activity-avatar');
@@ -317,8 +342,26 @@ async function bootPage({ locale = 'zh-CN', sessions = [{ id: SID, agentName: 'N
   await sleep(700);
   await page.click('#fm-conversations .fm-conv-row[data-conversation-id="c-p"]');
   await sleep(800);
-  const enBtn = await page.$eval('.fm-load-more', e => e.textContent).catch(() => '');
-  ok('T7a en 加载按钮文案', enBtn === 'Load earlier messages', enBtn);
+  // #5519 批 1b：按钮行退役；en 文案走共享指示（滚到顶 → 真到最早 → end 文案）
+  await page.evaluate(() => {
+    document.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    const f = document.querySelector('.fm-flow');
+    f.scrollTop = 0;
+    f.dispatchEvent(new Event('scroll', { bubbles: true }));
+  });
+  await page.waitForFunction(() => document.querySelectorAll('.fm-flow .fm-msg').length === 220, null, { timeout: 10000 }).catch(() => {});
+  await sleep(300);
+  const enEnd = await page.evaluate(() => {
+    const flow = document.querySelector('.fm-flow');
+    const loader = flow?.querySelector(':scope > .history-loader');
+    const end = flow?.querySelector('.history-end');
+    return {
+      state: loader?.dataset?.nfHistoryState || '',
+      kind: end?.dataset?.nfHistoryEnd || null,
+      text: end?.textContent?.trim() || '',
+    };
+  });
+  ok('T7a en 共享到顶提示文案', enEnd.state === 'end' && enEnd.kind === 'start' && enEnd.text === '— No more messages —', JSON.stringify(enEnd));
   await page.click('#activity-avatar');
   await sleep(400);
   await page.click('#settings-btn');

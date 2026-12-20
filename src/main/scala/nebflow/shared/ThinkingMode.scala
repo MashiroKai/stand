@@ -71,72 +71,7 @@ object EffortWire:
   /** Three-tier faces: GLM / DeepSeek / Kimi K3 map minimal→low, medium→high. */
   def threeTier(effort: ThinkingEffort): String = effort.toThreeTier.wireName
 
-/**
- * effort 档位 wire 点亮门（第二段腿，thinking-config 实施批 2026-10-28）。
- *
- * 设计 §6-1：三家 anthropic 兼容面（zhipu / api.kimi.com / cmdcode）对
- * `output_config.effort` / 顶层 `reasoning_effort` 的真实接受度官方无文档 ⇒
- * 逐族用探测定性（空请求/极小请求看 4xx 参数报错，零/极小配额）核定后才置真。
- * 未核定 = false = 该族不发 effort 参数（第一段的「去无效参数」无此依赖）。
- * 每个常量在探测定性后回填证据注释（结论同步回填设计文档 §2.3/§2.4）。
- */
-object ThinkingEffortGate:
-
-  /**
-   * deepseek 族 `output_config.effort`：官方 anthropic 面字段支持表明示
-   * Supported，但（a）现配端点 cmdcode 经探测定性**没有可服务的 anthropic 面**
-   * （POST /provider/v1/messages → 400 「Model "deepseek/deepseek-v4.1-flash" is
-   * not supported on this endpoint. Use /provider/v1/chat/completions for OpenAI
-   * and OSS models.」，2026-10-29 探测）；（b）官方 anthropic 端点无凭据不可探测。
-   * 该族 wire（EffortAnthropic）现无活配置 ⇒ 门保持关；未来接 anthropic 协议
-   * deepseek 端点时凭官方文档 + 探测置真。
-   */
-  val deepseekEffort: Boolean = false
-
-  /**
-   * kimi K3 族顶层 `reasoning_effort`：**已点亮**（探测定性 2026-10-29，
-   * api.kimi.com/coding/v1/messages：`reasoning_effort:"high"` → 200、
-   * `reasoning_effort:"medium"` → 200（零 400 参数报错；探测证据
-   * reports/20261029_thinking-config-probe-evidence.md）。platform.kimi.com
-   * 官方文档原生面语义 = low/high/max，medium 由 EffortWire.threeTier 客户端
-   * 映射 high（作者裁定取 high）。
-   */
-  val kimiK31Effort: Boolean = true
-
-  /**
-   * glm 族顶层 `reasoning_effort`：**已点亮**（探测定性 2026-10-29，
-   * open.bigmodel.cn/api/anthropic/v1/messages：`reasoning_effort:"high"` → 200、
-   * `"medium"` → 200（零 400 参数报错；同上证据文件）。智谱官方映射
-   * medium→high（Coding Plan 面文档），EffortWire.threeTier 客户端先行映射。
-   */
-  val glmEffort: Boolean = true
-
-  /**
-   * Endpoint × kind × model × tier → effort fragment. The recorded probes
-   * support only the exact endpoints and high tier below; unknown tiers are
-   * omitted rather than mapped using an unproven capability.
-   */
-  def effortFragment(
-    kind: ThinkingKind,
-    model: String,
-    effort: Option[ThinkingEffort],
-    endpoint: String
-  ): Option[Json] =
-    val m = model.toLowerCase
-    val kimiEndpoint = endpoint == "https://api.kimi.com/coding/v1/messages"
-    val glmEndpoint = endpoint == "https://open.bigmodel.cn/api/anthropic/v1/messages"
-    (kind, effort) match
-      case (ThinkingKind.EffortAnthropic, Some(e)) if deepseekEffort =>
-        Some(Json.obj("output_config" -> Json.obj("effort" -> EffortWire.threeTier(e).asJson)))
-      case (ThinkingKind.EffortTopLevel, Some(e))
-          if kimiK31Effort && kimiEndpoint && m.contains("k3") && e == ThinkingEffort.High =>
-        Some(Json.obj("reasoning_effort" -> EffortWire.threeTier(e).asJson))
-      case (ThinkingKind.Toggle, Some(e))
-          if glmEffort && glmEndpoint && m.contains("glm") && e == ThinkingEffort.High =>
-        Some(Json.obj("reasoning_effort" -> EffortWire.threeTier(e).asJson))
-      case _ => None
-  end effortFragment
-end ThinkingEffortGate
+end EffortWire
 
 /** 模型思考面的能力类（设计 §4.2 wire 翻译表的行；AnthropicAdapter 单点翻译）。 */
 enum ThinkingKind:

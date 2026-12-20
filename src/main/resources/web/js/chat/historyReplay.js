@@ -23,9 +23,9 @@
 import state from '../state.js';
 import { activeView } from '../chatView.js';
 import { t } from '../i18n.js';
-import { renderMarkdownWithMath, shouldFollowBottom, extractOutputInner, seedMainUnreadOnOpen } from '../utils.js';
+import { renderMarkdownWithMath, reportFaceText, shouldFollowBottom, seedMainUnreadOnOpen } from '../utils.js';
 import { setHtmlTree } from '../dom.js';
-import { applyReplayFace } from '../outputTag.js';
+import { enhanceChatMarkdownImages } from '../chatMdImages.js';
 import { restoreFromBackendHistory, findLastRealMessage, historyRowKey } from '../persistence.js';
 import {
   renderToolPending, renderAskUser, renderPermissionPrompt,
@@ -35,6 +35,7 @@ import { isAskCertainlyClosed, activatePendingHistoryCards } from '../askPending
 import { cleanupCardIframes } from '../cardRegistry.js';
 import { clearHistoryIndicators } from '../main/historyIndicators.js';
 import { setCachedSessionHistory } from './sessionHistoryCache.js';
+import { applyHistoryMeta, archiveBelowOrdinalOf } from './historyArchive.js';
 
 /**
  * Replay one `historyPage` frame as the INITIAL load of `view`: wipe the chat
@@ -75,7 +76,6 @@ export function replayHistoryPageInitialLoad(msg, view) {
     state.sessionTexts[sid] || null,
     state.pendingRestore[sid] || null,
     (state.sessionPendingTools[sid] && state.sessionPendingTools[sid].label) || null,
-    (state.sessionAskBuffers[sid] && state.sessionAskBuffers[sid].answer) || null,
     !!(state.answeredPermissions && state.answeredPermissions.has(sid)),
   ]);
   const chatEl = activeView.dom.chat;
@@ -87,6 +87,9 @@ export function replayHistoryPageInitialLoad(msg, view) {
   view.pagination.offset = msg.offset;
   view.pagination.total = msg.total;
   view.pagination.hasMore = msg.hasMore;
+  // 分段历史归档元数据（archivedCount / lostBefore / lostBeforeUnknown /
+  // windowBaseOrdinal / archiveDegraded）：缺字段的旧帧保留既有值。
+  applyHistoryMeta(view.pagination, msg);
   // cap 前裁去重账本基线（chat-scroll-dup 批 2026-12-02）：初载帧的行全集 =
   // 已挂载行键账本的基线（幂等重放帧同消息 ⇒ 同账本，重建也幂等）。
   // 补页腿读它过滤裁移重叠（main.js onMessage('historyPage') 分页分支）。
@@ -110,7 +113,7 @@ export function replayHistoryPageInitialLoad(msg, view) {
 
   // Initial load or full refresh — replace
   cleanupCardIframes(activeView.dom.chat);
-  activeView.dom.chat.innerHTML = '';
+  setHtmlTree(activeView.dom.chat, '');
   // Reset sessionToolCards — innerHTML clear above removes all tool pending
   // card DOM nodes, but renderToolPending uses sessionToolCards[sid] as an
   // existence check. A stale DOM reference causes it to skip card creation
@@ -123,7 +126,13 @@ export function replayHistoryPageInitialLoad(msg, view) {
   // reload/reconnect, the trailing segment must stay flat — grouping it
   // would stamp it 'failed' and strand a zombie group (see turnGroup.js).
   const isStillBusy = state.busySessionIds.has(sid);
-  restoreFromBackendHistory(msg.messages, { busyTail: isStillBusy, followBottom, anchor });
+  restoreFromBackendHistory(msg.messages, {
+    busyTail: isStillBusy,
+    followBottom,
+    anchor,
+    globalStartOrdinal: typeof msg.offset === 'number' ? msg.offset : undefined,
+    archiveBelowOrdinal: archiveBelowOrdinalOf(msg) ?? undefined,
+  });
 
   // Detect if the agent is waiting for AskUser — in that case it's NOT actively streaming.
   // Issue #43 (2026-09-03): agent-injected user bubbles (delegate results,
@@ -217,7 +226,7 @@ export function replayHistoryPageInitialLoad(msg, view) {
       // busy 判出的「在飞」面正是报障「回复完成后思考块卡在流式态」的重放腿）。
       // 真仍在飞的轮次，后续 live 增量帧经 appendThinkingDelta 的 rAF 照常渲染
       // 进这个 content（rAF 自带游标），静态面与活流衔接语义不变。
-      content.innerHTML = renderMarkdownWithMath(activeView.stream.thinkingText, true, { cache: done });
+      setHtmlTree(content, renderMarkdownWithMath(activeView.stream.thinkingText, true, { cache: done }));
       bubble.appendChild(label);
       bubble.appendChild(content);
       row.appendChild(bubble);
@@ -254,34 +263,17 @@ export function replayHistoryPageInitialLoad(msg, view) {
         row.className = 'row ai';
         activeView.stream.currentAiBubble = document.createElement('div');
         activeView.stream.currentAiBubble.className = 'bubble ai';
-        // 追加批（2026-11-22）：缓冲身份取服务端戳（sessionTextIdentity 与 sessionTexts 同写；
-        // 仅剩 pendingRestore 时取其落盘的 isRoot）。root ⇒ 报告面（与主腿同款）；
-        // 非 root / 缺戳 ⇒ 下方原全文渲染逐字不变。
-        const domKind = activeView?.dom?.main?.dataset?.sessionKind
-          || (chat?.id === 'chat' ? document.getElementById('main')?.dataset?.sessionKind : '');
-        const metaKind = Array.isArray(state.sessions)
-          ? state.sessions.find((s) => s && s.id === sid)?.sessionKind
-          : '';
-        const isConvSession = domKind === 'bot' || domKind === 'temp' || metaKind === 'bot' || metaKind === 'temp';
-        const txtRoot = !isConvSession && (state.sessionTexts[sid] ? state.sessionTextIdentity[sid] === true : pd?.isRoot === true);
+        // retire-report-block PR B（design §5）：在飞重放原文直通——无 report 面、
+        // 无 dual face、无会话身份判据（历史行一律原文）。
         if (isStillBusy && activeView.id === 'primary') {
           // Restore the buffer, not its visible face: finishAi owns the boundary paint.
-          activeView.stream.currentAiBubble._nfIsRoot = txtRoot;
           activeView.stream.currentAiBubble._nfText = activeView.stream.aiText;
-        } else if (!applyReplayFace(activeView.stream.currentAiBubble, activeView.stream.aiText, { root: txtRoot, streaming: isStillBusy, cache: !isStillBusy })) {
-          activeView.stream.currentAiBubble.innerHTML = renderMarkdownWithMath(activeView.stream.aiText, true, { cache: !isStillBusy }) + (isStillBusy ? '<span class="cursor"></span>' : '');
-        }
-        if (!isStillBusy && activeView.id === 'primary' && !txtRoot) {
-          const inner = extractOutputInner(activeView.stream.aiText);
-          const filtered = document.createElement('div');
-          filtered.className = 'bubble ai nf-main-filtered';
-          if (inner === null) row.classList.add('nf-main-no-report');
-          else setHtmlTree(filtered, renderMarkdownWithMath(inner));
-          activeView.stream.currentAiBubble.classList.add('nf-main-original');
-          row.appendChild(filtered);
+        } else {
+          setHtmlTree(activeView.stream.currentAiBubble, renderMarkdownWithMath(reportFaceText(activeView.stream.aiText, isStillBusy), true, { cache: !isStillBusy }) + (isStillBusy ? '<span class="cursor"></span>' : ''));
         }
         row.appendChild(activeView.stream.currentAiBubble);
         chat.appendChild(row);
+        if (!isStillBusy) void enhanceChatMarkdownImages(activeView.stream.currentAiBubble);
         if (!isStillBusy) {
           activeView.stream.currentAiBubble = null;
           activeView.stream.aiText = '';
@@ -290,23 +282,6 @@ export function replayHistoryPageInitialLoad(msg, view) {
       }
     }
 
-    const askBuf = state.sessionAskBuffers[sid];
-    if (isStillBusy && askBuf && askBuf.answer) {
-      activeView.stream.askAnswerText = askBuf.answer;
-      const chat = activeView.dom.chat;
-      const row = document.createElement('div');
-      activeView.stream.currentAskBubble = document.createElement('div');
-      activeView.stream.currentAskBubble.className = 'bubble ai';
-      const label = document.createElement('div');
-      label.className = 'ask-label';
-      label.textContent = t('chat.askLabel');
-      const content = document.createElement('div');
-      content.innerHTML = renderMarkdownWithMath(activeView.stream.askAnswerText, true, { cache: false, stream: true }) + '<span class="cursor"></span>';
-      activeView.stream.currentAskBubble.appendChild(label);
-      activeView.stream.currentAskBubble.appendChild(content);
-      row.appendChild(activeView.stream.currentAskBubble);
-      chat.appendChild(row);
-    }
     // Re-create pending tool card if this session has an in-progress tool.
     // Also restored in sidebar.js resetChatForActiveSession() for immediate
     // feedback before history arrives. This re-creation ensures the spinner
@@ -346,7 +321,9 @@ export function replayHistoryPageInitialLoad(msg, view) {
     activeView.dom.chat.querySelectorAll('.row.ai').forEach(row => {
       if (row.querySelector('.permission-pending-box')) row.remove();
     });
-    renderPermissionPrompt(lastHistMsg.toolName, lastHistMsg.summary, lastHistMsg.input, sid, lastHistMsg.dangerLevel, lastHistMsg.sourceAgent, lastHistMsg.sourceSession, lastHistMsg.sourceTeam, lastHistMsg.requestId, lastHistMsg.safetyMode, undefined, lastHistMsg.permDetail);
+    // 裁决卡可答批（2026-12-14）：落盘行带 decision（裁决载荷）时随行还原——历史恢复
+    // 出的交互卡与 live 卡同一张脸（标题/问句/详情/选项），不再退化成通用「允许 ?」。
+    renderPermissionPrompt(lastHistMsg.toolName, lastHistMsg.summary, lastHistMsg.input, sid, lastHistMsg.dangerLevel, lastHistMsg.sourceAgent, lastHistMsg.sourceSession, lastHistMsg.sourceTeam, lastHistMsg.requestId, lastHistMsg.safetyMode, undefined, lastHistMsg.permDetail, lastHistMsg.decision || null);
   }
 
   // Final scroll-to-bottom: after all rendering (history + streaming bubbles + pending tools)
@@ -358,11 +335,6 @@ export function replayHistoryPageInitialLoad(msg, view) {
   // markdown/iframe layout settle.
   requestAnimationFrame(() => {
     const chat = view.dom.chat;
-    if (msg._fromCache && msg._atBottom === false && typeof msg._scrollTop === 'number') {
-      chat.scrollTop = msg._scrollTop;
-      view.stream.scrollSnapped = false;
-      return;
-    }
     if (shouldFollowBottom(view, chat)) {
       chat.scrollTop = chat.scrollHeight;
       view.stream.scrollSnapped = true;

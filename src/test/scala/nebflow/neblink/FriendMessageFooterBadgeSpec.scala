@@ -200,20 +200,39 @@ class FriendMessageFooterBadgeSpec extends FunSuite:
    *     守卫的那一条语句（无花括号的裸 `if (…) foo();` 之外另有 `{` 的行仍会走多行路径）；
    *   · `if` 开块跨多行 ⇒ 仍走原 `end > guardAt` 路径；
    *   · 两者皆不满足 ⇒ 照旧红；守卫表达式仍是唯一语义判据（见 D-B2）。
+   *
+   * 锚点**三次迁移**（2026-12-13 代发身份批，**产品语义零改动**）：footer 构造器
+   * （fmFooterSpec）新增 `bot` 形参——有 `senderBot` 时**新的 Bot 身份件**
+   * （`fm-msg-agent-bot`，另一枚组件）插在通用 Agent 徽章**之前**：
+   * `if (bot) { badges.push({node: …}) } else if (isAgentSent(m)) { badges.push({className:
+   * 'fm-msg-agent-badge', …}) }`。徽标 push 行之上最近的可判读守卫行因此从 `if (…)`
+   * 变成 **`} else if (isAgentSent(m)) {`**——`^if` 锚点会跳过它、误捞两行外的
+   * `if (bot)`（Bot 身件与通用徽章判据是两回事）。回溯锚点随之收下 `else if` 形态：
+   * 从徽标行向上**最近**的 `if`/`else if` 即徽标语句的守卫，语义谓词（守卫表达式
+   * == `isAgentSent(m)`）逐字不变——else-if 链里徽标语句恰恰被它守卫。
    */
   private def guardedBadgeBlock(src: String): (String, String) =
     val lines = src.linesIterator.toIndexedSeq
     val badgeAt = lines.indexWhere(_.contains("fm-msg-agent-badge"))
     assert(badgeAt >= 0, "未找到徽标渲染语句（判据锚已漂移）")
     val guardAt = (badgeAt to 0 by -1)
-      .find(i => """^\s*if\s*\(""".r.findFirstIn(lines(i)).isDefined)
+      .find { i =>
+        val l = lines(i)
+        """^\s*if\s*\(""".r.findFirstIn(l).isDefined || """^\s*\}\s*else\s+if\s*\(""".r.findFirstIn(l).isDefined
+      }
       .getOrElse(fail(s"徽标语句之上无 if 守卫行（判据锚已漂移）：${lines(badgeAt)}"))
     var depth = 0
     var opened = false
     var end = -1
     var i = guardAt
+    // else-if 守卫行以 `}` 开头（收上一个 if 块的尾）——配平从 `else` 起算，否则
+    // 首 `}` 把深度打成负、`end` 永不闭合（判据假红）。
+    val guardLineText = lines(guardAt)
+    val isElseIfForm = """^\s*\}\s*else\s+if\s*\(""".r.findFirstIn(guardLineText).isDefined
+    val firstLineFrom = if isElseIfForm then guardLineText.indexOf("else") else 0
     while i < lines.length && end < 0 do
-      lines(i).foreach { c =>
+      val segment = if i == guardAt then lines(i).substring(firstLineFrom) else lines(i)
+      segment.foreach { c =>
         c match
           case '{' => depth += 1; opened = true
           case '}' => depth -= 1

@@ -5,31 +5,60 @@ import nebflow.shared.CompactThreshold
 
 class CompactThresholdSpec extends FunSuite:
 
-  // V1: large-context model (>300k) → fixed 256k
-  test("V1: threshold(320000) == 256000") {
+  // 公式（作者令 2026-12-16 00:19）：threshold(cw) = min(256000, floor(cw × 0.9))
+
+  test("1M window → capped at 256000") {
+    assertEquals(CompactThreshold.threshold(1000000), 256000)
+  }
+
+  test("500k window → capped at 256000") {
+    assertEquals(CompactThreshold.threshold(500000), 256000)
+  }
+
+  test("320k window → 90% = 288000 capped at 256000") {
     assertEquals(CompactThreshold.threshold(320000), 256000)
   }
 
-  // V2: mid-context model (≤300k) → 80%
-  test("V2: threshold(128000) == 102400") {
-    assertEquals(CompactThreshold.threshold(128000), 102400)
+  test("boundary: 284444 → 90% floor = 255999 (below cap)") {
+    assertEquals(CompactThreshold.threshold(284444), 255999)
   }
 
-  // V3: small-context model → 80%
-  test("V3: threshold(32000) == 25600") {
-    assertEquals(CompactThreshold.threshold(32000), 25600)
+  test("boundary: 284445 → 90% floor = 256000 (exactly cap)") {
+    assertEquals(CompactThreshold.threshold(284445), 256000)
   }
 
-  test("boundary: exactly 300000 uses 80% (not fixed)") {
-    assertEquals(CompactThreshold.threshold(300000), 240000)
+  test("boundary: 284446 → 90% floor > cap → 256000") {
+    assertEquals(CompactThreshold.threshold(284446), 256000)
   }
 
-  test("boundary: 300001 switches to fixed 256000") {
-    assertEquals(CompactThreshold.threshold(300001), 256000)
+  test("200k window → 90% = 180000") {
+    assertEquals(CompactThreshold.threshold(200000), 180000)
+  }
+
+  test("128k window → 90% = 115200") {
+    assertEquals(CompactThreshold.threshold(128000), 115200)
+  }
+
+  test("100k window → 90% = 90000") {
+    assertEquals(CompactThreshold.threshold(100000), 90000)
+  }
+
+  test("32k window → 90% = 28800") {
+    assertEquals(CompactThreshold.threshold(32000), 28800)
+  }
+
+  test("small window uses integer floor (e.g. 10001 × 0.9 = 9000.9 → 9000)") {
+    assertEquals(CompactThreshold.threshold(10001), 9000)
+  }
+
+  test("non-positive window → 0 (no negative threshold)") {
+    assertEquals(CompactThreshold.threshold(0), 0)
+    assertEquals(CompactThreshold.threshold(-100), 0)
   }
 
   test("thresholdRatio is consistent with threshold") {
-    assertEquals(CompactThreshold.thresholdRatio(128000), 0.8)
-    assertEquals(CompactThreshold.thresholdRatio(320000), 256000.0 / 320000)
+    assertEquals(CompactThreshold.thresholdRatio(128000), 0.9)
+    assertEquals(CompactThreshold.thresholdRatio(1000000), 0.256)
+    assertEquals(CompactThreshold.thresholdRatio(0), 0.0)
   }
 end CompactThresholdSpec

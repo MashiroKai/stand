@@ -6,7 +6,7 @@
 import { t } from './i18n.js';
 import { createIconsIn, escapeHtml } from './utils.js';
 import { getNeblinkState, presenceBadgeHTML, onNeblinkStatus, platformDisplay } from './neblink.js';
-import { setActivityBadge, openLoginModal } from './activityBar.js';
+import { setActivityBadge } from './activityBar.js';
 // R2（③ 更正轮）：本模块的验证键也要接**链路态**——判据唯一真源 = `state.js` 的
 // `connected`（主对话框 `ws.js:119` / 会话窗 `messages.js:1160` / dropbox
 // `dropbox.js:299` 三处同源），断连/重连两拍由 ws.js 的回调派发（禁第二份判据）。
@@ -25,6 +25,7 @@ import { enhanceConvRowSwipe } from './components/convSwipeActions.js';
 // 谓词单开在 `descSearch.js`（零依赖叶子）—— 三个过滤面共用一份，禁各写一套 includes。
 import { openFriendProfile } from './profileFace.js';
 import { descMatches } from './descSearch.js';
+import { setSearchValue } from './searchFieldGuard.js';
 import { deleteBot, renderBotAvatarNode, openBotSession, openBotProfileModal, openCreateBotModal, setCachedBots, seedBotsFromCache, ensureBotsLoaded, getCachedBots } from './botMode.js';
 
 // ⑥ 信任好友封存（作者裁定 2026-09-12）：静态常量，非配置读取、不过 latch。
@@ -319,12 +320,13 @@ async function refreshBots({ force = false } = {}) {
 function filterBotsByQuery(q) {
   const needle = String(q || '').trim();
   if (!needle) return botsCache;
+  // 搜索面只覆盖**看得见**的文字（作者报告 2026-12-14 的残留清理）：行上已不再显示
+  // 模型名，`bot.modelRef` 因此同时退出索引——留着它会让「搜得到、看不出为什么命中」。
   return botsCache.filter((bot) => descMatches(needle, [
     bot?.name,
     bot?.id,
     bot?.intro,
     bot?.sessionId,
-    bot?.modelRef,
     ...(Array.isArray(bot?.projectIds) ? bot.projectIds : []),
   ]));
 }
@@ -417,11 +419,11 @@ function botContactRow(bot) {
   meta.appendChild(titleRow);
   const pluginCount = Array.isArray(bot.plugins) ? bot.plugins.length : 0;
   const subKey = pluginCount === 1 ? 'contacts.botRowSubOne' : 'contacts.botRowSub';
-  const baseSub = t(subKey, { n: pluginCount });
-  const rawModel = typeof bot.modelRef === 'string' ? bot.modelRef.trim() : '';
-  const modelShort = rawModel ? (rawModel.includes('/') ? rawModel.split('/').pop() : rawModel) : '';
-  const subText = modelShort ? `${baseSub} · ${modelShort}` : baseSub;
-  meta.appendChild(el('div', 'fm-row-sub', subText));
+  // 作者报告 2026-12-14：Bot 资料卡已无「Bot 默认模型」配置，而联系面板仍显示该
+  // 旧配置的模型名（`bot.modelRef` 尾段）= 删不干净。模型名不再上这一行：`modelRef`
+  // 的写入口已随资料卡精简批（05898075c）退役，把它继续投影到联系人列表只是残留。
+  // 桌面与手机同源（手机联系人页 = 本文件 #fm-contacts-body 收编，无第二份渲染）。
+  meta.appendChild(el('div', 'fm-row-sub', t(subKey, { n: pluginCount })));
   row.appendChild(meta);
 
   const profileLabel = t('contacts.botProfileCard');
@@ -1012,8 +1014,8 @@ function buildSearch() {
   const row = el('div', 'fm-search');
   const input = document.createElement('input');
   input.className = 'fm-search-input';
-  input.type = 'text';
-  input.autocomplete = 'off';
+  // type/autocomplete 归 buildFieldShell 的防自动填充加固（js/searchFieldGuard.js
+  // 防线①②③，2026-12-12 autofill 批）：联系人检索框与消息面板搜索框同族同判据。
   input.value = searchQ; // preserved across panel re-renders
   const { shell, clear } = buildFieldShell(input, { placeholder: t('contacts.searchPlaceholder') });
   input.addEventListener('input', () => { searchQ = input.value; });
@@ -1024,11 +1026,11 @@ function buildSearch() {
     if (commitEnter(e, input)) { submitSearch(input.value.trim()); return; }
     if (e.key === 'Escape') {
       // Esc = 清空回列表（与手机常驻条同语义；空串腿 = 既有清场流水）。
+      // 改值走 setSearchValue（守卫放行的那条 input 腿）：searchQ/.has-text 由本文件的
+      // input 监听与 buildFieldShell 的 has-text 监听收口，此处不再手工各写一遍。
       e.preventDefault();
       if (!input.value) return;
-      input.value = '';
-      searchQ = '';
-      shell.classList.remove('has-text');
+      setSearchValue(input, '');
       submitSearch('');
     }
   });
@@ -1481,7 +1483,14 @@ export function initContacts() {
   // `deferPopup:true`（作者根因批 2026-10-31）：自动链**零 window.open** ——
   // 微信内置浏览器对非手势 window.open 弹系统拦截窗，401 轮询不停则弹窗循环；
   // 登录卡页面内单飞，卡内「重新打开登录页面」键才是真手势的唯一点开入口。
-  window.addEventListener('fm-auth-required', () => { openLoginModal({ auto: true, deferPopup: true }); });
+  // #5156：自动链只走 officialSite 隔离闸（与 messages.js 同口径；见该处注释）。
+  window.addEventListener('fm-auth-required', () => {
+    import('./officialSite.js')
+      .then((m) => (m && typeof m.jumpOfficialProfile === 'function'
+        ? m.jumpOfficialProfile(getNeblinkState())
+        : false))
+      .catch(() => {});
+  });
   window.addEventListener('fm-network-error', () => { window.__showToast?.(t('messages.networkError'), 'error'); });
   // `fm-friends-changed` 由**他模块**派发（`messages.js` 的 friend_accepted/friend_request
   // 分支、以及本模块自身 accept/unblock 之后）⇒ 同一条关系态判据必须同样生效，否则

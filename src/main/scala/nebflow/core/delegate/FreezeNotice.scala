@@ -42,7 +42,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object FreezeNotice:
 
-  private val logger = NebflowLogger.forName("nebflow.core.delegate.freeze-notice")
+  private val logger = NebflowLogger.forName("stand.core.delegate.freeze-notice")
 
   // ── ① 分类：单一判据来自 FreezeDisplay（不另造表）────────────────────────
 
@@ -79,16 +79,17 @@ object FreezeNotice:
    * 一屏。
    */
   def tierOfReason(r: DelegateFreeze.Reason, detail: String = ""): Tier =
-    val fd = FreezeDisplay.ofWire(s"${DelegateFreeze.WirePrefix}:${DelegateFreeze.wire(r)}")
+    val fd = FreezeDisplay.ofWire(s"${DelegateFreeze.WirePrefix}:${DelegateFreeze.wire(r)}", detail = detail)
     if fd.autoRecoverable then Tier.Silent else Tier.Escalate
 
   /** 线值 → 通知面分类（全量词表，actor 级族同表判读）。 */
   def tierOfLine(line: String, detail: String = ""): Tier =
-    val fd = FreezeDisplay.ofWire(Option(line).getOrElse(""))
+    val fd = FreezeDisplay.ofWire(Option(line).getOrElse(""), detail = detail)
     if fd.autoRecoverable then Tier.Silent else Tier.Escalate
 
   /** 呈现面判定（面板/审计统一读这里，杜绝两套表）。 */
-  def displayOf(line: String): FreezeDisplay = FreezeDisplay.ofWire(Option(line).getOrElse(""))
+  def displayOf(line: String, detail: String = ""): FreezeDisplay =
+    FreezeDisplay.ofWire(Option(line).getOrElse(""), detail = detail)
 
   // ── ①' 合并窗口的归并键 = 错误类型族（provider 冻结告警合并窗批 2026-11-05 19:08）──
 
@@ -103,38 +104,33 @@ object FreezeNotice:
    * 一条冻结的**错误类型**（合并窗口的归并键）。
    *
    * 判据**不另写一份分类**：`ProviderFault.Table` 是唯一真源（`familyWire` 线值），
-   * 本方法只做投影：
-   *   - `Tier.Escalate`（真失败）⇒ [[DeterministicFamily]]；
-   *   - 正文命中判据表 ⇒ 该族线值（`quota-balance` / `auth-subscription` /
-   *     `upstream-5xx` / `connect-timeout` / `format-rejected` / `rate-limited`）；
+   * 本方法只做投影，读序（frozen-wake follow-up 批 2026-12-14 起结构化族优先）：
+   *   - `Tier.Escalate`（真失败）⇒ [[DeterministicFamily]]（安全方向不变：宁可多报
+   *     一条，不许把 bug 静音）；
+   *   - 详情诊断前缀的**结构化族**（`family=<族>`，冻结时刻写入）⇒ 该族线值——
+   *     中性化包装的详情猜不出族，冻结时刻记下的族是权威；
+   *   - 正文命中判据表 ⇒ 该族线值（存量无前缀记录照旧）；
    *   - 正文全未命中 ⇒ 原因码兜底：`cancelled-by-quota` 归 `quota-balance`（原因码本身
    *     就是额度族），其余 `llm-failure` 归 [[UnclassifiedProviderFamily]]。
-   *
-   * 安全方向：正文若同时像缺陷（判据表首行优先命中确定性缺陷），即使呈现面判为静默，
-   * 本方法也返回 [[DeterministicFamily]] ⇒ `planAlerts` 把它**放进缺陷腿立即告警**
-   * （宁可多报一条，不许把 bug 静音）。
    */
   def familyOfItem(i: Item): String =
     if i.tier == Tier.Escalate then DeterministicFamily
     else
-      // 判据表读**剥掉诊断前缀**的正文（`errorType=Timeout` 自带的 "timeout" 字样
-      // 不得替正文选族——第二波补详批的防串档闸）。
-      ProviderFault.familyOf(DelegateFreeze.stripTriggerDiagnosis(i.detail)) match
+      DelegateFreeze.structuredFamilyOf(i.detail) match
         case Some(f) => ProviderFault.familyWire(f)
         case None =>
-          if i.reason == DelegateFreeze.wireValue(DelegateFreeze.Reason.CancelledByQuota) then
-            ProviderFault.familyWire(ProviderFault.Family.QuotaBalance)
-          else UnclassifiedProviderFamily
+          // 判据表读**剥掉诊断前缀**的正文（`errorType=Timeout` 自带的 "timeout" 字样
+          // 不得替正文选族——第二波补详批的防串档闸）。
+          ProviderFault.familyOf(DelegateFreeze.stripTriggerDiagnosis(i.detail)) match
+            case Some(f) => ProviderFault.familyWire(f)
+            case None =>
+              if i.reason == DelegateFreeze.wireValue(DelegateFreeze.Reason.CancelledByQuota) then
+                ProviderFault.familyWire(ProviderFault.Family.QuotaBalance)
+              else UnclassifiedProviderFamily
 
   /** 是否并进合并窗口的 provider 族（确定性缺陷族不进窗口——它必须即时单独通知）。 */
   def inMergeWindow(i: Item): Boolean =
     i.tier == Tier.Silent && familyOfItem(i) != DeterministicFamily
-
-  /** 该冻结是否属 provider 故障族（基础设施故障，不是任务失败）。 */
-  def infraFamily(line: String): Boolean =
-    val w = Option(line).getOrElse("")
-    if !w.startsWith(DelegateFreeze.WirePrefix) then false
-    else FreezeDisplay.isInfraReasonCode(w.stripPrefix(DelegateFreeze.WirePrefix).stripPrefix(":"))
 
   /** 是否静默（provider 故障族 = 零向上通知）。 */
   def silent(line: String, detail: String = ""): Boolean = tierOfLine(line, detail) == Tier.Silent
@@ -169,19 +165,6 @@ object FreezeNotice:
    */
   private def receiptWhy(payload: String): String =
     Option(payload).toList.flatMap(_.split('\n')).find(_.startsWith("WHY:")).getOrElse("").take(400)
-
-  /** 回执 payload → 错误类型族（与合并窗口同一个归并键；非回执 ⇒ None）。 */
-  def receiptFamilyOf(payload: String): Option[String] =
-    receiptReasonOf(payload).map { r =>
-      val d = DelegateFreeze.stripTriggerDiagnosis(receiptWhy(payload))
-      ProviderFault.familyOf(d) match
-        case Some(f) => ProviderFault.familyWire(f)
-        case None =>
-          if tierOfReason(r, d) == Tier.Escalate then DeterministicFamily
-          else if r == DelegateFreeze.Reason.CancelledByQuota then
-            ProviderFault.familyWire(ProviderFault.Family.QuotaBalance)
-          else UnclassifiedProviderFamily
-    }
 
   /** 该回执是否静默族（provider 故障族 = 解开也不许向作者冒泡）。 */
   def receiptSilent(payload: String): Boolean =
@@ -382,6 +365,11 @@ object FreezeNotice:
           val detail = r.frozenDetail.getOrElse("")
           val since = r.frozenSince.getOrElse(now)
           val wire = DelegateFreeze.wire(reason)
+          // #5248: an unrepairable format-rejected freeze is a deterministic defect,
+          // not an infra wait — it must not be counted as auto-recoverable / probed.
+          val formatNoAuto =
+            nebflow.shared.FormatRepairText.isFormatRejected(detail) &&
+              !nebflow.shared.FormatRepairText.isRepairable(detail)
           Item(
             delegateId = r.id,
             parentSessionId = r.parentSessionId,
@@ -390,7 +378,8 @@ object FreezeNotice:
             detail = detail,
             tier = tierOfReason(reason, detail),
             // 基础设施判据读剥掉诊断前缀的正文（前缀字样不得替正文选族）。
-            infra = FreezeDisplay.isInfraReasonCode(wire) || infraFault(DelegateFreeze.stripTriggerDiagnosis(detail)),
+            infra = !formatNoAuto &&
+              (FreezeDisplay.isInfraReasonCode(wire) || infraFault(DelegateFreeze.stripTriggerDiagnosis(detail))),
             frozenSince = since,
             ageMs = math.max(0L, now - since),
             workspace = Option(r.worktree.getOrElse(r.cwd)).getOrElse(""),
@@ -554,9 +543,6 @@ object FreezeNotice:
     autoResumes
       .merge(key, AutoResume(1, now), (a, b) => AutoResume(a.attempts + b.attempts, now))
       .attempts
-
-  /** 台账复位（测试/复盘）。 */
-  def resetAutoResumes(): Unit = autoResumes.clear()
 
   // ── ④ 合并窗口（同类型只汇报一条）────────────────────────────────────────
 

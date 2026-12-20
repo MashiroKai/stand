@@ -8,7 +8,6 @@ import io.circe.syntax.*
 import nebflow.actor.*
 import nebflow.core.*
 import nebflow.core.project.*
-import nebflow.core.tools.NodeTools
 import nebflow.shared.PathUtil
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
@@ -16,24 +15,19 @@ import org.http4s.dsl.io.*
 
 /**
  * 项目域(projects,F 步 2026-09-24):原 RestApiRoutes.routes 巨型 match 的
- * /projects 全族 case(列表/归档/flow-map 快照/归档批次/节点结果全文/
- * agent.md 读写)逐字迁入,行为保持;经 RestApiRoutes.routes 级联挂载,
- * 各臂首段路径字面量与其余域互不重叠。
+ * /projects 全族 case(列表/归档/描述/卸载重挂/agent.md/git-graph/交付配置/
+ * 变更队列等)迁入,经 RestApiRoutes.routes 级联挂载,各臂首段路径字面量与
+ * 其余域互不重叠。
  */
 private[gateway] object ProjectsRoutes:
 
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
     HttpRoutes.of[IO] {
-      // ── Project + Flow Map REST（#28 阶段 0，前端 Project 面板 + Flow Map 视图数据源）──
-      // 契约（同步 Frontend，与 NodeList 工具同 shape）：
+      // ── Project REST（前端 Project 面板数据源）──
+      // 契约：
       //   GET /projects → 200 {projects:[{name, workspace, agentFile, description, createdAt}]}
       //                   （归档项目不在列——ProjectStore.list 源头过滤，迁移方案 v2 §6.1）
-      //   GET /projects/<name>/flow-map → 200 {nodes:[...], worktrees:[...], meta:{...}}
-      //                   （2026-09-05 载荷收敛：节点条目=元数据 only——无 result 全文/摘要，
-      //                   hasResult 标记 + description/taskPreview；结果全文按需取 ↓）
-      //   GET /projects/<name>/flow-map/archive → 200 {batches:[...], ttlMs, count}
-      //                   （裁定④「TTL 分开」批：归档面板数据源；显示窗 24h 内批次聚合）
       //   GET/PUT /projects/<name>/agent.md → 200 {content} / {saved:true}
       //   POST /projects/<name>/archive → 200 {archived:true, archivedAt}（§6.1 显式人工
       //                   归档：仅 project.json 打标记，零删除零移动；幂等；单程无取消）
@@ -82,71 +76,86 @@ private[gateway] object ProjectsRoutes:
           }
         }
 
+      // editor-auto-detect 批（2026-12-12）：下拉内容 = 自动探测到的本机编辑器
+      // （`?refresh=1` 绕过 60s 缓存，供前端「重新检测」）；不再需要用户手输路径。
       case req @ GET -> Root / "project-open-apps" =>
         withAuth(req) {
-          IO.blocking(ProjectOpenApps.detect().map { a =>
-            Json.obj(
-              "id" -> a.id.asJson,
-              "label" -> a.label.asJson,
-              "icon" -> ProjectOpenApps.iconPath(a).map(_ => s"/api/project-open-apps/${a.id}/icon").asJson
-            )
-          }).flatMap(apps => Ok(Json.obj("apps" -> apps.asJson)))
+          // 本机控制台门（作者 2026-12-16）：本机应用探测只对本机控制台开放；远端/局域网来源 403。
+          LocalConsole.refuseUnlessLocal(req) {
+            val force = req.uri.query.params.get("refresh").exists(v => v == "1" || v.equalsIgnoreCase("true"))
+            IO.blocking(ProjectOpenApps.detect(force)).flatMap(apps => Ok(ProjectOpenApps.appsJson(apps)))
+          }
         }
 
+      // 原生图标（作者令 2026-12-12）：只按已探测到的 appId 查表返回本机应用的真实图标。
+      // 路由不接收任何路径参数 ⇒ 不存在任意文件读取面；未探测到的 id 一律 404。
       case req @ GET -> Root / "project-open-apps" / id / "icon" =>
         withAuth(req) {
-          IO.blocking(
-            ProjectOpenApps
-              .detect()
-              .find(_.id == id)
-              .flatMap(ProjectOpenApps.iconPath)
-              .map(java.nio.file.Files.readAllBytes(_))
-          ).flatMap {
-            case None => NotFound()
-            case Some(bytes) =>
-              IO.pure(
-                Response[IO](
-                  status = Status.Ok,
-                  headers = Headers(org.http4s.headers.`Content-Type`(MediaType.image.png)),
-                  body = fs2.Stream.emits(bytes).covary[IO]
+          LocalConsole.refuseUnlessLocal(req) {
+            IO.blocking(
+              ProjectOpenApps
+                .detect()
+                .find(_.id == id)
+                .flatMap(ProjectOpenApps.iconBytes)
+            ).flatMap {
+              case None => NotFound()
+              case Some((bytes, contentType)) =>
+                IO.pure(
+                  Response[IO](
+                    status = Status.Ok,
+                    headers = Headers(
+                      org.http4s.headers.`Content-Type`(
+                        if contentType == "image/svg+xml" then MediaType.image.`svg+xml` else MediaType.image.png
+                      ),
+                      "Cache-Control" -> "private, max-age=300"
+                    ),
+                    body = fs2.Stream.emits(bytes).covary[IO]
+                  )
                 )
-              )
+            }
           }
         }
 
       case req @ POST -> Root / "projects" / name / "open-in-app" =>
         withAuth(req) {
-          req.as[Json].flatMap { body =>
-            val path = body.hcursor.get[String]("path").getOrElse("")
-            val appId = body.hcursor.get[String]("app").getOrElse("")
-            val customPath = body.hcursor.get[String]("customPath").toOption.map(_.trim).filter(_.nonEmpty)
-            ProjectStore.list().flatMap { projects =>
-              projects.find(_.name == name) match
-                case None => NotFound(Json.obj("error" -> "Project not found".asJson))
-                case Some(project) if !ProjectStore.isLocalDevice(project) =>
-                  BadRequest(Json.obj("error" -> "Remote workspaces cannot be opened on the engine host".asJson))
-                case Some(project) =>
-                  ProjectOpenApps.registeredPath(path, project.workspace) match
-                    case Left(error) => BadRequest(Json.obj("error" -> error.asJson))
-                    case Right(real) =>
-                      val resolvedApp: Either[String, ProjectOpenApps.App] =
-                        if appId == "custom" || customPath.nonEmpty then
-                          ProjectOpenApps.validateCustomCommand(customPath.getOrElse(""))
-                        else ProjectOpenApps.detect().find(_.id == appId).toRight("Application is not available")
-                      resolvedApp match
-                        case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-                        case Right(app) =>
-                          IO.blocking(ProjectOpenApps.launch(app, real)).attempt.flatMap {
-                            case Right(0) => Ok(Json.obj("opened" -> true.asJson, "label" -> app.label.asJson))
-                            case Right(code) =>
-                              InternalServerError(
-                                Json.obj("error" -> s"Application opener exited with code $code".asJson)
-                              )
-                            case Left(e) =>
-                              InternalServerError(
-                                Json.obj("error" -> s"Could not open application: ${e.getMessage}".asJson)
-                              )
-                          }
+          // 本机控制台门（作者 2026-12-16）：非本机来源拒绝且不读 body、不探测、不启动任何进程。
+          LocalConsole.refuseUnlessLocal(req) {
+            req.as[Json].flatMap { body =>
+              val path = body.hcursor.get[String]("path").getOrElse("")
+              val appId = body.hcursor.get[String]("app").getOrElse("")
+              ProjectStore.list().flatMap { projects =>
+                projects.find(_.name == name) match
+                  case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+                  case Some(project) if !ProjectStore.isLocalDevice(project) =>
+                    BadRequest(Json.obj("error" -> "Remote workspaces cannot be opened on the engine host".asJson))
+                  case Some(project) =>
+                    ProjectOpenApps.registeredPath(path, project.workspace) match
+                      case Left(error) => BadRequest(Json.obj("error" -> error.asJson))
+                      case Right(real) =>
+                        // 只接受探测面里真实存在的 id（无手输路径 → 无第二套解析分支）。
+                        ProjectOpenApps.detect().find(_.id == appId).toRight("Application is not available") match
+                          case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                          case Right(app) =>
+                            IO.blocking(ProjectOpenApps.launch(app, real)).flatMap { result =>
+                              // 进程起不来才是失败；GUI 启动器（explorer.exe / open / xdg-open）
+                              // 本来就秒退，退出码只回传作诊断（作者 2026-12-14：「点了没反应」
+                              // ——旧实现把 explorer 的 exit 1 当成 500 打回前端）。
+                              if result.started then
+                                Ok(
+                                  Json.obj(
+                                    "opened" -> true.asJson,
+                                    "label" -> app.label.asJson,
+                                    "exitCode" -> result.exitCode.asJson
+                                  )
+                                )
+                              else
+                                InternalServerError(
+                                  Json.obj(
+                                    "error" -> s"Could not open application: ${result.error.getOrElse("unknown")}".asJson
+                                  )
+                                )
+                            }
+              }
             }
           }
         }
@@ -286,7 +295,7 @@ private[gateway] object ProjectsRoutes:
       // POST /projects/<name>/remount — 控制台「已卸载」分组「重新加载」按钮的引擎缝
       // （unmount-console 面板批 2026-11-02）：与编排侧 Project 工具 `action="remount"`
       // 同一条引擎通路（同一单点 ProjectRemount.remount：校验盘面定义→摘卸载标记→挂载）。
-      // rootSessionId = 真顶层根——ensureActiveAgentSession(RootAgentIdentity.Name) 与
+      // rootSessionId = 真顶层根——ensureActiveAgentSession(MainBotIdentity.Name) 与
       // GatewayMain.startupMount **同一唯一真源**（幂等：boot 已补建 ⇒ 现查返回同会话），
       // 🔴 不自造占位根（freshinstall-rootsessionid 红线）。契约：
       //   · 需 auth；Left（不存在/已归档/挂载失败）→ 404 {"error"}；
@@ -294,7 +303,7 @@ private[gateway] object ProjectsRoutes:
       //     projectRemounted 帧（前端定点恢复卡片）+ 追加 project-remounted 审计行。
       case req @ POST -> Root / "projects" / name / "remount" =>
         withAuth(req) {
-          ctx.sessionStore.ensureActiveAgentSession(RootAgentIdentity.Name).flatMap { root =>
+          ctx.sessionStore.ensureActiveAgentSession(MainBotIdentity.Name).flatMap { root =>
             ProjectRemount
               .remount(
                 name,
@@ -386,6 +395,28 @@ private[gateway] object ProjectsRoutes:
                     case Right((ws, branch, sha, policy)) =>
                       val target = policy.integrationLine
                       val isProtected = DeliveryMergeCoordinator.matchesProtected(target, policy.protectedTargets)
+                      // #5336-M2：acceptCheck 缺失 / 仅 manifest-only ⇒ 显式 gate_not_configured，不静默。
+                      val gateRes = DeliveryQueueDriver.resolveGateCommand(ws, policy)
+                      def runAccept(): DeliveryMergeCoordinator.Result =
+                        gateRes.command match
+                          case None =>
+                            DeliveryMergeCoordinator.Result(
+                              "gate_not_configured",
+                              None,
+                              gateRes.warning.getOrElse("GATE_NOT_CONFIGURED: acceptCheck missing")
+                            )
+                          case Some(cmd) =>
+                            val ev = DeliveryMergeCoordinator.DeliveryAccepted(
+                              taskId,
+                              worktreeId,
+                              name,
+                              sha,
+                              branch,
+                              target,
+                              "author",
+                              policy.version
+                            )
+                            DeliveryMergeCoordinator.accept(ws, ev, gateCommand = Some(cmd))
                       if isProtected || isMobile || requestApproval then
                         val hubIO = Option(ctx.sharedResources)
                           .flatMap(r => Option(r.interactionHubRef))
@@ -439,21 +470,7 @@ private[gateway] object ProjectsRoutes:
                                 )
                               )
                               _ <- deferred.get.flatMap { approved =>
-                                if approved then
-                                  IO.blocking {
-                                    val ev = DeliveryMergeCoordinator.DeliveryAccepted(
-                                      taskId,
-                                      worktreeId,
-                                      name,
-                                      sha,
-                                      branch,
-                                      target,
-                                      "author",
-                                      policy.version
-                                    )
-                                    DeliveryMergeCoordinator.accept(ws, ev)
-                                  }.void
-                                else IO.unit
+                                if approved then IO.blocking(runAccept()).void else IO.unit
                               }.start
                               resp <- Accepted(
                                 Json.obj(
@@ -467,19 +484,7 @@ private[gateway] object ProjectsRoutes:
                       else if !confirmed then
                         BadRequest(Json.obj("error" -> "confirmation required before executing merge".asJson))
                       else
-                        IO.blocking {
-                          val ev = DeliveryMergeCoordinator.DeliveryAccepted(
-                            taskId,
-                            worktreeId,
-                            name,
-                            sha,
-                            branch,
-                            target,
-                            "author",
-                            policy.version
-                          )
-                          DeliveryMergeCoordinator.accept(ws, ev)
-                        }.flatMap { result =>
+                        IO.blocking(runAccept()).flatMap { result =>
                           Ok(
                             Json.obj(
                               "status" -> result.status.asJson,
@@ -786,6 +791,150 @@ private[gateway] object ProjectsRoutes:
           }
         }
 
+      // ── 交付配置面板（#4801 批 2026-12-14）：branch-policy.json 的面板读写面 ──
+      // GET /projects/<name>/delivery-config
+      //   → 200 {config:{version,mode,developmentLine,integrationLine,protectedTargets,
+      //             gateTier,acceptCheck,mergeOnComplete},
+      //             numbers:{branches,worktrees,readAt}（数字 = git 实读快照）,
+      //             branches:[本地分支名]（GitWorktrees.branchTips；非本机项目为空）,
+      //             currentBranch:当前 git 分支名或 null（GitWorktrees.currentBranch；未知/非 git 为 null）,
+      //             gateCandidates:[{source,label,command}]（门禁候选，按来源；非本机项目为空）}
+      // PUT /projects/<name>/delivery-config  body {expectedVersion, mode?, developmentLine?,
+      //   integrationLine?, acceptCheck?, protectedTargets?} → 200 {saved:true, config} /
+      //   400 {error:人话}（缺 expectedVersion / protectedTargets 形状非法）/ 409 {error:人话}
+      //   校验 = DeliveryConfigStore（CAS + A→B 门禁校验 + protectedTargets 归一/拒绝）；
+      //   protectedTargets 追加式可选：请求体不带该字段时保护目标保持原值不动。
+      //   成功后 DeliveryNotify 推责任 Bot（0 命中升级 Nebula），异步发射、不拖垮响应。
+      case req @ GET -> Root / "projects" / name / "delivery-config" =>
+        withAuth(req) {
+          ProjectStore.load(name).flatMap {
+            case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+            case Some(project) if !ProjectStore.isLocalDevice(project) =>
+              Conflict(Json.obj("error" -> "Remote repository is unavailable".asJson))
+            case Some(project) =>
+              IO.blocking {
+                val ws = java.nio.file.Paths.get(ProjectStore.brainWorkspace(project))
+                val config = DeliveryConfigStore.read(ws)
+                val wsock = os.Path(ws)
+                val numbers = Json.obj(
+                  "branches" -> nebflow.core.GitWorktrees.branchTips(wsock).map(_.size).getOrElse(0).asJson,
+                  "worktrees" -> nebflow.core.GitWorktrees.worktreeList(wsock).size.asJson,
+                  "readAt" -> java.time.Instant.now().toString.asJson
+                )
+                val branches = DeliveryConfigHints.branchNamesFor(project, ws)
+                val currentBranch = nebflow.core.GitWorktrees.currentBranch(wsock)
+                val gateCandidates = DeliveryConfigHints.gateCandidatesFor(project, ws)
+                (config, numbers, branches, currentBranch, gateCandidates)
+              }.flatMap {
+                case (Left(err), _, _, _, _) => Conflict(Json.obj("error" -> err.asJson))
+                case (Right(config), numbers, branches, currentBranch, gateCandidates) =>
+                  Ok(
+                    Json.obj(
+                      "config" -> Json.obj(
+                        "version" -> config.version.asJson,
+                        "mode" -> config.mode.asJson,
+                        "developmentLine" -> config.developmentLine.asJson,
+                        "integrationLine" -> config.integrationLine.asJson,
+                        "protectedTargets" -> config.protectedTargets.asJson,
+                        "gateTier" -> config.gateTier.asJson,
+                        "acceptCheck" -> config.acceptCheck.map(_.asJson).getOrElse(Json.Null),
+                        "mergeOnComplete" -> config.mergeOnComplete.asJson,
+                        "policyFileMissing" -> config.policyFileMissing.asJson,
+                        "policySearchedPaths" -> config.policySearchedPaths.asJson
+                      ),
+                      "numbers" -> numbers,
+                      "branches" -> branches.asJson,
+                      "currentBranch" -> currentBranch.asJson,
+                      "gateCandidates" -> gateCandidates.map { c =>
+                        Json.obj(
+                          "source" -> c.source.asJson,
+                          "label" -> c.label.asJson,
+                          "command" -> c.command.asJson
+                        )
+                      }.asJson
+                    )
+                  )
+              }
+          }
+        }
+
+      case req @ PUT -> Root / "projects" / name / "delivery-config" =>
+        withAuth(req) {
+          req.as[Json].attempt.flatMap { bodyOrErr =>
+            val body = bodyOrErr.getOrElse(Json.obj())
+            val expectedVersion = body.hcursor.get[Int]("expectedVersion").toOption
+            // protectedTargets = 追加式可写字段：字段缺席 ⇒ None（保持原值不动）；
+            // 字段在场但形状不对（非数组 / 含非字符串）⇒ Left（整笔拒绝，人话原因）。
+            val protectedRes: Either[String, Option[List[String]]] =
+              body.hcursor.downField("protectedTargets").focus match
+                case None => Right(None)
+                case Some(v) =>
+                  v.asArray match
+                    case None =>
+                      Left("保护目标必须是字符串数组（例如 [\"main\", \"release*\"]）")
+                    case Some(arr) =>
+                      val items = arr.toList.map(_.asString)
+                      if items.exists(_.isEmpty) then Left("保护目标的每一项都必须是字符串（例如 \"main\"、\"release*\"）")
+                      else Right(Some(items.flatten))
+            (expectedVersion, protectedRes) match
+              case (None, _) => BadRequest(Json.obj("error" -> "缺少 expectedVersion，无法做防覆盖校验".asJson))
+              case (_, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
+              case (Some(ev), Right(protectedTargets)) =>
+                val patch = DeliveryConfigStore.WritePatch(
+                  mode = body.hcursor.get[String]("mode").toOption,
+                  developmentLine = body.hcursor.get[String]("developmentLine").toOption,
+                  integrationLine = body.hcursor.get[String]("integrationLine").toOption,
+                  acceptCheck = body.hcursor.downField("acceptCheck").focus.map { v =>
+                    v.asString.map(Some(_)).getOrElse(if v.isNull then None else Some(v.noSpaces))
+                  },
+                  protectedTargets = protectedTargets
+                )
+                ProjectStore.load(name).flatMap {
+                  case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+                  case Some(project) if !ProjectStore.isLocalDevice(project) =>
+                    Conflict(Json.obj("error" -> "Remote repository is unavailable".asJson))
+                  case Some(project) =>
+                    IO.blocking {
+                      val ws = java.nio.file.Paths.get(ProjectStore.brainWorkspace(project))
+                      DeliveryConfigStore.write(ws, ev, patch).map((ws, _))
+                    }.flatMap {
+                      case Left(reason) => Conflict(Json.obj("error" -> reason.asJson))
+                      case Right((ws, config)) =>
+                        val projectId = project.id
+                        DeliveryNotify
+                          .notifyConfigSaved(
+                            name,
+                            projectId,
+                            config,
+                            // 升级目标 = Nebula 根会话最新一例（listSessionsByAgent 是 SessionStore 实例方法）。
+                            nebulaTarget =
+                              sessionStore.listSessionsByAgent(MainBotIdentity.Name).map(_.headOption.map(_.id))
+                          )
+                          .start
+                          .flatMap(_ =>
+                            Ok(
+                              Json.obj(
+                                "saved" -> true.asJson,
+                                "config" -> Json.obj(
+                                  "version" -> config.version.asJson,
+                                  "mode" -> config.mode.asJson,
+                                  "developmentLine" -> config.developmentLine.asJson,
+                                  "integrationLine" -> config.integrationLine.asJson,
+                                  "protectedTargets" -> config.protectedTargets.asJson,
+                                  "gateTier" -> config.gateTier.asJson,
+                                  "acceptCheck" -> config.acceptCheck.map(_.asJson).getOrElse(Json.Null),
+                                  "mergeOnComplete" -> config.mergeOnComplete.asJson,
+                                  "policyFileMissing" -> config.policyFileMissing.asJson,
+                                  "policySearchedPaths" -> config.policySearchedPaths.asJson
+                                )
+                              )
+                            )
+                          )
+                    }
+                }
+          }
+        }
+
       // ── Git 可视化只读数据面（gitviz-mvp 批 2026-11-19 · 设计稿 §七 P0 ①）──
       // GET /projects/<name>/git-graph?limit&lanes&heatDays
       //   → 200 {state:'ok'|'not-a-repo', root, head, lanes, refs[], commits[], edges[],
@@ -849,212 +998,6 @@ private[gateway] object ProjectsRoutes:
           }
         }
 
-      // ── 链控三端点（chainview 批 2026-10-01 · 引擎面）────────────────────────
-      //
-      // POST /projects/<name>/chains/<chainId>/{pause|resume|cancel}
-      //
-      // 契约（与本文件既有 projects 族逐条同形）：
-      //   · 需 auth（withAuth）；路径相对 Router("/api") 挂载（见文件头注，禁写 "api" 段）；
-      //   · 项目未挂载 → 404 {"error": "project '<name>' not mounted"}
-      //   · 引擎返回可行动错误（CHAIN_NOT_FOUND / CHAIN_SINGLE_MEMBER / CHAIN_CANCELLED）
-      //     → 404 {"error": "<码>: <可行动说明>"}（链不存在是「找不到资源」；
-      //     CHAIN_SINGLE_MEMBER / CHAIN_CANCELLED 是「现存资源不适用该动作」——
-      //     两者都是可行动的 refusal，不是服务端故障，故不用 5xx）
-      //   · 成功 → 200 {"chainId", "title", "status", "memberIds", "pausedAt", "cancelledAt"}
-      //   · **零派生纪律**（与 chainCancel 腿同款 V8）：本腿只把面板传来的 chainId 当
-      //     查找键；成员 / 状态 / 级联闭包**全在后端单点**解析
-      //     （`FlowMapStore.chainMembersOf` + `ChainLedgerStore.chainControlOf`）
-      //     ⇒ 🔴 本文件**禁**出现 topologicalChains / combinedNodes / memberIds /
-      //     ChainInfo（判据见 ChainCascadeSpec V8 守卫的同款口径）。
-      //   · 每条成功腿发一帧 `chainState`（`ProjectActor.chainStateFrame` 单点），
-      //     经**既有** wsHub.broadcast 全连接广播（与上方 archive 腿同面，🔴 零第二套推送面）。
-
-      /**
-       * 三端点共用的骨架见 object 级 [[chainControlRoute]]（本块内**禁**放 `def`：
-       * 路由块的 case 序列是单个部分函数字面量，case 之间不容许定义）。
-       */
-
-      case req @ POST -> Root / "projects" / name / "chains" / chainId / "pause" =>
-        withAuth(req) {
-          chainControlRoute(
-            ctx,
-            name,
-            chainId,
-            (rt, cid) => rt.engine.pauseChain(cid),
-            FlowMapEventLog.ChainStateChangedType,
-            ctl => FlowMapEventLog.chainStateChangedSummary(ctl.status, ctl.pausedAt.getOrElse(0L))
-          )
-        }
-
-      case req @ POST -> Root / "projects" / name / "chains" / chainId / "resume" =>
-        withAuth(req) {
-          chainControlRoute(
-            ctx,
-            name,
-            chainId,
-            (rt, cid) => rt.engine.resumeChain(cid),
-            FlowMapEventLog.ChainStateChangedType,
-            ctl => FlowMapEventLog.chainStateChangedSummary(ctl.status, System.currentTimeMillis())
-          )
-        }
-
-      // cancel：复用既有链级取消原语（级联闭包 / 逐节点终态化 / 聚合通知 / chain-cancelled
-      // 审计全套零重写），**仅在全成功后**追加台账 cancelled 状态（`cancelChainAndRecord`）。
-      case req @ POST -> Root / "projects" / name / "chains" / chainId / "cancel" =>
-        withAuth(req) {
-          chainControlRoute(
-            ctx,
-            name,
-            chainId,
-            (rt, cid) =>
-              rt.engine
-                .cancelChainAndRecord(
-                  cid,
-                  CancelSource.User,
-                  s"cancelled from REST chain control (project=$name)"
-                )
-                .map(_.map(_._2)),
-            FlowMapEventLog.ChainStateChangedType,
-            ctl => FlowMapEventLog.chainStateChangedSummary(ctl.status, ctl.cancelledAt.getOrElse(0L))
-          )
-        }
-
-      case req @ GET -> Root / "projects" / name / "flow-map" =>
-        withAuth(req) {
-          ProjectRuntimeRegistry.get(name).flatMap {
-            case None => NotFound(Json.obj("error" -> s"project '$name' not mounted".asJson))
-            case Some(rt) =>
-              // M2 缓存语义小刀（v2 §3.1 ① · 快照行）：ETag = **结构键** `meta.updatedAt`
-              // （FlowMapStore.mutate 每次变更必 bump 的变更计数——载荷自版本化）。不用
-              // 内容 hash：载荷含逐秒演算的 TTL 展示读数（NodePayload 的 ttlLeft 族），
-              // 内容 hash 永不命中。键变 ⇒ 快照真变 ⇒ 304 语义零漏。
-              NodeTools.buildNodeListPayload(rt).flatMap { payload =>
-                val updatedAt = payload.hcursor.downField("meta").downField("updatedAt").as[Long].toOption.getOrElse(0L)
-                val nodeCount = payload.hcursor.downField("nodes").as[List[Json]].toOption.map(_.size).getOrElse(0)
-                HttpCache.conditionalOk(req, payload, HttpCache.ofSeed(s"flow-map:$updatedAt:$nodeCount"))
-              }
-          }
-        }
-
-      // GET /projects/<name>/flow-map/archive — Flow Archive 分批内容（裁定④「TTL 分开」批
-      // 2026-09-07）：归档面板（右上角「已归档任务链」入口）的后端数据源。聚合返回显示窗
-      // （24h = NodeEngine.TtlDisplayMs，与前端 ARCHIVE_TTL_MS 同值，服务端单点把关）内
-      // 全部批次；成员 = NodePayload 元数据（结果全文走 nodes/<id>/result 按需通道，归档
-      // 节点由 findNode 兜底命中）。选聚合不选按批拉取：面板需全量列表，24h 窗口规模小，
-      // 与 flow-map 快照一次性拉取模式一致。批次按 completedAt 倒序。未挂载 → 404 {error}。
-      case req @ GET -> Root / "projects" / name / "flow-map" / "archive" =>
-        withAuth(req) {
-          ProjectRuntimeRegistry.get(name).flatMap {
-            case None => NotFound(Json.obj("error" -> s"project '$name' not mounted".asJson))
-            case Some(rt) =>
-              for
-                arch <- rt.store.archiveSnapshot
-                bt <- rt.store.archiveBatches
-                now <- IO(System.currentTimeMillis())
-                inWindow = bt.values.toList
-                  .flatMap { meta =>
-                    val members = meta.nodeIds.flatMap(id => arch.nodes.get(id)).toList.sortBy(_.createdAt)
-                    val completedAt = members.flatMap(_.completedAt).foldLeft(0L)(math.max)
-                    if members.isEmpty || (completedAt > 0L && now - completedAt > NodeEngine.TtlDisplayMs) then None
-                    else
-                      Some(
-                        Json.obj(
-                          "id" -> meta.id.asJson,
-                          "archivedAt" -> meta.archivedAt.asJson,
-                          "completedAt" -> completedAt.asJson,
-                          "members" -> members.map(n => NodePayload.buildNodeJson(n, now)).asJson
-                        )
-                      )
-                  }
-                  .sortBy(j => -(j.hcursor.get[Long]("completedAt").toOption.getOrElse(0L)))
-                // M2 缓存语义小刀（v2 §3.1 ① · 归档行）：ETag = **结构键**
-                // （批数 + 最大 archivedAt/completedAt——归档一经落库不改，键稳定）。
-                // ⚠ 申报一处设计偏差：v2 §3.1 表该行写 `Cache-Control: private,
-                // immutable`（TTL=24h）；本实现改用 ETag/304 + `private, no-cache`——
-                // 路由响应是**滚动 24h 窗聚合**（窗内批次随时间自然出窗），immutable
-                // 会让浏览器在 max-age 窗内完全跳过再验证 ⇒ flowMapArchive 的「新增
-                // 链 id diff」新鲜性面（toast/脉冲）最长冻结 24h，既有功能破防。
-                // 批级不可变语义留给未来的按批端点（登记为后续项，非本批裁）。
-                payload = Json.obj(
-                  "batches" -> inWindow.asJson,
-                  "ttlMs" -> NodeEngine.TtlDisplayMs.asJson,
-                  "count" -> inWindow.size.asJson
-                )
-                maxArchived = inWindow.flatMap(_.hcursor.get[Long]("archivedAt").toOption).foldLeft(0L)(math.max)
-                maxCompleted = inWindow.flatMap(_.hcursor.get[Long]("completedAt").toOption).foldLeft(0L)(math.max)
-                resp <- HttpCache.conditionalOk(
-                  req,
-                  payload,
-                  HttpCache.ofSeed(s"archive:${inWindow.size}:$maxArchived:$maxCompleted")
-                )
-              yield resp
-          }
-        }
-
-      // GET /projects/<name>/flow-map/nodes/<nodeId>/result — 节点结果全文按需单点取
-      // （2026-09-04 作者反馈「归档详情窗节点结果要能完整显示」；2026-09-05 载荷收敛后
-      // 这是结果全文的两条按需通道之一，另一条 = NodeList(detail=<nodeId>) 工具参数，
-      // 同源：FlowMapStore 内存 result = 加载时从 per-node 文件 results/<nodeId>.md
-      // 水合的全文）。快照/WS 事件统一走 NodePayload.buildNodeJson 的元数据 only 载荷
-      // （无 result 键），hasResult 标记驱动前端按需拉取。FlowMapStore.findNode 活动
-      // 区优先、归档区兜底。未挂载/节点不存在 → 404 {error}（前端静默回退）。
-      case req @ GET -> Root / "projects" / name / "flow-map" / "nodes" / nodeId / "result" =>
-        withAuth(req) {
-          ProjectRuntimeRegistry.get(name).flatMap {
-            case None => NotFound(Json.obj("error" -> s"project '$name' not mounted".asJson))
-            case Some(rt) =>
-              rt.store.findNode(nodeId).flatMap {
-                case None => NotFound(Json.obj("error" -> s"node '$nodeId' not found".asJson))
-                case Some(n) =>
-                  // 裁定②历史参照 REST 通道（20260907 上下文经济学批）：默认载荷仅
-                  // blocked 态携带 blockedFeedback——非 blocked 终态的历史残留经本
-                  // 端点按需取（条件键：无历史反馈的节点不带，键集零漂移）。
-                  val histFeedback = n.blockedFeedback.toList.map(bf => "blockedFeedback" -> bf.asJson)
-                  // 裁定⑤c 双层化：长描述仅 detail 通道（同 NodeList detail=，条件键）
-                  val descLong = n.descriptionLong.toList.map(d => "descriptionLong" -> d.asJson)
-                  Ok(
-                    Json
-                      .obj(
-                        "id" -> n.id.asJson,
-                        "name" -> n.name.asJson,
-                        "status" -> n.status.asJson,
-                        "result" -> n.result.asJson
-                      )
-                      .deepMerge(Json.obj((histFeedback ++ descLong)*))
-                  )
-              }
-          }
-        }
-
-      // GET /projects/<name>/flow-map/nodes/<nodeId>/file-changes — per-node changed-
-      // file diff report (file-diff feature: written by FileChangeReport at node
-      // completion; per-file path/changeType/added/removed/source + diffText or a
-      // degradation reason). Pure disk read: missing (legacy nodes / zero changes)
-      // or corrupt file → 404 {error}; the frontend silently skips the diff section.
-      case req @ GET -> Root / "projects" / name / "flow-map" / "nodes" / nodeId / "file-changes" =>
-        withAuth(req) {
-          ProjectRuntimeRegistry.get(name).flatMap {
-            case None => NotFound(Json.obj("error" -> s"project '$name' not mounted".asJson))
-            case Some(rt) =>
-              IO.blocking {
-                // 跨设备批（2026-10-25）：引擎本机存储座位（本机项目 = workspace；
-                // 设备项目 = brain 根——设备路径不是本机盘路径）。
-                val f = os.Path(
-                  ProjectStore.brainWorkspace(rt.project),
-                  PathUtil.dataRoot
-                ) / ".nebflow" / FileChangeReport.FileChangesDirName / s"$nodeId.json"
-                if os.exists(f) then Right(os.read(f))
-                else Left(())
-              }.flatMap {
-                case Right(text) =>
-                  io.circe.parser.parse(text) match
-                    case Right(json) => Ok(json)
-                    case Left(_) => NotFound(Json.obj("error" -> s"file-change report for '$nodeId' is corrupt".asJson))
-                case Left(_) => NotFound(Json.obj("error" -> s"no file-change report for node '$nodeId'".asJson))
-              }
-          }
-        }
-
       // GET /projects/<name>/agent.md — 项目 agent 指令读取（#27「点击查看」；仿 team rules.md）。
       // E.3 双轨移除（裁定 13）：只读工作区根 AGENTS.md（canonical）——旧位
       // `.nebflow/Agent.md` 优先逻辑删除，迁移由 ProjectStore.load 统一执行
@@ -1099,7 +1042,7 @@ private[gateway] object ProjectsRoutes:
                           case None =>
                             IO(
                               nebflow.shared.NebflowLogger
-                                .forName("nebflow.projects.routes")
+                                .forName("stand.projects.routes")
                                 .warnSync(s"[device] agent.md push skipped: device '${o.device}' not online")
                             )
                           case Some(peer) =>
@@ -1115,7 +1058,7 @@ private[gateway] object ProjectsRoutes:
                                 case Left(err) =>
                                   IO(
                                     nebflow.shared.NebflowLogger
-                                      .forName("nebflow.projects.routes")
+                                      .forName("stand.projects.routes")
                                       .warnSync(
                                         s"[device] agent.md push to '${o.device}' failed: $err (local mirror is authoritative until next mount)"
                                       )
@@ -1133,52 +1076,6 @@ private[gateway] object ProjectsRoutes:
 
     }
   end routes
-
-  /**
-   * 链控三端点（pause / resume / cancel）共用的「挂载解析 + 链查找 + 审计 + 状态帧 + 响应」
-   * 骨架（单点，禁三处各拼一份）。
-   *
-   * 🔴 为什么是 object 级私有方法而**不是** `HttpRoutes.of { ... }` 跨 case 的 `def`：
-   * 路由块的 `case` 序列是**单个部分函数字面量**（`{ CaseClauses }`），Scala 3 不允许在
-   * case 之间插 `def` 定义 —— 放在块内是编译错，不是风格问题。故本方法留在块外，
-   * `ctx` 经参数显式传入（原本由块内 `import ctx.*` 隐式带入）。
-   */
-  private def chainControlRoute(
-    ctx: RestApiCtx,
-    name: String,
-    chainId: String,
-    action: (ProjectRuntime, String) => IO[Either[String, ChainLedger.ChainControl]],
-    auditType: String,
-    auditSummary: ChainLedger.ChainControl => String
-  ): IO[Response[IO]] =
-    import ctx.*
-    if chainId.trim.isEmpty then BadRequest(Json.obj("error" -> "chainId is required".asJson))
-    else
-      ProjectRuntimeRegistry.get(name).flatMap {
-        case None => NotFound(Json.obj("error" -> s"project '$name' not mounted".asJson))
-        case Some(rt) =>
-          action(rt, chainId).flatMap {
-            case Left(err) => NotFound(Json.obj("error" -> err.asJson))
-            case Right(ctl) =>
-              // 台账审计留痕（失败只 WARN——审计面 best-effort，与链族既有写点同纪律）
-              FlowMapEventLog
-                .append(
-                  // 引擎本机存储座位（跨设备批 2026-10-25）：设备项目 = brain 根。
-                  ProjectStore.brainWorkspace(rt.project),
-                  rt.project.name,
-                  "",
-                  auditType,
-                  auditSummary(ctl),
-                  Some(ctl.chainId)
-                )
-                .handleErrorWith(e => logger.warn(s"$auditType audit append failed: ${e.getMessage}"))
-                .flatTap(_ => wsHub.broadcast(ProjectActor.chainStateFrame(rt.project.name, ctl)))
-                .flatMap(_ => NodeTools.chainControlPayload(rt, ctl))
-                .flatMap(Ok(_))
-          }
-      }
-    end if
-  end chainControlRoute
 
   private[gateway] def classifyRemoteGitGraphError(targetDevice: String, err: String): (Status, String, String) =
     val m = Option(err).getOrElse("")

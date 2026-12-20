@@ -29,7 +29,10 @@ object AccountCloudSyncRoutes:
       "lastSyncAt" -> s.lastSyncAt.asJson,
       "lastError" -> s.lastError.asJson,
       "syncedLlmCount" -> s.syncedLlmCount.asJson,
-      "syncedSecretCount" -> s.syncedSecretCount.asJson
+      "syncedSecretCount" -> s.syncedSecretCount.asJson,
+      "syncedFavoriteCount" -> s.syncedFavoriteCount.asJson,
+      "syncedPanelCount" -> s.syncedPanelCount.asJson,
+      "pausedNotice" -> s.pausedNotice.asJson
     )
 
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
@@ -47,6 +50,12 @@ object AccountCloudSyncRoutes:
         case Some(ov) => AccountCloudSyncRegistry.forRoot(rootProvider(), Some(ov))
         case None =>
           AccountCloudSyncRegistry.configureTransport(() => ctx.neblinkService.flatMap(_.relayClientOpt))
+          AccountCloudSyncRegistry.configureNoticeSink { json =>
+            try
+              import cats.effect.unsafe.implicits.global
+              ctx.wsHub.broadcast(json).unsafeRunAndForget()
+            catch case _: Throwable => ()
+          }
           AccountCloudSyncRegistry.forRoot(rootProvider())
 
     HttpRoutes.of[IO] {

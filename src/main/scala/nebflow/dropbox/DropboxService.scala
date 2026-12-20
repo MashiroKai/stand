@@ -104,7 +104,7 @@ final class DropboxService private (
     this(neblinkService, wsHub, offerTimeout, acceptedTimeout, transferTimeout)
     this.landingClock = clock
 
-  private val logger = NebflowLogger.forName("nebflow.dropbox")
+  private val logger = NebflowLogger.forName("stand.dropbox")
 
   /** 伴生对象里的公开契约类型（Scala 3 不把伴生成员自动纳入类作用域）。 */
   private type FileSpec = DropboxService.FileSpec
@@ -897,7 +897,8 @@ final class DropboxService private (
     // 会话块参（xferb 批 · P0-1）：块大小按**实测速率**反解，缺省回落到保守假设。
     // 会话内冻结（契约 §3.1），随既有 `chunkSize` 会话值/分块头走 —— **零协议改动**。
     peerRateHint(deviceId).flatMap { rateHint =>
-      val chunkSize = AttachContract.adaptiveChunkSize(rateHint)
+      // P1-3（2026-12-16）：relay 单帧预算 + base64 膨胀系数参与反解 ⇒ 慢链路块更小。
+      val chunkSize = AttachContract.relayAdaptiveChunkSize(rateHint)
       val transfer = FileTransfer(
         transferId = transferId,
         direction = "out",
@@ -1849,42 +1850,6 @@ final class DropboxService private (
   /** Stream bytes to a file while computing SHA-256. Returns the hex hash. */
   private def streamToFileWithHash(stream: Stream[IO, Byte], path: os.Path): IO[String] =
     DropboxUtil.streamToFileWithHash(stream, path)
-
-  /**
-   * **legacy 整件 P2P 推送**（保留通道能力，兼容矩阵 §3.9「旧发送 × 新接收」格）。
-   *
-   * 今天这条腿是 `uploadAndRelay` 的唯一发送路径；附件腿批起，生产发送改走
-   * `ChunkTransport` 分块两腿（P2P + relay），本方法**降级为兼容面**：
-   *   - 它 POST 的是同一个端点 `/api/neblink/dropbox/transfer/<tid>`，只是**不带分块头**
-   *     ⇒ 对端走 `receiveLegacyWholeFile`（整件流式），行为与今天逐字节一致；
-   *   - 保留它 = 「退的是工具/调用形态，不是通道能力」—— 端点与接收侧整件路径都不删。
-   */
-  private[nebflow] def p2pSendWholeFileToPeer(
-    peerAddress: String,
-    transferId: String,
-    tempPath: os.Path
-  ): IO[Either[String, String]] =
-    IO.blocking {
-      val client = HttpFaces.bareClient(HttpProxyFace.Bypass) // bypass HTTP proxy for P2P
-      val request = HttpRequest
-        .newBuilder()
-        .uri(URI.create(s"$peerAddress/api/neblink/dropbox/transfer/$transferId"))
-        .header("Content-Type", "application/octet-stream")
-        .timeout(java.time.Duration.ofMinutes(30))
-        .POST(HttpRequest.BodyPublishers.ofFile(java.nio.file.Paths.get(tempPath.toString)))
-        .build()
-      val response = client.send(request, HttpResponse.BodyHandlers.ofString())
-      val body = response.body()
-      val status = response.statusCode()
-      if status == 200 then
-        io.circe.parser
-          .parse(body)
-          .toOption
-          .flatMap(_.hcursor.downField("sha256").as[String].toOption)
-          .map(Right(_))
-          .getOrElse(Left(s"Peer returned 200 but no sha256 in body: $body"))
-      else Left(s"Peer returned HTTP $status: $body")
-    }.handleErrorWith(e => IO.pure(Left(s"Transfer failed: ${e.getMessage}")))
 
   /**
    * relay 腿的**整件**发送已删除。

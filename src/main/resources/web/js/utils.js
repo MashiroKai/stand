@@ -1,7 +1,17 @@
+import { setHtmlTree } from './dom.js';
 import { sanitizeMarkdownHtml, markTrustedMath } from './mdSanitize.js';
 import { renderUiCard } from './uicard.js';
 import { transformLinksAndPaths } from './linkLayer.js';
+// 对话可视化 P1-A（2026-12-17）：```diff / ```patch 围栏接入既有差异渲染单源
+// （diffRender.js：分类 / 行 HTML / 统计与审阅面同一套，禁第二套 diff 设计）。
+import { diffStats, renderDiffFenceBody } from './diffRender.js';
+// 链接形式图片（md-link-image 批，2026-12-16）：`[说明](https://…/x.png)` / 裸图片
+// URL → 内联图片（ChatGPT 式）；失败回退普通链接（mdImagePass 单一实现）。
+import { classifyImageLink, renderImageLinkMarkup } from './mdLinkImages.js';
+import { installMdLinkImageFallback } from './mdImagePass.js';
 import state from './state.js';
+
+installMdLinkImageFallback();
 
 // ask-code-copy 修（2026-12-01）：代码块复制改走剪贴板单源（安全上下文
 // navigator.clipboard；局域网 http 非安全上下文回退 textarea+execCommand）。
@@ -14,7 +24,7 @@ import { currentSelfDeviceName } from './deviceRoster.js';
 // voice 块补封批 2026-10-31（作者令「封存所有会话的 voice 块——应随全双工 TTS
 // 一起封存，漏网」）：<voice> TTS 输出族与全双工同 flag（voiceEnabled，缺席封存）。
 // featureFlags 只依赖 state.js，无导入环。
-import { voiceEnabled } from './featureFlags.js';
+import { voiceEnabled, chatMarkdownImagesEnabled } from './featureFlags.js';
 // 胶囊单实现批 2026-11-06（作者令「回到底部的按钮不要自己造，要跟新消息通知/
 // 搜索聊天记录跳转使用同一套」）：↓N / 回到底部 / 搜索回跳 = 同一工厂、同一类名
 // `.scroll-new-pill`、同一形态声明（css/chat.css）。
@@ -23,7 +33,7 @@ import { countUnread } from './unreadCount.js';
 // 「N 条未读 → 跳到最上面那条未读」唯一实现（unreadjump 批 2026-12-05）：游标只是
 // 「未读行集合」的持有者（本文件仍是 `rec.unreadRows` 那一份，禁第二套计数），本行
 // 取的是定位 + 到达高亮两个原语。
-import { jumpToRow, flashArrival, PRUNE_STEP_PX, hasReachedEarliestTop, areRowsCompletelyVisible, getEffectiveVisibleRect } from './unreadJump.js';
+import { jumpToRow, flashArrival, PRUNE_STEP_PX, areRowsCompletelyVisible, getEffectiveVisibleRect } from './unreadJump.js';
 
 // ── Exported protocol typedefs (P2-3 core contracts) ──────────────────────
 
@@ -224,6 +234,72 @@ function safeMarkedRenderer() {
   return r;
 }
 
+/** @type {any} */
+let _streamRenderer = null;
+
+/** Normalize marked's positional link args vs. token-object form into one shape
+ *  (label HTML rendered inline). @returns {{ href: string, title: string, label: string }} */
+function _linkArgs(href, title, text, renderer) {
+  const tokenForm = href && typeof href === 'object';
+  const hrefStr = String(tokenForm ? (href.href || '') : (href || ''));
+  const titleStr = String(tokenForm ? (href.title || '') : (title || ''));
+  const label = tokenForm
+    ? (href.tokens && href.tokens.length && renderer.parser
+      ? renderer.parser.parseInline(href.tokens)
+      : String(href.text != null ? href.text : hrefStr))
+    : String(text != null ? text : hrefStr);
+  return { href: hrefStr, title: titleStr, label };
+}
+
+/** Streaming-frame renderer (chat-markdown-inline-images prototype, 2026-12-15):
+ *  while a message is still being written (`opts.stream`), image tokens are
+ *  suppressed so a half-finished `![alt](pa…` never flashes as text and a
+ *  complete image never fires a ticket/byte request per frame. The final
+ *  render (`stream:false`) emits the images once. Link-form images
+ *  (`[说明](…/x.png)`, bare image URL) are suppressed the same way (md-link-image
+ *  batch, 2026-12-16). Null = library shape unknown → fall through to the
+ *  default renderer (fail-safe, not fail-closed: only the image-suppression leg
+ *  is skipped). */
+function streamMarkedRenderer() {
+  if (_streamRenderer !== null || typeof marked === 'undefined') return _streamRenderer;
+  const Base = /** @type {any} */ (marked).Renderer;
+  if (typeof Base !== 'function') return null;
+  const r = new Base();
+  const defaultLink = r.link;
+  r.image = () => '';
+  r.link = function (/** @type {any} */ href, /** @type {any} */ title, /** @type {any} */ text) {
+    const a = _linkArgs(href, title, text, r);
+    if (classifyImageLink(a.href)) return '';
+    return defaultLink.call(this, a.href, a.title, a.label);
+  };
+  _streamRenderer = r;
+  return r;
+}
+
+/** @type {any} */
+let _linkImageRenderer = null;
+
+/** Trusted (non-stream) renderer (md-link-image batch, 2026-12-16): link tokens
+ *  whose href is an image URL become `<img class="nf-zoom-img nf-md-link-img">`
+ *  (markup / classification single source = mdLinkImages.js); every other link
+ *  goes through marked's default link renderer unchanged. Null = library shape
+ *  unknown → callers fall through to the default renderer (normal links). */
+function linkImageMarkedRenderer() {
+  if (_linkImageRenderer !== null || typeof marked === 'undefined') return _linkImageRenderer;
+  const Base = /** @type {any} */ (marked).Renderer;
+  if (typeof Base !== 'function') return null;
+  const r = new Base();
+  const defaultLink = r.link;
+  r.link = function (/** @type {any} */ href, /** @type {any} */ title, /** @type {any} */ text) {
+    const a = _linkArgs(href, title, text, r);
+    const img = renderImageLinkMarkup(a.href, a.title, a.label);
+    if (img != null) return img;
+    return defaultLink.call(this, a.href, a.title, a.label);
+  };
+  _linkImageRenderer = r;
+  return r;
+}
+
 /**
  * Markdown-ness detector for the fm faces: bodies WITHOUT any markdown
  * syntax keep the byte-identical plain-text face (A3 regression gate);
@@ -286,9 +362,10 @@ export function looksLikeMarkdown(text) {
 
 /**
  * A configured bot as exposed by the shared bot-mention list.
- * `kind` 是引用来源标记（`'device'` 走设备图标分支，其余/缺席按 `'bot'` 渲染），
- * 写进 `data-mention-kind` 以保留徽记语义。
- * @typedef {{id?: string, name: string, kind?: string, intro?: string, avatarUrl?: string, avatar?: {color?: string, palette?: string[], pattern?: string[]}, updatedAt?: number}} MentionBot
+ * `kind` = the roster family the mention came from (botComplete.js:95 的提供面闭集；
+ * @device 批 2026-12-11 起本文件按它分流 device 图标与 `data-mention-kind`)。
+ * 可选：旧记录与 restore 路径不带该键，消费点一律 `kind || 'bot'` 回落。
+ * @typedef {{id?: string, name: string, kind?: 'bot'|'friend'|'group'|'device', intro?: string, avatarUrl?: string, avatar?: {color?: string, palette?: string[], pattern?: string[]}, updatedAt?: number}} MentionBot
  */
 
 /** @type {null | (() => {projects: MentionProject[], gen: number})} */
@@ -785,14 +862,12 @@ function restoreTodoRefs(html, blocks) {
 // Bounded LRU cache for rendered markdown HTML. History restore and session
 // switching re-render identical content; caching avoids repeated
 // marked.parse + KaTeX.renderToString work.
-// - Key: `${parseVoice}${markedLoaded}${katexLoaded}${locale}|${mentionGen}|${safe}|${stream}|${reportFace}|${text}` —
+// - Key: `${parseVoice}${markedLoaded}${katexLoaded}${locale}|${mentionGen}|${safe}|${stream}|${images}|${text}` —
 //   captures every factor that changes the output (voice parsing, library
 //   load state, i18n locale used by the copy button, the @-mention project
 //   list generation (mention-render batch: a list change must not let cached
 //   HTML contradict the current list), the sandbox and streaming modes, the
-//   report-block face (report 块可见性批 2026-11-20: a root row and a non-root
-//   row render the SAME text differently, so the face must be part of the key),
-//   and the raw text).
+//   inline-images feature flag, and the raw text).
 // - Capacity: 200 entries. Map preserves insertion order; on get we
 //   delete+set to move the entry to the end (most recent); on set we evict
 //   the first (least recently used) key when over capacity.
@@ -813,12 +888,19 @@ const RE_MATH_INLINE_PAREN = /(^|[^\\])\\\(\s*(\S(?:[^\n]*?\S)?)\s*\\\)/g;
 // The <pre> wrap + close pair used to run as TWO whole-string replace passes.
 // They are disjoint (an opening tag can never be a `</pre>`), so ONE alternation
 // pass emits byte-identical output while scanning the HTML only once.
-const RE_PRE_TAG = /<pre[^>]*>|<\/pre>/g;
+// ` <pre>` 开标签 + 紧随的 `<code …>` 开标签一起匹配（P1-A）：工具条的 data-code-*
+// 元数据挂在 <code> 上，`<pre>` 本体保持裸标签（既有渲染等价断言仍成立）；包裹
+// pass 给已包裹的 code 开标签补 data-code-wrapped 标记，供外层嵌套管线跳过。
+const RE_PRE_TAG = /<pre([^>]*)>(<code([^>]*)>)?|<\/pre>/g;
 const RE_TABLE_TAG = /<table(?:\s[^>]*)?>|<\/table>/gi;
 const RE_VOICE_RESTORE = /VOICEBLOCK(\d+)END/g;
+// 2026-12-16 作者裁定（显示层兼容旧历史数据里的 `<report>` 块，不改写任何历史文件）：
+// 成对的 `<report>…</report>` 在显示时按块内正文渲染（标签不现形）；无块文本原样；
+// 围栏内字面标签是内容不是结构。
 const RE_OUTPUT_RESTORE = /<p>OUTPUTBLOCK(\d+)END<\/p>|OUTPUTBLOCK(\d+)END/g;
 const RE_OUTPUT_PAIR = /<report>([\s\S]*?)<\/report>/g;
 const RE_OUTPUT_ANY_TAG = /<\/?report>/g;
+const RE_REPORT_TAG_LOOSE = /<\/?report\b[^>]*>/g;
 const KNOWN_HTML_TAGS = new Set(
   'a abbr b blockquote br button code dd del details div dl dt em h1 h2 h3 h4 h5 h6 hr i img input kbd li mark ol p pre s samp small span strong sub summary sup table tbody td th thead tr u ul var script iframe object embed form meta base style link template textarea select option svg math'.split(' ')
 );
@@ -946,6 +1028,21 @@ function _swapUiCardBlocks(html, openFence) {
 // same shape as mermaid (plain <pre>, single language class, escaped body).
 const RE_HUMAN_BLOCK = /<pre><code class="language-human"[^>]*>([\s\S]*?)<\/code><\/pre>/g;
 
+/**
+ * Render-environment fingerprint for the markdown pipeline (everything in the
+ * MD cache key except the source text). Streaming block caches key on it so a
+ * locale switch, library load, mention/todo generation bump or feature flag
+ * flip invalidates frozen block HTML together with the full-render LRU.
+ * @param {boolean} [parseVoice]
+ * @param {{ safe?: boolean, stream?: boolean }|null} [opts]
+ * @returns {string}
+ */
+export function markdownRenderEnvKey(parseVoice = true, opts = null) {
+  const safe = !!(opts && opts.safe);
+  const stream = !!(opts && opts.stream);
+  return `${parseVoice ? 1 : 0}${typeof marked !== 'undefined' ? 1 : 0}${typeof katex !== 'undefined' ? 1 : 0}${getLocale()}|${mentionListState().gen}.${botMentionListState().gen}.${todoListState().gen}|${safe ? 'S' : 'T'}|${stream ? 'S' : 'F'}|${chatMarkdownImagesEnabled() ? 'I' : 'i'}`;
+}
+
 export function renderMarkdownWithMath(text, parseVoice = true, opts) {
   if (!text) return '';
   const safe = !!(opts && opts.safe);
@@ -954,23 +1051,21 @@ export function renderMarkdownWithMath(text, parseVoice = true, opts) {
   // 见 _renderMarkdownInternal 的 allowDiagram）。判据单点在管道里，调用点只报
   // 事实（自己是否流式中），不做任何围栏语法判断。
   const stream = !!(opts && opts.stream);
-  // Report face is opt-in: only the chat face for root-owned messages asks
-  // for it. Every other surface keeps its previous literal-tag rendering
-  // (the retired gate defaulted off => tags stayed literal text).
-  const reportFace = !!(opts && opts.report);
+  // 2026-12-16 作者裁定：启动期不再迁移历史数据；旧消息里的 `<report>` 块由显示
+  // 管线动态处理（见 _renderMarkdownWithMath 的 outputBlocks 提取/还原）。
   // Streaming bypass (mem-diagnosis 20260907 D3): per-frame stream renders
   // re-parse the SAME growing text — every intermediate snapshot used to
   // enter this LRU and evict real entries until the hit rate hit 0. Stream
   // renderers pass { cache:false } and go straight to the parser; only
   // finish*/history renders (stable text) populate the cache.
-  if (opts && opts.cache === false) return _renderMarkdownWithMath(text, parseVoice, safe, stream, reportFace);
+  if (opts && opts.cache === false) return _renderMarkdownWithMath(text, parseVoice, safe, stream);
   // 🔴 safe 是 key 的一部分：同一段文本在两条信任档下产物不同，混键会把
   // 「agent 面可信渲染」与「外部消息安全渲染」互相串味（缓存投毒面）。
   // stream 同理（同名文本在流式档下不产图围栏占位，终态档产）——混键会让
   // 图片在流式中途借缓存漏出。
   // `#` 待办引用代次（待办结构化批 2026-11-05）同理：待办清单变了，已缓存 HTML
   // 里的 chip 就可能指向改名/删除前的旧名 ⇒ 代次进键。
-  const key = `${parseVoice ? 1 : 0}${typeof marked !== 'undefined' ? 1 : 0}${typeof katex !== 'undefined' ? 1 : 0}${getLocale()}|${mentionListState().gen}.${botMentionListState().gen}.${todoListState().gen}|${safe ? 'S' : 'T'}|${stream ? 'S' : 'F'}|${reportFace ? 'R' : 'r'}|${text}`;
+  const key = `${markdownRenderEnvKey(parseVoice, { safe, stream })}|${text}`;
   const hit = _mdCache.get(key);
   if (hit !== undefined) {
     _mdCache.delete(key);
@@ -984,7 +1079,7 @@ export function renderMarkdownWithMath(text, parseVoice = true, opts) {
   // escapeHtml 纯文本（安全、可读、绝不整行消失，也区别于编辑态显源码）。
   let html;
   try {
-    html = _renderMarkdownWithMath(text, parseVoice, safe, stream, reportFace);
+    html = _renderMarkdownWithMath(text, parseVoice, safe, stream);
   } catch (e) {
     html = escapeHtml(text);
   }
@@ -995,7 +1090,7 @@ export function renderMarkdownWithMath(text, parseVoice = true, opts) {
   return html;
 }
 
-function _renderMarkdownWithMath(text, parseVoice, safe, stream, reportFace) {
+function _renderMarkdownWithMath(text, parseVoice, safe, stream) {
   if (typeof marked === 'undefined') return escapeHtml(text);
   // safe 档（外部消息面）：渲染器形态不可用 ⇒ **整段回落转义纯文本**（fail
   // closed），绝不落到可信腿上——外部输入不接受「降级但仍可信」。
@@ -1012,29 +1107,15 @@ function _renderMarkdownWithMath(text, parseVoice, safe, stream, reportFace) {
   if (parseVoice && !voiceEnabled()) {
     text = text.replace(RE_VOICE, '$1');
   }
-  // output 块语法批（作者令 2026-10-31 16:13，16:16 修订标签式）：成对
-  // `<report>…</report>` 标签 = 用户可见内容。提取照 voice 块同构（占位符
-  // 先行、marked 后恢复）；平衡闸照 ```human 围栏「整段等闭合」同构——全部
-  // 成对闭合才提取，散标签（流式中间态/手误）转义为字面文本：marked 会把裸
-  // `<report>` 当 HTML 块把后续内容整段吞掉，必须先行掐断。无标签文本零改动
-  // （降级语义：未包裹的旧内容照常全显，不吞历史消息）。
-  // 根因修复（2026-12-08）：此前仅在 `reportFace === true` 时提取/转义 `<report>`，
-  // 导致 Bot / Temp 会话、非 root 消息与增量流式路径把 `<report>` 裸送进 marked，
-  // 触发 CommonMark Type 7 HTML 块吞掉首段至空行前的全部 Markdown（`**加粗**` /
-  // `` `code` `` 裸露源码，空行后的列表却正常渲染），随后又被 sanitizeMarkdownHtml
-  // 剥去 `<report>` 标签。无论是否摘除框外文本（摘除仍由调用方 `applyOutputFace`
-  // 控制），管线本身都必须透明提取成对 `<report>`、转义散标签，绝不让裸标签
-  // 破坏 Markdown 块边界。
+  // 旧历史 `<report>…</report>` 块（显示层兼容，2026-12-16 作者裁定）：成对闭合 ⇒
+  // 提取块内正文走嵌套渲染（`<div class="nf-output">`），标签不现形；散标签（流式
+  // 中间态 / 截断旧消息）在围栏外转义为字面文本，绝不让 marked 把裸 `<report>` 当
+  // HTML 块把后续内容整段吞掉。无标签文本零改动（降级语义：未包裹的旧内容照常全显）。
+  // 围栏安全：扫描前先过 _maskCodeFences（围栏内字面标签是内容不是结构）。
   const outputBlocks = [];
   if (text.indexOf('<report>') !== -1 || text.indexOf('</report>') !== -1) {
-    // 围栏安全批（作者令：块形态就是为了避开 md 语法冲突，提取器不能反被
-    // 围栏骗了）：扫描/提取都先过 _maskCodeFences 掩码——围栏内的字面标签
-    // 是代码内容，不触发剥离，也吃不到转义（转义会腐蚀围栏体）。与渠道侧
-    // 单一实现源（scala nebflow.social.outbound.OutputBlock）同一条规则。
     const masked = _maskCodeFences(text);
     if (_outputTagsBalancedOn(masked)) {
-      // 成对闭合 ⇒ 占位替换只落在围栏外的对上：掩码串上找对、按 1:1 偏移
-      // 回原文 splice（尾→头，偏移保持有效；块序 = 出现序）。
       const pairs = [];
       RE_OUTPUT_PAIR.lastIndex = 0;
       let pm;
@@ -1042,7 +1123,7 @@ function _renderMarkdownWithMath(text, parseVoice, safe, stream, reportFace) {
         pairs.push({
           start: pm.index,
           end: pm.index + pm[0].length,
-          inner: text.slice(pm.index + 8, pm.index + pm[0].length - 9).trim()
+          inner: text.slice(pm.index + 8, pm.index + pm[0].length - 9).trim(),
         });
       }
       for (let i = pairs.length - 1; i >= 0; i--) {
@@ -1051,8 +1132,6 @@ function _renderMarkdownWithMath(text, parseVoice, safe, stream, reportFace) {
         text = text.slice(0, p.start) + `OUTPUTBLOCK${i}END` + text.slice(p.end);
       }
     } else {
-      // 散标签（流式中间态/手误）只在围栏外转义为字面文本：marked 会把裸
-      // `<report>` 当 HTML 块把后续内容整段吞掉，必须先行掐断。
       const tags = [];
       RE_OUTPUT_ANY_TAG.lastIndex = 0;
       let tm;
@@ -1089,27 +1168,16 @@ function _renderMarkdownWithMath(text, parseVoice, safe, stream, reportFace) {
       voiceBlocks.push(content.trim());
       return `VOICEBLOCK${voiceBlocks.length - 1}END`;
     });
-    return _renderMarkdownInternal(vp, voiceBlocks, false, outputBlocks, msgTokens, safe, safeRenderer, !stream);
+    return _renderMarkdownInternal(vp, voiceBlocks, false, msgTokens, safe, safeRenderer, !stream, stream, outputBlocks);
   }
-  return _renderMarkdownInternal(text, voiceBlocks, false, outputBlocks, msgTokens, safe, safeRenderer, !stream);
+  return _renderMarkdownInternal(text, voiceBlocks, false, msgTokens, safe, safeRenderer, !stream, stream, outputBlocks);
 }
 
-// ── <report> user-visible block (output 块语法批 2026-10-31) ────────────────
-// 设计稿：docs/design/20261030_human-readable-presentation.zh-CN.md §11。
-// 单管线透明面：标签不现形、内容照 markdown 渲染——canvas md viewer / wiki
-// docs / flow 卡 / report 卡四面经此 pass 读得了 output 文档；聊天气泡面的
-// 「只显块内容 + 角标展开」摘除语义在 chat.js/outputTag.js（不在管线内做，
-// 那里需要源文本级的摘除与原文回填）。
-//
-/** Source-level gate: true only when the text has ≥1 `<report>...</report>` pair
- *  AND every tag is properly paired in order (no stray close, no nesting). The
- *  fast indexOf pre-check keeps the per-frame streaming hot path at one cheap
- *  scan for the overwhelmingly common no-tag case (same shape as
- *  _humanFencesBalanced). 围栏安全：扫描前先过 _maskCodeFences——围栏内的字面
- *  标签是内容不是结构。 */
-function _outputTagsBalanced(text) {
-  return _outputTagsBalancedOn(_maskCodeFences(text));
-}
+// ── legacy `<report>` block display helpers (2026-12-16 作者裁定) ────────────
+// 旧历史消息里的 `<report>…</report>` 块在显示时处理（不改写历史数据文件）：
+//   · 成对闭合 ⇒ extractOutputInner 取块内正文（标签不现形）；
+//   · 无平衡块 ⇒ reportFaceText 原样返回（无 report 块的内容正常显示）；
+//   · 散标签 / 截断旧消息 ⇒ reportFaceText 去掉围栏外的 `<report>` 标签记号。
 
 /** The balance walk on an ALREADY-masked text (fence regions are NUL runs, so
  *  their literal tags are invisible to the scan). */
@@ -1132,12 +1200,62 @@ function _outputTagsBalancedOn(masked) {
   return saw && !open;
 }
 
+/** Shared inner-content joiner: every balanced pair's body, blank-line joined.
+ *  Returns null when the text carries no balanced pair (caller renders the full
+ *  text as before — the legacy fallback). 围栏安全：对掩码串找对、按偏移回原文切片。 */
+export function extractOutputInner(text) {
+  const src = String(text == null ? '' : text);
+  if (src.indexOf('<report>') === -1 && src.indexOf('</report>') === -1) return null;
+  const masked = _maskCodeFences(src);
+  if (!_outputTagsBalancedOn(masked)) return null;
+  const parts = [];
+  RE_OUTPUT_PAIR.lastIndex = 0;
+  let m;
+  while ((m = RE_OUTPUT_PAIR.exec(masked)) !== null) {
+    parts.push(src.slice(m.index + 8, m.index + m[0].length - 9).trim());
+  }
+  return parts.length ? parts.join('\n\n') : null;
+}
+
+/** True when `text` carries ≥1 balanced `<report>...</report>` pair. */
+export function hasOutputBlock(text) {
+  return extractOutputInner(text) !== null;
+}
+
+/** Display text for a message source: balanced report blocks ⇒ block inner only;
+ *  stray report tag tokens ⇒ removed outside code fences (streaming: hidden until
+ *  the block closes so no half tag flashes); no report tags ⇒ text unchanged.
+ *  Fence-aware, never throws. */
+export function reportFaceText(text, streaming = false) {
+  const src = String(text == null ? '' : text);
+  if (src.indexOf('<report') === -1 && src.indexOf('</report') === -1) return src;
+  const inner = extractOutputInner(src);
+  if (inner !== null) return inner;
+  if (streaming && /<\/?report>/.test(src)) return '';
+  const masked = _maskCodeFences(src);
+  RE_REPORT_TAG_LOOSE.lastIndex = 0;
+  const hits = [];
+  let m;
+  while ((m = RE_REPORT_TAG_LOOSE.exec(masked)) !== null) {
+    hits.push({ start: m.index, end: m.index + m[0].length });
+  }
+  if (!hits.length) return src;
+  let out = '';
+  let cur = 0;
+  for (const h of hits) {
+    out += src.slice(cur, h.start);
+    cur = h.end;
+  }
+  out += src.slice(cur);
+  return out;
+}
+
 /** 同长掩码：``` 围栏区逐字符替换为 NUL（换行保留 ⇒ 偏移与原文 1:1）。围栏
  *  安全批（作者令原文：块形态当初就是为了避开 md 语法冲突，提取器不能反被
  *  围栏骗了）：围栏内字面 <report> 是内容不是结构。开栏 = trim 后以 ```
  *  开头的行；关栏 = trim 后仅 ≥3 个反引号的行（CommonMark；同 ```human 闸的
- *  读法）；未闭合围栏跑到底。与渠道侧单一实现源（scala
- *  nebflow.social.outbound.OutputBlock.maskFences）同一条规则。 */
+ *  读法）；未闭合围栏跑到底。同一条规则（原记于
+ *  已删除的 OutputBlock.maskFences / retire-report-block PR B 的迁移里）。 */
 function _maskCodeFences(text) {
   const lines = text.split('\n');
   let fence = 0;
@@ -1160,23 +1278,26 @@ function _maskCodeFences(text) {
   return lines.join('\n');
 }
 
-/** Shared inner-content joiner: every balanced pair's body, blank-line joined —
- *  the chat face (outputTag.js) renders this as the whole visible message.
- *  围栏安全：对掩码串找对、按偏移回原文切片（围栏内的字面标签永不入块）。
- *  report 块可见性批（2026-11-20）：总闸 `outputBlock.enabled` 已退役，本提取器
- *  不再读任何开关——调用面（outputTag.hasOutputBlock / applyOutputFace /
- *  defer-output 标记）由**发射会话身份**决定是否呼它，非 root 面根本不进来。 */
-export function extractOutputInner(text) {
+/** 流式半截图片语法截尾（chat-markdown-inline-images 原型批）：源码末尾若停在
+ *  未闭合的 `![alt](…` / `![alt` / `![[…` 上，从该 `![` 起截掉，避免中间帧把半截
+ *  语法闪成原文。代码围栏/行内代码内的 `![` 不参与（走 _maskCodeFences 同长掩码）；
+ *  已闭合的图片语法原样保留（由流式渲染器吞掉）。 */
+function _stripIncompleteImageTail(text) {
+  if (!text || text.indexOf('![') === -1) return text;
   const masked = _maskCodeFences(text);
-  if (!_outputTagsBalancedOn(masked)) return null;
-  const parts = [];
-  RE_OUTPUT_PAIR.lastIndex = 0;
-  let m;
-  while ((m = RE_OUTPUT_PAIR.exec(masked)) !== null) {
-    parts.push(text.slice(m.index + 8, m.index + m[0].length - 9).trim());
-  }
-  return parts.length ? parts.join('\n\n') : null;
+  const idx = masked.lastIndexOf('![');
+  if (idx < 0) return text;
+  const tail = masked.slice(idx);
+  if (tail.startsWith('![[')) return tail.includes(']]') ? text : text.slice(0, idx);
+  const closeBracket = tail.indexOf(']');
+  if (closeBracket < 0) return text.slice(0, idx);
+  if (closeBracket === tail.length - 1) return text.slice(0, idx);
+  if (tail[closeBracket + 1] !== '(') return text;
+  const closeParen = tail.indexOf(')', closeBracket + 2);
+  if (closeParen < 0) return text.slice(0, idx);
+  return text;
 }
+
 
 // ── ```human filter fence (human-face batch 2026-10-30) ────────────────────
 // 设计稿：docs/design/20261030_human-readable-presentation.zh-CN.md §3 —
@@ -1236,28 +1357,164 @@ function _decodeHumanEntities(s) {
 // 配对扫描，先包裹会把 `</code></pre>` 挤到新位置。
 const FENCE_HIGHLIGHT_MAX_CHARS = 20000;
 // marked v12 的围栏形状：`<pre><code class="language-<x>">正文</code></pre>`
-// （正文已 HTML 转义；mermaid.md 批的 RE_MERMAID_BLOCK 是同一形状的证据）。
-const RE_FENCE_BLOCK = /<pre><code class="language-([\w+#.-]+)"([^>]*)>([\s\S]*?)<\/code><\/pre>/g;
+// （裸围栏无 class；正文已 HTML 转义；mermaid.md 批的 RE_MERMAID_BLOCK 是同一
+// 形状的证据）。pre 侧属性一并捕获：`data-code-rendered` 标记内层递归渲染已经
+// 处理过的代码块（```human 卡内正文等），外层管线不得二次高亮/包裹。
+const RE_FENCE_BLOCK = /<pre([^>]*)><code([^>]*)>([\s\S]*?)<\/code><\/pre>/g;
+// 对话可视化 P1-A：显式 diff/patch 围栏走统一差异渲染（diffRender.js 单源）。
+const RE_DIFF_FENCE_LANGS = new Set(['diff', 'patch']);
 
-/** 给带语言标签的围栏补 hljs 着色。纯函数：不认识的语言 / 超长 / hljs 缺席 /
- *  无匹配 ⇒ 逐字节原样返回。 */
+/** 围栏语言标签（marked 写在 `<code class="language-x">` 上）；裸围栏 / 无 class
+ *  的 `<code>` 返回 ''。 */
+function _fenceLang(codeAttrs) {
+  const m = /\bclass="language-([^"\s]+)"/.exec(String(codeAttrs || ''));
+  return m ? _decodeHumanEntities(m[1]) : '';
+}
+
+/** 按行包一层 `<span class="nf-code-line">`（行号开关的纯 CSS 底座）。所有标签
+ *  配对与 `\n` 字符都保留 ⇒ textContent 逐字节不变（复制/源保真口径不受影响）；
+ *  hljs 跨行 token span 在行边界闭合、下一行按原开标签重开（属性不丢）。尾部
+ *  换行不额外开空行（末换行后才开新行会多出「幽灵行号」）。 */
+function _wrapCodeLines(html) {
+  const src = String(html ?? '');
+  const parts = [];
+  let i = 0;
+  while (i < src.length) {
+    const lt = src.indexOf('<', i);
+    if (lt < 0) { parts.push({ tag: false, raw: src.slice(i) }); break; }
+    if (lt > i) parts.push({ tag: false, raw: src.slice(i, lt) });
+    const gt = src.indexOf('>', lt + 1);
+    if (gt < 0) { parts.push({ tag: false, raw: src.slice(lt) }); break; }
+    const raw = src.slice(lt, gt + 1);
+    const m = /^<(\/?)([a-zA-Z][\w-]*)/.exec(raw);
+    if (m) parts.push({ tag: true, raw, close: m[1] === '/', name: m[2].toLowerCase() });
+    else parts.push({ tag: false, raw });
+    i = gt + 1;
+  }
+  let lastNl = -1;
+  {
+    let pos = 0;
+    for (const p of parts) {
+      if (p.tag) continue;
+      const nl = p.raw.lastIndexOf('\n');
+      if (nl >= 0) lastNl = pos + nl;
+      pos += p.raw.length;
+    }
+  }
+  let out = '<span class="nf-code-line">';
+  const stack = [];
+  let textPos = 0;
+  for (const p of parts) {
+    if (p.tag) {
+      out += p.raw;
+      if (!p.close) {
+        stack.push({ name: p.name, open: p.raw });
+      } else {
+        for (let k = stack.length - 1; k >= 0; k--) {
+          if (stack[k].name === p.name) { stack.splice(k, 1); break; }
+        }
+      }
+      continue;
+    }
+    const chunk = p.raw;
+    let start = 0;
+    let nl;
+    while ((nl = chunk.indexOf('\n', start)) >= 0) {
+      out += chunk.slice(start, nl);
+      textPos += nl - start;
+      if (textPos < lastNl) {
+        for (let k = stack.length - 1; k >= 0; k--) out += '</' + stack[k].name + '>';
+        out += '</span>\n<span class="nf-code-line">';
+        for (const s of stack) out += s.open;
+      } else {
+        out += '\n';
+      }
+      textPos += 1;
+      start = nl + 1;
+    }
+    out += chunk.slice(start);
+    textPos += chunk.length - start;
+  }
+  for (let k = stack.length - 1; k >= 0; k--) out += '</' + stack[k].name + '>';
+  out += '</span>';
+  return out;
+}
+
+/** 代码块工具栏（对话可视化 P1-A）：语言标签常显 + 换行/行号开关 + 复制钮。
+ *  单一实现：普通代码围栏、裸围栏/原始 `<pre>`、diff/patch 卡片共用同一套壳。 */
+function _codeToolButtonHtml(tool, label) {
+  return '<button class="code-tool-btn" type="button" data-code-tool="' + tool
+    + '" aria-pressed="false" title="' + _attrEscape(label) + '">' + escapeHtml(label) + '</button>';
+}
+
+function _codeToolbarHtml(opts = {}) {
+  const kind = opts.kind || 'code';
+  const lang = opts.lang || '';
+  const label = lang || t('chat.codePlaintext');
+  const parts = ['<div class="code-block-toolbar">'];
+  parts.push('<span class="code-block-lang">' + escapeHtml(label) + '</span>');
+  if (opts.file) parts.push('<span class="code-block-file">· ' + escapeHtml(opts.file) + '</span>');
+  if (opts.overlong) parts.push('<span class="code-block-note">' + escapeHtml(t('chat.codeOverlong')) + '</span>');
+  if (opts.stats) {
+    parts.push('<span class="code-block-stats"><span class="nf-fc-added">+' + (Number(opts.stats.added) || 0)
+      + '</span> <span class="nf-fc-removed">−' + (Number(opts.stats.removed) || 0) + '</span></span>');
+  }
+  const actions = [];
+  if (kind !== 'diff') {
+    actions.push(_codeToolButtonHtml('wrap', t('chat.codeWrap')));
+    if (opts.lines !== false) actions.push(_codeToolButtonHtml('linenos', t('chat.codeLineNumbers')));
+  }
+  actions.push(_copyBlockButtonHtml());
+  parts.push('<div class="code-block-actions">' + actions.join('') + '</div>');
+  parts.push('</div>');
+  return parts.join('');
+}
+
+/** 围栏渲染 pass（对话可视化 P1-A 起同时负责三件事）：
+ *  ① ```diff / ```patch 围栏 → 统一差异卡片（diffRender.js 单源行渲染 + 统计）；
+ *  ② 已知语言围栏 → hljs 着色（不认识 / 超长 / hljs 缺席 ⇒ 原文保留，逐字节不丢）；
+ *  ③ 全部围栏补上工具条所需的 data 属性（语言 / 行号底座 / 超长注记），由后面的
+ *     `<pre>` 包裹 pass 统一长成 `.code-block-wrap > .code-block-toolbar + pre`。
+ *  语言标签 / 裸围栏 / 超长块都走同一条包装腿，保证流式冻结 HTML 自带工具条。 */
 function _highlightFencedCode(html) {
-  if (typeof hljs === 'undefined') return html;
+  const hljsOn = typeof hljs !== 'undefined';
   RE_FENCE_BLOCK.lastIndex = 0;
-  const out = html.replace(RE_FENCE_BLOCK, (m, lang, attrs, body) => {
+  const out = html.replace(RE_FENCE_BLOCK, (m, preAttrs, codeAttrs, body) => {
+    // 内层递归渲染（```human 卡正文等）已经处理并包裹过：外层管线原样放行，
+    // 否则会对已经高亮的 markup 二次转义。
+    if (/\bdata-code-rendered=/.test(preAttrs) || /\bdata-code-rendered=/.test(codeAttrs)) return m;
+    const lang = _fenceLang(codeAttrs);
+    const lower = lang.toLowerCase();
     // 实体解码（marked 转义过一次）→ hljs 自己再转义一次，双向可逆；
     // 不解码就高亮会把 `&lt;` 当字面量切词，token 边界全错。
     const src = _decodeHumanEntities(body);
-    if (src.length > FENCE_HIGHLIGHT_MAX_CHARS) return m;
-    let res;
-    try {
-      if (!hljs.getLanguage(lang)) return m;
-      res = hljs.highlight(src, { language: lang, ignoreIllegals: true });
-    } catch (e) {
-      return m; // 任何 hljs 异常都退回原文：渲染器永不抛（冷启动批⑤ 同款纪律）
+    if (RE_DIFF_FENCE_LANGS.has(lower) && src.trim()) {
+      const stats = diffStats(src);
+      const toolbar = _codeToolbarHtml({ kind: 'diff', lang: lower, file: stats.file, stats });
+      return '<div class="code-block-wrap" data-code-kind="diff" data-code-lang="' + _attrEscape(lower)
+        + '" data-code-copy="' + _attrEscape(src) + '">'
+        + toolbar + renderDiffFenceBody(src) + '</div>';
     }
-    if (!res || !res.value) return m;
-    return `<pre><code class="language-${lang} hljs"${attrs}>${res.value}</code></pre>`;
+    const known = hljsOn && !!lang && !!hljs.getLanguage(lang);
+    const overlong = known && src.length > FENCE_HIGHLIGHT_MAX_CHARS;
+    let inner = body;
+    let codeOutAttrs = codeAttrs;
+    if (known && !overlong) {
+      try {
+        const res = hljs.highlight(src, { language: lang, ignoreIllegals: true });
+        if (res && res.value) {
+          inner = res.value;
+          codeOutAttrs = codeAttrs.replace(/\bclass="([^"]*)"/, (cm, cls) => 'class="' + cls + ' hljs"');
+        }
+      } catch (e) {
+        /* 任何 hljs 异常都退回原文：渲染器永不抛（冷启动批⑤ 同款纪律） */
+      }
+    }
+    const wrapped = _wrapCodeLines(inner);
+    const codeOut = '<code' + codeOutAttrs + ' data-code-lang="' + _attrEscape(lang)
+      + '" data-code-kind="code" data-code-lines="1" data-code-rendered="1"'
+      + (overlong ? ' data-code-overlong="1"' : '') + '>';
+    return '<pre>' + codeOut + wrapped + '</code></pre>';
   });
   RE_FENCE_BLOCK.lastIndex = 0;
   return out;
@@ -1266,7 +1523,7 @@ function _highlightFencedCode(html) {
 /** Post-marked transform: split the HTML on closed ```human blocks; render each
  *  fence body as a markdown card; wrap every outside chunk that carries text
  *  in a <details> drawer (whitespace-only chunks pass through untouched). */
-function _transformHumanFace(html, humanStream) {
+function _transformHumanFace(html, humanStream, streamMode = false) {
   const parts = [];
   let last = 0;
   let m;
@@ -1284,7 +1541,7 @@ function _transformHumanFace(html, humanStream) {
     if (p.kind === 'card') {
       // Inner render with noHuman=true: a nested ```human fence inside a card
       // stays a plain code block (no unbounded recursion).
-      const inner = _renderMarkdownInternal(_decodeHumanEntities(p.code), [], true, undefined, [], false, null, humanStream);
+      const inner = _renderMarkdownInternal(_decodeHumanEntities(p.code), [], true, [], false, null, humanStream, streamMode);
       result += '<div class="nf-human-card">' + inner + '</div>';
     } else {
       const text = p.html.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
@@ -1403,9 +1660,15 @@ function _copyBlockButtonHtml(extraClass = '') {
   return '<button class="' + cls + '" type="button" title="' + label + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>' + label + '</span></button>';
 }
 
-function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks, msgTokens, safe, safeRenderer, allowDiagram) {
+function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, msgTokens, safe, safeRenderer, allowDiagram, streamMode = false, outputBlocks = null) {
   if (!msgTokens) msgTokens = [];
   if (allowDiagram === undefined) allowDiagram = true;
+  // 流式图片抑制（chat-markdown-inline-images 原型批，2026-12-15）：流式中间帧
+  // 不渲染图片 —— ① 半截 `![alt](pa…` 在进 marked 前把尾巴截掉，绝不闪成原文；
+  // ② 已闭合的图片 token 由 streamMarkedRenderer 吞掉（零出图、零铸票/取字节），
+  // 定稿帧（stream=false）一次性出图。开关整块关闭时这一腿不生效（回到改前）。
+  const chatImagesOn = chatMarkdownImagesEnabled();
+  if (streamMode && chatImagesOn) protected_ = _stripIncompleteImageTail(protected_);
   // human-face batch (2026-10-30): the ```human filter fence renders ONLY when
   // every fence in the source is closed (streaming gate, 设计稿 §7.5 落地口径
   // 「整段等闭合」). An unclosed fence (mid-stream snapshot) falls through to
@@ -1456,11 +1719,20 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
   // safe 档：**逐次调用**注入硬化渲染器（marked.parse 的 per-call option，
   // 实测不污染后续调用 ⇒ agent 面永远走默认渲染器；禁 marked.use 全局换装，
   // 那会在流式交叠时串档）。降级器缺席 ⇒ 上游已 fail closed（走不到这里）。
+  // md-link-image 批（2026-12-16）：trusted 档的链接形式图片（`[说明](…/x.png)` /
+  // 裸图片 URL）走 linkImageMarkedRenderer；流式档走 streamMarkedRenderer（图片与
+  // 链接图一起吞到定稿帧）；safe 档（外部消息）永不自动取图，保持 safeRenderer。
+  let renderer = null;
+  if (safeRenderer) renderer = safeRenderer;
+  else if (streamMode && chatImagesOn) renderer = streamMarkedRenderer();
+  else if (chatImagesOn) renderer = linkImageMarkedRenderer();
   let html = marked.parse(protected_, {
     headerIds: false,
     tokenizer: createCjkEmphasisTokenizer(marked),
-    ...(safeRenderer ? { renderer: safeRenderer } : {}),
+    ...(renderer ? { renderer } : {}),
   });
+  // 流式帧里除 image token 外的裸 HTML <img>（可信档允许 raw HTML）同样不出图。
+  if (streamMode && chatImagesOn) html = html.replace(/<img\b[^>]*>/gi, '');
   // Mermaid blocks (mermaid-md batch, 2026-10-23): a ```mermaid fence is a
   // DIAGRAM, not code — swap marked's `<pre><code class="language-mermaid">`
   // for a placeholder div BEFORE the copy-button pass below sees it (so no
@@ -1499,18 +1771,40 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
   // button pass so a card never gets code chrome. Single pipeline ⇒ all five
   // markdown faces (chat bubbles, canvas md viewer, wiki docs, flow cards,
   // report cards) pick it up at once, same as the mermaid pass above.
-  if (humanOn) html = _transformHumanFace(html, allowDiagram === false);
+  if (humanOn) html = _transformHumanFace(html, allowDiagram === false, streamMode);
   // 代码块语法高亮（文档渲染批 2026-11-01）：图表占位与 human 卡都已出局，
   // 此处剩下的围栏才是真正的代码。跑在复制按钮包裹之前（见 _highlightFencedCode
   // 的位置契约）。
   html = _highlightFencedCode(html);
-  // Wrap <pre> blocks with a copy button and close the wrapper in the SAME pass
-  // (修法 2: one whole-string scan instead of two). The alternation keeps the
-  // original per-tag output byte-for-byte: every `<pre…>` gets the wrap opener +
-  // button + the tag itself ($&), every `</pre>` becomes `</pre></div>`.
-  html = html.replace(RE_PRE_TAG, (tag) => {
-    if (tag === '</pre>') return '</pre></div>';
-    return '<div class="code-block-wrap">' + _copyBlockButtonHtml() + tag;
+  // Wrap <pre> blocks with the always-visible code toolbar (对话可视化 P1-A：
+  // 语言标签 + 换行/行号开关 + 复制钮) and close the wrapper in the SAME pass
+  // (one whole-string scan). `<pre>` 的 data-code-* 元数据挂在紧随的 `<code>`
+  // 开标签上（原始 `<pre>` 无 data ⇒ 纯文本标签）；已由内层递归渲染包裹过的
+  // `<code data-code-wrapped="1">` 原样跳过（连同它的 `</pre>`，否则多一个 `</div>`）。
+  let preSkipDepth = 0;
+  html = html.replace(RE_PRE_TAG, (match, preAttrs, codeOpen, codeAttrs) => {
+    if (match === '</pre>') {
+      if (preSkipDepth > 0) { preSkipDepth -= 1; return match; }
+      return '</pre></div>';
+    }
+    const pa = preAttrs || '';
+    const ca = codeAttrs || '';
+    if (/\bdata-code-wrapped="1"/.test(pa) || /\bdata-code-wrapped="1"/.test(ca)) {
+      preSkipDepth += 1;
+      return match;
+    }
+    const langM = /\bdata-code-lang="([^"]*)"/.exec(ca || pa);
+    const lang = langM ? _decodeHumanEntities(langM[1]) : '';
+    const overlong = /\bdata-code-overlong="1"/.test(ca || pa);
+    const isCode = /\bdata-code-kind="code"/.test(ca || pa);
+    const kind = isCode ? 'code' : 'pre';
+    const toolbar = _codeToolbarHtml({ kind, lang, overlong, lines: isCode });
+    const markedCodeOpen = codeOpen
+      ? codeOpen.slice(0, -1) + ' data-code-wrapped="1">'
+      : '';
+    const langAttr = lang ? ' data-code-lang="' + _attrEscape(lang) + '"' : '';
+    return '<div class="code-block-wrap" data-code-kind="' + kind + '"' + langAttr + '>' + toolbar
+      + '<pre' + pa + '>' + markedCodeOpen;
   });
   // Wrap every rendered <table> in .md-table-block > .md-table-wrap so wide tables
   // scroll horizontally inside their own box while the copy button stays anchored
@@ -1527,17 +1821,14 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
     tableDepth += 1;
     return open;
   });
-  // Restore output blocks (output 块语法批 2026-10-31): each pair's body is
-  // rendered by a NESTED internal pass (own math/mermaid/<pre>-wrap handling),
-  // so the restore runs AFTER the outer <pre> copy-button pass — restoring
-  // earlier would double-wrap the inner code blocks. Tags stay invisible
-  // (transparent face); the chat removal/expand semantics live in outputTag.js.
+
+  // Restore legacy `<report>` blocks（2026-12-16 显示层兼容）：块内正文由嵌套一趟
+  // 内部渲染（自带 math/mermaid/<pre> 处理），故在 <pre> 复制按钮包裹之后还原；标签
+  // 不现形（透明面），聊天摘除面在调用点 reportFaceText 完成。
   if (outputBlocks && outputBlocks.length) {
     html = html.replace(RE_OUTPUT_RESTORE, (m, pIdx, idx) => {
       const inner = outputBlocks[parseInt(pIdx ?? idx, 10)] || '';
-      // 信任档随嵌套下传（safe + 硬化渲染器）：output 块的内容同样来自外部
-      // 消息面，不能靠「嵌套一层」逃出白名单。
-      return '<div class="nf-output">' + _renderMarkdownInternal(inner, [], true, undefined, [], safe, safeRenderer) + '</div>';
+      return '<div class="nf-output">' + _renderMarkdownInternal(inner, [], true, [], safe, safeRenderer, true, false, null) + '</div>';
     });
   }
   // Restore math blocks as KaTeX
@@ -2634,11 +2925,11 @@ export function attachToolClick(card, bareProcess = false, bgFoldProcess = false
       // 折叠状态机：全文只在展开瞬间进 DOM，收起即卸（往返无泄漏）。
       const opening = !body.classList.contains('open');
       if (opening) {
-        body.innerHTML = '';
+        setHtmlTree(body, '');
         buildFull(body);          // 装配式（图片引用件带 listener，不能串化）
         body.classList.add('open');
       } else {
-        body.innerHTML = '';
+        setHtmlTree(body, '');
         body.classList.remove('open');
       }
       // aria-expanded 与 title 跟着状态走（摘要行常驻可见，不随展开消失）
@@ -2682,9 +2973,17 @@ export function scrollBottomDistance(el) {
   return el.scrollHeight - el.scrollTop - el.clientHeight;
 }
 
-/** The single near-bottom judgement (within NEAR_BOTTOM_PX of the bottom). */
-export function isNearBottom(el) {
-  return scrollBottomDistance(el) < NEAR_BOTTOM_PX;
+/**
+ * The single near-bottom judgement (within NEAR_BOTTOM_PX of the bottom).
+ * `bottomInset`（可选，默认 0）＝ 内容区底垫与悬浮底栏实测预留之差（呼吸缝）：
+ * 悬浮底栏盖住视口下沿时，判据的「底边」是让位后的底边（底栏上缘），内容末端
+ * 超出该边界的距离 = `scrollBottomDistance − bottomInset`（#5167 复核：新消息
+ * 到达时的贴底判定按让位后的底边算，而不是按视口底边）。
+ */
+export function isNearBottom(el, bottomInset = 0) {
+  if (!el) return false;
+  const inset = Number.isFinite(bottomInset) ? Math.max(0, bottomInset) : 0;
+  return scrollBottomDistance(el) - inset < NEAR_BOTTOM_PX;
 }
 
 /**
@@ -2717,9 +3016,9 @@ export function resumeScrollFollow(view) {
   view.stream.scrollSnapped = true;
 }
 
-export function updateScrollSnapped(view, el) {
+export function updateScrollSnapped(view, el, bottomInset = 0) {
   if (!view || !view.stream || !el) return;
-  const atBottom = isNearBottom(el);
+  const atBottom = isNearBottom(el, bottomInset);
   view.stream.scrollSnapped = view.stream.userPausedFollow ? false : atBottom;
   syncScrollPill(view, el === view.dom?.chat ? atBottom : undefined);
 }
@@ -2729,11 +3028,14 @@ export function updateScrollSnapped(view, el) {
  * follow intent (the latch, captured before the DOM grew) OR live geometry.
  * Yields immediately to explicit user scroll-up (`userPausedFollow`) even while
  * still inside NEAR_BOTTOM_PX.
+ * `opts.bottomInset`（可选）＝ 让位后的底边净空（见 isNearBottom）——悬浮底栏
+ * 场景下几何腿按底栏上缘判，不按视口底边判。
  */
-export function shouldFollowBottom(view, el) {
+export function shouldFollowBottom(view, el, opts) {
   if (!view || !view.stream || !el) return false;
   if (view.stream.userPausedFollow === true) return false;
-  return view.stream.scrollSnapped === true || isNearBottom(el);
+  const inset = opts && Number.isFinite(opts.bottomInset) ? Math.max(0, opts.bottomInset) : 0;
+  return view.stream.scrollSnapped === true || isNearBottom(el, inset);
 }
 
 /**
@@ -2814,7 +3116,10 @@ function viewChat(view) {
 function pillRecord(view) {
   let rec = _pillRecords.get(view);
   if (!rec) {
-    rec = { el: null, pill: null, count: 0, unreadRows: new Set(), recentRows: new Set(), unreadTrack: { seenAbove: false }, persistOnOpen: false, atBottom: true, obs: null, userScrolled: false, pruneAt: 0 };
+    // 真未读批（2026-12-12 作者三项裁定）：turnOpen/pendingTurnRows = 回合单元暂存腿（G2）；
+    // suppressReturn = 程序化跳转后抑制「回到底部」档的闩（G1）；seenTops = 长消息行顶
+    // 「进过可视区」的证据（G5，与 unreadJump.createUnreadCursor 同一判据）。
+    rec = { el: null, pill: null, count: 0, unreadRows: new Set(), recentRows: new Set(), unreadTrack: { seenAbove: false }, persistOnOpen: false, atBottom: true, obs: null, userScrolled: false, pruneAt: 0, turnOpen: false, pendingTurnRows: new Set(), suppressReturn: false, seenTops: new WeakSet() };
     _pillRecords.set(view, rec);
   }
   // Mirror onto the view's own stream state (per-view, as specified).
@@ -2877,14 +3182,6 @@ function ensureScrollPill(view) {
   return rec.pill;
 }
 
-/** Park the pill just above whatever sits at the bottom of the view.
- *  单实现批：落位公式只在组件里（`scrollPill.park`，视口矩形反算，手机层收编窗
- *  与桌面窗同一式）——本文件不再保留第二份 offset 算术。 */
-function positionScrollPill(view, el) {
-  const rec = pillRecord(view);
-  if (rec.pill) rec.pill.refresh();
-}
-
 /** Re-park a visible pill (called by main.js's #input-area ResizeObserver so a
  *  growing multi-line input can never be covered by the pill). */
 export function refreshScrollPill(view) {
@@ -2943,6 +3240,41 @@ export function countsAsRealMessage(row) {
   return true;
 }
 
+// ── 角标同源（G6，2026-12-12 作者裁定之①）：胶囊与角标读**同一份**未读行集 ─────────
+// 角标（`js/botUnread.js` 的 sessionUnreadCounts / 活动栏「N 条未读消息」）过去按
+// 「回合 +1」独立计数，胶囊按行计数 ⇒ 多行回合两边必然对不上（开窗时拿回合数当行数
+// 取尾部 n 条 = 作者病历「读过的还标未读」的错位源）。本报告腿让**主窗这一侧**的
+// 唯一事实（rec.unreadRows.size）成为角标的事实源：读一条减一、点一次清空、开窗
+// 种入多少就是多少 —— 两边不可能再分叉。主窗未在场时的回合计数见 main.js
+// `turnRealRowCount`（同样的「行」口径，绝不再按回合 +1）。
+let _mainUnreadReporter = null;
+let _reportingUnread = false;
+
+/** main.js 注册角标写入口（幂等）。 */
+export function setMainUnreadReporter(fn) {
+  _mainUnreadReporter = typeof fn === 'function' ? fn : null;
+}
+
+function reportMainUnread(view, rec) {
+  if (!_mainUnreadReporter || _reportingUnread || !rec) return;
+  const n = Math.max(0, rec.count | 0);
+  if (rec.lastReported === n) return;
+  rec.lastReported = n;
+  _reportingUnread = true;
+  try { _mainUnreadReporter(n, view); } catch { /* 角标写失败不得影响未读判据 */ }
+  finally { _reportingUnread = false; }
+}
+
+/** 该行此刻是否完整落在有效可视区内（G4「到达即完整在屏内 ⇒ 直接已读」的唯一判据）。 */
+function isRowFullyVisible(chat, row) {
+  if (!chat || !row || !row.isConnected) return false;
+  const vis = getEffectiveVisibleRect(chat);
+  if (!vis || vis.height <= 0) return false;
+  const b = row.getBoundingClientRect();
+  if (b.width === 0 && b.height === 0) return false;
+  return b.top >= vis.top - 2 && b.bottom <= vis.bottom + 2;
+}
+
 /** Recompute pill visibility + count from live geometry for one view.
  *
  *  `atBottom`, when passed, is a judgement already made this frame against the
@@ -2973,7 +3305,10 @@ export function syncScrollPill(view, atBottom) {
   const displayCount = (liveUnread.length > 0 && !areRowsCompletelyVisible(chat, liveUnread))
     ? liveUnread.length
     : 0;
-  pill.sync({ count: displayCount, atBottom, persistAtBottom: rec.persistOnOpen });
+  // G1：程序化跳转后闩住「回到底部」档 —— 胶囊只能由**用户之后真实滚动**重新拿起
+  // 320px 规则（跳转自身的滚动不是用户意图）。
+  pill.sync({ count: displayCount, atBottom, persistAtBottom: rec.persistOnOpen, allowReturn: !rec.suppressReturn });
+  reportMainUnread(view, rec);
 }
 
 /** Pill click 腿已上抬组件（`scrollPill.js` 的 `scrollToBottom`：平滑贴底 +
@@ -2993,50 +3328,91 @@ function jumpToFirstUnreadRow(view) {
   if (!jumpToRow(chat, row)) return false;
   flashArrival(row);
   // 点一次直达最早未读顶部即完成：立即清空未读行集并同步胶囊，绝不逐条往下步进。
+  // G1/G3：清空后**不得原地变脸**为「回到底部」（suppressReturn 闩到用户下一次真实
+  // 滚动），也不得被增量补齐/重放把点击前已存在的行重新计入 —— recentRows 是补齐腿
+  // 的唯一入口，清掉它就等于给点击前那一批划了道线。
   rec.unreadRows.clear();
   if (rec.recentRows) rec.recentRows.clear();
+  rec.seenTops = new WeakSet();
   rec.count = 0;
   rec.unreadTrack.seenAbove = false;
   rec.persistOnOpen = false;
   rec.userScrolled = false;
+  rec.suppressReturn = true;
   rec.pruneAt = chat.scrollTop;
   syncScrollPill(view);
   return true;
 }
 
-/** 消费腿：用户已经看到（或全部完整落在有效可视区内）⇒ 清空并收起跳转胶囊。 */
+/** 消费腿（真未读批 2026-12-12 作者裁定之②）：**逐条**已读、不可逆。
+ *
+ *  判据 = 该行完整进过有效可视区；高于可视区的长消息 = 行顶进过可视区且随后被滚过。
+ *  旧实现是「全有全无」（全部未读同时完整可见或到达最早顶部才整体清空）—— 中间读过
+ *  的不减、滚快时把没看的算成读过，正是作者病历「我读过的它还是标未读」／「一滚就全清」。
+ *  @returns {number} 本次消费条数 */
 function pruneMainUnread(view, chat) {
   const rec = pillRecord(view);
   if (!chat || !rec.unreadRows || !rec.unreadRows.size) return 0;
-  /** @type {HTMLElement|null} */
-  let first = null;
-  const liveList = [];
-  for (const r of rec.unreadRows) {
-    if (r && r.isConnected) {
-      if (!first) first = r;
-      liveList.push(r);
-    } else {
-      rec.unreadRows.delete(r);
+  const vis = getEffectiveVisibleRect(chat);
+  if (!vis || vis.height <= 0) return 0;
+  let removed = 0;
+  for (const r of [...rec.unreadRows]) {
+    if (!r || !r.isConnected) { rec.unreadRows.delete(r); removed += 1; continue; }
+    const b = r.getBoundingClientRect();
+    if (b.width === 0 && b.height === 0) continue;
+    if (b.top >= vis.top - 2 && b.bottom <= vis.bottom + 2) {   // 完整在屏 ⇒ 这一条已读
+      rec.unreadRows.delete(r); removed += 1; continue;
     }
+    if (b.top < vis.top - 2 && rec.seenTops.has(r)) {           // 长消息：顶缘进过屏后滚过 ⇒ 已读
+      rec.unreadRows.delete(r); removed += 1; continue;
+    }
+    if (b.top >= vis.top - 2 && b.top < vis.bottom - 12) rec.seenTops.add(r);
   }
-  if (!first) {
-    const had = rec.count > 0;
+  if (!removed) return 0;
+  rec.count = rec.unreadRows.size;
+  if (!rec.count) {
     if (rec.recentRows) rec.recentRows.clear();
-    rec.count = 0;
-    rec.unreadTrack.seenAbove = false;
     rec.persistOnOpen = false;
-    return had ? 1 : 0;
-  }
-  if (areRowsCompletelyVisible(chat, liveList) || hasReachedEarliestTop(chat, first, rec.unreadTrack)) {
-    const n = rec.unreadRows.size || rec.count;
-    rec.unreadRows.clear();
-    if (rec.recentRows) rec.recentRows.clear();
-    rec.count = 0;
     rec.unreadTrack.seenAbove = false;
-    rec.persistOnOpen = false;
-    return n || 1;
   }
-  return 0;
+  return removed;
+}
+
+// ── 回合单元（G2，作者裁定之①后半）：主会话以「回合」为提示单元 ─────────────────
+// 回合进行中到达的真实行先进暂存集（不弹、不计）；回合终态一次性判未读并只弹一次。
+// 好友/群/设备会话窗的单元是「单条消息」（messages.js 的 append 腿），不走这里。
+export function beginMainTurn(view) {
+  if (!view) return;
+  const rec = pillRecord(view);
+  rec.turnOpen = true;
+  rec.pendingTurnRows = new Set();
+  // 注意：**不动** suppressReturn —— 跳转后的「回到底部」抑制只由用户真实滚动解除（G1）。
+}
+
+/** 回合终态：把暂存行按真未读判据一次结算（完整在屏 ⇒ 已读；否则计一条）。 */
+export function endMainTurn(view) {
+  const rec = view ? _pillRecords.get(view) : null;
+  if (!rec) return 0;
+  rec.turnOpen = false;
+  const staged = rec.pendingTurnRows ? [...rec.pendingTurnRows] : [];
+  rec.pendingTurnRows = new Set();
+  const chat = viewChat(view);
+  if (!chat || !staged.length) { syncScrollPill(view); return 0; }
+  const vis = getEffectiveVisibleRect(chat);
+  let added = 0;
+  for (const r of staged) {
+    if (!r || !r.isConnected || rec.unreadRows.has(r)) continue;
+    if (!vis || vis.height <= 0) continue;
+    const b = r.getBoundingClientRect();
+    if (b.width === 0 && b.height === 0) continue;
+    if (b.top >= vis.top - 2 && b.bottom <= vis.bottom + 2) { rec.seenTops.add(r); continue; }
+    if (rec.recentRows && rec.recentRows.size < 20) rec.recentRows.add(r);
+    rec.unreadRows.add(r);
+    added += 1;
+  }
+  rec.count = rec.unreadRows.size;
+  syncScrollPill(view);
+  return added;
 }
 
 let _pendingMainUnread = null;
@@ -3063,7 +3439,11 @@ export function seedMainUnreadOnOpen(view, sessionId) {
   const rec = pillRecord(view);
   rec.unreadRows.clear();
   if (rec.recentRows) rec.recentRows.clear();
+  rec.seenTops = new WeakSet();
   rec.unreadTrack.seenAbove = false;
+  rec.turnOpen = false;
+  rec.pendingTurnRows = new Set();
+  rec.suppressReturn = false;
   if (areRowsCompletelyVisible(chat, pick)) return 0;
   for (const r of pick) rec.unreadRows.add(r);
   rec.count = rec.unreadRows.size;
@@ -3097,6 +3477,11 @@ export function initScrollFollow(view, opts = {}) {
   const rec = pillRecord(view);
   if (rec.obs) return;
   _viewChats.set(view, chat);
+  // 让位后的底边净空（可选；函数型每次现读 ⇒ 底栏高度变化后自动跟上）。
+  const followInset = () => {
+    const v = typeof opts.bottomInset === 'function' ? opts.bottomInset() : opts.bottomInset;
+    return Number.isFinite(v) ? Math.max(0, v) : 0;
+  };
   rec.atBottom = isNearBottom(chat);
   if (!rec.recentRows) rec.recentRows = new Set();
   const recentRows = rec.recentRows;
@@ -3107,10 +3492,15 @@ export function initScrollFollow(view, opts = {}) {
     if (!vis) return;
     for (const r of recentRows) {
       if (!r || !r.isConnected) { recentRows.delete(r); continue; }
+      // 回合单元（G2）：回合进行中流式行只入暂存集 —— 这条腿（子节点/字符变更触发的
+      // 补算）也必须同一口径，否则流式正文每来一帧就把本回合行提前算成未读。
+      if (rec.turnOpen) { rec.pendingTurnRows.add(r); continue; }
+      if (rec.unreadRows.has(r)) continue;
       const b = r.getBoundingClientRect();
-      if (b.bottom > vis.bottom + 2 && !rec.unreadRows.has(r)) {
-        rec.unreadRows.add(r);
-      }
+      if (b.width === 0 && b.height === 0) continue;
+      // 真未读（G4）：完整在屏 ⇒ 读过，不进未读集。
+      if (b.top >= vis.top - 2 && b.bottom <= vis.bottom + 2) continue;
+      rec.unreadRows.add(r);
     }
   };
   const scheduleSubSync = () => {
@@ -3158,9 +3548,15 @@ export function initScrollFollow(view, opts = {}) {
           const oldest = recentRows.values().next().value;
           if (oldest) recentRows.delete(oldest);
         }
-        if (n.isConnected && rec.atBottom === false && !rec.unreadRows.has(n)) {
-          rec.unreadRows.add(n);
-          arrived.push({ role: 'ai' });
+        if (n.isConnected && !rec.unreadRows.has(n)) {
+          // 回合单元（G2）：回合进行中到达的行先进暂存集 —— 期间不弹、不计，
+          // 由 endMainTurn 在回合终态一次性结算并只弹一次。
+          if (rec.turnOpen) { rec.pendingTurnRows.add(n); continue; }
+          // 真未读（G4）：到达即完整在屏内 ⇒ 直接算已读，不进未读集。
+          if (rec.atBottom === false && !isRowFullyVisible(chat, n)) {
+            rec.unreadRows.add(n);
+            arrived.push({ role: 'ai' });
+          }
         }
       }
     }
@@ -3184,8 +3580,12 @@ export function initScrollFollow(view, opts = {}) {
         if (vis) {
           for (const n of candidateRows) {
             if (!n.isConnected || rec.unreadRows.has(n)) continue;
+            // G3：点击（或大幅上滑）已把 recentRows 清空 —— 只有在「点击之后仍然在场」
+            // 的行才有资格补进未读集，点击前那批绝不会被这一帧复活。
+            if (!recentRows.has(n)) continue;
+            if (rec.turnOpen) { rec.pendingTurnRows.add(n); continue; }
             const r = n.getBoundingClientRect();
-            if (r.bottom > vis.bottom + 2) rec.unreadRows.add(n);
+            if (!(r.top >= vis.top - 2 && r.bottom <= vis.bottom + 2)) rec.unreadRows.add(n);
           }
         }
       }
@@ -3223,6 +3623,7 @@ export function initScrollFollow(view, opts = {}) {
   let lastUserDownAt = 0;
   chat.addEventListener('wheel', (e) => {
     rec.userScrolled = true;
+    rec.suppressReturn = false;   // G1：用户真实滚动 ⇒ 解除跳转后的「回到底部」抑制闩
     if (e.deltaY < 0) {
       pauseScrollFollow(view);
       syncScrollPill(view);
@@ -3236,10 +3637,12 @@ export function initScrollFollow(view, opts = {}) {
   }, { passive: true });
   chat.addEventListener('touchstart', (e) => {
     rec.userScrolled = true;
+    rec.suppressReturn = false;   // G1：用户真实滚动 ⇒ 解除跳转后的「回到底部」抑制闩
     lastTouchY = e.touches && e.touches.length ? e.touches[0].clientY : null;
   }, { passive: true });
   chat.addEventListener('touchmove', (e) => {
     rec.userScrolled = true;
+    rec.suppressReturn = false;   // G1：用户真实滚动 ⇒ 解除跳转后的「回到底部」抑制闩
     const y = e.touches && e.touches.length ? e.touches[0].clientY : null;
     if (y !== null && lastTouchY !== null) {
       const dy = y - lastTouchY;
@@ -3254,10 +3657,12 @@ export function initScrollFollow(view, opts = {}) {
   }, { passive: true });
   chat.addEventListener('pointerdown', () => {
     rec.userScrolled = true;
+    rec.suppressReturn = false;   // G1：用户真实滚动 ⇒ 解除跳转后的「回到底部」抑制闩
     lastUserDownAt = Date.now();
   }, { passive: true });
   chat.addEventListener('keydown', (e) => {
     rec.userScrolled = true;
+    rec.suppressReturn = false;   // G1：用户真实滚动 ⇒ 解除跳转后的「回到底部」抑制闩
     if (e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === 'Home' || (e.key === ' ' && e.shiftKey)) {
       pauseScrollFollow(view);
       syncScrollPill(view);
@@ -3281,7 +3686,8 @@ export function initScrollFollow(view, opts = {}) {
       resumeScrollFollow(view);
     }
     lastScrollTop = curTop;
-    updateScrollSnapped(view, chat);
+    updateScrollSnapped(view, chat, followInset());
+    if (rec.suppressReturn && dist <= 4) rec.suppressReturn = false;
     // 消费腿（读几何在 pruneMainUnread 内是一整批纯读；按滚动增量节流）。
     if (rec.userScrolled && !isNearBottom(chat)
       && Math.abs(chat.scrollTop - rec.pruneAt) >= PRUNE_STEP_PX) {
@@ -3549,15 +3955,17 @@ export function extractTableClipboardData(table) {
 }
 
 window.copyCode = function(btn) {
-  const wrap = btn.closest('.code-block-wrap');
+  const wrap = /** @type {HTMLElement | null} */ (btn.closest('.code-block-wrap'));
   const pre = wrap && wrap.querySelector('pre');
-  const code = pre ? pre.textContent : '';
+  // diff 卡片没有 <pre>：精确源码放在 data-code-copy（含原始换行）；普通代码块仍取
+  // pre.textContent（行号/行包裹都是 CSS/伪元素，不进 textContent）。
+  const code = (wrap && wrap.dataset && wrap.dataset.codeCopy) || (pre ? pre.textContent : '');
   if (!code) return;
   copyToClipboard(code).then((ok) => {
     if (!ok) {
       console.error('[chat] Code copy failed: clipboard API 与 execCommand 回退均未成功');
       markCopyFailed(btn); // R4：失败可见兜底（与 createMsgCopyButton 同源；🔴 不用 toast）
-      _selectElementContents(pre);
+      _selectElementContents(pre || wrap);
       return;
     }
     _flashBlockCopySuccess(btn);
@@ -3613,7 +4021,21 @@ window.copyTable = function(btn) {
 // 切冒泡拦截；closest 闸仅认 .code-block-wrap 与 .md-table-block 内的 .code-copy-btn，
 // 行为面零扩散。（bgTaskOutputPopup 等自带直连监听的面不受影响，多点一次为幂等重写。）
 document.addEventListener('click', (event) => {
-  const button = event.target instanceof Element && event.target.closest('.code-copy-btn');
+  const target = event.target instanceof Element ? event.target : null;
+  // 对话可视化 P1-A：代码工具条开关（换行 / 行号）——纯类名切换，不重建 DOM
+  // （流式冻结块与逐帧渲染下的节点引用都保持稳定）。捕获相，先于面板冒泡拦截。
+  const tool = target && target.closest('[data-code-tool]');
+  if (tool instanceof HTMLElement) {
+    const wrap = tool.closest('.code-block-wrap');
+    if (!wrap) return;
+    const which = tool.dataset.codeTool;
+    const cls = which === 'wrap' ? 'nf-code-wrap' : which === 'linenos' ? 'nf-code-linenos' : '';
+    if (!cls) return;
+    const on = wrap.classList.toggle(cls);
+    tool.setAttribute('aria-pressed', on ? 'true' : 'false');
+    return;
+  }
+  const button = target && target.closest('.code-copy-btn');
   if (!(button instanceof HTMLElement)) return;
   const host = button.closest('.code-block-wrap, .md-table-block');
   if (!host) return;
@@ -3649,7 +4071,7 @@ export function markCopyFailed(btn) {
   live.setAttribute('role', 'status');
   live.setAttribute('aria-live', 'polite');
   // ui-status-redesign（盘点 #43 / S6）：词前 circle-x 红图标 + 中性词。
-  live.innerHTML = statusIcon('circle-x', 10, 'st-err') + t('chat.copyFailed');
+  setHtmlTree(live, statusIcon('circle-x', 10, 'st-err') + t('chat.copyFailed'));
   host.appendChild(live);
   setTimeout(() => {
     live.remove();
@@ -3662,24 +4084,24 @@ export function createMsgCopyButton(text) {
   const btn = document.createElement('button');
   btn.className = 'msg-copy';
   btn.title = t('chat.copy');
-  btn.innerHTML = COPY_SVG;
+  setHtmlTree(btn, COPY_SVG);
   btn.onclick = async (e) => {
     e.stopPropagation();
     // Clear any previously active copy button so only one shows checkmark
     if (_activeCopyBtn && _activeCopyBtn !== btn) {
-      _activeCopyBtn.innerHTML = COPY_SVG;
+      setHtmlTree(_activeCopyBtn, COPY_SVG);
       _activeCopyBtn.classList.remove('copied');
     }
     clearTimeout(_activeCopyTimeout);
     try {
-      const row = btn.closest('#chat > .row.ai');
-      const filtered = row && document.documentElement.classList.contains('nf-hide-main-non-report');
-      await navigator.clipboard.writeText(filtered ? (extractOutputInner(text) || '').trim() : text);
-      btn.innerHTML = CHECK_SVG;
+      // 显示层兼容（2026-12-16）：旧消息的 `<report>` 块复制块内正文（与显示一致）；
+      // 无 report 块的文本原样复制。
+      await navigator.clipboard.writeText(reportFaceText(text));
+      setHtmlTree(btn, CHECK_SVG);
       btn.classList.add('copied');
       _activeCopyBtn = btn;
       _activeCopyTimeout = setTimeout(() => {
-        btn.innerHTML = COPY_SVG;
+        setHtmlTree(btn, COPY_SVG);
         btn.classList.remove('copied');
         _activeCopyBtn = null;
         _activeCopyTimeout = null;
@@ -3833,7 +4255,7 @@ if (typeof window !== 'undefined') {
     const warmMd = () => {
       try {
         if (typeof marked !== 'undefined') {
-          renderMarkdownWithMath('### 预热 ok\n\n- 要点 **b** `c`\n\n```js\nfunction f(x) { return x; }\n```', true, { report: false });
+          renderMarkdownWithMath('### 预热 ok\n\n- 要点 **b** `c`\n\n```js\nfunction f(x) { return x; }\n```', true);
         } else if (++warmTries < 100) {
           scheduleWarm(warmMd, 50);
         }

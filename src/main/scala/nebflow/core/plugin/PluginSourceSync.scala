@@ -44,7 +44,7 @@ import scala.util.control.NonFatal
  */
 object PluginSourceSync:
 
-  private val logger = NebflowLogger.forName("nebflow.plugin.sync")
+  private val logger = NebflowLogger.forName("stand.plugin.sync")
 
   // ── 稳定错误码（🔴 禁改名——REST/CLI/测试逐字断言）──────────────
 

@@ -1,20 +1,11 @@
-// nodeData.js — Project / Node / Flow Map 数据与契约常量的单一来源。
+// nodeData.js — Project 数据与契约常量的单一来源（通用项目 API）。
 //
 // 契约：project-node-contract 设计件（内部留档）（Backend #28 0b）。
-// 所有 REST 端点与 WS 事件路径集中在本文件，前端据此对接后端。
+// 所有 REST 端点路径集中在本文件，前端据此对接后端。
 //
 //   GET /api/projects → {projects:[{name,workspace,agentFile,description,createdAt}]}
-//   GET /api/projects/<name>/flow-map → NodeList 载荷 {nodes[],worktrees[],chains?[],meta}
-//     （链级抽象 P0：chains = 顶层旁挂条件键 [{id,title,entries,ends,memberIds}]，
-//     title 后端三级推导下发；节点 payload 条件键 chainId——可能缺失，缺失 = 孤立
-//     节点。旧后端无这两键，前端零派生优雅降级）
-//     未挂载 → 404 {error}
-//   GET /api/projects/<name>/flow-map/archive → Flow Archive 分批 {batches[],ttlMs,count}
-//     （裁定④「TTL 分开」批：归档面板后端数据源；显示窗 24h）未挂载 → 404 {error}
 //   GET /api/projects/<name>/agent.md → {content}（项目不存在/无 AGENTS.md → 404；旧 .nebflow/Agent.md 兼容回落）
 //   PUT /api/projects/<name>/agent.md → body {content} → {saved:true}（写回工作区根 AGENTS.md）
-// WS 事件广播帧 {type,project,nodeId,node}：
-//   nodeCreated / nodeUpdated / nodeCompleted / nodeRemoved
 
 import { authHeaders } from './flowHelpers.js';
 import { noteAuthRejected } from './sessionGate.js';
@@ -23,23 +14,6 @@ import { noteAuthRejected } from './sessionGate.js';
 export const API = {
   // 项目列表（契约 §1）：GET /api/projects → {projects:[...]}
   projects: '/api/projects',
-  // 某项目 Flow Map 快照（契约 §3 NodeList 载荷）：GET /api/projects/<name>/flow-map；未挂载 404
-  flowMap: (name) => `/api/projects/${encodeURIComponent(name)}/flow-map`,
-  // 节点结果全文（20260904 归档详情窗「全文完整显示」；20260905 载荷收敛后为
-  // 结果全文的两条按需通道之一——另一条 = NodeList(detail=<nodeId>) 工具参数；
-  // 快照/事件载荷只带 hasResult 标记（元数据 only），全文仅此端点按需提供；
-  // 未挂载/无节点 404
-  nodeResult: (name, nodeId) => `/api/projects/${encodeURIComponent(name)}/flow-map/nodes/${encodeURIComponent(nodeId)}/result`,
-  // Per-node changed-file diff report (file-diff feature): GET →
-  // {nodeId,generatedAt,root,files:[...]}. The engine computes and persists it
-  // at node completion (<workspace>/.nebflow/file-changes/<nodeId>.json); this
-  // endpoint is a pure disk read. Not mounted / no report (legacy nodes, zero
-  // changes) → 404 (the frontend silently skips the diff section).
-  nodeFileChanges: (name, nodeId) => `/api/projects/${encodeURIComponent(name)}/flow-map/nodes/${encodeURIComponent(nodeId)}/file-changes`,
-  // Flow Archive 分批内容（裁定④「TTL 分开」批 2026-09-07）：归档面板数据源——
-  // GET → {batches:[{id,archivedAt,completedAt,members:[NodePayload 元数据]}],ttlMs,count}；
-  // 服务端按显示窗（24h）过滤聚合；未挂载 404
-  flowMapArchive: (name) => `/api/projects/${encodeURIComponent(name)}/flow-map/archive`,
   // Git 可视化只读数据面（gitviz-mvp 批 2026-11-19；设计稿 §七 数据来源表
   // 「端点声明 = nodeData.js API 对象」/「后端挂载点 = ProjectsRoutes.scala:25」）。
   // GET → {state:'ok', root, head, lanes, refs[], commits[], edges[], heatmap, digest}；
@@ -60,19 +34,16 @@ export const API = {
   },
   projectChangeAction: (name, changeId, action) =>
     `/api/projects/${encodeURIComponent(name)}/changes/${encodeURIComponent(changeId)}/${action}`,
-  projectCleanupPlan: (name) =>
-    `/api/projects/${encodeURIComponent(name)}/cleanup-plan`,
+  // 交付配置面板（#4801 批 2026-12-14）：GET → {config:{version,mode,developmentLine,
+  //   integrationLine,protectedTargets,gateTier,acceptCheck,mergeOnComplete},
+  //   numbers:{branches,worktrees,readAt}}（Git 实读数字快照）；
+  // PUT body {expectedVersion, mode?, developmentLine?, integrationLine?, acceptCheck?}
+  //   → 200 {saved:true,config}（版本+1 落盘）/ 400 {error} 缺 expectedVersion /
+  //   409 {error:人话}（CAS 过期或 A→B 校验拒绝——目标线/基线/门禁齐备才放行）
+  deliveryConfig: (name) => `/api/projects/${encodeURIComponent(name)}/delivery-config`,
   // 项目 AGENTS.md（契约 §1）：GET 读 → {content} / PUT 存 → body {content} → {saved:true}；
   // URL 不变，磁盘读写工作区根 AGENTS.md（旧 .nebflow/Agent.md 由后端回落兼容）
   agentFile: (name) => `/api/projects/${encodeURIComponent(name)}/agent.md`,
-  // 链控三端点（chainview 批 2026-10-01 · 引擎面契约，见 ProjectsRoutes 的
-  // `chainControlRoute`）：POST /api/projects/<name>/chains/<chainId>/{pause|resume|cancel}
-  //   · 需 auth；路径相对 Router("/api") 挂载
-  //   · 成功 200 → {chainId,title,status,memberIds,pausedAt,cancelledAt}
-  //   · 失败 404 → {error:"<码>: <可行动说明>"}（CHAIN_NOT_FOUND / CHAIN_SINGLE_MEMBER /
-  //     CHAIN_CANCELLED）；每条成功腿另广播一帧 `chainState`（WS 单点，前端据此刷新）
-  chainControl: (name, chainId, action) =>
-    `/api/projects/${encodeURIComponent(name)}/chains/${encodeURIComponent(chainId)}/${action}`,
   // 项目描述写穿（台账 #920 2026-10-27，#917 工具面的面板侧补全）：
   // POST /api/projects/<name>/description，body {description}（空串 = 清空）
   //   · 成功 200 → {saved:true}（幂等同值腿另带 unchanged:true，零写入不发帧）
@@ -93,33 +64,6 @@ export const API = {
   // {project,chains[],runningNodes[],dispatcherSessions[],delegateSessions[],total}
   // 未挂载 → 404 {error}
   projectInflight: (name) => `/api/projects/${encodeURIComponent(name)}/inflight`,
-};
-
-/** 链控合法动作（与引擎面三条端点一一对应；禁前端自造第四种）。 */
-export const CHAIN_CONTROL_ACTIONS = ['pause', 'resume', 'cancel'];
-
-export const NODE_WS = {
-  created: 'nodeCreated',
-  updated: 'nodeUpdated',
-  completed: 'nodeCompleted',
-  removed: 'nodeRemoved',
-};
-
-// blocked 已退役（no-blocked-semantics 一期：blocked 终态整体退役，引擎零写点——
-// 节点不清 ⇒ AskHost 问信任的 root，不申报停等态）。'blocked' 仅为渲染 legacy 存量行
-// 保留（旧盘面已写入的行按原样式展示；新图不会出现该状态）。
-export const NODE_STATUS = ['pending', 'running', 'completed', 'failed', 'blocked', 'cancelled', 'wiring'];
-
-// 节点状态 → 面板状态色 class（复用 flow-run 的 solar 状态色，见 flowCss.js；
-// blocked 色仅 legacy 存量行命中）
-export const NODE_STATUS_CLS = {
-  pending: 'pending',
-  running: 'running',
-  completed: 'completed',
-  failed: 'failed',
-  blocked: 'blocked',
-  cancelled: 'cancelled',
-  wiring: 'pending',
 };
 
 // ── 数据访问层（真实 REST，契约 §1/§3）───────────────────
@@ -182,145 +126,6 @@ export async function fetchProjectsRaw() {
 export async function fetchProjects() {
   const { projects } = await fetchProjectsRaw();
   return projects;
-}
-
-export const FLOW_MAP_TIMEOUT_MS = Number(globalThis.__nfFlowMapTimeoutMs) > 0
-  ? Number(globalThis.__nfFlowMapTimeoutMs)
-  : 12000;
-
-async function isRegisteredProject(projectName) {
-  const { projects, unmounted } = getCachedProjectsRaw() || await fetchProjectsRaw();
-  return !unmounted.some(p => p.name === projectName) && projects.some(p => p.name === projectName && !p.unmounted && !p.archived && p.mounted !== false);
-}
-
-export async function fetchFlowMap(projectName, timeoutMs = FLOW_MAP_TIMEOUT_MS) {
-  if (!await isRegisteredProject(projectName)) {
-    return { nodes: [], worktrees: [], meta: { project: projectName, updatedAt: Date.now() }, notMounted: true };
-  }
-  const ctrl = typeof AbortController === 'function' && timeoutMs > 0 ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : 0;
-  try {
-    const r = await fetch(API.flowMap(projectName), { headers: authHeaders(), signal: ctrl?.signal });
-    if (r.status === 404) {
-      return { nodes: [], worktrees: [], meta: { project: projectName, updatedAt: Date.now() }, notMounted: true };
-    }
-    if (!r.ok) throw new Error(`flow-map ${r.status}`);
-    return await r.json();
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-/** 节点结果全文取用超时（ms，2026-09-11 fmresult 批）。取值理由：结果端点是网关
- *  本地内存读（单节点 results/<id>.md 水合全文），正常往返为毫秒级（实测 <20ms，
- *  见 fmresult-placeholder 批证据）；12s 留足网关在 agent 回合
- *  高峰/归档大批量下的抖动余量，同时把「占位无限挂起」压缩为有界等待——超过即落
- *  明确错误态（原因 + 可操作提示），用户不再面对无终态的「…」。 */
-export const NODE_RESULT_TIMEOUT_MS = 12000;
-/** 超时标记 message（与 fetch 自身的网络拒绝区分）。 */
-const NODE_RESULT_TIMEOUT_MSG = 'nf-result-timeout';
-
-/**
- * 节点结果三态结果对象（见 fetchNodeResultDetail 文档）。
- * @typedef {{state: 'ok', result: string}
- *   | {state: 'empty'}
- *   | {state: 'http', status: number}
- *   | {state: 'network'}
- *   | {state: 'timeout'}} NodeResultOutcome
- */
-
-/** 节点结果全文。GET /api/projects/<name>/flow-map/nodes/<nodeId>/result（需 auth）→ {id,name,status,result}。
- *  20260905 载荷收敛：NodePayload 快照/事件为元数据 only（无 result 键，hasResult 标记），
- *  详情窗打开时经本调用按需取全文。
- *
- *  2026-09-11 fmresult 批：返回值由「全文 | null」升级为**三态结果对象**——旧形态把
- *  「节点无结果（200 + result:null）」与「端点不可达（404/5xx/网络/超时）」压成同一个
- *  null，详情窗只能一律落空态文案 ⇒ 「错误态与空态混淆」且挂死请求让占位「…」永无终态。
- *  状态语义（消费端 = flowMapArchive 结果区终态判定）：
- *    ok      200 且 result 为非空字符串（全文）
- *    empty   200 但 result 非字符串/空白（节点确实没有结果——不是错误）
- *    http    非 2xx（404 = 节点不在活动区/归档区或项目未挂载；5xx = 服务异常）
- *    network fetch 拒绝或响应不可解析（断网/连接被拒/坏响应）
- *    timeout 超时无响应（AbortController 中止，见 NODE_RESULT_TIMEOUT_MS）
- *  调用方按 state 分流：ok → 换装、empty → 空态、其余 → 明确错误态。
- *  @param {string} projectName @param {string} nodeId @param {number=} timeoutMs
- *  @returns {Promise<NodeResultOutcome>} */
-export async function fetchNodeResultDetail(projectName, nodeId, timeoutMs = NODE_RESULT_TIMEOUT_MS) {
-  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-  /** @type {any} */
-  let timer = 0;
-  try {
-    /** 超时守（2026-09-11 fmresult 批）：结果端点无响应时旧实现让详情窗占位「…」
-     *  无限挂起（用户无任何终态、无重试线索）。本 Promise 到点即 abort 底层请求并
-     *  以固定 message 标记超时（与网络拒绝区分）。 */
-    const timeout = new Promise((_, rej) => {
-      timer = setTimeout(() => {
-        rej(new Error(NODE_RESULT_TIMEOUT_MSG)); // 先落超时判定（abort 触发的 AbortError 会先入微任务队列抢跑）
-        if (ctrl) ctrl.abort();
-      }, timeoutMs);
-    });
-    const res = await /** @type {Response} */ (await Promise.race([
-      fetch(API.nodeResult(projectName, nodeId), ctrl ? { headers: authHeaders(), signal: ctrl.signal } : { headers: authHeaders() }),
-      timeout,
-    ]));
-    if (!res.ok) return { state: 'http', status: res.status };
-    const data = await res.json();
-    const result = typeof data?.result === 'string' ? data.result : '';
-    return result.trim() ? { state: 'ok', result } : { state: 'empty' };
-  } catch (e) {
-    const err = /** @type {any} */ (e);
-    // AbortError 仅由本函数的超时 abort 产生（无其它取消源）⇒ 同样归入 timeout。
-    const isTimeout = !!(err && (err.message === NODE_RESULT_TIMEOUT_MSG || err.name === 'AbortError'));
-    return { state: isTimeout ? 'timeout' : 'network' };
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-/** Flow Archive 分批内容（裁定④「TTL 分开」批）。GET .../flow-map/archive（需 auth）
- *  → batches 数组（显示窗 24h 内，服务端已过滤）。未挂载/异常 → 返回 null（调用方
- *  静默保留既有派生数据，下触发重试）。 */
-export async function fetchFlowMapArchive(projectName) {
-  try {
-    if (!await isRegisteredProject(projectName)) return null;
-    const r = await fetch(API.flowMapArchive(projectName), { headers: authHeaders() });
-    if (!r.ok) return null;
-    const data = await r.json();
-    return Array.isArray(data?.batches) ? data.batches : null;
-  } catch (_) {
-    return null;
-  }
-}
-
-/**
- * 链控三动作（pause / resume / cancel）统一取数点。POST /api/projects/<name>/chains/<chainId>/<action>
- * （需 auth）。返回可判别结果对象——调用方据此分流（成功刷新 / 拒绝提示 / 网络错误），
- * 不抛异常（面板腿不因单次链控失败而中断）。
- *
- * 契约（引擎面 `ProjectsRoutes.chainControlRoute`）：
- *   ok   200 —— data = {chainId,title,status,memberIds,pausedAt,cancelledAt}|{chainId,status,...}
- *   http 非 2xx —— status + data.error（404 携带 CHAIN_NOT_FOUND / CHAIN_SINGLE_MEMBER /
- *        CHAIN_CANCELLED 码前缀与可行动说明）
- *   network fetch 拒绝或响应不可解析
- * @param {string} projectName @param {string} chainId
- * @param {'pause'|'resume'|'cancel'} action
- * @returns {Promise<{state:'ok', data:any}|{state:'http', status:number, data:any}|{state:'network'}>}
- */
-export async function controlChain(projectName, chainId, action) {
-  if (!CHAIN_CONTROL_ACTIONS.includes(action)) return { state: 'network' };
-  try {
-    const r = await fetch(API.chainControl(projectName, chainId, action), {
-      method: 'POST',
-      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-    });
-    let data = null;
-    try { data = await r.json(); } catch (_) { data = null; }
-    if (!r.ok) return { state: 'http', status: r.status, data };
-    invalidateProjectsCache();
-    return { state: 'ok', data };
-  } catch (_) {
-    return { state: 'network' };
-  }
 }
 
 /**
@@ -424,23 +229,6 @@ export async function fetchProjectInflight(projectName) {
   }
 }
 
-/** 从 NodeList 汇总项目简要状态（「当前后台运行 agent 数」+「简要状态」）。 */
-export function summarize(fm) {
-  const nodes = fm?.nodes || [];
-  const running = nodes.filter((n) => n.status === 'running').length;
-  const failed = nodes.filter((n) => n.status === 'failed').length;
-  const pending = nodes.filter((n) => n.status === 'pending').length;
-  const completed = nodes.filter((n) => n.status === 'completed').length;
-  let brief;
-  if (running > 0) brief = `${running} 节点运行中`;
-  else if (failed > 0) brief = `${failed} 节点失败`;
-  else if (pending > 0) brief = `${pending} 节点等待`;
-  else if (nodes.length === 0) brief = '空闲';
-  else brief = `${completed} 节点已完成`;
-  // total：完整节点数（含已归档终态节点）——项目面板据此判断「有节点才可点进 Flow Map」。
-  return { total: nodes.length, running, failed, pending, completed, brief, notMounted: !!fm?.notMounted };
-}
-
 // ── AGENTS.md 读取/保存（契约 §1：GET / PUT /api/projects/<name>/agent.md）──
 
 /** 读取项目 AGENTS.md。GET → {content}；404（项目不存在/无 AGENTS.md）返回缺省文本。 */
@@ -530,14 +318,34 @@ export async function fetchProjectChanges(projectName, target) {
   return data;
 }
 
-/** 拉取托管工作树回收预演计划（只读 dry-run）。
+/** 拉取项目交付配置（面板数据源；Git 实读数字随载荷）。
+ *  branches = 本地分支名列表（GitWorktrees.branchTips；非本机项目为空）；
+ *  currentBranch = 当前 git 分支名（GitWorktrees.currentBranch；未知/非 git 项目为 null）；
+ *  gateCandidates = 门禁候选 [{source,label,command}]（package.json / Makefile /
+ *  scripts/run-checks.mjs / AGENTS.md / README.md；非本机项目为空）。
  *  @param {string} projectName
- *  @returns {Promise<any>} */
-export async function fetchProjectCleanupPlan(projectName) {
-  const r = await fetch(API.projectCleanupPlan(projectName), { headers: authHeaders() });
-  if (r.status === 401 || r.status === 403) noteAuthRejected('cleanup-plan');
+ *  @returns {Promise<{config:any, numbers:any, branches:string[], currentBranch:string|null, gateCandidates:Array<{source:string,label:string,command:string}>}>} */
+export async function fetchDeliveryConfig(projectName) {
+  const r = await fetch(API.deliveryConfig(projectName), { headers: authHeaders() });
+  if (r.status === 401 || r.status === 403) noteAuthRejected('delivery-config');
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || `cleanup-plan ${r.status}`);
+  if (!r.ok) throw new Error(data.error || '加载失败');
+  return data;
+}
+
+/** 保存项目交付配置（expectedVersion CAS 写穿）。409 = 拒绝（Error.message = 服务端人话，无码）。
+ *  @param {string} projectName
+ *  @param {{expectedVersion: number, mode?: string, developmentLine?: string, integrationLine?: string, acceptCheck?: string, protectedTargets?: string[]}} body
+ *  @returns {Promise<{saved: boolean, config: any}>} */
+export async function putDeliveryConfig(projectName, body) {
+  const r = await fetch(API.deliveryConfig(projectName), {
+    method: 'PUT',
+    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+  if (r.status === 401) noteAuthRejected('delivery-config-save');
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(String(data.error || '保存被拒绝'));
   return data;
 }
 

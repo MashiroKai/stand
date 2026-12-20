@@ -5,6 +5,8 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
+import nebflow.core.{BotStore, SessionStore}
+import nebflow.shared.UiMessage
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*
@@ -15,6 +17,32 @@ import org.http4s.dsl.io.*
  * 经 RestApiRoutes.routes 级联挂载,各臂首段路径字面量与其余域互不重叠。
  */
 private[gateway] object SessionRoutes:
+
+  /**
+   * P1-2（2026-12-16 大数据断链批）：REST 历史腿单页响应字节上限。与 WS 历史腿
+   * 默认页预算对齐（512 KiB）；超限时裁掉最旧消息并推进 `offset`（保留最新尾部），
+   * 加性字段 `truncated`/`byteCap` 回显。`latest` 与普通分页均受限；本地直连
+   * `limit=all/0` 批量导出面不受此限（但隧道来源的 `limit=all/0` 被拒，见路由）。
+   */
+  private[gateway] val HistoryResponseByteCap: Int = WsSessionChatHandlers.DefaultHistoryMaxBytes
+
+  private def jsonUtf8Bytes(j: Json): Long =
+    j.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong
+
+  private[gateway] def trimHistoryMessagesToBytes(
+    messages: List[UiMessage],
+    capBytes: Int
+  ): (List[UiMessage], Int) =
+    if messages.isEmpty || capBytes <= 0 then (messages, 0)
+    else
+      val sizes = messages.map(m => jsonUtf8Bytes(m.asJson))
+      var total = sizes.sum
+      var dropCount = 0
+      while dropCount < messages.size - 1 && total > capBytes.toLong do
+        total -= sizes(dropCount)
+        dropCount += 1
+      if dropCount == 0 then (messages, 0)
+      else (messages.drop(dropCount), dropCount)
 
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
@@ -83,6 +111,22 @@ private[gateway] object SessionRoutes:
           }
         }
 
+      // #5140: soft-deleted conversations (archive panel's "Recently deleted" section).
+      case req @ GET -> Root / "sessions" / "deleted" =>
+        withAuth(req) {
+          sessionStore.listDeletedSessions.flatMap { deleted =>
+            sharedResources.overlaySessionList(deleted).flatMap { sessionsJson =>
+              Ok(
+                Json.obj(
+                  "sessions" -> sessionsJson,
+                  "ttlMs" -> nebflow.core.SessionStore.deletedTtlMs.asJson,
+                  "ttlDays" -> nebflow.core.SessionStore.deletedTtlDays.asJson
+                )
+              )
+            }
+          }
+        }
+
       // Session history — **paged** (手机面板卡顿修复批 2026-11-21 · 根因二b).
       //
       // 修前本腿写死 `getUiMessages(sessionId, 0, 0)`（`limit=0` = 不限量）⇒ 客户端
@@ -106,28 +150,70 @@ private[gateway] object SessionRoutes:
           // readers: export, index rebuild). Everything else normalizes through the
           // WS leg's own clamp — one paging vocabulary, not two.
           val unlimited = rawLimit.exists(v => v == "all" || v.trim == "0")
-          val latest = req.params.get("latest").contains("true")
-          val limit =
-            if latest then math.max(1, math.min(rawLimit.flatMap(_.toIntOption).getOrElse(4000), 4000))
-            else if unlimited then 0
-            else WsSessionChatHandlers.clampHistoryLimit(rawLimit.flatMap(_.toIntOption))
-          val offset =
-            if latest then -1 else req.params.get("offset").flatMap(_.toIntOption).filter(_ >= 0).getOrElse(0)
-          sessionStore.getUiMessages(sessionId, offset, limit).flatMap { case (messages, total) =>
-            val start = if latest then math.max(0, total - limit) else math.min(offset, total)
-            val returned = messages.size
-            Ok(
+          val viaTunnel = nebflow.shared.TunnelOriginMark.isMarked(req)
+          // P1-2（2026-12-16）：`limit=all/0` 不得经隧道拉整表（一次 10MB+ 响应打爆
+          // 弱网隧道/浏览器）；本地直连批量读面保持原样。经隧道时显式 400，前端走分页。
+          if unlimited && viaTunnel then
+            BadRequest(
               Json.obj(
-                "messages" -> messages.asJson,
-                "total" -> total.asJson,
-                "sessionId" -> sessionId.asJson,
-                "latestApplied" -> latest.asJson,
-                "offset" -> start.asJson,
-                "limit" -> limit.asJson,
-                "hasMore" -> (start + returned < total).asJson
+                "error" -> "limit_unbounded_rejected".asJson,
+                "message" -> "limit=all / limit=0 is not served across the relay tunnel; paginate with limit<=500".asJson,
+                "maxLimit" -> WsSessionChatHandlers.MaxHistoryPage.asJson
               )
             )
-          }
+          else
+            val latest = req.params.get("latest").contains("true")
+            val limit =
+              if latest then math.max(1, math.min(rawLimit.flatMap(_.toIntOption).getOrElse(500), 500))
+              else if unlimited then 0
+              else WsSessionChatHandlers.clampHistoryLimit(rawLimit.flatMap(_.toIntOption))
+            val offset =
+              if latest then -1 else req.params.get("offset").flatMap(_.toIntOption).filter(_ >= 0).getOrElse(0)
+            // 裁定 ⑥（#5317 B2）：REST 历史口与 WS 共用全局序号（归档段 + 活跃窗口），
+            // `total = archivedCount + windowLen`；旧字段语义/字节裁剪规则不变，新增
+            // 的归档元数据字段为增量（旧客户端忽略即可）。
+            val pageIo: IO[(List[UiMessage], Int, Int, SessionStore.HistoryMeta)] =
+              if latest then
+                sessionStore.getHistoryPageWithMeta(sessionId, limit, None).map { r =>
+                  val meta = SessionStore.HistoryMeta(
+                    r.total,
+                    r.archivedCount,
+                    r.lostBefore,
+                    r.lostBeforeUnknown,
+                    r.windowBaseOrdinal,
+                    r.archiveDegraded
+                  )
+                  (r.messages, r.total, r.offset, meta)
+                }
+              else
+                sessionStore.getHistoryRangeWithMeta(sessionId, offset, limit).map { case (msgs, meta) =>
+                  (msgs, meta.total, math.min(offset, meta.total), meta)
+                }
+            pageIo.flatMap { case (messages, total, start0, meta) =>
+              val (kept, dropped) =
+                if unlimited then (messages, 0) // 本地直连批量导出面：保持不限量
+                else trimHistoryMessagesToBytes(messages, HistoryResponseByteCap)
+              val start = start0 + dropped
+              val returned = kept.size
+              Ok(
+                Json.obj(
+                  "messages" -> kept.asJson,
+                  "total" -> total.asJson,
+                  "sessionId" -> sessionId.asJson,
+                  "latestApplied" -> latest.asJson,
+                  "offset" -> start.asJson,
+                  "limit" -> limit.asJson,
+                  "hasMore" -> (start + returned < total).asJson,
+                  "truncated" -> (dropped > 0).asJson,
+                  "byteCap" -> HistoryResponseByteCap.asJson,
+                  "archivedCount" -> meta.archivedCount.asJson,
+                  "lostBefore" -> meta.lostBefore.fold(Json.Null)(_.asJson),
+                  "lostBeforeUnknown" -> meta.lostBeforeUnknown.asJson,
+                  "windowBaseOrdinal" -> meta.windowBaseOrdinal.asJson,
+                  "archiveDegraded" -> meta.archiveDegraded.asJson
+                )
+              )
+            }
         }
 
       // On-demand fileChanges diff lookup (WS historyPage / injected frames omit
@@ -181,7 +267,7 @@ private[gateway] object SessionRoutes:
             val taskTitle = cur.downField("taskTitle").as[String].getOrElse("")
             val taskDetail = cur.downField("taskDetail").as[String].getOrElse("")
             val contextRefs = cur.downField("contextRefs").as[List[Json]].getOrElse(Nil)
-            nebflow.core.tools.HandoffToBotTool
+            nebflow.core.tools.BotHandoff
               .confirmSelection(
                 sessionId = sessionId,
                 handoffId = handoffId,
@@ -192,7 +278,7 @@ private[gateway] object SessionRoutes:
                 sessionStore = sessionStore
               )
               .flatMap {
-                case nebflow.core.tools.HandoffToBotTool.SelectionOutcome
+                case nebflow.core.tools.BotHandoff.SelectionOutcome
                       .Delivered(hid, botId, botName, deliveredAt, receipt) =>
                   wsHub
                     .broadcast(
@@ -214,7 +300,7 @@ private[gateway] object SessionRoutes:
                         "receipt" -> receipt
                       )
                     )
-                case nebflow.core.tools.HandoffToBotTool.SelectionOutcome
+                case nebflow.core.tools.BotHandoff.SelectionOutcome
                       .AlreadyConsumed(hid, botIdOpt, botNameOpt, atOpt) =>
                   Conflict(
                     Json.obj(
@@ -225,9 +311,9 @@ private[gateway] object SessionRoutes:
                       "deliveredAt" -> atOpt.asJson
                     )
                   )
-                case nebflow.core.tools.HandoffToBotTool.SelectionOutcome.NotFound(msg) =>
+                case nebflow.core.tools.BotHandoff.SelectionOutcome.NotFound(msg) =>
                   NotFound(Json.obj("error" -> msg.asJson))
-                case nebflow.core.tools.HandoffToBotTool.SelectionOutcome.Failed(msg) =>
+                case nebflow.core.tools.BotHandoff.SelectionOutcome.Failed(msg) =>
                   BadRequest(Json.obj("error" -> msg.asJson))
               }
           }
@@ -237,19 +323,49 @@ private[gateway] object SessionRoutes:
       case req @ POST -> Root / "sessions" =>
         withAuth(req) {
           req.as[Json].flatMap { body =>
-            val name = body.hcursor.downField("name").as[String].getOrElse("New Session")
             val agentName = body.hcursor.downField("agentName").as[Option[String]].getOrElse(None)
             val folderId = body.hcursor.downField("folderId").as[Option[String]].getOrElse(None)
             val sessionKind = body.hcursor.downField("sessionKind").as[Option[String]].getOrElse(None)
+            // bound-temp-session standard §2: optional bound object for a temp session.
+            val boundTarget =
+              body.hcursor.downField("boundTarget").as[Option[nebflow.shared.BoundTarget]].toOption.flatten
+            val rawName = body.hcursor.downField("name").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+            // Naming (§3): a bound session without an explicit name gets `<verb> · <name>`.
+            val name = rawName.getOrElse(
+              boundTarget.map(_.displaySessionName).getOrElse("New Session")
+            )
+            // 宠物形象 B1：可选**目标 Bot**。归属仍走 `SessionMeta.botId` 这一条既有
+            // 语义（写腿 = promoteToBotSession），不新造归属；`sessionKind` 原样保留
+            // ⇒ `{"sessionKind":"temp","botId":"x"}` 得到 kind=temp + botId=x。
+            val targetBotId =
+              body.hcursor.downField("botId").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
             // 2026-09-12 权限全局单一权威源（设计 §10 #16 / §13 #13）：**不再把全局档位
             // 写进会话 meta**。新会话的**有效档位** = 全局值，由 resolver（覆盖 ?? 全局）
             // 保证，与盘上键无关 —— 此前把全局值写进 meta 正是"会话各自持有权威档位"的
             // 承载面（索引损坏恢复路径把顶档写回落盘 ⇒ R1/T-2）。
-            sessionStore
-              .createSession(name, agentName = agentName, folderId = folderId, sessionKind = sessionKind)
-              .flatMap { meta =>
-                Ok(meta.asJson)
-              }
+            val createSessionIO = sessionStore.createSession(
+              name,
+              agentName = agentName,
+              folderId = folderId,
+              sessionKind = sessionKind,
+              boundTarget = boundTarget
+            )
+            targetBotId match
+              case None => createSessionIO.flatMap(meta => Ok(meta.asJson))
+              case Some(target) =>
+                BotStore.default.get(target).flatMap {
+                  case None =>
+                    // 不静默建一个无归属会话：目标 Bot 不存在 ⇒ 可读错误。
+                    BadRequest(Json.obj("error" -> s"Bot not found: $target".asJson))
+                  case Some(_) =>
+                    createSessionIO
+                      .flatMap(meta =>
+                        sessionStore
+                          .promoteToBotSession(meta.id, target, sessionKind = sessionKind)
+                          .map(_.getOrElse(meta))
+                      )
+                      .flatMap(meta => Ok(meta.asJson))
+                }
           }
         }
 
@@ -298,6 +414,32 @@ private[gateway] object SessionRoutes:
                     "archivedAt" -> Json.Null
                   )
                 )
+          }
+        }
+
+      // #5140: restore a soft-deleted session back into the normal session list.
+      case req @ POST -> Root / "sessions" / sessionId / "restore" =>
+        withAuth(req) {
+          sessionStore.restoreSession(sessionId).flatMap {
+            case None => NotFound(Json.obj("error" -> s"session not found: $sessionId".asJson))
+            case Some(meta) =>
+              val payload = Json.obj(
+                "type" -> "sessionRestored".asJson,
+                "sessionId" -> sessionId.asJson,
+                "restoredAt" -> System.currentTimeMillis().asJson
+              )
+              wsHub.broadcast(payload).handleError(_ => ()) *>
+                sharedResources.overlaySessionList(List(meta)).flatMap { sessionsJson =>
+                  val sessionJson = sessionsJson.asArray.flatMap(_.headOption).getOrElse(meta.asJson)
+                  Ok(
+                    Json.obj(
+                      "ok" -> true.asJson,
+                      "sessionId" -> sessionId.asJson,
+                      "restored" -> true.asJson,
+                      "session" -> sessionJson
+                    )
+                  )
+                }
           }
         }
 
@@ -350,13 +492,34 @@ private[gateway] object SessionRoutes:
           }
         }
 
-      // Delete session
+      // Delete session (#5140: soft-delete by default, `?permanent=1` purges now)
       case req @ DELETE -> Root / "sessions" / sessionId =>
         withAuth(req) {
           // 2026-09-13（permshield S1）：此处原为"清该会话的内存权限覆盖条目"。覆盖层
           // 删除后档位是应用级的 ⇒ 删除会话**不得**（也无从）改动档位，本清理点移除。
-          sessionStore.deleteSession(sessionId) *>
-            Ok(Json.obj("deleted" -> true.asJson))
+          if req.params.get("permanent").contains("1") then
+            sessionStore.deleteSession(sessionId) *>
+              Ok(Json.obj("deleted" -> true.asJson, "permanent" -> true.asJson))
+          else
+            sessionStore.softDeleteSession(sessionId).flatMap {
+              case None => Ok(Json.obj("deleted" -> true.asJson, "softDeleted" -> false.asJson))
+              case Some(meta) =>
+                val payload = Json.obj(
+                  "type" -> "sessionDeleted".asJson,
+                  "sessionId" -> sessionId.asJson,
+                  "deletedAt" -> meta.deletedAt.asJson,
+                  "ttlMs" -> nebflow.core.SessionStore.deletedTtlMs.asJson
+                )
+                wsHub.broadcast(payload).handleError(_ => ()) *>
+                  Ok(
+                    Json.obj(
+                      "deleted" -> true.asJson,
+                      "softDeleted" -> true.asJson,
+                      "deletedAt" -> meta.deletedAt.asJson,
+                      "ttlMs" -> nebflow.core.SessionStore.deletedTtlMs.asJson
+                    )
+                  )
+            }
         }
 
     }

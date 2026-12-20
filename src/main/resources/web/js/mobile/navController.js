@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // mobile/navController.js — dock 批（作者令 2026-10-29 13:31/13:36/13:38）：
 // 小红书式五栏底 dock ＋「每个节目都是独立界面」的全屏页导航。
 //
@@ -78,17 +79,21 @@ import { ensureSocialPage, syncSocialFaces } from './socialFaces.js';
 import { logEvent, navLayerEvents } from './navEvents.js';
 import { buildMeFace } from './meFace.js';
 import { getDeviceList, switchToDevice } from '../deviceSwitch.js';
+import { DEVICE_KIND, groupDevices } from '../deviceKinds.js';
 import { placeStandPopover, trackPopoverPosition, createStandMenuRow } from '../components/standSelect.js';
 import { pushLayer } from '../focusTrap.js';
 import { t } from '../i18n.js';
 // 弹窗退场批③（2026-10-31）：设置页折叠配置项 → 层级子页（meFace 同款注入式）。
 import { buildSettingsSubFace, syncSettingsSubFaces, initSettingsSub, SETTINGS_SUB } from './settingsSub.js';
+// 录音面板批 2c（2026-12-15）：手机层两页（录音整页列表 / 整页文稿）——面内容由
+// recordingMobile.js 注入（push/pop 注入式，meFace 同款；叶子面零回边）。
+import { buildRecordingListFace, buildRecordingDetailFace, syncRecordingMobileFaces, MOBILE_LIST_PAGE, MOBILE_DETAIL_PAGE } from '../recording/recordingMobile.js';
 // 手机面板顶栏单源批（2026-11-30 作者反馈 IMG_2117）：详情页顶栏 DOM 构造单源
 // = panelHeader.js 工厂（收藏页 overlay 同源消费；本模块不再内联建顶栏，
 // check-panel-header-single-source 闸钉死「构造只许在工厂」）。
-import { buildPanelPageHeader, buildPanelBackButton, buildPanelTitleCapsule } from './panelHeader.js';
+import { buildPanelPageHeader, buildPanelBackButton, buildPanelTitleCapsule, setPanelTitleCapsuleText } from './panelHeader.js';
 import { showLoginModal } from '../activityBar.js';
-import { avatarViewState, noteAvatarFailure, paintAvatarSlot, getNeblinkState, onNeblinkStatus, fetchNeblinkStatus } from '../neblink.js';
+import { avatarViewState, noteAvatarFailure, paintAvatarSlot, getNeblinkState, onNeblinkStatus, fetchNeblinkStatus, platformDisplay } from '../neblink.js';
 import { brand } from '../brand.js';
 import { agentAvatarDataUrl, onAgentAvatarChange } from '../agentProfile.js';
 import { avatarImgNode } from '../avatarRender.js';
@@ -97,7 +102,6 @@ import { avatarImgNode } from '../avatarRender.js';
 // i18n.js / fileIcon.js，对本模块零回边 ⇒ scripts/check-circular.mjs 不新增环）。
 import { quoteEntryIconNode } from '../quoteLogo.js';
 import state, { uiBridge } from '../state.js';
-import { syncFirstUserOnboarding } from '../firstUserOnboarding.js';
 import { clearBotUnread, isBotOrTempSessionId, isBotSessionFocused } from '../botUnread.js';
 import { resolveHorizontalPriorityAxis } from '../gesture/axisLock.js';
 
@@ -118,6 +122,9 @@ function dockDef(id) {
 const HUB_ROWS = [
   // 收藏（2026-11-23 收藏 r2）：不是 push 页——打开独立收藏页 overlay（action = 'favorites'）。
   { page: 'favorites',     icon: 'star',          zh: '收藏',          en: 'Favorites',             action: 'favorites' },
+  // 录音面板批 2c（2026-12-15，设计稿「手机端：工作台里『收藏』下面加一行『录音』」）：
+  // 位置恒在收藏下一行；进去是整页列表（recordingMobile.js），详情 = 整页文稿。
+  { page: 'recordings',    icon: 'audio-lines',   zh: '录音',          en: 'Recordings' },
   { page: 'projects',      icon: 'folder-kanban', zh: '项目',          en: 'Projects' },
   { page: 'plugins',       icon: 'puzzle',        zh: '插件',          en: 'Plugins' },
   { page: 'usage',         icon: 'bar-chart-3',   zh: 'token 用量',    en: 'Usage' },
@@ -156,6 +163,10 @@ export const PAGES = [
   // 随 search.title 同批改「搜索」）；面内部那枚重复的 `.search-modal-header`
   // 标题已由 mobileLayer.css 隐藏（顶部只剩这一个胶囊）。
   { id: 'search',   tabId: null,       icon: 'search',          zh: '搜索',     en: 'Search' },
+  // 录音面板批 2c：工作台「录音」行 → 整页列表；点行 → 整页文稿。两面内容 =
+  // recordingMobile.js（buildRecordingListFace / buildRecordingDetailFace）。
+  { id: 'recordings',       tabId: null, icon: 'audio-lines', zh: '录音',     en: 'Recordings' },
+  { id: 'recording-detail', tabId: null, icon: 'audio-lines', zh: '录音文稿', en: 'Recording transcript' },
   { id: 'reminder', tabId: null,       icon: 'alarm-clock',     zh: '自动任务', en: 'Auto Tasks' },
   // 改版批（2026-10-31 作者令）：待办事项页——入口 = 消息列表顶部行（桌面 =
   // #todo-page 玻璃 overlay；手机 = 本详情页收编同一 DOM，层级下钻左上返回）。
@@ -323,7 +334,7 @@ function buildSection(def) {
     // 详情页 = 仅返回键悬浮带。悬浮钮统一批（作者令 10-31 16:03）的几何
     // 口径（48px g2-fab 基准、左 16 / top 16+safe）由 mobileLayer.css 既有块
     // 承担，本壳只经工厂保证 DOM 结构同源。
-    const workbenchDetails = new Set([...HUB_ROWS.map((row) => row.page), 'reminder', 'background', 'me', 'search', 'profile', ...SETTINGS_SUB.map((item) => item.id)]);
+    const workbenchDetails = new Set([...HUB_ROWS.map((row) => row.page), 'reminder', 'background', 'me', 'search', 'profile', MOBILE_DETAIL_PAGE, ...SETTINGS_SUB.map((item) => item.id)]);
     const head = buildPanelPageHeader({
       label: workbenchDetails.has(def.id) ? tt(def.zh, def.en) : '',
       onBack: () => backOut(),
@@ -349,6 +360,8 @@ function buildSection(def) {
     unsubs.push(buildMeFace(def.id, body, faceApi));
   }
   if (SETTINGS_SUB.some((d) => d.id === def.id)) buildSettingsSubFace(def.id, body);
+  if (def.id === MOBILE_LIST_PAGE) unsubs.push(buildRecordingListFace(body, { push: pushPage, pop: popPage }));
+  if (def.id === MOBILE_DETAIL_PAGE) unsubs.push(buildRecordingDetailFace(body, { push: pushPage, pop: popPage }));
   return section;
 }
 
@@ -393,13 +406,53 @@ function toggleMobileDeviceSwitchDropdown(triggerEl) {
     menu.remove();
   };
 
+  const onlineText = (online) => (online === true
+    ? t('profile.deviceOnline')
+    : online === false ? t('profile.deviceOffline') : t('profile.deviceStatusUnknown'));
+
+  const appendClientGroup = (label, devices) => {
+    if (!devices.length) return;
+    const header = document.createElement('div');
+    header.className = 'stand-select-group';
+    header.setAttribute('role', 'presentation');
+    header.textContent = label;
+    list.appendChild(header);
+    for (const dev of devices) {
+      const desc = [platformDisplay(dev.platform).text, dev.version, onlineText(dev.online)].filter(Boolean).join(' · ');
+      const rowEl = createStandMenuRow({
+        value: dev.id,
+        label: dev.name,
+        desc,
+        ariaLabel: `${dev.name} · ${desc}`,
+        disabled: true,
+        extraClass: 'mf-device-switch-item',
+      });
+      rowEl.dataset.deviceId = dev.id;
+      rowEl.dataset.deviceKind = dev.kind;
+      rowEl.dataset.devicePlatform = dev.platform;
+      rowEl.dataset.deviceVersion = dev.version;
+      rowEl.dataset.deviceOnline = onlineText(dev.online);
+      rowEl.dataset.deviceSwitchable = '0';
+      const dot = document.createElement('span');
+      dot.className = `fm-menu-dot ${dev.online === true ? 'is-online' : dev.online === false ? 'is-offline' : 'is-unknown'}`;
+      dot.setAttribute('aria-hidden', 'true');
+      rowEl.prepend(dot);
+      list.appendChild(rowEl);
+    }
+  };
+
   const renderRows = () => {
-    const { current, peers } = getDeviceList();
-    // 裁定②（作者 2026-12-12 16:25 拍板）：只显示 **本机 + 在线对端**；离线与未知
-    // 对端整行不渲染。只剩本机时照常出本机行，零空态文案。
-    const devices = [...(current ? [current] : []), ...peers.filter((p) => p.online === true)];
+    const { current, peers, clients } = getDeviceList();
+    const engineGrouped = groupDevices([...(current ? [current] : []), ...peers]);
+    // 裁定②（作者 2026-12-12 16:25 拍板）：引擎清单只显示 **本机 + 在线对端**；离线与
+    // 未知对端整行不渲染。只剩本机时照常出本机行，零空态文案。
+    const devices = engineGrouped[DEVICE_KIND.ENGINE].filter((d) => d.current || d.online === true);
+    // #5540：桌面/手机客户端分组改读 status.clients 快照（引擎行仍读 peers）。
+    const clientGrouped = groupDevices(clients);
+    const desktopClients = clientGrouped[DEVICE_KIND.DESKTOP];
+    const mobileClients = clientGrouped[DEVICE_KIND.MOBILE];
     list.replaceChildren();
-    if (!devices.length) {
+    if (!devices.length && !desktopClients.length && !mobileClients.length) {
       list.appendChild(createStandMenuRow({ value: '', label: t('profile.deviceNone'), disabled: true }));
       return;
     }
@@ -417,6 +470,7 @@ function toggleMobileDeviceSwitchDropdown(triggerEl) {
         extraClass: 'mf-device-switch-item',
       });
       rowEl.dataset.deviceId = dev.id;
+      rowEl.dataset.deviceKind = DEVICE_KIND.ENGINE;
       rowEl.dataset.deviceCurrent = dev.current ? '1' : '0';
       rowEl.dataset.deviceOnline = 'online';
       rowEl.dataset.deviceSwitchable = switchable ? '1' : '0';
@@ -434,6 +488,8 @@ function toggleMobileDeviceSwitchDropdown(triggerEl) {
       }
       list.appendChild(rowEl);
     }
+    appendClientGroup(t('profile.deviceDesktopGroup'), desktopClients);
+    appendClientGroup(t('profile.deviceMobileGroup'), mobileClients);
   };
 
   const onOutsidePointerDown = (ev) => {
@@ -497,7 +553,7 @@ function buildHubRow(r) {
     row.setAttribute('aria-haspopup', 'listbox');
     row.setAttribute('aria-expanded', 'false');
   }
-  row.innerHTML = `<i data-lucide="${r.icon}"></i><span class="mf-hub-row-label"></span><i data-lucide="chevron-right" class="mf-hub-chev"></i>`;
+  setHtmlTree(row, `<i data-lucide="${r.icon}"></i><span class="mf-hub-row-label"></span><i data-lucide="chevron-right" class="mf-hub-chev"></i>`);
   /** @type {HTMLElement|null} */ (row.querySelector('.mf-hub-row-label')).textContent = tt(r.zh, r.en);
   row.addEventListener('click', (e) => {
     // 打开的面板（桌面 outside-close 监听 document 冒泡）会被本记点击的
@@ -562,7 +618,7 @@ function buildWorkbenchMeEntry() {
   entry.className = 'mf-me-entry';
   entry.setAttribute('data-me-entry', '1'); // QA 断言面：工作台头像入口机械定位
   entry.setAttribute('data-hero', 'account'); // hero 化断言面（本批新增）
-  entry.innerHTML = `
+  setHtmlTree(entry, `
     <span class="mf-me-avatar-frame huge">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="${brand.logoDarkUrl}">
@@ -573,7 +629,7 @@ function buildWorkbenchMeEntry() {
     <span class="mf-me-meta">
       <span class="mf-me-name"></span>
       <span class="mf-me-sub"></span>
-    </span>`;
+    </span>`);
   entry.addEventListener('click', (e) => {
     e.stopPropagation();
     touchLayer();
@@ -816,15 +872,11 @@ async function ensurePanelContent(pageId) {
       const isTemp = document.getElementById('main')?.dataset.sessionKind === 'temp';
       const bgDropdown = document.getElementById('bg-dropdown');
       if (bgDropdown) bgDropdown.classList.toggle('bg-temp-tasks', isTemp);
-      if (document.querySelector('#bg-dropdown.hidden')) clickDesktopBtn('bg-indicator');
-      if (!isTemp) {
-        // dock 批：手机层 bgagent 键属退场桌面簇 —— 载体开时补跑子智能体列表
-        // 渲染（桌面键开面分支同款 fetch + render；幂等，收编列表随节点走）。
-        import('../main/bgAgents.js').then((m) => {
-          m.fetchActiveAgentsOnOpen();
-          m.renderBgAgentDropdown();
-        }).catch(() => { /* 未载即无行 */ });
-      }
+      // 合并面板单一化批（2026-12-12）：桌面后台任务键（#bg-indicator）退役，唯一
+      // 入口 = 后台智能体键（同一 #bg-dropdown 载体；开面臂同时拉智能体与任务快照）。
+      // 开面臂本身已含智能体（fetch + render）与后台任务（getActiveBgTasks）两路快照，
+      // 手机层不再自行补跑渲染（dock 批的补渲腿随之删除 —— 同一开面两套入口是分叉源）。
+      if (document.querySelector('#bg-dropdown.hidden')) clickDesktopBtn('bgagent-indicator');
       break;
     }
     case 'profile':
@@ -996,7 +1048,7 @@ const DECK_SWIPE_Y_PX = 48;      // 纵拖过阈：上滑或下滑关闭当前�
  *  拖不动 + .panning 类泄漏）。逃逸口 = [data-nf-content-gesture] 标记。
  *  判据走 closest 委托：内容面内的子元素（img/文字层）同享仲裁。 */
 const CONTENT_GESTURE_SELECTOR =
-  '.canvas-image-viewport, .wiki-canvas, .fm-viewport, .canvas-md-viewer pre, .canvas-md-viewer pre > code.hljs, [data-nf-content-gesture]';
+  '.canvas-image-viewport, .wiki-canvas, .canvas-md-viewer pre, .canvas-md-viewer pre > code.hljs, [data-nf-content-gesture]';
 
 /** @type {{strip: HTMLElement, toolbar: HTMLElement, host: HTMLElement,
  *          empty: HTMLElement, dots: HTMLElement, star: HTMLButtonElement}|null} */
@@ -1355,7 +1407,7 @@ function syncCanvasPage() {
   if (canvasUI.strip.dataset.sig !== sig) {
     canvasUI.strip.dataset.sig = sig;
     canvasUI.star.remove();
-    canvasUI.strip.innerHTML = '';
+    setHtmlTree(canvasUI.strip, '');
     for (const d of docs.filter((doc) => doc.id === activeId)) {
       const chip = document.createElement('div');
       chip.className = 'mf-strip-chip on is-expanded';
@@ -1509,16 +1561,6 @@ function syncCanvasPage() {
   if (stackOpen) syncDeck();
 }
 
-/** 全名展开的自动收起定时（同一时刻至多一枚活签展开）。@type {number} */
-let labelCollapseTimer = 0;
-function armLabelCollapse(chip) {
-  clearTimeout(labelCollapseTimer);
-  labelCollapseTimer = window.setTimeout(() => {
-    chip.classList.remove('is-expanded');
-    fitRingLabels();     // 收回常态宽度 ⇒ 重按整字收束
-  }, 2600);
-}
-
 // ══ 底部小点指示器（作者令 2026-11-02 07:22 §三）════════════════════
 // 数量规则：n = 1 不显示；n ≥ 2 显示且最多 3 点（DOTS_MAX）。n > 3 时点**不滑动**
 // ——点数恒 3，序号归一映射到 0/1/2 三档，当前位置由「高亮点」表达（申报口径）。
@@ -1548,7 +1590,7 @@ function syncDots() {
   dotsEl.setAttribute('aria-hidden', count === 0 ? 'true' : 'false');
   if (Number(dotsEl.dataset.count) !== count) {
     dotsEl.dataset.count = String(count);
-    dotsEl.innerHTML = '';
+    setHtmlTree(dotsEl, '');
     for (let i = 0; i < count; i++) {
       const dot = document.createElement('span');
       dot.className = 'mf-dot';
@@ -1800,7 +1842,7 @@ function buildDeckView(wrap) {
   x.className = 'mf-stack-x g2-fab';
   x.title = tt('返回标签视图', 'Back to tabs');
   x.setAttribute('aria-label', x.title);
-  x.innerHTML = '<i data-lucide="x"></i>';
+  setHtmlTree(x, '<i data-lucide="x"></i>');
   x.addEventListener('click', () => toggleDeck(false));
   head.append(count, x);
   const stage = document.createElement('div');
@@ -1908,7 +1950,7 @@ function buildDeckCard(doc) {
   top.className = 'mf-deck-top';
   const icon = document.createElement('span');
   icon.className = 'mf-deck-icon';
-  icon.innerHTML = face.icon;
+  setHtmlTree(icon, face.icon);
   const title = document.createElement('span');
   title.className = 'mf-deck-title';
   title.textContent = doc.label;
@@ -1918,7 +1960,7 @@ function buildDeckCard(doc) {
   x.className = 'mf-deck-x';
   x.title = tt('关闭卡片', 'Close card');
   x.setAttribute('aria-label', `${tt('关闭', 'Close')} ${doc.label}`);
-  x.innerHTML = '<i data-lucide="x"></i>';
+  setHtmlTree(x, '<i data-lucide="x"></i>');
   x.addEventListener('pointerdown', (e) => e.stopPropagation());
   x.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1929,7 +1971,7 @@ function buildDeckCard(doc) {
   top.append(icon, title, x);
   const thumb = document.createElement('div');
   thumb.className = 'mf-deck-thumb';
-  thumb.innerHTML = face.thumb;
+  setHtmlTree(thumb, face.thumb);
   card.append(top, thumb);
   /* 点击语义（iOS app switcher 同构）：
      · 邻卡（露出的那一段）= 换入中央（不换视图）；
@@ -2004,12 +2046,12 @@ function layoutDeck() {
 function syncDeck() {
   if (!deckUI || !stackOpen) return;
   const docs = docTabs();
-  deckUI.count.textContent = docs.length ? tt(`${docs.length} 张文档`, `${docs.length} cards`) : '';
+  setPanelTitleCapsuleText(deckUI.count, docs.length ? tt(`${docs.length} 张文档`, `${docs.length} cards`) : '');
   deckUI.count.dataset.n = String(docs.length);
   const sig = docs.map((d) => d.id).join('|');
   if (deckUI.stage.dataset.sig !== sig) {
     deckUI.stage.dataset.sig = sig;
-    deckUI.stage.innerHTML = '';
+    setHtmlTree(deckUI.stage, '');
     deckUI.cards.clear();
     for (const d of docs) {
       const card = buildDeckCard(d);
@@ -2105,7 +2147,7 @@ function buildCanvasPage(body) {
   close.className = 'mf-cv-close g2-fab canvas-button';
   close.title = tt('关闭文档', 'Close document');
   close.setAttribute('aria-label', tt('关闭文档', 'Close document'));
-  close.innerHTML = '<i data-lucide="x"></i>';
+  setHtmlTree(close, '<i data-lucide="x"></i>');
   close.addEventListener('click', () => closeCard());
   const count = document.createElement('span');
   count.className = 'mf-cv-count';
@@ -2122,7 +2164,7 @@ function buildCanvasPage(body) {
   filterBtn.setAttribute('aria-haspopup', 'listbox');
   filterBtn.setAttribute('aria-expanded', 'false');
   filterBtn.setAttribute('aria-pressed', 'false');
-  filterBtn.innerHTML = '<i data-lucide="list-filter"></i><span class="canvas-filter-badge" hidden></span>';
+  setHtmlTree(filterBtn, '<i data-lucide="list-filter"></i><span class="canvas-filter-badge" hidden></span>');
   filterBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     toggleProjectFilterMenu(filterBtn);
@@ -2133,7 +2175,7 @@ function buildCanvasPage(body) {
   stack.className = 'stand-fab-pill-btn mf-cv-stack g2-fab canvas-button';
   stack.title = tt('堆叠卡视图', 'Stacked cards');
   stack.setAttribute('aria-label', tt('堆叠卡视图', 'Stacked cards'));
-  stack.innerHTML = '<i data-lucide="layers"></i>';
+  setHtmlTree(stack, '<i data-lucide="layers"></i>');
   stack.addEventListener('click', () => { logEvent('canvas-stack-toggle'); toggleDeck(); });
   trPill.append(stack, filterBtn);
   // 文档星标（r2 · 作者令「电脑和手机端星标都要」）：手机端桌面胶囊被隐藏（mobileLayer.css），
@@ -2142,7 +2184,7 @@ function buildCanvasPage(body) {
   star.type = 'button';
   // Author-approved r2 mobile favorite star: same g2-fab + canvas-button family as mf-cv-stack.
   star.className = 'mf-cv-star canvas-button';
-  star.innerHTML = '<i data-lucide="star" class="canvas-fav-ic"></i>';
+  setHtmlTree(star, '<i data-lucide="star" class="canvas-fav-ic"></i>');
   const paintStar = () => {
     const tgt = activeFavoriteTarget();
     star.hidden = !tgt;
@@ -2731,6 +2773,7 @@ function renderPages() {
   syncDockBadges();
   syncOverlayFaces();
   syncSettingsSubFaces(stack);
+  syncRecordingMobileFaces(stack);
   syncSocialFaces((id) => stack.includes(id));
   if (top === 'canvas') syncCanvasPage();
 }
@@ -3201,7 +3244,7 @@ function buildDock() {
     label.textContent = tt(def.zh, def.en);
     const icon = document.createElement('span');
     icon.className = 'dock-ic';
-    icon.innerHTML = `<i data-lucide="${def.icon}"></i>`;
+    setHtmlTree(icon, `<i data-lucide="${def.icon}"></i>`);
     btn.append(icon, label, badge);
     btn.addEventListener('click', (e) => {
       // 同 hub 行：桌面面 outside-close 监听 document 冒泡，入口键停冒泡防误关。
@@ -3415,7 +3458,6 @@ export function activateNav() {
   // 激活即收编启动恢复已建成的面板 pane（同步路径；异步路径走 watchCanvasContent）。
   for (const def of PAGES) if (def.tabId) adoptPane(def.id);
   renderPages();
-  syncFirstUserOnboarding();
   // 只读探针（App 壳/深链留缝点）。
   (/** @type {any} */ (window)).__nfMobileNav = {
     get stack() { return navState().stack; },

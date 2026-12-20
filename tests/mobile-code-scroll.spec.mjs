@@ -27,33 +27,36 @@ try {
         const nav=await import('/js/mobile/navController.js'); nav.dockTo('canvas');
         (await import('/js/canvas.js')).setActiveTab(nav.docTabs()[0].id);
       },content);
-      const code=page.locator('.mf-cv-host .canvas-md-viewer pre > code.hljs').first();
-      await code.waitFor(); await settle(page);
+      // #5182 起横向滚动容器 = pre（code 溢出可见，随 pre 滚）；code 上的
+      // touch-action: pan-x pan-y（mobileLayer.css 3062）保留作触链白名单。
+      const pre = page.locator('.mf-cv-host .canvas-md-viewer pre').first();
+      await pre.waitFor(); await settle(page);
+      const codeTa = await page.locator('.mf-cv-host .canvas-md-viewer pre > code.hljs').first().evaluate((el) => getComputedStyle(el).touchAction);
       if (structural) {
-        const state=await code.evaluate(el=>{const css=getComputedStyle(el); el.scrollLeft=el.scrollWidth; return {touchAction:css.touchAction, overflowX:css.overflowX, left:el.scrollLeft, width:el.clientWidth, total:el.scrollWidth};});
-        const ok=state.touchAction==='pan-x pan-y' && state.overflowX==='auto' && state.left+state.width>=state.total-2 && !session.errors.length;
-        console.log(`${ok?'PASS':'FAIL'} WebKit structural ${JSON.stringify(state)} errors=${JSON.stringify(session.errors)}`);
-        if(out) await page.screenshot({path:join(out,'webkit-code-structural.png')});
-        if(!ok) failed++;
+        const state = await pre.evaluate((el) => { const css = getComputedStyle(el); el.scrollLeft = el.scrollWidth; return { touchAction: css.touchAction, codeTouchAction: getComputedStyle(el.querySelector('code.hljs')).touchAction, overflowX: css.overflowX, left: el.scrollLeft, width: el.clientWidth, total: el.scrollWidth }; });
+        const ok = state.codeTouchAction === 'pan-x pan-y' && state.overflowX === 'auto' && state.left + state.width >= state.total - 2 && !session.errors.length;
+        console.log(`${ok ? 'PASS' : 'FAIL'} WebKit structural ${JSON.stringify(state)} errors=${JSON.stringify(session.errors)}`);
+        if (out) await page.screenshot({ path: join(out, 'webkit-code-structural.png') });
+        if (!ok) failed++;
         continue;
       }
-      const box=await code.boundingBox(); const client=await context.newCDPSession(page);
-      const before=await code.evaluate(el=>({left:el.scrollLeft, max:el.scrollWidth-el.clientWidth}));
-      const x0=Math.min(width-35,box.x+box.width-20), x1=Math.max(30,box.x+20), y=box.y+box.height/2;
-      await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:x0,y,id:10}]});
-      for(let i=1;i<=12;i++){await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x0+(x1-x0)*i/12,y,id:10}]}); await page.waitForTimeout(16);}
-      await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]}); await page.waitForTimeout(350);
-      const after=await code.evaluate(el=>el.scrollLeft);
-      for(let attempt=0;attempt<12;attempt++) {
-        const previous=await code.evaluate(el=>el.scrollLeft);
-        await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:x0,y,id:10}]});
-        for(let i=1;i<=12;i++){await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x0+(x1-x0)*i/12,y,id:10}]}); await page.waitForTimeout(16);}
-        await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]}); await page.waitForTimeout(350);
-        if(await code.evaluate(el=>el.scrollLeft)<=previous) break;
+      const box = await pre.boundingBox(); const client = await context.newCDPSession(page);
+      const before = await pre.evaluate((el) => ({ left: el.scrollLeft, max: el.scrollWidth - el.clientWidth }));
+      const x0 = Math.min(width - 35, box.x + box.width - 20), x1 = Math.max(30, box.x + 20), y = box.y + box.height / 2;
+      await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y, id: 10 }] });
+      for (let i = 1; i <= 12; i++) { await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + (x1 - x0) * i / 12, y, id: 10 }] }); await page.waitForTimeout(16); }
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(350);
+      const after = await pre.evaluate((el) => el.scrollLeft);
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const previous = await pre.evaluate((el) => el.scrollLeft);
+        await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y, id: 10 }] });
+        for (let i = 1; i <= 12; i++) { await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + (x1 - x0) * i / 12, y, id: 10 }] }); await page.waitForTimeout(16); }
+        await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(350);
+        if (await pre.evaluate((el) => el.scrollLeft) <= previous) break;
       }
-      const end=await code.evaluate(el=>({left:el.scrollLeft,width:el.clientWidth,total:el.scrollWidth}));
-      const ok=before.max>100 && after-before.left>100 && end.left+end.width>=end.total-2 && !session.errors.length;
-      console.log(`${ok?'PASS':'FAIL'} ${width}x${height} ${theme} scrollLeft=${before.left}->${after} end=${end.left}+${end.width}/${end.total} errors=${JSON.stringify(session.errors)}`);
+      const end = await pre.evaluate((el) => ({ left: el.scrollLeft, width: el.clientWidth, total: el.scrollWidth }));
+      const ok = before.max > 100 && after - before.left > 100 && end.left + end.width >= end.total - 2 && !session.errors.length;
+      console.log(`${ok ? 'PASS' : 'FAIL'} ${width}x${height} ${theme} scrollLeft=${before.left}->${after} end=${end.left}+${end.width}/${end.total} errors=${JSON.stringify(session.errors)}`);
       if (out) await page.screenshot({path:join(out,`after-${width}-${theme}.png`)});
       if(!ok) failed++;
     } finally { await context.close(); }

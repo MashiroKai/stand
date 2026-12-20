@@ -21,6 +21,8 @@
 // 搜索，与此无关）。
 
 import { t } from './i18n.js';
+// 消息身份（批1）：扫描腿也要带 mid/full，与索引腿同形（点击腿只有一条）。
+import { midOfCarrier } from './messageIdentity.js';
 import * as api from './friendsApi.js';
 import { authHeaders } from './flowHelpers.js';
 import { botEnabled } from './featureFlags.js';
@@ -31,6 +33,9 @@ import {
 import { groupTitleOf } from './friendGroups.js';
 import { logEvent } from './mobile/navEvents.js';
 import { descMatches, convDescribeFields } from './descSearch.js';
+import {
+  createSearchForm, hardenSearchInput, installSearchAutofillGuard, setSearchValue,
+} from './searchFieldGuard.js';
 
 const PAGE_SIZE = 50;
 const CHUNK_PAGES = 20;
@@ -243,16 +248,47 @@ export function buildBotMsgResultRow(bot, match, q, log = logEvent) {
     try {
       openBotSession(bot);
       const { revealSessionMessage } = await import('./chatSearch.js');
-      revealSessionMessage({
+      const outcome = await revealSessionMessage({
         sessionId: sid,
         text: match.rawText || match.body,
         ts: Number(match.timestamp) || 0,
+        role: match.type === 'user' ? 'user' : 'assistant',
+        mid: match.mid || '',
+        full: match.full || '',
+        // 归档/不可回放命中不带定位腿（回放窗口无原位 ⇒ 必然失配）
+        origin: match.origin || '',
+        replayable: match.replayable !== false,
       });
+      // 定位腿判定不可回放（或服务端没找到）⇒ 就地摊开**完整原文**，绝不弹失败 toast。
+      if (!outcome || outcome.ok !== true) showArchivedTextUnderRow(row, match);
     } catch {
       window.__showToast?.(t('mhsearch.jumpFail'), 'error');
     }
   });
   return row;
+}
+
+/**
+ * 消息页 Bot 行下方摊开完整原文（批1 的「不可回放」落地形态）。
+ *
+ * 与搜索面板的 `.search-result-archived-body` 同语义：摊开的是命中携带的**完整
+ * 原文**（`full`，未压平；缺字段才退回落窗体），不是 `trim(text,100)` 的 snippet。
+ * 再次点击收起（幂等切换，不追加第二份）。
+ * @param {HTMLElement} row 命中的 Bot 结果行
+ * @param {any} match 命中对象（含 `full` / `body`）
+ */
+function showArchivedTextUnderRow(row, match) {
+  const existing = row.nextElementSibling;
+  if (existing && existing.classList && existing.classList.contains('mh-sr-archived-body')) {
+    existing.remove();
+    return;
+  }
+  const body = document.createElement('div');
+  body.className = 'mh-sr-archived-body';
+  body.textContent = (match && typeof match.full === 'string' && match.full.length)
+    ? match.full
+    : ((match && match.body) || '');
+  row.insertAdjacentElement('afterend', body);
 }
 
 function extractBotMessageBody(m) {
@@ -264,7 +300,13 @@ function extractBotMessageBody(m) {
     : '';
   const body = [rawText, thinking, attNames].filter(Boolean).join('\n');
   if (!body) return null;
-  return { type: m.type, body, rawText: rawText || body, timestamp: m.timestamp || 0 };
+  return {
+    type: m.type, body, rawText: rawText || body, timestamp: m.timestamp || 0,
+    // 扫描腿同样带身份与完整原文（批1）：与索引腿同形，点击腿只是一条。
+    mid: midOfCarrier(m) || '',
+    full: rawText || body,
+    fullCapped: false,
+  };
 }
 
 async function fetchBotHistoryPage(sid, opts, signal) {
@@ -286,6 +328,63 @@ async function fetchBotHistoryPage(sid, opts, signal) {
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   const data = await resp.json();
   return data && Array.isArray(data.messages) ? data : null;
+}
+
+/** 索引快路单 Bot 取数上限（服务端 clamp ≤200，与历史腿的 BOT_LATEST_LIMIT 同档）。 */
+const BOT_INDEX_LIMIT = 200;
+
+/**
+ * Bot 腿的**索引快路**（聊天检索统一批0，2026-12-11）：`GET /api/search/chat`
+ * 带 `sid` 谓词直查 FTS5 索引，命中直接来自该 Bot 会话的**全部历史**。
+ *
+ * 为什么换掉 `/history?latest=true&limit=200`（作者报障「消息页搜索很慢」）：
+ * 旧腿必须把最新 200 条正文整段拉到前端再做 `includes`，于是「慢」与「不全」
+ * 是同一个设计的两个面——越过 200 条的老消息永远搜不到，且每个 Bot 一次全量
+ * 传输。索引腿只回命中行（通常 0~几条），覆盖全部历史，请求体量小两三个数量级。
+ *
+ * 返回 `null` = 索引不可用/形状不合（503 未就绪、5xx、非 JSON、hits 缺失）——
+ * 调用方按既有**逐 Bot history 扫描**回落，行为与接入索引前逐字一致。
+ * @returns {Promise<{bot:any,matches:any[],hasOlder:boolean,viaIndex:boolean}|null>}
+ */
+async function scanBotSessionViaIndex(bot, q, signal) {
+  const sid = botSessionIdOf(bot);
+  if (!sid) return null;
+  const params = new URLSearchParams({
+    q, kinds: 'message', sid, limit: String(BOT_INDEX_LIMIT),
+  });
+  let resp;
+  try {
+    resp = await fetch(`/api/search/chat?${params.toString()}`, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: authHeaders(),
+      signal,
+    });
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw err;
+    return null; // 单 Bot 取数失败不拖垮全局 ⇒ 交回落腿
+  }
+  if (!resp.ok) return null;
+  let body = null;
+  try { body = await resp.json(); } catch { return null; }
+  if (!body || !Array.isArray(body.hits)) return null;
+  const matches = [];
+  for (const h of body.hits) {
+    if (!h || h.kind !== 'message' || h.sid !== sid) continue;
+    const extra = (h.extra && typeof h.extra === 'object') ? h.extra : {};
+    const text = typeof h.snippet === 'string' ? h.snippet : '';
+    if (!text) continue;
+    matches.push({
+      type: extra.role === 'user' ? 'user' : 'ai',
+      body: text,
+      rawText: text,
+      timestamp: Number(h.ts) || 0,
+      // 归档/不可回放标记原样透传（点击时的定位门，见 chatSearch#revealSessionMessage）。
+      origin: extra.origin || '',
+      replayable: extra.replayable !== false,
+    });
+  }
+  return { bot, matches, hasOlder: false, viaIndex: true };
 }
 
 async function scanBotSessionHistory(bot, q, signal, bounded) {
@@ -549,6 +648,19 @@ export function createSocialMessageSearch(host) {
       for (const conv of descHits) resultsHost.appendChild(buildDescHitRow(conv, log));
     }
 
+    // Bot 腿（批0：索引快路优先，2026-12-11）。同一次检索内一旦索引腿判不可用
+    // （503/形状不合/网络失败）就整轮回落逐 Bot history 扫描——不逐 Bot 重试一个
+    // 已知挂掉的端点（那正是「搜索很慢」的一半成因）。
+    let botIndexUsable = true;
+    const scanBotLeg = async (bot, bounded) => {
+      if (botIndexUsable) {
+        const viaIndex = await scanBotSessionViaIndex(bot, q, signal);
+        if (viaIndex) return viaIndex;
+        botIndexUsable = false;
+      }
+      return scanBotSessionHistory(bot, q, signal, bounded);
+    };
+
     if (host.boundedGateway && !fullScan) {
       const botScanPromise = wantBot && bots.length
         ? (async () => {
@@ -558,7 +670,7 @@ export function createSocialMessageSearch(host) {
               while (idx < bots.length) {
                 if (mySeq !== seq || signal.aborted) return;
                 const b = bots[idx++];
-                out.push(await scanBotSessionHistory(b, q, signal, true));
+                out.push(await scanBotLeg(b, true));
               }
             }));
             return out;
@@ -626,7 +738,7 @@ export function createSocialMessageSearch(host) {
           while (botCursor < bots.length) {
             if (mySeq !== seq || signal.aborted) return;
             const b = bots[botCursor++];
-            const res = await scanBotSessionHistory(b, q, signal, false);
+            const res = await scanBotLeg(b, false);
             if (mySeq !== seq || signal.aborted) return;
             if (res.matches.length) {
               total += paintBotResultGroup(res.bot, res.matches, q);
@@ -697,62 +809,7 @@ export function createSocialMessageSearch(host) {
   };
 }
 
-// ── 搜索字段部件（两端同 markup：shell 类 .sf-field + .nf-glass 材质）──────
-// 几何/材质单源 = css/searchField.css（--sfs-* 令牌 + .sf-field 组件）；
-// 手机侧由 css/mobileSearchFlat.css 消费同一组令牌（mobileLayer.css 本批
-// 冻结不动 —— 见 searchField.css 头注「差异点」段）。
 
-/** 居左搜索图标（lucide search，尺寸/字色归 .sf-field 图标档）。 */
-export function buildSearchIcon() {
-  const ic = document.createElement('i');
-  ic.setAttribute('data-lucide', 'search');
-  ic.setAttribute('aria-hidden', 'true');
-  return ic;
-}
-
-/** 清空键：清输入 ⇒ 走与键入同一条 input 处理腿（单一驱动，零第二套复位逻辑），
- *  清完回焦输入框。shell 上的 .has-text 由 buildFieldShell 的 input 监听驱动。 */
-export function buildSearchClear(input, shell) {
-  const clear = document.createElement('button');
-  clear.type = 'button';
-  clear.className = 'sf-field-clear';
-  clear.title = t('mhsearch.clear');
-  clear.setAttribute('aria-label', t('mhsearch.clear'));
-  const icon = document.createElement('i');
-  icon.dataset.lucide = 'x';
-  clear.append(icon);
-  clear.addEventListener('click', () => {
-    input.value = '';
-    shell.classList.remove('has-text');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.focus();
-  });
-  return clear;
-}
-
-/** 输入行壳（icon + input + clear 的公共骨架，两端同一个构建器）：
- *  · 手机消息/联系人常驻条：传 shellClass 'mh-search-bar'、input 自带
- *    'mh-search-input'、clear 侧调用方再补 'mh-search-clear'（收起态隐藏等
- *    手机层选择器认这个类名）—— 骨架不动，类名各端追加；
- *  · 桌面消息面板 / 联系人搜索块：直接用 .sf-field 档（几何单源
- *    css/searchField.css）；
- *  · 追加件（如联系人页的提交键）由调用方自行 append —— 本骨架不锁死；
- *  · has-text 态随输入翻转（clear 显隐判据）。
- * @param {HTMLInputElement} input 查询串输入框（骨架给它挂 'sf-field-input'）。
- * @param {{placeholder?: string, shellClass?: string}} [opts]
- *   两端可选追加：placeholder 落 input.placeholder；shellClass 追加到壳类名。
- */
-export function buildFieldShell(input, { placeholder, shellClass } = {}) {
-  const shell = document.createElement('div');
-  shell.className = 'sf-field nf-glass' + (shellClass ? ` ${shellClass}` : '');
-  input.classList.add('sf-field-input');
-  if (placeholder != null) {
-    input.placeholder = placeholder;
-    input.setAttribute('aria-label', placeholder);
-  }
-  input.addEventListener('input', () => shell.classList.toggle('has-text', input.value.length > 0));
-  const icon = buildSearchIcon();
-  const clear = buildSearchClear(input, shell);
-  shell.append(icon, input, clear);
-  return { shell, icon, clear };
-}
+// 搜索字段部件已拆到叶子单源 js/searchFieldShell.js（破 forwardPicker 环）；
+// 既有消费方仍可从本模块取同一实现（re-export 保持导入面不变）。
+export { buildSearchIcon, buildSearchClear, buildFieldShell } from './searchFieldShell.js';

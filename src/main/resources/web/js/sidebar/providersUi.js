@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // sidebar.js 拆分(FE组件化批次二 2026-09-27):Provider 界面族 可复用模块(行为保持)。
 // 覆盖 model-list auto-fetch(B1)+ Provider modal + Generic modal 三段,及随簇迁移的
 // 闭包成员:Provider protocol face 常量与助手(sidebar.js 原 :29-57)、eyeSvg/eyeOffSvg
@@ -142,6 +143,43 @@ function flushConfigToServer() {
   sendWs({type: 'updateConfig', config: json});
 }
 
+/**
+ * 带回执的全量配置写入（#5213）：与 `saveProviderWithAck` 同一条 requestId 对账
+ * 语义（不回执不算成功；15s 超时；断线/拒绝带原因），供删除 provider 等全量
+ * 写路使用——不再 fire-and-forget 把「已删除」当真。成功才清 configDirty。
+ * @param {number} [timeoutMs]
+ * @returns {Promise<{ok: boolean, reason?: string}>}
+ */
+export function flushConfigToServerWithAck(timeoutMs = 15_000) {
+  if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+    return Promise.resolve({ ok: false, reason: 'disconnected' });
+  }
+  const json = JSON.stringify(state.parsedConfig, null, 2);
+  state.configText = json;
+  const requestId = `config-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return new Promise((resolve) => {
+    let timer;
+    let settled = false;
+    const finish = (ok, reason) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      offSuccess();
+      offError();
+      if (ok) state.configDirty = false;
+      resolve({ ok, reason });
+    };
+    const offSuccess = onMessage('configUpdated', (msg) => {
+      if (msg.requestId === requestId) finish(msg.success !== false);
+    });
+    const offError = onMessage('error', (msg) => {
+      if (msg.requestId === requestId) finish(false, typeof msg.message === 'string' ? msg.message : 'rejected');
+    });
+    timer = setTimeout(() => finish(false, 'timeout'), timeoutMs);
+    sendWs({ type: 'updateConfig', config: json, requestId });
+  });
+}
+
 // --- Provider model-list auto-fetch (B1) ---
 // Model choices fetched for the currently open provider modal. Set on a
 // successful POST /api/provider/models; renderModelRowContent reads it so
@@ -260,7 +298,7 @@ function upgradeModelRowsToSelects(container) {
     if (input) {
       const current = input.value.trim();
       const tmp = document.createElement('template');
-      tmp.innerHTML = renderModelIdSelect(current).trim();
+      setHtmlTree(tmp, renderModelIdSelect(current).trim());
       input.replaceWith(tmp.content.firstChild);
     }
     fillContextIfEmpty(row);
@@ -272,18 +310,19 @@ function upgradeModelRowsToSelects(container) {
  *  baseUrl/apiKey change. Degrades gracefully when the proxy endpoint is
  *  missing or the provider errors — manual input stays usable. */
 function wireProviderModelFetch() {
-  const overlay = document.getElementById('cfg-modal');
+  const overlay = document.querySelector('.cfg-provider-modal');
   if (!overlay) return;
   providerModelChoices = null;
   const baseInput = /** @type {HTMLInputElement|null} */ (overlay.querySelector('[data-field="baseUrl"]'));
   const keyInput = /** @type {HTMLInputElement|null} */ (overlay.querySelector('[data-field="apiKey"]'));
+  const protocolInput = /** @type {HTMLSelectElement|null} */ (overlay.querySelector('[data-field="protocol"]'));
   const container = overlay.querySelector('[data-field="models"]');
   const group = container?.closest('.cfg-form-group');
   if (!baseInput || !container || !group) return;
 
   const statusRow = document.createElement('div');
   statusRow.className = 'cfg-fetch-status-row';
-  statusRow.innerHTML = `<button type="button" class="cfg-fetch-models-btn">${t('provider.fetchModels')}</button><span class="cfg-fetch-status"></span>`;
+  setHtmlTree(statusRow, `<button type="button" class="cfg-fetch-models-btn">${t('provider.fetchModels')}</button><span class="cfg-fetch-status"></span>`);
   group.insertBefore(statusRow, container);
   const fetchBtn = /** @type {HTMLButtonElement} */ (statusRow.querySelector('.cfg-fetch-models-btn'));
   const status = statusRow.querySelector('.cfg-fetch-status');
@@ -300,7 +339,7 @@ function wireProviderModelFetch() {
     fetchBtn.disabled = true;
     status.textContent = t('provider.fetchingModels');
     status.className = 'cfg-fetch-status loading';
-    const res = await fetchProviderModels(baseUrl, keyInput ? keyInput.value.trim() : '');
+    const res = await fetchProviderModels(baseUrl, keyInput ? keyInput.value.trim() : '', protocolInput?.value || '');
     if (gen !== fetchGen || !overlay.isConnected) return;
     fetchBtn.disabled = false;
     if (res.ok && res.models.length > 0) {
@@ -325,6 +364,7 @@ function wireProviderModelFetch() {
   const autoFetch = () => { clearTimeout(debounceTimer); debounceTimer = setTimeout(runFetch, 400); };
   baseInput.addEventListener('change', autoFetch);
   keyInput?.addEventListener('change', autoFetch);
+  protocolInput?.addEventListener('change', autoFetch);
   // Delegated: picking a model from the dropdown auto-fills an empty
   // contextWindow from the fetched contextLength (never overwrites).
   container.addEventListener('change', (e) => {
@@ -461,15 +501,6 @@ function showProviderModal(existingName, existingData, onSave) {
 
 // --- Generic modal ---
 
-/** provider 并发上限输入解析（provider-concurrency 批）：
- *  空/纯空白 → null（不限）；正整数 → 数值；其余 → undefined（调用方拒存）。 */
-function parseActorsCap(raw) {
-  const s = String(raw ?? '').trim();
-  if (!s) return null;
-  const n = Number(s);
-  return Number.isInteger(n) && n > 0 ? n : undefined;
-}
-
 /** 一段「不可用时段」行（原子段字段 + 按星期徽标 + 删除）。
  *  值域 = 触发钮 dataset（data-start / data-end / data-days），wire 形状仍 {from,to,days?}。
  *  @param {{from?:string, to?:string, days?:number[]}} w */
@@ -533,7 +564,7 @@ function collectWindows(host) {
  */
 export function showProviderForm({title, fields, onCancel, onConfirm, extraActionsHTML = '', bindExtra = null}) {
   // Remove existing modal
-  document.getElementById('cfg-modal')?.remove();
+  document.querySelector('.cfg-provider-modal')?.remove();
 
   // Option shape (protoface-ui batch 2026-09-22): a plain string means
   // value === label and keeps the legacy interpolation VERBATIM (byte-identical
@@ -581,8 +612,8 @@ export function showProviderForm({title, fields, onCancel, onConfirm, extraActio
 
   const overlay = document.createElement('div');
   overlay.id = 'cfg-modal';
-  overlay.className = 'cfg-modal-overlay';
-  overlay.innerHTML = `
+  overlay.className = 'cfg-modal-overlay cfg-provider-modal';
+  setHtmlTree(overlay, `
     <div class="cfg-modal">
       <div class="cfg-modal-title">${isMobileLayer() ? '' : `<button type="button" class="ui-close-btn nf-glass cfg-modal-close" id="cfg-modal-close" aria-label="${t('modal.cancel')}" title="${t('modal.cancel')}">${nfIconHtml('delete', 12)}</button>`}<span>${escapeHtml(title)}</span></div>
       <div class="cfg-modal-body">
@@ -593,7 +624,7 @@ export function showProviderForm({title, fields, onCancel, onConfirm, extraActio
         ${extraActionsHTML}
         <button class="cfg-btn cfg-btn-save" id="cfg-modal-save">${t('settings.save')}</button>
       </div>
-    </div>`;
+    </div>`);
 
   document.body.appendChild(overlay);
   // 返回 = 取消（overlay 摘除，不触发 onConfirm——与 #cfg-modal-cancel 同语义）。
@@ -628,7 +659,7 @@ export function showProviderForm({title, fields, onCancel, onConfirm, extraActio
       const container = btn.parentElement;
       const row = document.createElement('div');
       row.className = 'cfg-model-row';
-      row.innerHTML = renderModelRowContent();
+      setHtmlTree(row, renderModelRowContent());
       container.insertBefore(row, btn);
       row.querySelector('.cfg-model-remove').addEventListener('click', () => row.remove());
       (/** @type {HTMLElement} */ (row.querySelector('.cfg-model-id'))).focus();
@@ -664,7 +695,7 @@ export function showProviderForm({title, fields, onCancel, onConfirm, extraActio
       }
       const reveal = input.type === 'password';
       input.type = reveal ? 'text' : 'password';
-      btn.innerHTML = reveal ? eyeOffSvg : eyeSvg;
+      setHtmlTree(btn, reveal ? eyeOffSvg : eyeSvg);
     });
   });
 
@@ -726,12 +757,12 @@ export function showProviderForm({title, fields, onCancel, onConfirm, extraActio
     overlay.remove();
     if (typeof onCancel === 'function') onCancel();
   };
-  document.getElementById('cfg-modal-cancel').addEventListener('click', close);
-  overlay.querySelector('[id="cfg-modal-close"]')?.addEventListener('click', close);
+  overlay.querySelector('.cfg-btn-cancel')?.addEventListener('click', close);
+  overlay.querySelector('.cfg-modal-close')?.addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
-  const saveButton = /** @type {HTMLButtonElement} */ (document.getElementById('cfg-modal-save'));
+  const saveButton = /** @type {HTMLButtonElement} */ (overlay.querySelector('.cfg-btn-save'));
   if (isMobileLayer()) {
-    const extraBtn = overlay.querySelector('.cfg-modal-actions > button:not([id="cfg-modal-cancel"]):not([id="cfg-modal-save"])');
+    const extraBtn = overlay.querySelector('.cfg-modal-actions > button:not(.cfg-btn-cancel):not(.cfg-btn-save)');
     /** @type {Parameters<typeof mountCornerFabs>[1]} */
     const corners = {
       tr: [{

@@ -425,8 +425,8 @@ test.describe('七条机械断言 · 手机腿（375×812）', () => {
     await page.locator(`${CONV} .mh-sess-more`).click();
     await page.waitForSelector('.fm-context-menu', { timeout: 5000 });
     await page.locator('.fm-context-menu button').filter({ hasText: '群设置' }).first().click();
-    await page.waitForSelector(`${CONV} .fm-group-settings`, { timeout: 6000 });
-    await page.locator(`${CONV} .fm-group-settings .fm-gs-profile`).click();
+    await page.waitForSelector('.mobile-subpage[data-subpage="group-settings"] .fm-group-settings', { timeout: 6000 });
+    await page.locator('.mobile-subpage[data-subpage="group-settings"] .fm-group-settings .fm-gs-profile').click();
     await page.waitForSelector('#profile-face-overlay:not([hidden]) .pf-modal', { timeout: 6000 });
 
     const read = () => page.evaluate(() => {

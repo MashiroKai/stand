@@ -122,7 +122,7 @@ class NeblinkPresenceDialConcurrencySpec extends CatsEffectSuite:
   private def withPresenceLogs[A](use: IO[A]): IO[(A, List[String])] =
     IO {
       val logger = org.slf4j.LoggerFactory
-        .getLogger("nebflow.neblink.presence")
+        .getLogger("stand.neblink.presence")
         .asInstanceOf[ch.qos.logback.classic.Logger]
       val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
       appender.start()

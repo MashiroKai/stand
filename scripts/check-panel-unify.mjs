@@ -278,9 +278,11 @@ if (p2Table) {
         const occ = [];
         let idx = src.indexOf(anchor);
         while (idx >= 0) { occ.push(idx); idx = src.indexOf(anchor, idx + anchor.length); }
-        if (!/mobileSheetBack\s*\(/.test(src)) {
+        // 返回注入单源：mobileSheetBack（popSheet）或 panelHeader 的 buildPanelPageHeader
+        // 共享顶栏（内含 .mobile-back-btn）——二者都是 panelHeader 共享返回钮族。
+        if (!/mobileSheetBack\s*\(/.test(src) && !/buildPanelPageHeader\s*\(/.test(src)) {
           entry.ok = false;
-          entry.detail += '模块未调 mobileSheetBack（登记返回键但找不到返回注入）；';
+          entry.detail += '模块未调 mobileSheetBack / buildPanelPageHeader（登记返回键但找不到返回注入）；';
         }
         if (occ.length !== 1) {
           entry.ok = false;
@@ -288,7 +290,9 @@ if (p2Table) {
         } else {
           const lineNo = src.slice(0, occ[0]).split('\n').length - 1;
           const win = lines.slice(Math.max(0, lineNo - 3), lineNo + 3).join('\n');
-          if (!/isMobileLayer\s*\(/.test(win)) {
+          const directGuard = /isMobileLayer\s*\(/.test(win);
+          const cachedGuard = /!\s*isMobile\b/.test(win) && /(?:const|let)\s+isMobile\s*=\s*isMobileLayer\s*\(/.test(src);
+          if (!directGuard && !cachedGuard) {
             entry.ok = false;
             entry.detail += `锚行（L${lineNo + 1}）±3 行内无 isMobileLayer( 守卫（有返回键的面不许同时建 X）；`;
           }

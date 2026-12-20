@@ -272,7 +272,7 @@ private[gateway] object SecretsRoutes:
       s"${e.getClass.getSimpleName} (name=$name path=${secretsStore.secretsDir})"
 
     def secretsLogger: nebflow.shared.NebflowLogger =
-      nebflow.shared.NebflowLogger.forName("nebflow.gateway.secrets")
+      nebflow.shared.NebflowLogger.forName("stand.gateway.secrets")
 
     /**
      * Read ONE stored value back (secrets-readback batch, 2026-10-09). The
@@ -508,7 +508,7 @@ private[gateway] object SecretsRoutes:
             BadRequest(Json.obj("error" -> "confirm_mismatch".asJson, "name" -> secretName.asJson))
           else
             secretsStore.referencedBy(secretName).flatMap { refs =>
-              secretsStore.delete(secretName, refs).flatMap {
+              secretsStore.delete(secretName, refs, source = "panel").flatMap {
                 case Right(_) => Ok(Json.obj("ok" -> true.asJson, "name" -> secretName.asJson))
                 case Left(err) => secretsErrorResponse(err)
               }

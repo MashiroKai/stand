@@ -71,8 +71,6 @@ status: active
 | 浮条 | 选择器 | 归属页 | 座位（令牌） |
 |---|---|---|---|
 | 会话输入卡 | `.fm-input-bar` / `#input-area` | 会话页 / 聊天根 | `--mobile-dock-clearance` |
-| 待办底右浮钮组 | `.ta-fab-wrap` | 待办根页 | `--mobile-dock-clearance` + `--ds-space-2` |
-| 待办详情工具条 | `.ta-tool` | 待办详情页 | `--mobile-dock-clearance`（经 `--ta-band-bottom`） |
 | 项目新建钮 | `.proj-create-fab` | 项目/看板页 | `--mobile-dock-clearance` |
 | 插件加号 | `[data-plugins-add]` | 插件页 | `--mobile-dock-clearance` |
 | 定时任务钮 | `.reminder-fab-add` | 定时任务页 | `--mobile-dock-clearance` |
@@ -94,6 +92,8 @@ status: active
 | `.mf-deck-thumb .thumb-img` | 叠卡缩略图底色（小卡内，非带区） |
 | `.mf-deck-snap` | 叠卡吸附面（小卡内，非带区） |
 | `.fm-context-menu` | 长按/右键上下文菜单的**全屏动作表**（B 族，z 320）：那是模态接管整屏、有自己出口，不是「dock 身后的垫层」——它盖住 dock 是模态语义，不是截断 |
+| `body.mobile-layer .mobile-subpage` | 统一次级面板全屏承载层（`position: fixed; inset: 0`）：内部 `.mobile-subpage-scroll` 自持滚动，不占 dock 带区，不构成内容垫层。 |
+| `body.mobile-layer #attachment-preview .att-uploading .att-progress-ring` | 附件预览上传进度环（36px 居中小圆环，absolute 居中于缩略图），是缩略图上的进度指示不是 dock 带区垫层。 |
 
 ## 2. 机检
 
@@ -132,10 +132,22 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 |---|---|---|
 | T-1 零高通透带 | 所有带顶部悬浮件的手机页面/弹层/查看器，顶栏容器必须为零高通透带（`.ds-chrome-band`：`height: 0; pointer-events: none`），禁实底横条头 | 禁 `position: relative` 实底顶栏（如旧 `settings` 72px 底条、旧 `group-create` `.fm-pick-header` 实底条）；正文通过 `padding-top` 让位 |
 | T-2 共享圆钮族 | 顶部返回、关闭、右上单动作圆钮统一走 `.g2-fab`（搭配 `.mobile-back-btn` / `.mfs-back` / 统一顶栏动作类）；禁私有尺寸或带阴影圆钮 | `body.mobile-layer` 下：`width: 48px`（`var(--band-d)`）、`height: 48px`、`border-radius: 50%`、`box-shadow: none`、`backdrop-filter !== none`、`top: 16px`（+ safe-area）、左/右距 `16px`、图标 `20px` 居中 |
-| T-3 共享标题胶囊 | 居中悬浮胶囊走 `.mobile-panel-capsule.nf-glass`（或聊天/会话身份头共享胶囊外框）；禁纯文字裸标题与省略号截断 | `min-height: 48px`、`border-radius: var(--ds-radius-pill)`、`top: 16px`（+ safe-area）、`max-width: calc(100% - 160px)`、`overflow-wrap: anywhere`；运行时 `textOverflow !== 'ellipsis'`（或长名换行 `sh <= ch + 1`、`sw <= cw + 1`）、不与左右圆钮重叠 |
+| T-3 共享标题胶囊 | 居中悬浮胶囊走 `.mobile-panel-capsule.nf-glass`（或聊天/会话身份头共享胶囊外框）；禁纯文字裸标题；**标题胶囊严格单行省略、绝不折行**（2026-12-08 原契约，2026-12-19 05:16 作者裁定维持单行、改测试） | `height: var(--band-d, 48px)`（固定 48 档）、`line-height: calc(var(--band-d, 48px) - 2px)`、`border-radius: var(--ds-radius-pill)`、`top: 16px`（+ safe-area）、`max-width: calc(100% - 160px)`、`padding: 0 var(--ds-space-4)`、`display: block`、`white-space: nowrap`、`overflow: hidden`、`text-overflow: ellipsis`；运行时 `whiteSpace === 'nowrap'` 且 `textOverflow === 'ellipsis'`、`sh <= ch + 1`、横向溢出仅允许带省略号（`sw > cw + 1` 且非 `ellipsis` 才失败）、不与左右圆钮重叠 |
 | T-4 右上动作槽 | 右上动作区锚定 `top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px)); right: var(--mchrome-top, 16px)`；单圆钮走 `.g2-fab`，多动作胶囊（如待办 `.ta-pill.nf-glass`）高 `48px`、圆角 `--ds-radius-pill` | 运行时右距 `16px`、顶距 `16px`、高度 `48px` |
 | T-5 小屏不裁与桌面零改动 | 360×780 / 390×844 / 430×932 × 深/浅色均不得越界、裁切或压安全区；桌面端（`body:not(.mobile-layer)`）零改动 | 运行时 `left >= 0`、`right <= vw`、`top >= 0`；桌面端按钮/弹窗保持原形态 |
 | T-6 通知胶囊对齐 | `#top-overlays > #notification-banner` 对齐胶囊圆角与毛玻璃材质，位于顶栏/头像下方不遮挡 | `.notif-item` 使用胶囊圆角（`--ds-radius-pill`）与 `.nf-glass` 材质令牌 |
+
+> **例外（T-3 / §3.2 登记表 #24 · Canvas 活签两行封顶）**：**Canvas 顶部标签活签**（`.mf-strip-chip.on`）与 **Canvas 中部悬浮胶囊文件名**不适用 T-3「禁省略号截断」及登记表 #24 的截断/换行口径，**保持两行封顶设计**。作者三令逐字：
+> - 2026-12-01 07:34：「最多就显示两行」
+> - 2026-12-06 08:35：「再长的名字也只保持这个大小」
+> - 2026-12-08：「这个就是这么设计的 不用改」
+>
+> 守护测试 = `tests/canvas-tab-pill-size.spec.mjs` 及 `canvas-project-tab-filter` 的相关断言；任何按本标准整改的批次**不得改动**这一两行封顶设计。
+>
+> **裁定（T-3 · 共享标题胶囊单行省略，2026-12-19 05:16）**：作者裁定标题胶囊走**单行省略**契约（12-08「严格单行省略，绝不折行」），改掉禁单行省略的旧测试（`tests/mobile-top-chrome.spec.mjs` G2）；共享 `.mobile-panel-capsule` 回到 pre-wave15 声明：固定 `height: var(--band-d, 48px)`、`display: block`、`padding: 0 var(--ds-space-4)`、`line-height: calc(var(--band-d, 48px) - 2px)`、`white-space: nowrap; overflow: hidden; text-overflow: ellipsis`（2026-12-19 00:47 的两行封顶及内层 `.mobile-panel-capsule-text` clamp 撤回）；录音文稿页标题胶囊同走共享单行规则（`max-width: min(150px, calc(100% - 236px))` 保窄档不与右动作胶囊相交）。作者原话逐字：
+> - 2026-12-19 05:16：「标题胶囊按哪条契约？ → 单行省略，改那条测试（推荐）」
+>
+> 守护测试 = `tests/recording-title-capsule.spec.mjs`（单行契约含负控）与 `tests/mobile-top-chrome.spec.mjs` G2；台账条目 = `scripts/noclip-floating-baseline.json` 中本次恢复的共享胶囊 `body.mobile-layer .mobile-panel-capsule` 规则。
 
 ### 3.2 手机顶部悬浮件全量登记表（本表被 `scripts/check-mobile-top-chrome.mjs` 逐行解析，禁改格式）
 
@@ -154,6 +166,7 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 | 9 | 设置·STT 高级 (`settings-stt`) | `panelHeader` 共享族 | `js/mobile/navController.js` / `settingsSub.js` (`settings-stt`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
 | 10 | 设置·旧工具结果清理 (`settings-ttl`) | `panelHeader` 共享族 | `js/mobile/navController.js` / `settingsSub.js` (`settings-ttl`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
 | 10a | 设置·消息展示 (`settings-message-display`) | `panelHeader` 共享族 | `js/mobile/navController.js` / `settingsSub.js` (`settings-message-display`) | 共享族基准一致，纳入全量登记与三档视口几何闸 |
+| 10b | 设置·录音引擎 (`settings-recording-engines`) | `panelHeader` 共享族 | `js/mobile/navController.js` / `settingsSub.js` (`settings-recording-engines`) / `js/recording/recordingEngineSettings.js` | 录音引擎设置子页：经共享 `panelHeader` 顶栏与标题胶囊，纳入全量登记与三档视口几何闸 |
 | 11 | 收藏页 (`favorites`) | `panelHeader` 共享族 | `js/canvasFavoritesPage.js` | 走 `buildPanelPageHeader` 共享工厂（右动作槽挂 `.cfp-search-btn.g2-fab` 搜索钮），焦点环仅 `:focus-visible` 触发；搜索展开体 = **页体第二行**悬浮胶囊（`.cfp-search-row` / `.nf-glass` pill，不压顶栏，生长锚点 = 右上搜索钮），见 `css/canvasFavorites.css` 顶部块 |
 | 12 | 搜索页 (`search`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`search`) | 补齐居中标题胶囊「搜索」，删正文重复大字标题（若有） |
 | 13 | 智能体资料页 (`profile`) | `panelHeader` 共享族 | `js/mobile/navController.js` (`profile`) | 补齐居中标题胶囊「智能体资料」 |
@@ -191,8 +204,12 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 | 45 | 登录提示 (`login-modal`) | 已退役（直跳官网） | `js/activityBar.js` | 手机端无弹窗 DOM（登记留档） |
 | 46 | Bot 资料次级页 (`bot-profile`) | `panelHeader` + `mountCornerFabs` 共享族 | `js/botMode.js` | 手机端去遮罩弹窗改为全屏次级页（`.mobile-subpage`）：左 `.mobile-back-btn.g2-fab` + 居中 `.mobile-panel-capsule.nf-glass` + 右上 `mountCornerFabs` 单圆钮保存（名称/像素与图片头像/人设/模型/项目/插件/Soul 已收拢至资料页内），通顶滚动无截断 |
 | 47 | 新建 Bot 次级页 (`bot-form`) | `panelHeader` + `mountCornerFabs` 共享族 | `js/botMode.js` | 手机端去遮罩弹窗改为全屏次级页（`.mobile-subpage`）：左 `.mobile-back-btn.g2-fab` + 居中 `.mobile-panel-capsule.nf-glass` + 右上 `mountCornerFabs` 单圆钮创建，通顶滚动无截断 |
-| 48 | 转发目标选择器 (`forward-picker`) | 独立全屏模态（无顶部悬浮胶囊/返回钮，顶栏「取消」+ 居中标题） | `js/forwardPicker.js` | 登记免检：手机层全屏 `nf-fwd-overlay.is-mobile`，顶栏使用「取消」钮（`nf-fwd-header-cancel`）与 Esc 关闭，不走 `mobileSheetBack` 悬浮返回胶囊；桌面层 440px 居中实底模态 |
+| 48 | 转发目标选择器 (`forward-picker`) | `popSheet` + 共享胶囊族 | `js/forwardPicker.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab`（挂 `nf-forward-cancel`，确认卡开着先关确认卡）+ 共享标题胶囊 `.mobile-panel-capsule.nf-glass`「选择聊天」，不建实底顶栏（`.nf-fwd-header` 仅桌面层/窄屏兜底）；弹窗体通顶滚动 `padding-top: calc(--mchrome-clear + safe)`，内容从玻璃胶囊下方穿过；桌面层 440px 居中实底模态 |
 | 49 | 消息多选动作条 (`message-select`) | 边界登记（**态**，非浮层/悬浮钮） | `js/messageSelect.js` | 手机层无悬浮胶囊/返回钮：动作条是窗内常驻条（社媒窗在输入条下方、主会话在 `#input-area` 上方），唯一出口 = 「退出」键 `nf-select-exit`；勾选圆视觉 22px 但触控命中区经 `.mobile-layer .fm-msg-check::after` 扩到 44×44（裁定 2 验收尺）。手机长按呼出消息菜单的触发腿 = `js/messageLongPress.js`（与本表无顶栏冲突） |
+| 50 | 工作台·录音 (`recordings`) | `panelHeader` 共享族 | `js/recording/recordingMobile.js`（`buildRecordingListFace`） | 录音面板批 2c：共享零高悬浮带 + 居中标题胶囊「录音」；右上 `.mobile-panel-actions` 内挂一枚玻璃胶囊 `.rm-act.nf-glass`（搜索 / 导入两颗 `.rm-act-btn`，槽宽随内容）；页体 = 引擎胶囊 → 搜索行（展开占第二行）→ 按日分组录音行 |
+| 51 | 录音文稿 (`recording-detail`) | `panelHeader` 共享族 | `js/recording/recordingMobile.js`（`buildRecordingDetailFace`） | 录音面板批 2c：共享零高悬浮带 + 居中标题胶囊（`${title} · ${时长}`，走共享单行省略规则，窄档 `max-width: min(150px, calc(100% - 236px))`）；右上 `.rm-act.nf-glass` 胶囊（说话人与声纹 / 导出）；页内右下 `.rm-fab`（搜索圆钮 + 蓝宝石主钮「交给智能体」），挂 `--mobile-fab-layer` 让位 |
+| 52 | 声纹管理窗 (`recording-voiceprints`) | `popSheet` + 共享胶囊族 | `js/recording/recordingVoiceprints.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊，隐藏 `.recording-vp-head`（桌面层关闭钮 = 左上 `.ui-close-btn.nf-glass`） |
+| 53 | 会话现场选择层 (`session-live-watch-sheet`) | `popSheet` + 共享胶囊族 | `js/main/sessionLiveWatch.js` | 手机端多目标时经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊「本会话现场（N）」（`liveSessions.sheetTitle`）；`#session-live-watch-sheet` 为底部面板（`.session-live-watch-sheet-panel` 不透明底 + 顶角 `--ds-radius-shell`，`.live-watch-sheet-open` 时顶栏胶囊让位）；单目标直跳、不显层 |
 
 ### 3.3 顶部统一机检
 

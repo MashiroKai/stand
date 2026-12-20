@@ -28,7 +28,7 @@ class DeadLoggingResurrectionSpec extends FunSuite:
     val tmp = os.pwd / "target" / "dead-log-spec" / System.nanoTime().toString
     PathUtil.setDataRoot(tmp)
     val lbLogger =
-      org.slf4j.LoggerFactory.getLogger("nebflow.usage").asInstanceOf[ch.qos.logback.classic.Logger]
+      org.slf4j.LoggerFactory.getLogger("stand.usage").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     try
       os.makeDir.all(tmp)

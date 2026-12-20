@@ -47,7 +47,7 @@ trait McpCardCoordinator:
   def reconcileOnBoot: IO[Unit]
 
 object McpCardStore:
-  private val logger = NebflowLogger.forName("nebflow.mcp.cards")
+  private val logger = NebflowLogger.forName("stand.mcp.cards")
 
   case class McpCardRecord(
     requestId: String,

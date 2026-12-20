@@ -83,15 +83,19 @@ need(/export function messageBubbleNode\s*\(/.test(chatItem), 'M2 chatItem.js �
 }
 
 // ── M3 附件区唯一（容器名 = 行词表；装配点 = messageRow 单点）──────────────────
+// 统一批 2026-12-14（作者令「完全统一到 bot 会话，不能有另一套框架」）：附件容器名
+// 收敛为单一 `.pop-group`（旧 `.fm-att-list` 别名退役）——本判据由「两个容器名各一」
+// 改钉「容器名只此一个」，禁任何第二容器名回潮。
 need(/export function attachmentArea\s*\(/.test(chatItem), 'M3 chatItem.js 缺 attachmentArea');
 {
   const rowSrc = read(ROW);
   need(/attachmentArea\s*\(\s*V\.attArea\s*\)/.test(rowSrc), 'M3 messageRow.js 未经 attachmentArea(V.attArea) 构造附件区');
-  need(/'fm-att-list'/.test(rowSrc) && /'pop-group'/.test(rowSrc),
-    'M3 messageRow.js 词表缺 fm-att-list / pop-group 两个容器名（两窗附件区词表单源）');
+  need(/'pop-group'/.test(rowSrc) && !/'fm-att-list'/.test(rowSrc),
+    'M3 messageRow.js 词表容器名必须唯一为 pop-group（fm-att-list 别名已退役，禁回潮）');
 }
 // 裸拼容器（第二处样式源）：
 need(!/el\(\s*'div'\s*,\s*'fm-att-list'\s*\)/.test(msgs), 'M3 messages.js 仍有裸 fm-att-list 构造（第二处）');
+need(!/el\(\s*'div'\s*,\s*'pop-group'\s*\)/.test(msgs), 'M3 messages.js 仍有裸 pop-group 构造（应只由 messageRow 建）');
 need(!/className\s*=\s*'pop-group'/.test(pop), 'M3 popArtifacts.js 仍有裸 pop-group 构造（第二处）');
 need(!/attachmentArea\(/.test(msgs), 'M3 messages.js 仍自行构造附件区（应只由 messageRow 建）');
 

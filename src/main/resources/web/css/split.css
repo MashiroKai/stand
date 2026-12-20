@@ -1,47 +1,6 @@
 /* Browser takeover & live observe: shared Canvas surface and M1 dual-entry toolbar. */
-.takeover-viewer { display:flex; flex-direction:column; min-height:0; height:100%; position:relative; box-sizing:border-box; padding-top:var(--cv-safe-top, 56px); }
+.takeover-viewer { display:flex; flex-direction:column; min-height:0; height:100%; position:relative; box-sizing:border-box; }
 .takeover-title { margin:0; padding:var(--ds-space-3); color:var(--color-frame-text, var(--color-text)); background:var(--color-bg); border-radius:var(--ds-radius-chip); position:relative; z-index:2; }
-.live-banner-strip {
-  position: relative;
-  z-index: 25;
-  padding: 6px 12px;
-  font-size: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  border-radius: var(--ds-radius-input);
-  margin: 0 var(--ds-space-3) var(--ds-space-2);
-}
-.live-banner-left { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; min-width: 0; }
-.live-banner-right { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
-.live-banner-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
-.live-banner-dot.dot-live { background: var(--brand-green, #07c160); }
-.live-banner-dot.dot-human { background: rgb(var(--sapphire)); }
-.live-banner-dot.dot-off { background: var(--ds-danger-icon, #dc2626); }
-.live-banner-watch {
-  background: var(--color-surface);
-  color: var(--color-text-dim);
-  border: 1px solid var(--color-border);
-}
-.live-banner-human {
-  background: rgb(var(--sapphire) / 0.14);
-  color: rgb(var(--sapphire));
-  border: 1px solid rgb(var(--sapphire) / 0.25);
-}
-.live-banner-disconnected {
-  background: color-mix(in srgb, #dc2626 12%, var(--color-surface));
-  color: #b91c1c;
-  border: 1px solid color-mix(in srgb, #dc2626 32%, transparent);
-}
-[data-theme="dark"] .live-banner-disconnected {
-  background: rgba(220, 38, 38, 0.16);
-  color: #fca5a5;
-  border: 1px solid rgba(248, 113, 113, 0.35);
-}
-.live-banner-meta { font-size: 11px; opacity: 1; white-space: nowrap; }
-.live-banner-strip .takeover-finish { padding: 4px 12px; font-size: 12px; flex-shrink: 0; }
 .takeover-viewer > .live-viewer-pills,
 .canvas-tab-pane[data-type="url"] > .live-viewer-pills {
   position: absolute;
@@ -109,6 +68,7 @@
   bottom: 0;
   left: 0;
   z-index: 20;
+  border-radius: var(--ds-radius-none);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -209,6 +169,7 @@
 
 /* CU M2 只读观察与统一活动现场（极简黑白灰、桌面实底不透明、手机零横向溢出） */
 .cu-watch-viewer {
+  border-radius: var(--ds-radius-none);
   background: var(--color-bg);
 }
 .cu-last-frame-locked {
@@ -216,11 +177,12 @@
   opacity: 0.45;
 }
 .cu-window-closed {
+  border-radius: var(--ds-radius-none);
   background: color-mix(in srgb, var(--color-bg) 82%, transparent);
 }
 .cu-closed-badge {
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   border: 1px solid var(--glass-border);
   background: var(--color-surface);
   color: var(--color-text);
@@ -228,6 +190,7 @@
   font-weight: 600;
 }
 .bg-watch-btn {
+  border-radius: var(--ds-radius-button);
   position: relative;
 }
 .bg-watch-btn.is-active {
@@ -241,13 +204,14 @@
   width: 6px;
   aspect-ratio: 1; /* 圆点几何靠 1:1 比例定死，不写 height（浮层不设会误伤的尺寸上限） */
   border-radius: 50%;
-  background: var(--color-text);
+  background: var(--color-text); overflow-y: auto;
 }
 
 .live-sessions-backdrop {
   position: fixed;
   inset: 0;
   z-index: 900;
+  border-radius: var(--ds-radius-none);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -264,7 +228,7 @@
   background: var(--color-surface);
   color: var(--color-text);
   border: 1px solid var(--glass-border);
-  border-radius: var(--ds-radius-card, 12px);
+  border-radius: var(--ds-radius-xl, 12px);
   box-shadow: var(--cv-shadow);
   /* 浮层不截断：横向仍收在卡盒内（圆角只切 x 轴），纵向溢出走滚动轴而不是静默裁切 */
   overflow-x: hidden;
@@ -275,6 +239,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  border-radius: var(--ds-radius-xl) var(--ds-radius-xl) var(--ds-radius-none) var(--ds-radius-none);
   padding: 12px 16px;
   border-bottom: 1px solid var(--glass-border);
   background: var(--color-surface);
@@ -324,7 +289,7 @@
   justify-content: space-between;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--ds-radius-input);
   border: 1px solid var(--glass-border);
   background: var(--color-bg);
   min-width: 0;
@@ -339,7 +304,7 @@
 .live-session-kind {
   flex-shrink: 0;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--ds-radius-badge);
   border: 1px solid var(--glass-border);
   font-size: 11px;
   font-weight: 600;
@@ -361,11 +326,40 @@
 .live-sessions-empty,
 .live-sessions-unsupported {
   padding: 12px;
-  border-radius: 8px;
+  border-radius: var(--ds-radius-input);
   border: 1px dashed var(--glass-border);
   font-size: 12px;
   color: var(--color-text-muted);
   background: var(--color-bg);
+}
+/* bot / temp 现场可视批（2026-12-15 · D2）：会话头部现场入口 + 轻量目标列表 */
+.session-live-watch-btn {
+  margin-inline: 2px;
+}
+.session-live-watch-btn.has-live-target {
+  color: var(--color-primary);
+}
+/* 浮层材质 / 固定定位 / 圆角 / 滚动单源在 .stand-select-menu（standSelect.css + glass.css） */
+.session-live-watch-menu {
+  gap: 4px;
+  padding: 8px;
+}
+.session-live-watch-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  padding: 0 2px;
+}
+.session-live-watch-row {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.session-live-watch-row .live-session-title,
+.session-live-watch-row .live-session-sub {
+  display: block;
 }
 .takeover-viewport { display:flex; flex-direction:column; overflow:auto; min-height:0; flex:1; padding-inline:var(--ds-space-3); padding-bottom:max(calc(var(--fab-size, 40px) + var(--ds-space-4) * 2), var(--canvas-bottom-clearance, 0px)); scroll-padding-bottom:var(--canvas-bottom-clearance, 0px); background:var(--color-bg); border-radius:var(--ds-radius-chip); box-sizing:border-box; }
 #canvas-content .cu-watch-root > .takeover-viewport.canvas-viewer-safe-top { padding-top:0; scroll-padding-top:0; }
@@ -385,6 +379,9 @@
   overflow: hidden;
   position: relative;
 }
+
+
+
 .explorer-header {
   padding: var(--ds-space-block-y) 10px var(--ds-space-1);
   display: flex;
@@ -512,6 +509,7 @@
 }
 .fm-context-menu .fm-context-menu-sep {
   height: 1px;
+  border-radius: var(--ds-radius-thin);
   background: var(--color-border, rgba(128, 128, 128, 0.18));
   margin: var(--ds-space-1) var(--ds-space-1h);
 }
@@ -524,6 +522,7 @@
   user-select: none;
 }
 .fm-context-menu button.fm-context-menu-item--rich {
+  border-radius: var(--ds-radius-button);
   min-width: 220px;
 }
 .fm-context-menu .fm-menu-row {
@@ -543,8 +542,14 @@
 .fm-context-menu .fm-menu-dot.is-online {
   background: var(--status-ok, #3dd68c);
 }
-/* 状态点三态曾有 is-offline / is-unknown 两条变体（2026-12-12 同日裁定②：切换清单只
-   渲染本机 + 在线对端 ⇒ 离线/未知行整行不渲染，两条变体随之零命中，随批清除）。 */
+/* 段 1 ④：客户端只展示行带离线/未知状态点（引擎清单仍只渲染在线对端）。 */
+.fm-context-menu .fm-menu-dot.is-offline {
+  background: var(--color-text-muted);
+}
+.fm-context-menu .fm-menu-dot.is-unknown {
+  background: transparent;
+  border: 1px solid var(--color-text-muted);
+}
 .fm-context-menu .fm-menu-label {
   flex: 1 1 auto;
   min-width: 0;
@@ -557,7 +562,7 @@
   font-size: 11px;
   font-weight: 500;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   background: var(--accent-soft, rgba(76, 141, 255, 0.14));
   color: var(--accent, #4c8dff);
 }
@@ -584,12 +589,66 @@
    打开」）：禁用项必须**看得见原因**（任务书「置灰并带原因」）。副行继承条目自身
    颜色（muted 档由上面 .disabled 定），字号走 meta 档、间距走栅格 token ⇒ 零新色值
    零新字面量；只有本菜单用，别族菜单不加 span 即零变化。 */
-.canvas-tab-context-menu button .ctm-reason {
+.canvas-tab-context-menu button .ctm-reason,
+/* filetree-batch A（2026-12-12）：文件树右键菜单同一条原因副行契约。 */
+.explorer-context-menu button .ctm-reason {
   display: block;
   margin-top: var(--ds-space-half);
   font-size: var(--ds-fs-meta);
   font-weight: 400;
   opacity: 0.9;
+}
+
+/* filetree-batch A（2026-12-12）：文件树右键菜单改为富条目 —— 左列动作文案、
+   右列键位提示（与 .fm-context-menu 同一族 .fm-menu-row/.fm-menu-label/
+   .fm-menu-meta，作者令 §4①「复用」）。零新色值：全部走既有点名 token。 */
+.explorer-context-menu .fm-menu-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2, 8px);
+  width: 100%;
+  min-width: 0;
+}
+.explorer-context-menu .fm-menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
+.explorer-context-menu .fm-menu-meta {
+  flex: none;
+  font-size: var(--ds-fs-meta, 11px);
+  color: var(--color-text-muted, #8b8e96);
+  font-variant-numeric: tabular-nums;
+}
+/* 禁用项：恒渲染但不可点（远端只读 / 剪贴板为空 / 能力不支持），点击零反馈
+   ⇒ 视觉必须与可用项分开，且 hover 不再提亮。 */
+.explorer-context-menu button:disabled,
+.explorer-context-menu button[aria-disabled="true"] {
+  color: var(--color-text-muted, #8b8e96);
+  cursor: default;
+  opacity: 0.62;
+}
+@media (hover: hover) {
+  .explorer-context-menu button:disabled:hover,
+  .explorer-context-menu button[aria-disabled="true"]:hover {
+    background: none;
+  }
+}
+
+/* 剪切中的树行（作者令 §4②：.is-cut 半透明）。只降不淡：不可点到「消失」，
+   0.55 与 movePath 拖拽中的行同档观感。 */
+.explorer-item.is-cut {
+  opacity: 0.55;
+}
+
+/* 表头写操作钮在远端只读根下置灰（作者令 §4③）：与 ui-pill-btn 的 hover 反馈
+   互斥（:not(:disabled) 已在 ui-kit 里收口），这里只补灰阶与光标。 */
+.explorer-action-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 /* 危险菜单项 — 2026-09-16 按钮批：本节原字面量红退役，改 `--btn-danger-*`
@@ -610,6 +669,18 @@
   .canvas-tab-context-menu button.danger:hover {
     background: var(--btn-danger-tint);
     color: var(--btn-danger-ink);
+  }
+}
+/* 危险项禁用（远端只读根的「删除」）：红框在禁用态会读成「更危险/更醒目」，
+   与「置灰」语义相反 ⇒ 去掉描边、跟随 muted 文字（作者令 §4③ 同一档观感）。 */
+.explorer-context-menu button.danger:disabled {
+  color: var(--color-text-muted, #8b8e96);
+  outline-color: transparent;
+}
+@media (hover: hover) {
+  .explorer-context-menu button.danger:disabled:hover {
+    background: none;
+    color: var(--color-text-muted, #8b8e96);
   }
 }
 
@@ -901,6 +972,8 @@
   min-width: 0;
   flex: 0 1 auto; /* 窄栏里与标题分余量，不让动作排出排 */
 }
+
+
 .explorer-header .dev-chip {
   padding: var(--ds-space-half) var(--ds-space-1h);
   gap: 3px;
@@ -1048,7 +1121,7 @@ button.dev-chip {
   opacity: 0.85;
 }
 .explorer-pickup-bar.explorer-pickup-progress[data-stalled="1"] {
-  border-color: var(--status-warn-border, #b58900);
+  border-color: var(--status-warn-border);
 }
 .explorer-pickup-bar.explorer-pickup-progress[data-stalled="1"] .bar-ic svg {
   color: var(--status-warn-icon, #b58900);
@@ -1532,7 +1605,7 @@ body:not(.mobile-layer) .canvas-header .canvas-close-btn {
    未读恒非激活（激活即清），与 active 渐变背景零共存冲突）。颜色 = askDock
    会话绿点同源 --color-primary。 */
 .canvas-tab.nf-unread {
-  background-image: radial-gradient(circle at 8px 50%, var(--color-primary, #7c6cf4) 0 3px, transparent 3.5px);
+  background-image: radial-gradient(circle at 8px 50%, var(--color-primary) 0 3px, transparent 3.5px);
 }
 .canvas-tab-close {
   opacity: 0.45;
@@ -1884,6 +1957,9 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
   overflow: hidden;
   min-width: 0;
   padding-right: 0;
+;overflow-wrap: anywhere;
+  -webkit-line-clamp: unset;
+  text-overflow: ellipsis;
 }
 
 /* ── 胶囊环（2026-10-22 作者令追加：hover 态展开为圆环排布）──────────
@@ -2211,6 +2287,7 @@ body.canvas-open:not(.mobile-layer) #canvas-tr-pill { display: inline-flex; }
 /* ── 右上角按项目过滤标签页按钮 + 标准选框 + 空态 ─────────────────────────── */
 .canvas-project-filter-btn,
 .mf-cv-filter {
+  border-radius: var(--ds-radius-button);
   position: relative;
 }
 .canvas-project-filter-btn.is-filtered,
@@ -2234,7 +2311,7 @@ body.canvas-open:not(.mobile-layer) #canvas-tr-pill { display: inline-flex; }
   line-height: 14px;
   text-align: center;
   pointer-events: none;
-  box-sizing: border-box;
+  box-sizing: border-box; overflow-y: auto;
 }
 .canvas-filter-badge[hidden] { display: none; }
 
@@ -2349,7 +2426,7 @@ body:not(.canvas-open) #canvas-capsule-ring { display: none !important; }
   will-change: transform, opacity;
   border-color: transparent;
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.25),
+    inset 0 1px 0 0 rgb(var(--nf-hairline-ink) / 0.25),
     var(--stacked-shadow,
       0 0 0 1px rgba(0, 0, 0, 0.02),
       0 2px 8px rgba(0, 0, 0, 0.05),
@@ -2380,19 +2457,19 @@ body:not(.canvas-open) #canvas-capsule-ring { display: none !important; }
   flex-direction: column;
   border-radius: var(--ds-radius-card-md);
   background: var(--card-bg);
-  /* UI 批 ⑤：1px 硬描边退役（透明占位保布局盒不变），边缘读感交给投影羽化；
-     顶部一条内嵌高光保留玻璃体量（内高光不是描边，不产生硬边感） */
+                                             
+                                      
   border: var(--ds-border-width) solid transparent;
   box-shadow: inset 0 1px 0 var(--card-inset-hi);
-  /* uifix ③a：基础投影 = 深处档（兜底），数据 dim 档位逐卡切换；
-     数据 dim 由 deckFrame 每帧写（0=前景…3=深处）——同档零节流 */
+                                           
+                                                
   will-change: transform, opacity;
   /* 铁律 9（浮层不截断）：paint 包含裁掉浮层外的投影/露边部分，改为 layout+style
      隔离（性能意图不变）；圆角裁切仍由下一条 overflow:hidden 完成。 */
   contain: layout style;
   cursor: pointer;
   overflow: hidden;
-  touch-action: none; /* 竖拖补充令：卡面拖划（横滑关闭/竖拖换卡）在触屏上走 Pointer Events，不被浏览器滚动接管；卡面纯 chrome 无滚动内容 */
+  touch-action: none;
 }
 .deck-card[data-dim="0"] { box-shadow: inset 0 1px 0 var(--card-inset-hi), var(--card-dim-0); }
 .deck-card[data-dim="1"] { box-shadow: inset 0 1px 0 var(--card-inset-hi), 0 6px 18px rgb(0 0 0 / 0.08), 0 22px 48px rgb(0 0 0 / 0.10); }
@@ -2791,11 +2868,11 @@ body.canvas-overlay #deck-layer { border-radius: var(--ds-radius-shell); }
   gap: 6px;
   margin: 4px var(--ds-space-6) 0;
   padding: 6px 10px;
-  border-radius: var(--ds-radius-md, 8px);
+  border-radius: var(--ds-radius-input, 8px);
   background: var(--color-surface-subtle, rgba(128, 128, 128, 0.08));
   border: 1px solid var(--color-border-subtle, rgba(128, 128, 128, 0.14));
   color: var(--color-text-muted, var(--ds-text-muted, #6b7280));
-  font-size: var(--ds-fs-caption, 12px);
+  font-size: var(--ds-fs-hint, 12px);
   line-height: 1.4;
   min-width: 0;
   max-width: 100%;
@@ -2871,7 +2948,7 @@ body.canvas-overlay #deck-layer { border-radius: var(--ds-radius-shell); }
 }
 .canvas-md-viewer .code-block-wrap pre {
   margin: 0;
-  padding-top: 30px; /* leave room for the copy button */
+  /* 复制钮已移入 .code-block-toolbar（对话可视化 P1-A）：不再需要顶部留白让位。 */
 }
 
 .canvas-md-viewer pre {
@@ -2913,6 +2990,23 @@ body.canvas-overlay #deck-layer { border-radius: var(--ds-radius-shell); }
 .canvas-md-viewer .md-table-wrap > table {
   margin: 0;
 }
+/* ── 宽表格横向滚动口（完整可读）─────────────────────────────────────────
+   表格由 utils.js 包进 .md-table-wrap（base.css: overflow-x:auto），但 overlay
+   滚动条常态不可见 ⇒ 右缘读作被裁、看不出可横滚。本条与同文件
+   `.canvas-md-viewer pre` 同款 slim 滚动条（4px / transparent track /
+   --ds-radius-thin 拇指）让「可横滚」在画面上可见；横向锁定仍在外层
+   .canvas-md-scroll（overflow-x:clip，tests/horizontal-overflow-lock 钉）。
+   长行（无空格长串 / 长 URL）由 .canvas-md-viewer 的 overflow-wrap:anywhere
+   折行，不裁。 */
+.canvas-md-viewer .md-table-wrap {
+  scrollbar-color: var(--color-code-block-scrollbar) transparent;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: auto;
+}
+.canvas-md-viewer .md-table-wrap::-webkit-scrollbar { height: 4px; }
+.canvas-md-viewer .md-table-wrap::-webkit-scrollbar-track { background: transparent; }
+.canvas-md-viewer .md-table-wrap::-webkit-scrollbar-thumb { background: rgba(128,128,128,0.2); border-radius: var(--ds-radius-thin); }
 .canvas-md-viewer th, .canvas-md-viewer td {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
@@ -3635,9 +3729,10 @@ mark.nf-anno[data-anno-stale] {
    只是元素盒 = 可用区、画面在其中居中，读数上「画面」按 object-fit 反算）。
 
    ── 可用区（与「底部浮钮让位」机制同一把尺，不另立一把）──────────────
-   顶部 = 卡头胶囊带 --cv-head-clear（手机 --mchrome-clear）；
-   底部 = 既有 `--canvas-bottom-clearance`（viewers/shared.js syncBottomClearance
-   实测发布 = 浮钮带顶到面板底缘 + 12 呼吸）+ 控件条（**流内盒**，不在画面像素上）。
+   四边 = Canvas 安全区单源 --cv-safe-*（桌面顶 58 / 手机顶 72，左右 16）；
+   底部 = max(--cv-safe-bottom, 浮钮带 --canvas-bottom-clearance + 12)，其中
+   --canvas-bottom-clearance 由 viewers/shared.js syncBottomClearance 实测发布
+   （= 浮钮带顶到面板底缘 + 12 呼吸）；另有控件条（**流内盒**，不在画面像素上）。
    控件条是流内兄弟而非 absolute 浮层 ⇒ 画面与控件条在结构上不可能重叠；浮钮带
    让位照旧只压 padding，两者不重叠也不双计（改前实测 pane 底部留白含浮钮带，
    改后同一变量继续承担，只是多减一行控件条）。 */
@@ -3652,19 +3747,19 @@ mark.nf-anno[data-anno-stale] {
   min-height: 0;
   height: 100%;
   width: 100%;
-  padding: var(--cv-head-clear, 56px) var(--ds-space-4)
-           calc(var(--canvas-bottom-clearance, 0px) + var(--ds-space-3));
+  padding: var(--cv-safe-top, 56px) var(--cv-safe-right, var(--ds-space-4))
+           max(var(--cv-safe-bottom, var(--ds-space-4)), calc(var(--canvas-bottom-clearance, 0px) + var(--ds-space-3)))
+           var(--cv-safe-left, var(--ds-space-4));
   gap: var(--ds-space-2);
 }
-/* 手机层：顶让位单源换 --mchrome-clear（簇顶 16 + 钮 48 + 呼吸 8 = 72，
-   mobileLayer.css 簇几何块；与页头/页体同一把尺）。 */
+/* 手机层：四边安全区同源 --cv-safe-*（顶 = --mchrome-clear 72、左右 = 16），
+   浮钮带仍由 --canvas-bottom-clearance / --mobile-scroll-end 实测抬高。 */
 body.mobile-layer .canvas-video-viewer {
   --cvv-btn: var(--ds-hit-tap-lg);
   --cvv-icon: 20px;
-  padding-top: var(--mchrome-clear, 72px);
-  padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end, 0px));
-  padding-left: var(--ds-space-3);
-  padding-right: var(--ds-space-3);
+  padding: var(--cv-safe-top, var(--mchrome-clear, 72px)) var(--cv-safe-right, var(--ds-space-3))
+           max(var(--cv-safe-bottom, var(--mobile-scroll-end, 0px)), var(--canvas-bottom-clearance, 0px))
+           var(--cv-safe-left, var(--ds-space-3));
 }
 /* 舞台（可用区）：尺寸containment 的容器 —— 视频用 cqw/cqh 算 contain 尺寸，
    容器自身尺寸只由 flex 分配决定（内容不回灌尺寸，无自激环）。 */
@@ -3934,26 +4029,22 @@ body.mobile-layer .cvv-time {
 .canvas-zoom-bar {
   position: absolute;
   top: auto;
-  bottom: 11px;
-  left: 16px;
+  /* 底锚 = 角位组同一 token（canvas-buttons-standard-audit-20261212 批）：此前是
+     写死的 11px（「条中线对齐同排 48 圆钮中线」时代的派生值）。组几何回到
+     --cv-size-circle 40 档后，11 会让条比同面板其余角位组低 13px；改用四角
+     token 后左右两条底角带同锚。 */
+  bottom: var(--fab-corner-bottom, 24px);
+  left: var(--fab-corner-left, 16px);
   z-index: 5;
   display: flex;
   align-items: center;
-  /* 组规格 = 手机待办右上角胶囊（作者令「多个按钮的组合…使用手机端待办顶端
-     右上角那样的样式」，canvas-button-unify 收口 2026-11-18）：内距 0 / 成员
-     零缝并排（gap normal）/ 胶囊圆角 999 / 胶囊高 = 成员径 48（--band-d 同源
-     = --ds-hit-tap-lg）。逐值对照 .ta-pill（mobile-todo-apple.css:320）：
-     实测两族 radius/pad/gap/border/玻璃底逐字符串相等
-     （tests/canvas-button-unify-diff.spec.mjs C1）。整体宽度随钮数，不比对。 */
-  gap: normal;
-  padding: 0;
-  height: var(--ds-hit-tap-lg, 48px);
-  box-sizing: border-box;
-  border-radius: var(--cv-radius-pill, 999px);
-  /* 材质（background / border / backdrop-filter）不在本文件 —— 本按钮组已并入
-     glass.css「按钮组：一份实现、两个消费族」那条共享声明（与手机待办组
-     .ta-pill 同一条规则，canvas-button-unify 批 2026-11-18）。此处零复制。
-     投影仍走 --cv-shadow 单源（与 .nf-glass 同 token 同值，不构成第二套材质）。 */
+  /* 组几何（height / padding / gap / border-radius / box-sizing / overflow）=
+     glass.css 那条「四角悬浮组合容器几何」共享声明（本批并入 `.canvas-zoom-bar`）：
+     与同面板 .stand-fab-group.is-pill 同一份实现 —— 桌面 40 高、内距 5、缝 2、
+     999 圆角；手机档 48 / 6。此处零复制（改组规格只改 glass.css 一条）。
+     材质（background / border / backdrop-filter）同样不在本文件 —— 本按钮组是
+     glass.css「按钮组：一份实现、两个消费族」那条共享声明的成员之一（与手机
+     待办组 .ta-pill 同一条规则）。投影仍走 --cv-shadow 单源（不构成第二套材质）。 */
   box-shadow: var(--cv-shadow);
 }
 /* 冷启动批③（2026-10-30）：控件条玻璃对齐主对话输入框 #input-bar 同款 ——
@@ -3974,27 +4065,16 @@ body.mobile-layer .cvv-time {
   );
   pointer-events: none;
 }
-.canvas-zoom-btn {
-  /* 成员规格 = 手机待办胶囊成员 .ta-pill-btn（作者令同上，2026-11-18 收口）：
-     径 48（--band-d 同源 --ds-hit-tap-lg）/ 圆角 999 / 边 0 / 底透明 /
-     字色 frame-text-bright / 图标 18（实测两族 svg 计算值相等）。hover/active
-     走胶囊成员语义 = **零声明**（参考 .ta-pill-btn 无 hover 无形变；实测
-     hover bg=transparent、active transform=none，diff spec C3）——条内
-     「hover 抬亮 + 按下缩放」档随组重设计一并退役。投影 = glass.css
-     「Canvas 单钮共享面」同一条（回归修复：退役钩子的 float 影自族层供给）。 */
-  width: var(--ds-hit-tap-lg, 48px);
-  height: var(--ds-hit-tap-lg, 48px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: none;
-  border-radius: var(--cv-radius-pill, 999px);
-  background: transparent;
-  color: var(--color-frame-text-bright, var(--color-frame-text));
-  cursor: pointer;
-  transition: background .15s ease, color .15s ease;
-}
+/* 组成员几何自 2026-12-12 批起单源在 glass.css 的「胶囊成员面」声明
+   （`.stand-fab-pill-btn` 同一条，含宽高/零边/透明底/999 圆角/居中/hover-active
+   语义与图标档）—— 本族此前在这里复制过一份（宽高 48 / 边 none / 底 transparent /
+   圆角 999），复制件随「Canvas 面板按钮统一」批删除：同一面板的组成员只许一种
+   尺寸档（桌面 32 / 手机 36 → 手机另见下方 body.mobile-layer 钉）。
+   语义注释保留（材质归包、几何留共享成员声明）：
+     成员规格 = 手机待办胶囊成员 .ta-pill-btn 同族；径走成员档（桌面 32），
+     圆角 999 / 边 0 / 底透明 / 字色 frame-text-bright / 图标 --cv-icon 18。
+     hover/active 走胶囊成员语义 = 零声明位移（参考 .ta-pill-btn 无 hover 无形变），
+     投影 = 无（组成员档）。 */
 /* 抓手开关 is-on 档 = 胶囊选中档（与 .ta-pill-btn.on 同配方：sapphire 14% 底
    + sapphire 字；latch 态常亮可读，非一次性反馈）。 */
 .canvas-zoom-btn.canvas-pan-toggle.is-on {
@@ -4002,7 +4082,7 @@ body.mobile-layer .cvv-time {
   color: rgb(var(--sapphire));
   box-shadow: var(--btn-shadow);
 }
-.canvas-zoom-btn svg { width: var(--cv-icon); height: var(--cv-icon); }
+/* 图标档随成员档单源（glass.css 胶囊成员面里的 `.canvas-zoom-btn svg` = --cv-icon） */
 .canvas-zoom-pct {
   min-width: 44px;
   text-align: center;
@@ -4027,19 +4107,14 @@ body.mobile-layer .cvv-time {
    （source/ref/find）槽位与布局零触碰；图片/PDF 查看器的共用条
    （上方 .canvas-zoom-bar 通用块 + .canvas-zoom-btn）原样不动。 */
 
-/* ── 件3 手机 375 档逐值钉回（2026-11-05）：手机档尺寸/图标按 48 档尺
-   （= --mtap-lg / --micon-sm 20）原值保留。圆角 7px 钉随 canvas-button-unify
-   收口（2026-11-18）退役：退役钩子 `.canvas-button.canvas-button` 的 999px
-   自始覆盖该钉（(0,2,0) > (0,1,1)），实际渲染从未见过 7px；回归修复后
-   999px 由 glass.css「Canvas 单钮共享面」供给，本钉成死值故删。 */
-body.mobile-layer .canvas-zoom-btn {
-  width: var(--mtap-lg, 48px);
-  height: var(--mtap-lg, 48px);
-}
-body.mobile-layer .canvas-zoom-btn svg {
-  width: var(--micon-sm, 20px);
-  height: var(--micon-sm, 20px);
-}
+/* ── 件3 手机 375 档：组高 48（--mtap-lg，mobileLayer.css 那条 pdf 条规则给），
+   成员径/图标随**成员档**（glass.css 胶囊成员面：手机 36 / --cv-icon 18）——
+   canvas-buttons-standard-audit-20261212 批把这里的两条 48/20 钉删除：同一手机
+   画布面上其余组成员（ask 簇 / 工具簇）实测 36/18，缩放条成员却是 48/20，等于
+   把「一档尺寸」拆成两档（正是作者报障的「大小不一」在手机腿的同一根因）。
+   圆角 7px 钉随 canvas-button-unify 收口（2026-11-18）退役：退役钩子
+   `.canvas-button.canvas-button` 的 999px 自始覆盖该钉（(0,2,0) > (0,1,1)），
+   实际渲染从未见过 7px；回归修复后 999px 由 glass.css 供给，本钉成死值故删。 */
 /* 引用钮槽位（手机 48 档 = 边 16 + 1×槽距(48+8) = 72；桌面档由 token 派生 = 64） */
 body.mobile-layer .canvas-ref-select {
   left: calc(var(--ds-space-4) + var(--mtap-lg, 48px) + var(--ds-space-2));
@@ -4239,6 +4314,7 @@ html.ui-init #canvas-panel {
   z-index: 40;
   cursor: col-resize;
   display: none;             /* colResizer.js controls visibility */
+  border-radius: var(--ds-radius-badge);
 }
 /* Invisible drag hit area — only around the grip, not the full height */
 .col-resizer::after {
@@ -4448,7 +4524,7 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
 .canvas-md-viewer .nf-backlinks {
   margin: 22px 0 var(--ds-space-half);
   padding-top: var(--ds-space-block-y);
-  border-top: 1px solid var(--color-border, #ddd);
+  border-top: 1px solid var(--color-border);
   font-size: var(--cv-hint-fs-h);
   font-weight: var(--cv-hint-fw);
   line-height: var(--cv-hint-lh-h);
@@ -4532,7 +4608,7 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--ds-space-block-y, 12px) var(--ds-space-3, 14px);
-  border: 1px solid var(--color-border, rgba(148, 163, 184, 0.35));
+  border: 1px solid var(--color-border);
   border-radius: var(--ds-radius-xl, 12px);
   background: var(--color-surface, #ffffff);
   box-shadow: var(--frost-shadow, 0 8px 28px rgba(0, 0, 0, 0.14));
@@ -4576,18 +4652,18 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
   font-weight: 500;
   line-height: 1.35;
   white-space: nowrap;
-  border: 1px solid var(--color-border, rgba(148, 163, 184, 0.35));
+  border: 1px solid var(--color-border);
   color: var(--cv-hint-color, var(--color-text));
   background: rgba(148, 163, 184, 0.12);
 }
 .document-term-badge.is-created {
   color: var(--color-success, #15803d);
-  border-color: rgba(34, 197, 94, 0.38);
+  border-color: rgb(var(--brand-green) / 0.38);
   background: rgba(34, 197, 94, 0.12);
 }
 .document-term-badge.is-existed {
   color: var(--color-accent, #2563eb);
-  border-color: rgba(59, 130, 246, 0.35);
+  border-color: rgb(var(--sapphire) / 0.35);
   background: rgba(59, 130, 246, 0.1);
 }
 .document-term-badge.is-pending {
@@ -4659,7 +4735,7 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
 .document-term-open.document-term-secondary {
   background: var(--glass-control-bg, rgba(148, 163, 184, 0.14));
   color: var(--cv-hint-color-strong, var(--color-text));
-  border-color: var(--color-border, rgba(148, 163, 184, 0.4));
+  border-color: var(--color-border);
 }
 .document-term-open:disabled {
   opacity: .6;
@@ -4669,7 +4745,7 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
   margin-top: var(--ds-space-2, 8px);
   padding: var(--ds-space-1h, 6px) var(--ds-space-2, 8px);
   border-radius: var(--ds-radius-input, 6px);
-  border-left: 3px solid var(--color-danger, #dc2626);
+  border-left: 3px solid var(--color-danger);
   background: rgba(220, 38, 38, 0.10);
   color: var(--color-danger, #ef4444);
   font-size: var(--cv-hint-fs-m, 12px);
@@ -4679,11 +4755,11 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
   text-decoration: underline dotted;
   text-underline-offset: 2px;
   cursor: pointer;
-  border-radius: 2px;
+  border-radius: var(--ds-radius-chip);
 }
 .nf-code-path:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: 1px;
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 .document-term-card [hidden] { display: none; }
 @media (hover: hover) {
@@ -4745,7 +4821,7 @@ html[data-theme="dark"] {
 
 mark.nf-cn-hl {
   color: inherit;
-  border-radius: 4px;
+  border-radius: var(--ds-radius-badge);
   padding: 1px 2px;
   cursor: pointer;
   -webkit-box-decoration-break: clone;
@@ -4816,6 +4892,7 @@ mark.nf-cn-hl.is-flash {
 .cn-sel-sep {
   width: 1px;
   height: 16px;
+  border-radius: var(--ds-radius-thin);
   background: var(--color-border);
   margin: 0 2px;
   flex-shrink: 0;
@@ -4872,9 +4949,6 @@ body.mobile-layer .cn-sel-toolbar .canvas-selection-ask-btn { padding: 0 7px; }
   width: 100%;
   min-height: 62px;
   resize: vertical;
-  border: 1px solid var(--color-border);
-  border-radius: var(--ds-radius-md, 8px);
-  background: var(--color-surface);
   color: var(--color-text);
   font-family: var(--ds-font-ui);
   font-size: 12.5px;
@@ -4903,10 +4977,12 @@ body.mobile-layer .cn-sel-toolbar .canvas-selection-ask-btn { padding: 0 7px; }
   cursor: pointer;
 }
 .cn-mini-btn-primary {
+  border-radius: var(--ds-radius-pill);
   background: var(--ctl-primary-bg);
   color: var(--ctl-primary-ink);
 }
 .cn-mini-btn-ghost {
+  border-radius: var(--ds-radius-pill);
   background: var(--ctl-neutral-bg);
   color: var(--color-text-sub);
 }
@@ -4952,14 +5028,14 @@ body.mobile-layer .canvas-bl-group.is-pill > .stand-fab-pill-btn {
   /* 浮层不截断（铁律 9）：同上，装饰角标用 min-height（line-height 15px 已定行高） */
   min-height: 15px;
   padding: 0 4px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   background: var(--accent, #3b82f6);
   color: var(--ctl-primary-ink, #fff);
   font-size: 10px;
   font-weight: 700;
   line-height: 15px;
   text-align: center;
-  pointer-events: none;
+  pointer-events: none; overflow-y: auto;
 }
 
 .cn-notes-popover {
@@ -5006,7 +5082,7 @@ body.mobile-layer .cn-notes-popover {
   font-size: 11px;
   font-weight: 600;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   background: var(--ctl-neutral-bg);
   color: var(--color-text-sub);
 }
@@ -5025,7 +5101,7 @@ body.mobile-layer .cn-notes-popover {
   font-size: 11px;
   font-weight: 500;
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   cursor: pointer;
 }
 .cn-filter-chip.is-active {
@@ -5063,7 +5139,7 @@ body.mobile-layer .cn-notes-popover {
 .cn-note-item {
   position: relative;
   padding: 8px 10px 8px 12px;
-  border-radius: 9px;
+  border-radius: var(--ds-radius-input);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   cursor: pointer;
@@ -5075,7 +5151,7 @@ body.mobile-layer .cn-notes-popover {
   top: 8px;
   bottom: 8px;
   width: 3.5px;
-  border-radius: 0 3px 3px 0;
+  border-radius: 0 var(--ds-radius-badge) var(--ds-radius-badge) 0;
 }
 .cn-note-item[data-color="yellow"]::before { background: var(--cn-hl-yellow-dot); }
 .cn-note-item[data-color="green"]::before { background: var(--cn-hl-green-dot); }
@@ -5116,7 +5192,7 @@ body.mobile-layer .cn-notes-popover {
   font-size: 11px;
   cursor: pointer;
   padding: 1px 4px;
-  border-radius: 4px;
+  border-radius: var(--ds-radius-badge);
 }
 .cn-note-item-act:hover {
   background: var(--ctl-neutral-bg);
@@ -5173,6 +5249,7 @@ body.mobile-layer .cn-notes-popover {
   position: fixed;
   inset: 0;
   z-index: 950;
+  border-radius: var(--ds-radius-none);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5198,13 +5275,14 @@ body.mobile-layer .cn-notes-popover {
   background: var(--color-surface, #ffffff);
   color: var(--color-text, #111111);
   box-shadow: var(--frost-shadow, 0 12px 36px rgba(0, 0, 0, 0.22));
-  font-family: var(--ds-font-ui, sans-serif);
+  font-family: var(--ds-font-ui, sans-serif); overflow-y: auto;
 }
 .nf-term-search-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  border-radius: var(--ds-radius-xl) var(--ds-radius-xl) var(--ds-radius-none) var(--ds-radius-none);
   padding: 12px 16px;
   border-bottom: 1px solid var(--color-border, rgba(128, 128, 128, 0.22));
   background: var(--color-surface, #ffffff);
@@ -5220,19 +5298,20 @@ body.mobile-layer .cn-notes-popover {
   overflow-wrap: anywhere;
 }
 .nf-term-search-back {
-  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.32));
-  border-radius: var(--ds-radius-button, 8px);
-  background: var(--glass-control-bg, rgba(128, 128, 128, 0.1));
-  color: var(--color-text, #111111);
-  font-size: 13px;
+  border: var(--ds-border-width) solid var(--ds-border);
+  border-radius: var(--ds-radius-button);
+  background: var(--glass-control-bg);
+  color: var(--color-text);
+  font-size: var(--ds-fs-body);
   font-weight: 500;
-  padding: 6px 10px;
+  padding: var(--ds-space-1h) var(--ds-space-inline-x);
   cursor: pointer;
 }
 .nf-term-search-filters {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  border-radius: var(--ds-radius-none);
   padding: 10px 16px;
   border-bottom: 1px solid var(--color-border, rgba(128, 128, 128, 0.22));
   background: var(--color-surface, #ffffff);
@@ -5355,7 +5434,7 @@ body.mobile-layer .cn-notes-popover {
 .nf-term-badge {
   font-size: 11px;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   border: 1px solid var(--color-border, rgba(128, 128, 128, 0.35));
   color: var(--color-text-muted, #666666);
   flex-shrink: 0;
@@ -5385,7 +5464,7 @@ body.mobile-layer .cn-notes-popover {
 .nf-term-tag-chip {
   font-size: 11px;
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   border: 1px solid var(--color-border, rgba(128, 128, 128, 0.35));
   background: var(--glass-control-bg, rgba(128, 128, 128, 0.1));
   color: var(--color-text, #111111);
@@ -5449,7 +5528,7 @@ body.mobile-layer .cn-notes-popover {
     max-width: 100vw;
     height: 100dvh;
     max-height: 100dvh;
-    border-radius: 0;
+    border-radius: var(--ds-radius-none);
     border: none;
     /* 铁律 9：全屏档同样持纵向滚动轴（横轴仍裁），内容不再被 100dvh 静默截掉。 */
     overflow-x: hidden;
@@ -5481,7 +5560,7 @@ body.mobile-layer .cn-notes-popover {
   .nf-term-search-item,
   .nf-term-ref-item,
   .nf-term-tag-chip {
-    min-height: 44px;
+    min-height: var(--ds-hit-row);
   }
   .nf-term-search-close {
     min-width: 44px;
@@ -5650,9 +5729,9 @@ a.nf-term:hover { border-bottom-color: currentColor; }
    行起笔），不是「把内容往下推"的一次性补丁：只在钮真在场（body.has-refback，
    syncRefBackButton 挂/摘）时生效，无钮即无垫。手机档同族：第二行钮 72..104 ，
    面顶垫换 --cv-head-2row 手机值（72 + 36 + 8 = 116）。 */
-body.has-refback #canvas-panel.is-head-tight #canvas-content .canvas-viewer-safe-top:not(.canvas-monaco-container),
+body.has-refback #canvas-panel.is-head-tight #canvas-content .canvas-viewer-safe-top:not(.canvas-monaco-container):not(.canvas-tab-pane),
 body.has-refback #canvas-panel.is-head-tight #canvas-content .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)),
-body.mobile-layer.has-refback .canvas-viewer-safe-top:not(.canvas-monaco-container),
+body.mobile-layer.has-refback .canvas-viewer-safe-top:not(.canvas-monaco-container):not(.canvas-tab-pane),
 body.mobile-layer.has-refback .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)) {
   padding-top: var(--cv-head-2row, 100px);
   scroll-padding-top: var(--cv-head-2row, 100px);
@@ -6056,7 +6135,7 @@ body.card-window #canvas-panel.card-win-merging { animation: nf-card-win-out 0.1
    padding 同一把尺，语义 = 「首条内容落在按钮/胶囊正下方」。
    safe-area 注：手机页壳 .mobile-page-nohead 已统一垫 env(safe-area-inset-top)
    （dock 页），滚动面在壳内再垫一份会双计 —— 故此处不叠 safe。 */
-body.mobile-layer .canvas-viewer-safe-top:not(.canvas-monaco-container) {
+body.mobile-layer .canvas-viewer-safe-top:not(.canvas-monaco-container):not(.canvas-tab-pane) {
   padding-top: var(--cv-safe-top, var(--mchrome-clear, 72px));
   scroll-padding-top: var(--cv-safe-top, var(--mchrome-clear, 72px));
 }
@@ -6064,7 +6143,7 @@ body.mobile-layer .canvas-viewer-safe-top:not(.canvas-monaco-container) {
    桌面常态保留顶垫 —— 值同源 `--cv-safe-top`（sapphire.css 单一出生地；
    canvas-overlap-fix 批 2026-11-05 前此处写的是 `calc(--capsule-h 36 + 16)` = 52，
    比统一安全区少 4px，正是「首行贴着胶囊下沿」的档差来源，本批收档到 56）。 */
-#canvas-content .canvas-viewer-safe-top:not(.canvas-monaco-container),
+#canvas-content .canvas-viewer-safe-top:not(.canvas-monaco-container):not(.canvas-tab-pane),
 #canvas-content .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)) {
   padding-top: var(--cv-safe-top, calc(var(--capsule-h, 36px) + 16px));
   scroll-padding-top: var(--cv-safe-top, 52px);
@@ -6132,7 +6211,7 @@ body.mobile-layer .canvas-viewer-safe-top:not(.canvas-monaco-container) {
    同特异性下按源码序取后者。 */
 .canvas-md-scroll,
 .canvas-txt-scroll,
-.canvas-viewer-safe-bottom,
+.canvas-viewer-safe-bottom:not(.canvas-tab-pane),
 .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)) {
   padding-bottom: var(--canvas-bottom-clearance, 0px);
   /* 跳转类落点（引用跳转 / 查找命中 roll-into-view）也不许停在钮带底下。 */
@@ -6200,6 +6279,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
   text-decoration: none;
 }
 .canvas-url-body {
+  border-radius: var(--ds-radius-none);
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -6225,9 +6305,6 @@ html.nf-hide-chat-search [data-chrome="search"] {
 .canvas-url-stream-host.takeover-viewer .takeover-viewport {
   flex: 1;
   min-height: 0;
-}
-.canvas-url-stream-host.takeover-viewer .live-banner-strip {
-  display: none;
 }
 .canvas-url-loading,
 .canvas-url-fallback {
@@ -6261,6 +6338,8 @@ html.nf-hide-chat-search [data-chrome="search"] {
   gap: var(--ds-space-2);
   margin-top: var(--ds-space-2);
 }
+/* bu-owner-restore-20261213：「重新打开页面」是 <button>（真重开），与 <a> 共用主按钮
+   外观 —— 补 font-family/line-height 让按钮原生字体不串档，其余值保持不变。 */
 .canvas-url-fallback-primary {
   display: inline-flex;
   align-items: center;
@@ -6270,8 +6349,10 @@ html.nf-hide-chat-search [data-chrome="search"] {
   border: 1px solid var(--color-border);
   background: var(--color-text);
   color: var(--color-surface);
+  font-family: inherit;
   font-size: var(--ds-fs-hint);
   font-weight: 500;
+  line-height: 1.5;
   text-decoration: none;
   cursor: pointer;
 }
@@ -6284,12 +6365,15 @@ html.nf-hide-chat-search [data-chrome="search"] {
   border: 1px solid var(--color-border);
   background: var(--color-surface);
   color: var(--color-text);
+  font-family: inherit;
   font-size: var(--ds-fs-hint);
+  line-height: 1.5;
   cursor: pointer;
 }
 
 /* ── Stand Light Office（Word / PPT / Excel 原生轻量视图 + 打开方式） ── */
 .office-shell {
+  border-radius: var(--ds-radius-none);
   --office-paper-bg: #ffffff;
   --office-paper-shadow: 0 4px 24px rgba(15, 23, 42, 0.06), 0 1px 4px rgba(15, 23, 42, 0.04);
   --office-grid-header: #f7f8fa;
@@ -6347,8 +6431,6 @@ html.nf-hide-chat-search [data-chrome="search"] {
   height: var(--fab-size, var(--cv-size-circle, 40px));
   border-radius: var(--ds-radius-pill, 999px);
   background: var(--fab-glass-bg, var(--nf-glass-input-bg));
-  -webkit-backdrop-filter: var(--nf-glass-input-filter);
-  backdrop-filter: var(--nf-glass-input-filter);
   border: 1px solid var(--fab-glass-border, var(--glass-border));
   box-shadow: var(--btn-shadow);
   /* 铁律 9（浮层禁静默裁切）：这枚胶囊要的是圆角内横向裁切（标签有 72px 上限、
@@ -6357,7 +6439,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
   overflow-x: hidden;
   overflow-y: auto;
   flex-shrink: 1;
-  min-width: 0;
+  min-width: 0; overflow-y: auto;
 }
 .office-shell :is(.nf-office-fab-row, .nf-office-fab-row-right) .project-open-primary {
   height: 100%;
@@ -6406,39 +6488,6 @@ html.nf-hide-chat-search [data-chrome="search"] {
   --office-grid-line: #2a2e39;
   --office-grid-sel: rgba(91, 127, 191, 0.16);
   --office-highlight: rgba(234, 179, 8, 0.32);
-}
-
-.office-toast {
-  position: absolute;
-  left: 50%;
-  bottom: var(--ds-space-4, 16px);
-  transform: translateX(-50%);
-  z-index: 120;
-  padding: 7px 14px;
-  border-radius: var(--ds-radius-pill, 999px);
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--color-text);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  pointer-events: none;
-  white-space: nowrap;
-}
-
-.office-external-banner {
-  position: relative;
-  z-index: 35;
-  margin: 0 auto 8px;
-  padding: 6px 12px;
-  border-radius: var(--ds-radius-pill, 999px);
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--color-text);
-  max-width: calc(100% - 24px);
-  flex-wrap: wrap;
 }
 
 .office-main {
@@ -6509,6 +6558,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
 .fmt-sep {
   width: 1px;
   height: 16px;
+  border-radius: var(--ds-radius-thin);
   margin: 0 3px;
   background: var(--color-border);
   flex-shrink: 0;
@@ -6519,7 +6569,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
   max-width: 740px;
   background: var(--office-paper-bg);
   border: 1px solid var(--color-border);
-  border-radius: 14px;
+  border-radius: var(--ds-radius-card-md);
   box-shadow: var(--office-paper-shadow);
   padding: 40px 48px 56px;
   line-height: 1.75;
@@ -6557,12 +6607,12 @@ html.nf-hide-chat-search [data-chrome="search"] {
   background: var(--office-highlight);
   color: inherit;
   padding: 1px 3px;
-  border-radius: 3px;
+  border-radius: var(--ds-radius-badge);
 }
 .word-paper img {
   max-width: 100%;
   height: auto;
-  border-radius: 6px;
+  border-radius: var(--ds-radius-chip);
 }
 .word-paper table {
   border-collapse: collapse;
@@ -6590,7 +6640,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
 .ppt-thumbs-drawer {
   width: 176px;
   flex-shrink: 0;
-  border-radius: 14px;
+  border-radius: var(--ds-radius-card-md);
   padding: 10px 8px;
   display: flex;
   flex-direction: column;
@@ -6616,7 +6666,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
   appearance: none;
   border: 1.5px solid transparent;
   background: var(--color-surface);
-  border-radius: 9px;
+  border-radius: var(--ds-radius-input);
   padding: 6px;
   cursor: pointer;
   text-align: left;
@@ -6635,7 +6685,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
 .ppt-thumb-mini {
   width: 100%;
   aspect-ratio: 16 / 9;
-  border-radius: 5px;
+  border-radius: var(--ds-radius-badge);
   background: var(--color-bg);
   padding: 7px 8px;
   display: flex;
@@ -6660,7 +6710,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
 }
 .ppt-thumb-mini-bar {
   height: 3px;
-  border-radius: 2px;
+  border-radius: var(--ds-radius-thin);
   background: var(--color-border);
 }
 .ppt-thumb-label {
@@ -6684,7 +6734,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
   aspect-ratio: 16 / 9;
   background: var(--office-paper-bg);
   border: 1px solid var(--color-border);
-  border-radius: 14px;
+  border-radius: var(--ds-radius-card-md);
   box-shadow: var(--office-paper-shadow);
   padding: 32px 40px;
   display: flex;
@@ -6734,7 +6784,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
 .ppt-media-row img {
   max-height: 180px;
   max-width: 100%;
-  border-radius: 8px;
+  border-radius: var(--ds-radius-input);
   object-fit: contain;
   /* 铁律 9（高度上限须配可滚轴）：180px 只是图片盒上限、object-fit:contain 已把
      整幅图缩进来，纵向仍显式声明 auto 轴 —— 上限不再等于「裁掉下半张」。 */
@@ -6785,7 +6835,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
 .ppt-notes-bar {
   width: 100%;
   max-width: 780px;
-  border-radius: 12px;
+  border-radius: var(--ds-radius-xl);
   padding: 10px 14px;
   display: flex;
   align-items: flex-start;
@@ -6801,14 +6851,11 @@ html.nf-hide-chat-search [data-chrome="search"] {
 .ppt-notes-input {
   flex: 1;
   min-width: 0;
-  border: none;
-  background: transparent;
   color: var(--color-text);
   font: inherit;
   font-size: 12.5px;
   line-height: 1.5;
   resize: none;
-  outline: none;
   min-height: 36px;
 }
 
@@ -6829,7 +6876,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
   gap: 10px;
   flex-wrap: wrap;
   padding: 6px 10px;
-  border-radius: 12px;
+  border-radius: var(--ds-radius-xl);
 }
 .excel-formula-wrap {
   display: flex;
@@ -6844,7 +6891,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
   color: var(--color-primary);
   background: rgba(var(--sapphire, 91 127 191) / 0.12);
   padding: 3px 9px;
-  border-radius: 6px;
+  border-radius: var(--ds-radius-chip);
   min-width: 40px;
   text-align: center;
 }
@@ -6853,22 +6900,15 @@ html.nf-hide-chat-search [data-chrome="search"] {
   min-width: 0;
   height: 28px;
   padding: 0 10px;
-  border-radius: 7px;
-  border: 1px solid var(--color-border);
-  background: var(--color-surface);
   color: var(--color-text);
   font: inherit;
   font-size: 12.5px;
-  outline: none;
-}
-.excel-formula-input:focus {
-  border-color: var(--color-primary);
 }
 .excel-grid-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  border-radius: 12px;
+  border-radius: var(--ds-radius-xl);
   border: 1px solid var(--color-border);
   background: var(--office-paper-bg);
 }
@@ -6903,6 +6943,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
 }
 .excel-row-num {
   width: 42px;
+  border-radius: var(--ds-radius-thin);
   background: var(--office-grid-header);
   color: var(--color-text-muted);
   font-size: 11px;
@@ -6926,6 +6967,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
   width: 100%;
   height: 100%;
   border: none;
+  border-radius: var(--ds-radius-badge);
   background: var(--office-paper-bg);
   color: var(--color-text);
   font: inherit;
@@ -6948,7 +6990,7 @@ html.nf-hide-chat-search [data-chrome="search"] {
   font-size: 12px;
   font-weight: 500;
   padding: 5px 12px;
-  border-radius: 8px;
+  border-radius: var(--ds-radius-input);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -7019,7 +7061,7 @@ body.mobile-layer .office-open-wrap .project-open-split {
   }
   .word-paper {
     padding: 22px 18px 32px;
-    border-radius: 12px;
+    border-radius: var(--ds-radius-xl);
   }
   .word-paper h1 {
     font-size: 18px;
@@ -7060,11 +7102,88 @@ body.mobile-layer .office-open-wrap .project-open-split {
   .excel-workspace {
     padding: 4px 10px 92px;
   }
-  .office-toast {
-    left: 50%;
-    bottom: calc(var(--mf-row-bottom, 20px) + 58px);
-    top: auto;
-    transform: translateX(-50%);
-    max-width: calc(100vw - 24px);
-  }
+}
+
+/* ── touchDiag 真机触控取证探针面板（js/touchDiag.js；诊断工具、非产品面）────
+   样式集中在此，JS 零内联造型（button-source B1）。 */
+#nf-touchdiag-panel .nf-td-act {
+  flex: 1;
+  font: inherit;
+  color: #d6e2d6;
+  background: #2a2f33;
+  border: 0;
+  border-radius: var(--ds-radius-badge);
+  padding: 3px 0;
+}
+#nf-touchdiag-panel .nf-td-act--copy {
+  color: #0b0f0c;
+  background: #7ee787;
+}
+#nf-touchdiag-panel .nf-td-act--mark {
+  color: #e6c07b;
+  background: #3a3223;
+}
+#nf-touchdiag-panel .nf-td-act--fold {
+  flex: 0 0 34px;
+  width: 34px;
+  color: #d6e2d6;
+  background: #2a2f33;
+  border: 0;
+  border-radius: var(--ds-radius-badge);
+  padding: 3px 0;
+}
+
+/* ── 插件查看器宿主 + 十六进制回落（插件系统 SPEC M1）────────────────────
+   插件 viewer 的 srcdoc 沙箱 iframe 占满 pane；十六进制预览为二进制未知类型的
+   只读回落面（文本阅读 → 十六进制 → 下载三档中的第三档载体）。 */
+.plugin-viewer-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: transparent;
+}
+/* 十六进制回落面：外壳挂 .cv-safe-pad（canvasHint.css 单源），内容四边让出
+   Canvas 安全区（顶栏胶囊/角钮/底浮钮带），本处不再写 padding 数值。 */
+.canvas-hex-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--ds-radius-chip);
+  background: var(--color-surface);
+}
+.canvas-hex-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-1h) var(--ds-space-3);
+  border-bottom: 1px solid var(--color-border);
+  font: 400 var(--ds-fs-meta) -apple-system, sans-serif;
+  color: var(--color-text-muted);
+}
+.canvas-hex-download {
+  color: var(--color-primary);
+  text-decoration: none;
+  border-radius: var(--ds-radius-chip);
+}
+.canvas-hex-download:hover {
+  text-decoration: underline;
+}
+.canvas-hex-download:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.canvas-hex-dump {
+  margin: 0;
+  padding: var(--ds-space-3);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  font: 400 var(--ds-fs-meta) ui-monospace, SFMono-Regular, Consolas, monospace;
+  line-height: 1.5;
+  color: var(--color-text);
+  white-space: pre;
 }

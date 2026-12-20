@@ -19,6 +19,20 @@ import nebflow.shared.ImageGenConfig
  */
 class ImageGenSpec extends munit.FunSuite:
 
+  // 进程级 ToolRegistry + dataRoot 隔离（全量红分诊第 3 组）：其它 suite 的
+  // syncImageGenTool() 按自己的临时 dataRoot 删除 GenerateImage 会让本 suite 的
+  // 「注册态 == 装配决策」断言（panel toggle 用例）假红；begin 在 beforeAll 切到
+  // 隔离根并按装配决策对齐注册态，restore 在 afterAll 还原。
+  private var toolRegistryIsolation: nebflow.testsupport.ToolRegistryIsolation.Session = null
+
+  override def beforeAll(): Unit =
+    super.beforeAll()
+    toolRegistryIsolation = nebflow.testsupport.ToolRegistryIsolation.begin()
+
+  override def afterAll(): Unit =
+    try if toolRegistryIsolation != null then toolRegistryIsolation.restore()
+    finally super.afterAll()
+
   private val sampleReq = ImageGenRequest(prompt = "a red apple on a wooden table")
 
   // ── 1a. 尺寸归一化 ─────────────────────────────────────────
@@ -69,6 +83,17 @@ class ImageGenSpec extends munit.FunSuite:
     assertEquals(cursor.downField("n").as[Int].toOption, Some(1))
     assertEquals(cursor.downField("size").as[String].toOption, Some("1536x1024"))
     assert(!body.noSpaces.toLowerCase.contains("bearer"))
+  }
+
+  test("OpenAiImages.buildBody: responseFormat 可配——缺省 url，b64_json 直传（USTC litellm 强校验批 2026-12-14）") {
+    val b64 = ImageGenAdapters.OpenAiImages.buildBody(
+      "qwen-image-2.1",
+      sampleReq,
+      responseFormat = "b64_json"
+    )
+    assertEquals(b64.hcursor.downField("response_format").as[String].toOption, Some("b64_json"))
+    val default = ImageGenAdapters.OpenAiImages.buildBody("qwen-image-2.1", sampleReq)
+    assertEquals(default.hcursor.downField("response_format").as[String].toOption, Some("url"))
   }
 
   test("Imagen.buildBody: instances/parameters 双段协议") {
@@ -210,8 +235,8 @@ class ImageGenSpec extends munit.FunSuite:
       nebflow.core.ImageGenSeal.CompiledIn && nebflow.service.ConfigService.imagegenEnabledForToolFace
     )
     // 件数常量钉死静态集大小（FriendsSealKit 同款纪律：期望值由交付快照推导）。
-    val constant = nebflow.agent.AgentCore.RootOrchestrationToolsExpectedSize
-    assertEquals(nebflow.agent.AgentCore.RootOrchestrationTools.size, constant)
+    val constant = nebflow.agent.AgentCore.BotOrchestrationToolsExpectedSize
+    assertEquals(nebflow.agent.AgentCore.BotOrchestrationTools.size, constant)
   }
 
   test("seal: 非 Nebula 身份永不获得 GenerateImage（防声明逃逸面）") {
@@ -219,8 +244,9 @@ class ImageGenSpec extends munit.FunSuite:
     assert(!nebflow.agent.AgentCore.fixedToolsFor(execDef).contains("GenerateImage"))
   }
 
-  test("seal: 期望常量 = 静态集大小（24；AskHostReply/AskHostClarify 在集内）") {
+  test("seal: 期望常量 = 静态集大小（26；去 root 化工具去重批后值）") {
     // 2026-12-09 Card 全会话恢复: +Card (25 → 26), +ConversationSearch (26 → 27)
-    assertEquals(nebflow.agent.AgentCore.RootOrchestrationToolsExpectedSize, 27)
+    // 2026-12-17 去 root 化批: −ChatHistorySearch −SocialRead −MemoryNote +WebSearch +WebFetch (27 → 26)
+    assertEquals(nebflow.agent.AgentCore.BotOrchestrationToolsExpectedSize, 26)
   }
 end ImageGenSpec

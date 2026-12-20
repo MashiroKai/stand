@@ -51,7 +51,7 @@ class PerModelContextClampSpec extends CatsEffectSuite:
         // 「provider inventory 推导种子链」已废（见 `getCandidatesUnfiltered`），
         // 无 `llm.fallback` 且侧车为空 ⇒ 全局链 fail-closed 为空，本 spec 的
         // 「两腿读数必须一致」断言会退化成空腿比较（无效断言而非真通过）。
-        fallback = Some(AgentModelConfig(preferred = Some("p/m"), fallbacks = Nil)),
+        fallback = Some(AgentModelConfig(preferred = Some("p/m"))),
         providers = Map(
           "p" -> ProviderConfig(
             baseUrl = "http://127.0.0.1:1",
@@ -102,16 +102,16 @@ class PerModelContextClampSpec extends CatsEffectSuite:
     }
   }
 
-  test("T3: 压缩门限按 clamped 值取（1M→200k 的门限 = 160k，而非 1M 档的 256k）") {
+  test("T3: 压缩门限按 clamped 值取（1M→200k 的门限 = 180k，而非 1M 档的 256k）") {
     candidateFor(1000000, Some(200000)).map { c =>
       val thresholdAt1M = nebflow.shared.CompactThreshold.threshold(1000000)
       val clampedThreshold = nebflow.shared.CompactThreshold.threshold(c.contextWindow)
-      assertEquals(thresholdAt1M, 256000, "1M 档既有读数（回归锚，非本批改动）")
+      assertEquals(thresholdAt1M, 256000, "1M 档既有读数（回归锚）")
       assertEquals(c.contextWindow, 200000)
       assertEquals(
         clampedThreshold,
-        160000,
-        "clamp 后必须走 cw ≤ 300k 分支的 0.8 倍门限——若仍读 256000，说明压缩链吃的是未 clamp 的窗口"
+        180000,
+        "clamp 后必须走 cw × 0.9 门限——若仍读 256000，说明压缩链吃的是未 clamp 的窗口"
       )
     }
   }
@@ -146,7 +146,7 @@ class PerModelContextClampSpec extends CatsEffectSuite:
       triple <- LlmInterface.createLlm(sessionOverrides, None, Some(configRef))
       registry = triple._2
       chain <- registry.getCandidatesForAgent(
-        Some(AgentModelConfig(preferred = Some("p/m1"), fallbacks = Nil))
+        Some(AgentModelConfig(preferred = Some("p/m1")))
       )
       _ <- triple._4
     yield

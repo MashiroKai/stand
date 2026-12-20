@@ -6,9 +6,9 @@ const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'ut
 
 test('FRB-SCN-003 project list does not expose panorama', () => {
   const source = read('src/main/resources/web/js/projectTab.js');
-  assert.doesNotMatch(source, /openDelegateChainStructure|attachProjectsFlowmapFab/);
+  assert.doesNotMatch(source, /openDelegateChainStructure|attachProjectsFlowmapFab|delegateChainView/);
   assert.match(source, /mountProjectWorkspaces\(card, card\.dataset\.project\)/);
-  assert.match(read('src/main/resources/web/js/delegateChainView.js'), /openDelegateChain/);
+  assert.throws(() => read('src/main/resources/web/js/delegateChainView.js'));
 });
 
 test('FRB-SCN-004 watcher retains other scans but not done-board', () => {

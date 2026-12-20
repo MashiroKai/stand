@@ -363,20 +363,26 @@ object FeishuChannel:
           baseUrlFor(region).getUrl,
           autoReconnect = true
         )
-        client.start()
-        client.awaitReady(readyMs)
-        ws = Some(client)
-        connectedAt = Some(stamp())
-        ConnectResult(ok = true, connectedAt, s"websocket ready within ${readyMs}ms (region=$region)")
+        try
+          client.start()
+          client.awaitReady(readyMs)
+          ws = Some(client)
+          connectedAt = Some(stamp())
+          ConnectResult(ok = true, connectedAt, s"websocket ready within ${readyMs}ms (region=$region)")
+        catch
+          case e: Exception =>
+            lastError = Some(s"${e.getClass.getSimpleName}")
+            // A failed handshake still owns a socket attempt — close it (and its
+            // SDK thread pool: 事故修复 P0-2) so no threads/reconnect loop outlive
+            // this call. The local client is cleaned up directly: `ws` is only set
+            // after a successful handshake.
+            try LarkFaces.closeWsClient(client)
+            catch case _: Exception => ()
+            ws = None
+            ConnectResult(ok = false, None, s"handshake failed within ${readyMs}ms: ${lastError.getOrElse("unknown")}")
       catch
         case e: Exception =>
           lastError = Some(s"${e.getClass.getSimpleName}")
-          // A failed handshake still owns a socket attempt — close it so no
-          // reconnect loop outlives this call.
-          ws.foreach { c =>
-            try c.close()
-            catch case _: Exception => ()
-          }
           ws = None
           ConnectResult(ok = false, None, s"handshake failed within ${readyMs}ms: ${lastError.getOrElse("unknown")}")
 
@@ -397,7 +403,7 @@ object FeishuChannel:
      */
     def stop(): Unit =
       ws.foreach { c =>
-        try c.close()
+        try LarkFaces.closeWsClient(c)
         catch case _: Exception => ()
       }
       ws = None

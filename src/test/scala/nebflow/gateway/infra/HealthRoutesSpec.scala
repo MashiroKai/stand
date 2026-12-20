@@ -6,6 +6,7 @@ import io.circe.Json
 import munit.FunSuite
 import nebflow.agent.SharedResources
 import nebflow.core.compact.HistoryArchiver
+import nebflow.core.secrets.SecretsHealth
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{BgTaskOutputDisk, BgTaskOutputStore, BgTaskRegistry, FileLockManager}
 import nebflow.gateway.*
@@ -512,28 +513,52 @@ class HealthRoutesSpec extends FunSuite:
   private def compatOf(r: Request[IO]): Option[Json] =
     ClientVersionHandshake.reported(r).map(ClientVersionHandshake.compatJson)
 
-  test("no version header: the handshake leg is a no-op (empty object ⇒ payload byte-identical)"):
+  test("no version header: treated as an old client (reported:null + upgrade:true, still 200)"):
     val bare = req()
     assertEquals(ClientVersionHandshake.reported(bare), None, "缺头 = 老客户端")
-    assertEquals(ClientVersionHandshake.readout(bare).unsafeRunSync(), Json.obj(), "空对象 = deepMerge 恒等")
-    // 空白/超长头同样是老客户端腿（不因空值改变任何字节）
+    val readout = ClientVersionHandshake.readout(bare).unsafeRunSync()
+    val compat = readout.hcursor.downField(ClientVersionHandshake.Key)
+    assert(compat.succeeded, "缺头也并 clientCompat 键（旧壳收到升级提示，只加不删）")
+    assertEquals(compat.downField("reported").focus, Some(Json.Null), "缺头不猜版本：reported:null")
+    assertEquals(compat.downField("upgrade").as[Boolean].toOption, Some(true), "旧壳 ⇒ 提示升级")
+    assertEquals(
+      compat.downField("min").as[String].toOption,
+      Some(ClientVersionHandshake.fallbackWindow.minClientVersion),
+      "缺省窗口 = 政策兜底下界"
+    )
+    assertEquals(compat.downField("protocolVersion").as[Int].toOption, Some(1))
+    assertEquals(compat.downField("minCompatibleEngine").as[String].toOption, Some(nebflow.Version.string))
+    assert(compat.downField("window").succeeded, "窗口声明在场")
+    // 空白/超长头同样是老客户端腿
     assertEquals(ClientVersionHandshake.reported(versionReq(Some("   "))), None)
     assertEquals(ClientVersionHandshake.reported(versionReq(Some("2" * 65))), None)
 
-  test("no version header: the served payload is the base payload plus/exactly one key less (逐字 evidence)"):
+  test("no version header: old shell can start and receives the upgrade hint (server 200 + payload)"):
+    val resp = serve(req())
+    assertEquals(resp.status, Status.Ok, "旧壳（无版本头）照常启动，绝不 4xx")
+    val served = bodyJson(resp)
+    assertEquals(served.hcursor.downField("status").as[String].toOption, Some("ok"), "既有键照旧")
+    val compat = served.hcursor.downField(ClientVersionHandshake.Key)
+    assertEquals(compat.downField("upgrade").as[Boolean].toOption, Some(true), "旧壳收到升级提示读数")
+    assertEquals(compat.downField("reported").focus, Some(Json.Null))
+
+  test("header present: additive clientCompat keys only (既有键逐字不变)"):
     val bare = bodyJson(serve(req()))
     val withHeader = bodyJson(serve(versionReq(Some(nebflow.Version.string))))
     val bareKeys = bare.asObject.map(_.keys.toSet).getOrElse(Set.empty)
     val headerKeys = withHeader.asObject.map(_.keys.toSet).getOrElse(Set.empty)
-    assertEquals(headerKeys -- bareKeys, Set(ClientVersionHandshake.Key), "带头请求只多这一个键")
+    assertEquals(headerKeys -- bareKeys, Set.empty[String], "两腿都只多同一个 clientCompat 键")
     assertEquals(bareKeys -- headerKeys, Set.empty[String], "带头请求不得少任何既有键")
-    assert(!bare.hcursor.downField(ClientVersionHandshake.Key).succeeded, "老客户端载荷里没有该键")
-    for k <- bareKeys do
+    for k <- bareKeys -- Set(ClientVersionHandshake.Key) do
       assertEquals(bare.hcursor.downField(k).focus, withHeader.hcursor.downField(k).focus, s"既有键 $k 逐字不变")
+    // clientCompat 原四键不变，段 1 加法并 protocolVersion / minCompatibleEngine / window
+    val compat = withHeader.hcursor.downField(ClientVersionHandshake.Key)
+    for k <- List("min", "latest", "reported", "upgrade", "protocolVersion", "minCompatibleEngine", "window") do
+      assert(compat.downField(k).succeeded, s"clientCompat.$k 必须在场")
 
   test("no version header: zero new log lines on the handshake logger (no WARN/ERROR either)"):
     val lbLogger = org.slf4j.LoggerFactory
-      .getLogger("nebflow.gateway.ClientVersionHandshake")
+      .getLogger("stand.gateway.ClientVersionHandshake")
       .asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     appender.start()
@@ -546,7 +571,7 @@ class HealthRoutesSpec extends FunSuite:
   test("current client version: recorded in ONE INFO line and judged compatible (验收①)"):
     val own = nebflow.Version.string
     val lbLogger = org.slf4j.LoggerFactory
-      .getLogger("nebflow.gateway.ClientVersionHandshake")
+      .getLogger("stand.gateway.ClientVersionHandshake")
       .asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     appender.start()
@@ -556,14 +581,19 @@ class HealthRoutesSpec extends FunSuite:
       assertEquals(resp.status, Status.Ok)
       val compat = bodyJson(resp).hcursor.downField(ClientVersionHandshake.Key)
       assertEquals(compat.downField("reported").as[String].toOption, Some(own))
-      assertEquals(compat.downField("min").as[String].toOption, Some(own), "最低版本 = 本引擎包版本（单一真源）")
+      assertEquals(
+        compat.downField("min").as[String].toOption,
+        Some(ClientVersionHandshake.fallbackWindow.minClientVersion),
+        "最低版本 = 政策兜底下界"
+      )
       assertEquals(compat.downField("upgrade").as[Boolean].toOption, Some(false), "同版本客户端不得被提示升级")
       val lines = appender.list.asScala.toList
-      val hits = lines.filter(_.getLoggerName == "nebflow.gateway.ClientVersionHandshake")
+      val hits = lines.filter(_.getLoggerName == "stand.gateway.ClientVersionHandshake")
       assertEquals(hits.size, 1, s"恰好一行记录，got=${hits.map(_.getFormattedMessage)}")
       val msg = hits.head.getFormattedMessage
       assert(msg.contains(s"reported=$own"), s"记录必须含上报版本: $msg")
       assert(msg.contains("verdict=ok"), s"记录必须含判定: $msg")
+      assert(msg.contains("minorSpan="), s"记录必须含 minorSpan 读数: $msg")
       assert(!lines.exists(_.getLevel.isGreaterOrEqual(ch.qos.logback.classic.Level.WARN)), "不得新增 WARN/ERROR")
     finally lbLogger.detachAppender(appender)
 
@@ -575,7 +605,10 @@ class HealthRoutesSpec extends FunSuite:
     assertEquals(served.hcursor.downField("version").as[String].toOption, Some(nebflow.Version.string))
     val compat = served.hcursor.downField(ClientVersionHandshake.Key)
     assertEquals(compat.downField("reported").as[String].toOption, Some("2020.1.1"))
-    assertEquals(compat.downField("min").as[String].toOption, Some(nebflow.Version.string))
+    assertEquals(
+      compat.downField("min").as[String].toOption,
+      Some(ClientVersionHandshake.fallbackWindow.minClientVersion)
+    )
     assertEquals(compat.downField("upgrade").as[Boolean].toOption, Some(true), "落后 ⇒ 提示升级")
     assert(served.hcursor.downField("providers").succeeded, "健康读数不因握手缺席/出现而变")
 
@@ -640,4 +673,81 @@ class HealthRoutesSpec extends FunSuite:
     val getEvil = app.run(req(path = "/health", origin = Some("https://evil.example"))).unsafeRunSync()
     assertEquals(getEvil.status, Status.Ok)
     assertEquals(header(getEvil, "Access-Control-Allow-Origin"), None)
+
+  test("health exposes the lag scorecard (degraded flag + reasons + counters)"):
+    val served = bodyJson(serve(req()))
+    val lag = served.hcursor.downField("lag")
+    assertEquals(
+      lag.downField("degraded").as[Boolean].toOption.map(_ => true),
+      Some(true),
+      "degraded key must be boolean"
+    )
+    assert(lag.downField("reasons").as[List[String]].isRight, "reasons must be an array")
+    assertEquals(lag.downField("uplinkQueueCapacity").as[Int].toOption, Some(64))
+    assert(lag.downField("history").downField("p95Ms").succeeded, "history p95 must be present")
+    assertEquals(
+      lag.downField("thresholds").downField("inboxFullPer5Min").as[Int].toOption,
+      Some(20),
+      "thresholds.inboxFullPer5Min must stay 20 (per-frame count, #5379)"
+    )
+    // P1-5（2026-12-16）：新增健康字段面
+    assert(lag.downField("downlinkQueueDepth").as[Int].isRight, "downlinkQueueDepth must be present")
+    assert(lag.downField("degradedReasons").as[List[String]].isRight, "degradedReasons must be an array")
+    assert(lag.downField("writeStalls").as[Long].isRight, "writeStalls must be present")
+    assert(lag.downField("lastWriteStallAt").as[Long].isRight, "lastWriteStallAt must be present")
+    assert(lag.downField("portalProtocol").as[String].isRight, "portalProtocol must be a string")
+    assert(lag.downField("lastPongAgeMs").as[Long].isRight, "lastPongAgeMs must be present")
+
+  // ── 密钥缺失读数面（台账 #5492）────────────────────────────────────────
+  // /api/health/secrets：零凭据 + no-store + 新端点新键（disk 家族同款）；
+  // 快照来自 SecretsHealth（boot 自检/巡检写入；无快照时端点现查一次）。
+
+  test("GET /api/health/secrets: zero-credential readout, no-store, missing count/refs"):
+    // 造一个「引用在、文件缺」的配置：两枚假引用（固定假 hex，非任何真实密钥），
+    // 其中一枚在 secrets/ 下落在位文件，另一枚悬空。
+    os.makeDir.all(tempRoot / "secrets")
+    val refA = "secret:config-0123456789abcdef0123456789abcdef"
+    val refB = "secret:config-ffffffffffffffffffffffffffffffff"
+    os.write.over(
+      PathUtil.configJsonWritePath(tempRoot),
+      s"""{"llm": {"providers": {"a": {"apiKey": "$refA"}, "b": {"apiKey": "$refB"}}}}""",
+      createFolders = true
+    )
+    os.write(tempRoot / "secrets" / "config-0123456789abcdef0123456789abcdef", "test-fake-value")
+    // 生产形状：boot 自检先写快照，端点 serve 这份快照（其他 spec 可能留过全局快照，
+    // 显式重检一次 = 与生产 boot 顺序同形，不依赖测试间全局状态）。
+    SecretsHealth.check(tempRoot)
+    val resp = serve(req(path = "/api/health/secrets"))
+    assertEquals(resp.status, Status.Ok)
+    assertEquals(header(resp, "Cache-Control"), Some("no-store"), "the readout is no-store like its disk sibling")
+    val served = bodyJson(resp)
+    assertEquals(served.hcursor.downField("ok").as[Boolean].getOrElse(false), true)
+    assertEquals(served.hcursor.downField("total").as[Int].getOrElse(-1), 2)
+    assertEquals(served.hcursor.downField("missing").downField("count").as[Int].getOrElse(-1), 1)
+    assertEquals(
+      served.hcursor.downField("missing").downField("refs").as[List[String]].getOrElse(Nil),
+      List(refB),
+      "only the file-less ref is reported; the served one is not"
+    )
+    val text = resp.bodyText.compile.string.unsafeRunSync()
+    assert(!text.contains("test-fake-value"), "the readout must never carry a value")
+
+  test("GET /api/health/secrets: healthy root reports zero missing"):
+    os.write.over(
+      PathUtil.configJsonWritePath(tempRoot),
+      """{"llm": {"providers": {}}}""",
+      createFolders = true
+    )
+    SecretsHealth.check(tempRoot)
+    val served = bodyJson(serve(req(path = "/api/health/secrets")))
+    assertEquals(served.hcursor.downField("total").as[Int].getOrElse(-1), 0)
+    assertEquals(served.hcursor.downField("missing").downField("count").as[Int].getOrElse(-1), 0)
+
+  test("GET /api/health/secrets: serves the boot-check snapshot without a token (watchdog family)"):
+    // 无 Authorization 头的请求（本 spec 的 req 不带令牌）已可直接读——零凭据面判据
+    // 由上一条隐式覆盖；本条显式钉住载荷键集合（不碰 /api/health 既有键）。
+    SecretsHealth.check(tempRoot)
+    val served = bodyJson(serve(req(path = "/api/health/secrets")))
+    val keys = served.asObject.map(_.keys.toSet).getOrElse(Set.empty)
+    assertEquals(keys, Set("ok", "checkedAt", "total", "missing"), "new keys live only on the new endpoint")
 end HealthRoutesSpec

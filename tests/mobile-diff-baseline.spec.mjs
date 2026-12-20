@@ -143,7 +143,8 @@ try {
 
   await page.screenshot({ path: join(SHOTS_DIR, 'm-delegate-light.png') });
 
-  // ── M6 触控目标 ≥44（D6）───────────────────────────────────────────────
+  // ── M6 触控目标：折叠带 ≥44；逐块钮 = 共享紧凑档 28–36（2026-12-16 16:30 作者反馈
+  //    「逐行确认的那个按钮可以小一些」；折行钮已退役不再计）────────────────────
   await page.evaluate(() => window.__showPage('review'));
   await page.waitForTimeout(120);
   const hit = await page.evaluate(() => {
@@ -151,14 +152,13 @@ try {
     return {
       chunk: hs('#page-review .nf-dv-chunkbtn'),
       fold: hs('#page-review .cm-collapsedLines'),
-      wrap: hs('#page-review .nf-dv-wrapbtn'),
     };
   });
   const minHit = (arr) => (arr.length ? Math.min(...arr) : NaN);
-  ok('M6 D6 触控目标 ≥44px（逐块钮 / 折叠带 / 折行开关）',
-    hit.chunk.length > 0 && minHit(hit.chunk) >= 44 && hit.fold.length > 0 && minHit(hit.fold) >= 44
-      && minHit(hit.wrap) >= 44,
-    `chunk ${hit.chunk} fold ${hit.fold} wrap ${hit.wrap}`);
+  ok('M6 D6 触控目标：折叠带 ≥44px；逐块钮走紧凑档（28–36px）',
+    hit.chunk.length > 0 && minHit(hit.chunk) >= 28 && minHit(hit.chunk) <= 36
+      && hit.fold.length > 0 && minHit(hit.fold) >= 44,
+    `chunk ${hit.chunk} fold ${hit.fold}`);
 
   // ── M7 字号（D7）───────────────────────────────────────────────────────
   const fs = await page.evaluate(() => {

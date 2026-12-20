@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // handoffCards.js — Phase 3: HandoffToBot receipt card & Bot selection card renderers (pure leaf module).
 import { appendTextWithRefs } from './utils.js';
 import { setHtmlTree } from './dom.js';

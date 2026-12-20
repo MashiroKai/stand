@@ -5,7 +5,8 @@ import cats.effect.unsafe.implicits.global
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.gateway.*
-import org.http4s.{Method, Request, Status, Uri}
+import org.http4s.headers.Authorization
+import org.http4s.{AuthScheme, Credentials, Header, Method, Request, Status, Uri}
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
@@ -28,6 +29,12 @@ import scala.jdk.CollectionConverters.*
 class NfOfficeRoutesSpec extends CatsEffectSuite:
 
   private val store = NfTicketStore.unsafeCreate(1800)
+
+  /** /api/office 域的网关鉴权门（#4979 审查 P1-2）：测试用固定文件令牌。 */
+  private val Token = "nf-office-spec-token"
+  private val tokenRef = cats.effect.Ref.unsafe[IO, String](Token)
+  private val sessions = GatewaySessionStore.unsafeCreate()
+  private val authHeader = Authorization(Credentials.Token(AuthScheme.Bearer, Token))
 
   /** Injected policy: nothing under test lives in P1/P3 (mirrors NfFileRoutesSpec). */
   private val policy = NfFilePolicy.NfPathPolicy(
@@ -95,10 +102,16 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
     legs: NfOfficeRoutes.Legs,
     cacheDir: os.Path
   ): org.http4s.HttpRoutes[IO] =
-    NfOfficeRoutes.officeRoutes(store, policy, legs = legs, cacheDir = cacheDir)
+    NfOfficeRoutes.officeRoutes(store, tokenRef, sessions, policy, legs = legs, cacheDir = cacheDir)
 
   private def get(rt: org.http4s.HttpRoutes[IO], path: String) =
-    rt(Request[IO](Method.GET, Uri.unsafeFromString(path))).value.unsafeRunSync()
+    rt(
+      SpecRequests.withRemote(
+        Request[IO](Method.GET, Uri.unsafeFromString(path)).putHeaders(authHeader),
+        Some(SpecRequests.LoopbackV4)
+      )
+    ).value
+      .unsafeRunSync()
 
   /**
    * C7 窄修（Gate F 批2 §五）：query 里的路径值一律走仓内正规编码
@@ -287,10 +300,13 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
   // ──────────────────────────────────────────────────────────────────────
 
   private def officeOnlyRoutes(cacheDir: os.Path): org.http4s.HttpRoutes[IO] =
-    NfOfficeRoutes.officeRoutes(store, policy, legs = noLegs, cacheDir = cacheDir)
+    NfOfficeRoutes.officeRoutes(store, tokenRef, sessions, policy, legs = noLegs, cacheDir = cacheDir)
 
   private def postJson(rt: org.http4s.HttpRoutes[IO], path: String, body: String) =
-    val req = Request[IO](Method.POST, Uri.unsafeFromString(path)).withEntity(body)
+    val req = SpecRequests.withRemote(
+      Request[IO](Method.POST, Uri.unsafeFromString(path)).withEntity(body).putHeaders(authHeader),
+      Some(SpecRequests.LoopbackV4)
+    )
     rt(req).value.unsafeRunSync().get
 
   private def buildZipBytes(entries: List[(String, Array[Byte])]): Array[Byte] =
@@ -366,6 +382,161 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
           io.circe.Json.obj("path" := f.toRealPath().toString, "app" := "nonexistent-editor").noSpaces
         )
         assertEquals(rBadApp.status, Status.BadRequest)
+      }
+    }
+  }
+
+  test("office local-app endpoints refuse non-local console origins (LAN, remote-less, tunnel-marked)") {
+    withTempCache { cache =>
+      val rt = officeOnlyRoutes(cache)
+      // LAN 来源：探测与启动都拒绝，且不执行任何本机应用启动。
+      val lanGet = rt(
+        SpecRequests.withRemote(
+          Request[IO](Method.GET, Uri.unsafeFromString("/api/office-open-apps?ext=docx")).putHeaders(authHeader),
+          Some(SpecRequests.Lan)
+        )
+      ).value.unsafeRunSync().get
+      assertEquals(lanGet.status, Status.Forbidden)
+      val lanBody = io.circe.parser.parse(lanGet.as[String].unsafeRunSync()).toOption.get
+      assertEquals(lanBody.hcursor.get[String]("code").toOption, Some("local-console-only"))
+
+      // 中继 HTTP 腿（隧道桥进程内请求，remoteAddr=None）+ 一个真实种子文件与可选 app：
+      // 非本机来源必须在路径校验/启动之前就被 403 拒绝。
+      withSeedFile("nonlocal.docx", "PK".getBytes(StandardCharsets.UTF_8)) { (f, _) =>
+        val body = io.circe.Json.obj("path" := f.toRealPath().toString, "app" := "system").noSpaces
+        val tunnelHttp =
+          rt(
+            Request[IO](Method.POST, Uri.unsafeFromString("/api/office/open-in-app"))
+              .withEntity(body)
+              .putHeaders(authHeader)
+          ).value
+            .unsafeRunSync()
+            .get
+        assertEquals(tunnelHttp.status, Status.Forbidden)
+        val tunnelJson = io.circe.parser.parse(tunnelHttp.as[String].unsafeRunSync()).toOption.get
+        assertEquals(tunnelJson.hcursor.get[String]("code").toOption, Some("local-console-only"))
+
+        // 中继 WS 腿形态：环回 socket + 进程自签隧道标记头 ⇒ 仍是非本机。
+        nebflow.shared.TunnelOriginMark.arm()
+        val mark = nebflow.shared.TunnelOriginMark.armedValue.getOrElse(sys.error("tunnel mark unarmed"))
+        val marked = SpecRequests.withRemote(
+          Request[IO](Method.POST, Uri.unsafeFromString("/api/office/open-in-app"))
+            .withEntity(body)
+            .putHeaders(authHeader)
+            .putHeaders(
+              org.http4s.Header.Raw(org.typelevel.ci.CIString(nebflow.shared.TunnelOriginMark.headerName), mark)
+            ),
+          Some(SpecRequests.LoopbackV4)
+        )
+        val markedResp = rt(marked).value.unsafeRunSync().get
+        assertEquals(markedResp.status, Status.Forbidden)
+
+        // 局域网 POST 同样拒绝（不启动本机应用）。
+        val lanPost = rt(
+          SpecRequests.withRemote(
+            Request[IO](Method.POST, Uri.unsafeFromString("/api/office/open-in-app"))
+              .withEntity(body)
+              .putHeaders(authHeader),
+            Some(SpecRequests.Lan)
+          )
+        ).value.unsafeRunSync().get
+        assertEquals(lanPost.status, Status.Forbidden)
+      }
+    }
+  }
+
+  test("office action endpoints require gateway auth (unauthenticated → 403, no launch)") {
+    withTempCache { cache =>
+      val rt = officeOnlyRoutes(cache)
+      withSeedFile("auth.docx", "PK".getBytes(StandardCharsets.UTF_8)) { (f, _) =>
+        val body = io.circe.Json.obj("path" := f.toRealPath().toString, "app" := "system").noSpaces
+        // 无凭据：探测、图标、启动、写回、元数据全部先被鉴权门拒绝。
+        val noAuthGet = rt(
+          SpecRequests.withRemote(
+            Request[IO](Method.GET, Uri.unsafeFromString("/api/office-open-apps?ext=docx")),
+            Some(SpecRequests.LoopbackV4)
+          )
+        ).value.unsafeRunSync().get
+        assertEquals(noAuthGet.status, Status.Forbidden)
+        assertEquals(headerOf(noAuthGet, "X-Nf-Reason"), "credential-required")
+        val noAuthPost = rt(
+          SpecRequests.withRemote(
+            Request[IO](Method.POST, Uri.unsafeFromString("/api/office/open-in-app")).withEntity(body),
+            Some(SpecRequests.LoopbackV4)
+          )
+        ).value.unsafeRunSync().get
+        assertEquals(noAuthPost.status, Status.Forbidden)
+        assertEquals(headerOf(noAuthPost, "X-Nf-Reason"), "credential-required")
+        val noAuthMeta = rt(
+          SpecRequests.withRemote(
+            Request[IO](Method.GET, Uri.unsafeFromString(s"/api/office/meta?path=${url(f)}")),
+            Some(SpecRequests.LoopbackV4)
+          )
+        ).value.unsafeRunSync().get
+        assertEquals(noAuthMeta.status, Status.Forbidden)
+      }
+    }
+  }
+
+  test("office local-app endpoints refuse cross-site Origin even on a loopback socket with a valid token") {
+    withTempCache { cache =>
+      val rt = officeOnlyRoutes(cache)
+      withSeedFile("csrf.docx", "PK".getBytes(StandardCharsets.UTF_8)) { (f, _) =>
+        val body = io.circe.Json.obj("path" := f.toRealPath().toString, "app" := "system").noSpaces
+        val evilOrigin = Header.Raw(org.typelevel.ci.CIString("Origin"), "http://evil.example")
+        val loopbackPort = nebflow.testsupport.TestPort.free()
+        val hostHeader = Header.Raw(org.typelevel.ci.CIString("Host"), s"127.0.0.1:$loopbackPort")
+        // 环回 socket + 合法令牌 + 跨站 Origin ⇒ 仍被本机控制台门 403 拒绝（不探测/不启动）。
+        val csrfGet = rt(
+          SpecRequests.withRemote(
+            Request[IO](Method.GET, Uri.unsafeFromString("/api/office-open-apps?ext=docx"))
+              .putHeaders(authHeader)
+              .putHeaders(hostHeader)
+              .putHeaders(evilOrigin),
+            Some(SpecRequests.LoopbackV4)
+          )
+        ).value.unsafeRunSync().get
+        assertEquals(csrfGet.status, Status.Forbidden)
+        val csrfGetBody = io.circe.parser.parse(csrfGet.as[String].unsafeRunSync()).toOption.get
+        assertEquals(csrfGetBody.hcursor.get[String]("code").toOption, Some("local-console-only"))
+        val csrfPost = rt(
+          SpecRequests.withRemote(
+            Request[IO](Method.POST, Uri.unsafeFromString("/api/office/open-in-app"))
+              .withEntity(body)
+              .putHeaders(authHeader)
+              .putHeaders(hostHeader)
+              .putHeaders(evilOrigin),
+            Some(SpecRequests.LoopbackV4)
+          )
+        ).value.unsafeRunSync().get
+        assertEquals(csrfPost.status, Status.Forbidden)
+        val csrfPostBody = io.circe.parser.parse(csrfPost.as[String].unsafeRunSync()).toOption.get
+        assertEquals(csrfPostBody.hcursor.get[String]("code").toOption, Some("local-console-only"))
+
+        // 同源 Origin（与 Host 归一后相等）⇒ 放行过门。
+        val sameOrigin = Header.Raw(org.typelevel.ci.CIString("Origin"), s"http://127.0.0.1:$loopbackPort")
+        val okGet = rt(
+          SpecRequests.withRemote(
+            Request[IO](Method.GET, Uri.unsafeFromString("/api/office-open-apps?ext=docx"))
+              .putHeaders(authHeader)
+              .putHeaders(hostHeader)
+              .putHeaders(sameOrigin),
+            Some(SpecRequests.LoopbackV4)
+          )
+        ).value.unsafeRunSync().get
+        assertEquals(okGet.status, Status.Ok)
+        // Origin: null（沙箱/文件页）⇒ 拒绝。
+        val nullOrigin = Header.Raw(org.typelevel.ci.CIString("Origin"), "null")
+        val nullGet = rt(
+          SpecRequests.withRemote(
+            Request[IO](Method.GET, Uri.unsafeFromString("/api/office-open-apps?ext=docx"))
+              .putHeaders(authHeader)
+              .putHeaders(hostHeader)
+              .putHeaders(nullOrigin),
+            Some(SpecRequests.LoopbackV4)
+          )
+        ).value.unsafeRunSync().get
+        assertEquals(nullGet.status, Status.Forbidden)
       }
     }
   }

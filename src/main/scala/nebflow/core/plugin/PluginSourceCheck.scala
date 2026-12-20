@@ -249,10 +249,6 @@ object PluginSourceCheck:
           }
     go(urls, Nil)
 
-  /** 读官方索引（读序 = [[indexUrls]] 序；全失败 ⇒ Unreachable 含逐端点原因）。 */
-  def fetchIndex(beta: Boolean): IO[Either[Unreachable, (OfficialIndex, String)]] =
-    fetchIndexAt(indexUrls(beta))
-
   /** 同款读序，端点列表由调用方给（spec 显式 index / fixture 注入形态）。 */
   def fetchIndexAt(urls: List[String]): IO[Either[Unreachable, (OfficialIndex, String)]] =
     firstOk(urls, parseIndex)

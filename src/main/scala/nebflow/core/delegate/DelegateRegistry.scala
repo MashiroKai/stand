@@ -44,7 +44,8 @@ object DelegateRegistry:
   /**
    * 状态槽值：显式待命（案A 批 2026-10-31 · 作者 11:40 拍板「显式待命态为主干」；
    * 状态矩阵批 2026-11-01 收编为矩阵组合 complete×standby）：回合收尾挂起待命——
-   * 不终判、不投父、任务行保持 running、会话停靠 Waiting 显「待命」，Mail 到达唤醒续跑。
+   * 不终判、任务行保持 running、会话回 Idle；直接父会话收到一次性待命回执（非完成
+   * 回执），Mail 到达唤醒续跑。
    */
   val StandbyValue: String = "standby"
 
@@ -200,9 +201,8 @@ object DelegateRegistry:
      * `docs/20261031_112344_delegate-standby-semantics-audit__delegate-nebflow-c0a2b939.md`；
      * 状态矩阵批 2026-11-01 收编为矩阵组合 complete×standby）：
      * 显式待命申报 `standby` 且回合收尾被判定机采纳 ⇒ 停靠写时刻（epoch
-     * millis）——任务行保持 running、会话置 Waiting、不终判不投父；面板/快照面
-     * 据此透出「待命（等作者）」。**写点 = 回合收尾采纳点**（非申报点——同回合
-     * 后续 finish/merge 覆写申报时本槽不脏）；消费三态：Some = 在待命、None =
+     * millis）——任务行保持 running、会话回 Idle、不终判；面板/快照面
+     * 据此透出「待命（等作者）」。**写点 = Finish(waiting) 回合收尾**；消费三态：Some = 在待命、None =
      * 非待命。**申报槽（reportStatus=standby）与停靠槽（standbySince）分立**：
      * 申报是回合内意图、停靠是回合收尾裁决——唤醒（Mail 注入，MailTool
      * deliverToDelegate live 腿）清两槽，唤醒轮新申报照常走矩阵（finish ⇒ 终判、
@@ -305,7 +305,16 @@ object DelegateRegistry:
      * 缺省 None：旧盘面照常解码（cliSessionId 同款纪律）。
      */
     pinnedAt: Option[Long] = None,
-    baseSha: Option[String] = None
+    baseSha: Option[String] = None,
+    /**
+     * 结构化等待字段（finish-waiting-standby-care 批-2，C-lite）：`Finish(waiting)`
+     * 的可选 `waitFor`（在等什么，一句话）与 `waitUntil`（期望最晚到点，epoch ms）。
+     * 只供看护（`DelegateStandbyWatch` 推后 overdue 判定）与回执使用；缺省 None：
+     * 旧盘面照常解码，不引入任何自动唤醒。停靠写点 = [[parkStandby]]，清点 =
+     * [[clearStandby]]。
+     */
+    waitFor: Option[String] = None,
+    waitUntil: Option[Long] = None
   )
 
   private def dir: os.Path = PathUtil.dataRoot / "delegates"
@@ -410,46 +419,19 @@ object DelegateRegistry:
               val standbyCleared =
                 if status != StandbyValue then None
                 else rec.standbySince
-              // 待命期边界（应答消费批 2026-11-03）：非 standby 申报把停靠槽清掉
-              // ⇒ 旧待命期结束，看护记账清零（下一轮待命 = 新期，退避序从头发）。
-              if rec.standbySince.isDefined && standbyCleared.isEmpty then DelegateStandbyCare.resetPeriod(id)
               put(
                 rec.copy(
                   reportStatus = Some(status),
                   reportDetail = Some(detail),
                   reportSuggestion = if suggestion.nonEmpty then Some(suggestion) else None,
                   workReport = preservedWorkReport,
-                  standbySince = standbyCleared
+                  standbySince = standbyCleared,
+                  waitFor = if status != StandbyValue then None else rec.waitFor,
+                  waitUntil = if status != StandbyValue then None else rec.waitUntil
                 )
               )
               Right(())
             catch case e: Throwable => Left(s"delegate registry: report write failed: ${e.getMessage}")
-      }
-
-  /**
-   * 工作结果槽单写（delegate-finish-report 修复批 2026-10-25）：ready-to-merge
-   * 停靠点调用——把工作轮终稿保真进 `workReport`，合并轮 finish 终文不再顶掉它。
-   * **first-write-wins**：槽内已有非空文本 = 零写（幂等，工作轮终稿权威）；空文本
-   * = 零写（无可保真）。查无记录 = `Left`（与 updateReport 同纪律：只对真实
-   * spawn 生效）。
-   */
-  /** Root workspace reconciliation's structured finish update; caller supplies only a durable confirmation receipt. */
-  def confirmWorkspaceCompletion(id: String, operationId: String, confirmation: String): Either[String, Unit] =
-    if !validId(id) then Left(s"workspace reconcile: invalid delegate id '$id'")
-    else if operationId.trim.isEmpty || confirmation.trim.isEmpty then
-      Left("workspace reconcile: missing operation receipt")
-    else
-      writeLock.synchronized {
-        find(id) match
-          case None => Left(s"workspace reconcile: no registry record for '$id'")
-          case Some(rec) =>
-            decideCompletionWrite(rec, confirmation) match
-              case Left(error) => Left(error)
-              case Right(updated) =>
-                try
-                  put(updated)
-                  Right(())
-                catch case e: Throwable => Left(s"workspace reconcile registry write failed: ${e.getMessage}")
       }
 
   /**
@@ -486,12 +468,15 @@ object DelegateRegistry:
   private val writeLock = new Object
 
   /**
-   * 待命停靠单写（案A 批 2026-10-31）：`standbySince = now`——回合收尾采纳 standby
-   * 申报时由 [[nebflow.core.delegate.DelegateTerminal]] 调用。查无记录 = `Left`
-   * （只对真实 spawn 生效，updateReport 同纪律）。写锁同缝串行；每次停靠刷新时刻
-   * （新一轮待命 = 新时刻，caretaker 退避序从头发）。
+   * 待命停靠单写（案A 批 2026-10-31）：`standbySince = now`——`Finish(waiting)`
+   * 回合收尾由 BackoffSupervisor 调用。查无记录 = `Left`（只对真实 spawn 生效，
+   * updateReport 同纪律）。写锁同缝串行；每次停靠刷新时刻并覆写结构化等待字段。
    */
-  def parkStandby(id: String): Either[String, Long] =
+  def parkStandby(
+    id: String,
+    waitFor: Option[String] = None,
+    waitUntil: Option[Long] = None
+  ): Either[String, Long] =
     if !validId(id) then Left(s"parkStandby: invalid session id '$id'")
     else
       writeLock.synchronized {
@@ -500,7 +485,13 @@ object DelegateRegistry:
           case Some(rec) =>
             val ts = System.currentTimeMillis()
             try
-              put(rec.copy(standbySince = Some(ts)))
+              put(
+                rec.copy(
+                  standbySince = Some(ts),
+                  waitFor = waitFor.map(_.trim).filter(_.nonEmpty),
+                  waitUntil = waitUntil
+                )
+              )
               Right(ts)
             catch case e: Throwable => Left(s"parkStandby: write failed: ${e.getMessage}")
       }
@@ -519,18 +510,18 @@ object DelegateRegistry:
         find(id) match
           case None => Left(s"clearStandby: no registry record for '$id'")
           case Some(rec) =>
-            if rec.standbySince.isEmpty && rec.reportStatus.isEmpty then Right(()) // 幂等：非待命零写
+            if rec.standbySince.isEmpty && rec.reportStatus.isEmpty && rec.waitFor.isEmpty && rec.waitUntil.isEmpty then
+              Right(()) // 幂等：非待命零写
             else
               try
-                // 待命期边界（应答消费批 2026-11-03）：停靠槽被清 = 该会话已被唤醒
-                // /已离开待命 ⇒ 看护记账清零（下轮停靠是新期待命，退避序从头发）。
-                DelegateStandbyCare.resetPeriod(id)
                 put(
                   rec.copy(
                     standbySince = None,
                     reportStatus = None,
                     reportDetail = None,
-                    reportSuggestion = None
+                    reportSuggestion = None,
+                    waitFor = None,
+                    waitUntil = None
                   )
                 )
                 Right(())
@@ -912,15 +903,6 @@ object DelegateRegistry:
       }
 
   /**
-   * 显示名读数（会话续命名与位修正批 · A 部分单点消费）：任务账 title 的**去叠加
-   * 形态**（[[SessionResumption.displayTitle]] 单点剥离）——AgentControl 列表 /
-   * 快照面 / 任务行显示统一取本口径。剥空回落批次短名 → 会话 id。**纯读投影，
-   * 零写盘**（存量污染行当场读干净，不改历史）。
-   */
-  def displayTitleOf(id: String): String =
-    find(id).map(SessionResumption.displayTitle(_)).getOrElse(id)
-
-  /**
    * 标题清洗单源（弹窗五项问题批 ⑤）：剥离行首 markdown 结构符号（标题 `#`、
    * 引用 `>`、无序/有序列表符）、包裹引号与加粗/斜体星号，折叠空白。
    * 台账 title 派生（[[nebflow.core.tools.DelegateTool.labelOf]]）与小模型
@@ -1017,6 +999,8 @@ object DelegateRegistry:
       dispositionAt <- c.get[Option[Long]]("dispositionAt")
       pinnedAt <- c.get[Option[Long]]("pinnedAt")
       baseSha <- c.get[Option[String]]("baseSha")
+      waitFor <- c.get[Option[String]]("waitFor")
+      waitUntil <- c.get[Option[Long]]("waitUntil")
     yield Record(
       id,
       executor,
@@ -1060,7 +1044,9 @@ object DelegateRegistry:
       disposition,
       dispositionAt,
       pinnedAt,
-      baseSha
+      baseSha,
+      waitFor,
+      waitUntil
     )
 
   /**

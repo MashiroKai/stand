@@ -343,6 +343,7 @@ html[data-theme="light"] {
     --color-frame-border-light: #1c1f27;
     --color-frame-hover: #242730;
     --color-frame-active: #2a2d36;
+    --conv-pinned-bg: rgba(255, 255, 255, 0.055);
     --color-frame-input-bg: #0e1117;
     --color-frame-input-border: #2a2d35;
     --color-frame-input-text: #c8cad0;
@@ -512,9 +513,23 @@ body:not(.mobile-layer) #canvas-toggle-btn {
 /* Fixed 6px width everywhere. Previous auto-slim toggled between 6px/10px,
    which changed content area width and caused bubbles to re-flow (jump). */
 
-/* Unified green caret for all inputs */
+/* Unified green caret & text selection (2026-12-15 restore; 2026-12-17 author ruling
+   "C · 历史浅绿 42%" on the selection tint):
+   caret consumes the frozen identity green --color-primary (#07c160).
+   The form-control rule keeps the green above the specific form-contrast
+   rules (inputSurface / botMode / settingsRows) that sit later in the sheet.
+   ::selection uses the historic WeChat light green --st-bubble-user (#95ec69)
+   at 42% (color-mix in srgb); engines without color-mix() keep the preceding
+   same-family fallback — identity green #07c160 at 30%. Foreground stays inherit. */
 * {
-  caret-color: #07c160;
+  caret-color: var(--color-primary);
+}
+:root :is(input, textarea, select) {
+  caret-color: var(--color-primary);
+}
+::selection {
+  background: rgb(var(--st-brand-green) / 0.30); /* fallback: no color-mix() */
+  background: color-mix(in srgb, var(--st-bubble-user) 42%, transparent);
 }
 
 ::-webkit-scrollbar {
@@ -717,7 +732,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   justify-content: center;
   width: 24px;
   height: 24px;
-  border-radius: 8px;
+  border-radius: var(--ds-radius-input);
   background: var(--accent-soft);
   color: var(--accent);
   flex: 0 0 auto;
@@ -886,6 +901,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   flex: 0 0 auto;
 }
 .nf-uicard-col-right .nf-uicard-points li::before {
+  border-radius: 50%;
   background: var(--text-sub);
 }
 
@@ -914,6 +930,160 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   margin-top: 2px;
 }
 
+/* chart (P1-B #5180): pure SVG shapes + HTML text overlay, theme tokens only */
+.nf-chart {
+  --nf-chart-1: var(--accent, #2563eb);
+  --nf-chart-2: var(--status-success-icon, #2e7d32);
+  --nf-chart-3: var(--status-warn-icon, #b45309);
+  margin-top: var(--s2);
+}
+.nf-chart-s1 { --nf-chart-c: var(--nf-chart-1); }
+.nf-chart-s2 { --nf-chart-c: var(--nf-chart-2); }
+.nf-chart-s3 { --nf-chart-c: var(--nf-chart-3); }
+.nf-chart-plot {
+  position: relative;
+  height: 150px;
+  margin: 20px 6px 0 48px;
+}
+.nf-chart-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  block-size: 100%;
+  overflow: visible;
+  display: block;
+}
+.nf-chart-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.nf-chart-zero {
+  stroke: var(--text-sub);
+  stroke-width: 1;
+  opacity: 0.55;
+}
+.nf-chart-bar {
+  fill: var(--nf-chart-c);
+}
+.nf-chart-bar-dim {
+  opacity: 0.45;
+}
+.nf-chart-line {
+  fill: none;
+  stroke: var(--nf-chart-c);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.nf-chart-yaxis {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 100%;
+  width: 42px;
+  margin-right: 6px;
+  pointer-events: none;
+}
+.nf-chart-ytick {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  font-size: var(--ds-fs-meta);
+  line-height: 1.2;
+  color: var(--text-sub);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.nf-chart-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.nf-chart-vlabel {
+  position: absolute;
+  transform: translate(var(--nf-chart-tx, -50%), calc(-100% - 4px));
+  font-size: var(--ds-fs-meta);
+  line-height: 1.2;
+  color: var(--text-sub);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+}
+.nf-chart-vlabel.nf-chart-edge-l { --nf-chart-tx: -18%; }
+.nf-chart-vlabel.nf-chart-edge-r { --nf-chart-tx: -82%; }
+.nf-chart-vmax {
+  color: var(--text);
+  font-weight: 600;
+}
+.nf-chart-dot {
+  position: absolute;
+  width: 7px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--nf-chart-c);
+  box-shadow: 0 0 0 1.5px var(--surface);
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+}
+.nf-chart-dot-max {
+  border-radius: inherit;
+  box-shadow: 0 0 0 1.5px var(--surface), 0 0 0 4px var(--accent-soft);
+}
+.nf-chart-xaxis {
+  display: grid;
+  grid-template-columns: repeat(var(--nf-chart-cols, 1), minmax(0, 1fr));
+  gap: 2px;
+  margin: 6px 6px 0 48px;
+}
+.nf-chart-xlabel {
+  font-size: var(--ds-fs-meta);
+  line-height: 1.35;
+  color: var(--text-sub);
+  text-align: center;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+}
+.nf-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+  margin-top: var(--s2);
+  padding-left: 48px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-sub);
+}
+.nf-chart-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+.nf-chart-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--ds-radius-thin);
+  background: var(--nf-chart-c);
+  flex: 0 0 auto;
+}
+@media (max-width: 420px) {
+  .nf-chart-plot {
+    height: 132px;
+    margin-left: 42px;
+  }
+  .nf-chart-yaxis {
+    width: 36px;
+  }
+  .nf-chart-xaxis {
+    margin-left: 42px;
+  }
+  .nf-chart-legend {
+    padding-left: 42px;
+  }
+}
+
 /* ═══════════════════════════════════════════════════════════════════════════
    Link Layer v0.1 (2026-12-08): URL chip + LinkCard + Source cluster + Internal chip
    Global singleton across Ask, Bot, Temp sessions & Canvas; isomorphic with .msg-token-chip
@@ -928,7 +1098,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   max-width: 100%;
   padding: 2px 9px 2px 5px;
   margin: 0 2px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   border: 1px solid var(--line);
   background: var(--box);
   color: var(--text);
@@ -978,7 +1148,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   justify-content: center;
   width: 15px;
   height: 15px;
-  border-radius: 4px;
+  border-radius: var(--ds-radius-badge);
   background: var(--accent);
   color: #fff;
   font-size: 9px;
@@ -1013,6 +1183,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   flex: 1 1 auto;
   min-width: 0;
   white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .nf-internal-chip-text {
   display: inline-block;
@@ -1029,6 +1200,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   color: var(--text-sub);
 }
 .nf-link-chip-pending {
+  border-radius: var(--ds-radius-pill);
   border-style: dashed;
 }
 .nf-link-chip-pending .nf-link-chip-title {
@@ -1037,7 +1209,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
 
 .nf-internal-chip {
   padding: 3px 10px;
-  border-radius: 10px;
+  border-radius: var(--ds-radius-button);
   border-style: dashed;
   border-color: var(--accent);
   background: rgba(109, 40, 217, 0.08);
@@ -1085,7 +1257,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   height: 72px;
   aspect-ratio: 4 / 3;
   align-self: center;
-  border-radius: 9px;
+  border-radius: var(--ds-radius-input);
   flex: none;
   background: var(--box);
 }
@@ -1119,7 +1291,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
 .nf-link-card-meta .nf-link-card-fav {
   width: 14px;
   height: 14px;
-  border-radius: 3px;
+  border-radius: var(--ds-radius-badge);
   font-size: 8.5px;
   margin-right: 0;
   vertical-align: middle;
@@ -1139,7 +1311,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   font-size: 10.5px;
   font-weight: 600;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   background: rgba(217, 119, 6, 0.14);
   color: #b45309;
   border: 1px solid var(--color-border);
@@ -1149,6 +1321,9 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   line-height: 1.45;
   color: var(--text-sub);
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 .nf-link-card-meta {
   display: flex;
@@ -1167,6 +1342,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   word-break: break-all;
 }
 .nf-link-card-pending {
+  border-radius: var(--radius-inner);
   border-style: dashed;
   background: var(--box);
 }
@@ -1182,7 +1358,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   line-height: 1;
   cursor: pointer;
   vertical-align: super;
-  border-radius: 6px;
+  border-radius: var(--ds-radius-chip);
 }
 .nf-cite-sup:hover {
   background: var(--accent-soft);
@@ -1203,7 +1379,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   align-items: center;
   gap: 8px;
   padding: 5px 8px;
-  border-radius: 8px;
+  border-radius: var(--ds-radius-input);
   font-size: 12px;
   color: var(--text);
   text-decoration: none;
@@ -1217,12 +1393,13 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   text-decoration: none;
 }
 .nf-source-item-highlight {
+  border-radius: var(--ds-radius-input);
   background: var(--accent-soft);
 }
 .nf-source-num {
   width: 18px;
   height: 18px;
-  border-radius: 5px;
+  border-radius: var(--ds-radius-badge);
   background: var(--box);
   border: 1px solid var(--line);
   color: var(--text-sub);

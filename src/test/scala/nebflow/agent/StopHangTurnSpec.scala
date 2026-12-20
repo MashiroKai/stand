@@ -1,5 +1,7 @@
 package nebflow.agent
 
+import nebflow.TestPermit
+
 import cats.effect.IO
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
@@ -157,7 +159,7 @@ class StopHangTurnSpec extends CatsEffectSuite:
         _ <- IO.sleep(500.millis) // 首请求挂起中（counter==1）
         firstCount <- counter.get
         _ = assert(firstCount == 1, s"expected the hung first request, got count=$firstCount")
-        _ <- childRef ! AgentCommand.Stop("stuck-task-test")
+        _ <- childRef ! AgentCommand.Stop("stuck-task-test", TestPermit.any())
         // Stop → cancelCurrentTurn（杀挂起流）→ Behaviors.stopped → Terminated →
         // supervisor 重启 → 第二次请求（counter==2）正常回复 → child 完成 → parent 收 Completed
         stopResult <-

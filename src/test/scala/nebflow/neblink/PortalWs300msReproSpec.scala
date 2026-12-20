@@ -19,7 +19,7 @@ import com.comcast.ip4s.{Host, Port}
 import java.net.http.WebSocket
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Files
-import java.util.concurrent.{CompletableFuture, ConcurrentLinkedQueue}
+import java.util.concurrent.{CompletableFuture, ConcurrentLinkedQueue, TimeUnit}
 import scala.concurrent.duration.*
 
 class PortalWs300msReproSpec extends CatsEffectSuite:
@@ -44,11 +44,13 @@ class PortalWs300msReproSpec extends CatsEffectSuite:
 
     override def sendText(data: CharSequence, last: Boolean): CompletableFuture[WebSocket] =
       if delayMs > 0L then
-        CompletableFuture.supplyAsync { () =>
-          Thread.sleep(delayMs)
-          sent.add((data.toString, last))
-          this
-        }
+        CompletableFuture.supplyAsync(
+          { () =>
+            sent.add((data.toString, last))
+            this
+          },
+          CompletableFuture.delayedExecutor(delayMs, TimeUnit.MILLISECONDS)
+        )
       else
         sent.add((data.toString, last))
         CompletableFuture.completedFuture(this)

@@ -7,7 +7,7 @@
       "scenario": "AHB-SCN-001",
       "implementation": [
         "src/main/scala/nebflow/core/AgentRuntimePort.scala",
-        "src/main/scala/nebflow/core/tools/HandoffToBotTool.scala",
+        "src/main/scala/nebflow/core/tools/BotHandoff.scala",
         "src/main/scala/nebflow/gateway/WebSocketRoutes.scala"
       ],
       "tests": [
@@ -21,7 +21,7 @@
       "requirement": "AHB-REQ-001",
       "scenario": "AHB-SCN-002",
       "implementation": [
-        "src/main/scala/nebflow/core/tools/HandoffToBotTool.scala",
+        "src/main/scala/nebflow/core/tools/BotHandoff.scala",
         "src/main/scala/nebflow/core/tools/GitVizHandoffTool.scala"
       ],
       "tests": [
@@ -60,7 +60,7 @@
       "implementation": [
         "src/main/resources/web/js/askDock.js",
         "src/main/resources/web/css/ask.css",
-        "src/main/scala/nebflow/core/tools/HandoffToBotTool.scala"
+        "src/main/scala/nebflow/core/tools/BotHandoff.scala"
       ],
       "tests": [
         {

@@ -87,7 +87,7 @@ object TaskListEventKind:
 
 object TaskListHistory:
 
-  private val logger = NebflowLogger.forName("nebflow.tasklist")
+  private val logger = NebflowLogger.forName("stand.tasklist")
 
   /**
    * 活动史文件 / 上一代归档（同目录、覆盖式轮转）。`def` 非 `val`：
@@ -119,7 +119,6 @@ object TaskListHistory:
   /** system 事件不走本函数（由工具内建写入点直接传 `TaskListActor.System`）。 */
   def actorOf(ctx: ToolContext): String =
     if ctx.isDispatcher then TaskListActor.Dispatcher
-    else if ctx.flowNodeId.exists(_.trim.nonEmpty) then TaskListActor.Node
     else
       ctx.agentDef
         .map(_.name.trim.toLowerCase)

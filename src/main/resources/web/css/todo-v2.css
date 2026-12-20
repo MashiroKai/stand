@@ -364,8 +364,8 @@
 }
 
 #reminder-panel .v2-auto-scroll {
-  /* 尾让位（标准 §4.3「内容结束位置」）：值 = 面根上实测发布的
-     --cc-bottom-clearance；禁止使用 padding 简写覆盖双端 padding-top。 */
+                                      
+                                                              
   padding-inline: 14px;
   padding-bottom: var(--cc-bottom-clearance);
   scroll-padding-bottom: var(--cc-bottom-clearance);
@@ -1235,10 +1235,12 @@ body.mobile-layer .v2-top-create-btn::after {
 }
 
 .v2-pill-failed {
+  border-radius: var(--ds-radius-pill);
   background: rgba(239, 68, 68, 0.14);
   color: var(--color-danger, #ef4444);
 }
 
 .v2-row-failed {
-  border-color: rgba(239, 68, 68, 0.35);
+  border-radius: var(--ds-radius-button);
+  border-color: color-mix(in srgb, var(--color-danger) 35%, transparent);
 }

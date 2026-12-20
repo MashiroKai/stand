@@ -63,6 +63,52 @@ class VersionCheckManifestSpec extends CatsEffectSuite:
     assertEquals(got.minCompatibleEngine, Some("2026.9.1"))
   }
 
+  test("parse: schema=1 加法扩展（段 1 ①③）—— protocolVersion / minClientVersion / ui / desktop / mobile") {
+    val sha = "a" * 64
+    val raw = s"""{
+      "schema": 1, "channel": "beta", "version": "2026.12.20", "build": "abcdef1",
+      "publishedAt": "2026-12-20T02:00:00Z",
+      "protocolVersion": 2,
+      "minClientVersion": "2026.11.1",
+      "minCompatibleEngine": "2026.11.1",
+      "ui": { "webFingerprint": "wf-1", "manifestUrl": "https://mystand.space/updates/ui/manifest.json", "sha256": "$sha" },
+      "artifacts": {
+        "jar": { "url": "https://mystand.space/updates/stand.jar", "sha256": "$sha", "sizeBytes": 1000 },
+        "desktop": {
+          "Win": { "url": "https://mystand.space/updates/desktop/stand.exe", "sha256": "$sha", "sizeBytes": 5000, "channel": "stable" }
+        },
+        "mobile": {
+          "ios": { "url": "https://mystand.space/updates/mobile/stand.ipa", "sha256": "$sha", "sizeBytes": "oops" }
+        }
+      }
+    }"""
+    val m = ReleaseManifest.parse(raw).getOrElse(fail("manifest must parse"))
+    assertEquals(m.protocolVersion, 2)
+    assertEquals(m.minClientVersion, Some("2026.11.1"))
+    assertEquals(
+      m.ui,
+      Some(UiManifest(Some("wf-1"), Some("https://mystand.space/updates/ui/manifest.json"), Some(sha)))
+    )
+    assertEquals(m.desktopArtifacts.keySet, Set("win"), "platform keys are lowercased")
+    assertEquals(m.desktopArtifacts("win").sha256, Some(sha))
+    assertEquals(m.desktopArtifacts("win").sizeBytes, Some(5000L))
+    assertEquals(m.desktopArtifacts("win").channel, Some("stable"))
+    assertEquals(m.mobileArtifacts.keySet, Set("ios"))
+    assertEquals(m.mobileArtifacts("ios").sizeBytes, None)
+    assert(m.mobileArtifacts("ios").sizeBytesInvalid, "present-but-invalid sizeBytes is distinguished from absent")
+  }
+
+  test("parse: 旧清单缺新字段 ⇒ 缺省值（protocolVersion=1，ui/desktop/mobile 空）") {
+    val raw =
+      """{"schema":1,"channel":"stable","version":"2026.10.20","artifacts":{"jar":{"url":"https://x/a.jar","sha256":"aabb","sizeBytes":1}}}"""
+    val m = ReleaseManifest.parse(raw).getOrElse(fail("legacy manifest must parse"))
+    assertEquals(m.protocolVersion, 1)
+    assertEquals(m.minClientVersion, None)
+    assertEquals(m.ui, None)
+    assertEquals(m.desktopArtifacts, Map.empty[String, ManifestArtifact])
+    assertEquals(m.mobileArtifacts, Map.empty[String, ManifestArtifact])
+  }
+
   test("parse: schema 不识别（演进位只认 1）⇒ 不可用") {
     val raw = """{"schema": 2, "channel": "stable", "version": "2026.10.20"}"""
     assertEquals(ReleaseManifest.parse(raw), None)

@@ -2,6 +2,7 @@ package nebflow.core.search
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
+import io.circe.Json
 import nebflow.shared.NebflowLogger
 
 import java.sql.{Connection, DriverManager, PreparedStatement}
@@ -39,7 +40,7 @@ import java.sql.{Connection, DriverManager, PreparedStatement}
  */
 object SearchIndexService:
 
-  private val logger = NebflowLogger.forName("nebflow.search.index")
+  private val logger = NebflowLogger.forName("stand.search.index")
 
   // ── 数据面 ──────────────────────────────────────────────────────────────
 
@@ -80,6 +81,26 @@ object SearchIndexService:
   )
 
   final case class Cursor(ts: Long, stableId: String, generation: String, rowId: Option[Long] = None)
+
+  /**
+   * 命中行携带**完整原文**的字符上限（聊天检索统一批1，2026-12-12）。
+   *
+   * 为什么需要「完整原文」：定位腿判定 `found=false`（消息只在历史/归档里、回放面
+   * 无原位）时，前端必须就地展示可读全文，而不是弹「未能在会话中定位该消息」；
+   * `snippet` 是 `trim(text, 100)` 的压平片段，不承担这个职责。
+   *
+   * 为什么有上限：`limit` 最大 200，逐行全文直传会让极端长答（几十 KB）把一页应答
+   * 放大到 MB 级。4000 字符覆盖绝大多数消息；超出即截断并置 `fullCapped: true`
+   * （前端照常可读，并在需要时以 `mid` 走定位腿取回 DOM 真身）。
+   */
+  val HitFullTextMaxChars: Int = 4000
+
+  /** 命中行的完整原文字段（`full` / 截断标记）——两条索引路径共用的唯一构造点。 */
+  def fullTextFields(text: String): Json =
+    val raw = Option(text).getOrElse("")
+    val capped = raw.length > HitFullTextMaxChars
+    val base = Json.obj("full" -> Json.fromString(if capped then raw.take(HitFullTextMaxChars) else raw))
+    if capped then base.deepMerge(Json.obj("fullCapped" -> Json.fromBoolean(true))) else base
 
   /** 查询参数。谓词纪律：kinds/sid/since/until 至少一个。 */
   final case class Query(

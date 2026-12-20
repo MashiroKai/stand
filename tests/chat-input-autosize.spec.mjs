@@ -153,7 +153,10 @@ async function boot(page) {
     ws.onMessage((raw) => {
       let m; try { m = JSON.parse(raw); } catch { return; }
       if (m.type === 'ping') { ws.send(JSON.stringify({ type: 'pong' })); return; }
-      if (m.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: history, hasMore: false, offset: 0 }));
+      // requestId 必须原样回显：main.js 的 historyPage 处理器经
+      // chat/historyPagination.matchHistoryResponse 比对在飞请求 id，缺字段的页帧
+      // 会被当成过期帧丢弃 ⇒ #chat .row 永不渲染（本桩曾因此整条闸超时）。
+      if (m.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', requestId: m.requestId, sessionId: m.sessionId, messages: history, hasMore: false, offset: 0, total: history.length }));
     });
     ws.send(JSON.stringify({ type: 'configData', config: '{"features":{}}', configured: true, onboarding: 'done', models: [], defaults: {} }));
     ws.send(JSON.stringify({ type: 'sessionList', sessions: [{ id: SID, name: 'root', agentName: 'Nebula' }], folders: [], activeId: SID }));
@@ -234,7 +237,9 @@ async function browserAssertions() {
       const cap = await page.evaluate(async () => (await import('/js/input/composer.js')).COMPOSER_MAX_PX);
       const rec = {};
       for (const [state, text] of Object.entries(TEXTS)) {
-        await page.click('#input');
+        // 聚焦走 in-page focus()：手机档 #input 在手机层页面之下，真指针点击会被
+        // #mobile-pages 的页面拦走（本闸只验长高/锚定，不需要指针语义）。
+        await page.evaluate(() => document.querySelector('#input').focus());
         await SET(page, text);
         await page.waitForTimeout(180);
         const m = await page.evaluate(MEASURE);
@@ -280,7 +285,7 @@ async function browserAssertions() {
         : bad(`D2[${vp.name}]`, '不得横向溢出', `scrollWidth=${collapsed.bodyScrollW} vp=${vp.width}`);
 
       // E 打字跟手：逐行真打字（Shift+Enter 换行）到第 18 行
-      await page.click('#input');
+      await page.evaluate(() => document.querySelector('#input').focus());
       await SET(page, '');
       for (let i = 0; i < 18; i++) {
         await page.keyboard.insertText(`第 ${i + 1} 行：逐行打字超长文本，验证上限后的光标跟手`);

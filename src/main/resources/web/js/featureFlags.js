@@ -182,7 +182,23 @@ export function voiceOrbMountable() {
  * 产物均保持「默认开放 + 可配置关闭」。
  */
 export function botEnabled() {
+  // 配置未到（boot 早期 module-eval / configData 前）= 尚未知 ⇒ 不开放：否则
+  // preheatBots / 首帧 sessionList 会在显式 `bot:false` 的机器上抢跑拉 /api/bots
+  // （封存态零请求契约）。configData 落地后由 main.js 再触发一次 bot 预热与壳同步。
+  if (state.parsedConfig == null) return false;
   return state.parsedConfig?.features?.bot !== false; // 缺席 = 默认开放（仅显式 false 封存）
+}
+
+/**
+ * askBoundTempEnabled — Canvas 文档 Ask 改道绑定临时会话（canvas-ask-temp-session）
+ * 的入口切换开关。**默认 ON**（缺席 = 新路径）：点击文档 Ask 按钮打开/进入该文档
+ * 的绑定临时会话（主聊天界面 + diff edit）；显式 `"features": { "askBoundTemp": false }`
+ * 关掉即回到旧问答面板（旧代码保留不删，便于回退）。
+ */
+export function askBoundTempEnabled() {
+  const w = /** @type {Window & { __NF_ASK_BOUND_TEMP__?: boolean }} */ (window);
+  if (typeof w.__NF_ASK_BOUND_TEMP__ === 'boolean') return w.__NF_ASK_BOUND_TEMP__;
+  return state.parsedConfig?.features?.askBoundTemp !== false; // 缺席 = 默认 ON
 }
 
 /**
@@ -309,6 +325,20 @@ export const HASH_TOPIC_SEALED = true;
 
 export function hashTopicSealed() {
   return HASH_TOPIC_SEALED === true;
+}
+
+/**
+ * chatMarkdownImagesEnabled — 聊天消息正文「图文并茂」图片管线总开关
+ * （2026-12-15 原型批：作者令「合不合由作者定，做法克制、可整块关掉」）。
+ *
+ * 语义 = **默认开启（缺席/非 false = ON）**，显式 `"features": { "chatMarkdownImages": false }`
+ * 一整块关闭（回到改前：流式不做图片语法抑制、聊天气泡不做块级图/图注/本地图片
+ * 铸票解析；Canvas 文档查看器与 Ask 的既有图片管线不受本开关影响）。默认开理由：
+ * 本批就是出真实效果给作者看，原型默认就能看到；作者不满意时改这一键 + 刷新即
+ * 整块关掉（形态同 friendsEnabled / voiceOrbEnabled：configData → state.parsedConfig）。
+ */
+export function chatMarkdownImagesEnabled() {
+  return state.parsedConfig?.features?.chatMarkdownImages !== false;
 }
 
 // `outputBlockEnabled()`（output-block-gate 批 2026-11-01 的 `<output>` 用户可见块

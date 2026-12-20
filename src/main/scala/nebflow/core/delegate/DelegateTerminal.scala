@@ -2,61 +2,21 @@ package nebflow.core.delegate
 
 import cats.effect.IO
 import cats.syntax.all.*
-import nebflow.actor.{ActorRef, AgentCommand, AgentEvent}
 import nebflow.core.{AgentRuntimePort, GitWorktrees}
 import nebflow.shared.NebflowLogger
 
 import scala.util.Try
 
 /**
- * DelegateTerminal —— delegate 终态判定钩子（状态矩阵批 2026-11-01；开放身份语义批）.
+ * DelegateTerminal —— delegate 终态清理钩子（状态矩阵批 2026-11-01；开放身份语义批）.
  *
- * 消费点 = `BackoffSupervisor` 的 `AgentEvent.Completed`（gate source="delegate"）。
- * 出口：
- *   - [[Outcome.Release]] —— 判词 completed（含注记形）：报 Nebula（既有父回投链，
- *     payload 携带判词行）；
- *   - [[Outcome.Standby]] —— 待命停靠（显式申报）：任务行保持 running、会话停靠
- *     Waiting，Mail 唤醒续跑；
- *   - [[Outcome.NudgeIdle]] —— 未申报空等：system reminder 提醒其申报 standby 或
- *     finish，不终判。
- *
- * 交付语义：末条 assistant 文本 = 交付本体；空文/空烧的诚实化（silent-completion
- * WARN、判词注记）在监督者侧。failed 保留给引擎真失败（[[onTerminalCleanup]] 的
- * failed/cancelled 腿，判词行写真值）。
+ * 消费点 = `BackoffSupervisor.notifyParentAndStop` 的终态清理序列（gate
+ * source="delegate"）。旧完成判定钩子与 `Outcome` 已随死代码清理批删除（零生产调用方）；
+ * 保留 [[onTerminalCleanup]]：failed/cancelled 的补判词行 + 插件 MCP 回收 + 待命槽清算。
  */
 object DelegateTerminal:
 
-  private val logger = NebflowLogger.forName("nebflow.core.delegate.terminal")
-
-  sealed trait Outcome
-
-  object Outcome:
-
-    /** Completion payload is returned directly through the parent delivery path. */
-    final case class Release(verdictSuffix: String) extends Outcome
-
-    // Kept temporarily as source compatibility for legacy specs; no production path emits these.
-    case object WorkComplete extends Outcome
-    final case class Standby(detail: String, declared: Boolean) extends Outcome
-    final case class NudgeIdle(chainsInFlight: Boolean, emptyTurn: Boolean) extends Outcome
-
-  end Outcome
-
-  /** Completed 终态的判定与分流。签名全部取自监督者现场（无第二份状态源）。 */
-  def onCompleted(
-    resources: AgentRuntimePort,
-    delegateId: String,
-    parentSessionId: String,
-    description: String,
-    initialPrompt: String,
-    resultText: String,
-    childRef: ActorRef[AgentCommand],
-    supervisorRef: ActorRef[AgentEvent],
-    sessionToolCalls: Option[Int] = None
-  ): IO[Outcome] =
-    val body = if resultText.trim.nonEmpty then resultText.trim else "(no text output)"
-    IO.pure(Outcome.Release(s"\"$description\":\n$body"))
-  end onCompleted
+  private val logger = NebflowLogger.forName("stand.core.delegate.terminal")
 
   // ── 基线漂移注记（annotation only）────────────────────────────────────
 
@@ -160,9 +120,58 @@ object DelegateTerminal:
       case None => ()
 
   /**
+   * #5336-M2：委托完成入队（不吞 Left）。
+   *  - mode B / 有绑定的现有路径：[[nebflow.core.project.ChangeAcceptanceEngine.submitOnDelegateCompleted]]；
+   *  - A 模式（引擎不建工作树，无绑定）：回落到 [[nebflow.core.project.DeliveryQueueDriver.enqueueFromDelegateRecord]]
+   *    解析回报的分支/提交锚点入队；
+   *  - 失败 ⇒ WARN + `.stand/change-queue/submit-failures.jsonl` 可见面（原因码写清）；
+   *  - 入队成功（非幂等重放）⇒ fire-and-forget kick 驱动一轮（事件触发）。
+   */
+  def submitCompletedDelegate(
+    rec: DelegateRegistry.Record
+  ): IO[Either[String, nebflow.core.project.ChangeAcceptanceEngine.SubmitAck]] =
+    val ws = java.nio.file.Path
+      .of(rec.projectWorkspace.getOrElse(rec.cwd))
+      .toAbsolutePath
+      .normalize
+    IO.blocking {
+      val first: Either[String, nebflow.core.project.ChangeAcceptanceEngine.SubmitAck] =
+        (rec.taskId.map(_.trim).filter(_.nonEmpty), rec.project.map(_.trim).filter(_.nonEmpty)) match
+          case (Some(_), Some(_)) =>
+            nebflow.core.project.ChangeAcceptanceEngine.submitOnDelegateCompleted(rec) match
+              case Some(Left(err)) if err.startsWith("NO_BOUND_BRANCH") =>
+                nebflow.core.project.DeliveryQueueDriver.enqueueFromDelegateRecord(rec)
+              case Some(res) => res
+              case None =>
+                nebflow.core.project.DeliveryQueueDriver.enqueueFromDelegateRecord(rec)
+          case _ =>
+            nebflow.core.project.DeliveryQueueDriver.enqueueFromDelegateRecord(rec)
+      first match
+        case Left(err) =>
+          nebflow.core.project.DeliveryQueueDriver.recordSubmitFailure(ws, rec.id, err)
+          Left(err)
+        case Right(ack) =>
+          Right(ack)
+    }.handleErrorWith(e =>
+      val msg = s"SUBMIT_EXCEPTION: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"
+      IO.blocking(nebflow.core.project.DeliveryQueueDriver.recordSubmitFailure(ws, rec.id, msg))
+        .attempt
+        .void
+        .as(Left(msg): Either[String, nebflow.core.project.ChangeAcceptanceEngine.SubmitAck])
+    ).flatMap {
+      case Right(ack) if !ack.idempotentReplay =>
+        // 事件触发：入队后立即 kick 一轮（不让门检拖住终态回投）。
+        IO.blocking(nebflow.core.project.DeliveryWatchdog.kick(ws))
+          .handleErrorWith(e => IO(nebflow.core.project.DeliveryQueueDriver.logKickFailure(rec.id, e)))
+          .start
+          .void
+          .as(Right(ack): Either[String, nebflow.core.project.ChangeAcceptanceEngine.SubmitAck])
+      case other => IO.pure(other)
+    }
+
+  /**
    * 任意终态的统一清理（BackoffSupervisor.notifyParentAndStop 内，gate
-   * source="delegate"）：failed/cancelled 的补判词行（completed 腿的判词行已由
-   * [[onCompleted]] 写，此处不重复）。
+   * source="delegate"）：failed/cancelled 的补判词行（completed 腿零判词）。
    */
   def onTerminalCleanup(
     resources: AgentRuntimePort,
@@ -190,21 +199,8 @@ object DelegateTerminal:
             )
           )
         ).handleErrorWith(e => logger.warn(s"terminal-verdict chain line (engine) failed: ${e.getMessage}"))
-    // N1 刀1（v3 §6/A3 宿主生命周期）：delegate 终态 ⇒ 作用域宿主实例灭（盘面状态存，
-    // write-through 已持久——「会话终→引擎实例灭＋落盘状态存」）。幂等：外部执行器腿
-    // / 未挂载 id = 零动作。
-    // dispatcher 腿追加速度摘要先行（sweep 出库 + chain-archived 审计落定；在飞链
-    // 台账 cancelled 处置只在明确取消墓碑时进行），随后才 unmount；unmount 之后
-    // scope 退役走迁移通道（flow-map-archive，不删除）。
-    val dispatcherLifecycle = DelegateFlowMapLifecycle.applies(record)
-    val cancelAuthorized = record.flatMap(_.cancelRequestedAt).isDefined
-    val summaryFlush =
-      if dispatcherLifecycle then DelegateFlowMapLifecycle.flushBeforeUnmount(delegateId, cancelAuthorized)
-      else IO.unit
-    val hostUnmount =
-      (summaryFlush *> nebflow.core.project.DelegateFlowHosts
-        .unmount(delegateId))
-        .handleErrorWith(e => logger.warn(s"delegate flow-host unmount failed: ${e.getMessage}"))
+    // 作用域图宿主生命周期（DelegateFlowMapLifecycle / DelegateFlowHosts）已随节点引擎
+    // 退役删除。
     // jev-plugins 批 #1226：分配插件的 MCP 引用回收（pluginMcp.acquire/release 随
     // delegate 生命周期——release 是全终态汇合点；幂等 no-op：未分配/外部执行器腿
     // 恒零持有）。
@@ -218,16 +214,6 @@ object DelegateTerminal:
     // `delegateCleanup *> … *> notify`）。现在由监督者在 `notify` 之后调用
     // [[DelegateLedgerReconcile.ledgerSettlementNote]]，并把真实投递结果作为
     // `delivered` 传入：未投递 ⇒ 注记写「结果未回投派发会话（…）」，不再谎称回投。
-    val graceRemoval: IO[Unit] =
-      if dispatcherLifecycle then
-        DelegateFlowMapLifecycle
-          .scheduleScopeRemoval(delegateId)
-          .start
-          .as(())
-          .handleErrorWith(e =>
-            logger.warn(s"[flowmap-lifecycle] grace removal fiber failed to start: ${e.getMessage}")
-          )
-      else IO.unit
     // 案A 批 2026-10-31（状态矩阵批收编）：终态 ⇒ 待命槽清算（standbySince +
     // 申报槽——终态会话不再待命；caretaker 读不到 Waiting 活体亦自取消，双保险）。
     // 幂等：非待命记录 = 零写。fail-soft 只 WARN，绝不拖垮终态清理序列。
@@ -253,11 +239,19 @@ object DelegateTerminal:
         }
     val autoChangeSubmit: IO[Unit] =
       if eventType == "completed" then
-        IO.blocking {
-          record.foreach(nebflow.core.project.ChangeAcceptanceEngine.submitOnDelegateCompleted)
-        }.handleErrorWith(e => logger.warn(s"delegate auto change-submit failed for $delegateId: ${e.getMessage}"))
+        record match
+          case None => IO.unit
+          case Some(rec) =>
+            submitCompletedDelegate(rec).flatMap {
+              case Left(err) =>
+                logger.warn(s"delegate auto change-submit rejected for $delegateId: $err")
+              case Right(ack) =>
+                logger.info(
+                  s"delegate change enqueued for $delegateId: change=${ack.change.changeId} target=${ack.change.targetRef} replay=${ack.idempotentReplay}"
+                )
+            }
       else IO.unit
-    verdictLine *> autoChangeSubmit *> hostUnmount *> pluginRelease *> standbyClear *> frozenClear *> graceRemoval
+    verdictLine *> autoChangeSubmit *> pluginRelease *> standbyClear *> frozenClear
   end onTerminalCleanup
 
 end DelegateTerminal

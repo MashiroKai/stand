@@ -1,23 +1,5 @@
-/* diffView.css — per-node file-change diff section (file-diff feature).
-   Mounted by diffView.js into the Flow Map node detail panel. */
-
-/* Section container */
-.nf-filechanges {
-  margin-top: var(--ds-space-stack-gap);
-}
-.nf-filechanges-head {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-1h);
-}
-
-/* File list */
-.nf-filechanges-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ds-space-1);
-  margin-top: var(--ds-space-1h);
-}
+/* diffView.css — shared diff faces (file list rows .nf-fc*, unified diff rows
+   .nf-diff*, Canvas/panel readers). */
 
 /* ── 设计统一批（2026-12-06，作者报障「这个diff界面…还在使用旧设计 得统一到
    新设计吧」）────────────────────────────────────────────────────────────
@@ -31,8 +13,9 @@
      `--status-success-icon` / `--color-danger` / `--color-info` 推出）；
    · 形 = `--ds-border-width` / `--ds-radius-*` / `--ds-row-*` / `--ds-font-*` /
      `--ds-fs-*` / `--ds-lh-*` 档；
-   · 增删行表达与共享组件面（js/diffView）同一读法：块底 tint + 左缘 2px 语义条，
+   · 增删行表达与共享组件面（js/diffView）同一读法：块底 tint + 行首 +/− 前缀，
      正文仍用 `--nf-dv-fg`（对比度由令牌保证，不再用语义色当正文色）。
+     （左缘 2px 语义条已按作者 2026-12-17 裁定去掉。）
    零新增样式族：本段只消费既有令牌。 */
 
 /* One file entry (details/summary = click to expand the diff) */
@@ -156,14 +139,12 @@
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
   background: var(--nf-dv-add-bg);
-  box-shadow: inset 2px 0 0 var(--nf-dv-accept-fg);
   color: var(--nf-dv-fg);
 }
 .nf-diff-del {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
   background: var(--nf-dv-del-bg);
-  box-shadow: inset 2px 0 0 var(--nf-dv-reject-fg);
   color: var(--nf-dv-fg);
 }
 .nf-diff-ctx {
@@ -179,6 +160,27 @@
 .nf-diff-meta {
   color: var(--color-text-muted);
   font-style: italic;
+}
+
+/* ```diff / ```patch 围栏卡片（对话可视化 P1-A，2026-12-17）：外壳复用
+   .code-block-toolbar（chat.css）+ 既有 .nf-diff* 行渲染单源；此处只补卡片边框/
+   圆角/底色，零新色值（--nf-dv-* / 既有语义 token 单源）。 */
+.code-block-wrap[data-code-kind="diff"] {
+  min-width: 0;
+  max-width: 100%;
+  margin: var(--ds-space-1h) 0;
+  border: var(--ds-border-width) solid var(--color-border);
+  border-radius: var(--ds-radius-input);
+  background: var(--nf-dv-bg);
+}
+.code-block-wrap[data-code-kind="diff"] > .code-block-toolbar {
+  border: 0;
+  border-bottom: var(--ds-border-width) solid var(--color-border);
+  border-radius: var(--ds-radius-input) var(--ds-radius-input) 0 0;
+  background: transparent;
+}
+.code-block-wrap[data-code-kind="diff"] .nf-diff-body {
+  border-radius: 0 0 var(--ds-radius-input) var(--ds-radius-input);
 }
 
 /* ── Canvas diff reader (diffCanvas.js tab, type 'filechanges') ────────────
@@ -773,13 +775,14 @@ span.nf-rcpt-note { cursor: default; }
 .nf-dv-foldallbtn:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
 /* 逐块接受/拒绝（D6 核心）：merge 默认把按钮绝对定位在行尾、高约 17px；改壳为
-   **行内动作带**（position: static）＋每颗 ≥44px，绝不被顶部浮钮/卡头压住。
+   **行内动作带**（position: static），绝不被顶部浮钮/卡头压住。
    canvas 特质批 2026-11-19（作者令「逐块接受的样式也要参考 canvas 的控件风格」）：
-   几何/状态档与②（右下角控件带成员）同族同档 —— 尺寸 `--nf-dv-ctl-size`(48) /
-   胶囊圆角 `--nf-dv-band-radius`(999) / hover 1.05・active 0.96・disabled .35・
+   状态档 / 圆角 / 动效与②（右下角控件带成员）同族 —— 胶囊圆角
+   `--nf-dv-band-radius`(999) / hover 1.05・active 0.96・disabled .35 /
    focus `2px rgb(var(--sapphire)/0.5)` / 动效 0.18s 标准缓动（= glass.css §③
-   圆钮级浮件档与 `.canvas-zoom-btn` 的同一档）。底色保留语义 tint（`.canvas-*`
-   的选中档本就是「胶囊底 + 语义字」）。 */
+   圆钮级浮件档与 `.canvas-zoom-btn` 的同一档）。底色保留语义 tint。
+   尺寸自 2026-12-16 16:30 作者反馈起改走共享紧凑档（--nf-dv-chunkbtn-size/icon），
+   详见下方块尾幽灵圆钮注释。 */
 /* 渲染修复（2026-11-22 手机 diff 批）→ 定稿 ②（2026-12-01 选 B，块尾幽灵行）：
    vendor 把 .cm-chunkButtons 建为 .cm-deletedChunk 的**首子件**（deletedLine 之前），
    流内直排会插在删除块上方（块首）。定稿 = 块内**尾行**：块改 flex column、控件行
@@ -798,11 +801,13 @@ span.nf-rcpt-note { cursor: default; }
    （inset shadow，不改行高、不压字、不进盒模型）。删除侧用 reject 语义色，插入侧用
    accept 语义色 —— 与逐块钮同一 token，零新字面量。 */
 .nf-dv .cm-deletedChunk .cm-deletedText {
+  border-radius: var(--ds-radius-thin);
   background: none;
   box-shadow: inset 0 -2px 0 var(--nf-dv-reject-fg);
 }
 .nf-dv .cm-insertedLine .cm-insertedText,
 .nf-dv .cm-insertedText {
+  border-radius: var(--ds-radius-thin);
   background: none;
   box-shadow: inset 0 -2px 0 var(--nf-dv-accept-fg);
 }
@@ -816,17 +821,25 @@ span.nf-rcpt-note { cursor: default; }
   margin-top: 1px;
   border-top: 1px dashed var(--nf-dv-border);
   background: none;
+  /* 命中透明带修复（2026-12-11 三令实拍实证）：本行是**容器**（流内整行宽、右对齐
+     排两颗钮），它的空白区仍会吃掉 elementFromPoint —— 页面级浮钮（左下动作组 /
+     记忆钮）落在其下时被判「被压盖」，实测命中 cm-chunkButtons。容器不接事件、
+     只有钮接。 */
+  pointer-events: none;
 }
-/* 块尾幽灵圆钮（定稿 ② + 2026-12-02 续令）：与画布查看器底栏圆钮（.g2-fab / .ask-fab /
-   .canvas-diff-fab）同族同尺寸（桌面 --cv-size-circle 40px / 手机 --band-d 48px，
-   图标 --cv-icon 18px / --band-icon）；图标与描边同色（--nf-dv-accept-fg 绿 /
-   --nf-dv-reject-fg 红）。 */
+.nf-dv .cm-deletedChunk .cm-chunkButtons > * { pointer-events: auto; }
+/* 块尾幽灵圆钮（定稿 ② + 2026-12-02 续令；2026-12-16 16:30 作者反馈
+   「逐行确认的那个按钮可以小一些吗？感觉没必要那么大」→ 紧凑档）：
+   尺寸/图标唯一出生态 = css/stand-tokens.css 的 `--nf-dv-chunkbtn-size` /
+   `--nf-dv-chunkbtn-icon`（桌面 28/14、手机 body.mobile-layer 36/16；不再沿用
+   canvas 悬浮圆钮档 40/48）。图标与描边同色（--nf-dv-accept-fg 绿 /
+   --nf-dv-reject-fg 红），圆角/状态档/hover·active·disabled/focus 不变。 */
 .nf-dv .cm-deletedChunk .cm-chunkButtons button,
 .nf-dv .nf-dv-chunkbtn {
-  width: var(--cv-size-circle, 40px);
-  height: var(--cv-size-circle, 40px);
-  min-width: var(--cv-size-circle, 40px);
-  min-height: var(--cv-size-circle, 40px);
+  width: var(--nf-dv-chunkbtn-size);
+  height: var(--nf-dv-chunkbtn-size);
+  min-width: var(--nf-dv-chunkbtn-size);
+  min-height: var(--nf-dv-chunkbtn-size);
   margin: 0;
   padding: 0;
   display: inline-flex;
@@ -841,26 +854,14 @@ span.nf-rcpt-note { cursor: default; }
 }
 .nf-dv .cm-deletedChunk .cm-chunkButtons button svg,
 .nf-dv .nf-dv-chunkbtn svg {
-  width: var(--cv-icon, 18px);
-  height: var(--cv-icon, 18px);
+  width: var(--nf-dv-chunkbtn-icon);
+  height: var(--nf-dv-chunkbtn-icon);
   pointer-events: none;
 }
 .nf-dv .cm-deletedChunk .cm-chunkButtons button.nf-dv-chunkbtn-reject,
 .nf-dv .nf-dv-chunkbtn.nf-dv-chunkbtn-reject {
   color: var(--nf-dv-reject-fg);
   border-color: var(--nf-dv-reject-fg);
-}
-body.mobile-layer .nf-dv .cm-deletedChunk .cm-chunkButtons button,
-body.mobile-layer .nf-dv .nf-dv-chunkbtn {
-  width: var(--band-d, 48px);
-  height: var(--band-d, 48px);
-  min-width: var(--band-d, 48px);
-  min-height: var(--band-d, 48px);
-}
-body.mobile-layer .nf-dv .cm-deletedChunk .cm-chunkButtons button svg,
-body.mobile-layer .nf-dv .nf-dv-chunkbtn svg {
-  width: var(--band-icon, 20px);
-  height: var(--band-icon, 20px);
 }
 @media (hover: hover) {
   .nf-dv .cm-deletedChunk .cm-chunkButtons button:hover,
@@ -998,30 +999,77 @@ body.mobile-layer .nf-dv .nf-dv-chunkbtn svg {
    `✓✓` / `✕` 图标圆钮（.nf-dv-actionbtn = canvas-button g2-fab family 成员，
    材质/六态/999 圆角/投影全由 glass.css 单源供给，本文件零第二套材质）。
    文字条退役后带内只剩两颗圆钮：gap = --ds-space-2，右对齐，零 padding-x。 */
-.nf-dv-allbar {
-  flex: 0 0 auto;
+/* ② 审阅动作区（三令 2026-12-11 作者打回 2/3 定稿）：**左下角视角悬浮胶囊组**。
+   规范 = panel-spec §3.2（同角 ≥2 枚自动合成 `.stand-fab-group.is-pill.
+   action-pill-group.stand-fab-group--bl`，子钮 `.stand-fab-pill-btn` 常态透明无
+   边框无投影）—— 故本文件只给**座位**，材质/胶囊形态全部由 glass.css 单源供给。
+   修前是本文件自造的「流内右对齐硬底带」：①与右下角浮动簇抢座（✓✓ 被压）；
+   ②占掉整行把代码区硬切（作者：底部无截断没落实）。现在它离开文档流、贴左下角，
+   与右侧胶囊组同一底线（--fab-corner-bottom 同读口径），代码区通底滚动。 */
+/* 座位口径（终稿）：本组与右侧 ask 胶囊组**同挂页面级、同读 --fab-corner-bottom**
+   （右组 = ask.css:204-210 `nf-ask-dock > .stand-fab-group--br`，page 级包含块 +
+   `bottom: var(--fab-corner-bottom, 24px)`；手机档该变量由 mobileLayer.css:638 给
+   `--mobile-dock-top + 16px` 自动让位 #mobile-dock）。故本组不再自造纵位公式：
+   同一变量、同一包含块 ⇒ 左右底缘天然齐平（实测 734/734）。此前挂在卡片/pane 内
+   （包含块是定位祖先，底缘被卡片高度捕获：600 vs 734，实测反复踩），已废。
+   选择器属性值需压过 glass.css 角位档（0-1-0）：复合在本组件自身类上（0-2-0）。 */
+.nf-dv-allbar.stand-fab-group {
+  /* absolute（不是 fixed）：右组是页内 absolute，两者的包含块必须是**同一只**定位
+     宿主，底缘才逐像素齐平（fixed 对的是视口，实测差 11px，包含块底比视口底高）。 */
+  position: absolute;
+  left: var(--fab-corner-left, 14px);
+  /* 纵位唯一真源 = 右组同款变量（ask.css:68 `--ask-fab-bottom`，由 askDock.js 随
+     底栏实测写入并对本组继承）；兜底才回落到角位 token。 */
+  bottom: var(--ask-fab-bottom, var(--fab-corner-bottom, 24px));
+  z-index: 260;
   display: flex;
-  /* 座位（2026-12-11 主会话过目打回 ②③）：审阅页签面与 Diff 视角**同一安全位**
-     —— 左下角。修前右对齐 ⇒ 与 Canvas 右下角浮动工具胶囊（⇅/文件/清单/笔记）
-     同格抢座，✓✓ 被整颗压住、✕ 只露下半边（桌机 1440 实拍）；手机 375 同样漂到
-     右侧、与底栏重影。浮动簇只吃右下角，左段恒空 ⇒ 左对齐 = 零争座。
-     仍为**流内**带（占自己的布局行）：绝对定位的浮动簇怎么换位都压不到它。 */
-  justify-content: flex-start;
   align-items: center;
-  gap: var(--ds-space-2, 8px);
-  padding: var(--nf-dv-band-pad);
-  padding-left: var(--ds-space-3, 12px);
-  min-width: 0;
+  gap: 2px;
+  padding: 4px;
+  margin: 0;
+  max-width: calc(100% - 24px);
 }
-/* 带内圆钮：座位仍归流内（不继承页签级 chrome 的 abs 座位），尺寸走同族 token
-   —— 与 `.canvas-diff-fab` 基档一致（48 触控档，桌面 `--cv-size-circle-lg` 只在
-   页签级座位规则里收紧）。 */
+/* 手机档纵位：与右组同一安全口径（右组 = mobileLayer.css:5844-5851，fixed 在
+   #mobile-dock 之上；`--mobile-dock-top` = 该 dock 顶线的规范变量，mobileLayer.css:632）。
+   实测齐平判据见 tests/_capture-diff-ui-real-host.mjs assertCorners（≤2px）。 */
+body.mobile-layer .nf-dv-allbar.stand-fab-group {
+  position: fixed;
+  bottom: calc(var(--mobile-dock-top, 0px) + var(--ds-space-4, 16px));
+}
+
+/* 胶囊内子钮：透明无边框无投影（规范硬要求），且**不吃第二定位层**（流内成员）。
+   尺寸/材质沿用圆钮族 token（48 触控档 / 999 圆角 / 同族六态，glass.css 单源）。 */
 .nf-dv-allbar .nf-dv-actionbtn {
   position: static;
   flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
-/* 带清退场（响应式门控：无未审变更 ⇒ 带不占位）。 */
+/* 带清退场（响应式门控：无未审变更 ⇒ 组退场）。 */
 .nf-dv-allbar[hidden] { display: none; }
+/* 底部无截断（作者打回 3）：代码滚动区**不设上限、不留硬底带**，滚动体底部只留
+   净空让最后一行能完整滚到浮钮上方（通底滚动 + 底角悬浮，非裁切）。
+   注：`.nf-dv` 本身**不设 `position: relative`** —— 设了就把 `.nf-dv-subbar`
+   （`.canvas-tab-pane .nf-dv-subbar` 是 absolute）的包含块从 pane 改成本体，
+   胶囊被推到「本体顶 + --dv-subbar-top」= 又多一层标题带高度（作者实拍
+   「顶部这么大一块空着」的根因之一，实测 +82px）。 */
+.nf-dv .cm-scroller { padding-bottom: var(--nf-dv-scroll-end, 96px); }
+/* 「做笔记」浮钮（#canvas-notes-fab = .cn-notes-fab）在审阅/Diff 面**不挂用**：
+   作者原话「明显多了一个做笔记的按钮（这个明显是没用的）」。
+   判据必须是「**当前可见**的面」，不能是「文档里存在 .nf-dv」（踩过）：ask 审阅面
+   关闭后其 pane 仍 display:none 留在底板上、.nf-dv 节点一并留着，`body:has(.nf-dv)`
+   就会继续误隐藏进入钮（实测 btnDisp=none ⇒ 闸门永不亮）。故取 `.canvas-tab-pane
+   .active`（仓内既有档，mermaid.css:9）与 `[data-diff-mode='1']` 两档并集。 */
+body:has(.canvas-tab-pane.active .nf-dv) .cn-notes-fab,
+body:has(.canvas-tab-pane.active .nf-dv) .stand-fab-group > .cn-notes-fab,
+body:has(.canvas-tab-pane[data-diff-mode='1']) .cn-notes-fab,
+body:has(.canvas-tab-pane[data-diff-mode='1']) .stand-fab-group > .cn-notes-fab { display: none; }
+/* 同面**摘除**孤立的进入钮（作者原话「⇅ 孤圆 + 后面几颗叠在一起」）：已在审阅/
+   Diff 面内，进入钮无意义，且它在手机端会压到中间分页器（corners 断言命中重叠）。
+   判据同上：逐 pane 的可见性档，不靠「文档里有没有 .nf-dv」。 */
+body:has(.canvas-tab-pane.active .nf-dv) .canvas-diff-entry,
+body:has(.canvas-tab-pane[data-diff-mode='1']) .canvas-diff-entry { display: none; }
 
 /* 状态可见（已接受/已拒绝后的呈现要能看出）：动作发出即就地落 data-chunk-state，
    动作带底 tint + 行内状态标签（前景 = 正文 token，双主题对比度由 --nf-dv-fg 保证）。 */

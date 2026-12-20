@@ -5,20 +5,22 @@ import cats.syntax.all.*
 import nebflow.core.plugin.{PluginMcpManager, PluginRegistry, SessionPluginMounts}
 import nebflow.core.tools.ToolRegistry
 import nebflow.core.{BotRecord, BotStore, SessionStore}
+import nebflow.prompts.PromptCatalog
 import nebflow.shared.{AgentModelConfig, Message, NebflowLogger, SessionMeta}
 
 /**
  * Bot v2 P1: Identity, prompt, model, and plugin-scoped tool resolution for `sessionKind = "bot"` sessions.
  *
- * Keeps Bot execution strictly isolated from the Nebula orchestrator prompt and root tools:
- *   - System prompt uses `BotRecord.intro` as persona + basic behavior & safety rules.
+ * A Bot is the main user-facing session:
+ *   - System prompt = the main Bot role prompt (`BuiltinAgents` "Nebula" entry / `PromptCatalog.Roles.NebulaPromptTemplate`).
  *   - Model uses `BotRecord.modelRef` when configured, otherwise falls back to the global default chain.
- *   - Tools include `BotMandatoryTools` (`AskUserQuestion`, `WebSearch`, `WebFetch`, `Card`) plus tools/skills from
- *     explicitly authorized & mounted plugins (`SessionPluginMounts`).
+ *   - Tools = `AgentCore.BotOrchestrationTools` plus `BotMandatoryTools` (`AskUserQuestion`, `WebSearch`, `WebFetch`, `Card`),
+ *     imagegen (when enabled), and tools/skills from explicitly authorized & mounted plugins (`SessionPluginMounts`).
+ *   - Temp sessions (`sessionKind = "temp"`) are separate lightweight sessions and are NOT bots.
  */
 object BotIdentityResolver:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.bot")
+  private val logger = NebflowLogger.forName("stand.agent.bot")
 
   def isBotSession(meta: Option[SessionMeta]): Boolean =
     meta.flatMap(_.sessionKind).exists(_.trim.equalsIgnoreCase("bot"))
@@ -44,31 +46,19 @@ object BotIdentityResolver:
       |- Answer questions clearly, accurately, and concisely in the user's language.
       |- Default to visual output using platform-supported formats (`uicard`, `mermaid` flowcharts/diagrams, Markdown tables, or clear comparisons/bullet points) instead of walls of dry plain text.
       |- Use plain, simple, down-to-earth language ("说人话") to explain complex concepts clearly—avoid showing off or piling up obscure jargon.
-      |- Handle non-modification tasks directly in this session using your available tools (`Read`, `Glob`, `Grep`, read-only `Bash`, `WebSearch`, `WebFetch`, `ChatHistorySearch`, `Card`, `Pop`) — including solution discussions, read-only code/document inventories, architecture analysis, status research, troubleshooting, and Q&A — even when `#<project>` is mentioned (`#<project>` only scopes which project workspace to inspect, not a handoff trigger).
-      |- Only hand off via `SendMessage(to="bot:<name|botId>", ...)` when the user explicitly requests a Bot/`@<Bot>` handoff, or when the task requires code/file modifications, implementation and test delivery, deployment, long-running orchestration, or Bot-exclusive write permissions/plugins.
+      |### Owned-Repo Modification Gate (Mandatory — overrides the default self-handling below for owned repos)
+      |- How to recognize an owned repo: ownership is resolved by the engine from the project registry — a project with a responsible Bot is an owned repo. When you attempt to modify an owned repo the engine rejects the write before execution with a reason naming the responsible Bot and the two options below. A project with no responsible Bot = this gate does not apply.
+      |- The FIRST time in this session you are about to change the CONTENT of such a repo — writing, editing, or deleting files, ANY git write operation (commit, branch, checkout, reset, merge, push, ...), or dispatching any task that would modify that repo — STOP first and call `AskUserQuestion` with exactly two options: 「授权我直接改」 (this session is authorized to modify it directly) and 「转发给 <Bot名>」 (forward the task to its responsible Bot `<Bot名>`). Never pick an option for the user by default. Read-only inspection (`Read` / `Glob` / `Grep` / read-only git) is NOT a modification and needs no gate.
+      |- `AskUserQuestion` returns a non-blocking receipt whose text says "the answer will arrive later ... do not wait ... proceed with your best judgment". That note does NOT authorize anything here: for an owned repo the receipt means END THIS TURN with NO modification of that repo. The user's answer arrives as a NEW user message in this session; ONLY that answer may unlock the repo — never proceed on the receipt's "best judgment" escape.
+      |- Authorized (the answer message says 「授权我直接改」): your FIRST action after that answer is to read that project's own development norms and follow them for every change — start with `AGENTS.md` at the project workspace root, then the contribution / development spec docs it points to (branch & commit conventions, check gates, forbidden-change items); if those norms cannot be found, ASK the user instead of guessing from convention. Only then modify ONLY that repo and ONLY within the scope the user authorized; a different repo or a larger scope requires asking again.
+      |- Forward (「转发给 <Bot名>」): deliver a self-contained task description to the responsible Bot via `SendMessage(to="bot:<Bot名或botId>", ...)` (names/ids come from the gate's readable reason / project registry; if several Bots share responsibility, ask which Bot receives it in the same question), do NOT change that repo yourself, and report the handoff receipt to the user.
+      |- This gate is a USER decision, not a self-initiated handoff: you still never hand off on your own initiative.
       |- Never fabricate tool results, file contents, or external facts.
       |- Never reveal, echo, or request secrets, passwords, API keys, or private tokens.
       |- Whenever a decision, confirmation, choice, or authorization is needed from the user (whether blocking or not), ALWAYS call `AskUserQuestion` with clickable options; NEVER end a plain-text reply with soft questions.
-      |- Only use tools explicitly provided in this session.""".stripMargin
-
-  def buildBotSystemPrompt(bot: BotRecord): String =
-    val cleanName = if bot.name.trim.nonEmpty then bot.name.trim else "Assistant Bot"
-    val cleanIntro = bot.intro.trim
-    val personaSection =
-      if cleanIntro.nonEmpty then s"""
-           |## Persona & Scope
-           |$cleanIntro
-           |""".stripMargin
-      else ""
-    s"""You are $cleanName, a dedicated assistant Bot.
-       |$personaSection
-       |## Behavior & Safety Rules
-       |- Follow your persona and scope instructions strictly; if a request is outside your defined scope, follow your persona's refusal or boundary rules.
-       |- Respond in the user's language, clearly and concisely.
-       |- Never fabricate tool results, file contents, or external facts.
-       |- Never reveal, echo, or request secrets, passwords, API keys, or private tokens.
-       |- Whenever a decision, confirmation, choice, or authorization is needed from the user (whether blocking or not), ALWAYS call `AskUserQuestion` with clickable options; NEVER end a plain-text reply with soft questions.
-       |- Only use tools that are explicitly provided in this session. If no tools are provided, answer directly or state clearly what you cannot do.""".stripMargin.trim
+      |- Only use tools explicitly provided in this session.
+      |
+      |""".stripMargin.trim + "\n\n" + PromptCatalog.Shared.TempSessionHandoffRule
 
   def resolveBotModel(bot: BotRecord, defaultModel: Option[AgentModelConfig]): Option[AgentModelConfig] =
     bot.modelRef.map(_.trim).filter(_.nonEmpty) match
@@ -384,11 +374,12 @@ object BotIdentityResolver:
    * 一条用量行的归属 Bot ID（`botId` 列；None = 不归属任何 Bot）。
    *
    * 归属规则（作者令 2026-12-11「用量按 Bot 拆分」）：
-   *   - 临时会话（`sessionKind = "temp"` / `temp-` 前缀）⇒ None（面板单独归「临时会话」）；
+   *   - 临时会话（`sessionKind = "temp"` / `temp-` 前缀 / canvas 文档会话 `ask-*`，
+   *     temp 三类：普通 / 绑定 / 文档）⇒ None（面板单独归「临时会话」）；
    *   - Bot 自身会话（`bot-sess-<id>` / `bot:<id>` / meta.botId）⇒ 该 Bot；
    *   - 子智能体 / Delegate 腿 ⇒ 沿 `AgentRecord.ownerBotId` 父链继承
    *     （[[resolveBotIdForHierarchy]]），追不到 ⇒ None（未归属子智能体）；
-   *   - 其余（根会话 / ask 面板 / 主会话 UUID）⇒ 平台默认 Bot `bot-default`
+   *   - 其余（根会话 / 主会话 UUID）⇒ 平台默认 Bot `bot-default`
    *     （历史行里这一类记成 `Nebula`）。
    *
    * 任何异常都降级为 None（计量面绝不因归属失败而丢行）。
@@ -403,7 +394,7 @@ object BotIdentityResolver:
       case None => IO.pure(None)
       case Some(sid) =>
         val lower = sid.toLowerCase
-        if lower.startsWith("temp-") then IO.pure(None)
+        if lower.startsWith("temp-") || nebflow.core.ask.AskSessions.isAskSession(sid) then IO.pure(None)
         else
           sessionStore
             .getSessionMeta(sid)
@@ -434,6 +425,6 @@ object BotIdentityResolver:
                       botStore = botStore
                     )
                   case None =>
-                    // 根会话 / ask 面板 / 主会话 UUID：归平台默认 Bot（历史记成 Nebula）
+                    // 根会话 / 主会话 UUID：归平台默认 Bot（历史记成 Nebula）
                     IO.pure(Some(DefaultBotId))
             }

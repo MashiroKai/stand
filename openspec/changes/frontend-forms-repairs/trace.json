@@ -202,7 +202,7 @@
       "tests": [
         {
           "path": "src/test/scala/nebflow/gateway/rest/ModelChainRoutesSpec.scala",
-          "name": "PUT kernel chain preserves all explicit session pins"
+          "name": "PUT main chain preserves all explicit session pins"
         }
       ]
     },
@@ -216,7 +216,7 @@
       "tests": [
         {
           "path": "src/test/scala/nebflow/core/ModelRolesSpec.scala",
-          "name": "pinOwnerSlot owns slot families and main conversations, not slotless background families or blank ids"
+          "name": "pinOwnerSlot owns subagent/bot-default families, not slotless background families or blank ids"
         }
       ]
     },

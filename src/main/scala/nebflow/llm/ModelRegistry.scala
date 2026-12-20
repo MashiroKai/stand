@@ -3,12 +3,14 @@ package nebflow.llm
 import io.circe.generic.semiauto.*
 import io.circe.parser.decode
 import io.circe.syntax.*
-import io.circe.{Decoder, Encoder}
+import io.circe.{Decoder, Encoder, Json, JsonObject}
 import nebflow.core.AtomicJson
 import nebflow.shared.{NebflowLogger, PathUtil}
 
 /**
- * Loads and caches model capability metadata from `~/.nebflow/models.json`.
+ * Loads and caches model capability metadata from `stand.json` → `llm.models`
+ * (+ `llm.capabilityTags`). 2026-12-17 数据根清理批：原独立根文件 `models.json`
+ * 并入唯一主配置 `stand.json`；存量 `models.json` 仅作 legacy 只读回退（一版）。
  *
  * Priority for capability resolution:
  *   1. ModelConfig inline fields (nebflow.json)
@@ -25,7 +27,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object ModelRegistry:
 
-  private val logger = NebflowLogger.forName("nebflow.model-registry")
+  private val logger = NebflowLogger.forName("stand.model-registry")
 
   case class ModelEntry(
     vision: Option[Boolean] = None,
@@ -72,15 +74,34 @@ object ModelRegistry:
     given Decoder[CapabilityTag] = deriveDecoder[CapabilityTag]
     given Encoder[CapabilityTag] = deriveEncoder[CapabilityTag]
 
-  private def configPath: os.Path = PathUtil.dataRoot / "models.json"
+  private def configPath: os.Path = PathUtil.configJsonReadPath(PathUtil.dataRoot)
+
+  private def legacyPath: os.Path = PathUtil.dataRoot / "models.json"
 
   @volatile private var cache: Option[ModelRegistryFile] = None
 
   private def load(): ModelRegistryFile =
     val path = configPath
-    if !os.exists(path) then ModelRegistryFile()
+    if !os.exists(path) then loadLegacy()
     else
-      decode[ModelRegistryFile](os.read(path)) match
+      io.circe.parser.parse(os.read(path)) match
+        case Right(json) =>
+          val llm = json.hcursor.downField("llm")
+          val modelsNode = llm.downField("models").focus
+          val tagsNode = llm.downField("capabilityTags").focus
+          if modelsNode.isDefined || tagsNode.isDefined then
+            val models = modelsNode.flatMap(_.as[Map[String, ModelEntry]].toOption).getOrElse(Map.empty)
+            val tags = tagsNode.flatMap(_.as[Map[String, CapabilityTag]].toOption).getOrElse(Map.empty)
+            ModelRegistryFile(models, tags)
+          else loadLegacy()
+        case Left(err) =>
+          logger.warnSync(s"Failed to parse ${path.last}: ${err.getMessage}")
+          loadLegacy()
+
+  private def loadLegacy(): ModelRegistryFile =
+    if !os.exists(legacyPath) then ModelRegistryFile()
+    else
+      decode[ModelRegistryFile](os.read(legacyPath)) match
         case Right(file) => file
         case Left(err) =>
           logger.warnSync(s"Failed to parse models.json: ${err.getMessage}")
@@ -102,9 +123,15 @@ object ModelRegistry:
     val current = ensureLoaded
     val updated = current.copy(models = models)
     val path = configPath
-    AtomicJson.writeSync(path, updated.asJson.noSpaces)
+    val existing =
+      if os.exists(path) then io.circe.parser.parse(os.read(path)).getOrElse(Json.obj()) else Json.obj()
+    val merged = existing.mapObject { root =>
+      val llm = root("llm").flatMap(_.asObject).getOrElse(JsonObject.empty)
+      root.add("llm", Json.fromJsonObject(llm.add("models", models.asJson)))
+    }
+    AtomicJson.writeSync(path, merged.noSpaces)
     cache = Some(updated)
-    logger.infoSync(s"Saved models.json: ${models.size} models")
+    logger.infoSync(s"Saved llm.models in ${path.last}: ${models.size} models")
 
   /** Look up capabilities for a model by `providerId/modelId` key. */
   def lookup(providerId: String, modelId: String): Option[ModelEntry] =
@@ -131,6 +158,6 @@ object ModelRegistry:
   /** Reload from disk (hot reload). */
   def reload(): Unit =
     cache = Some(load())
-    logger.infoSync(s"Reloaded models.json: ${cache.map(_.models.size).getOrElse(0)} models")
+    logger.infoSync(s"Reloaded llm.models: ${cache.map(_.models.size).getOrElse(0)} models")
 
 end ModelRegistry

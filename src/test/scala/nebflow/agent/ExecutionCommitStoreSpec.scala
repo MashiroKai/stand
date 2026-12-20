@@ -1907,6 +1907,37 @@ class ExecutionCommitStoreSpec extends CatsEffectSuite:
     }
   }
 
+  test("close returns within the bound while the admission gate is held (protected delegate shape)") {
+    isolated { root =>
+      for
+        allocated <- ExecutionCommitStore.resource(root).allocated
+        (store, releaseStore) = allocated
+        entered <- Deferred[IO, Unit]
+        hold <- Deferred[IO, Unit]
+        holding <- store
+          .withClosedParentAdmission("parent")(entered.complete(()).void *> hold.get)
+          .start
+        _ <- entered.get.timeout(2.seconds)
+        t0 <- IO.monotonic
+        _ <- store.close().timeout(ExecutionCommitStore.ClosePermitWait + 2.seconds)
+        elapsed <- IO.monotonic.map(_ - t0)
+        _ = assert(
+          elapsed >= ExecutionCommitStore.ClosePermitWait - 100.millis,
+          s"close must not give up before the bounded permit window (elapsed=${elapsed})"
+        )
+        _ = assert(
+          elapsed < ExecutionCommitStore.ClosePermitWait + 2.seconds,
+          s"close must not block on the held permit (elapsed=${elapsed})"
+        )
+        _ <- hold.complete(())
+        _ <- holding.joinWithNever.timeout(2.seconds)
+        _ <- releaseStore.timeout(3.seconds)
+        // The lock was left held on the timed-out close; the later finalizer close releases it.
+        _ <- ExecutionCommitStore.resource(root).use(_ => IO.unit).timeout(3.seconds)
+      yield ()
+    }
+  }
+
   test("legacy session deletion and terminal writer refuse a durable protected admission") {
     isolated { root =>
       val sessions = os.Path(root)
@@ -2065,10 +2096,10 @@ class ExecutionCommitStoreSpec extends CatsEffectSuite:
   }
 
   test("formatAuthorityOwned includes lock path, holder pid, command, and recovery hint") {
-    val lockPath = java.nio.file.Path.of("/Users/test/.stand/sessions/execution-authority.lock")
+    val lockPath = java.nio.file.Path.of("/tmp/test/.stand/sessions/execution-authority.lock")
     val withHolder = ExecutionCommitStore.formatAuthorityOwned(
       lockPath,
-      List((4242L, Some("java -jar /Users/test/.stand/bin/stand-assembly.jar --daemon-child")))
+      List((4242L, Some("java -jar /tmp/test/.stand/bin/stand-assembly.jar --daemon-child")))
     )
     assert(withHolder.contains("authority already owned"))
     assert(withHolder.contains("execution-authority.lock"))

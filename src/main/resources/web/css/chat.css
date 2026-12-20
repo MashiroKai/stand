@@ -203,37 +203,12 @@
   0%, 100% { opacity: 0.4; }
   50% { opacity: 1; }
 }
-/* Background task indicator — in header */
-#bg-indicator {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-1);
-  background: rgba(7,193,96,0.15);
-  /* Capsule + thin ring — the "oval ring" around the count.
-     dark-border-color 批（2026-11-18 作者令「只收敛第一项」）：指示环改走**语义彩边族**
-     单源（--nf-hairline-tint-green：通道 7 193 96 + 明暗两档 α 只在
-     css/stand-tokens.css 给一次）。改前这里的字面量 rgba(7,193,96,.35) 无暗档覆写，
-     暗档落在 #14171e 上被放大到 1.972 / ΔE00 28.831；现暗档 α .105 ⇒ 1.171 / 13.670
-     （色相保留：合成 h* 180.6°，距绿轴 0.6°）。亮档 α 仍是 .35，逐值不变。
-     纪律：本面零字面量（机检 B3/C4）。动画（.bg-dot 的 bg-pulse）与亮/灭、状态绑定不变。 */
-  border-radius: var(--ds-radius-pill);
-  border: 1px solid var(--nf-hairline-tint-green);
-  padding: var(--ds-space-half) var(--ds-space-2);
-  font-size: var(--ds-fs-hint);
-  color: var(--color-primary);
-  cursor: pointer;
-  transition: background 0.2s;
-}
-#bg-indicator:hover { background: rgba(7,193,96,0.25); }
-#bg-indicator.hidden { display: none; }
-.bg-dot {
-  width: 7px; height: 7px;
-  border-radius: 50%;
-  background: var(--color-success);
-  animation: bg-pulse 1.5s ease-in-out infinite;
-}
+/* 合并面板单一化批（2026-12-12 · 作者令）：原绿色「后台任务」胶囊（#bg-indicator +
+   .bg-dot + .bg-count）整链退役——后台任务并入后台智能体键的合并面板，任务不在头部
+   再占第二枚胶囊（桌面/手机一个入口）。绿彩边令牌本身仍被 mcp-card.css 消费，token
+   不动；本文件不再有它的消费点。 */
 /* BU 按需围观入口批 · 支2（2026-12-02 · 设计稿 §二）：围观钮「接管中」状态点——
-   品牌绿（--color-primary）右上小点，尺寸同既有状态点 7px 档（.bg-dot 同族）。 */
+   品牌绿（--color-primary）右上小点，7px 状态点档。 */
 .bg-watch-dot {
   position: absolute;
   top: 1px; right: 1px;
@@ -246,11 +221,10 @@
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
 }
-.bg-count { font-weight: 500; }
 
-/* Background sub-agent indicator — same pattern as bg-indicator, sapphire accent.
-   Visually distinct from the green bg-indicator (background tasks): sapphire is
-   reserved for background agents, green for shell/background tasks. */
+/* Background sub-agent indicator — 后台合并面板的**唯一**桌面入口（合并面板单一化批
+   2026-12-12：原绿色任务胶囊退役，本键 = 智能体 + 后台任务同一面，徽章数字 = 两面行数
+   之和）。sapphire 仍是智能体档；绿档留给 mcp 卡等其它语义面。 */
 #bgagent-indicator {
   display: flex;
   align-items: center;
@@ -361,6 +335,17 @@
   border-bottom: var(--ds-border-width) solid var(--ds-border-hairline);
 }
 .bg-dropdown-header { flex: none; }
+/* #5102 全局面板头「活动现场」按需入口（liveView.visible 才显示；见 top-pill-spec）。
+   挂合并面板载体 #bg-dropdown 首行右对齐（不挂 .bg-section-tasks：任务节 0 行时整节
+   [hidden]，挂节内会一起消失；也不做绝对定位，避免压住面板头文字）。 */
+#bg-dropdown > #live-sessions-entry-btn {
+  align-self: flex-end;
+  flex: none;
+  margin: 6px 8px 0;
+}
+#bg-dropdown > #live-sessions-entry-btn[hidden] {
+  display: none !important;
+}
 /* 分组签（子智能体节题；= bg-dropdown-header 同族小写字号语言）。
    空节整签隐藏（bgMergedPanel.js MutationObserver 置 hidden）。 */
 #bg-dropdown .mh-bg-grp {
@@ -375,6 +360,18 @@
   color: var(--ds-text-muted);
   text-align: center;
 }
+/* 合并面板空态（2026-12-12 · 作者报障「后台没有智能体的话，点击之后会有一条白线」）：
+   两节皆空时本行是面板**唯一**内容，也是该形态的几何兜底 —— min-height 取自既有
+   间距档（32px = --ds-space-8），让载体在任何字体/缩放下都撑出真实高度。
+   白线的根因是载体 border(1px) + ::before(1px 折射线) 仍在画、而两节内容高度为 0
+   （实测 rect.height = 2），空态行缺席时面板就只剩这两像素发丝。 */
+.bg-merged-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--ds-space-8);
+}
+.bg-merged-empty[hidden] { display: none; }
 .bg-task-row { cursor: pointer; }
 .bg-task-row.done { opacity: 0.6; }
 /* 面板高亮极低调档（作者令 2026-11-03 10:11 ⑤「面板键盘焦点/选中高亮改为非常
@@ -973,7 +970,7 @@
                色调键 + 文案键），全仓只有那一张表、一个发射点；
      CSS 半边 = 本块（色调键 → 颜色），全仓只有此处给状态上色。
    语义表（状态 / 图标 / 色 / aria-label）见契约文档「状态图标表」；颜色全部走
-   既有 --ds-*/--status-* 令牌（零新增色值字面量）。
+   既有 --ds-* 与 --status-* 令牌（零新增色值字面量）。
    无障碍：颜色 + 形状之外恒带 aria-label + title + sr-only 文本（.bg-row-sr），
    「状态只靠颜色/图标」这条禁令由此解除。 */
 .bg-row-status {
@@ -1206,9 +1203,9 @@
   /* 手机触控档：28px 圆钮（行高仍由既有三行结构决定，行不因按钮增高而换行）。 */
   .nf-ic-btn,
   .bg-row-btn { width: 28px; height: 28px; min-width: 28px; }
-  .bg-row-actions { min-width: 60px; }
+  .bg-row-actions { min-width: calc(var(--nf-head-row-h) * 2 + var(--ds-space-1)); }
 }
-.bg-task-line3-placeholder { margin-top: var(--ds-space-half); min-height: 16px; height: 16px; pointer-events: none; user-select: none; }
+.bg-task-line3-placeholder { margin-top: var(--ds-space-half); min-height: var(--ds-space-4); height: var(--ds-space-4); pointer-events: none; user-select: none; }
 /* Mail 续传地址 chip（AgentControl name/address 批 2026-11-05 · 作者令「工具返回
    name 与地址，方便投递」的面板面）：chip 族同一形态（值全走 --ds-* 槽，与
    .bg-task-kind 族同源，不做第二套材质）；差异只在两处真实需要：
@@ -1336,12 +1333,12 @@
   z-index: 1;
 }
 #bg-dropdown.hidden { display: none; }
-/* 面板拆分批（2026-10-31 ④ · 作者追加令）：桌面端两顶键各开单族面板——任务键
-   只显任务节（bg-view-tasks 隐智能体节）、智能体键只显智能体节（bg-view-agents
-   隐任务节）；视图类由 main.js 在开合时挂载体。手机端（body.mobile-layer）维持
-   合并单面板——:not 闸外规则不生效，零移动面改动。 */
-body:not(.mobile-layer) #bg-dropdown.bg-view-tasks .bg-section-agents { display: none; }
-body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display: none; }
+/* 合并面板单一化批（2026-12-12 · 作者令「电脑端的 Bot 后台智能体面板点开来也应该
+   像手机那样可以看到后台任务，之前单独的后台任务面板删掉」）：桌面端单族视图拆分
+   （2026-10-31 ④ 的 bg-view-tasks / bg-view-agents 两枚视图类）整链退役——载体恒为
+   一张合并面板，桌面与手机（页面收编同一节点）零分叉。节显隐此后由**行集**决定：
+   某节 0 行 ⇒ 该节 [hidden]（bgMergedPanel.js syncBgMergedChrome 挂属性）。 */
+#bg-dropdown .bg-section[hidden] { display: none; }
 /* 面板版式批（2026-10-31 ③ · 作者报障「面板要左右拖」）：禁横向滚动——面板宽度
    钳在视口内（right:24px 对称留白），信息列全槽位（主行/次行/工具行/停靠行）
    收进列宽、溢出省略（全文 tooltip 既有承载），桌面 + 375 双端一屏装完。 */
@@ -1472,7 +1469,8 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 .bg-task-row.bg-task-ended:hover { opacity: 1; }
 /* 行状态位（含 done/error 两档）在上方「行状态位（三行结构批）」块单点给色；
    本处原 #bg-dropdown 的圆点式覆写（背景色 + animation:none）随圆点退役。 */
-/* History pagination indicators */
+/* History pagination indicators —— #5519 批 1b 单源（chat/historyStatus.js 共享组件）：
+   主聊天 / 好友会话 / 群聊会话 / 子代理弹窗同一套 DOM 与样式，别处禁再写一份。 */
 .history-loader {
   display: flex;
   align-items: center;
@@ -1483,11 +1481,12 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   color: #999;
   height: 36px;
   box-sizing: border-box;
+  flex: 0 0 auto;
 }
 .history-loader .history-spinner {
   width: 14px; height: 14px;
-  border: 2px solid #ddd;
-  border-top-color: #999;
+  border: 2px solid var(--color-border);
+  border-top-color: var(--color-text-muted);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -1497,6 +1496,32 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   font-size: var(--ds-fs-meta);
   color: #bbb;
   user-select: none;
+}
+/* 分段历史归档淡分隔（裁定 ⑥/⑧）：归档段顶部一条细线 + 「以下来自历史归档」。 */
+.history-archive-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2, 8px);
+  margin: var(--ds-space-2, 8px) 12px;
+  font-size: var(--ds-fs-meta);
+  color: var(--color-text-muted, #999);
+  opacity: 0.72;
+  user-select: none;
+}
+.history-archive-divider::before,
+.history-archive-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--color-border, rgba(255, 255, 255, 0.12));
+  border-radius: var(--ds-radius-thin); /* 微格（短边 1px ≤12px）走 2px 档，规范 §2.6.1 */
+}
+/* 失败态（同族文字 + 行内「重试」）：整行可点重试，行内重试字带下划线。 */
+.history-end[role="button"] { cursor: pointer; }
+.history-end .history-retry {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
 }
 /* ---------- Initial-load placeholder（audit ②27，2026-10-25）→ 已整件退役
    （作者令 2026-11-05 12:28「进来就应该是加载好的 这个占位逻辑多余了」；实拍
@@ -1527,20 +1552,6 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 /* 零正文终轮行（footer-leak 批 2026-11-22）：无正文的 AI 终轮只余徽章，整行收起——
    不留空泡壳、不留行距空白、不上胶囊。DOM 保留（turnGroup 读 terminal/nfPhrase）。 */
 .row.row-empty-final { display: none; }
-/* footer 只跟「回复内容」走（作者令 2026-11-23「没有回复的内容，不用footer」）：
-   root 零块气泡（data-nf-zero-output ＝ 无 report 块的过程叙述，已折进角标）所在行
-   不渲染消息 footer（时间/复制键）——无回复内容的回合（纯过程 / 零块 / 折叠）整枚
-   不显 footer，点开角标看过程也不出现。DOM 保留（turnGroup 仍读 .duration-badge 的
-   phrase / data-ts 判 done）；有 report 块的消息（data-nf-output）不受影响，混合回合
-   只在其 report 块消息上保留 footer。 */
-#chat .row:has(> .bubble[data-nf-zero-output]) > .duration-badge { display: none; }
-/* footer-leak 二批（2026-12-01 作者 16:11「现在还是有footer泄露，可能是你那些没有
-   report块包裹的消息，也输出了footer」）：root report 面**盖面后可见内容为零**的行
-   ——空 `<report></report>`、纯空白、仅含被移除的 nf-human-details 过程块
-   （outputTag.applyOutputFace 单点盖 `data-nf-empty-output`，五条渲染腿同戳）。
-   整行收起 = 同 .row-empty-final 口径：不渲染 footer、不留空行与游离时间戳。
-   DOM 保留（turnGroup 仍读 terminal / nfPhrase / data-ts，角标照旧）。 */
-#chat .row:has(> .bubble[data-nf-empty-output]) { display: none; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 
 /* ---------- Message copy button ----------
@@ -1601,6 +1612,12 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
    `markCopyFailed()` 生成后 2000ms 自清）。ui-status-redesign（盘点 #43 / S6）：
    10px 红字 → circle-x 红图标 + 中性词；🔴 不新增 toast。 */
 .msg-copy.copy-failed { color: var(--status-error-icon); opacity: 1; }
+/* 焦点环（统一批 2026-12-14：三窗动作键挂 `.msg-copy` 键族后，好友面原
+   `.fm-msg-act:focus-visible` 档升为全族共享 —— bot footer 键同享可达性档）。 */
+.msg-copy:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
 /* ask-code-copy 修（2026-12-01）：代码块复制钮对称失败态——markCopyFailed 通用
    （.copy-failed-live 即通用类无需新规则）；钮本体 hover 显隐，失败态强制可见。 */
 .code-copy-btn.copy-failed { color: var(--status-error-icon); opacity: 1; }
@@ -1688,37 +1705,20 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
 /* BU 按需围观入口批 · 支4 / 二期 F4：接管请求 Pop 文件卡行豁免于隐藏开关（.takeover-card）。 */
 .nf-hide-main-blue #chat > .row:has(> .bubble.injected:not(.schedule-card):not(.nf-handoff-mini-wrap)):not(:has(.takeover-card)),
 .nf-hide-main-blue #chat .row.nf-main-injected:not(:has(.takeover-card)) { display: none; }
-/* procleak 批（2026-12-01，作者报障「开关已关仍泄露」）：同一 `>` 直子项判据
-   在**补页容器**（.history-page）与初载重放腿上不命中 —— 补页把整页行装进容器
-   后 `.row` 不再是 #chat 直子，零块戳行与无块行照显（实测 h≈43 徽标泄露）。
-   结构判据保留为直子形态兜底，容器形态由无 `>` 的后代选择器覆盖。 */
-.nf-hide-main-non-report #chat .row:has(> .bubble[data-nf-zero-output]),
-.nf-hide-main-non-report #chat .row.nf-main-no-report { display: none; }
-/* procleak 批（2026-12-01）修2：过程行门控 —— 失败轮平铺（failTurn 剥
-   nf-tucked）与补页/回放腿现形的思考/工具行，开关关闭下一并不可见。 */
-.nf-hide-main-non-report #chat .row.ai.thinking-row,
-.nf-hide-main-non-report #chat .row.tool,
-.nf-hide-main-non-report #chat .row.bgwait-group { display: none; }
-/* procleak 批（2026-12-01）修3 v2 —— 作者裁定「仅关闭态：单行流式时显示、
-   结束后不显示」：live `.nf-workline` 单行（workline.js 2026-10-03 demo 设计）
-   是流式状态行，开关关闭下保留显示（9e28cb5ca 的直子项门回退，33372c02e spec
-   presence 语义保留）；终态 turn-header（过程行唯一展开开关，turnGroup.js
-   aria-expanded）在关闭态隐藏 —— 思考/工具行保持折叠，汇报正文不受影响。
-   后代选择器不带 `>`：turn-header 在补页容器 .history-page 与初载重放腿上
-   也要命中（修1 的直子项绕过口教训）。 */
-.nf-hide-main-non-report #chat .turn-header { display: none; }
-#chat .nf-main-filtered { display: none; }
-.nf-hide-main-non-report #chat .nf-main-filtered { display: block; }
-.nf-hide-main-non-report #chat .nf-main-original { display: none; }
-/* 搜索跳转临时揭示（2026-12-08）：nf-hide-main-non-report 开启时，仅对命中行做临时揭示，
-   不影响其他非报告行与全局开关。 */
-.nf-hide-main-non-report #chat .row.nf-search-reveal,
-.nf-hide-main-non-report #chat .row.nf-search-reveal.nf-main-no-report,
-.nf-hide-main-non-report #chat .row.nf-search-reveal:has(> .bubble[data-nf-zero-output]),
-.nf-hide-main-non-report #chat .row.ai.thinking-row.nf-search-reveal,
-.nf-hide-main-non-report #chat .row.tool.nf-search-reveal { display: flex; }
-.nf-hide-main-non-report #chat .row.nf-search-reveal .nf-main-filtered { display: none; }
-.nf-hide-main-non-report #chat .row.nf-search-reveal .nf-main-original { display: block; }
+/* ══ 过程行显隐档（retire-report-block PR B，design §5/§6）══════════════════════
+   设置「过程不可见」= html.nf-hide-main-process（原 nf-hide-main-non-report）。
+   本档只碰**过程行**（思考 / 工具 / 后台等待）与 turn-header；任何文本气泡、
+   任何 assistant 正文都不再被本档隐藏（report 面 / dual face / 零块戳已整体退役）。
+   补页容器 .history-page 与初载重放腿同样命中（不带 `>` 的后代选择器）。 */
+.nf-hide-main-process #chat .row.ai.thinking-row,
+.nf-hide-main-process #chat .row.tool,
+.nf-hide-main-process #chat .row.bgwait-group { display: none; }
+/* 终态 turn-header（过程行唯一展开开关）：关闭态隐藏；live .nf-workline 单行保留。 */
+.nf-hide-main-process #chat .turn-header { display: none; }
+/* 搜索跳转临时揭示（2026-12-08）：命中行在关闭档下临时回显。 */
+.nf-hide-main-process #chat .row.nf-search-reveal,
+.nf-hide-main-process #chat .row.ai.thinking-row.nf-search-reveal,
+.nf-hide-main-process #chat .row.tool.nf-search-reveal { display: flex; }
 
 .bubble.injected {
   color: var(--color-text);
@@ -1781,7 +1781,7 @@ body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display:
   font-size: 10px;
   font-weight: 600;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--ds-radius-badge);
   background: rgba(217, 119, 6, 0.15);
   color: #d97706;
   white-space: nowrap;
@@ -2003,6 +2003,7 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   white-space: nowrap;
   overflow: hidden;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 /* `#` 待办引用 chip（待办结构化批 2026-11-05）：与 @ 提及同一蓝色系（同
    rgb(var(--sapphire))），用一条虚线底标区分「引的是待办而非项目」——不新增
@@ -2176,7 +2177,7 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
 .bubble.ai {
   max-width: 100%;
 }
-.bubble.ai img, .bubble.peer img, .bubble.injected img, .ask-bub.ai img { max-width: min(220px, 100%); max-height: 220px; height: auto; border-radius: var(--ds-radius-input); display: block; margin-top: var(--ds-space-1); }
+.bubble.ai img, .bubble.peer img, .bubble.injected img, .fm-msg-bubble img, .ask-bub.ai img { max-width: min(220px, 100%); max-height: 220px; height: auto; border-radius: var(--ds-radius-input); display: block; margin-top: var(--ds-space-1); overflow-y: auto; }
 
 /* 末条气泡圆角化批 2026-11-04（UI 批次审计 D 档 R71 收口批；台账 #1475⑥，作者
    recall 2026-11-03 18:30 + 2026-11-04 11:09）：会话**末条**消息的说话人尾角
@@ -2206,6 +2207,93 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   color: var(--color-text-muted);
   font-size: var(--ds-fs-hint);
 }
+/* ── 聊天消息正文图文并茂（chat-markdown-inline-images 原型批，2026-12-15）──
+   块级图（独占一个段落 = figure.nf-md-figure）铺满气泡内容区宽度、圆角与消息卡
+   一致（--ds-radius-card-lg）；alt 文字作图注（小字 + 次要色）；加载中占位不塌缩
+   不跳动；失败沿用 nf-md-img-fail 既有占位（mdImagePass 单源）。行内图维持上方
+   既有 220px 小图档。点击放大 = 既有 .nf-zoom-img → lightbox（零新第三方库）。 */
+.bubble.ai .nf-md-figure,
+.bubble.injected .nf-md-figure {
+  margin: var(--ds-space-2) 0;
+  max-width: 100%;
+}
+.bubble.ai .nf-md-figure:first-child,
+.bubble.injected .nf-md-figure:first-child { margin-top: 0; }
+.bubble.ai .nf-md-figure:last-child,
+.bubble.injected .nf-md-figure:last-child { margin-bottom: 0; }
+.bubble.ai .nf-md-img-wrap,
+.bubble.injected .nf-md-img-wrap {
+  display: grid;
+  width: 100%;
+  max-width: 100%;
+  border-radius: var(--ds-radius-card-lg);
+  overflow: hidden;
+  background: var(--sapphire-edge);
+}
+.bubble.ai .nf-md-img-wrap > *,
+.bubble.injected .nf-md-img-wrap > * { grid-area: 1 / 1; }
+.bubble.ai .nf-md-img-wrap.is-loading,
+.bubble.injected .nf-md-img-wrap.is-loading { min-height: 140px; }
+.bubble.ai .nf-md-img-wrap.is-loading img,
+.bubble.injected .nf-md-img-wrap.is-loading img { opacity: 0; }
+.bubble.ai .nf-md-img-loading,
+.bubble.injected .nf-md-img-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 140px;
+}
+.bubble.ai .nf-md-img-loading::after,
+.bubble.injected .nf-md-img-loading::after {
+  content: '';
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--sapphire-edge-strong);
+  border-top-color: var(--color-text-muted);
+  animation: nf-md-img-spin 0.9s linear infinite;
+}
+.bubble.ai .nf-md-img-wrap.is-loaded .nf-md-img-loading,
+.bubble.ai .nf-md-img-wrap.is-failed .nf-md-img-loading,
+.bubble.ai .nf-md-img-wrap:has([data-nf-md-img-fail]) .nf-md-img-loading,
+.bubble.injected .nf-md-img-wrap.is-loaded .nf-md-img-loading,
+.bubble.injected .nf-md-img-wrap.is-failed .nf-md-img-loading,
+.bubble.injected .nf-md-img-wrap:has([data-nf-md-img-fail]) .nf-md-img-loading { display: none; }
+@keyframes nf-md-img-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .bubble.ai .nf-md-img-loading::after,
+  .bubble.injected .nf-md-img-loading::after { animation: none; }
+}
+.bubble.ai .nf-md-figure img,
+.bubble.injected .nf-md-figure img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  max-height: none;
+  height: auto;
+  margin: 0;
+  border-radius: inherit;
+  object-fit: contain;
+  background: transparent;
+  transition: opacity 0.18s ease;
+}
+.bubble.ai .nf-md-figcaption,
+.bubble.injected .nf-md-figcaption {
+  margin-top: var(--ds-space-1);
+  font-size: var(--ds-fs-hint);
+  line-height: 1.45;
+  color: var(--color-text-muted);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.bubble.ai .nf-md-img-wrap .nf-md-img-fail,
+.bubble.injected .nf-md-img-wrap .nf-md-img-fail { margin: 0; }
+.bubble.ai .nf-md-img-wrap:has([data-nf-md-img-fail]),
+.bubble.injected .nf-md-img-wrap:has([data-nf-md-img-fail]) {
+  min-height: 0;
+  background: transparent;
+  overflow: visible;
+}
 .bubble.ai .file-tag {
   background: rgba(0,0,0,0.06);
   padding: var(--ds-space-1) var(--ds-space-2);
@@ -2222,24 +2310,24 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
    need the same element rules: the global * {margin:0;padding:0} reset strips
    ul/ol indentation, which drops list markers OUTSIDE the bubble's left
    padding, and an unstyled pre overflows the bubble horizontally. */
-.bubble.ai p, .bubble.injected p, .ask-bub.ai p { margin: var(--ds-space-1) 0; }
+.bubble.ai p, .bubble.injected p, .fm-msg-bubble p, .ask-bub.ai p { margin: var(--ds-space-1) 0; }
 /* 段落缩进撤回（撤回批 2026-11-05 16:43 作者令「你发的消息不加缩进功能」）：agent
    发出的消息正文回到普通段落形态 —— 气泡内不做首行缩进、不做层级缩进，正文与列表
    只保留一条常规列表层级（ul/ol 各自的左缘缩进，浏览器同款）。此处**不再有**
    text-indent 声明；作者 2026-11-24 令文档首行缩进也「都去掉」。 */
-.bubble.ai p:first-child, .bubble.injected p:first-child, .ask-bub.ai p:first-child { margin-top: 0; }
-.bubble.ai p:last-child, .bubble.injected p:last-child, .ask-bub.ai p:last-child { margin-bottom: 0; }
+.bubble.ai p:first-child, .bubble.injected p:first-child, .fm-msg-bubble p:first-child, .ask-bub.ai p:first-child { margin-top: 0; }
+.bubble.ai p:last-child, .bubble.injected p:last-child, .fm-msg-bubble p:last-child, .ask-bub.ai p:last-child { margin-bottom: 0; }
 /* 列表缩进走 token（原 18px / --ds-space-5 裸值退役，取 --ds-list-indent）：每级
    1.6em > 一档字号 ⇒ ol/ul 二三级可辨；嵌套按级累加。窄屏收一档
    （--ds-list-indent-narrow），不吃可用宽度。 */
-.bubble.ai ul, .bubble.ai ol, .bubble.injected ul, .bubble.injected ol, .ask-bub.ai ul, .ask-bub.ai ol { margin: var(--ds-space-1) 0 var(--ds-space-1) var(--ds-list-indent); padding: 0; }
+.bubble.ai ul, .bubble.ai ol, .bubble.injected ul, .bubble.injected ol, .fm-msg-bubble ul, .fm-msg-bubble ol, .ask-bub.ai ul, .ask-bub.ai ol { margin: var(--ds-space-1) 0 var(--ds-space-1) var(--ds-list-indent); padding: 0; }
 @media (max-width: 390px) {
-  .bubble.ai ul, .bubble.ai ol, .bubble.injected ul, .bubble.injected ol, .ask-bub.ai ul, .ask-bub.ai ol {
+  .bubble.ai ul, .bubble.ai ol, .bubble.injected ul, .bubble.injected ol, .fm-msg-bubble ul, .fm-msg-bubble ol, .ask-bub.ai ul, .ask-bub.ai ol {
     margin-left: var(--ds-list-indent-narrow);
   }
 }
-.bubble.ai li, .bubble.injected li, .ask-bub.ai li { margin: var(--ds-space-half) 0; }
-.bubble.ai pre, .bubble.injected pre, .ask-bub.ai pre {
+.bubble.ai li, .bubble.injected li, .fm-msg-bubble li, .ask-bub.ai li { margin: var(--ds-space-half) 0; }
+.bubble.ai pre, .bubble.injected pre, .fm-msg-bubble pre, .ask-bub.ai pre {
   background: var(--color-code-block-bg);
   padding: var(--ds-space-2) var(--ds-space-3) var(--ds-space-block-y);
   border-radius: var(--ds-radius-input);
@@ -2252,28 +2340,27 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   line-height: 1.4;
   scrollbar-color: var(--color-code-block-scrollbar) transparent;
 }
-.bubble.ai pre::-webkit-scrollbar-track, .bubble.injected pre::-webkit-scrollbar-track, .ask-bub.ai pre::-webkit-scrollbar-track {
+.bubble.ai pre::-webkit-scrollbar-track, .bubble.injected pre::-webkit-scrollbar-track, .fm-msg-bubble pre::-webkit-scrollbar-track, .ask-bub.ai pre::-webkit-scrollbar-track {
   background: transparent;
 }
-.bubble.ai pre::-webkit-scrollbar-thumb, .bubble.injected pre::-webkit-scrollbar-thumb, .ask-bub.ai pre::-webkit-scrollbar-thumb {
+.bubble.ai pre::-webkit-scrollbar-thumb, .bubble.injected pre::-webkit-scrollbar-thumb, .fm-msg-bubble pre::-webkit-scrollbar-thumb, .ask-bub.ai pre::-webkit-scrollbar-thumb {
   background: rgba(0,0,0,0.15);
   border-radius: var(--ds-radius-thin);
 }
-.bubble.ai pre::-webkit-scrollbar-thumb:hover, .bubble.injected pre::-webkit-scrollbar-thumb:hover, .ask-bub.ai pre::-webkit-scrollbar-thumb:hover {
+.bubble.ai pre::-webkit-scrollbar-thumb:hover, .bubble.injected pre::-webkit-scrollbar-thumb:hover, .fm-msg-bubble pre::-webkit-scrollbar-thumb:hover, .ask-bub.ai pre::-webkit-scrollbar-thumb:hover {
   background: rgba(0,0,0,0.25);
 }
-.bubble.ai pre code, .bubble.injected pre code, .ask-bub.ai pre code { background: none; padding: 0; font-size: var(--ds-fs-hint); white-space: pre; overflow-x: visible; overflow-wrap: normal; word-break: normal; }
+.bubble.ai pre code, .bubble.injected pre code, .fm-msg-bubble pre code, .ask-bub.ai pre code { background: none; padding: 0; font-size: var(--ds-fs-hint); white-space: pre; overflow-x: visible; overflow-wrap: normal; word-break: normal; }
 
 /* Code block wrapper & copy button */
-.bubble.ai .code-block-wrap, .bubble.injected .code-block-wrap, .ask-bub.ai .code-block-wrap {
+.bubble.ai .code-block-wrap, .bubble.injected .code-block-wrap, .fm-msg-bubble .code-block-wrap, .ask-bub.ai .code-block-wrap {
   position: relative;
   max-width: 100%;
   min-width: 0;
   margin: var(--ds-space-1h) 0;
 }
-.bubble.ai .code-block-wrap pre, .bubble.injected .code-block-wrap pre, .ask-bub.ai .code-block-wrap pre {
+.bubble.ai .code-block-wrap pre, .bubble.injected .code-block-wrap pre, .fm-msg-bubble .code-block-wrap pre, .ask-bub.ai .code-block-wrap pre {
   margin: 0;
-  padding-top: var(--ds-space-3);
 }
 .code-copy-btn {
   position: absolute;
@@ -2327,7 +2414,120 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
 .code-copy-btn svg {
   flex-shrink: 0;
 }
-.bubble.ai code, .bubble.injected code, .ask-bub.ai code {
+
+/* ── 代码块常显工具条（对话可视化 P1-A，2026-12-17）────────────────────────
+   语言标签 + 换行/行号开关 + 复制钮：所有 markdown 面共用同一套壳
+   `.code-block-wrap > .code-block-toolbar + pre`（diff 卡片为 toolbar + .nf-diff）。
+   复制钮进工具条后不再靠悬停显隐（常显），行号/换行开关只切类名、不重建 DOM。 */
+.code-block-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1) var(--ds-space-2);
+  min-width: 0;
+  padding: var(--ds-space-1) var(--ds-space-2);
+  background: var(--color-code-block-bg);
+  border: var(--ds-border-width) solid var(--color-border);
+  border-bottom: 0;
+  border-radius: var(--ds-radius-input) var(--ds-radius-input) 0 0;
+  font-family: var(--ds-font-mono);
+  font-size: var(--ds-fs-meta);
+  line-height: 1.2;
+  color: var(--color-text-muted);
+}
+.code-block-lang {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  letter-spacing: var(--ds-ls-caps);
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+.code-block-file {
+  min-width: 0;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+.code-block-note {
+  color: var(--color-text-muted);
+  font-size: var(--ds-fs-meta);
+}
+.code-block-stats {
+  font-family: var(--ds-font-mono);
+  font-size: var(--ds-fs-meta);
+  white-space: nowrap;
+}
+.code-block-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1);
+  margin-left: auto;
+  min-width: 0;
+}
+.code-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border: var(--ds-border-width) solid transparent;
+  border-radius: var(--ds-radius-chip);
+  background: var(--ctl-neutral-bg);
+  color: var(--color-text-muted);
+  font-family: inherit;
+  font-size: var(--ds-fs-meta);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--btn-shadow);
+  transition: background-color 0.15s ease, color 0.15s, border-color 0.15s;
+}
+@media (hover: hover) {
+  .code-tool-btn:hover { background: var(--ctl-neutral-bg-hover); color: var(--color-text); }
+}
+.code-tool-btn:active { background: var(--ctl-neutral-bg-active); }
+.code-tool-btn[aria-pressed="true"] {
+  background: var(--ctl-neutral-bg-active);
+  color: var(--color-text);
+}
+.code-block-toolbar .code-copy-btn {
+  position: relative;
+  top: auto;
+  right: auto;
+  opacity: 1;
+  z-index: auto;
+  border-color: transparent;
+  background: var(--ctl-neutral-bg);
+  color: var(--color-text-muted);
+  transition: background-color 0.15s ease, color 0.15s, border-color 0.15s;
+}
+.code-block-wrap > .code-block-toolbar + pre {
+  margin-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+/* 换行开关：整块代码折行（不截断，长 token 任意断行）。 */
+.code-block-wrap.nf-code-wrap pre,
+.code-block-wrap.nf-code-wrap pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+/* 行号开关：每行 .nf-code-line 之前挂计数器（伪元素不进 textContent，复制不混行号）。 */
+.code-block-wrap.nf-code-linenos code { counter-reset: nf-code-line; }
+.code-block-wrap.nf-code-linenos .nf-code-line::before {
+  counter-increment: nf-code-line;
+  content: counter(nf-code-line);
+  display: inline-block;
+  width: 2.5em;
+  margin-right: var(--ds-space-2);
+  text-align: right;
+  color: var(--color-text-muted);
+  -webkit-user-select: none;
+  user-select: none;
+}
+.bubble.ai code, .bubble.injected code, .fm-msg-bubble code, .ask-bub.ai code {
   background: rgba(0,0,0,0.05);
   padding: var(--ds-space-hair) var(--ds-space-1);
   border-radius: var(--ds-radius-badge);
@@ -2335,7 +2535,7 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   font-family: ui-monospace, SFMono-Regular, monospace;
   overflow-wrap: anywhere;
 }
-.bubble.ai blockquote, .bubble.injected blockquote, .ask-bub.ai blockquote {
+.bubble.ai blockquote, .bubble.injected blockquote, .fm-msg-bubble blockquote, .ask-bub.ai blockquote {
   border-left: 3px solid var(--color-border);
   margin: var(--ds-space-1h) 0;
   padding-left: var(--ds-space-inline-x);
@@ -2343,29 +2543,30 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
 }
 .bubble.ai h1, .bubble.ai h2, .bubble.ai h3, .bubble.ai h4,
 .bubble.injected h1, .bubble.injected h2, .bubble.injected h3, .bubble.injected h4,
+.fm-msg-bubble h1, .fm-msg-bubble h2, .fm-msg-bubble h3, .fm-msg-bubble h4,
 .ask-bub.ai h1, .ask-bub.ai h2, .ask-bub.ai h3, .ask-bub.ai h4 {
   margin: var(--ds-space-2) 0 var(--ds-space-1) 0;
   font-weight: 600;
 }
-.bubble.ai h1, .bubble.injected h1, .ask-bub.ai h1 { font-size: var(--ds-fs-callout); }
-.bubble.ai h2, .bubble.injected h2, .ask-bub.ai h2 { font-size: var(--ds-fs-title); }
-.bubble.ai h3, .bubble.injected h3, .ask-bub.ai h3 { font-size: var(--ds-fs-subtitle); }
-.bubble.ai table, .bubble.injected table, .ask-bub.ai table {
+.bubble.ai h1, .bubble.injected h1, .fm-msg-bubble h1, .ask-bub.ai h1 { font-size: var(--ds-fs-callout); }
+.bubble.ai h2, .bubble.injected h2, .fm-msg-bubble h2, .ask-bub.ai h2 { font-size: var(--ds-fs-title); }
+.bubble.ai h3, .bubble.injected h3, .fm-msg-bubble h3, .ask-bub.ai h3 { font-size: var(--ds-fs-subtitle); }
+.bubble.ai table, .bubble.injected table, .fm-msg-bubble table, .ask-bub.ai table {
   border-collapse: collapse;
   margin: var(--ds-space-1h) 0;
   font-size: var(--ds-fs-hint);
 }
-.bubble.ai .md-table-wrap > table, .bubble.injected .md-table-wrap > table, .ask-bub.ai .md-table-wrap > table {
+.bubble.ai .md-table-wrap > table, .bubble.injected .md-table-wrap > table, .fm-msg-bubble .md-table-wrap > table, .ask-bub.ai .md-table-wrap > table {
   margin: 0;
 }
-.bubble.ai th, .bubble.ai td, .bubble.injected th, .bubble.injected td, .ask-bub.ai th, .ask-bub.ai td {
+.bubble.ai th, .bubble.ai td, .bubble.injected th, .bubble.injected td, .fm-msg-bubble th, .fm-msg-bubble td, .ask-bub.ai th, .ask-bub.ai td {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
   border: 1px solid var(--color-border);
   padding: var(--ds-space-1) var(--ds-space-2);
   white-space: nowrap;
 }
-.bubble.ai th, .bubble.injected th, .ask-bub.ai th {
+.bubble.ai th, .bubble.injected th, .fm-msg-bubble th, .ask-bub.ai th {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip); background: #f5f5f5; }
 .bubble.theirs a, .bubble.peer a, .ask-bub.theirs a { color: rgb(var(--sapphire)); overflow-wrap: anywhere; }
@@ -2386,8 +2587,8 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
    收敛：改走全站通用分隔线令牌 --color-border（单源；亮 #ddd / 暗 #2a2d35），
    两档实测 1.256/5.46 与 1.316/7.33，差 1.87 —— 两档同权重，且亮档所用的
    #ddd 正是**全站 hr 在亮档本来的颜色**，层级不变。 */
-.bubble.ai hr, .bubble.injected hr, .ask-bub.ai hr { border: none; border-top: 1px solid var(--color-border); margin: var(--ds-space-2) 0; }
-.bubble.ai strong, .bubble.injected strong, .ask-bub.ai strong { font-weight: 600; }
+.bubble.ai hr, .bubble.injected hr, .fm-msg-bubble hr, .ask-bub.ai hr { border: none; border-top: 1px solid var(--color-border); margin: var(--ds-space-2) 0; }
+.bubble.ai strong, .bubble.injected strong, .fm-msg-bubble strong, .ask-bub.ai strong { font-weight: 600; }
 
 /* Agent badge — 曾在此定义（`chat.css` 与 `split.css` 双份声明 = D2 缺陷：后者
    晚加载 ⇒ border-radius/border-width/background/color 被静默覆盖，只改任一份
@@ -2656,10 +2857,10 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   .bubble.user,
   .bubble.ours { color: var(--nf-bub-ours-ink); }
   .bubble.ai .file-tag { background: rgba(255,255,255,0.08); }
-  .bubble.ai pre::-webkit-scrollbar-thumb, .bubble.injected pre::-webkit-scrollbar-thumb, .ask-bub.ai pre::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); }
-  .bubble.ai pre::-webkit-scrollbar-thumb:hover, .bubble.injected pre::-webkit-scrollbar-thumb:hover, .ask-bub.ai pre::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.25); }
-  .bubble.ai code, .bubble.injected code, .ask-bub.ai code { background: rgba(255,255,255,0.08); }
-  .bubble.ai th, .bubble.injected th, .ask-bub.ai th {
+  .bubble.ai pre::-webkit-scrollbar-thumb, .bubble.injected pre::-webkit-scrollbar-thumb, .fm-msg-bubble pre::-webkit-scrollbar-thumb, .ask-bub.ai pre::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); }
+  .bubble.ai pre::-webkit-scrollbar-thumb:hover, .bubble.injected pre::-webkit-scrollbar-thumb:hover, .fm-msg-bubble pre::-webkit-scrollbar-thumb:hover, .ask-bub.ai pre::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.25); }
+  .bubble.ai code, .bubble.injected code, .fm-msg-bubble code, .ask-bub.ai code { background: rgba(255,255,255,0.08); }
+  .bubble.ai th, .bubble.injected th, .fm-msg-bubble th, .ask-bub.ai th {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip); background: #22252e; }
   /* dark-border-weight 批 2026-11-18：本条 `border-top-color: #2a2d35` 已随上面
@@ -2911,7 +3112,7 @@ html[data-theme="light"] {
   top: 1px;
   width: 4px;
   height: 8px;
-  border: solid #fff;
+  border: solid rgb(var(--nf-hairline-ink));
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
@@ -3597,6 +3798,120 @@ body:not(.mobile-layer) .option-preview-media {
   pointer-events: auto;
 }
 
+/* ===== Secrets-missing banner (台账 #5492 · js/secretsBanner.js) =====
+   密钥缺失中文横幅：#top-overlays 顶带内、notification-banner 之上。
+   配色纪律（作者令：不要绿蓝）= danger/warn 红黄族令牌（--ds-danger-icon /
+   --ds-warn-icon）；面材质沿用 notif-item 同族玻璃卡；按钮走 uiKit 统一件
+   （createUiButton secondary），零内联造型（check-button-source B1）。 */
+#secrets-banner {
+  flex-shrink: 0;
+  display: none;
+  padding: var(--ds-space-1) var(--ds-space-3);
+  margin: 0 var(--ds-space-2);
+}
+#secrets-banner[data-visible="true"] { display: flex; }
+
+.secrets-banner-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  padding: var(--ds-space-1h) var(--ds-space-inline-x);
+  border: 1px solid rgb(var(--amber) / 0.35);
+  border-radius: var(--ds-radius-input);
+  background: var(--glass-control-bg);
+  color: var(--color-text);
+  box-shadow:
+    inset 0 1px 0 var(--glass-control-highlight),
+    inset 0 -1px 0 var(--glass-control-underedge),
+    0 2px 8px var(--glass-control-shadow);
+}
+.secrets-banner-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1h);
+}
+.secrets-banner-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1h);
+  color: var(--ds-warn-ink);
+  font-size: var(--ds-fs-body);
+  font-weight: 600;
+}
+.secrets-banner-ico { color: var(--ds-danger-icon); width: 14px; height: 14px; }
+.secrets-banner-result { font-size: var(--ds-fs-hint); color: var(--color-text-muted); }
+.secrets-banner-result.is-err { color: var(--ds-danger-icon); }
+.secrets-banner-detail { padding: var(--ds-space-1) 0 0; }
+.secrets-banner-detail-title { font-size: var(--ds-fs-hint); font-weight: 600; color: var(--color-text); }
+.secrets-banner-refs {
+  margin: var(--ds-space-1) 0 0;
+  padding-left: 18px;
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text-muted);
+  max-height: 96px;
+  overflow-y: auto;
+}
+.secrets-banner-detail-hint {
+  margin-top: var(--ds-space-1);
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text-muted);
+}
+/* 手机层：横幅随顶带照常渲染（notification-banner 同宿主同让位链），仅压紧行距。 */
+body.mobile-layer .secrets-banner-card { border-radius: var(--cv-radius-pill, 999px); }
+/* ===== Client read-only upgrade pin (段 1 ①：超窗降级置顶升级入口) ===== */
+#client-upgrade-pin {
+  flex-shrink: 0;
+  padding: var(--ds-space-1) var(--ds-space-3);
+  margin: 0 var(--ds-space-2);
+}
+#client-upgrade-pin[hidden] {
+  display: none;
+}
+.client-upgrade-pin-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-1h) var(--ds-space-inline-x);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--ds-radius-input);
+  background: var(--glass-control-bg);
+  color: var(--color-text);
+  font-size: var(--ds-fs-body);
+  line-height: 1.4;
+  box-shadow:
+    inset 0 1px 0 var(--glass-control-highlight),
+    inset 0 -1px 0 var(--glass-control-underedge),
+    0 1px 3px var(--glass-control-glow),
+    0 2px 8px var(--glass-control-shadow);
+}
+.client-upgrade-pin-text {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.client-upgrade-pin-btn {
+  flex: none;
+}
+/* 手机层（段 1 ①）：页面容器 #mobile-pages（z 156）压在 #main 之上 ⇒ 置顶条由
+   clientReadOnly.js 挂到 body，固定顶栏（z 160，dock 200 之下），页面容器按实测条高
+   整体下移让位（--client-pin-h 由 JS 发布），不与页头/搜索条重叠。 */
+body.mobile-layer #client-upgrade-pin {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 160;
+  margin: 0;
+  padding: calc(var(--ds-space-2) + env(safe-area-inset-top, 0px)) var(--ds-space-2) 0;
+  background: var(--color-bg);
+  border-radius: var(--ds-radius-input); /* 提示条档 8px（§2.6.1），与内卡 .client-upgrade-pin-card 同档 */
+}
+body.mobile-layer.has-client-pin #mobile-pages {
+  top: var(--client-pin-h, 0px);
+}
+
 /* ===== Notification Banner (persistent across session switches) ===== */
 #notification-banner {
   flex-shrink: 0;
@@ -3690,7 +4005,7 @@ body.mobile-layer #notification-banner .notif-item {
    Rows share the notif-item glass-control material (semi-transparent tint +
    backdrop blur + whisper border + 3D edges) so pending questions stay
    readable over chat content in both themes — token-driven, no theme
-   overrides needed. The header capsule reuses the bg-indicator pattern with
+   overrides needed. The header capsule reuses the (retired) bg-indicator pattern with
    the existing --color-warning token (pending question = blocked task
    chain). No new color values beyond the existing token set. */
 #ask-pending-bar {
@@ -4095,7 +4410,7 @@ body.mobile-layer #notification-banner .notif-item {
   50% { opacity: 1; }
 }
 
-/* ===== /ask command label ===== */
+/* ===== ask / injected row label ===== */
 .ask-label {
   font-size: var(--ds-fs-meta);
   font-weight: 600;
@@ -4103,41 +4418,6 @@ body.mobile-layer #notification-banner .notif-item {
   letter-spacing: 0.4px;
   opacity: 0.55;
   margin-bottom: var(--ds-space-half);
-}
-
-/* ===== Ask mode input indicator ===== */
-#ask-indicator {
-  display: none;
-  align-items: center;
-  gap: var(--ds-space-half);
-  position: absolute;
-  left: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 5;
-  pointer-events: none;
-  font-size: var(--ds-fs-meta);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.6px;
-  opacity: 0.5;
-  color: var(--color-text, #666);
-  white-space: nowrap;
-  user-select: none;
-}
-#ask-indicator.show {
-  display: flex;
-}
-#ask-indicator-cancel {
-  cursor: pointer;
-  pointer-events: auto;
-  font-size: var(--ds-fs-subtitle);
-  line-height: 1;
-  opacity: 0.6;
-  padding: 0 var(--ds-space-half);
-}
-#ask-indicator-cancel:hover {
-  opacity: 1;
 }
 
 /* ===== Skill mode input indicator ===== */
@@ -4335,6 +4615,65 @@ body.mobile-layer #notification-banner .notif-item {
   color: var(--color-text);
 }
 
+/* Saved-source bottom bar on a rendered card (card-tool-revise-in-place batch,
+   2026-12-15): same hairline strip + hint typography as .html-card-wide-hint
+   above — the card's existing bottom-bar family, no new toolbar system. */
+.html-card-footer {
+  border-top: 1px solid var(--color-border);
+  font-size: var(--ds-fs-hint);
+  line-height: 1.4;
+  color: var(--color-text-muted);
+}
+.html-card-footer-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  width: 100%;
+  padding: var(--ds-space-1) var(--ds-space-inline-x);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.html-card-footer-label {
+  flex: none;
+  color: var(--color-text);
+}
+.html-card-footer-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
+.html-card-footer-path {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ds-space-1);
+  padding: 0 var(--ds-space-inline-x) var(--ds-space-1);
+  word-break: break-all;
+}
+.html-card-footer-path[hidden] {
+  display: none;
+}
+.html-card-footer-path code {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--ds-fs-meta);
+  color: var(--color-text);
+}
+.html-card-footer-copy {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
 /* Same notice, hosted by the Canvas HTML viewer (toolfail batch 2026-09-11):
    the pane is a column flex container, so the notice is the first child and the
    frame takes the remaining height. A long list scrolls inside the strip
@@ -4528,6 +4867,30 @@ body.mobile-layer #notification-banner .notif-item {
   color: var(--ds-text-muted);
 }
 
+/* ===== 裁决卡事实面（裁决卡可答批 2026-12-14） =====
+   HumanDecision 转人工卡：标题占 .option-q 问句位，这句是**具体事实**（问题句）。
+   字号走正文档（不是 meta 小字——问句必须可读，不是脚注；作者报障点 = 「成排灰色
+   小字堆在卡面」），色 = 正文色，pre-wrap 保留载荷换行。 */
+.perm-decision-facts {
+  margin-bottom: var(--ds-space-2);
+  min-width: 0;
+}
+.perm-decision-question {
+  margin-bottom: var(--ds-space-1);
+  font-size: var(--ds-fs-body);
+  line-height: 1.55;
+  color: var(--color-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* 裁决卡详情 = 人话正文（不是命令行文本）：`.bubble.ai pre.perm-cmd` 的 nowrap
+   会把长详情横向裁在右缘（2026-12-14 实拍实证）。这里改折行——折叠语义不变
+   （仍走 `.perm-cmd` 的 6 行 max-height + mountCmdFold 溢出才给开关）。 */
+.perm-decision-facts .perm-cmd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* 真实文件 diff 区块（authoritative-diff 批）：标题一行 + `.perm-cmd` 正文。
    无边框不加盒子 —— 与卡内其它事实行同语言，只有标题用小字弱化。 */
 .perm-realdiff {
@@ -4679,6 +5042,7 @@ body.mobile-layer #notification-banner .notif-item {
 }
 /* 重启并续跑 → parentRestart（主操作 = 唯一 amber 字 chip） */
 .error-restart-btn {
+  border-radius: var(--ds-radius-button);
   color: rgb(var(--amber));
 }
 @media (hover: hover) {
@@ -4700,6 +5064,7 @@ body.mobile-layer #notification-banner .notif-item {
 
 /* 继续等待 → close card（次级出口 = 中性字） */
 .error-wait-btn {
+  border-radius: var(--ds-radius-button);
   color: var(--color-text-muted);
 }
 @media (hover: hover) {
@@ -5547,6 +5912,14 @@ body.mobile-layer #notification-banner .notif-item {
 .nf-static .nf-wl-label,
 .nf-static .nf-wl-detail { -webkit-mask-image: none !important; mask-image: none !important; }
 
+/* 静态窗里**唯一**放行的动画（delegate 窗口显示批 2026-12-14 23:00，作者令
+   「上滑加载消息的时候 不要做第二套设计，和主会话的spinner保持一致」）：
+   `.history-loader` 是主会话与 delegate 弹窗**同一个件**（js/main/historyIndicators.js
+   的 showHistoryLoaderIn），上一条 `*.nf-static *` 会把它的转圈一并归零 —— 轮子不动
+   就变成另一个件了（等待补页时读起来像卡住）。故只对这一枚放行 `animation`；
+   `transition` 仍归零，静态窗的别的动效一律不动。 */
+.nf-static .history-loader .history-spinner { animation: spin 0.8s linear infinite !important; }
+
 /* ---------- message entrance animations (stream-ux redesign 2026-10-03) ----------
    EVERY message is "one message, one animation": the whole bubble pops in once
    (scale + elastic settle, iMessage-style) — user and assistant alike, and the
@@ -5618,13 +5991,11 @@ body.mobile-layer #notification-banner .notif-item {
    本就列向+右对齐，:not(.user) 闸保证不触）。改前该行只有 .pop-group 一个子元素，
    行/列向视觉逐字等价——本规则只服务于徽章落位，零既有面迁移。 */
 .row.pop-artifact:not(.user) { flex-direction: column; align-items: flex-start; }
-/* 附件区容器**单一定义**（message-item 统一批 2026-11-18）：主会话 `.pop-group` 与
-   消息面 `.fm-att-list` 是同一个附件容器的两个**排列格式变体**（js/chatItem.js
-   attachmentArea(cls) 的唯一构造点）——基线排布（列向 + 起缘对齐 + 可收缩）只此一份；
-   变体各自只允许覆盖 gap / 宽度档 / 落位，不许重写基线四条。
-   值逐条等于改前两处（零视觉变更）。 */
-.pop-group,
-.fm-att-list {
+/* 附件区容器**单一定义**（message-item 统一批 2026-11-18；统一批 2026-12-14 收敛：
+   四窗单一容器名 `.pop-group` —— 旧 `.fm-att-list` 别名随词表收敛退役，零残留。
+   基线排布（列向 + 起缘对齐 + 可收缩）只此一份；变体各自只允许覆盖 gap / 宽度档 /
+   落位，不许重写基线四条。值逐条等于改前（零视觉变更）。 */
+.pop-group {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -5686,6 +6057,19 @@ body.nf-stack-dragging {
 .pop-expand-view.show { display: flex; }
 .pop-expanded-card { display: flex; flex-direction: column; align-items: flex-start; }
 .pop-item-footer { margin-top: var(--ds-space-1); }
+/* 逐件单元（作者令 2026-12-12「你一次pop多个文件 每个文件都应该有 footer」）：
+   多件 Pop 交付组里「卡/媒体块 + 它自己的 footer」的竖列容器——DOM 包含关系即动作
+   归属关系（点哪一件的 footer 就作用于哪一件，`data-nf-item-path` 记身份）。
+   基线排布 = 列向 + 起缘对齐（与 `.pop-expanded-card` 同一族），单元内零新几何：
+   卡面仍由 `.file-card { width: 300px; max-width: 100% }`、媒体盒仍由 fitLayer 内联
+   宽度给；单元间距由 `.pop-group` 既有 gap 承担（本批零新增间距值）。 */
+.pop-item-unit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  max-width: 100%;
+}
 .row.pop-artifact > .duration-badge > .msg-copy[hidden],
 .row.pop-artifact > .duration-badge > .pop-download-reason[hidden] { display: none; }
 
@@ -5875,7 +6259,7 @@ body.nf-stack-dragging {
 .play-ring {
   position: absolute; top: 50%; left: 50%;
   width: 54px; height: 54px; margin: -27px 0 0 -27px;
-  border: 2.5px solid rgba(255, 255, 255, 0.92); border-radius: 50%;
+  border: 2.5px solid rgb(var(--nf-hairline-ink) / 0.92); border-radius: 50%;
   background: rgba(0, 0, 0, 0.28);
   display: flex; align-items: center; justify-content: center;
   pointer-events: auto; transition: opacity 0.25s;
@@ -5883,11 +6267,18 @@ body.nf-stack-dragging {
 .play-ring::after {
   content: ''; display: block; margin-left: var(--ds-space-1);
   border-style: solid; border-width: 10px 0 10px 17px;
-  border-color: transparent transparent transparent rgba(255, 255, 255, 0.95);
+  border-color: transparent transparent transparent rgb(var(--nf-hairline-ink) / 0.95);
 }
 .pop-media.playing .play-ring { opacity: 0; pointer-events: none; }
 .dur-chip {
   position: absolute; right: 8px; bottom: 8px;
+  background: rgba(0, 0, 0, 0.55); color: #fff;
+  font-size: var(--ds-fs-meta); padding: var(--ds-space-half) var(--ds-space-2); border-radius: var(--ds-radius-badge);
+  pointer-events: none; font-variant-numeric: tabular-nums;
+}
+/* 媒体压缩批 P1（2026-12-16）：视频气泡的大小角标（「视频 12.4 MB」，左下；时长仍在右下）。 */
+.media-size-chip {
+  position: absolute; left: 8px; bottom: 8px;
   background: rgba(0, 0, 0, 0.55); color: #fff;
   font-size: var(--ds-fs-meta); padding: var(--ds-space-half) var(--ds-space-2); border-radius: var(--ds-radius-badge);
   pointer-events: none; font-variant-numeric: tabular-nums;
@@ -5937,6 +6328,11 @@ body.nf-stack-dragging {
 }
 .file-card:hover { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.09); }
 .file-card:active { transform: scale(0.985); }
+/* 触屏点即翻页（URL/文件/图片卡 → 同一拍翻到 Canvas 页）：不关掉 WebKit tap highlight，
+   Chromium 会把 rgba(0,0,0,.18) 的卡形圆角高亮块叠在新页面之上约 100ms
+   （作者实拍 2026-12-16「上方黑色区域」就是这块卡形暗区）；按下反馈由 :active 自己承担。 */
+.file-card,
+.pop-media-flat { -webkit-tap-highlight-color: transparent; }
 .option-box .ask-att-question-card {
   border-radius: var(--ds-radius-chip); /* 圆角标准批 2026-11-22（作者令「要圆角的框」「落为标准」· 规范 §2.6）：F7 判据下的环基座。 */ cursor: pointer; max-width: 100%; }
 .option-box .ask-att-question-card:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
@@ -5954,7 +6350,7 @@ body.nf-stack-dragging {
 .fc-icon.pdf  { background: linear-gradient(135deg, #ff7b6b, #e64545); }
 .fc-icon.html { background: linear-gradient(135deg, #ffb340, #f57c00); }
 .fc-icon.md   { background: linear-gradient(135deg, #7f8ff0, #5568d6); }
-.fc-icon.doc  { background: linear-gradient(135deg, #5b9bf0, #3574d6); }
+.fc-icon.doc, .fc-icon.url { background: linear-gradient(135deg, #5b9bf0, #3574d6); }
 .fc-icon.xls  { background: linear-gradient(135deg, #4db874, #2e9e57); }
 .fc-icon.ppt  { background: linear-gradient(135deg, #ff9a62, #f07030); }
 .fc-icon.epub { background: linear-gradient(135deg, #b08af0, #8a5cd6); }
@@ -6230,6 +6626,57 @@ body.nf-stack-dragging {
    stack column. Anchor each user card (and its footer) to the bubble edge. */
 .row.pop-artifact.user .pop-expanded-card { align-items: flex-end; }
 
+/* ── 展开态：图片卡整宽展示 + 「收起」落栈底右下角（两端同套，2026-12-15 作者令）──
+   作者原话（14:00 网页控制台）：「关于这个叠卡，因为我想要图片展开时以最大尺寸
+   展示，所以希望它在叠卡视角时保持不变；但展开时，收起按钮应该放到底部的右下角，
+   这样就不会挡住图片的横向展宽，让每张图片能够以最大的宽度来展示」。
+   16:56 作者加裁（「桌面也改成整宽（推荐）」）：同一套布局手机层与桌面共用——不另造
+   第二套样式，不加 `body.mobile-layer` 作用域；两端的窄屏差异只剩 mobileLayer.css
+   既有的 `body.mobile-layer .ds-media-stack__pill` 行高档（不动）。
+   · 仅展开态 `:has(> .pop-expand-view.show)` 命中 ⇒ 叠卡（收起）视角的位置/外观/
+     交互逐字不变（收起后选择器失配，回到 [展开 N 钮 | 叠卡脸] 既有横排）。
+   · 范围 = 消息卡区 `.pop-group` 内的叠卡（主会话 Pop 交付行 / 用户媒体行 +
+     会话窗同族）；提问卡（`.option-media-stack`）不在 `.pop-group` 内，不受影响。
+   · 展开态：卡区与叠卡容器放到消息内容区整宽（手机 16px 留白 / 桌面 482px 内容区
+     口径各自沿用宿主既有 padding）；展开列占满整宽；每张媒体层 `width:100%`
+     并沿组件已写入的内联 `aspect-ratio` 定高（own-ratio 不裁切）⇒ 图片以可用
+     最大宽度展示，不再给「收起」让出右侧一列。
+   · 「收起」胶囊本体/材质/字档/触达高度一律不新造（沿用 `.ds-media-stack__pill`
+     既有控件 + mobileLayer.css 既有 `body.mobile-layer .ds-media-stack__pill`
+     行高档），只改布局：栈底独立一行、右对齐（`align-self:flex-end`），与图片
+     零重叠；`margin:0` 覆盖两端既有侧列间距（`.row.pop-artifact… > .pill` 的 32px、
+     `.row.pop-artifact.user … > .pill` 的 margin-right 32px、friends 同值镜像）。 */
+.row.pop-artifact:has(.pop-expand-view.show),
+.row.fm-msg:has(.pop-expand-view.show) {
+  width: 100%;
+  max-width: 100%;
+  align-items: stretch;
+}
+/* 选择器带 `> .pop-stack-area > .pop-expand-view.show`（0,4,0）⇒ 稳压
+   `.row.user-media .pop-group { max-width: 80% }`（0,3,0，文件后段）与 friends 同族档。 */
+.pop-group:has(> .pop-stack-area > .pop-expand-view.show) {
+  max-width: 100%;
+}
+.pop-group .pop-stack-area:has(> .pop-expand-view.show) {
+  width: 100%;
+  max-width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+}
+.pop-group .pop-stack-area:has(> .pop-expand-view.show) > .pop-expand-view {
+  width: 100%;
+  order: 1;
+}
+.pop-group .pop-stack-area:has(> .pop-expand-view.show) > .pop-expand-view .media-layer {
+  width: 100% !important;
+  max-width: 100%;
+}
+.pop-group .pop-stack-area:has(> .pop-expand-view.show) > .pill {
+  order: 2;
+  align-self: flex-end;
+  margin: 0;
+}
+
 /* ═══════════════════════════════════════════════════════════════════════════
    attach-bubble-unify (2026-10-20 author ruling 「用户发送附件与气泡设计语言统一
    ——微信式：附件是气泡的一部分而非独立异形卡」): the USER side's media/file
@@ -6265,12 +6712,12 @@ body.nf-stack-dragging {
 .row.user-media .pop-group { max-width: 80%; }
 
 /* Media face geometry — 气泡剪影（出向三面共用；入向媒体面不吃这条，见上段）.
-   fm 出向：`.fm-msg.out .fm-att-list .pop-media-flat` 与主会话用户面同形。
+   fm 出向：`.fm-msg.out .pop-group .pop-media-flat` 与主会话用户面同形。
    fm 入向：不加边框（作者令「圆角内裁、不额外加框」；入向文字气泡那 1px
    var(--glass-etched-border) 是**文字**气泡的边，媒体面不复制 —— 卡不带边缘
    是 fm-att-component-lib 批既有口径），故本规则只列 out 侧。 */
 .row.user-media .pop-media-flat,
-.fm-msg.out .fm-att-list .pop-media-flat {
+.fm-msg.out .pop-group .pop-media-flat {
   border-radius: var(--ds-radius-card-lg);
   border-bottom-right-radius: var(--ds-radius-badge);
   box-shadow: none;
@@ -6288,12 +6735,12 @@ body.nf-stack-dragging {
    + 社交通道两向一律（`.fm-msg` 覆盖面，与行侧无关）。 */
 .row.user-media .pop-img,
 .row.user-media .pop-video,
-.fm-msg .fm-att-list .pop-img,
-.fm-msg .fm-att-list .pop-video { background: transparent; }
+.fm-msg .pop-group .pop-img,
+.fm-msg .pop-group .pop-video { background: transparent; }
 /* Give user inline media and social attachments a white mat without painting
    the agent Pop card (whose dark backing is an existing contract). */
 .row.user-media .pop-media:has(> .pop-img),
-.fm-msg .fm-att-list .pop-media:has(> .pop-img) {
+.fm-msg .pop-group .pop-media:has(> .pop-img) {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip); background: #fff; }
 /* Agent Pop media cards have a dark base; place their mat only under images. */
@@ -6304,7 +6751,7 @@ body.nf-stack-dragging {
 .bubble.user.att-bubble .att-img { background: #fff; }
 @media (prefers-color-scheme: dark) {
   .row.user-media .pop-media:has(> .pop-img),
-  .fm-msg .fm-att-list .pop-media:has(> .pop-img),
+  .fm-msg .pop-group .pop-media:has(> .pop-img),
   .pop-artifact:not(.user) .pop-media:has(> .pop-img),
   .bubble.user.att-bubble .att-img { background: #e8eaed; }
 }
@@ -6313,7 +6760,7 @@ body.nf-stack-dragging {
    silhouette / same 本向 token. Peek transforms / drag axis / pill geometry stay
    the uifix3 ① mirrored forms — only the paint changes. */
 .row.user-media .pop-stack-view .media-layer,
-.fm-msg.out .fm-att-list .pop-stack-view .media-layer {
+.fm-msg.out .pop-group .pop-stack-view .media-layer {
   border-radius: var(--ds-radius-card-lg);
   border-bottom-right-radius: var(--ds-radius-badge);
   box-shadow: none;
@@ -6329,34 +6776,34 @@ body.nf-stack-dragging {
    大卡 = 大绿块）随本令退役；用户文本气泡本体颜色不在本批范围（媒体图片/视频面
    保持既有气泡剪影不动）。 */
 .row.user-media .file-card,
-.fm-msg.out .fm-att-list .file-card {
+.fm-msg.out .pop-group .file-card {
   width: auto;
   max-width: 264px;
   gap: var(--ds-space-2);
   padding: var(--ds-space-2) var(--ds-space-inline-x) var(--ds-space-2) var(--ds-space-2);
   background: var(--color-surface-2, rgba(127, 127, 127, 0.08));
-  border: 1px solid var(--glass-etched-border, rgba(91, 127, 191, 0.10));
+  border: 1px solid var(--glass-etched-border);
   border-radius: var(--ds-radius-card-sm);
   box-shadow: none;
 }
 .row.user-media .file-card .fc-icon,
-.fm-msg.out .fm-att-list .file-card .fc-icon {
+.fm-msg.out .pop-group .file-card .fc-icon {
   width: 28px; height: 28px;
   border-radius: var(--ds-radius-input);
   font-size: var(--ds-fs-glyph);
 }
 .row.user-media .fc-name,
-.fm-msg.out .fm-att-list .fc-name {
+.fm-msg.out .pop-group .fc-name {
   color: var(--color-text);
   font-size: var(--ds-fs-hint);
   max-width: 150px;
 }
 .row.user-media .fc-sub,
-.fm-msg.out .fm-att-list .fc-sub { color: var(--color-text-muted); font-size: var(--ds-fs-meta); margin-top: var(--ds-space-half); }
+.fm-msg.out .pop-group .fc-sub { color: var(--color-text-muted); font-size: var(--ds-fs-meta); margin-top: var(--ds-space-half); }
 /* Click affordance survives the de-chrome: the standing shadow is gone, the
    hover shadow stays (matches the artifact family's hover feedback). */
 .row.user-media .file-card:hover,
-.fm-msg.out .fm-att-list .file-card:hover { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); }
+.fm-msg.out .pop-group .file-card:hover { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); }
 
 /* ═══════════════════════════════════════════════════════════════════════════
    #491 pop-media 主题二 (2026-10-05 author ruling 「微信的这样的设计来进行分类
@@ -6667,9 +7114,10 @@ object.search-media-thumb { object-fit: initial; }
   .row.quote-target-flash { animation-duration: 0.01s; }
 }
 /* 引用 chip 宿主（2026-10-09 用户反馈改版）：原独立宿主 #msg-quote-strip（输入框
-   下方整宽条）退役 —— 引用 chip 与附件 chip 同条带落 #attachment-preview（渲染单点
-   = chat.js renderAttachmentPreview），尺寸作用域规则见 input.css「quote-message
-   引用 chip」段。 */
+   下方整宽条）退役 —— 引用 chip 落 #attachment-preview（渲染单点 = chat.js
+   renderAttachmentPreview）。⚠ 2026-12-12 返修（作者验收打回）：条带已是**两行
+   结构**（第一行只放引用胶囊 / 第二行全部附件同行），即「同条带」成立、「同一行」
+   不再成立；几何作用域规则见 input.css 的 .att-strip-quotes / .att-strip-atts 段。 */
 
 /* ═══════════════════════════════════════════════════════════════════════
    会话头头像 + profile 面板（mobile-mockup-375 v3 实施批 · 扩展③）
@@ -6864,7 +7312,7 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
   padding: var(--ds-space-hair) var(--ds-space-2);
   margin: 0 var(--ds-space-hair);
   border-radius: var(--ds-radius-input);
-  border: 1px solid var(--glass-etched-border, rgba(91, 127, 191, 0.08));
+  border: 1px solid var(--glass-etched-border);
   background: rgba(0, 0, 0, 0.045);
   color: var(--color-text);
   font-size: var(--ds-fs-hint);
@@ -7303,4 +7751,135 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
     animation: none;
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 40%, transparent);
   }
+}
+
+/* ══ Finish 卡（retire-report-block PR A，design §6）══════════════════════════
+   执行面（delegate / Subagent / 流程节点）的 `Finish` 调用渲染面。卡体挂在既有
+   工具卡的 `.content` 下（行/图标/标签仍是 `.tool-card ds-tool-card` 家族，零新行
+   类），这里只管卡内四段：状态 pill、summary、artifact 文件片、verification 与
+   issues 折叠。颜色全走 --ds-* 槽（design-system.css 唯一家），深色模式随
+   [data-theme="dark"] 的槽值自动成立，无第二套色值。*/
+.nf-finish-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-input);
+  background: var(--ds-surface, var(--ds-surface));
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.nf-finish-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.nf-finish-card__pill {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: var(--ds-radius-pill);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--ds-text-muted);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+}
+.nf-finish-card__pill--done {
+  color: var(--color-success, var(--ds-text));
+  border-color: color-mix(in srgb, var(--color-success, var(--ds-border)) 45%, transparent);
+}
+.nf-finish-card__pill--waiting {
+  color: var(--color-warning, var(--ds-text));
+  border-color: color-mix(in srgb, var(--color-warning, var(--ds-border)) 45%, transparent);
+}
+.nf-finish-card__title {
+  font-size: 12px;
+  color: var(--ds-text-muted);
+  overflow: hidden;
+  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
+.nf-finish-card__summary {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ds-text);
+}
+.nf-finish-card__summary > :first-child { margin-top: 0; }
+.nf-finish-card__summary > :last-child { margin-bottom: 0; }
+.nf-finish-card__artifacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.nf-finish-card__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ds-text);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-input);
+  cursor: pointer;
+}
+.nf-finish-card__chip:hover { border-color: var(--ds-accent, var(--ds-border)); }
+.nf-finish-card__chip-kind {
+  flex: none;
+  font-size: var(--ds-fs-meta);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ds-text-muted);
+}
+.nf-finish-card__chip-name {
+  overflow: hidden;
+  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
+.nf-finish-card__details {
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+.nf-finish-card__details > summary { cursor: pointer; }
+.nf-finish-card__detail-key {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: var(--ds-fs-meta);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ds-text-muted);
+}
+.nf-finish-card__issues ul { margin: 2px 0 0; padding-left: 18px; }
+.nf-finish-card--pending {
+  margin-top: 6px;
+  border-style: dashed;
+  background: transparent;
+}
+/* 移动端单列（design §6）。 */
+@media (max-width: 720px) {
+  .nf-finish-card { padding: 8px 10px; }
+  .nf-finish-card__artifacts { flex-direction: column; align-items: stretch; }
+  .nf-finish-card__chip { justify-content: flex-start; }
+}
+
+/* ── GenerateImage 占位图片框（#5217）：D1 涟漪点阵 ──────────────────────
+   框体几何沿用 .pop-media-flat（220px 宽、1024×1024 正方形、圆角/阴影/深底）；
+   点阵着色只走 --accent 主题令牌（明暗自动翻转）；动效由
+   js/imagegenPlaceholder.js 的 rAF 逐帧驱动（离屏暂停、reduced-motion 静态）。 */
+.row.nf-igph-row .pop-media-flat.nf-igph { width: 220px; max-width: 100%; aspect-ratio: 1024 / 1024; cursor: default; }
+.nf-igph-fx { position: absolute; inset: 0; }
+/* svg 自带 UA 级 overflow 裁剪（viewBox 外不渲染），容器无须再 overflow:hidden；
+   静态块级子元素吃 .nf-igph-fx 的 inset 拉伸，不进浮层裁剪台账。 */
+.nf-igph-fx svg { display: block; width: 100%; height: 100%; }
+.nf-igph-dot { fill: var(--accent); transform-box: fill-box; transform-origin: center; }
+@media (prefers-reduced-motion: reduce) {
+  .nf-igph-dot { transform: scale(0.92); opacity: calc(var(--o, 0.6) * 0.55); }
 }

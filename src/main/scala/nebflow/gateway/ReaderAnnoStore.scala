@@ -24,7 +24,7 @@ import io.circe.syntax.*
 private[gateway] object ReaderAnnoStore:
 
   /** 服务端构建的唯一合法落点（相对项目根；客户端不送路径）。 */
-  val RelPath: String = ".nebflow/reader-annotations.json"
+  val RelPath: String = ".stand/reader-annotations.json"
 
   /** 整件保存上限（标注库是 kb 级数据面；4MB 防爆写护栏）。 */
   val MaxBytes: Int = 4 * 1024 * 1024

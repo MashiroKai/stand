@@ -19,16 +19,18 @@ import { evict as evictLocalStore } from './localStore.js';
 import { activeView } from './chatView.js';
 import { renderMcpCard } from './mcpCard.js';
 import { sendWs } from './ws.js';
+// 聊天检索统一批1：消息身份 `mid`（DOM data-mid 打标的单点配方，与
+// nebflow.shared.ChatMessageIdentity 逐字节互逆）。
+import { midOfCarrier } from './messageIdentity.js';
 import { startWorklineDots } from './workline.js';
 import { t } from './i18n.js';
-import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml, extractOutputInner } from './utils.js';
+import { renderMarkdownWithMath, escapeHtml, reportFaceText, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, isNearBottom, deviceTagHtml } from './utils.js';
 import { setHtmlTree } from './dom.js';
+import { enhanceChatMarkdownImages } from './chatMdImages.js';
 // output 块语法批（作者令 2026-10-31）：历史重放腿同 live 腿一个 output 面——
 // 平衡 <output> 对 ⇒ 正常态只渲染块内，角标展开回原文（turnGroup toggle）。
-import { applyOutputFace, hasOutputBlock, markZeroBlockFace, outputFirstPaintText } from './outputTag.js';
 import { renderWithRegistry, cleanupCardIframes } from './cardRegistry.js';
 import { isBotOnboardingMarker, renderBotOnboardingMessage, applyDiscreteOnboardingPop } from './botOnboardingCard.js';
-import { syncFirstUserOnboarding } from './firstUserOnboarding.js';
 // schedule-created-card 批（2026-11-05）：历史重放两腿与 live renderTool 共用
 // 同一个卡片行 builder（零第二套判据）。
 import { scheduleCardRowForTool } from './scheduleCard.js';
@@ -69,19 +71,6 @@ import { rootDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 // (2026-09-06 footer 补齐批) — divider-separator semantics live there.
 function createAiCopyBadge(timestamp, text) {
   return createMsgFooterBadge(timestamp, text);
-}
-
-function isConversationalSession(sessionId, chatEl) {
-  const domKind = chatEl?.id === 'chat'
-    ? (chatEl.closest('#main') || document.getElementById('main'))?.dataset?.sessionKind
-    : '';
-  if (domKind === 'bot' || domKind === 'temp') return true;
-  const sid = sessionId || state.activeSessionId;
-  if (sid && Array.isArray(state.sessions)) {
-    const meta = state.sessions.find((s) => s && s.id === sid);
-    if (meta && (meta.sessionKind === 'bot' || meta.sessionKind === 'temp')) return true;
-  }
-  return false;
 }
 
 // ---------- Safe localStorage write with quota handling ----------
@@ -304,6 +293,41 @@ function sanitizeForCache(entry) {
   return e;
 }
 
+// 裁决卡可答批（2026-12-14）：落盘 askPermission 行带 `decision`（HumanDecision 裁决
+// 载荷）⇒ 历史禁用孪生卡同脸还原——标题（问句位）+ 问句全文 + 详情（默认折叠高度，
+// 历史行不可交互不给展开键）+ 后端下发的选项（禁用）。旧行无 decision ⇒ 调用方走
+// 既有通用「允许 ?」面，逐字节不变。
+// @param {HTMLElement} box 卡盒（.permission-pending-box.option-box）
+// @param {{title: string, question?: string, detail?: string, options?: string[]}} d
+// @param {(key: string, params?: Record<string, string|number>) => string} t
+function appendDecisionHistoryFace(box, d, t) {
+  // 与 live 腿同一套文案（作者 2026-12-14 19:51「改用户口吻」）：delegate-life 的
+  // 标题/白话句走 locale 键（旧存量卡同现新文案——卡种不变，文案随当前口径）；
+  // 机制细节只进日志，历史脸同样不渲染 detail。
+  const isDelegateLife = d && d.kind === 'delegate-life';
+  const q = document.createElement('div');
+  q.className = 'option-q';
+  q.textContent = isDelegateLife ? t('chat.decisionTitle') : d.title;
+  box.appendChild(q);
+  const questionLine = isDelegateLife
+    ? t('chat.decisionStuck', { n: (d.retryCount || 2) })
+    : (typeof d.question === 'string' ? d.question : '');
+  if (questionLine && questionLine.trim()) {
+    const qLine = document.createElement('div');
+    qLine.className = 'perm-decision-question';
+    qLine.textContent = questionLine;
+    box.appendChild(qLine);
+  }
+  if (!isDelegateLife && typeof d.detail === 'string' && d.detail.trim()) {
+    const pre = document.createElement('pre');
+    pre.className = 'perm-cmd';
+    pre.textContent = d.detail;
+    pre.tabIndex = 0;
+    pre.setAttribute('aria-label', t('perm.detail.expand', { lines: d.detail.split('\n').length }));
+    box.appendChild(pre);
+  }
+}
+
 // ---------- Compaction card replay (shared by both restore paths) ----------
 // The backend persists the compaction lifecycle as System messages with an
 // i18nKey (chat.compacting / chat.compacted / chat.compactFailed) + params —
@@ -340,7 +364,9 @@ function restoreCompactCardRow(m, next) {
   const p = (m.params && typeof m.params === 'object') ? m.params : {};
   if (m.i18nKey === 'chat.compacted') {
     // zero-trace 批：仅 0.95 硬守卫 emergency 卡（安全阀）保留重放渲染
-    if (p.emergency) {
+    // #5110：pingpong 模式条目（params.mode === 'pingpong'）重放腿一律静默，
+    // 即使带 emergency 也不重建卡（无感压缩零可见痕迹）；普通路径不变。
+    if (p.emergency && p.mode !== 'pingpong') {
       return buildCompactCardRow('done', t('chat.compacted', { before: p.before ?? 0, after: p.after ?? 0, detail: p.detail || '' }));
     }
     return null;
@@ -414,15 +440,15 @@ function restoreSystemNoticeRow(m) {
  *
  *  🔴 回落方向（硬口径）：**拿不到作答证据 ⇒ 回落「未作答」（null）**，禁把历史
  *  一律读成「已作答」——「假已作答」正是重放去重判据被击穿、双开首卡恒死的成因。
- *  两条腿、一条回落链（先精确后启发式，**不**把无标记一律读成未作答）：
- *    ① 精确腿（案 B）：本行带 requestId ⇒ 找自称答了这个 id 的作答行
- *       （`answerOf === 本行 requestId`）。与相邻行形态（ai/tool/injected/后续打字）
- *       全无关 —— 关掉 #272 的两条残余边界。
- *    ② 启发式腿（旧数据 / 无标记行的回落）：原 run 读法，逐字不变。
- *  混合（而非「有 requestId 就只认标记」）是刻意的：存量数据里存在「askUser 行带
- *  requestId、作答行无标记」的形态（`tests/fixtures/askuser-answer-source/
- *  answered-fixture.json` 即此形态）—— 只认标记会把它误读成「未作答」，把既有的
- *  正确还原打回成一张待定死卡。故标记缺席时回落启发式，方向仍偏向「未作答」。 */
+ *  两条腿，按本行是否带 requestId 分流（不混用）：
+ *    ① 精确腿（案 B，本行带 requestId）：只认自称答了这个 id 的作答行
+ *       （`answerOf === 本行 requestId`）。找不到 ⇒ **未作答（null）**，不回落启发式。
+ *       （2026-12-18 回归批：Task #4615 恢复 temp 非阻塞后，AskUser pending 期间
+ *       输入框文本按普通用户消息落盘（`midTurn:true`、无 answerOf），旧启发式回落
+ *       把它当答案 ⇒ 刷新后仍 pending 的卡被锁成假已作答、点不动。输入框消息永不
+ *       作答案：带 requestId 的行只认 answerOf，无标记一律未作答。）
+ *    ② 启发式腿（旧数据 / 本行无 requestId）：原 run 读法保留，但跳过 injected 与
+ *       midTurn 的普通用户消息（同一条「输入框消息不作答」口径）。 */
 function askUserAnswerText(msgs, i) {
   const ask = msgs[i];
   const askRid = ask && ask.requestId;
@@ -432,13 +458,14 @@ function askUserAnswerText(msgs, i) {
       const m = msgs[j];
       if (m && m.type === 'user' && m.answerOf === askRid) return m.text;
     }
+    return null;
   }
-  // ② 旧读法（run 启发式）逐字保留
+  // ② 旧读法（run 启发式；旧行无 requestId 时保留，输入框插话不作答案）
   let answer = null;
   for (let j = i + 1; j < msgs.length; j++) {
     const m = msgs[j];
     if (!m || m.type !== 'user') break;
-    if (m.injected || !m.text) continue;
+    if (m.injected || m.midTurn || !m.text) continue;
     answer = m.text;
   }
   return answer;
@@ -783,7 +810,7 @@ export function restoreFromStorage(opts = {}) {
         tLabel.textContent = t('chat.thinkingLabel'); // pre-#345 label restored (2026-08-24 ruling)
         const tContent = document.createElement('div');
         tContent.className = 'thinking-content';
-        tContent.innerHTML = renderMarkdownWithMath(m.thinking);
+        setHtmlTree(tContent, renderMarkdownWithMath(m.thinking));
         // §③ 思考窗硬上限（stream-919-unify 批）：历史重放腿同窗钉限＋计数
         // 读数（与 live 腿同一入口——四写点不分家，读数与窗形一致）。
         applyThinkingWindowCap(tContent, m.thinking, !!(activeView && activeView.nfBareProcessRows));
@@ -828,25 +855,9 @@ export function restoreFromStorage(opts = {}) {
         }
         if (m.text) {
           const bubble = bubbleOfRow(row);
-          // report 块可见性批（作者令 2026-11-20）：只对**源头身份为 root** 的行
-          // 摘除面生效（`m.isRoot === true`，缺席 = 旧存量/子会话 ⇒ 全文渲染，
-          // 与改前逐字一致）。无平衡块 ⇒ 全文，但 root 面照过 `report:true` 管线
-          // （散标签转义字面，防 marked 当 HTML 块吞文）。
-          const rootFace = !isConversationalSession(state.activeSessionId, chat) && m.isRoot === true;
-          if (!rootFace || !applyOutputFace(bubble, m.text || '', chat.id === 'chat')) {
-            bubble.innerHTML = renderMarkdownWithMath(m.text || '', true, rootFace ? { report: true } : undefined);
-            if (rootFace && m.text) markZeroBlockFace(bubble, m.text || '');
-          }
-          if (chat.id === 'chat' && !rootFace) {
-            const inner = extractOutputInner(m.text || '');
-            const filtered = document.createElement('div');
-            filtered.className = 'bubble ai nf-main-filtered';
-            if (inner === null) row.classList.add('nf-main-no-report');
-            else setHtmlTree(filtered, renderMarkdownWithMath(inner));
-            bubble.classList.add('nf-main-original');
-            row.appendChild(filtered);
-          }
-          if (rootFace) renderTakeoverCards(bubble);
+          // retire-report-block PR B（design §5）：同步回放腿原文直通（无 report 面）。
+          setHtmlTree(bubble, renderMarkdownWithMath(reportFaceText(m.text || ''), true));
+          renderTakeoverCards(bubble);
           if (chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
           row.appendChild(bubble);
         }
@@ -919,8 +930,8 @@ export function restoreFromStorage(opts = {}) {
         const lParts = localLabel.split('\n', 2);
         const lHtml = esc(lParts[0]) + ' &mdash; ' + esc(localSummary)
           + (lParts.length > 1 ? '<br><span class="tool-detail">' + esc(lParts[1]) + '</span>' : '');
-        card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-          '<div class="content"><div class="label">' + lHtml + '</div></div>';
+        setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+          '<div class="content"><div class="label">' + lHtml + '</div></div>');
         row.appendChild(card);
         chat.appendChild(row);
         const cardRow = document.createElement('div');
@@ -953,8 +964,8 @@ export function restoreFromStorage(opts = {}) {
         const lParts = localLabel.split('\n', 2);
         const lHtml = esc(lParts[0]) + ' &mdash; ' + esc(localSummary)
           + (lParts.length > 1 ? '<br><span class="tool-detail">' + esc(lParts[1]) + '</span>' : '');
-        card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-          '<div class="content"><div class="label">' + lHtml + '</div></div>';
+        setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+          '<div class="content"><div class="label">' + lHtml + '</div></div>');
         const cgBody = document.createElement('div');
         cgBody.className = 'body open';
         cgBody.dataset.cardguard = 'placeholder';
@@ -979,8 +990,8 @@ export function restoreFromStorage(opts = {}) {
         if (m.input) { try { const _inp = typeof m.input === 'string' ? JSON.parse(m.input) : m.input; if (_inp.device) _deviceTag = deviceTagHtml(_inp.device); } catch {} }
         const lHtml = esc(lParts[0]) + ' &mdash; ' + esc(localSummary) + _deviceTag
           + (lParts.length > 1 ? '<br><span class="tool-detail">' + esc(lParts[1]) + '</span>' : '');
-        card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-          '<div class="content"><div class="label">' + lHtml + '</div></div>';
+        setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+          '<div class="content"><div class="label">' + lHtml + '</div></div>');
         mountToolCardBody(card, { detailHtml, promptText, content: m.content, label: m.label, labelTail: lParts[1] || '' });
         row.appendChild(card);
         chat.appendChild(row);
@@ -1060,24 +1071,35 @@ export function restoreFromStorage(opts = {}) {
         const riskLabel = histWriteFace
           ? ((histDetail.reason && histDetail.reason.levelLabel) || '')
           : ((histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) || '');
-        banner.innerHTML = '<span>' + escapeHtml(t(dInfo.key, { detail: riskLabel })) + '</span>';
+        setHtmlTree(banner, '<span>' + escapeHtml(t(dInfo.key, { detail: riskLabel })) + '</span>');
         bubble.appendChild(banner);
       }
       row.appendChild(bubble);
       chat.appendChild(row);
       const box = document.createElement('div');
       box.className = 'permission-pending-box option-box';
+      // 裁决卡可答批（2026-12-14）：落盘行带 decision ⇒ 同脸还原（标题/问句/详情/选项）；
+      // 旧行（无 decision）⇒ 既有通用面逐字节不变。
+      const histDecision = m.decision && typeof m.decision.title === 'string' && m.decision.title.trim() ? m.decision : null;
       const q = document.createElement('div');
       q.className = 'option-q';
-      // 写类卡（cu-write-card 批）：历史重放腿与 live 腿同一派生——问句按动词、
-      // 允许键「允许执行」（两腿形态一致，见 chat.js renderPermissionPrompt）。
-      q.textContent = histWriteFace
-        ? t('chat.allowToolWrite', { action: t('perm.detail.write.action.' + histWriteFace.actionKey) })
-        : t('chat.allowTool', { tool: m.toolName || '?' });
-      box.appendChild(q);
+      if (histDecision) {
+        appendDecisionHistoryFace(box, histDecision, t);
+        // decision 腿已把标题放进 option-q（appendDecisionHistoryFace 首件）——q 不再上卡。
+      } else {
+        // 写类卡（cu-write-card 批）：历史重放腿与 live 腿同一派生——问句按动词、
+        // 允许键「允许执行」（两腿形态一致，见 chat.js renderPermissionPrompt）。
+        q.textContent = histWriteFace
+          ? t('chat.allowToolWrite', { action: t('perm.detail.write.action.' + histWriteFace.actionKey) })
+          : t('chat.allowTool', { tool: m.toolName || '?' });
+        box.appendChild(q);
+      }
       const optsDiv = document.createElement('div');
       optsDiv.className = 'option-opts';
-      [{ label: histWriteFace ? t('chat.allowExecute') : t('chat.allow') }, { label: t('chat.deny') }].forEach(opt => {
+      (histDecision && Array.isArray(histDecision.options) && histDecision.options.length
+        ? histDecision.options.map(label => ({ label: String(label) }))
+        : [{ label: histWriteFace ? t('chat.allowExecute') : t('chat.allow') }, { label: t('chat.deny') }]
+      ).forEach(opt => {
         const btn = document.createElement('button');
         btn.className = 'option-btn';
         btn.textContent = opt.label;
@@ -1097,7 +1119,9 @@ export function restoreFromStorage(opts = {}) {
         box.appendChild(closedNote);
       }
       bubble.appendChild(box);
-      renderPermDetail(box, histDetail, t, { before: q, labelShown: level >= 2 && !!(histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) });
+      if (!histDecision) {
+        renderPermDetail(box, histDetail, t, { before: q, labelShown: level >= 2 && !!(histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) });
+      }
     } else if (m.type === 'ask') {
       // Ask question (user side)
       const qRow = document.createElement('div');
@@ -1128,7 +1152,7 @@ export function restoreFromStorage(opts = {}) {
         aLabel.className = 'ask-label';
         aLabel.textContent = t('chat.askLabel');
         const aContent = document.createElement('div');
-        aContent.innerHTML = renderMarkdownWithMath(m.answer);
+        setHtmlTree(aContent, renderMarkdownWithMath(reportFaceText(m.answer)));
         aBubble.appendChild(aLabel);
         aBubble.appendChild(aContent);
         aRow.appendChild(aBubble);
@@ -1147,7 +1171,7 @@ export function restoreFromStorage(opts = {}) {
       row.className = 'row ai agent-row';
       const bubble = document.createElement('div');
       bubble.className = 'bubble ai';
-      bubble.innerHTML = renderMarkdownWithMath(m.text || '');
+      setHtmlTree(bubble, renderMarkdownWithMath(reportFaceText(m.text || '')));
       if (m.agentId && m.agentId !== 'default') {
         // F1（作者 2026-09-16 决策卡）：与 chat.js 同一枚通用徽章 —— 无内联色
         // （内联色/几何全部单源化到 sapphire.css 的 `.agent-badge`），文案取同一
@@ -1193,6 +1217,8 @@ export function restoreFromStorage(opts = {}) {
   requestAnimationFrame(() => { if (!activeView || shouldFollowBottom(activeView, chat)) { chat.scrollTop = chat.scrollHeight; if (activeView) activeView.stream.scrollSnapped = true; } });
   setTimeout(() => { if (!activeView || shouldFollowBottom(activeView, chat)) { chat.scrollTop = chat.scrollHeight; if (activeView) activeView.stream.scrollSnapped = true; } }, 100);
   setTimeout(() => { if (!activeView || shouldFollowBottom(activeView, chat)) { chat.scrollTop = chat.scrollHeight; if (activeView) activeView.stream.scrollSnapped = true; } }, 500);
+  // #5104：装/续常驻阅读位守护（用户一旦上滑离开底部，后续异步渲染长高由守护钉住阅读位）。
+  ensureChatScrollAnchor(chat);
 }
 
 /**
@@ -1208,7 +1234,69 @@ export function restoreFromStorage(opts = {}) {
  *   · deferToolBody(card, build) — chunked leg ONLY: big tool bodies build
  *     their HTML in an idle batch instead of inline (ctx absence = inline, byte-parity).
  */
+/**
+ * 行渲染出口（聊天检索统一批1）：为每条消息的每个 `.row` 打 `data-mid` 身份标。
+ *
+ * 为什么在**这一个点**打标：`buildHistoryRow` 是本文件两条挂载腿（初载/上滑补页）
+ * 共用的唯一行构造点（见 mountHistoryPageChunked 头注「同一枚 buildHistoryRow
+ * 零第二实现」），身份也就在这一点与消息对象同源，不会出现「某条路径漏打标」。
+ *
+ * `mid` 只是 DOM 属性（不改 `.ui.json` 磁盘格式），供 `chatSearch#revealLocator`
+ * 按身份直查；不可承载身份的行（tool/ask/askUser/system）不打标，走旧 textPrefix 腿。
+ */
 function buildHistoryRow(m, i, ctx) {
+  const fragment = ctx.fragment;
+  const before = fragment ? fragment.childElementCount : 0;
+  buildHistoryRowInner(m, i, ctx);
+  const mid = midOfCarrier(m);
+  const isArchive = typeof ctx.isArchiveAt === 'function' && !!ctx.isArchiveAt(i);
+  if (!fragment || (!mid && !isArchive)) return;
+  for (let k = before; k < fragment.childElementCount; k++) {
+    const el = fragment.children[k];
+    if (!(el instanceof HTMLElement) || el.classList.contains('history-archive-divider')) continue;
+    if (mid && el.classList.contains('row')) el.dataset.mid = mid;
+    // 分段历史归档（裁定 ⑥/⑧）：归档行视觉与活跃窗口一致，只打来源标供样式与测试定位。
+    if (isArchive) {
+      el.dataset.nfArchive = '1';
+      el.classList.add('nf-history-archive-row');
+    }
+  }
+}
+
+/** 归档段顶部淡分隔行「以下来自历史归档」。 */
+function buildHistoryArchiveDivider() {
+  const div = document.createElement('div');
+  div.className = 'history-archive-divider';
+  div.dataset.nfHistoryDivider = 'archive';
+  const label = document.createElement('span');
+  label.textContent = t('chat.historyFromArchive');
+  div.appendChild(label);
+  return div;
+}
+
+/**
+ * 归档行判据：消息的全局序号 = 页起全局序号 + 帧内下标（或显式 messageOrdinals），
+ * 小于 windowBaseOrdinal 即来自历史归档。任一边界字段缺失 ⇒ 不做归档标记（旧帧兼容）。
+ */
+function makeArchiveOrdinalCheck(opts) {
+  const below = typeof opts?.archiveBelowOrdinal === 'number' ? opts.archiveBelowOrdinal : null;
+  if (below == null) return { isArchiveAt: null };
+  const ordinals = Array.isArray(opts.messageOrdinals) ? opts.messageOrdinals : null;
+  const start = typeof opts.globalStartOrdinal === 'number' ? opts.globalStartOrdinal : null;
+  if (!ordinals && start == null) return { isArchiveAt: null };
+  const ordinalAt = (i) => {
+    const ord = ordinals ? ordinals[i] : start + i;
+    return typeof ord === 'number' ? ord : null;
+  };
+  return {
+    isArchiveAt: (i) => {
+      const ord = ordinalAt(i);
+      return ord != null && ord < below;
+    },
+  };
+}
+
+function buildHistoryRowInner(m, i, ctx) {
   const { msgs, fragment, deferMd, chatEl, ownerSessionId, markSkip, deferToolBody } = ctx;
     if (m.type === 'user') {
       // Injected messages (task P+Q): light-blue bubble via shared builder.
@@ -1386,31 +1474,8 @@ function buildHistoryRow(m, i, ctx) {
           });
           const bubble = document.createElement('div');
           bubble.className = 'bubble ai';
-          const rootFace = !isConversationalSession(ownerSessionId, chatEl) && m.isRoot === true;
-          if (chatEl.id === 'chat' && !rootFace) {
-            const filtered = document.createElement('div');
-            filtered.className = 'bubble ai nf-main-filtered';
-            const inner = extractOutputInner(m.text || '');
-            if (inner !== null) deferMd(filtered, inner, true);
-            else row.classList.add('nf-main-no-report');
-            row.appendChild(filtered);
-            bubble.classList.add('nf-main-original');
-          }
-          // report 面标记：升级批渲染时走 applyOutputFace（与 live/sync 两腿同面）。
-          // 只对源头身份为 root 的行落标（非 root / 旧存量行逐字保留原展示）。
-          if (rootFace && m.text) {
-            if (hasOutputBlock(m.text)) {
-              bubble.dataset.nfDeferOutput = '1';
-              // footer-leak 二批（2026-12-01）：inner 纯空白的空 report ⇒ 第一相就盖
-              // 空面戳（chat.css 整行收起）——升级批前 footer/游离时间戳不闪一帧。
-              // 仅含过程块的行仍由升级批 applyOutputFace 盖戳（第一相短暂现过程
-              // 文本，与既有两相行为一致）。
-              const inner0 = extractOutputInner(m.text);
-              if (inner0 !== null && !inner0.trim()) bubble.dataset.nfEmptyOutput = '1';
-            }
-            else markZeroBlockFace(bubble, m.text); // 零块 root：折进角标（戳 + hidden；角标展开见原文）
-          }
-          deferMd(bubble, m.text || '', true, rootFace ? { report: true } : undefined);
+          // retire-report-block PR B（design §5）：历史行第一相纯文本、升级批渲染正文。
+          deferMd(bubble, reportFaceText(m.text || ''), true);
           row.appendChild(bubble);
         }
         if (isTurnTerminal) {
@@ -1480,8 +1545,8 @@ function buildHistoryRow(m, i, ctx) {
         const lParts = localLabel.split('\n', 2);
         const lHtml = esc(lParts[0]) + ' &mdash; ' + esc(localSummary)
           + (lParts.length > 1 ? '<br><span class="tool-detail">' + esc(lParts[1]) + '</span>' : '');
-        card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-          '<div class="content"><div class="label">' + lHtml + '</div></div>';
+        setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+          '<div class="content"><div class="label">' + lHtml + '</div></div>');
         row.appendChild(card);
         fragment.appendChild(row);
         const cardRow = document.createElement('div');
@@ -1518,8 +1583,8 @@ function buildHistoryRow(m, i, ctx) {
           const lParts = localLabel.split('\n', 2);
           const lHtml = esc(lParts[0]) + ' &mdash; ' + esc(localSummary)
             + (lParts.length > 1 ? '<br><span class="tool-detail">' + esc(lParts[1]) + '</span>' : '');
-          card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-            '<div class="content"><div class="label">' + lHtml + '</div></div>';
+          setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+            '<div class="content"><div class="label">' + lHtml + '</div></div>');
           const cgBody = document.createElement('div');
           cgBody.className = 'body open';
           cgBody.dataset.cardguard = 'placeholder';
@@ -1531,17 +1596,8 @@ function buildHistoryRow(m, i, ctx) {
         } else {
         const icon = isError ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M18 6L6 18M6 6l12 12"/></svg>'
                              : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>';
-        // perf 台账 #922（2026-10-26）：大工具正文是补页/初载长任务的大头——
-        // 实测 renderHighlightedContent 在 60KB 正文上 ~0.6s/条（正则重灾），
-        // esc+innerHTML 仅 ~3ms。三刀合一：>TOOL_HEAVY_BODY 的正文（甲）跳过
-        // 语法高亮走纯 pre（文字逐字同形，仅色面让位——60KB+ 的代码墙高亮是
-        // 纯成本）；（乙）分帧挂载腿把正文构建推进空闲升级批（卡片壳即时、
-        // .body 稍后逐字同形）；（丙）同步腿（初载/弹窗）同享甲刀（cap 在
-        // 共享 helper 内）。TOOL_HEAVY_BODY 以下逐字现状。
         // 折叠单源（ui-unification-20261103-chat-stream）：与 live 腿同构。
-        // perf 台账 #922 的闲置分帧腿被折叠面**取代**：预览只对 ≤TOOL_PREVIEW_LINES
-        // 行做渲染（capLines 后高亮，成本与行数无关的墙已拆），全文改为展开瞬间
-        // 才构建——比「空闲升级批」严格更懒，故此处不再走 deferToolBody。
+        // 预览只对 ≤TOOL_PREVIEW_LINES 行做渲染，全文在展开瞬间才构建（perf 台账 #922）。
         const detailHtml = buildToolDetail(m.input, m.label);
         const promptText = delegatePromptRaw(m.input);
         const hasBody = !!(detailHtml || promptText || m.content);
@@ -1552,8 +1608,8 @@ function buildHistoryRow(m, i, ctx) {
         if (m.input) { try { const _inp2 = typeof m.input === 'string' ? JSON.parse(m.input) : m.input; if (_inp2.device) _deviceTag2 = deviceTagHtml(_inp2.device); } catch {} }
         const lHtml = esc(lParts[0]) + ' &mdash; ' + esc(localSummary) + _deviceTag2
           + (lParts.length > 1 ? '<br><span class="tool-detail">' + esc(lParts[1]) + '</span>' : '');
-        card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-          '<div class="content"><div class="label">' + lHtml + '</div></div>';
+        setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+          '<div class="content"><div class="label">' + lHtml + '</div></div>');
         mountToolCardBody(card, { detailHtml, promptText, content: m.content, label: m.label, labelTail: lParts[1] || '' });
         row.appendChild(card);
         fragment.appendChild(row);
@@ -1659,24 +1715,34 @@ function buildHistoryRow(m, i, ctx) {
         const riskLabel = histWriteFace
           ? ((histDetail.reason && histDetail.reason.levelLabel) || '')
           : ((histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) || '');
-        banner.innerHTML = '<span>' + escapeHtml(t(dInfo.key, { detail: riskLabel })) + '</span>';
+        setHtmlTree(banner, '<span>' + escapeHtml(t(dInfo.key, { detail: riskLabel })) + '</span>');
         bubble.appendChild(banner);
       }
       row.appendChild(bubble);
       fragment.appendChild(row);
       const box = document.createElement('div');
       box.className = 'permission-pending-box option-box';
+      // 裁决卡可答批（2026-12-14）：落盘行带 decision ⇒ 同脸还原；旧行 ⇒ 既有通用面不变。
+      const histDecision = m.decision && typeof m.decision.title === 'string' && m.decision.title.trim() ? m.decision : null;
       const q = document.createElement('div');
       q.className = 'option-q';
-      // 写类卡（cu-write-card 批）：历史重放腿与 live 腿同一派生——问句按动词、
-      // 允许键「允许执行」（两腿形态一致，见 chat.js renderPermissionPrompt）。
-      q.textContent = histWriteFace
-        ? t('chat.allowToolWrite', { action: t('perm.detail.write.action.' + histWriteFace.actionKey) })
-        : t('chat.allowTool', { tool: m.toolName || '?' });
-      box.appendChild(q);
+      if (histDecision) {
+        appendDecisionHistoryFace(box, histDecision, t);
+        // decision 腿已把标题放进 option-q（appendDecisionHistoryFace 首件）——q 不再上卡。
+      } else {
+        // 写类卡（cu-write-card 批）：历史重放腿与 live 腿同一派生——问句按动词、
+        // 允许键「允许执行」（两腿形态一致，见 chat.js renderPermissionPrompt）。
+        q.textContent = histWriteFace
+          ? t('chat.allowToolWrite', { action: t('perm.detail.write.action.' + histWriteFace.actionKey) })
+          : t('chat.allowTool', { tool: m.toolName || '?' });
+        box.appendChild(q);
+      }
       const optsDiv = document.createElement('div');
       optsDiv.className = 'option-opts';
-      [{ label: histWriteFace ? t('chat.allowExecute') : t('chat.allow') }, { label: t('chat.deny') }].forEach(opt => {
+      (histDecision && Array.isArray(histDecision.options) && histDecision.options.length
+        ? histDecision.options.map(label => ({ label: String(label) }))
+        : [{ label: histWriteFace ? t('chat.allowExecute') : t('chat.allow') }, { label: t('chat.deny') }]
+      ).forEach(opt => {
         const btn = document.createElement('button');
         btn.className = 'option-btn';
         btn.textContent = opt.label;
@@ -1696,7 +1762,9 @@ function buildHistoryRow(m, i, ctx) {
         box.appendChild(closedNote);
       }
       bubble.appendChild(box);
-      renderPermDetail(box, histDetail, t, { before: q, labelShown: level >= 2 && !!(histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) });
+      if (!histDecision) {
+        renderPermDetail(box, histDetail, t, { before: q, labelShown: level >= 2 && !!(histDetail.reason && (histDetail.reason.label || histDetail.reason.levelLabel)) });
+      }
     } else if (m.type === 'ask') {
       // Ask question (user side)
       const qRow = document.createElement('div');
@@ -1727,7 +1795,7 @@ function buildHistoryRow(m, i, ctx) {
         aLabel.className = 'ask-label';
         aLabel.textContent = t('chat.askLabel');
         const aContent = document.createElement('div');
-        deferMd(aContent, m.answer);
+        deferMd(aContent, reportFaceText(m.answer));
         aBubble.appendChild(aLabel);
         aBubble.appendChild(aContent);
         aRow.appendChild(aBubble);
@@ -1746,7 +1814,7 @@ function buildHistoryRow(m, i, ctx) {
       row.className = 'row ai agent-row';
       const bubble = document.createElement('div');
       bubble.className = 'bubble ai';
-      deferMd(bubble, m.text || '');
+      deferMd(bubble, reportFaceText(m.text || ''));
       if (m.agentId && m.agentId !== 'default') {
         // F1（作者 2026-09-16 决策卡）：与 chat.js 同一枚通用徽章 —— 无内联色
         // （内联色/几何全部单源化到 sapphire.css 的 `.agent-badge`），文案取同一
@@ -1784,21 +1852,6 @@ function buildHistoryRow(m, i, ctx) {
 // Same logic as restoreFromStorage but takes messages array directly (from backend).
 // Uses DocumentFragment to batch DOM insertions and avoids redundant scroll operations.
 
-/** 大工具正文门槛（perf 台账 #922）：>16KB 的正文（甲）不进语法高亮（纯 pre，
- *  文字逐字同形——60KB+ 的 renderHighlightedContent 实测 ~0.6s/条，高亮一面纯
- *  成本），（乙）分帧挂载腿把它推到空闲升级批。以下逐字现状。 */
-const TOOL_HEAVY_BODY = 16384;
-
-/** 工具正文 HTML 单源（同步腿 / 分帧腿的 deferred 构建共用）：cap 内高亮，
- *  超出纯 pre。输入 = content/input/label 三元组，输出与改前同构。 */
-function toolBodyHtml(content, input, label) {
-  const detailHtml = buildToolDetail(input, label);
-  const _delegatePrompt2 = buildDelegatePromptHtml(input);
-  const highlightHtml = (typeof content === 'string' && content.length <= TOOL_HEAVY_BODY)
-    ? renderHighlightedContent(content, label)
-    : null;
-  return (detailHtml + _delegatePrompt2 + (highlightHtml || (content ? '<pre class="tool-body-pre">' + esc(content) + '</pre>' : ''))) || '';
-}
 
 export function restoreFromBackendHistory(msgs, opts = {}) {
   const { scrollToBottom = true, busyTail = false } = opts;
@@ -1831,26 +1884,25 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
   // Defer expensive markdown+KaTeX rendering into post-append batches.
   // DOM elements are created synchronously with plain text; innerHTML is upgraded via rAF.
   const pendingRenders = [];
-  /** `opts` rides along to `renderMarkdownWithMath` in the rAF batch — the report
-   *  block visibility batch passes `{ report: true }` for root-source rows only,
-   *  so the transparent face reads blocks for root and leaves tags literal for
-   *  every other session. */
-  // 第一相（textContent 纯文本）同样按该 opts 收口（outputTag.outputFirstPaintText）：
-  // 升级批落地前气泡也绝不暴露 `<report>` 源语法（作者 2026-11-22 09:04 报障实证
-  // —— 手机端这一窗口可观且可长）。
+  // retire-report-block PR B（design §5）：第一相就是原文（无 report 面、无两相面差）。
   const deferMd = (el, text, parseVoice = true, opts) => {
-    el.textContent = outputFirstPaintText(text, opts);
+    el.textContent = text || '';
     pendingRenders.push({ el, text, parseVoice, opts });
   };
-  const rowCtx = { msgs, fragment, deferMd, chatEl: chat, ownerSessionId, skip: false };
+  const archiveCheck = makeArchiveOrdinalCheck(opts);
+  const rowCtx = { msgs, fragment, deferMd, chatEl: chat, ownerSessionId, skip: false, isArchiveAt: archiveCheck.isArchiveAt };
   rowCtx.markSkip = () => { rowCtx.skip = true; };
+  let archiveDividerAdded = false;
   for (let i = 0; i < msgs.length; i++) {
     if (rowCtx.skip) { rowCtx.skip = false; continue; }
+    if (!archiveDividerAdded && archiveCheck.isArchiveAt && archiveCheck.isArchiveAt(i)) {
+      fragment.appendChild(buildHistoryArchiveDivider());
+      archiveDividerAdded = true;
+    }
     buildHistoryRow(msgs[i], i, rowCtx);
   }
   chat.appendChild(fragment);
   applyDiscreteOnboardingPop(chat, ownerSessionId);
-  if (chat.id === 'chat') syncFirstUserOnboarding();
   // quote-message 一期：fragment 已入 DOM ⇒ 引用块可点性统一收敛（挂载时目标行
   // 可能在本页靠后位置，创建顺序倒挂 ⇒ 此刻才有完整答案）。
   syncQuoteJumpStates(chat);
@@ -1898,36 +1950,43 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
     for (; ri < end; ri++) {
       const { el, text, parseVoice, opts } = pendingRenders[ri];
       try {
-        const faced = el.dataset && el.dataset.nfDeferOutput === '1' && applyOutputFace(el, text);
-        if (!faced) el.innerHTML = renderMarkdownWithMath(text, parseVoice, opts);
-        if (opts?.report) renderTakeoverCards(el);
+        setHtmlTree(el, renderMarkdownWithMath(text, parseVoice, opts));
+        void enhanceChatMarkdownImages(el);
+        renderTakeoverCards(el);
         if (!isBgFold && el.closest('#chat')) el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
       } catch (e) {
         el.textContent = text;
       }
     }
   }
+  // #5104：非跟随（回看中段）不再在升级批尾部把视口写回 prevScrollTop——上方升级
+  // 批长高后的阅读位由常驻守护（ensureChatScrollAnchor）逐批补偿；末尾一次绝对写回
+  // 会覆盖用户期间的手动滚动与守护补偿（整屏跳回旧位置）。
+  const stillFollowing = () => !activeView || shouldFollowBottom(activeView, chat);
   function upgradeBatch() {
     upgradeSlice(BATCH_SIZE);
     if (ri < pendingRenders.length) {
       scheduleUpgrade(upgradeBatch);
-    } else if (followBottom) {
+    } else if (followBottom && stillFollowing()) {
       chat.scrollTop = chat.scrollHeight;
       if (activeView) activeView.stream.scrollSnapped = true;
-    } else if (scrollToBottom) {
-      chat.scrollTop = prevScrollTop;
     }
   }
   if (pendingRenders.length > 0) {
     if (!isBgFold && followBottom) {
       upgradeSlice(6);
-      chat.scrollTop = chat.scrollHeight;
-      if (activeView) activeView.stream.scrollSnapped = true;
+      if (stillFollowing()) {
+        chat.scrollTop = chat.scrollHeight;
+        if (activeView) activeView.stream.scrollSnapped = true;
+      }
     }
     if (ri < pendingRenders.length) {
       scheduleUpgrade(upgradeBatch);
     }
   }
+  // #5104：装/续常驻阅读位守护（阅读中段：升级批/图片/卡片 iframe 在视口上方长高
+  // 时由守护补 scrollTop；WebKit 无原生 scroll anchoring 的兜底）。
+  ensureChatScrollAnchor(chat);
 }
 
 // ---------- Chunked-build prepend mount（perf 台账 #922 · 2026-10-26）----------
@@ -1940,10 +1999,21 @@ const MOUNT_UPGRADE_BATCH = 4;
 export function captureHistoryAnchor(chat) {
   if (!chat || !chat.isConnected) return null;
   const bounds = chat.getBoundingClientRect();
-  const row = [...chat.querySelectorAll('.row')].find((el) => {
-    const rect = el.getBoundingClientRect();
-    return rect.bottom > bounds.top && rect.top < bounds.bottom;
-  });
+  const visible = (rect) => rect.width > 0 && rect.height > 0
+    && rect.bottom > bounds.top && rect.top < bounds.bottom;
+  let row = null;
+  for (const el of chat.querySelectorAll('.row')) {
+    if (visible(el.getBoundingClientRect())) { row = el; break; }
+  }
+  if (!row) {
+    for (const el of chat.children) {
+      // 悬浮身份头是绝对定位的页装饰，不属于滚动内容；不计入锚点。
+      if (el.classList.contains('g2-chat-head') || el.classList.contains('mh-idhead')) continue;
+      const cs = getComputedStyle(el);
+      if (cs.position === 'absolute' || cs.position === 'fixed') continue;
+      if (visible(el.getBoundingClientRect())) { row = el; break; }
+    }
+  }
   return row ? { chat, row, top: row.getBoundingClientRect().top - bounds.top } : null;
 }
 
@@ -1952,7 +2022,11 @@ export function restoreHistoryAnchor(anchor) {
   const { chat, row, top } = anchor;
   const delta = row.getBoundingClientRect().top - chat.getBoundingClientRect().top - top;
   chat.scrollTop += delta;
-  historyAnchorSessions.get(chat)?.markSelfScroll();
+  const session = historyAnchorSessions.get(chat);
+  if (session) {
+    session.refresh();
+    session.markSelfScroll();
+  }
 }
 
 // Layout coordinates exclude CSS transform animations on the reading row.
@@ -1962,7 +2036,141 @@ function historyLayoutTop(el) {
   return top;
 }
 
+/** 阅读锚点在滚动内容坐标系里的位置（相对 chat 内容盒顶，排除 chat 自身 padding——
+ *  padding 由顶/底让位块自行补偿，不能被阅读位守护重复计入）。 */
+function chatContentTop(chat, el) {
+  const padTop = parseFloat(getComputedStyle(chat).paddingTop) || 0;
+  return historyLayoutTop(el) - historyLayoutTop(chat) - padTop;
+}
+
 const historyAnchorSessions = new WeakMap();
+
+/**
+ * 手机端滚动阅读位守护（#5104 · 2026-12-17）。
+ *
+ * 根因：移动端 WebKit/iOS Safari **不实现 CSS scroll anchoring（overflow-anchor）**；
+ * 桌面 Chrome 会把「阅读行上方内容长高」自动折进 scrollTop，移动端不会。分享同一份
+ * 历史渲染管线的结果是：延迟 markdown/KaTeX 升级批、图片字节到达、卡片 iframe 的
+ * 异步高度回报（lazy IO / 3s 兜底挂载）在视口上方长高时，移动端视口原地不动 ⇒
+ * 视口里正在读的那一行被推到下方，屏幕突然跳回更早的消息（若是空白卡片区 = 上方
+ * 大片空白 + 「回到底部」浮钮）。原实现只在「上滑补页挂载窗」里（watchHistoryPrepend）
+ * 补偿，且 12 帧稳定/任一用户手势即拆窗、只认增长不认回缩，管不到卡片/图片/升级批。
+ *
+ * 本守护 = 每个滚动容器一枚、常驻的阅读位不变量：
+ *   · 锚点 = 视口顶第一条可见行，记录其内容坐标 − scrollTop；
+ *   · ResizeObserver 观察 chat 的每个直子项（行 / .history-page 容器 / 卡片行——
+ *     .history-page 容器高度变化覆盖页内所有行/卡片/图片的增长），一层容器即可
+ *     覆盖整个分页页，不需观察几百行；
+ *   · MutationObserver 同步观察名单（新行/新分页容器）；
+ *   · 任何子项布局变化 ⇒ 重算行内容坐标；与不变量有差 ⇒ 用差值修正 scrollTop
+ *     （Chrome 原生已折过的差为 0，天然幂等；WebKit 无原生锚定由本守护补上）。
+ *   · 用户/程序化滚动（scrollTop 已变）⇒ 只重采锚点，绝不动滚动位；正在跟随底部
+ *     （shouldFollowBottom）⇒ 跳过，让既有贴底路径决定位置。
+ *   · 显式导航（搜索跳转）仍可经 releaseHistoryAnchor 叫停本守护。
+ */
+function ensureChatScrollAnchor(chat) {
+  if (!chat) return null;
+  const existing = historyAnchorSessions.get(chat);
+  if (existing) return existing;
+  if (typeof ResizeObserver === 'undefined' || typeof MutationObserver === 'undefined') return null;
+
+  let stopped = false;
+  let selfTarget = null;
+  /** @type {{ row: Element, offset: number } | null} */
+  let anchor = null;
+  let scrollAtAnchor = chat.scrollTop;
+  /** @type {{ refresh: () => void, markSelfScroll: () => void, stop: () => void } | null} */
+  let session = null;
+
+  const followingBottom = () => {
+    const view = state.getActiveView ? state.getActiveView() : null;
+    if (view && view.dom && view.dom.chat === chat && view.stream) {
+      return shouldFollowBottom(view, chat);
+    }
+    return isNearBottom(chat);
+  };
+
+  const refresh = () => {
+    const current = captureHistoryAnchor(chat);
+    anchor = current ? { row: current.row, offset: chatContentTop(chat, current.row) - chat.scrollTop } : null;
+    scrollAtAnchor = chat.scrollTop;
+  };
+
+  const check = () => {
+    if (stopped || !chat.isConnected) return;
+    // 滚动位已被用户或程序化写入改变 ⇒ 那是显式意图，只重采锚点，不补偿。
+    if (chat.scrollTop !== scrollAtAnchor) { refresh(); return; }
+    if (!anchor || !anchor.row.isConnected || !chat.contains(anchor.row)) { refresh(); return; }
+    if (followingBottom()) return;
+    const top = chatContentTop(chat, anchor.row);
+    const delta = top - chat.scrollTop - anchor.offset;
+    if (Math.abs(delta) < 0.5) return;
+    const max = Math.max(0, chat.scrollHeight - chat.clientHeight);
+    const next = Math.min(max, Math.max(0, chat.scrollTop + delta));
+    chat.scrollTop = next;
+    scrollAtAnchor = next;
+    anchor.offset = top - next;
+    selfTarget = next;
+  };
+
+  const onScroll = () => {
+    if (stopped) return;
+    const cur = chat.scrollTop;
+    if (selfTarget !== null && Math.abs(cur - selfTarget) <= 1) { selfTarget = null; return; }
+    selfTarget = null;
+    refresh();
+  };
+
+  const ro = new ResizeObserver(() => { check(); });
+  /** @type {Set<Element>} */
+  const observed = new Set();
+  const syncObserved = () => {
+    for (const el of [...observed]) {
+      if (!el.isConnected || el.parentElement !== chat) {
+        ro.unobserve(el);
+        observed.delete(el);
+      }
+    }
+    for (const el of chat.children) {
+      if (observed.has(el)) continue;
+      // 悬浮身份头是绝对定位页装饰，尺寸变化与滚动内容无关。
+      if (el.classList.contains('g2-chat-head') || el.classList.contains('mh-idhead')) continue;
+      observed.add(el);
+      try { ro.observe(el); } catch { observed.delete(el); }
+    }
+  };
+
+  const mo = new MutationObserver(() => {
+    if (stopped) return;
+    syncObserved();
+    if (!anchor || !anchor.row.isConnected || !chat.contains(anchor.row) || chat.scrollTop !== scrollAtAnchor) {
+      refresh();
+    } else {
+      check();
+    }
+  });
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    ro.disconnect();
+    mo.disconnect();
+    chat.removeEventListener('scroll', onScroll);
+    if (historyAnchorSessions.get(chat) === session) historyAnchorSessions.delete(chat);
+  };
+
+  session = {
+    refresh,
+    markSelfScroll: () => { selfTarget = chat.scrollTop; },
+    stop,
+  };
+  syncObserved();
+  mo.observe(chat, { childList: true });
+  chat.addEventListener('scroll', onScroll, { passive: true });
+  refresh();
+  historyAnchorSessions.set(chat, session);
+  return session;
+}
 
 /**
  * 历史行稳定指纹（chat-scroll-dup 批 2026-12-02）：分页去重账本的键。
@@ -1986,74 +2194,25 @@ export function historyRowKey(m) {
   ].join('|');
 }
 
-// One observer and one current reading position per scrolling container.
-function watchHistoryPrepend(chat, page, anchor) {
-  if (!anchor || typeof ResizeObserver === 'undefined') return () => {};
-  const layoutAnchor = a => ({ ...a, layoutTop: historyLayoutTop(a.row) - chat.scrollTop });
-  let session = historyAnchorSessions.get(chat);
-  if (!session) {
-    let stopped = false, raf = 0, stable = 0, selfTarget = null;
-    const pages = new Map();
-    const previousOverflowAnchor = chat.style.overflowAnchor;
-    chat.style.overflowAnchor = 'none';
-    const events = ['wheel', 'touchmove', 'pointerdown'];
-    const refresh = () => { const current = captureHistoryAnchor(chat); if (current) session.anchor = layoutAnchor(current); };
-    const stop = () => {
-      if (stopped) return;
-      stopped = true;
-      observer.disconnect();
-      if (raf) cancelAnimationFrame(raf);
-      chat.removeEventListener('scroll', onScroll);
-      for (const type of events) document.removeEventListener(type, stop, true);
-      document.removeEventListener('keydown', onKey, true);
-      chat.style.overflowAnchor = previousOverflowAnchor;
-      if (historyAnchorSessions.get(chat) === session) historyAnchorSessions.delete(chat);
-    };
-    const onKey = e => { if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) stop(); };
-    const onScroll = () => {
-      if (selfTarget !== null && Math.abs(chat.scrollTop - selfTarget) <= 1) { selfTarget = null; return; }
-      selfTarget = null;
-      refresh();
-    };
-    const observer = new ResizeObserver(entries => {
-      if (!chat.isConnected || !chat.contains(session.anchor.row)) return stop();
-      let growth = 0;
-      for (const entry of entries) {
-        const item = pages.get(entry.target);
-        if (!item) continue;
-        const height = entry.target.getBoundingClientRect().height;
-        growth = Math.max(growth, height - item.height);
-        item.height = height;
-      }
-      if (growth > 0) {
-        const a = session.anchor;
-        const delta = historyLayoutTop(a.row) - chat.scrollTop - a.layoutTop;
-        if (Math.abs(delta) > 0.5) {
-          chat.scrollTop += Math.max(-growth, Math.min(growth, delta));
-          selfTarget = chat.scrollTop;
-        }
-        stable = 0;
-      }
-    });
-    session = { anchor: layoutAnchor(anchor), pages, observer, refresh, markSelfScroll: () => { selfTarget = chat.scrollTop; } };
-    historyAnchorSessions.set(chat, session);
-    chat.addEventListener('scroll', onScroll, { passive: true });
-    for (const type of events) document.addEventListener(type, stop, { capture: true, passive: true });
-    document.addEventListener('keydown', onKey, true);
-    const tick = () => {
-      if (stopped) return;
-      if (!chat.isConnected || !chat.contains(session.anchor.row)) return stop();
-      const ready = [...pages].every(([el, state]) => el.isConnected && state.done && [...el.querySelectorAll('img')].every(img => img.complete));
-      stable = ready ? stable + 1 : 0;
-      if (stable >= 12) return stop();
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-  }
-  session.anchor = layoutAnchor(anchor);
-  session.pages.set(page, { height: page.getBoundingClientRect().height, done: false });
-  session.observer.observe(page);
-  return () => { const state = session.pages.get(page); if (state) state.done = true; };
+/**
+ * 显式导航让路（批1 复审打回项，2026-12-12）。
+ *
+ * 阅读位守护的存在意义是「布局变化时把读者的阅读位置钉住」——它会为上方内容增长
+ * **回写 `scrollTop`**。而搜索结果跳转是**显式导航**：目标行可能在上万像素之外，
+ * 守护的这次回写会把发起中的滚动当场取消（实测：`flashRow` +781ms 发起平滑滚动，
+ * +783ms 被 `ResizeObserver` 拉回底部，目标行停在视口上方 −5522px）。
+ *
+ * 因此显式导航在滚动前必须先叫停它：本函数停掉该容器上的守护并摘除会话记录（之后
+ * 若有新的补页挂载/历史恢复再建守护，它会以**当时**的布局为锚，不再回拉已经对齐的视口）。
+ * @param {HTMLElement|null} chat 聊天滚动容器
+ * @returns {boolean} 是否真的叫停了一个守护（测试与诊断用）
+ */
+export function releaseHistoryAnchor(chat) {
+  if (!chat) return false;
+  const session = historyAnchorSessions.get(chat);
+  if (!session) return false;
+  session.stop();
+  return true;
 }
 
 /** rAF 换帧（后台标签 rAF 节流时 120ms 兜底 —— 挂载永不卡死）。 */
@@ -2089,14 +2248,16 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
     const container = document.createElement('div');
     const pendingRenders = [];
     const pendingToolBodies = [];
+    const archiveCheck = makeArchiveOrdinalCheck(opts);
     const ctx = {
       msgs, fragment: container,
+      isArchiveAt: archiveCheck.isArchiveAt,
       // 🔴 四参必须齐（report-filter-gap 批 2026-11-22）：本腿此前把行渲染点传来的
       // 第 4 参 `opts` 就地丢掉 ⇒ 上滑分页腿的 root 行既拿不到 `{report:true}`
       // 透明面（散标签按 HTML 元素吞掉块内 markdown），第一相又吐源文本 ⇒ 分页
       // 页里的 root report 气泡显示为裸标签 + 未渲染 markdown。与同步腿同一收口。
       deferMd: (el, text, parseVoice = true, opts) => {
-        el.textContent = outputFirstPaintText(text, opts);
+        el.textContent = text || '';
         pendingRenders.push({ el, text, parseVoice, opts });
       },
       chatEl: activeView.dom.chat,
@@ -2111,8 +2272,13 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
       },
     };
     ctx.markSkip = () => { ctx.skip = true; };
+    let archiveDividerAdded = false;
     for (let i = 0; i < msgs.length; i++) {
       if (ctx.skip) { ctx.skip = false; continue; }
+      if (!archiveDividerAdded && archiveCheck.isArchiveAt && archiveCheck.isArchiveAt(i)) {
+        container.appendChild(buildHistoryArchiveDivider());
+        archiveDividerAdded = true;
+      }
       buildHistoryRow(msgs[i], i, ctx);
       if ((i + 1) % MOUNT_BUILD_CHUNK === 0 && i + 1 < msgs.length) {
         await nextMountFrame();
@@ -2123,17 +2289,17 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
     buildTurnSummariesForHistory(container, { busyTail: false, mainChat: activeView.dom.chat.id === 'chat', bareProcess: !!activeView.nfBareProcessRows });
     if (hooks.onBuilt && hooks.onBuilt(container) === false) return;
     const anchorChat = opts.scrollAnchor || null;
-    const finishAnchor = watchHistoryPrepend(anchorChat, container, captureHistoryAnchor(anchorChat));
+    if (anchorChat) {
+      const anchorGuard = ensureChatScrollAnchor(anchorChat);
+      if (anchorGuard) anchorGuard.refresh();
+    }
     const jobs = [];
-    for (const j of pendingToolBodies) jobs.push(() => { j.el.innerHTML = j.build(); });
+    for (const j of pendingToolBodies) jobs.push(() => { setHtmlTree(j.el, j.build()); });
     for (const j of pendingRenders) jobs.push(() => {
-      // report 块可见性批：标记泡走摘除面（与 upgradeBatch 同处置）；其余按行
-      // 自己的 opts 过透明面（root 源行 = `{report:true}`，非 root = 无选项）。
-      // 摘除面拒收 ⇒ 同一处赋值回落透明面（不得留在第一相纯文本态；report-filter-gap
-      // 批）。短路由 && 承担，赋值点仍只有一处（component-contract R5 零新增）。
-      const faced = j.el.dataset && j.el.dataset.nfDeferOutput === '1' && applyOutputFace(j.el, j.text);
-      if (!faced) j.el.innerHTML = renderMarkdownWithMath(j.text, j.parseVoice, j.opts);
-      if (j.opts?.report) renderTakeoverCards(j.el);
+      // retire-report-block PR B（design §5）：升级批渲染正文（无 report 面）。
+      setHtmlTree(j.el, renderMarkdownWithMath(j.text, j.parseVoice, j.opts));
+      void enhanceChatMarkdownImages(j.el);
+      renderTakeoverCards(j.el);
       if (j.el.closest('#chat')) j.el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
     });
     for (let ji = 0; ji < jobs.length;) {
@@ -2151,7 +2317,6 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
       if (end < jobs.length) await nextMountFrame();
     }
     if (hooks.onDone) hooks.onDone();
-    finishAnchor();
   } finally {
     renderGateEnd();
   }
@@ -2174,7 +2339,7 @@ export function migrateLegacyIfNeeded() {
       // Re-render chat with the migrated data
       if (activeView?.dom?.chat) {
         cleanupCardIframes(activeView.dom.chat);
-        activeView.dom.chat.innerHTML = '';
+        setHtmlTree(activeView.dom.chat, '');
       }
       restoreFromStorage();
     }

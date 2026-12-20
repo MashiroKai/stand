@@ -631,6 +631,38 @@ class FriendApiRoutesSpec extends CatsEffectSuite:
     }
   }
 
+  test("GET /conversations/:id/messages reports locally mirrored attachments with wire state ready") {
+    withMockServer { (_, client, fs) =>
+      val conv = "c-mirror-ready"
+      val attId = "att-mirror-1"
+      val name = "pic.png"
+      val mirrorFile = SocialMediaMirror.targetPath(fs.historyStore.currentMediaDir, conv, attId, name)
+      val att = AttachmentSummary(id = attId, name = name, size = 3L, sha256 = "ab12", state = "ready")
+      for
+        _ <- IO.blocking(os.write(mirrorFile, Array[Byte](1, 2, 3), createFolders = true))
+        _ <- client.login("d1", "dev", "macos", Nil)
+        _ <- fs.historyStore.upsertMessages(
+          conv,
+          "friend",
+          "u-1",
+          "User 1",
+          List(MessageSummary(1L, "u-1", "text", "[附件] pic.png", 1700000000L, Some(List(att))))
+        )
+        resp <- runWith(Some(fs))(
+          authed(Request[IO](Method.GET, Uri.unsafeFromString(s"/conversations/$conv/messages?after=0&limit=50")))
+        )
+        _ = assertEquals(resp.status, Status.Ok)
+        body <- resp.as[Json]
+      yield
+        val state = body.hcursor.downArray.downField("attachments").downN(0).downField("state").as[String].toOption
+        assertEquals(
+          state,
+          Some("ready"),
+          s"wire state must be a contract value the client renders as downloadable (not 'mirrored'): ${body.noSpaces}"
+        )
+    }
+  }
+
   test("POST /conversations/:id/read marks read") {
     withMockServer { (_, client, fs) =>
       client.login("d1", "dev", "macos", Nil) *>

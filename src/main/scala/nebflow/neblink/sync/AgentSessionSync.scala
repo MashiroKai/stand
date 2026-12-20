@@ -51,7 +51,7 @@ import nebflow.shared.{NebflowLogger, SubAgentTask, TransportLog}
  */
 object AgentSessionSync:
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.session-sync")
+  private val logger = NebflowLogger.forName("stand.neblink.session-sync")
 
   /** 数据通道名（presence sendData / relay Notify 的 channel 维度）。 */
   val ChannelName: String = "agent-session"
@@ -554,7 +554,7 @@ end RemoteAgentSessions
 final class RemoteAgentSessions private (path: Option[os.Path]):
   import RemoteAgentSessions.*
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.session-store")
+  private val logger = NebflowLogger.forName("stand.neblink.session-store")
   private val lock = new java.util.concurrent.locks.ReentrantLock()
   private var loaded = false
   private var rowsMap: Map[(String, String), Row] = Map.empty

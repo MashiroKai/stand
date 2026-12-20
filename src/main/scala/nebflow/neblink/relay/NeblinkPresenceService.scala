@@ -291,7 +291,7 @@ final class NeblinkPresenceService(
   dialResultOverride: Option[(String, Long) => Either[DialFailure, Unit]] = None
 )(dispatcher: Dispatcher[IO])
     extends PresenceServicePort: // 严格DAG第⑥步第二批裁定(2026-09-27,R3):原地混入 core 窄视图(isConnected,RemoteExecutor probe budget 读数)
-  private val logger = NebflowLogger.forName("nebflow.neblink.presence")
+  private val logger = NebflowLogger.forName("stand.neblink.presence")
 
   /**
    * 一条**自持**的 presence 连接：socket + 它的存活标记 / 最后 pong 时刻 / 心跳线程 / 代际。
@@ -2001,7 +2001,7 @@ private final class PresenceWsListener(
   peer: PeerInfo,
   slot: service.ConnSlot
 ) extends WebSocket.Listener:
-  private val logger = NebflowLogger.forName("nebflow.neblink.presence")
+  private val logger = NebflowLogger.forName("stand.neblink.presence")
 
   override def onOpen(ws: WebSocket): Unit =
     ws.request(1)

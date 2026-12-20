@@ -319,16 +319,17 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
 
   /** 从 LLM 请求里取最后一次 tool_result 文本（工具返回值 = 模型的可见反馈）。 */
   private def lastToolResults(reqs: List[LlmRequest]): List[String] =
-    reqs.lastOption.toList.flatMap { r =>
-      r.messages.reverse
-        .collectFirst {
+    reqs.reverseIterator
+      .flatMap { r =>
+        r.messages.reverse.collectFirst {
           case m if m.role == nebflow.shared.MessageRole.User =>
             m.content.toOption.toList.flatMap(_.collect { case t: nebflow.shared.ContentBlock.ToolResult =>
               t.content
             })
-        }
-        .getOrElse(Nil)
-    }
+        }.toList
+      }
+      .find(_.nonEmpty)
+      .getOrElse(Nil)
 
   private def statusOf(resources: SharedResources, sid: String): IO[AgentStatus] =
     resources.agentRegistry.get.map(_(sid).status)
@@ -553,7 +554,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
         sharedResources = Some(resources),
         toolCallId = "askhost-call-1"
       )
-      groupedContext = context.copy(projectName = Some("project"), flowChainId = Some("chain"))
+      groupedContext = context.copy(projectName = Some("project"))
       fiber <- AskHostTool
         .call(
           JsonObject("question" -> "Choose a safe option".asJson),
@@ -898,7 +899,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
   test("Nebula root 的真实执行身份允许 AskUser dispatch") {
     val f = setup(
       "root-dispatch",
-      AgentDef(name = nebflow.actor.RootAgentIdentity.Name, description = "", tools = Nil),
+      AgentDef(name = nebflow.actor.MainBotIdentity.Name, description = "", tools = Nil),
       depth = 0,
       sid = "dualmode-root-dispatch",
       askInput = askInputBlocking

@@ -266,6 +266,37 @@ class DaemonSpawnSpec extends FunSuite:
     )
   }
 
+  test("earlyExitLines names exit code and reason; empty daemon.out tail is stated explicitly") {
+    val withTail = DaemonSpawn.earlyExitLines(
+      Some(1),
+      List("java.lang.OutOfMemoryError: Java heap space", "(full log: C:/h/logs/daemon.out)")
+    )
+    assert(withTail.head.contains("exit code 1"), withTail.head)
+    assert(withTail.head.contains("daemon.out"), withTail.head)
+    assertEquals(withTail(1), "java.lang.OutOfMemoryError: Java heap space")
+
+    val empty = DaemonSpawn.earlyExitLines(None, List("(full log: C:/h/logs/daemon.out)"))
+    assert(empty.head.contains("exit code unknown"), empty.head)
+    assert(empty.exists(_.contains("daemon.out is empty or unreadable")), empty.mkString(" | "))
+    assertEquals(DaemonSpawn.fmtExitCode(Some(3)), "3")
+    assertEquals(DaemonSpawn.fmtExitCode(None), "unknown")
+  }
+
+  test("unresponsiveLedgerRefusal: live pid + no HTTP = readable refusal; dead/absent pid = no refusal") {
+    val msg = MainDispatch.unresponsiveLedgerRefusal(Some(41012L), pidAlive = true, port = 0, root = "C:/h")
+    assert(msg.isDefined)
+    val m = msg.get
+    assert(m.contains("pid 41012"), m)
+    assert(m.contains("not answering HTTP"), m)
+    assert(!m.contains("already running"), m)
+    assert(m.contains("stand stop --force"), m)
+    assertEquals(
+      MainDispatch.unresponsiveLedgerRefusal(Some(41012L), pidAlive = false, port = 0, root = "C:/h"),
+      None
+    )
+    assertEquals(MainDispatch.unresponsiveLedgerRefusal(None, pidAlive = true, port = 0, root = "C:/h"), None)
+  }
+
   test("summarizeFailureLines preserves root exception header when Cats Effect trace exceeds tailLimit") {
     val lines = List(
       "14:00:00.123 INFO nebflow.gateway - booting",

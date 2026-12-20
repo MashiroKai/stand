@@ -26,7 +26,7 @@ import java.security.MessageDigest
  *                      （大小闸只引用 [[AttachContract.MaxFileBytes]]）；
  *   3. [[stage]]       **落地稳定副本**到 `<dataRoot>/delegate-attachments/<id>/` 并逐件
  *                      校验「副本 sha256 == 原件 sha256」（临时上传区被清理也不丢）；
- *   4. [[mirrorToSeat]] 座位树存在时再复制一份进 `<worktree>/.nebflow/attachments/<id>/`
+ *   4. [[mirrorToSeat]] 座位树存在时再复制一份进 `<worktree>/.stand/attachments/<id>/`
  *                      （fail-soft：座位树合并后会删，dataRoot 副本才是长期锚）。
  *
  * 🔴 两条硬纪律：
@@ -54,8 +54,8 @@ object DelegateAttachments:
   /** 稳定副本根目录名（挂在 `<dataRoot>` 下）。 */
   val StagingDirName = "delegate-attachments"
 
-  /** 座位树副本的相对段（`<worktree>/.nebflow/attachments/<id>/`）。 */
-  val SeatDirSegments: List[String] = List(".nebflow", "attachments")
+  /** 座位树副本的相对段（`<worktree>/.stand/attachments/<id>/`）。 */
+  val SeatDirSegments: List[String] = List(".stand", "attachments")
 
   /** 图片后缀集合/MIME 的单点权威沿用 [[nebflow.core.tools.ImageInject]]（Read 同源）。 */
 
@@ -65,7 +65,7 @@ object DelegateAttachments:
     original: String,
     /** 稳定副本（`<dataRoot>/delegate-attachments/<id>/…`）——**长期锚**。 */
     stableCopy: String,
-    /** 座位树副本（`<worktree>/.nebflow/attachments/<id>/…`）；无座位树 = None。 */
+    /** 座位树副本（`<worktree>/.stand/attachments/<id>/…`）；无座位树 = None。 */
     seatCopy: Option[String],
     /** 原件字节数（派发时 `stat` 实测）。 */
     sizeBytes: Long,
@@ -236,7 +236,7 @@ object DelegateAttachments:
   def stagingDirFor(dataRoot: Path, dispatchId: String): Path =
     dataRoot.resolve(StagingDirName).resolve(safeSegment(dispatchId))
 
-  /** 座位树副本目录：`<worktree>/.nebflow/attachments/<id>/`。 */
+  /** 座位树副本目录：`<worktree>/.stand/attachments/<id>/`。 */
   def seatDirFor(worktree: String, dispatchId: String): Path =
     SeatDirSegments
       .foldLeft(java.nio.file.Paths.get(worktree))((acc, seg) => acc.resolve(seg))
@@ -323,7 +323,7 @@ object DelegateAttachments:
   // ============================================================
 
   /**
-   * 座位树存在时把稳定副本再复制一份进 `<worktree>/.nebflow/attachments/<id>/`
+   * 座位树存在时把稳定副本再复制一份进 `<worktree>/.stand/attachments/<id>/`
    * （delegate 的 cwd 就在那棵树里，清单给相对近的路径更好读）。`<id>` 沿用稳定副本
    * 目录名 ⇒ 两处副本永远同名可对账，不需要第二条 id 参数。
    *

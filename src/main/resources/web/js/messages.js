@@ -1,21 +1,37 @@
+import { setHtmlTree } from './dom.js';
 // messages.js — Messages panel (conversation list) + friend chat modal.
 // friends-messaging-spec §3.2/§3.3/§4: WeChat-style conversation rows,
 // cfg-modal chat window (560px glass), forward-to-agent (one-way), agent-sent
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
-import { setHtmlTree } from './dom.js';
+// #5519 批 1b（2026-12-19）：好友/群聊会话顶部的历史状态指示 = 与主聊天同一枚共享组件
+// （chat/historyStatus.js 单源；DOM/CSS 禁第二套）。
+import {
+  showHistoryLoadingIn, showHistoryFailedIn, showHistoryEndIn, removeHistoryStatusIn,
+} from './chat/historyStatus.js';
 import { openForwardPicker, registerForwardDataSource } from './forwardPicker.js';
 import { createMessageSelect } from './messageSelect.js';
-import { attachMessageLongPress } from './messageLongPress.js';
+import { copyToClipboard } from './clipboard.js';
+import { attachMessageLongPress, isMobileInteractionLayer } from './messageLongPress.js';
 import { nfIconEl } from './iconButtons.js';
 import { quoteEntryIconNode } from './quoteLogo.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
-import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
+import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, deleteConversationSession, isPendingTempSessionId } from './botMode.js';
 import { resolveBotIdentity, createBotIdentityPill } from './components/botIdentityPill.js';
+// 宠物形象（作者 2026-12-16）：头像面之一 =「消息列表头像」（Bot 会话行头像）。
+import { attachPetAvatar } from './petAvatar.js';
+// 批3（群聊 Bot）：@ 候选解析（边界 + 最长匹配）与候选类别徽标文案的既有单点 ——
+// 群发 `mentions` 组装与群 Bot 行作者槽徽标共用，禁第二份解析/文案。
+import { extractBotMentions } from './composerBotChips.js';
+import { getMentionTargetsSnapshot } from './botComplete.js';
+// 批3（群内问题卡）：聚合卡唯一装配/解析/签名单点（js/chat/groupAskCard.js）——
+// messages.js 只做「行 → 卡视图」的数据面交接（friendRowSpec / keyedDiff /
+// appendMessage / sendGroupAskAnswer），禁复制卡内逻辑。
+import { parseGroupAskBody, collectGroupAskAnswers, groupAskSig, buildGroupAskCard } from './chat/groupAskCard.js';
 import { authHeaders } from './flowHelpers.js';
 import { getBotSessionUnreadCount, totalBotUnreadCount, isBotOrTempSessionId, isBotSessionFocused, clearBotUnread, syncBotUnreadFromSessions, applyServerSessionUnread, markSessionUnread, unmarkSessionUnread } from './botUnread.js';
 import {
-  sessionStatusSnapshot, statusWord, bubbleStateClass,
+  sessionStatusSnapshot, statusWord, bubbleStateClass, petStateKeyForSession,
   STATUS_IDLE, STATUS_OFFLINE, STATUS_WAITING, STATUS_FROZEN_ERROR, STATUS_FROZEN,
   STATUS_COMPACTING, STATUS_WORKING, STATUS_BGAGENTS,
 } from './composerCapsules.js';
@@ -38,7 +54,10 @@ import { createIconsIn, markCopyFailed, escapeHtml, looksLikeMarkdown, appendTex
 import './mdRender.js';
 import { bindMdExtGate } from './mdLinkGate.js';
 import state from './state.js';
-import { onMessage, onReconnect, onDisconnect } from './ws.js';
+import { onMessage, onReconnect, onDisconnect, sendWs } from './ws.js';
+// 在途请求设备守卫（2026-12-13 设备切换稳定性批）：切设备瞬间发出的 HTTP 请求带的是
+// 旧设备的 `X-Neblink-Device-Id`，响应回来时渲染面已是新作用域 ⇒ 过期响应必须丢弃。
+import { getDeviceScopeEpoch, isDeviceScopeCurrent, onDeviceSwitch } from './deviceScope.js';
 import { scheduleSessionPrefetch } from './chat/sessionPrefetch.js';
 // P12 阶段 2：conv ↔ ChatView 一等公民 + chat.js 渲染栈单一实现。
 import { syncFmViews, mountFmChatView, unmountFmChatView } from './messages/fmChatBridge.js';
@@ -51,7 +70,7 @@ import { messageRow, recomposeRow } from './chat/messageRow.js';
 // 由实测供给，不再用 CSS 常量（单源 = js/mobile/bottomChrome.js）。
 import { watchComposerFootprint } from './mobile/bottomChrome.js';
 import { getNeblinkState, onNeblinkStatus, presenceBadgeHTML, platformDisplay } from './neblink.js';
-import { setActivityBadge, openLoginModal, onStatusTick } from './activityBar.js';
+import { setActivityBadge, onStatusTick } from './activityBar.js';
 import { key } from './branding.js';
 // ⑨ 缓存与增量（方案 §2.3 B+E）：L2 持久层 = fmMessageCache.js（唯一属主，
 // 键/上限/账号分区都在那边）；本模块只消费 + 负责 L1（内存会话列表）新鲜度。
@@ -70,12 +89,16 @@ import * as api from './friendsApi.js';
 // notifyFriendRefsSent/onRefsSent/stampForwarded/sendWs）零触碰 —— 群消息复用
 // 同一转发入口（主卡 D2：同一契约，ref.id/refType/type='ref' 逐字不变）。
 import {
-  refreshGroups, groupsAvailable, groupTitleOf, buildGroupSettings, groupErrToast,
+  refreshGroups, groupsAvailable, groupTitleOf, openGroupSettings, groupErrToast,
   groupAvatarGrid, repaintGroupMemberLabels,
+  fetchGroupBotRoster, cachedGroupBotRoster, invalidateGroupBotRoster,
 } from './friendGroups.js';
-import { makeReference, renderRefBlock } from './reference.js';
+import { makeReference } from './reference.js';
+// composer-quote-attachment-unify 批（作者令 2026-12-12）：「引用胶囊 + 其归属附件独立
+// 成组」的**唯一**装配点（主会话附件条与三面 composer 同一实现；本模块只给数据与回调）。
+import { composerStrip, removeQuoteAttachment, quoteAttsFromMessage } from './input/quoteAttachmentGroup.js';
 import { appendRefToActiveView } from './input.js';
-import { showPopupMenu, isPopupMenuOpen } from './contextMenu.js';
+import { showPopupMenu, showAnchoredMenu, isPopupMenuOpen } from './contextMenu.js';
 // 会话页头同构批（件二+件三，作者令 2026-11-02）：好友/群/设备会话页的**悬浮身份头**
 // 组件唯一属主 = `mobile/sessionHead.js`（与主对话 `chatChrome.js` 消费同一工厂、
 // 同一 CSS 块 —— 差异只来自数据；身份头常显，本模块不接任何滚动显示/隐藏腿，
@@ -84,7 +107,7 @@ import { showPopupMenu, isPopupMenuOpen } from './contextMenu.js';
 import { createSessionIdentityHead } from './mobile/sessionHead.js';
 // 媒体点击统一批 P16（2026-11-11）：三窗媒体附件卡手机层 = 系统直开——层判定单点。
 import { isMobileLayer } from './mobile/popSheet.js';
-import { createUiCloseButton } from './uiKit.js';
+import { createUiButton, createUiCloseButton } from './uiKit.js';
 // mobile-download 批（2026-11-18 作者令「手机端的下载我不知道存哪去了」）：下载落点
 // 单点——手机层图片/视频走系统分享（可入相册）/ 其它文件分享到「存储到文件」（可指定
 // 位置）；能力不支持 ⇒ 保留原 `<a download>` 行为 + 落点提示。本文件原 `saveBlob`
@@ -92,7 +115,7 @@ import { createUiCloseButton } from './uiKit.js';
 import { saveFileBlob, notifyLanding } from './downloadSave.js';
 // ⑥ 信任好友封存（作者裁定 2026-09-12）：静态常量，非配置读取、不过 latch。
 // bot/临时会话行的发布隐藏判据（bot-release-hide 批，见 featureFlags.js:botEnabled）。
-import { TRUST_SEALED, botEnabled } from './featureFlags.js';
+import { TRUST_SEALED, botEnabled, friendsEnabled } from './featureFlags.js';
 // 认知二期产品批②角标可行动判据（设计稿 §5 P6）：messages 徽标只报「需要
 // 作者行动」的量（待批准 + 待销账/待处置 + 未读回执），纯未读消息不上徽标
 // （新鲜度 ≠ 可行动量，闭合相关性判据）。
@@ -139,12 +162,16 @@ import { createScrollPill } from './scrollPill.js';
 // 「N 条未读 → 一键跳到最早未读」唯一实现（unreadjump 批 2026-12-05）：游标（未读行
 // 集合 = 定位锚点）+ 定位/到达高亮原语。它**不是**第二套未读状态机 —— 计数仍由上面
 // 那条现役口径产生，本模块只是补上「是哪几条」与「跳过去」两件事。
-import { createUnreadCursor, jumpToRow, flashArrival, PRUNE_STEP_PX } from './unreadJump.js';
+import { createUnreadCursor, jumpToRow, flashArrival, PRUNE_STEP_PX, getEffectiveVisibleRect } from './unreadJump.js';
 // 进场落底「武装窗」（手机端进场落顶修复批 · 2026-11-02）：一次性同步钉底对
 // **容器搬家/异步撑高**两类时序都只能赢一次 —— 本模块的会话窗在手机层会被
 // `navController.watchChatModal` re-parent 进页面体（迁移即把 scrollTop 归零），
 // 钉底写在迁移之前就等于没写。原语与选型理由见 chat/settleBottom.js 头注。
 import { settleBottom, cancelSettleBottom } from './chat/settleBottom.js';
+// 进场恢复阅读位置（作者 2026-12-17 22:10）：上次查看位置的本机持久化 + 锚点落位武装窗
+// （与 settleBottom 同形态；见 messages/readingPosition.js 与 chat/settleAnchor.js 头注）。
+import { getReadingPosition, saveReadingPosition, clearReadingPosition } from './messages/readingPosition.js';
+import { settleAnchor } from './chat/settleAnchor.js';
 // 设备会话统一批 MVP-1（2026-09-15）：设备腿的**数据面**访问器（唯一属主 = dropbox.js，
 // 含 WS 帧 `dropbox-history`/`dropbox-message` + L2 缓存 + 附件队列/闸位）。本模块只
 // **消费**它们，不复制任何取数/合并/落盘逻辑（卡 §6.2：否则造第三实现）。
@@ -182,7 +209,7 @@ import {
 } from './sendState.js';
 // 头像复用池 + 九宫格内容签名（uifix 批 2026-09-17，「群头像没有被缓存」修复）：
 // 唯一入口 = avatarRender.js（判据与池都在那边，本模块只消费）。
-import { avatarImgNode, avatarCellsSignature, avatarNodeFor, avatarFallbackText } from './avatarRender.js';
+import { avatarImgNode, avatarCellsSignature, avatarNodeFor, avatarFallbackText, avatarIsLocal } from './avatarRender.js';
 // 本地优先层（sessperf Phase B · 2026-09-20；卡
 // `.nebflow/20260920_184900_sessperf-local-first-card__chain-sessperf.md` §4①②③）：
 // 唯一属主 = `localStore.js`（IndexedDB）。本模块**只消费**其冻结接口面：
@@ -197,12 +224,12 @@ import {
 // 内联图片附件的取字节/票据面：好友·群面 = 既有鉴权路由（friendsApi），设备面 =
 // 既有本机落盘路径的 nf-ticket 链（`ticketUrl`）。两套都是**既有**取数面，
 // 本批禁新增第三条取字节路（并禁与另一套附件渲染面混淆）。
-import { ticketUrl, queuedTicketUrl } from './nfTicket.js';
+import { contentAddressedUrl, queuedTicketUrl } from './nfTicket.js';
 // imgdoor #542（三档加速）：流式读出器（边收边报进度）——只吃调用方给定的
 // **既有**路由 URL（票据路/鉴权路），禁第三条取字节路。
 // 二次加载清剿批（2026-10-24，#816 同法）：内联直显字节接 **nfFileCache 账本单点**
 // ——`nfCachedBlob` 查账 / `nfCachePut` 入账 / `nfViewerSource` 账本取数单点。
-import { fetchBlobWithProgress, nfCacheDrop, nfCachedBlob, nfCachePut, nfViewerSource } from './nfFileCache.js';
+import { fetchBlobWithProgress, nfCacheDrop, nfCachedBlob, nfCachePut, nfViewerSource, previewWidth } from './nfFileCache.js';
 import { MAX_INLINE_IMAGE_BYTES, isImageAttachmentName, isVideoAttachmentName } from './attachmentPreview.js';
 // 附件卡渲染出口（fm-att-card-unify 批 2026-11-02 · 作者令「三面板全部改接主会话卡
 // 语言，不许各自维护一套样式」；fm-att-component-lib 批 2026-11-02 · 作者令「把主
@@ -210,7 +237,7 @@ import { MAX_INLINE_IMAGE_BYTES, isImageAttachmentName, isVideoAttachmentName } 
 // 文件面/下载键字形/扩展名/失败占位单点全部取自 popArtifacts（主会话卡语言唯一家，
 // 三面板**逐字调用同一组件**，禁面板内第二套形态/描边/几何算术）。依赖方向安全：
 // popArtifacts 及其依赖不回指本模块（无环）。
-import { buildMediaFlat, buildMediaStack, buildFileCard, extOf, fitMediaBox, markMediaFailed, clearMediaFailure, DOWNLOAD_SVG, DL_CHECK_SVG } from './popArtifacts.js';
+import { buildMediaFlat, buildMediaStack, buildFileCard, extOf, fitMediaBox, markMediaFailed, clearMediaFailure, DOWNLOAD_SVG, DL_CHECK_SVG, canvasCornerButton } from './popArtifacts.js';
 
 let conversations = [];
 let friendsCache = [];          // accepted friends — source of truth for §3.3 gate
@@ -224,6 +251,15 @@ let friendsFetchedAt = 0;       // ⑨ L1 新鲜度锚：好友列表最后一�
 // 吞掉 ⇒ 面板渲染「暂无会话」，一天无人发现。渲染判据链（`renderListInner`）
 // 因此固定为：未登录 → 取数失败态 → 真空态 → 列表，逐级只认前一档。
 let convListError = null;
+// ── 会话列表**同步状态**（会话列表本地优先批 2026-12-14）──────────────────────
+// 服务端 `?envelope=1` 的 `sync` 归一值（`friendsApi.normalizeSyncState`）；
+// `null` = 服务端没给状态（旧服务端 / mock / 尚未取过）⇒ 与改前逐字同行为：
+// 有行就画行，**不**凭空造「离线」提示（状态是事实，不是装饰）。
+// 判定只有一条：`convSync.source === 'local'`（本机存储给的行）且
+// `convSync.upstreamOk === false`（最近一次对上游失败）⇒ 列表上方挂离线提示 +
+// 重试入口；行一个不动（keep-last-known 的口径）。`lastSyncedAt` 只用于把
+// 「多久没同步上」如实说出来，不参与是否显示行的判定。
+let convSync = null;
 let openConvId = null;          // conversation shown in the chat modal
 let modalEls = null;            // {overlay, flow, input, sendBtn, toast}
 let triggeringRow = null;       // for focus return (A18)
@@ -416,9 +452,52 @@ const HISTORY_WINDOW = 200;
 // 最小可判定页（不是可调参数，不对外暴露）。
 const PROBE_LIMIT = 1;
 let chatMsgs = [];              // ascending messages currently loaded in the modal
+// 多选转发行→源查找索引（2026-12-15 性能）：原 `chatMsgs.find(...)` 在 多选 enter
+// 全表 refresh 时是 O(N²)。按数组身份+长度缓存 Map；未命中时重建一次（兼容原地
+// 换键 `chatMsgs[i] = {...}` 后长度不变的情形——命中项仍校验 id 一致）。
+let chatMsgIndexRef = null;
+let chatMsgIndexLen = -1;
+let chatMsgIndexMap = new Map();
+function rebuildChatMsgIndex() {
+  chatMsgIndexMap = new Map();
+  for (const x of chatMsgs) chatMsgIndexMap.set(String(x.id), x);
+  chatMsgIndexRef = chatMsgs;
+  chatMsgIndexLen = chatMsgs.length;
+}
+function chatMsgById(id) {
+  const k = String(id);
+  if (chatMsgIndexRef !== chatMsgs || chatMsgIndexLen !== chatMsgs.length) rebuildChatMsgIndex();
+  let m = chatMsgIndexMap.get(k);
+  if (m && String(m.id) !== k) m = null;
+  if (!m) {
+    rebuildChatMsgIndex();
+    m = chatMsgIndexMap.get(k) || null;
+  }
+  return m;
+}
 let oldestLoadedId = 0;         // keyset anchor for load-more
 let hasMoreHistory = false;
 let loadingHistory = false;
+// #5519 批 1：滚动到顶自动加载更早消息。
+// #5519 批 1b：顶部指示改用共享组件（chat/historyStatus.js）；失败后停自动加载，
+// 失败行内置行内「重试」作为唯一重试入口（加载/到顶时不再有按钮样式的行）。
+let historyLoadFailed = false;
+/** 已确认走到真最早一条（无更多更早消息）⇒ 顶部显示共享组件到顶提示（社交侧恒为 start；
+ *  保留窗顶端状态由共享组件按 total 判定，社交接口目前无 total 字段）。 */
+let olderHistoryEnd = false;
+/** 到顶时服务端响应里带回来的 total（若未来社交接口按同一契约回传）：供共享组件
+ *  `historyEndKind(total)` 判定「保留窗顶端」；缺席 = null ⇒ 恒按真到最早文案。 */
+let olderHistoryTotal = null;
+const AUTO_LOAD_TOP_PX = 160;
+
+// ── 进入会话回到上次查看位置（作者 2026-12-17 22:10）────────────────────────
+// readingRestore = 本窗待恢复的锚点（convKey + messageId + 顶边偏移）；只在开窗后的
+// 「用户尚未表达滚动意图」时间片里有效。resolveReadingRestore 负责在锚点不在当前
+// 已加载窗口时沿既有分页链拉旧页，找不到/拉不到则清记录并落底。
+/** @type {null | { key: string, convId: string, messageId: string, offset: number, done: boolean, cancel: (() => void) | null }} */
+let readingRestore = null;
+/** 滚动节流保存定时器（离开/换窗时同步 flush，见 flushReadingPositionNow）。 */
+let fmReadingSaveTimer = 0;
 
 function loggedIn() { return !!getNeblinkState().loggedIn; }
 
@@ -494,7 +573,10 @@ function botSessionFallbackSummary(s, botMatch) {
 
 function getActiveDraftKey() {
   if (modalEls && modalEls.conv) return convDraftKey(modalEls.conv);
-  if (!isMobileLayer() && state.currentSession) return draftKeyForSession(state.currentSession);
+  // b88ba9d92 起活跃会话的 [草稿] 标签隐藏（草稿已在输入框里可见）；原写
+  // `state.currentSession` 是死分支（state 上只有 activeSessionId），桌面端
+  // 活跃 bot 会话因此仍显示重复标签 —— S0-3 走查修正属性名。
+  if (!isMobileLayer() && state.activeSessionId) return draftKeyForSession(state.activeSessionId);
   return '';
 }
 
@@ -569,10 +651,43 @@ subscribeDrafts((key, draftText) => {
 function groupSummaryEmpty(conv) {
   const ev = groupEventText(conv && conv.latestEvent);
   if (ev) return ev;
+  // 批3（群聊 Bot · GBP-SCN-001）：**Bot 事件行**腿 —— 人类事件腿之后、群名腿之前。
+  // 数据源 = 群行加性键 `latestBotEvent`（group_summaries 单点输出；D8 前端不得自行
+  // 统计）。缺席 / 畸形 / 未知 kind（归一层已折成键缺席）⇒ 落群名腿 —— 正常态。
+  const botEv = groupBotEventText(conv && conv.latestBotEvent);
+  if (botEv) return botEv;
   const title = conv && typeof conv.title === 'string' ? conv.title.trim() : '';
   return title
     ? t('messages.groupNoMessagesNamed', { name: title })
     : t('messages.groupNoMessages');
+}
+
+/** Bot 事件 → 群行摘要文案（批3；唯一消费点 = groupSummaryEmpty，Bot 事件腿）。
+ *
+ *  数据源 = 群行加性键 `latestBotEvent`（wire `{eventId,kind,at,actor?,bot:
+ *  {ownerUserId,botId,displayName}}`；`at` 毫秒）。可见 kind 闭集 = `bot_activated`
+ *  / `bot_removed`（归一层 GROUP_BOT_EVENT_KINDS 已过滤，此处是第二道闸）。
+ *
+ *  用谁的名字：owner 显示名 = 事件 `actor.name`（服务端 COALESCE 单源；激活事件的
+ *  actor = 创建者本人）。🔴 与 groupEventText 同一条「禁猜名」纪律：actor 缺席
+ *  （system 触发，如解散级联）⇒ 文案退到不带 owner 的形态，**禁**用 botId/ownerUserId
+ *  拼名；`bot.displayName` 缺失 ⇒ 整条 null 忽略；未知 kind ⇒ null 忽略
+ *  （未映射的 kind **不得**进 `t()`）。 */
+function groupBotEventText(ev) {
+  if (!ev || typeof ev !== 'object') return null;
+  const bot = (ev.bot && typeof ev.bot === 'object') ? ev.bot : null;
+  const displayName = bot && typeof bot.displayName === 'string' ? bot.displayName.trim() : '';
+  if (!displayName) return null;
+  const actorName = (ev.actor && typeof ev.actor.name === 'string') ? ev.actor.name.trim() : '';
+  switch (ev.kind) {
+    case 'bot_activated':
+      return actorName
+        ? t('messages.groupEventBotJoined', { owner: actorName, name: displayName })
+        : t('messages.groupEventBotJoinedNoActor', { name: displayName });
+    case 'bot_removed':
+      return t('messages.groupEventBotRemoved', { name: displayName });
+    default: return null;
+  }
 }
 
 /** 事件 → 群行摘要文案（**六 kind 全映射**，正典 §3.2 文案族；唯一消费点 = groupSummaryEmpty）。
@@ -766,6 +881,8 @@ const BOT_SYNC_TIMEOUT_MS = 1500;
 const SESSION_PREVIEW_FETCH_TIMEOUT_MS = 10000;
 const SESSION_PREVIEW_RETRY_DELAYS_MS = [1500, 3000, 6000];
 let initialListSyncPending = false;
+/** #5156 设备切换后的列表加载态（目标设备会话列表取数在途/待重连）。 */
+let deviceSwitchListPending = false;
 /** @type {Promise<boolean>|null} */
 let previewSyncInFlight = null;
 let sessionPreviewRetryCount = 0;
@@ -791,7 +908,7 @@ function writeBotSessionsSnapshot(sessions) {
   if (!botEnabled()) return;
   const acct = getCacheAccount();
   const compact = (Array.isArray(sessions) ? sessions : [])
-    .filter((s) => s && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && (s.lastMessageAt || s.lastPreview))
+    .filter((s) => s && !s.deletedAt && !s._pending && (s.sessionKind === 'bot' || s.sessionKind === 'temp'))
     .map(compactBotSession);
   if (isLocalStoreEnabled()) {
     writeRoster('botSessions', compact);
@@ -871,6 +988,9 @@ async function refreshSessionPreviews({ resetRetry = false } = {}) {
     }
   }
   if (previewSyncInFlight) return previewSyncInFlight;
+  // 在途请求设备守卫（2026-12-13）：发起时记作用域纪元，响应落地前比对——切设备后
+  // 旧设备的会话清单绝不覆盖新作用域（报障「消息串台」的 HTTP 侧来路）。
+  const scopeEpoch = getDeviceScopeEpoch();
   previewSyncInFlight = (async () => {
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), SESSION_PREVIEW_FETCH_TIMEOUT_MS) : null;
@@ -886,6 +1006,10 @@ async function refreshSessionPreviews({ resetRetry = false } = {}) {
         return false;
       }
       const data = await resp.json();
+      if (!isDeviceScopeCurrent(scopeEpoch)) {
+        // 过期作用域的响应：整份丢弃（不写 state.sessions、不重绘、不排重试）。
+        return false;
+      }
       if (Array.isArray(data.sessions)) {
         sessionPreviewRetryCount = 0;
         if (sessionPreviewRetryTimer) {
@@ -897,7 +1021,7 @@ async function refreshSessionPreviews({ resetRetry = false } = {}) {
             .filter((s) => s && s.id)
             .map((s) => [s.id, s])
         );
-        state.sessions = data.sessions.map((s) => {
+        let mergedSessions = data.sessions.map((s) => {
           if (!s || !s.id) return s;
           const prev = prevById.get(s.id);
           if (!prev) return s;
@@ -915,6 +1039,14 @@ async function refreshSessionPreviews({ resetRetry = false } = {}) {
           }
           return s;
         });
+        // 假壳不在后端会话清单里：当前仍停在假壳上时把壳保留在内存，别被清单帧洗掉。
+        const pendingActive = state.activeSessionId && isPendingTempSessionId(state.activeSessionId)
+          ? prevById.get(state.activeSessionId)
+          : null;
+        if (pendingActive && !mergedSessions.some((s) => s && s.id === pendingActive.id)) {
+          mergedSessions = [pendingActive, ...mergedSessions];
+        }
+        state.sessions = mergedSessions;
         syncBotArchivedFromSessions(state.sessions);
         syncBotUnreadFromSessions(state.sessions);
         writeBotSessionsSnapshot(state.sessions);
@@ -943,7 +1075,13 @@ async function refreshSessionPreviews({ resetRetry = false } = {}) {
  *   · `'force'`（首次装载 / 好友域变更 / reconnect / 未知会话）——会话 + 好友
  *     并行取（2 次往返，与今天一致）。 */
 async function refreshConversations({ friends = 'reuse' } = {}) {
-  if (!loggedIn()) { conversations = []; friendsCache = []; friendsFetchedAt = 0; syncFmViews(conversations); renderList(); return; }
+  if (!loggedIn()) {
+    conversations = []; friendsCache = []; friendsFetchedAt = 0;
+    initialListSyncPending = false; deviceSwitchListPending = false;
+    syncFmViews(conversations); renderList(); return;
+  }
+  // #5156：作用域纪元守卫——切设备后在途的旧设备会话列表响应必须丢弃。
+  const refreshEpoch = getDeviceScopeEpoch();
   // sessperf Phase B（2026-09-20）：面板首帧来源 = 本地层名册快照（**同步、零
   // await、零网络**）；下面的网络腿降为**增量核对**（卡 §4②「签名相同 ⇒ 零网络、
   // 零 DOM 操作」的落点见函数尾）。本地层不可用 / 无快照 ⇒ 与改前逐字同行为。
@@ -970,9 +1108,9 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
         ])
       : Promise.resolve();
     const [convRes, fr, grp] = await Promise.all([
-      api.getConversations().then(
-        rows => ({ rows, err: null }),
-        err => ({ rows: null, err })),
+      api.getConversationsWithSync().then(
+        res => ({ rows: res.rows, sync: res.sync, err: null }),
+        err => ({ rows: null, sync: null, err })),
       wantFriends
         // 好友腿失败 ⇒ null（= keep-last-known 既有的第三态），**不**让它拖垮会话
         // 列表这一腿（旧形态共用一个 `Promise.all`：好友 5xx 会把已到手的会话行
@@ -984,8 +1122,13 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
       refreshGroups(),
       botSyncPromise,
     ]);
+    // 切设备后落地：整份丢弃（不覆盖新作用域列表，不落错误态，不清新作用域 pending）。
+    if (!isDeviceScopeCurrent(refreshEpoch)) return;
     // 失败态与成功态**互斥落位**：成功一次即清零（错误态不得粘滞到下次成功）。
     convListError = convRes.err ? api.errKind(convRes.err) : null;
+    // 同步状态与行同拍落位：取数失败 ⇒ 状态归 null（失败本身已由错误态承载，
+    // 不许两条提示同时出场）；取数成功 ⇒ 服务端说是什么就是什么。
+    convSync = convRes.err ? null : (convRes.sync || null);
     const direct = convRes.err ? null : (convRes.rows || []);
     // 设备会话行（设备会话统一批 MVP-1 · 卡 A3 合并点）：**本账号自有设备** ⇒
     // 与好友行/群行同列同排序（排序键 = lastMessage.createdAt 不变）。
@@ -1051,8 +1194,12 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
       if (grp && Array.isArray(grp.groups)) writeRoster('groups', grp.groups);
     }
   } catch { /* keep last known（末级兜底；会话列表腿的失败已在上面的 convListError 落位） */ } finally {
-    initialListSyncPending = false;
+    if (isDeviceScopeCurrent(refreshEpoch)) {
+      initialListSyncPending = false;
+      deviceSwitchListPending = false;
+    }
   }
+  if (!isDeviceScopeCurrent(refreshEpoch)) return;
   // 签名相同 ⇒ **零 DOM 操作**（卡 §4②）：内容没变时不做 innerHTML 全量重建
   // （重建会把每行头像 `<img>` 全部销毁重造，正是「每次进面板都闪一下」的机制）。
   renderListIfChanged();
@@ -1131,11 +1278,23 @@ function rosterSignature(list) {
   parts.push(`open:${openConvId || ''}`);
   parts.push(`activeDraft:${getActiveDraftKey()}`);
   parts.push(`err:${convListError || ''}`);
+  // #5156：加载态是渲染输入（切换/冷启动加载中 ⇄ 列表/空态/错误态翻转必须重建 DOM）。
+  parts.push(`loading:${(initialListSyncPending || deviceSwitchListPending) && !conversations.length ? 1 : 0}`);
+  // 同步状态同样是渲染输入（本地优先批 2026-12-14）：离线提示出场/退场而行长一个
+  // 没变时，若不进签名就会被零 DOM 闸跳过 ⇒ 提示永远画不出来（与 `err:` 同族）。
+  parts.push(`sync:${syncState()}`);
   // unreadjump 批：列表顶部「N 条未读」入口的在场与否取决于**有没有会话窗**（单一
   // 一颗入口的口径，见 renderUnreadJumpEntry），它同样是渲染输入 —— 不进签名就会
   // 出现「窗关了但入口没回来」（签名闸跳过重建）。开/关窗本身各自会直接调
   // `renderList()`，本行只让签名闸与那条腿口径一致。
   parts.push(`win:${modalEls ? 1 : 0}`);
+  // #5140: archive panel's "Recently deleted" section is a render input too.
+  // #5260: loading / error are render inputs as well (loading ⇄ error ⇄ rows).
+  parts.push(
+    `trash:${deletedSessionsLoaded ? 1 : 0}:${deletedSessionsLoading ? 1 : 0}:${deletedSessionsError ? 1 : 0}:${deletedTtlMs}:${deletedSessions
+      .map((s) => `${s.id}@${s.deletedAt || 0}:${s.name || ''}`)
+      .join(',')}`
+  );
   if (botEnabled()) {
     for (const s of getBotAndTempSessions()) {
       const st = sessionStatusSnapshot(s.id, {
@@ -1228,6 +1387,14 @@ function renderList() {
 let botCacheListenerBound = false;
 let archiveViewOpen = false;
 let archiveHeaderEl = null;
+// #5140: soft-deleted conversations listed at the bottom of the archive panel.
+// #5260: loaded / loading / error are distinct render states (no silent failure).
+let deletedSessions = [];
+let deletedTtlMs = 7 * 24 * 60 * 60 * 1000;
+let deletedSessionsLoaded = false;
+let deletedSessionsLoading = false;
+let deletedSessionsError = false;
+let deletedSessionsInFlight = null;
 
 function getArchiveHeaderHost() {
   const box = document.getElementById('fm-conversations');
@@ -1269,6 +1436,135 @@ function setArchiveViewOpen(open) {
   archiveViewOpen = next;
   syncArchiveViewHostClasses();
   if (typeof renderList === 'function') renderList();
+  if (next) void refreshDeletedSessions();
+}
+
+function trashRemainingLabel(deletedAt) {
+  const ts = Number(deletedAt) || 0;
+  const remaining = ts + deletedTtlMs - Date.now();
+  if (remaining <= 0) return t('messages.trashExpiring');
+  const dayMs = 24 * 60 * 60 * 1000;
+  if (remaining >= dayMs) return t('messages.trashRemainingDays', { n: Math.ceil(remaining / dayMs) });
+  return t('messages.trashRemainingHours', { n: Math.max(1, Math.ceil(remaining / 3600000)) });
+}
+
+async function refreshDeletedSessions() {
+  if (deletedSessionsInFlight) return deletedSessionsInFlight;
+  const scopeEpoch = getDeviceScopeEpoch();
+  deletedSessionsError = false;
+  deletedSessionsLoading = true;
+  if (archiveViewOpen) renderListIfChanged();
+  deletedSessionsInFlight = (async () => {
+    try {
+      const resp = await fetch('/api/sessions/deleted', {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: authHeaders(),
+      });
+      if (!isDeviceScopeCurrent(scopeEpoch)) return false;
+      if (!resp.ok) {
+        deletedSessionsLoaded = false;
+        deletedSessionsError = true;
+        return false;
+      }
+      const data = await resp.json();
+      if (!isDeviceScopeCurrent(scopeEpoch)) return false;
+      deletedSessions = Array.isArray(data.sessions) ? data.sessions.filter((s) => s && s.id) : [];
+      const nextTtl = Number(data.ttlMs);
+      if (Number.isFinite(nextTtl) && nextTtl > 0) deletedTtlMs = nextTtl;
+      deletedSessionsLoaded = true;
+      deletedSessionsError = false;
+      return true;
+    } catch (_) {
+      if (isDeviceScopeCurrent(scopeEpoch)) {
+        deletedSessionsLoaded = false;
+        deletedSessionsError = true;
+      }
+      return false;
+    } finally {
+      deletedSessionsLoading = false;
+      deletedSessionsInFlight = null;
+      if (archiveViewOpen) renderListIfChanged();
+    }
+  })();
+  return deletedSessionsInFlight;
+}
+
+/** #5260: the deleted category reuses the archive panel's existing loading /
+ *  error / empty visuals (`.fm-list-loading` / `.fm-list-error` / `.fm-empty`). */
+function buildDeletedSection() {
+  const section = el('div', 'fm-deleted-section');
+  section.dataset.deletedSection = '1';
+  section.appendChild(el('div', 'fm-deleted-header', t('messages.trashTitle')));
+  if (deletedSessionsLoading && !deletedSessionsLoaded) {
+    const load = el('div', 'fm-empty fm-list-loading fm-deleted-loading');
+    load.dataset.deletedLoading = '1';
+    const spin = el('div', 'fm-list-spinner');
+    spin.setAttribute('aria-hidden', 'true');
+    load.appendChild(spin);
+    load.appendChild(el('div', 'fm-list-loading-text', t('messages.loading')));
+    section.appendChild(load);
+    return section;
+  }
+  if (deletedSessionsError) {
+    const errBox = el('div', 'fm-list-error fm-deleted-error');
+    errBox.dataset.deletedError = '1';
+    errBox.appendChild(el('div', 'fm-list-error-text', t('messages.listLoadFailed')));
+    const retry = createUiButton({
+      variant: 'secondary',
+      label: t('messages.retry'),
+      className: 'fm-deleted-retry',
+      onClick: () => { void refreshDeletedSessions(); },
+    });
+    errBox.appendChild(retry);
+    section.appendChild(errBox);
+    return section;
+  }
+  if (deletedSessions.length === 0) {
+    if (deletedSessionsLoaded) {
+      section.appendChild(el('div', 'fm-empty fm-deleted-empty', t('messages.trashEmpty')));
+    }
+    return section;
+  }
+  for (const s of deletedSessions) section.appendChild(archiveSessionRow(s, 'deleted'));
+  return section;
+}
+
+/** #5260: shared restore settle path (archived + deleted categories).
+ *  Clears the local archive marker, merges the restored session (when the API
+ *  returns it), persists the snapshot, repaints the list and syncs the badge. */
+function settleSessionRestored(sessionId, restoredSession = null) {
+  if (!sessionId) return;
+  unarchiveBotSession(sessionId);
+  if (restoredSession && restoredSession.id && Array.isArray(state.sessions)) {
+    const exists = state.sessions.some((s) => s && s.id === restoredSession.id);
+    state.sessions = exists
+      ? state.sessions.map((s) => (s && s.id === restoredSession.id ? { ...s, ...restoredSession } : s))
+      : [restoredSession, ...state.sessions];
+  }
+  writeBotSessionsSnapshot(state.sessions);
+  renderList();
+  updateBadge();
+}
+
+async function restoreDeletedSession(sessionId) {
+  if (!sessionId) return false;
+  try {
+    const resp = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/restore`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: authHeaders(),
+    });
+    if (!resp.ok) return false;
+    const data = await resp.json().catch(() => ({}));
+    deletedSessions = deletedSessions.filter((s) => !(s && s.id === sessionId));
+    settleSessionRestored(sessionId, data && data.session);
+    try { sendWs({ type: 'listSessions' }); } catch (_) { /* socket not open */ }
+    void refreshSessionPreviews();
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 function getBotAndTempSessions() {
@@ -1328,7 +1624,13 @@ function getBotAndTempSessions() {
   const map = new Map();
   if (Array.isArray(state.sessions)) {
     for (const s of state.sessions) {
-      if (s && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && (s.lastMessageAt || s.lastPreview || getBotSessionUnreadCount(s.id) > 0)) {
+      // #5161: 预览缺席（后端没补出来/无 .ui.json）绝不能把会话整条藏掉——
+      // 会话在索引里健在就必须出列表行（摘要回落 botSessionFallbackSummary，
+      // 排序回落 updatedAt/createdAt；会话是否可见与预览有无脱钩）。
+      if (s && (s.sessionKind === 'bot' || s.sessionKind === 'temp')
+        && !s._pending
+        && !s.deletedAt
+        && !(s.sessionKind === 'temp' && s.boundTarget)) {
         map.set(s.id, s);
       }
     }
@@ -1455,17 +1757,28 @@ function botStatusPresentation(sid) {
   return { snap, stateCls, bubbleCls, label, title };
 }
 
-function botSessionRow(s, opts = {}) {
-  const archived = Boolean(opts && opts.archived);
-  const isPinned = sessionPinned(s);
-  const row = el('div', `fm-row fm-conv-row bot-conv-row${isPinned ? ' is-pinned' : ''}`);
+/**
+ * #5260: the single session-row skeleton shared by the main list and the
+ * archive panel's two categories (`category: 'conversation' | 'archived' | 'deleted'`).
+ * Only three things vary by category: the sub line (preview vs TTL countdown),
+ * whether the row can open the session, and the action callbacks handed to
+ * `enhanceConvRowSwipe` (mode is the matching three-state value).
+ */
+function sessionRow(s, opts = {}) {
+  const category = opts.category || (opts.archived ? 'archived' : 'conversation');
+  const archived = category === 'archived';
+  const isDeleted = category === 'deleted';
+  const isPinned = !isDeleted && sessionPinned(s);
+  const row = el('div', `fm-row fm-conv-row bot-conv-row${isDeleted ? ' fm-deleted-row' : ''}${isPinned ? ' is-pinned' : ''}`);
   row.setAttribute('role', 'option');
   row.setAttribute('tabindex', '0');
-  row.setAttribute('aria-selected', String(s.id === state.activeSessionId));
+  row.setAttribute('aria-selected', String(!isDeleted && s.id === state.activeSessionId));
   row.dataset.sessionId = s.id;
   row.dataset.sessionKind = s.sessionKind || 'temp';
-  row.dataset.focusKey = `sess:${s.id}`;
+  row.dataset.focusKey = isDeleted ? `deleted:${s.id}` : `sess:${s.id}`;
   row.dataset.archived = archived ? '1' : '0';
+  row.dataset.category = category;
+  if (isDeleted) row.dataset.deletedAt = String(s.deletedAt || 0);
   row.__session = s;
   if (isPinned) row.dataset.pinned = '1';
 
@@ -1477,8 +1790,14 @@ function botSessionRow(s, opts = {}) {
   const avatarCol = el('div', 'fm-conv-avatar-col bot-conv-avatar-col');
   const av = el('div', 'fm-avatar fm-avatar-40 bot-avatar-wrap');
   if (s.sessionKind === 'bot' || botMatch) {
-    av.appendChild(renderBotAvatarNode(botMatch, 40));
-    if (botMatch) {
+    const fallbackAvatar = renderBotAvatarNode(botMatch, 40);
+    av.appendChild(fallbackAvatar);
+    if (botMatch && !isDeleted) {
+      // 宠物形象（作者 2026-12-16）：头像面之一 =「消息列表头像」（本行 Bot 头像）。
+      attachPetAvatar(fallbackAvatar, botMatch, {
+        size: 40,
+        getStateKey: () => petStateKeyForSession(s.id),
+      });
       av.classList.add('bot-avatar-clickable');
       av.title = '查看 / 编辑 Bot 资料与 Soul';
       av.addEventListener('click', (e) => {
@@ -1513,11 +1832,16 @@ function botSessionRow(s, opts = {}) {
   const bottom = el('div', 'fm-conv-bottom bot-conv-bottom');
   const subRow = el('div', 'bot-conv-sub-row');
   const subEl = el('div', 'fm-conv-summary bot-conv-sub');
-  renderSummaryContent(subEl, visibleDraftForKey(draftKeyForSession(s.id)), botSessionFallbackSummary(s, botMatch));
+  if (isDeleted) {
+    // #5260: category-specific sub line = 7-day TTL countdown.
+    subEl.textContent = trashRemainingLabel(s.deletedAt);
+  } else {
+    renderSummaryContent(subEl, visibleDraftForKey(draftKeyForSession(s.id)), botSessionFallbackSummary(s, botMatch));
+  }
   subRow.appendChild(subEl);
-  syncBotStateWord(subRow, st);
+  if (!isDeleted) syncBotStateWord(subRow, st);
   bottom.appendChild(subRow);
-  const unread = getBotSessionUnreadCount(s.id);
+  const unread = isDeleted ? 0 : getBotSessionUnreadCount(s.id);
   if (unread > 0) {
     const b = el('span', 'fm-row-badge', unread > 99 ? '99+' : String(unread));
     b.setAttribute('aria-label', t('messages.ariaUnread', { n: unread }));
@@ -1525,19 +1849,24 @@ function botSessionRow(s, opts = {}) {
   }
   main.appendChild(bottom);
 
+  // #5260: deleted rows are not openable (click / Enter does not open the session;
+  // the row enhancer turns Enter/Space into the restore action panel instead).
   const open = () => openSessionInMainWindow(row.__session || s);
-  row.addEventListener('click', open);
-  row.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      open();
-    }
-  });
+  if (!isDeleted) {
+    row.addEventListener('click', open);
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        open();
+      }
+    });
+  }
   row.append(avatarCol, main);
   const titleText = (botMatch && botMatch.name) || s.name || '新对话';
   const sessKey = convItemKey('sess', s.id);
+  const locked = archived || isDeleted;
   enhanceConvRowSwipe(row, {
-    mode: archived ? 'archive' : 'conversation',
+    mode: isDeleted ? 'deleted' : (archived ? 'archive' : 'conversation'),
     unreadCount: unread,
     pinned: isPinned,
     deleteKind: (s.sessionKind === 'bot' || botMatch) ? 'bot' : 'temp',
@@ -1545,8 +1874,8 @@ function botSessionRow(s, opts = {}) {
     hideLabel: t('messages.archive'),
     restoreLabel: t('messages.restore'),
     title: titleText,
-    onTogglePin: archived ? null : () => toggleSessionPin(row.__session || s),
-    onPopout: archived ? null : () => {
+    onTogglePin: locked ? null : () => toggleSessionPin(row.__session || s),
+    onPopout: locked ? null : () => {
       const cur = row.__session || s;
       const curBots = getCachedBots();
       const curBot = curBots.find((b) => (cur.botId && b.id === cur.botId) || (b.sessionId || `bot-sess-${b.id}`) === cur.id);
@@ -1555,7 +1884,7 @@ function botSessionRow(s, opts = {}) {
         botId: curBot ? curBot.id : (cur.botId || ''),
       }));
     },
-    onToggleRead: archived ? null : () => {
+    onToggleRead: locked ? null : () => {
       const cur = row.__session || s;
       const curUnread = getBotSessionUnreadCount(cur.id);
       // 手动标未读/已读唯一写口（作者 2026-12-12 批 ②）：与侧栏右键同一存储口径
@@ -1565,7 +1894,7 @@ function botSessionRow(s, opts = {}) {
       renderList();
       updateBadge();
     },
-    onHide: () => {
+    onHide: isDeleted ? null : () => {
       const targetId = (row.__session || s).id;
       archiveBotSession(targetId);
       writeBotSessionsSnapshot(state.sessions);
@@ -1577,36 +1906,36 @@ function botSessionRow(s, opts = {}) {
         }
       });
     },
-    onRestore: () => {
-      const targetId = (row.__session || s).id;
-      unarchiveBotSession(targetId);
-      writeBotSessionsSnapshot(state.sessions);
-      renderList();
-      void persistBotSessionArchive(targetId, false).then((res) => {
-        if (res) {
-          writeBotSessionsSnapshot(state.sessions);
-          renderListIfChanged();
-        }
-      });
-    },
-    onDelete: async () => {
+    onRestore: isDeleted
+      ? () => { void restoreDeletedSession(s.id); }
+      : () => {
+          const targetId = (row.__session || s).id;
+          settleSessionRestored(targetId);
+          void persistBotSessionArchive(targetId, false).then((res) => {
+            if (res) {
+              settleSessionRestored(targetId, res.session || null);
+              renderListIfChanged();
+            }
+          });
+        },
+    onDelete: isDeleted ? null : async () => {
       const cur = row.__session || s;
-      const curBots = getCachedBots();
-      const curBot = curBots.find((b) => (cur.botId && b.id === cur.botId) || (b.sessionId || `bot-sess-${b.id}`) === cur.id);
-      if (cur.sessionKind === 'bot' || curBot) {
-        await clearBotSessionHistory(cur);
-      } else {
-        await deleteTempSession(cur.id);
-      }
+      await deleteConversationSession(cur.id);
       clearManualUnread(sessKey);
       unarchiveBotSession(cur.id);
       clearDraft(draftKeyForSession(cur.id));
       writeBotSessionsSnapshot(state.sessions);
       renderList();
       updateBadge();
+      void refreshDeletedSessions();
     },
   });
   return row;
+}
+
+/** #5260: archive-panel row wrapper — category is the only parameter. */
+function archiveSessionRow(s, category = 'archived') {
+  return sessionRow(s, { category });
 }
 
 /**
@@ -1750,7 +2079,11 @@ function convAvatarSignature(conv) {
   }
   const f = conv.friend || {};
   const url = typeof f.avatarUrl === 'string' ? f.avatarUrl.trim() : '';
-  return `direct:${f.userId || ''}:${url}:${avatarFallbackText(f)}`;
+  // 本地缓存到位（`blob:`）与「还在回源」是**两个不同的渲染结果** ⇒ 必须进签名，
+  // 否则磁盘层 hydrate 完成后的重渲会被签名闸跳过，头像永远停在远端直拉那一版
+  // （本地优先批 2026-12-14：有缓存即秒显的机械前提）。
+  const local = avatarIsLocal(f) ? '1' : '0';
+  return `direct:${f.userId || ''}:${url}:${avatarFallbackText(f)}:${local}`;
 }
 
 function renderConvAvatarInto(avatarCol, conv) {
@@ -1812,6 +2145,50 @@ function updateConvRowInPlace(row, conv) {
   }
 }
 
+// ── 会话列表同步状态（会话列表本地优先批 2026-12-14）────────────────────────
+/** 「上次同步」多久算旧：本地快照仍在、最近一次对上游也成功，但已超过这个窗口
+ *  没同步上 ⇒ 如实说一句「上次同步：X」，不假装最新。 */
+const SYNC_STALE_MS = 30 * 60 * 1000;
+
+/** 同步状态的**单点**判据（渲染与内容签名共用；禁第二处各读一次 `convSync`）。
+ *  'error' 取数失败 / 'offline' 本机快照 + 最近一次对上游失败 / 'stale' 本地快照
+ *  过期 / 'local' 本地快照且刚同步过 / 'live' 本次直取上游 / 'unknown' 服务端没给状态。 */
+function syncState() {
+  if (convListError) return 'error';
+  if (!convSync) return 'unknown';
+  if (convSync.upstreamOk === false) return 'offline';
+  if (convSync.source === 'local') {
+    if (convSync.lastSyncedAt && Date.now() - convSync.lastSyncedAt > SYNC_STALE_MS) return 'stale';
+    return 'local';
+  }
+  return 'live';
+}
+
+/** 需要挂提示条的状态（其余状态不占版面：没有坏消息就不加一行小字）。 */
+function syncNoteKind() {
+  const s = syncState();
+  return s === 'offline' || s === 'stale' ? s : '';
+}
+
+/** 列表上方那条同步提示（调用方已判 `syncNoteKind()` 非空）。 */
+function syncNoteNode(kind) {
+  const note = el('div', 'fm-sync-note');
+  note.dataset.syncState = kind;
+  const text = kind === 'offline'
+    ? t('messages.syncOffline')
+    : t('messages.syncStale', { when: fmtTime(convSync ? convSync.lastSyncedAt : 0) });
+  note.appendChild(el('span', 'fm-sync-note-text', text));
+  // 按钮标准单源 = UI Kit 次级按钮（ui-kit-spec §1.2/§2；flat-button-spec §5）
+  const retry = createUiButton({
+    variant: 'secondary',
+    label: t('messages.retry'),
+    className: 'fm-sync-retry',
+    onClick: () => { void refreshConversations({ friends: 'force' }); },
+  });
+  note.appendChild(retry);
+  return note;
+}
+
 function reconcileListChildren(box, desiredNodes) {
   const keep = new Set(desiredNodes);
   for (const child of [...box.children]) {
@@ -1836,6 +2213,9 @@ function renderListInner() {
   updateBadge();
   const sig = rosterSignature(conversations);
   const botTempSessions = getBotAndTempSessions();
+  // 同步状态是**机器可读的渲染事实**（QA 断言面 + 排障读数）：与行同拍落位，
+  // 不靠「有没有行」反推。
+  box.dataset.syncState = syncState();
 
   if (!loggedIn()) {
     setHtmlTree(box, '');
@@ -1869,6 +2249,22 @@ function renderListInner() {
     renderedListSig = sig;
     return;
   }
+  // #5156：冷启动 / 设备切换当口 ⇒ 明确加载态（不再是空白或误报「暂无会话」）。
+  if ((initialListSyncPending || deviceSwitchListPending) && !conversations.length && !botTempSessions.length) {
+    setHtmlTree(box, '');
+    const load = el('div', 'fm-empty fm-list-loading');
+    load.dataset.listLoading = '1';
+    const spin = el('div', 'fm-list-spinner');
+    spin.setAttribute('aria-hidden', 'true');
+    load.appendChild(spin);
+    load.appendChild(el('div', 'fm-list-loading-text', t('messages.loading')));
+    const retry = el('button', 'glass-control fm-list-retry', t('messages.retry'));
+    retry.addEventListener('click', () => { void refreshConversations({ friends: 'force' }); });
+    load.appendChild(retry);
+    box.appendChild(load);
+    renderedListSig = sig;
+    return;
+  }
   const existingByKey = new Map();
   for (const child of [...box.children]) {
     if (child instanceof HTMLElement && child.dataset.focusKey) {
@@ -1880,11 +2276,10 @@ function renderListInner() {
       .filter((s) => s && isBotSessionArchived(s.id, s))
       .map((s, idx) => ({ kind: 'botTemp', pinned: sessionPinned(s) ? 1 : 0, ts: sessionSortTimestamp(s), idx, item: s }))
       .sort((a, b) => (b.pinned - a.pinned) || (b.ts - a.ts) || (a.idx - b.idx));
+    const desiredNodes = [];
     if (archivedBotTemp.length === 0) {
-      setHtmlTree(box, '');
-      box.appendChild(el('div', 'fm-empty fm-archive-empty', t('messages.archivedEmpty')));
+      desiredNodes.push(el('div', 'fm-empty fm-archive-empty', t('messages.archivedEmpty')));
     } else {
-      const desiredNodes = [];
       for (const entry of archivedBotTemp) {
         const key = `sess:${entry.item.id}`;
         const existing = existingByKey.get(key);
@@ -1892,11 +2287,13 @@ function renderListInner() {
           updateBotSessionRowInPlace(existing, entry.item);
           desiredNodes.push(existing);
         } else {
-          desiredNodes.push(botSessionRow(entry.item, { archived: true }));
+          desiredNodes.push(archiveSessionRow(entry.item, 'archived'));
         }
       }
-      reconcileListChildren(box, desiredNodes);
     }
+    // #5140: "Recently deleted" section sits at the very bottom of the archive panel.
+    desiredNodes.push(buildDeletedSection());
+    reconcileListChildren(box, desiredNodes);
     createIconsIn(box);
     if (prevScrollTop > 0) box.scrollTop = Math.min(prevScrollTop, Math.max(0, box.scrollHeight - box.clientHeight));
     renderedListSig = sig;
@@ -1925,6 +2322,11 @@ function renderListInner() {
     isSessionPinned: sessionPinned,
   });
   const desiredNodes = [];
+  // 同步提示条（离线 / 过期）：**只加一行如实说明 + 重试**，既有行一个不动
+  // （keep-last-known 口径）。状态回到 'local'/'live' ⇒ 本条不再进 desiredNodes，
+  // 由下面的位置重建自然摘掉（不残留）。
+  const noteKind = syncNoteKind();
+  if (noteKind) desiredNodes.push(syncNoteNode(noteKind));
   for (const entry of mixed) {
     if (entry.kind === 'conv') {
       const key = `conv:${entry.item.conversationId}`;
@@ -1942,7 +2344,7 @@ function renderListInner() {
         updateBotSessionRowInPlace(existing, entry.item);
         desiredNodes.push(existing);
       } else {
-        desiredNodes.push(botSessionRow(entry.item));
+        desiredNodes.push(sessionRow(entry.item));
       }
     }
   }
@@ -2023,6 +2425,9 @@ function convRow(conv) {
     b.setAttribute('aria-label', t('messages.ariaUnread', { n: unread }));
     bottom.appendChild(b);
   }
+  // 作者令 2026-12-14 14:08：列表行不再显示「@Bot ×N」小标签（chip 整个移除）。
+  // 数据面不动：wire 加性键 `botMentionCount` 仍随 GET /api/groups 归一（friendsApi
+  // normalizeGroupRow 单点），服务端契约照收，下一批重设计可直接复用。
   meta.appendChild(bottom);
   row.appendChild(meta);
 
@@ -2052,13 +2457,15 @@ function convRow(conv) {
         const cur = row.__conv || conv;
         const curUnread = effectiveConvUnread(cur);
         if (curUnread > 0) {
+          const hadManual = isManualUnread(convKey);
           clearManualUnread(convKey);
           cur.unreadCount = 0;
           if (cur.lastMessage && cur.lastMessage.id) {
             api.markConversationRead(cur.conversationId, cur.lastMessage.id).catch(() => {});
-          } else {
-            api.setConversationManualUnread(cur.conversationId, false).catch(() => {});
           }
+          // #4702：「标为已读」必须自己撤服务端手动位，不依赖上面那次 POST /read 成功
+          // （离线/上游失败时它静默失败，位留着 ⇒ 刷新即复活僵尸绿标）。
+          clearServerManualUnread(cur.conversationId, hadManual);
         } else {
           setManualUnread(convKey, true);
           api.setConversationManualUnread(cur.conversationId, true).catch(() => {});
@@ -2074,15 +2481,17 @@ function convRow(conv) {
         const cur = row.__conv || conv;
         const lastTs = toEpochMs(cur.lastMessage?.createdAt) || 0;
         setClearedBeforeTs(convKey, Math.max(Date.now(), lastTs));
+        const hadManual = isManualUnread(convKey);
         clearManualUnread(convKey);
         unhideConv(convKey);
         clearDraft(convDraftKey(cur));
         cur.unreadCount = 0;
         if (cur.lastMessage && cur.lastMessage.id) {
           api.markConversationRead(cur.conversationId, cur.lastMessage.id).catch(() => {});
-        } else {
-          api.setConversationManualUnread(cur.conversationId, false).catch(() => {});
         }
+        // #4702：删会话 = 已读语义的终点，手动位**无论有无末条消息**都要撤（修前只在
+        // `else` 里发 ⇒ 有 lastMessage 的会话服务端条目永不清、刷新即复活）。
+        clearServerManualUnread(cur.conversationId, hadManual);
         if (isDevice) {
           const did = (conv.device && conv.device.deviceId) || String(conv.conversationId).replace(/^dev:/, '');
           clearDeviceLocalHistory(did);
@@ -2098,6 +2507,7 @@ function convRow(conv) {
         if (openConvId === conv.conversationId) {
           closeChat({ focusRow: false });
         }
+        clearReadingPosition(convKeyOf(cur));
         renderList();
         updateBadge();
       },
@@ -2205,7 +2615,10 @@ function rerenderConvRow(conversationId) {
  *  关窗实现；桌面零变化 —— 桌面 caller 仍走内部引用）。 */
 export function closeChat(opts) {
   // The draft and the reading position of the conversation being left are kept for its next opening.
-  rememberConvUi();
+  if (modalEls && modalEls.conv) {
+    flushReadingPositionNow();
+    setDraft(convDraftKey(modalEls.conv), modalEls.input.value);
+  }
   // Every close path (ESC, backdrop, ×, post-send) funnels through here —
   // detach the document listener centrally so open/close cycles stay
   // symmetric (D4, mem-diag 20260907). removeEventListener is idempotent.
@@ -2232,6 +2645,7 @@ export function closeChat(opts) {
   if (modalEls) {
     // 进场落底武装窗同拍拆：容器即将脱离文档，窗口期内不许再有写入（幂等拆除）。
     cancelSettleBottom(modalEls.flow);
+    cancelReadingRestore();
     modalEls.overlay.remove();
     modalEls = null;
   }
@@ -2261,27 +2675,204 @@ export function closeChat(opts) {
   triggeringConvId = null;
 }
 
-/** Draft and reading position per conversation id, so that leaving a conversation for another one, or for the Agent,
- *  and coming back finds it as it was. Entries are independent: nothing is shared between conversations. */
-const convUi = new Map();
-
-/** What a conversation is called in everything kept per conversation: its id, or the friend's id while the
+/** What a conversation is called when matching the shown window: its id, or the friend's id while the
  *  conversation does not exist yet (the first send creates it), so that two such conversations never share a key. */
 function convKeyOf(conv) {
   if (conv && conv.conversationId) return String(conv.conversationId);
   return '__pending__' + (conv && conv.friend && conv.friend.userId);
 }
 
-/** Remember the draft (both desktop and mobile) and the reading position (desktop only) of the shown conversation. */
-function rememberConvUi() {
-  if (!modalEls || !modalEls.conv) return;
-  setDraft(convDraftKey(modalEls.conv), modalEls.input.value);
-  if (!modalEls.inMain) return;
+// ── 进入会话回到上次查看位置（作者 2026-12-17 22:10）────────────────────────
+// 单一实现：记录（滚动节流 + 离开/换窗 flush）与恢复（锚点落位 + 更早页拉取 +
+// 失效回落底部）都在本块；会话类型（好友 / 群 / 设备）共用同一份逻辑。
+
+/** 当前流里消息 id 对应的行节点（只认直接子节点，与 keyedDiff 的身份面同源）。 */
+function messageNodeById(flow, messageId) {
+  for (const n of flow.children) {
+    const el = /** @type {HTMLElement} */ (n);
+    if (el.dataset && el.dataset.messageId === messageId) return el;
+  }
+  return null;
+}
+
+/** 视口顶边所在的那条消息：按文档序第一个「底边越过 scrollTop」的消息行。 */
+function firstVisibleMessageNode(flow) {
+  const flowRect = flow.getBoundingClientRect();
+  if (flowRect.height <= 0) return null;
+  const scrollTop = flow.scrollTop;
+  for (const n of flow.children) {
+    const el = /** @type {HTMLElement} */ (n);
+    if (!el.dataset || !el.dataset.messageId) continue;
+    const r = el.getBoundingClientRect();
+    if (r.height <= 0) continue;
+    const topInContent = r.top - flowRect.top + scrollTop;
+    if (topInContent + r.height > scrollTop + 0.5) return el;
+  }
+  return null;
+}
+
+/** 记录当前视口顶边锚点（在底部 / 空流不记）。 */
+function captureReadingPosition(conv, flow) {
+  if (!conv || !flow) return;
+  const key = convKeyOf(conv);
+  if (!key) return;
+  const gap = flow.scrollHeight - flow.scrollTop - flow.clientHeight;
+  if (gap <= 2) {
+    // 真底部（或内容不足一屏）：不保留锚点 ⇒ 下次进入落最底部（既有行为）。
+    clearReadingPosition(key);
+    return;
+  }
+  const anchor = firstVisibleMessageNode(flow);
+  if (!anchor || !anchor.dataset.messageId) return;
+  const flowRect = flow.getBoundingClientRect();
+  const nodeRect = anchor.getBoundingClientRect();
+  if (flowRect.height <= 0 || nodeRect.height <= 0) return;
+  const offset = Math.round((nodeRect.top - flowRect.top) * 100) / 100;
+  saveReadingPosition(key, { messageId: String(anchor.dataset.messageId), offset });
+}
+
+/** 离开会话 / 换窗前同步落盘（在飞节流定时器一并取消）。 */
+function flushReadingPositionNow() {
+  if (fmReadingSaveTimer) {
+    clearTimeout(fmReadingSaveTimer);
+    fmReadingSaveTimer = 0;
+  }
+  if (!modalEls || !modalEls.conv || !modalEls.flow) return;
+  // 恢复窗口还没落定：不拿中间态覆盖已存锚点。
+  if (readingRestore && !readingRestore.done && readingRestore.key === convKeyOf(modalEls.conv)) return;
+  captureReadingPosition(modalEls.conv, modalEls.flow);
+}
+
+/** 滚动中节流保存（轨迹末尾由离开/换窗的同步 flush 收口）。 */
+function scheduleReadingPositionSave() {
+  if (fmReadingSaveTimer) return;
+  fmReadingSaveTimer = setTimeout(() => {
+    fmReadingSaveTimer = 0;
+    if (!modalEls || !modalEls.conv || !modalEls.flow) return;
+    if (readingRestore && !readingRestore.done && readingRestore.key === convKeyOf(modalEls.conv)) return;
+    captureReadingPosition(modalEls.conv, modalEls.flow);
+  }, 120);
+}
+
+/** 拆掉当前恢复窗口（不删已存记录；显式跳转/换窗/关窗用）。 */
+function cancelReadingRestore() {
+  const rs = readingRestore;
+  if (!rs) return;
+  readingRestore = null;
+  rs.done = true;
+  const off = rs.cancel;
+  rs.cancel = null;
+  if (off) off();
+}
+
+/** 开窗起始：读取该会话保存的锚点，武装一个待恢复状态（无记录 ⇒ null = 落底）。 */
+function beginReadingRestore(conv) {
+  cancelReadingRestore();
+  const key = conv && convKeyOf(conv);
+  const saved = key ? getReadingPosition(key) : null;
+  if (!saved) return;
+  readingRestore = {
+    key,
+    convId: String((conv && conv.conversationId) || key),
+    messageId: saved.messageId,
+    offset: saved.offset,
+    done: false,
+    cancel: null,
+  };
+}
+
+/** 恢复窗口是否仍属当前显示的会话。 */
+function readingRestoreStillCurrent(rs) {
+  if (!rs || rs.done || !modalEls || readingRestore !== rs) return false;
+  const conv = currentConv();
+  return !!conv && convKeyOf(conv) === rs.key;
+}
+
+/** 锚点行已在 DOM ⇒ 启动/续用锚点落位窗；返回是否已接管视口。 */
+function applyPendingReadingRestore(flow, rs) {
+  if (!rs || rs.done || !flow) return false;
+  const anchor = messageNodeById(flow, rs.messageId);
+  if (!anchor) return false;
+  if (rs.cancel) return true;
+  cancelSettleBottom(flow);
+  const off = settleAnchor(flow, () => messageNodeById(flow, rs.messageId), rs.offset, {
+    onDone: () => {
+      if (readingRestore === rs) {
+        rs.done = true;
+        rs.cancel = null;
+      }
+    },
+  });
+  rs.cancel = off;
+  return true;
+}
+
+/** 锚点不可达（已撤回 / 删除 / 拉不到）：清失效记录并落最底部。 */
+function finishReadingRestoreFallback(flow, rs) {
+  if (readingRestore === rs) readingRestore = null;
+  rs.done = true;
+  const off = rs.cancel;
+  rs.cancel = null;
+  if (off) off();
+  clearReadingPosition(rs.key);
+  if (!modalEls || modalEls.flow !== flow) return;
+  cancelSettleBottom(flow);
+  flow.scrollTop = flow.scrollHeight;
+  settleBottom(flow);
+  fmSyncFollowPill();
+}
+
+/** 开窗后的恢复收口：锚点在已加载窗口 ⇒ 直接落位；不在 ⇒ 沿既有分页链拉更早页；
+ *  仍找不到 / 拉不到 ⇒ 回落底部。以 rs 身份守卫，换窗/关窗/显式跳转自动止损。 */
+async function resolveReadingRestore(conv) {
+  const rs = readingRestore;
+  if (!rs || rs.done || !modalEls) return;
+  if (!conv || convKeyOf(conv) !== rs.key) return;
   const flow = modalEls.flow;
-  const id = convKeyOf(modalEls.conv);
-  const entry = { draft: modalEls.input.value, scrollTop: flow.scrollTop, atBottom: isAtBottom(flow) };
-  if (!entry.draft && entry.atBottom) convUi.delete(id);
-  else convUi.set(id, entry);
+  if (applyPendingReadingRestore(flow, rs)) return;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  if (conv.kind === 'device') {
+    // 设备 legacy 腿的历史由 dropbox-history 回包异步灌入；等它落地再判失效。
+    for (let i = 0; i < 50; i++) {
+      if (!readingRestoreStillCurrent(rs)) return;
+      if (applyPendingReadingRestore(flow, rs)) return;
+      const pending = !conv.sourceServer && conv.device && deviceHistoryPending(conv.device.deviceId);
+      if (!pending) break;
+      await wait(100);
+    }
+    if (!readingRestoreStillCurrent(rs)) return;
+    if (applyPendingReadingRestore(flow, rs)) return;
+    finishReadingRestoreFallback(flow, rs);
+    return;
+  }
+
+  // 好友 / 群：锚点可能落在本地窗口裁掉的更早一页（localStore 每会话封顶 200 条）
+  // ⇒ 复用既有 loadOlderMessages / probeOlderHistory 分页链，最多 25 轮防呆。
+  let rounds = 0;
+  while (readingRestoreStillCurrent(rs)) {
+    if (applyPendingReadingRestore(flow, rs)) return;
+    if (chatMsgs.some((m) => String(m.id) === rs.messageId)) break;
+    if (rounds >= 25) break;
+    if (loadingHistory) {
+      await wait(50);
+      continue;
+    }
+    if (!hasMoreHistory) {
+      if (oldestLoadedId > 1) {
+        await probeOlderHistory(rs.convId, oldestLoadedId);
+        if (!readingRestoreStillCurrent(rs)) return;
+        if (!hasMoreHistory) break;
+      } else {
+        break;
+      }
+    }
+    rounds += 1;
+    await loadOlderMessages();
+  }
+  if (!readingRestoreStillCurrent(rs)) return;
+  if (applyPendingReadingRestore(flow, rs)) return;
+  finishReadingRestoreFallback(flow, rs);
 }
 
 /** Give a text that was not sent back to the conversation it was typed in: into the input of the window that shows that
@@ -2293,20 +2884,7 @@ function restoreUnsentText(win, conv, text) {
   if (modalEls && modalEls.conv && (modalEls === win || convKeyOf(modalEls.conv) === id)) {
     setComposerText(modalEls.input, text);
     syncComposerSend();
-    return;
   }
-  if (!win || !win.inMain) return;
-  convUi.set(id, { scrollTop: 0, atBottom: true, ...convUi.get(id), draft: text });
-}
-
-/** First render of a reopened conversation: put the reading position back instead of pinning to the bottom. */
-function restorePendingScroll() {
-  const pending = modalEls && modalEls.restore;
-  if (!modalEls || !pending) return;
-  modalEls.restore = null;
-  cancelSettleBottom(modalEls.flow);
-  modalEls.flow.scrollTop = pending.scrollTop;
-  fmSyncFollowPill();
 }
 
 /** Root that holds the header parts (avatar, name, sub line, trust slot): the window itself, except in the main
@@ -2403,18 +2981,40 @@ function isStillFriend(conv) {
   return !!(conv && conv.friend && friendsCache.some(f => f.userId === conv.friend.userId));
 }
 
-/** 已读上报 + 角标/列表同步（开窗路径与增量补齐路径共用，零第二实现）。 */
+/**
+ * 撤回**服务端**手动未读位（`PUT /api/conversations/manual-unread {unread:false}`）。
+ *
+ * 🔴 为什么与 `api.markConversationRead`（`POST /conversations/{id}/read`）**并存**
+ * 而不是靠它顺带清（#4702 僵尸位根治）：手动未读位是 `<dataRoot>/conv-manual-unread.json`
+ * 里的**独立条目**，网关只在 `POST /read` **真正成功**时才撤它
+ * （`SocialRoutes.scala#ConversationReadSemantics`）。离线 / relay 断 / 上游 5xx 时
+ * 那次 POST 静默失败（调用点一律 `.catch(() => {})`）⇒ 服务端条目留着，下一次刷新
+ * `syncManualUnreadConversations()` 全量覆盖又把绿标 `1` 复活，且永久不消（#4691 现场）。
+ * 故「已读」这一条语义在前端也要**两腿都发**，不让手动位的存亡依赖另一条腿的成败。
+ *
+ * @param {string} conversationId
+ * @param {boolean} hadManual 调用前本地是否**确有此位**（无 ⇒ 不发：幂等调用不刷屏对端）
+ */
+function clearServerManualUnread(conversationId, hadManual) {
+  if (!hadManual || !conversationId) return;
+  api.setConversationManualUnread(conversationId, false).catch(() => {});
+}
+
+/** 已读上报 + 角标/列表同步（开窗路径与增量补齐路径共用，零第二实现）。
+ *
+ *  🔴 两条腿都必须发（#4702）：真实未读走 `POST /read`，手动位走
+ *  {@link clearServerManualUnread} —— 后者**不再**挂在「没有 lastMessage」的分支上。
+ *  修前它写在 `else`（无末条消息）里，而手动标未读的会话**必然**有 `lastMessage`
+ *  ⇒ 那条分支实际不可达 ⇒ 服务端条目永不清除。 */
 function markConvRead(conv) {
   if (!conv) return;
-  const hadManual = !!(conv.conversationId && isManualUnread(convItemKey('conv', conv.conversationId)));
-  if (conv.conversationId) clearManualUnread(convItemKey('conv', conv.conversationId));
+  const convKey = conv.conversationId ? convItemKey('conv', conv.conversationId) : '';
+  const hadManual = !!(convKey && isManualUnread(convKey));
+  if (convKey) clearManualUnread(convKey);
   const last = chatMsgs[chatMsgs.length - 1] || conv.lastMessage;
   conv.unreadCount = 0;
-  if (last && last.id) {
-    api.markConversationRead(conv.conversationId, last.id).catch(() => {});
-  } else if (hadManual && conv.conversationId) {
-    api.setConversationManualUnread(conv.conversationId, false).catch(() => {});
-  }
+  if (last && last.id) api.markConversationRead(conv.conversationId, last.id).catch(() => {});
+  clearServerManualUnread(conv.conversationId, hadManual);
   updateBadge();
   renderList();
 }
@@ -2543,9 +3143,10 @@ export async function openConversation(conversationId, rowEl) {
   const wasManualUnread = isManualUnread(convKey);
   unhideConv(convKey);
   clearManualUnread(convKey);
-  if (wasManualUnread && !(conv.lastMessage && conv.lastMessage.id)) {
-    api.setConversationManualUnread(conversationId, false).catch(() => {});
-  }
+  // 🔴 服务端手动位**无条件**撤回（#4702）：修前挂在 `!(conv.lastMessage && conv.lastMessage.id)`
+  // 上，而手动标未读的会话必然有末条消息 ⇒ 该 `if` 恒假 ⇒ `conv-manual-unread.json`
+  // 永不清除，刷新后 `syncManualUnreadConversations()` 原样复活绿标（僵尸位）。
+  clearServerManualUnread(conversationId, wasManualUnread);
   // Already shown in the main area: nothing to rebuild, the live window keeps its draft and position.
   if (modalEls && modalEls.inMain && openConvId === conversationId) {
     // 早退同步服务端（作者 2026-12-12 批 ②-c）：本分支只清了本地手动未读，服务端
@@ -2562,7 +3163,13 @@ export async function openConversation(conversationId, rowEl) {
   openConvId = conversationId;
   renderChatModal(conv);
   // 群窗：惰性装载成员名册（发送者名回填；失败 = 降级无名字，消息不受影响）。
-  if (conv.kind === 'group') hydrateGroupSenderNames(conv);
+  if (conv.kind === 'group') {
+    hydrateGroupSenderNames(conv);
+    // 批3（群聊 Bot）：开窗即预热群 Bot 名册缓存（60s TTL，friendGroups 单点）——
+    // composer 群发 `mentions` 的**同步读**腿与群设置 Bot 区共用同一份（发送路径
+    // 禁 await 取数）；404 降级态同样进缓存（GBP-SCN-025，静默）。
+    void fetchGroupBotRoster(conv.conversationId);
+  }
 
   // ⑨ 热路径（有缓存）：同步读本地层首屏（零往返、零 await），随后一次极小增量核对
   // （`after=<水位>&limit=SYNC_PAGE`）—— 无新消息 = 空响应，**不是**尾窗重取。
@@ -2584,6 +3191,7 @@ export async function openConversation(conversationId, rowEl) {
     // unreadjump 批：热路径的跨会话定位在增量补齐之后收口（见 fmResolvePendingJump）。
     fmResolvePendingJump(conv);
     persistConversation(conv);
+    void resolveReadingRestore(conv);
     return;
   }
 
@@ -2603,6 +3211,7 @@ export async function openConversation(conversationId, rowEl) {
       await syncConversation(conversationId, { pages: MAX_SYNC_PAGES, trigger: 'open_b_engine' });
       fmResolvePendingJump(conv);
       persistConversation(conv);
+      void resolveReadingRestore(conv);
       return;
     }
   }
@@ -2635,12 +3244,15 @@ export async function openConversation(conversationId, rowEl) {
   void refreshConvReceipts(conv); // R5 两格：回执面（E1）随开窗取一次（真相源）
   markConvRead(conv);
   if (modalEls) modalEls.input.focus({ preventScroll: true });
-  if (coldHasMore === true) {
-    insertLoadMoreRowAnchored();
+  if (coldHasMore === false && chatMsgs.length) {
+    // 尾窗已含全部历史（无更早页）⇒ 真到最早：显示共享组件到顶提示（#5519 批 1b）。
+    olderHistoryEnd = true;
+    syncOlderHistoryStatus();
   } else if (coldHasMore === null && chatMsgs.length && oldestLoadedId > 1) {
     probeOlderHistory(conversationId, oldestLoadedId);
   }
   persistConversation(conv);
+  void resolveReadingRestore(conv);
 }
 
 /** 窗头/弹窗标题单点（群 = 群名；单聊 = 既有 personLabel 链，备注 > 显示名）。 */
@@ -2722,6 +3334,9 @@ function applyGroupRoster(conv, cells) {
   // 就地回填：名册晚于首帧到达时，补齐已渲染气泡的发送者名（幂等；与备注变更重打
   // 共用 `paintGroupSenderNames` 这一条遍历，禁第二份实现）。
   paintGroupSenderNames(conv);
+  // 批 3 验收修：名册晚于首帧到达时，已渲染问题卡的答者 chip 同一因果链就地重组
+  // （chip 名与 `.fm-msg-sender` 同源 groupMemberNames ⇒ 同一次拉取的产物，零新增请求）。
+  recomposeRenderedGroupAskCards(conv);
 }
 
 /** 群名册内容签名（卡 §4② 兜底判据的群面口径：成员 id 集合的有序拼接）。
@@ -2775,7 +3390,11 @@ function renderChatModal(conv) {
   // 两处调用点），清零之后这个数字就只存在于本游标里了。
   fmUnreadBase = Math.max(0, Math.floor(Number(conv && conv.unreadCount) || 0));
   // Replacing the conversation that is shown: it keeps its draft and reading position.
-  rememberConvUi();
+  if (modalEls && modalEls.conv) {
+    flushReadingPositionNow();
+    cancelReadingRestore();
+    setDraft(convDraftKey(modalEls.conv), modalEls.input.value);
+  }
   // 社交同标准批：换窗重建 composer ⇒ 旧窗预发送队列就地作废（缩略 objectURL 回收，
   // 禁跨窗残留；文本草稿的保留腿不受影响 —— 队列本就不进草稿）。
   if (modalEls && modalEls.composer) modalEls.composer.clearPendingFiles();
@@ -2882,51 +3501,37 @@ function renderChatModal(conv) {
     title.appendChild(el('span', 'fm-modal-id', conv.friend?.neblinkId || ''));
   }
   header.appendChild(title);
-  // 群设置入口（仅群窗）：成员/邀请/改名/退群/解散抽屉（friendGroups.js 唯一属主）。
-  // H（决策卡 C/D/G/H）：入口**在会话窗头群名处** —— 窗头群名/标题区整块可点
-  // （微信原样），原 `.fm-gs-open` 图标钮**保留**为同族第二入口（既有断言面
-  // `.fm-gs-open` 不破；两入口共用同一个 mountDrawer，禁第二套抽屉实现）。
-  // 会话页头同构批（件二+件三）：`mountDrawer` / `groupSettingsMounted` 升到
-  // 群分支**外**——手机层右上三点菜单的「群设置」项与窗头 `.fm-gs-open`、
-  // 群名热区**共用同一个 mountDrawer**（禁第二套抽屉实现、禁第二份开合态）。
-  let groupSettingsMounted = false;
-  /** @type {null | (() => void)} 群设置抽屉的唯一开合腿（群窗才赋值）。 */
-  let mountDrawer = null;
+  // 群聊配置面板入口（仅群窗；friendGroups.openGroupSettings 唯一属主，#4810 阶段 2）：
+  // 面板 = Bot 资料卡同壳（主页 / 移出模式 / 群 Bot / 成员），取代旧下拉抽屉与旧浮层。
+  // 入口位置不变：① 窗头 `.fm-gs-open` 图标钮；② 窗头群名热区（点击 / Enter|Space）；
+  // ③ 手机层右上三点菜单「群设置」——三处共用同一个 `openSettingsPanel`。
+  /** @type {null | (() => void)} 群聊配置面板的唯一开合腿（群窗才赋值）。 */
+  let openSettingsPanel = null;
   if (conv.kind === 'group') {
     const settingsBtn = el('button', 'fm-gs-open');
     settingsBtn.type = 'button';
     setHtmlTree(settingsBtn, '<i data-lucide="users"></i>');
     settingsBtn.title = t('messages.groupSettings');
     settingsBtn.setAttribute('aria-label', t('messages.groupSettings'));
-    mountDrawer = () => {
+    openSettingsPanel = () => {
       if (!modalEls) return;
-      modalRoot()?.querySelector('.fm-group-settings')?.remove();
-      const drawer = buildGroupSettings(conv, {
-        toast: (s) => modalToast(s),
+      openGroupSettings(conv, {
+        // 手机层：群设置是全屏 `.mobile-subpage`（z-index 9000），窗内 `.fm-modal-toast`
+        // 被其压在下面 ⇒ 手机走全站唯一瞬时提示 `window.__showToast`（z-index 10000）；
+        // 桌面保持窗内 toast 原位。
+        toast: (s) => (document.body.classList.contains('mobile-layer') ? window.__showToast?.(s, 'info') : modalToast(s)),
         close: () => closeChat(),
         onChanged: () => {
-          // 成员/标题就地变化：列表/窗头重打 + 抽屉重建（成员数/踢人态刷新）。
+          // 成员/标题/成员数就地变化：列表 + 窗头重打（面板自己就地刷新，不重建）。
           renderList();
           updateModalTitle(conv);
           refreshGroupHeaderAvatar();
-          if (modalEls && groupSettingsMounted) mountDrawer();
         },
       });
-      // In the main area the header lives in #header, so the drawer opens at the top of the window instead.
-      if (inMain) modal.insertBefore(drawer, modal.firstChild);
-      else header.insertAdjacentElement('afterend', drawer);
-      groupSettingsMounted = true;
     };
     /** 窗头组合头像就地重打（成员/群列表变更 ⇒ 九宫格失效重算；禁整窗重建）。 */
     const refreshGroupHeaderAvatar = () => refreshOpenGroupHeaderAvatar();
-    settingsBtn.addEventListener('click', () => {
-      if (groupSettingsMounted) {
-        modalRoot()?.querySelector('.fm-group-settings')?.remove();
-        groupSettingsMounted = false;
-        return;
-      }
-      mountDrawer();
-    });
+    settingsBtn.addEventListener('click', () => { openSettingsPanel?.(); });
     header.appendChild(settingsBtn);
     // 窗头群名处入口（H）：**点击/键盘热区 = 群名本身**（作者 2026-09-17 令：
     // 「让 header 可点击展开的范围只是群名和按钮」）—— 类/role/tabindex/tooltip/
@@ -2935,15 +3540,14 @@ function renderChatModal(conv) {
     // 唯一 `flex:1` 项 ⇒ 整条中间带可点，`friends.css:632`）。
     // 🔴 可达性零回归：`role=button` / `tabindex=0` / Enter|Space 键盘契约**随迁**
     // （逐条断言见报告 §P3）；Tab 序不变（`.fm-modal-name` 仍在 `.fm-gs-open` 之前）。
-    // 🔴 与 `.fm-gs-open`（同族第二入口）仍共用同一个 `mountDrawer`，禁第二套抽屉实现。
-    const toggleFromTitle = () => { if (groupSettingsMounted) { modalRoot()?.querySelector('.fm-group-settings')?.remove(); groupSettingsMounted = false; } else { mountDrawer(); } };
+    // 🔴 与 `.fm-gs-open` 仍共用同一个 `openSettingsPanel`，禁第二套面板实现。
     nameEl.classList.add('fm-modal-title-btn');
     nameEl.setAttribute('role', 'button');
     nameEl.setAttribute('tabindex', '0');
     nameEl.title = t('messages.groupSettings');
-    nameEl.addEventListener('click', toggleFromTitle);
+    nameEl.addEventListener('click', () => { openSettingsPanel?.(); });
     nameEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleFromTitle(); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSettingsPanel?.(); }
     });
   }
   // 信任模式 v1: 窗头信任状态指示（开启态一眼可辨；开关在好友行右键菜单）。
@@ -2959,7 +3563,7 @@ function renderChatModal(conv) {
   header.appendChild(selectCount);
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
-  closeBtn.className = 'fm-modal-close ui-close-btn nf-glass';
+  closeBtn.className = 'fm-modal-close ds-close-btn ui-close-btn nf-glass';
   const closeIc = nfIconEl('delete', 12);
   if (closeIc) closeBtn.replaceChildren(closeIc);
   closeBtn.title = t('modal.close') || 'Close';
@@ -3011,10 +3615,10 @@ function renderChatModal(conv) {
             label: t('profile.open'),
             onClick: () => { void import('./profileFace.js').then((m) => m.openGroupProfile(conv)).catch(() => {}); },
           });
-          // ② 群设置（与窗头 `.fm-gs-open` / 群名热区**共用同一个 mountDrawer**）。
+          // ② 群设置（与窗头 `.fm-gs-open` / 群名热区**共用同一个 openSettingsPanel**）。
           items.push({
             label: t('messages.groupSettings'),
-            onClick: () => { if (groupSettingsMounted) { modalRoot()?.querySelector('.fm-group-settings')?.remove(); groupSettingsMounted = false; } else mountDrawer?.(); },
+            onClick: () => { openSettingsPanel?.(); },
           });
         } else if (conv.kind === 'device') {
           // 设备无 Profile 面（有据偏离申报）：入口 = 既有设备描述编辑面板
@@ -3076,7 +3680,11 @@ function renderChatModal(conv) {
   // 贴底判定单源 = msgScrollAnchor.isAtBottom（AT_BOTTOM_PX=40，取值理由在那边）。
   // 本窗滚动判定点**只有这一处**监听：每次滚动重读贴底态并同步胶囊（回底即清零）；
   // 只读几何 + 胶囊态，**不写滚动位**（锚点补偿仍归 preserveScrollAnchor 单点）。
-  flow.addEventListener('scroll', () => fmSyncFollowPill(), { passive: true });
+  flow.addEventListener('scroll', () => {
+    fmSyncFollowPill();
+    scheduleReadingPositionSave();
+    fmMaybeAutoLoadOlderOnTop();
+  }, { passive: true });
   // 胶囊 = **唯一组件**（单实现批 2026-11-06，作者令「回到底部的按钮不要自己造，
   // 要跟新消息通知 搜索聊天记录跳转 使用同一套」）：本体/显隐口径/落位/平滑贴底
   // 全在 `js/scrollPill.js`，主会话面（utils.js `syncScrollPill`）与搜索回跳
@@ -3124,7 +3732,8 @@ function renderChatModal(conv) {
   // 才叫「用户在读」——胶囊是 modal 的子节点、不在 flow 里 ⇒ 点胶囊本身不算，
   // 于是「点一下不清零」是结构事实，不靠时间窗猜。
   for (const ev of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
-    flow.addEventListener(ev, () => { fmUserScrolled = true; }, { passive: true });
+    // 用户真的动了这条流 ⇒ 解除 G1 的「回到底部」抑制闩（320px 拐点恢复现役口径）。
+    flow.addEventListener(ev, () => { fmUserScrolled = true; fmSuppressReturn = false; }, { passive: true });
   }
 
   // ── msgmenu 一期 + visup-b（作者 2026-09-19 04:22 照案）：两个新 UI 面 ─────────
@@ -3203,10 +3812,10 @@ function renderChatModal(conv) {
     countHost: selectCount,
     getSource: (row) => {
       const id = String(row.dataset.messageId || '');
-      const m = chatMsgs.find((x) => String(x.id) === id);
+      const m = chatMsgById(id);
       return m ? forwardSourceOfBubble(row, conv, m) : null;
     },
-    onForward: (sources) => { void openForwardPicker({ sources }); },
+    onForward: (sources) => { void openForwardPicker({ sources, onSent: () => exitSelection() }); },
   });
 
   // 引用态条宿主（**D2**：挂载点 = 输入条**之后** ⇒ DOM 序 header→flow→input-bar→strip，
@@ -3225,7 +3834,7 @@ function renderChatModal(conv) {
   } else {
     document.body.appendChild(overlay);
   }
-  modalEls = { overlay, modal, flow, input, sendBtn, toast, offline, failedBar, failedText, conv, quoteStrip, selectCount, select: msgSelect, stopVoice: composer.stopVoice, disposeComposer: composer.dispose, stopComposerFootprint, composer, idHead, head: header, inMain, restore: null };
+  modalEls = { overlay, modal, flow, input, sendBtn, toast, offline, failedBar, failedText, conv, quoteStrip, selectCount, select: msgSelect, stopVoice: composer.stopVoice, disposeComposer: composer.dispose, stopComposerFootprint, composer, idHead, head: header, inMain };
   mountFmChatView(conv, {
     chat: flow,
     input,
@@ -3247,6 +3856,9 @@ function renderChatModal(conv) {
   fmUnreadProvisional = false;
   fmUserScrolled = false;
   fmPruneAt = 0;
+  // 真未读批（2026-12-12）：G1 抑制闩与 G3 已读底线都是**本窗**的历史，跨窗必须归零。
+  fmSuppressReturn = false;
+  fmReadFloorId = 0;
   // msgmenu 一期：两个新态同拍归零（关窗重开 ⇒ 选中归零、无跨窗引用态）。
   // 🔴 多选句柄**不在此处置空**：它在上面的装配期刚由 `createMessageSelect` 建好，
   //    本段是装配后的复位区 ⇒ 置空会把刚建好的实例连同动作条一起丢掉（本批实测
@@ -3259,11 +3871,14 @@ function renderChatModal(conv) {
   oldestLoadedId = 0;
   hasMoreHistory = false;
   loadingHistory = false;
+  historyLoadFailed = false;
+  olderHistoryEnd = false;
+  olderHistoryTotal = null;
+  // 进入会话回到上次查看位置（作者 2026-12-17 22:10）：有记录 ⇒ 锚点定位，无记录 ⇒ 落底。
+  beginReadingRestore(conv);
 
-  // A conversation that was shown before gets its draft back (both desktop and mobile); its reading position is applied by the first render.
-  const savedDraft = getDraft(convDraftKey(conv));
-  const kept = inMain ? convUi.get(convKeyOf(conv)) : null;
-  const draftToRestore = savedDraft || (kept && kept.draft) || '';
+  // A conversation that was shown before gets its draft back (both desktop and mobile).
+  const draftToRestore = getDraft(convDraftKey(conv)) || '';
   if (draftToRestore) {
     setComposerText(input, draftToRestore);
   } else {
@@ -3271,9 +3886,6 @@ function renderChatModal(conv) {
     input.style.height = 'auto';
   }
   syncComposerSend();
-  if (kept) {
-    modalEls.restore = kept.atBottom ? null : { scrollTop: kept.scrollTop };
-  }
 
   // A dialog closes on a click outside it; the main-area host has no outside.
   if (!inMain) overlay.addEventListener('click', (e) => { if (e.target === overlay) closeChat(); });
@@ -3724,11 +4336,23 @@ function mediaItemOf(att, name) {
   return { kind: isVideoAttachmentName(String(name)) ? 'video' : 'image', name, dry: true };
 }
 
+/** 角键/面内动作共用的 preview 腿 + 统一可见降级（`need`/异常 ⇒ toast，与整卡
+ *  makeCardPreviewable 同语义——角键 stopPropagation 后不冒泡成整卡 fire，降级
+ *  必须随键自带）。 */
+function firePreviewAttachment(att, card, kind, src) {
+  return Promise.resolve(previewAttachmentOf(att, card, kind, src))
+    .then((need) => { if (need) modalToast(t('messages.attachPreviewFailed')); })
+    .catch(() => modalToast(t('messages.attachPreviewFailed')));
+}
+
 /** 图片/视频附件卡：主会话媒体面（`.pop-media-flat`：视频 = `<video>`+play-ring+
  *  dur-chip+vd-progress，图片 = `<img>`，形态与主会话 Pop 媒体卡**逐字同款**）+ 面角
- *  下载键（标准组件 `corner` 参数位；角标 chrome = `.pop-media-canvas` 既有规则——
- *  主会话角标位几何/hover 语义逐字复用，字形 = 下载（fm 下载入口的信息结构位，申报：
- *  主会话该位字形 = Canvas 前向，动作槽语义差异属信息结构，位/形/hover 零漂移））。
+ *  「在 Canvas 打开」键（附件卡角键统一批 2026-12-14 作者裁定「统一成在 Canvas 打开」：
+ *  角键 = popArtifacts `canvasCornerButton` **同一工厂**（同字形 FWD_ICON / 同 chrome
+ *  `.pop-media-canvas` / 同标题语义），动作 = `previewAttachmentOf`（fm 的 Canvas 开件
+ *  等价腿，手机层经既有分流 = 系统直开/画廊）——修前该位是下载键（`buildDownloadKey`
+ *  corner 位），下载**不退役**：下移行 footer（与主会话单件媒体行同构 =
+ *  buildMediaRowFooterBadge 的 footer 下载键，`attachmentCards` dlKeys 供给）。
  *  字节 = 既有腿（`attachMediaBytes`：账本/LRU/预览字段/本机句柄/票据链全保留），
  *  出帧目标 = 面内媒体元素（`popFaces` 句柄）；取字节失败 ⇒ `swapMediaCardToFileCard`
  *  可见降级（不造破图）。 */
@@ -3737,8 +4361,10 @@ function buildMediaAttachmentCard(att, kind, name, src) {
   const item = mediaItemOf(att, name);
   const downloadable = kind === 'ready'
     || (kind === 'device' && src && (src.kind === 'blob' || (src.kind === 'path' && canFetchLocalBytes(src.path))));
-  const dlBtn = downloadable ? buildDownloadKey(att, kind, src, { corner: true }) : null;
-  const face = buildMediaFlat(item, { onOpen: null, corner: dlBtn });
+  const previewable = attachmentPreviewableOf(kind, src, name);
+  // 角键 = Canvas 打开（主会话同工厂；不可预览态不挂——零死键，§B.7 ③）。
+  const corner = previewable ? canvasCornerButton(item, { onClick: () => firePreviewAttachment(att, card, kind, src) }) : null;
+  const face = buildMediaFlat(item, { onOpen: null, corner });
   card.appendChild(face);
   if (kind === 'device') appendDeviceExtras(card, att, kind);
   // checkJs：`popFaces` 是卡语言组件挂在面元素上的句柄（见 popArtifacts.js:739 的
@@ -3749,15 +4375,202 @@ function buildMediaAttachmentCard(att, kind, name, src) {
     : [face.querySelector('img, video')].filter(Boolean);
   attachMediaBytes(card, att, kind, src, els, { video: item.kind === 'video' });
   // 可点判据（与改前逐字同表）：`ready` / 设备有本机件；`uploading` 乐观面**不挂**
-  // 可点面（与改前一致——上传在飞无预览腿）。
-  const previewable = kind === 'ready'
-    || (kind === 'device' && src && (src.kind === 'blob'
-      ? canPreviewName(String(name))
-      : canPreviewLocalPath(src.path)));
+  // 可点面（与改前一致——上传在飞无预览腿）。判据单点 = mediaPreviewableOf。
   if (previewable) {
     makeCardPreviewable(card, att, () => previewAttachmentOf(att, card, kind, src));
   }
   return card;
+}
+
+/** 附件可预览判据（**单点**）：`ready` / 设备有本机件（blob 可预览名 / path 本机可探）。
+ *  媒体面角键、文件卡卡尾、整卡可点、叠卡层角键共用此一份（附件卡角键统一批
+ *  2026-12-14 收敛——修前媒体卡与文件卡各写一份同式）。 */
+function attachmentPreviewableOf(kind, src, name) {
+  return kind === 'ready'
+    || (kind === 'device' && !!src && (src.kind === 'blob'
+      ? canPreviewName(String(name))
+      : canPreviewLocalPath(src.path)));
+}
+
+/** 社交三窗的媒体索引 scope（媒体查看器统一索引批 P5，定稿 §5.2）。 */
+function fmMediaScopeOf(conv) {
+  if (!conv) return '';
+  if (conv.kind === 'group') return 'group';
+  if (conv.kind === 'device') return 'device';
+  return 'friend';
+}
+
+/** 社交消息行上的媒体定位元数据（msg_key = social:<convId>:<msgId>，定稿 §2.3）。 */
+function fmDomMediaMeta(el, conv) {
+  const row = el && typeof el.closest === 'function' ? el.closest('[data-message-id]') : null;
+  const msgId = row && row.dataset ? String(row.dataset.messageId || '') : '';
+  const ts = Number(row && row.dataset ? (row.dataset.createdAt || 0) : 0) || 0;
+  const convId = conv && conv.conversationId ? String(conv.conversationId) : '';
+  return { msgId, ts, msgKey: (msgId && convId) ? `social:${convId}:${msgId}` : '', row };
+}
+
+/**
+ * 收集好友/群聊/设备会话窗当前 DOM 的媒体项（零延迟项，供 mediaCursor 合并 + 定位）。
+ * 与主会话 collectSessionMedia 同口径：只收已水合的图片/视频面，跳过引用块/隐藏项。
+ * @param {Element|null} anchorEl 被点元素
+ * @param {any} conv 当前会话
+ * @returns {{items: any[], index: number}|null}
+ */
+function collectFmSessionMedia(anchorEl, conv) {
+  const flow = modalEls && modalEls.flow ? modalEls.flow : null;
+  if (!flow) return null;
+  if (anchorEl && !flow.contains(anchorEl)) return null;
+  /** @type {Array<{item: any, raw: any, el: Element}>} */
+  const entries = [];
+  const nodes = flow.querySelectorAll('.pop-stack-area, .pop-media-flat, img.nf-zoom-img');
+  for (const el of nodes) {
+    if (el.closest('.option-box, .msg-quote, .quote-block, [hidden]')) continue;
+    if (el.classList.contains('pop-stack-area') || el.classList.contains('pop-media-flat')) {
+      const faces = /** @type {any} */ (el).popFaces;
+      if (!Array.isArray(faces)) continue;
+      const meta = fmDomMediaMeta(el, conv);
+      for (const face of faces) {
+        if (!face || !face.item) continue;
+        const k = face.item.kind === 'video' ? 'video' : 'image';
+        const els = Array.isArray(face.els) ? face.els : [];
+        const mediaEl = els.find((x) => x instanceof HTMLImageElement && x.complete && x.naturalWidth > 0 && (x.currentSrc || x.src))
+          || els.find((x) => (x instanceof HTMLImageElement || x instanceof HTMLVideoElement) && (x.currentSrc || x.src) && x.dataset.nfMediaFailed !== '1')
+          || null;
+        const src = mediaEl ? (mediaEl.currentSrc || mediaEl.src || '') : '';
+        if (!src) continue;
+        const itemName = face.item.name || (mediaEl && (mediaEl.alt || (mediaEl.dataset && mediaEl.dataset.nfName))) || '';
+        const rowWrap = meta.row;
+        const item = {
+          kind: k,
+          name: itemName,
+          src,
+          previewSrc: mediaEl instanceof HTMLImageElement ? src : '',
+          _anchorEl: mediaEl || el,
+          ...(meta.msgId ? { msgId: meta.msgId, messageId: meta.msgId } : {}),
+          ...(meta.msgKey ? { msgKey: meta.msgKey } : {}),
+          ...(meta.ts ? { ts: meta.ts } : {}),
+          ...(rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
+            ? { onQuote: (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it) } : {}),
+        };
+        entries.push({ item, raw: face.item, el: mediaEl || el });
+      }
+      continue;
+    }
+    if (el.matches('img.nf-zoom-img')) {
+      if (el.closest('.pop-stack-area, .pop-media-flat')) continue;
+      const img = /** @type {HTMLImageElement} */ (el);
+      if (!(img.complete && img.naturalWidth > 0)) continue;
+      const src = img.currentSrc || img.src || '';
+      if (!src) continue;
+      const meta = fmDomMediaMeta(img, conv);
+      const dsPath = (img.dataset && img.dataset.nfMdPath) || '';
+      const rowWrap = meta.row;
+      const item = {
+        kind: 'image',
+        name: img.alt || '',
+        src,
+        path: dsPath,
+        previewSrc: src,
+        _anchorEl: img,
+        ...(meta.msgId ? { msgId: meta.msgId, messageId: meta.msgId } : {}),
+        ...(meta.msgKey ? { msgKey: meta.msgKey } : {}),
+        ...(meta.ts ? { ts: meta.ts } : {}),
+        ...(rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
+          ? { onQuote: (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it) } : {}),
+      };
+      entries.push({ item, raw: null, el: img });
+    }
+  }
+  if (!entries.length) return null;
+  let idx = -1;
+  if (anchorEl) {
+    idx = entries.findIndex((e) => e.el === anchorEl);
+    if (idx < 0) idx = entries.findIndex((e) => e.el.contains(anchorEl) || anchorEl.contains(e.el));
+  }
+  if (idx < 0) return null;
+  return { items: entries.map((e) => e.item), index: idx };
+}
+
+/**
+ * 打开好友/群聊/设备媒体画廊：DOM 项零延迟出图 + mediaCursor 全历史游标
+ * （scope=friend|group|device，id=<convId>；定稿 §5.2 / §7.3）。接口失败/未就绪
+ * 时游标自动退化到 DOM 项（正常看图）。返回 { opened }。
+ * @param {any} conv @param {Element|null} anchorEl
+ * @param {any[]} fallbackItems @param {number} fallbackIndex
+ * @param {any} overrideItem 被点项的画廊侧增强（fetchOriginal 等，可选）
+ * @param {((it: any) => any)|null} quoteHandler
+ */
+function openFmMediaGallery(conv, anchorEl, fallbackItems, fallbackIndex, overrideItem, quoteHandler) {
+  const src = collectFmSessionMedia(anchorEl, conv);
+  let items = src ? src.items : fallbackItems;
+  let index = src ? src.index : fallbackIndex;
+  if (overrideItem && items[index]) {
+    items = items.slice();
+    items[index] = { ...items[index], ...overrideItem };
+  }
+  const scope = fmMediaScopeOf(conv);
+  const convId = conv && conv.conversationId ? String(conv.conversationId) : '';
+  return Promise.all([import('./lightbox.js'), import('./mediaCursor.js')]).then(([lb, mc]) => {
+    /** @type {any} */ const opts = {};
+    opts.onLocate = (it) => {
+      const mid = it && (it.messageId || it.msgId || (it.msgKey ? String(it.msgKey).split(':').pop() : ''));
+      return revealMessageAround(mid);
+    };
+    if (typeof quoteHandler === 'function') opts.onQuote = quoteHandler;
+    if (scope && convId) {
+      opts.cursor = mc.createMediaCursor({ scope, id: convId, domItems: items, index });
+    }
+    return { opened: lb.openImageGallery(items, index, opts) };
+  });
+}
+
+/** 行定位 + 闪烁（好友/群聊窗 around 跳转与既有 revealMessage 共用一脚）。 */
+function flashFmRow(node) {
+  if (!node) return;
+  node.scrollIntoView({ block: 'center' });
+  node.classList.add('fm-reveal-flash');
+  setTimeout(() => node.classList.remove('fm-reveal-flash'), 1700);
+}
+
+/**
+ * 好友/群聊「定位到消息」（媒体查看器统一索引批 P5，定稿 §5.4）：
+ *   · 目标已在当前 DOM → 滚动居中 + fm-reveal-flash；
+ *   · 不在窗口 → 调 `GET /api/conversations/{id}/messages?around=<msgId>&before=25&after=25`
+ *     （本地 social.db 窗口）→ 整窗替换/重载为目标附近消息 → 居中闪烁；
+ *   · 目标不在本地历史 → 明确提示「消息不在本地历史」，不空转。
+ * @param {string|number} messageId @returns {Promise<boolean>}
+ */
+export async function revealMessageAround(messageId) {
+  if (!modalEls) return false;
+  const id = String(messageId == null ? '' : messageId);
+  if (!id) { window.__showToast?.(t('media.locateNotFound'), 'info'); return false; }
+  const conv = currentConv();
+  if (!conv) return false;
+  cancelReadingRestore();
+  const flow = modalEls.flow;
+  const findNode = () => flow.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
+  const already = findNode();
+  if (already) { flashFmRow(already); return true; }
+  let res = null;
+  let failed = false;
+  try {
+    res = await api.getMessagesAround(conv.conversationId, { around: id, before: 25, after: 25 });
+  } catch (e) { failed = true; }
+  if (!modalEls || currentConv() !== conv) return false;
+  const msgs = res && Array.isArray(res.messages) ? res.messages : (Array.isArray(res) ? res : []);
+  if (failed || !res || res.found === false || !msgs.length) {
+    window.__showToast?.(t(failed ? 'media.locateFailed' : 'media.locateNotFound'), 'info');
+    return false;
+  }
+  // 整窗替换为目标附近窗口（本地窗口；不触 #chat / 好友列表分页状态）。
+  chatMsgs = filterClearedMessages(conv.conversationId, msgs);
+  oldestLoadedId = chatMsgs.length ? (Number(chatMsgs[0].id) || 0) : 0;
+  hasMoreHistory = res.hasMore === true;
+  renderMessages(chatMsgs, { stickBottom: false });
+  const node = findNode();
+  if (!node) { window.__showToast?.(t('media.locateNotFound'), 'info'); return false; }
+  flashFmRow(node);
+  return true;
 }
 
 /** 叠卡媒体组（**≥2 件媒体**的标准形态，fm-att-component-lib 批 2026-11-02 · 作者令
@@ -3780,7 +4593,7 @@ function buildMediaAttachmentCard(att, kind, name, src) {
  *     「展开钮位置与主会话不同」。组件默认几何 = 主会话逐字同款，宿主零覆盖。
  *  数据能力申报（非视觉）：好友/群视频字节腿 = 鉴权路由**整件**下载（`/api/friends/
  *  attachments/{id}` 无 Range 流式），设备 path 腿 = 票据 URL 流式——形态两腿同款。 */
-function buildMediaStackGroup(entrys) {
+function buildMediaStackGroup(entrys, conv) {
   const items = entrys.map(e => mediaItemOf(e.att, e.name));
   const area = buildMediaStack(items, {
     onOpen: (item, index) => {
@@ -3808,14 +4621,14 @@ function buildMediaStackGroup(entrys) {
           const single = () => Promise.resolve(previewAttachmentOf(e.att, clickedImg, e.kind, e.src))
             .then(need => { if (need) modalToast(t('messages.attachPreviewFailed')); })
             .catch(() => modalToast(t('messages.attachPreviewFailed')));
-          import('./lightbox.js')
-            .then((lb) => {
-              const rowWrap = area.closest('[data-message-id]');
-              const onQuote = rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
-                ? (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it)
-                : null;
-              if (!lb.openImageGallery(group, gi, onQuote ? { onQuote } : undefined)) single();
-            })
+          const rowWrap = area.closest('[data-message-id]');
+          const onQuote = rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
+            ? (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it)
+            : null;
+          // 好友/群聊/设备画廊接 mediaCursor 全历史游标（定稿 §5.2 / §7.3）：DOM 项零延迟出图，
+          // 接口失败自动退化 DOM 项；失败/未开启退回既有单件预览腿。
+          openFmMediaGallery(conv || currentConv(), clickedImg, group, gi, null, onQuote)
+            .then((res) => { if (!res || !res.opened) single(); })
             .catch(single);
           return;
         }
@@ -3831,6 +4644,22 @@ function buildMediaStackGroup(entrys) {
       const e = entrys[index];
       if (!e || !e.downloadable) return null;
       return buildDownloadKey(e.att, e.kind, e.src);
+    },
+    // 展开层角键 = 「在 Canvas 打开」（附件卡角键统一批 2026-12-14 · 作者裁定「统一成
+    // 在 Canvas 打开」）：与主会话叠卡层同一工厂缺省位（popArtifacts cornerFor），
+    // 动作 = 该件 previewAttachmentOf（fm Canvas 等价腿）；不可预览件不挂（零死键）。
+    // 下载仍在每卡 footer（与主会话展开层同构 = 角键 + footer 下载键两件齐）。
+    cornerFor: (item, index) => {
+      const e = entrys[index];
+      if (!e || !attachmentPreviewableOf(e.kind, e.src, e.name)) return null;
+      // 🔴 area 在 build 期尚未完成赋值（本回调于 buildMediaStack 装配中被同步调用）
+      // ——面读数必须留在 onClick（点击期 area 早已就绪），禁上提。
+      return canvasCornerButton(item, { onClick: () => {
+        const faces = (area.popFaces && area.popFaces[index]) || null;
+        const els = (faces && faces.els) || [];
+        const clickedImg = els.filter((el) => el.tagName === 'IMG')[0] || area;
+        void firePreviewAttachment(e.att, clickedImg, e.kind, e.src);
+      } });
     },
   });
   // 合起态整组 footer（属**整组**）：基座 = chatItem.stackGroupFooter（整组下载键，
@@ -3905,18 +4734,20 @@ function setDownloadIcon(btn) {
 function buildFileAttachmentCard(att, kind, name, src) {
   const downloadable = kind === 'ready'
     || (kind === 'device' && src && (src.kind === 'blob' || (src.kind === 'path' && canFetchLocalBytes(src.path))));
-  const previewable = kind === 'ready'
-    || (kind === 'device' && src && (src.kind === 'blob'
-      ? canPreviewName(String(name))
-      : canPreviewLocalPath(src.path)));
+  const previewable = attachmentPreviewableOf(kind, src, name);
   /** @type {any} */
   const item = {
     kind: 'file', name, ext: extOf(name), size: (att && att.size) || 0,
     // item 能力：打开 = 好友面流式预览（卡不知道 bot 窗是 openPopArtifact）。
     open: previewable ? () => previewAttachmentOf(att, card, kind, src) : false,
   };
+  // 卡面信息行（统一批 2026-12-14 · 作者令「完全统一到 bot 会话」）：常规态**不上状态字**
+  // （bot 同款 = `[类型 · 大小]`）；设备传输**完成态**（已送达/已保存/完成）由行 footer
+  // 回执 chip（sendState.applyReceipt）与设备路径行（appendDeviceExtras）承担——卡上不再
+  // 出第二处状态面。异常态（传输中/失败/上传中/过期/不可读）保留可见（适配层语义）。
+  const deviceTransferDone = kind === 'device' && att && att.deviceStatus === 'completed';
   const card = buildFileCard(item, {
-    subNote: kind === 'ready' ? '' : kind === 'device'
+    subNote: kind === 'ready' || deviceTransferDone ? '' : kind === 'device'
       ? deviceTransferText(att)
       : t(ATT_NOTE_KEY[kind] || 'messages.attachUnreadable'),
   });
@@ -3983,22 +4814,46 @@ export function previewAttachmentOf(att, card, kind, src) {
       const mr = await import('./mediaOpenRoute.js');
       const mediaType = mr.mediaKind({ name });
       const source = src || {};
-      const lb = await import('./lightbox.js');
       let item = { kind: mediaType, name };
       if (kind === 'device' && source.kind === 'blob' && source.file) item.blob = source.file;
       else if (kind === 'device' && source.kind === 'path' && source.path) item.path = source.path;
       else if (att && att.id) {
-        try { item.blob = (await api.downloadAttachment(att.id)).blob; }
-        catch (err) { if (!thumbUrl) throw err; item = { kind: mediaType, name, src: thumbUrl }; }
+        // 媒体压缩批 P1（Q1=C · §2.6）：好友/群图片附件**不再点开即整件下载** ——
+        // 先显已在本地的预览（内联 b64 / 账本或直显的缩略），原件按需由「查看原图
+        // N MB」按钮触发（判据 原件≥100KiB 且 ≥显示图×1.5 自动隐藏无原图场景）。
+        const imageAtt = mediaType === 'image';
+        const previewField = imageAtt ? readPreviewField(att) : null;
+        const inlinePreview = previewField ? previewDataUrlOf(att) : '';
+        const pv = inlinePreview || thumbUrl;
+        if (imageAtt && pv) {
+          item = {
+            kind: 'image',
+            name,
+            src: pv,
+            previewSrc: pv,
+            previewBytes: previewField ? Number(previewField.size) || 0 : 0,
+            originalSize: Number(att.size) || 0,
+            attId: att.id,
+            /** @param {{ onProgress?: (p: any) => void }} [opts] */
+            fetchOriginal: async (opts = {}) => {
+              const { blob } = await api.downloadAttachment(att.id, { onProgress: opts && opts.onProgress });
+              return blob;
+            },
+          };
+        } else {
+          try { item.blob = (await api.downloadAttachment(att.id)).blob; }
+          catch (err) { if (!thumbUrl) throw err; item = { kind: mediaType, name, src: thumbUrl }; }
+        }
       }
       const rowWrap = card && card.closest ? card.closest('[data-message-id]') : null;
       const onQuote = rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
         ? (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it)
         : null;
-      const quoteOpt = onQuote ? { onQuote } : undefined;
-      if (!lb.openImageGallery([item], 0, quoteOpt)) {
+      const conv = currentConv();
+      const res = await openFmMediaGallery(conv, thumb || card, [item], 0, item, onQuote);
+      if (!res || !res.opened) {
         if (!thumbUrl) throw new Error('No media source');
-        lb.openImageGallery([{ kind: mediaType, name, src: thumbUrl }], 0, quoteOpt);
+        await openFmMediaGallery(conv, thumb || card, [{ kind: mediaType, name, src: thumbUrl }], 0, null, onQuote);
       }
     })().catch(() => window.__showToast?.(t('messages.attachPreviewFailed'), 'error'));
     return false;
@@ -4014,9 +4869,8 @@ export function previewAttachmentOf(att, card, kind, src) {
         const onQuote = rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'
           ? (it) => /** @type {any} */ (rowWrap).__nfFmQuote(it)
           : null;
-        const quoteOpt = onQuote ? { onQuote } : undefined;
-        import('./lightbox.js')
-          .then((lb) => { if (!lb.openImageGallery([{ kind: 'image', name, src: url }], 0, quoteOpt)) fallBack(); })
+        openFmMediaGallery(currentConv(), img || card, [{ kind: 'image', name, src: url }], 0, null, onQuote)
+          .then((res) => { if (!res || !res.opened) fallBack(); })
           .catch(fallBack);
         return false;   // 画廊已开（或异步腿自兜底）：不给 attachPreviewFailed 降级
       }
@@ -4385,8 +5239,13 @@ function attachMediaBytes(card, att, kind, src, els, opts = {}) {
     // `nfViewerSource`——`nf:<path>` 命中 = blob URL 直显（零抓取）；未命中 =
     // 合帧铸票 + 既有票据链取数 + `nfCachePut` 入账。拿不到字节（账本腿
     // 拒绝）⇒ 回落既有无票/有票 URL 腿（onerror 失败面，逐字现状）。
+    /** 图片脸预览宽（视频/音频不传：Range/流式腿留在票据 URL）；同 path 各腿共用
+     *  同一 `?w=` ⇒ 同一 cid URL（浏览器缓存/账本跨腿命中）。 */
+    const faceWidth = video ? undefined : previewWidth();
     legacyRetry = () => {
-      void nfCacheDrop('nf:' + s.path).catch(() => {});
+      const drops = [nfCacheDrop('nf:' + s.path).catch(() => {})];
+      if (faceWidth) drops.push(nfCacheDrop('nf:' + s.path + '@w' + faceWidth).catch(() => {}));
+      void Promise.all(drops);
       queuedTicketUrl(s.path)
         .then((url) => { if (url) mount(url, 'server-ticket'); else fail(); })
         .catch(() => fail());
@@ -4396,7 +5255,7 @@ function attachMediaBytes(card, att, kind, src, els, opts = {}) {
     // 账本键够不着它 ⇒ 内容变更后重渲照挂**失效前**的旧字节 URL（静默陈旧 = 失效
     // 语义破）。`nfViewerSource` 每次从账本字节现铸 URL（命中零网络）——账本即复用
     // 面；URL 生命周期归 nfViewerSource 的 trackViewerUrl（pane 摘除即撤，泄漏纪律不破）。
-    nfViewerSource({ absPath: s.path, objectUrl: null, pane: card })
+    nfViewerSource({ absPath: s.path, objectUrl: null, pane: card, width: faceWidth })
       .then(({ url, cached }) => {
         mount(url, cached ? 'server-cached' : 'server-ticket');
       })
@@ -4803,7 +5662,7 @@ function expireStackMember(area, btn, att) {
  *  @param {string} path @returns {Promise<Blob|null>} */
 async function savedPathBlob(path) {
   try {
-    const resp = await fetch(await ticketUrl(path));
+    const resp = await fetch(await contentAddressedUrl(path));
     if (!resp.ok) return null;
     return await resp.blob();
   } catch { return null; }
@@ -4862,7 +5721,7 @@ async function previewDeviceSavedAttachment(att, card, src) {
       fileName: title,
       cacheKey: `nf:${s.path}`,
       load: async ({ onProgress }) => {
-        const res = await fetchBlobWithProgress(await ticketUrl(s.path), onProgress);
+        const res = await fetchBlobWithProgress(await contentAddressedUrl(s.path), onProgress);
         return { blob: res.blob, version: res.version };
       },
     });
@@ -4980,12 +5839,12 @@ function fmBodyParts(m, conv, atts) {
 
 /** 附件卡节点装配（**单点**，fm-att-component-lib 批）：媒体分组 → 叠卡/平面卡/文件卡，
  *  全部出自 popArtifacts 标准组件（数据参数化入、DOM 出）。返回
- *  `{ cards, dlKeys }` —— 卡区容器（`.fm-att-list`）由 messageRow 建（容器名是行词汇，
+ *  `{ cards, dlKeys }` —— 卡区容器（`.pop-group`，统一批 2026-12-14 收敛）由 messageRow 建（容器名是行词汇，
  *  不是调用方覆盖位）；**文件档的下载键上移到行 footer**（作者令 2026-12-12 批2：
  *  「下载统一进 footer，多件走整组键」——卡尾恒为「在 Canvas 打开」，卡不再挂下载键）。
  *  媒体件 entry = {att, kind, name, src, itemKind, downloadable}（叠卡动作/字节腿
  *  按件闭包引用）。 */
-function attachmentCards(atts) {
+function attachmentCards(atts, conv) {
   const mediaEntrys = [];
   const fileEntrys = [];
   for (const att of atts) {
@@ -5004,14 +5863,20 @@ function attachmentCards(atts) {
   const cards = [];
   if (!mediaEntrys.length && !fileEntrys.length) return { cards, dlKeys: [] };
   if (mediaEntrys.length >= 2) {
-    const stack = buildMediaStackGroup(mediaEntrys);
+    const stack = buildMediaStackGroup(mediaEntrys, conv);
     if (stack) cards.push(stack);
   } else {
     mediaEntrys.forEach(e => cards.push(attachmentCard(e.att)));
   }
   fileEntrys.forEach(e => cards.push(attachmentCard(e.att)));
   // footer 下载键：单件 = 该件键；多件 = 整组键（任一不可下载即整键禁用，零假按钮）。
+  // 附件卡角键统一批 2026-12-14（作者裁定「统一成在 Canvas 打开」）：**单件媒体**的
+  // 下载键自角标位下移行 footer（与主会话单件媒体行同构 = buildMediaRowFooterBadge
+  // 的 footer 下载键位）——角键换「在 Canvas 打开」后下载**不退役**，只是与 bot 窗
+  // 同一位。叠卡（≥2）不并入：合起态整组键在叠卡自带 footer（nfStackGroupFooter），
+  // 与主会话合起态卡区条同位，零重复键。
   const dl = fileEntrys.filter(e => e.att);
+  if (mediaEntrys.length === 1 && mediaEntrys[0].att) dl.push(mediaEntrys[0]);
   let dlKeys = [];
   if (dl.length >= 2) dlKeys = [buildStackGroupDownloadKey(dl.filter(e => e.downloadable).length === dl.length ? dl : [])].filter(Boolean);
   else if (dl.length === 1 && dl[0].downloadable) dlKeys = [buildDownloadKey(dl[0].att, dl[0].kind, dl[0].src)].filter(Boolean);
@@ -5040,8 +5905,15 @@ function oursBySenderId(m, conv) {
   // 会把他人消息画到右侧，比 P5 的 direct 残余更常见）。
   if (conv && conv.kind === 'group') {
     if (sid === 'me') return true;
+    // 批3（senderBot 行 · 设计 §9「按 owner 判方向」）：`senderBot.owner.userId` 是
+    // **第二证据腿**（服务端盖章的归属者；senderId 缺席的帧形态兜底）。两者都在场时
+    // senderId 仍是权威第一腿（服务端群发落库的 sender_id = 鉴权发送者 = owner）。
+    const ownerId = (m && m.senderBot && m.senderBot.owner && m.senderBot.owner.userId)
+      ? String(m.senderBot.owner.userId) : '';
+    const eff = sid || ownerId;
+    if (!eff) return null;
     const mine = groupSelfUserId();
-    if (mine && String(sid) === mine) return true;
+    if (mine && String(eff) === String(mine)) return true;
     return false;
   }
   // 设备分支（devnotif 批 2026-09-16）：设备窗**无好友档案**（`conv.friend` 恒缺席，见
@@ -5161,24 +6033,41 @@ function buildInboundMessageAvatar(m, conv) {
   return avWrap;
 }
 
-/** 代发消息的 bot 身份（批5 加性 wire 键 `senderBot`）：`{ id, name }` 或 null。
+/** 代发消息的 bot 身份（批5 加性 wire 键 `senderBot`；批3 服务端权威化扩面）：
+ *  `{ id, name?, owner?: {userId, name?} }` 或 null。
  *  `name` 只是**接收方无该 bot 时**的 fallback —— 头像与名字的真源 = 接收方 bot store
- *  实时解析（createBotIdentityPill 单点，禁在此读缓存快照造第二套名称拼装）。 */
+ *  实时解析（createBotIdentityPill 单点，禁在此读缓存快照造第二套名称拼装）。
+ *  `owner`（批3 · GBP-SCN-013）：服务端**盖章**的归属者 `{userId,name?}`（调用者身
+ *  份，永不 caller 自报）——方向判据（按 owner 判）与「某人的 Bot」标注的唯一 wire
+ *  真源；老服务端/自播行键缺席 ⇒ null（禁造值）。 */
 function senderBotOf(m) {
   const sb = m && m.senderBot;
   if (!sb || typeof sb !== 'object') return null;
   const id = String(sb.id || sb.botId || '').trim();
   if (!id) return null;
   const name = String(sb.name || '').trim();
-  return { id, name };
+  const ownerRaw = (sb.owner && typeof sb.owner === 'object') ? sb.owner : null;
+  const ownerUserId = ownerRaw && ownerRaw.userId !== undefined && ownerRaw.userId !== null
+    ? String(ownerRaw.userId).trim() : '';
+  const owner = ownerUserId ? {
+    userId: ownerUserId,
+    name: ownerRaw && typeof ownerRaw.name === 'string' ? ownerRaw.name.trim() : '',
+  } : null;
+  return { id, name, owner };
 }
 
 /** 行首作者槽（数据面）：入站好友/成员 ⇒ 既有头像 + 群发送者名。
  *  槽的**结构**（直接子节点、顺序）由 messageRow 落，这里只回答「谁」。
  *  🔴 代发 bot 身份**不在本槽**（作者令 2026-12-12 09:41：头像与 BOT 名字放 footer 原
- *  「Agent 代发」位 ⇒ 见 fmFooterSpec 的 bot 档）；本槽只留「对方是谁」。 */
+ *  「Agent 代发」位 ⇒ 见 fmFooterSpec 的 bot 档）；本槽只留「对方是谁」。
+ *  批3 例外面（设计 §9 界面段定稿，晚于上述作者令）：**群窗**的入站 senderBot 行，
+ *  行首 = **Bot 身份**（Bot 头像 + Bot 名 + 徽标 + 「某人的 Bot」标注）——作者就是
+ *  那个 Bot，不是它的人类所有者（owner 人类头像只会回答「谁的所有者」）。bot 窗
+ *  /直聊窗的代发行**不走本支**（P7 既有契约不变：身份件仍在 footer）。 */
 function fmAuthorSpec(m, conv, out) {
   if (out) return null;
+  const bot = (conv && conv.kind === 'group') ? senderBotOf(m) : null;
+  if (bot) return groupBotAuthorSpec(m, conv, bot);
   const avatar = buildInboundMessageAvatar(m, conv);
   // 群气泡发送者名：仅群窗、仅入站（他人）消息挂名（本机消息右侧不挂，微信式）。
   // 成员名册未到时留空槽（data-sender-id），hydrateGroupSenderNames 到达后回填。
@@ -5186,6 +6075,39 @@ function fmAuthorSpec(m, conv, out) {
     return { avatar: avatar || undefined, name: groupSenderNameOf(conv, m.senderId), senderId: m.senderId };
   }
   return avatar ? { avatar } : null;
+}
+
+/** 群窗 senderBot 行的作者槽（批3 · 设计 §9「作者槽 Bot 名 + 徽标 + 『某人的 Bot』」）。
+ *  结构 = messageRow.authorNodes 既有两件套（头像节点 + 一条发送者名行）；复合名行
+ *  经 `nameNode` 交接（装配器只挂 `.fm-msg-sender` 钩子类，结构契约不破）。
+ *  名字解析 = resolveBotIdentity 单点（本机 Bot 命中实时 store；他机 Bot 回落 wire
+ *  name）；徽标文案 = 专用键 messages.groupBotBadge（作者裁定 2026-12-14 14:04 写
+ *  「Bot」；mentionKindLabel('bot') 单源不动 = @提及选择器等面维持原叫法）；
+ *  owner 标注 = 群面标签同族（备注 > 名册名）→ wire owner.name 兜底 → 缺席不造值
+ *  （标注整段省略）。 */
+function groupBotAuthorSpec(m, conv, bot) {
+  const resolved = resolveBotIdentity(bot.id, { name: bot.name || 'Bot' });
+  const avWrap = el('span', 'fm-msg-avatar');
+  avWrap.appendChild(renderBotAvatarNode(resolved, 28));
+  const line = el('div', 'fm-msg-sender fm-msg-sender-bot');
+  line.appendChild(el('span', 'fm-msg-bot-name', resolved.displayName));
+  line.appendChild(el('span', 'fm-msg-bot-tag', t('messages.groupBotBadge')));
+  const ownerName = botOwnerLabelOf(m, conv, bot);
+  if (ownerName) line.appendChild(el('span', 'fm-msg-bot-owner', t('messages.groupBotAuthorOwner', { name: ownerName })));
+  // 🔴 不落 `data-sender-id`：paintGroupSenderNames 的名册回填腿按该键重打**人类**
+  // 发送者名，Bot 身份行一旦带上就会被名册晚到回填改写成 owner 人类名。
+  return { avatar: avWrap, nameNode: line };
+}
+
+/** 「某人的 Bot」的「某人」显示名：群面标签同族（备注 > 名册名）优先（渲染时现取，
+ *  备注变更即生效），wire `owner.name`（服务端盖章）兜底；两者皆缺 ⇒ ''（省略标注）。 */
+function botOwnerLabelOf(m, conv, bot) {
+  const uid = (bot.owner && bot.owner.userId) ? String(bot.owner.userId)
+    : (m && m.senderId ? String(m.senderId) : '');
+  if (!uid) return '';
+  const local = groupSenderNameOf(conv, uid);
+  if (local) return local;
+  return (bot.owner && bot.owner.name) ? bot.owner.name : '';
 }
 
 /** 行 footer 动作组（复制 / 转发给 agent / 引用）。**只造节点，不落位** —— 落位与分隔符
@@ -5216,12 +6138,15 @@ function fmRowActions(getWrap, conv, m) {
       markCopyFailed(copyBtn);
     }
   });
-  const fwd = el('button', 'fm-msg-act');
+  // 统一批 2026-12-14：动作键**全部挂 `.msg-copy` 键族**（主会话 footer 同一枚键语言：
+  // 11px 灰键 / hover / copied / 移动端热区全在 chat.css+mobileLayer.css 既有规则）；
+  // `.fm-msg-act` 降为语义标记类，视觉零第二份。
+  const fwd = el('button', 'fm-msg-act msg-copy');
   setHtmlTree(fwd, '<i data-lucide="forward"></i>');
   fwd.title = t('messages.forwardToAgent');
   fwd.setAttribute('aria-label', t('messages.forwardToAgent'));
   fwd.addEventListener('click', () => forwardBubble(getWrap(), conv));
-  const quoteBtn = el('button', 'fm-msg-act fm-msg-quote msg-quote-btn');
+  const quoteBtn = el('button', 'fm-msg-act msg-copy fm-msg-quote msg-quote-btn');
   const quoteIcon = quoteEntryIconNode();
   if (quoteIcon) quoteBtn.replaceChildren(quoteIcon);
   quoteBtn.title = t('messages.quote');
@@ -5281,12 +6206,16 @@ function friendRowSpec(m, conv, getWrap) {
   const atts = Array.isArray(m.attachments) ? m.attachments : [];
   const timeMs = toEpochMs(m.createdAt);
   const parts = fmBodyParts(m, conv, atts);
-  const plan = attachmentCards(atts);
+  const plan = attachmentCards(atts, conv);
   const bot = senderBotOf(m);
   const actions = fmRowActions(getWrap, conv, m);
   // 文件下载键 = 行 footer 的一部分（作者令批2：下载统一进 footer，多件走整组键）：
   // 卡尾只留「在 Canvas 打开」，键按件序前置在复制/转发/引用之前。
   if (plan.dlKeys.length) actions.prepend(...plan.dlKeys);
+  // 批3（群内问题卡 · GBP-SCN-020/022）：kind='ask' 行的唯一可见形态 = 按 requestId
+  // 聚合的问题卡（text 槽换卡节点；解析失败 ⇒ null = 退回普通文本行降级不丢行）。
+  // askSig 进 dataset（keyedDiff 复用腿的就地重组判据，答者行到达时卡同步翻面）。
+  const ask = conv.kind === 'group' ? groupAskViewOf(m, conv) : null;
   return {
     variant: 'friend',
     id: m.id,
@@ -5296,7 +6225,7 @@ function friendRowSpec(m, conv, getWrap) {
     // 代发身份（数据面）：装配器据此落 `agent-row` 标记；身份的**呈现**在 footer 徽章里。
     senderBot: bot,
     quote: parts.quoteNodes,
-    text: parts.textNode ? { node: parts.textNode } : null,
+    text: ask ? { node: ask.node } : (parts.textNode ? { node: parts.textNode } : null),
     files: plan.cards,
     footer: fmFooterSpec(m, conv, timeMs, actions, bot),
     dataset: {
@@ -5311,6 +6240,10 @@ function friendRowSpec(m, conv, getWrap) {
       origin: (m && m.origin === 'agent') ? 'agent' : 'user',
       // 代发身份（批5 加性键）：QA 断言面 + 降级判据同源（键缺席 ⇒ 不落 dataset）。
       ...(bot ? { senderBot: bot.id } : null),
+      // 批3（GBP-SCN-022 降级面）：未知 kind **照常按文本渲染**（不丢行），仅落 QA
+      // 断言面（机械定位降级行；渲染路径零分叉）。
+      ...(isUnknownSocialKind(m) ? { unknownKind: String(m.kind) } : null),
+      ...(ask ? { askSig: ask.sig } : null),
     },
   };
 }
@@ -5332,14 +6265,26 @@ export function bubbleEl(m, conv) {
   // msgmenu 一期（作者 2026-09-18 四答）：菜单壳扩为 4 项 —— 复制 / 转发给智能助手
   // （**既有项保留、行为一字不变**）/ 引用 / 多选转发。
   // 🔴 零删除、零撤回项（含文案键）：本批硬禁，禁在此回填。
+  // 🔴 菜单不加「删除」（task#4749 阶段 2 作者令 2026-12-14 拍板④）。
+  // 🔴「转发给 agent」项删除（task#4749 终审 作者令 2026-12-14 09:54 裁定 1）：
+  //    统一转发入口目标已含 Spider（主 agent）/temp/自建 Bot（forwardPickerCore
+  //    buildForwardTargets），直接项与之重复 ⇒ 菜单收敛为 4 项（横排一格一项）。
+  // icon 字段（task#4749 阶段 2，加性）：手机锚定浮层网格的图标位；桌面玻璃面板
+  // 路径忽略之（DOM 逐字节不变）。
   const openBubbleMenu = (x, y) => {
-    showPopupMenu(x, y, [
-      { label: t('messages.copy'), onClick: () => { void copyBubbleText(wrap); } },
-      { label: t('messages.forward'), onClick: () => openForwardPickerForBubble(wrap, conv, m) },
-      { label: t('messages.forwardToAgent'), onClick: () => forwardBubble(wrap, conv) },
-      { label: t('messages.quote'), onClick: () => startQuote(wrap, conv) },
-      { label: t('messages.multiSelect'), onClick: () => enterSelection() },
-    ]);
+    const items = [
+      { icon: 'copy', label: t('messages.copy'), onClick: () => { void copyBubbleText(wrap); } },
+      { icon: 'forward', label: t('messages.forward'), onClick: () => openForwardPickerForBubble(wrap, conv, m) },
+      { icon: 'quote', label: t('messages.quote'), onClick: () => startQuote(wrap, conv) },
+      { icon: 'list-checks', label: t('messages.multiSelect'), onClick: () => enterSelection() },
+    ];
+    // 手机层 = 锚定浮层（task#4749 阶段 2 · 作者令「只换消息类菜单的壳」②⑤）：
+    // 锚 = 气泡本体（.bubble，三角尾指向长按的那只气泡）；桌面右键玻璃面板逐字不变。
+    if (isMobileInteractionLayer()) {
+      showAnchoredMenu(wrap.querySelector('.bubble') || wrap, x, y, items);
+      return true;
+    }
+    showPopupMenu(x, y, items);
   };
   // 消息菜单：**同一份**入口给桌面右键与手机长按（裁定 2）。双平台两条触发腿、
   // 让路规则（选区优先 / 交互子树 / 位移阈值 / 系统菜单抑制）全部收在
@@ -5442,24 +6387,297 @@ function syncDayLines(flow) {
   }
 }
 
+// ── 群内问题卡（批3 · GBP-REQ-008 / GBP-SCN-020 / GBP-SCN-022）───────────────
+// 视图 = 同 requestId 的 `kind='ask'` 行 + 全部 `kind='ask_answer'` 行**聚合**成一枚
+// 卡（js/chat/groupAskCard.js 单点装配；DOM 复用 bot 会话 ask 卡类族）。`ask_answer`
+// 行**不上独立气泡**（keyedDiff / appendMessage 双腿折叠）；「老客户端遇未知 kind
+// 降级为文本」的兼容面在卡之外（fmBodyParts 的 kind-blind 文本路径即是）。
+
+/** 我方作答的**本地暂挂**（回显未到前的乐观已答态；真源仍是到达的 `ask_answer` 行，
+ *  行答一到即覆盖/清除）。convId -> Map(questionId -> {answer, senderId:'me', at})。 */
+const localAskAnswers = new Map();
+
+/** 批4 项2（定案 2）：同题冲突（409 `already_answered`）的既有答者。
+ *  convId -> Map(requestId -> Map(questionId -> {questionId, senderId}))。 */
+const localAskConflicts = new Map();
+
+/** 批4 项2：群卡失效/已送回态（`groupAskClosed` 服务端推帧 / 提前送回成功）。
+ *  `${convId}|${requestId}` -> reason（answered / early / interrupted / closed…）。 */
+const groupAskClosedState = new Map();
+
+/** 批4 项2：「提前送回」在途请求。`${convId}|${requestId}` -> resolve(boolean)
+ *  （等 `groupAskEarlySendResult` 帧；断线/发送失败直接 resolve(false)）。 */
+const pendingGroupAskEarly = new Map();
+
+function groupAskClosedKey(convId, requestId) {
+  return `${String(convId || '')}|${String(requestId || '')}`;
+}
+
+/** 该 requestId 的未答冲突表（已答位上的旧冲突自动退役）。无冲突 ⇒ null。 */
+function groupAskConflictsOf(convId, requestId, answerMap) {
+  const byReq = localAskConflicts.get(String(convId || ''));
+  const inner = byReq && byReq.get(String(requestId || ''));
+  if (!inner || !inner.size) return null;
+  for (const qid of [...inner.keys()]) {
+    if (answerMap && answerMap.has(qid)) inner.delete(qid);
+  }
+  if (!inner.size) {
+    byReq.delete(String(requestId || ''));
+    return null;
+  }
+  return new Map(inner);
+}
+
+/** 卡级展示态（失效/冲突）—— 签名与装配共用同一份判据。 */
+function groupAskStateOf(convId, requestId, answerMap) {
+  return {
+    closedReason: groupAskClosedState.get(groupAskClosedKey(convId, requestId)) || '',
+    conflicts: groupAskConflictsOf(convId, requestId, answerMap),
+  };
+}
+
+/** 聚合读点（唯一消费入口）：行答（先答先得展示口径）+ 我方本地暂挂（行未到的
+ *  乐观腿）。行答已覆盖的题 ⇒ 暂挂退役（真源覆盖，禁双源并存）。 */
+function collectGroupAskAnswersMerged(convId, requestId) {
+  const rows = collectGroupAskAnswers(chatMsgs, requestId);
+  const local = localAskAnswers.get(String(convId || ''));
+  if (local) {
+    for (const [qid, a] of local) {
+      if (rows.has(qid)) local.delete(qid);
+      else rows.set(qid, a);
+    }
+  }
+  return rows;
+}
+
+function groupAskSigOf(m, conv) {
+  const parsed = parseGroupAskBody(m);
+  if (!parsed) return '';
+  const answers = collectGroupAskAnswersMerged(conv.conversationId, parsed.requestId);
+  return groupAskSig(parsed, answers, groupAskStateOf(conv.conversationId, parsed.requestId, answers));
+}
+
+function isGroupAskAnswerRow(m, conv) {
+  return !!(conv && conv.kind === 'group' && m && m.kind === 'ask_answer');
+}
+
+/** ask_answer body 的宽容解析（取 requestId 供卡定位；畸形 ⇒ null）。 */
+function safeAskBodyParse(body) {
+  try {
+    const p = JSON.parse(body);
+    return (p && typeof p === 'object' && !Array.isArray(p) && typeof p.requestId === 'string') ? p : null;
+  } catch { return null; }
+}
+
+/** kind='ask' 行的卡视图（唯一装配入口）。解析失败 ⇒ null（退回普通文本行降级）。 */
+function groupAskViewOf(m, conv) {
+  const parsed = parseGroupAskBody(m);
+  if (!parsed) return null;
+  const answers = collectGroupAskAnswersMerged(conv.conversationId, parsed.requestId);
+  const st = groupAskStateOf(conv.conversationId, parsed.requestId, answers);
+  const node = buildGroupAskCard(parsed, answers, {
+    onAnswer: (questionId, answer) => sendGroupAskAnswer(conv, parsed.requestId, questionId, answer),
+    identityOf: (senderId) => groupAskIdentityOf(conv, senderId),
+    closedReason: st.closedReason,
+    conflicts: st.conflicts,
+    onEarlySend: () => sendGroupAskEarlySend(conv, parsed.requestId),
+  });
+  return { node, sig: groupAskSig(parsed, answers, st) };
+}
+
+/** 群内问题卡的**唯一**就地重组腿（`ask_answer` 到达 / 我方乐观翻面共用）：找到同
+ *  requestId 的 ask 行节点（窗口内）→ recomposeRow（首帧同一份 spec，keyedDiff 复用
+ *  腿同形）。卡行不在窗（历史窗口外 / 窗已关）⇒ 静默结束 —— 聚合视图以卡为唯一
+ *  可见面，无卡时不给 ask_answer 造独立气泡。 */
+function recomposeGroupAskCard(conv, requestId) {
+  if (!modalEls || !conv || conv.kind !== 'group' || !requestId) return;
+  const askMsg = chatMsgs.find((x) => {
+    if (!x || x.kind !== 'ask') return false;
+    const p = parseGroupAskBody(x);
+    return !!p && p.requestId === requestId;
+  });
+  if (!askMsg) return;
+  const node = modalEls.flow.querySelector(`.fm-msg[data-message-id="${CSS.escape(String(askMsg.id))}"]`);
+  if (!node) return;
+  const atBottom = isAtBottom(modalEls.flow);
+  recomposeRow(node, friendRowSpec(askMsg, conv, () => node));
+  node.dataset.askSig = groupAskSigOf(askMsg, conv);
+  if (atBottom) fmFollowBottom();
+}
+
+/** 批 3 验收修（答者 chip 缺名自愈）：名册晚于首帧到达时，已渲染问题卡的答者
+ *  chip 就地重组。答者名与 `.fm-msg-sender` 回填**同源** `groupMemberNames` ⇒ 挂
+ *  `applyGroupRoster` 同一条因果链（同一次拉取的产物，零新增请求、零新 CSS）；
+ *  不必再等答者行到达。只重组已渲染且落了 `askSig` 的卡行；无窗/非群/无卡 ⇒ 静默。
+ *  与 `recomposeGroupAskCard` 同形（首帧同一份 spec，keyedDiff 复用腿同构）。 */
+function recomposeRenderedGroupAskCards(conv) {
+  if (!modalEls || !conv || conv.kind !== 'group') return;
+  if (String(openConvId) !== String(conv.conversationId)) return;
+  const atBottom = isAtBottom(modalEls.flow);
+  let touched = false;
+  for (const m of chatMsgs) {
+    if (!m || m.kind !== 'ask') continue;
+    const node = modalEls.flow.querySelector(`.fm-msg[data-message-id="${CSS.escape(String(m.id))}"]`);
+    if (!node || !node.dataset.askSig) continue;
+    recomposeRow(node, friendRowSpec(m, conv, () => node));
+    node.dataset.askSig = groupAskSigOf(m, conv);
+    touched = true;
+  }
+  if (touched && atBottom) fmFollowBottom();
+}
+
+/** 群内作答提交（批3 · GBP-SCN-020）：群消息 `kind='ask_answer'`，body =
+ *  `{requestId, questionId, answer}`（答者 = 鉴权身份，服务端权威）。多选答案序列化
+ *  为 JSON 数组串（与 bot 会话 answers 同款约定）。先答先得冲突（409
+ *  `already_answered`）⇒ 可见提示 + 卡回滚未答态；既有答者展示随后随到达行翻面。
+ *  成功 ⇒ 本地暂挂 + 卡就地翻面（不等回显；回显到达时聚合同形幂等）。
+ *  @returns {Promise<boolean>} true = 已提交 */
+async function sendGroupAskAnswer(conv, requestId, questionId, answer) {
+  try {
+    const resp = await api.sendGroupMessage(
+      conv.conversationId,
+      JSON.stringify({ requestId, questionId, answer }),
+      undefined,
+      newClientMsgId(),
+      { kind: 'ask_answer' },
+    );
+    if (resp && resp.messageId) noteSentRealId(resp.messageId);
+    const local = localAskAnswers.get(String(conv.conversationId)) || new Map();
+    local.set(String(questionId), { questionId: String(questionId), answer, senderId: 'me', at: Date.now() });
+    localAskAnswers.set(String(conv.conversationId), local);
+    recomposeGroupAskCard(conv, requestId);
+    return true;
+  } catch (err) {
+    const code = err && err.data && (err.data.error || err.data.code);
+    if (err && err.status === 409 && code === 'already_answered') {
+      // 批4 项2（定案 2）：既有答者（answeredBy）进冲突态 ⇒ 卡内该题显示冲突提示 +
+      // 既有答者 chip；toast 可判读（有答者名则点名）。答案文本以到达的 ask_answer 行为准。
+      const by = err.data && typeof err.data.answeredBy === 'string' ? err.data.answeredBy.trim() : '';
+      if (by) {
+        const convKey = String(conv.conversationId || '');
+        const reqKey = String(requestId || '');
+        const byReq = localAskConflicts.get(convKey) || new Map();
+        const inner = byReq.get(reqKey) || new Map();
+        inner.set(String(questionId), { questionId: String(questionId), senderId: by });
+        byReq.set(reqKey, inner);
+        localAskConflicts.set(convKey, byReq);
+      }
+      const who = by ? groupAskIdentityOf(conv, by) : null;
+      const name = who && who.name ? String(who.name) : '';
+      modalToast(name
+        ? t('messages.groupAskConflictBy', { name })
+        : t('messages.groupAskConflict'));
+      recomposeGroupAskCard(conv, requestId);
+    } else groupErrToast(err);
+    return false;
+  }
+}
+
+/** 批4 项2（定案 2 · 提前送回）：WS 帧 `groupAskEarlySend {conversationId, requestId}`
+ *  → 引擎 `GroupAskBridge.earlySend`。返回 Promise<boolean>：true = 已受理（等
+ *  `groupAskClosed` 帧落只读态）；false = 发送失败/拒送（按钮恢复可重试）。 */
+function sendGroupAskEarlySend(conv, requestId) {
+  return new Promise((resolve) => {
+    if (!conv || !requestId) { resolve(false); return; }
+    const convId = String(conv.conversationId || '');
+    const key = `${convId}|${String(requestId)}`;
+    let timer = 0;
+    const settle = (ok) => {
+      if (timer) { clearTimeout(timer); timer = 0; }
+      if (pendingGroupAskEarly.get(key) === settle) pendingGroupAskEarly.delete(key);
+      resolve(ok === true);
+    };
+    timer = setTimeout(() => settle(false), 8000);
+    pendingGroupAskEarly.set(key, settle);
+    let sent = false;
+    try {
+      sent = sendWs({ type: 'groupAskEarlySend', conversationId: convId, requestId: String(requestId) });
+    } catch { sent = false; }
+    if (!sent) settle(false);
+  });
+}
+
+/** `groupAskClosed {conversationId, requestId, reason}` 服务端推帧：记失效态并就地重组卡。 */
+function onGroupAskClosedFrame(msg) {
+  const convId = String((msg && msg.conversationId) || '');
+  const requestId = String((msg && msg.requestId) || '');
+  if (!convId || !requestId) return;
+  const reason = (msg && typeof msg.reason === 'string' && msg.reason.trim()) || 'closed';
+  groupAskClosedState.set(groupAskClosedKey(convId, requestId), reason);
+  const conv = conversations.find((c) => c && c.conversationId === convId);
+  if (conv) recomposeGroupAskCard(conv, requestId);
+}
+
+/** `groupAskEarlySendResult {ok, reason}` 服务端推帧：失败 toast + 卡重组（按钮恢复），
+ *  并结算在途 Promise；ok=true 时先落 closed=`early`（随后 `groupAskClosed` 幂等同值）。 */
+function onGroupAskEarlySendResultFrame(msg) {
+  const convId = String((msg && msg.conversationId) || '');
+  const requestId = String((msg && msg.requestId) || '');
+  if (!convId || !requestId) return;
+  const ok = !!(msg && msg.ok === true);
+  if (ok) {
+    if (!groupAskClosedState.has(groupAskClosedKey(convId, requestId))) {
+      groupAskClosedState.set(groupAskClosedKey(convId, requestId), 'early');
+    }
+  } else {
+    modalToast(t('messages.groupAskEarlySendFailed'));
+  }
+  const conv = conversations.find((c) => c && c.conversationId === convId);
+  if (conv) recomposeGroupAskCard(conv, requestId);
+  const pending = pendingGroupAskEarly.get(groupAskClosedKey(convId, requestId));
+  if (pending) pending(ok);
+}
+
+/** 答者身份（头像 + 名字）：自己 = 本机设备档案（neblink status device 单点）；
+ *  他人 = 群面标签同族（备注 > 名册名）+ 名册头像。名字解析不到 ⇒ null（卡内省略
+ *  答者 chip，禁造值）。 */
+function groupAskIdentityOf(conv, senderId) {
+  const sid = String(senderId || '');
+  if (!sid) return null;
+  const mine = groupSelfUserId();
+  if (sid === 'me' || (mine && sid === String(mine))) {
+    // 本机设备档案（neblink status 单点映射形态：displayName / deviceName —— 见
+    // neblink.js fetchNeblinkStatus 的 device 归一；禁读未映射的 wire 原键 name）。
+    const dev = (getNeblinkState() || {}).device || {};
+    const name = String(dev.displayName || dev.deviceName || dev.name || '');
+    return { name, avatarUrl: String(dev.avatarUrl || '') };
+  }
+  const remark = api.friendRemarkOf(sid);
+  const map = groupMemberNames.get(String(conv.conversationId));
+  const name = remark || (map && map.get(sid)) || '';
+  if (!name) return null;
+  const members = groupMemberAvatars.get(String(conv.conversationId)) || [];
+  const member = members.find((u) => u && String(u.userId) === sid);
+  return { name, avatarUrl: (member && member.avatarUrl) || '' };
+}
+
+/** 批3（GBP-SCN-022 降级面）：已知 kind 闭集；集合外的 kind **照常按文本渲染**
+ *  （fmBodyParts 纯文本路径 = 「老客户端不丢行」的降级实现），仅落 QA 断言面
+ *  （isUnknownSocialKind → dataset.unknownKind；渲染路径零分叉）。 */
+const KNOWN_SOCIAL_KINDS = new Set(['text', 'image', 'file', 'agent', 'system', 'ask', 'ask_answer']);
+function isUnknownSocialKind(m) {
+  const k = m && m.kind;
+  return typeof k === 'string' && k !== '' && !KNOWN_SOCIAL_KINDS.has(k);
+}
+
 /**
  * ⑨-E keyed diff 渲染（方案 §2.3 案 E）：按 `data-message-id` 复用既有气泡节点，
  * 只增删差集、只移动错位节点 —— 不再 `innerHTML=''` 全量重建，因此刷新/增量补齐
  * 不会重建全部 DOM（无闪、无滚动跳动、命中动画不重放）。
  *
- * 不变量：`flow` 下 `.fm-load-more-row`（若有）恒为首个子节点，消息节点按
- * `msgs` 顺序排在其后，且每个 message id **至多一个**节点（M5 一致性门：
+ * 不变量：`flow` 下 `.history-loader`（若有，共享历史状态行）恒为首个子节点，
+ * 消息节点按 `msgs` 顺序排在其后，且每个 message id **至多一个**节点（M5 一致性门：
  * 渲染 id 序列无重复、严格升序）。
  * 日期行上移批（2026-11-06）补充：`.fm-day-sep` 行**参与排序但不参与消息身份**
  * （同 `.fm-flow-status` 的待遇）——由 `syncDayLines` 在 diff 后统一收敛，位置
  * 恒为「各自当天首条消息之前」。
  */
 function keyedDiff(flow, msgs, conv) {
-  const loadMore = flow.querySelector('.fm-load-more-row');
+  const historyRow = flow.querySelector(':scope > .history-loader');
   /** @type {Map<string, HTMLElement>} */
   const existing = new Map();
   for (const node of [...flow.children]) {
-    if (node === loadMore) continue;
+    if (node === historyRow) continue;
     if (node.classList && node.classList.contains('fm-flow-status')) continue; // ⑩ 状态行不参与消息身份
     const id = node.dataset && node.dataset.messageId;
     if (id !== undefined && id !== null && id !== '') existing.set(String(id), /** @type {HTMLElement} */ (node));
@@ -5468,9 +6686,13 @@ function keyedDiff(flow, msgs, conv) {
   for (const [k, node] of [...existing]) {
     if (!wanted.has(k)) { node.remove(); existing.delete(k); }
   }
-  // 光标起点：按钮行优先，其次 ⑩ 状态行（两者都不参与排序，消息一律排在它们之后）。
-  let cursor = loadMore || flow.querySelector('.fm-flow-status') || null;
+  // 光标起点：历史状态行优先，其次 ⑩ 状态行（两者都不参与排序，消息一律排在它们之后）。
+  let cursor = historyRow || flow.querySelector('.fm-flow-status') || null;
   for (const m of msgs) {
+    // 批3（群内问题卡）：`ask_answer` 行**折叠**进同 requestId 的卡（聚合视图是唯一
+    // 可见面，js/chat/groupAskCard.js）；卡行不在当前窗口（历史窗口外）⇒ 无卡可折，
+    // 静默结束 —— 不给 ask_answer 造独立气泡。老客户端的文本降级兼容面在卡之外。
+    if (isGroupAskAnswerRow(m, conv)) continue;
     const k = String(m.id);
     const reused = existing.get(k);
     if (reused) existing.delete(k);
@@ -5481,9 +6703,18 @@ function keyedDiff(flow, msgs, conv) {
       // 例如先到 ready、后到 expired）。幂等上屏「命中即 skip」会把先到者钉死
       // ⇒ 刷新/重挂载后附件消失（或过期态不更新）。此处按**附件签名**就地重填
       // 气泡内容（不换节点 ⇒ 乐观项锚定与滚动锚点都不受影响）。
-      if (node.dataset.attachments !== attSig(m)) {
-        node.dataset.attachments = attSig(m);
-        node.dataset.attCount = String(Array.isArray(m.attachments) ? m.attachments.length : 0);
+      // 批3（群内问题卡）：聚合签名（askSig）一并参与判据 —— 同 requestId 的
+      // `ask_answer` 行到达 / 我方乐观翻面 ⇒ 卡行就地 recompose（答者头像/名字、
+      // 已答态同步），其余消息行不受影响。
+      const askSig = groupAskSigOf(m, conv);
+      const attChanged = node.dataset.attachments !== attSig(m);
+      const askChanged = !!askSig && node.dataset.askSig !== askSig;
+      if (attChanged || askChanged) {
+        if (attChanged) {
+          node.dataset.attachments = attSig(m);
+          node.dataset.attCount = String(Array.isArray(m.attachments) ? m.attachments.length : 0);
+        }
+        if (askChanged) node.dataset.askSig = askSig;
         // 🔴 footer 缺口修复（作者截图③，2026-12-12）：复用腿原先只重填气泡内容与卡区，
         // **不重算 footer 归属** —— 该行的 footer 决定被钉在旧形态上（旧形态是叠卡 ⇒ 组
         // footer 收走了 meta，新形态变文件卡/纯文本 ⇒ 组 footer 消失且 meta 不再补 ⇒
@@ -5540,7 +6771,7 @@ function renderMessages(msgs, { stickBottom = true } = {}) {
   if (!conv) return;
   const flow = modalEls.flow;
   const apply = () => {
-    updateLoadMoreRow();
+    syncOlderHistoryStatus();
     renderFlowStatus(msgs.length > 0, false); // 内容到位 ⇒ 撤加载态；确为空 ⇒ 换空态
     keyedDiff(flow, msgs, conv);
     syncDayLines(flow); // 日期行上移批：diff 后统一收敛（位置 = 当天首条消息之前）
@@ -5558,6 +6789,17 @@ function renderMessages(msgs, { stickBottom = true } = {}) {
     syncQuoteStates(flow);
     createIconsIn(flow);
   };
+  // 上次查看位置待恢复：不钉底（避免先闪底部再跳）；锚点已在 DOM 就交给 settleAnchor，
+  // 不在（更早页/历史在飞）就保持当前位置，由 resolveReadingRestore 拉页后落位。
+  const restore = readingRestore && !readingRestore.done && readingRestore.key === convKeyOf(conv)
+    ? readingRestore : null;
+  if (restore) {
+    apply();
+    if (!applyPendingReadingRestore(flow, restore)) {
+      cancelSettleBottom(flow);
+    }
+    return;
+  }
   if (stickBottom) {
     // 开窗首帧 / 本机发送：钉到底部。
     // 🔴 进场落顶修复批（2026-11-02）：同步钉底**必配**一个落底武装窗 ——
@@ -5569,7 +6811,6 @@ function renderMessages(msgs, { stickBottom = true } = {}) {
     //   用户一动手即解除，窗口有截止时刻——见 chat/settleBottom.js 头注）。
     apply();
     settleBottom(flow);
-    restorePendingScroll();
     return;
   }
   // ⑩ 合并/增量路径（`appendMessages` 等）：以**可视锚点**为准补偿。
@@ -5643,43 +6884,68 @@ async function probeOlderHistory(convId, fromId) {
   const fetched = Array.isArray(res) ? res : (Array.isArray(res?.messages) ? res.messages : []);
   if (fetched.some(m => Number(m.id) < fromId)) {
     hasMoreHistory = true;
-    insertLoadMoreRowAnchored();
-    return;
+    olderHistoryEnd = false;
+  } else {
+    hasMoreHistory = false;
+    olderHistoryEnd = true;
   }
-  hasMoreHistory = false;
+  syncOlderHistoryStatus();
 }
 
-/** 插入按钮行并补偿滚动高度 —— 探针命中可能在用户阅读中途到达，按钮行会改变
- *  flow 上方高度；复用 prependMessages 的 scrollHeight 补偿思路，保证视口不跳。 */
-function insertLoadMoreRowAnchored() {
+/** #5519 批 1b：社交会话（好友/群）顶部历史状态行 —— 共享组件（chat/historyStatus.js）
+ *  的四种状态：loading > failed > end > idle。
+ *  · 好友/群接口只回 `{messages, hasMore}`（无 total）⇒ end 恒为 'start' 文案；
+ *    「保留窗顶端」的样式一致性由共享组件同一份 DOM/CSS 承担（本处自然路径不触达）。
+ *  · 设备会话不接历史分页（历史由 dropbox 回灌）⇒ 不出状态行。
+ *  · 任何状态切换后若状态行高度变化，按「贴底保持 / 视口锚点保持」补偿滚动位。 */
+function syncOlderHistoryStatus() {
   if (!modalEls) return;
   const flow = modalEls.flow;
-  if (flow.querySelector('.fm-load-more-row')) return; // 幂等
+  if (!flow) return;
+  const conv = currentConv();
+  const eligible = !!conv && conv.kind !== 'device';
+  const want = !eligible ? 'idle'
+    : loadingHistory ? 'loading'
+    : historyLoadFailed ? 'failed'
+    : olderHistoryEnd ? 'end'
+    : 'idle';
+  const cur = flow.querySelector(':scope > .history-loader');
+  const curState = cur ? (cur.dataset.nfHistoryState || '') : 'idle';
+  if (want === 'idle') {
+    if (!cur) return;
+  } else if (cur && curState === want && cur.style.visibility !== 'hidden') {
+    return;
+  }
+  const wasAtBottom = isAtBottom(flow);
   const prevHeight = flow.scrollHeight;
   const prevTop = flow.scrollTop;
-  updateLoadMoreRow();
-  flow.scrollTop = flow.scrollHeight - prevHeight + prevTop;
+  if (want === 'idle') {
+    removeHistoryStatusIn(flow);
+  } else if (want === 'loading') {
+    showHistoryLoadingIn(flow, { position: 'first' });
+  } else if (want === 'failed') {
+    showHistoryFailedIn(flow, () => {
+      // 行内「重试」= 失败重试入口：清失败闸后重跑（正常路径由滚顶自动加载）。
+      historyLoadFailed = false;
+      void loadOlderMessages();
+    });
+  } else if (want === 'end') {
+    // total 缺席（社交接口现契约）⇒ historyEndKind ⇒ 'start'（没有更多消息）；
+    // 若服务端带 total（>= 保留窗上限）则同一组件判定为 'retention' 文案。
+    showHistoryEndIn(flow, olderHistoryTotal == null ? undefined : olderHistoryTotal);
+  }
+  if (wasAtBottom) { flow.scrollTop = flow.scrollHeight; return; }
+  const delta = flow.scrollHeight - prevHeight;
+  if (delta !== 0 && prevTop > 0) flow.scrollTop = prevTop + delta;
 }
 
-function updateLoadMoreRow() {
-  if (!modalEls) return;
-  modalEls.flow.querySelector('.fm-load-more-row')?.remove();
-  if (!hasMoreHistory) return;
-  const row = el('div', 'fm-load-more-row');
-  const btn = el('button', 'glass-control fm-load-more', t('messages.loadingOlder'));
-  btn.addEventListener('click', loadOlderMessages);
-  row.appendChild(btn);
-  modalEls.flow.insertBefore(row, modalEls.flow.firstChild);
-}
-
-function setLoadMoreState(state) {
-  const btn = modalEls && modalEls.flow.querySelector('.fm-load-more');
-  if (!btn) return;
-  const loading = state === 'loading';
-  btn.disabled = loading;
-  if (loading) btn.setAttribute('aria-busy', 'true');
-  else btn.removeAttribute('aria-busy');
-  btn.textContent = loading ? t('messages.loading') : t('messages.loadingOlder');
+/** #5519 批 1：滚到顶自动补更早一页。
+ *  只在有更早页、不在加载中、且上次未失败时触发；加载失败后由失败行内「重试」入口。 */
+function fmMaybeAutoLoadOlderOnTop() {
+  if (!modalEls || !hasMoreHistory || loadingHistory || historyLoadFailed) return;
+  const flow = modalEls.flow;
+  if (!flow) return;
+  if (flow.scrollTop <= AUTO_LOAD_TOP_PX) void loadOlderMessages();
 }
 
 async function loadOlderMessages() {
@@ -5687,13 +6953,16 @@ async function loadOlderMessages() {
   const convId = openConvId;
   if (!convId) return;
   loadingHistory = true;
-  setLoadMoreState('loading');
+  historyLoadFailed = false;
+  olderHistoryTotal = null;
+  syncOlderHistoryStatus(); // 顶部共享状态行 → 加载中（细字分隔线样式）
   try {
     let fetched = [];
     let fresh = [];
     let cursor = oldestLoadedId;
     let rounds = 0;
     let serverHasMore = false;
+    let serverTotal = null;
     const existing = new Set(chatMsgs.map(x => String(x.id)));
     const pageKey = `before:${oldestLoadedId}`;
     let hitBEngine = false;
@@ -5711,6 +6980,8 @@ async function loadOlderMessages() {
       if (res && !Array.isArray(res) && Array.isArray(res.messages)) {
         fetched = res.messages;
         serverHasMore = !!res.hasMore;
+        serverTotal = (res.total !== undefined && res.total !== null && Number.isFinite(Number(res.total)))
+          ? Number(res.total) : null;
       } else {
         fetched = Array.isArray(res) ? res : [];
         serverHasMore = fetched.length >= HISTORY_WINDOW;
@@ -5741,11 +7012,13 @@ async function loadOlderMessages() {
       }
       chatMsgs = fresh.concat(chatMsgs);
       oldestLoadedId = Number(chatMsgs[0].id) || oldestLoadedId;
-      prependMessages(fresh);
+    }
+    let needProbe = false;
+    if (fresh.length) {
       if (hitBEngine) {
         if (oldestLoadedId > 1) {
           hasMoreHistory = true;
-          await probeOlderHistory(convId, oldestLoadedId);
+          needProbe = true;
         } else {
           hasMoreHistory = false;
         }
@@ -5756,15 +7029,23 @@ async function loadOlderMessages() {
       // 仅当服务端明确返回 hasMore=false 时才收口，绝不因局部重名或稀疏间隔误判到底
       hasMoreHistory = false;
     }
+    historyLoadFailed = false;
+    olderHistoryEnd = !hasMoreHistory && !needProbe;
+    olderHistoryTotal = olderHistoryEnd ? serverTotal : null;
+    loadingHistory = false;
+    // 状态行先收敛（loading → idle/end），再前插旧页：prependMessages 的锚点补偿把
+    // 状态行高度差与旧页高度合计一次补偿（视口不跳）。
+    syncOlderHistoryStatus();
+    if (fresh.length) prependMessages(fresh);
+    if (needProbe) await probeOlderHistory(convId, oldestLoadedId);
   } catch {
-    // ②-8：加载失败不得静默 —— 回 idle 文案 + 一次性可见反馈（可重试）。
-    setLoadMoreState('idle');
-    modalToast(t('messages.loadOlderFailed'));
-  }
-  loadingHistory = false;
-  if (modalEls) {
-    if (hasMoreHistory) setLoadMoreState('idle');
-    else updateLoadMoreRow(); // removes the row (history start reached)
+    if (openConvId !== convId || !modalEls) return;
+    // ②-8：加载失败不得静默 —— 共享失败面（同族文字 + 行内重试），停自动加载。
+    loadingHistory = false;
+    historyLoadFailed = true;
+    olderHistoryEnd = false;
+    olderHistoryTotal = null;
+    syncOlderHistoryStatus();
   }
 }
 
@@ -5788,6 +7069,7 @@ export function conversationSnapshot() { return conversations.slice(); }
  */
 export async function revealMessage(messageId) {
   if (!modalEls) return false;
+  cancelReadingRestore(); // 显式搜索回跳优先于「回到上次查看位置」
   const id = String(messageId);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let rounds = 0;
@@ -5809,9 +7091,7 @@ export async function revealMessage(messageId) {
   }
   const node = modalEls.flow.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
   if (!node) return false;
-  node.scrollIntoView({ block: 'center' });
-  node.classList.add('fm-reveal-flash');
-  setTimeout(() => node.classList.remove('fm-reveal-flash'), 1700);
+  flashFmRow(node);
   return true;
 }
 
@@ -5826,7 +7106,7 @@ function prependMessages(older) {
   const prevTop = flow.scrollTop;
   const frag = document.createDocumentFragment();
   for (const m of older) frag.appendChild(bubbleEl(m, conv));
-  const anchor = flow.querySelector('.fm-load-more-row');
+  const anchor = flow.querySelector(':scope > .history-loader');
   flow.insertBefore(frag, anchor ? anchor.nextSibling : flow.firstChild);
   // 日期行上移批：前插的更早消息可能跨天 ⇒ 与首帧/追加共用同一收敛点（滚动补偿
   // 之前跑，行高差一并计入补偿量）。
@@ -5867,6 +7147,12 @@ let fmUnreadSeeded = false;
 let fmUserScrolled = false;
 /** 上次 prune 时的 scrollTop（节流用：读几何要有理由，见 unreadJump.PRUNE_STEP_PX）。 */
 let fmPruneAt = 0;
+/** G1 抑制闩：本窗刚做过「跳到最早未读」，胶囊**此刻不许**落成「回到底部」档 ——
+ *  只有用户之后真的在这条流上滚动过，320px 拐点才重新生效。 */
+let fmSuppressReturn = false;
+/** G3 已读底线：点击那一刻**已存在**的最大 inbound id。凡 id ≤ 此线的行，任何
+ *  增量补齐 / 重放 / 重建都不许再被计入未读（已读不可逆）。 */
+let fmReadFloorId = 0;
 
 /** 该消息是否计入未读（**现役口径**：对方所发、非 agent 代发、非系统）。
  *  WS 帧计数腿与开窗基线种游标腿共用这一处 —— 禁第二份判据。 */
@@ -5887,6 +7173,8 @@ function fmSeedUnread(conv, { count = null, sinceId = null } = {}) {
   for (const m of chatMsgs) {
     if (!countsAsUnreadInbound(m, conv)) continue;
     const id = Number(m.id);
+    // G3：点击那一刻已存在的行永不再入未读集（已读不可逆）。
+    if (fmReadFloorId > 0 && Number.isFinite(id) && id <= fmReadFloorId) continue;
     if (sinceId !== null && !(Number.isFinite(id) && id > sinceId)) continue;
     cand.push(m);
   }
@@ -5897,6 +7185,16 @@ function fmSeedUnread(conv, { count = null, sinceId = null } = {}) {
     if (node) rows.push(node);
   }
   return fmUnread.seed(rows);
+}
+
+/** 行此刻是否完整在有效可视区内（与 unreadJump 的逐条判据同一几何口径）。 */
+function isRowFullyVisibleIn(flow, row) {
+  if (!flow || !row || !row.isConnected) return false;
+  const vis = getEffectiveVisibleRect(flow);
+  if (!vis || vis.height <= 0) return false;
+  const b = row.getBoundingClientRect();
+  if (b.width === 0 && b.height === 0) return false;
+  return b.top >= vis.top - 2 && b.bottom <= vis.bottom + 2;
 }
 
 /** 跨会话跳转的待办：列表入口点下后先开窗，游标种好再定位（`seedUnreadOnOpen`）。
@@ -5921,7 +7219,7 @@ function fmSyncFollowPill() {
     fmUnread.prune(flow, { userScrolled: false });
   }
   const displayCount = fmUnread.needsJump(flow) ? fmUnread.count() : 0;
-  fmPill.sync({ count: displayCount, atBottom });
+  fmPill.sync({ count: displayCount, atBottom, allowReturn: !fmSuppressReturn });
 }
 
 /** 跳到**最上面**那条未读的顶部（点一次即完成并收起未读跳转胶囊）。 */
@@ -5930,12 +7228,24 @@ function fmJumpToFirstUnread() {
   const flow = modalEls.flow;
   const target = fmUnread.first();
   if (!target) return false;
+  cancelReadingRestore(); // 显式「跳到未读」优先于「回到上次查看位置」
   cancelSettleBottom(flow); // 进场落底武装窗在场 ⇒ 否则下一帧就把视口拉回底部
   if (!jumpToRow(flow, target)) return false;
   flashArrival(target);
   // 点一次直达最早未读顶部即完成：立即清空游标并同步胶囊，绝不逐条往下步进。
   fmUnread.clear();
+  // G3 重种腿（作者病历「点完又冒回来」）：这一段是 `fmUnreadProvisional` 自愈腿的
+  // 源头 —— 不清 baseN 的话，下一次增量补齐会把同一批行按「尾部 N 条」再种回来。
+  // 点击 = 这批已读 ⇒ 关掉基线、撤掉临时锚、落一条已读底线（id 在此之前的永不再入）。
+  fmUnreadBaseN = 0;
+  fmUnreadBase = 0;
+  fmUnreadProvisional = false;
+  for (const m of chatMsgs) {
+    const id = Number(m.id);
+    if (countsAsUnreadInbound(m, currentConv()) && Number.isFinite(id) && id > fmReadFloorId) fmReadFloorId = id;
+  }
   fmUserScrolled = false;
+  fmSuppressReturn = true;   // G1：不许原地变脸成「回到底部」，等用户真滚动
   fmPruneAt = flow.scrollTop;
   fmSyncFollowPill();
   return true;
@@ -5987,6 +7297,7 @@ function fmResolvePendingJump(conv) {
  *  `smooth:false` —— 这是**程序化跟随**不是用户点击，不该有缓动。 */
 function fmFollowBottom() {
   if (!modalEls) return;
+  cancelReadingRestore();
   const flow = modalEls.flow;
   fmUnread.clear();
   if (fmPill) fmPill.scrollToBottom({ smooth: false });
@@ -6013,6 +7324,16 @@ function appendMessage(m, ours = false) {
     return;
   }
   if (!chatMsgs.some(x => String(x.id) === String(m.id))) chatMsgs.push(m);
+  // 批3（群内问题卡）：`ask_answer` 到达腿不上独立气泡 —— 折叠进同 requestId 的卡
+  //（就地重组 recomposeGroupAskCard；聚合视图是唯一可见面）。卡行不在窗（历史窗口
+  // 外 / 窗已关）⇒ 静默结束。未读计数面不受影响（onFriendEvent 已按行 +1 —— 卡
+  // 更新本身就是「新到达」的可见面）。
+  if (isGroupAskAnswerRow(m, conv)) {
+    const p = (typeof m.body === 'string' && m.body) ? safeAskBodyParse(m.body) : null;
+    recomposeGroupAskCard(conv, p && p.requestId);
+    persistConversation(conv);
+    return;
+  }
   // ⑨-E 同 id 幂等：WS 帧与乐观回显（sendCurrent 已把 temp id 换成真 id）撞车时
   // 只留一个节点 —— 重复气泡会让 M5「渲染 id 序列」直接不等。
   const dup = modalEls.flow.querySelector(`.fm-msg[data-message-id="${CSS.escape(String(m.id))}"]`);
@@ -6030,7 +7351,10 @@ function appendMessage(m, ours = false) {
   if (atBottom || ours) fmFollowBottom();
   else {
     // 只有「算未读」的那条才进游标（对偶 = WS 帧计数腿 `countsAsUnreadInbound`）。
-    if (countsAsUnreadInbound(m, conv)) fmUnread.add(node);
+    // G4：到达即完整在屏内的这条 = 直接读过，不进未读集（本条即「单元 = 单条消息」）。
+    if (countsAsUnreadInbound(m, conv) && Number(m.id) > fmReadFloorId && !isRowFullyVisibleIn(modalEls.flow, node)) {
+      fmUnread.add(node);
+    }
     fmSyncFollowPill();
   }
   persistConversation(conv); // ⑨ 落盘：WS 帧自带 body，无需再问服务端
@@ -6416,6 +7740,10 @@ function syncQuoteStates(flow) {
 /** 引用挂点 + 可用性 + 可点性（气泡节点 `dataset`）——`bubbleEl` 与 `keyedDiff`
  *  复用分支**共用同一函数**（禁两处各写一份解析/挂点，避免漂移）。 */
 function syncQuoteDataset(node, m, conv) {
+  // composer-quote-attachment-unify 批（作者令 2026-12-12）：被引消息**携带的附件**是
+  // 输入框引用组的唯一来源 —— 本函数是行数据的**单点**收敛面（首帧装配与 keyedDiff
+  // 复用腿都走这里），附件清单因此与行数据同生命周期，不另存第二份。
+  /** @type {any} */ (node).__nfFmAtts = Array.isArray(m && m.attachments) ? m.attachments : [];
   const coord = quoteCoordOf(m, conv);
   if (!coord) {
     delete node.dataset.refMessageId;
@@ -6561,6 +7889,9 @@ function startQuote(wrap, conv, item = null) {
   // 名册未命中 ⇒ `groupSenderNameOf` 返回 ''（维持现状空值，不造值）。
   const senderEl = wrap.querySelector('.fm-msg-sender');
   const senderId = (senderEl && senderEl.dataset ? senderEl.dataset.senderId : '') || groupSelfUserId();
+  // 引用携带附件（composer-quote-attachment-unify 批 2026-12-12）：被引消息的附件随
+  // ref 的 content 走（与主会话同一白名单/同一上限），输入框面据此在胶囊下方成组。
+  const quoteAtts = quoteAttsFromMessage(/** @type {any} */ (wrap).__nfFmAtts, item, fillQuoteThumb);
   const ref = makeReference({
     refType: 'friend-message',
     source: {
@@ -6573,7 +7904,7 @@ function startQuote(wrap, conv, item = null) {
       direction: wrap.classList.contains('out') ? 'out' : 'in',
       date: refDate(wrap.dataset.createdAt),
     },
-    content: { fullText: bodyText },
+    content: { fullText: bodyText, attachments: quoteAtts },
   });
   if (!ref) return;
   pendingQuoteRef = ref;
@@ -6587,16 +7918,58 @@ function clearQuote() {
   if (strip) { setHtmlTree(strip, ''); strip.hidden = true; }
 }
 
-/** 引用态落面：复用既有输入框渲染器（含 ✕ 取消 ⇒ onRemove = clearQuote）。
- *  🔴 修正①（2026-09-19 04:22）：❌ 取**主窗口同类件**形态（`closeStyle:'disc'`
- *  ⇒ 实心圆白 ✕，与主窗口图片/文件附件 ❌ 同一声明块 + 同一字形）——
- *  不落设计稿的 ⊗ 变体。 */
+/** 引用携带附件的缩略字节腿（composer-quote-attachment-unify 批 2026-12-12）。
+ *
+ *  纪律：好友/群附件**只能**从应用内鉴权路由取字节（前端拼不出可直读 URL），故走
+ *  气泡同一条链：`nfCachedBlob('attach:<id>')` 账本命中 ⇒ 零往返；未命中 ⇒
+ *  `downloadAttachment` + 入账；objectURL 复用既有 `rememberInlineObjectUrl` LRU
+ *  （同一次取字节 = 同一枚 URL，重绘零重拉）。设备件由 `quoteAttsFromMessage` 直接
+ *  给出本机 path，不走本腿。失败 ⇒ 交回组件既有失败态（虚线盒 + 单件重试）。 */
+function fillQuoteThumb(att, img, onFail) {
+  const id = String((att && att.id) || '');
+  const mount = (url) => {
+    if (!url) { onFail(); return; }
+    if (!img.isConnected) return;
+    img.src = url;
+    img.onerror = onFail;
+  };
+  if (!id) { onFail(); return; }
+  const cached = inlineObjectUrls.get(id);
+  if (cached) { mount(cached); return; }
+  nfCachedBlob(`attach:${id}`)
+    .then((hit) => hit || api.downloadAttachment(id).then(({ blob }) => {
+      if (blob) void nfCachePut(`attach:${id}`, blob);
+      return blob;
+    }))
+    .then((blob) => {
+      if (!blob || (typeof blob.size === 'number' && blob.size > MAX_INLINE_IMAGE_BYTES)) { onFail(); return; }
+      mount(rememberInlineObjectUrl(id, URL.createObjectURL(blob)));
+    })
+    .catch(() => onFail());
+}
+
+/** 引用态落面：引用胶囊（上）+ 其归属附件独立成组（下）—— 装配单点 =
+ *  `js/input/quoteAttachmentGroup.js`（与主会话附件条**同一实现**；作者令
+ *  2026-12-12「引用胶囊在上；引用携带的附件独立成组，使用与普通附件相同的纯
+ *  缩略图/类型图标」）。本函数只给数据与两个移除回调：
+ *   · ✕ 引用 ⇒ `clearQuote`（整条引用消失，其附件组随之消失）；
+ *   · ✕ 某件附件 ⇒ 只删**这条引用**的这一个下标（`removeQuoteAttachment`），
+ *     引用牌本身、其它件、用户自己待发送的附件一律不动。 */
 function renderQuoteStrip() {
   const strip = modalEls && modalEls.quoteStrip;
   if (!strip) return;
   setHtmlTree(strip, '');
   if (!pendingQuoteRef) { strip.hidden = true; return; }
-  strip.appendChild(renderRefBlock(pendingQuoteRef, { mode: 'input', closeStyle: 'disc' }, clearQuote));
+  // 两行装配点（作者验收打回 2026-12-12 返修）：胶囊独占第一行，其归属附件在其下方
+  // 同一附件行内 —— 与主会话逐像素同款（同一 composerStrip）。
+  const rows = composerStrip(strip);
+  rows.addQuote(pendingQuoteRef, {
+    onRemoveQuote: clearQuote,
+    onRemoveAttachment: (att, index, ref) => {
+      if (!removeQuoteAttachment(ref, att, index)) return;
+      renderQuoteStrip();
+    },
+  });
   strip.hidden = false;
   createIconsIn(strip);
 }
@@ -6633,15 +8006,12 @@ function attachCheck(node) {
   if (msgSelect) msgSelect.attachRow(node);
 }
 
-/** 右键菜单「复制」项（既有复制键的同一动作；菜单项点击后菜单即关 ⇒ 反馈走 toast）。 */
+/** 右键菜单「复制」项（既有复制键的同一动作；菜单项点击后菜单即关 ⇒ 反馈走 toast）。
+ *  2026-12-15 整改：统一走 clipboard.js（非安全上下文 LAN http 无 navigator.clipboard
+ *  时回退 textarea+execCommand，不再直接抛错/静默失败）。 */
 async function copyBubbleText(wrap) {
-  try {
-    await navigator.clipboard.writeText((wrap && wrap.dataset.body) || '');
-    modalToast(t('messages.copied'));
-  } catch (err) {
-    console.error('[messages] Copy failed:', err);
-    modalToast(t('messages.copyFailed'));
-  }
+  const ok = await copyToClipboard((wrap && wrap.dataset.body) || '');
+  modalToast(t(ok ? 'messages.copied' : 'messages.copyFailed'));
 }
 
 // ── 幂等键（P2-b）：**发送动作**粒度 ───────────────────────────────────
@@ -6721,6 +8091,58 @@ function queueFmFiles(conv, fileList) {
   modalToast(t('messages.attachUnsupported'));
 }
 
+// ── 群发 `mentions` 组装（批3 · GBP-SCN-008）─────────────────────────────────
+/** 正文 `@显示名` → 结构化 `[{ownerUserId,botId}]`。候选 = 群 Bot 名册（服务端权威
+ *  owner/bot 对；fetchGroupBotRoster 缓存的**同步读**腿，发送路径禁 await）∪ 既有
+ *  「＠」快照的本机 Bot（owner = viewer 身份；身份未知 ⇒ 不参与 —— ownerUserId 禁猜，
+ *  猜了服务端裁决也会丢弃，但客户端先不造值）。正文**原样保留** `@显示名`（人类
+ *  阅读面不变；解析语义 = composerBotChips 边界 + 最长匹配单点，与设计 §4.1 同规）。
+ *  命中空 ⇒ undefined = 请求体与加键前逐字节同形（加性纪律）。 */
+function groupMentionRefsOf(conv, body) {
+  if (!conv || conv.kind !== 'group' || !body || typeof body !== 'string') return undefined;
+  const refs = [];
+  const seen = new Set();
+  const push = (ownerUserId, botId) => {
+    const o = String(ownerUserId || '').trim();
+    const b = String(botId || '').trim();
+    if (!o || !b) return;
+    const key = o + '\u0000' + b;
+    if (seen.has(key)) return;
+    seen.add(key);
+    refs.push({ ownerUserId: o, botId: b });
+  };
+  for (const h of extractBotMentions(body, groupMentionTargetsOf(conv))) {
+    const tgt = h.bot || {};
+    if (tgt.ownerUserId) push(tgt.ownerUserId, tgt.botId || tgt.id);
+    else if (tgt.kind === 'bot') push(groupSelfUserId(), tgt.id); // 本机 Bot：owner = viewer 身份（未知则被 push 剔除）
+  }
+  return refs.length ? refs : undefined;
+}
+
+/** 群 @ 候选集（发送组装腿专用；**禁**改全局 `getMentionTargetsSnapshot` 的既有形状）：
+ *  · 名册腿 = `{kind:'bot', id:botId, name:displayName, ownerUserId}`（服务端权威）；
+ *  · 既有快照腿 = 本机 Bot（ownerUserId 由组装函数按 viewer 身份补 —— 此处不造）。 */
+function groupMentionTargetsOf(conv) {
+  const out = [];
+  for (const b of cachedGroupBotRoster(conv && conv.conversationId)) {
+    if (b && b.botId && b.displayName) {
+      out.push({ kind: 'bot', id: String(b.botId), name: String(b.displayName), ownerUserId: String(b.ownerUserId || ''), raw: b });
+    }
+  }
+  for (const tgt of getMentionTargetsSnapshot()) {
+    if (tgt && tgt.kind === 'bot' && tgt.id) {
+      out.push({ kind: 'bot', id: String(tgt.id), name: String(tgt.name || ''), ownerUserId: '', avatarUrl: tgt.avatarUrl, avatar: tgt.avatar, raw: tgt.raw });
+    }
+  }
+  return out;
+}
+
+/** 群发 extras（sendCurrent 第五位；命中空 ⇒ undefined = 请求体逐字节同形）。 */
+function groupSendExtrasOf(conv, body) {
+  const mentions = groupMentionRefsOf(conv, body);
+  return mentions ? { mentions } : undefined;
+}
+
 async function sendCurrent(conv, opts) {
   if (!modalEls) return;
   // The window this send belongs to. The answer may come back after the user moved on to another conversation: what the
@@ -6761,8 +8183,10 @@ async function sendCurrent(conv, opts) {
     // 🔴 UI 直发无 origin 字段（补充卡 §5.4 写权矩阵第一行）⇒ 服务端落 'user'。
     // P2-b：第四位 = 幂等键（`attachments` 位此处**不传** ⇒ 无附件消息请求体与
     // 加键前逐字节同形 + `clientMsgId` 一个键；群腿网关是原文转发，键直达服务端）。
+    // 批3：第五位 = extras（`mentions` 结构化 `@`，GBP-SCN-008；命中空 ⇒ undefined
+    // = 请求体与加键前逐字节同形）。
     const resp = conv.kind === 'group'
-      ? await api.sendGroupMessage(conv.conversationId, body, undefined, clientMsgId)
+      ? await api.sendGroupMessage(conv.conversationId, body, undefined, clientMsgId, groupSendExtrasOf(conv, body))
       : await api.sendFriendMessage(conv.friend.userId, body, undefined, clientMsgId, quoteRefId ? Number(quoteRefId) : undefined);
     const realId = resp.messageId || tempId;
     noteSentRealId(realId); // self 识别关联源（群方向判据的学习输入，见 §状态段）
@@ -7240,6 +8664,12 @@ function frameMessage(p) {
     // 旧网关/群腿形态，逐字节现状）。
     replyToMessageId: p.replyToMessageId,
     replyToConversationId: p.replyToConversationId,
+    // 批3（群聊 Bot · GBP-SCN-012/013）：`senderBot`（服务端权威化后的**条件键**，
+    // 形态 `{id,name?,owner?:{userId,name?}}` —— owner 由服务端盖章，与实时 push 和
+    // REST 回放同形）与 `mentions`（`[{ownerUserId,botId}]`，非空才出现）。白名单
+    // 加性透传：键缺席 = 老服务端 / 纯人类消息 ⇒ 逐字节现状（8 键红线不受影响）。
+    senderBot: p.senderBot,
+    mentions: p.mentions,
   };
 }
 
@@ -7467,15 +8897,30 @@ async function onFriendEvent(msg, retried = false) {
     if (openConvId === convId) void refreshConvReceipts(conv);
     return;
   }
+  if (msg.event === 'group_bot_invite' || msg.event === 'group_bot_changed') {
+    // 批3（群聊 Bot 推 · GBP-SCN-003/006）：`group_bot_invite`（申请 → 群 owner/admin，
+    // payload = {conversationId,ownerUserId,botId,displayName,state,hostDeviceId}）与
+    // `group_bot_changed`（批准/激活/改名/移出 → 相关成员，移出另带 removedBy）。
+    // 处置 = 群 Bot 名册缓存失效 + `fm-groups-changed` 广播（既有监听腿 =
+    // refreshConversations + 群列表重打 ⇒ latestBotEvent / `@Bot ×N` 角标的服务端
+    // 真源随 GET /api/groups 刷新）；开着的群聊配置面板监听 FM_GROUPS_CHANGED
+    // 就地重拉名册（openGroupSettings 装配腿 = 同一数据源，禁第二套直改 DOM 链）。
+    // 老服务端无此事件 ⇒ 分支天然不触发（GBP-SCN-025 降级口径的前向兼容面）。
+    // 🔴 不做本地状态推演（谁是 pending 谁是 active 以名册重取为准，禁从 payload
+    // 自行拼装第二真相源）。
+    invalidateGroupBotRoster(msg.conversationId);
+    window.dispatchEvent(new CustomEvent(EVENTS.FM_GROUPS_CHANGED));
+    return;
+  }
   if (msg.event === 'friend_accepted') {
     // New friendship → empty conversation appears (summary: systemNowFriends)
     await refreshConversations({ friends: 'force' });
-    window.dispatchEvent(new CustomEvent('fm-friends-changed'));
+    window.dispatchEvent(new CustomEvent(EVENTS.FM_FRIENDS_CHANGED));
     return;
   }
   if (msg.event === 'friend_remark_updated') {
     if (msg.friendUserId) {
-      window.dispatchEvent(new CustomEvent('fm-remark-changed', {
+      window.dispatchEvent(new CustomEvent(EVENTS.FM_REMARK_CHANGED, {
         detail: { userId: msg.friendUserId, remark: msg.remark || null },
       }));
     }
@@ -7492,7 +8937,7 @@ async function onFriendEvent(msg, retried = false) {
     // `await` 不改变事件语义（帧处理本身已是异步，且 `onFriendEvent` 的调用方不
     // 依赖本分支的返回值）。
     await refreshConversations({ friends: 'force' });
-    window.dispatchEvent(new CustomEvent('fm-friends-changed'));
+    window.dispatchEvent(new CustomEvent(EVENTS.FM_FRIENDS_CHANGED));
   }
 }
 
@@ -7676,29 +9121,31 @@ export function initMessages() {
   if (initialized) return;
   initialized = true;
 
-  // ios-selection-freeze-20261211: 有效非空选区落在消息视图时挂 nf-selecting，
-  // 移动端 glass.css 临时摘除 backdrop-filter；选区清空后防抖释放，防止拖拽闪烁。
+  // 有效非空选区落在消息视图时挂 nf-selecting（驱动 mobileLayer.css 悬浮头
+  // pointer-events 让位，便于拖动选区手柄）；选区清空后防抖释放，防止拖拽闪烁。
+  // 🔴 task#5171：glass.css 已不再于 nf-selecting 期摘 backdrop-filter（否则整屏
+  // 玻璃半透明且合成层重建打乱 iOS 原生选区几何）；这里的释放判据改为每次重算
+  // 「选区是否仍落在消息视图」，避免选区移出消息节点后类滞留。
   let selReleaseTimer = 0;
   const isMsgSelectionNode = (node) => {
     const el = node && (node.nodeType === 1 ? /** @type {Element} */ (node) : node.parentElement);
     return !!(el && el.closest('.fm-flow, #chat, .fm-msg, .msg, .bubble'));
   };
-  const syncMsgSelecting = () => {
+  const msgSelectionActive = () => {
     const sel = window.getSelection();
-    let active = false;
-    if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
-      const r = sel.getRangeAt(0);
-      active = isMsgSelectionNode(r.startContainer) || isMsgSelectionNode(r.endContainer);
-    }
-    if (active) {
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return false;
+    const r = sel.getRangeAt(0);
+    return isMsgSelectionNode(r.startContainer) || isMsgSelectionNode(r.endContainer);
+  };
+  const syncMsgSelecting = () => {
+    if (msgSelectionActive()) {
       if (selReleaseTimer) { clearTimeout(selReleaseTimer); selReleaseTimer = 0; }
       document.body.classList.add('nf-selecting');
     } else if (document.body.classList.contains('nf-selecting')) {
       if (!selReleaseTimer) {
         selReleaseTimer = setTimeout(() => {
           selReleaseTimer = 0;
-          const s2 = window.getSelection();
-          if (!s2 || s2.isCollapsed) document.body.classList.remove('nf-selecting');
+          if (!msgSelectionActive()) document.body.classList.remove('nf-selecting');
         }, 100);
       }
     }
@@ -7706,13 +9153,17 @@ export function initMessages() {
   document.addEventListener('selectionchange', syncMsgSelecting);
 
   onMessage('friend_event', onFriendEvent);
+  // 批4 项2（定案 2）：群问题卡失效/送回态与「提前送回」结果帧（服务端推帧）。
+  onMessage('groupAskClosed', onGroupAskClosedFrame);
+  onMessage('groupAskEarlySendResult', onGroupAskEarlySendResultFrame);
   onMessage('sessionList', () => {
     syncBotUnreadFromSessions(state.sessions);
     writeBotSessionsSnapshot(state.sessions);
+    if (archiveViewOpen) void refreshDeletedSessions();
     if (!initialListSyncPending) renderListIfChanged();
     updateBadge();
     const needsPreview = Array.isArray(state.sessions) &&
-      state.sessions.some((s) => s && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && !s.lastPreview);
+      state.sessions.some((s) => s && !s._pending && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && !s.lastPreview);
     if (needsPreview) void refreshSessionPreviews();
   });
   onMessage('sessionRenamed', (msg) => {
@@ -7740,6 +9191,21 @@ export function initMessages() {
     writeBotSessionsSnapshot(state.sessions);
     renderList();
     updateBadge();
+  });
+  onMessage('sessionDeleted', (msg) => {
+    if (!msg || !msg.sessionId) return;
+    if (Array.isArray(state.sessions)) {
+      state.sessions = state.sessions.filter((s) => !(s && s.id === msg.sessionId));
+    }
+    writeBotSessionsSnapshot(state.sessions);
+    renderList();
+    updateBadge();
+    void refreshDeletedSessions();
+  });
+  onMessage('sessionRestored', () => {
+    void refreshDeletedSessions();
+    void refreshSessionPreviews();
+    renderList();
   });
   onMessage('conversationUnreadChanged', (msg) => {
     if (!msg || !msg.conversationId) return;
@@ -7846,6 +9312,14 @@ export function initMessages() {
   // clientconn item 2：回前台 / 回网即增量拉（唤醒源 = ws.js 的 `fm-wake`）。
   // 只在登录态 + 前台动作（wakeResync 内部守卫）。
   window.addEventListener('fm-wake', () => { void wakeResync(); });
+  // 本地层冷启动 hydrate 落位（本地优先批 2026-12-14）：首帧头像必然「未命中」
+  // （IDB 异步、渲染同步），hydrate 完成后**重解析一次头像** —— 有缓存的那些此刻
+  // 直接拿到 objectURL（零网络、零解码），这就是「有缓存即秒显」的落点。
+  // 只重画列表（`renderList` 走节点复用），零网络、不改行集。
+  document.addEventListener('nf-local-store-hydrated', () => {
+    if (!document.getElementById('fm-conversations')) return;
+    renderList();
+  });
   // #290: deleting/blocking a friend (contacts panel) flips the open chat
   // into the read-only gate - resync the friend cache and re-apply.
   window.addEventListener('fm-friends-changed', async () => {
@@ -7894,7 +9368,16 @@ export function initMessages() {
   // 非手势的 window.open 在微信内置浏览器触发「attempting to open a pop-up」
   // 系统弹窗且每次 401 重试都再弹一遍（弹窗循环根因）。登录卡页面内单飞：
   // 卡内「重新打开登录页面」键才是真手势的唯一点开入口。
-  window.addEventListener('fm-auth-required', () => { openLoginModal({ auto: true, deferPopup: true }); });
+  // #5156：自动链只走 officialSite 隔离闸（enrollIsolated === false 才跳官网）——
+  // 旧形态经 openLoginModal → openOfficialProfile(explicit:true) 绕过隔离闸无条件
+  // 跳官网；isolated / 旧网关 / status 不可达 ⇒ 留在控制台落失效卡（可点重登键）。
+  window.addEventListener('fm-auth-required', () => {
+    import('./officialSite.js')
+      .then((m) => (m && typeof m.jumpOfficialProfile === 'function'
+        ? m.jumpOfficialProfile(getNeblinkState())
+        : false))
+      .catch(() => {});
+  });
   window.addEventListener('fm-network-error', () => { window.__showToast?.(t('messages.networkError'), 'error'); });
   // 群域变更（建群/退群/解散/踢人/邀请响应/可用性翻面）：群列表重取；建群成功
   // 带 openConversationId ⇒ 列表就绪后直接开群窗（新群必在服务端返回里）。
@@ -7926,10 +9409,18 @@ export function initMessages() {
 
   const panel = document.getElementById('panel-messages');
   if (panel) {
+    // #5260: the panel's class list also carries the archive-view toggle
+    // (`is-archive-view`). Only an inactive -> active transition is a panel
+    // open; toggling the archive category must not refetch the whole
+    // conversation list (it would re-sync archive marks from a potentially
+    // partial server snapshot and drop a just-archived row).
+    let panelWasActive = panel.classList.contains('active');
     new MutationObserver(() => {
       // ⑨ M1②：重复开面板 = 1 次往返（好友列表命中 L1 且在 TTL 内即复用；
       // 过期/为空由 refreshConversations 自动升级为 force）。
-      if (panel.classList.contains('active')) refreshConversations();
+      const isActive = panel.classList.contains('active');
+      if (isActive && !panelWasActive) refreshConversations();
+      panelWasActive = isActive;
     }).observe(panel, { attributes: true, attributeFilter: ['class'] });
   }
 
@@ -7959,6 +9450,48 @@ export function initMessages() {
     if (botEnabled()) void ensureBotsLoaded({ emitUpdate: true }).catch(() => {});
   }
 }
+
+/**
+ * #5156 手机端首次进入消息页空白：configData 迟到 / WS 卡住时消息模块从未 init，
+ * `#fm-conversations` 只剩空壳。本函数是**唯一**兜底入口（mobile/socialFaces.js
+ * 在消息页进入后延时调用）：已初始化 ⇒ 就地重绘；未初始化且好友域开放 ⇒ 立即
+ * 初始化（读本地快照 + 触发首屏拉取）。
+ * @returns {boolean} 消息模块是否就绪
+ */
+export function ensureMessagesReady() {
+  if (!friendsEnabled()) return false;
+  const first = !initialized;
+  initMessages();
+  if (first) {
+    if (document.getElementById('fm-conversations')) renderList();
+  } else if (document.getElementById('fm-conversations')) {
+    renderListIfChanged();
+  }
+  return initialized;
+}
+
+// #5156 设备切换：清空上一控制台的会话列表/打开的会话窗/错误态，落加载态并重拉。
+onDeviceSwitch(() => {
+  if (!initialized) return;
+  try {
+    if (modalEls || openConvId) closeChat({ focusRow: false });
+  } catch (_) { /* 关窗失败不阻塞清屏 */ }
+  conversations = [];
+  friendsCache = [];
+  friendsFetchedAt = 0;
+  convListError = null;
+  convSync = null;
+  renderedListSig = null;
+  initialListSyncPending = true;
+  deviceSwitchListPending = true;
+  syncFmViews(conversations);
+  renderList();
+  if (loggedIn()) {
+    setTimeout(() => {
+      if (deviceSwitchListPending) void refreshConversations({ friends: 'force' });
+    }, 0);
+  }
+});
 
 /** 联系人面板好友行入口 (§2.3 ②): open (or create) the chat with a friend. */
 export async function openChatWithFriend(friend) {
@@ -9144,8 +10677,15 @@ function onDeviceMessageChanged(deviceId) {
  *    `~/.nebflow/dropbox/messages.json` 的全量帧（判红④的降级展示面）。 */
 async function openDeviceConversation(conv, rowEl) {
   if (modalEls && modalEls.inMain && openConvId === conv.conversationId) { modalEls.input.focus({ preventScroll: true }); return; }
-  unhideConv(convItemKey('conv', conv.conversationId));
-  clearManualUnread(convItemKey('conv', conv.conversationId));
+  const devConvKey = convItemKey('conv', conv.conversationId);
+  const deviceWasManualUnread = isManualUnread(devConvKey);
+  unhideConv(devConvKey);
+  clearManualUnread(devConvKey);
+  clearServerManualUnread(conv.conversationId, deviceWasManualUnread);
+  // 🔴 #4702 同族漏清（设备支）：本窗的已读上报走**服务端行 id**
+  // （`markDeviceConvRead` 逐行 `POST /read`，行 id ≠ 本会话键 `dev:<deviceId>`），
+  // 服务端那两条腿都不可能撤到「本会话键」上的手动位 ⇒ 必须在这里按会话键撤一次，
+  // 否则设备会话的手动未读是永久僵尸位（开窗、点已读都消不掉，刷新又复活）。
   triggeringRow = rowEl || null;
   triggeringConvId = conv.conversationId;
   openConvId = conv.conversationId;
@@ -9163,6 +10703,7 @@ async function openDeviceConversation(conv, rowEl) {
     renderMessages(deviceMsgs);
     markDeviceConvRead(conv); // 窗开着 ⇒ 已读（同时触发回执读面刷新）
     if (modalEls) modalEls.input.focus({ preventScroll: true });
+    void resolveReadingRestore(conv);
     return;
   }
   const deviceId = conv.device.deviceId;
@@ -9180,6 +10721,7 @@ async function openDeviceConversation(conv, rowEl) {
   if (!hydrated && deviceHistoryPending(deviceId)) showFlowLoading(); // 无缓存 ⇒ 可见加载态
   requestDeviceHistory(deviceId);
   if (modalEls) modalEls.input.focus({ preventScroll: true });
+  void resolveReadingRestore(conv);
 }
 
 /** 设备行/联系人设备段的共用开窗入口（联系人面板与消息面板都调它）。 */

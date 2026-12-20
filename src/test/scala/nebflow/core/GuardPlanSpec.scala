@@ -39,6 +39,8 @@ class GuardPlanSpec extends FunSuite:
     assert(prod.contains("-Port 6138"))
     assert(prod.contains("-Launcher \"C:\\i\\stand.cmd\""))
     assert(!prod.contains("-FailThreshold")) // 缺省 = v3 常量，不写冗余参
+    assert(!prod.contains("-ShutdownStuckSecs"))
+    assert(!prod.contains("-ShutdownStuckAction"))
     val drill = GuardPlan.scriptArgs(
       "C:\\i\\nebflow-watchdog.win.ps1",
       "D:\\iso\\home",
@@ -49,7 +51,9 @@ class GuardPlanSpec extends FunSuite:
       s1PerHour = 6,
       cooldownSec = 60,
       pauseTtlSec = 120,
-      deafLogFreshSecs = 60
+      deafLogFreshSecs = 60,
+      shutdownStuckSecs = 30,
+      shutdownStuckAction = "warn"
     )
     assert(drill.contains("-FailThreshold 2"))
     assert(drill.contains("-ProbeTimeoutSec 5"))
@@ -57,6 +61,8 @@ class GuardPlanSpec extends FunSuite:
     assert(drill.contains("-CooldownSec 60"))
     assert(drill.contains("-PauseTtlSec 120"))
     assert(drill.contains("-DeafLogFreshSecs 60"))
+    assert(drill.contains("-ShutdownStuckSecs 30"))
+    assert(drill.contains("-ShutdownStuckAction warn"))
   }
 
   test("v3 常量同值（发现窗≈6min、限速 2/h、冷却 6h、旗标 TTL 2h、日志新鲜窗 600s、锁 45min）") {
@@ -65,6 +71,8 @@ class GuardPlanSpec extends FunSuite:
     assertEquals(GuardPlan.S1PerHour, 2)
     assertEquals(GuardPlan.CooldownSec, 21600)
     assertEquals(GuardPlan.PauseTtlSec, 7200)
+    assertEquals(GuardPlan.ShutdownStuckSecs, 600)
+    assertEquals(GuardPlan.ShutdownStuckAction, "terminate")
     assertEquals(GuardPlan.DeafLogFreshSecs, 600)
     assertEquals(GuardPlan.LockStaleSec, 2700)
   }

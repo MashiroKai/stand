@@ -11,7 +11,7 @@ import nebflow.shared.PathUtil
  * `.nebflow/reports/20260917_coldroute-diag.md`）。本 spec 只钉三条机制面
  * 不变量，不重复诊断件的行为层结论：
  *
- *   1. 存在性 —— 根身份（`isRootAgent = true`）装配结果含本段；
+ *   1. 存在性 —— 根身份（`isMainBot = true`）装配结果含本段；
  *   2. 隔离性 —— 非根身份（项目分发器 / 节点会话）装配结果不含本段；
  *   3. 文本纪律 —— 纯静态、与 PromptContext 无关、零绝对路径、零 hostname。
  *
@@ -21,8 +21,8 @@ import nebflow.shared.PathUtil
  */
 class ColdRouteDisciplineSpec extends munit.FunSuite:
 
-  private val sectionHeader = "## Routing discipline (root agent)"
-  private val memoryIndexHeader = "## Memory index (root agent)"
+  private val sectionHeader = "## Routing discipline (bot agent)"
+  private val memoryIndexHeader = "## Memory index (bot)"
 
   private def withIsolatedDataRoot[A](body: => A): A =
     val prevRoot = PathUtil.dataRoot
@@ -40,9 +40,9 @@ class ColdRouteDisciplineSpec extends munit.FunSuite:
   // ① 存在性：根身份必达（装配链 = buildConditionalBlocks + assembleSystemPrompt）
   // ============================================================
 
-  test("order-370 段在根代理身份下进入装配结果（isRootAgent = true）"):
+  test("order-370 段在根代理身份下进入装配结果（isMainBot = true）"):
     withIsolatedDataRoot {
-      val ctx = PromptContext(isRootAgent = true, agentName = "Nebula")
+      val ctx = PromptContext(isMainBot = true, agentName = "Nebula")
       val blocks = buildConditionalBlocks(ctx)
       assert(blocks.contains(sectionHeader), s"根身份必须收到路由纪律段：$blocks")
       val assembled = assembleSystemPrompt("SYSTEM-MD", blocks)
@@ -52,16 +52,17 @@ class ColdRouteDisciplineSpec extends munit.FunSuite:
         "段在 system.md 之后——条件段契约"
       )
       // 段体逐字来自常量（非渲染拼接）
-      assert(blocks.contains(rootRoutingDisciplineSection), "段体 = rootRoutingDisciplineSection 常量")
+      assert(blocks.contains(botRoutingDisciplineSection), "段体 = botRoutingDisciplineSection 常量")
     }
 
   test("Memory index instructions are delivered to the root system prompt"):
     withIsolatedDataRoot {
-      val blocks = buildConditionalBlocks(PromptContext(isRootAgent = true, agentName = "Nebula"))
+      val blocks = buildConditionalBlocks(PromptContext(isMainBot = true, agentName = "Nebula"))
       assert(blocks.contains(memoryIndexHeader))
       assert(blocks.contains("trigger → memory source") || blocks.contains("trigger → source"))
-      assert(blocks.contains("profile-db K3"))
-      assert(blocks.contains("stand-recall"))
+      assert(blocks.contains("profile dimension <dimension>"))
+      assert(blocks.contains("stand profile"))
+      assert(blocks.contains("ConversationSearch"))
     }
 
   // ============================================================
@@ -71,14 +72,14 @@ class ColdRouteDisciplineSpec extends munit.FunSuite:
   test("order-370 段对非根身份零注入（项目分发器 / 节点会话 / 团队 / SubTask）"):
     withIsolatedDataRoot {
       val nonRootContexts = List(
-        PromptContext(isRootAgent = false, agentName = "project-dispatcher"),
+        PromptContext(isMainBot = false, agentName = "project-dispatcher"),
         PromptContext(
-          isRootAgent = false,
+          isMainBot = false,
           agentName = "general",
           availableTools = Set("NodeEdit")
         ),
-        PromptContext(isRootAgent = false, agentName = "Backend", agentCategory = "team"),
-        PromptContext(isRootAgent = false, agentName = "Explorer")
+        PromptContext(isMainBot = false, agentName = "Backend", agentCategory = "team"),
+        PromptContext(isMainBot = false, agentName = "Explorer")
       )
       nonRootContexts.foreach { ctx =>
         val assembled = assembleSystemPrompt("SYSTEM-MD", buildConditionalBlocks(ctx))
@@ -94,12 +95,12 @@ class ColdRouteDisciplineSpec extends munit.FunSuite:
       // 根身份 ⇒ 有 370；非根身份（节点/分发器等）⇒ 无 370。order-360 节点申报段已随
       // 终态申报工具通道整体退役删除（终态协议 = 引擎贡献面单点注入），本用例防
       // 「路由纪律段泄漏进非根面」与「申报段形态写回」两类回归。
-      val nodeCtx = PromptContext(isRootAgent = false, availableTools = Set("NodeEdit"))
+      val nodeCtx = PromptContext(isMainBot = false, availableTools = Set("NodeEdit"))
       val nodeBlocks = buildConditionalBlocks(nodeCtx)
       assert(!nodeBlocks.contains("Node terminal report"), "order-360 段已退役（不得复活）")
       assert(!nodeBlocks.contains(sectionHeader), "order-370 段对节点身份仍不注入")
 
-      val rootBlocks = buildConditionalBlocks(PromptContext(isRootAgent = true))
+      val rootBlocks = buildConditionalBlocks(PromptContext(isMainBot = true))
       assert(rootBlocks.contains(sectionHeader), "order-370 段对根身份注入")
     }
 
@@ -112,20 +113,20 @@ class ColdRouteDisciplineSpec extends munit.FunSuite:
       val at370 = PromptSections.all.filter(_.order == 370)
       assertEquals(at370.size, 1, "注册表中恰一个 order-370 段")
       val sec = at370.head
-      assertEquals(sec.content, rootRoutingDisciplineSection, "静态体 = 常量")
-      assertEquals(sec.render(PromptContext()), rootRoutingDisciplineSection)
+      assertEquals(sec.content, botRoutingDisciplineSection, "静态体 = 常量")
+      assertEquals(sec.render(PromptContext()), botRoutingDisciplineSection)
       assertEquals(
         sec.content,
-        sec.render(PromptContext(isRootAgent = true, agentName = "Nebula", deviceInfo = "local (X)")),
+        sec.render(PromptContext(isMainBot = true, agentName = "Nebula", deviceInfo = "local (X)")),
         "任意上下文渲染结果相同 ⇒ 无动态字段"
       )
-      assert(sec.shouldInclude(PromptContext(isRootAgent = true)))
-      assert(!sec.shouldInclude(PromptContext(isRootAgent = false)))
+      assert(sec.shouldInclude(PromptContext(isMainBot = true)))
+      assert(!sec.shouldInclude(PromptContext(isMainBot = false)))
     }
 
   test("order-370 段体零绝对路径形态、零 hostname（不得把本机标识写回请求面）"):
     withIsolatedDataRoot {
-      val body = rootRoutingDisciplineSection
+      val body = botRoutingDisciplineSection
       // 绝对路径形态 = `/` 紧跟字母（"Read / Glob" 这类分隔符写法不命中）
       val slashThenLetter = """/[A-Za-z]""".r
       assert(
@@ -149,7 +150,7 @@ class ColdRouteDisciplineSpec extends munit.FunSuite:
 
   test("order-370 段体逐条覆盖六句 spec（①路由首位 / ②Delegate 已有项目 / ③ProjectsCreate 兜底 / ④Read 用途 / ⑤缺信息交项目 / ⑥禁猜测路径）"):
     withIsolatedDataRoot {
-      val body = rootRoutingDisciplineSection
+      val body = botRoutingDisciplineSection
       // ① 第一个工具调用 = 路由
       assert(body.contains("first tool call routes the task"), "① 首动作 = 路由 未落地")
       // ② 已有项目 ⇒ Delegate(task=..., project=<name>)（project-trigger 拆除批：

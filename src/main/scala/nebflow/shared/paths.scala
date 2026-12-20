@@ -12,6 +12,12 @@ import os.Path
  */
 object PathUtil:
 
+  /** 项目工作区状态目录名（2026-12-17 清理批：`.nebflow/` 收敛为 `.stand/`）。 */
+  val ProjectStateDirName: String = ".stand"
+
+  /** 旧项目工作区状态目录名（只读迁移兼容；新写入一律用 [[ProjectStateDirName]]）。 */
+  val LegacyProjectStateDirName: String = ".nebflow"
+
   /**
    * Cross-platform absolute path check.
    * Unlike `java.nio.file.Paths.get(s).isAbsolute`, this works regardless of
@@ -204,10 +210,10 @@ object PathUtil:
    * 错误码（EMPTY_NODE_CONNECTION 同风格，LLM 可自纠）。
    */
   val WorktreeFormatError: String =
-    "Worktree must be a bare directory name under the project's .nebflow/worktrees/ — " +
+    "Worktree must be a bare directory name under the project's .stand/worktrees/ — " +
       "e.g. \"micorb-config-hide\". Do NOT include the \"worktrees/\" prefix, path separators, " +
       "absolute paths, or \"..\". Create it first via: " +
-      "git worktree add <workspace>/.nebflow/worktrees/<name> -b <branch>, " +
+      "git worktree add <workspace>/.stand/worktrees/<name> -b <branch>, " +
       "then pass worktree: \"<name>\". (WORKTREE_FORMAT)"
 
   /**
@@ -225,8 +231,10 @@ object PathUtil:
     if isAbsolute(stripped) then Left(WorktreeFormatError)
     else
       val bare =
-        if stripped.startsWith(".nebflow/worktrees/") then stripped.stripPrefix(".nebflow/worktrees/")
+        if stripped.startsWith(".stand/worktrees/") then stripped.stripPrefix(".stand/worktrees/")
+        else if stripped.startsWith(".nebflow/worktrees/") then stripped.stripPrefix(".nebflow/worktrees/")
         else if stripped.startsWith("worktrees/") then stripped.stripPrefix("worktrees/")
+        else if stripped.startsWith(".stand/") then stripped.stripPrefix(".stand/")
         else if stripped.startsWith(".nebflow/") then stripped.stripPrefix(".nebflow/")
         else stripped
       // ".." 按段级检查（QC P3 统一，与 GlobTool 同语义）：拒绝 "../x" 段，放行
@@ -253,12 +261,16 @@ object PathUtil:
    * （follow-links）语义与现状一致。
    */
   def resolveWorktreeDir(workspace: os.Path, bareName: String): Option[os.Path] =
-    val authoritative = workspace / ".nebflow" / "worktrees" / bareName
+    val authoritative = workspace / ".stand" / "worktrees" / bareName
     if os.exists(authoritative) then Some(authoritative)
-    else if ReservedTopLevelNames.contains(bareName) then None
     else
-      val legacy = workspace / ".nebflow" / bareName
-      if os.exists(legacy) then Some(legacy) else None
+      val topLevel = workspace / ".stand" / bareName
+      val legacyAuthoritative = workspace / ".nebflow" / "worktrees" / bareName
+      val legacyTop = workspace / ".nebflow" / bareName
+      if !ReservedTopLevelNames.contains(bareName) && os.exists(topLevel) then Some(topLevel)
+      else if os.exists(legacyAuthoritative) then Some(legacyAuthoritative)
+      else if !ReservedTopLevelNames.contains(bareName) && os.exists(legacyTop) then Some(legacyTop)
+      else None
 
   /**
    * 节点运行时 projectRoot（cwd/沙箱根来源）解析——NodeEngine 单一调用点。
@@ -276,7 +288,7 @@ object PathUtil:
         normalizeWorktree(wt) match
           case Right(bare) =>
             resolveWorktreeDir(os.Path(workspace), bare)
-              .getOrElse(os.Path(workspace) / ".nebflow" / bare)
+              .getOrElse(os.Path(workspace) / ".stand" / bare)
               .toString
           case Left(_) => workspace
 
@@ -296,9 +308,11 @@ object PathUtil:
   // ── 三层数据根（B1 批，契约 reports-evidence/20261104_b1-dataroot/design-api.md §1/§2）──
   //
   // 语义自本批起分两层：
-  //   · **机器层根**（machineRoot）= 全机共享、与账号无关的根（bin/ jar、生命周期 logs/、.pid、
+  //   · **机器层根**（machineRoot）= 全机共享、与账号无关的根（bin/ jar、生命周期 logs/、
   //     daemons*.json、auth.json、layout.json、active-account）。解析链与今日 dataRoot 逐字相同；
   //   · **有效根**（dataRoot）= 账号层根 / 未登录层根 / 平铺根，由 `RootLadder` 阶梯从机器层根派生。
+  //     `.pid` / `.pid.meta` 台账按有效根落盘（P0 根归一化，2026-12-19）：账号档 = 账号根、
+  //     平铺档 = 机器根（平铺档逐字节不变）。
   //
   // 三条不可动的总则：
   //   1. 无 `layout.json` 的平铺根，一切字节不变（既有 713 处 `setDataRoot` 引用与隔离实例的全部前提）；
@@ -320,6 +334,15 @@ object PathUtil:
   @volatile private var _effectiveOverride: Option[os.Path] = None
 
   /**
+   * 显式账号根钉定（P0 根归一化，2026-12-19）：`--home <账号根>` 启动时由
+   * [[setMachineRootAndAccount]] 写入 `(accountSub 原文, 账号根)`，`resolvedLayer` 直接
+   * 返回 `RootLayer.Account(machineRoot, sub, accountRoot)`（不重探盘）。`None` = 未钉定，
+   * 阶梯照常走 `RootLadder.resolve`。与另两个覆盖位同一读写纪律（写走 synchronized，
+   * 读走 `@volatile` 无锁读）。
+   */
+  @volatile private var _accountOverride: Option[(String, os.Path)] = None
+
+  /**
    * 有效根分档的进程级快照（`@volatile`：定案后是无锁读 —— `dataRoot` 是热路径，
    * 全仓 490 处引用，不能为了一次性定档让每次取根都过锁）。`None` = 尚未定档。
    */
@@ -332,6 +355,7 @@ object PathUtil:
   def setDataRoot(path: os.Path): Unit = synchronized {
     _machineRootOverride = Some(path)
     _effectiveOverride = Some(path)
+    _accountOverride = None
     _layerCache = None
   }
 
@@ -343,6 +367,21 @@ object PathUtil:
   def setMachineRoot(path: os.Path): Unit = synchronized {
     _machineRootOverride = Some(path)
     _effectiveOverride = None
+    _accountOverride = None
+    _layerCache = None
+  }
+
+  /**
+   * 显式账号根钉定（P0 根归一化，2026-12-19）：`--home <账号根>` 启动时机器层根取宿主根
+   * （`RootLadder.machineRootOf`）、有效根取账号根（`accountSub` 保原文）。与 `setMachineRoot`
+   * 同一换根搬手语义（清 `_layerCache`；禁热切仍由 `LoginGuard.checkHotSwitch` 判），
+   * `resolvedLayer` 直接返回 `RootLayer.Account(machineRoot, sub, accountRoot)`。
+   * `setDataRoot` / `setMachineRoot` 会清掉这里的钉定（测试面换根搬手语义不变）。
+   */
+  def setMachineRootAndAccount(machineRoot: os.Path, accountRoot: os.Path, sub: String): Unit = synchronized {
+    _machineRootOverride = Some(machineRoot)
+    _effectiveOverride = None
+    _accountOverride = Some((sub, accountRoot))
     _layerCache = None
   }
 
@@ -356,8 +395,11 @@ object PathUtil:
       case None => resolvedDefaultRoot
 
   /**
-   * 有效根的分档（进程级单值，定案一次；`setDataRoot` / `setMachineRoot` 是唯一的搬手）：
+   * 有效根的分档（进程级单值，定案一次；`setDataRoot` / `setMachineRoot` /
+   * `setMachineRootAndAccount` 是唯一的搬手）：
    *  - 显式换根（`setDataRoot`）⇒ 平铺档，有效根 = 那个值（钉死语义，不探盘）；
+   *  - 否则若已显式钉定账号根（`setMachineRootAndAccount`）⇒ 账号档，
+   *    `RootLayer.Account(machineRoot, sub, accountRoot)`（不重探盘）；
    *  - 否则 ⇒ `RootLadder.resolve(machineRoot)` 的阶梯判定（account / unauthenticated / flat）。
    *
    * 单一事实来源：`dataRoot` 与 `RootLadder.current` 都读这里，避免两处缓存各自漂移。
@@ -372,7 +414,11 @@ object PathUtil:
             case None =>
               val layer = _effectiveOverride match
                 case Some(pinned) => nebflow.core.root.RootLayer.Flat(machineRoot, pinned)
-                case None => nebflow.core.root.RootLadder.resolve(machineRoot)
+                case None =>
+                  _accountOverride match
+                    case Some((sub, accountRoot)) =>
+                      nebflow.core.root.RootLayer.Account(machineRoot, sub, accountRoot)
+                    case None => nebflow.core.root.RootLadder.resolve(machineRoot)
               _layerCache = Some(layer)
               layer
         }
@@ -543,7 +589,12 @@ object PathUtil:
   /** Suffix the doctor command uses when it backs up a corrupt config before reset. */
   val configMigrationBackupSuffix: String = ".bak"
 
-  private val configCompatLog = NebflowLogger.forName("nebflow.config.migrate")
+  // #5401 ⑤（2026-12-19）**lazy 硬约束**：本对象在 Main.run 早期（`PathUtil.machineRoot`
+  // / `setMachineRoot`，早于 logback 根桥接 `STAND_LOG_ROOT` 写入）就被初始化；若这里是
+  // 严格 val，`NebflowLogger.forName` 会在那一刻初始化 logback ⇒ `<file>` 被固化到
+  // 继承的环境变量 `STAND_HOME` 上，`--home X` 实例的日志永远落不进 X（实测复现）。
+  // 改成 lazy val：只有真正要写这条日志时才触达 slf4j（此时桥接早已完成）。
+  private lazy val configCompatLog = NebflowLogger.forName("stand.config.migrate")
 
   /** Gates the legacy-name notice to once per process (the read face runs on hot paths). */
   private val legacyNoticeLogged = new java.util.concurrent.atomic.AtomicBoolean(false)

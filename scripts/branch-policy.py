@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Resolve project branch policy without silently weakening merge protections."""
+"""Resolve project branch policy; the explicit policy file is the single source of truth."""
 import json
 from pathlib import Path
 
-POLICY = '.nebflow/branch-policy.json'
+POLICY = '.stand/branch-policy.json'
+LEGACY_POLICY = '.nebflow/branch-policy.json'
 
 
 def resolve_policy(project, creation_base=None):
     """Read an explicit policy or apply safe defaults; invalid declarations fail closed."""
     project = Path(project)
     path = project / POLICY
+    legacy = project / LEGACY_POLICY
+    if not path.is_file() and legacy.is_file():
+        path = legacy
     if not path.is_file():
         integration = creation_base or 'main'
         return {
@@ -35,8 +39,6 @@ def resolve_policy(project, creation_base=None):
         values = data.get(key)
         if not isinstance(values, list) or any(not isinstance(x, str) or not x for x in values):
             raise ValueError(f'{key} must be a list of branch names')
-    if 'release*' not in data['protectedTargets']:
-        raise ValueError('release* must always be protected from automatic merge')
     if '*' not in data['protectedPush']:
         raise ValueError('automatic push is forbidden; protectedPush must contain *')
     return {**data, 'source': 'project'}

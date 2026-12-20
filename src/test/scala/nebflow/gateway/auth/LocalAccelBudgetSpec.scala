@@ -226,7 +226,11 @@ class LocalAccelBudgetSpec extends CatsEffectSuite:
         ticket <- IO.blocking(file.toRealPath().toString).flatMap(p => nfStore.issue("budget", p)).map(_.token)
         p304 <- serveOn(buildApp(nfStore)) { base =>
           IO.blocking {
-            val url = s"$base/api/nf-file?path=${file.toRealPath()}&ticket=$ticket"
+            // Windows 盘符路径（`D:\...`）含 `:` 与 `\`，裸拼进 query 不是合法 URI ——
+            // 与同仓 nf-file spec 同口径：query 参数做 URL 编码。
+            val pathQ = java.net.URLEncoder.encode(file.toRealPath().toString, StandardCharsets.UTF_8)
+            val ticketQ = java.net.URLEncoder.encode(ticket, StandardCharsets.UTF_8)
+            val url = s"$base/api/nf-file?path=$pathQ&ticket=$ticketQ"
             val (firstMs, first) = get(url)
             assert(first.statusCode() == 200, s"first fetch must serve: ${first.statusCode()}")
             val etag = Option(first.headers().firstValue("etag").orElse(null))

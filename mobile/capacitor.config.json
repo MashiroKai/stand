@@ -1,0 +1,11 @@
+{
+  "appId": "space.mystand.mobile",
+  "appName": "Stand",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": true
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

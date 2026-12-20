@@ -51,7 +51,7 @@ import scala.util.control.NonFatal
  */
 object RichRenderer:
 
-  private val logger = NebflowLogger.forName("nebflow.social.outbound.render")
+  private val logger = NebflowLogger.forName("stand.social.outbound.render")
 
   /**
    * HC-2: the bounded wall clock for one render. Measured on this host: the

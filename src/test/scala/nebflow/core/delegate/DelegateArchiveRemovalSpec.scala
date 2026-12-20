@@ -115,15 +115,10 @@ class DelegateArchiveRemovalSpec extends FunSuite:
 
   // ── 2. 前端交互退场（5s 撤销 / 抽屉恢复 / 死端点绑定）────────────────────
 
-  test("removed: the panel has no 5s undo affordance and no manual archive/unarchive binding") {
-    val view = src("src/main/resources/web/js/delegateChainView.js")
+  test("removed: the retired chain view and the manual archive/unarchive binding are gone") {
+    val viewPath = os.pwd / os.RelPath("src/main/resources/web/js/delegateChainView.js")
+    assert(!os.exists(viewPath), "delegateChainView.js is retired (#5195 Step 1)")
     val api = src("src/main/resources/web/js/delegateApi.js")
-    assert(
-      !view.contains("unarchiveDelegate"),
-      "the undo/restore action (unarchive binding) must be gone from the view"
-    )
-    assert(!view.contains("delegate.archive.undo"), "the 5s undo label must be gone from the view")
-    assert(!view.contains("delegate-restore"), "the drawer's manual 'restore' action must be gone")
     assert(
       !api.contains("archive:") && !api.contains("unarchive:"),
       "delegateApi must not bind the retired archive/unarchive endpoints (comments may still narrate the retirement)"

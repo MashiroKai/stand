@@ -204,6 +204,14 @@ object StreamChunk:
   case class ToolArgDelta(toolName: String, delta: String) extends StreamChunk
   case class ToolCallChunk(toolCall: ToolCall) extends StreamChunk
 
+  /**
+   * SSE comment-line heartbeat (`: keep-alive` / `:`): a liveness-only frame
+   * emitted by the local proxy while the upstream is silent. Carries no
+   * content — the stream watchdog resets its silence timer on it (without
+   * flipping the first-token phase), and every downstream consumer ignores it.
+   */
+  case object Heartbeat extends StreamChunk
+
   case class Done(
     stopReason: Option[String],
     usage: Option[TokenUsage],
@@ -468,7 +476,17 @@ object UiMessage:
      * （旧行逐字节不变）；在场 = 镜像行 ⇒ 前端加「根收件镜像」标签。缺席即不落键
      * （同款条件编码先例）。
      */
-    mirror: Option[String] = None
+    mirror: Option[String] = None,
+    /**
+     * **重 `fileChanges` 旁路引用**（台账 #5496，2026-12-19）：当 `fileChanges`
+     * 含重字段（[[FileChangesProjection.HeavyDiffFields]]）时，`.ui.json` 行只落
+     * 轻量摘要 + 本引用 `{key, files, bytes}`，全量载荷落盘在
+     * `sessions/<sid>.fc/<key>.json`（[[nebflow.core.FileChangesOffload]]）。
+     * 按需接口 `GET /api/sessions/:sessionId/file-changes` 据它读回全量；WS 出向
+     * （historyPage / live injected）剥离本键 ⇒ 线形状与迁移前逐字一致。
+     * 缺席即不落键（无重载荷行 / 旧行字节形态逐字不变；解码宽松回落 None）。
+     */
+    fcRef: Option[Json] = None
   ) extends UiMessage:
     val typeName = "user"
 
@@ -691,10 +709,12 @@ object UiMessage:
       // file-diff → 委托结果行（bug #58 修 2026-10-09）：diff 载荷缺席即不落键
       // ⇒ 非 delegate 行与旧字节形态逐字相同。
       val withFileChanges = m.fileChanges.fold(withQuotes)(fc => withQuotes.deepMerge(Json.obj("fileChanges" -> fc)))
+      // 台账 #5496：外置 fileChanges 的旁路引用——缺席即不落键（旧行 / 无重载荷行逐字不变）。
+      val withFcRef = m.fcRef.fold(withFileChanges)(r => withFileChanges.deepMerge(Json.obj("fcRef" -> r)))
       // askuser-dragdrop 实施批（2026-10-19，批 #551）：随卡回传的答复附件清单——
       // 缺席即不落键（既有行字节形态逐字不变）。
       val withAnswerAtts =
-        m.answerAttachments.fold(withFileChanges)(a => withFileChanges.deepMerge(Json.obj("answerAttachments" -> a)))
+        m.answerAttachments.fold(withFcRef)(a => withFcRef.deepMerge(Json.obj("answerAttachments" -> a)))
       // schedcard 批（2026-10-29）：定时任务卡片载荷——缺席即不落键
       // ⇒ 非 schedule 行与旧字节形态逐字相同。
       val withSchedule = m.schedule.fold(withAnswerAtts)(s => withAnswerAtts.deepMerge(Json.obj("schedule" -> s)))
@@ -849,6 +869,8 @@ object UiMessage:
           // 的可解析性）
           mirrorOf <- cursor.downField("mirrorOf").as[Option[String]]
           mirror <- cursor.downField("mirror").as[Option[String]]
+          // 台账 #5496：重 fileChanges 旁路引用（旧行无本键 ⇒ None；宽松透传）
+          fcRef <- cursor.downField("fcRef").as[Option[Json]]
         yield User(
           text,
           atts.getOrElse(Nil),
@@ -870,7 +892,8 @@ object UiMessage:
           askAddress.filter(_.nonEmpty),
           quotes,
           mirrorOf.filter(_.nonEmpty),
-          mirror
+          mirror,
+          fcRef
         )
       case "ai" =>
         for

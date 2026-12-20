@@ -9,15 +9,18 @@ import nebflow.shared.AgentModelConfig
  * == 数据面 ==
  *   | 类（wire） | 槽目录 | 面 |
  *   |-----------|--------|----|
- *   | `bot-default` | `agents/bot-default/` | Bot 默认模型（Bot 自身会话 / ask- / temp- / 无 Bot 归属的主腿）|
+ *   | `bot-default` | `agents/bot-default/` | Bot 默认模型（Bot 自身会话 / ask- / 无 Bot 归属的主腿）|
  *   | `subagent` | `agents/subagent/`（虚拟槽）| 所有子智能体（delegate-* / subagent- / dispatcher- / dag- / node- / kernel-）|
  *   | `small-llm` | `agents/small-llm/`（虚拟槽）| 通用小 LLM（标题/摘要/记忆提取等辅助调用）|
+ *
+ * Temp 临时会话（2026-12-17 数据根清理批裁定 6）：统一到智能体槽 `bot-default`
+ * （与其他智能体共用同一槽 / 回落 bot-default）；独立 `temp` 槽退役删除。
  *
  * 🔴 模型类**不再是根 agent 的家**：`agents/bot-default/` 只存模型链，根 agent 的身份
  * 面（`agents/Nebula/agent.json` 的 `name`/`displayName`/`identityUpdatedAt`，以及
  * `system.md`/`memory.md`/`avatar`/`projects/`）与模型配置彻底解耦——本槽目录的模型
  * 链搬迁由 [[BotDefaultSlotMigration]] 在启动时一次性完成。`agents/Nebula/` 仍是根
- * agent 的家，`RootAgentIdentity.Name` / `BuiltinAgents.Names` 一字不动。
+ * agent 的家，`MainBotIdentity.Name` / `BuiltinAgents.Names` 一字不动。
  *
  * 原 6 槽中的 `kernel` / `project-dispatcher` / `node` 已从运行时定模型彻底退役：
  * 盘上若遗留旧 `agents/{kernel,node,project-dispatcher}/agent.json`，不报错、不删改，但运行时不再读取，
@@ -74,7 +77,8 @@ object ModelRoles:
    *
    * 2026-12-11 归槽裁定：所有 `delegate-` 前缀（无论 `delegateMode` 为 kernel / dispatcher /
    * node / subagent 或缺席/不识别）及 `subagent-` / `dispatcher-` / `dag-` / `node-` / `kernel-`
-   * 统一归入 `subagent` 槽；`temp-` / `ask-` 归入 `bot-default` 槽。
+   * 统一归入 `subagent` 槽；`ask-` 与 `temp-`（历史前缀）归入 `bot-default` 智能体槽
+   * （2026-12-17 清理批裁定 6：temp 统一成智能体槽，独立 temp 槽退役）。
    */
   def slotOfSessionId(
     sessionId: Option[String],
@@ -99,6 +103,14 @@ object ModelRoles:
       .filter(_.nonEmpty)
     wire.flatMap(w => Slots.find(_._1 == w).map(_._3))
   end slotOfSessionId
+
+  /**
+   * 会话 → **思考**槽（thinking-mode-gap 阶段 2 批）：与 `slotOfSessionId` 同路由。
+   * 作者令 2026-12-14 10:15 后模型/思考同槽（temp- 归 temp），本函数与
+   * `slotOfSessionId` 的结果完全一致——保留为思考面的语义单点（调用方按面取）。
+   */
+  def thinkingSlotOfSessionId(sessionId: Option[String]): Option[String] =
+    slotOfSessionId(sessionId)
 
   def pinOwnerSlot(sessionId: String, delegateMode: Option[String] = None): Option[String] =
     val id = sessionId.trim

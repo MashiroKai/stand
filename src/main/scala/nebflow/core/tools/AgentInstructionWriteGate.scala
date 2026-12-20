@@ -61,6 +61,17 @@ object AgentInstructionWriteGate:
       val matchedOpt = matchedTarget(call, config, cwdOpt)
       AuthoritativeWritePolicy.decide(role, matchedOpt)
 
+  /**
+   * Pure syntax seam for other write gates (owned-repo gate): the same write-target
+   * token extraction used here, each paired with its statement cwd. No verdict.
+   */
+  def writeTargetsWithCwd(text: String, initialCwdOpt: Option[String]): List[(String, Option[String])] =
+    commandWriteTargetsWithCwd(text, initialCwdOpt)
+
+  /** Shared relative-path resolution (same cwd base rule as this gate). */
+  def resolvePathWithCwd(rawPath: String, cwdOpt: Option[String]): String =
+    resolveWithCwd(rawPath, cwdOpt)
+
   /** 兼容旧签名：判断路径是否为 AGENTS.md（清单泛化后 = AGENTS.md 类命中）。 */
   def isAgentsFile(raw: String): Boolean =
     if raw == null || raw.trim.isEmpty then false

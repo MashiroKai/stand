@@ -1,5 +1,7 @@
 package nebflow.agent
 
+import nebflow.TestPermit
+
 import cats.effect.std.Dispatcher
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
@@ -355,8 +357,8 @@ class BackoffSupervisorFreezeSpec extends CatsEffectSuite:
         ),
         "fz-cancel-sup"
       )
-      _ <- quotaSup ! AgentEvent.Cancelled(childQuota, "insufficient_quota: monthly budget exhausted")
-      _ <- cancelSup ! AgentEvent.Cancelled(childCancel, "cancelled by Nebula via AgentControl")
+      _ <- quotaSup ! AgentEvent.Cancelled(childQuota, "insufficient_quota: monthly budget exhausted", TestPermit.any())
+      _ <- cancelSup ! AgentEvent.Cancelled(childCancel, "cancelled by Nebula via AgentControl", TestPermit.any())
       _ <- waitUntil(20.seconds)(
         resources.subAgentTaskStore
           .loadTasks(parentSid)
@@ -546,6 +548,91 @@ class BackoffSupervisorFreezeSpec extends CatsEffectSuite:
       assertEquals(
         reg.get(childSid).flatMap(_.frozenReason),
         Some(DelegateFreeze.wireValue(DelegateFreeze.Reason.EngineFault))
+      )
+    end for
+  }
+
+  test(
+    "#5248 format-rejected freeze keeps the de-identified raw 400 excerpt (tool_call_id / limit of M) in frozenDetail"
+  ) {
+    val system = ActorSystem(s"bsup-fz-fmt-${scala.util.Random.nextInt(100000)}")
+    val tmp = os.temp.dir(prefix = "nb-bsup-fzfmt-")
+    val parentSid = "fz-parent-fmt"
+    val childSid = "delegate-fz-fmt"
+    val raw400 =
+      "HTTP 400 invalid request: messages.[16].tool_call_id: 'call_5978c5fb216ccfaac595a9dd' not found in the " +
+        "'tool_calls' of messages.[14] | Authorization: Bearer sk-secret-should-not-leak"
+    for
+      resources <- mkResources(system, tmp)
+      _ <- resources.sessionStore.getOrCreateSession(parentSid, "freeze spec parent fmt", agentName = Some("Nebula"))
+      _ <- resources.subAgentTaskStore.recordTask(mkTask(parentSid, childSid, "delegate"))
+      _ <- IO(DelegateRegistry.put(mkRecord(childSid, parentSid)))
+      parentEvents <- Ref.of[IO, List[AgentCommand]](Nil)
+      parentRef <- system.spawn(mkParentRecorder(parentEvents), "fz-parent-rec-fmt")
+      childCmds <- Ref.of[IO, List[AgentCommand]](Nil)
+      firstChild <- system.spawn(mkRecordingChild(childCmds), "fz-child-fmt-0")
+      _ <- resources.agentRegistry.update(
+        _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef)))
+      )
+      supervisor <- system.spawn(
+        BackoffSupervisor(
+          childRef = firstChild,
+          childSpawnFn =
+            (_, _) => system.spawn(mkRecordingChild(childCmds), s"fz-child-fmt-${scala.util.Random.nextInt(100000)}"),
+          childName = childSid,
+          parentRef = Some(parentRef),
+          description = "wire up the image pipeline",
+          agentName = "Worker",
+          subagentId = childSid,
+          parentSessionId = parentSid,
+          resources = resources,
+          initialPrompt = "wire it up",
+          source = "delegate",
+          minBackoff = 50.millis,
+          maxBackoff = 100.millis
+        ),
+        "fz-supervisor-fmt"
+      )
+      _ <- supervisor ! AgentEvent.Failed(
+        childSid,
+        AgentError(
+          childSid,
+          "Worker",
+          1,
+          AgentErrorType.LlmFailed,
+          "the model layer failed before completing the task, the raw error is on the failure card",
+          retryable = Some(false),
+          llmClass = true,
+          failureFamily = Some("format-rejected"),
+          failureExcerpt = Some(raw400)
+        )
+      )
+      _ <- waitUntil(20.seconds)(
+        resources.subAgentTaskStore
+          .loadTasks(parentSid)
+          .map(_.find(_.taskId == childSid).exists(_.status == DelegateFreeze.TaskStatus))
+      )
+      _ <- IO.sleep(300.millis)
+      record <- IO(DelegateRegistry.find(childSid).get)
+      _ <- system.stopAll
+    yield
+      val detail = record.frozenDetail.getOrElse("")
+      assert(
+        detail.startsWith("trigger=failed-event; errorType=LlmFailed; family=format-rejected; "),
+        s"diagnostic prefix leads, got: $detail"
+      )
+      assert(detail.contains("tool_call_id"), s"raw 400 must keep the repairable evidence, got: $detail")
+      assert(detail.contains("not found"), s"raw 400 must keep the repairable evidence, got: $detail")
+      assert(!detail.contains("sk-secret"), s"the excerpt must stay de-identified, got: $detail")
+      assert(detail.length <= 400, s"detail cap stays 400, got ${detail.length}")
+      assert(
+        nebflow.core.delegate.FormatRepair.isRepairable(detail),
+        s"the frozen detail must classify as repairable, got: $detail"
+      )
+      assertEquals(
+        FreezeNotice.tierOfReason(DelegateFreeze.Reason.LlmFailure, detail),
+        FreezeNotice.Tier.Silent,
+        "a repairable format-rejected freeze is auto-resumed (not escalated)"
       )
     end for
   }

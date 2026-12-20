@@ -6,15 +6,13 @@ import io.circe.{Json, JsonObject}
 import nebflow.core.desktop.{DesktopPolicy, DesktopRecord, DesktopWrite, DesktopWriteGate}
 
 /* ═══════════════════════════════════════════════════════════════════════════
- * cu-stage2（2026-12-02）· 桌面录制动词面（P2 长尾）
- *
- * desktop_record（start）：写类同门——身份 → 全局开关（默认关）→ 宿主永拒/管理面
- * （无目标窗，目标自由动词）→ 急停 → 熔断 → 逐条确认卡（isWriteVerb 已收录，
- * AgentSessionExecution 卡前判定对 TargetFreeVerbs 跳过窗口探针）→ 执行（detached
- * 帧循环）→ 审计落账。录制占熔断 1 格（连续截屏敏感面大于单帧截图，保守同门）。
+ * cu-stage2（2026-12-02）· 桌面录制动词面（P2 长尾）；cu-align-1（2026-12-14）
+ * 门控精简为：身份 → 宿主永拒/管理面（无目标窗，目标自由动词）→ CU 租约 →
+ * 逐条确认卡（isWriteVerb 已收录，AgentSessionExecution 卡前判定对 TargetFreeVerbs
+ * 跳过窗口探针）→ 执行（detached 帧循环）→ 审计落账。
  *
  * desktop_record_stop：安全动词（停止=消除敏感面）自动放行＋审计；无在录 =
- * RECORD-INACTIVE 如实回错（不计熔断——停止不产生风险）。
+ * RECORD-INACTIVE 如实回错（停止不产生风险）。
  *
  * 授权面：computer-use 插件 org.nebflow/engine-tools 声明（分域查表），挂载即授权。
  * ═══════════════════════════════════════════════════════════════════════════ */
@@ -25,7 +23,7 @@ object DesktopRecordStartTool extends DesktopWriteVerbTool:
   override def verb: String = Name
 
   override def description: String =
-    """Start a FULL-SCREEN screen recording on this machine (WRITE-CLASS VERB — per-action confirmation card; switch/kill/breaker all apply; engine-level single recording at a time). Frames are written as a PNG sequence into captures/desktop/record/<timestamp>/ (zero-dep frame loop; macOS `screencapture -v` movie leg is pending real-machine validation). `frameMs` per-frame interval 200-5000 (default 1000); `maxDurationSec` hard cap 10-300 (default 120) — the loop self-terminates at the cap, and desktop_record_stop ends it early with a manifest.json. Recording is OBSERVATION-ONLY (no clicks/keys are ever sent), but continuous capture is gated like write verbs because its sensitive surface is larger than a single screenshot. One audit line per start; session breaker counts it as one slot."""
+    """Start a FULL-SCREEN screen recording on this machine (WRITE-CLASS VERB — per-action confirmation card; the desktop is single-instance, busy → CU-BUSY; engine-level single recording at a time). Frames are written as a PNG sequence into captures/desktop/record/<timestamp>/ (zero-dep frame loop; macOS `screencapture -v` movie leg is pending real-machine validation). `frameMs` per-frame interval 200-5000 (default 1000); `maxDurationSec` hard cap 10-300 (default 120) — the loop self-terminates at the cap, and desktop_record_stop ends it early with a manifest.json. Recording is OBSERVATION-ONLY (no clicks/keys are ever sent), but continuous capture is gated like write verbs because its sensitive surface is larger than a single screenshot. One audit line per start."""
 
   override def inputSchema: JsonObject =
     obj(
@@ -64,9 +62,15 @@ object DesktopRecordStopTool extends Tool:
   override def name: String = Name
 
   override def requiresTrustedExecutionIdentity: Boolean = true
+  override def allowsTempSessionIdentity: Boolean = true
+  // bot / temp 现场可视批（2026-12-15 · D1）：bot 层同样放行，与 BU（BrowserTools.scala:49-52）
+  // 同一 opt-in 口径。`toolExecutionIdentityRole` 判据下 depth 0 的非 root / 非 temp 主会话
+  // （bot 账号 / 分发器 / 用户可见 bot / Canvas Ask / GitViz / depth-0 delegate）role 都是
+  // `bot`，放行面即该口径；subagent（depth>0，role=subagent）不放行，匿名 REST 照旧 fail-closed。
+  override def allowsBotSessionIdentity: Boolean = true
 
   override def description: String =
-    """Stop the running screen recording (SAFE verb — auto-allowed, audited; kills the frame-loop process tree and writes manifest.json into the recording directory). Returns the recording summary (dir/frames/duration). RECORD-INACTIVE if nothing is recording (never breaker-counted)."""
+    """Stop the running screen recording (SAFE verb — auto-allowed, audited; kills the frame-loop process tree and writes manifest.json into the recording directory). Returns the recording summary (dir/frames/duration). RECORD-INACTIVE if nothing is recording."""
 
   override def inputSchema: JsonObject = JsonObject(
     "type" -> "object".asJson,
@@ -80,8 +84,8 @@ object DesktopRecordStopTool extends Tool:
     if result.length > 160 then result.take(157) + "..." else result
 
   override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
-    // 身份基本校验（与观测面 callerAllowed 同款）；安全动词不进写类门、不计熔断。
-    if !DesktopPolicy.callerAllowed(ctx.isNebulaRoot, ctx.sessionId) then
+    // 身份基本校验（与观测面 callerAllowed 同款）；安全动词不进写类门。
+    if !DesktopPolicy.callerAllowed(ctx.isMainBot, ctx.sessionId) then
       IO.pure(Left(ToolError(s"$Name: permission denied — desktop verbs require a session identity.")))
     else
       DesktopRecord.stop().flatMap {
@@ -111,13 +115,11 @@ object DesktopRecordStopTool extends Tool:
       execLevel = "none",
       result = result,
       code = code,
-      ms = 0L,
-      sessionCount = DesktopWriteGate.DesktopWriteBreaker.snapshot(sid).approved,
-      consecFail = DesktopWriteGate.DesktopWriteBreaker.snapshot(sid).consecFail
+      ms = 0L
     )
     DesktopWrite.Audit.write(row) *>
       nebflow.shared.NebflowLogger
-        .forName("nebflow.audit")
+        .forName("stand.audit")
         .info(s"event=desktopWrite verb=$Name session=$sid result=$result code=$code ms=0")
         .handleErrorWith(_ => IO.unit)
 

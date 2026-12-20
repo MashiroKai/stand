@@ -48,7 +48,7 @@ import scala.concurrent.duration.*
  */
 object AskUserAnswerBridge:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.askuser")
+  private val logger = NebflowLogger.forName("stand.agent.askuser")
 
   /**
    * 取消通告的注入来源定名（askucancel 批，2026-10-08）。`fromUser=false` +
@@ -232,11 +232,19 @@ object AskUserAnswerBridge:
           val unreadNote = if isFileOk(path, size) then "" else " (file missing or changed since upload)"
           s"- $path — $name, $mime, $size bytes$shaNote$unreadNote"
         }
-        val imageBlocks = imageCandidates.zip(imageB64s).collect { case ((_, _, mime, _, _), Some(b64)) =>
-          ContentBlock.Image(b64, mime)
+        val validated = imageCandidates.zip(imageB64s).flatMap {
+          case ((_, name, mime, _, _), Some(b64)) =>
+            nebflow.core.tools.ImageInject.validateWireImage(b64, mime) match
+              case Right(m) => Some((Some(ContentBlock.Image(b64, m)), None))
+              case Left(reason) =>
+                Some((None, Some(s"- $name: image degraded to text placeholder ($reason)")))
+          case _ => None
         }
+        val imageBlocks: List[ContentBlock.Image] = validated.flatMap(_._1)
+        val degradedNotes: List[String] = validated.flatMap(_._2)
         val attachText =
           "\n\nUser attached " + parsed.size + " file(s) with this answer:\n" + lines.mkString("\n") +
+            (if degradedNotes.nonEmpty then "\n" + degradedNotes.mkString("\n") else "") +
             "\n(Read any of these paths for full content" +
             (if imageBlocks.nonEmpty then "; the attached images are already visible to you" else "") +
             ".)"

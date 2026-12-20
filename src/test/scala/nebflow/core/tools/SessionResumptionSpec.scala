@@ -11,7 +11,6 @@ import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, AgentKind, AgentRecord, Behavior, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources, SubAgentTaskStore}
 import nebflow.core.delegate.{DelegateNotify, DelegateRegistry, SessionResumption}
-import nebflow.core.project.{DelegateFlowHosts, FlowMapState, NodeDef}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.{FileChangeTracker, LlmLogWriter, RateLimiter, SessionStore}
 import nebflow.llm.{ModelCandidate, ProviderHealthMonitor}
@@ -58,13 +57,6 @@ class SessionResumptionSpec extends CatsEffectSuite:
     )
   end afterAll
 
-  override def beforeEach(context: munit.BeforeEach): Unit =
-    // 作用域宿主是进程内全局 Ref——逐用例清册防跨用例串图。
-    DelegateFlowHosts.clear.unsafeRunSync()
-
-  override def afterEach(context: munit.AfterEach): Unit =
-    DelegateFlowHosts.clear.unsafeRunSync()
-
   // ── fixtures ────────────────────────────────────────────────────────────
 
   /**
@@ -72,7 +64,8 @@ class SessionResumptionSpec extends CatsEffectSuite:
    * transcript write). `gate` holds every LLM call until it is completed, which keeps the resumed
    * session in flight (live in the registry) for as long as a spec needs.
    */
-  private class StubLlm(hang: Boolean, gate: Option[Deferred[IO, Unit]] = None) extends LlmHandle[IO]:
+  private class StubLlm(hang: Boolean, gate: Option[Deferred[IO, Unit]] = None, thinkingOnly: Boolean = false)
+      extends LlmHandle[IO]:
     val requests = new java.util.concurrent.ConcurrentLinkedQueue[LlmRequest]()
 
     def send(req: LlmRequest): IO[LlmResponse] =
@@ -86,14 +79,17 @@ class SessionResumptionSpec extends CatsEffectSuite:
         (if hang then Stream.never[IO]
          else
            gate.fold(Stream.empty.covaryAll[IO, StreamChunk])(g => Stream.eval(g.get).drain) ++
-             Stream(StreamChunk.TextDelta("RESUMED_TURN_DONE"), StreamChunk.Done(None, None)))
+             (if thinkingOnly then
+                Stream(StreamChunk.ThinkingDelta("RESUMED_TURN_THINKING"), StreamChunk.Done(None, None))
+              else Stream(StreamChunk.TextDelta("RESUMED_TURN_DONE"), StreamChunk.Done(None, None))))
 
   end StubLlm
 
   private def mkResources(
     system: ActorSystem,
     hang: Boolean,
-    gate: Option[Deferred[IO, Unit]] = None
+    gate: Option[Deferred[IO, Unit]] = None,
+    thinkingOnly: Boolean = false
   ): IO[SharedResources] =
     for
       dispatcher <- Dispatcher.parallel[IO].allocated.map(_._1)
@@ -104,7 +100,7 @@ class SessionResumptionSpec extends CatsEffectSuite:
       modelOverrides <- Ref.of[IO, Map[String, ModelCandidate]](Map.empty)
       voiceMuted <- Ref.of[IO, Boolean](false)
     yield SharedResources(
-      llm = new StubLlm(hang, gate),
+      llm = new StubLlm(hang, gate, thinkingOnly),
       dispatcher = dispatcher,
       sessionStore = SessionStore(tempRoot / "sessions", tempRoot / "tasks"),
       projectRoot = os.pwd,
@@ -212,37 +208,6 @@ class SessionResumptionSpec extends CatsEffectSuite:
       }
     )
 
-  /** 作用域图预置（活动区 N 个 pending 节点——「旧链」的机械替身）。 */
-  private def seedScope(ws: String, delegateId: String, nodeIds: List[String]): IO[os.Path] =
-    IO.blocking {
-      val dir = nebflow.core.project.ScopeHandover.scopeDir(ws, delegateId)
-      os.makeDir.all(dir)
-      val state = FlowMapState(
-        project = "stand",
-        updatedAt = 0L,
-        nodes = nodeIds
-          .map(nid =>
-            nid -> NodeDef(id = nid, name = s"node-$nid", agent = "nebflow", createdAt = 0L, status = "pending")
-          )
-          .toMap
-      )
-      os.write.over(dir / "flow-map.json", state.asJson.noSpaces)
-      dir
-    }
-
-  private def scopeNodes(ws: String, delegateId: String): List[String] =
-    val dir = nebflow.core.project.ScopeHandover.scopeDir(ws, delegateId)
-    val p = dir / "flow-map.json"
-    if !os.exists(p) then Nil
-    else
-      SessionResumption.openNodeCount(dir) // sanity: 非终态计数可读
-      io.circe.parser
-        .parse(os.read(p))
-        .toOption
-        .flatMap(_.hcursor.get[Map[String, io.circe.Json]]("nodes").toOption)
-        .map(_.keys.toList.sorted)
-        .getOrElse(Nil)
-
   private def transcriptText(resources: SharedResources, id: String): IO[String] =
     resources.sessionStore.loadMessagesForSession(id).map(_.map(_.textContent).mkString("\n"))
 
@@ -295,7 +260,6 @@ class SessionResumptionSpec extends CatsEffectSuite:
       resources <- mkResources(system, hang = false)
       _ <- seedRecord(id, "parent", ws, "original title", tombstone = true)
       _ <- seedTranscript(resources, id, List("saved original task", "saved partial result"))
-      _ <- seedScope(ws.toString, id, List("n1", "n2"))
       before <- IO.blocking(DelegateRegistry.list().map(_.id).toSet)
       outcomes <- List("first", "second", "third").traverse(mailToDelegate(resources, system, "parent", id, _))
       after <- IO.blocking(DelegateRegistry.list().map(_.id).toSet)
@@ -304,8 +268,6 @@ class SessionResumptionSpec extends CatsEffectSuite:
       assert(outcomes.forall(_.left.toOption.exists(_.message.contains("DELEGATE_CANCELLED"))))
       assertEquals(after, before)
       assert(!live.contains(id))
-      assertEquals(scopeNodes(ws.toString, id), List("n1", "n2"))
-      assert(!SessionResumption.hasOwnerMigration(id, None))
     exercise.guarantee(system.stopAll)
   }
 
@@ -498,43 +460,7 @@ class SessionResumptionSpec extends CatsEffectSuite:
     end for
   }
 
-  test("B2 原位续保图：作用域图同 id 重挂 ⇒ 原节点全部仍可见（NodeList 面可读）、引擎归属不变") {
-    val system = ActorSystem("session-resumption-b2")
-    val parentSid = "b2-parent"
-    val id = "delegate-nebflow-b2inpl01"
-    val ws = workspaceOf("b2")
-    for
-      resources <- mkResources(system, hang = true) // 回合永挂 ⇒ 活体读数稳定
-      parentEvents <- Ref.of[IO, List[AgentCommand]](Nil)
-      parentRef <- system.spawn(mkRecording(parentEvents), "b2-parent-rec")
-      _ <- resources.agentRegistry.update(
-        _ + (parentSid -> AgentRecord(parentSid, parentRef, AgentKind.Root, parentSid, None))
-      )
-      _ <- seedRecord(id, parentSid, ws, "原位续保图批")
-      _ <- seedTranscript(resources, id, List("original brief"))
-      _ <- seedScope(ws.toString, id, List("n1", "n2", "n3"))
-      res <- mailToDelegate(resources, system, parentSid, id, "continue the batch")
-      _ = assert(res.isRight, s"resume must proceed: ${res.swap.map(_.message).getOrElse("")}")
-      host <- DelegateFlowHosts.get(id)
-      // 会话工具面读法（NodeList/NodeEdit 的解析单点）
-      runtime <- NodeTools.resolveRuntime(None, delegateCtx(resources, system, id))
-      rt = host.getOrElse(fail("the resumed delegate must have its scope host remounted"))
-      snapshot <- rt.store.snapshot
-      _ <- system.stopAll
-    yield
-      assertEquals(rt.delegateId, id, "scope host bound to the SAME delegate id (ownership unchanged)")
-      assertEquals(rt.engine.rootSessionId, id, "engine self-root unchanged ⇒ node events route to this session")
-      assertEquals(
-        snapshot.nodes.keys.toList.sorted,
-        List("n1", "n2", "n3"),
-        "all original nodes still in the same map"
-      )
-      runtime match
-        case Right(face) =>
-          assertEquals(face.project.name, rt.engine.projectName)
-        case Left(err) => fail(s"the delegate scope face must resolve after in-place resume: $err")
-    end for
-  }
+  // B2（原位续保图）已随节点引擎退役删除。
 
   test("B3 原位续事件可达：节点通知注入命中同一会话并被消费（转录可见）") {
     val system = ActorSystem("session-resumption-b3")
@@ -543,7 +469,8 @@ class SessionResumptionSpec extends CatsEffectSuite:
     val ws = workspaceOf("b3")
     for
       gate <- Deferred[IO, Unit]
-      resources <- mkResources(system, hang = false, gate = Some(gate))
+      // thinking-only（空烧轮）走续跑收口路径 drain 在飞节点通知（PR-A 执行面纯文本走 Finish 提醒）。
+      resources <- mkResources(system, hang = false, gate = Some(gate), thinkingOnly = true)
       parentEvents <- Ref.of[IO, List[AgentCommand]](Nil)
       parentRef <- system.spawn(mkRecording(parentEvents), "b3-parent-rec")
       _ <- resources.agentRegistry.update(
@@ -551,7 +478,6 @@ class SessionResumptionSpec extends CatsEffectSuite:
       )
       _ <- seedRecord(id, parentSid, ws, "原位续事件批")
       _ <- seedTranscript(resources, id, List("original brief"))
-      _ <- seedScope(ws.toString, id, List("n1"))
       res <- mailToDelegate(resources, system, parentSid, id, "resume the batch")
       _ = assert(res.isRight, s"resume must proceed: ${res.swap.map(_.message).getOrElse("")}")
       // The resumed turn is held at the gate, so the session is live in the registry. A plain-text turn
@@ -691,39 +617,6 @@ class SessionResumptionSpec extends CatsEffectSuite:
     end for
   }
 
-  // ══════════════════════════════════════════════════════════════════════
-  // ③ 孤悬终点巡检（不得存在「节点挂在终态会话名下且无接管记录」）
-  // ══════════════════════════════════════════════════════════════════════
-
-  test("B7 孤悬巡检：取消态会话名下仍有非终态节点且无 ownerMigration ⇒ 疑点可判；移交后消失") {
-    val system = ActorSystem("session-resumption-b7")
-    val parentSid = "b7-parent"
-    val orphanId = "delegate-nebflow-b7orph01"
-    val healedId = "delegate-nebflow-b7heal01"
-    val ws = workspaceOf("b7")
-    for
-      resources <- mkResources(system, hang = true)
-      // 疑点：取消墓碑 + 名下 2 个非终态节点 + 零接管记录
-      _ <- seedRecord(orphanId, parentSid, ws, "孤悬疑点批", tombstone = true)
-      _ <- seedScope(ws.toString, orphanId, List("x1", "x2"))
-      // 正控：已移交（ownerMigration 在案）——同名态但不算疑点
-      _ <- seedRecord(healedId, parentSid, ws, "已移交批", tombstone = true)
-      _ <- seedScope(ws.toString, healedId, List("y1"))
-      _ <- IO.blocking(
-        nebflow.core.delegate.ChainStore.appendSync(
-          healedId,
-          "owner-migration",
-          io.circe.Json.obj("from" -> healedId.asJson, "to" -> "delegate-nebflow-b7next01".asJson)
-        )
-      )
-      suspects <- SessionResumption.orphanScopeSuspects()
-      _ <- system.stopAll
-    yield
-      val ids = suspects.map(_.delegateId)
-      assert(ids.contains(orphanId), s"the orphaned scope must be flagged, got: $suspects")
-      assert(!ids.contains(healedId), s"a handed-over scope must NOT be flagged, got: $suspects")
-      assertEquals(suspects.find(_.delegateId == orphanId).map(_.openNodes), Some(2))
-    end for
-  }
+  // ③ 孤悬终点巡检（B7）已随节点引擎退役删除。
 
 end SessionResumptionSpec

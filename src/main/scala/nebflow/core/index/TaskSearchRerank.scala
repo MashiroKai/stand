@@ -51,7 +51,7 @@ object TaskSearchRerank:
         f.rerank(query, candidates).handleErrorWith { e =>
           IO(
             nebflow.shared.NebflowLogger
-              .forName("nebflow.index.rerank")
+              .forName("stand.index.rerank")
               .warnSync(s"task search rerank failed (${e.getClass.getSimpleName}) — skipped, keeping incoming order")
           ).as(None)
         }

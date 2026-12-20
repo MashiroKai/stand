@@ -6,6 +6,9 @@ import vm from 'node:vm';
 const web = new URL('../../src/main/resources/web/js/', import.meta.url);
 const source = name => readFileSync(new URL(name, web), 'utf8');
 const revisionSource = source('subagentRevision.js').replace(/export /g, '');
+// 订阅读生命周期真源码（provider 经 openSubscription 走统一单飞/退避门）。
+const subscriptionSource = source('subscriptionRead.js').replace(/export /g, '')
+  + '\nvar openSubscription = open;';
 
 function fixture() {
   let snapshot = { rootSessionId: 'root-a', tasks: [] };
@@ -17,7 +20,7 @@ function fixture() {
   const notifications = [];
   let pendingResponse;
   const context = vm.createContext({
-    console, Map, Set, Date, AbortSignal,
+    console, Map, Set, Date, AbortSignal, AbortController,
     window: { addEventListener: () => {}, dispatchEvent: event => { events.push(event.type); } },
     document: { visibilityState: 'visible' },
     CustomEvent: class { constructor(type) { this.type = type; } },
@@ -32,7 +35,8 @@ function fixture() {
     DELEGATE_API: { children: x => `/api/delegates/${x}/children` },
     setDurableTaskFrameObserver: fn => { observer = fn; },
     setInterval: fn => { intervals.push(fn); return 1; }, clearInterval: () => {},
-    setTimeout, clearTimeout,
+    // 订阅读自动轮询/退避定时器在件内不真触发（测试以显式 refresh 驱动）。
+    setTimeout: () => 1, clearTimeout: () => {},
     fetch: async (url, options) => {
       calls.push({ url, options });
       if (!url.startsWith('/api/subagent-tasks/')) return { ok: true, json: async () => ({ rows: [] }) };
@@ -44,7 +48,7 @@ function fixture() {
     .replace(/^import .*;$/gm, '')
     .replace(/import \{[\s\S]*?\} from '\.\/delegateChainStub.js';/, '')
     .replace(/export /g, '');
-  vm.runInContext(`${revisionSource}\n${provider}`, context);
+  vm.runInContext(`${subscriptionSource}\n${revisionSource}\n${provider}`, context);
   context.collectTasks = rows => { notifications.push(rows); };
   vm.runInContext('onDurableTasksChanged(collectTasks)', context);
   return {
@@ -59,7 +63,11 @@ function fixture() {
     body: body => { snapshot = body; },
     status: value => { status = value; },
     observe: frame => observer(frame),
-    refresh: () => vm.runInContext("refreshScopedTasks('root-a')", context),
+    // 订阅读刷新是「invalidate 即返回」：测试侧等读取-应用链落定（等价于 await 旧实现）。
+    refresh: async () => {
+      await vm.runInContext("refreshScopedTasks('root-a')", context);
+      for (let i = 0; i < 25; i++) await new Promise(resolve => setImmediate(resolve));
+    },
     rows: () => vm.runInContext("listScopedTasks('root-a')", context),
   };
 }
@@ -201,10 +209,13 @@ test('overlapping scoped refreshes use one request and release the gate after fa
   assert.equal(f.calls.filter(call => call.url.startsWith('/api/subagent-tasks/')).length, 1);
   release();
   await Promise.all([first, second]);
+  // 失败后闸门必须放开：下一次 refresh 重新发一轮请求（单飞不锁死）。
   f.status(200);
   f.snapshot([row(1)]);
+  const before = f.calls.filter(call => call.url.startsWith('/api/subagent-tasks/')).length;
   await f.refresh();
-  assert.equal(f.calls.filter(call => call.url.startsWith('/api/subagent-tasks/')).length, 2);
+  const after = f.calls.filter(call => call.url.startsWith('/api/subagent-tasks/')).length;
+  assert.ok(after > before, 'failure must release the single-flight gate');
   assert.equal(f.rows().length, 1);
 });
 
@@ -306,6 +317,8 @@ test('hidden background dropdown does not construct its task list', () => {
       bgagentDropdownListEl: {},
     } },
     bgPanelModel: () => { modelReads++; return {}; },
+    // 注册行镜像拉取器（面板打开时的按需腿，单飞/档位门在 provider 内，本件不触及）。
+    ensureMirrorLoaded: () => {},
   });
   vm.runInContext(code.slice(start, end).replace('export ', '') + '\n  bgPanelModel(sid);\n}\nrenderBgAgentDropdown();', context);
   assert.equal(modelReads, 0);
@@ -323,6 +336,11 @@ test('history invalidation during an in-flight load schedules another authoritat
   const context = vm.createContext({
     stepViews: new Map([['external-child', entry]]), currentStepId: 'external-child',
     BG_PAGE_LIMIT: 100, BG_MAX_PAGE_BYTES: 80 * 1024, sendWs: message => sent.push(message),
+    // 权威历史请求发送腿（真实实现走浏览器 WS 封装与 DOM 进度条；此处只记发送面）。
+    sendBgInitialHistory: (entry, sessionId, isRefresh) => {
+      assert.equal(isRefresh, false);
+      sent.push({ type: 'getHistory', sessionId });
+    },
     onDurableTasksChanged: callback => callbacks.push(callback), onReconnect: () => {},
     updateFooterStatus: () => {}, setTimeout: callback => { callback(); return 1; },
   });

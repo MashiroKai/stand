@@ -264,7 +264,7 @@ class DelegateProjectBindingS1Spec extends CatsEffectSuite:
     os.makeDir.all(wsA)
     os.makeDir.all(wsB)
     val selfDef = ProjectDef(name = "qa-reval", workspace = wsA.toString, agentFile = "", createdAt = 0L)
-    val rtSelf = ProjectRuntime(project = selfDef, store = null, engine = null, system = null, resources = null)
+    val rtSelf = ProjectRuntime(project = selfDef, system = null, resources = null)
     val localBinding = ProjectBinding.local("qa-reval", "qa-host", wsA.toString).toOption.get
 
     val deviceRoot = (root / "reval-device" / "repo").toString
@@ -342,7 +342,7 @@ class DelegateProjectBindingS1Spec extends CatsEffectSuite:
     val ws = root / "resolved-local"
     os.makeDir.all(ws)
     val defn = ProjectDef(name = "qa-resolve", workspace = ws.toString, agentFile = "", createdAt = 0L)
-    val rt = ProjectRuntime(project = defn, store = null, engine = null, system = null, resources = null)
+    val rt = ProjectRuntime(project = defn, system = null, resources = null)
     val ctx = ToolContext(projectRoot = "")
     val io = for
       _ <- ProjectRuntimeRegistry.clear
@@ -371,7 +371,7 @@ class DelegateProjectBindingS1Spec extends CatsEffectSuite:
       createdAt = 0L,
       origin = Some(ProjectOrigin("dev-q", deviceRoot))
     )
-    val rt = ProjectRuntime(project = defn, store = null, engine = null, system = null, resources = null)
+    val rt = ProjectRuntime(project = defn, system = null, resources = null)
     val ctx = ToolContext(projectRoot = "")
     val io = for
       _ <- ProjectRuntimeRegistry.clear

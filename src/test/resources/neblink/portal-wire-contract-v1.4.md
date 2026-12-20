@@ -399,10 +399,14 @@ receiver's discard unit stays the whole message (never a partial delivery).
 - `type`: literal `"ws_data_frame"`
 - `proto`: int, `1`
 - `requestId`: uuid, links to the ws_open cycle
-- `seq`: int, the cycle's per-direction ordinal: 0-based across the whole cycle and strictly
-  +1 per frame in one direction of one requestId - it does NOT restart at a message boundary
-  (the `more=false` frames are the message delimiters; the seq series continues across the
-  messages of the same cycle, same discipline as section 2.5 read over the full cycle)
+- `seq`: int, **per-message reset** (v1.4 minor re-freeze, 2026-12-16 ruling): 0-based within
+  each application message and strictly +1 per frame; after a `more=false` terminator the next
+  message starts again at `seq=0` (matches the host `encodeWsUplink` and the device side).
+  Legacy-reader tolerance: a receiver still accepts the old cycle-monotonic dialect (seq
+  strictly +1 across the whole cycle, never resetting at message boundaries); a dual-dialect
+  reader starts in cycle-monotonic mode and switches to per-message reset when it observes
+  `seq=0` at a message boundary while `expectedSeq>0`. A sender emits exactly one dialect per
+  connection; the per-message reset dialect is canonical.
 - `more`: bool, true means at least one further `ws_data_frame` of the SAME message follows;
   false marks the last frame of the message (its `data` may be empty - an empty application
   message is exactly one frame with `more=false` and `data` "")
@@ -510,6 +514,33 @@ verbatim. v1.4 therefore defines the compressed payload as a self-describing for
   declaring requester reads raw - no marker, no decode); a legacy requester never declares, so
   an upgraded responder never emits the marker; both legacy directions are byte-identical to
   v1.3.
+
+### 2.17 relay_fragment (application-level sharding, v1.4 minor, 2026-12-16)
+
+Large relay JSON frames (v1 `ws_frame`, `relay_response`, etc.) MAY be split into
+application-level shards so each wire frame is an independent complete JSON text frame
+(`last=true`) and the sender's single-send position is released between shards (pong/ping/ack
+can be interleaved at shard boundaries without RFC 6455 fragment corruption).
+
+- `type`: literal `"relay_fragment"`
+- `id`: uuid string, shared by all shards of one logical message (fresh per message)
+- `seq`: int, 0-based shard ordinal, strictly +1
+- `last`: bool, true on the final shard of the message
+- `data`: base64 of a slice of the original frame's UTF-8 bytes; each shard carries at most
+  48 KiB raw (never splits a multibyte character). Base64 expansion keeps shards in the bulk
+  lane (≈64 KiB chars) so control frames preempt them between shards.
+
+Negotiation: the tunnel upgrade MAY offer the subprotocol token `neblink.relay.frag.v1`
+(same `Sec-WebSocket-Protocol` channel as `neblink.portal.v2`). A sender shards only when the
+server echoed the token AND the original frame exceeds the shard threshold; otherwise the whole
+frame goes out verbatim (a legacy server that does not know the token drops unknown frames with
+a warning and keeps the tunnel). Receiver reassembly is keyed by `id`, tolerates out-of-order
+shards, drops duplicate `seq`, enforces an idle-per-shard timeout (60 s, aligned with the
+body idle timeout), a 32 MiB assembled-message cap and up to 64 in-flight messages; on
+completion the reassembled text re-enters the normal frame dispatch. Because RFC 6455 allows
+only one selected subprotocol token per upgrade, a server that needs both capabilities must
+document its echo priority; clients offer both tokens and enable each capability independently
+from the echoed token set.
 
 ## 3. Server endpoints
 
@@ -676,3 +707,4 @@ frame: ConsoleTicketMint
 frame: ConsoleTicketResult
 frame: BindingControl
 frame: MigrationChunk
+frame: relay_fragment

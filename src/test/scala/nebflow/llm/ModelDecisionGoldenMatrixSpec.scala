@@ -33,7 +33,7 @@ class ModelDecisionGoldenMatrixSpec extends CatsEffectSuite:
     NebflowServiceConfig(
       llm = ServiceLlmConfig(
         providers = Map("a" -> provider(Some(1), "m1"), "b" -> provider(None, "m1")),
-        fallback = Some(AgentModelConfig(Some("a/m1"), Nil)),
+        fallback = Some(AgentModelConfig(Some("a/m1"))),
         decisionRoutes = decisionRoutes
       )
     )
@@ -70,14 +70,14 @@ class ModelDecisionGoldenMatrixSpec extends CatsEffectSuite:
         (composed, hits) = ModelDecision.composeAgentModel(
           sid,
           None,
-          Some(AgentModelConfig(Some("a/m1"), Nil)),
+          Some(AgentModelConfig(Some("a/m1"))),
           Some(pin)
         )
         legacyCands <- r.getCandidatesForAgent(legacySlot)
         d <- ModelDecision.resolveRequest(
           r,
           ModelDecision.RequestCtx(sid, pinnedChain = Some(pin)),
-          Some(AgentModelConfig(Some("a/m1"), Nil))
+          Some(AgentModelConfig(Some("a/m1")))
         )
       yield
         assertEquals(legacySlot.map(_.preferred), Some(Some("b/m1")))
@@ -161,7 +161,7 @@ class ModelDecisionGoldenMatrixSpec extends CatsEffectSuite:
   // ── 类 5：决策路由 ───────────────────────────────────────────────────────
 
   test("G-decision 决策路由：显式 ref 可解 ⇒ 钉首位并与全局链去重；未配 ⇒ 与 nebula 主链候选一致") {
-    val routes = Map("rerank" -> AgentModelConfig(Some("b/m1"), Nil))
+    val routes = Map("rerank" -> AgentModelConfig(Some("b/m1")))
     withTempDataRoot { root =>
       writeAgent(root, nebflow.core.SchemePolicy.BotDefaultName, "a/m1")
       for

@@ -194,7 +194,7 @@ object AuthoritativeFallbackGuard:
             case None => IO.pure(None)
             case Some(ev) =>
               val auditIo = NebflowLogger
-                .forName("nebflow.audit")
+                .forName("stand.audit")
                 .warn(
                   s"[authoritative-guard-rollback] session=$sessionId agent=$agentName file=${ev.protectedLabel} path=${ev.path} deleted=${ev.deleted} beforeSha=${ev.beforeSha256} afterSha=${ev.afterSha256.getOrElse("deleted")}"
                 )

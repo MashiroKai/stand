@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // daemonPanel.js — daemon config-panel overlay (daemonpanel Phase A).
 //
 // The host renders the form from the daemon's DECLARATION; the daemon ships no
@@ -241,9 +242,9 @@ function setStatus(text, isError) {
   const el = overlay?.querySelector('.daemon-config-status');
   if (!el) return;
   // ui-status-redesign（分叉①=A）：语义红只上词前图标，正文一律中性字。
-  el.innerHTML = isError
+  setHtmlTree(el, isError
     ? `${statusIcon('circle-x', 12, 'st-err')}<span>${esc(text || '')}</span>`
-    : '';
+    : '');
   if (!isError) el.textContent = text || '';
   el.classList.toggle('error', !!isError);
 }
@@ -290,17 +291,17 @@ function showTransientError(resp, trigger) {
 function renderOverlay() {
   const decl = current.decl;
   const title = decl.title || `${current.id} · ${t('daemons.config') || 'Config'}`;
-  overlay.innerHTML = '';
+  setHtmlTree(overlay, '');
 
   const header = document.createElement('div');
   header.className = 'daemon-config-header';
   const close = document.createElement('button');
-  close.className = 'daemon-config-close ui-close-btn nf-glass';
+  close.className = 'daemon-config-close ds-close-btn ui-close-btn nf-glass';
   close.type = 'button';
   close.title = t('daemons.configClose') || 'Close';
   close.setAttribute('aria-label', close.title);
   close.dataset.act = 'close-config';
-  close.innerHTML = nfIconHtml('delete', 12);
+  setHtmlTree(close, nfIconHtml('delete', 12));
   close.addEventListener('click', () => closeDaemonConfig());
   header.appendChild(close);
   const h = document.createElement('div');
@@ -425,7 +426,7 @@ export function closeDaemonConfig() {
   if (!overlay) return;
   popLayer(overlay); // B4：出栈 + 回焦（打开时那个配置钮）
   overlay.classList.remove('open');
-  overlay.innerHTML = '';
+  setHtmlTree(overlay, '');
   const trigger = current?.trigger;
   current = null;
   if (keyHandler) {

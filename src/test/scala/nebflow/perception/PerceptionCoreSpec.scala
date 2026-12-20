@@ -148,6 +148,45 @@ class PerceptionCoreSpec extends FunSuite:
     assertEquals(DraftCodec.parseAddresses("not-an-address"), Nil)
   }
 
+  // #4873 发送前地址闸：宽进解析不动，另有一把严尺逐址挑错（UI 与 sendDraft 同判据）。
+  test("draft: invalidAddresses——空/缺 @/域名无点判不对；正常地址放行") {
+    assertEquals(DraftCodec.invalidAddresses(List("a@b.com", "c@d.cn")), Nil)
+    assertEquals(
+      DraftCodec.invalidAddresses(List("", "bob@", "bob@localhost", "bob@x.c om")),
+      List("", "bob@", "bob@localhost", "bob@x.c om")
+    )
+    // 宽进解析照旧：没有 @ 的碎片在解析阶段就被滤掉，剩下的 @ 形碎片进草稿 → 由本尺在发送前拦。
+    val parsed = DraftCodec.parseAddresses("a@b.com bob@ nope")
+    assertEquals(parsed, List("a@b.com", "bob@"))
+    assertEquals(DraftCodec.invalidAddresses(parsed), List("bob@"))
+  }
+
+  test("core: sendDraft 地址格式不对——指名逐址前置拒发（SMTP 不触达）") {
+    val (core, _) = newCore()
+    core.bootInitialize.unsafeRunSync()
+    core.connectForTest("spec-addr@qq.com").unsafeRunSync()
+    val doc = DraftCodec.DraftDoc("", List("a@b.com"), List("bob@"), Nil, "s", "<p>b</p>", Nil)
+    val rec = core.createDraft(doc).unsafeRunSync().toOption.get
+    val res = core.sendDraft(rec.draftId, snapshot = false).unsafeRunSync()
+    assert(res.isLeft, "格式不对的抄送地址必须拒发")
+    val msg = PerceptionModel.SendFailure.readable(res.left.toOption.get)
+    assert(msg.contains("收件地址格式不对"), msg)
+    assert(msg.contains("bob@"), msg) // 指名（逐址列出）
+    // 草稿仍是 pending（没有隐性置 sent）
+    assertEquals(core.draftView(rec.draftId).unsafeRunSync().get.record.state, "pending")
+  }
+
+  // 验收 ④（未连邮箱时的错误原文可读）：无账户 ⇒ NoAccount，人话文案逐字可取。
+  test("core: sendDraft 未连邮箱——NoAccount 与人话文案（不臆造 SMTP 失败）") {
+    val (core, _) = newCore()
+    core.bootInitialize.unsafeRunSync()
+    val doc = DraftCodec.DraftDoc("", List("a@b.com"), Nil, Nil, "s", "<p>b</p>", Nil)
+    val rec = core.createDraft(doc).unsafeRunSync().toOption.get
+    val res = core.sendDraft(rec.draftId, snapshot = false).unsafeRunSync()
+    assertEquals(res.left.toOption.get, PerceptionModel.SendFailure.NoAccount)
+    assertEquals(PerceptionModel.SendFailure.readable(PerceptionModel.SendFailure.NoAccount), "尚未连接邮箱")
+  }
+
   // ── MailClient 纯函数面 ────────────────────────────────────────────────
 
   test("mime: buildData 组装 alternative 正文 + B 编码主题 + 点填充") {
@@ -276,13 +315,22 @@ class PerceptionCoreSpec extends FunSuite:
     assert(name.startsWith("perception-"))
     assert(name.matches("^[a-z0-9][a-z0-9._-]{0,63}$"))
 
-    // draft file 0600
+    // draft file 0600（平台等价验收：POSIX = 权限位只有 owner rw；Windows 无
+    // POSIX 属性视图，等价面 = CredentialFileAcl.windowsTight 的 owner-only DACL
+    // 证明 + 真开可用——生产 writeDraftFile 经 restrictFile→CredentialFileAcl.restrict
+    // 落的就是这两条腿，口径与 FileModeView / SecretsStore 同源）
     val path = store.writeDraftFile("draft-1", "hello")
     assert(path.isRight)
     val p = os.Path(path.toOption.get)
     assertEquals(os.read(p), "hello")
-    val perms = Files.getPosixFilePermissions(p.toNIO)
-    assert(perms.size() == 2) // owner read+write only
+    if nebflow.core.CredentialFileAcl.isWindows(nebflow.core.CredentialFileAcl.currentOsName) then
+      assert(
+        nebflow.core.CredentialFileAcl.windowsTight(p.toNIO),
+        "draft file must be owner-only (Windows DACL proof)"
+      )
+    else
+      val perms = Files.getPosixFilePermissions(p.toNIO)
+      assert(perms.size() == 2) // owner read+write only
 
     // audit append
     store.appendAudit(AuditLine(1L, "L0", "spec", "detail"))
@@ -471,6 +519,18 @@ class PerceptionCoreSpec extends FunSuite:
     assertEquals(stats.size, 2)
     assert(stats.head.exists)
     assert(stats(1).exists == false)
+  }
+
+  // #4873 实拍抓到：Windows 落盘路径是真反斜杠（/api/uploads/single 返回），只切 "/"
+  // 会把整条路径当附件名（MIME 文件名/画布 chip 同源）。
+  test("draft: attachmentStats 文件名取末段——正斜杠与反斜杠路径都只留文件名") {
+    val (core, tmp) = newCore()
+    val f = tmp / "att.pdf"
+    os.write(f, "x")
+    val win = """D:\tmp\uploads\sid\9001_report.pdf"""
+    val stats = core.attachmentStats(List(f.toString, win))
+    assertEquals(stats.head.name, "att.pdf")
+    assertEquals(stats(1).name, "9001_report.pdf")
   }
 
   test("core: abandonDraft 置态并删文件") {

@@ -345,7 +345,7 @@ private[gateway] object AuthRoutes:
     clearPointer: Boolean = true,
     revokeTickets: IO[Int] = IO.pure(0)
   ): IO[Option[ActiveAccount]] =
-    val log = NebflowLogger.forName("nebflow.gateway.logout")
+    val log = NebflowLogger.forName("stand.gateway.logout")
     IO.blocking(AccountRoot.readPointer(machineRoot)).flatMap {
       case Some(acct) =>
         // Keep the pointer until the revocation is durably persisted so a
@@ -560,18 +560,40 @@ private[gateway] object AuthRoutes:
                                               nebflow.core.root.FirstLoginCutover.rollback(PathUtil.machineRoot, j)
                                             )
                                           )
-                                        LogtoTransport
-                                          .register(LogtoTransport.jdkSend)(
-                                            serverUrl,
-                                            tokens.accessToken,
-                                            identity.deviceId,
-                                            identity.deviceName,
-                                            identity.platform,
-                                            nebflow.neblink.core.DeviceIdentity.machineFingerprint(),
-                                            // L7：takeover 槽 → 服务端机器闸放行改绑（吊销旧
-                                            // 账号 live 会话）。非 takeover 槽逐字 false。
-                                            flight.takeover
-                                          )
+                                        // #5401 ①（2026-12-19 批）设备身份冲突闸：PKCE 回调
+                                        // 在 register（服务端 kick-on-re-enroll）**之前**判 ——
+                                        // 复制身份或同机活实例冲突 ⇒ 合成一条 409 结构化拒绝，
+                                        // 零出站（register 根本不打）；rollbackCutover 走既有
+                                        // Left 分支，WARN 日志 + `/neblink/status` 字段可见。
+                                        val registerCall: IO[Either[LogtoTransport.RegisterRejection, io.circe.Json]] =
+                                          IO.blocking(DeviceIdentityConflict.currentRefusal(identity.deviceId))
+                                            .flatMap {
+                                              case Some(c) =>
+                                                DeviceIdentityConflict.logConflict("login:pkce-callback", c) *>
+                                                  IO.pure(
+                                                    Left(
+                                                      LogtoTransport.RegisterRejection(
+                                                        409,
+                                                        Some(DeviceIdentityConflict.ConflictCode),
+                                                        DeviceIdentityConflict.message(c)
+                                                      )
+                                                    )
+                                                  )
+                                              case None =>
+                                                LogtoTransport
+                                                  .register(LogtoTransport.jdkSend)(
+                                                    serverUrl,
+                                                    tokens.accessToken,
+                                                    identity.deviceId,
+                                                    identity.deviceName,
+                                                    identity.platform,
+                                                    nebflow.neblink.core.DeviceIdentity.machineFingerprint(),
+                                                    // L7：takeover 槽 → 服务端机器闸放行改绑（吊销旧
+                                                    // 账号 live 会话）。非 takeover 槽逐字 false。
+                                                    flight.takeover
+                                                  )
+                                            }
+                                        registerCall
                                           .handleErrorWith(e => rollbackCutover *> IO.raiseError(e))
                                           .flatMap {
                                             case Right(json) =>

@@ -24,11 +24,11 @@
 // 装配：main.js 在 initPendingAskSync 之后调 initComposerCapsules()（chatMount 已填好
 // #input-bar）。chatUi 的 MAIN_COMPOSER_SHELL 保持零字节差，本模块在 #input-bar 内建
 // 固定高度的底部保留带承载三件。
-import state from './state.js';
+import state, { uiBridge } from './state.js';
 import { t } from './i18n.js';
 import { onMessage, sendWs } from './ws.js';
 import { pendingConfirmCountForSession } from './askPending.js';
-import { bgAgentRunningCount } from './micOrb.js';
+import { bgAgentRunningCount, STATES } from './micOrb.js';
 import { placeStandPopover } from './components/standSelect.js';
 
 export const CHIPS_ID = 'composer-chips';
@@ -93,6 +93,27 @@ export const EFFORT_OPTIONS = ['off', ...EFFORT_LADDER];
 /** 档位 → 预算（token）：与设置页 js/sidebar.js:1268 同表，随 effort 一起写引擎。 */
 export const EFFORT_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32768, max: 65536 };
 
+// ── 端点思考能力（thinking-mode-gap 阶段 2 批，2026-12-14）────────────────────
+// 引擎内置实测表的只读投影（GET /api/models/thinking-caps）。作者令 2026-12-14：
+// 映射在后端做、前端**不展示**实发去向——本表只剩一个消费面：不可关模型的
+// 「关闭」禁用判定（口径 A：不做出假关态）。
+/** @type {Map<string, any>|null} ref(`provider/model`) → 能力条目 */
+let thinkingCapsByModel = null;
+async function fetchThinkingCaps() {
+  try {
+    const resp = await fetch('/api/models/thinking-caps', { credentials: 'same-origin' });
+    if (!resp.ok) return;
+    const body = await resp.json();
+    const map = new Map();
+    for (const cap of body?.caps || []) map.set(`${cap.provider}/${cap.model}`, cap);
+    thinkingCapsByModel = map;
+  } catch { /* 离线/冷启动：判定空转，off 行照常可点 */ }
+}
+
+function capForModelRef(ref) {
+  return (thinkingCapsByModel && ref && thinkingCapsByModel.get(ref)) || null;
+}
+
 /**
  * modelOptions 帧的选项行（引擎 getAllModelsDetailed + label）。
  * @typedef {Object} ModelOption
@@ -101,12 +122,20 @@ export const EFFORT_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32
  * @property {string} [description]
  */
 
-/** @type {ModelOption[]} */
+/**
+ * 引擎 `modelOptions` 帧的**全局**模型清单（全局面：切会话不清、只增补请求；
+ * #4701 前这里随会话切换清空，回帧到达前菜单被画成「未配置模型」）。
+ * @type {ModelOption[]}
+ */
 let catalog = [];
-/** @type {boolean} */
+/** 是否已收到过任一 `modelOptions` 帧（区分「还没问到」与「问了确实没有」）。 @type {boolean} */
 let catalogReceived = false;
-/** @type {string} */
-let catalogSessionId = '';
+/**
+ * 最近一次已发出 `getModelOptions` 的会话 id（null = 从未请求）。只做请求去重，
+ * **不承载清单数据**——清单是全局面，不跟会话走。
+ * @type {string|null}
+ */
+let catalogRequestSid = null;
 /** 菜单层级：'providers' 先选服务商，'models' 再选该服务商下的模型。 */
 let menuLevel = 'providers';
 /** @type {string} */
@@ -116,6 +145,7 @@ let menuProvider = '';
 let chipsEl = null;
 /** @type {HTMLButtonElement|null} */
 let modelChipEl = null;
+let modelChipTextEl = null;
 /** @type {HTMLElement|null} */
 let statusChipEl = null;
 /** @type {HTMLElement|null} */
@@ -135,8 +165,12 @@ let renderedStatus = '';
 let renderedModel = '';
 let renderedThink = '';
 let renderedSafety = '';
+/** 菜单上次渲染的内容签名：同签名不重建 DOM（#5213：防止刷新风暴打断点击/抖动）。 */
+let renderedMenuKey = '';
 /** @type {number|null} */
 let pollTimer = null;
+/** WS 事件驱动的刷新合并：同一帧内多个事件只跑一次 refreshAll（#5213）。 */
+let refreshQueued = false;
 
 // ── 通用小工具 ──────────────────────────────────────────────────────────
 /**
@@ -159,9 +193,21 @@ export function providerOf(ref) {
   return raw.includes('/') ? raw.slice(0, raw.indexOf('/')) : '';
 }
 
+/**
+ * 菜单的**渲染清单**（单源）：引擎全局 catalog 优先，空则回退配置兜底
+ * `fallbackCatalogOptions()`（`state.parsedConfig.llm.providers` → `state.allModelRefs`）。
+ * #4701 根因：胶囊读 `modelSnapshot()` 有 config 兜底、菜单却只遍历 `catalog`，
+ * 两个数据源不一致 ⇒ 胶囊显示 `gemini-4-neon`、菜单谎报「未配置模型」。
+ * 只要配置里有 provider，这里就一定有结果，空态只可能来自「确实零 provider」。
+ * @returns {ModelOption[]}
+ */
+function effectiveCatalog() {
+  return catalog.length ? catalog : fallbackCatalogOptions();
+}
+
 /** @param {string} ref @returns {string} */
 function labelFor(ref) {
-  const hit = catalog.find(m => m && m.ref === ref);
+  const hit = effectiveCatalog().find(m => m && m.ref === ref);
   return hit && hit.label ? hit.label : modelNameOf(ref);
 }
 
@@ -238,6 +284,39 @@ export function bubbleStateClass(s) {
   return BUBBLE_STATE_CLASS[s] || BUBBLE_STATE_CLASS[STATUS_IDLE];
 }
 
+/** `s-*` 状类 → 九态键（单源自 micOrb.STATES，不另抄一张状态表）。 */
+const PET_STATE_KEY_BY_BUBBLE_CLASS = new Map(STATES.map((s) => [s.cls, s.k]));
+
+/**
+ * 会话状态（`sessionStatusSnapshot()` 的 state）→ 宠物九态键（pet 声明的
+ * `stateMap` 键，B1 契约）。复用既有 `bubbleStateClass` → `micOrb.STATES` 的
+ * `s-*` 映射，不另造状态机；未覆盖的状态（如 listening/mic-error 只属语音气泡）
+ * 由 `resolvePetAction` 回落 idle。
+ * @param {string} status
+ * @returns {string}
+ */
+export function petStateKeyForStatus(status) {
+  return PET_STATE_KEY_BY_BUBBLE_CLASS.get(bubbleStateClass(status)) || 'idle';
+}
+
+/**
+ * 指定会话当前状态（同 `sessionStatusSnapshot` 单源）→ 宠物九态键。
+ * 供头像面（js/petAvatar.js 的两个挂载点）实时选动作。
+ * @param {string} sid
+ * @returns {string}
+ */
+export function petStateKeyForSession(sid) {
+  const id = String(sid || '');
+  const snap = sessionStatusSnapshot(id, {
+    activeBarEl: id && id === state.activeSessionId ? document.getElementById('input-bar') : null,
+  });
+  return petStateKeyForStatus(snap.state);
+}
+// 头像面（js/petAvatar.js）的对话窗头挂载点在 botMode.js —— 静态 import 本模块会
+// 闭合 botMode ↔ composerCapsules 的既有依赖环（askPending → chatView → … → botMode），
+// 故按既有桥面（uiBridge）注入读口，不新增静态边（check-circular 零新增 SCC）。
+/** @type {any} */ (uiBridge).petStateKeyForSession = petStateKeyForSession;
+
 
 // ── 模型读面 ────────────────────────────────────────────────────────────
 /** @returns {string} */
@@ -252,13 +331,13 @@ function resolveRefInCatalog(raw) {
   const s = String(raw || '').trim();
   if (!s) return '';
   if (s.includes('/')) return s;
-  const hit = catalog.find(m => m && m.ref && modelNameOf(m.ref) === s);
+  const hit = effectiveCatalog().find(m => m && m.ref && modelNameOf(m.ref) === s);
   return hit ? hit.ref : '';
 }
 
 /** @returns {string} */
 function firstConfiguredModelRef() {
-  for (const opt of catalog) {
+  for (const opt of effectiveCatalog()) {
     if (opt && opt.ref && !disabledMarker(opt)) return opt.ref;
   }
   const providers = (state.parsedConfig && state.parsedConfig.llm && state.parsedConfig.llm.providers) || {};
@@ -334,22 +413,27 @@ export function thinkSnapshot(sid = state.activeSessionId || '') {
 export function safetyLabel(mode) {
   if (mode === 'auto-all') return t('composer.safety.autoAll');
   if (mode === 'auto-edits') return t('composer.safety.autoEdits');
-  return t('composer.safety.confirmEdits');
+  if (mode === 'confirm-edits') return t('composer.safety.confirmEdits');
+  // 未知档位（服务器尚未回帧）不得伪装成「逐次确认」——显示占位符。
+  return '…';
 }
 
 export function safetySnapshot(sessionId = state.activeSessionId || '') {
   const sid = sessionId || '';
   const override = (sid && state.sessionSafetyOverrides && state.sessionSafetyOverrides[sid]) || '';
   const botDefault = (sid && state.botSafetyDefaults && state.botSafetyDefaults[sid]) || '';
-  const globalDefault = state.defaultSafetyMode || state.parsedConfig?.safety?.defaultMode || 'confirm-edits';
-  const normalizedGlobal = SAFETY_MODES.includes(globalDefault) ? globalDefault : 'confirm-edits';
+  // 全局默认只在服务器回帧后才有效；未知 = ''（不假设 confirm-edits）。
+  const globalDefault = state.defaultSafetyMode || state.parsedConfig?.safety?.defaultMode || '';
+  const normalizedGlobal = SAFETY_MODES.includes(globalDefault) ? globalDefault : '';
   const inherited = SAFETY_MODES.includes(botDefault) ? botDefault : normalizedGlobal;
   const mirror = (sid && state.safetyModes && state.safetyModes[sid]) || '';
+  // 优先级：显式会话覆写 → 服务器有效档位镜像（列表/modelOptions 帧，后端已按同一
+  // 3 层解析器算出，与工具闸门逐字一致）→ 继承链（bot 默认 → 全局默认）。
   const rawMode = override || mirror || inherited;
-  const mode = SAFETY_MODES.includes(rawMode) ? rawMode : 'confirm-edits';
+  const mode = SAFETY_MODES.includes(rawMode) ? rawMode : '';
   const source = SAFETY_MODES.includes(override)
     ? 'override'
-    : (SAFETY_MODES.includes(botDefault) ? 'bot' : 'follow');
+    : (SAFETY_MODES.includes(botDefault) ? 'bot' : (SAFETY_MODES.includes(rawMode) ? 'mirror' : 'unknown'));
   return {
     mode,
     override: SAFETY_MODES.includes(override) ? override : '',
@@ -417,10 +501,17 @@ function renderModel() {
   const snap = modelSnapshot();
   if (snap.text !== renderedModel) {
     renderedModel = snap.text;
-    modelChipEl.textContent = snap.text;
-    modelChipEl.title = t('composer.modelChip.title');
+    if (!modelChipTextEl) {
+      modelChipTextEl = document.createElement('span');
+      modelChipTextEl.className = 'composer-model-chip-text';
+      modelChipEl.replaceChildren(modelChipTextEl);
+    }
+    modelChipTextEl.textContent = snap.text;
     modelChipEl.dataset.modelSource = snap.source;
   }
+  // 超长模型名截断后仍可读全文（完整 ref 进 title；无 ref 时回落提示词）。
+  const modelTitle = snap.ref || t('composer.modelChip.title');
+  if (modelChipEl.title !== modelTitle) modelChipEl.title = modelTitle;
 }
 
 function renderThink() {
@@ -468,12 +559,33 @@ function menuRow(/** @type {{ref: string, text: string, sub?: string, mark?: str
   return row;
 }
 
+/** 菜单内容签名（层级/当前选中/清单/空态任何一项变了才需要重建 DOM）。 */
+function menuInputKey() {
+  const sid = state.activeSessionId || '';
+  const snap = modelSnapshot(sid);
+  const explicit = snap.explicit || '';
+  const list = effectiveCatalog();
+  let key = `${menuLevel}\x1f${menuProvider}\x1f${sid}\x1f${explicit}\x1f${inheritedModelRef(sid)}\x1f${catalogEmptyState()}`;
+  for (const opt of list) {
+    if (!opt || !opt.ref) continue;
+    key += `\x1e${opt.ref}\x1f${opt.description || ''}\x1f${disabledMarker(opt)}`;
+  }
+  return key;
+}
+
 function renderMenu() {
-  if (!modelMenuEl) return;
+  if (!modelMenuEl) return false;
+  const key = menuInputKey();
+  // #5213：刷新风暴下内容没变 ⇒ 一个节点都不动。重建整棵菜单会把用户正按着的
+  // 行换掉（pointerdown→mouseup 跨行/旧节点 ⇒ click 丢失 =「点不动」），也会
+  // 反复 placeMenu 强制布局。
+  if (key === renderedMenuKey && modelMenuEl.childElementCount > 0) return false;
   const sid = state.activeSessionId || '';
   const snap = modelSnapshot(sid);
   const explicit = snap.explicit || '';
   const explicitProvider = providerOf(explicit);
+  // 清单与胶囊同源（#4701）：config 兜底后菜单不再只认内存 catalog。
+  const list = effectiveCatalog();
   modelMenuEl.textContent = '';
   if (menuLevel === 'models') {
     const back = document.createElement('button');
@@ -482,7 +594,7 @@ function renderMenu() {
     back.dataset.action = 'back';
     back.textContent = t('composer.modelChip.back');
     modelMenuEl.appendChild(back);
-    for (const opt of catalog) {
+    for (const opt of list) {
       if (!opt || !opt.ref || providerOf(opt.ref) !== menuProvider) continue;
       modelMenuEl.appendChild(menuRow({
         ref: opt.ref,
@@ -492,7 +604,8 @@ function renderMenu() {
         current: !!(explicit && opt.ref === explicit),
       }));
     }
-    return;
+    renderedMenuKey = key;
+    return true;
   }
   // 一级：先给「跟随类别（默认）」选项（附带当前实际生效模型），再列服务商
   const followRef = inheritedModelRef(sid);
@@ -503,40 +616,78 @@ function renderMenu() {
     current: !explicit,
   }));
   const seen = new Set();
-  for (const opt of catalog) {
+  for (const opt of list) {
     if (!opt || !opt.ref) continue;
     const pid = providerOf(opt.ref);
     if (!pid || seen.has(pid)) continue;
     seen.add(pid);
     modelMenuEl.appendChild(menuRow({ ref: pid, text: pid, current: !!(explicit && pid === explicitProvider), sub: '' }));
   }
-  if (!seen.size) {
-    const empty = document.createElement('button');
-    empty.type = 'button';
-    empty.className = 'composer-model-item restricted';
-    empty.disabled = true;
-    empty.setAttribute('aria-disabled', 'true');
-    empty.textContent = t('composer.modelChip.noModel');
-    modelMenuEl.appendChild(empty);
+  if (!seen.size) appendCatalogEmptyRow(modelMenuEl);
+  renderedMenuKey = key;
+  return true;
+}
+
+/**
+ * 菜单空态判定（#4701）：
+ *   'loading'  = 还没收到任何 modelOptions 回帧且配置兜底为空 ⇒ 「还没问到」；
+ *   'no-model' = 已收到回帧、全局清单与配置兜底都为空 ⇒ 确实没有任何已配置模型；
+ *   ''         = 不该出空态（有兜底可列）。
+ * @returns {'loading'|'no-model'|''}
+ */
+function catalogEmptyState() {
+  if (!catalogReceived) return 'loading';
+  return (catalog.length === 0 && fallbackCatalogOptions().length === 0) ? 'no-model' : '';
+}
+
+/**
+ * 清单空态行（主输入条与 Ask 输入条共用，#4701）：只有「已收到回帧 + 全局清单为空 +
+ * 配置兜底也为空」才是真「未配置模型」；请求在途时给 loading（语义同胶囊的 '...'），
+ * 不再把「还没问到」谎报成「没配置」。
+ * @param {HTMLElement} menuEl
+ */
+function appendCatalogEmptyRow(menuEl) {
+  const state_ = catalogEmptyState();
+  const empty = document.createElement('button');
+  empty.type = 'button';
+  empty.className = 'composer-model-item restricted';
+  empty.disabled = true;
+  empty.setAttribute('aria-disabled', 'true');
+  empty.dataset.emptyState = state_ || 'no-model';
+  empty.textContent = state_ === 'loading' ? '...' : t('composer.modelChip.noModel');
+  menuEl.appendChild(empty);
+}
+
+/**
+ * 思考档位菜单行（主 composer / ask-dock **共用单点**，阶段 2 批重写——原两处
+ * 重复实现合并至此）：每档只有档位名；「关闭」不可关时禁用（不做出假关态）。
+ */
+function thinkMenuRow(effort, snap, cap) {
+  const label = effort === 'off'
+    ? t('settings.thinkingEffort.off')
+    : t('composer.think.level.' + effort);
+  const offBlocked = effort === 'off' && !!cap && !cap.unverified && !cap.canOff;
+  const row = menuRow({ ref: effort, text: label, current: snap.effort === effort && !offBlocked });
+  if (offBlocked) {
+    row.disabled = true;
+    row.classList.add('restricted');
+    row.setAttribute('aria-disabled', 'true');
   }
+  row.dataset.effort = effort;
+  return row;
+}
+
+/** 档位菜单整表（菜单打开/重渲共用；sid = 会话，空 = 全局读数）。 */
+function buildThinkMenuInto(menuEl, sid) {
+  const snap = thinkSnapshot(sid);
+  const cap = capForModelRef(modelSnapshot(sid).ref);
+  menuEl.textContent = '';
+  for (const effort of EFFORT_OPTIONS) menuEl.appendChild(thinkMenuRow(effort, snap, cap));
 }
 
 function renderThinkMenu() {
   if (!thinkMenuEl) return;
-  const snap = thinkSnapshot();
-  thinkMenuEl.textContent = '';
-  for (const effort of EFFORT_OPTIONS) {
-    const label = effort === 'off'
-      ? t('settings.thinkingEffort.off')
-      : t('composer.think.level.' + effort);
-    const row = menuRow({
-      ref: effort,
-      text: label,
-      current: snap.effort === effort,
-    });
-    row.dataset.effort = effort;
-    thinkMenuEl.appendChild(row);
-  }
+  buildThinkMenuInto(thinkMenuEl, state.activeSessionId || '');
 }
 
 function renderSafety() {
@@ -602,8 +753,11 @@ function openMenu() {
   closeSafetyMenu();
   menuLevel = 'providers';
   menuProvider = '';
+  // 无激活会话也照发（#4701）：`getModelOptions` 空 sessionId 时服务端仍回全局清单，
+  // 旧 `if (sid)` 门禁让「还没有激活会话」直接变成菜单空白。
   const sid = state.activeSessionId || '';
-  if (sid) sendWs({ type: 'getModelOptions', sessionId: sid });
+  catalogRequestSid = sid;
+  sendWs({ type: 'getModelOptions', sessionId: sid });
   renderMenu();
   modelMenuEl.hidden = false;
   modelChipEl.setAttribute('aria-expanded', 'true');
@@ -690,13 +844,13 @@ function chooseModel(ref) {
 }
 
 /**
- * 写思考强度（引擎现役 setThinking 全局层；payload 形同设置页 js/sidebar.js:1270-1275）。
- * budgetTokens 必须随 effort 一起给：全局写路在缺席时回落 32000
- * （gateway/WsConfigHandlers.scala:113 的 getOrElse(32000)），只发 effort 会把
- * 预算悄悄打回 32000 —— 对 anthropic 族 thinking budget 是**实际生效值**，
- * 等价于「只改颜色不生效」。档位→预算表与设置页同表（js/sidebar.js:1268 是设置页
- * 局部常量，此处逐字复用该阶梯；表内容由 ThinkingEffort 语义固定，不另立口径）。
- * 显示值等引擎 serverConfig 回执后再更新（「选中即生效」由服务端确认）。
+ * 写会话思考强度（setSessionThinking 会话层——旧注释「全局层」是 stale 的，
+ * 阶段 2 批订正）。budgetTokens 必须随 effort 一起给：写路在缺席时回落 32000
+ * （gateway/SessionStore.updateSessionThinking 的缺省形态），只发 effort 会把
+ * 预算悄悄打回 32000。档位→预算表与设置页同表。
+ * 「关」的禁用面在菜单行（口径 A：不可关模型的 off 行 disabled）——本函数只收
+ * 可提交的档位。
+ * 显示值等引擎 sessionThinkingSet 回执后再更新（「选中即生效」由服务端确认）。
  * @param {string} effort wire 名（EFFORT_OPTIONS 之一）
  */
 function commitThink(effort) {
@@ -765,7 +919,10 @@ function buildChips(bar) {
   modelChipEl.setAttribute('aria-haspopup', 'listbox');
   modelChipEl.setAttribute('aria-expanded', 'false');
   modelChipEl.setAttribute('aria-controls', MODEL_MENU_ID);
-  modelChipEl.textContent = modelSnapshot().text;
+  modelChipTextEl = document.createElement('span');
+  modelChipTextEl.className = 'composer-model-chip-text';
+  modelChipTextEl.textContent = modelSnapshot().text;
+  modelChipEl.appendChild(modelChipTextEl);
 
   chipsEl.appendChild(statusChipEl);
   chipsEl.appendChild(safetyChipEl);
@@ -832,8 +989,7 @@ function buildChips(bar) {
     if (row.dataset.action === 'back') {
       menuLevel = 'providers';
       menuProvider = '';
-      renderMenu();
-      placeMenu();
+      if (renderMenu()) placeMenu();
       return;
     }
     if (row.disabled) return;
@@ -841,8 +997,7 @@ function buildChips(bar) {
     if (menuLevel === 'providers' && ref !== '') {
       menuProvider = ref;
       menuLevel = 'models';
-      renderMenu();
-      placeMenu();
+      if (renderMenu()) placeMenu();
       return;
     }
     chooseModel(ref);
@@ -873,17 +1028,31 @@ function buildChips(bar) {
 
 function refreshAll() {
   const sid = state.activeSessionId || '';
-  if (sid !== catalogSessionId) {
-    catalogSessionId = sid;
-    catalog = [];
-    catalogReceived = false;
-    if (sid) sendWs({ type: 'getModelOptions', sessionId: sid });
-    renderMenu();
+  // 清单是全局面（#4701）：切会话只补发一次请求，**绝不清空 catalog**——
+  // 旧实现在这里 `catalog = []` 后立刻 renderMenu，回帧未到就把菜单画成
+  // 「未配置模型」，同帧竞态还会把已到手的清单丢掉。
+  if (sid !== catalogRequestSid) {
+    catalogRequestSid = sid;
+    sendWs({ type: 'getModelOptions', sessionId: sid });
   }
   renderStatus();
   renderSafety();
   renderModel();
   renderThink();
+  // 菜单开着时随镜像同步重画（会话切换后即时反映当前会话的选中态）；
+  // 内容签名未变不重建、不重排（#5213）。
+  if (modelMenuEl && !modelMenuEl.hidden && renderMenu()) {
+    placeMenu();
+  }
+}
+
+/** WS 事件刷新合并到下一动画帧（同帧多事件只刷一次；菜单重建另有签名门）。 */
+function scheduleRefresh() {
+  if (refreshQueued) return;
+  refreshQueued = true;
+  const run = () => { refreshQueued = false; refreshAll(); };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+  else setTimeout(run, 0);
 }
 
 /**
@@ -895,25 +1064,29 @@ export function initComposerCapsules() {
   if (!bar) return;
   if (document.getElementById(CHIPS_ID)) return;
   if (document.getElementById('input')) buildChips(bar);
+  // 端点能力表预取（阶段 2 批）：浮层如实标注 + off 禁用的数据源；失败静默。
+  void fetchThinkingCaps();
 
   onMessage('modelOptions', msg => {
-    if (!msg || msg.sessionId !== (state.activeSessionId || '')) return;
+    if (!msg) return;
+    // 全局清单**无条件**接收（#4701）：与 main.js 同帧写 defaultModelRef / allModelRefs
+    // 同口径。旧实现严格卡 `msg.sessionId === activeSessionId`，会话切换/重连竞态下的
+    // 回帧被整帧丢弃 ⇒ catalog 永久为空、菜单永久「未配置模型」。
+    // 会话级字段（override / effective / bot-default）由 main.js 按 msg.sessionId 落进
+    // 各自的镜像表，本模块读 `modelSnapshot(activeSessionId)` 时自然只取本会话的值。
     catalogReceived = true;
     catalog = Array.isArray(msg.models) ? msg.models.filter(m => m && m.ref) : [];
     renderModel();
     renderSafety();
-    if (modelMenuEl && !modelMenuEl.hidden) {
-      renderMenu();
-      placeMenu();
-    }
+    if (modelMenuEl && !modelMenuEl.hidden && renderMenu()) placeMenu();
   });
   for (const type of ['configData', 'configUpdated', 'sessionList', 'sessionModelSet', 'sessionThinkingSet', 'sessionSafetyModeSet', 'modelChanged', 'usageUpdate', 'done',
     'sessionBusy', 'sessionBusyStates', 'compactStart', 'compactEnd', 'compactComplete', 'compactFailed',
     'askUser', 'askUserClosed', 'askUserAnsweredRemote', 'pendingAsksSnapshot', 'askPermission', 'serverConfig',
     'frozen', 'resumed', 'error', 'errorEscalated',
     'agentStart', 'agentDone', 'activeAgents']) {
-    // 微任务延后到同一 WS 帧的 main.js 状态写入之后再读镜像，避免注册顺序导致的 1s 轮询延迟。
-    onMessage(type, () => queueMicrotask(() => refreshAll()));
+    // 延后到同一 WS 帧的 main.js 状态写入之后再读镜像；同帧多事件合并到下一帧（#5213）。
+    onMessage(type, () => queueMicrotask(() => scheduleRefresh()));
   }
   window.addEventListener('session-compacting', () => renderStatus());
   window.addEventListener('nf:session-switched', () => refreshAll());
@@ -927,8 +1100,11 @@ export function initComposerCapsules() {
   if (pollTimer === null) pollTimer = setInterval(() => { refreshAll(); }, 1000);
   refreshAll();
 
-  // 只读测试钩子（不承载行为）。
-  /** @type {any} */ (window).__composerCapsules = () => ({
+  // 只读测试钩子（不承载行为）。#5151：把 refresh 同时挂到函数对象上——
+  // main.js / chat.js / botMode.js / modelPanel.js 都按 `__composerCapsules?.refresh?.()`
+  // 立即刷新胶囊，而本钩子此前是裸函数（`.refresh` 恒 undefined ⇒ 那些调用全是空操作，
+  // 升级/全局切换后显示要等 1s 轮询才更新）。保留调用形态 `__composerCapsules()` 兼容旧测试。
+  const snapshotHook = () => ({
     status: statusSnapshot(),
     statusText: statusTextEl ? statusTextEl.textContent || '' : '',
     statusBubbleState: statusChipEl ? statusChipEl.dataset.bubbleState || '' : '',
@@ -940,8 +1116,12 @@ export function initComposerCapsules() {
     thinkText: thinkChipEl ? thinkChipEl.textContent || '' : '',
     menuLevel,
     catalogCount: catalog.length,
+    catalogReceived,
+    menuCatalogCount: effectiveCatalog().length,
+    catalogEmptyState: catalogEmptyState(),
     refresh: refreshAll,
   });
+  /** @type {any} */ (window).__composerCapsules = Object.assign(snapshotHook, { refresh: refreshAll });
 }
 
 function fallbackCatalogOptions() {
@@ -971,6 +1151,9 @@ function fallbackCatalogOptions() {
 export function mountAskComposerChips(bar, getSessionId) {
   const existing = bar.querySelector('.ask-composer-chips');
   if (existing) existing.remove();
+  // 能力表兜底预取（阶段 2 批）：主 composer 未装配（无 #input-bar）时 ask 浮层
+  // 仍能如实标注；幂等——模块级 Map，重复拉取只是覆盖同形数据。
+  if (!thinkingCapsByModel) void fetchThinkingCaps();
 
   const chips = document.createElement('div');
   chips.className = 'composer-chips ask-composer-chips';
@@ -998,6 +1181,9 @@ export function mountAskComposerChips(bar, getSessionId) {
   modelChip.className = 'mchain-chip composer-model';
   modelChip.setAttribute('aria-haspopup', 'listbox');
   modelChip.setAttribute('aria-expanded', 'false');
+  const askModelChipText = document.createElement('span');
+  askModelChipText.className = 'composer-model-chip-text';
+  modelChip.appendChild(askModelChipText);
 
   chips.append(safetyChip, thinkChip, modelChip);
   bar.appendChild(chips);
@@ -1028,7 +1214,8 @@ export function mountAskComposerChips(bar, getSessionId) {
   let askMenuLevel = 'providers';
   let askMenuProvider = '';
 
-  const currentCatalog = () => (askCatalog.length ? askCatalog : (catalog.length ? catalog : fallbackCatalogOptions()));
+  // Ask 会话自己的回帧优先，其余落到与主输入条**同一份**清单（引擎全局 catalog → config 兜底）。
+  const currentCatalog = () => (askCatalog.length ? askCatalog : effectiveCatalog());
 
   const closeMenus = () => {
     if (!modelMenu.hidden) {
@@ -1059,7 +1246,7 @@ export function mountAskComposerChips(bar, getSessionId) {
   const renderAskModel = () => {
     const sid = getSessionId() || '';
     const snap = modelSnapshot(sid);
-    modelChip.textContent = snap.text;
+    askModelChipText.textContent = snap.text;
     modelChip.title = snap.ref || snap.text;
     modelChip.setAttribute('aria-label', t('composer.modelChip.label', { model: snap.text }));
   };
@@ -1114,33 +1301,12 @@ export function mountAskComposerChips(bar, getSessionId) {
       seen.add(pid);
       modelMenu.appendChild(menuRow({ ref: pid, text: pid, current: !!(explicit && pid === explicitProvider), sub: '' }));
     }
-    if (!seen.size) {
-      const empty = document.createElement('button');
-      empty.type = 'button';
-      empty.className = 'composer-model-item restricted';
-      empty.disabled = true;
-      empty.setAttribute('aria-disabled', 'true');
-      empty.textContent = t('composer.modelChip.noModel');
-      modelMenu.appendChild(empty);
-    }
+    if (!seen.size) appendCatalogEmptyRow(modelMenu);
   };
 
   const renderAskThinkMenu = () => {
     const sid = getSessionId() || '';
-    const snap = thinkSnapshot(sid);
-    thinkMenu.textContent = '';
-    for (const effort of EFFORT_OPTIONS) {
-      const label = effort === 'off'
-        ? t('settings.thinkingEffort.off')
-        : t('composer.think.level.' + effort);
-      const row = menuRow({
-        ref: effort,
-        text: label,
-        current: snap.effort === effort,
-      });
-      row.dataset.effort = effort;
-      thinkMenu.appendChild(row);
-    }
+    buildThinkMenuInto(thinkMenu, sid);
   };
 
   const renderAskSafetyMenu = () => {
@@ -1183,16 +1349,9 @@ export function mountAskComposerChips(bar, getSessionId) {
     closeMenus();
     if (!sid) return;
     const next = SAFETY_MODES.includes(mode) ? mode : null;
-    state.sessionSafetyOverrides ||= {};
-    state.safetyModes ||= {};
-    if (next) {
-      state.sessionSafetyOverrides[sid] = next;
-      state.safetyModes[sid] = next;
-    } else {
-      delete state.sessionSafetyOverrides[sid];
-      state.safetyModes[sid] = safetySnapshot(sid).inherited;
-    }
-    renderAskSafety();
+    // 与主输入条 commitSafety 同一纪律（#5151）：不做乐观本地改状态——显示值等
+    // 引擎 sessionSafetyModeSet / sessionList 回执帧再更新（本地抢跑会在请求被拒
+    // 或落盘失败时留下「界面显示已切、后端仍旧档」的假象）。
     sendWs({ type: 'setSessionSafetyMode', sessionId: sid, safetyMode: next });
   });
 

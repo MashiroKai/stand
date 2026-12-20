@@ -54,7 +54,7 @@ class ProviderRegistry(
   private[nebflow] def currentConfig: IO[NebflowServiceConfig] = configRef.get
 
   private[nebflow] def setGlobalModel(model: Option[AgentModelConfig]): IO[Unit] =
-    configRef.update(c => c.copy(llm = c.llm.copy(fallback = model)))
+    configRef.update(c => c.copy(llm = c.llm.copy(default = model, fallback = None)))
 
   private[nebflow] def resolveDisplayedModel(
     name: String,
@@ -62,7 +62,12 @@ class ProviderRegistry(
   ): IO[(AgentModelConfig, String)] =
     configRef.get.map(c =>
       nebflow.core.SchemePolicy
-        .resolveFromInputs(name, own, nebflow.core.SchemePolicy.botDefaultChain(), c.llm.fallback)
+        .resolveFromInputs(
+          name,
+          own,
+          nebflow.core.SchemePolicy.botDefaultChain(),
+          nebflow.shared.ServiceLlmConfig.effectiveDefault(c.llm)
+        )
     )
 
   private[llm] def decisionRoute(callType: String): IO[Option[AgentModelConfig]] =
@@ -78,7 +83,7 @@ class ProviderRegistry(
    */
   private[llm] val throttle: AdaptiveThrottle = new AdaptiveThrottle(configRef)
 
-  private val logger = NebflowLogger.forName("nebflow.llm.registry")
+  private val logger = NebflowLogger.forName("stand.llm.registry")
 
   private def createAdapter(providerId: String, provider: ProviderConfig): ProviderAdapter[IO] =
     // 思考回传判据（单点 = ThinkingFamily.requiresPassback）：**两面都要拿到**。
@@ -104,7 +109,9 @@ class ProviderRegistry(
           promptCacheKey = provider.promptCacheKey.getOrElse(false),
           // irical-stability 批（2026-12-01）：请求体 gzip——显式配置优先；未配置
           // 时 None ⇒ 适配器按 `Defaults.LlmRequestGzipHosts` 的 host 白名单自判。
-          compressRequest = provider.requestBodyGzip
+          compressRequest = provider.requestBodyGzip,
+          // thinking-mode-gap 阶段 2 批（2026-12-14）：端点思考能力表覆盖面。
+          thinkingCaps = provider.thinkingCaps
         )
       case LlmProtocol.Anthropic =>
         AnthropicAdapter(
@@ -121,7 +128,8 @@ class ProviderRegistry(
           requireThinkingPassback = passback,
           providerId = providerId,
           providerHeaders = provider.headers,
-          effortAllowlist = provider.effortAllowlist
+          effortAllowlist = provider.effortAllowlist,
+          thinkingCaps = provider.thinkingCaps
         )
 
     end match
@@ -208,7 +216,14 @@ class ProviderRegistry(
         try
           val policy = nebflow.core.SchemePolicy
           val resolved =
-            policy.resolveFromInputs(policy.BotDefaultName, None, policy.botDefaultChain(), config.llm.fallback)._1
+            policy
+              .resolveFromInputs(
+                policy.BotDefaultName,
+                None,
+                policy.botDefaultChain(),
+                nebflow.shared.ServiceLlmConfig.effectiveDefault(config.llm)
+              )
+              ._1
           resolved.preferred.toList.filter(_.trim.nonEmpty)
         catch case _: Exception => Nil
       val fromChain = chain.flatMap { ref =>
@@ -270,12 +285,12 @@ class ProviderRegistry(
       getCandidatesForAgentUnfiltered(None).map { cs =>
         val fromConfig = nebflow.shared.FallbackChain.configured(config)
         val (source, chainRefs) =
-          if fromConfig.nonEmpty then ("llm.fallback", fromConfig)
+          if fromConfig.nonEmpty then ("llm.default", fromConfig)
           else
             val stored = nebflow.core.SchemePolicy.botDefaultChain()
             (
               if stored.isDefined then "nebula-chain" else "empty",
-              stored.toList.flatMap(am => am.preferred.toList ++ am.fallbacks)
+              stored.toList.flatMap(am => am.preferred.toList)
             )
         def resolves(ref: String): Boolean =
           ref.split("/", 2) match
@@ -490,7 +505,7 @@ class ProviderRegistry(
    */
   def getCandidatesForAgentUnfiltered(agentModel: Option[nebflow.shared.AgentModelConfig]): IO[List[ModelCandidate]] =
     agentModel match
-      case None | Some(nebflow.shared.AgentModelConfig(None, _)) =>
+      case None | Some(nebflow.shared.AgentModelConfig(None)) =>
         getCandidatesUnfiltered() // no preferred → global default
       case Some(cfg) =>
         // An explicit per-agent model chain is an authorization boundary. An
@@ -661,7 +676,7 @@ class ProviderRegistry(
   ): IO[List[(String, CandidateSkipCause)]] =
     configRef.get.map { config =>
       val allowed = agentModel match
-        case Some(agent) if agent.preferred.isDefined || agent.fallbacks.nonEmpty =>
+        case Some(agent) if agent.preferred.exists(_.trim.nonEmpty) =>
           agent.preferred.toList
         case _ => selectedChain
       val allowedSet = allowed.toSet
@@ -735,7 +750,7 @@ class ProviderRegistry(
       val policy = nebflow.core.SchemePolicy
       val (effective, resolvedFrom) =
         policy.resolveModel(agentName, agentModel.orElse(policy.ownChainOf(agentName)))
-      val chainRefs = effective.preferred.toList ++ effective.fallbacks
+      val chainRefs = effective.preferred.toList
       // 运行期候选 refs（本报告的候选面读数；drift 判据的「运行面」一侧）。
       val runtimeRefs = candidates.map(c => s"${c.providerId}/${c.model}").toSet
       val dropped = chainRefs.filter { ref =>

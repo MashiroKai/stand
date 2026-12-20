@@ -39,7 +39,7 @@ for (const m of chatUiSrc.matchAll(/`([^`]*)`/g))
 const FAMILY_STEMS = {
   bubble: ['bubble', 'ask-bub', 'fm-msg-bubble'],
   composer: [
-    'input-bar', 'input-wrap', 'attachment-preview', 'ask-indicator', 'skill-indicator',
+    'input-bar', 'input-wrap', 'attachment-preview', 'skill-indicator',
     'compact-indicator', 'skip-freeze-btn', 'skip-freeze-label', 'attach-btn', 'attach-input',
     'send-btn', 'stop-btn', 'ds-turn-btn', 'mic-btn', 'fm-input', 'ask-input',
     'mic-orb-wrap', 'micbubble',
@@ -73,14 +73,14 @@ const EXEMPTIONS = [
   // fm footer extraClass：chatFooter*() 的 extraClass 参数拼在工厂产物上，拼写
   // 单点 = messages.js 调用处（per-consumer 要求已钉）；css 归 friends.css，
   // sendState/sapphire 只按钩子寻址（断连态/触控目标档），不产拼写。
-  ['fm-msg-meta', /^(js\/(messages|sendState)\.js|css\/friends\.css)$/, "chatFooter('fm-msg-meta') extraClass + sendState 断连态寻址"],
-  ['fm-msg-divider', /^(js\/messages\.js|css\/friends\.css)$/, "chatFooterDivider('fm-msg-divider') extraClass"],
-  ['fm-msg-time', /^(js\/messages\.js|css\/(friends|sapphire)\.css)$/, "chatFooterTime('fm-msg-time') extraClass + sapphire 触控档寻址"],
+  ['fm-msg-meta', /^(js\/(messages|sendState|chat\/messageRow)\.js|css\/friends\.css)$/, "chatFooter('fm-msg-meta') extraClass + sendState 断连态寻址"],
+  ['fm-msg-divider', /^(js\/(messages|chat\/messageRow)\.js|css\/friends\.css)$/, "chatFooterDivider('fm-msg-divider') extraClass"],
+  ['fm-msg-time', /^(js\/(messages|chat\/messageRow)\.js|css\/(friends|sapphire)\.css)$/, "chatFooterTime('fm-msg-time') extraClass + sapphire 触控档寻址"],
   // 静态壳锚 id 引用（id 拼写在 index.html / chatMount 装配标记，非类名族）：
   // #input-bar 与 #search-overlay 是 index.html 留的装配锚，引用方只寻址。
   // selectionAsk.js（ask-entry-unify 批 2026-11-26）只把 #input-bar 当**避让盒**量
   // 位置（落位不许压住主输入条），不建造它、不写它的类 —— 同属 id 寻址。
-  ['input-bar', /^js\/(main|micOrb|input\/attachments|selectionAsk|composerCapsules)\.js$/, '#input-bar 静态壳锚 id 引用（composerCapsules 批 2026-12-06：胶囊只往静态壳锚里挂保留带，不建造它）'],
+  ['input-bar', /^js\/(main|micOrb|input\/attachments|selectionAsk|composerCapsules|errorRecovery|messages|touchDiag)\.js$/, '#input-bar 静态壳锚 id 引用（composerCapsules 批 2026-12-06：胶囊只往静态壳锚里挂保留带，不建造它；errorRecovery/messages/touchDiag 同属 id 锚寻址）'],
   ['search-overlay', /^js\/(chatSearch|chatMount|mobile\/navController|mobile\/searchFace|gesture\/backSwipe)\.js$/, '#search-overlay 静态壳锚 id 引用'],
   // 主输入条的浮层附件弹窗形态：input.css 与 #input-bar **同块成对** element-scoped
   // （.fa-input-bar 挂浮层、#input-bar 挂主位），attachments.js 单点选择器组。
@@ -181,12 +181,12 @@ const requirements = [
   // 只给字段/排列变体（extraClass / timeClass / dividerClass / badges / actions）。
   ['js/chatItem.js', /chatFooter\(/, /chatFooterDivider\(/, /chatFooterTime\(/],
   ['js/chat/durationBadges.js', /messageFooter\(/, /from '\.\.\/chatItem\.js'/],
-  ['js/messages.js', /messageFooter\(/, /extraClass: 'fm-msg-meta'/, /dividerClass: 'fm-msg-divider'/, /timeClass: 'fm-msg-time'/, /bubbleClass\(/, /fmBubbleRowClass\(/],
+  ['js/chat/messageRow.js', /messageFooter\(/, /footerExtra: 'fm-msg-meta'/, /footerDividerClass: 'fm-msg-divider'/, /footerTimeClass: 'fm-msg-time'/, /bubbleClass\(/, /fmBubbleRowClass\(/],
   ['js/messages/fmComposer.js', /composer\(\{\s*variant: 'compact'/],
   ['js/askDialog.js', /chatComposerClass\('ask'\)/, /askBubbleClass\(m\.role\)/],
   ['js/main.js', /from '\.\/chatSearch\.js'/, /^import '\.\/chatMount\.js';$/m],
   ['js/chatMount.js', /composer\(\{ variant: 'main', mount: composerMount \}\)/, /searchShell\(\{ mount: searchMount \}\)/, /data-chatui-mount/],
-  ['js/chat.js', /mainBubbleClass\('user'/, /mainBubbleClass\('ai'\)/],
+  ['js/chat.js', /mainBubbleClass\('user'/, /mainBubbleClass\('ai'/],
   // canvas-ask-glass 批 2026-12-01（一令「背景毛玻璃，消息不透明，输入框毛玻璃」 +
   // 二令 19:3x「修改一下 让 ask 输入框也不透明」）：气泡与 ask 输入条都出玻璃册
   // （不透明 surface 面，工厂不再挂 .nf-glass），messages 输入条仍挂 —— 锚随工厂改。

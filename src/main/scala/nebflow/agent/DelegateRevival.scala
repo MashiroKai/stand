@@ -10,7 +10,6 @@ import nebflow.core.delegate.{ChainStore, DelegateRegistry}
 import nebflow.core.executor.ExecutorRegistry
 import nebflow.core.node.NodeRunner
 import nebflow.core.plugin.PluginRegistry
-import nebflow.core.project.DelegateFlowHosts
 import nebflow.core.{ResumeHandoff, SessionStore}
 import nebflow.shared.{Defaults, NebflowLogger, SubAgentTask}
 
@@ -47,7 +46,7 @@ import nebflow.shared.{Defaults, NebflowLogger, SubAgentTask}
  */
 object DelegateRevival:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.delegate-revival")
+  private val logger = NebflowLogger.forName("stand.agent.delegate-revival")
 
   /** 复活依赖（GatewayMain boot 装配点传入；None = 复活腿整体旁路——测试/无载体场）。 */
   final case class Deps(
@@ -144,13 +143,8 @@ object DelegateRevival:
         catch case _: Throwable => 0
       case None => 0
 
-  /** 作用域图非终态节点数（读盘，纯同步；缺图 = 0）。 */
-  private def openNodesOf(rec: DelegateRegistry.Record): Int =
-    try
-      nebflow.core.delegate.SessionResumption.openNodeCount(
-        nebflow.core.project.ScopeHandover.scopeDir(scopeBaseOf(rec), rec.id)
-      )
-    catch case _: Throwable => 0
+  /** 作用域图非终态节点数：节点引擎已退役，恒 0。 */
+  private def openNodesOf(rec: DelegateRegistry.Record): Int = 0
 
   /** worktree 脏路径数（非 repo = 0）。 */
   private def dirtyPathsOf(rec: DelegateRegistry.Record): Int =
@@ -238,7 +232,7 @@ object DelegateRevival:
             // 改前只读会话索引 ⇒ 父会话是 delegate 等后台会话时恒判「已不存在」，
             // 孤儿 delegate 被错误地拒绝复活（OWNER-GONE 误判修复批 2026-11-06 同因）。
             SessionLiveness.recordAlive(sessionStore, task.parentSessionId).map { parentExists =>
-              if rec.executor != ExecutorRegistry.DefaultId then
+              if !ExecutorRegistry.isBuiltinId(rec.executor) then
                 Some(
                   s"external executor '${rec.executor}' (boot revival is internal-executor only; use the Mail continuation leg)"
                 )
@@ -335,7 +329,7 @@ object DelegateRevival:
               "flag used to express this) — dispatch a fresh delegate instead"
           )
         )
-      case Some(rec) if rec.executor != ExecutorRegistry.DefaultId =>
+      case Some(rec) if !ExecutorRegistry.isBuiltinId(rec.executor) =>
         IO.pure(Left(s"external executor '${rec.executor}' — use the Mail continuation leg"))
       case Some(rec) =>
         deps.resources.subAgentTaskStore.findByTaskId(delegateId).flatMap {
@@ -397,6 +391,18 @@ object DelegateRevival:
         Ref.of[IO, IO[Unit]](IO.unit).flatMap { cleanup =>
           val admitted = Ref.unsafe[IO, Option[SubAgentTask]](None)
           val attempt = for
+            // 运行快照清零·复活腿（frozen-wake follow-up 批 2026-12-14 · 作者裁定①
+            // 「唤醒一律用当前生效路由」）：冻结唤醒走本腿时，先结束冻结轮遗留的持久
+            // running pin——否则新 actor 首个 dispatch 会经「持久 pin 仍在跑且内存
+            // currentRunId 缺席」分支复用冻结时刻的旧绑定。只动冻结唤醒腿；boot 复活
+            // 的**在飞孤儿**（engine-restart 恢复，非冻结唤醒）保持链快照连续语义不动。
+            _ <-
+              if frozen.isDefined then
+                deps.resources.sessionStore.readSlotModelPin(task.taskId).flatMap {
+                  case Some(pin) if pin.running => deps.resources.sessionStore.endSlotModelRun(task.taskId, pin.runId)
+                  case _ => IO.unit
+                }
+              else IO.unit
             // Re-read and verify the checkpoint before changing the task row or spawning.
             rawTranscript <- deps.resources.sessionStore.loadMessagesForSession(task.taskId)
             safe <- nebflow.core.ResumeHandoff.recoverableAskHostOnly(task.taskId, rawTranscript)
@@ -530,27 +536,11 @@ object DelegateRevival:
               supervisorRef = Some(adapterRef),
               parentSessionId = parentSid
             )
-            // ⑥ 作用域图宿主重挂（spawn 腿同点；fail-soft——delegate 本体不等宿主）。
-            _ <- DelegateFlowHosts
-              .mount(
-                delegateId = task.taskId,
-                project = record.project,
-                baseWorkspace = record.projectWorkspace.getOrElse(record.cwd),
-                engineCwd = record.cwd,
-                system = deps.system,
-                resources = deps.resources,
-                wsSend = Some(childWsSend)
-              )
-              .handleErrorWith(e =>
-                logger
-                  .warn(
-                    s"[delegate-revival] flow-host mount failed for ${task.taskId} (delegate continues without a scope map): ${e.getMessage}"
-                  )
-                  .as(None)
-              )
-            // ⑦ 预算重挂（respawn 同款——机制现值为 no-op，调用保结构同位，机制重挂时
-            //    复活腿自动正确）。
-            _ <- DelegateBudget.register(task.taskId)(adapterRef ! AgentEvent.Cancelled(task.taskId, "timeout"))
+            // ⑥ 作用域图宿主重挂已随节点引擎退役删除。
+            // ⑦ 预算重挂（P3 签票清零）：`DelegateBudget.register` 墓碑壳已删——它只落一行
+            //    debug 而不执行传入的 `onTimeout`，包在里面的 `AgentEvent.Cancelled("timeout")`
+            //    与那张检测器票都不会发生/不会被消费。
+            _ <- IO.unit
             // ⑧ ChainStore 审计行（delegate-spawn 行族同构；#1228 链视图数据源可见）。
             _ <- IO
               .blocking(

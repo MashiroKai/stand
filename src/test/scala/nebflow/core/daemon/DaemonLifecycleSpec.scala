@@ -239,6 +239,45 @@ class DaemonLifecycleSpec extends FunSuite:
     }
   }
 
+  /**
+   * 内置感知守护进程的**可见性 vs 可杀性**分离（2026-12-15）：
+   * `GET /api/daemons` 把 `perception-daemon` 从可见心跳进程面板过滤掉（作者裁定
+   * 「已收敛为引擎内置感知通道」），但过滤后的清单直接喂给 `reconcile` 时，对账会把它
+   * 判成「config removed」当场停掉 ⇒ 控制台一打开，草稿/附件/发送面立刻 503（作者报
+   * 「邮件确认卡片空白」的一半成因）。`keep` 白名单把「不显示」与「不许杀」分开。
+   */
+  test("reconcile 不杀 keep 白名单里的内置守护进程（perception-daemon 不在可见清单也不许停）") {
+    withDispatcher { disp =>
+      val dir = tmpDir("reconcile-keep")
+      val markerFile = dir / "daemon-pids.json"
+      val store = new DaemonStore(dir / "daemons.json")
+      val builtin = DaemonConfig("perception-daemon", "Perception", sleeperArgv(30), autoStart = true)
+      store.add(builtin).unsafeRunSync()
+
+      val svc = new DaemonService(disp, markerFile)
+      val pid = svc.start(builtin).unsafeRunSync().pid.get
+      assert(await(markerMap(markerFile).contains("perception-daemon")))
+
+      // 可见清单 = 过滤掉内置项（PresenceRoutes 的同一过滤）。
+      val visible = store.load().unsafeRunSync().filterNot(_.id == "perception-daemon")
+      svc.reconcile(visible, keep = Set("perception-daemon")).unsafeRunSync()
+
+      assert(isAlive(pid), s"keep 白名单内的进程 $pid 不许被停")
+      assert(
+        svc.getState("perception-daemon").unsafeRunSync().exists(_.status == DaemonStatus.Running),
+        "keep 白名单内的条目必须仍在册且 Running"
+      )
+      assert(markerMap(markerFile).contains("perception-daemon"), "marker 不许被清")
+
+      // 负控（同一姿态、只差 keep）：不传 keep ⇒ 既有「config removed」语义照旧。
+      svc.reconcile(visible).unsafeRunSync()
+      assert(!isAlive(pid), s"不传 keep 时 $pid 必须按既有语义被停")
+      assert(svc.getState("perception-daemon").unsafeRunSync().isEmpty)
+      assert(markerMap(markerFile).isEmpty)
+      svc.stopAll().unsafeRunSync()
+    }
+  }
+
   test("remove() stops and drops the entry (deleted daemon cannot be resurrected by takeover)") {
     withDispatcher { disp =>
       val dir = tmpDir("remove")
@@ -336,10 +375,19 @@ class DaemonLifecycleSpec extends FunSuite:
     assert(children.nonEmpty, "expected sh to have spawned sleep children")
 
     nebflow.core.util.ProcessTree.killProcessTree(proc.toHandle).unsafeRunSync()
-    Thread.sleep(400)
+
+    // SIGTERM/SIGKILL 已由 killProcessTree 送达（TERM→5s→KILL→resweep 的硬化为
+    // T6 既有契约）；进程从「被杀」到 `/proc/<pid>` 消失还要等 init/subreaper 收尸
+    // ——CI 高载下固定 400ms 拍会读到尚未收尸的僵尸态（runner 2026-12-13 实证：
+    // kill 已送达、400ms 后 isAlive 仍真）。改为有界轮询至消失，判据强度不变
+    // （超时仍红：5s 内收不了尸的环境同样说明树没死透）。
+    val deadline = System.currentTimeMillis() + 5000L
+    var survivors = children.filter(ph => isAlive(ph.pid))
+    while survivors.nonEmpty && System.currentTimeMillis() < deadline do
+      nebflow.testsupport.TestWait.pause(100)
+      survivors = children.filter(ph => isAlive(ph.pid))
 
     assert(!isAlive(rootPid), s"root $rootPid still alive")
-    val survivors = children.filter(ph => isAlive(ph.pid))
     assertEquals(survivors.map(_.pid), Nil, s"descendants still alive: ${survivors.map(_.pid).mkString(", ")}")
   }
 

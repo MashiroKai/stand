@@ -48,10 +48,55 @@ class RestApiRoutes(
    */
   connGuard: ConnGuard = ConnGuard.disabled,
   canvasTakeover: ConsoleTakeover =
-    new ConsoleTakeover((_, _) => IO.unit, nebflow.shared.NebflowLogger.forName("nebflow.canvas-writer")),
-  readinessPhase: Option[IO[String]] = None
+    new ConsoleTakeover((_, _) => IO.unit, nebflow.shared.NebflowLogger.forName("stand.canvas-writer")),
+  readinessPhase: Option[IO[String]] = None,
+  /**
+   * 群聊 Bot 批4 项5（GBP-SCN-031/032）：引擎侧群 Bot 名册/激活同步循环
+   * （`GET /api/group-bots/mine`、`POST /api/group-bots/activate` 的数据面）。
+   * `None`（旧装配 / 测试）= 两个端点 404，其余路由逐字不变。
+   */
+  groupBotSync: Option[nebflow.neblink.social.GroupBotSyncCycle] = None
 ):
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.rest-api")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.rest-api")
+
+  /** TTS 服务的活引用：装配后由账号云同步落盘热更替换（缺省 = 启动装配时的值）。 */
+  private val ttsServiceRef: cats.effect.Ref[IO, Option[TtsService]] = cats.effect.Ref.unsafe(ttsService)
+
+  // 账号云同步拉取 tts-config.json 后的热更装配（与 STT 同一条缝）：按数据根登记，
+  // 未装配的测试场景 no-op；失败只记类名，不打印配置/凭据内容。
+  SpeechConfigReload.registerTts(
+    nebflow.shared.PathUtil.dataRoot,
+    () =>
+      import cats.effect.unsafe.implicits.global
+      TtsService
+        .create()
+        .attempt
+        .flatMap {
+          case Right(svc) => ttsServiceRef.set(svc)
+          case Left(e) => logger.warn(s"TTS config hot reload failed: ${e.getClass.getSimpleName}")
+        }
+        .unsafeRunSync()
+  )
+
+  // 账号云同步拉取 stand.json `search` 节（联网工具配置）后的热更装配：
+  // SearchProviderResolver 每次调用都热读该节 ⇒ 写盘即生效；这里再把搜索健康态
+  // 重置并把 configUpdated 外推给前端设置面（与 PUT /api/config/search 写后同面）。
+  // 按数据根登记；失败只记类名，不打印配置/凭据内容。
+  WebSearchConfigReload.register(
+    nebflow.shared.PathUtil.dataRoot,
+    () =>
+      import cats.effect.unsafe.implicits.global
+      val active = nebflow.service.ConfigService.isSearchConfiguredFromFile
+      (sharedResources.healthMonitor.syncSearchConfig(active, resetDown = true) *>
+        wsHub.broadcast(
+          io.circe.Json.obj(
+            "type" -> io.circe.Json.fromString("configUpdated"),
+            "success" -> io.circe.Json.fromBoolean(true)
+          )
+        )).attempt.unsafeRunSync() match
+        case Left(e) => logger.warn(s"websearch config hot reload failed: ${e.getClass.getSimpleName}")
+        case Right(_) => ()
+  )
 
   /**
    * REST 域分发上下文(B 步起,仿 WebSocketRoutes.wsDispatchContext 先例):把各
@@ -69,7 +114,7 @@ class RestApiRoutes(
       sessionStore = sessionStore,
       wsRoutes = wsRoutes,
       neblinkService = neblinkService,
-      ttsService = ttsService,
+      ttsServiceRef = ttsServiceRef,
       neblinkDiscovery = neblinkDiscovery,
       gatewayPort = gatewayPort,
       wsHub = wsHub,
@@ -107,9 +152,8 @@ class RestApiRoutes(
       LinkUnfurlRoutes.routes(ctx) <+>
       ConfigRoutes.routes(ctx) <+>
       MigrationRoutes.routes(ctx) <+>
-      // cu-stage2（2026-12-02）：CU 写类管理面（急停/解锁/会话计数，/api/desktop-write/*，
-      // 与既有域互不重叠）。
-      DesktopWriteAdminRoutes.routes(ctx) <+>
+      // 本机控制台能力标记（作者 2026-12-16）：GET /api/console-origin → {local}。
+      LocalConsole.routes(ctx) <+>
       ProjectsRoutes.routes(ctx) <+> WikiRoutes.routes(ctx) <+> RegistryRoutes.routes(ctx) <+>
       // canvas-reveal-in-finder 批（2026-11-19，作者令「电脑端的canvas标签页右键，
       // 多一个选项，在访达/文件浏览器打开」）：GET = 平台能力（前端据它挑文案），
@@ -126,6 +170,10 @@ class RestApiRoutes(
       AssetStampRoutes.routes(ctx) <+>
       // 文档收藏引擎侧存储（2026-11-23 项 5）：两端同一份收藏，不依赖 origin 的 localStorage。
       CanvasFavoritesRoutes.routes(ctx) <+>
+      // 录音面板批 1（2026-12-14，recording-panel-p1）：/api/recordings*（导入→异步
+      // 转写→文稿→改名/登记声纹→导出→删除）+ /api/recording-engines*（引擎配置/
+      // 连通测试）+ /api/voiceprints*（本机声纹库）——与既有域前缀互不重叠。
+      RecordingRoutes.routes(ctx) <+>
       // Canvas 阅读面统一做笔记（PDF / Markdown / HTML 荧光高亮与批注）：侧车 JSON 独立持久化。
       CanvasNotesRoutes.routes(ctx) <+>
       // Canvas `url` 页签内置浏览器流受控路由：/api/canvas/browser-open / browser-close
@@ -143,6 +191,8 @@ class RestApiRoutes(
       // imagegen 双层批（2026-10-24，调试状态）：腿②插件 MCP 的本机阻塞面——
       // 编译期 seal 门控（release 构建 = HttpRoutes.empty，零痕迹可验证）。
       (if nebflow.core.ImageGenSeal.CompiledIn then ImageGenRoutes.routes(ctx) else HttpRoutes.empty[IO]) <+>
+      // 媒体查看器统一索引（#5276）：/api/media 分页 + /api/media/{itemId} 字节流。
+      MediaRoutes.routes(ctx) <+>
       SocialRoutes.routes(ctx) <+> SecretsRoutes.routes(ctx) <+>
       // 统一 daemon 批（2026-10-29）：引擎侧 ingest 三腿（deliver/broadcast/llm，
       // token 门）——必须在感知代理腿之前（/api/perception/internal/* 与面板
@@ -157,6 +207,12 @@ class RestApiRoutes(
       // 中断/重试）+ /events 重连面。与既有 /api/update* 面互不重叠（本域前缀带
       // `/update/fleet` 字面量），全部经既有 withAuth 门、零新增凭据。
       FleetUpdateRoutes.routes(ctx) <+>
+      // 群聊 Bot 批4 项5（入群链路收口）：/api/group-bots/mine 与 /api/group-bots/activate
+      // —— `group-bots` 前缀与既有域互不重叠；未装配同步循环时 NotFound。
+      GroupBotRoutes.routes(ctx, groupBotSync) <+>
+      // 段 1 ② 壳内检查更新接口（`POST /api/update/client-check`，经既有 withAuth 门；
+      // 读统一发布清单的 `ui` / `artifacts.desktop` / `artifacts.mobile`，不代下载）。
+      UpdateCheckRoutes.routes(ctx) <+>
       // Phase 3b: the AuthAdmin face (break-glass ticket / token rotate /
       // sessions list+revoke), file-token Bearer ONLY (R1-1) — appended last:
       // its /api/auth/* paths are disjoint from every sibling above.

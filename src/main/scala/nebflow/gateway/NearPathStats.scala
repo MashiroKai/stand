@@ -39,7 +39,7 @@ import scala.jdk.CollectionConverters.*
  */
 object NearPathStats:
 
-  private val logger = NebflowLogger.forName("nebflow.nearpath")
+  private val logger = NebflowLogger.forName("stand.nearpath")
 
   /** 每 IP 每分钟上限（超出静默丢弃；一次页面生命周期最多几条，120 已极宽）。 */
   private[gateway] val MaxEventsPerMinute: Int = 120

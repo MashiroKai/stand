@@ -13,6 +13,10 @@ import { getConfiguredDefaultLocalPort, queryLocalNetworkPermissionState } from 
 const NEG_KEY = 'stand_private_cache_neg';
 const NEG_TTL_MS = 30000;
 const PROBE_TIMEOUT_MS = 500;
+/** #5381：B 引擎对象读写此前无超时 —— B 半死时 fetch 可无限挂起，而调用点在
+ *  `withCrossTabObjectLock`（navigator.locks）内 ⇒ 同对象的所有标签页一起饿死。
+ *  给一个有界的上限：超时按读失败/写失败处理，如实回落既有路径（A 取数 / 下次重取）。 */
+const OBJECT_IO_TIMEOUT_MS = 15000;
 
 /** @type {Map<string, { grant: string, expiresAt: number, bDeviceId: string, port: number }>} */
 const grantCache = new Map();
@@ -316,6 +320,7 @@ export async function readObjectFromLocalEngine(meta) {
       credentials: 'omit',
       cache: 'no-store',
       headers: { 'X-Stand-Cache-Grant': g.grant },
+      signal: AbortSignal.timeout(OBJECT_IO_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     const blob = await res.blob();
@@ -352,6 +357,7 @@ export async function writeObjectToLocalEngine(meta, blob) {
       credentials: 'omit',
       headers: { 'X-Stand-Cache-Grant': g.grant },
       body: blob,
+      signal: AbortSignal.timeout(OBJECT_IO_TIMEOUT_MS),
     });
     return res.ok;
   } catch {

@@ -22,7 +22,7 @@ import nebflow.shared.{AgentModelConfig, PathUtil}
  *
  * 🔴 模型类与根 agent 身份解耦（2026-12-11 拍板）：Bot 默认模型槽 = 独立目录
  * `agents/bot-default/`，**不再**是根 agent 的家 `agents/Nebula/`。根身份名
- * `Nebula` 仍受 [[RootAgentIdentity]] 约束（本 Phase 行为零变化），但它在模型面
+ * `Nebula` 仍受 [[MainBotIdentity]] 约束（本 Phase 行为零变化），但它在模型面
  * 上只剩别名（[[ModelRoles.LegacySlotAliases]]）。
  *
  * The Bot default slot never follows anyone (its chain IS the platform default
@@ -40,7 +40,7 @@ object SchemePolicy:
    * 根 agent 的**身份名**（不是模型槽名）。
    *
    * 模型面上的一切「默认链」寻址都走 [[BotDefaultName]]；本常量只用于根身份相关
-   * 的位置（`RootAgentIdentity`、`BuiltinAgents.Names` 的判据、agent 记录名）。
+   * 的位置（`MainBotIdentity`、`BuiltinAgents.Names` 的判据、agent 记录名）。
    * 历史拼写 `Nebula` / `main` 作为模型槽名时由
    * [[ModelRoles.LegacySlotAliases]] 归一到 [[BotDefaultName]]。
    */
@@ -105,8 +105,8 @@ object SchemePolicy:
   final val NebulaChainSource = "nebula-chain"
   final val SeedSource = "seed"
 
-  /** A chain is usable when at least one slot carries a ref. */
-  def hasChain(c: AgentModelConfig): Boolean = c.preferred.isDefined || c.fallbacks.nonEmpty
+  /** A config is usable when it carries an explicit preferred ref. */
+  def hasChain(c: AgentModelConfig): Boolean = c.preferred.exists(_.trim.nonEmpty)
 
   /**
    * Read the raw `model` chain from an agent's agent.json, fresh per call.
@@ -129,10 +129,48 @@ object SchemePolicy:
   def smallLlmModel(): AgentModelConfig =
     ownChainOf(ModelRoles.SmallLlmWire).filter(hasChain).getOrElse {
       org.slf4j.LoggerFactory
-        .getLogger("nebflow.model.small-llm")
+        .getLogger("stand.model.small-llm")
         .warn("Small LLM is not configured; falling back to the Bot default model")
       resolveModel(BotDefaultName, botDefaultChain())._1
     }
+
+  // ── 思考解析链 · 槽位面（thinking-mode-gap 阶段 2 批，2026-12-14）───────────────
+  // 链序：会话手选 > Bot（mainThinking / ownerBot.subagentThinking）> 槽位 > 全局。
+  // 槽位面 = 虚拟槽 sidecar 的 `thinking` 键（与 `model` 键同文件、同热读纪律）；
+  // 缺席 = None = 跟随下层（不是「关」）。🔴 本面是角色槽配置，不是按模型配置
+  // （2026-10-29 作者令铁律延续）。
+
+  /**
+   * 槽位思考热读：`agents/<slot>/agent.json` 的 `thinking` 键。文件缺失 / 解析失败 /
+   * 键缺席 ⇒ None（跟随下层，fail-safe 与 [[ownChainOf]] 同款）。
+   */
+  def ownThinkingOf(agent: String): Option[nebflow.shared.ThinkingConfig] =
+    val slot = ModelRoles.canonicalSlotName(agent)
+    val jsonPath = PathUtil.dataRoot / "agents" / slot / "agent.json"
+    if !os.exists(jsonPath) then None
+    else
+      io.circe.parser.parse(os.read(jsonPath)).toOption.flatMap { json =>
+        json.hcursor.downField("thinking").as[nebflow.shared.ThinkingConfig].toOption
+      }
+
+  /**
+   * 小 LLM 腿思考（**默认关**）：small-llm 槽显式配置且 enabled 才生效；缺席/关态
+   * ⇒ None = 内核腿不发任何思考键（行为与既往逐字节一致）。
+   */
+  def smallLlmThinking(): Option[nebflow.shared.ThinkingConfig] =
+    ownThinkingOf(ModelRoles.SmallLlmWire).filter(_.enabled)
+
+  /** 会话 → 思考槽目录名（主会话回落 bot-default 槽）。 */
+  def thinkingSlotFor(sessionId: Option[String]): String =
+    ModelRoles.thinkingSlotOfSessionId(sessionId).getOrElse(ModelRoles.BotDefaultWire)
+
+  /** 思考槽写闸（`PUT /api/agents/:name/thinking`）：Slots 全集（temp 已并入智能体槽）。 */
+  def isThinkingSlot(name: String): Boolean =
+    val canonical = ModelRoles.canonicalSlotName(name)
+    ModelRoles.Slots.map(_._1).toSet.contains(canonical) ||
+    nebflow.core.entity.BuiltinAgents
+      .resolveRetired(name)
+      .exists(r => ModelRoles.Slots.map(_._1).toSet.contains(r))
 
   /** Bot 默认模型链路（`agents/bot-default/agent.json` 的 `model`）——全局默认链，每个跟随者继承。 */
   def botDefaultChain(): Option[AgentModelConfig] = ownChainOf(BotDefaultName)
@@ -163,7 +201,10 @@ object SchemePolicy:
    */
   private def readFallbackSection(): List[String] =
     readConfigJson()
-      .flatMap(_.hcursor.downField("llm").downField("fallback").focus)
+      .flatMap { json =>
+        val llm = json.hcursor.downField("llm")
+        llm.downField("default").focus.orElse(llm.downField("fallback").focus)
+      }
       .map { node =>
         val preferred = node.hcursor.downField("preferred").as[Option[String]].toOption.flatten.getOrElse("")
         List(preferred.trim).filter(_.nonEmpty)
@@ -186,7 +227,7 @@ object SchemePolicy:
       name,
       ownModel,
       botDefaultChain(),
-      readFallbackSection().headOption.map(r => AgentModelConfig(Some(r), Nil))
+      readFallbackSection().headOption.map(r => AgentModelConfig(Some(r)))
     )
 
   /** Shared selection policy: only an explicit preferred ref authorizes a request. */
@@ -209,20 +250,18 @@ object SchemePolicy:
   def legacySeedCandidate(): Option[String] =
     readGlobalChainDefault().headOption.orElse(readFromProviders().headOption)
 
-  /** Global model chain from nebflow.json (`llm.model.default` + `fallbacks`). */
+  /** Legacy global model ref from config `llm.model.default` (llm.model retired; diagnostics only). */
   private def readGlobalChainDefault(): List[String] =
-    val nebflowJson = PathUtil.configJsonReadPath(PathUtil.dataRoot)
-    if !os.exists(nebflowJson) then Nil
+    val cfg = PathUtil.configJsonReadPath(PathUtil.dataRoot)
+    if !os.exists(cfg) then Nil
     else
       io.circe.parser
-        .parse(os.read(nebflowJson))
+        .parse(os.read(cfg))
         .toOption
         .flatMap(_.hcursor.downField("llm").downField("model").focus)
         .map { modelJson =>
           val default = modelJson.hcursor.downField("default").as[Option[String]].toOption.flatten.getOrElse("")
-          val fallbacks =
-            modelJson.hcursor.downField("fallbacks").as[Option[List[String]]].toOption.flatten.getOrElse(Nil)
-          (default :: fallbacks).filter(_.nonEmpty)
+          List(default.trim).filter(_.nonEmpty)
         }
         .getOrElse(Nil)
 

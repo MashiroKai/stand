@@ -6,7 +6,6 @@ package nebflow.core.project
 import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.syntax.*
-import nebflow.core.delegate.ChainStore
 import nebflow.core.jev.{
   JevAllocation,
   JevDeclarationDuty,
@@ -54,7 +53,21 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object PluginInjection:
 
-  private val logger = NebflowLogger.forName("nebflow.core.plugin.injection")
+  /**
+   * 阶段 2b Plugins：spawn 前解析完成的分配物（原 NodeEngineContract.PluginPreparation
+   * 逐字迁入——节点引擎退役后由本件持有）。
+   * empty = flag 关 / 无可注入内容——旧行为零变化。
+   */
+  final case class PluginPreparation(
+    injectedBlock: String,
+    mcpPlugins: List[PluginRegistry.PluginDef],
+    builtinTools: List[String]
+  )
+
+  object PluginPreparation:
+    val empty: PluginPreparation = PluginPreparation("", Nil, Nil)
+
+  private val logger = NebflowLogger.forName("stand.core.plugin.injection")
 
   /** 分配「失败」模式词（缺陷①：三者都代表「能力集未知」，不再等价于「无需插件」）。 */
   private val FailureModes: Set[String] = Set("llm-error", "parse-fail", "fail-open")
@@ -84,15 +97,15 @@ object PluginInjection:
     subject: String,
     taskText: String,
     project: Option[String] = None
-  ): IO[Either[String, (NodeEngine.PluginPreparation, AllocatedSet)]] =
+  ): IO[Either[String, (PluginPreparation, AllocatedSet)]] =
     PluginsConfig.enabled.flatMap {
-      case false => IO.pure(Right(NodeEngine.PluginPreparation.empty -> AllocatedSet(Nil, "disabled")))
+      case false => IO.pure(Right(PluginPreparation.empty -> AllocatedSet(Nil, "disabled")))
       case true =>
         PluginsConfig.autoAllocate.flatMap {
           case false =>
             logger
               .info(s"plugin allocation '$subject': skipped (plugins.autoAllocate=false)")
-              .as(Right(NodeEngine.PluginPreparation.empty -> AllocatedSet(Nil, "auto-off")))
+              .as(Right(PluginPreparation.empty -> AllocatedSet(Nil, "auto-off")))
           case true =>
             PluginCatalog.entriesFor(project).flatMap { catalog =>
               if catalog.isEmpty then
@@ -101,7 +114,7 @@ object PluginInjection:
                 JevFallback
                   .recordSuccess(subject, Nil)
                   .as(
-                    Right(NodeEngine.PluginPreparation.empty -> AllocatedSet(Nil, "empty-catalog"))
+                    Right(PluginPreparation.empty -> AllocatedSet(Nil, "empty-catalog"))
                   )
               else
                 // model-fallback-card 批（2026-11-18 作者裁定 14:37）：「小模型槽模型
@@ -150,7 +163,7 @@ object PluginInjection:
                       case JevAllocation.FellBack(_, _) => ("fail-open", Nil)
                     logDuty(subject, result)
                     if InertModes.contains(mode) then
-                      IO.pure(Right(NodeEngine.PluginPreparation.empty -> AllocatedSet(Nil, mode)))
+                      IO.pure(Right(PluginPreparation.empty -> AllocatedSet(Nil, mode)))
                     else if FailureModes.contains(mode) then
                       // 缺陷①（2026-11-02）：分配失败**不再**静默成 plugins=[]。
                       // fail-closed（缺省）= 显式 Left，派发失败并点名模式词 + 真因；
@@ -165,7 +178,7 @@ object PluginInjection:
                                 "(plugins.failOpenOnAllocationError=true), dispatch continues with an EMPTY plugin set. " +
                                 s"Reason: $reason"
                             )
-                            .as(Right(NodeEngine.PluginPreparation.empty -> AllocatedSet(Nil, mode)))
+                            .as(Right(PluginPreparation.empty -> AllocatedSet(Nil, mode)))
                         case false =>
                           IO.pure(
                             Left(
@@ -178,7 +191,7 @@ object PluginInjection:
                           )
                       }
                     else if names.isEmpty then
-                      IO.pure(Right(NodeEngine.PluginPreparation.empty -> AllocatedSet(Nil, mode)))
+                      IO.pure(Right(PluginPreparation.empty -> AllocatedSet(Nil, mode)))
                     else resolvePreparation(names).map(_.map(prep => (prep, AllocatedSet(names, mode))))
                     end if
                   }
@@ -187,60 +200,16 @@ object PluginInjection:
     }
 
   /**
-   * S9 步级分支单点（NodeStarter.prepareNodePlugins 委托本件）：声明集权威；空声明
-   * 只在 delegate 作用域引擎走分配面；per-project 引擎空声明 = 旧行为（空注入）。
-   *
-   * `scopeKey` = 引擎作用域键（delegate 作用域引擎 rootSessionId = delegate 会话 id），
-   * 供步级结构帧行（`step-plugins`）挂台账：键 = 台账号回落 scopeKey
-   * （ChainStore.keyFor 既有归一口径，零新建存储⑤A）。
-   */
-  def forNode(
-    node: NodeDef,
-    delegateScope: Boolean,
-    scopeKey: String,
-    project: Option[String] = None
-  ): IO[Either[String, NodeEngine.PluginPreparation]] =
-    if node.plugins.nonEmpty then resolvePreparation(node.plugins)
-    else if !delegateScope then IO.pure(Right(NodeEngine.PluginPreparation.empty))
-    else
-      // 步级分配输入 = 节点任务文（NodeDef.task 可缺省——缺省回落节点名，分配面
-      // 输入永不为空串；12k 封顶在分配器内单点）。
-      val stepTask = node.task.map(_.trim).filter(_.nonEmpty).getOrElse(node.name)
-      allocatePreparation(subject = s"node:${node.id}", taskText = stepTask, project = project).flatMap {
-        case Left(err) => IO.pure(Left(err))
-        case Right((prep, set)) =>
-          // 结构帧行（plugins 摘要可查——沿既有 ChainStore 行形态，零新建存储⑤A）：
-          // 仅分配动作真实发生时落行（disabled/off/auto-off 无行可查）。
-          if InertModes.contains(set.mode) then IO.pure(Right(prep))
-          else
-            // appendSync 的 Either 形态（同步原子落盘；落盘失败只 WARN——结构帧行
-            // 是审计面，绝不阻断步会话 spawn）。
-            ChainStore
-              .append(
-                ChainStore.keyFor(None, scopeKey),
-                "step-plugins",
-                io.circe.Json.obj(
-                  "nodeId" -> node.id.asJson,
-                  "plugins" -> set.names.asJson,
-                  "allocation" -> set.mode.asJson
-                )
-              ) match
-              case Right(_) => IO.pure(Right(prep))
-              case Left(e) =>
-                logger.warn(s"step-plugins chain line failed (${node.id}): ${e.getMessage}").as(Right(prep))
-      }
-
-  /**
    * 声明集（或分配集）→ 注入物。原 `NodeStarter.prepareNodePlugins` 解析块逐字迁入：
    * 逐包 `PluginRegistry.resolve`（内容面：不存在/被封禁 = Left 列明原因）；逐包读
    * 包根 Plugin.md 全文（[[injectedPluginBlock]]，必要文件缺失/不可读 = Left 不静默
    * 降级）；组装 `<injected-plugins>` 块 + MCP 插件清单 + builtin 工具授予。
    */
-  def resolvePreparation(names: List[String]): IO[Either[String, NodeEngine.PluginPreparation]] =
+  def resolvePreparation(names: List[String]): IO[Either[String, PluginPreparation]] =
     PluginsConfig.enabled.flatMap {
-      case false => IO.pure(Right(NodeEngine.PluginPreparation.empty))
+      case false => IO.pure(Right(PluginPreparation.empty))
       case true =>
-        if names.isEmpty then IO.pure(Right(NodeEngine.PluginPreparation.empty))
+        if names.isEmpty then IO.pure(Right(PluginPreparation.empty))
         else
           names.traverse(PluginRegistry.resolve).flatMap { resolved =>
             val errors = resolved.collect { case Left(e) => e }
@@ -256,7 +225,7 @@ object PluginInjection:
                   case None =>
                     val inner = blocks.collect { case Right(b) => b }
                     Right(
-                      NodeEngine.PluginPreparation(
+                      PluginPreparation(
                         injectedBlock =
                           if inner.isEmpty then ""
                           else s"<injected-plugins>\n${inner.mkString("\n\n")}\n</injected-plugins>",

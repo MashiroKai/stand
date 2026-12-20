@@ -89,13 +89,15 @@ private[gateway] object AskUserCancelRoutes:
       withAuth(req) {
         req.as[Json].flatMap { body =>
           val requestId = body.hcursor.downField("requestId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+          // 修复批（2026-12-18）：缺省 reason 不再记成 "user-cancelled"（只有调用方
+          // 显式声明才是用户取消；未声明记 "unspecified"，与连接/重连类原因分开）。
           val reason = body.hcursor
             .downField("reason")
             .as[String]
             .toOption
             .map(_.trim)
             .filter(_.nonEmpty)
-            .getOrElse("user-cancelled")
+            .getOrElse("unspecified")
           val by = body.hcursor.downField("by").as[String].toOption.map(_.trim).filter(_.nonEmpty).getOrElse("rest")
           requestId match
             case None =>

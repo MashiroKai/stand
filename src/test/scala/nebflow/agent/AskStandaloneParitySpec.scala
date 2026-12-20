@@ -1,5 +1,7 @@
 package nebflow.agent
 
+import nebflow.TestPermit
+
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
 import cats.effect.{IO, Ref}
@@ -155,7 +157,7 @@ class AskStandaloneParitySpec extends FunSuite:
             .collectFirst { case r: ContentBlock.ToolResult if r.toolUseId == "parity-id" => r }
             .get
           content <- IO.blocking(os.read(file))
-          _ <- actor ! AgentCommand.Stop("parity-complete")
+          _ <- actor ! AgentCommand.Stop("parity-complete", TestPermit.any())
           _ <- ShellSession.destroySession(sid)
         yield (result, content, all.head.tools.toList.flatten.find(_.name == tool))
       }

@@ -226,34 +226,6 @@ final class AskWriteScopeSpec extends munit.FunSuite:
     end try
   }
 
-  // ── 审计面：Bash 不是第二条写通道（与转交通道无关，保留原判据）────────────
-
-  test("E: a shell write attempt is refused and audited (Bash is not a second write channel)") {
-    val auditFile = Files.createTempFile("ask-scope-audit-bash-", ".jsonl")
-    AskWriteAudit.injectTargetForTest(Some(auditFile))
-    try
-      val ctx = nebflow.core.tools.ToolContext(
-        projectRoot = "/tmp",
-        sessionId = Some("ask-deadbeef")
-      )
-      val (msg, isError) = AskBashFace
-        .runAskBash(io.circe.JsonObject("command" -> io.circe.Json.fromString("echo x > /tmp/ask-scope-hack.md")), ctx)
-        .unsafeRunSync()
-      assert(isError, s"a write primitive must be refused: $msg")
-      assert(msg.startsWith("Ask Bash refused"), s"refusal must be explicit: $msg")
-      val rows = AskWriteAudit.readAll(auditFile)
-      assertEquals(rows.length, 1, s"the refused shell attempt must be audited: ${rows.mkString(" | ")}")
-      assert(rows.head.contains("\"tool\":\"Bash\""), s"the audit row must name the Bash face: ${rows.head}")
-      assert(
-        rows.head.contains("\"identity\":\"ask-deadbeef\""),
-        s"the audit row must carry the identity: ${rows.head}"
-      )
-      assert(rows.head.contains("\"result\":\"deny\""), s"the audit row must be a deny: ${rows.head}")
-      assert(!Files.exists(Path.of("/tmp/ask-scope-hack.md")), "the shell must not have created the file")
-    finally AskWriteAudit.injectTargetForTest(None)
-    end try
-  }
-
   // ── 提示词面：转交是可选能力（转交通道统一批 2026-12-12 后仍是可选）────────
 
   test("F: handoff is optional and no obsolete Ask-only restriction is advertised") {

@@ -4,6 +4,7 @@ import cats.effect.unsafe.implicits.global
 import io.circe.parser.decode
 import io.circe.syntax.*
 import munit.FunSuite
+import nebflow.actor.AgentDef
 import nebflow.core.tools.{TaskTool, ToolContext}
 import nebflow.shared.PathUtil
 
@@ -479,14 +480,39 @@ class TaskLedgerStoreSpec extends FunSuite:
     val dispatcherCtx = ToolContext(projectRoot = "/x", isDispatcher = true)
     assert(!TaskTool.writableBy(dispatcherCtx), "a dispatcher session must not write")
 
-    val nodeCtx = ToolContext(projectRoot = "/x", flowNodeId = Some("n-abc"))
-    assert(!TaskTool.writableBy(nodeCtx), "a project node session must not write")
 
     // dispatcher calling create ⇒ Left(TASK_FORBIDDEN)
     reset()
     val r = TaskTool.dispatchSync(store, Map.empty, dispatcherCtx, "create", title = Some("forbidden"))
     assert(r.isLeft, r)
     assert(r.left.exists(_.message.contains(TaskLedgerStore.Codes.Forbidden)), r)
+  }
+
+  test("Task tool writes ownerBotId from ctx.botId, defaulting to bot-default, on create and update") {
+    reset()
+    val s = store
+    val nebula = AgentDef(name = "Nebula", description = "spec writer", tools = Nil, systemPrompt = "")
+    val botCtx = ToolContext(
+      projectRoot = "/x",
+      agentDef = Some(nebula),
+      depth = 0,
+      botId = Some(" bot-a604e137 ")
+    )
+    val defaultCtx = ToolContext(projectRoot = "/x", agentDef = Some(nebula), depth = 0)
+
+    val c1 = TaskTool.dispatchSync(s, Map.empty, botCtx, "create", title = Some("bot-owned task"))
+    assert(c1.isRight, c1)
+    val e1 = s.entriesSync().find(_.title == "bot-owned task").get
+    assertEquals(e1.ownerBotId, Some("bot-a604e137"))
+
+    val c2 = TaskTool.dispatchSync(s, Map.empty, defaultCtx, "create", title = Some("default-owned task"))
+    assert(c2.isRight, c2)
+    val e2 = s.entriesSync().find(_.title == "default-owned task").get
+    assertEquals(e2.ownerBotId, Some("bot-default"))
+
+    val u = TaskTool.dispatchSync(s, Map.empty, botCtx, "update", id = Some(e2.id), phase = Some("impl"))
+    assert(u.isRight, u)
+    assertEquals(s.findSync(e2.id).flatMap(_.ownerBotId), Some("bot-a604e137"))
   }
 
   test("read authority: TaskInfo with no attachment = Left(TASKINFO_NO_ATTACHMENT), never a whole-ledger fallback") {
@@ -508,7 +534,7 @@ class TaskLedgerStoreSpec extends FunSuite:
     s.createSync("not-mine")
     assertEquals(s.entriesSync().size, 2)
 
-    val ctx = ToolContext(projectRoot = "/x", taskId = Some(mine), flowNodeId = Some("n-1"))
+    val ctx = ToolContext(projectRoot = "/x", taskId = Some(mine))
     val r = TaskTool.infoSync(s, ctx)
     assert(r.isRight, r)
     val out = r.toOption.get

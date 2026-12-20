@@ -226,9 +226,55 @@ export function wheelPanDelta(e) {
 }
 
 /**
- * 双击放大/还原的目标档：适应 ↔ 双击档（默认 2×，远离两端、双击后仍有捏合余量）。
+ * 双击放大档：适应 ↔ 2.5×（图像查看统一手势批 2026-12-15 作者令：未放大双击 2.5×，
+ * 已放大再双击回适应屏幕）。与 js/viewers/image.js 的 DBL_TAP_ZOOM 同值——同一套
+ * 手感参数，不按宿主分叉。
+ */
+export const DOUBLE_TAP_ZOOM = 2.5;
+
+/** 双击判定的两次点按间隔上限（ms）与位移容差（px）。 */
+export const DOUBLE_TAP_MS = 320;
+export const DOUBLE_TAP_SLOP_PX = 10;
+
+/**
+ * 双击放大/还原的目标档：适应 ↔ 双击档（默认 2.5×，远离两端、双击后仍有捏合余量）。
  * @param {number} s @param {number} dblScale @returns {number}
  */
-export function doubleTapTarget(s, dblScale = 2) {
+export function doubleTapTarget(s, dblScale = DOUBLE_TAP_ZOOM) {
   return clampZoom(s <= ZOOM_MIN * 1.05 ? dblScale : ZOOM_MIN);
+}
+
+/**
+ * 触屏双击判定（零 DOM 状态机，可被 node --test 直接断言）：
+ *   tap(x, y, now) → 'single' | 'double'
+ * · 只有「上一次 tap 尚未过期（≤ gapMs）且位移 ≤ slopPx」才判 double；
+ * · 判 double 后内部状态清空，三次点按不会连成两次双击；
+ * · 单击零动作（不等待、不拖慢拖动起手——拖动由调用方在成轴/双指时 cancel）；
+ * · 双指/拖动/取消由调用方 cancel()，一旦 cancel 上一枚 tap 作废，不会误判双击。
+ * @param {{gapMs?: number, slopPx?: number}} [opts]
+ */
+export function createDoubleTapTracker(opts) {
+  const gapMs = opts && Number.isFinite(opts.gapMs) ? opts.gapMs : DOUBLE_TAP_MS;
+  const slopPx = opts && Number.isFinite(opts.slopPx) ? opts.slopPx : DOUBLE_TAP_SLOP_PX;
+  /** @type {{x: number, y: number, t: number}|null} */
+  let last = null;
+  const cancel = () => { last = null; };
+  return {
+    /**
+     * @param {number} x @param {number} y @param {number} now (ms)
+     * @returns {'single'|'double'}
+     */
+    tap(x, y, now) {
+      const prev = last;
+      last = null;
+      if (prev && Number.isFinite(now) && now - prev.t >= 0 && now - prev.t <= gapMs
+          && Math.hypot(x - prev.x, y - prev.y) <= slopPx) {
+        return 'double';
+      }
+      last = { x, y, t: now };
+      return 'single';
+    },
+    cancel,
+    reset: cancel,
+  };
 }

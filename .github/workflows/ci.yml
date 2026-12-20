@@ -145,6 +145,14 @@ jobs:
       - name: Checkout-only static registry (advisory until 22 existing debts cleared)
         continue-on-error: true
         run: npm run check:static
+      # kill-gate 静态门禁与「盲杀为零」扫描（#4670 P6 / design §13）。
+      # 这里只跑**源码级**门禁与工具自检：真实取证对象是运行日志（几十 MB/份），不进 CI；
+      # 日志面的取证由 `node scripts/replay-kill-gate.mjs --logs <file…>` 在排障/验线时跑。
+      - name: Kill-gate static gate + blind-kill scanner self-test
+        if: ${{ !cancelled() }}
+        run: |
+          node scripts/check-kill-gate.mjs
+          node scripts/replay-kill-gate.mjs --selftest
       - name: Official OpenSpec validation
         if: ${{ !cancelled() }}
         run: |
@@ -181,6 +189,8 @@ jobs:
           npm run check:sdd-changed -- --base "$base"
       - name: Delivery checker self-test
         run: python3 -B scripts/tests/test-delivery.py
+      - name: Toolchain resolver self-test
+        run: python3 -B scripts/tests/test-toolchain.py
       - name: Delivery artifacts
         if: ${{ github.event_name == 'pull_request' }}
         env:

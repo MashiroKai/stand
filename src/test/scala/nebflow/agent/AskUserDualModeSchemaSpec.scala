@@ -2,7 +2,7 @@ package nebflow.agent
 
 import io.circe.Json
 import munit.FunSuite
-import nebflow.actor.{AgentDef, RootAgentIdentity}
+import nebflow.actor.{AgentDef, MainBotIdentity}
 import nebflow.core.tools.{AskUserQuestionTool, ToolRegistry}
 import nebflow.shared.{AttachContract, ToolDefinition}
 
@@ -15,8 +15,8 @@ import nebflow.shared.{AttachContract, ToolDefinition}
  *     inputSchema）—— 历史的两份变体（基础 / root）已整体退场。
  *  ② **机制退场断言**：schema 变体面**不存在**了 —— `AgentCore.schemaVariantFor`
  *     的 AskUser 分支已删除，`ToolFaceVariantSchemaSpec` 的 AskUser 豁免同步收紧为
- *     `Set.empty`；`RootAgentIdentity` 判据单点仍在（pop / 提示词段仍消费它），但
- *     **不再**有 AskUser 消费点（`AskUserQuestionTool` 不再读 `ctx.isRootAgent`）。
+ *     `Set.empty`；`MainBotIdentity` 判据单点仍在（pop / 提示词段仍消费它），但
+ *     **不再**有 AskUser 消费点（`AskUserQuestionTool` 不再读 `ctx.isMainBot`）。
  *  ③ **`mode` 参数拒绝面**：携带 `mode` 的调用在**工具层**得到显式可判读
  *     `ToolError`（不静默忽略、不按取值分叉）。
  *  ④ **无残留**：已退役符号（`modePropertySchema` / `rootVariant` / `parseMode` /
@@ -35,10 +35,9 @@ class AskUserDualModeSchemaSpec extends FunSuite:
     def face(
       defn: AgentDef,
       depth: Int = 0,
-      flowNodeSession: Boolean = false,
       tempSession: Boolean = false
     ): List[ToolDefinition] =
-      buildToolList(defn, depth, flowNodeSession = flowNodeSession, tempSession = tempSession).getOrElse(Nil)
+      buildToolList(defn, depth, tempSession = tempSession).getOrElse(Nil)
 
   private def defNamed(name: String, tools: List[String] = Nil): AgentDef =
     AgentDef(name = name, description = "", tools = tools)
@@ -76,9 +75,9 @@ class AskUserDualModeSchemaSpec extends FunSuite:
   // 的身份上，强度不降；executor 面新增「AUQ 缺席 + AskHost 在位」限根钉。
   private val executorName = nebflow.core.entity.BuiltinAgents.ExecutorName
   private val rootFace = CoreProbe.face(defNamed("Nebula"), depth = 0)
-  private val executorNodeFace = CoreProbe.face(defNamed(executorName), depth = 1, flowNodeSession = true)
+  private val executorNodeFace = CoreProbe.face(defNamed(executorName), depth = 1)
   private val executorPlainFace = CoreProbe.face(defNamed(executorName), depth = 1)
-  private val nebulaNamedNodeFace = CoreProbe.face(defNamed("Nebula"), depth = 1, flowNodeSession = true)
+  private val nebulaNamedNodeFace = CoreProbe.face(defNamed("Nebula"), depth = 1)
 
   // 仍持 AskUserQuestion 的身份横断面（root 判据 = 名 ∧ depth，按名成员资格）
   private val askHoldingFaces = List(
@@ -120,7 +119,7 @@ class AskUserDualModeSchemaSpec extends FunSuite:
       assert(names.contains("AskHost"), s"$name 应持 AskHost（correlated request 提问件）: ${names.sorted}")
     end for
     // 限根的另一面：root 判据单点照旧（ Nebula ∧ depth=0 才是 root，fail-closed）
-    assert(!RootAgentIdentity.isRootAgent(Some(defNamed(executorName)), 0), "执行名 depth=0 也不是 root")
+    assert(!MainBotIdentity.isMainBot(Some(defNamed(executorName)), 0), "执行名 depth=0 也不是 root")
   }
 
   test("① 附件参数: attachments 在基线 schema 内（顶层可选、array/string、maxItems=9）") {
@@ -162,7 +161,7 @@ class AskUserDualModeSchemaSpec extends FunSuite:
         "askUserNonBlocking",
         "askUserBlocking",
         "blockingDescription",
-        "isRootAgent"
+        "isMainBot"
       )
     do assert(!src.contains(retired), s"已退役符号 `$retired` 又出现在工具源文件里（变体面残留）")
     end for
@@ -196,21 +195,21 @@ class AskUserDualModeSchemaSpec extends FunSuite:
     val nebula = Some(defNamed("Nebula"))
     // P1-3 归因修正（2026-10-03）：节点身份轴改用现行执行 agent 名（见上）。
     val executor = Some(defNamed(executorName))
-    assertEquals(RootAgentIdentity.isRootAgent(nebula, 0), true, "Nebula+depth=0 必须是 root")
-    assertEquals(RootAgentIdentity.isRootAgent(nebula, 1), false, "Nebula+depth=1（节点会话）不是 root")
-    assertEquals(RootAgentIdentity.isRootAgent(executor, 0), false, "非 Nebula 的 depth=0 根会话不是 root（T1=(a)）")
-    assertEquals(RootAgentIdentity.isRootAgent(None, 0), false, "agentDef=None fail-closed")
+    assertEquals(MainBotIdentity.isMainBot(nebula, 0), true, "Nebula+depth=0 必须是 root")
+    assertEquals(MainBotIdentity.isMainBot(nebula, 1), false, "Nebula+depth=1（节点会话）不是 root")
+    assertEquals(MainBotIdentity.isMainBot(executor, 0), false, "非 Nebula 的 depth=0 根会话不是 root（T1=(a)）")
+    assertEquals(MainBotIdentity.isMainBot(None, 0), false, "agentDef=None fail-closed")
     // ToolContext 派生 def 委托同一真值（运行期求值面；AskUserQuestionTool 已不再消费它）
     val ctxRoot = nebflow.core.tools.ToolContext(projectRoot = "", agentDef = nebula, depth = 0)
     val ctxNode = nebflow.core.tools.ToolContext(projectRoot = "", agentDef = nebula, depth = 1)
     val ctxNoDef = nebflow.core.tools.ToolContext(projectRoot = "", agentDef = None, depth = 0)
-    assert(ctxRoot.isRootAgent, "ToolContext.isRootAgent 未委托单点（root 侧）")
-    assert(!ctxNode.isRootAgent, "ToolContext.isRootAgent 未委托单点（depth 分量丢失）")
-    assert(!ctxNoDef.isRootAgent, "ToolContext.isRootAgent 未 fail-closed")
+    assert(ctxRoot.isMainBot, "ToolContext.isMainBot 未委托单点（root 侧）")
+    assert(!ctxNode.isMainBot, "ToolContext.isMainBot 未委托单点（depth 分量丢失）")
+    assert(!ctxNoDef.isMainBot, "ToolContext.isMainBot 未 fail-closed")
   }
 
   test("变异②钉子: NodeDef.agent=\"Nebula\" 的 depth=1 节点会话拿【基础】变体") {
-    val face = CoreProbe.face(defNamed("Nebula"), depth = 1, flowNodeSession = true)
+    val face = CoreProbe.face(defNamed("Nebula"), depth = 1)
     val td = askOf(face) // 成员资格按名判 ⇒ 该形态照样持卡
     assert(modeOf(td).isEmpty, "depth=1 的 Nebula 节点会话拿到了 root 变体 —— 谓词丢了 depth 分量（静默放行）")
     assertEquals(td, baseline)
@@ -224,7 +223,7 @@ class AskUserDualModeSchemaSpec extends FunSuite:
     val unknown = CoreProbe.face(defNamed("some-future-agent", tools = List(AskUserQuestionTool.Name)), depth = 0)
     assert(modeOf(askOf(unknown)).isEmpty)
     assertEquals(askOf(unknown), baseline)
-    assert(!RootAgentIdentity.isRootAgent(None, 0), "agentDef=None 时判据必须 fail-closed")
+    assert(!MainBotIdentity.isMainBot(None, 0), "agentDef=None 时判据必须 fail-closed")
   }
 
   test("成员资格零改动: 四例的工具面组成与基线一致（无插删元素；提问件按 c6329920e 分面）") {
@@ -264,34 +263,34 @@ class AskUserDualModeSchemaSpec extends FunSuite:
           if i < 0 then l else l.take(i)
         }
         .mkString("\n")
-    // `...name == RootAgentIdentity.Name...)` 紧跟 `&&` 再跟 `depth == 0`（同一表达式）——
-    // 这是判据本体；SandboxPolicy 的 `depth == 0 && agentName == RootAgentIdentity.Name`
+    // `...name == MainBotIdentity.Name...)` 紧跟 `&&` 再跟 `depth == 0`（同一表达式）——
+    // 这是判据本体；SandboxPolicy 的 `depth == 0 && agentName == MainBotIdentity.Name`
     // 是另一种语义（含 sandboxEnabled 分量，规格 §3.1 明确不合并），不命中。
-    val predicate = """(?s)name\s*==\s*RootAgentIdentity\.Name\s*\)?\s*&&\s*[^\n]{0,40}depth\s*==\s*0""".r
+    val predicate = """(?s)name\s*==\s*MainBotIdentity\.Name\s*\)?\s*&&\s*[^\n]{0,40}depth\s*==\s*0""".r
     val holders = files
       .filter(f => predicate.findFirstIn(stripComments(os.read(f))).isDefined)
       .map(_.last)
       .sorted
     assertEquals(
       holders,
-      List("RootAgentIdentity.scala"),
-      "谓词 `name == RootAgentIdentity.Name && depth == 0` 出现了第二份实现（一处实现、消费点委托）"
+      List("MainBotIdentity.scala"),
+      "谓词 `name == MainBotIdentity.Name && depth == 0` 出现了第二份实现（一处实现、消费点委托）"
     )
 
     val byName = files.map(f => f.last -> os.read(f)).toMap
     val delegating = List(
-      "AgentCore.scala" -> "isRootAgent(Some(agentDef), depth)", // 定义期：变体选择身份
-      "types.scala" -> "RootAgentIdentity.isRootAgent(agentDef, depth)", // 运行期求值面
-      "PopTool.scala" -> "RootAgentIdentity.isRootAgent(ctx.agentDef, ctx.depth)" // Pop 身份闸
+      "AgentCore.scala" -> "isMainBot(Some(agentDef), depth)", // 定义期：变体选择身份
+      "types.scala" -> "MainBotIdentity.isMainBot(agentDef, depth)", // 运行期求值面
+      "PopTool.scala" -> "MainBotIdentity.isMainBot(ctx.agentDef, ctx.depth)" // Pop 身份闸
     )
     for (file, needle) <- delegating do
       assert(
         byName.getOrElse(file, "").contains(needle),
         s"$file 未委托判据单点（缺 '$needle'）—— 第二个谓词实现或消费点掉线"
       )
-    // 🔴 本批：AskUserQuestionTool 不再是消费点（`ctx.isRootAgent` 已随分叉面退场）
+    // 🔴 本批：AskUserQuestionTool 不再是消费点（`ctx.isMainBot` 已随分叉面退场）
     assert(
-      !byName.getOrElse("AskUserQuestionTool.scala", "").contains("ctx.isRootAgent"),
+      !byName.getOrElse("AskUserQuestionTool.scala", "").contains("ctx.isMainBot"),
       "AskUserQuestionTool 仍在消费 root 判据（分叉面残留）"
     )
   }

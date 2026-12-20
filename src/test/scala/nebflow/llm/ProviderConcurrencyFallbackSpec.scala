@@ -1,5 +1,7 @@
 package nebflow.llm
 
+import nebflow.TestPermit
+
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
 import cats.effect.{IO, Ref}
@@ -139,7 +141,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
             name = "rule-spawn",
             description = "test",
             tools = Nil,
-            model = Some(AgentModelConfig(Some("a/m1"), Nil))
+            model = Some(AgentModelConfig(Some("a/m1")))
           ),
           resources = resources,
           sessionId = "rule-spawn",
@@ -323,7 +325,9 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           ),
           "supervised-window-parent"
         )
-        _ <- first ! AgentCommand.Stop("test-stop")
+        // 票必须绑定真实 sessionId：BgTaskRegistry.reclaimSession 以 sessionId 验票，
+        // KillGate strict 模式下缺省 suspect "test" 会抛 SuspectMismatch 导致 Stop 不生效。
+        _ <- first ! AgentCommand.Stop("test-stop", TestPermit.any(child))
         _ <- entered.get.timeout(10.seconds)
         held <- ledger.ruleSnapshot
         _ <- gate.complete(())
@@ -1744,14 +1748,14 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           "b" -> provider("m1"),
           "c" -> provider("m2")
         ),
-        fallback = Some(AgentModelConfig(Some("a/m1"), Nil))
+        fallback = Some(AgentModelConfig(Some("a/m1")))
       )
     )
 
-  private val agentChain: Option[AgentModelConfig] = Some(AgentModelConfig(Some("a/m1"), Nil))
+  private val agentChain: Option[AgentModelConfig] = Some(AgentModelConfig(Some("a/m1")))
 
   /** T1b 的 z-配置链源（cfg0/cfgNeg 里没有 provider a——链必须与配置同源，镜像真实 spawn 路径）。 */
-  private val zChain: Option[AgentModelConfig] = Some(AgentModelConfig(Some("z/m1"), Nil))
+  private val zChain: Option[AgentModelConfig] = Some(AgentModelConfig(Some("z/m1")))
 
   private def mkRegistry(c: NebflowServiceConfig): IO[ProviderRegistry] =
     Ref.of[IO, NebflowServiceConfig](c).map(ref => new ProviderRegistry(ref, NullBackend))
@@ -1911,7 +1915,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     val cfg0 = NebflowServiceConfig(
       llm = ServiceLlmConfig(
         providers = Map("z" -> withCap(provider("m1"), Some(0)), "b" -> provider("m1")),
-        fallback = Some(AgentModelConfig(Some("z/m1"), List("b/m1")))
+        fallback = Some(AgentModelConfig(Some("z/m1")))
       )
     )
     val cfgNeg = cfg0.copy(
@@ -1940,7 +1944,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
     val cfgFull = NebflowServiceConfig(
       llm = ServiceLlmConfig(
         providers = Map("a" -> withCap(provider("m1"), Some(2))),
-        fallback = Some(AgentModelConfig(Some("a/m1"), List("b/m1"))) // b 不在 providers ⇒ 解析为空
+        fallback = Some(AgentModelConfig(Some("a/m1"))) // b 不在 providers ⇒ 解析为空
       )
     )
     for
@@ -2021,7 +2025,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           )
           // 派发时刻分配（缝 1：与生产 spawnAgentActor 将来调用的同一纯函数机）
           pin <- counts.assign(capCfg, sid, chain)
-          expectedModel = pin.map(p => AgentModelConfig(preferred = Some(p.headRef), fallbacks = p.orderedRefs))
+          expectedModel = pin.map(p => AgentModelConfig(preferred = Some(p.headRef)))
           resourcesWithLlm = resources.copy(llm = new CaptureLlm(requests))
           // startup def 的 model 与快照不同（z/zzz 是不存在的 ref）⇒ pin 一旦被忽略或
           // 每 turn 重导出，捕获到的 agentModel 就不可能逐字等于快照
@@ -2030,7 +2034,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
             description = "provider-concurrency T2 fixture",
             tools = Nil,
             systemPrompt = "answer briefly",
-            model = Some(AgentModelConfig(Some("z/zzz"), Nil))
+            model = Some(AgentModelConfig(Some("z/zzz")))
           )
           behavior = AgentActor(
             agentDef = agentDef,
@@ -2297,12 +2301,12 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           "a" -> withCap(provider("m1"), Some(1)),
           "b" -> withCap(provider("m1"), Some(1))
         ),
-        fallback = Some(AgentModelConfig(Some("a/m1"), Nil))
+        fallback = Some(AgentModelConfig(Some("a/m1")))
       )
     )
     for
       reg <- mkRegistry(cfgFull)
-      chain <- orderedChainOf(reg, Some(AgentModelConfig(Some("a/m1"), Nil)))
+      chain <- orderedChainOf(reg, Some(AgentModelConfig(Some("a/m1"))))
       counts <- countsRef
       p1 <- counts.assign(cfgFull, "actor-1", chain)
       p2 <- counts.assign(cfgFull, "actor-2", chain)

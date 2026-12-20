@@ -4,6 +4,7 @@ package nebflow.shared
  * Single-source plain-text sanitizer for session list previews (`lastPreview`).
  * Mirrors `web/js/chat/previewPlainText.js` so backend pre-truncation never slices
  * Stand tokens, `<report>`/`<details>` blocks, or Markdown syntax in half.
+ * (2026-12-16 显示层兼容：旧历史消息的 `<report>` 块在预览时取块内正文。)
  */
 object PreviewPlainText:
 
@@ -82,6 +83,7 @@ object PreviewPlainText:
     val l = Option(lang).getOrElse("").trim.toLowerCase
     if l == "mermaid" || l == "svg" then " [图表] "
     else if l == "uicard" then " [卡片] "
+    else if l == "diff" || l == "patch" then " [差异] "
     else
       val firstLine = Option(body)
         .getOrElse("")
@@ -96,7 +98,8 @@ object PreviewPlainText:
     else
       var out = text
 
-      // 1. Prefer <report>...</report> body when present
+      // 1. Prefer <report>...</report> body when present（2026-12-16 显示层兼容：
+      //    旧历史消息的 report 块在显示/预览时取块内正文；无块时剥掉散标签记号）
       val reportBodies = ReportClosed.findAllMatchIn(out).map(_.group(1).trim).filter(_.nonEmpty).toList
       out =
         if reportBodies.nonEmpty then reportBodies.mkString(" ")

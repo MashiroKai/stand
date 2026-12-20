@@ -2,7 +2,7 @@
 import { activeView } from '../chatView.js';
 import { EVENTS } from '../events.js';
 import { t } from '../i18n.js';
-import { createIconsIn, renderMarkdownWithMath, pinChatToBottom, extractOutputInner } from '../utils.js';
+import { createIconsIn, renderMarkdownWithMath, pinChatToBottom } from '../utils.js';
 import { parseTaskReturnText, buildTaskRefLine } from '../reference.js';
 // Root agent DISPLAY name（单读点 rootName.js；A 侧 deviceMail 标签批本簇改动随簇迁入）。
 // Nebula 退役批（作者令 2026-11-01）追加：ROOT_AGENT_KEY 用于把「机制名段」在显示层
@@ -141,7 +141,7 @@ function nodeStatusLabel(eventType) {
 
 /** Delegate 结果头部口径（作者令 2026-10-28 17:3x 信息提纯批，2026-10-31 完工
  *  通知卡重设计批承继）：已知执行器（sender = `nebflow` / zcode / claude-code /
- *  codex / hermes，引擎 `ExecutorRegistry` 全集）⇒ 执行器段一律 `INTERNAL` /
+ *  codex / qoder-cn / hermes，引擎 `ExecutorRegistry` 全集）⇒ 执行器段一律 `INTERNAL` /
  *  各自 id 全大写（报障原文：「DELEGATE · NEBULA · NEBFLOW · COMPLETED」中
  *  NEBFLOW 段无信息量）；PROJECT 段不进头部；自定义 agent 委托（sender =
  *  agentDef.name，如 `Explorer`）与 sender 缺席（旧历史行）⇒ 逐字保留。
@@ -151,7 +151,7 @@ function nodeStatusLabel(eventType) {
  *  （判词从串尾段移入单色徽标，摘要独立成行）。 */
 /** 已知执行器 id 集合：sender 命中其一 ⇒ 执行器段重排为 INTERNAL / 各自 id；
  *  自定义 agent 委托与 sender 缺席行 ⇒ 逐字保留。 */
-const DELEGATE_EXECUTOR_IDS = new Set(['nebflow', 'zcode', 'claude-code', 'codex', 'hermes']);
+const DELEGATE_EXECUTOR_IDS = new Set(['stand', 'nebflow', 'zcode', 'claude-code', 'codex', 'qoder-cn', 'hermes']);
 
 /** 合并轮工作结果附页的 merge status 行标（[[DelegateWorkReport]] 面文案——
  *  合并轮 completed 终态的 payload 恒携该行（model/用户可见文案，§16 待过目）；
@@ -174,7 +174,8 @@ function delegateReceiptName(headerText, sender, eventType) {
   const segs = String(headerText || '').split(' · ');
   const kind = (segs[0] || 'DELEGATE').trim();
   if (exec && DELEGATE_EXECUTOR_IDS.has(exec.toLowerCase())) {
-    return [kind, exec.toLowerCase() === 'nebflow' ? 'INTERNAL' : exec.toUpperCase()].join(' · ');
+    const ex = exec.toLowerCase();
+    return [kind, (ex === 'stand' || ex === 'nebflow' || ex === 'builtin') ? 'INTERNAL' : exec.toUpperCase()].join(' · ');
   }
   const rest = eventType && segs.length >= 2 ? segs.slice(0, -1) : segs;
   return rest.join(' · ');
@@ -220,13 +221,6 @@ function delegateReceiptSummary(text, merged) {
  *    · 取第一条其余非空行，剥掉行首 `- ` / `1. ` 这类列表前缀；
  *    · 超过 SUMMARY_MAX 字符截断并加省略号（纯显示层省略，展开后是完整正文）。
  *  取不到（正文为空）⇒ ''（调用点不挂摘要行，气泡形态与改前逐字节相同）。
- *
- *  等级泄露修复批（2026-12-11，作者裁定③）· 摘要面同可见面：注入载荷若自带成对
- *  `<report>` 块（后台自选包裹 / 上游转发块正文），摘要此前取的是**源文本首行**——
- *  首行常常就是 `<report>` 那一行，于是折叠态标签裸现（实证：child-report 过程件
- *  `<report>x</report>` 的摘要 = 带标签原文）。现在摘要源 = 与展开面同一条可见面
- *  （调用点先过 `extractOutputInner`：有平衡块 ⇒ 块内正文；无块 ⇒ 源文本），本函数
- *  再跳过纯标签行——标记绝不进摘要。
  *  纯函数，绝不抛。 */
 const INJECT_SUMMARY_MAX = 160;
 function injectSummaryLine(text) {
@@ -235,7 +229,6 @@ function injectSummaryLine(text) {
     const line = raw.trim();
     if (!line) continue;
     if (line === '<system-reminder>' || line === '</system-reminder>') continue;
-    if (line === '<report>' || line === '</report>') continue;
     const body = line.replace(/^(?:[-*+]\s+|\d+[.)]\s+)/, '').trim();
     if (!body) continue;
     return body.length > INJECT_SUMMARY_MAX ? `${body.slice(0, INJECT_SUMMARY_MAX)}…` : body;
@@ -820,10 +813,7 @@ export function buildInjectedRow(text, source, timestamp, eventType, sender, sou
     // 展开后让位给正文（CSS 由 label 的 aria-expanded 驱动，防首行重复）。
     // 摘要恒为 label 的**紧邻兄弟**（选择器依赖），故挂位固定在本块末尾。
     if (collapsible) {
-      // 摘要面 = 展开面同一条可见面（等级泄露修复批 2026-12-11）：有平衡 report 块
-      // ⇒ 块内正文作摘要源（折叠态不露标签），无块 ⇒ 源文本照旧。
-      const inner = extractOutputInner(trimmed);
-      const summaryText = injectSummaryLine(inner !== null ? inner : trimmed);
+      const summaryText = injectSummaryLine(trimmed);
       if (summaryText) {
         const summaryEl = document.createElement('div');
         summaryEl.className = 'nf-inject-summary';

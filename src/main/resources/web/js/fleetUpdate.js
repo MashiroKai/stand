@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // fleetUpdate.js — 全设备统一更新的**阻塞式状态卡**（fleet 批 2026-11-01，作者令
 // 「一键把所有设备更新到同一版本，并全程有状态卡片引导」）。
 //
@@ -299,9 +300,9 @@ function renderCard() {
   const canRetry = summaryJob && !running &&
     Array.isArray(summaryJob.failed) && summaryJob.failed.some((f) => f && f.failure !== 'switch-rolled-back');
 
-  overlay.innerHTML = `<div id="${CARD_ID}" class="nf-glass" role="dialog" aria-modal="true">
+  setHtmlTree(overlay, `<div id="${CARD_ID}" class="nf-glass" role="dialog" aria-modal="true">
     <div class="fleet-head">
-      <button class="fleet-close ui-close-btn nf-glass" type="button" data-fleet-close="1" title="${escapeHtml(t('fleet.close'))}" aria-label="${escapeHtml(t('fleet.close'))}">${nfIconHtml('delete', 12)}</button>
+      <button class="fleet-close ds-close-btn ui-close-btn nf-glass" type="button" data-fleet-close="1" title="${escapeHtml(t('fleet.close'))}" aria-label="${escapeHtml(t('fleet.close'))}">${nfIconHtml('delete', 12)}</button>
       <span class="fleet-title">${escapeHtml(t('fleet.title'))}</span>
       <select id="fleet-channel-select" class="fleet-btn" aria-label="${escapeHtml(t('settings.updateChannel'))}" ${running ? 'disabled' : ''}>
         <option value="stable"${selectedChannel === 'stable' ? ' selected' : ''}>${escapeHtml(t('neblink.stable'))}</option>
@@ -328,7 +329,7 @@ function renderCard() {
       ${canRetry ? `<button class="fleet-btn primary" data-fleet-action="retry" ${pendingAction ? 'disabled' : ''}>${escapeHtml(t('fleet.retry'))}</button>` : ''}
       ${!running && !summaryJob ? `<button class="fleet-btn primary" data-fleet-action="start" ${pendingAction ? 'disabled' : ''}>${escapeHtml(t('fleet.startConfirm'))}</button>` : ''}
     </div>
-  </div>`;
+  </div>`);
   createIconsIn(overlay);
   syncOpen();
 }

@@ -42,7 +42,7 @@ import scala.util.control.NonFatal
  */
 object PluginSourceCatalog:
 
-  private val logger = NebflowLogger.forName("nebflow.plugin.sources")
+  private val logger = NebflowLogger.forName("stand.plugin.sources")
 
   /** 单条源声明（代码内建与用户配置同形）。 */
   final case class SourceDecl(

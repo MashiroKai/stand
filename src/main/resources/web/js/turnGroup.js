@@ -86,10 +86,6 @@ import { pinChatToBottom } from './utils.js';
 // (history rebuild, popup restores). One-way dependency: workline.js imports
 // i18n + utils only, so this adds no cycle (chat.js → workline.js ← here).
 import { settleWorklineAsHeader, removeWorkline, priorTurnBadgeSettled, buildBadgeLabel, isMidTurnRow } from './workline.js';
-// output 块语法批（作者令 2026-10-31）：turn-header 角标 = 「看思考过程与工具
-// 结果」的现成入口——output 气泡的展开/收起随同一 toggle 换面（展开 = 原文
-// 全量 + <output> 语法原样现形）。
-import { setOutputExpanded, setZeroBlockExpanded } from './outputTag.js';
 
 /* ---------- row classification ---------- */
 
@@ -152,27 +148,8 @@ function isTuckableRow(row) {
   return row.classList.contains('tool') || row.classList.contains('thinking-row') || row.classList.contains('bgwait-group');
 }
 
-/** output 块语法批（作者令 2026-10-31）：the row carries an output-faced ai
- *  bubble — stamped `data-nf-output` by outputTag.applyOutputFace, or
- *  `data-nf-defer-output` by the deferred history build (the summary pass runs
- *  synchronously BEFORE the rAF upgrade batch renders the face; the marker is
- *  set at row-build time). Such a turn gets a header even with zero tuckable
- *  rows: the badge is the ONLY expand entry to the raw full text. */
-function rowHasOutputFace(row) {
-  return !!(row.querySelector && row.querySelector('.bubble[data-nf-output], .bubble[data-nf-defer-output], .bubble[data-nf-zero-output]'));
-}
-
-/** Swap every output-faced bubble in `rows` to the expanded (raw full text,
- *  tags verbatim) or collapsed (output-only) face. No-op on plain bubbles. */
-function swapOutputFaces(rows, expanded) {
-  for (const row of rows) {
-    const b = row.querySelector('.bubble[data-nf-output]');
-    if (b) setOutputExpanded(b, expanded);
-    // 零块 root 戳（零块可见性批 2026-11-21）：同一角标同一开关，换成原文/全文。
-    const z = row.querySelector('.bubble[data-nf-zero-output]');
-    if (z) setZeroBlockExpanded(z, expanded);
-  }
-}
+// retire-report-block PR B（design §5）：output/zero 面、dual face、零块角标一律退役；
+// turn 角标只剩「过程行折叠」一件事（tool / thinking / bgwait 行）。
 
 /* ---------- stats (数字口径从 turn 子列表统计) ---------- */
 
@@ -382,6 +359,7 @@ function scopeFromHeader(header) {
  *  State rides on the header's dataset; the header text is never rewritten. */
 function bindHeaderToggle(header) {
   if (header.closest('#chat')) {
+    // 主窗 turn-header 保持展示档（无 chevron、不揭 nf-tucked 过程行、无 toggle）。
     header.querySelector('.nf-chevron')?.remove();
     header.removeAttribute('role');
     header.removeAttribute('tabindex');
@@ -400,12 +378,10 @@ function bindHeaderToggle(header) {
       header.dataset.turnState = 'done-expanded';
       header.setAttribute('aria-expanded', 'true');
       untuckRows(tuckable);
-      swapOutputFaces(scope, true);
     } else {
       header.dataset.turnState = 'done';
       header.setAttribute('aria-expanded', 'false');
       tuckRows(tuckable);
-      swapOutputFaces(scope, false);
     }
     syncInjectionStack(header);
   };
@@ -552,10 +528,8 @@ export function collapseTurn(view, meta = {}) {
     return null; // group stays open — no header, no markClosed; rows stay tucked (2026-10-08 令)
   }
   const tuckable = rows.filter(isTuckableRow);
-  // output 块语法批：零过程行但有 output 气泡的轮同样立 header——角标是
-  // 框外原文的唯一展开入口（E5 的「无可收拢则平铺」对 output 轮让位）。
   let header = null;
-  if (tuckable.length > 0 || rows.some(rowHasOutputFace)) {
+  if (tuckable.length > 0) {
     const stats = computeTurnStats(rows);
     const segments = headerSegments(meta, stats);
     // 采用既有摘要行（过程泄漏修复批 2026-11-04）：回放腿给未终态尾段建过一枚
@@ -612,8 +586,6 @@ export function failTurn(view) {
   for (const el of scope) {
     if (el.classList && el.classList.contains('nf-tucked')) el.classList.remove('nf-tucked');
   }
-  // output 面同揭：失败轮平铺排障 ⇒ output 气泡回原文全量（标签现形）。
-  swapOutputFaces(scope.filter(el => el.classList && el.classList.contains('row')), true);
   removeWorkline(view);
   markClosed(chat); // #403: terminal reached — later arrivals are a new turn
   return null;
@@ -633,11 +605,10 @@ export function expandGroupContaining(el) {
   if (!header || header.dataset.turnState !== 'done') return false;
   const scope = scopeFromHeader(header);
   const tuckable = scope.filter(isTuckableRow);
-  if (!tuckable.some(r => r.classList.contains('nf-tucked')) && !scope.some(rowHasOutputFace)) return false;
+  if (!tuckable.some(r => r.classList.contains('nf-tucked'))) return false;
   header.dataset.turnState = 'done-expanded';
   header.setAttribute('aria-expanded', 'true');
   untuckRows(tuckable);
-  swapOutputFaces(scope, true);
   syncInjectionStack(header);
   return true;
 }
@@ -828,7 +799,9 @@ function markInferredMidTurnRows(chat) {
 
 export function buildTurnSummariesForHistory(chat, opts = {}) {
   if (chat.dataset.nfBareProcessRows === '1' || chat.id === 'chat' || opts.bareProcess || opts.mainChat) {
-    if (chat.id === 'chat' || opts.mainChat) tuckRows(Array.from(chat.children).filter(isTuckableRow));
+    if (chat.id === 'chat' || opts.mainChat) {
+      tuckRows(Array.from(chat.children).filter(isTuckableRow));
+    }
     markClosed(chat);
     return;
   }
@@ -872,8 +845,7 @@ export function buildTurnSummariesForHistory(chat, opts = {}) {
 
 function summarizeSegment(chat, seg) {
   const tuckable = seg.filter(isTuckableRow);
-  // output 块语法批：output 轮零过程行也立 header（角标 = 原文唯一展开入口）。
-  if (tuckable.length === 0 && !seg.some(rowHasOutputFace)) return []; // E5: nothing to tuck — no header
+  if (tuckable.length === 0) return []; // E5: nothing to tuck — no header
   // E4 P0 done criterion — replay-terminal 批（2026-10-28，案一「A 根治」）改为
   // 数据驱动优先：「段内存在 writer 盖戳的 terminal 行」（后端 done/agentDone
   // 落盘 UiMessage.Ai.terminal=true；卫生批补工具行等价面——段内零 ai 行的退化

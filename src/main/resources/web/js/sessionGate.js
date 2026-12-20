@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // sessionGate.js — 同源鉴权拒绝（401/403）的统一可见面 + 自愈腿。
 //
 // 为什么必须有（#520 取证批 2026-10-18：作者 22:38 实报「图片我还是点不动」，
@@ -49,6 +50,14 @@ let reloadImpl = () => window.location.reload();
 let reseatImpl = async (_source) => {
   try {
     const ws = await import('./ws.js');
+    // #5156：分态判据——'transient'（portal 504/5xx、主机离线、链路不稳、限流）
+    // 不是会话死亡，不得触发 C4 跳官网；'auth_failed'（boolean false）才走既有出口。
+    if (typeof ws.attemptSilentReseatOutcome === 'function') {
+      const outcome = await ws.attemptSilentReseatOutcome();
+      if (outcome === 'navigating') return true;
+      if (outcome === 'transient' || outcome === 'offline') return 'transient';
+      return false;
+    }
     if (typeof ws.attemptSilentReseat === 'function') return await ws.attemptSilentReseat();
   } catch (e) { /* ws.js 不可用（异常环境）：按「重座不可用」落既有可见面 */ }
   return false;
@@ -163,6 +172,13 @@ export function noteAuthRejected(source) {
   ]).then(async (verdict) => {
     reseatVerdict = null;
     if (verdict === true) return true; // 导航接管：横幅/reload 都不让路
+    if (verdict === 'transient') {
+      // #5156：重座探链遇瞬态失败（portal 504/5xx / host 离线）⇒ 不跳官网、不整页
+      // reload（link-server 此刻可能正以 504 JSON 错页应答文档导航）；只落可见横幅，
+      // 由既有重连/下一次鉴权事件继续自愈。
+      showBanner(source, 'transient');
+      return false;
+    }
     // C4（登录架构批 2026-12-02）：重座失败 = 本机会话真死了 —— 作者口径
     // 「检测到未登录一律跳官网个人主页（未登录即 bug）」。动态 import
     // officialSite.exitToOfficialProfile（依赖纪律：本模块零静态 import，运行期
@@ -189,12 +205,13 @@ let reseatVerdict = null;
  *  整条红底实色块退役 → 深霜玻璃 chip（staleTabHint 同族材质，
  *  主题无关恒可读）+ 行首一枚 --status-error-icon 红图标（错误色的唯一载体）
  *  + 中性白字。形态 = 一行说明（「正在重新进入」已是自愈动作，无需按钮）。 */
-function showBanner(source) {
+function showBanner(source, kind) {
   if (document.querySelector('[data-session-gate]')) return;
   const bar = document.createElement('div');
   bar.id = 'stand-session-gate';
   bar.dataset.sessionGate = '1';
   bar.dataset.source = String(source || '');
+  if (kind) bar.dataset.kind = String(kind);
   bar.setAttribute('role', 'alert');
   bar.style.cssText =
     'position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:2147483647;' +
@@ -210,13 +227,14 @@ function showBanner(source) {
   glyph.setAttribute('aria-hidden', 'true');
   glyph.style.cssText =
     'display:inline-flex;flex-shrink:0;color:var(--status-error-icon,#f26b6b);';
-  glyph.innerHTML =
-    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"' +
+  setHtmlTree(glyph, '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"' +
     ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
     '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/>' +
-    '<line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
+    '<line x1="12" y1="16" x2="12.01" y2="16"/></svg>');
   const text = document.createElement('span');
-  text.textContent = '登录状态已过期，正在重新进入控制台… / Session expired — re-entering the console…';
+  text.textContent = kind === 'transient'
+    ? '控制台暂时无响应，正在重试… / Console temporarily unreachable — retrying…'
+    : '登录状态已过期，正在重新进入控制台… / Session expired — re-entering the console…';
   bar.append(glyph, text);
   (document.body || document.documentElement).appendChild(bar);
 }

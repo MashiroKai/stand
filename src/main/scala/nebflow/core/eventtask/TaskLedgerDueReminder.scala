@@ -7,11 +7,14 @@ import io.circe.syntax.*
 import io.circe.{Decoder, Encoder, Json, JsonObject}
 import nebflow.core.project.TaskLedgerStore.Status
 import nebflow.core.project.{TaskEntry, TaskLedgerStore}
+import nebflow.shared.NebflowLogger
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, StandardCopyOption}
 import java.time.Instant
 import java.util.UUID
+
+import scala.collection.mutable
 
 /**
  * 阶段三：任务账本到期/超期提醒监视器（接入既有 `ScheduledTaskService` 注入管线，不另起第二套定时体系）。
@@ -23,46 +26,135 @@ import java.util.UUID
  *   `staleAfter`，历史淤积条目也能进核验面；
  * - 重要度（`importance`）高者置顶，单轮最多注入 `maxItems` 条，避免历史 open 任务刷屏；
  * - **消警不绑 `<report>`**：主代理更新账本（`lastEvidenceAt` / `phase` / `nextCheckAt` / `staleAfter` /
- *   关闭或完成）即自动消警；仅需作者拍板或知情时才在 `<report>` 中汇报。
+ *   关闭或完成）即自动消警；仅需作者拍板或知情时才在回复中汇报（retire-report-block PR B：`<report>` 块已退役）。
  */
 final class TaskLedgerDueReminder(
   stateFile: os.Path,
   loadTasks: () => List[TaskEntry],
   maxItems: Int = TaskLedgerDueReminder.DefaultMaxItems,
   backoffMs: Long = TaskLedgerDueReminder.DefaultBackoffMs,
-  globalCooldownMs: Long = TaskLedgerDueReminder.DefaultGlobalCooldownMs
+  globalCooldownMs: Long = TaskLedgerDueReminder.DefaultGlobalCooldownMs,
+  retryThrottleMs: Long = TaskLedgerDueReminder.DefaultRetryThrottleMs
 ):
   import TaskLedgerDueReminder.*
 
   private val lock = new Object
+  private val logger = NebflowLogger.forName("stand.task-ledger-due-reminder")
+  private var cachedState: Option[ReminderState] = None
+  private var dirty: Boolean = false
 
-  def tick(nowMs: Long = System.currentTimeMillis()): IO[Option[DueDispatch]] =
+  private def loadStateLocked(): ReminderState =
+    cachedState.getOrElse {
+      val loaded = readState(stateFile)
+      cachedState = Some(loaded)
+      loaded
+    }
+
+  private def persistLocked(state: ReminderState): Unit =
+    try
+      writeState(stateFile, state)
+      dirty = false
+    catch
+      case e: Throwable =>
+        // 投递成功但落盘失败：内存态保持已提交（下一 tick 仍按已提醒处理，不重复投递），
+        // 并在后续 tick 重试落盘；进程重启后最多可能重发一次（见提交说明）。
+        dirty = true
+        logger.warnSync(
+          s"TaskLedgerDueReminder state write failed: " +
+            s"${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)} — kept in memory, will retry"
+        )
+
+  private def flushDirtyLocked(state: ReminderState): Unit =
+    if dirty then persistLocked(state)
+
+  /**
+   * Evaluate due tasks once and return one [[DueGroup]] per group key
+   * (`groupOf` resolves each entry to its target route). Backoff / global cooldown
+   * state stays keyed by task id globally; per-group summary counts / top alerts are
+   * recomputed for the group.
+   *
+   * 本方法**不**写入「已提醒」记录：调用方只有在投递成功后才调用
+   * [[commitDelivered]]；投递失败/无会话时调用 [[recordDeferred]]。仅清理已消警
+   * 记录、同步快照这类不构成提醒记账的状态变更会在此持久化。
+   */
+  def tickGrouped[K](
+    nowMs: Long,
+    groupOf: TaskEntry => K,
+    attemptKeyOf: K => String
+  ): IO[List[DueGroup[K]]] =
     IO.blocking {
       lock.synchronized {
         val tasks = scala.util.Try(loadTasks()).getOrElse(Nil)
-        val prevState = readState(stateFile)
-        val (summary, nextState) = evaluateSummary(tasks, prevState, nowMs, maxItems, backoffMs, globalCooldownMs)
-        if nextState != prevState then writeState(stateFile, nextState)
-        if summary.isEmpty then None
+        val prevState = loadStateLocked()
+        flushDirtyLocked(prevState)
+        val forceIf: TaskEntry => Boolean =
+          t => prevState.retryAttempts.contains(attemptKeyOf(groupOf(t)))
+        val (alerts, baseState, _) =
+          evaluateAlertsDetailed(tasks, prevState, nowMs, backoffMs, globalCooldownMs, forceIf)
+        if baseState != prevState then
+          cachedState = Some(baseState)
+          persistLocked(baseState)
+        if alerts.isEmpty then Nil
         else
-          val payload = formatSummaryPayload(summary)
-          val meta = JsonObject(
-            "kind" -> "task-ledger-due".asJson,
-            "count" -> summary.totalCount.asJson,
-            "shownCount" -> summary.topAlerts.size.asJson,
-            "coalesced" -> true.asJson,
-            "taskIds" -> summary.topAlerts.map(_.task.id).asJson,
-            "triggeredAt" -> nowMs.asJson
-          ).asJson
-          Some(
-            DueDispatch(
-              alerts = summary.topAlerts,
-              payload = payload,
-              scheduleMeta = meta,
-              correlationId = firingKey(summary.topAlerts, nowMs),
-              totalCount = summary.totalCount
+          val grouped = mutable.LinkedHashMap.empty[K, mutable.ListBuffer[DueAlert]]
+          alerts.foreach { alert =>
+            grouped.getOrElseUpdate(groupOf(alert.task), mutable.ListBuffer.empty) += alert
+          }
+          grouped.toList.map { case (key, groupAlerts) =>
+            val allAlerts = groupAlerts.toList
+            val summary = summarizeGroup(allAlerts, maxItems)
+            DueGroup(key, buildDispatch(summary, nowMs), allAlerts)
+          }
+      }
+    }
+
+  /** 该路由是否已过无会话/投递失败的节流窗口（可再次尝试）。 */
+  def shouldAttempt(attemptKey: String, nowMs: Long): IO[Boolean] =
+    IO.blocking {
+      lock.synchronized {
+        val state = loadStateLocked()
+        state.retryAttempts.get(attemptKey).forall(last => nowMs - last >= retryThrottleMs)
+      }
+    }
+
+  /** 记录一次未成功的投递尝试（无会话或注入失败）：只记尝试时间，不写「已提醒」记录。 */
+  def recordDeferred(attemptKey: String, nowMs: Long): IO[Unit] =
+    IO.blocking {
+      lock.synchronized {
+        val state = loadStateLocked()
+        val next = state.copy(retryAttempts = state.retryAttempts.updated(attemptKey, nowMs))
+        cachedState = Some(next)
+        persistLocked(next)
+      }
+    }
+
+  /** 投递确实注入属主会话后才提交「已提醒」记录（覆盖该组全部命中任务，含未展示的合并项）。 */
+  def commitDelivered(attemptKey: String, alerts: List[DueAlert], nowMs: Long): IO[Unit] =
+    IO.blocking {
+      lock.synchronized {
+        val state = loadStateLocked()
+        val finalRecords = alerts.foldLeft(state.records) { (acc, alert) =>
+          val t = alert.task
+          acc.updated(
+            t.id,
+            AlertRecord(
+              taskId = t.id,
+              tier = alert.tier.code,
+              remindedAt = nowMs,
+              lastEvidenceAtSnapshot = t.lastEvidenceAt,
+              nextCheckAtSnapshot = t.nextCheckAt,
+              phaseSnapshot = t.phase,
+              staleAfterSnapshot = t.staleAfter
             )
           )
+        }
+        val next = state.copy(
+          records = finalRecords,
+          lastDispatchedAt = Some(nowMs),
+          retryAttempts = state.retryAttempts - attemptKey
+        )
+        cachedState = Some(next)
+        persistLocked(next)
       }
     }
 
@@ -73,6 +165,14 @@ object TaskLedgerDueReminder:
   val DefaultMaxItems: Int = 10
   val DefaultBackoffMs: Long = 24L * 3_600_000L
   val DefaultGlobalCooldownMs: Long = 30L * 60_000L
+
+  /**
+   * 无会话 / 投递失败后的重试节流窗口（5 分钟）。
+   * 10 秒轮询下，缺失会话的属主 Bot 每 tick 告警会刷出 6 条/分钟日志；
+   * 5 分钟把同一路由的告警压到 ≤12 条/小时，同时属主会话一出现（tick 内会话检测
+   * 不受节流限制）就能在下一个 10 秒 tick 立刻投递，不会等满窗口。
+   */
+  val DefaultRetryThrottleMs: Long = 5L * 60_000L
   private val DayMs: Long = 86_400_000L
 
   /** 四刀·③（2026-12-10 作者令）：open 任务推进证据的超龄窗口（30 天，缺证据同判）。 */
@@ -102,13 +202,24 @@ object TaskLedgerDueReminder:
 
   final case class ReminderState(
     records: Map[String, AlertRecord] = Map.empty,
-    lastDispatchedAt: Option[Long] = None
+    lastDispatchedAt: Option[Long] = None,
+    /** 按路由键记录最近一次未成功投递（无会话/注入失败）的时间，仅用于重试节流。 */
+    retryAttempts: Map[String, Long] = Map.empty
   )
 
   given Encoder[AlertRecord] = deriveEncoder
   given Decoder[AlertRecord] = deriveDecoder
   given Encoder[ReminderState] = deriveEncoder
-  given Decoder[ReminderState] = deriveDecoder
+
+  // 手写解码以兼容新增 retryAttempts 之前的旧状态文件（缺字段 ⇒ 空表）。
+  given Decoder[ReminderState] = Decoder.instance { c =>
+    val records =
+      c.downField("records").focus.flatMap(_.as[Map[String, AlertRecord]].toOption).getOrElse(Map.empty)
+    val lastDispatchedAt = c.downField("lastDispatchedAt").focus.flatMap(_.as[Long].toOption)
+    val retryAttempts =
+      c.downField("retryAttempts").focus.flatMap(_.as[Map[String, Long]].toOption).getOrElse(Map.empty)
+    Right(ReminderState(records, lastDispatchedAt, retryAttempts))
+  }
 
   final case class DueAlert(task: TaskEntry, tier: DueTier)
 
@@ -129,6 +240,13 @@ object TaskLedgerDueReminder:
     scheduleMeta: Json,
     correlationId: String,
     totalCount: Int = 0
+  )
+
+  /** 一轮评估产出的分组派发计划（`alerts` 含被合并但未展示的全部命中任务，供成功投递后记账）。 */
+  final case class DueGroup[K](
+    key: K,
+    dispatch: DueDispatch,
+    alerts: List[DueAlert]
   )
 
   def default(dataRoot: os.Path): TaskLedgerDueReminder =
@@ -192,23 +310,33 @@ object TaskLedgerDueReminder:
     val (summary, nextState) = evaluateSummary(tasks, state, nowMs, maxItems, backoffMs, globalCooldownMs)
     (summary.topAlerts, nextState)
 
-  /**
-   * 纯评估函数（合并摘要版）：
-   * - 非 open 任务或不再命中任何触发条件的任务自动从状态表清除（消警）；
-   * - 已通过更新 `lastEvidenceAt` / `phase` / `nextCheckAt` / `staleAfter` 核验的任务在退避窗内不再重复打扰，
-   *   除非新设定的 `nextCheckAt` 到期；
-   * - 未核验任务在同档位内受 `backoffMs` 退避，仅当档位升级（如 T-7d → T-3d → T-0 → overdue）或退避期满才再次触发；
-   * - 单次周期内所有命中任务合并为 1 条 `DueSummary`（展示前 `maxItems` 条），并将全部命中任务记入退避状态表，
-   *   同时受 `globalCooldownMs` 全局冷却窗口约束，杜绝分批连发与高频唤醒。
-   */
-  def evaluateSummary(
+  /** 评估本轮所有到期告警并推进按任务 id 记录的退避/全局冷却状态。 */
+  private def evaluateAlerts(
     tasks: List[TaskEntry],
     state: ReminderState,
     nowMs: Long,
-    maxItems: Int = DefaultMaxItems,
-    backoffMs: Long = DefaultBackoffMs,
-    globalCooldownMs: Long = DefaultGlobalCooldownMs
-  ): (DueSummary, ReminderState) =
+    backoffMs: Long,
+    globalCooldownMs: Long
+  ): (List[DueAlert], ReminderState) =
+    val (alerts, _, committed) =
+      evaluateAlertsDetailed(tasks, state, nowMs, backoffMs, globalCooldownMs, _ => false)
+    (alerts, committed)
+
+  /**
+   * 评估的详细形态：返回 (本轮告警, 基础态, 已记账态)。
+   * - 基础态 = 清理已消警记录 + 同步快照，不含本轮新告警的「已提醒」记录；
+   * - 已记账态 = 基础态 + 本轮全部告警的「已提醒」记录（纯评估/兼容入口沿用）；
+   * - `forceIf` 让此前投递未成功（无会话/注入失败）的待重试任务绕过全局冷却，
+   *   避免别的 Bot 组成功投递后把这些未送达的提醒压在 30 分钟冷却里。
+   */
+  private def evaluateAlertsDetailed(
+    tasks: List[TaskEntry],
+    state: ReminderState,
+    nowMs: Long,
+    backoffMs: Long,
+    globalCooldownMs: Long,
+    forceIf: TaskEntry => Boolean
+  ): (List[DueAlert], ReminderState, ReminderState) =
     val byId = tasks.map(t => t.id -> t).toMap
     // 1. 清理已关闭/完成/不存在/不再触发的任务记录（自动消警）
     val prunedRecords = state.records.filter { case (id, _) =>
@@ -223,7 +351,7 @@ object TaskLedgerDueReminder:
       detectTier(t, nowMs).foreach { tier =>
         updatedRecords.get(t.id) match
           case None =>
-            if !inGlobalCooldown then candidates += DueAlert(t, tier)
+            if !inGlobalCooldown || forceIf(t) then candidates += DueAlert(t, tier)
           case Some(rec) =>
             val updatedMs = parseInstantMs(t.updatedAt)
             val evidenceUpdated = t.lastEvidenceAt.exists(_ > rec.remindedAt)
@@ -265,12 +393,9 @@ object TaskLedgerDueReminder:
         (-imp, -a.tier.priority, due, a.task.id)
       }
 
-    if inGlobalCooldown || allSorted.isEmpty then
-      (DueSummary.empty, ReminderState(updatedRecords, state.lastDispatchedAt))
+    val baseState = ReminderState(updatedRecords, state.lastDispatchedAt, state.retryAttempts)
+    if allSorted.isEmpty then (Nil, baseState, baseState)
     else
-      val topAlerts = allSorted.take(maxItems.max(1))
-      val tierCounts = allSorted.groupBy(_.tier).view.mapValues(_.size).toMap
-      val importanceCounts = allSorted.groupBy(a => a.task.importance.getOrElse(3)).view.mapValues(_.size).toMap
       val finalRecords = allSorted.foldLeft(updatedRecords) { (acc, alert) =>
         val t = alert.task
         acc.updated(
@@ -286,13 +411,57 @@ object TaskLedgerDueReminder:
           )
         )
       }
-      val summary = DueSummary(
-        topAlerts = topAlerts,
-        totalCount = allSorted.size,
-        tierCounts = tierCounts,
-        importanceCounts = importanceCounts
-      )
-      (summary, ReminderState(finalRecords, Some(nowMs)))
+      (allSorted, baseState, ReminderState(finalRecords, Some(nowMs), state.retryAttempts))
+
+  /**
+   * 纯评估函数（合并摘要版）：
+   * - 非 open 任务或不再命中任何触发条件的任务自动从状态表清除（消警）；
+   * - 已通过更新 `lastEvidenceAt` / `phase` / `nextCheckAt` / `staleAfter` 核验的任务在退避窗内不再重复打扰，
+   *   除非新设定的 `nextCheckAt` 到期；
+   * - 未核验任务在同档位内受 `backoffMs` 退避，仅当档位升级（如 T-7d → T-3d → T-0 → overdue）或退避期满才再次触发；
+   * - 单次周期内所有命中任务合并为 1 条 `DueSummary`（展示前 `maxItems` 条），并将全部命中任务记入退避状态表，
+   *   同时受 `globalCooldownMs` 全局冷却窗口约束，杜绝分批连发与高频唤醒。
+   */
+  def evaluateSummary(
+    tasks: List[TaskEntry],
+    state: ReminderState,
+    nowMs: Long,
+    maxItems: Int = DefaultMaxItems,
+    backoffMs: Long = DefaultBackoffMs,
+    globalCooldownMs: Long = DefaultGlobalCooldownMs
+  ): (DueSummary, ReminderState) =
+    val (allSorted, nextState) = evaluateAlerts(tasks, state, nowMs, backoffMs, globalCooldownMs)
+    if allSorted.isEmpty then (DueSummary.empty, nextState)
+    else (summarizeGroup(allSorted, maxItems), nextState)
+
+  private def summarizeGroup(alerts: List[DueAlert], maxItems: Int): DueSummary =
+    val topAlerts = alerts.take(maxItems.max(1))
+    val tierCounts = alerts.groupBy(_.tier).view.mapValues(_.size).toMap
+    val importanceCounts = alerts.groupBy(a => a.task.importance.getOrElse(3)).view.mapValues(_.size).toMap
+    DueSummary(
+      topAlerts = topAlerts,
+      totalCount = alerts.size,
+      tierCounts = tierCounts,
+      importanceCounts = importanceCounts
+    )
+
+  private def buildDispatch(summary: DueSummary, nowMs: Long): DueDispatch =
+    val payload = formatSummaryPayload(summary)
+    val meta = JsonObject(
+      "kind" -> "task-ledger-due".asJson,
+      "count" -> summary.totalCount.asJson,
+      "shownCount" -> summary.topAlerts.size.asJson,
+      "coalesced" -> true.asJson,
+      "taskIds" -> summary.topAlerts.map(_.task.id).asJson,
+      "triggeredAt" -> nowMs.asJson
+    ).asJson
+    DueDispatch(
+      alerts = summary.topAlerts,
+      payload = payload,
+      scheduleMeta = meta,
+      correlationId = firingKey(summary.topAlerts, nowMs),
+      totalCount = summary.totalCount
+    )
 
   private def formatAlertLine(a: DueAlert): String =
     val t = a.task
@@ -315,7 +484,7 @@ object TaskLedgerDueReminder:
       .mkString(", ")
     val lines = summary.topAlerts.map(formatAlertLine)
     val header =
-      s"[Task Ledger Due Verification] 共 ${summary.totalCount} 条任务到达核验窗口（已合并为 1 条摘要，展示最需关注的前 ${summary.topAlerts.size} 条）；核验后更新 Task 账本（phase / blocker / nextAction / lastEvidenceAt / nextCheckAt / completed / closed）即自动消警，仅需作者拍板或知情时才写 <report>："
+      s"[Task Ledger Due Verification] 共 ${summary.totalCount} 条任务到达核验窗口（已合并为 1 条摘要，展示最需关注的前 ${summary.topAlerts.size} 条）；核验后更新 Task 账本（phase / blocker / nextAction / lastEvidenceAt / nextCheckAt / completed / closed）即自动消警，仅需作者拍板或知情时才在回复里说明："
     val breakdown = List(
       s"按类别汇总：$tierLine",
       s"按重要度汇总：$impLine"
@@ -331,7 +500,7 @@ object TaskLedgerDueReminder:
   def formatPayload(alerts: List[DueAlert]): String =
     val lines = alerts.map(formatAlertLine)
     (List(
-      "[Task Ledger Due Verification] 以下任务到达核验窗口；核验后更新 Task 账本（phase / blocker / nextAction / lastEvidenceAt / nextCheckAt / completed / closed）即自动消警，仅需作者拍板或知情时才写 <report>："
+      "[Task Ledger Due Verification] 以下任务到达核验窗口；核验后更新 Task 账本（phase / blocker / nextAction / lastEvidenceAt / nextCheckAt / completed / closed）即自动消警，仅需作者拍板或知情时才在回复里说明："
     ) ++ lines).mkString("\n")
 
   def firingKey(alerts: List[DueAlert], nowMs: Long): String =
@@ -340,13 +509,12 @@ object TaskLedgerDueReminder:
     s"task-ledger-due-$hash@$nowMs"
 
   private def readState(file: os.Path): ReminderState =
-    if !os.isFile(file) then ReminderState()
-    else
-      scala.util
-        .Try(os.read(file))
-        .toOption
-        .flatMap(raw => decode[ReminderState](raw).toOption)
-        .getOrElse(ReminderState())
+    scala.util
+      .Try {
+        if !os.isFile(file) then ReminderState()
+        else decode[ReminderState](os.read(file)).toOption.getOrElse(ReminderState())
+      }
+      .getOrElse(ReminderState())
 
   private def writeState(file: os.Path, state: ReminderState): Unit =
     val parent = file / os.up

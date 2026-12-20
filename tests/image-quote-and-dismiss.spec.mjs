@@ -11,6 +11,17 @@ const WEB = path.resolve(ROOT, 'src/main/resources/web');
 const EVIDENCE_DIR = process.env.IMAGE_QUOTE_EVIDENCE_DIR
   || path.resolve(ROOT, '../../tmp/task-image-quote-fix-20261211/evidence');
 
+/* ── 引用载体 / 清除键（附件-only 引用批 2026-12-13，作者令逐字「只需要保留下面的
+ * 图标，去掉上面那行文字即可」）──────────────────────────────────────────────
+ * 纯图片/纯文件引用不再渲染上方文字胶囊：唯一可见载体 = 第二行图标块，其 ✕ 即整条
+ * 清除键（模块内已把「末件移除 ⇒ 整条退场」做实）。带正文的消息引用仍是胶囊 + 组。
+ * 因此本文件的定位一律取「载体（胶囊 或 图标块）」与「该载体的清除键」，两种形态
+ * 同一判据 —— 场景本身换成任一种都不假红。 */
+const MAIN_QUOTE_CARRIER = '#attachment-preview .att-ref, #attachment-preview .att-quote-atts > *';
+const MAIN_QUOTE_X = '#attachment-preview .att-ref .fm-quote-remove, #attachment-preview .att-quote-atts .att-remove';
+const FM_QUOTE_CARRIER = '.fm-quote-strip .att-ref, .fm-quote-strip .att-quote-atts > *';
+const FM_QUOTE_X = '.fm-quote-strip .att-ref .fm-quote-remove, .fm-quote-strip .att-quote-atts .att-remove';
+
 function makePng(w = 120, h = 90) {
   const crc32 = (buf) => {
     let c = 0xffffffff;
@@ -276,12 +287,12 @@ test.describe('图片引用与关闭(×)全链路 E2E', () => {
       await page.locator('.nf-lightbox.on .nf-lightbox-quote').click();
       await page.waitForTimeout(250);
       await expect(page.locator('.nf-lightbox.on')).toHaveCount(0);
-      await expect(page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"]')).toHaveCount(1);
+      await expect(page.locator(MAIN_QUOTE_CARRIER)).toHaveCount(1);
       await page.screenshot({ path: path.join(EVIDENCE_DIR, 'desktop-main-quoted-chip.png') });
 
-      await page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove').click();
+      await page.locator(MAIN_QUOTE_X).first().click();
       await page.waitForTimeout(200);
-      await expect(page.locator('#attachment-preview .att-ref')).toHaveCount(0);
+      await expect(page.locator(MAIN_QUOTE_CARRIER)).toHaveCount(0);
       const pendingAfterClear1 = await page.evaluate(async () => {
         const state = (await import('/js/state.js')).default;
         const view = state.getActiveView();
@@ -294,10 +305,10 @@ test.describe('图片引用与关闭(×)全链路 E2E', () => {
       await page.waitForSelector('.nf-lightbox.on .nf-lightbox-quote', { state: 'visible', timeout: 8000 });
       await page.locator('.nf-lightbox.on .nf-lightbox-quote').click();
       await page.waitForTimeout(250);
-      await expect(page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"]')).toHaveCount(1);
-      await page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove').click();
+      await expect(page.locator(MAIN_QUOTE_CARRIER)).toHaveCount(1);
+      await page.locator(MAIN_QUOTE_X).first().click();
       await page.waitForTimeout(200);
-      await expect(page.locator('#attachment-preview .att-ref')).toHaveCount(0);
+      await expect(page.locator(MAIN_QUOTE_CARRIER)).toHaveCount(0);
 
       // 1c. 叠卡切换到第 2 张后点 footer 引用，验证引用的是第 2 张（stack-2.png）而非第 1 张，然后点 × 关闭
       const stackView = page.locator('#chat .row.pop-artifact').nth(1).locator('.pop-stack-view');
@@ -313,12 +324,17 @@ test.describe('图片引用与关闭(×)全链路 E2E', () => {
       }, null, { timeout: 3000 });
       await page.locator('#chat .row.pop-artifact').nth(1).locator('.msg-quote-btn').click();
       await page.waitForTimeout(250);
-      await expect(page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"]')).toHaveCount(1);
-      const stackQuotedText = await page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"] .att-ref-label').textContent();
+      await expect(page.locator(MAIN_QUOTE_CARRIER)).toHaveCount(1);
+      // 引用身份的可读面：胶囊形态读短名/标签文字；图标块形态读 aria-label + title
+      // （文件名不上屏是 #4674 的定案，两种形态都必须能读出「引的是哪一张」）。
+      const stackQuotedText = await page.evaluate(() => {
+        const c = document.querySelector('#attachment-preview .att-ref, #attachment-preview .att-quote-atts > *');
+        return c ? [c.getAttribute('aria-label') || '', c.getAttribute('title') || '', c.innerText || ''].join(' ') : '';
+      });
       expect(stackQuotedText || '').toContain('stack-2.png');
-      await page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove').click();
+      await page.locator(MAIN_QUOTE_X).first().click();
       await page.waitForTimeout(200);
-      await expect(page.locator('#attachment-preview .att-ref')).toHaveCount(0);
+      await expect(page.locator(MAIN_QUOTE_CARRIER)).toHaveCount(0);
 
       // 2. fm 好友会话：图片灯箱引用 -> .fm-quote-strip 可见 -> 点 × 彻底隐藏清空 -> 再次引用与关闭
       await page.evaluate(async () => {
@@ -330,22 +346,22 @@ test.describe('图片引用与关闭(×)全链路 E2E', () => {
       await page.waitForSelector('.nf-lightbox.on .nf-lightbox-quote', { state: 'visible', timeout: 8000 });
       await page.locator('.nf-lightbox.on .nf-lightbox-quote').click();
       await page.waitForTimeout(250);
-      await expect(page.locator('.fm-quote-strip .att-ref[data-ref-type="friend-message"]')).toBeVisible();
+      await expect(page.locator(FM_QUOTE_CARRIER)).toHaveCount(1);
       await page.screenshot({ path: path.join(EVIDENCE_DIR, 'desktop-fm-quoted-strip.png') });
 
-      await page.locator('.fm-quote-strip .fm-quote-remove').click();
+      await page.locator(FM_QUOTE_X).first().click();
       await page.waitForTimeout(200);
       await expect(page.locator('.fm-quote-strip')).toBeHidden();
-      await expect(page.locator('.fm-quote-strip .att-ref')).toHaveCount(0);
+      await expect(page.locator(FM_QUOTE_CARRIER)).toHaveCount(0);
 
       // 再次点击引用并再次点 × 关闭
       await page.locator('.fm-msg-quote').first().click();
       await page.waitForTimeout(200);
-      await expect(page.locator('.fm-quote-strip .att-ref[data-ref-type="friend-message"]')).toBeVisible();
-      await page.locator('.fm-quote-strip .fm-quote-remove').click();
+      await expect(page.locator(FM_QUOTE_CARRIER)).toHaveCount(1);
+      await page.locator(FM_QUOTE_X).first().click();
       await page.waitForTimeout(200);
       await expect(page.locator('.fm-quote-strip')).toBeHidden();
-      await expect(page.locator('.fm-quote-strip .att-ref')).toHaveCount(0);
+      await expect(page.locator(FM_QUOTE_CARRIER)).toHaveCount(0);
 
       expect(pageErrors).toEqual([]);
     } finally {
@@ -379,12 +395,12 @@ test.describe('图片引用与关闭(×)全链路 E2E', () => {
       await page.locator('.nf-lightbox.on .nf-lightbox-quote').tap({ timeout: 4000 });
       await page.waitForTimeout(250);
       await expect(page.locator('.nf-lightbox.on')).toHaveCount(0);
-      await expect(page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"]')).toHaveCount(1);
+      await expect(page.locator(MAIN_QUOTE_CARRIER)).toHaveCount(1);
       await page.screenshot({ path: path.join(EVIDENCE_DIR, 'mobile-main-quoted-chip.png') });
 
-      await page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove').tap({ timeout: 4000 });
+      await page.locator(MAIN_QUOTE_X).first().tap({ timeout: 4000 });
       await page.waitForTimeout(200);
-      await expect(page.locator('#attachment-preview .att-ref')).toHaveCount(0);
+      await expect(page.locator(MAIN_QUOTE_CARRIER)).toHaveCount(0);
       const pendingAfterMobileClear = await page.evaluate(async () => {
         const state = (await import('/js/state.js')).default;
         const view = state.getActiveView();
@@ -395,10 +411,10 @@ test.describe('图片引用与关闭(×)全链路 E2E', () => {
       // 再次引用与关闭
       await page.locator('#chat .row.pop-artifact').first().locator('.msg-quote-btn').tap({ timeout: 4000 });
       await page.waitForTimeout(250);
-      await expect(page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"]')).toHaveCount(1);
-      await page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove').tap({ timeout: 4000 });
+      await expect(page.locator(MAIN_QUOTE_CARRIER)).toHaveCount(1);
+      await page.locator(MAIN_QUOTE_X).first().tap({ timeout: 4000 });
       await page.waitForTimeout(200);
-      await expect(page.locator('#attachment-preview .att-ref')).toHaveCount(0);
+      await expect(page.locator(MAIN_QUOTE_CARRIER)).toHaveCount(0);
 
       // fm 好友会话：图片灯箱引用 -> .fm-quote-strip 可见 -> 核验 44px 触控热区 -> 点 × 彻底关闭 -> 再次引用与关闭
       await page.locator('#mobile-dock .dock-key[data-dock="messages"]').tap({ timeout: 4000 });
@@ -412,11 +428,13 @@ test.describe('图片引用与关闭(×)全链路 E2E', () => {
       await page.waitForSelector('.nf-lightbox.on .nf-lightbox-quote', { state: 'visible', timeout: 8000 });
       await page.locator('.nf-lightbox.on .nf-lightbox-quote').tap({ timeout: 4000 });
       await page.waitForTimeout(250);
-      await expect(page.locator('.fm-quote-strip .att-ref[data-ref-type="friend-message"]')).toBeVisible();
+      await expect(page.locator(FM_QUOTE_CARRIER)).toHaveCount(1);
       await page.screenshot({ path: path.join(EVIDENCE_DIR, 'mobile-fm-quoted-strip.png') });
 
       const fmHitArea = await page.evaluate(() => {
-        const btn = document.querySelector('.fm-quote-strip .fm-quote-remove');
+        // 清除键有两种载体（附件-only 引用批 2026-12-13）：消息引用胶囊的
+        // `.fm-quote-remove` 或附件-only 引用的图标块 `.att-remove`。
+        const btn = document.querySelector('.fm-quote-strip .fm-quote-remove, .fm-quote-strip .att-quote-atts .att-remove');
         if (!btn) return null;
         const r = btn.getBoundingClientRect();
         const after = getComputedStyle(btn, '::after');
@@ -429,19 +447,19 @@ test.describe('图片引用与关闭(×)全链路 E2E', () => {
       });
       expect(fmHitArea && fmHitArea.w >= 44 && fmHitArea.h >= 44).toBe(true);
 
-      await page.locator('.fm-quote-strip .fm-quote-remove').tap({ timeout: 4000 });
+      await page.locator(FM_QUOTE_X).first().tap({ timeout: 4000 });
       await page.waitForTimeout(200);
       await expect(page.locator('.fm-quote-strip')).toBeHidden();
-      await expect(page.locator('.fm-quote-strip .att-ref')).toHaveCount(0);
+      await expect(page.locator(FM_QUOTE_CARRIER)).toHaveCount(0);
 
       // 再次引用与关闭
       await page.locator('.fm-msg-quote').first().tap({ timeout: 4000 });
       await page.waitForTimeout(250);
-      await expect(page.locator('.fm-quote-strip .att-ref[data-ref-type="friend-message"]')).toBeVisible();
-      await page.locator('.fm-quote-strip .fm-quote-remove').tap({ timeout: 4000 });
+      await expect(page.locator(FM_QUOTE_CARRIER)).toHaveCount(1);
+      await page.locator(FM_QUOTE_X).first().tap({ timeout: 4000 });
       await page.waitForTimeout(200);
       await expect(page.locator('.fm-quote-strip')).toBeHidden();
-      await expect(page.locator('.fm-quote-strip .att-ref')).toHaveCount(0);
+      await expect(page.locator(FM_QUOTE_CARRIER)).toHaveCount(0);
 
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
       expect(pageErrors).toEqual([]);

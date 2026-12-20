@@ -3,7 +3,7 @@ package nebflow.core
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.search.SearchIndexService
-import nebflow.shared.SessionScope
+import nebflow.shared.{ChatMessageIdentity, JsonArrayStream, SessionScope}
 
 import java.security.MessageDigest
 import java.sql.{Connection, DriverManager, PreparedStatement, ResultSet}
@@ -182,6 +182,17 @@ object RecallEngine:
   private val writeLock = new Object
 
   /**
+   * 全量 `update`/`rebuild` 之间互斥（2026-12-16 启动 OOM 批）：整次 update 按批
+   * 抽 payload（锁外）+ 每批落库（`writeLock` 内），批间会让出 `writeLock` 给增量
+   * 通知；两场 update 不能交错执行（否则 DROP/重建/计数会互相踩）。`writeLock`
+   * 仍只守「一次 DB 写段」，本锁只串行 update 家族。
+   */
+  private val updateLock = new Object
+
+  /** update 每批会话数（锁外抽取一批 payload → 锁内落库；峰值内存与批大小成正比）。 */
+  private val UpdateBatchSize = 8
+
+  /**
    * 记忆召回/`stand recall` 语料：主会话三态 + 人工裁定（画布问答/桥接会话**不**入，
    * 已由 [[nebflow.core.ChatSearchHistorySpec]] 钉死；聊天检索腿见 [[ChatSearchKindsSql]]）。
    */
@@ -271,20 +282,16 @@ object RecallEngine:
     val path = dataRoot / "sessions" / s"$sid.json"
     if !os.exists(path) then None
     else
-      readSessionFile(path)
-        .collectFirst {
-          // python 真值语义：source 空串不算注入
-          case m if msgRole(m).contains("user") && !msgSource(m).exists(_.nonEmpty) =>
-            textOf(msgContent(m))
-        }
-        .filter(t => t.nonEmpty && !SkipTextPrefixes.exists(t.startsWith))
-
-  private def readSessionFile(path: os.Path): List[Json] =
-    try
-      io.circe.parser.parse(os.read(path)) match
-        case Left(_) => Nil
-        case Right(jsons) => jsons.asArray.fold(Nil)(_.toList)
-    catch case _: Throwable => Nil
+      var found: Option[String] = None
+      val ok = JsonArrayStream.foreach(path) { m =>
+        // python 真值语义：source 空串不算注入；与原 collectFirst 一致——只取首条命中行，
+        // 其后由外层 filter 判空/判 skip 前缀。
+        if found.isEmpty && msgRole(m).contains("user") && !msgSource(m).exists(_.nonEmpty) then
+          found = Some(textOf(msgContent(m)))
+      }
+      // 坏档（非数组 / 语法错误）按原 readSessionFile ⇒ Nil 口径处理。
+      if !ok then None
+      else found.filter(t => t.nonEmpty && !SkipTextPrefixes.exists(t.startsWith))
 
   private def msgRole(m: Json): Option[String] = m.hcursor.downField("role").as[Json].toOption.flatMap(_.asString)
   private def msgSource(m: Json): Option[String] = m.hcursor.downField("source").as[Json].toOption.flatMap(_.asString)
@@ -423,109 +430,115 @@ object RecallEngine:
     }
     out.result()
 
-  /** 消息 → (rows, attachments)；工具结果/thinking/注入全排除（脚本孪生），但补采 Pop/Card 历史卡片。 */
-  private def extractMessages(msgs: List[Json]): (List[MessageRow], List[AttachmentRow]) =
-    val rows = List.newBuilder[MessageRow]
-    val atts = List.newBuilder[AttachmentRow]
-    msgs.foreach { m =>
-      val role = msgRole(m).getOrElse("")
-      val ts = m.hcursor.downField("timestamp").as[Long].getOrElse(0L)
-      val content = msgContent(m)
-      if role == "user" then
-        val src = msgSource(m)
-        if content.isArray then
-          content.asArray.fold(Nil)(_.toList).foreach { b =>
-            if b.hcursor.downField("type").as[String].toOption.contains("tool_result") then
-              val rc = b.hcursor.downField("content").as[String].getOrElse("")
-              atts ++= extractPopItemsFromJsonStr(rc, ts)
-          }
-        if !src.exists(InjectedSources.contains) then
-          // 引用附件登记独立于文本收录（skip 前缀/壳剥不影响）：控制台引用行是
-          // 文件/媒体检索腿唯一的落点（检索盲区批 2026-12-05）。
-          val rawText = textOf(content)
-          atts ++= quoteAttachmentsOfText(rawText, ts, "user")
-          unwrapChannelShell(rawText) match
-            case None =>
+  /** 单条消息 → (rows, attachments)；工具结果/thinking/注入全排除（脚本孪生），但补采 Pop/Card 历史卡片。 */
+  private def extractOneMessage(
+    m: Json,
+    rows: scala.collection.mutable.ListBuffer[MessageRow],
+    atts: scala.collection.mutable.ListBuffer[AttachmentRow]
+  ): Unit =
+    val role = msgRole(m).getOrElse("")
+    val ts = m.hcursor.downField("timestamp").as[Long].getOrElse(0L)
+    val content = msgContent(m)
+    if role == "user" then
+      val src = msgSource(m)
+      if content.isArray then
+        content.asArray.fold(Nil)(_.toList).foreach { b =>
+          if b.hcursor.downField("type").as[String].toOption.contains("tool_result") then
+            val rc = b.hcursor.downField("content").as[String].getOrElse("")
+            atts ++= extractPopItemsFromJsonStr(rc, ts)
+        }
+      if !src.exists(InjectedSources.contains) then
+        // 引用附件登记独立于文本收录（skip 前缀/壳剥不影响）：控制台引用行是
+        // 文件/媒体检索腿唯一的落点（检索盲区批 2026-12-05）。
+        val rawText = textOf(content)
+        atts ++= quoteAttachmentsOfText(rawText, ts, "user")
+        unwrapChannelShell(rawText) match
+          case None =>
+            imageBlocks(content).foreach(mt =>
+              atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
+            )
+          case Some(t) =>
+            if t.isEmpty || SkipTextPrefixes.exists(t.startsWith) then
+              // 纯附件/图片块消息也可能落在 skip 前缀外——附件登记独立于文本收录
               imageBlocks(content).foreach(mt =>
                 atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
               )
-            case Some(t) =>
-              if t.isEmpty || SkipTextPrefixes.exists(t.startsWith) then
-                // 纯附件/图片块消息也可能落在 skip 前缀外——附件登记独立于文本收录
-                imageBlocks(content).foreach(mt =>
-                  atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
-                )
-              else
-                atts ++= attachmentsOfText(t, ts, "user")
-                atts ++= linksOfText(t, ts, "user")
-                imageBlocks(content).foreach(mt =>
-                  atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
-                )
-                rows += MessageRow("user", ts, t)
-      else if role == "assistant" then
-        if content.isArray then
-          content.asArray.fold(Nil)(_.toList).foreach { b =>
-            val bt = b.hcursor.downField("type").as[String].getOrElse("")
-            val bname = b.hcursor.downField("name").as[String].getOrElse("")
-            if bt == "tool_use" && (bname == "Pop" || bname == "Card") then
-              val inp = b.hcursor.downField("input").as[Json].getOrElse(Json.Null)
-              atts ++= extractPopToolUse(inp, ts)
-          }
-        val t = textOf(content)
-        if t.strip.nonEmpty then
-          rows += MessageRow("assistant", ts, t)
-          atts ++= attachmentsOfText(t, ts, "agent")
-          atts ++= linksOfText(t, ts, "agent")
-      // role == system / 其他：不收
-    }
-    (rows.result(), atts.result())
+            else
+              atts ++= attachmentsOfText(t, ts, "user")
+              atts ++= linksOfText(t, ts, "user")
+              imageBlocks(content).foreach(mt =>
+                atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
+              )
+              rows += MessageRow("user", ts, t)
+    else if role == "assistant" then
+      if content.isArray then
+        content.asArray.fold(Nil)(_.toList).foreach { b =>
+          val bt = b.hcursor.downField("type").as[String].getOrElse("")
+          val bname = b.hcursor.downField("name").as[String].getOrElse("")
+          if bt == "tool_use" && (bname == "Pop" || bname == "Card") then
+            val inp = b.hcursor.downField("input").as[Json].getOrElse(Json.Null)
+            atts ++= extractPopToolUse(inp, ts)
+        }
+      val t = textOf(content)
+      if t.strip.nonEmpty then
+        rows += MessageRow("assistant", ts, t)
+        atts ++= attachmentsOfText(t, ts, "agent")
+        atts ++= linksOfText(t, ts, "agent")
+    // role == system / 其他：不收
 
-  /** 从 .ui.json 补采用户附件与 Tool Pop 卡片（保证当前实况卡片 100% 在库）。 */
-  private def extractUiArtifacts(uiPath: os.Path): List[AttachmentRow] =
-    if !os.isFile(uiPath) then Nil
-    else
-      val msgs = readSessionFile(uiPath)
-      val out = List.newBuilder[AttachmentRow]
-      var anchor = 0L
-      msgs.foreach { m =>
-        val c = m.hcursor
-        val mtype = c.downField("type").as[String].getOrElse("")
-        val ts = c.downField("timestamp").as[Long].getOrElse(0L)
-        if ts > 0L then anchor = ts
-        val effTs = if ts > 0L then ts else anchor
-        if mtype == "user" then
-          val src = if c.downField("injected").as[Boolean].getOrElse(false) then "agent" else "user"
-          c.downField("attachments").as[List[Json]].getOrElse(Nil).foreach { att =>
-            val ac = att.hcursor
-            val at = ac.downField("type").as[String].getOrElse("")
-            if at != "ref" && at != "taskRef" then
-              val path = ac.downField("path").as[String].getOrElse("").trim
-              val name = ac.downField("name").as[String].getOrElse("").trim
-              val ref = if path.nonEmpty then path else name
-              if ref.nonEmpty then
-                val k = if at == "image" || at == "video" then at else "file"
-                out += AttachmentRow(effTs, k, ref, src, if name.nonEmpty then name else baseNameOf(ref))
-          }
-        else if mtype == "tool" then
-          val content = c.downField("content").as[String].getOrElse("")
-          val popAtts = extractPopItemsFromJsonStr(content, effTs)
-          if popAtts.nonEmpty then out ++= popAtts
-          else
-            val label = c.downField("label").as[String].getOrElse("")
-            if label == "Pop" || label == "Card" then
-              val inpStr = c.downField("input").as[String].getOrElse("")
-              io.circe.parser.parse(inpStr).toOption.foreach(j => out ++= extractPopToolUse(j, effTs))
+  /**
+   * 单帧 UI 消息 → 附件（.ui.json 全量扫描与 db append 流增量共用单点）。
+   * 返回更新后的时间锚（供无 ts 的 tool 行沿用「回复锚」）。
+   */
+  private def extractUiAttachmentsFromFrame(
+    m: Json,
+    anchor: Long,
+    out: scala.collection.mutable.ListBuffer[AttachmentRow]
+  ): Long =
+    val c = m.hcursor
+    val mtype = c.downField("type").as[String].getOrElse("")
+    val ts = c.downField("timestamp").as[Long].getOrElse(0L)
+    val newAnchor = if ts > 0L then ts else anchor
+    val effTs = newAnchor
+    if mtype == "user" then
+      val src = if c.downField("injected").as[Boolean].getOrElse(false) then "agent" else "user"
+      c.downField("attachments").as[List[Json]].getOrElse(Nil).foreach { att =>
+        val ac = att.hcursor
+        val at = ac.downField("type").as[String].getOrElse("")
+        if at != "ref" && at != "taskRef" then
+          val path = ac.downField("path").as[String].getOrElse("").trim
+          val name = ac.downField("name").as[String].getOrElse("").trim
+          val ref = if path.nonEmpty then path else name
+          if ref.nonEmpty then
+            val k = if at == "image" || at == "video" then at else "file"
+            out += AttachmentRow(effTs, k, ref, src, if name.nonEmpty then name else baseNameOf(ref))
       }
-      out.result()
+    else if mtype == "tool" then
+      val content = c.downField("content").as[String].getOrElse("")
+      val popAtts = extractPopItemsFromJsonStr(content, effTs)
+      if popAtts.nonEmpty then out ++= popAtts
+      else
+        val label = c.downField("label").as[String].getOrElse("")
+        if label == "Pop" || label == "Card" then
+          val inpStr = c.downField("input").as[String].getOrElse("")
+          io.circe.parser.parse(inpStr).toOption.foreach(j => out ++= extractPopToolUse(j, effTs))
+    newAnchor
 
-  /** 会话的全部消息来源：主文件 + compaction 目录的 *-before.json（压缩掉的真历史）。 */
-  private def iterSessionSources(sid: String, dataRoot: os.Path): List[os.Path] =
-    val main = dataRoot / "sessions" / s"$sid.json"
-    val comp = dataRoot / "sessions" / sid / "compaction"
-    val compFiles =
-      if os.isDir(comp) then os.list(comp).toList.map(_.last).filter(_.endsWith("-before.json")).sorted.map(comp / _)
-      else Nil
-    main :: compFiles
+  /**
+   * 从 .ui.json 补采用户附件与 Tool Pop 卡片（保证当前实况卡片 100% 在库）。
+   * 流式逐行（[[JsonArrayStream]]）——大 UI 历史（实测 284MB）不再整份进内存。
+   * 坏档（非数组 / 语法错误）按原 readSessionFile ⇒ Nil 口径整份丢弃（临时缓冲隔离）。
+   */
+  private def scanUiFileFull(uiPath: os.Path, out: scala.collection.mutable.ListBuffer[AttachmentRow]): Boolean =
+    if !os.isFile(uiPath) then true
+    else
+      val tmp = scala.collection.mutable.ListBuffer.empty[AttachmentRow]
+      var anchor = 0L
+      val ok = JsonArrayStream.foreach(uiPath) { m =>
+        anchor = extractUiAttachmentsFromFrame(m, anchor, tmp)
+      }
+      if ok then out ++= tmp
+      ok
 
   // ── bigram 影子列与 FTS 查询构造（python cjk_bigram_text/fts_query 孪生）──
 
@@ -638,7 +651,12 @@ object RecallEngine:
     "CREATE INDEX IF NOT EXISTS idx_messages_ts ON messages(ts DESC, id DESC)",
     "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(" +
       "idx_text, content='messages', content_rowid='id', " +
-      "tokenize='unicode61 remove_diacritics 2')"
+      "tokenize='unicode61 remove_diacritics 2')",
+    // 增量抽取水位（2026-12-17 检索提速批）：每会话一行，记录已处理的主转录指纹、
+    // 最后一个压缩快照名、UI 附件全量扫描指纹与 append-only UI 流游标。派生缓存，
+    // 可随删重建；旧库缺行时按 sessions.updated_at 做迁移推断（见 extractPayload）。
+    "CREATE TABLE IF NOT EXISTS session_ingest(" +
+      "session_id TEXT PRIMARY KEY, main_fp TEXT, main_cursor TEXT, compaction_last TEXT, ui_fp TEXT, ui_cursor TEXT)"
   )
 
   private def runDdl(conn: Connection): Unit =
@@ -750,36 +768,582 @@ object RecallEngine:
           SessionMeta(sid, "画布问答", None, mt, mt)
         }
 
-  private def upsertOneSession(
-    conn: Connection,
+  private final case class FileStat(mtime: Long, size: Long, fp: String)
+
+  private def statOf(p: os.Path): Option[FileStat] =
+    if !os.isFile(p) then None
+    else
+      scala.util.Try {
+        val mt = os.mtime(p)
+        val sz = os.size(p)
+        FileStat(mt, sz, s"$mt:$sz")
+      }.toOption
+
+  private final case class IngestState(
+    mainFp: Option[String] = None,
+    mainCursor: Option[String] = None,
+    compactionLast: Option[String] = None,
+    uiFp: Option[String] = None,
+    uiCursor: Option[String] = None
+  )
+
+  private final case class IngestHint(
+    existing: Boolean = false,
+    hasState: Boolean = false,
+    updatedAt: Long = 0L,
+    maxTs: Long = 0L,
+    state: IngestState = IngestState()
+  )
+
+  /**
+   * 单会话的**落盘面抽取结果**（纯磁盘读 + 解析，零 DB 写）。
+   *
+   * 抽取必须在 [[writeLock]] **外**完成（2026-12-14 召回锁争用批）：锁内的慢读点
+   * 实测就在读会话 JSON / 压缩快照，生产线程快照里它当持锁者时 48 个通知纤维
+   * BLOCKED 在同一把锁上。2026-12-17 检索提速批起改为**增量抽取**：`session_ingest`
+   * 水位记主转录指纹 / 压缩快照末名 / UI 流游标，只读新增来源；排查基线里活跃会话
+   * 每次落盘重读 347 份压缩快照（697.5MB）+ 57MB UI 文件（单次 6–7s 的根因）。
+   */
+  private final case class SessionPayload(
+    rows: List[MessageRow],
+    atts: List[AttachmentRow],
+    diskMtime: Long,
+    ingest: IngestState
+  )
+
+  /** 读每会话的抽取水位 + 现有会话水位（锁外只读连接；失败回落空表=全量抽取）。 */
+  private def loadIngestHints(dataRoot: os.Path, sids: Seq[String]): Map[String, IngestHint] =
+    val wanted = sids.distinct
+    if wanted.isEmpty || !os.isFile(dbPathOf(dataRoot)) then Map.empty
+    else
+      scala.util
+        .Try {
+          withConnection(dataRoot, SearchOpts(readonly = true)) { conn =>
+            val out = scala.collection.mutable.Map.empty[String, IngestHint]
+            wanted.grouped(400).foreach { chunk =>
+              val params: Seq[Any] = chunk.map(id => id: Any)
+              val ph = chunk.map(_ => "?").mkString(",")
+              // session_ingest 是 2026-12-17 新增表：旧库首次入库时表还不存在（DDL 在写入段才
+              // 创建），此时仍要读 sessions/MAX(ts) 以便走旧库迁移水位（不重读旧压缩/ui）。
+              val ingestSql =
+                s"SELECT session_id, main_fp, main_cursor, compaction_last, ui_fp, ui_cursor FROM session_ingest " +
+                  s"WHERE session_id IN ($ph)"
+              scala.util
+                .Try {
+                  queryAll(conn, ingestSql, params) { rs =>
+                    def opt(i: Int): Option[String] = Option(rs.getString(i)).filter(_.nonEmpty)
+                    rs.getString(1) -> IngestState(opt(2), opt(3), opt(4), opt(5), opt(6))
+                  }
+                }
+                .toOption
+                .getOrElse(Nil)
+                .foreach { case (sid, st) =>
+                  out(sid) = IngestHint(hasState = true, state = st)
+                }
+              val sessSql = s"SELECT session_id, updated_at FROM sessions WHERE session_id IN ($ph)"
+              queryAll(conn, sessSql, params) { rs => rs.getString(1) -> rs.getLong(2) }.foreach { case (sid, upd) =>
+                val prev = out.getOrElse(sid, IngestHint())
+                out(sid) = prev.copy(existing = true, updatedAt = upd)
+              }
+              val maxSql =
+                s"SELECT session_id, MAX(ts) FROM messages WHERE session_id IN ($ph) GROUP BY session_id"
+              queryAll(conn, maxSql, params) { rs => rs.getString(1) -> rs.getLong(2) }.foreach { case (sid, mt) =>
+                out.get(sid).foreach(h => out(sid) = h.copy(maxTs = mt))
+              }
+            }
+            out.toMap
+          }
+        }
+        .getOrElse(Map.empty)
+
+  // ── UI 附件增量源（db append-only 流；无流时回落 .ui.json 全量扫描）──────────
+
+  private final case class UiCursor(shard: Int, offset: Long, anchor: Long)
+
+  private def parseUiCursor(raw: String): Option[UiCursor] =
+    raw.split(":", 3) match
+      case Array(a, b, c) =>
+        for sh <- a.toIntOption; off <- b.toLongOption; an <- c.toLongOption yield UiCursor(sh, off, an)
+      case _ => None
+  private def renderUiCursor(c: UiCursor): String = s"${c.shard}:${c.offset}:${c.anchor}"
+
+  private def listUiStreamShards(dataRoot: os.Path, sid: String): List[(Int, os.Path)] =
+    val dir = dataRoot / "db" / "sessions" / sid
+    if !os.isDir(dir) then Nil
+    else
+      os.list(dir)
+        .toList
+        .flatMap { p =>
+          val n = p.last
+          if n.startsWith("ui.") && n.endsWith(".jsonl") then
+            n.stripPrefix("ui.").stripSuffix(".jsonl").toIntOption.map(sh => sh -> p)
+          else None
+        }
+        .sortBy(_._1)
+
+  private def readFileFrom(path: os.Path, offset: Long): Array[Byte] =
+    val raf = new java.io.RandomAccessFile(path.toNIO.toFile, "r")
+    try
+      val len = raf.length()
+      val start = math.max(0L, math.min(offset, len))
+      val remaining = len - start
+      if remaining <= 0L || remaining > Int.MaxValue then Array.emptyByteArray
+      else
+        raf.seek(start)
+        val buf = new Array[Byte](remaining.toInt)
+        raf.readFully(buf)
+        buf
+    finally raf.close()
+
+  /** 从游标（分片号 + 字节偏移 + 时间锚）读 append-only UI 流增量；只消费完整行。 */
+  private def readUiStream(
     dataRoot: os.Path,
+    sid: String,
+    start: UiCursor,
+    out: scala.collection.mutable.ListBuffer[AttachmentRow]
+  ): (UiCursor, Int) =
+    val shards = listUiStreamShards(dataRoot, sid)
+    var curShard = start.shard
+    var curOffset = start.offset
+    var anchor = start.anchor
+    var frames = 0
+    shards.filter(_._1 >= start.shard).foreach { case (n, path) =>
+      val size = scala.util.Try(os.size(path)).getOrElse(0L)
+      val from = if n == start.shard then math.max(0L, math.min(start.offset, size)) else 0L
+      val bytes = readFileFrom(path, from)
+      var lineStart = 0
+      var i = 0
+      while i < bytes.length do
+        if bytes(i) == '\n'.toByte then
+          val line = new String(bytes, lineStart, i - lineStart, java.nio.charset.StandardCharsets.UTF_8)
+          if line.trim.nonEmpty then
+            io.circe.parser.parse(line).toOption.foreach { env =>
+              val kind = env.hcursor.downField("kind").as[String].toOption.getOrElse("")
+              if kind.isEmpty || kind == "message.append" then
+                env.hcursor.downField("payload").focus.foreach { payload =>
+                  anchor = extractUiAttachmentsFromFrame(payload, anchor, out)
+                  frames += 1
+                }
+            }
+          lineStart = i + 1
+        i += 1
+      curShard = n
+      curOffset = from + lineStart.toLong
+    }
+    (UiCursor(curShard, curOffset, anchor), frames)
+
+  private def extractUiAttachments(
+    dataRoot: os.Path,
+    sid: String,
+    prev: IngestState,
+    hint: IngestHint,
+    uiStat: Option[FileStat],
+    out: scala.collection.mutable.ListBuffer[AttachmentRow]
+  ): (Option[String], Option[String]) =
+    val uiFpNow = uiStat.map(_.fp)
+    val uiPath = dataRoot / "sessions" / s"$sid.ui.json"
+    val shards = listUiStreamShards(dataRoot, sid)
+    val legacyMigration = hint.existing && !hint.hasState && prev.uiCursor.isEmpty && prev.uiFp.isEmpty
+    if shards.isEmpty then
+      // 旧部署/测试：无 db append 流 ⇒ .ui.json 指纹变化才全量扫描（unchanged 零 IO）。
+      val changed = uiStat.isDefined && prev.uiFp != uiFpNow
+      val migrationSkip = legacyMigration && uiStat.exists(_.mtime <= hint.updatedAt)
+      if changed && !migrationSkip then scanUiFileFull(uiPath, out)
+      (uiFpNow, None)
+    else
+      val last = shards.last
+      def lastSize = scala.util.Try(os.size(last._2)).getOrElse(0L)
+      def seedEnd: (Option[String], Option[String]) =
+        (uiFpNow, Some(renderUiCursor(UiCursor(last._1, lastSize, hint.maxTs))))
+      prev.uiCursor.flatMap(parseUiCursor) match
+        case Some(cur) =>
+          val (cur2, frames) = readUiStream(dataRoot, sid, cur, out)
+          val latestMtime = scala.util.Try(os.mtime(last._2)).getOrElse(0L)
+          val streamBehind = uiStat.exists(s => s.mtime > latestMtime + 5000L)
+          if frames == 0 && streamBehind && prev.uiFp != uiFpNow then scanUiFileFull(uiPath, out)
+          (uiFpNow, Some(renderUiCursor(cur2)))
+        case None if legacyMigration =>
+          // 旧库迁移（有会话行但无 session_ingest 行）：旧库已全量扫过历史 .ui.json，
+          // 未变直接落在流尾（零重读）；已变只补读 updated_at 之后写过的分片。
+          val streamChanged = shards.exists { case (_, p) =>
+            scala.util.Try(os.mtime(p)).getOrElse(0L) > hint.updatedAt
+          }
+          val uiChanged = uiStat.exists(_.mtime > hint.updatedAt) || streamChanged
+          if !uiChanged then seedEnd
+          else
+            val cutoff = hint.updatedAt - 1000L
+            val startShard =
+              shards.find { case (_, p) => scala.util.Try(os.mtime(p)).getOrElse(0L) > cutoff }.getOrElse(last)
+            val (cur2, frames) = readUiStream(dataRoot, sid, UiCursor(startShard._1, 0L, hint.maxTs), out)
+            if frames > 0 then (uiFpNow, Some(renderUiCursor(cur2)))
+            else
+              scanUiFileFull(uiPath, out)
+              seedEnd
+        case None if hint.hasState =>
+          // 已有水位但此前无流（或游标未建立）：从首个分片补读增量帧。
+          val (cur2, _) = readUiStream(dataRoot, sid, UiCursor(shards.head._1, 0L, hint.maxTs), out)
+          (uiFpNow, Some(renderUiCursor(cur2)))
+        case None =>
+          // 全新会话：.ui.json 全量扫描为准，随后游标落在流尾（后续只读增量帧）。
+          if os.isFile(uiPath) then scanUiFileFull(uiPath, out)
+          else readUiStream(dataRoot, sid, UiCursor(shards.head._1, 0L, hint.maxTs), out)
+          seedEnd
+
+  // ── 主转录字节级增量扫描（2026-12-17 提速批：活跃会话每落一条消息都重写整个
+  // `sid.json`；旧实现每次通知整份 circe 逐元素重解析，实测 4k 条≈1.9s。这里记录
+  // 已处理前缀「字节长 + SHA-256」，指纹变化时校验前缀并按字节游标只解析新增尾部
+  // 元素，前缀不符（压缩重写等）自动回退全量扫描；坏档语义不变（整份丢弃）。）────
+
+  private final class MalformedByte extends RuntimeException(null, null, false, false)
+
+  private final class ByteCursor(in: java.io.InputStream, startPos: Long):
+    private val buf = new Array[Byte](64 * 1024)
+    private var idx = 0
+    private var len = 0
+    private var pushed = -2
+    var pos: Long = startPos
+
+    def read(): Int =
+      if pushed != -2 then
+        val c = pushed
+        pushed = -2
+        pos += 1
+        c
+      else if idx < len then
+        val c = buf(idx) & 0xff
+        idx += 1
+        pos += 1
+        c
+      else
+        len = in.read(buf)
+        idx = 0
+        if len <= 0 then
+          len = 0
+          -1
+        else
+          val c = buf(0) & 0xff
+          idx = 1
+          pos += 1
+          c
+
+    def unread(c: Int): Unit =
+      if c != -1 then
+        pushed = c
+        pos -= 1
+
+  private def isWsByte(c: Int): Boolean = c == 32 || c == 10 || c == 13 || c == 9
+
+  private def skipWsBytes(cur: ByteCursor): Unit =
+    var c = cur.read()
+    while isWsByte(c) do c = cur.read()
+    cur.unread(c)
+
+  private def readElementBytes(cur: ByteCursor, c0: Int): Array[Byte] =
+    val out = new java.io.ByteArrayOutputStream()
+    def copyString(): Unit =
+      out.write(34) // '"'
+      var esc = false
+      var done = false
+      while !done do
+        val ch = cur.read()
+        if ch == -1 then throw new MalformedByte
+        out.write(ch)
+        if esc then esc = false
+        else if ch == 92 then esc = true // '\\'
+        else if ch == 34 then done = true // '"'
+    if c0 == 34 then copyString()
+    else if c0 == 123 || c0 == 91 then // '{' | '['
+      out.write(c0)
+      var depth = 1
+      while depth > 0 do
+        val ch = cur.read()
+        if ch == -1 then throw new MalformedByte
+        if ch == 34 then copyString()
+        else
+          out.write(ch)
+          if ch == 123 || ch == 91 then depth += 1
+          else if ch == 125 || ch == 93 then depth -= 1
+    else
+      var ch = c0
+      while ch != -1 && !isWsByte(ch) && ch != 44 && ch != 93 do
+        out.write(ch)
+        ch = cur.read()
+      cur.unread(ch)
+    out.toByteArray
+
+  private final case class MainCursor(bytes: Long, hash: String)
+
+  private def parseMainCursor(raw: String): Option[MainCursor] =
+    raw.split(":", 2) match
+      case Array(b, h) if h.nonEmpty => b.toLongOption.filter(_ > 0L).map(MainCursor(_, h))
+      case _ => None
+
+  private def prefixHash(path: os.Path, len: Long): Option[String] =
+    if len <= 0L then None
+    else
+      scala.util.Try {
+        val in = java.nio.file.Files.newInputStream(path.toNIO)
+        try
+          val md = MessageDigest.getInstance("SHA-256")
+          val buf = new Array[Byte](65536)
+          var rem = len
+          while rem > 0L do
+            val want = math.min(buf.length.toLong, rem).toInt
+            val n = in.read(buf, 0, want)
+            if n <= 0 then throw new java.io.IOException("short read")
+            md.update(buf, 0, n)
+            rem -= n
+          md.digest().map(b => f"${b & 0xff}%02x").mkString
+        finally in.close()
+      }.toOption
+
+  private final case class MainFullScan(
+    ok: Boolean,
+    cursor: Option[String],
+    rows: List[MessageRow],
+    atts: List[AttachmentRow]
+  )
+
+  private def readMainFull(mainPath: os.Path): MainFullScan =
+    val tmpRows = scala.collection.mutable.ListBuffer.empty[MessageRow]
+    val tmpAtts = scala.collection.mutable.ListBuffer.empty[AttachmentRow]
+    var in: java.io.InputStream = null
+    try
+      in = java.nio.file.Files.newInputStream(mainPath.toNIO)
+      val cur = new ByteCursor(in, 0L)
+      var c = cur.read()
+      if c == 0xef then
+        val b2 = cur.read()
+        val b3 = cur.read()
+        if b2 == 0xbb && b3 == 0xbf then c = cur.read() else throw new MalformedByte
+      while isWsByte(c) do c = cur.read()
+      if c != 91 then throw new MalformedByte // '['
+      var done = false
+      var allowClose = true
+      var lastEnd = -1L
+      var count = 0
+      while !done do
+        skipWsBytes(cur)
+        val nxt = cur.read()
+        if nxt == -1 || nxt == 44 then throw new MalformedByte // EOF or leading comma
+        else if nxt == 93 then // ']'
+          if !allowClose then throw new MalformedByte
+          done = true
+        else
+          cur.unread(nxt)
+          val first = cur.read()
+          val raw = readElementBytes(cur, first)
+          val j = io.circe.parser.parse(new String(raw, java.nio.charset.StandardCharsets.UTF_8)) match
+            case Right(j) => j
+            case Left(_) => throw new MalformedByte
+          extractOneMessage(j, tmpRows, tmpAtts)
+          lastEnd = cur.pos
+          count += 1
+          skipWsBytes(cur)
+          val sep = cur.read()
+          if sep == 44 then allowClose = false
+          else if sep == 93 then done = true
+          else throw new MalformedByte
+      skipWsBytes(cur)
+      if cur.read() != -1 then throw new MalformedByte
+      val cursor =
+        if count > 0 && lastEnd > 0 then prefixHash(mainPath, lastEnd).map(h => s"$lastEnd:$h")
+        else None
+      MainFullScan(true, cursor, tmpRows.toList, tmpAtts.toList)
+    catch
+      case _: MalformedByte => MainFullScan(false, None, Nil, Nil)
+      case scala.util.control.NonFatal(_) => MainFullScan(false, None, Nil, Nil)
+    finally
+      if in != null then
+        try in.close()
+        catch case _: Throwable => ()
+
+  /** 前缀校验通过后只解析新增尾部元素；None = 回退全量扫描（压缩重写/结构异常）。 */
+  private def readMainTail(
+    mainPath: os.Path,
+    pc: MainCursor,
+    size: Long
+  ): Option[(Option[String], List[MessageRow], List[AttachmentRow])] =
+    if pc.bytes <= 0L || pc.bytes > size then None
+    else
+      prefixHash(mainPath, pc.bytes) match
+        case Some(h) if h == pc.hash =>
+          var ch: java.nio.channels.FileChannel = null
+          var in: java.io.InputStream = null
+          try
+            ch = java.nio.channels.FileChannel.open(mainPath.toNIO, java.nio.file.StandardOpenOption.READ)
+            ch.position(pc.bytes)
+            in = java.nio.channels.Channels.newInputStream(ch)
+            val cur = new ByteCursor(in, pc.bytes)
+            skipWsBytes(cur)
+            val nxt = cur.read()
+            if nxt == 93 then // ']' —— 前缀之后无新元素
+              skipWsBytes(cur)
+              if cur.read() == -1 then Some((Some(s"${pc.bytes}:${pc.hash}"), Nil, Nil)) else None
+            else if nxt == 44 then // ','
+              val tmpRows = scala.collection.mutable.ListBuffer.empty[MessageRow]
+              val tmpAtts = scala.collection.mutable.ListBuffer.empty[AttachmentRow]
+              var done = false
+              var lastEnd = -1L
+              while !done do
+                skipWsBytes(cur)
+                val c0 = cur.read()
+                if c0 == -1 || c0 == 93 then throw new MalformedByte // trailing comma / EOF
+                else
+                  cur.unread(c0)
+                  val first = cur.read()
+                  val raw = readElementBytes(cur, first)
+                  val j = io.circe.parser.parse(new String(raw, java.nio.charset.StandardCharsets.UTF_8)) match
+                    case Right(j) => j
+                    case Left(_) => throw new MalformedByte
+                  extractOneMessage(j, tmpRows, tmpAtts)
+                  lastEnd = cur.pos
+                  skipWsBytes(cur)
+                  val sep = cur.read()
+                  if sep == 44 then ()
+                  else if sep == 93 then done = true
+                  else throw new MalformedByte
+              skipWsBytes(cur)
+              if cur.read() != -1 then throw new MalformedByte
+              val newCur =
+                if lastEnd > 0 then prefixHash(mainPath, lastEnd).map(h => s"$lastEnd:$h")
+                else None
+              Some((newCur, tmpRows.toList, tmpAtts.toList))
+            else None
+          catch case scala.util.control.NonFatal(_) => None
+          finally
+            if in != null then
+              try in.close()
+              catch case _: Throwable => ()
+            if ch != null then
+              try ch.close()
+              catch case _: Throwable => ()
+        case _ => None
+
+  private def extractPayload(
+    dataRoot: os.Path,
+    sid: String,
+    hint: IngestHint = IngestHint()
+  ): SessionPayload =
+    val baseRows = scala.collection.mutable.ListBuffer.empty[MessageRow]
+    val baseAtts = scala.collection.mutable.ListBuffer.empty[AttachmentRow]
+    val prev = hint.state
+    val sessionsDir = dataRoot / "sessions"
+    val mainPath = sessionsDir / s"$sid.json"
+    val mainStat = statOf(mainPath)
+    val mainFp = mainStat.map(_.fp)
+    // 主转录指纹（mtime:size）变化才读；无历史水位（旧库迁移）时首读一次建立指纹。
+    val shouldReadMain = mainStat.isDefined && prev.mainFp != mainFp
+    val newMainCursor =
+      if shouldReadMain then
+        val stat = mainStat.get
+        val tailRes = prev.mainCursor
+          .flatMap(parseMainCursor)
+          .flatMap(pc => readMainTail(mainPath, pc, stat.size))
+        tailRes match
+          case Some((curOpt, r, a)) =>
+            baseRows ++= r
+            baseAtts ++= a
+            curOpt.orElse(prev.mainCursor)
+          case None =>
+            val full = readMainFull(mainPath)
+            if full.ok then
+              baseRows ++= full.rows
+              baseAtts ++= full.atts
+            full.cursor
+      else prev.mainCursor
+    val compDir = sessionsDir / sid / "compaction"
+    val compNames =
+      if os.isDir(compDir) then os.list(compDir).toList.map(_.last).filter(_.endsWith("-before.json")).sorted
+      else Nil
+    val compToRead = prev.compactionLast match
+      case Some(last) => compNames.filter(_ > last)
+      case None if hint.hasState => compNames
+      case None if hint.existing =>
+        compNames.filter(n => statOf(compDir / n).exists(_.mtime > hint.updatedAt))
+      case None => compNames
+    compToRead.foreach { name =>
+      val tmpRows = scala.collection.mutable.ListBuffer.empty[MessageRow]
+      val tmpAtts = scala.collection.mutable.ListBuffer.empty[AttachmentRow]
+      val ok = JsonArrayStream.foreach(compDir / name) { m => extractOneMessage(m, tmpRows, tmpAtts) }
+      if ok then
+        baseRows ++= tmpRows
+        baseAtts ++= tmpAtts
+    }
+    val newCompactionLast = compNames.lastOption.orElse(prev.compactionLast)
+    val uiPath = sessionsDir / s"$sid.ui.json"
+    val uiStat = statOf(uiPath)
+    val (uiFp, uiCursor) = extractUiAttachments(dataRoot, sid, prev, hint, uiStat, baseAtts)
+    val atts = baseAtts.toList.distinctBy(a => (a.ts, a.kind, a.path))
+    val compMtime =
+      if os.isDir(compDir) then scala.util.Try(os.mtime(compDir)).getOrElse(0L) else 0L
+    val uiShardMtime = listUiStreamShards(dataRoot, sid).lastOption
+      .map { case (_, p) => scala.util.Try(os.mtime(p)).getOrElse(0L) }
+      .getOrElse(0L)
+    val diskMtime = List(
+      mainStat.map(_.mtime).getOrElse(0L),
+      uiStat.map(_.mtime).getOrElse(0L),
+      compMtime,
+      uiShardMtime
+    ).max
+    SessionPayload(
+      baseRows.toList,
+      atts,
+      diskMtime,
+      IngestState(mainFp, newMainCursor, newCompactionLast, uiFp, uiCursor)
+    )
+  end extractPayload
+
+  private def persistIngest(conn: Connection, sid: String, ingest: IngestState): Unit =
+    execUpdate(
+      conn,
+      "INSERT INTO session_ingest(session_id,main_fp,main_cursor,compaction_last,ui_fp,ui_cursor) " +
+        "VALUES(?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET main_fp=excluded.main_fp, " +
+        "main_cursor=excluded.main_cursor, compaction_last=excluded.compaction_last, " +
+        "ui_fp=excluded.ui_fp, ui_cursor=excluded.ui_cursor",
+      Seq(
+        sid,
+        ingest.mainFp.orNull,
+        ingest.mainCursor.orNull,
+        ingest.compactionLast.orNull,
+        ingest.uiFp.orNull,
+        ingest.uiCursor.orNull
+      )
+    )
+
+  /** 抽取结果落库（**必须在 [[writeLock]] 内**：单写者 + 单一事务不变）。 */
+  private def writeOneSession(
+    conn: Connection,
     s: SessionMeta,
     kind: String,
     reason: String,
+    payload: SessionPayload,
     incrementalFts: Boolean
   ): (Int, Int) =
-    val (rows, baseAtts) =
-      iterSessionSources(s.id, dataRoot)
-        .map { p => extractMessages(readSessionFile(p)) }
-        .foldLeft((List.empty[MessageRow], List.empty[AttachmentRow])) { case ((r1, a1), (r2, a2)) =>
-          (r1 ++ r2, a1 ++ a2)
-        }
-    val uiAtts = extractUiArtifacts(dataRoot / "sessions" / s"${s.id}.ui.json")
-    val atts = (baseAtts ++ uiAtts).distinctBy(a => (a.ts, a.kind, a.path))
-    if rows.isEmpty && atts.isEmpty then (0, 0)
+    val rows = payload.rows
+    val atts = payload.atts
+    val effectiveUpdatedAt = math.max(s.updatedAt, payload.diskMtime)
+    if rows.isEmpty && atts.isEmpty then
+      persistIngest(conn, s.id, payload.ingest)
+      execUpdate(
+        conn,
+        "UPDATE sessions SET updated_at = MAX(updated_at, ?) WHERE session_id = ?",
+        Seq(java.lang.Long.valueOf(effectiveUpdatedAt), s.id)
+      )
+      (0, 0)
     else
       val firstTs = if rows.nonEmpty then rows.map(_.ts).min else atts.map(_.ts).min
       val lastTs = if rows.nonEmpty then rows.map(_.ts).max else atts.map(_.ts).max
-      val jsonPath = dataRoot / "sessions" / s"${s.id}.json"
-      val uiPath = dataRoot / "sessions" / s"${s.id}.ui.json"
-      val diskMtime = List(jsonPath, uiPath).filter(os.isFile).map(os.mtime).foldLeft(0L)(math.max)
-      val effectiveUpdatedAt = math.max(s.updatedAt, diskMtime)
       execUpdate(
         conn,
         "INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?) " +
           "ON CONFLICT(session_id) DO UPDATE SET name=excluded.name, kind=excluded.kind, " +
           "reason=excluded.reason, agent_name=excluded.agent_name, created_at=excluded.created_at, " +
-          "updated_at=excluded.updated_at, first_ts=excluded.first_ts, last_ts=excluded.last_ts",
+          "updated_at=MAX(sessions.updated_at, excluded.updated_at), " +
+          "first_ts=CASE WHEN sessions.first_ts IS NULL THEN excluded.first_ts " +
+          "WHEN excluded.first_ts IS NULL THEN sessions.first_ts ELSE MIN(sessions.first_ts, excluded.first_ts) END, " +
+          "last_ts=CASE WHEN sessions.last_ts IS NULL THEN excluded.last_ts " +
+          "WHEN excluded.last_ts IS NULL THEN sessions.last_ts ELSE MAX(sessions.last_ts, excluded.last_ts) END",
         Seq(
           s.id,
           s.name,
@@ -793,6 +1357,7 @@ object RecallEngine:
           java.lang.Long.valueOf(lastTs)
         )
       )
+      persistIngest(conn, s.id, payload.ingest)
       val existingMaxTs =
         queryOne(conn, "SELECT COALESCE(MAX(ts), -1) m FROM messages WHERE session_id=?", Seq(s.id))(_.getLong("m"))
           .getOrElse(-1L)
@@ -843,131 +1408,238 @@ object RecallEngine:
         execUpdate(conn, "UPDATE sessions SET msg_count=? WHERE session_id=?", Seq(java.lang.Long.valueOf(cnt), s.id))
       (nNew, atts.length)
 
-  def upsertSession(dataRoot: os.Path, sid: String): Unit =
-    if !SessionScope.isMainSession(sid) || ExcludeIdPrefixes.exists(sid.startsWith) then ()
+  /**
+   * 锁外：为一批 sid 生成入库计划（`_index.json` 一次读、各会话文件抽取完成，零 DB 写）。
+   * 排除面与分类规则逐条沿用既有口径（`upsertSession` 单会话语义不变）。
+   */
+  private def planUpserts(
+    dataRoot: os.Path,
+    sids: Seq[String]
+  ): List[(SessionMeta, String, String, SessionPayload)] =
+    val wanted =
+      sids.distinct.filter(sid => SessionScope.isMainSession(sid) && !ExcludeIdPrefixes.exists(sid.startsWith))
+    if wanted.isEmpty || !os.isFile(dbPathOf(dataRoot)) then Nil
     else
+      val hints = loadIngestHints(dataRoot, wanted)
+      val idxSessions = scala.util.Try(loadIndex(dataRoot)).getOrElse(Nil)
+      val byId = idxSessions.iterator.map(m => m.id -> m).toMap
+      wanted.flatMap { sid =>
+        val hint = hints.getOrElse(sid, IngestHint())
+        byId.get(sid) match
+          case Some(meta) =>
+            classifySessions(List(meta), dataRoot).headOption.flatMap { c =>
+              c.kind.map(k => (meta, k, c.reason, extractPayload(dataRoot, meta.id, hint)))
+            }
+          case None if sid.startsWith("ask-") =>
+            val p = dataRoot / "sessions" / s"$sid.json"
+            val mt = scala.util.Try(os.mtime(p)).getOrElse(System.currentTimeMillis())
+            Some(
+              (
+                SessionMeta(sid, "画布问答", None, mt, mt),
+                "canvas-ask",
+                "画布问答会话",
+                extractPayload(dataRoot, sid, hint)
+              )
+            )
+          case None => None
+      }.toList
+
+  def upsertSession(dataRoot: os.Path, sid: String): Unit = upsertSessions(dataRoot, Seq(sid))
+
+  /**
+   * 批量增量入库（2026-12-14 召回锁争用批）：锁外抽取全部会话，锁内**一次加锁 + 一次开库
+   * 连接**写完整批。
+   *
+   * 为什么批量而不是逐个：单次 upsert 的锁内成本主要是开库（DDL/PRAGMA）与提交，实测
+   * ≈17ms；48 个会话同时落盘时逐个走锁 = 48 次排队 ≈0.8s（并发通知压测：max 788ms）。
+   * 合批后同一批只换一次锁 ⇒ 别的读者（UI 历史加载腿 `queryChatSearch`）最多等一批。
+   * 每个会话仍各自提交（一个会话失败不影响同批其它会话，与原逐个写入的失败面一致）。
+   */
+  def upsertSessions(dataRoot: os.Path, sids: Seq[String]): Unit =
+    val planned = planUpserts(dataRoot, sids)
+    if planned.nonEmpty then
       writeLock.synchronized {
-        val db = dbPathOf(dataRoot)
-        if os.isFile(db) then
-          val conn = openDb(dataRoot, readonly = false)
+        val conn = openDb(dataRoot, readonly = false)
+        try
+          var firstError: Option[Throwable] = None
+          planned.foreach { case (meta, kind, reason, payload) =>
+            try
+              writeOneSession(conn, meta, kind, reason, payload, incrementalFts = true)
+              conn.commit()
+            catch
+              case e: Throwable =>
+                try conn.rollback()
+                catch case _: Throwable => ()
+                if firstError.isEmpty then firstError = Some(e)
+          }
+          firstError.foreach(e => throw e)
+        finally conn.close()
+      }
+
+  def update(dataRoot: os.Path, source: String = "manual", rebuild: Boolean = false): UpdateStats =
+    os.makeDir.all(dataRoot / "memory-db")
+    updateLock.synchronized {
+      // 2026-12-16 启动 OOM 批：全量入库不再「先把全部会话 payload 抽进一个
+      // List 再落库」（实测 997 个索引会话 / 1.7GB 文本 + 284MB ui 历史 ⇒ 堆顶到
+      // 数 GB）。改按批抽 + 批内落库：磁盘读仍在 writeLock **外**（保持 2026-12-14
+      // 锁争用批的成果），每批只保留 UpdateBatchSize 个会话的 payload，批间让出
+      // writeLock 给增量通知；update 家族之间由 updateLock 串行。
+      val classified = classifySessions(loadIndex(dataRoot), dataRoot)
+      val knownIds = classified.map(_.meta.id).toSet
+      val canvasAsks = discoverCanvasAskSessions(knownIds, dataRoot)
+      val ingestHints =
+        if rebuild then Map.empty[String, IngestHint]
+        else
+          loadIngestHints(
+            dataRoot,
+            classified.flatMap(c => c.kind.map(_ => c.meta.id)) ++ canvasAsks.map(_.id)
+          )
+      var nSessions = 0
+      var nMessages = 0
+      var nAttachments = 0
+      var nExcluded = 0
+      val byKind = scala.collection.mutable.Map.empty[String, Int]
+      val manifest = List.newBuilder[Json]
+      val conn = DriverManager.getConnection("jdbc:sqlite:" + dbPathOf(dataRoot).toString)
+      try
+        setJournalWal(conn)
+        conn.setAutoCommit(false)
+        // 建表 /（rebuild 时）DROP 在独立锁段提交：此后每批只做自己的写事务。
+        writeLock.synchronized {
           try
-            val idxSessions = scala.util.Try(loadIndex(dataRoot)).getOrElse(Nil)
-            idxSessions.find(_.id == sid) match
-              case Some(meta) =>
-                val c = classifySessions(List(meta), dataRoot).headOption
-                c.flatMap(_.kind) match
-                  case Some(k) => upsertOneSession(conn, dataRoot, meta, k, c.get.reason, incrementalFts = true)
-                  case None => ()
-              case None if sid.startsWith("ask-") =>
-                val p = dataRoot / "sessions" / s"$sid.json"
-                val mt = scala.util.Try(os.mtime(p)).getOrElse(System.currentTimeMillis())
-                upsertOneSession(
-                  conn,
-                  dataRoot,
-                  SessionMeta(sid, "画布问答", None, mt, mt),
-                  "canvas-ask",
-                  "画布问答会话",
-                  incrementalFts = true
-                )
-              case None => ()
+            // 脚本 open_db 语义：每次打开即建表（幂等 IF NOT EXISTS）——--update 与
+            // --rebuild 都走同一份 DDL。
+            runDdl(conn)
+            if rebuild then
+              execDdl(conn, "DROP TABLE IF EXISTS messages_fts")
+              execDdl(conn, "DROP TABLE IF EXISTS attachments")
+              execDdl(conn, "DROP TABLE IF EXISTS messages")
+              execDdl(conn, "DROP TABLE IF EXISTS session_ingest")
+              execDdl(conn, "DROP TABLE IF EXISTS sessions")
+              runDdl(conn)
             conn.commit()
           catch
             case e: Throwable =>
               try conn.rollback()
               catch case _: Throwable => ()
               throw e
-          finally conn.close()
-      }
+        }
 
-  def update(dataRoot: os.Path, source: String = "manual", rebuild: Boolean = false): UpdateStats =
-    writeLock.synchronized {
-      os.makeDir.all(dataRoot / "memory-db")
-      val conn = DriverManager.getConnection("jdbc:sqlite:" + dbPathOf(dataRoot).toString)
-      try
-        setJournalWal(conn)
-        conn.setAutoCommit(false)
-        // 脚本 open_db 语义：每次打开即建表（幂等 IF NOT EXISTS）——--update 与
-        // --rebuild 都走同一份 DDL。
-        runDdl(conn)
-        if rebuild then
-          // 脚本同款 drop 全量面；本实现在同一事务内（脚本 executescript 隐式
-          // COMMIT——崩溃面差异见文件头「已记偏差」）。
-          execDdl(conn, "DROP TABLE IF EXISTS messages_fts")
-          execDdl(conn, "DROP TABLE IF EXISTS attachments")
-          execDdl(conn, "DROP TABLE IF EXISTS messages")
-          execDdl(conn, "DROP TABLE IF EXISTS sessions")
-          runDdl(conn)
-        val classified = classifySessions(loadIndex(dataRoot), dataRoot)
-        val knownIds = classified.map(_.meta.id).toSet
-        val canvasAsks = discoverCanvasAskSessions(knownIds, dataRoot)
-        var nSessions = 0
-        var nMessages = 0
-        var nAttachments = 0
-        var nExcluded = 0
-        val byKind = scala.collection.mutable.Map.empty[String, Int]
-        val manifest = List.newBuilder[Json]
-        classified.foreach { case Classified(s, kind, reason) =>
-          val base = JsonObject(
-            "id" -> Json.fromString(s.id),
-            "name" -> Json.fromString(s.name.take(80)),
-            "kind" -> kind.asJson,
-            "reason" -> Json.fromString(reason)
+        def inWriteLock(body: => Unit): Unit =
+          writeLock.synchronized {
+            try
+              body
+              conn.commit()
+            catch
+              case e: Throwable =>
+                try conn.rollback()
+                catch case _: Throwable => ()
+                throw e
+          }
+        def inWriteLockReturn[A](body: => A): A =
+          writeLock.synchronized {
+            try
+              val out = body
+              conn.commit()
+              out
+            catch
+              case e: Throwable =>
+                try conn.rollback()
+                catch case _: Throwable => ()
+                throw e
+          }
+
+        // ── 会话分批：锁外抽取（仅 kind=Some 才需要 payload），锁内落库 ──
+        classified.grouped(UpdateBatchSize).foreach { batch =>
+          val pending = batch.map(c =>
+            (
+              c,
+              c.kind.map(k => (k, extractPayload(dataRoot, c.meta.id, ingestHints.getOrElse(c.meta.id, IngestHint()))))
+            )
           )
-          kind match
-            case None =>
-              nExcluded += 1
-              manifest += Json.fromJsonObject(base)
-            case Some(k) =>
-              val (nNew, nAtt) = upsertOneSession(conn, dataRoot, s, k, reason, incrementalFts = false)
-              if nNew == 0 && nAtt == 0 && queryOne(
-                  conn,
-                  "SELECT COUNT(*) c FROM messages WHERE session_id=?",
-                  Seq(s.id)
-                )(_.getLong("c")).getOrElse(0L) == 0L
-              then
+          def record(c: Classified, payloadOpt: Option[(String, SessionPayload)]): Unit =
+            val Classified(s, kind, reason) = c
+            val base = JsonObject(
+              "id" -> Json.fromString(s.id),
+              "name" -> Json.fromString(s.name.take(80)),
+              "kind" -> kind.asJson,
+              "reason" -> Json.fromString(reason)
+            )
+            kind match
+              case None =>
                 nExcluded += 1
-                manifest += Json.fromJsonObject(base.add("note", Json.fromString("0 条可收录消息（空/纯工件）")))
-              else
-                nSessions += 1
-                nMessages += nNew
-                nAttachments += nAtt
-                byKind(k) = byKind.getOrElse(k, 0) + 1
-                manifest += Json.fromJsonObject(base.add("indexed_messages", Json.fromInt(nNew)))
-          end match
+                manifest += Json.fromJsonObject(base)
+              case Some(_) =>
+                val (k, payload) = payloadOpt.get
+                val (nNew, nAtt) = writeOneSession(conn, s, k, reason, payload, incrementalFts = true)
+                if nNew == 0 && nAtt == 0 && queryOne(
+                    conn,
+                    "SELECT COUNT(*) c FROM messages WHERE session_id=?",
+                    Seq(s.id)
+                  )(_.getLong("c")).getOrElse(0L) == 0L
+                then
+                  nExcluded += 1
+                  manifest += Json.fromJsonObject(base.add("note", Json.fromString("0 条可收录消息（空/纯工件）")))
+                else
+                  nSessions += 1
+                  nMessages += nNew
+                  nAttachments += nAtt
+                  byKind(k) = byKind.getOrElse(k, 0) + 1
+                  manifest += Json.fromJsonObject(base.add("indexed_messages", Json.fromInt(nNew)))
+          if pending.exists(_._2.isDefined) then
+            inWriteLock {
+              pending.foreach { case (c, p) => record(c, p) }
+            }
+          else pending.foreach { case (c, p) => record(c, p) }
         }
-        canvasAsks.foreach { s =>
-          val (nNew, nAtt) = upsertOneSession(conn, dataRoot, s, "canvas-ask", "画布问答会话", incrementalFts = false)
-          if nNew > 0 || nAtt > 0 then byKind("canvas-ask") = byKind.getOrElse("canvas-ask", 0) + 1
+
+        // ── 画布问答会话：同批语义 ──
+        canvasAsks.grouped(UpdateBatchSize).foreach { batch =>
+          val payloads = batch.map(s => (s, extractPayload(dataRoot, s.id, ingestHints.getOrElse(s.id, IngestHint()))))
+          inWriteLock {
+            payloads.foreach { case (s, payload) =>
+              val (nNew, nAtt) =
+                writeOneSession(conn, s, "canvas-ask", "画布问答会话", payload, incrementalFts = true)
+              if nNew > 0 || nAtt > 0 then byKind("canvas-ask") = byKind.getOrElse("canvas-ask", 0) + 1
+            }
+          }
         }
-        val nowIso = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
-        execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('schema_version',?)", Seq(String.valueOf(SchemaVersion)))
-        execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('last_update',?)", Seq(nowIso))
-        execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('last_update_source',?)", Seq(source))
-        // external-content FTS5 同步：messages 为内容表，FTS 由 'rebuild' 命令全量重导
-        execDdl(conn, "INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
-        conn.commit()
-        val totalMessages = queryOne(conn, "SELECT COUNT(*) c FROM messages")(_.getLong("c")).getOrElse(0L)
-        val totalAttachments = queryOne(conn, "SELECT COUNT(*) c FROM attachments")(_.getLong("c")).getOrElse(0L)
-        val stats = Json.obj(
-          "sessions" -> Json.fromInt(nSessions),
-          "messages" -> Json.fromInt(nMessages),
-          "attachments" -> Json.fromInt(nAttachments),
-          "excluded" -> Json.fromInt(nExcluded),
-          "by_kind" -> Json.obj(byKind.toSeq.map { case (k, v) => k -> Json.fromInt(v) }*)
-        )
-        val mf = Json.obj(
-          "schema_version" -> Json.fromInt(SchemaVersion),
-          "last_update_source" -> Json.fromString(source),
-          "stats" -> stats,
-          "sessions" -> Json.fromValues(manifest.result())
-        )
-        os.write.over(manifestPathOf(dataRoot), mf.spaces2)
-        UpdateStats(nSessions, nMessages, nAttachments, nExcluded, byKind.toMap, totalMessages, totalAttachments)
-      catch
-        case e: Throwable =>
-          try conn.rollback()
-          catch case _: Throwable => ()
-          throw e
+
+        val (stats, manifestJson) = inWriteLockReturn {
+          val nowIso = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
+          execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('schema_version',?)", Seq(String.valueOf(SchemaVersion)))
+          execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('last_update',?)", Seq(nowIso))
+          execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('last_update_source',?)", Seq(source))
+          // external-content FTS5 同步：新消息已在写入路径逐行进 FTS（incrementalFts=true）；
+          // 仅在计数不一致（旧库漂移/外部改动）时全量重建，避免每次 update 重导全表。
+          val ftsBroken = queryOne(
+            conn,
+            "SELECT (SELECT COUNT(*) FROM messages) - (SELECT COUNT(*) FROM messages_fts) d"
+          )(_.getLong("d")).getOrElse(0L) != 0L
+          if rebuild || ftsBroken then execDdl(conn, "INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
+          val totalMessages = queryOne(conn, "SELECT COUNT(*) c FROM messages")(_.getLong("c")).getOrElse(0L)
+          val totalAttachments = queryOne(conn, "SELECT COUNT(*) c FROM attachments")(_.getLong("c")).getOrElse(0L)
+          val statsJson = Json.obj(
+            "sessions" -> Json.fromInt(nSessions),
+            "messages" -> Json.fromInt(nMessages),
+            "attachments" -> Json.fromInt(nAttachments),
+            "excluded" -> Json.fromInt(nExcluded),
+            "by_kind" -> Json.obj(byKind.toSeq.map { case (k, v) => k -> Json.fromInt(v) }*)
+          )
+          val mf = Json.obj(
+            "schema_version" -> Json.fromInt(SchemaVersion),
+            "last_update_source" -> Json.fromString(source),
+            "stats" -> statsJson,
+            "sessions" -> Json.fromValues(manifest.result())
+          )
+          (
+            UpdateStats(nSessions, nMessages, nAttachments, nExcluded, byKind.toMap, totalMessages, totalAttachments),
+            mf
+          )
+        }
+        // manifest 落盘同样出临界区（内容只由 stats 决定，原子写 + 覆盖与原先一致）。
+        os.write.over(manifestPathOf(dataRoot), manifestJson.spaces2)
+        stats
       finally conn.close()
     }
 
@@ -1032,26 +1704,50 @@ object RecallEngine:
     score = rs.getDouble("score")
   )
 
+  /**
+   * 命中前后邻句（delta 距命中步数）。走 idx_messages_session(session_id, ts, id)
+   * 键集范围查（各一侧一次索引扫描 LIMIT n），不再对整个会话做 ROW_NUMBER 窗口排序。
+   */
   private def neighbors(conn: Connection, sessionId: String, hitId: Long, n: Int): List[Neighbor] =
-    val seqOf =
-      "WITH ord AS (SELECT id, ts, role, text, ROW_NUMBER() OVER " +
-        "(PARTITION BY session_id ORDER BY ts, id) seq FROM messages WHERE session_id=?) " +
-        "SELECT id, ts, role, text, seq FROM ord WHERE id=?"
-    queryOne(conn, seqOf, Seq(sessionId, java.lang.Long.valueOf(hitId))) { rs =>
-      (rs.getLong("seq"), rs.getString("role"), rs.getLong("ts"), rs.getString("text"))
-    } match
-      case None => Nil
-      case Some((seq, _, _, _)) =>
-        val bySeq = seqOf.replace("WHERE id=?", "WHERE seq=?")
-        val out = List.newBuilder[(Int, Int, String, Long, String)]
-        for d <- 1 to n; sign <- Seq(-1, 1) do
-          queryOne(conn, bySeq, Seq(sessionId, java.lang.Long.valueOf(seq + sign * d))) { rs =>
-            (rs.getString("role"), rs.getLong("ts"), rs.getString("text"))
-          }.foreach { case (role, ts, text) => out += ((d, sign, role, ts, text)) }
-        out
-          .result()
-          .sortBy { case (d, sign, _, _, _) => (d, sign) }
-          .map { case (d, sign, role, ts, text) => Neighbor(d * sign, role, ts, text) }
+    if n <= 0 then Nil
+    else
+      queryOne(
+        conn,
+        "SELECT ts FROM messages WHERE session_id=? AND id=?",
+        Seq(sessionId, java.lang.Long.valueOf(hitId))
+      )(_.getLong("ts")) match
+        case None => Nil
+        case Some(hitTs) =>
+          val lim = java.lang.Long.valueOf(n.toLong)
+          val prev = queryAll(
+            conn,
+            "SELECT role, ts, text FROM messages WHERE session_id=? AND (ts < ? OR (ts = ? AND id < ?)) " +
+              "ORDER BY ts DESC, id DESC LIMIT ?",
+            Seq(
+              sessionId,
+              java.lang.Long.valueOf(hitTs),
+              java.lang.Long.valueOf(hitTs),
+              java.lang.Long.valueOf(hitId),
+              lim
+            )
+          )(rs => (rs.getString("role"), rs.getLong("ts"), rs.getString("text")))
+          val next = queryAll(
+            conn,
+            "SELECT role, ts, text FROM messages WHERE session_id=? AND (ts > ? OR (ts = ? AND id > ?)) " +
+              "ORDER BY ts ASC, id ASC LIMIT ?",
+            Seq(
+              sessionId,
+              java.lang.Long.valueOf(hitTs),
+              java.lang.Long.valueOf(hitTs),
+              java.lang.Long.valueOf(hitId),
+              lim
+            )
+          )(rs => (rs.getString("role"), rs.getLong("ts"), rs.getString("text")))
+          val out = List.newBuilder[Neighbor]
+          for d <- 1 to n do
+            prev.lift(d - 1).foreach { case (role, ts, text) => out += Neighbor(-d, role, ts, text) }
+            next.lift(d - 1).foreach { case (role, ts, text) => out += Neighbor(d, role, ts, text) }
+          out.result()
 
   private def attachmentsFor(conn: Connection, sessionId: String, ts: Long, windowMs: Long = 1000): List[Attachment] =
     queryAll(
@@ -1110,10 +1806,27 @@ object RecallEngine:
     val d = MessageDigest.getInstance("SHA-256").digest(s.getBytes(java.nio.charset.StandardCharsets.UTF_8))
     d.map(b => f"${b & 0xff}%02x").mkString
 
+  /** 单会话磁盘面最新时间戳（主转录 / UI 文件 / 压缩目录 / UI append 流末片）。 */
+  private def sessionDiskMtime(dataRoot: os.Path, sid: String): Long =
+    val sessionsDir = dataRoot / "sessions"
+    val jsonPath = sessionsDir / s"$sid.json"
+    val uiPath = sessionsDir / s"$sid.ui.json"
+    val compDir = sessionsDir / sid / "compaction"
+    val base = List(jsonPath, uiPath).filter(os.isFile).map(os.mtime).foldLeft(0L)(math.max)
+    val comp = if os.isDir(compDir) then scala.util.Try(os.mtime(compDir)).getOrElse(0L) else 0L
+    val shard = listUiStreamShards(dataRoot, sid).lastOption
+      .map { case (_, p) => scala.util.Try(os.mtime(p)).getOrElse(0L) }
+      .getOrElse(0L)
+    Seq(base, comp, shard).max
+
   private def dbGeneration(conn: Connection): String =
     val lastUpd = queryOne(conn, "SELECT value FROM meta WHERE key='last_update'")(_.getString("value")).getOrElse("")
-    val cnt = queryOne(conn, "SELECT COUNT(*) c FROM messages")(_.getLong("c")).getOrElse(0L)
-    sha256Hex(s"memory-db:$lastUpd:$cnt").take(32)
+    // MAX(id) 走主键索引 O(log n)，替代每次检索都 COUNT(*) 全表计数；消息/附件任一新增都会变。
+    val (maxMsg, maxAtt) = queryOne(
+      conn,
+      "SELECT (SELECT COALESCE(MAX(id),0) FROM messages) m, (SELECT COALESCE(MAX(id),0) FROM attachments) a"
+    )(rs => (rs.getLong("m"), rs.getLong("a"))).getOrElse((0L, 0L))
+    sha256Hex(s"memory-db:$lastUpd:$maxMsg:$maxAtt").take(32)
 
   def queryChatSearch(
     dataRoot: os.Path,
@@ -1132,9 +1845,7 @@ object RecallEngine:
         var syncFailed = false
         sid.map(_.trim).filter(_.nonEmpty).foreach { targetSid =>
           if SessionScope.isMainSession(targetSid) && !ExcludeIdPrefixes.exists(targetSid.startsWith) then
-            val jsonPath = dataRoot / "sessions" / s"$targetSid.json"
-            val uiPath = dataRoot / "sessions" / s"$targetSid.ui.json"
-            val diskMtime = List(jsonPath, uiPath).filter(os.isFile).map(os.mtime).foldLeft(0L)(math.max)
+            val diskMtime = sessionDiskMtime(dataRoot, targetSid)
             if diskMtime > 0L then
               val needsSync = withConnection(dataRoot, SearchOpts(readonly = true)) { conn =>
                 queryOne(
@@ -1287,7 +1998,18 @@ object RecallEngine:
         val text = rs.getString("text")
         val stableId = sha256Hex(s"msg:$rSid:$id")
         val uiRole = if role == "assistant" then "ai" else role
-        val extra = Json.obj("role" -> Json.fromString(uiRole), "origin" -> Json.fromString("memory-db")).noSpaces
+        // 命中身份与完整原文（聊天检索统一批1）：`mid` 是**可定位的**消息身份
+        // （与回放面/DOM 同配方，见 ChatMessageIdentity），`full` 是未压平的原文——
+        // 定位腿判 found=false 时前端就地展开它，绝不弹「未能定位」失败 toast
+        // （批0 的 `replayable` 预判已撤回：那份判定归定位腿，不归搜索腿）。
+        val extra = Json
+          .obj(
+            "role" -> Json.fromString(uiRole),
+            "origin" -> Json.fromString("memory-db"),
+            "mid" -> Json.fromString(ChatMessageIdentity.mid(ts, role, text))
+          )
+          .deepMerge(SearchIndexService.fullTextFields(text))
+          .noSpaces
         (
           SearchIndexService.Hit(
             sid = rSid,

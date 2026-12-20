@@ -11,7 +11,6 @@ import nebflow.agent.PromptSections.*
 import nebflow.core.*
 import nebflow.core.compact.*
 import nebflow.core.hooks.*
-import nebflow.core.project.{NodeRoles, ProjectRuntimeRegistry}
 import nebflow.core.tools.*
 import nebflow.llm.{Fallback, TurnBudgetExceeded}
 import nebflow.shared.given
@@ -21,7 +20,7 @@ import scala.concurrent.duration.*
 
 private[agent] trait AgentRegistryEmit:
 
-  private[agent] val lifecycleLog = NebflowLogger.forName("nebflow.agent.lifecycle")
+  private[agent] val lifecycleLog = NebflowLogger.forName("stand.agent.lifecycle")
 
   private[agent] type ProcessingFn =
     (AgentDef, SharedResources, Int, Option[ActorRef[AgentCommand]], AgentState) => Behavior[AgentCommand]
@@ -66,7 +65,7 @@ private[agent] trait AgentRegistryEmit:
     val json = event.toJson(ctx.self.path.name, isSubagent, sessionId)
     ctx.forkTurn(
       wsSend(json).handleErrorWith(e =>
-        NebflowLogger.forName("nebflow.agent").warn(s"emitStream($eventName) failed: ${e.getMessage}")
+        NebflowLogger.forName("stand.agent").warn(s"emitStream($eventName) failed: ${e.getMessage}")
       )
     )
 

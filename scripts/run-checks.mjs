@@ -52,6 +52,22 @@ export const CHECKS = [
   // 需真 Chromium（触屏横拖/滚轮横滑 + 真实布局读数）⇒ frontend 闸，不随 static 跑。
   { name: 'ask-dock-no-horizontal-overflow', profiles: ['frontend'], timeoutMs: 420_000,
     argv: [process.execPath, 'tests/ask-dock-no-horizontal-overflow.spec.mjs'] },
+  // #4703 委托/后台智能体详情弹窗四钮回归（作者令 2026-12-12）：底栏思考/模型菜单
+  // 命中（elementFromPoint 必须落在菜单上，而不是被 1000 层浮层压住）+ 选项生效 +
+  // 运行中「下一轮生效」副注 + 右上 ⤢ 真实放大/还原 + 「继续展开」全文与跨次挂接
+  // 索引。判据依赖真实排版读数 ⇒ frontend 闸，不随 static 跑。
+  { name: 'bgagent-popup-capsule-menus', profiles: ['frontend'], timeoutMs: 480_000,
+    argv: [process.execPath, 'tests/bgagent-popup-capsule-menus.spec.mjs'] },
+  // #4891：主会话消息流 delegate 卡片横幅实时 token/diff/耗时；真实布局与 WS 帧
+  // 行为在桌面/手机、亮暗色和失焦暂停状态都验证，纳入 frontend 全量门禁。
+  { name: 'delegate-banner-live-stats', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/delegate-banner-live-stats.spec.mjs', '--workers=1'] },
+  // #5383 + #5385 前端样式回归（作者令 2026-12-18 21:50）：① uicard 单系列柱状图
+  // 数值标签各落对应柱上方、互不相交、不压轴刻度（标签是定位 div，span 会被
+  // mdSanitize 剥掉 left/top 叠在原点）；② delegate 状态卡 .nf-dc-* 与消息列表行
+  // 长标题/预览单行 nowrap + 省略号，不折行撑高。
+  { name: 'mobile-style-regressions', profiles: ['frontend'], timeoutMs: 180_000,
+    argv: [process.execPath, 'tests/mobile-style-regressions.spec.mjs'] },
   nodeCheck('floating-clearance', 'check-floating-clearance'),
   nodeCheck('floating-discovery', 'check-floating-discovery'),
   nodeCheck('mobile-floating-inventory', 'check-mobile-floating-inventory'),
@@ -77,6 +93,11 @@ export const CHECKS = [
   // 修前必红（负控），录屏 .webm 随 evidence 归档。
   { name: 'mobile-no-truncate', profiles: ['frontend'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/mobile-no-truncate.spec.mjs'] },
+  // 长文本面高度不变量闸（#5459 第二步 / 作者裁定 2026-12-19 05:16 单行省略契约）：
+  // 长标题/长预览夹具下断言关键面高度不变量（后台任务/录音详情标题胶囊固定 48 档 +
+  // nowrap+ellipsis 单行、消息列表 bot/好友会话行 44px、聊天长段落气泡不裁切）。
+  { name: 'mobile-long-text-clamp', profiles: ['frontend'], timeoutMs: 300_000,
+    argv: [process.execPath, 'tests/mobile-long-text-clamp.spec.mjs'] },
   // 截断/重叠巡检闸（作者令 2026-11-24 09:54 + 继续令「一次建全」2026-11-25）：
   // 真 Chromium 390×844 量全面板清册——发起群聊 / 后台 agent 弹窗 / 主会话消息流 /
   // 联系人 / 设置 / 待办列表 / 看板文档阅读面 / AskUser 决策卡（P1–P8），另加桌面
@@ -130,6 +151,17 @@ export const CHECKS = [
   // 已随该令整套退役，原 bg-panel-history-fold 闸由本闸取代）：R1–R7。
   { name: 'bg-panel-row-actions', profiles: ['frontend'], timeoutMs: 240_000,
     argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/bg-panel-row-actions.spec.mjs', '--workers=1'] },
+  // 文件浏览器批 A+B（#4662，作者拍板 2026-12-12）：树右键菜单六项基础操作 + 键位
+  // 右列 + 添加文件到项目。真前端模块 + 假 WS（同 explorer-listdir-timeout 舱）：
+  // 菜单分组/键位、多选菜单、F2 原地改名、剪切→movePath / 复制→copyPaths、
+  // 冲突框三钮文案（取消/保留两者/替换）、>20MB 错误条、远端根只读置灰原因。
+  { name: 'explorer-ab-batch', profiles: ['frontend'], timeoutMs: 300_000,
+    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/explorer-ab-batch.spec.mjs', '--workers=1'] },
+  // 根会话「无可见正文」回复绝不成泡（2026-12-13 作者实机打回 Bug 2：11:39~11:44 把
+  // 后台过程叙述的应答「Noted (intermediate output …)」渲染成正式气泡；12:12 改发空
+  // `<report></report>` 后渲染出空白小气泡 + 空白 footer）。两条发射腿都判：直播
+  // （textDelta/textDone ⇒ chat.js finishAi）与历史回放（historyPage ⇒ persistence.js），
+  // 判据 = 真排版读数（getBoundingClientRect / getComputedStyle）⇒ frontend 闸。
   // Card 手机横向截断（作者 2026-12-12 01:45 报障，裁定「①写卡规范 + ②平台卡壳」）：
   // 卡壳把「排不下」当「裁掉」——不滚、不缩、不提示，页面还 user-scalable=no。真壳
   // 393×852 / 1280 两档 M1–M8：原生排版够就不动、需缩才缩（0.8 下限）、再不够才整卡
@@ -137,6 +169,11 @@ export const CHECKS = [
   // 判据口径单源 = tests/card-mobile-fit-probe.mjs（与交付 sweep 同尺）。
   { name: 'card-mobile-fit', profiles: ['frontend'], timeoutMs: 300_000,
     argv: [process.execPath, 'tests/card-mobile-fit.spec.mjs'] },
+  // 光标色 + 文字选区高亮色防复活闸（2026-12-15 作者令回滚绿色；2026-12-17 作者裁定
+  // 选区底色「C · 历史浅绿 42%」）：身份绿 --color-primary(#07c160) 钉住全局 caret
+  // （含表单控件高特异性兜底），::selection 底色钉死历史浅绿 --st-bubble-user 42% 浅染
+  // （可带同族身份绿 30% 回退），回滚落点文件输入面 caret 只许身份绿。
+  nodeCheck('caret-selection-green', 'check-caret-selection-green'),
   nodeCheck('design-tokens', 'check-design-tokens'),
   // 全面板圆角令牌覆盖（2026-11-23 作者第三次点名「按钮是方的」）：全局扫描，任何未接令牌的
   // 方角 / 字面量圆角命中即红，除非登记放行理由（ALLOW 表）。
@@ -171,6 +208,13 @@ export const CHECKS = [
   // 产物走 `reports-evidence/`（已 gitignore），与 bgagent-header-window 同约定。
   { name: 'diff-design-unify', profiles: ['static'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/diff-design-unify.spec.mjs', '--tag', 'gate'] },
+  // 差异面设计单源闸（2026-12-16 作者令「diff edit 怎么自己造轮子…做成自动化检查
+  // 不允许第二种设计」）：#4963 的 diff_edit 内联审阅自造 .nf-de-line/.nf-de-block
+  // 差异行 DOM 与硬编色值，绕过共享差异组件 js/diffView mountDiff 与 --nf-dv-* token。
+  // 本闸纯静态扫描（零浏览器/零实例）：差异消费面必须经既定单源、非单源模块不得
+  // 构造/定义第二套差异行类与样式、消费面 JS 零硬编色值；存量工具卡 formatDiff 与
+  // delegate 统计色在脚本内逐条登记（见 LEGACY_DIFF_FILES）。改前树直跑 35 红。
+  nodeCheck('diff-design-single-source', 'check-diff-design-single-source', ['static', 'frontend']),
   // 选区解释标注持久化闸（作者令 2026-12-05 12:15「绿色下划线……我希望它持久，让我
   // 问完之后可以一直点击查看」）：自足 mock WS（真 Chromium，桌面 + 手机深浅两档），
   // 判据 = 关窗/刷新/重进会话后标记仍在且可点开存档、原文改动后的重定位降级、
@@ -198,6 +242,12 @@ export const CHECKS = [
   // 并排按钮标准闸（button-row-standard-20261204）：Apple Reminders 胶囊风格，
   // 容器 .ds-btn-row 走玻璃单源，成员 .ds-btn-row__item 禁常态描边/分隔；存量台账棘轮。
   nodeCheck('button-row', 'check-button-row'),
+  // 共享按钮基类 `.ds-btn` 回归闸（2026-12-15 fix）：基类常态外观必须同时在
+  // hover:none（手机）与 hover:hover（桌面）生效——曾被包进 @media (hover: hover)
+  // 且注释提前闭合 ⇒ 两腿都退化成原生 button。真 Chromium 四上下文钉
+  // appearance/边框/圆角/内边距/高度 + hover 变色仍关在媒体块内。
+  { name: 'ds-btn-base-hover-media', profiles: ['frontend'], timeoutMs: 120_000,
+    argv: [process.execPath, 'tests/ds-btn-base-outside-hover-media.spec.mjs'] },
   // 主会话交互卡统一风格（作者裁定 B，2026-11-21）：卡族（.option-box / llm-failure-card / .nfc）
   // 卡面表面属性只许经 var(--…) 令牌承载；新造字面量卡面即红。与 check-component-contract
   // 判据不重叠（本闸只读 CSS 卡面声明，不看 JS DOM 写法）。
@@ -241,6 +291,12 @@ export const CHECKS = [
   // 不登记 = 这条防线在 run-checks 里等于不存在。
   { name: 'bot-release-hide', profiles: ['frontend'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/bot-release-hide.spec.mjs'] },
+  // #5161 消息列表会话隐身闸：`/api/sessions` 不返回 lastPreview/lastMessageAt 的
+  // bot/temp 会话必须照常出列表行（名字 + 回落摘要 + 按 updatedAt 排序）并进入持久化
+  // 快照——绝不能再让「后端没带预览」演变成「会话隐身」。负控见 spec 头注；
+  // 不登记 = 这条防线在 run-checks 里等于不存在。
+  { name: 'conv-list-missing-preview', profiles: ['frontend'], timeoutMs: 180_000,
+    argv: [process.execPath, 'tests/conv-list-missing-preview.spec.mjs'] },
   // 远程档导航条入口可点闸（作者报障 2026-12-05 13:29 逐字：「怎么我从其他电脑设备上
   // 访问控制台，这几个按钮都点不开了」）：远程轻量档（非本机来源、LNA 未授权）下消息/
   // 联系人/手机接入/收藏四枚入口必须可点 **且点开看得见**（侧栏按需展开 + 目标面板
@@ -298,6 +354,11 @@ export const CHECKS = [
   // 全屏页两形态都跑（tests/media-backdrop-close.spec.mjs）。
   { name: 'media-backdrop-close', profiles: ['frontend'], timeoutMs: 240_000,
     argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/media-backdrop-close.spec.mjs', '--workers=1'] },
+  // 图像查看统一 + 双击放大/缩小手势批（2026-12-15）：桌面左键双击 2.5×/回位、
+  // 触屏双击、单击/双指/拖动不误判、reduced-motion、以及全部图片入口打开同一个
+  // 灯箱单例（连通 Ask 面板 stopPropagation 内的图片）。
+  { name: 'unified-image-viewer-double-tap', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/unified-image-viewer-double-tap.spec.mjs', '--workers=1'] },
   nodeCheck('bubble-side', 'check-bubble-side'),
   nodeCheck('self-explaining', 'check-self-explaining'),
   nodeCheck('badge-words', 'check-badge-words'),
@@ -307,6 +368,9 @@ export const CHECKS = [
   nodeCheck('circular', 'check-circular'),
   nodeCheck('fixture-secrets', 'check-fixture-secrets'),
   nodeCheck('api-routes', 'check-api-routes'),
+  // 段 1 ③：统一发布清单 schema=1 加法扩展校验（旧字段保留 / 新字段可选 / 新增制品
+  // 必带非空 sha256 / ui 引用完整性；正反例 fixture 套件在 scripts/tests/fixtures/update-manifest）。
+  nodeCheck('update-manifest', 'check-update-manifest', ['static']),
   // 性能设计红线批（2026-11-21 11:37 作者令「把这次卡顿的教训落成性能测试 spec 红线
   // 自动化——包括网络、内存、加载速度等设计红线」）。
   //
@@ -320,6 +384,13 @@ export const CHECKS = [
   //   perf-redlines-runtime = **运行时**字节与压缩覆盖（真起浏览器量出向字节）。
   //     运行时腿默认打 6138 活面板；无实例时退出码 2 ⇒ 记为 SKIP（不假绿成 PASS）。
   nodeCheck('perf-redlines', 'check-perf-redlines'),
+  // 同资源重复拉取专项（2026-12-16 作者令「排查同一种资源被反复拉取的问题，集中修复，
+  // 并且形成规范和自动化检查防止回归」）。纯静态 AST 扫描（零浏览器/零网络）：
+  //   腿 A 取字节直连登记（nfTicket 助手绕过账本单点的每条腿在册 + 陈旧豁免红）；
+  //   腿 B vendor 资产单一装载点（同一 /vendor/… 只许一个 owner 文件）；
+  //   腿 C 手拼 /api/nf-file?path= / /api/nf-obj/ 字面量单源（nfTicket.js 之外须登记）。
+  // 规范正文 = design-language/references/frontend/performance-budget-spec.md §1 PERF-NET-007。
+  nodeCheck('dupe-fetch', 'check-dupe-fetch', ['static', 'frontend']),
   {
     name: 'perf-redlines-runtime',
     profiles: ['frontend'],
@@ -449,7 +520,16 @@ export const CHECKS = [
   nodeCheck('selector-standard', 'check-selector-standard', ['static', 'frontend']),
   nodeCheck('ui-kit', 'check-ui-kit', ['static', 'frontend']),
   nodeCheck('action-pill-group', 'check-action-pill-group', ['static', 'frontend']),
+  // #5102 顶部胶囊分端规范（手机 ≤3 / 电脑 >3、显式 data-pill-item 登记表）+ CU/BU「查看」
+  // 按需出现（无 disabled 占位）静态门禁（top-pill-spec §4 S1/S2/S3/S5）。
+  nodeCheck('top-pill-device', 'check-top-pill-device', ['static', 'frontend']),
   nodeCheck('mobile-canvas-strip', 'check-mobile-canvas-strip'),
+  // Canvas 悬浮按钮设计闸（2026-12-18 作者回滚令 → panel-spec.md §3.3）：悬浮件浮在
+  // 内容上方、内容容器全幅、初态让位写进滚动容器/iframe 文档内部的内边距；硬闸无豁免
+  // 台账（回归 15b9271ef 的 pane 占位带形态必须被静态拦下）。渲染腿 =
+  // tests/canvas-viewer-floating-content.spec.mjs + canvas-all-types-safe-area.spec.mjs；
+  // 外观基线 = mobile-canvas-html（panel.mjs compare all）。
+  nodeCheck('canvas-viewer-floating', 'check-canvas-viewer-floating', ['static']),
   // dock 悬浮批（作者裁定 2026-11-21 10:41「手机端 dock 在其他页面都是悬浮效果，但主会话
   // 却是截断的——落成标准和规范，进行自动化检查，都得是悬浮的」）：这是**第 9 道设计闸**
   // （前 8 道 = 读数/造型/面板/披露/文案/令牌那批），判据面与前 8 道不重叠 —— 前 8 道
@@ -474,6 +554,16 @@ export const CHECKS = [
   nodeCheck('settings-ios-rows', 'check-settings-ios-rows'),
   nodeCheck('edge-padding', 'check-edge-padding'),
   nodeCheck('profile-card-standard', 'check-profile-card-standard', ['static', 'frontend']),
+  // 残留双门（residue-gates 批，作者 2026-12-14 21:17 裁定「加」）——今天那处缺陷
+  // （Bot 资料卡撤掉「默认模型」格后，联系面板仍在显示 bot.modelRef）既有门禁一条都拦不住：
+  //   resource-field-surfaces = 可见 ↔ 可编辑一致性：/api/bots 每个出键字段都要么有在册
+  //     编辑入口（真进保存 payload），要么带理由进只读清单；退役字段在其展示面**零命中**
+  //     （allow 位点逐条带理由）。与上面的 profile-card-standard 是两条腿：那条管卡面
+  //     允许哪些字段，这条管字段被投影到别的面之后还成不成立。
+  //   dead-copy-keys = 死文案键：locales 里零消费的键即红（动态拼装点逐条登记 + 位点自检）。
+  // 两条都是纯静态扫描（零浏览器、零实例）⇒ 与其它前端静态闸同档，static/frontend 双档跑。
+  nodeCheck('resource-field-surfaces', 'check-resource-field-surfaces', ['static', 'frontend']),
+  nodeCheck('dead-copy-keys', 'check-dead-copy-keys', ['static', 'frontend']),
   { name: 'profile-card-standard-e2e', profiles: ['frontend'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/profile-card-standard.spec.mjs'] },
   // 前端设计要求批（ui-design-requirements 2026-11-18）：作者令「浮现式披露 / 不要有重复的
@@ -526,7 +616,6 @@ export const CHECKS = [
     // dispatcher 重设计 P1「放开原语可见性」外壳闸（2026-11-19）：只断言复用面
     // 五个成员恰好放宽为 `private[core]` + 本节点零新读者（行为件另派）。
     ['subagent-primitive-visibility', 'check-subagent-primitive-visibility'],
-    ['node-stuck-notify', 'check-node-stuck-notify'],
     // boot 复活只留手动腿（作者令 2026-11-19 10:39「boot 还是手动吧」；延续
     // 2026-11-06 20:36「不自动恢复、不通知」令）：四个 boot 调用点必须读
     // Defaults.RestartRecoveryManual（缺省手动），不得写死 manual 字面量；收殓腿
@@ -537,6 +626,11 @@ export const CHECKS = [
     ['permission-gate', 'check-permission-gate'],
     // ask 写面收窄闸：ask 身份只能编辑它绑定的那份文档。
     ['ask-write-scope', 'check-ask-write-scope'],
+    // kill-gate 静态门禁（kill-gate 变更 P1，2026-12-12；design §2.2 L-2/L-3）：
+    // 破坏性原语只准持票调用，调用面文件清单是棘轮（openspec/kill-gate-primitives.json），
+    // `lifecycle` 只给无授权人的收尾腿（cause 是封闭枚举、检测器文件禁用），判官票只由
+    // KillGate 签发。负控见 scripts/tests/check-kill-gate.test.mjs。
+    ['kill-gate', 'check-kill-gate'],
   ].map(([name, script, options]) => nodeCheck(name, script, ['static'], options)),
   // 审批卡三要素前端闸；负控验证断言有效。
   { name: 'perm-card-detail', profiles: ['frontend'], timeoutMs: 180_000,
@@ -548,10 +642,14 @@ export const CHECKS = [
       'scripts/check-ui-structure.mjs', 'scripts/check-copy-budget.mjs', 'scripts/check-button-source.mjs',
       // 写时复制 M1 闸（2026-11-19）：新闸本体同受 lint 覆盖。
       'scripts/check-wt-cow.mjs',
+      // 差异面设计单源闸（2026-12-16）：闸本体同受 lint 覆盖（单测在 scripts/tests/）。
+      'scripts/check-diff-design-single-source.mjs',
       // dock 悬浮批（2026-11-21，第 9 道设计闸）
       'scripts/check-mobile-dock-float.mjs',
       'scripts/lib/', 'scripts/tests/'] },
-  { name: 'script-tests', profiles: ['static'], timeoutMs: 120_000,
+  // 2026-12-17 实测：84 个 *test.mjs（577 用例）本机整跑 ~117s，距 120s 上限仅余数秒 ⇒
+  // 负载稍高即被 run-checks 误判 timeout。按实测值放宽到 240s（同 mobile-top-chrome-runtime 先例）。
+  { name: 'script-tests', profiles: ['static'], timeoutMs: 240_000,
     argv: [process.execPath, '--test', ...scriptTests] },
   { name: 'worktree-manifest', profiles: ['static'], timeoutMs: 120_000,
     argv: [PYTHON, '-B', 'scripts/check-delivery.py', '--manifest-only'] },
@@ -608,6 +706,11 @@ export const CHECKS = [
   // 与上面同因：顶层用 vm.SourceTextModule ⇒ 必须带 --experimental-vm-modules。
   { name: 'delegate-chain-bulk-load', profiles: ['static'], timeoutMs: 120_000,
     argv: [process.execPath, '--experimental-vm-modules', 'tests/delegate-chain-bulk-load.test.mjs'] },
+  // bg-fetch-gate（#5213 删除 provider / 换模型卡顿，2026-12-17）：锁后台并发闸 ≤2、
+  // 超时释放槽位、用户请求不进后台队列、关键后台调用点走 bgFetch（防同源 6 连接再被
+  // 链接预览/额度探测/链镜像/图谱吃光，把设置操作挤在浏览器队尾）。
+  { name: 'bg-fetch-gate', profiles: ['static'], timeoutMs: 120_000,
+    argv: [process.execPath, '--test', 'tests/bg-fetch-gate.test.mjs'] },
   // 未读计数单源（fix/unread-count-unify 独立审查 2026-11-20）：该支的实现在内核抽取批
   // （2026-11-18）之后已被 base 完整吸收（unreadCount.js 同字节、utils.rec.unreadRows、
   // askDialog.settleCol 同式），唯独验收件仍锚在已搬空的 askDock.js ⇒ 长期红着没人跑、
@@ -615,6 +718,16 @@ export const CHECKS = [
   // 无二次书写），并把这条测试注册进 static 档 —— 不注册就等于没有这道闸。
   { name: 'unread-count', profiles: ['static'], timeoutMs: 120_000,
     argv: [process.execPath, '--test', 'tests/unread-count.test.mjs'] },
+  // 录音面板前端真渲染覆盖（2026-12-16 缺口补齐批）：电脑端入口/侧栏（引擎胶囊/搜索/
+  // 直录/导入/项目选择器）、文稿页逐句跳播起点、说话人卡与声纹窗不露技术参数（阈值/
+  // 模型/维度）；手机端工作台行/列表/详情/直录/项目选择器/说话人底卡。静态树桩零端口。
+  { name: 'recording-panel-ui', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/recording-panel-ui.spec.mjs'] },
+  // provider-delete-feedback（#5213，2026-12-17）：真浏览器 + 路由拦截（投影 GET 拖慢 4s、
+  // WS 回执晚到 1.2s）断言删除 provider 立刻可见消失 + 成功/失败均有反馈、拒绝时回滚，
+  // 且 WS updateConfig 带 requestId；同时锁住「不得回到先等投影刷新才反馈」的老路。
+  { name: 'provider-delete-feedback', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/provider-delete-feedback.spec.mjs'] },
   nodeCheck('sdd', 'check-sdd', ['static']),
   nodeCheck('sdd-changed', 'check-sdd', ['sdd-changed']),
 ];

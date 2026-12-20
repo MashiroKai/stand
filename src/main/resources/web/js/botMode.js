@@ -1,9 +1,9 @@
 import { authHeaders } from './flowHelpers.js';
 import state, { uiBridge } from './state.js';
-import { sendWs, onMessage } from './ws.js';
-import { resetChatForActiveSession, saveInputDraft, restoreInputDraft } from './sidebar.js';
+import { sendWs, onMessage, onReconnect, onDisconnect } from './ws.js';
+import { resetChatForActiveSession, saveInputDraft, restoreInputDraft, migrateSessionDraft } from './sidebar.js';
 import { chatViews } from './chatView.js';
-import { saveSessionScrollState, evictSessionHistoryCache } from './chat/sessionHistoryCache.js';
+import { evictSessionHistoryCache } from './chat/sessionHistoryCache.js';
 import { EVENTS, emit } from './events.js';
 import { clearBotUnread, getBotSessionUnreadCount } from './botUnread.js';
 import { captureMainUnreadOnOpen } from './utils.js';
@@ -14,11 +14,11 @@ import { readRoster, writeRoster, isLocalStoreEnabled } from './localStore.js';
 // 发布隐藏开关（bot-release-hide 批）：封存判据唯一真源，本文件只读不另立（见
 // featureFlags.js:botEnabled）。封存时 **入口不挂**、渲染腿整支不动（零删除）。
 import { botEnabled } from './featureFlags.js';
-import { createPlusIcon } from './components/createFab.js';
+import { createPlusIcon, createTempBubbleIcon } from './components/createFab.js';
 import { createMdDocToggle } from './components/mdDocToggle.js';
 import { setHtmlTree } from './dom.js';
 import { createIconsIn, statusIcon } from './utils.js';
-import { buildPanelPageHeader, mountCornerFabs } from './mobile/panelHeader.js';
+import { buildPanelPageHeader, mountCornerFabs, setPanelTitleCapsuleText } from './mobile/panelHeader.js';
 import { createStandSelect, placeStandPopover } from './components/standSelect.js';
 import {
   createProfileSectionCard,
@@ -31,9 +31,20 @@ import { createUiButton, createUiCloseButton, createUiPillGroup, createUiSegment
 import { syncSelectFace } from './dropdown.js';
 import { convItemKey, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
+import { attachPetAvatar, syncPetAvatars } from './petAvatar.js';
 import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
+import { syncSessionLiveWatch } from './main/sessionLiveWatch.js';
+import { ensureVendorQr } from './vendorQr.js';
+// 作者令 2026-12-14 19:02「调整的时候也要问，是只是调整未来派发，还是全部一起换」：
+// 复用设置页模型面板的同一张确认卡（modal.js 的 showConfirm，词面 = model.switch*），
+// 不新造组件、不新造术语。
+import { showConfirm, canShowConfirm, showToast } from './modal.js';
+// #5146：Bot 资料卡默认执行器下拉的原生 logo 单点（按 id 取；#5145 qoder 由同一映射落盘）。
+import { executorIcon } from './executorIcons.js';
+// 合并面板单一化批（2026-12-12）：后台任务计数单点（面板徽章/空态/行集同源）。
+import { countLiveBgTasks } from './bgMergedPanel.js';
 import {
   PIXEL_GRID_SIZE,
   PIXEL_PALETTE_PRESETS,
@@ -316,9 +327,14 @@ export async function fetchBots() {
   return Array.isArray(data.bots) ? data.bots : [];
 }
 
-export async function createBot({ name, avatar, avatarDataUrl = undefined, intro, plugins = [], projectIds = [], modelRef = null, subagentModelRef = null }) {
+export async function createBot({ name, avatar, avatarDataUrl = undefined, intro, plugins = [], projectIds = [], modelRef = null, subagentModelRef = null, mainThinking = undefined, subagentThinking = undefined }) {
   /** @type {Record<string, any>} */
   const payload = { name, avatar, intro, plugins, projectIds, modelRef: modelRef || null, subagentModelRef: subagentModelRef || null };
+  // Bot 级思考字段（thinking-mode-gap 阶段 2 批）：undefined = 不带键（跟随默认）。
+  // 作者令 2026-12-14：mainThinking 键保留在 API 面（其它调用方可写），Bot 资料页不再
+  // 传它——故解构默认 undefined = 可选。
+  if (mainThinking !== undefined) payload.mainThinking = mainThinking;
+  if (subagentThinking !== undefined) payload.subagentThinking = subagentThinking;
   if (typeof avatarDataUrl === 'string' && avatarDataUrl.trim()) {
     payload.avatarDataUrl = avatarDataUrl.trim();
   }
@@ -333,8 +349,14 @@ export async function createBot({ name, avatar, avatarDataUrl = undefined, intro
   return data.bot;
 }
 
+/**
+ * 更新 Bot。`subagentModelScope`（作者令 2026-12-14 第二阶段）只在**本次保存**要改
+ * subagentModelRef 时上送：'new-only' = 先把该 Bot 名下在跑（Processing ∪ Frozen）子
+ * 智能体会话钉在旧模型上再更新；'with-running' = 不钉（下一请求自然读到新值，今天已有
+ * 行为，显式传只为让后端记一次审计口径）。省略 = 后端只有「同时切换」行为。
+ */
 export async function updateBot(id, opts = {}) {
-  const { name, avatar, avatarUrl, avatarDataUrl, intro, plugins, projectIds, modelRef, subagentModelRef } = opts;
+  const { name, avatar, avatarUrl, avatarDataUrl, intro, plugins, projectIds, modelRef, subagentModelRef, subagentModelScope, mainThinking, subagentThinking, defaultExecutor } = opts;
   /** @type {Record<string, any>} */
   const payload = {};
   if (name !== undefined) payload.name = name;
@@ -346,6 +368,12 @@ export async function updateBot(id, opts = {}) {
   if (projectIds !== undefined) payload.projectIds = projectIds;
   if (modelRef !== undefined) payload.modelRef = modelRef || null;
   if (subagentModelRef !== undefined) payload.subagentModelRef = subagentModelRef || null;
+  if (subagentModelScope !== undefined) payload.subagentModelScope = subagentModelScope;
+  // Bot 级思考成对字段（阶段 2 批）：undefined = 不动存量；null = 清空（跟随默认）。
+  if (mainThinking !== undefined) payload.mainThinking = mainThinking;
+  if (subagentThinking !== undefined) payload.subagentThinking = subagentThinking;
+  // #5146：默认执行器（undefined = 不动存量；null = 清空跟随全局默认）。
+  if (defaultExecutor !== undefined) payload.defaultExecutor = defaultExecutor || null;
   const res = await fetch(`/api/bots/${encodeURIComponent(id)}`, {
     method: 'PUT',
     credentials: 'same-origin',
@@ -404,26 +432,6 @@ export async function unbindBotFeishu(botId) {
   return data;
 }
 
-/** @type {Promise<void>|null} */
-let botQrVendorPromise = null;
-function ensureBotVendorQr() {
-  const w = /** @type {any} */ (window);
-  if (typeof w.qrcode === 'function') return Promise.resolve();
-  if (!botQrVendorPromise) {
-    botQrVendorPromise = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = '/vendor/qrcode.js';
-      script.onload = () => resolve();
-      script.onerror = () => {
-        botQrVendorPromise = null;
-        reject(new Error('vendor qrcode.js load failed'));
-      };
-      document.head.appendChild(script);
-    });
-  }
-  return botQrVendorPromise;
-}
-
 function renderBotQrFallback(container, url) {
   const note = document.createElement('div');
   note.className = 'social-scan-fallback';
@@ -471,7 +479,7 @@ function drawBotQr(container, url) {
 function renderBotFeishuQr(container, url) {
   const w = /** @type {any} */ (window);
   if (typeof w.qrcode !== 'function') {
-    ensureBotVendorQr()
+    ensureVendorQr()
       .then(() => {
         if (container.isConnected) drawBotQr(container, url);
       })
@@ -510,18 +518,38 @@ export async function fetchBotProfile(id) {
 }
 
 /**
- * 保存 Bot 资料（未传的字段不下发，交由服务端保持原值）。
- * @param {string} id
- * @param {{ name?: any, soul?: any, intro?: any, projectIds?: any, plugins?: any, modelRef?: any, subagentModelRef?: any }} patch
+ * #5146：本机已装执行器探测（GET /api/executors?installed=1）。
+ * 只列本机实际检测到的可选执行器（每项 id / name / installed / version / logo /
+ * unavailableReason）；探测失败返回 null（调用方展示提示态，不伪造选项）。
  */
-export async function saveBotProfile(id, { name, soul, intro, projectIds, plugins, modelRef, subagentModelRef }) {
+export async function fetchInstalledExecutors() {
+  try {
+    const res = await fetch('/api/executors?installed=1', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data.executors)
+      ? data.executors.filter((ex) => ex && typeof ex.id === 'string' && ex.id.trim() && ex.installed !== false)
+      : [];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 保存 Bot 资料（名称 / Soul / 人设 / 项目 / 插件）。模型与思考字段不在这里写——它们
+ * 走 `updateBot`（PUT /api/bots/:id）：同一份 subagentModelRef 曾在本函数与 updateBot
+ * 各写一遍（双写），task#4833 第二阶段按作者令清掉资料页腿。
+ */
+export async function saveBotProfile(id, { name, soul, intro, projectIds, plugins }) {
   /** @type {Record<string, any>} */
   const payload = { name, soul };
   if (intro !== undefined) payload.intro = intro;
   if (projectIds !== undefined) payload.projectIds = projectIds;
   if (plugins !== undefined) payload.plugins = plugins;
-  if (modelRef !== undefined) payload.modelRef = modelRef || null;
-  if (subagentModelRef !== undefined) payload.subagentModelRef = subagentModelRef || null;
   const res = await fetch(`/api/bots/${encodeURIComponent(id)}/profile`, {
     method: 'PUT',
     credentials: 'same-origin',
@@ -598,46 +626,12 @@ export async function deleteBot(id) {
 }
 
 /**
- * Clear a resident Bot's chat history & conversation context without deleting
- * the Bot config, Soul.md, avatar, plugins, or project bindings.
+ * Soft-delete a conversation (bot or temp session) — the backend moves it to
+ * the archive panel's "Recently deleted" section for a 7-day TTL (#5140).
+ * Safely returns to the main session if the deleted session was active.
  */
-export async function clearBotSessionHistory(sessionMeta) {
-  const sid = typeof sessionMeta === 'string' ? sessionMeta : (sessionMeta && sessionMeta.id);
-  if (!sid) throw new Error('Missing bot session id');
-  const bot = getBotBySessionId(sid, typeof sessionMeta === 'object' ? sessionMeta?.botId : null);
-  const url = bot && bot.id
-    ? `/api/bots/${encodeURIComponent(bot.id)}/clear-history`
-    : `/api/sessions/${encodeURIComponent(sid)}/messages`;
-  const method = bot && bot.id ? 'POST' : 'DELETE';
-  const res = await fetch(url, {
-    method,
-    credentials: 'same-origin',
-    headers: apiHeaders(false),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json().catch(() => ({ ok: true }));
-  clearBotUnread(sid);
-  evictSessionHistoryCache(sid);
-  if (Array.isArray(state.sessions)) {
-    state.sessions = state.sessions.map((s) => (
-      s && s.id === sid
-        ? { ...s, lastPreview: '', lastMessageAt: 0, hasUnread: false }
-        : s
-    ));
-  }
-  if (state.activeSessionId === sid) {
-    resetChatForActiveSession();
-    syncMainSessionChrome();
-  }
-  return data;
-}
-
-/**
- * Delete a temporary session and its messages, safely returning to main session
- * if the deleted session was currently active.
- */
-export async function deleteTempSession(sessionId) {
-  if (!sessionId) throw new Error('Missing temp session id');
+export async function deleteConversationSession(sessionId) {
+  if (!sessionId) throw new Error('Missing session id');
   const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
     method: 'DELETE',
     credentials: 'same-origin',
@@ -646,6 +640,7 @@ export async function deleteTempSession(sessionId) {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json().catch(() => ({ deleted: true }));
   clearBotUnread(sessionId);
+  evictSessionHistoryCache(sessionId);
   if (Array.isArray(state.sessions)) {
     state.sessions = state.sessions.filter((s) => !(s && s.id === sessionId));
   }
@@ -948,6 +943,50 @@ function createBotPixelAvatarEditor(opts = {}) {
   };
 }
 
+// ── Bot 级思考成对字段（thinking-mode-gap 阶段 2 批，2026-12-14 样张视图②③）──
+// 「主会话模型 → 主会话思考」「子智能体模型 → 子智能体思考」两组成对字段。
+// 🔴 角色级配置（2026-10-29 作者令铁律）：按 Bot 角色面配置，不是按模型配置。
+// 档位值线与设置页/浮层同表：''（跟随默认 = 引擎解析链落到槽位/全局）/ off / 五档。
+const THINKING_TIERS = ['minimal', 'low', 'medium', 'high', 'max'];
+const THINKING_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32768, max: 65536 };
+
+/** 引擎 ThinkingConfig → 档位 UI 值（off = enabled:false；null = 跟随默认）。 */
+function botThinkingWireToValue(wire) {
+  if (!wire || typeof wire !== 'object') return '';
+  if (wire.enabled === false) return 'off';
+  return typeof wire.effort === 'string' ? wire.effort : 'medium';
+}
+
+/** 档位 UI 值 → 引擎 wire（'' = null 跟随默认）。 */
+function botThinkingValueToWire(value) {
+  if (!value) return null;
+  if (value === 'off') return { enabled: false };
+  return { enabled: true, effort: value, budgetTokens: THINKING_BUDGETS[value] || 8192 };
+}
+
+/** Bot 表单思考下拉（原生 select，样式与 bot-input 一族）——Bot 资料页只留子智能体思考。 */
+function buildBotThinkingSelect(initial) {
+  const sel = document.createElement('select');
+  sel.className = 'bot-input bot-thinking-picker profile-inline-input';
+  sel.setAttribute('aria-label', t('bot.subagentThinking'));
+  const follow = document.createElement('option');
+  follow.value = '';
+  follow.textContent = t('thinking.followDefault');
+  sel.appendChild(follow);
+  const off = document.createElement('option');
+  off.value = 'off';
+  off.textContent = t('settings.thinkingEffort.off');
+  sel.appendChild(off);
+  for (const tier of THINKING_TIERS) {
+    const opt = document.createElement('option');
+    opt.value = tier;
+    opt.textContent = t(`settings.thinkingEffort.${tier}`);
+    sel.appendChild(opt);
+  }
+  sel.value = botThinkingWireToValue(initial);
+  return sel;
+}
+
 /**
  * @param {{ onSaved?: (bot?: any) => void }} [opts]
  */
@@ -1109,7 +1148,7 @@ function openBotFormModal(opts = {}) {
     const next = nameInput.value.trim() || modalTitleText;
     heroNameEl.textContent = next;
     modalTitle.textContent = next;
-    if (capsuleEl) capsuleEl.textContent = next;
+    if (capsuleEl) setPanelTitleCapsuleText(capsuleEl, next);
   });
 
   const introInput = document.createElement('textarea');
@@ -1143,6 +1182,11 @@ function openBotFormModal(opts = {}) {
       selectedSubagentModelRef = typeof val === 'string' ? val.trim() : '';
     },
   });
+
+  // Bot 级思考字段（作者令 2026-12-14：「Bot 资料页只调整子智能体的模型」「主会话
+  // 思考去掉」）——Bot 资料页只留子智能体思考一格；主会话思考的调节入口 =
+  // 设置 → 模型配置 →「Bot 默认模型」行的思考强度格（槽位 bot-default）。
+  const subagentThinkingSelect = buildBotThinkingSelect(null);
 
   const selectedProjects = new Set();
   const projectsPicker = createStandSelect({
@@ -1243,6 +1287,14 @@ function openBotFormModal(opts = {}) {
     ctrlEl: subagentModelPicker.el,
     extraClass: 'bot-profile-row',
   });
+  // 思考行（作者令 2026-12-14「Bot 资料页只调整子智能体的模型」）：只留子智能体
+  // 思考一格（模型行 → 思考行成对）。
+  const subagentThinkingRow = createProfileSettingRow({
+    icon: 'cpu',
+    title: t('bot.subagentThinking'),
+    ctrlEl: subagentThinkingSelect,
+    extraClass: 'bot-profile-row',
+  });
   const projectsRow = createProfileSettingRow({
     icon: 'folder',
     title: '归属项目',
@@ -1259,6 +1311,7 @@ function openBotFormModal(opts = {}) {
     nameRow.frag,
     introNavRow.btn,
     subagentRow.frag,
+    subagentThinkingRow.frag,
     projectsRow.frag,
     pluginsRow.frag
   );
@@ -1354,6 +1407,8 @@ function openBotFormModal(opts = {}) {
   };
   const onKey = (e) => {
     if (e.key === 'Escape') {
+      // 同 :2453 资料页面：backSwipe 已消费的 Esc 在此静立（表单弹窗同批守卫）。
+      if (e.defaultPrevented) return;
       if (activeSubPage) {
         activeSubPage.close();
         return;
@@ -1363,15 +1418,8 @@ function openBotFormModal(opts = {}) {
   };
   document.addEventListener('keydown', onKey);
 
-  const closeBtn = createUiButton({
-    icon: 'x',
-    label: '取消',
-    title: '取消',
-    variant: 'pill',
-    iconOnly: true,
-    className: 'bot-profile-close-btn',
-    onClick: close,
-  });
+  // 底部药丸栏旧叉退役（作者令 2026-12-14 ×去冗余，与 openBotProfileModal 同款）：
+  // 关闭单源 = 左上角 ×；创建卡药丸栏只剩「创建」一钮。
   const submitBtn = createUiButton({
     icon: 'check',
     label: '创建 Bot',
@@ -1401,10 +1449,12 @@ function openBotFormModal(opts = {}) {
         projectIds: Array.from(selectedProjects),
         plugins: Array.from(selectedPlugins),
         subagentModelRef: selectedSubagentModelRef || null,
+        // 子智能体思考：'' → null（跟随默认）。主会话思考在 Bot 资料页不再提供入口
+        // （作者令 2026-12-14），新建不带该键 → 引擎按槽位/全局解析。
+        subagentThinking: botThinkingValueToWire(subagentThinkingSelect.value),
       });
-      if (saved?.id && selectedSubagentModelRef && !saved.subagentModelRef) {
-        await updateBot(saved.id, { subagentModelRef: selectedSubagentModelRef }).catch(() => {});
-      }
+      // 双写退役（task#4833 第二阶段顺手清）：createBot 的 POST 体本已带 subagentModelRef，
+      // 事后那次 updateBot 只是给「旧服务端不吃该键」留的兜底——同一份数据写两遍，删。
       close();
       syncUpdatedBotCache(saved);
       if (typeof onSaved === 'function') onSaved(saved);
@@ -1444,7 +1494,7 @@ function openBotFormModal(opts = {}) {
     submitBtn.addEventListener('click', handleSubmit);
     const actionsBar = document.createElement('div');
     actionsBar.className = 'ui-panel-fab-bar bot-profile-fab-bar';
-    actionsBar.appendChild(createUiPillGroup([closeBtn, submitBtn], { ariaLabel: '创建 Bot 操作' }));
+    actionsBar.appendChild(createUiPillGroup([submitBtn], { ariaLabel: '创建 Bot 操作' }));
     const modalFrame = document.createElement('div');
     modalFrame.className = 'bot-profile-modal-frame';
     modalFrameEl = modalFrame;
@@ -1513,6 +1563,19 @@ export function openBotProfileModal(bot) {
     : 'bot-modal bot-profile-modal bot-profile-ap-shell profile-card-ap-shell';
   modal.dataset.profileCard = 'bot-profile';
 
+  // 悬浮钮安全区（nf4800 追加批）：桌面玻璃卡壳（.bot-profile-modal）固定不滚，
+  // 内容收进 .bot-profile-modal-scroll 滚动域——卡壳底部按悬浮钮槽位同一对令牌
+  // （--fab-corner-bottom + --fab-size）预留安全带，✓ 悬浮钮任何滚动位都压不到
+  // 内容（panel-spec.md §3.2.3 零遮挡；结构同 ui-kit.css .ui-panel-body 槽位）。
+  // 手机层走 .bot-subpage-scroll 既有结构，不受影响。
+  let modalBody = modal;
+  if (!isMobile) {
+    const modalScroll = document.createElement('div');
+    modalScroll.className = 'bot-profile-modal-scroll';
+    modal.appendChild(modalScroll);
+    modalBody = modalScroll;
+  }
+
   let capsuleEl = null;
   const modalTitle = document.createElement('h3');
   modalTitle.className = 'bot-profile-modal-title';
@@ -1527,7 +1590,7 @@ export function openBotProfileModal(bot) {
       onClick: () => close(),
     }));
     profileHeader.appendChild(modalTitle);
-    modal.appendChild(profileHeader);
+    modalBody.appendChild(profileHeader);
   }
 
   const createBotSectionCard = createProfileSectionCard;
@@ -1597,7 +1660,7 @@ export function openBotProfileModal(bot) {
     const next = nameInput.value.trim() || 'Bot';
     modalTitle.textContent = next;
     heroNameEl.textContent = next;
-    if (capsuleEl) capsuleEl.textContent = next;
+    if (capsuleEl) setPanelTitleCapsuleText(capsuleEl, next);
   });
 
   let pixelDirty = false;
@@ -1655,7 +1718,7 @@ export function openBotProfileModal(bot) {
 
   pixelPanel.append(pixelEditor.el, usePixelBtn);
   pane.append(avatarWrap, fileInput, heroNameRow, heroSubEl, heroActions, pixelPanel);
-  modal.appendChild(pane);
+  modalBody.appendChild(pane);
 
   // Settings-style grouped config cards
   const configSec = document.createElement('div');
@@ -1670,6 +1733,32 @@ export function openBotProfileModal(bot) {
   if (currentBot.intro) introInput.value = currentBot.intro;
 
   let selectedSubagentModelRef = currentBot.subagentModelRef ? String(currentBot.subagentModelRef).trim() : '';
+  // 生效范围（作者令 2026-12-14 第二阶段）：下拉一改就问「仅新派发 / 同时切换在跑任务」，
+  // 答案只在本面暂存（行下灰字读数），随整页 ✓ 保存上送 subagentModelScope；改回原值 ⇒
+  // 读数消失、不上送（等同没动过）。originalSubagentModelRef = 该 Bot 的存量值（profile
+  // 重读时同步刷新），用于判「改回原值」。
+  let originalSubagentModelRef = selectedSubagentModelRef;
+  let subagentModelScope = '';
+  const subagentScopeNote = document.createElement('div');
+  subagentScopeNote.className = 'set-row-hint bot-profile-subagent-scope';
+  subagentScopeNote.hidden = true;
+  const paintScope = () => {
+    if (!subagentModelScope) {
+      subagentScopeNote.hidden = true;
+      subagentScopeNote.textContent = '';
+      return;
+    }
+    subagentScopeNote.hidden = false;
+    subagentScopeNote.textContent = t('bot.subagentScopeReadout', {
+      scope: subagentModelScope === 'new-only'
+        ? t('bot.subagentScopeNewOnly')
+        : t('bot.subagentScopeWithRunning'),
+    });
+  };
+  const applyScope = (scope) => {
+    subagentModelScope = scope === 'new-only' ? 'new-only' : 'with-running';
+    paintScope();
+  };
   const subagentModelPicker = createStandSelect({
     multiple: false,
     searchable: true,
@@ -1688,9 +1777,137 @@ export function openBotProfileModal(bot) {
     ],
     value: selectedSubagentModelRef,
     onChange: (val) => {
-      selectedSubagentModelRef = typeof val === 'string' ? val.trim() : '';
+      const next = typeof val === 'string' ? val.trim() : '';
+      const prev = selectedSubagentModelRef;
+      if (next === prev) return;
+      const revert = () => { subagentModelPicker.setValue(prev); };
+      if (next === originalSubagentModelRef) {
+        // 改回存量值 ⇒ 无待生效改动（读数行隐藏、不上送 scope）。
+        selectedSubagentModelRef = next;
+        subagentModelScope = '';
+        paintScope();
+        return;
+      }
+      // 两档询问卡（词面沿用 model.switch*）：确认 = 仅新派发，第三钮 = 同时切换在跑任务，
+      // 保留键 = 取消。卡上不显示在跑任务数量（作者令）——数量只留在后端响应里。
+      if (!canShowConfirm()) { revert(); return; }
+      let opened = false;
+      try {
+        opened = showConfirm(
+          t('model.switchConfirmTitle'),
+          t('model.switchConfirmMessage', {
+            role: t('bot.subagentModel'),
+            model: next || t('bot.subagentModelFollow'),
+          }),
+          () => {
+            selectedSubagentModelRef = next;
+            applyScope('new-only');
+          },
+          {
+            tone: 'neutral',
+            confirmLabel: t('model.switchNewOnly'),
+            keepLabel: t('model.switchCancel'),
+            alt: {
+              label: t('model.switchAlsoRunning'),
+              onAlt: () => {
+                selectedSubagentModelRef = next;
+                applyScope('with-running');
+              },
+            },
+            focus: 'keep',
+            failClosed: true,
+            onDismiss: revert,
+          }
+        );
+      } catch {
+        opened = false;
+      }
+      if (!opened) revert();
     },
   });
+
+  // Bot 级思考字段（作者令 2026-12-14：「Bot 资料页只调整子智能体的模型」「主会话
+  // 思考去掉」）——编辑资料卡只播种子智能体思考；主会话思考入口 = 设置 → 模型配置
+  // →「Bot 默认模型」行的思考强度格（槽位 bot-default）。
+  const subagentThinkingSelect = buildBotThinkingSelect(currentBot.subagentThinking);
+
+  // ── #5146 默认执行器：下拉（只列本机已装执行器；空 = 跟随全局默认 executor.default）──
+  // 数据源 GET /api/executors?installed=1（后端按注册表动态探测；qoder 等新执行器
+  // 自动出现，前端零硬编码）。每项带原生 logo，按 id 走 executorIcon 单点映射。
+  // 当前值不可用 ⇒ 保留并标灰 + 行下给出「需要安装」指引（不伪造安装动作）。
+  let loadedExecutors = [];
+  let executorLoadFailed = false;
+  let selectedExecutor = currentBot.defaultExecutor ? String(currentBot.defaultExecutor).trim() : '';
+  let originalExecutor = selectedExecutor;
+  const executorHint = document.createElement('div');
+  executorHint.className = 'set-row-hint bot-profile-executor-hint';
+  executorHint.hidden = true;
+
+  const executorPicker = createStandSelect({
+    multiple: false,
+    searchable: false,
+    clearable: false,
+    fullWidth: false,
+    prefix: '',
+    className: 'bot-profile-executor-picker',
+    placeholder: t('bot.defaultExecutorFollow'),
+    emptyText: t('bot.defaultExecutorLoading'),
+    ariaLabel: t('bot.defaultExecutor'),
+    options: [{ value: '', label: t('bot.defaultExecutorFollow'), desc: t('bot.defaultExecutorFollowDesc') }],
+    value: selectedExecutor,
+    onChange: (val) => {
+      selectedExecutor = typeof val === 'string' ? val.trim() : '';
+      renderExecutorOptions();
+    },
+  });
+
+  const renderExecutorOptions = () => {
+    const options = [{ value: '', label: t('bot.defaultExecutorFollow'), desc: t('bot.defaultExecutorFollowDesc') }];
+    const installedIds = new Set();
+    for (const ex of loadedExecutors) {
+      const id = ex && typeof ex.id === 'string' ? ex.id.trim() : '';
+      if (!id || installedIds.has(id)) continue;
+      installedIds.add(id);
+      options.push({
+        value: id,
+        label: ex.name || ex.displayName || id,
+        desc: ex.version
+          ? t('bot.defaultExecutorVersion', { version: String(ex.version) })
+          : (ex.description || ''),
+        icon: executorIcon(ex.logo || id, 16),
+      });
+    }
+    const unavailable = !!selectedExecutor && !installedIds.has(selectedExecutor);
+    if (unavailable) {
+      options.push({
+        value: selectedExecutor,
+        label: selectedExecutor,
+        desc: t('bot.defaultExecutorUnavailableOption'),
+        icon: executorIcon(selectedExecutor, 16),
+        disabled: true,
+      });
+    }
+    executorPicker.setOptions(options);
+    executorPicker.setValue(selectedExecutor);
+    const hasExternal = loadedExecutors.some((ex) => ex && ex.external === true);
+    if (unavailable) {
+      executorHint.textContent = t('bot.defaultExecutorUnavailableHint', { id: selectedExecutor });
+      executorHint.hidden = false;
+    } else if (executorLoadFailed) {
+      executorHint.textContent = t('bot.defaultExecutorProbeFailed');
+      executorHint.hidden = false;
+    } else if (!loadedExecutors.length) {
+      executorHint.textContent = t('bot.defaultExecutorNoneInstalled');
+      executorHint.hidden = false;
+    } else if (!hasExternal) {
+      executorHint.textContent = t('bot.defaultExecutorNoExternalHint');
+      executorHint.hidden = false;
+    } else {
+      executorHint.textContent = '';
+      executorHint.hidden = true;
+    }
+  };
+  renderExecutorOptions();
 
   const selectedProjects = new Set(Array.isArray(currentBot.projectIds) ? currentBot.projectIds : []);
   const projectsPicker = createStandSelect({
@@ -1812,6 +2029,23 @@ export function openBotProfileModal(bot) {
     hint: '此 Bot 派发后台任务时使用的模型',
     ctrlEl: subagentModelPicker.el,
   });
+  // 生效范围读数（「已选：…（保存后生效）」）挂在模型行 hint 之下，未选择时 hidden。
+  subagentRow.frag.appendChild(subagentScopeNote);
+  // 思考行（作者令 2026-12-14「Bot 资料页只调整子智能体的模型」）：只留子智能体
+  // 思考一格（模型行 → 思考行成对；说明行 hint 小字保持既有口径）。
+  const subagentThinkingRow = createBotSettingRow({
+    icon: 'cpu',
+    title: t('bot.subagentThinking'),
+    ctrlEl: subagentThinkingSelect,
+  });
+  const executorRow = createBotSettingRow({
+    icon: 'terminal',
+    title: t('bot.defaultExecutor'),
+    ctrlEl: executorPicker.el,
+    extraClass: 'bot-profile-executor-row',
+  });
+  // 不可用 / 未安装提示态（行下灰字安装指引，无伪造动作钮）。
+  executorRow.frag.appendChild(executorHint);
   const projectsRow = createBotSettingRow({
     icon: 'folder',
     title: '归属项目',
@@ -1827,6 +2061,8 @@ export function openBotProfileModal(bot) {
     introNavRow.btn,
     soulNavRow.btn,
     subagentRow.frag,
+    subagentThinkingRow.frag,
+    executorRow.frag,
     projectsRow.frag,
     pluginsRow.frag
   );
@@ -1856,7 +2092,7 @@ export function openBotProfileModal(bot) {
   }
 
   configSec.append(primaryGroup.sec, sessionGroup.sec);
-  modal.appendChild(configSec);
+  modalBody.appendChild(configSec);
 
   /** @type {(() => void) | null} */
   let cleanupFeishuScan = null;
@@ -2307,6 +2543,11 @@ export function openBotProfileModal(bot) {
     loadedPlugins = plugins;
     syncPluginOptions(loadedPlugins);
   });
+  void fetchInstalledExecutors().then((executors) => {
+    executorLoadFailed = executors === null;
+    loadedExecutors = Array.isArray(executors) ? executors : [];
+    renderExecutorOptions();
+  });
 
   /** @type {HTMLButtonElement|null} */
   let sourceFabBtn = null;
@@ -2340,7 +2581,7 @@ export function openBotProfileModal(bot) {
 
   const errEl = document.createElement('div');
   errEl.className = 'bot-modal-error';
-  modal.appendChild(errEl);
+  modalBody.appendChild(errEl);
 
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
@@ -2373,11 +2614,22 @@ export function openBotProfileModal(bot) {
         nameInput.value = currentBot.name || '';
         heroNameEl.textContent = currentBot.name || 'Bot';
         modalTitle.textContent = currentBot.name || 'Bot';
-        if (capsuleEl) capsuleEl.textContent = currentBot.name || 'Bot';
+        if (capsuleEl) setPanelTitleCapsuleText(capsuleEl, currentBot.name || 'Bot');
         introInput.value = currentBot.intro || '';
         introNavRow.valEl.textContent = summarizeIntro(currentBot.intro);
         introNavRow.valEl.title = introNavRow.valEl.textContent;
         selectedSubagentModelRef = currentBot.subagentModelRef ? String(currentBot.subagentModelRef).trim() : '';
+        // profile 重读 = 新基线（存量值 + 读数清零）：重读回来的值是权威值，未保存的
+        // 范围选择随之作废（同一份数据不能一半新一半旧）。
+        originalSubagentModelRef = selectedSubagentModelRef;
+        subagentModelScope = '';
+        paintScope();
+        // 子智能体思考随 profile 重读重播（主会话思考不在本面）。
+        subagentThinkingSelect.value = botThinkingWireToValue(currentBot.subagentThinking);
+        // #5146：默认执行器以重读回来的值为新基线（未保存的未落盘选择作废）。
+        selectedExecutor = currentBot.defaultExecutor ? String(currentBot.defaultExecutor).trim() : '';
+        originalExecutor = selectedExecutor;
+        renderExecutorOptions();
         selectedProjects.clear();
         if (Array.isArray(currentBot.projectIds)) {
           for (const pid of currentBot.projectIds) selectedProjects.add(pid);
@@ -2430,21 +2682,16 @@ export function openBotProfileModal(bot) {
     cornerFabs?.destroy();
     cornerFabs = null;
     subagentModelPicker.destroy();
+    executorPicker.destroy();
     projectsPicker.destroy();
     pluginsPicker.destroy();
     hostEl.remove();
     document.removeEventListener('keydown', onKey);
   };
 
-  const closeBtn = createUiButton({
-    icon: 'x',
-    label: '关闭',
-    title: '关闭',
-    variant: 'pill',
-    iconOnly: true,
-    className: 'bot-profile-close-btn',
-    onClick: close,
-  });
+  // 关闭「×」去冗余（作者令 2026-12-14「统一只保留左上角的一个叉号」）：底部药丸栏
+  // 旧叉整件退役，关闭单源 = 左上角 ×（.ui-close-btn.nf-glass 统一悬浮按钮标准）；
+  // 遮罩点击 / Esc / 返回手势原样保留。药丸栏只剩保存一钮。
   const saveBtn = createUiButton({
     icon: 'check',
     label: '保存',
@@ -2456,6 +2703,10 @@ export function openBotProfileModal(bot) {
 
   const onKey = (e) => {
     if (e.key === 'Escape') {
+      // backSwipe 层（gesture/backSwipe.js 的文档级 onKey 先注册先跑）已消费的
+      // Esc（子页/面板的 registerOverlayBack 桩顶）在此静立——否则一次 Esc 会
+      // 先退子页又立刻关掉整个面板（task#4749 阶段 2 并回批）。
+      if (e.defaultPrevented) return;
       if (activeSubPage) {
         activeSubPage.close();
         return;
@@ -2480,6 +2731,13 @@ export function openBotProfileModal(bot) {
       const nextProjects = Array.from(selectedProjects);
       const nextPlugins = Array.from(selectedPlugins);
       const nextSubagentModelRef = selectedSubagentModelRef || null;
+      // 只有本面真的改了模型、且问到过生效范围 → 才带上 subagentModelScope；模型没动时
+      // 范围没有意义，上送只会让后端白跑一遍在跑任务枚举。
+      const subagentRefChanged = (nextSubagentModelRef || '') !== (originalSubagentModelRef || '');
+      const nextSubagentScope = subagentRefChanged && subagentModelScope ? subagentModelScope : undefined;
+      // #5146：默认执行器只在真的改了时上送（未改且当前值不可用 ⇒ 不发该键，
+      // 后端保留存量值；选「跟随全局默认」⇒ null）。
+      const defaultExecutorChanged = (selectedExecutor || '') !== (originalExecutor || '');
       const shouldExportPixelPng = pixelDirty && (!currentBot.avatarUrl || clearUploadedAvatar);
       const updatedBot = await updateBot(currentBot.id, {
         name: nextName,
@@ -2490,6 +2748,12 @@ export function openBotProfileModal(bot) {
         projectIds: nextProjects,
         plugins: nextPlugins,
         subagentModelRef: nextSubagentModelRef,
+        subagentModelScope: nextSubagentScope,
+        ...(defaultExecutorChanged ? { defaultExecutor: selectedExecutor || null } : {}),
+        // 子智能体思考：'' → null（跟随默认）。主会话思考不在本面提供入口——**不带
+        // mainThinking 键**，updateBot 的 `if (mainThinking !== undefined)` 守卫保证
+        // 存量 BotRecord 的既有值原样保留（作者令：已有配置值不能丢）。
+        subagentThinking: botThinkingValueToWire(subagentThinkingSelect.value),
       });
       const res = await saveBotProfile(currentBot.id, {
         name: nextName,
@@ -2497,7 +2761,6 @@ export function openBotProfileModal(bot) {
         intro: nextIntro,
         projectIds: nextProjects,
         plugins: nextPlugins,
-        subagentModelRef: nextSubagentModelRef,
       });
       const finalBot = (res && res.bot) || updatedBot;
       if (finalBot) {
@@ -2506,6 +2769,7 @@ export function openBotProfileModal(bot) {
         window.__composerCapsules?.refresh?.();
       }
       close();
+      showToast(t('bot.profileSaved'), 'success');
     } catch (e) {
       errEl.textContent = e?.message || '保存失败，请重试';
       saveBtn.disabled = false;
@@ -2525,107 +2789,55 @@ export function openBotProfileModal(bot) {
     },
   };
 
-  /**
-   * @param {{ id: string, title: string, mountBody: (container: HTMLElement) => void,
-   *   onEnter?: (fabHost: HTMLElement) => any, onLeave?: () => void }} opts
-   */
-  const openBotSubPage = ({ id, title, mountBody, onEnter, onLeave }) => {
-    activeSubPage?.close();
-    if (isMobile) {
-      const subEl = document.createElement('section');
-      subEl.className = 'mobile-subpage bot-mobile-subpage';
-      subEl.dataset.subpage = `bot-profile-${id}`;
-      subEl.setAttribute('role', 'dialog');
-      subEl.setAttribute('aria-modal', 'true');
-      subEl.setAttribute('aria-label', title);
-
-      const scrollEl = document.createElement('div');
-      scrollEl.className = 'mobile-subpage-scroll bot-subpage-scroll bot-profile-ap-shell';
-      mountBody(scrollEl);
-
-      /** @type {{ destroy: () => void } | null} */
-      let subFabs = null;
-      /** @type {{ release?: () => void } | null} */
-      let subBack = null;
-      const closeSub = () => {
-        if (!activeSubPage || activeSubPage.id !== id) return;
-        activeSubPage = null;
-        subBack?.release?.();
-        subFabs?.destroy();
-        subFabs = null;
-        onLeave?.();
-        subEl.remove();
-      };
-
-      const subHeader = buildPanelPageHeader({ label: title, onBack: closeSub });
-      subEl.append(subHeader, scrollEl);
-      subFabs = onEnter?.(subEl) || null;
-      document.body.appendChild(subEl);
-      subBack = registerOverlayBack(`bot-profile-${id}`, closeSub, subEl);
-      activeSubPage = { id, close: closeSub };
-      return;
-    }
-
-    if (!modalFrameEl) return;
-    const subPanel = document.createElement('div');
-    subPanel.className = 'bot-modal bot-profile-modal bot-profile-ap-shell bot-profile-subpage-panel';
-    subPanel.dataset.botSubpage = id;
-
-    /** @type {{ destroy: () => void } | null} */
-    let subFabs = null;
-    const closeSub = () => {
-      if (!activeSubPage || activeSubPage.id !== id) return;
-      activeSubPage = null;
-      subFabs?.destroy();
-      subFabs = null;
-      onLeave?.();
-      subPanel.remove();
-      modal.hidden = false;
-    };
-
-    const subHeader = document.createElement('div');
-    subHeader.className = 'bot-profile-modal-header bot-subpage-header';
-    const backBtn = createUiButton({
-      icon: 'chevron-left',
-      label: t('nav.back') || '返回',
-      title: t('nav.back') || '返回',
-      variant: 'glass',
-      iconOnly: true,
-      className: 'ui-close-btn bot-subpage-back-btn',
-      onClick: closeSub,
-    });
-    const subTitleEl = document.createElement('h3');
-    subTitleEl.className = 'bot-profile-modal-title';
-    subTitleEl.textContent = title;
-    subHeader.append(backBtn, subTitleEl);
-
-    const subBody = document.createElement('div');
-    subBody.className = 'bot-subpage-body';
-    mountBody(subBody);
-    subPanel.append(subHeader, subBody);
-
-    modal.hidden = true;
-    const actionsBarEl = modalFrameEl.querySelector('.bot-profile-fab-bar');
-    modalFrameEl.insertBefore(subPanel, actionsBarEl || null);
-    subFabs = onEnter?.(modalFrameEl) || null;
-    activeSubPage = { id, close: closeSub };
-  };
+  // 次级面板并回（task#4749 阶段 2 · 作者令 2026-12-14 方案 A「面板内下钻」）：
+  // 私有 openBotSubPage 与 profileCardKit.openProfileSubPage **同构重复**（手机
+  // body 级子页 / 桌面 hidden 换板两腿逐字同款，仅 dataset 前缀与类名差异）——
+  // 删 80 行副本，改参数化转发：Bot 表单弹窗（:1198 openIntroSubPage）与好友
+  // 资料页（profileFace.js openSubPage）早已走同一条 kit 实现，本面是最后一个
+  // 私有副本。Esc 链（子页先退再关面板）与返回头语义不变（kit 同款）。
+  const openBotSubPage = ({ id, title, mountBody, onEnter = null, onLeave = null, cornerFabs = null, saveFab = null }) => openProfileSubPage({
+    id,
+    title,
+    isMobile,
+    subpagePrefix: 'bot-profile',
+    shellClass: 'bot-subpage-scroll bot-profile-ap-shell',
+    subpageModalClass: 'bot-modal bot-profile-modal bot-profile-ap-shell profile-card-ap-shell bot-profile-subpage-panel',
+    modal,
+    modalFrameEl,
+    fabBarSelector: '.bot-profile-fab-bar',
+    cornerFabs,
+    saveFab,
+    getActive: () => activeSubPage,
+    setActive: (next) => { activeSubPage = next; },
+    mountBody,
+    onEnter,
+    onLeave,
+  });
 
   openIntroSubPage = () => {
     const introCard = createBotSectionCard('bot-profile-intro-card');
     const wrap = document.createElement('div');
     wrap.className = 'bot-profile-subpage-field';
     wrap.appendChild(introInput);
-    const hint = document.createElement('div');
-    hint.className = 'set-row-hint';
-    hint.textContent = '描述该 Bot 的角色定位与回复风格（最多 300 字）';
-    introCard.group.append(wrap, hint);
+    // 🔴 小字说明退役（作者 2026-12-14 03:58「不要做小字说明」+ 终审 09:54 款式）：
+    //    「最多 300 字」等提示不再渲染，上限仍由后端/既有校验承载。
+    introCard.group.append(wrap);
+    // 脏态基线 = 进入子页瞬间的字段值（验收退回 ② 2026-12-14）：未修改 ⇒ 保存钮
+    // 禁用灰显；改一字复亮。introInput 只在本子页可编辑 ⇒ 开层时快照即基线。
+    const introInitial = introInput.value;
 
     openBotSubPage({
       id: 'intro',
       title: '人设 / 介绍',
       mountBody: (container) => {
         container.appendChild(introCard.sec);
+      },
+      // 保存 = 右下角圆形悬浮钮（作者令修改意见 e）：与主卡 ✓ 同一 handleSave——
+      // 真保存链一字不变。isDisabled = 脏态门（未修改禁用）∪ 主卡在途门
+      // （saveBtn.disabled = 保存请求飞行中）；视觉由 kit 每帧镜像到按钮。
+      saveFab: {
+        onClick: () => handleSave(),
+        isDisabled: () => !!saveBtn?.disabled || introInput.value === introInitial,
       },
       onLeave: () => {
         const summary = summarizeIntro(introInput.value);
@@ -2642,11 +2854,12 @@ export function openBotProfileModal(bot) {
       mountBody: (container) => {
         container.appendChild(soulGroup.sec);
       },
+      // <> 源码/渲染切换 = 左下角圆形悬浮钮（作者令修改意见 b）：kit 统一挂拐角
+      // （cornerFabs.bl），onEnter 只做 pressed 态同步。
+      cornerFabs: { bl: [sourceFabItem] },
       onEnter: (fabHost) => {
-        const fabs = mountCornerFabs(fabHost, { bl: [sourceFabItem] });
         sourceFabBtn = fabHost.querySelector('#bot-profile-source-fab');
         syncSourceFab(soulDoc.getMode());
-        return fabs;
       },
       onLeave: () => {
         sourceFabBtn = null;
@@ -2704,7 +2917,7 @@ export function openBotProfileModal(bot) {
       }
     });
     dangerCard.group.appendChild(deleteBtn);
-    modal.appendChild(dangerCard.sec);
+    modalBody.appendChild(dangerCard.sec);
   }
 
   if (isMobile) {
@@ -2738,7 +2951,7 @@ export function openBotProfileModal(bot) {
     saveBtn.addEventListener('click', handleSave);
     const actionsBar = document.createElement('div');
     actionsBar.className = 'ui-panel-fab-bar bot-profile-fab-bar';
-    actionsBar.appendChild(createUiPillGroup([closeBtn, saveBtn], { ariaLabel: 'Bot 资料操作' }));
+    actionsBar.appendChild(createUiPillGroup([saveBtn], { ariaLabel: 'Bot 资料操作' }));
     const modalFrame = document.createElement('div');
     modalFrame.className = 'bot-profile-modal-frame';
     modalFrameEl = modalFrame;
@@ -2970,30 +3183,18 @@ function countActiveBgAgentsForSession(sid) {
   return n;
 }
 
-function countActiveBgTasksForSession(sid) {
-  if (!sid) return 0;
-  if (state.bgTaskCountBySession && typeof state.bgTaskCountBySession[sid] === 'number') {
-    return state.bgTaskCountBySession[sid];
-  }
-  const tasks = (state.sessionBgTasks && state.sessionBgTasks[sid]) || null;
-  if (!Array.isArray(tasks)) return 0;
-  const now = Date.now();
-  return tasks.filter((t) => {
-    if (!t) return false;
-    if (t.evictAt && now >= t.evictAt) return false;
-    return t.status === 'running' || t.status === 'cancelling' ||
-      t.status === 'completed' || t.status === 'failed' || t.status === 'cancelled' ||
-      (t.finishedAt && (now - t.finishedAt < 3000));
-  }).length;
-}
-
 export function syncBotPillBadges(sid = state.activeSessionId) {
-  const count = countActiveBgAgentsForSession(sid);
+  // 合并面板单一化批（2026-12-12 · 作者令「电脑端 Bot 后台智能体面板点开来也应该像
+  // 手机那样可以看到后台任务」+「桌面端徽章计数同步覆盖」）：本枚胶囊即后台面板入口，
+  // 徽章 = 面板会渲染的全部内容（智能体活跃行 + 后台任务行）。任务侧计数只走
+  // bgMergedPanel.countLiveBgTasks 单点（原 countActiveBgTasksForSession 是第二份
+  // 状态集合，本批删除——它的 3s finishedAt 子句与面板行集不同判据）。
+  const taskCount = countLiveBgTasks(sid);
+  const count = countActiveBgAgentsForSession(sid) + taskCount;
   document.querySelectorAll('.bot-topbar-pill [data-bot-action="bg-agents"] .bot-pill-badge').forEach((/** @type {HTMLElement} */ badge) => {
     badge.textContent = count > 99 ? '99+' : String(count);
     badge.hidden = count <= 0;
   });
-  const taskCount = countActiveBgTasksForSession(sid);
   document.querySelectorAll('#temp-bg-tasks-btn .bot-pill-badge, #temp-mobile-topbar-pill [data-temp-action="bg-tasks"] .bot-pill-badge').forEach((/** @type {HTMLElement} */ badge) => {
     badge.textContent = taskCount > 99 ? '99+' : String(taskCount);
     badge.hidden = taskCount <= 0;
@@ -3003,8 +3204,10 @@ export function syncBotPillBadges(sid = state.activeSessionId) {
 let botTopbarPillBound = false;
 
 /**
- * 顶栏右侧横排胶囊（最多 3 枚按钮：搜索 / 自动任务 / 后台智能体）。
- * 已移除第 4 枚「更多（...）」按钮及弹出菜单，保持与四角悬浮圆钮高度严格一致。
+ * 顶栏右侧横排胶囊：分端规范（top-pill-spec §2.1）——
+ * 电脑端允许 >3（空闲 3：搜索 / 自动任务 / 后台智能体；活跃 4：+ 最左「现场查看」）；
+ * 手机端整容器硬上限 3（活跃时 P4 自动任务让位）。按钮显式携带
+ * data-pill-item / data-pill-priority；当前 4 项以内，不出现「更多」浮层。
  */
 function initBotTopbarPill() {
   if (botTopbarPillBound) return;
@@ -3017,9 +3220,9 @@ function initBotTopbarPill() {
       e.stopPropagation();
       const action = btn.getAttribute('data-bot-action');
       if (action === 'search') {
-        /** @type {HTMLElement} */ (document.querySelector('[id="search-btn"]'))?.click();
+        document.querySelector('[data-header-action="search"]')?.click();
       } else if (action === 'auto-tasks') {
-        /** @type {HTMLElement} */ (document.querySelector('[id="reminder-btn"]'))?.click();
+        document.querySelector('[data-header-action="reminder"]')?.click();
       } else if (action === 'bg-agents') {
         document.getElementById('bgagent-indicator')?.click();
       }
@@ -3031,7 +3234,46 @@ function initBotTopbarPill() {
 
 let lastSyncedSessionId = null;
 
+/* ── 头像宠物的实时状态同步（作者 2026-12-16）──────────────────────────────
+   状态源 = composerCapsules.sessionStatusSnapshot 单源；这里只订阅与
+   composerCapsules 同族的既有事件/WS 帧，微任务合并后调 petAvatar.syncPetAvatars()。
+   整页生命周期只装一次（syncMainSessionChrome 在启动与会话切换时必然调到）。 */
+const PET_AVATAR_SYNC_EVENTS = [
+  EVENTS.SESSION_BUSY,
+  'session-compacting',
+  'nf:pending-asks-changed',
+  'nf:session-runtime-updated',
+  'nf:bg-agents-updated',
+  EVENTS.SESSION_CHANGE,
+  EVENTS.BOT_CACHE_UPDATED,
+  EVENTS.BOT_LIST_CHANGED,
+];
+const PET_AVATAR_SYNC_FRAMES = [
+  'sessionBusy', 'sessionBusyStates', 'compactStart', 'compactEnd', 'compactComplete', 'compactFailed',
+  'askUser', 'askUserClosed', 'askUserAnsweredRemote', 'pendingAsksSnapshot', 'askPermission',
+  'frozen', 'resumed', 'error', 'errorEscalated', 'done', 'activeAgents', 'agentStart', 'agentDone',
+];
+let petAvatarLiveBound = false;
+function ensurePetAvatarLive() {
+  if (petAvatarLiveBound) return;
+  petAvatarLiveBound = true;
+  let queued = false;
+  const kick = () => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      syncPetAvatars();
+    });
+  };
+  for (const ev of PET_AVATAR_SYNC_EVENTS) window.addEventListener(ev, kick);
+  for (const type of PET_AVATAR_SYNC_FRAMES) onMessage(type, kick);
+  onReconnect(kick);
+  onDisconnect(kick);
+}
+
 export function syncMainSessionChrome() {
+  ensurePetAvatarLive();
   initBotTopbarPill();
   const mainEl = document.getElementById('main');
   if (!mainEl) return;
@@ -3074,6 +3316,13 @@ export function syncMainSessionChrome() {
     tempBgBtn.hidden = !isTempSession;
     if (!isTempSession) tempBgBtn.setAttribute('aria-expanded', 'false');
   }
+  // bot / temp 现场可视批（2026-12-15 · D2）：会话级「现场」入口（BU / CU 只读）。
+  // 仅 bot / temp 会话显示；按钮可点与否由 liveSessions(agentSessionId) 结果决定。
+  // 传统主会话（无 sessionKind 的 legacy root，经默认 bot 兜底渲染）不做 bot/temp 身份，不给入口。
+  const watchExplicitKind = active && (active.sessionKind === 'bot' || active.sessionKind === 'temp') ? active.sessionKind : '';
+  const watchKind = watchExplicitKind || (isSpecial && !isLegacyRootSession(active) ? kind : '');
+  const watchAnchor = kind === 'bot' ? pillEl : tempBgBtn;
+  syncSessionLiveWatch(watchKind ? state.activeSessionId : '', watchKind, watchAnchor);
   const bgDropdownEl = document.getElementById('bg-dropdown');
   if (bgDropdownEl) {
     bgDropdownEl.classList.toggle('bg-temp-tasks', isTempSession);
@@ -3087,8 +3336,18 @@ export function syncMainSessionChrome() {
   if (avatarEl) {
     avatarEl.replaceChildren();
     if (isBotSession && botMatch) {
-      avatarEl.appendChild(renderBotAvatarNode(botMatch, 40));
       avatarEl.hidden = false;
+      const fallbackAvatar = renderBotAvatarNode(botMatch, 40);
+      avatarEl.appendChild(fallbackAvatar);
+      // 宠物形象（作者 2026-12-16）：头像面之一 =「对话头像」（本窗头这枚 Bot 头像）。
+      // 尺寸取槽位内径（桌面 38 / 手机 46），让单帧盒贴合圆框内缘。
+      const petSize = Math.max(24, Math.round(avatarEl.clientWidth || 40));
+      attachPetAvatar(fallbackAvatar, botMatch, {
+        size: petSize,
+        // 状态源 = composerCapsules.petStateKeyForSession（经 uiBridge 注入，见该文件）；
+        // 未注入/未到首帧 ⇒ idle。
+        getStateKey: () => /** @type {any} */ (uiBridge).petStateKeyForSession?.(state.activeSessionId || '') || 'idle',
+      });
       avatarEl.title = 'Bot 资料与 Soul';
       avatarEl.classList.add('bot-avatar-clickable', 'chat-avatar-clickable');
       avatarEl.setAttribute('role', 'button');
@@ -3158,7 +3417,17 @@ uiBridge.getBotForSession = (sid) => {
   if (!sid) return null;
   return getCachedBots().find((b) => b && b.sessionId === sid) || null;
 };
+// Bot 按 id 直读（bgSourceChain.bgOpenerSessionName 消费：挂靠 botId 的 temp 行
+// 按 id 命中 Bot 清单——与 getBotForSession 同源的桥面单点，活读改名即跟）。
+uiBridge.getBotById = (botId) => {
+  if (!botId) return null;
+  return getCachedBots().find((b) => b && b.id === botId) || null;
+};
 uiBridge.renderBotAvatarNode = renderBotAvatarNode;
+uiBridge.getCachedBots = getCachedBots;
+uiBridge.getBotBySessionId = getBotBySessionId;
+uiBridge.ensureBotsLoaded = ensureBotsLoaded;
+uiBridge.syncUpdatedBotCache = syncUpdatedBotCache;
 uiBridge.openBotProfileModal = openBotProfileModal;
 
 export function returnToMainSession() {
@@ -3191,8 +3460,8 @@ export function returnToMainSession() {
     if (!target) {
       const prevId = state.activeSessionId;
       if (prevId) {
-        saveSessionScrollState(prevId, chatViews.primary?.dom?.chat);
         saveInputDraft(prevId);
+        if (isPendingTempSessionId(prevId)) cleanupPendingTempShell(prevId);
       }
       state.activeSessionId = null;
       resetChatForActiveSession();
@@ -3217,8 +3486,8 @@ export function returnToMainSession() {
   }
   const prevId = state.activeSessionId;
   if (prevId && prevId !== target.id) {
-    saveSessionScrollState(prevId, chatViews.primary?.dom?.chat);
     saveInputDraft(prevId);
+    if (isPendingTempSessionId(prevId)) cleanupPendingTempShell(prevId);
   }
   state.activeSessionId = target.id;
   clearBotUnread(target.id);
@@ -3268,8 +3537,8 @@ export function openSessionInMainWindow(sessionMeta) {
     state.sessions = [sessionMeta, ...state.sessions];
   }
   if (prevId && prevId !== sessionMeta.id) {
-    saveSessionScrollState(prevId, chatViews.primary?.dom?.chat);
     saveInputDraft(prevId);
+    if (isPendingTempSessionId(prevId)) cleanupPendingTempShell(prevId);
   }
   state.activeSessionId = sessionMeta.id;
   captureMainUnreadOnOpen(sessionMeta.id, getBotSessionUnreadCount(sessionMeta.id));
@@ -3309,15 +3578,40 @@ export function openBotSession(bot) {
 let createTempInFlight = null;
 /** @type {Map<string, Promise<string | null>>} */
 const pendingTempWaiters = new Map();
+/** @type {Map<string, { waiter: Promise<string | null>, start: () => Promise<any>, started: Promise<any> | null }>} */
+const pendingTempShells = new Map();
 
 export function isPendingTempSessionId(sid) {
   return typeof sid === 'string' && sid.startsWith('pending-temp-');
 }
 
-/** @param {string} sid @returns {Promise<string | null>} */
+/** 假壳离场且无任何输入（无草稿）⇒ 不留痕（作者 2026-12-18：点击只出假壳，没输入就当没发生）。
+ *  已开始创建（草稿/发送触发）的壳不动。 */
+function cleanupPendingTempShell(sid) {
+  if (!isPendingTempSessionId(sid)) return;
+  const shell = pendingTempShells.get(sid);
+  if (shell && shell.started) return;
+  const draft = state.sessionInputDrafts?.[sid];
+  if (draft && ((draft.text && draft.text.trim()) || (Array.isArray(draft.attachments) && draft.attachments.length > 0))) {
+    return;
+  }
+  if (Array.isArray(state.sessions)) {
+    state.sessions = state.sessions.filter((s) => !(s && s.id === sid));
+  }
+  pendingTempWaiters.delete(sid);
+  pendingTempShells.delete(sid);
+}
+
+/** 等待假壳落成真会话；若尚未开始创建（首次发送 / 首字草稿），就在这里触发创建。
+ *  @param {string} sid @returns {Promise<string | null>} */
 export function awaitPendingTempSession(sid) {
   if (!isPendingTempSessionId(sid)) return Promise.resolve(sid || null);
-  return pendingTempWaiters.get(sid) || Promise.resolve(null);
+  const shell = pendingTempShells.get(sid);
+  if (!shell) return pendingTempWaiters.get(sid) || Promise.resolve(null);
+  if (!shell.started) {
+    shell.start().catch(() => {});
+  }
+  return shell.waiter;
 }
 
 function setTempCreateFabBusy(busy) {
@@ -3332,17 +3626,29 @@ function setTempCreateFabBusy(busy) {
   }
 }
 
-/** @param {{ initialDraft?: string }} [opts] */
+/** @param {{ initialDraft?: string, name?: string, sessionKind?: string, boundTarget?: any, lazy?: boolean }} [opts] */
 export function createTempSession(opts = {}) {
   if (createTempInFlight) return createTempInFlight;
 
+  const lazy = opts?.lazy === true;
   const prevId = state.activeSessionId;
+  // 重复点「发起临时会话」：当前已在假壳上 ⇒ 复用同一假壳（不再开第二个）。
+  if (isPendingTempSessionId(prevId) && pendingTempShells.has(prevId)) {
+    const activeShell = pendingTempShells.get(prevId);
+    if (lazy) return activeShell.waiter;
+    activeShell.start().catch(() => {});
+    return activeShell.started;
+  }
+
   const pendingId = `pending-temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const now = Date.now();
+  const pendingName = typeof opts?.name === 'string' && opts.name.trim() ? opts.name.trim() : '新对话';
+  const pendingBoundTarget = opts?.boundTarget && typeof opts.boundTarget === 'object' ? opts.boundTarget : null;
   const pendingMeta = {
     id: pendingId,
-    name: '新对话',
-    sessionKind: 'temp',
+    name: pendingName,
+    sessionKind: opts?.sessionKind || 'temp',
+    ...(pendingBoundTarget ? { boundTarget: pendingBoundTarget } : {}),
     createdAt: now,
     updatedAt: now,
     hasUnread: false,
@@ -3350,7 +3656,6 @@ export function createTempSession(opts = {}) {
     _justCreated: true,
   };
 
-  setTempCreateFabBusy(true);
   rememberMainSessionIfApplicable();
   openSessionInMainWindow(pendingMeta);
 
@@ -3367,19 +3672,31 @@ export function createTempSession(opts = {}) {
   });
   pendingTempWaiters.set(pendingId, waiter);
 
-  const run = (async () => {
+  const run = () => (async () => {
     try {
       const res = await fetch('/api/sessions', {
         method: 'POST',
         credentials: 'same-origin',
         headers: apiHeaders(true),
-        body: JSON.stringify({ name: '新对话', sessionKind: 'temp' }),
+        body: JSON.stringify({
+          name: pendingName,
+          sessionKind: opts?.sessionKind || 'temp',
+          ...(pendingBoundTarget ? { boundTarget: pendingBoundTarget } : {}),
+        }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const meta = await res.json();
       if (!meta || !meta.id) throw new Error('Invalid session response');
 
-      const realMeta = { ...meta, sessionKind: meta.sessionKind || 'temp', _justCreated: true };
+      const realMeta = {
+        ...meta,
+        name: meta.name || pendingName,
+        sessionKind: meta.sessionKind || opts?.sessionKind || 'temp',
+        ...(pendingBoundTarget ? { boundTarget: meta.boundTarget || pendingBoundTarget } : {}),
+        _justCreated: true,
+      };
+      // 草稿随假壳带过去（既有草稿存储单点迁移，pendingId ⇒ 真 id）。
+      migrateSessionDraft(pendingId, realMeta.id);
       if (Array.isArray(state.sessions)) {
         const idx = state.sessions.findIndex((s) => s && s.id === pendingId);
         if (idx >= 0) {
@@ -3449,36 +3766,31 @@ export function createTempSession(opts = {}) {
       throw err;
     } finally {
       pendingTempWaiters.delete(pendingId);
+      pendingTempShells.delete(pendingId);
       createTempInFlight = null;
       setTempCreateFabBusy(false);
     }
   })();
 
-  createTempInFlight = run;
-  return run;
-}
-
-function createDashedBubbleSvg() {
-  const svgNS = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(svgNS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2.1');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  const arcs = [
-    'M 6.2 7.2 A 7.5 7.5 0 0 1 17.8 7.2',
-    'M 19.3 10.6 A 7.5 7.5 0 0 1 14.2 19.1',
-    'M 10.4 19.3 L 4.5 20.5 L 5.7 15.2 A 7.5 7.5 0 0 1 4.7 10.6',
-  ];
-  for (const d of arcs) {
-    const p = document.createElementNS(svgNS, 'path');
-    p.setAttribute('d', d);
-    svg.appendChild(p);
+  /** @type {{ waiter: Promise<string | null>, start: () => Promise<any>, started: Promise<any> | null }} */
+  const shell = {
+    waiter,
+    started: null,
+    start: () => {
+      if (!shell.started) {
+        setTempCreateFabBusy(true);
+        shell.started = run();
+        createTempInFlight = shell.started;
+      }
+      return shell.started;
+    },
+  };
+  pendingTempShells.set(pendingId, shell);
+  if (!lazy) {
+    shell.start().catch(() => {});
+    return shell.started;
   }
-  return svg;
+  return shell.waiter;
 }
 
 function createArchiveBoxSvg() {
@@ -3523,7 +3835,7 @@ function mountPanelFab({ panelId, fabKey, label, onClick = null, iconType = 'plu
   btn.title = label;
   btn.setAttribute('aria-label', label);
   const iconEl = iconType === 'bubble'
-    ? createDashedBubbleSvg()
+    ? createTempBubbleIcon()
     : (iconType === 'archive' ? createArchiveBoxSvg() : createPlusIcon());
   btn.appendChild(iconEl);
 
@@ -3567,7 +3879,7 @@ export function initBotFabs() {
     label: '发起临时会话',
     iconType: 'bubble',
     onClick: () => {
-      void createTempSession().catch((err) => {
+      void createTempSession({ lazy: true }).catch((err) => {
         console.warn('[botMode] createTempSession failed:', err);
       });
     },

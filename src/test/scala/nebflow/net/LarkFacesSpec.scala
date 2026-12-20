@@ -36,4 +36,16 @@ class LarkFacesSpec extends FunSuite:
     assert(!(h1.eq(h2)), "ws client is per-connection new (Listener.start shape)")
   }
 
+  test("closeWsClient shuts down the SDK's non-daemon executor (事故修复 P0-2)") {
+    def dispatcher = new com.lark.oapi.event.EventDispatcher.Builder("", "").build()
+    val handle = LarkFaces.wsClient("spec-app", "spec-secret", dispatcher, "https://open.feishu.cn", true)
+    def executor: java.util.concurrent.ExecutorService =
+      val field = handle.getClass.getDeclaredField("executor")
+      field.setAccessible(true)
+      field.get(handle).asInstanceOf[java.util.concurrent.ExecutorService]
+    assert(!executor.isShutdown, "SDK executor starts alive (newFixedThreadPool, non-daemon threads)")
+    LarkFaces.closeWsClient(handle)
+    assert(executor.isShutdown, "closeWsClient must shut down the SDK executor so its threads cannot pin the JVM")
+  }
+
 end LarkFacesSpec

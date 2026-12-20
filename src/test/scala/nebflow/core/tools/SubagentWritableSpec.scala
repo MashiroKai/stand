@@ -26,7 +26,13 @@ class SubagentWritableSpec extends CatsEffectSuite:
 
   override def beforeAll(): Unit =
     Files.createDirectories(tempRoot.resolve("agents"))
-    Files.writeString(tempRoot.resolve(nebflow.shared.Branding.configFileName), "{}")
+    // #5151（f61a65627）：confirm-edits / auto-edits 下任何带 command 的 Bash 都要
+    // 人工放行；6b 的 worker 会发 Bash 调用。本 spec 的隔离 dataRoot 显式置 AutoAll，
+    // 让测试聚焦 worktree 隔离/回传语义，而非等待一张无人应答的权限卡。
+    Files.writeString(
+      tempRoot.resolve(nebflow.shared.Branding.configFileName),
+      """{"safety":{"defaultMode":"auto-all"}}"""
+    )
     PathUtil.setDataRoot(os.Path(tempRoot))
 
   override def afterAll(): Unit =
@@ -181,16 +187,16 @@ class SubagentWritableSpec extends CatsEffectSuite:
         toolNames = reqs.head.tools.getOrElse(Nil).map(_.name).toSet
         _ = assertEquals(
           toolNames,
-          Set("Read", "Edit", "Bash"),
-          "one-way tightening must intersect with parentAllowedTools"
+          Set("Read", "Edit", "Bash", FinishTool.name),
+          "one-way tightening must intersect with parentAllowedTools; Finish is the executor terminal channel appended after intersection"
         )
       yield ()
     }
   }
 
-  test("3. Nebula root session keeps Subagent closed (RootOrchestrationTools unchanged)") {
-    assert(!AgentCore.RootOrchestrationTools.contains("Subagent"))
-    assertEquals(AgentCore.RootOrchestrationTools.size, AgentCore.RootOrchestrationToolsExpectedSize)
+  test("3. Nebula root session keeps Subagent closed (BotOrchestrationTools unchanged)") {
+    assert(!AgentCore.BotOrchestrationTools.contains("Subagent"))
+    assertEquals(AgentCore.BotOrchestrationTools.size, AgentCore.BotOrchestrationToolsExpectedSize)
     val nebulaDef = BuiltinAgents.entry("Nebula").get.toAgentDef
     assert(!AgentCore.fixedToolsFor(nebulaDef).contains("Subagent"))
   }
@@ -389,9 +395,11 @@ class SubagentWritableSpec extends CatsEffectSuite:
           _ = assert(out.isRight, s"maxTurns run failed: $out")
           _ = assert(out.toOption.get.contains("forced summary at maxTurns"))
           reqs = captured.values.flatten.toList
-          _ = assertEquals(reqs.size, 2)
+          // 首轮工具调用 + maxTurns 文本轮 + 收尾无 Finish 提醒轮（AF-SCN-007 语义，提醒只发一次）
+          _ = assertEquals(reqs.size, 3)
           _ = assert(reqs.head.tools.getOrElse(Nil).nonEmpty, "turn 1 should have tools")
           _ = assertEquals(reqs(1).tools, Some(Nil), "turn 2 (>= maxTurns=2) must strip all tools")
+          _ = assertEquals(reqs(2).tools, Some(Nil), "reminder turn stays tool-stripped")
         yield ()
       }).guarantee(IO {
       if prevProp == null then System.clearProperty("nebflow.subagent.workerMaxTurns")

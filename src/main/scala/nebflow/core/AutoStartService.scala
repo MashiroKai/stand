@@ -248,6 +248,10 @@ X-GNOME-Autostart-enabled=true
   def launchAgentPlist: os.Path =
     os.home / "Library" / "LaunchAgents" / s"${RestartHelper.LaunchAgentLabel}.plist"
 
+  /** 品牌统一前的 LaunchAgent plist（迁移清理用）。 */
+  private def legacyLaunchAgentPlist: os.Path =
+    os.home / "Library" / "LaunchAgents" / s"${RestartHelper.LegacyLaunchAgentLabel}.plist"
+
   // ── boot 对账改写权闸门（宿主保护第一期②补丁；12-02 实机事故驱动）────────
   //
   // 事故：演练隔离实例（guard-iso-home/39152）boot 时跑对账，见产品任务
@@ -285,7 +289,12 @@ X-GNOME-Autostart-enabled=true
         val (regHome, regPort) = AutoStartAudit.extractHomePort(snap.arguments)
         ownsRegistration(regHome, regPort, autostartHome, autostartPort)
 
-  def linuxAutostartFile: os.Path = os.home / ".config" / "autostart" / "nebflow.desktop"
+  def linuxAutostartFile: os.Path =
+    os.home / ".config" / "autostart" / s"${Branding.lowerName}.desktop"
+
+  /** 品牌统一前的 XDG autostart 文件（迁移清理用）。 */
+  private def legacyLinuxAutostartFile: os.Path =
+    os.home / ".config" / "autostart" / "nebflow.desktop"
 
   private def osName: String =
     val n = sys.props.getOrElse("os.name", "").toLowerCase
@@ -345,6 +354,12 @@ X-GNOME-Autostart-enabled=true
     os.write.over(launchAgentPlist, plist)
     try s"launchctl unload ${launchAgentPlist}".!
     catch case _: Exception => ()
+      // 品牌统一迁移：清掉历史 label 的 plist，防两条 LaunchAgent 登录双起。
+    if os.exists(legacyLaunchAgentPlist) then
+      try s"launchctl unload ${legacyLaunchAgentPlist}".!
+      catch case _: Exception => ()
+      try os.remove(legacyLaunchAgentPlist)
+      catch case _: Exception => ()
     try s"launchctl load ${launchAgentPlist}".!
     catch case _: Exception => ()
     OpResult(
@@ -361,11 +376,18 @@ X-GNOME-Autostart-enabled=true
   end enableMacOS
 
   private def disableMacOS(): OpResult =
-    if os.exists(launchAgentPlist) then
+    val current = os.exists(launchAgentPlist)
+    if current then
       try s"launchctl unload ${launchAgentPlist}".!
       catch case _: Exception => ()
       os.remove(launchAgentPlist)
-      OpResult(ok = true, "Auto-start disabled (LaunchAgent removed)")
+    val legacy = os.exists(legacyLaunchAgentPlist)
+    if legacy then
+      try s"launchctl unload ${legacyLaunchAgentPlist}".!
+      catch case _: Exception => ()
+      try os.remove(legacyLaunchAgentPlist)
+      catch case _: Exception => ()
+    if current || legacy then OpResult(ok = true, "Auto-start disabled (LaunchAgent removed)")
     else OpResult(ok = true, "Auto-start was not enabled")
 
   // ===== Windows =====
@@ -412,8 +434,11 @@ X-GNOME-Autostart-enabled=true
           try ChildProcOutput.runAndDecode(createCmd)
           catch case e: Exception => (1, Option(e.getMessage).getOrElse(e.toString))
         if exitCode == 0 then
-          // 守护默认在岗（方案稿 4.2）：登录自启 enable 的同时安装守护任务
-          // （guard.enabled=false 可关）。守护失败不连坐登记本身（detail 如实带出）。
+          // 品牌统一迁移：新任务登记成功后删掉历史任务，防登录时双起。
+          try ChildProcOutput.runAndDecode(Seq("schtasks", "/delete", "/tn", RestartHelper.LegacyWinTaskName, "/f"))
+          catch case _: Exception => ()
+            // 守护默认在岗（方案稿 4.2）：登录自启 enable 的同时安装守护任务
+            // （guard.enabled=false 可关）。守护失败不连坐登记本身（detail 如实带出）。
           val guardLine = installGuardIfEnabled(launcherOpt, jar)
           OpResult(
             ok = true,
@@ -526,7 +551,10 @@ X-GNOME-Autostart-enabled=true
     val exitCode =
       try ChildProcOutput.runAndDecode(deleteCmd)._1
       catch case _: Exception => 1
-    if exitCode == 0 then
+    val legacyExitCode =
+      try ChildProcOutput.runAndDecode(Seq("schtasks", "/delete", "/tn", RestartHelper.LegacyWinTaskName, "/f"))._1
+      catch case _: Exception => 1
+    if exitCode == 0 || legacyExitCode == 0 then
       OpResult(
         ok = true,
         "Auto-start disabled (scheduled task removed)",
@@ -535,10 +563,12 @@ X-GNOME-Autostart-enabled=true
     else OpResult(ok = true, "Auto-start was not enabled")
 
   private def checkWindowsTask(): Boolean =
-    try
-      val (rc, out) = ChildProcOutput.runAndDecode(Seq("schtasks", "/query", "/tn", RestartHelper.WinTaskName))
-      rc == 0 && out.nonEmpty
-    catch case _: Exception => false
+    def exists(name: String): Boolean =
+      try
+        val (rc, out) = ChildProcOutput.runAndDecode(Seq("schtasks", "/query", "/tn", name))
+        rc == 0 && out.nonEmpty
+      catch case _: Exception => false
+    exists(RestartHelper.WinTaskName) || exists(RestartHelper.LegacyWinTaskName)
 
   // ===== Linux =====
 
@@ -548,6 +578,10 @@ X-GNOME-Autostart-enabled=true
     val dir = linuxAutostartFile / os.up
     if !os.exists(dir) then os.makeDir.all(dir)
     os.write.over(linuxAutostartFile, desktop)
+    // 品牌统一迁移：新文件写入后删掉历史 autostart 文件，防双起。
+    if os.exists(legacyLinuxAutostartFile) && legacyLinuxAutostartFile != linuxAutostartFile then
+      try os.remove(legacyLinuxAutostartFile)
+      catch case _: Exception => ()
     OpResult(
       ok = true,
       "Auto-start enabled (XDG autostart)",
@@ -558,9 +592,13 @@ X-GNOME-Autostart-enabled=true
     )
 
   private def disableLinux(): OpResult =
-    if os.exists(linuxAutostartFile) then
-      os.remove(linuxAutostartFile)
-      OpResult(ok = true, "Auto-start disabled (autostart entry removed)")
+    val current = os.exists(linuxAutostartFile)
+    if current then os.remove(linuxAutostartFile)
+    val legacy = os.exists(legacyLinuxAutostartFile) && legacyLinuxAutostartFile != linuxAutostartFile
+    if legacy then
+      try os.remove(legacyLinuxAutostartFile)
+      catch case _: Exception => ()
+    if current || legacy then OpResult(ok = true, "Auto-start disabled (autostart entry removed)")
     else OpResult(ok = true, "Auto-start was not enabled")
 
 end AutoStartService

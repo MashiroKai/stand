@@ -3,7 +3,16 @@
  * backend (`nebflow.shared.SocialMessageLocator`).
  *
  * Contract (MUST stay byte-for-byte consistent with `SocialMessageLocator.scala`):
- *   - Valid `kind` values: `'friend'`, `'group'`, `'device'` (exact lowercase).
+ *   - Accepted locator `kind` values: `'friend'`, `'group'`, `'device'`, `'bot'`
+ *     (exact lowercase). `VALID_LOCATOR_KINDS` stays the social three;
+ *     `LOCATOR_KINDS` adds `'bot'` — the split mirrors the Scala side
+ *     (`ValidKinds` / `LocatorKinds`) so social-only consumers (forward picker,
+ *     FriendService, SocialReadTool) never see `bot`.
+ *   - `kind='bot'` (unified chat search batch 1): `conversationId` = session id,
+ *     `messageId` = message identity `mid` (`ts:role:fingerprint`, see
+ *     `messageIdentity.js`) — never a numeric id. `nfmsg://bot/<sid>?m=<mid>` is
+ *     the only wire form for "jump to message X of session Y"; numeric message ids
+ *     stay a social-only (friend/group/device) notion.
  *   - Structured fields:
  *     `{ kind, conversationId, messageId, createdAt?, senderId?, displayName?, uri }`
  *     where `displayName` prefers local remark > displayName > username/title.
@@ -15,8 +24,15 @@
 
 export const LOCATOR_SCHEME = 'nfmsg';
 export const LOCATOR_PREFIX = 'nfmsg://';
+/** Social conversation kinds (semantic boundary — not the locator accept-set). */
 export const VALID_LOCATOR_KINDS = Object.freeze(['friend', 'group', 'device']);
-const VALID_KIND_SET = new Set(VALID_LOCATOR_KINDS);
+/** Locator accept-set: social three + `bot` (chat-session messages, batch 1). */
+export const LOCATOR_KINDS = Object.freeze([...VALID_LOCATOR_KINDS, 'bot']);
+const VALID_KIND_SET = new Set(LOCATOR_KINDS);
+
+function invalidKindError(kind) {
+  return `Invalid locator kind '${kind}' (expected one of: friend, group, device, bot).`;
+}
 
 /**
  * Resolve preferred display name (remark > displayName > username/title > fallback).
@@ -73,7 +89,7 @@ export function buildLocator(input) {
     : (typeof input.messageId === 'string' ? input.messageId.trim() : '');
 
   if (!VALID_KIND_SET.has(kind)) {
-    return { ok: false, error: `Invalid locator kind '${kind}' (expected one of: friend, group, device).` };
+    return { ok: false, error: invalidKindError(kind) };
   }
   if (!conversationId) {
     return { ok: false, error: 'Invalid locator: conversationId must be non-empty.' };
@@ -135,7 +151,7 @@ export function parseLocator(rawUri) {
   const kind = authAndPath.slice(0, slashIdx);
   const rawConv = authAndPath.slice(slashIdx + 1);
   if (!VALID_KIND_SET.has(kind)) {
-    return { ok: false, error: `Invalid locator kind '${kind}' (expected one of: friend, group, device).` };
+    return { ok: false, error: invalidKindError(kind) };
   }
   if (!rawConv || rawConv.includes('/')) {
     return { ok: false, error: 'Invalid locator URI: conversationId must be a single non-empty path segment.' };

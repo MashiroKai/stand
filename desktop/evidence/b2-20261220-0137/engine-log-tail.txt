@@ -1,0 +1,72 @@
+=== engine log evidence: desktop-engine.log (isolated home: .stand/tmp/desktop-home-b2, port 6182, installed runtime+jar) ===
+NoClassDefFoundError count: 0
+log lines total: 558
+
+--- startup (first 14 lines) ---
+01:27:53.143 [36mINFO [0m stand.gateway - [root] owner check skipped (root layer=flat)
+01:27:53.246 [36mINFO [0m stand.core.deps - Git Bash: C:\Program Files\Git\bin\bash.exe
+01:27:53.247 [36mINFO [0m stand.core.deps - ripgrep: C:\Users\admin\AppData\Local\stand\rg.exe
+01:27:54.464 [36mINFO [0m stand.config.fallback - [config-convergence] model-level unavailable windows merged into the provider level (single source: llm.providers.<id>.unavailableWindows)
+01:27:55.238 [36mINFO [0m stand.gateway - LLM log recording: disabled (persisted=none → default off) | retention=armed (3-day window, independent of the write switch)
+01:27:56.850 [36mINFO [0m stand.shared.temp-namespace - [temp-namespace] TTL sweep (ttl=7d): removed 1 expired stand-bash-*.log file(s), 0 orphan evidence process root(s)
+01:27:57.586 [36mINFO [0m stand.gateway - gateway listening on 0.0.0.0:6182
+01:27:57.592 [36mINFO [0m stand.gateway - static tree: bundled web-dist (classpath) — -Dstand.webdist=dev forces the dev tree
+01:27:57.593 [36mINFO [0m stand.gateway - access URL: http://localhost:6182 (token in ~/.stand/auth.json)
+01:27:57.670 instance lock claimed: generation=1 bootId=ca493acc-89f3-4830-b5de-80f4c14a89a4 pid=8120
+01:27:57.704 db handle opened for data root D:\stand\stand\.stand\worktrees\app-stage2-desktop-host-20261219\.stand\tmp\desktop-home-b2 (generation 1)
+01:27:57.710 [36mINFO [0m stand.gateway - Type 'quit', 'exit', or 'q' (or press Ctrl+C) to stop
+01:27:57.952 [36mINFO [0m stand.core.BotMainUnifyMigration - BotMainUnifyMigration: created default bot id=bot-default session=8c7037b7-6f27-47ea-9b25-f73cb7672799 soulCopied=false avatarCopied=false projects=0
+01:27:58.276 [36mINFO [0m stand.core.BotOnboardingService - BotOnboardingService: injected initial discrete onboarding into session=8c7037b7-6f27-47ea-9b25-f73cb7672799
+
+--- key version / warmup lines ---
+7:01:27:57.586 [36mINFO [0m stand.gateway - gateway listening on 0.0.0.0:6182
+17:01:27:58.441 [36mINFO [0m stand.gateway - stand 2026.12.18-beta.4
+50:01:28:04.951 [36mINFO [0m stand.gateway - gateway warmup complete (phase=ready)
+
+--- shutdown timeline 01:33:50 -> 01:34:21 (all lines in window; includes UI polling + sidecar health lines) ---
+01:33:50.773 [36mINFO [0m stand.rest-api - shutdown door: drain/exit requested by authorized loopback owner (pid=8120)
+01:33:50.774 [36mINFO [0m stand.gateway.access - http request: method=POST path=/api/shutdown status=202 ms=4 peer=127.0.0.1 coalesced=0
+01:33:50.802 Running CoordinatedShutdown with reason [ActorSystemTerminateReason]
+01:33:51.898 [36mINFO [0m stand.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+01:33:52.727 [36mINFO [0m stand.gateway.access - http request: method=GET path=/api/daemons status=200 ms=1 peer=127.0.0.1 coalesced=0
+01:33:54.268 [36mINFO [0m stand.gateway.access - http request: method=GET path=/api/subagent-tasks/8c7037b7-6f27-47ea-9b25-f73cb7672799 status=304 ms=0 peer=127.0.0.1 coalesced=0
+01:33:56.913 [36mINFO [0m stand.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+01:33:57.724 [36mINFO [0m stand.gateway.access - http request: method=GET path=/api/daemons status=200 ms=2 peer=127.0.0.1 coalesced=0
+01:33:59.279 [36mINFO [0m stand.gateway.access - http request: method=GET path=/api/subagent-tasks/8c7037b7-6f27-47ea-9b25-f73cb7672799 status=304 ms=1 peer=127.0.0.1 coalesced=0
+01:34:01.920 [36mINFO [0m stand.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+01:34:02.729 [36mINFO [0m stand.gateway.access - http request: method=GET path=/api/daemons status=200 ms=1 peer=127.0.0.1 coalesced=0
+01:34:04.295 [36mINFO [0m stand.gateway.access - http request: method=GET path=/api/subagent-tasks/8c7037b7-6f27-47ea-9b25-f73cb7672799 status=304 ms=1 peer=127.0.0.1 coalesced=0
+01:34:04.962 [36mINFO [0m stand.conn-guard - conn-guard snapshot ws=1/1024 perIpCap=64 trackedIps=2/1024 overflow=0 accepted=1 rejected=0 reqTotal=376 reqUntracked=0 top=[127.0.0.1:1] tunnelReq=0 tunnelRejected=0 tunnelCaps=4096/2048/4096/4096
+01:34:06.103 [36mINFO [0m stand.group-bot - group_bot_reconcile_degraded reason=Not logged in
+01:34:06.931 [36mINFO [0m stand.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+01:34:07.673 [36mINFO [0m stand.gateway.access - http request: method=GET path=/api/nf-asset-stamp status=200 ms=0 peer=127.0.0.1 coalesced=0
+01:34:07.729 [36mINFO [0m stand.gateway.access - http request: method=GET path=/api/daemons status=200 ms=1 peer=127.0.0.1 coalesced=0
+01:34:07.752 [36mINFO [0m stand.gateway.access - http request: method=GET path=/api/neblink/status status=200 ms=24 peer=127.0.0.1 coalesced=0
+01:34:09.301 [36mINFO [0m stand.gateway.access - http request: method=GET path=/api/subagent-tasks/8c7037b7-6f27-47ea-9b25-f73cb7672799 status=304 ms=0 peer=127.0.0.1 coalesced=0
+01:34:11.946 [36mINFO [0m stand.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+01:34:12.732 [36mINFO [0m stand.gateway.access - http request: method=GET path=/api/daemons status=200 ms=2 peer=127.0.0.1 coalesced=0
+01:34:14.310 [36mINFO [0m stand.gateway.access - http request: method=GET path=/api/subagent-tasks/8c7037b7-6f27-47ea-9b25-f73cb7672799 status=304 ms=0 peer=127.0.0.1 coalesced=0
+01:34:16.964 [36mINFO [0m stand.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+01:34:17.727 [36mINFO [0m stand.gateway.access - http request: method=GET path=/api/daemons status=200 ms=0 peer=127.0.0.1 coalesced=0
+01:34:19.316 [36mINFO [0m stand.gateway.access - http request: method=GET path=/api/subagent-tasks/8c7037b7-6f27-47ea-9b25-f73cb7672799 status=304 ms=0 peer=127.0.0.1 coalesced=0
+01:34:20.907 [36mINFO [0m stand.gateway - shutting down...
+
+--- last 5 lines ---
+01:34:16.964 [36mINFO [0m stand.social.weixin-sidecar-supervisor - port 8787 healthy — adopted the in-service shim, monitoring (no spawn)
+01:34:17.727 [36mINFO [0m stand.gateway.access - http request: method=GET path=/api/daemons status=200 ms=0 peer=127.0.0.1 coalesced=0
+01:34:19.316 [36mINFO [0m stand.gateway.access - http request: method=GET path=/api/subagent-tasks/8c7037b7-6f27-47ea-9b25-f73cb7672799 status=304 ms=0 peer=127.0.0.1 coalesced=0
+01:34:20.907 [36mINFO [0m stand.gateway - shutting down...
+01:34:20.913 [36mINFO [0m stand.bridge - Bridge plugin 'neblink-group' stopped
+
+=== shell log (full, 11 lines) ===
+[1797701270] shell starting: home=D:/stand/stand/.stand/worktrees/app-stage2-desktop-host-20261219/.stand/tmp/desktop-home-b2 port=6182
+[1797701270] engine binary: java=C:\Users\admin\AppData\Local\Stand Desktop\runtime\bin\java.exe jar=C:\Users\admin\AppData\Local\Stand Desktop\engine\stand-assembly-2026.12.18-beta.4.jar
+[1797701271] decision=Launch on port 6182
+[1797701271] engine spawned pid=8120; waiting for ready
+[1797701278] engine ready pid=8120 version=Some("2026.12.18-beta.4") device=None
+[1797701285] console url: http://127.0.0.1:6182?<redacted> auth=ticket
+[1797701285] open url prepared: http://127.0.0.1:6182?<redacted>
+[1797701286] window built: Stand Desktop
+[1797701286] tray icon built
+[1797701630] quit: stopping
+[1797701661] quit: engine child stopped (graceful exit, 30869ms; grace=60s)

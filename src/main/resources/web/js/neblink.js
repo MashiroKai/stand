@@ -3,8 +3,8 @@
  * Device pairing: mystand.space login → auto-configure NebLink.
  */
 import state from './state.js';
-import { key, setDeviceScopeId } from './branding.js';
-import { getActiveDeviceId, setActiveDeviceId, appendDeviceQuery } from './deviceScope.js';
+import { key } from './branding.js';
+import { getActiveDeviceId, seedActiveDeviceId, appendDeviceQuery, getDeviceScopeEpoch, isDeviceScopeCurrent } from './deviceScope.js';
 // ⑨ 消息缓存生命周期挂靠点（作者 2026-09-12 口径：v1 介质 = localStorage 持久
 // 落盘；登出清缓存）。方向是单向的：fmMessageCache 只依赖 branding.js，
 // 本模块依赖它 —— 无环（scripts/check-circular.mjs 守）。
@@ -31,6 +31,8 @@ import { lookupAvatar, rememberAvatarProfile, lastKnownAvatarProfile, forgetAvat
 let neblinkState = {
   device: null,
   peers: [],
+  // #5540：服务端「已登记客户端设备」快照（桌面/手机），与 peers 并列；旧网关无此键 ⇒ 空数组。
+  clients: [],
   paired: false,
   pairing: false,
   enrollMsg: '',
@@ -231,6 +233,7 @@ export function getAuthToken() {
 
 // ---- Fetch status ----
 export async function fetchNeblinkStatus() {
+  const scopeEpoch = getDeviceScopeEpoch();
   try {
     // M1（登录架构批 2026-12-02）：控制台登录/状态面只信 ticket 发的 cookie 会话，
     // 不再回退 localStorage Bearer（旧网关缺该键的降级语义不受影响）。
@@ -253,6 +256,9 @@ export async function fetchNeblinkStatus() {
       return;
     }
     const data = await resp.json();
+    // 在途请求设备守卫（2026-12-13 设备切换稳定性批）：切设备后旧设备的读数绝不
+    // 回填新作用域（本机/对端清单 = 切换器与工作台的数据源）。
+    if (!isDeviceScopeCurrent(scopeEpoch)) return;
     neblinkState.statusDegraded = null;
     neblinkState.authExpired = false;
     neblinkState.enrollIsolated = typeof data.enrollIsolated === 'boolean' ? data.enrollIsolated : undefined;
@@ -279,9 +285,8 @@ export async function fetchNeblinkStatus() {
     const d = data.device;
     if (d && d.id) {
       const tabDev = getActiveDeviceId();
-      if (!tabDev) {
-        setActiveDeviceId(d.id);
-      }
+      // 本机自报身份同样只是「播种」：用户手选过作用域就绝不按回本机（2026-12-13）。
+      if (!tabDev) seedActiveDeviceId(d.id);
     }
     neblinkState.device = d ? {
       deviceId: d.id,
@@ -299,7 +304,10 @@ export async function fetchNeblinkStatus() {
       // (read-only). Empty strings when the credential predates the claims
       // or the provider omitted them.
       email: d.email || '',
-      displayName: d.displayName || ''
+      displayName: d.displayName || '',
+      // 段 1 ④（加法字段，旧网关缺 ⇒ 空串，前端按 engine 处理）：设备类别与客户端版本。
+      kind: typeof d.kind === 'string' ? d.kind : '',
+      version: typeof d.version === 'string' ? d.version : (typeof d.clientVersion === 'string' ? d.clientVersion : '')
     } : null;
     // 账号记忆捕获（rememberAccount，原切换账号 spec §6）已随 auth-trim 批删除：
     // 「切换账号」入口退役 ⇒ 本地账号记忆（knownAccounts.js）连同其写入点一并退场。
@@ -308,7 +316,29 @@ export async function fetchNeblinkStatus() {
     // 恰好 +1）。客户端整条链路零 self 防御（LAN announce 路径有、server 路径
     // 无），此处兜底；幽灵注册属服务端数据缺口（S3/S4），不在本修复面。
     const selfId = d ? d.id : null;
-    neblinkState.peers = (data.peers || []).filter(p => !selfId || p.deviceId !== selfId);
+    neblinkState.peers = (data.peers || [])
+      .filter(p => !selfId || p.deviceId !== selfId)
+      .map(p => ({
+        ...p,
+        // 段 1 ④（加法字段）：kind/version 原样透传；缺省由 deviceKinds 归一成 engine。
+        kind: typeof p.kind === 'string' ? p.kind : '',
+        version: typeof p.version === 'string' ? p.version : (typeof p.clientVersion === 'string' ? p.clientVersion : '')
+      }));
+    // #5540（三车道契约）：已登记客户端设备全量快照，每项
+    // `{deviceId, deviceName, kind, platform, version, channel, online, lastSeen}`。
+    // 旧网关无 clients 键 ⇒ 空数组；字段全可选，缺省不崩（kind 由 deviceKinds 归一）。
+    neblinkState.clients = (Array.isArray(data.clients) ? data.clients : [])
+      .filter(c => c && typeof c.deviceId === 'string' && c.deviceId)
+      .map(c => ({
+        deviceId: c.deviceId,
+        deviceName: typeof c.deviceName === 'string' ? c.deviceName : c.deviceId,
+        kind: typeof c.kind === 'string' ? c.kind : '',
+        platform: typeof c.platform === 'string' ? c.platform : '',
+        version: typeof c.version === 'string' ? c.version : '',
+        channel: typeof c.channel === 'string' ? c.channel : '',
+        online: typeof c.online === 'boolean' ? c.online : null,
+        lastSeen: Number.isFinite(Number(c.lastSeen)) ? Number(c.lastSeen) : null,
+      }));
 
     // ①opt-A3：relay 隧道状态（本批新增字段，加法语义——老网关缺该字段 ⇒ null，
     // 消费方按「不可用」处理 = 降级兜底方向）。
@@ -419,12 +449,16 @@ export function platformDisplay(platform) {
   const win = '<svg viewBox="0 0 24 24" fill="currentColor" width="15" height="15"><path d="M3 5.48 10.4 4.4v7.1H3V5.48m0 13.04V13.4h7.4v7.1L3 18.52M11.4 4.26 21 3v8.5H11.4V4.26m0 15.48V13.4H21V21l-9.6-1.26"/></svg>';
   const linux = '<svg viewBox="0 0 24 24" fill="currentColor" width="15" height="15"><path d="M12.5 2c-1.3 0-2 1.1-2 2.4 0 .4.1.8.2 1.1-.5.5-1 1.4-1.4 2.5-.4 1.2-1 2.2-1.5 2.7-.5.4-1 .9-1.3 1.6-.3.7-.4 1.9.3 2.7-.3.5-.6 1.4-.3 2.3.2.7.7 1.2.8 1.7.1.5 0 .9.3 1.3.4.5 1 .5 1.6.3.4.6 1.1.9 1.9.9.9 0 1.6-.4 2-1 .4.2.9.3 1.4.1.8-.3 1.2-1 1.2-1.8 0-.4-.1-.7-.2-1 .3-.4.6-.9.6-1.6 0-.6-.2-1.1-.5-1.5.2-.4.3-.9.1-1.5-.2-.7-.7-1.2-.8-1.7-.1-.5 0-.9-.3-1.3-.4-.5-1-.5-1.6-.3-.4-.6-1.1-.9-1.9-.9-.5 0-.9.1-1.3.3.1-.3.2-.7.2-1.1 0-1.3-.7-2.4-2-2.4"/></svg>';
   const generic = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="15" height="15"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M8 20h8M12 16v4"/></svg>';
+  const phone = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="15" height="15"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg>';
   // 🔴 匹配精度修复（设备会话统一批 MVP-1 发现、就地修单点）：`'darwin'.includes('win')`
   // 为**真** ⇒ macOS 设备被标成「Windows」。旧面只消费 `icon`（字形），文本面从未被
   // 显示 ⇒ 缺陷不可见；MVP-1 的设备窗副行/设备行**要显示 .text** ⇒ 必须按平台词精确判。
-  if (p.includes('mac') || p.includes('darwin') || p === 'ios') return { icon: mac, text: 'macOS' };
+  // 段 1 ④：手机客户端平台补 ios / android（此前 ios 被并进 macOS、android 并进 Linux）。
+  if (p === 'ios' || p === 'iphone' || p === 'ipados' || p === 'ipad') return { icon: phone, text: 'iOS' };
+  if (p === 'android') return { icon: phone, text: 'Android' };
+  if (p.includes('mac') || p.includes('darwin') || p.includes('osx')) return { icon: mac, text: 'macOS' };
   if (p.includes('win')) return { icon: win, text: 'Windows' };
-  if (p.includes('linux') || p === 'android') return { icon: linux, text: 'Linux' };
+  if (p.includes('linux')) return { icon: linux, text: 'Linux' };
   return { icon: generic, text: platform || 'Device' };
 }
 

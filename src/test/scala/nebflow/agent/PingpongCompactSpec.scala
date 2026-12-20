@@ -362,6 +362,42 @@ class PingpongCompactSpec extends FunSuite:
     assertEquals(emergency.hcursor.get[Boolean]("emergency").toOption, Some(true), "0.95 硬守卫帧 emergency=true（安全阀保留渲染）")
   }
 
+  test("#5110: compactComplete mode=pingpong is carried only when defined (old payloads byte-stable)") {
+    import nebflow.actor.AgentStreamEvent
+    val plain = AgentStreamEvent
+      .CompactComplete(282, 21, emergency = true)
+      .toJson("neb", isSubagent = false, sessionId = Some("s1"))
+    assert(plain.hcursor.downField("mode").focus.isEmpty, "None ⇒ no mode key (byte-stable legacy payload)")
+    val pp = AgentStreamEvent
+      .CompactComplete(282, 21, emergency = true, mode = Some("pingpong"))
+      .toJson("neb", isSubagent = false, sessionId = Some("s1"))
+    assertEquals(pp.hcursor.get[String]("mode").toOption, Some("pingpong"))
+    assertEquals(pp.hcursor.get[Boolean]("emergency").toOption, Some(true))
+    val sub = AgentStreamEvent
+      .CompactComplete(282, 21, mode = Some("pingpong"))
+      .toJson("neb", isSubagent = true, sessionId = Some("s1"))
+    assertEquals(sub.hcursor.get[String]("type").toOption, Some("agentCompactComplete"))
+    assertEquals(sub.hcursor.get[String]("mode").toOption, Some("pingpong"))
+  }
+
+  test("#5110: compactCompleteMode hot-reads the pingpong gate (root × switch on ⇒ Some(pingpong))") {
+    val prevRoot = PathUtil.dataRoot
+    val tmp = os.temp.dir()
+    try
+      PathUtil.setDataRoot(tmp / "data")
+      assertEquals(AgentPingpong.compactCompleteMode(rootDef, depth = 0).unsafeRunSync(), None, "default off")
+      os.write.over(
+        tmp / "data" / nebflow.shared.Branding.configFileName,
+        Json.obj("pingpong" -> Json.obj("enabled" -> Json.fromBoolean(true))).noSpaces,
+        createFolders = true
+      )
+      assertEquals(AgentPingpong.compactCompleteMode(rootDef, depth = 0).unsafeRunSync(), Some("pingpong"))
+      assertEquals(AgentPingpong.compactCompleteMode(otherDef, depth = 0).unsafeRunSync(), None)
+      assertEquals(AgentPingpong.compactCompleteMode(rootDef, depth = 1).unsafeRunSync(), None)
+    finally PathUtil.setDataRoot(prevRoot)
+    end try
+  }
+
   test("PingpongStateFile: roundtrip compacting / s-ready / clear / corrupt (§E-7/8/9)") {
     val prevRoot = PathUtil.dataRoot
     val tmp = os.temp.dir()

@@ -85,7 +85,7 @@ import scala.concurrent.duration.*
  *    `>>` 递归，FreezeScheduler/TaskStuckWatcher 同款纪律）。
  */
 object SubAgentStartupRecovery:
-  private val logger = NebflowLogger.forName("nebflow.agent.startup-recovery")
+  private val logger = NebflowLogger.forName("stand.agent.startup-recovery")
 
   /** 重启打断指纹（[[recoverOne]] 终态化写下的 lastError 前缀；回溯标记腿的判据）。 */
   val RestartLossFingerprint = nebflow.core.delegate.DelegateLedgerReconcile.RestartLossFingerprint
@@ -192,6 +192,59 @@ object SubAgentStartupRecovery:
   private def isReconciliationRow(t: SubAgentTask): Boolean =
     Set("subagent", "subtask").contains(t.source) && Set("running", "pending-recovery").contains(t.status)
 
+  /**
+   * 阻塞型 Subagent 的在飞行（`source=subagent` + toolCallId 在场）：父会话转录里有一条
+   * 同 id 的悬挂 `Subagent` 调用可按它配对分流（graceful-restart-resume B3/B4 作者裁定：
+   * 阻塞型 Subagent 自动复活，与 delegate 同款资格闸）。子会话被复活的 ⇒ 父调用保持等待；
+   * 子会话不可续的 ⇒ 父调用照常 recovered-after-crash 收尾。
+   */
+  private def isBlockingSubagentRow(t: SubAgentTask): Boolean =
+    t.source == "subagent" && Set("running", "pending-recovery").contains(t.status) && t.toolCallId.exists(_.nonEmpty)
+
+  /**
+   * 阻塞型子会话是否「有可续转录」——与 `DelegateRevival.reviveImpl` 的准入条件同义
+   * （转录非空 ∧ (recoverableAskHostOnly ∨ checkpoint 回退后仍有已验证消息)）。
+   */
+  private def resumableBlockingSubagent(sessionStore: SessionStore, task: SubAgentTask): IO[Boolean] =
+    sessionStore
+      .loadMessagesForSession(task.taskId)
+      .flatMap { ts =>
+        if ts.isEmpty then IO.pure(false)
+        else
+          nebflow.core.ResumeHandoff.recoverableAskHostOnly(task.taskId, ts).map { safe =>
+            safe || nebflow.core.ResumeHandoff.rollbackToCheckpoint(ts).verifiedMessages.nonEmpty
+          }
+      }
+      .handleErrorWith(e =>
+        logger
+          .warn(s"[startup-recovery] blocking subagent transcript read failed for ${task.taskId}: ${e.getMessage}")
+          .as(false)
+      )
+
+  /**
+   * 本 boot 已复活的阻塞型子会话 → 父会话悬挂调用分流表（`parentSessionId -> toolCallIds`）。
+   * 父会话 boot 收尾（`RootSessionRevival.settleUnresumable`）据此让对应 tool_use 保持等待。
+   */
+  def waitingBlockingSubagentCalls(
+    store: SubAgentTaskStore,
+    revivedIds: Set[String]
+  ): IO[Map[String, Set[String]]] =
+    if revivedIds.isEmpty then IO.pure(Map.empty)
+    else
+      store
+        .findAllTasks()
+        .map { rows =>
+          rows
+            .filter(t => revivedIds.contains(t.taskId) && t.source == "subagent" && t.toolCallId.exists(_.nonEmpty))
+            .groupMap(_.parentSessionId)(_.toolCallId.get)
+            .view
+            .mapValues(_.toSet)
+            .toMap
+        }
+        .handleErrorWith(e =>
+          logger.warn(s"[startup-recovery] waiting blocking-subagent scan failed: ${e.getMessage}").as(Map.empty)
+        )
+
   def sweep(
     store: SubAgentTaskStore,
     sessionStore: SessionStore,
@@ -289,10 +342,15 @@ object SubAgentStartupRecovery:
     val tasks = recoverPendingInternal(store, sessionStore, revival.map(_.resources)) *> interruptExternalRuns(store) *>
       inFlightTasks(store, includeRestartLost = revival.isDefined && Defaults.DelegateRevivalEnabled)
     tasks
-      .map(_.filterNot(t => isReconciliationRow(t) || revival.exists(_.resources.isProtectedExecution(t.taskId))))
+      .map { all =>
+        val (blockingRaw, restRaw) = all.partition(isBlockingSubagentRow)
+        def unprotected(t: SubAgentTask): Boolean = !revival.exists(_.resources.isProtectedExecution(t.taskId))
+        // 阻塞型 Subagent 行单列（候选集扩面，B3/B4 作者裁定）；其余 reconciliation 行照旧旁路。
+        (blockingRaw.filter(unprotected), restRaw.filter(unprotected).filterNot(isReconciliationRow))
+      }
       .flatMap {
-        case Nil => settle().as(Report())
-        case allOrphans =>
+        case (blockingRows, Nil) if blockingRows.isEmpty => settle().as(Report())
+        case (blockingRows, allOrphans) =>
           // ── 会话死亡台账结算（2026-10-28 · R1 同族监督持久性面）────────────────
           // ready-to-merge 行（legacy 状态值）单独分诊：终态化/待恢复见 rtmSettled。
           val (rtmRows, rest1) = allOrphans.partition(_.status == "ready-to-merge")
@@ -376,6 +434,38 @@ object SubAgentStartupRecovery:
                       .as(t.taskId)
                   }
                 )
+          // #5132 boot cap 溢出的合格行：保留为可续跑态（不判死、不丢结果）。
+          // 已在可恢复终态（failed ∧ 重启指纹 / pending-recovery）的行原样保留（幂等）；
+          // 在飞行（running/restarting/待恢复 blocking subagent）翻 pending-recovery。
+          def markDeferred(tasks: List[SubAgentTask], cap: Int): IO[List[String]] =
+            if tasks.isEmpty then IO.pure(Nil)
+            else
+              logger
+                .info(
+                  s"[delegate-revival] ${tasks.size} eligible orphan(s) deferred by boot revival cap ($cap) — " +
+                    s"kept recoverable (no terminalize / no result loss): ${tasks.map(_.taskId).mkString(", ")}"
+                )
+                .as(()) *> tasks.traverseFilter { t =>
+                if isRestartLostRow(t) || t.status == PendingRecoveryStatus then IO.pure(Some(t.taskId))
+                else
+                  store
+                    .transitionObserved(
+                      t,
+                      PendingRecoveryStatus,
+                      Some(
+                        s"Boot revival deferred: boot revival cap ($cap) reached — kept recoverable; " +
+                          "automatic continuation runs when capacity frees, or restore via ManualRevival"
+                      )
+                    )
+                    .handleErrorWith(e =>
+                      logger
+                        .warn(
+                          s"[startup-recovery] cap-deferred pending-recovery mark failed for ${t.taskId}: ${e.getMessage}"
+                        )
+                        .as(())
+                    )
+                    .as(Some(t.taskId))
+              }
           // ── 手动模式腿（重启手动恢复批 2026-11-06 20:36 作者令）：标 pending-recovery，
           // 不复活、不收殓、零向上通知（recoverOne 的通知链本批已整体摘除，本腿根本不进它）。
           def markPending(tasks: List[SubAgentTask]): IO[List[String]] =
@@ -430,15 +520,29 @@ object SubAgentStartupRecovery:
                     // 冻结行复活腿（错误冻结批）：先于在飞孤儿判据——冻结行的 eligibility
                     // 走冻结预算/保留期，与在飞孤儿的年龄预算分道。
                     revivedFrozen <- reviveFrozen()
-                    judged <- orphans.traverse { t =>
-                      DelegateRevival.eligibility(sessionStore, t).map(reason => (t, reason))
+                    // 阻塞型 Subagent 候选集扩面（B3/B4 作者裁定）：有可续转录的子会话与
+                    // delegate 孤儿一起喂给同一个资格闸（闸的判定逻辑一字不改）。
+                    blockingResumable <- blockingRows
+                      .traverse(t => resumableBlockingSubagent(sessionStore, t).map(ok => (t, ok)))
+                      .map(_.collect { case (t, true) => t })
+                    judged <- (orphans ++ blockingResumable).traverse { t =>
+                      // 过闸投影：闸唯一的轨判定是 `source == "delegate"`；盘上任务行仍保持
+                      // source=subagent（只有喂给闸的候选形态投影，闸本身不改一字）。
+                      val gateInput = if isBlockingSubagentRow(t) then t.copy(source = "delegate") else t
+                      DelegateRevival.eligibility(sessionStore, gateInput).map(reason => (t, reason))
                     }
                     eligible = judged.collect { case (t, None) => t }.sortBy(-_.spawnedAt) // 新者优先（设计 §2.2 #8）
                     cap = math.max(0, Defaults.DelegateRevivalBootCap)
                     reviveSet = eligible.take(cap)
+                    // #5132：boot cap 是洪峰护栏（本拍 spawn 批上限），不是死刑判决——
+                    // 超限的**合格**孤儿不再落入收殓链（那会把可续跑任务判
+                    // `process restart during in-flight task — result lost`），而是保留
+                    // 可恢复现场（pending-recovery / 既有 failed 指纹行原样），由周期腿
+                    // `drainDeferredRevivals` 在容量空闲时自动续跑。
+                    deferred = eligible.drop(cap)
                     skipped =
                       judged.collect { case (t, Some(reason)) => (t.taskId, reason) } ++
-                        eligible.drop(cap).map(t => (t.taskId, s"boot revival cap exhausted ($cap)"))
+                        deferred.map(t => (t.taskId, s"boot revival cap deferred ($cap)"))
                     _ <-
                       if reviveSet.isEmpty then IO.unit
                       else
@@ -448,25 +552,37 @@ object SubAgentStartupRecovery:
                             skipped.map((id, r) => s"; skip $id: $r").mkString
                         )
                     // 慢段：fork 复活（并发护栏；spawn 失败的单条 fork 内落回收殓链）。
+                    // 阻塞型子会话的复活失败**不**落 delegate 收殓链（行保持原状；父会话的
+                    // recovered-after-crash 收尾腿接管其悬挂调用分流）。
                     revivedRef <-
                       if reviveSet.isEmpty then Ref.of[IO, List[String]](Nil)
                       else
                         DelegateRevival.reviveAll(
                           DelegateRevival.Deps(deps.resources, deps.system, deps.wsSend),
                           reviveSet,
-                          salvage = t => recoverOne(store, sessionStore, t, revival.map(_.resources)).as(())
+                          salvage = t =>
+                            if isBlockingSubagentRow(t) then
+                              logger.warn(
+                                s"[startup-recovery] blocking subagent revival failed for ${t.taskId} — row left as-is; " +
+                                  "parent dangling call falls through to recovered-after-crash settlement"
+                              )
+                            else recoverOne(store, sessionStore, t, revival.map(_.resources)).as(())
                         )
-                    // 同步段：复活集之外的孤儿收殓（F2 队列单写者纪律——复活 fork 零触碰
+                    // #5132：超 cap 的合格行标记为「可续跑待处理」——绝不进入收殓链。
+                    deferredPended <- markDeferred(deferred, cap)
+                    // 同步段：复活集之外的**不合格**孤儿收殓（F2 队列单写者纪律——复活 fork 零触碰
                     // 队列文件，收殓全部在本同步段串行完成，无并发写）。
                     reviveIds = reviveSet.map(_.taskId).toSet
-                    rest = orphans.filterNot(o => reviveIds.contains(o.taskId))
+                    deferredIds = deferred.map(_.taskId).toSet
+                    rest = orphans.filterNot(o => reviveIds.contains(o.taskId) || deferredIds.contains(o.taskId))
                     terminalized <- salvageAll(rest)
                     _ <- settle()
                     revivedNow <- revivedRef.get
                   yield Report(
                     terminalized = rtm ++ terminalized,
                     revived = revivedNow ++ revivedFrozen,
-                    revivalSkipped = skipped
+                    revivalSkipped = skipped,
+                    pended = deferredPended
                   )
           )
       }
@@ -616,7 +732,8 @@ object SubAgentStartupRecovery:
       .findAllTasks()
       .flatMap(
         _.filter(t =>
-          isReconciliationRow(t) && t.executor.contains("nebflow") && t.runId.nonEmpty &&
+          isReconciliationRow(t) && t.executor
+            .exists(nebflow.core.executor.ExecutorRegistry.isBuiltinId) && t.runId.nonEmpty &&
             !t.executionStatus.contains("interrupted")
         ).traverse_ { task =>
           val run = task.runId.get
@@ -762,7 +879,9 @@ object SubAgentStartupRecovery:
       .findAllTasks()
       .flatMap(
         _.filter(t =>
-          t.executor.contains("nebflow") && t.runId.nonEmpty && t.notificationId.nonEmpty &&
+          t.executor.exists(
+            nebflow.core.executor.ExecutorRegistry.isBuiltinId
+          ) && t.runId.nonEmpty && t.notificationId.nonEmpty &&
             // 周期腿只消费**真挂账**行（notificationPending=true）；boot 腿保持全量形态。
             (!onlyPending || t.notificationPending.contains(true))
         ).traverse_ { task =>
@@ -904,7 +1023,7 @@ object SubAgentStartupRecovery:
           // `!isReconciliationRow` exclusion introduced in 5b9245509 suppressed exactly that
           // leg and left such rows unresolved forever).
           t.runId.nonEmpty &&
-            t.executor.exists(_ != "nebflow") &&
+            t.executor.exists(id => !nebflow.core.executor.ExecutorRegistry.isBuiltinId(id)) &&
             t.executionStatus.exists(Set("starting", "running", "waiting-input").contains)
         ).traverseFilter { task =>
           store
@@ -1206,10 +1325,100 @@ object SubAgentStartupRecovery:
     yield reaped
 
   /**
+   * 上限溢出/重启丢失行的**周期自动续跑腿**（#5132；与 boot 复活腿共用同一资格闸）。
+   *
+   * 候选 = `pending-recovery`（boot cap 溢出落点 ∨ 历史手动模式落点）∪ failed ∧
+   * [[RestartLossFingerprint]]（重启收殓行，作者 2026-11-04 裁定「只有人工 cancel/close
+   * 的才不复活」）。每拍最多 `DelegateRevivalBootCap` 条（洪峰护栏仍由 boot cap 与
+   * spawn 信号量共同约束——本腿把上限变成**分批速率**而非死刑）；单条复活失败只
+   * WARN 留行等下一拍（不落收殓链）。手动模式（`RestartRecoveryManual`）或 kill-switch
+   * 关闭 ⇒ 整腿零动作（逐字节保留手动闸语义）。幂等：已 live 的行由 reviveImpl 的
+   * live 闸拒绝。
+   */
+  def drainDeferredRevivals(
+    store: SubAgentTaskStore,
+    sessionStore: SessionStore,
+    resources: SharedResources,
+    wsSend: Option[Json => IO[Unit]] = None
+  ): IO[List[String]] =
+    if Defaults.RestartRecoveryManual || !Defaults.DelegateRevivalEnabled ||
+      !nebflow.core.ExecutorRoleGate.allowed
+    then IO.pure(Nil)
+    else
+      store
+        .findAllTasks()
+        .flatMap { all =>
+          val candidates = all.filter(t =>
+            (t.status == PendingRecoveryStatus || isRestartLostRow(t)) &&
+              !resources.isProtectedExecution(t.taskId) &&
+              (t.source == "delegate" || isBlockingSubagentRow(t))
+          )
+          if candidates.isEmpty then IO.pure(Nil)
+          else
+            candidates
+              .traverse { t =>
+                val gateInputIo =
+                  if isBlockingSubagentRow(t) then
+                    resumableBlockingSubagent(sessionStore, t).map(ok => Option.when(ok)(t.copy(source = "delegate")))
+                  else IO.pure(Some(t))
+                for
+                  gateInputOpt <- gateInputIo
+                  verdict <- gateInputOpt match
+                    case None => IO.pure(Some("blocking subagent has no resumable transcript"))
+                    case Some(gateInput) =>
+                      resources
+                        .executionProtection(t.taskId)
+                        .flatMap {
+                          case nebflow.shared.ExecutionProtection.Unprotected =>
+                            DelegateRevival.eligibility(sessionStore, gateInput)
+                          case _ =>
+                            IO.pure(
+                              Some(
+                                "Protected or unknown execution requires exact-ref recovery; legacy revival is unavailable"
+                              )
+                            )
+                        }
+                yield (t, verdict)
+              }
+              .flatMap { judged =>
+                val eligible = judged.collect { case (t, None) => t }.sortBy(-_.spawnedAt)
+                val cap = math.max(0, Defaults.DelegateRevivalBootCap)
+                val batch = eligible.take(cap)
+                if batch.isEmpty then IO.pure(Nil)
+                else
+                  logger.info(
+                    s"[delegate-revival] ${batch.size} deferred/restart-lost task(s) queued for automatic continuation: " +
+                      batch.map(t => s"${t.taskId}(${t.status},rev=${t.revivalCount.getOrElse(0)})").mkString(", ")
+                  ) *>
+                    DelegateRevival
+                      .reviveAll(
+                        DelegateRevival.Deps(resources, resources.actorSystem, wsSend),
+                        batch,
+                        salvage = t =>
+                          logger
+                            .warn(
+                              s"[startup-recovery] automatic continuation failed for ${t.taskId} — " +
+                                "row left as-is for the next cycle"
+                            )
+                            .as(())
+                      )
+                      .flatMap(_.get)
+              }
+        }
+        .handleErrorWith(e => logger.warn(s"[startup-recovery] deferred revival drain failed: ${e.getMessage}").as(Nil))
+
+  /**
    * watchdog 周期循环：sweep → sleep(interval) → 递归（`>>` by-name 防栈溢出，
    * 错误自愈——扫描器必须活着）。由 GatewayMain 以 fiber 启动。
+   * #5132：同一拍携带 boot cap 溢出/重启丢失行的自动续跑腿（手动模式/kill-switch
+   * 关闭时腿内零动作）。
    */
-  def run(resources: SharedResources, interval: FiniteDuration, stallMs: Long): IO[Unit] =
+  def run(
+    resources: SharedResources,
+    interval: FiniteDuration,
+    stallMs: Long,
+    wsSend: Option[Json => IO[Unit]] = None
+  ): IO[Unit] =
     def loop: IO[Unit] =
       watchdogSweep(
         resources.subAgentTaskStore,
@@ -1233,7 +1442,10 @@ object SubAgentStartupRecovery:
             logger.warn(
               s"[startup-recovery] pending-notification reconcile failed (will retry next cycle): ${e.getMessage}"
             )
-          ) *> IO.sleep(interval) >> loop
+          ) *>
+        // #5132：boot 复活上限溢出/重启丢失行的自动续跑（手动模式/kill-switch 关闭=零动作）。
+        drainDeferredRevivals(resources.subAgentTaskStore, resources.sessionStore, resources, wsSend).void *>
+        IO.sleep(interval) >> loop
     loop
 
   private def recoverOne(

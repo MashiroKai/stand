@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // attachUpload.js — 附件上传（网页腿）**唯一**实现 + 上传卡**唯一**渲染器。
 //
 // 作者 2026-09-16 07:36：「附件等功能怎么没看到」——服务端腿已就绪，客户端腿是缺失
@@ -196,7 +197,7 @@ export function retryHintsOf(convId) {
 function paint() {
   if (!mounted) return;
   const { container, convId } = mounted;
-  container.innerHTML = '';
+  setHtmlTree(container, '');
   const items = convUploads(convId);
   const hints = convRetryHints(convId);
   // 空判据 = **实际挂上的卡**与提示都没有（有提示时容器必须可见，否则重试入口不可达）。
@@ -275,7 +276,7 @@ function uploadCardEl(item) {
     // 失败 / 取消 / 未发（fail-closed 可见：**终态文案就在卡上**，不靠 toast 兜底）。
     // ui-status-redesign（盘点 #42 / S5）：失败注记词转中性字 + 词前 circle-x 红图标。
     const failNote = el('div', 'fc-sub fm-upload-note');
-    failNote.innerHTML = statusIcon('circle-x', 11, 'st-err') + '<span>' + escapeHtml(item.error || t('messages.attachFailed')) + '</span>';
+    setHtmlTree(failNote, statusIcon('circle-x', 11, 'st-err') + '<span>' + escapeHtml(item.error || t('messages.attachFailed')) + '</span>');
     extras.push(failNote);
     // ── S4/S8 后的重试键（§5 R3-device + R4-device）──────────────────────
     // 仅在**外部腿**（设备，`onRetry` 在场）挂：设备附件腿无幂等键面 ⇒ 重试 = **新传输**

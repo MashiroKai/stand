@@ -14,12 +14,13 @@ import munit.FunSuite
  *  - **payload face**: files/media produce a `___POP_JSON___{…}` result (NO WS
  *    message, NO Canvas tab) whose items render in the chat (media stack /
  *    file cards); the model face ([[modelFacingResult]]) is a small projection.
- *  - **URL face**: a single HTTP/HTTPS `filePath` still opens a Canvas tab via
- *    the `popFile` WS message and returns plain text.
+ *  - **URL face** (2026-12-16 URL card batch): a single HTTP/HTTPS `filePath`
+ *    produces the same `___POP_JSON___` payload with one `kind=url` card item
+ *    (NO WS push, NO Canvas tab by itself — clicking the card opens the tab).
  *  - **batch face**: `filePath` accepts a string or an array (≤ MaxPopFiles).
  *  - **identity gate** (2026-09-10 作者裁定, unchanged): call 最前的两道同真判据
  *    ——① ctx.agentDef 名为 Nebula；② ctx.depth == 0。agentDef=None fail-closed。
- *    拒答含逐字作者文案 + POP_NEBULA_ONLY，先于任何副作用。
+ *    拒答含「Bot 会话 / 临时会话」统一文案 + POP_SESSION_ONLY，先于任何副作用。
  *
  * The per-item probing/inlining/budget/decoding details are pinned in
  * `PopToolFileRefSpec` + `FileRefsInlineBudgetSpec` + `FileRefsServabilityScopeSpec`.
@@ -28,6 +29,18 @@ class PopToolSpec extends FunSuite:
 
   // Phase 5 解耦接线:FileRefs 的端点判据窄端口(生产在 GatewayMain 装配;spec 自接线)。
   nebflow.core.FilePolicyPort.install(nebflow.gateway.NfFilePolicy)
+
+  // P4 展示时入库会写 uploads/<sid>/ 与 memory.db 媒体表——spec 指向临时数据根，避免污染真实数据根。
+  private val tempDataRoot: os.Path =
+    os.pwd / "target" / s"test-pop-data-root-${java.util.UUID.randomUUID().toString.take(6)}"
+  private val originalDataRoot = nebflow.shared.PathUtil.dataRoot
+
+  override def beforeAll(): Unit =
+    nebflow.shared.PathUtil.setDataRoot(tempDataRoot)
+    os.makeDir.all(tempDataRoot)
+
+  override def afterAll(): Unit =
+    nebflow.shared.PathUtil.setDataRoot(originalDataRoot)
 
   /** Nebula 本体根会话身份（正常放行面）。 */
   private val nebulaDef = nebflow.actor.AgentDef(name = "Nebula", description = "", tools = Nil)
@@ -206,9 +219,14 @@ class PopToolSpec extends FunSuite:
 
     pop(JsonObject("filePath" -> Json.arr("https://example.com".asJson)), buf) match
       case Right(text) =>
-        // A LONE URL in an array behaves like the string form (the Canvas leg) —
+        // A LONE URL in an array behaves like the string form (URL card payload) —
         // only a URL MIXED with file paths is refused (the batch leg's error below).
-        assertEquals(text, "Opened example.com in Canvas.")
+        val p = payloadOf(text)
+        assertEquals(kindsOf(p), List("url"))
+        val it = itemsOf(p).head
+        assertEquals(it.hcursor.get[String]("url").toOption, Some("https://example.com"))
+        assertEquals(it.hcursor.get[String]("itemType").toOption, Some("url"))
+        assertEquals(it.hcursor.get[String]("name").toOption, Some("example.com"))
       case Left(err) => fail(s"a lone URL in an array is the URL leg: ${err.message}")
 
     pop(
@@ -222,7 +240,7 @@ class PopToolSpec extends FunSuite:
     pop(JsonObject("filePath" -> many), buf) match
       case Left(err) => assert(err.message.contains("at most"), err.message)
       case Right(_) => fail("an over-cap batch must be refused")
-    assertEquals(buf.size, 1, "only the lone-URL leg sent a popFile frame; the refusals sent none")
+    assertEquals(buf.size, 0, "no branch pushes a popFile WS frame (URL is a card in the payload)")
 
   // ====================================================================
   // zcode-484 · S1–S10 — filePath 接受域：双形态继续支持 + 形态错误可读
@@ -444,23 +462,42 @@ class PopToolSpec extends FunSuite:
       case Right(ok) => fail(s"the duplicated key drifted from ToolInputJson.RawArgsKey: ${ok.take(80)}")
 
   // ====================================================================
-  // URL face：单条 HTTP(S) 仍开 Canvas 标签（行为不变）
+  // URL face（2026-12-16 URL card batch）：URL 渲染为聊天卡片（点击才开 Canvas）
   // ====================================================================
 
-  test("a single URL still opens the Canvas tab (popFile WS + plain-text result)") {
+  test("a single URL renders as a URL card payload (no WS push, no Canvas tab by itself)") {
     val buf = scala.collection.mutable.ListBuffer.empty[Json]
-    pop(JsonObject("filePath" -> "https://example.com".asJson), buf) match
-      case Right(text) =>
-        assertEquals(text, "Opened example.com in Canvas.")
-        assertEquals(buf.size, 1, "exactly one popFile message for the admitted caller")
-        assertEquals(buf.head.hcursor.downField("type").as[String].toOption, Some("popFile"))
-        assertEquals(buf.head.hcursor.downField("item").get[String]("itemType").toOption, Some("url"))
+    pop(JsonObject("filePath" -> "https://example.com".asJson, "title" -> "Staging".asJson), buf) match
+      case Right(raw) =>
+        assertEquals(buf.size, 0, "no popFile WS push — the card opens Canvas on click")
+        val p = payloadOf(raw)
+        assertEquals(kindsOf(p), List("url"))
+        val item = itemsOf(p).head
+        assertEquals(item.hcursor.get[String]("name").toOption, Some("Staging"))
+        assertEquals(item.hcursor.get[String]("url").toOption, Some("https://example.com"))
+        assertEquals(item.hcursor.get[String]("itemType").toOption, Some("url"))
+        assertEquals(item.hcursor.get[String]("path").toOption, None, "URL cards carry no local path")
+        assertEquals(
+          PopTool.summarizeResult(JsonObject("filePath" -> "https://example.com".asJson), raw),
+          "Pop: 0 media + 0 file card(s) + 1 URL card(s) shown in chat"
+        )
       case Left(err) => fail(s"URL Pop failed: ${err.message}")
   }
 
-  test("modelFacingResult: the model face is the URL text for the URL leg, and a projection for the payload") {
-    val urlResult = "Opened example.com in Canvas."
-    assertEquals(PopTool.modelFacingResult(urlResult), urlResult, "URL leg: identity")
+  test("modelFacingResult: a projection for the payload (including URL cards); legacy plain text stays identity") {
+    val legacy = "Opened example.com in Canvas."
+    assertEquals(PopTool.modelFacingResult(legacy), legacy, "legacy plain-text result: identity")
+
+    val urlBuf = scala.collection.mutable.ListBuffer.empty[Json]
+    val urlRaw = pop(JsonObject("filePath" -> "https://example.com".asJson), urlBuf).toOption
+      .getOrElse(fail("expected URL payload"))
+    val urlModel = io.circe.parser
+      .parse(PopTool.modelFacingResult(urlRaw))
+      .toOption
+      .getOrElse(fail("URL model face must be JSON"))
+    assertEquals(urlModel.hcursor.get[Int]("urls").toOption, Some(1))
+    assertEquals(urlModel.hcursor.get[Int]("files").toOption, Some(0))
+    assertEquals(urlModel.hcursor.get[Int]("media").toOption, Some(0))
 
     val dir = tempDir("modelface")
     os.write.over(dir / "shot.png", Array.fill(8)(0x42.toByte))
@@ -495,9 +532,9 @@ class PopToolSpec extends FunSuite:
   // Nebula 专属身份闸（2026-09-10 作者裁定，逐字不变）
   // ====================================================================
 
-  /** 逐字作者文案（裁定原文，不得改述）。 */
+  /** 拒答文案（2026-12-18 v3 §6 #2 文案统一：Bot 会话 / 临时会话，不再用默认 Bot 专属措辞）。 */
   private val VerbatimDeny =
-    "Pop 已收归 Nebula 专属；交付物请沿 out 边交给链末端 / Nebula，由 Nebula 决定是否展示"
+    "Pop 仅对 Bot 会话与临时会话开放；当前会话类型不可展示"
 
   private val gateInput = JsonObject("filePath" -> "/nonexistent/pop-gate-probe.html".asJson)
 
@@ -518,7 +555,7 @@ class PopToolSpec extends FunSuite:
     PopTool.call(gateInput, ctxWith(buf, agentDef, depth)).unsafeRunSync() match
       case Left(err) =>
         assert(err.message.contains(VerbatimDeny), s"$label: verbatim author text missing in: ${err.message}")
-        assert(err.message.contains("POP_NEBULA_ONLY"), s"$label: error code missing in: ${err.message}")
+        assert(err.message.contains("POP_SESSION_ONLY"), s"$label: error code missing in: ${err.message}")
         assert(
           !err.message.toLowerCase.contains("not found"),
           s"$label: gate must run BEFORE path resolution/file read, got: ${err.message}"
@@ -569,19 +606,21 @@ class PopToolSpec extends FunSuite:
     // RemoteExecutor.remoteableTools，remote-exec 接收侧不传 agentDef 也不传 wsSend。
     assertDenied("agentDef=None", None, 0)
 
-  test("identity gate: denial precedes even input validation (no filePath still POP_NEBULA_ONLY)"):
+  test("identity gate: denial precedes even input validation (no filePath still POP_SESSION_ONLY)"):
     val buf = scala.collection.mutable.ListBuffer.empty[Json]
     PopTool.call(JsonObject.empty, ctxWith(buf, Some(defNamed("general")), 0)).unsafeRunSync() match
       case Left(err) =>
-        assert(err.message.contains("POP_NEBULA_ONLY"), err.message)
+        assert(err.message.contains("POP_SESSION_ONLY"), err.message)
         assertEquals(buf.size, 0)
       case Right(ok) => fail(s"must be denied before input validation, got Right($ok)")
 
-  test("description states the Nebula-only contract, the node delivery protocol and the pop-upgrade faces"):
+  test("description states the real Bot+Temp authorization, canvas-doc exclusion and the pop-upgrade faces"):
     val d = PopTool.description
-    assert(d.contains("Nebula-exclusive"), "exclusivity must be stated")
-    assert(d.contains("POP_NEBULA_ONLY"), "error code surfaced in the description")
-    assert(d.contains("out edge"), "node delivery protocol (hand over along the out edge)")
+    assert(d.contains("Bot and Temp sessions"), "authorization must match the actual gate (bot + temp)")
+    assert(d.contains("Canvas document sessions"), "canvas document (ask-*) exclusion must be stated")
+    assert(!d.contains("Nebula-exclusive") && !d.contains("Nebula-only"), "stale Nebula-only wording must be gone")
+    assert(!d.contains("POP_NEBULA_ONLY"), "the stale Nebula-only error-code claim must leave the description")
+    assert(!d.contains("out edge"), "retired node out-edge delivery protocol must be gone")
     assert(
       !d.contains("never hand-draw"),
       "node-facing 'Pop right after generating' guidance must be gone"

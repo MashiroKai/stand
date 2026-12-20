@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "change": "canvas-ask-restricted-edit",
+  "mappings": [
+    {
+      "requirement": "CAE-REQ-001",
+      "scenario": "CAE-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/core/ask/AskEditReviews.scala",
+        "src/main/scala/nebflow/core/ask/AskSessions.scala",
+        "openspec/changes/canvas-ask-restricted-edit/specs/canvas-ask-edit/spec.md"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/ask/AskEditReviewSpec.scala",
+          "name": "applyChange writes the disk immediately and records the aggregate review"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/ask/AskEditReviewSpec.scala",
+          "name": "reject-all reverts the file to the review base"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/ask/AskEditReviewSpec.scala",
+          "name": "accept(hunk) marks that block reviewed without writing; the rest stays pending"
+        }
+      ]
+    },
+    {
+      "requirement": "CAE-REQ-001",
+      "scenario": "CAE-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/core/ask/AskEditReviews.scala",
+        "openspec/changes/canvas-ask-restricted-edit/design.md",
+        "openspec/changes/canvas-ask-restricted-edit/trace.json"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/ask/AskEditReviewSpec.scala",
+          "name": "capture refuses other documents and foreign sessions, and normalises `..` / relative spellings"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/ask/AskEditReviewSpec.scala",
+          "name": "capture follows identity through symlinks: same document passes, another target is refused"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/ask/AskEditReviewSpec.scala",
+          "name": "an external edit overlapping a pending block is refused explicitly; dismiss is the escape"
+        }
+      ]
+    },
+    {
+      "requirement": "CAE-REQ-002",
+      "scenario": "CAE-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/core/ask/AskSessions.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "AskBashGuard/AskBashExecutor/AskBashFace were retired by the 2026-12-13 author ruling (c5960f08d, ask Bash returns to the generic path) and deleted in 766ffd4e2 together with AskBashGuardSpec.scala; the query-only shell face for file-bound Canvas Ask no longer exists.",
+        "steps": "No shell-validator test exists; for the successor doc-bound temp session run the docedit guard tests and the generic Bash path owner tests.",
+        "expected": "Ask Bash runs the generic execution path; the bound-document write boundary is enforced by DocPathBoundary/BoundDocGuard for temp doc sessions and by AskPathBoundary for legacy ask sessions."
+      }
+    }
+  ]
+}

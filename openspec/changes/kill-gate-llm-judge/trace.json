@@ -1,0 +1,657 @@
+{
+ "version": 1,
+ "change": "kill-gate-llm-judge",
+ "mappings": [
+  {
+   "requirement": "KG-REQ-001",
+   "scenario": "KG-SCN-001",
+   "implementation": [
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+    {
+     "path": "src/main/scala/nebflow/core/project/NodeEngine.scala",
+     "deleted": true
+    }
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/core/processor/KillGateSpec.scala",
+     "name": "execute with no port assembled is a fail-safe: zero action, no error"
+    },
+    {
+     "path": "src/test/scala/nebflow/core/processor/KillGateSpec.scala",
+     "name": "execute in strict mode raises on a rejected permit and performs nothing"
+    },
+    {
+     "path": "src/test/scala/nebflow/core/processor/KillGateSpec.scala",
+     "name": "request without a judge leg only triggers (zero action, zero notification)"
+    }
+   ],
+   "manual": {
+    "reason": "『没有票就跑不到原语』这一步在 P1 由两层守：编译期（签名强制带票）+ 运行期（KillGate.execute 的绑定校验）。编译期那一层无法在 Scala 单测里断言（它是编译器行为），故此条以具名单测钉运行期面，编译期面由 KG-SCN-034 的 manual 正控记录。",
+    "steps": "跑 KillGateSpec；正控编译面按 KG-SCN-034 的步骤手验一次。",
+    "expected": "门在无票/无端口时一个动作都不执行，只留一行 kill-gate 审计。"
+   }
+  },
+  {
+   "requirement": "KG-REQ-001",
+   "scenario": "KG-SCN-002",
+   "implementation": [
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+    {
+     "path": "src/main/scala/nebflow/core/project/NodeEngine.scala",
+     "deleted": true
+    }
+   ],
+   "tests": [
+    {
+     "path": "scripts/tests/check-kill-gate.test.mjs",
+     "name": "negative control: a call site in an unregistered file turns the gate red"
+    },
+    {
+     "path": "scripts/tests/check-kill-gate.test.mjs",
+     "name": "negative control: lifecycle with a free-text cause turns the gate red"
+    },
+    {
+     "path": "scripts/tests/check-kill-gate.test.mjs",
+     "name": "negative control: a detector file using the lifecycle alias turns the gate red"
+    },
+    {
+     "path": "scripts/tests/check-kill-gate.test.mjs",
+     "name": "negative control: an action enum that drifted from the manifest turns the gate red"
+    },
+    {
+     "path": "scripts/tests/check-kill-gate.test.mjs",
+     "name": "negative control: a lifecycle cause missing from the closed enum turns the gate red"
+    },
+    {
+     "path": "scripts/tests/check-kill-gate.test.mjs",
+     "name": "negative control: mining a judge permit outside KillGate turns the gate red"
+    },
+    {
+     "path": "scripts/tests/check-kill-gate.test.mjs",
+     "name": "negative control: dropping the permit argument turns the gate red"
+    }
+   ]
+  },
+  {
+   "requirement": "KG-REQ-001",
+   "scenario": "KG-SCN-003",
+   "implementation": [
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+    {
+     "path": "src/main/scala/nebflow/core/project/NodeEngine.scala",
+     "deleted": true
+    }
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-003: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-003 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-002",
+   "scenario": "KG-SCN-004",
+   "implementation": [
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-004: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-004 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-002",
+   "scenario": "KG-SCN-005",
+   "implementation": [
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-005: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-005 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-003",
+   "scenario": "KG-SCN-006",
+   "implementation": [
+    "src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-006: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-006 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-003",
+   "scenario": "KG-SCN-007",
+   "implementation": [
+    "src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-007: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-007 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-003",
+   "scenario": "KG-SCN-008",
+   "implementation": [
+    "src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-008: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-008 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-004",
+   "scenario": "KG-SCN-009",
+   "implementation": [
+    "src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala",
+    "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-009: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-009 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-004",
+   "scenario": "KG-SCN-010",
+   "implementation": [
+    "src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala",
+    "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-010: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-010 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-004",
+   "scenario": "KG-SCN-011",
+   "implementation": [
+    "src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala",
+    "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-011: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-011 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-004",
+   "scenario": "KG-SCN-012",
+   "implementation": [
+    "src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala",
+    "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-012: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-012 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-005",
+   "scenario": "KG-SCN-013",
+   "implementation": [
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+    "src/main/scala/nebflow/core/processor/LoopGuard.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-013: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-013 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-005",
+   "scenario": "KG-SCN-014",
+   "implementation": [
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+    "src/main/scala/nebflow/core/processor/LoopGuard.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-014: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-014 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-006",
+   "scenario": "KG-SCN-015",
+   "implementation": [
+    "src/main/scala/nebflow/core/processor/LoopGuard.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+    "src/main/scala/nebflow/agent/BackoffSupervisor.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-015: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-015 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-006",
+   "scenario": "KG-SCN-016",
+   "implementation": [
+    "src/main/scala/nebflow/core/processor/LoopGuard.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+    "src/main/scala/nebflow/agent/BackoffSupervisor.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-016: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-016 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-007",
+   "scenario": "KG-SCN-017",
+   "implementation": [
+    "src/main/scala/nebflow/agent/InteractionHub.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-017: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-017 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-007",
+   "scenario": "KG-SCN-018",
+   "implementation": [
+    "src/main/scala/nebflow/agent/InteractionHub.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-018: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-018 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-007",
+   "scenario": "KG-SCN-019",
+   "implementation": [
+    "src/main/scala/nebflow/agent/InteractionHub.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-019: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-019 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-007",
+   "scenario": "KG-SCN-020",
+   "implementation": [
+    "src/main/scala/nebflow/agent/InteractionHub.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-020: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-020 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-008",
+   "scenario": "KG-SCN-021",
+   "implementation": [
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+    "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-021: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-021 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-008",
+   "scenario": "KG-SCN-022",
+   "implementation": [
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+    "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-022: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-022 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-008",
+   "scenario": "KG-SCN-023",
+   "implementation": [
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+    "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-023: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-023 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-009",
+   "scenario": "KG-SCN-024",
+   "implementation": [
+    "src/main/scala/nebflow/agent/InteractionHub.scala",
+    "src/main/scala/nebflow/agent/AgentFrozen.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-024: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-024 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-009",
+   "scenario": "KG-SCN-025",
+   "implementation": [
+    "src/main/scala/nebflow/agent/InteractionHub.scala",
+    "src/main/scala/nebflow/agent/AgentFrozen.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-025: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-025 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-010",
+   "scenario": "KG-SCN-026",
+   "implementation": [
+    "src/main/scala/nebflow/core/processor/WatchdogEventLog.scala",
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-026: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-026 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-010",
+   "scenario": "KG-SCN-027",
+   "implementation": [
+    "src/main/scala/nebflow/core/processor/WatchdogEventLog.scala",
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-027: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-027 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-011",
+   "scenario": "KG-SCN-028",
+   "implementation": [
+    "src/main/scala/nebflow/agent/BackoffSupervisor.scala",
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+    "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/agent/RestartBreakerSpec.scala",
+     "name": "consecutive same-shape restarts without progress reach the cap and trip"
+    },
+    {
+     "path": "src/test/scala/nebflow/agent/RestartBreakerSpec.scala",
+     "name": "new progress resets the count (negative control: does not trip on a healthy loop)"
+    }
+   ],
+   "manual": {
+    "reason": "The breaker decision (trip instead of restarting again) is covered by the named tests, but the human-facing card at the tripping point is P2/P4 work: at P0 the escalation surface is a WARN plus a subagentBreaker frame, so the card assertion belongs to the escalation batch.",
+    "steps": "Run RestartBreakerSpec. In P2/P4, drive three same-shape restarts with no progress on a real supervisor and assert exactly one kill-gate card is raised and no further respawn occurs.",
+    "expected": "The third same-shape restart without progress never respawns and produces exactly one human-facing escalation."
+   }
+  },
+  {
+   "requirement": "KG-REQ-011",
+   "scenario": "KG-SCN-029",
+   "implementation": [
+    "src/main/scala/nebflow/agent/BackoffSupervisor.scala",
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+    "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/core/InterruptedTurnSpec.scala",
+     "name": "the recovery nudge names the real cause instead of a crash"
+    },
+    {
+     "path": "src/test/scala/nebflow/core/InterruptedTurnSpec.scala",
+     "name": "the ledger round-trips through the data root and the cause enum is closed"
+    }
+   ]
+  },
+  {
+   "requirement": "KG-REQ-011",
+   "scenario": "KG-SCN-030",
+   "implementation": [
+    "src/main/scala/nebflow/agent/BackoffSupervisor.scala",
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+    "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/actor/ChildProgressBridgeSpec.scala",
+     "name": "a child session's tool activity advances the parent's progress signal with the child-activity source"
+    },
+    {
+     "path": "src/test/scala/nebflow/actor/ChildProgressBridgeSpec.scala",
+     "name": "no child activity leaves the parent's progress signal untouched (negative control)"
+    }
+   ],
+   "manual": {
+    "reason": "The pure bridge predicate is covered by the two named tests; the live sensor wiring (BashTool activity-bridge sampling calling the bridge inside the registry modify) is pinned when the P2 judge leg re-uses the same evidence field on a real actor.",
+    "steps": "Run the ChildProgressBridgeSpec plus TaskStuckWatcherSpec; when P2 lands, assert the evidence packet field childActivity reflects a child-activity row written by the live sensor.",
+    "expected": "The parent signal advances with source=child-activity when the child progresses, and stays untouched when the child is silent."
+   }
+  },
+  {
+   "requirement": "KG-REQ-011",
+   "scenario": "KG-SCN-031",
+   "implementation": [
+    "src/main/scala/nebflow/agent/BackoffSupervisor.scala",
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+    "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/shared/SubagentAuthorizationReportSpec.scala",
+     "name": "the reported Subagent authorisation yields an effective watchdog threshold of 960s, not 600s"
+    },
+    {
+     "path": "src/test/scala/nebflow/shared/SubagentAuthorizationReportSpec.scala",
+     "name": "a tool without a declared timeout keeps the 600s default (negative control)"
+    }
+   ],
+   "manual": {
+    "reason": "The threshold derivation and the negative control run as pure unit tests; the end-to-end effect (a live Subagent call declaring 900s into AgentRecord.currentToolDeadlineMs) is reachable only through a real session, asserted in P2's wiring test together with the judge leg.",
+    "steps": "Run SubagentAuthorizationReportSpec. Once a live session harness is in place, assert AgentRecord.currentToolDeadlineMs == 900000 while the Subagent tool is in flight.",
+    "expected": "The effective tool-phase threshold is max(600s, 900s+60s)=960s for the Subagent tool and unchanged at 600s for every other tool."
+   }
+  },
+  {
+   "requirement": "KG-REQ-012",
+   "scenario": "KG-SCN-032",
+   "implementation": [
+    "src/main/scala/nebflow/core/processor/LoopGuard.scala",
+    "src/main/scala/nebflow/shared/Defaults.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-032: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-032 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-012",
+   "scenario": "KG-SCN-033",
+   "implementation": [
+    "src/main/scala/nebflow/core/processor/LoopGuard.scala",
+    "src/main/scala/nebflow/shared/Defaults.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 15.2 for KG-SCN-033: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-033 holds."
+   }
+  },
+  {
+   "requirement": "KG-REQ-001",
+   "scenario": "KG-SCN-034",
+   "implementation": [
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+    {
+     "path": "src/main/scala/nebflow/core/project/NodeEngine.scala",
+     "deleted": true
+    }
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "『少传一个 Permit 实参 ⇒ 编译失败』是编译器行为，单测无法断言（除非引入双编译工程）。本批用一次**手工正控**取证，并把静态面锁在 check-kill-gate.mjs 的 V5（构造实参数 + 票表达式在场）。",
+    "steps": "1) 在 TaskStuckWatcher 的任意 Stop 调里删掉 permit 实参 → `sbt compile` 必须报 E006/E007 缺参；2) 恢复后编译绿；3) `node scripts/check-kill-gate.mjs` 必须在删参形态下红（V5），恢复后 exit 0。",
+    "expected": "删一处票实参 = 编译失败；恢复 = 编译绿 + 门禁 exit 0。"
+   }
+  },
+  {
+   "requirement": "KG-REQ-006",
+   "scenario": "KG-SCN-035",
+   "implementation": [
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+    "src/main/scala/nebflow/actor/MainBotIdentity.scala",
+    "src/main/scala/nebflow/agent/BotIdentityResolver.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 5.2 for KG-SCN-035: resolve the session class from sessionKind / ask identity and structuralise the protected action set. Add a positive control and a negative control in the owning suite, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "A temp or ask session downgrades act(restart) and act(freeze) to remind (positive control), a delegate still freezes (negative control), and no second copy of the root identity predicate appears."
+   }
+  },
+  {
+   "requirement": "KG-REQ-008",
+   "scenario": "KG-SCN-036",
+   "implementation": [
+    "src/main/scala/nebflow/agent/AgentCore.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 8.2.1 for KG-SCN-036: introduce the distinct kill-gate wait type with an absent deadline by default and keep the bounded permission wait unchanged. Add a positive control and a negative control in the owning suite, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "A card open across three permission-wait periods is neither denied nor released and only reminds (positive control), while an explicitly configured kill-gate deadline still never releases or denies (negative control)."
+   }
+  },
+  {
+   "requirement": "KG-REQ-011",
+   "scenario": "KG-SCN-037",
+   "implementation": [
+    "src/main/scala/nebflow/agent/RevivalCheckpoint.scala",
+    "src/main/scala/nebflow/core/ResumeHandoff.scala",
+    "src/main/scala/nebflow/agent/DelegateRevival.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 10.2.1 for KG-SCN-037: on a judge-authorised terminateTurn write the completed-work checkpoint and the resume handoff before the turn ends, then resume at the first unfinished step. Add a positive control and a negative control in the owning suite, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The checkpoint exists before termination and the resumed turn does not re-send finished tool calls (positive control); a missing checkpoint refuses the resume with RECOVERY_UNVERIFIED (negative control)."
+   }
+  },
+  {
+   "requirement": "KG-REQ-011",
+   "scenario": "KG-SCN-039",
+   "implementation": [
+    "src/main/scala/nebflow/agent/BackoffSupervisor.scala",
+    "src/main/scala/nebflow/agent/RevivalCheckpoint.scala",
+    "src/main/scala/nebflow/core/ResumeHandoff.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "The crash-restart leg of BackoffSupervisor is only reachable through a real fiber termination, so this scenario is pinned by a wiring test in the supervisor's owning suite during P4 together with the O-14 resume; until then the negative control is stated but not wired.",
+    "steps": "Implement per design.md section 10.2.1 and spec KG-SCN-039: a judge-authorised terminateTurn ends the turn inside the same session and actor, then the resume re-sends the last completed tool result. Add a positive control (genuine crash still takes the restart leg) in the BackoffSupervisor suite and a negative control (judge termination does not) in the resume suite, then run sbt testOnly on both suites plus scalafmtCheckAll.",
+    "expected": "A judge-authorised termination leaves restartCount and restartHistory unchanged and keeps the same actor, while a genuine crash of the same session still increments them and re-spawns the child."
+   }
+  },
+  {
+   "requirement": "KG-REQ-008",
+   "scenario": "KG-SCN-038",
+   "implementation": [
+    "src/main/scala/nebflow/agent/AgentProcessing.scala",
+    "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala"
+   ],
+   "tests": [],
+   "manual": {
+    "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+    "steps": "Implement per design.md section 8.2.2 for KG-SCN-038: pause the child at the tool-batch boundary, exempt it from the liveness window and both watchdogs while paused, and resume only on the human continue click. Add a positive control and a negative control in the owning suite, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+    "expected": "The completed tool call is not re-run after resume (positive control), and a paused child crossing the 120 s liveness window is not judged dead (negative control)."
+   }
+  }
+ ]
+}

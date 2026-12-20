@@ -15,7 +15,7 @@ package nebflow.core.delegate
  * |---|---|---|
  * | `model-unavailable` | 404 model_not_found / `is not available for this group` / 模型不存在（配置失效） | [[Verdict.ConfigInvalid]] |
  * | `auth-subscription` | 401 / 403 / no subscription / invalid api key / 鉴权 / 无订阅 | [[Verdict.Recoverable]] |
- * | `quota-balance` | 402 / 429+1308·1310 / insufficient_quota / 余额 / 欠费 / 额度 / billing | Recoverable |
+ * | `quota-balance` | 402 / **422 budget_exceeded**（frozen-wake follow-up 批 2026-12-14 实证）/ 429+1308·1310 / insufficient_quota / 余额 / 欠费 / 额度 / budget / billing | Recoverable |
  * | `upstream-5xx` | 500 / 502 / 503 / 504 / **550** / 529 / overloaded / server error | Recoverable |
  * | `connect-timeout` | ECONNRESET / econnrefused / broken pipe / socket hang up / no route / DNS / timeout | Recoverable |
  * | `format-rejected` | 400 / invalid request / bad request / **context_length_exceeded** / maximum context length / **input too long** / 413 | Recoverable |
@@ -192,7 +192,15 @@ object ProviderFault:
         "billing",
         "payment required",
         "balance",
-        "budget exhausted",
+        // 事故实证（frozen-wake follow-up 批 2026-12-14，UTSC/glm-5.3-flash 422）：
+        // 线上一律 `budget_exceeded`（下划线）——旧表只有 `budget exhausted`（带空格），
+        // 422 也不在任何 statusCodes 列 ⇒ 唯一可用候选额度耗尽时 familyOf 判 None，
+        // 健康探针自动续跑被族闸挡死（36 分钟零尝试）。
+        "budget_exceeded",
+        // 裸词 `budget`：覆盖同语义变体（`ExceededBudget` / `Key over 3h budget` /
+        // `budget limit` / LiteLLM 400 `Budget exceeded`）——LLM provider 错误正文里
+        // "budget" 几乎只出现在额度语境，与既有 `budget exhausted` 同族同裁定。
+        "budget",
         "usage limit",
         "usage_limit",
         "额度",
@@ -200,8 +208,8 @@ object ProviderFault:
         "欠费",
         "使用上限"
       ),
-      List(402),
-      "配额/余额 ⇒ 可恢复：等重置或充值；静默冻结 + 自动续跑"
+      List(402, 422),
+      "配额/余额（含 422 budget_exceeded 额度耗尽）⇒ 可恢复：等重置或充值；静默冻结 + 自动续跑"
     ),
     Row(
       Family.AuthSubscription,
@@ -340,5 +348,39 @@ object ProviderFault:
    * 命中可恢复族且不属确定性缺陷 ⇒ 静默。
    */
   def silent(detail: String): Boolean = isRecoverable(detail) && !isRealFailure(detail)
+
+  // ── 结构化故障族（frozen-wake follow-up 批 2026-12-14，作者裁定②）──────────
+  //
+  // 背景：llm-silent-recovery 批把冻结详情换成中性包装句（原始错误进卡片）后，
+  // 事后从详情猜族必然判 None——族信息必须在**冻结时刻**结构化记录，而不是事后从
+  // 中性化包装的详情里猜。两个映射单点：
+  //   - [[familyOfFailover]]：LLM 层分类产物（`Fallback.classifyError` 的
+  //     `FailoverReason` + `quota` 旗）→ 本表族。冻结上行的 `AgentError` 携带它，
+  //     监督者冻结腿写进详情的诊断前缀（`family=<线值>`）。
+  //   - [[familyFromWire]]：线值 → 族（读回结构化前缀用）。
+
+  /**
+   * LLM 层失败分类 → 故障族（冻结时刻写 `family=` 前缀的映射单点）。
+   * `quota` 旗（`ErrorClassification.quota`，计划性额度耗尽）把 RateLimit 升入
+   * [[Family.QuotaBalance]]——429 带明确额度码 = 等窗口重置，不是频率闸。
+   */
+  def familyOfFailover(reason: nebflow.shared.FailoverReason, quota: Boolean): Option[Family] =
+    import nebflow.shared.FailoverReason
+    reason match
+      case FailoverReason.ModelNotFound => Some(Family.ModelUnavailable)
+      case FailoverReason.Auth => Some(Family.AuthSubscription)
+      case FailoverReason.RateLimit => Some(if quota then Family.QuotaBalance else Family.RateLimited)
+      case FailoverReason.Overloaded | FailoverReason.ServerError | FailoverReason.ProviderError |
+          FailoverReason.EmptyStream =>
+        Some(Family.Upstream5xx)
+      case FailoverReason.Format | FailoverReason.ContextOverflow => Some(Family.FormatRejected)
+      case FailoverReason.ConnectionReset | FailoverReason.Timeout | FailoverReason.NetworkUnreachable =>
+        Some(Family.ConnectTimeout)
+      case FailoverReason.Unknown => None
+
+  /** 线值 → 族（`familyWire` 的逆映射；`Family.values` 单源，零第二张词表）。 */
+  def familyFromWire(wire: String): Option[Family] =
+    val w = Option(wire).getOrElse("").trim.toLowerCase
+    Family.values.find(f => familyWire(f) == w)
 
 end ProviderFault

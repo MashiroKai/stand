@@ -73,7 +73,7 @@ object TaskStore:
 end TaskStore
 
 object FileTaskStore extends TaskStore:
-  private val logger = NebflowLogger.forName("nebflow.taskstore")
+  private val logger = NebflowLogger.forName("stand.taskstore")
 
   /**
    * `def` on purpose: PathUtil.dataRoot may be swapped after this object's
@@ -241,7 +241,7 @@ object FileTaskStore extends TaskStore:
               case Right(task) => task
               case Left(err) =>
                 org.slf4j.LoggerFactory
-                  .getLogger("nebflow.task")
+                  .getLogger("stand.task")
                   .warn(s"Skipping corrupted task at $p: ${err.getMessage}")
                 null
           }

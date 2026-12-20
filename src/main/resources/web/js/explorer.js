@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // explorer.js — VS Code-style file tree in the sidebar.
 //
 // Lazy-loads directories via `listDir` WS message. Clicking a file sends
@@ -7,6 +8,7 @@
 // (workspacePicker.js) to set the tree root.
 
 import { requestFile, deliverFileRead } from './fileReadFlight.js';
+import { hardenSearchInput } from './searchFieldGuard.js';
 import { EVENTS } from './events.js';
 import state from './state.js';
 import { computeDeviceTierNow } from './deviceTier.js';
@@ -17,6 +19,10 @@ import { createIconsIn, escapeHtml } from './utils.js';
 import { t } from './i18n.js';
 import { makeReference } from './reference.js';
 import { appendRefToActiveView } from './input.js';
+// filetree-batch A：菜单右列键位与命令面板同源（Mod → Ctrl/⌘ 由平台判定）。
+import { prettyCombo } from './commandPalette.js';
+// canvas-reveal-in-finder 批的单一真源：能力/探测/动作三视图 + 平台文案键。
+import { revealCapability, revealNow, revealProbe, revealRefusalText, REVEAL_LABEL_KEY } from './revealPath.js';
 import { showSidePanel } from './activityBar.js';
 // ⑤ 中文输入收归（作者裁定 2026-09-12）：组字判定唯一来源 = imeGuard.js。
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
@@ -98,6 +104,8 @@ function persistRoot(path, device = null) {
     else localStorage.removeItem(explorerRootDeviceKey());
   } catch (_) {}
   updateExplorerTitle();
+  // 换根即换能力面：远端根只读（写操作钮置灰），本机根恢复可用。
+  refreshHeaderWriteButtons();
 }
 
 onDeviceSwitch(() => {
@@ -107,6 +115,7 @@ onDeviceSwitch(() => {
   remoteListDigests.clear();
   explorerRoot = loadPersistedRoot();
   try { updateExplorerTitle(); } catch (_) {}
+  try { refreshHeaderWriteButtons(); } catch (_) {}
 });
 
 /** hard-drive icon（lucide 同源描边；芯片/徽标两处共用一串 SVG）。 */
@@ -186,7 +195,7 @@ function paintExplorerDevChip() {
   const selfName = (explorerRosterSelf && explorerRosterSelf.name) || '';
   const label = deviceId || selfName || t('workspacePicker.thisDevice');
   chip.classList.remove('is-offline');
-  chip.innerHTML = DEVICE_HD_SVG;
+  setHtmlTree(chip, DEVICE_HD_SVG);
   chip.appendChild(devChipLabelEl(label));
   chip.insertAdjacentHTML('beforeend', DEV_CHEV_SVG);
   chip.title = deviceId || selfName;
@@ -198,7 +207,7 @@ function paintExplorerDevChip() {
       const [name, online] = await Promise.all([resolveDeviceName(explorerRootDevice), isDeviceOnline(explorerRootDevice)]);
       if (!explorerRootDevice || !chip.isConnected) return;
       chip.textContent = '';
-      chip.innerHTML = DEVICE_HD_SVG;
+      setHtmlTree(chip, DEVICE_HD_SVG);
       chip.appendChild(devChipLabelEl(name));
       chip.insertAdjacentHTML('beforeend', DEV_CHEV_SVG);
       chip.title = explorerRootDevice;
@@ -216,7 +225,7 @@ function paintExplorerDevChip() {
       if (!roster.self || explorerRootDevice || !chip.isConnected) return;
       explorerRosterSelf = roster.self;
       chip.textContent = '';
-      chip.innerHTML = DEVICE_HD_SVG;
+      setHtmlTree(chip, DEVICE_HD_SVG);
       chip.appendChild(devChipLabelEl(roster.self.name));
       chip.insertAdjacentHTML('beforeend', DEV_CHEV_SVG);
       chip.title = roster.self.name;
@@ -229,7 +238,7 @@ function closeExplorerDevMenu() {
   explorerDevMenuOpen = false;
   explorerDevMenuAnchorRect = null;
   const menu = /** @type {HTMLElement | null} */ (document.querySelector('.dev-menu.explorer-dev-menu'));
-  if (menu) { menu.hidden = true; menu.innerHTML = ''; }
+  if (menu) { menu.hidden = true; setHtmlTree(menu, ''); }
   const chip = document.getElementById('explorer-device-btn');
   if (chip) chip.setAttribute('aria-expanded', 'false');
   document.removeEventListener('scroll', explorerDevViewportChanged, true);
@@ -305,7 +314,7 @@ function openExplorerDevMenu() {
           : { id: 'self', name: t('workspacePicker.thisDevice'), online: true, self: true },
         ...roster.peers.map((p) => ({ id: p.id, name: p.name, online: p.online, self: false })),
       ];
-      menu.innerHTML = '';
+      setHtmlTree(menu, '');
       const currentId = explorerRootDevice || (explorerRosterSelf && explorerRosterSelf.id) || null;
       for (const row of rows) {
         const selected = row.id === currentId;
@@ -313,9 +322,8 @@ function openExplorerDevMenu() {
         item.type = 'button';
         item.className = 'dev-item' + (selected ? ' active' : '') + (row.online ? '' : ' disabled');
         if (!row.online) item.disabled = true;
-        item.innerHTML =
-          '<span class="dot' + (row.online ? '' : ' off') + '"></span>' +
-          '<span class="nm">' + escapeHtml(row.name) + '</span>';
+        setHtmlTree(item, '<span class="dot' + (row.online ? '' : ' off') + '"></span>' +
+          '<span class="nm">' + escapeHtml(row.name) + '</span>');
         if (selected) item.innerHTML += DEV_ICON_CHECK;
         else if (!row.online) item.innerHTML += '<span class="off-tag">' + escapeHtml(t('project.deviceOfflineTag')) + '</span>';
         if (row.online) item.addEventListener('click', (e) => { e.stopPropagation(); selectExplorerDevice(row); });
@@ -330,11 +338,11 @@ function openExplorerDevMenu() {
     .catch(() => {
       // 花名册不可得 = 回落单本机行，不弹错误（可继续本机浏览）。
       if (!explorerDevMenuOpen) return;
-      menu.innerHTML = '';
+      setHtmlTree(menu, '');
       const item = document.createElement('button');
       item.type = 'button';
       item.className = 'dev-item active';
-      item.innerHTML = '<span class="dot"></span><span class="nm">' + escapeHtml(t('workspacePicker.thisDevice')) + '</span>' + DEV_ICON_CHECK;
+      setHtmlTree(item, '<span class="dot"></span><span class="nm">' + escapeHtml(t('workspacePicker.thisDevice')) + '</span>' + DEV_ICON_CHECK);
       item.addEventListener('click', (e) => { e.stopPropagation(); selectExplorerDevice({ id: 'self', name: '', online: true, self: true }); });
       menu.appendChild(item);
       placeExplorerDevMenu();
@@ -723,10 +731,14 @@ async function writeExternalLeaf(relPath, file) {
 
 /** 3-choice conflict resolution for one dropped item. Resolves
  *  'replace' | 'keepboth' | 'cancel'. */
+/** 3-choice conflict resolution for one dropped item. Resolves
+ *  'replace' | 'keepboth' | 'cancel'.
+ *  兜底 = **cancel**（作者拍板 2026-12-13 08:02）：对话框不可用时绝不静默覆盖
+ *  同名项，宁可跳过并让用户重试（同一批其余项照常导入）。 */
 function confirmImportConflict(name) {
   return new Promise((resolve) => {
     const api = /** @type {any} */ (window).__showConflict;
-    if (typeof api !== 'function') { resolve('replace'); return; }  // dialog unavailable
+    if (typeof api !== 'function') { resolve('cancel'); return; }  // dialog unavailable → safe skip
     api(t('explorer.conflictTitle'), t('explorer.conflictMsg', { name }), {
       onReplace: () => resolve('replace'),
       onKeepBoth: () => resolve('keepboth'),
@@ -737,13 +749,18 @@ function confirmImportConflict(name) {
 
 /** Import OS-dropped items into `targetDir` (explorer-relative, '' = root).
  *  Sequential per top item; same-name items prompt Replace / Keep Both /
- *  Cancel. Refreshes + expands the target dir when done. */
+ *  Cancel. Refreshes + expands the target dir when done.
+ *  Returns `{imported, paths}` — the explorer-relative paths actually written,
+ *  so the file-picker leg can open a single picked file right away.
+ *  @param {{items?: any[], files?: File[]}} dataTransfer 真 DataTransfer 或
+ *    「添加文件到项目」构造的同形对象（items 空、files 为选择器回执）。 */
 async function importExternalDrop(dataTransfer, targetDir) {
-  if (refuseRemoteWrite()) return;
+  const landed = [];
+  if (refuseRemoteWrite()) return { imported: 0, paths: landed };
   let tops;
   try { tops = collectTopDropItems(dataTransfer); }
-  catch (e) { window.__showToast?.(String(e?.message || e), 'error'); return; }
-  if (!tops.length) return;
+  catch (e) { window.__showToast?.(String(e?.message || e), 'error'); return { imported: 0, paths: landed }; }
+  if (!tops.length) return { imported: 0, paths: landed };
 
   const existing = await scanDirNames(targetDir);
   let imported = 0;
@@ -772,6 +789,7 @@ async function importExternalDrop(dataTransfer, targetDir) {
       try {
         await writeExternalLeaf(rel, leaf.file);
         imported++;
+        landed.push(rel);
       } catch (e) {
         window.__showToast?.(String(e?.message || e), 'error');
       }
@@ -781,6 +799,7 @@ async function importExternalDrop(dataTransfer, targetDir) {
     refreshImportTarget(targetDir);
     window.__showToast?.(t('explorer.imported', { count: imported }), 'success');
   }
+  return { imported, paths: landed };
 }
 
 /** After an external import: make the result visible, VS Code-style — the
@@ -802,7 +821,7 @@ function refreshImportTarget(targetDir) {
   const chevron = /** @type {HTMLElement|null} */ (wrapper.querySelector('.explorer-chevron'));
   if (chevron) chevron.classList.add('expanded');
   children.style.display = '';
-  children.innerHTML = '';
+  setHtmlTree(children, '');
   loadDir(targetDir, children, targetDir.split('/').length);
 }
 
@@ -978,6 +997,21 @@ export function treeKeyAction(action) {
       openFile(path, path.split('/').pop() || path);
       return;
     }
+    // ── filetree-batch A（2026-12-12）：六项基础操作里的五项键位 ──────
+    // 键盘路径必须先保证「按下的行 = 操作对象」：行未在选中集里就把它选成
+    // 单条（与鼠标点选同一份 selectSingle），否则 Mod+X 会作用到别的行。
+    case 'rename':
+      if (row.dataset.path) startRenameNode(row.dataset.path);
+      return;
+    case 'cut':
+      syncSelectionToRow(row); cutSelection(); return;
+    case 'copy':
+      syncSelectionToRow(row); copySelection(); return;
+    case 'paste':
+      pasteClipboard(isFolder ? row.dataset.path : getTargetDir(row.dataset.path || ''));
+      return;
+    case 'delete':
+      syncSelectionToRow(row); deleteSelected(); return;
     default:
   }
 }
@@ -992,6 +1026,12 @@ export function treeKeyAction(action) {
  */
 export function clearTreeSelection() {
   clearSelection();
+}
+
+/** 键盘动作前的选择同步：焦点行不在选中集里就把它变成唯一选中项。 */
+function syncSelectionToRow(row) {
+  const path = row.dataset.path;
+  if (path && !selectedPaths.has(path)) selectSingle(path);
 }
 
 // ── Render ─────────────────────────────────────────────────────────────
@@ -1083,6 +1123,9 @@ function ensureExplorerSearch() {
   input.type = 'search';
   input.id = 'explorer-search';
   input.className = 'explorer-search-input';
+  // autofill-guard 批（2026-12-12）：同类搜索/过滤框一并加固（属性防线，
+  // 见 js/searchFieldGuard.js 防线①——防浏览器把邮箱填进来把树过滤成空）。
+  hardenSearchInput(input);
   input.placeholder = t('explorer.searchPlaceholder');
   input.setAttribute('aria-label', t('explorer.searchPlaceholder'));
   input.setAttribute('style', 'flex:1 1 auto;min-width:0;padding:var(--ds-space-1) var(--ds-space-2);border-radius:var(--ds-radius-input);'
@@ -1201,12 +1244,16 @@ function renderTree() {
   // 送回**同一路径的新行**；没有这条接线时，刷新一次树焦点就掉回 body。
   withFocusKey(body, () => {
     clearSelection();
-    body.innerHTML = '';
+    setHtmlTree(body, '');
     // Root-level listing — path "" means project root
     body.appendChild(buildDirNode('', true, 0));
   });
   ensureExplorerSearch();
   syncWatch();
+  // 整树重建会换掉所有行节点 —— 剪切态（.is-cut）与落点提示必须跟着重建补回。
+  applyClipVisual();
+  updateAddFileTooltip();
+  refreshHeaderWriteButtons();
 }
 
 function buildDirNode(path, isRoot, depth) {
@@ -1234,11 +1281,11 @@ function buildDirNode(path, isRoot, depth) {
 
   const chevron = document.createElement('span');
   chevron.className = 'explorer-chevron';
-  chevron.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>';
+  setHtmlTree(chevron, '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>');
 
   const icon = document.createElement('span');
   icon.className = 'explorer-icon';
-  icon.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>';
+  setHtmlTree(icon, '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>');
 
   const label = document.createElement('span');
   label.className = 'explorer-label';
@@ -1284,7 +1331,7 @@ function buildFileNode(path, depth) {
   const info = getFileInfo(name);
   const icon = document.createElement('span');
   icon.className = `explorer-icon explorer-file-icon ${info.cls}`;
-  icon.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>`;
+  setHtmlTree(icon, `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>`);
 
   const label = document.createElement('span');
   label.className = 'explorer-label';
@@ -1357,9 +1404,10 @@ function toggleDir(path, chevronEl, childrenEl, depth, rowEl = null) {
     // Expand — always reload to pick up file system changes
     expandedDirs.add(path);
     currentDir = path; // track active folder for "New File" button
+    updateAddFileTooltip(); // 落点提示跟随 currentDir（与新建文件同一条规则）
     chevronEl.classList.add('expanded');
     childrenEl.style.display = '';
-    childrenEl.innerHTML = '';
+    setHtmlTree(childrenEl, '');
     if (rowEl) rowEl.setAttribute('aria-expanded', 'true');
     loadDir(path, childrenEl, depth);
   }
@@ -1430,8 +1478,7 @@ function renderListDirTimeout(pending) {
   if (container.querySelector('.explorer-error')) return; // error 帧已先落 —— 不叠加
   const errRow = document.createElement('div');
   errRow.className = 'explorer-error';
-  errRow.innerHTML =
-    '<svg class="st-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>';
+  setHtmlTree(errRow, '<svg class="st-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>');
   const txt = document.createElement('span');
   txt.textContent = t('explorer.listTimeout');
   const retry = document.createElement('button');
@@ -1461,7 +1508,7 @@ function loadDir(path, container, depth, attempt = 1) {
   loading.className = 'explorer-loading';
   if (explorerRootDevice) {
     loading.classList.add('is-remote');
-    loading.innerHTML = '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+    setHtmlTree(loading, '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>');
     loading.appendChild(document.createTextNode(t('explorer.loadingRemote', { device: explorerRootDevice })));
     // 显示名补写（R-B1「加载行报设备名」）：先以 deviceId 立行（同步、零依赖），
     // 花名册就绪后就地换文本——行已被应答摘除时零操作（isConnected 守卫）。
@@ -1529,7 +1576,7 @@ function setPickupState(path, state) {
     const icon = row.querySelector('.explorer-icon');
     if (icon) {
       const spin = document.createElement('span');
-      spin.innerHTML = '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+      setHtmlTree(spin, '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>');
       icon.prepend(spin.firstChild);
     }
     const tag = document.createElement('span');
@@ -1539,7 +1586,7 @@ function setPickupState(path, state) {
   } else if (state === 'failed') {
     const fail = document.createElement('span');
     fail.className = 'fail-ic';
-    fail.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>';
+    setHtmlTree(fail, '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>');
     row.appendChild(fail);
   }
 }
@@ -1554,7 +1601,7 @@ function showPickupFailureBar(path, error) {
   bar.className = 'explorer-pickup-bar';
   const icon = document.createElement('span');
   icon.className = 'bar-ic';
-  icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>';
+  setHtmlTree(icon, '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>');
   const txt = document.createElement('span');
   txt.className = 'bar-msg';
   txt.textContent = error || t('explorer.pickupFailed');
@@ -1621,11 +1668,10 @@ function showPickupProgress(path, device) {
   if (!bar) {
     bar = document.createElement('div');
     bar.className = 'explorer-pickup-bar explorer-pickup-progress';
-    bar.innerHTML =
-      '<svg class="bar-ic spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>' +
+    setHtmlTree(bar, '<svg class="bar-ic spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>' +
       `<span class="bar-msg"></span>` +
       '<span class="pickup-pct" data-pickup-pct></span>' +
-      '<span class="pickup-speed" data-pickup-speed></span>';
+      '<span class="pickup-speed" data-pickup-speed></span>');
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'bar-act';
@@ -1735,6 +1781,7 @@ function rowFailState(path, clear) {
 function openFile(path, fileName, pinned = false) {
   // Update currentDir to the file's parent so "New File" creates in the same folder
   currentDir = getTargetDir(path);
+  updateAddFileTooltip();
   // If already open as a pinned tab, just switch to it
   const tabId = `file:${path}`;
   import('./canvas.js').then(({ hasTab, setActiveTab, openWorkspaceItem }) => {
@@ -1841,7 +1888,7 @@ onMessage('dirListing', (msg) => {
     // 面B B3（ui-device-faces 批）：远端目录失败 = **显式错误行 + 重试链**，且已列
     // 元数据行保留（最后已知清单，不假装不存在）。本机腿维持现状（整容器错误行）。
     if (!explorerRootDevice) {
-      pending.container.innerHTML = `<div class="explorer-error">${msg.error}</div>`;
+      setHtmlTree(pending.container, `<div class="explorer-error">${msg.error}</div>`);
       return;
     }
     pending.container.querySelector('.explorer-loading')?.remove();
@@ -1849,8 +1896,7 @@ onMessage('dirListing', (msg) => {
     document.querySelector('.explorer-header .dev-chip')?.classList.add('is-offline');
     const errRow = document.createElement('div');
     errRow.className = 'explorer-error';
-    errRow.innerHTML =
-      '<svg class="st-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>';
+    setHtmlTree(errRow, '<svg class="st-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>');
     const txt = document.createElement('span');
     txt.textContent = msg.error || '';
     const retry = document.createElement('button');
@@ -1881,7 +1927,7 @@ onMessage('dirListing', (msg) => {
     return;
   }
 
-  pending.container.innerHTML = '';
+  setHtmlTree(pending.container, '');
   const entries = msg.entries || [];
   const depth = pending.depth + 1;
 
@@ -1922,7 +1968,7 @@ onMessage('dirListing', (msg) => {
   }
 
   if (!hasVisible) {
-    pending.container.innerHTML = `<div class="explorer-empty">${t('explorer.empty')}</div>`;
+    setHtmlTree(pending.container, `<div class="explorer-empty">${t('explorer.empty')}</div>`);
   }
 
   // Restore expansion state: a directory reload wipes its subtree DOM, which
@@ -1942,7 +1988,7 @@ onMessage('dirListing', (msg) => {
       const fRow = child.querySelector(':scope > .explorer-folder');
       if (fRow instanceof HTMLElement) fRow.setAttribute('aria-expanded', 'true');
       kids.style.display = '';
-      kids.innerHTML = '';
+      setHtmlTree(kids, '');
       loadDir(p, kids, p.split('/').length);
     }
   }
@@ -2022,7 +2068,7 @@ function handleFileContent(msg, fileContentBroadcast = true) {
     // （readRemoteFile 拉取阶段错误帧带 absPath），错误骨架按 pickup 身份落回
     // 既有页签——绝不按远端路径另开一张串源骨架。本地腿无 device 键 = 逐字节不变。
     const errorTabPath = (msg.device && msg.absPath) ? msg.absPath : filePath;
-    window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: {
+    window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, { detail: {
       id: `file:${errorTabPath}`,
       title: filePath ? filePath.split('/').pop() : filePath,
       itemType: 'code',
@@ -2116,7 +2162,7 @@ function handleFileContent(msg, fileContentBroadcast = true) {
     stream: msg.stream || null,
     mtimeMs: msg.mtimeMs || 0,
   };
-  window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: item }));
+  window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, { detail: item }));
 }
 
 // ── Public Init ────────────────────────────────────────────────────────
@@ -2154,17 +2200,30 @@ export function initExplorer() {
     });
   }
 
-  // Open External File button（external-open 批 2026-11-19）：项目外路径 / 公网
-  // URL 的唯一入口。本按钮只开对话框（js/externalOpen.js），**不**参与根切换
-  // ——树根与会话工程域不动，打开的文件走既有的 pop.readFile 打开腿。
-  const extOpenBtn = /** @type {(HTMLElement & {_bound?: boolean})|null} */ (document.getElementById('explorer-open-external-btn'));
-  if (extOpenBtn && !extOpenBtn._bound) {
-    extOpenBtn._bound = true;
-    extOpenBtn.addEventListener('click', (e) => {
+  // Add Files to Project button（filetree-batch B 2026-12-12，作者令「打开外部
+  // 文件」下线 → 「添加文件到项目」）：落点 = 与「新建文件」同一套 currentDir
+  // 规则（最后展开的文件夹 / 最后打开文件的上一级），tooltip 动态点名落点。
+  // 选择器带 multiple：FileList 适配后喂进 importExternalDrop 的同一条逐项循环
+  // （超限逐条报、冲突逐项问，与拖拽导入完全一致）。
+  const addFileBtn = /** @type {(HTMLElement & {_bound?: boolean})|null} */ (document.getElementById('explorer-add-file-btn'));
+  if (addFileBtn && !addFileBtn._bound) {
+    addFileBtn._bound = true;
+    addFileBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      import('./externalOpen.js').then(({ openExternalDialog }) => openExternalDialog()).catch(() => {});
+      openAddFilePicker();
     });
   }
+  const addFileInput = /** @type {(HTMLInputElement & {_bound?: boolean})|null} */ (document.getElementById('explorer-add-file-input'));
+  if (addFileInput && !addFileInput._bound) {
+    addFileInput._bound = true;
+    addFileInput.addEventListener('change', () => {
+      const files = addFileInput.files ? Array.from(addFileInput.files) : [];
+      addFileInput.value = '';
+      importPickedFiles(files, addFileTargetDir);
+    });
+  }
+  updateAddFileTooltip();
+  refreshHeaderWriteButtons();
 
   // New File button
   const newFileBtn = /** @type {(HTMLElement & {_bound?: boolean})|null} */ (document.getElementById('explorer-new-file-btn'));
@@ -2286,11 +2345,20 @@ function getTargetDir(forPath) {
   return parts.join('/');
 }
 
-/** Absolute workspace path for an explorer-relative path (explorerRoot join). */
+/** Absolute workspace path for an explorer-relative path.
+ *
+ *  根基点 = 显式根优先，缺省根（explorerRoot = null）用根列应答记下的服务端规范
+ *  路径 rootResolvedPath（与 revealExplorerPath 的 revealRootBasis 同一口径）。
+ *  缺省根下返回裸相对路径会让后端按引擎进程 cwd 解析 —— 同名文件定位到错位置
+ *  （#5205 右键「在资源管理器中显示」只按文件名匹配）。基点未知时才回落原样。 */
 function absPathFor(relPath) {
-  const root = explorerRoot || '';
+  const root = explorerRoot || rootResolvedPath || '';
   if (!root) return relPath;
-  return root.endsWith('/') ? root + relPath : root + '/' + relPath;
+  const base = String(root).replace(/[\\/]+$/, '');
+  const rel = String(relPath || '').replace(/^[\\/]+/, '');
+  if (!rel) return base || String(root);
+  const sep = base.includes('\\') && !base.includes('/') ? '\\' : '/';
+  return base + sep + (sep === '\\' ? rel.replace(/\//g, '\\') : rel);
 }
 
 /** Show inline input for creating a new file or folder in the tree.
@@ -2317,9 +2385,10 @@ function startCreateNode(isDir, dirPath) {
         if (row && chevron && children) {
           expandedDirs.add(dirPath);
           currentDir = dirPath;
+          updateAddFileTooltip();
           chevron.classList.add('expanded');
           children.style.display = '';
-          children.innerHTML = '';
+          setHtmlTree(children, '');
           loadDir(dirPath, children, dirPath.split('/').length);
           // Wait for load to complete, then retry
           setTimeout(() => startCreateNode(isDir, dirPath), 500);
@@ -2342,9 +2411,9 @@ function startCreateNode(isDir, dirPath) {
 
   const icon = document.createElement('span');
   icon.className = 'explorer-icon';
-  icon.innerHTML = isDir
+  setHtmlTree(icon, isDir
     ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>'
-    : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>';
+    : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>');
 
   const input = document.createElement('input');
   input.className = 'explorer-name-input';
@@ -2405,31 +2474,386 @@ function deleteSelected() {
   }
 }
 
+// ── filetree-batch A（2026-12-12）：剪切板 / 重命名 / 粘贴 / 揭示 ──────────
+// 作者裁定：六项基础操作（重命名 F2、剪切 Mod+X、复制 Mod+C、粘贴 Mod+V、
+// 在文件管理器中显示、复制路径 / 相对路径）进树右键菜单与树焦点键位；
+// 剪切中的行沿用 .is-cut 半透明；远端根（只读、无写入腿）一律置灰并写原因。
+
+/** @type {{mode:'copy'|'cut', paths:string[]}|null} */
+let clip = null;
+
+/** 落点目录 —— 与「新建文件」按钮**同一套** currentDir 规则（作者令：
+ *  最后展开的文件夹 / 最后打开文件的上一级；不另立「没选中就落项目根」）。 */
+function landingDir() { return currentDir || ''; }
+
+function addFileTitle() {
+  const dir = landingDir();
+  return dir ? t('explorer.addToProjectAt', { dir }) : t('explorer.addToProject');
+}
+
+/** 表头「添加文件到项目」的 tooltip 动态点名落点（作者令 §1）。 */
+function updateAddFileTooltip() {
+  const btn = /** @type {HTMLElement|null} */ (document.getElementById('explorer-add-file-btn'));
+  if (!btn) return;
+  const label = addFileTitle();
+  btn.setAttribute('title', label);
+  btn.setAttribute('aria-label', label);
+}
+
+/** 远端根只读：create/delete/move/rename/copy 都没有 device 腿，点击只会落一条
+ *  toast。作者令 §4③：三枚写操作钮置灰 + tooltip 原因，别让人点了才知道。 */
+function refreshHeaderWriteButtons() {
+  const remote = !!explorerRootDevice;
+  const writes = [
+    ['explorer-new-file-btn', t('explorer.newFile')],
+    ['explorer-new-folder-btn', t('explorer.newFolder')],
+    ['explorer-add-file-btn', null],
+  ];
+  for (const [id, label] of writes) {
+    const btn = /** @type {HTMLButtonElement|null} */ (document.getElementById(id));
+    if (!btn) continue;
+    btn.disabled = remote;
+    const text = remote ? t('explorer.remoteReadonly') : (label || addFileTitle());
+    btn.setAttribute('title', text);
+    btn.setAttribute('aria-label', text);
+  }
+}
+
+/** 剪切中的行：作者令 §4② 采纳 .is-cut 半透明。树每次重建后重新上色。 */
+function applyClipVisual() {
+  const tree = document.getElementById('explorer-tree');
+  if (!tree) return;
+  const cut = clip && clip.mode === 'cut' ? new Set(clip.paths) : null;
+  tree.querySelectorAll('.explorer-item[data-path]').forEach((el) => {
+    el.classList.toggle('is-cut', !!(cut && cut.has(el.dataset.path)));
+  });
+}
+
+function copySelection() {
+  const paths = [...selectedPaths];
+  if (!paths.length) return;
+  clip = { mode: 'copy', paths };
+  applyClipVisual();
+  window.__showToast?.(t('explorer.copiedItems', { count: paths.length }), 'info');
+}
+
+function cutSelection() {
+  if (refuseRemoteWrite()) return;
+  const paths = [...selectedPaths];
+  if (!paths.length) return;
+  clip = { mode: 'cut', paths };
+  applyClipVisual();
+  window.__showToast?.(t('explorer.cutItems', { count: paths.length }), 'info');
+}
+
+/** 粘贴 = 复制（copyPaths，服务端冲突自动改名、绝不覆盖）或移动（movePath）。 */
+function pasteClipboard(dirPath) {
+  if (refuseRemoteWrite()) return;
+  const payload = clip;
+  if (!payload) return;
+  const target = dirPath === undefined ? landingDir() : dirPath;
+  const paths = payload.paths.filter(Boolean);
+  if (!paths.length) return;
+  if (payload.mode === 'copy') {
+    sendWs({
+      type: 'copyPaths', sessionId: state.activeSessionId,
+      paths, targetDir: target, rootPath: explorerRoot,
+    });
+    return;
+  }
+  // 剪切 = 移动；已在目标目录内的项是 no-op（否则服务端会报 destination exists）。
+  const moves = paths.filter((p) => getTargetDir(p) !== target);
+  for (const p of moves) {
+    sendWs({
+      type: 'movePath', sessionId: state.activeSessionId,
+      path: p, targetDir: target, rootPath: explorerRoot,
+    });
+  }
+}
+
+/** 行内重命名：复用 .explorer-name-input（起名输入框的同一件），Enter 提交、
+ *  Esc 取消、失焦提交（与 VSCode 一致）。扩展名不进选中区。 */
+function startRenameNode(path) {
+  if (refuseRemoteWrite()) return;
+  if (!path) return;
+  const tree = document.getElementById('explorer-tree');
+  if (!tree) return;
+  const row = tree.querySelector(`.explorer-item[data-path="${CSS.escape(path)}"]`);
+  if (!(row instanceof HTMLElement)) return;
+  const label = row.querySelector('.explorer-label');
+  if (!(label instanceof HTMLElement)) return;
+  const name = path.split('/').pop() || path;
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  const input = document.createElement('input');
+  input.className = 'explorer-name-input';
+  input.value = stem;
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  label.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (commit) => {
+    if (done) return;
+    done = true;
+    const typed = input.value.trim();
+    input.replaceWith(label);
+    if (!commit || !typed) return;
+    const next = typed + (ext && !typed.endsWith(ext) ? ext : '');
+    if (next === name) return;
+    sendWs({
+      type: 'renamePath', sessionId: state.activeSessionId,
+      path, newName: next, rootPath: explorerRoot,
+    });
+  };
+  bindImeGuard(input);
+  input.addEventListener('keydown', (e) => {
+    if (isImeComposing(e, input)) return;
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
+}
+
+/** 「在文件管理器中显示」文案按引擎能力档取（finder/explorer/file-manager）。 */
+function revealMenuLabel(target) {
+  const key = REVEAL_LABEL_KEY[target] || REVEAL_LABEL_KEY['file-manager'];
+  return t(key);
+}
+
+/** 动作腿：先 dryRun 探测（零副作用），失败按稳定 code 给可见文案；成功才执行。 */
+async function performReveal(path) {
+  if (!path) return;
+  const abs = absPathFor(path);
+  const device = explorerRootDevice || undefined;
+  const probe = await revealProbe(abs, device);
+  if (!probe || !probe.ok) {
+    window.__showToast?.(revealRefusalText(probe), 'error');
+    return;
+  }
+  revealNow(abs, device);
+}
+
+/** 复制文本（路径族）：优先异步剪贴板，失败回退 execCommand，绝静默。 */
+function copyTextToClipboard(text, toastText) {
+  const done = () => window.__showToast?.(toastText, 'success');
+  const fallback = () => {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      done();
+    } catch {
+      window.__showToast?.(t('explorer.copyPathFailed'), 'error');
+    }
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(fallback);
+  } else fallback();
+}
+
+// ── filetree-batch B（2026-12-12）：「添加文件到项目」───────────────
+
+/** 打开选择器时的落点（按钮 = currentDir 规则；文件夹右键「添加文件到此处」= 该行）。 */
+let addFileTargetDir = '';
+
+function openAddFilePicker(targetDir) {
+  if (refuseRemoteWrite()) return;
+  addFileTargetDir = targetDir === undefined ? landingDir() : targetDir;
+  updateAddFileTooltip();
+  const input = /** @type {HTMLInputElement|null} */ (document.getElementById('explorer-add-file-input'));
+  if (!input) return;
+  input.value = '';
+  input.click();
+}
+
+/**
+ * 选择器回执 → 与 OS 拖入**同一条**逐项循环（超限逐条报、冲突逐项问）。
+ * 作者令 §2：允许多选；只选一个文件时，添加完直接在 Canvas 打开。
+ */
+async function importPickedFiles(files, targetDir) {
+  if (!files || !files.length) return;
+  if (refuseRemoteWrite()) return;
+  hideImportTooLarge();
+  const oversized = files.filter((f) => f.size > EXTERNAL_IMPORT_MAX_BYTES);
+  const accepted = files.filter((f) => f.size <= EXTERNAL_IMPORT_MAX_BYTES);
+  if (oversized.length) showImportTooLarge(oversized);
+  if (!accepted.length) return;
+  const result = await importExternalDrop({ items: [], files: accepted }, targetDir);
+  if (accepted.length === 1 && result && result.paths.length === 1) {
+    openFile(result.paths[0], accepted[0].name);
+  }
+}
+
+/** 超限：.wsp-err（chat.css S9 同族错误条）+ 逐条点名，绝不静默跳过。 */
+function showImportTooLarge(files) {
+  const section = document.getElementById('explorer-section');
+  if (!section) return;
+  hideImportTooLarge();
+  const band = document.createElement('div');
+  band.className = 'wsp-err';
+  band.id = 'explorer-import-error';
+  setHtmlTree(band, '<svg class="st-ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/>' +
+    '<path d="M12 8v4"/><path d="M12 16h.01"/></svg><span></span>');
+  const span = band.querySelector('span');
+  if (span) {
+    span.textContent = files
+      .map((f) => t('explorer.importTooLarge', { name: f.name, size: formatBytes(f.size) }))
+      .join(' · ');
+  }
+  const header = section.querySelector('.explorer-header');
+  if (header && header.nextSibling) section.insertBefore(band, header.nextSibling);
+  else section.appendChild(band);
+}
+
+function hideImportTooLarge() {
+  document.getElementById('explorer-import-error')?.remove();
+}
+
+function formatBytes(n) {
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${n} B`;
+}
+
 // ── Context Menu ──────────────────────────────────────────────────────
 
 let ctxMenuEl = null;
+
+/** 菜单条目：文字 + 右列键位（复用 .fm-menu-label/.fm-menu-meta 同一套值），
+ *  禁用项挂 .ctm-reason 原因副行（split.css 同一族）。 */
+function menuButton(action, label, opts = {}) {
+  const btn = document.createElement('button');
+  btn.className = `ctm-item${opts.danger ? ' danger' : ''}`;
+  btn.dataset.action = action;
+  const row = document.createElement('span');
+  row.className = 'fm-menu-row';
+  const lab = document.createElement('span');
+  lab.className = 'fm-menu-label';
+  lab.textContent = label;
+  if (opts.reason) {
+    const reason = document.createElement('span');
+    reason.className = 'ctm-reason';
+    reason.textContent = opts.reason;
+    lab.appendChild(reason);
+  }
+  row.appendChild(lab);
+  if (opts.key) {
+    const meta = document.createElement('span');
+    meta.className = 'fm-menu-meta';
+    meta.textContent = opts.key;
+    row.appendChild(meta);
+  }
+  btn.appendChild(row);
+  if (opts.disabled) {
+    btn.disabled = true;
+    btn.setAttribute('aria-disabled', 'true');
+  }
+  return btn;
+}
+
+/** 给已渲染的条目补禁用态 + 原因（用于异步探测得到的揭示能力结果）。 */
+function disableMenuItem(btn, reason) {
+  if (!(btn instanceof HTMLButtonElement) || btn.disabled) return;
+  btn.disabled = true;
+  btn.setAttribute('aria-disabled', 'true');
+  const lab = btn.querySelector('.fm-menu-label');
+  if (lab && reason && !lab.querySelector('.ctm-reason')) {
+    const span = document.createElement('span');
+    span.className = 'ctm-reason';
+    span.textContent = reason;
+    lab.appendChild(span);
+  }
+}
+
+/** 揭示能力/存在性异步细化：菜单先按「可用」渲染，探测回来再降级为
+ *  置灰 + 原因（能力不支持 / 文件已不存在）。 */
+async function refineRevealItem(path) {
+  if (!path) return;
+  const menu = ctxMenuEl;
+  if (!menu) return;
+  const btn = /** @type {HTMLButtonElement|null} */ (menu.querySelector('button[data-action="reveal"]'));
+  if (!btn) return;
+  const cap = await revealCapability();
+  if (ctxMenuEl !== menu) return;
+  const lab = btn.querySelector('.fm-menu-label');
+  if (!cap || !cap.supported) {
+    disableMenuItem(btn, t('explorer.revealUnsupported'));
+    return;
+  }
+  if (lab && lab.firstChild) lab.firstChild.textContent = revealMenuLabel(cap.target);
+  const probe = await revealProbe(absPathFor(path), explorerRootDevice || undefined);
+  if (ctxMenuEl !== menu) return;
+  if (!probe || !probe.ok) disableMenuItem(btn, t('explorer.revealMissing'));
+}
 
 function showContextMenu(x, y, path, isDir) {
   hideContextMenu();
   // Selection-aware: right-clicked item is part of a ≥2 selection → batch menu
   const batch = path && selectedPaths.size >= 2 && selectedPaths.has(path);
+  const remote = !!explorerRootDevice;
+  const remoteReason = remote ? t('explorer.remoteReadonly') : '';
+  const count = batch ? selectedPaths.size : 1;
   ctxMenuEl = document.createElement('div');
   ctxMenuEl.className = 'explorer-context-menu';
   ctxMenuEl.style.left = x + 'px';
   ctxMenuEl.style.top = y + 'px';
+  const add = (action, label, opts = {}) => ctxMenuEl.appendChild(menuButton(action, label, opts));
+  const hr = () => ctxMenuEl.appendChild(document.createElement('hr'));
+  const newTarget = isDir ? path : getTargetDir(path);
+
   if (batch) {
-    const btn = document.createElement('button');
-    btn.dataset.action = 'delete-selected';
-    btn.className = 'danger';
-    btn.textContent = t('explorer.deleteN', { count: selectedPaths.size });
-    ctxMenuEl.appendChild(btn);
+    // 多选：引用 / 剪切·复制 / 路径 / 删除（作者令：剪切在前、复制在后）。
+    add('reference', t('explorer.referenceN', { count }));
+    hr();
+    add('cut', t('explorer.cut'), { key: prettyCombo('Mod+X'), disabled: remote, reason: remoteReason });
+    add('copy', t('explorer.copy'), { key: prettyCombo('Mod+C') });
+    hr();
+    add('copy-path', t('explorer.copyPathN', { count }));
+    add('copy-rel-path', t('explorer.copyRelPathN', { count }));
+    hr();
+    add('delete-selected', t('explorer.deleteN', { count }), {
+      key: prettyCombo('Delete'), danger: true, disabled: remote, reason: remoteReason,
+    });
+  } else if (path) {
+    add('reference', t('explorer.reference'));
+    hr();
+    add('rename', t('explorer.rename'), { key: prettyCombo('F2'), disabled: remote, reason: remoteReason });
+    add('cut', t('explorer.cut'), { key: prettyCombo('Mod+X'), disabled: remote, reason: remoteReason });
+    add('copy', t('explorer.copy'), { key: prettyCombo('Mod+C') });
+    const clipEmpty = !clip;
+    add('paste', t('explorer.paste'), {
+      key: prettyCombo('Mod+V'),
+      disabled: remote || clipEmpty,
+      reason: remote ? remoteReason : (clipEmpty ? t('explorer.clipboardEmpty') : ''),
+    });
+    hr();
+    add('reveal', revealMenuLabel('file-manager'));
+    add('copy-path', t('explorer.copyPath'));
+    add('copy-rel-path', t('explorer.copyRelPath'));
+    if (isDir) {
+      hr();
+      add('add-here', t('explorer.addHere'), { disabled: remote, reason: remoteReason });
+    }
+    hr();
+    add('new-file', t('explorer.newFile'), { disabled: remote, reason: remoteReason });
+    add('new-folder', t('explorer.newFolder'), { disabled: remote, reason: remoteReason });
+    hr();
+    add('delete', t('explorer.delete'), {
+      key: prettyCombo('Delete'), danger: true, disabled: remote, reason: remoteReason,
+    });
   } else {
-    ctxMenuEl.innerHTML = `
-      ${path ? `<button data-action="reference" class="reference">${t('explorer.reference')}</button><hr>` : ''}
-      <button data-action="new-file">${t('explorer.newFile')}</button>
-      <button data-action="new-folder">${t('explorer.newFolder')}</button>
-      ${path ? `<hr><button data-action="delete" class="danger">${t('explorer.delete')}</button>` : ''}
-    `;
+    add('new-file', t('explorer.newFile'), { disabled: remote, reason: remoteReason });
+    add('new-folder', t('explorer.newFolder'), { disabled: remote, reason: remoteReason });
   }
   document.body.appendChild(ctxMenuEl);
 
@@ -2438,27 +2862,52 @@ function showContextMenu(x, y, path, isDir) {
   if (rect.right > window.innerWidth) ctxMenuEl.style.left = (x - rect.width) + 'px';
   if (rect.bottom > window.innerHeight) ctxMenuEl.style.top = (y - rect.height) + 'px';
 
-  ctxMenuEl.querySelectorAll('button').forEach(btn => {
+  ctxMenuEl.querySelectorAll('button[data-action]').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (btn.disabled) return;
       const action = btn.dataset.action;
-    hideContextMenu();
-    if (action === 'reference') {
-      // #303 global-reference: right-click → 引用 → produce a file Reference
-      // (@path pointer) into the active view's pendingAttachments.
-      const abs = absPathFor(path);
-      const name = path.split('/').pop() || path;
-      appendRefToActiveView(makeReference({
-        refType: 'file',
-        source: { kind: 'workspace', path: abs, fileName: name, title: name },
-      }));
-    }
-    else if (action === 'new-file') startCreateNode(false, isDir ? path : getTargetDir(path));
-      else if (action === 'new-folder') startCreateNode(true, isDir ? path : getTargetDir(path));
-      else if (action === 'delete') deleteNode(path);
-      else if (action === 'delete-selected') deleteSelected();
+      hideContextMenu();
+      switch (action) {
+        case 'reference': {
+          // #303 global-reference: 右键 → 引用（单条 = 该行；多选 = 逐个引用）。
+          const targets = batch ? [...selectedPaths] : [path];
+          for (const p of targets) {
+            if (!p) continue;
+            const name = p.split('/').pop() || p;
+            appendRefToActiveView(makeReference({
+              refType: 'file',
+              source: { kind: 'workspace', path: absPathFor(p), fileName: name, title: name },
+            }));
+          }
+          break;
+        }
+        case 'rename': startRenameNode(path); break;
+        case 'cut': cutSelection(); break;
+        case 'copy': copySelection(); break;
+        case 'paste': pasteClipboard(newTarget); break;
+        case 'reveal': performReveal(path); break;
+        case 'copy-path': {
+          const targets = batch ? [...selectedPaths] : [path];
+          copyTextToClipboard(targets.map(absPathFor).join('\n'), t('explorer.copyPathDone'));
+          break;
+        }
+        case 'copy-rel-path': {
+          const targets = batch ? [...selectedPaths] : [path];
+          copyTextToClipboard(targets.join('\n'), t('explorer.copyRelPathDone'));
+          break;
+        }
+        case 'add-here': openAddFilePicker(path); break;
+        case 'new-file': startCreateNode(false, newTarget); break;
+        case 'new-folder': startCreateNode(true, newTarget); break;
+        case 'delete': deleteNode(path); break;
+        case 'delete-selected': deleteSelected(); break;
+        default: break;
+      }
     });
   });
+
+  if (!batch && path) refineRevealItem(path);
 }
 
 function hideContextMenu() {
@@ -2551,7 +3000,34 @@ onMessage('pathMoved', (msg) => {
   import('./canvas.js').then(({ retargetFileTabs }) =>
     retargetFileTabs(oldPath, newPath, explorerRoot || ''));
   pruneSelection(oldPath);
-  window.__showToast?.(t('explorer.moved', { name: newPath.split('/').pop() }), 'info');
+  window.__showToast?.(
+    t(msg.op === 'rename' ? 'explorer.renamed' : 'explorer.moved', { name: newPath.split('/').pop() }),
+    'info',
+  );
+});
+
+/** filetree-batch A：复制（copyPaths）回执 —— 逐项成功/失败都要可见（失败不许
+ *  静默）。落点目录刷新走 refreshDirOf(newPath)（刷新的是新项的父目录）。 */
+onMessage('pathsCopied', (msg) => {
+  const copied = Array.isArray(msg.copied) ? msg.copied : [];
+  const failed = Array.isArray(msg.failed) ? msg.failed : [];
+  const dirs = new Set();
+  for (const c of copied) {
+    if (c && c.newPath) dirs.add(getTargetDir(c.newPath));
+  }
+  for (const d of dirs) refreshDirOf(d);
+  if (copied.length) {
+    const dir = [...dirs][0] || '';
+    window.__showToast?.(
+      t('explorer.pasted', { count: copied.length, dir: dir ? `${dir}/` : t('explorer.projectRoot') }),
+      'success',
+    );
+  }
+  // 逐条失败文案（含越界/权限/改名失败），每条都点名，避免长批次只报一条。
+  for (const f of failed) {
+    const name = String(f?.path || '').split('/').pop() || String(f?.path || '');
+    window.__showToast?.(t('explorer.pasteFailed', { name, error: String(f?.error || '') }), 'error');
+  }
 });
 
 /** writeFile responses for external drop-in: correlate in-flight writes
@@ -2585,7 +3061,7 @@ function refreshDirOf(path) {
   if (wrapper) {
     const children = wrapper.querySelector('.explorer-children');
     if (children) {
-      children.innerHTML = '';
+      setHtmlTree(children, '');
       const depth = dirPath ? dirPath.split('/').length : 0;
       expandedDirs.delete(dirPath);
       expandedDirs.add(dirPath);
@@ -2626,6 +3102,9 @@ function rerootExplorer(path, device) {
   remoteListDigests.clear(); // digest 是 (设备,目录) 的函数——换根即清（增量化批）
   fullTreeRefreshGate.clear();
   pendingPickups.clear();
+  // 剪切板里的路径是**根内相对路径**：换根后同一字符串指向另一棵树 ⇒ 必须清空，
+  // 否则「粘贴」会把记录从旧根的位置误认成新根的位置。
+  clip = null;
   hidePickupFailureBar();
   hideWatchInlineNotice();
   failedWatchRoots.clear();
@@ -2647,7 +3126,7 @@ export function refreshExplorer(sessionId) {
     renderTree();
   } else {
     const body = $('#explorer-tree');
-    if (body) body.innerHTML = '';
+    if (body) setHtmlTree(body, '');
   }
   // Session switch: re-subscribe to the new session's project root (renderTree
   // path) or drop the subscription entirely (no session / panel hidden).
@@ -2883,7 +3362,7 @@ function scheduleFullTreeRefresh() {
 function refreshExpandedDirs() {
   const rootChildren = document.querySelector('.explorer-root > .explorer-children');
   if (rootChildren && !loadingDirs.has('')) {
-    rootChildren.innerHTML = '';
+    setHtmlTree(rootChildren, '');
     loadDir('', rootChildren, 0);
   }
   for (const p of [...expandedDirs]) {
@@ -2891,7 +3370,7 @@ function refreshExpandedDirs() {
     const wrapper = document.querySelector(`.explorer-dir-wrapper[data-path="${CSS.escape(p)}"]`);
     const children = wrapper?.querySelector('.explorer-children');
     if (children) {
-      children.innerHTML = '';
+      setHtmlTree(children, '');
       loadDir(p, children, p.split('/').length);
     }
   }
@@ -3051,13 +3530,13 @@ function reloadVisibleDir(dirPath) {
     // refreshExpandedDirs/getSiblingPaths scope their queries).
     const children = wrapper?.querySelector(':scope > .explorer-children');
     if (children && !loadingDirs.has(dirPath)) {
-      children.innerHTML = '';
+      setHtmlTree(children, '');
       loadDir(dirPath, children, dirPath.split('/').length);
     }
   } else {
     const rootChildren = document.querySelector('.explorer-root > .explorer-children');
     if (rootChildren && !loadingDirs.has('')) {
-      rootChildren.innerHTML = '';
+      setHtmlTree(rootChildren, '');
       loadDir('', rootChildren, 0);
     }
   }

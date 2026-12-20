@@ -22,6 +22,18 @@ class StandaloneSearchSpec extends CatsEffectSuite:
 
   override val munitIOTimeout = 30.seconds
 
+  // Suite-level isolation: never read/write the real `~/.stand` (stand.json search section).
+  // Without this, executeProviderSearchFor loaded the developer's real search config and
+  // issued real external search requests from unit tests.
+  private val originalRoot = PathUtil.dataRoot
+  private val tempRoot = os.temp.dir(prefix = "nb-standalone-search-spec-")
+
+  override def beforeAll(): Unit = PathUtil.setDataRoot(tempRoot)
+
+  override def afterAll(): Unit =
+    PathUtil.setDataRoot(originalRoot)
+    os.remove.all(tempRoot)
+
   // ── scripted LlmHandle (same pattern as SearchProviderResolverSpec) ───
 
   private class ScriptedLlm(scripts: List[LlmResponse]) extends LlmHandle[IO]:
@@ -45,8 +57,8 @@ class StandaloneSearchSpec extends CatsEffectSuite:
   private def meta(providerId: String) =
     LlmMeta(sessionId = "s", agentId = "a", providerId = providerId, model = "m", durationMs = 1)
 
-  private val zhipuModel = Some(AgentModelConfig(Some("zhipu/glm-5.3"), Nil))
-  private val deepseekModel = Some(AgentModelConfig(Some("deepseek/v4"), Nil))
+  private val zhipuModel = Some(AgentModelConfig(Some("zhipu/glm-5.3")))
+  private val deepseekModel = Some(AgentModelConfig(Some("deepseek/v4")))
 
   private val zhipuInfo = Json.arr(
     Json.obj("title" -> "t".asJson, "url" -> "https://example.com/z".asJson, "content" -> "s".asJson)
@@ -226,7 +238,7 @@ class StandaloneSearchSpec extends CatsEffectSuite:
     // fire — a bare `logger.warn(...)` in the flatMap body is built-not-run
     // (dead-logging), silently swallowing the 429 diagnostic.
     val lbLogger =
-      org.slf4j.LoggerFactory.getLogger("nebflow.llm.search").asInstanceOf[ch.qos.logback.classic.Logger]
+      org.slf4j.LoggerFactory.getLogger("stand.llm.search").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     appender.start()
     lbLogger.addAppender(appender)
@@ -369,18 +381,22 @@ class StandaloneSearchSpec extends CatsEffectSuite:
   }
 
   test("DeepSeek Fetch: standaloneFetchConfigFrom & executeProviderFetchFor work and degrade on failure") {
+    val base = s"http://127.0.0.1:${nebflow.testsupport.TestPort.free()}"
+    // Fixture key aligned with the expectation below (the old inline duplicate
+    // carried a mismatching 10-char key while the expected config said the 6-char value).
+    val fetchKey = "ds-key"
     val fetchCfg = SearchProviderResolver.standaloneFetchConfigFrom(
       SearchConfig(
         provider = "deepseek",
-        apiKey = "ds-key",
+        apiKey = fetchKey,
         fetchProvider = Some("deepseek"),
-        fetchBaseUrl = Some("http://127.0.0.1:9000"),
+        fetchBaseUrl = Some(base),
         enabled = Some(true)
       )
     )
     assertEquals(
       fetchCfg,
-      Some(StandaloneFetchConfig("deepseek", "ds-key", "http://127.0.0.1:9000/v1/tools/fetch"))
+      Some(StandaloneFetchConfig("deepseek", fetchKey, s"$base/v1/tools/fetch"))
     )
 
     val disabledFetch = SearchProviderResolver.standaloneFetchConfigFrom(

@@ -29,7 +29,7 @@ import org.http4s.dsl.io.*
  */
 private[gateway] object ImageGenRoutes:
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.imagegen.routes")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.imagegen.routes")
 
   private def isLoopback(req: Request[IO]): Boolean =
     req.remoteAddr.exists(ip => ip.toInetAddress.isLoopbackAddress || ip.toInetAddress.isAnyLocalAddress)

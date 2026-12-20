@@ -115,7 +115,7 @@ object OpenAiChatShim:
       // model actually decides the candidate chain instead of being dropped
       // after validation. With no `model` on the wire this field stays `None`
       // and the global default preset serves the request, exactly as before.
-      agentModel = Some(AgentModelConfig(preferred = Some(modelRef), fallbacks = Nil))
+      agentModel = Some(AgentModelConfig(preferred = Some(modelRef)))
     )
 
     end for
@@ -399,7 +399,17 @@ object OpenAiChatShim:
     if url.startsWith(prefix) && at > prefix.length then
       val mediaType = url.substring(prefix.length, at)
       val data = url.substring(at + marker.length)
-      if data.nonEmpty then Right(ContentBlock.Image(data, mediaType))
+      if data.nonEmpty then
+        nebflow.core.tools.ImageInject.validateWireImage(data, mediaType) match
+          case Right(actualMime) => Right(ContentBlock.Image(data, actualMime))
+          case Left(reason) =>
+            Left(
+              Rejected(
+                Some(s"messages[$idx].content[$pi].image_url.url"),
+                "invalid_image_data",
+                s"messages[$idx].content[$pi].image_url.url: $reason"
+              )
+            )
       else Left(remoteImageError(idx, pi))
     else Left(remoteImageError(idx, pi))
 

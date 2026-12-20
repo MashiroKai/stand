@@ -81,7 +81,7 @@ class ExecutorRegistrySpec extends CatsEffectSuite:
   }
 
   test("detect: built-in executor is always Some(built-in) regardless of environment") {
-    val defn = ExecutorRegistry.defs.find(_.id == "nebflow").get
+    val defn = ExecutorRegistry.defs.find(_.id == ExecutorRegistry.DefaultId).get
     assertEquals(ExecutorRegistry.detect(defn, pathEnv = "", probeDirs = Nil), Some("(built-in)"))
   }
 
@@ -118,19 +118,19 @@ class ExecutorRegistrySpec extends CatsEffectSuite:
 
   // ── effectiveDefault：兜底方向 ────────────────────────────────────────
 
-  test("effectiveDefault: unset falls back to nebflow") {
-    assertEquals(ExecutorRegistry.effectiveDefault(ExecutorRegistry.Settings(None, Nil)), "nebflow")
+  test("effectiveDefault: unset falls back to the built-in executor") {
+    assertEquals(ExecutorRegistry.effectiveDefault(ExecutorRegistry.Settings(None, Nil)), ExecutorRegistry.DefaultId)
   }
 
-  test("effectiveDefault: unknown id and disabled-id and not-adapterReady id all fall back to nebflow") {
+  test("effectiveDefault: unknown id and disabled-id and not-adapterReady id all fall back to built-in") {
     val unknown = ExecutorRegistry.effectiveDefault(ExecutorRegistry.Settings(Some("no-such-executor"), Nil))
-    assertEquals(unknown, "nebflow")
+    assertEquals(unknown, ExecutorRegistry.DefaultId)
 
     val disabled = ExecutorRegistry.effectiveDefault(ExecutorRegistry.Settings(Some("codex"), List("codex")))
-    assertEquals(disabled, "nebflow")
+    assertEquals(disabled, ExecutorRegistry.DefaultId)
 
     val notReady = ExecutorRegistry.effectiveDefault(ExecutorRegistry.Settings(Some("hermes"), Nil))
-    assertEquals(notReady, "nebflow")
+    assertEquals(notReady, ExecutorRegistry.DefaultId)
   }
 
   test("effectiveDefault: a valid adapter-ready external id is honored") {
@@ -145,7 +145,7 @@ class ExecutorRegistrySpec extends CatsEffectSuite:
     withTempDataRoot { _ =>
       IO {
         val rows = ExecutorRegistry.snapshot(pathEnv = "", probeDirs = Nil)
-        val builtin = rows.find(_.id == "nebflow").get
+        val builtin = rows.find(_.id == ExecutorRegistry.DefaultId).get
         assertEquals(builtin.detected, true)
         assertEquals(builtin.enabled, true)
         assertEquals(builtin.isDefault, true)
@@ -155,8 +155,29 @@ class ExecutorRegistrySpec extends CatsEffectSuite:
         val zcode = rows.find(_.id == "zcode").get
         assertEquals(zcode.detected, false)
         assertEquals(zcode.enabled, true)
+        // Qoder CN：在册、adapterReady、图标 key=id；未安装时 detected=false / enabled=true。
+        val qoder = rows.find(_.id == "qoder-cn").get
+        assertEquals(qoder.displayName, "Qoder CN")
+        assertEquals(qoder.iconKey, "qoder-cn")
+        assertEquals(qoder.adapterReady, true)
+        assertEquals(qoder.detected, false)
+        assertEquals(qoder.enabled, true)
       }
     }
+  }
+
+  test("qoder-cn detection: probe-dir leg finds qoderclicn when PATH misses") {
+    withTempDataRoot { _ =>
+      IO {
+        withFakeBin("qoderclicn") { dir =>
+          ExecutorRegistry.resolveRequested(Some("qoder-cn"), pathEnv = "", probeDirs = List(dir.toString)) match
+            case Right(ExecutorRegistry.ResolvedSelection.External(defn, bin)) =>
+              assertEquals(defn.id, "qoder-cn")
+              assertEquals(bin, (dir / "qoderclicn").toString)
+            case other => fail(s"expected External(qoder-cn), got $other")
+        }
+      }
+    }.unsafeRunSync()
   }
 
   // ── setExecutorSection：白名单与值校验 ────────────────────────────────
@@ -170,13 +191,13 @@ class ExecutorRegistrySpec extends CatsEffectSuite:
       case Left(err) => assert(err.contains("unknown default"))
       case other => fail(s"expected refusal, got $other")
     }
-    ConfigService.setExecutorSection(Map("disabled" -> List("nebflow").asJson)).map {
+    ConfigService.setExecutorSection(Map("disabled" -> List(ExecutorRegistry.DefaultId).asJson)).map {
       case Left(err) => assert(err.contains("cannot be disabled"))
       case other => fail(s"expected refusal, got $other")
     }
   }
 
-  test("setExecutorSection: valid write lands in nebflow.json and readSettings observes it") {
+  test("setExecutorSection: valid write lands in the config file and readSettings observes it") {
     withTempDataRoot { tmp =>
       for
         _ <- ConfigService.setExecutorSection(Map("default" -> "codex".asJson, "disabled" -> List("hermes").asJson))

@@ -141,8 +141,16 @@ final class ChatSearchAdapter(sessionsDir: os.Path) extends SearchIndexAdapter:
       val f = uiFile(sid)
       if !os.exists(f) then None
       else
-        val msgs = decode[List[UiMessage]](os.read(f))
-          .fold(_ => throw new IllegalStateException("Invalid UI session JSON"), identity)
+        // 2026-12-16 OOM 批：检索索引对账在 listening 后跑，大 .ui.json 不能整份
+        // os.read + parse（298MB 单文件同族放大器）——逐元素流式解析，失败口径不变。
+        val buf = List.newBuilder[UiMessage]
+        val ok = JsonArrayStream.foreach(f) { j =>
+          j.as[UiMessage] match
+            case Right(msg) => buf += msg
+            case Left(_) => throw new IllegalStateException("Invalid UI session JSON")
+        }
+        if !ok then throw new IllegalStateException("Invalid UI session JSON")
+        val msgs = buf.result()
         if msgs.isEmpty then None
         else Some(extractDocs(sid, msgs) ++ extractArchiveDocs(sid, msgs))
 
@@ -169,7 +177,7 @@ final class ChatSearchAdapter(sessionsDir: os.Path) extends SearchIndexAdapter:
               kind = "message",
               ts = u.timestamp,
               text = u.text + attText,
-              extra = roleExtra("user", u.sender.getOrElse(""))
+              extra = roleExtraFor("user", u.sender.getOrElse(""), u)
             )
           else
             docs += SearchIndexService.IndexDoc(
@@ -178,7 +186,7 @@ final class ChatSearchAdapter(sessionsDir: os.Path) extends SearchIndexAdapter:
               kind = "message",
               ts = u.timestamp,
               text = u.text,
-              extra = roleExtra("agent", u.sender.getOrElse(""))
+              extra = roleExtraFor("agent", u.sender.getOrElse(""), u)
             )
           end if
         case a: UiMessage.Ai =>
@@ -188,7 +196,7 @@ final class ChatSearchAdapter(sessionsDir: os.Path) extends SearchIndexAdapter:
             kind = "message",
             ts = a.timestamp,
             text = a.text + a.thinking.fold("")(th => "\n" + th),
-            extra = roleExtra("ai")
+            extra = roleExtraFor("ai", "", a)
           )
         case g: UiMessage.Agent =>
           docs += SearchIndexService.IndexDoc(
@@ -197,7 +205,7 @@ final class ChatSearchAdapter(sessionsDir: os.Path) extends SearchIndexAdapter:
             kind = "message",
             ts = ts,
             text = g.text,
-            extra = roleExtra("ai")
+            extra = roleExtraFor("ai", "", g)
           )
         case q: UiMessage.Ask =>
           docs += SearchIndexService.IndexDoc(
@@ -265,13 +273,9 @@ final class ChatSearchAdapter(sessionsDir: os.Path) extends SearchIndexAdapter:
         archiveFile(sid) match
           case None => Nil
           case Some(f) =>
-            val raw = io.circe.parser
-              .parse(os.read(f))
-              .fold(_ => throw new IllegalStateException("Invalid archive JSON"), identity)
-              .asArray
-              .getOrElse(throw new IllegalStateException("Invalid archive array"))
+            // 归档快照同样可能很大：流式逐元素解析（口径与整份 parse 一致）。
             val out = scala.collection.mutable.ListBuffer.empty[SearchIndexService.IndexDoc]
-            raw.foreach { j =>
+            val ok = JsonArrayStream.foreach(f) { j =>
               val c = j.hcursor
               val ts = c.downField("timestamp").as[Long].toOption.getOrElse(0L)
               val role = c.downField("role").as[String].getOrElse("")
@@ -288,24 +292,39 @@ final class ChatSearchAdapter(sessionsDir: os.Path) extends SearchIndexAdapter:
                     kind = "message",
                     ts = ts,
                     text = text,
-                    extra = archiveExtra(r),
+                    extra = archiveExtra(r, ChatMessageIdentity.mid(ts, role, text), text),
                     monthKey = Some("") // 旧桶行：查询侧粗筛恒保留
                   )
                 case _ => ()
             }
+            if !ok then throw new IllegalStateException("Invalid archive JSON")
             out.toList
 
     end match
 
   end extractArchiveDocs
 
-  /** 归档段角色投影（含 origin 标记——前端据此区分「归档命中」与回放命中）。 */
-  private def archiveExtra(role: String): String =
+  /**
+   * 归档段角色投影（含 origin / replayable 标记——前端据此区分「归档命中」与回放
+   * 命中，并对归档命中直接展示原文而不走定位腿）。归档段按定义在回放窗口之外
+   * （`ts` 严格早于回放最早行），所以 `replayable` 恒 false；字段词汇与
+   * `RecallEngine` 的消息命中逐字一致（前端单一判据）。
+   *
+   * 该判定**保留**（作者裁定 2026-12-12）：它不是「搜索期预判」，而是归档段的
+   * 构造事实——归档快照按 `ts < 回放最早行` 抽取，天然没有原位。真正被移除的是
+   * `RecallEngine` 侧「逐命中读 `.ui.json` 反推可回放性」的探针（批0 已撤回）。
+   *
+   * `mid` / `full` 与生产路径同源（批1）：命中行自带身份与完整原文，归档行也不例外。
+   */
+  private def archiveExtra(role: String, mid: String, text: String): String =
     io.circe.Json
       .obj(
         "role" -> io.circe.Json.fromString(role),
-        "origin" -> io.circe.Json.fromString("archive")
+        "origin" -> io.circe.Json.fromString("archive"),
+        "replayable" -> io.circe.Json.fromBoolean(false),
+        "mid" -> io.circe.Json.fromString(mid)
       )
+      .deepMerge(SearchIndexService.fullTextFields(text))
       .noSpaces
 
   /**
@@ -314,9 +333,25 @@ final class ChatSearchAdapter(sessionsDir: os.Path) extends SearchIndexAdapter:
    *  agent，ai/agent/ask 三类 ⇒ ai）。
    */
   private def roleExtra(role: String, agent: String = ""): String =
+    roleExtraJson(role, agent).noSpaces
+
+  private def roleExtraJson(role: String, agent: String): io.circe.Json =
     val base = io.circe.Json.obj("role" -> io.circe.Json.fromString(role))
-    (if agent.nonEmpty then base.deepMerge(io.circe.Json.obj("agent" -> io.circe.Json.fromString(agent)))
-     else base).noSpaces
+    if agent.nonEmpty then base.deepMerge(io.circe.Json.obj("agent" -> io.circe.Json.fromString(agent)))
+    else base
+
+  /**
+   * message 片的 extra + **消息身份 `mid`**（聊天检索统一批1，2026-12-12）。
+   *
+   * `mid` 由 [[nebflow.shared.ChatMessageIdentity.midOf]] 从**回放面消息对象本身**
+   * 算出（与前端 `data-mid` 同配方、同取值字段），而不是从本片拼接后的可检索文本
+   * 算——后者掺了 📎 附件名与 thinking，会让两侧指纹必然不等。
+   */
+  private def roleExtraFor(role: String, agent: String, m: UiMessage): String =
+    val midJson = ChatMessageIdentity
+      .midOf(m)
+      .fold(io.circe.Json.obj())(id => io.circe.Json.obj("mid" -> io.circe.Json.fromString(id)))
+    roleExtraJson(role, agent).deepMerge(midJson).noSpaces
 
   private def attName(a: Json): Option[String] =
     a.hcursor.downField("name").as[String].toOption.filter(_.nonEmpty)

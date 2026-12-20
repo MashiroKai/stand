@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
 import scala.concurrent.duration.*
 
 class EventTaskStore(baseDir: os.Path = PathUtil.dataRoot / "event-tasks"):
-  private val logger = NebflowLogger.forName("nebflow.event-task.store")
+  private val logger = NebflowLogger.forName("stand.event-task.store")
   private val filePath: os.Path = baseDir / "event-tasks.json"
 
   def storeFilePath: os.Path = filePath
@@ -86,18 +86,28 @@ class EventTaskStore(baseDir: os.Path = PathUtil.dataRoot / "event-tasks"):
       task
     })
 
-  /** Upsert by (name, kind) when name is non-empty; preserves id & createdAt on replacement. */
-  def upsertByName(task: EventTask): IO[(EventTask, Option[EventTask])] =
+  /**
+   * Upsert by (name, kind) when name is non-empty; preserves id & createdAt on replacement.
+   * Bot isolation (#5168): replacement only considers entries owned by the same bot scope
+   * (derived with `bots` + the new task's owner), so one bot can never overwrite another
+   * bot's routine that happens to share a name.
+   */
+  def upsertByName(
+    task: EventTask,
+    bots: List[nebflow.core.BotRecord] = Nil
+  ): IO[(EventTask, Option[EventTask])] =
     withStoreLock(IO.blocking {
       val existing = loadUnlocked()
       val keyOpt = task.name.map(_.trim).filter(_.nonEmpty)
+      val taskOwner = nebflow.core.BotTaskIsolation.taskOwnerBotId(task, bots)
       keyOpt match
         case None =>
           saveUnlocked(existing.filterNot(_.id == task.id) :+ task)
           (task, None)
         case Some(k) =>
           existing.find(e =>
-            e.name.exists(_.trim == k) && e.kind == task.kind && e.status != EventTaskStatus.Completed
+            e.name.exists(_.trim == k) && e.kind == task.kind && e.status != EventTaskStatus.Completed &&
+              nebflow.core.BotTaskIsolation.taskOwnerBotId(e, bots) == taskOwner
           ) match
             case None =>
               saveUnlocked(existing.filterNot(_.id == task.id) :+ task)
@@ -138,18 +148,19 @@ class EventTaskStore(baseDir: os.Path = PathUtil.dataRoot / "event-tasks"):
     updateById(id) { t =>
       if t.status == EventTaskStatus.Completed then t
       else
-        val nextAt = t.nextTriggerAt.filter(_ > now).orElse {
-          t.triggerSpec match
-            case EventTriggerSpec.Heartbeat(intervalMs, _, _) => Some(now + math.max(1000L, intervalMs))
-            case EventTriggerSpec.Conditional(_, _, intervalMs, _, _, _, _, _) =>
-              Some(now + math.max(1000L, intervalMs))
-            case EventTriggerSpec.Scheduled(at, _, _, cronOpt) =>
-              cronOpt
-                .map(_.trim)
-                .filter(_.nonEmpty)
-                .flatMap(expr => CronExpression.parse(expr).toOption.flatMap(_.nextFireAfter(now)))
-                .orElse(Some(math.max(at, now)))
-        }
+        // triggerSpec 是下次触发时间的唯一真源：暂停期间编辑过的任务可能留下旧
+        // nextTriggerAt（修复：暂停态改 triggerAt 后恢复仍按旧时间），不得优先沿用。
+        val nextAt = t.triggerSpec match
+          case EventTriggerSpec.Heartbeat(intervalMs, nextBeatAt, _) =>
+            Some(if nextBeatAt > now then nextBeatAt else now + math.max(1000L, intervalMs))
+          case EventTriggerSpec.Conditional(_, _, intervalMs, nextCheckAt, _, _, _, _) =>
+            Some(if nextCheckAt > now then nextCheckAt else now + math.max(1000L, intervalMs))
+          case EventTriggerSpec.Scheduled(at, _, _, cronOpt) =>
+            cronOpt
+              .map(_.trim)
+              .filter(_.nonEmpty)
+              .flatMap(expr => CronExpression.parse(expr).toOption.flatMap(_.nextFireAfter(now)))
+              .orElse(Some(if at > now then at else math.max(at, now)))
         t.copy(
           status = EventTaskStatus.Running,
           nextTriggerAt = nextAt,

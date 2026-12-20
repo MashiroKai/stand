@@ -22,18 +22,6 @@ object AgentActor extends AgentCore with AgentSession:
 
   private[agent] val MaxEmptyResponseRetries = 5
 
-  private[agent] def stampSourceIdentity(
-    json: Json,
-    agentDef: AgentDef,
-    depth: Int,
-    isTempOrBot: Boolean = false
-  ): Json =
-    json.asObject match
-      case Some(obj) if !obj.contains("isRoot") =>
-        val isRoot = !isTempOrBot && RootAgentIdentity.isRootAgent(Some(agentDef), depth)
-        Json.fromJsonObject(obj.add("isRoot", isRoot.asJson))
-      case _ => json
-
   /** Overload-class reasons: provider saturated, backoff can heal it. */
   def isOverloadReason(r: FailoverReason): Boolean =
     r == FailoverReason.Overloaded || r == FailoverReason.RateLimit
@@ -219,7 +207,7 @@ object AgentActor extends AgentCore with AgentSession:
   /** Overload-class reasons: provider saturated, backoff can heal it. */
   private def isOverloadClass(r: FailoverReason): Boolean = AgentActor.isOverloadReason(r)
 
-  private[agent] val logger = NebflowLogger.forName("nebflow.agent")
+  private[agent] val logger = NebflowLogger.forName("stand.agent")
 
   /**
    * ② (2026-09-11, queue-direct-pass diagnosis §2 根因): a REAL human input must
@@ -285,7 +273,7 @@ object AgentActor extends AgentCore with AgentSession:
    * 前端却零气泡 ⇒ 作者只看到「我又被触发了」，看不到触发内容。白名单的存在本身
    * 就是「新增源默认不可见」的漏点，故改成总函数：新增外部源**默认可见**。
    *
-   * 唯一的 None 例外 = [[SelfEmittingSources]]（调度器自己落卡广播的两族）：
+   * 唯一的 None 例外 = [[SelfEmittingSources]]（调度器自己落卡广播的三族）：
    * 它们的事件也会走到本门，若此处再发一条会变成**双泡**（气泡流里同一件事两行）。
    *
    *   delegate / subtask        → A6/A9 sub-agent completion
@@ -314,13 +302,14 @@ object AgentActor extends AgentCore with AgentSession:
    * **自写行腿**（外部注入统一通道批 2026-11-05）：该 source 的注入气泡行由**事件
    * 生产方自己**落盘+广播（`ScheduledTaskActor#injectScheduleCard` /
    * `#injectTodoDigest`，两者走同一 `InjectionChannel.deliver` 但带调度卡载荷与
-   * 自己的呈现源名 `schedule` / `todo`）。
+   * 自己的呈现源名 `schedule` / `todo`；EventTask 的 `EventTaskService.injectAndBroadcast`
+   * 同款——先落 `source=schedule` 的注入行再路由 `ExternalEvent(source="event-task")`）。
    *
    * 判据 = 「本门的标签 ≠ 该腿实际落盘行的 source」⇒ 本门再发一条就是双泡。
    * 加新条目等于新增一条双泡风险面，因此本集合是**封闭**的（新增自写腿须在此表态）。
    */
   private[agent] val SelfEmittingSources: Set[String] =
-    Set("scheduled-task", "todo-surface")
+    Set("scheduled-task", "todo-surface", "event-task")
 
   /**
    * **呈现级去重源集**（外部注入统一通道批 2026-11-05）：这一族 source 的注入气泡
@@ -480,7 +469,7 @@ object AgentActor extends AgentCore with AgentSession:
           )
         )
         .handleErrorWith(e =>
-          NebflowLogger.forName("nebflow.agent").warn(s"heldReceipts badge frame failed: ${e.getMessage}")
+          NebflowLogger.forName("stand.agent").warn(s"heldReceipts badge frame failed: ${e.getMessage}")
         )
     }
 
@@ -636,7 +625,7 @@ object AgentActor extends AgentCore with AgentSession:
             .consume(sid, consumed)
             .handleErrorWith(e =>
               NebflowLogger
-                .forName("nebflow.agent")
+                .forName("stand.agent")
                 .warn(s"bg-ledger consume failed for $sid: ${e.getMessage}")
             )
             .as(LedgerFlushPlan(messages, consumed, toInject))
@@ -1131,25 +1120,12 @@ object AgentActor extends AgentCore with AgentSession:
     rootSessionId: String = "",
     /** D11 交互豁免：freezeExempt 会话不参与冻结。 */
     freezeExempt: Boolean = false,
-    /** #406: one-shot FlowExecute node — leaf tools stripped (see SessionContext.isFlowNode). */
-    isFlowNode: Boolean = false,
-    /** 轨道二 #5: 节点 userFacing 白名单声明（详见 SessionContext.userFacingNode）。 */
-    userFacingNode: Boolean = false,
     /**
-     * Project 任务板身份（TaskBoard 批 2，详见 SessionContext.flowNodeId/isDispatcher/
-     * projectName）：NodeEngine 置 flowNodeId+projectName，ProjectActor 置
-     * isDispatcher+projectName；经 AgentCore 透传 ToolContext。默认空=非项目会话。
+     * Project 任务板身份（isDispatcher = 分发器会话标记，ProjectActor 置位；
+     * 经 AgentCore 透传 ToolContext）。默认空=非项目会话。
      */
-    flowNodeId: Option[String] = None,
     isDispatcher: Boolean = false,
     ruleKind: nebflow.actor.AgentKind = nebflow.actor.AgentKind.Delegate,
-    /**
-     * 节点角色（nrloop 一期 2026-09-12；设计 §3.2 + B1 透传链）：NodeDef.role 随
-     * spawn 注入（NodeEngine 节点/loop 会话），经 AgentCore 透传
-     * ToolContext.flowNodeRole——终态协议角色分支（ProtocolFootnote）
-     * 的来源。默认 None = 非项目会话/旧路径（判据回落 NodeRoles.Task）。
-     */
-    flowNodeRole: Option[String] = None,
     projectName: Option[String] = None,
     /**
      * **Task attribution fingerprint** (taskunify batch 2026-09-24, ruling e①): the task
@@ -1161,16 +1137,6 @@ object AgentActor extends AgentCore with AgentSession:
      * root / team / dual-track flow / direct REST calls).
      */
     taskId: Option[String] = None,
-    /**
-     * D6 批 F1（G9 路径 a）：节点人类可读名随 spawn 注入——AskUser payload
-     * nodeName 字段来源。详见 SessionContext.flowNodeName。
-     */
-    flowNodeName: Option[String] = None,
-    /**
-     * 链级抽象 P2（20260910 spec §9.2 项 2）：节点所属链 id spawn 时刻快照
-     * （NodeEngine 注入，None = 无链/非项目会话）。详见 SessionContext.flowChainId。
-     */
-    flowChainId: Option[String] = None,
     /**
      * 阶段 2a 沙箱（§A.6）：project 节点/分发器 spawn 置 true——AgentCore 据此
      * 从 projectRoot 派生 ToolContext.sandbox。默认 false=旧行为（双轨豁免面）。
@@ -1248,50 +1214,21 @@ object AgentActor extends AgentCore with AgentSession:
         case Some(sid) if sid.nonEmpty =>
           resources.sessionStore
             .getSessionMeta(sid)
-            .map(
-              _.flatMap(_.sessionKind).exists(k => k.trim.equalsIgnoreCase("temp") || k.trim.equalsIgnoreCase("bot"))
-            )
-        case _ => IO.pure(false)
-      ).flatMap { isTempOrBotSession =>
+            .map(meta => meta.flatMap(_.sessionKind).map(_.trim.toLowerCase))
+        case _ => IO.pure(None)
+      ).flatMap { sessionKind =>
+        val isTempOrBotSession = sessionKind.exists(k => k == "temp" || k == "bot")
         (if sessionId.exists(resources.protectedExecutions.contains) then IO.unit
          else ctx.self ! AgentCommand.RecoverPersistedQueues) *>
           // 乒乓压缩重启恢复自投（主会话无感上下文压缩一期，2026-10-09 spec §E-7/8）：
           // phase=compacting → 作废重触发；phase=s-ready → S 续用换入（幂等闸防重换）。
-          // 仅根会话非 no-op（recoverAtIdle 内含 RootAgentIdentity 谓词闸，此处
+          // 仅根会话非 no-op（recoverAtIdle 内含 MainBotIdentity 谓词闸，此处
           // 同谓词预筛避免无谓 IO）；邮箱序保证先于任何外部投递处理。
-          (if !isTempOrBotSession && RootAgentIdentity.isRootAgent(Some(agentDef), depth) then
+          (if !isTempOrBotSession && MainBotIdentity.isMainBot(Some(agentDef), depth) then
              ctx.self ! AgentCommand.PingpongRecover
            else IO.unit) *>
           (if continueOnSpawn && sessionId.exists(resources.protectedExecutions.contains) then
              ctx.self ! AgentCommand.ContinueProtectedRun
-           else IO.unit) *>
-          // child-report 残槽收口（checkpoint-restart 批 2026-11-21）：**同一 sessionId
-          // 换 actor 实例续跑**时（flow 层 retryable 失败 → FlowDagExecutor 恢复消息后
-          // 派生新 actor；BackoffSupervisor respawn 同形），上一个实例被取消的 turn 若已
-          // 消费过 open 槽就再没人会写报告 ⇒ 槽永久 open ⇒ 本实例首个 turn 的
-          // `ChildReportJournal.beginRequest` 的 require（"open request must be
-          // recovered before allocation"）把它直接打回 idle（实测日志：spawn 后
-          // turn=1 立刻 `Actor error: requirement failed: open request must be
-          // recovered before allocation`，FlowNodeSupervisionSpec P2-1/P1-backoff 120s 超时）。
-          // 判据 = `initialMessages` 非空（恢复续跑；全新派发无残槽）；收口实现单点 =
-          // [[ChildReportJournal.closeAllOpenAsNoReport]]（与 RestartAgent 腿同一幂等口径）。
-          (if initialMessages.nonEmpty then
-             sessionId match
-               case Some(sid) if sid.nonEmpty =>
-                 IO.blocking {
-                   val journal = ChildReportJournal.open(
-                     (nebflow.shared.PathUtil.dataRoot / "child-report-journal").toNIO,
-                     sid
-                   )
-                   val closed = journal.closeAllOpenAsNoReport()
-                   if closed.nonEmpty then
-                     logger.info(
-                       s"child-report: closed ${closed.size} orphan open slot(s) on respawn for $sid: ${closed.mkString(",")}"
-                     )
-                 }.handleErrorWith(e =>
-                   logger.warn(s"child-report orphan open-slot close on respawn failed for $sid: ${e.getMessage}")
-                 )
-               case _ => IO.unit
            else IO.unit) *>
           IO.pure(
             idle(
@@ -1309,7 +1246,7 @@ object AgentActor extends AgentCore with AgentSession:
                   latestUsage = None,
                   pendingAskUser = None,
                   pendingPermission = None,
-                  wsSend = json => wsSend(stampSourceIdentity(json, agentDef, depth, isTempOrBotSession)),
+                  wsSend = json => wsSend(json),
                   readTracker = readTracker,
                   fileHistory = fileHistory,
                   contextWindow = contextWindow,
@@ -1322,16 +1259,10 @@ object AgentActor extends AgentCore with AgentSession:
                   expectsMail = expectsMail,
                   rootSessionId = effectiveRootSessionId,
                   freezeExempt = freezeExempt,
-                  isFlowNode = isFlowNode,
-                  userFacingNode = userFacingNode,
-                  flowNodeId = flowNodeId,
                   isDispatcher = isDispatcher,
                   ruleKind = ruleKind,
-                  flowNodeRole = flowNodeRole,
                   projectName = projectName,
                   taskId = taskId,
-                  flowNodeName = flowNodeName,
-                  flowChainId = flowChainId,
                   sandboxEnabled = sandboxEnabled,
                   sandboxRoot = sandboxRoot,
                   sessionCwd = sessionCwd,
@@ -1374,12 +1305,12 @@ object AgentActor extends AgentCore with AgentSession:
     // 「不落盘 + 会话终态失效 ⇒ 零跨会话残留」。**放在 depth 判据之外**：子代理会话
     // （depth>0）的放行记忆同样必须随其终态释放（否则 map 只增不减）。
     // 只清本会话键（`SessionApprovals.clear(sessionId)` 幂等）。
-    // cu-write-gate 批（2026-12-02）：写类熔断计数同点清空（零跨会话残留，幂等）。
+    // cu-align-1（2026-12-14）：CU 单实例租约同点强释（作者侧急停 = 取消会话；
+    // 前身熔断 clear 同挂点，零跨会话残留，幂等）。
     val clearMcpSessionApprovals =
       IO.delay {
         nebflow.core.SessionApprovals.clear(state.sessionId.getOrElse(""))
-        nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.clear(state.sessionId.getOrElse(""))
-        nebflow.core.desktop.DesktopWriteGate.AllowAll.disableSession(state.sessionId.getOrElse(""))
+        nebflow.core.desktop.DesktopWriteLease.release(state.sessionId.getOrElse(""))
         state.sessionId.foreach(nebflow.core.plugin.SessionPluginGrants.closeSession)
       }.handleErrorWith(_ => IO.unit)
     if state.depth == 0 then
@@ -1400,10 +1331,13 @@ object AgentActor extends AgentCore with AgentSession:
    * 需手动 pkill。killSessionProcesses 直接杀注册的进程树，断掉这条链。
    * 不碰：其他 session 的进程、JVM 自身（ProcessTree 只操作注册的 ProcessHandle）。
    */
-  private[agent] def killSessionShellProcesses(state: AgentState): IO[Unit] =
+  private[agent] def killSessionShellProcesses(
+    state: AgentState,
+    permit: nebflow.shared.killgate.KillPermit.Permit
+  ): IO[Unit] =
     // 抽公共收殓函数（孤儿后台任务收割 D1）：杀进程树 + 注销 BgTaskRegistry +
     // WS cancelled 帧三件事合一，与 NodeEngine 终态出口共用（去重）。
-    BgTaskRegistry.reclaimSession(state.sessionId, state.wsSend, state.rootSessionId)
+    BgTaskRegistry.reclaimSession(state.sessionId, state.wsSend, state.rootSessionId, permit)
 
   /**
    * 归属命名批（2026-11-05 作者令「问题卡片要显示 delegate / node 的名字」）：
@@ -2148,9 +2082,10 @@ object AgentActor extends AgentCore with AgentSession:
     replyTo: Option[ActorRef[AgentEvent]],
     resumeAt: Option[Long],
     reason: FreezeReason = FreezeReason.Schedule,
-    detail: Option[String] = None
+    detail: Option[String] = None,
+    permit: nebflow.shared.killgate.KillPermit.Permit
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
-    AgentFrozen.enterFrozen(agentDef, resources, depth, parentRef, state, replyTo, resumeAt, reason, detail)
+    AgentFrozen.enterFrozen(agentDef, resources, depth, parentRef, state, replyTo, resumeAt, reason, detail, permit)
 
   private[agent] def frozen(
     agentDef: AgentDef,
@@ -2372,7 +2307,11 @@ object AgentActor extends AgentCore with AgentSession:
         .withLatestUsage(None)
         .withPendingCompaction(None)
         .withCompactionFailures(0)
+        .withOverflowCompactionRounds(0)
         .withLastCompactionFailureAt(0L)
+        .withHardGuardExhaustedEstimate(None)
+        .withIneffectiveCompaction(None)
+        .withLastCompactReportedInputTokens(None)
         .withRecentMessageIds(Nil)
         .invalidateSystemStableCache
         .withPingpongCleared

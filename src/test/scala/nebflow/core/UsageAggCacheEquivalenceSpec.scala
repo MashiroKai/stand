@@ -154,7 +154,17 @@ class UsageAggCacheEquivalenceSpec extends FunSuite:
     val ps = records.map(_.provider).distinct.take(2)
     val ms = records.map(_.model).distinct.take(2)
     val as = records.map(_.agent).distinct.take(2)
-    val dims = List(None, Some("provider"), Some("model"), Some("agent"), Some("hour"), Some("day"), Some("bogus"))
+    val dims =
+      List(
+        None,
+        Some("provider"),
+        Some("model"),
+        Some("provider_model"),
+        Some("agent"),
+        Some("hour"),
+        Some("day"),
+        Some("bogus")
+      )
     val cross = for
       w <- windows(base, maxTs)
       wf <- withFilters(w, ps, ms, as)
@@ -181,6 +191,7 @@ class UsageAggCacheEquivalenceSpec extends FunSuite:
       Query("dim=provider/unbounded", Some("provider"), None, None),
       Query("dim=agent/unbounded", Some("agent"), None, None),
       Query("dim=model/unbounded", Some("model"), None, None),
+      Query("dim=provider_model/unbounded", Some("provider_model"), None, None),
       Query("dim=day/last-1d", Some("day"), Some(maxTs - MS_D), Some(maxTs + MS_H)),
       Query("dim=none/half-day", None, Some(maxTs - MS_D / 2), Some(maxTs)),
       Query("dim=hour/last-6h", Some("hour"), Some(maxTs - 6 * MS_H), Some(maxTs + MS_H)),
@@ -374,6 +385,36 @@ class UsageAggCacheEquivalenceSpec extends FunSuite:
     )
     runCorpus("late-duplicate", rs, 3, matrix(rs), bulk = false)
     assertNoFailures()
+  }
+
+  test("equivalence: provider_model separates same-named models across providers") {
+    val b = local(2026, 12, 31, 20, 0)
+    val rs = List(
+      rec(b, p = "zhipu", m = "glm-5.4", in = 1000, cr = 100),
+      rec(b + 60_000, p = "Zai", m = "glm-5.4", in = 2000, cr = 200),
+      rec(b + 2 * MS_H, p = "zhipu", m = "glm-5.3-flash", in = 3000, cr = 300)
+    )
+    val before = results.size
+    runCorpus("provider-model-same-name", rs, 3, matrix(rs), bulk = false)
+    assert(results.drop(before).forall(_.ok), "provider_model segment split produced differences")
+    assertNoFailures()
+
+    val dir = os.temp.dir()
+    val store = new UsageRecordStore(dir)
+    rs.foreach(r => store.record(r).unsafeRunSync())
+    val inc = store.aggregate(Some("provider_model"), None, None).unsafeRunSync()
+    val full = store.aggregateFull(Some("provider_model"), None, None).unsafeRunSync()
+    assertEquals(inc, full)
+    assertEquals(
+      inc.buckets.map(b => b.key -> b.inputTokens).toMap,
+      Map("zhipu/glm-5.4" -> 1000L, "Zai/glm-5.4" -> 2000L, "zhipu/glm-5.3-flash" -> 3000L)
+    )
+    val totals = store.aggregate(None, None, None).unsafeRunSync()
+    assertEquals(inc.totalInput, totals.totalInput)
+    assertEquals(inc.totalOutput, totals.totalOutput)
+    assertEquals(inc.totalCacheRead, totals.totalCacheRead)
+    assertEquals(inc.totalCacheWrite, totals.totalCacheWrite)
+    assertEquals(inc.count, totals.count)
   }
 
   test("equivalence: 8-segment append with hour edges") {

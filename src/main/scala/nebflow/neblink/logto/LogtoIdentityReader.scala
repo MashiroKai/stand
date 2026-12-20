@@ -32,7 +32,7 @@ import scala.concurrent.duration.*
  */
 object LogtoIdentityReader:
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.logto-identity")
+  private val logger = NebflowLogger.forName("stand.neblink.logto-identity")
 
   /** 绑定读数：Bound(account) = 已绑定（account 可能为空串，前端用「已绑定」占位）；Unbound = 确认未绑定。 */
   enum GoogleReading:

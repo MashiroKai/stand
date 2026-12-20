@@ -20,6 +20,9 @@ import nebflow.shared.*
 import sttp.capabilities.fs2.Fs2Streams
 import sttp.client4.*
 
+import java.util.concurrent.ConcurrentHashMap
+import java.util.regex.Pattern
+
 import scala.concurrent.duration.*
 
 class AnthropicAdapter(
@@ -48,9 +51,15 @@ class AnthropicAdapter(
    * 事故背景见 [[HttpHeaders]] 文件头（cmdcode 的 403/1010 = 无 UA 被 Cloudflare 挡）。
    */
   providerHeaders: Option[Map[String, String]] = None,
-  effortAllowlist: Option[Map[String, Map[String, List[ThinkingEffort]]]] = None
+  effortAllowlist: Option[Map[String, Map[String, List[ThinkingEffort]]]] = None,
+  /**
+   * provider 级思考能力覆盖（thinking-mode-gap 阶段 2 批；键 = 模型 id，
+   * `ProviderConfig.thinkingCaps` 透传）。缺省 None = 只用内置实测表。
+   */
+  thinkingCaps: Option[Map[String, EndpointThinkingCap]] = None
 ) extends ProviderAdapter[IO]:
   private val base = baseUrl.replaceAll("/+$", "")
+  private val logger = NebflowLogger.forName("stand.llm.anthropic")
 
   /** Full endpoint URL: use base as-is if it already points to /v1/messages, otherwise append. */
   private val endpoint =
@@ -86,24 +95,41 @@ class AnthropicAdapter(
             )
           )
         case Right(blocks) =>
-          val content = blocks.map {
+          val content = blocks.flatMap {
             case ContentBlock.Text(text) =>
-              Json.obj("type" -> "text".asJson, "text" -> text.asJson)
+              List(Json.obj("type" -> "text".asJson, "text" -> text.asJson))
             case ContentBlock.Image(data, mediaType) =>
-              Json.obj(
-                "type" -> "image".asJson,
-                "source" -> Json.obj(
-                  "type" -> "base64".asJson,
-                  "media_type" -> mediaType.asJson,
-                  "data" -> data.asJson
-                )
-              )
+              // Wire-side image self-heal (author ruling 2026-12-16 00:40).
+              nebflow.core.tools.ImageInject.validateWireImage(data, mediaType) match
+                case Right(mime) =>
+                  List(
+                    Json.obj(
+                      "type" -> "image".asJson,
+                      "source" -> Json.obj(
+                        "type" -> "base64".asJson,
+                        "media_type" -> mime.asJson,
+                        "data" -> data.asJson
+                      )
+                    )
+                  )
+                case Left(reason) =>
+                  logger.warnSync(
+                    s"anthropic wire: image degraded to text placeholder (provider=$providerId): $reason"
+                  )
+                  List(
+                    Json.obj(
+                      "type" -> "text".asJson,
+                      "text" -> nebflow.core.tools.ImageInject.omittedImageText(reason).asJson
+                    )
+                  )
             case ContentBlock.ToolUse(id, name, input, _) =>
-              Json.obj(
-                "type" -> "tool_use".asJson,
-                "id" -> id.asJson,
-                "name" -> name.asJson,
-                "input" -> Json.fromJsonObject(input)
+              List(
+                Json.obj(
+                  "type" -> "tool_use".asJson,
+                  "id" -> id.asJson,
+                  "name" -> name.asJson,
+                  "input" -> Json.fromJsonObject(input)
+                )
               )
             case ContentBlock.ToolResult(toolUseId, content, isError) =>
               val base = Json.obj(
@@ -111,17 +137,19 @@ class AnthropicAdapter(
                 "tool_use_id" -> toolUseId.asJson,
                 "content" -> content.asJson
               )
-              if isError.contains(true) then base.deepMerge(Json.obj("is_error" -> true.asJson)) else base
+              List(if isError.contains(true) then base.deepMerge(Json.obj("is_error" -> true.asJson)) else base)
             case ContentBlock.Thinking(thinking, signature) =>
               // Anthropic requires signature when thinking mode is enabled.
               // Providers that don't send signature (e.g. DeepSeek) will have None here.
               // Including a thinking block without signature causes API rejection.
               signature.filter(_.nonEmpty) match
                 case Some(sig) =>
-                  Json.obj(
-                    "type" -> "thinking".asJson,
-                    "thinking" -> thinking.asJson,
-                    "signature" -> sig.asJson
+                  List(
+                    Json.obj(
+                      "type" -> "thinking".asJson,
+                      "thinking" -> thinking.asJson,
+                      "signature" -> sig.asJson
+                    )
                   )
                 case None =>
                   // Unsigned thinking: replay it only for providers that demand
@@ -129,11 +157,13 @@ class AnthropicAdapter(
                   // recurring deepseek DOWN cycles on 2026-08-15 — its thinking
                   // mode rejects history that omits thinking blocks.
                   if requireThinkingPassback then
-                    Json.obj(
-                      "type" -> "thinking".asJson,
-                      "thinking" -> thinking.asJson
+                    List(
+                      Json.obj(
+                        "type" -> "thinking".asJson,
+                        "thinking" -> thinking.asJson
+                      )
                     )
-                  else Json.Null
+                  else List(Json.Null)
           }
           val filtered = content.filterNot(_ == Json.Null)
           // 无可编码内容的消息整条丢弃（旧形态发 " " 字符串，同样是空白内容 400）。
@@ -405,7 +435,7 @@ class AnthropicAdapter(
         // 事故复盘时正是因为这行静默，才无法确认剥离腿有没有走过。改 warnSync
         // 同步落盘，并带上形状指纹（哪条历史消息缺思考块）。
         nebflow.shared.NebflowLogger
-          .forName("nebflow.llm.anthropic")
+          .forName("stand.llm.anthropic")
           .warnSync(
             s"thinking mode dropped for this request: ${WireShape.routeLine(providerId, params.model)} " +
               "requires thinking passback but session history contains assistant messages without " +
@@ -433,11 +463,12 @@ class AnthropicAdapter(
   // |-------------------|---------------------------------------------------|------------------------|
   // | Budget            | thinking:{type:enabled, budget_tokens:N}          | 省略键（修掉 null）     |
   // | EffortAnthropic   | thinking:{type:enabled}（不发 budget_tokens）      | thinking:{type:disabled}|
-  // | Toggle（强制开）  | thinking:{type:enabled}(+clear_thinking 配置时)    | 兜底 enabled（禁 off）  |
+  // | Toggle（强制开）  | thinking:{type:enabled}(+clear_thinking 配置时)    | 省略键（口径 A：不发关态）|
   // | EffortTopLevel    | 省略 thinking 键（K3 官方明示移除）                 | 省略                   |
   //
-  // effort 档位（output_config.effort / reasoning_effort）是第二段点亮腿——
-  // [[ThinkingEffortGate]] 逐族核定门控。
+  // effort 档位（output_config.effort / reasoning_effort）按内置端点能力表
+  // （[[ThinkingCaps]]，2026-12-14）发：glm 族 anthropic 面 = output_config.effort
+  // 与 thinking enabled 并发（顶层 reasoning_effort 被端点忽略）。
 
   /** 本请求的能力类：显式配置永远赢，缺省模型族启发（设计 §4.2 铁律）。 */
   private[providers] def kindOf(params: SendMessageParams): ThinkingKind =
@@ -470,11 +501,23 @@ class AnthropicAdapter(
    * ⇒ 剥离腿必须发**该族可表达的关态**，不能靠省略键赌对方默认值。
    * [[stripWire]] 就是这条判据：能表达关态的族发关态，不能的族才省略。
    */
-  private[providers] def wireThinkingFragment(params: SendMessageParams): Json =
+  private[providers] def wireThinkingFragment(
+    params: SendMessageParams,
+    maxTokensCapOverride: Option[Int] = None
+  ): Json =
     effectiveThinking(params) match
       case None => stripWire(kindOf(params))
       case Some(_) if !wireThinkingOn(params) => offWire(kindOf(params))
-      case Some(t) => onWire(params, kindOf(params), t)
+      case Some(t) =>
+        val kind = kindOf(params)
+        // #5431 提交 D：Budget 类端点的 budget_tokens 与 max_tokens 同源——
+        // 上限不够时降下来的思考预算必须真的上 wire（不能只改 max_tokens 一侧）。
+        val effective =
+          if kind == ThinkingKind.Budget then
+            val (effectiveBudget, _) = outputBudgetFor(params, maxTokensCapOverride)
+            if effectiveBudget > 0 then t.deepMerge(Json.obj("budget_tokens" -> effectiveBudget.asJson)) else t
+          else t
+        onWire(params, kind, effective)
 
   /**
    * 剥离腿（passback 不可转换时的降级形态）：尽量**显式表达"不进思考模式"**。
@@ -497,33 +540,51 @@ class AnthropicAdapter(
   private def offWire(kind: ThinkingKind): Json = kind match
     case ThinkingKind.Budget | ThinkingKind.Adaptive => Json.obj() // off → 省略键
     case ThinkingKind.EffortAnthropic => Json.obj("thinking" -> Json.obj("type" -> "disabled".asJson))
-    case ThinkingKind.Toggle =>
-      Json.obj("thinking" -> Json.obj("type" -> "enabled".asJson)) // 强制思考：off 兜底 enabled
+    // 口径 A（thinking-mode-gap 阶段 2 批，作者拍板 2026-12-14）：不可关模型**不发
+    // 关态**——旧「兜底 enabled」与端点默认档逐字节同义却伪装成关态回应；实测
+    // （zhipu）disabled 仍思考仅变短、（UTSC openai 面）disabled/none 直接 400 ⇒
+    // 一律省略键，让端点落默认档，UI 同步禁用「关」并说明原因。
+    case ThinkingKind.Toggle => Json.obj()
     case ThinkingKind.EffortTopLevel => Json.obj() // K3 恒推理，无「关」可表达
 
+  /** 旧 kind→旋钮缺省（无实测条目时的回落形态；与能力表 knob 字段同语义）。 */
+  private def defaultKnob(kind: ThinkingKind): String = kind match
+    case ThinkingKind.EffortAnthropic | ThinkingKind.Adaptive => "output_config.effort"
+    case ThinkingKind.EffortTopLevel | ThinkingKind.Toggle => "reasoning_effort"
+    case ThinkingKind.Budget => ""
+
+  /** `output_config.effort`（点分嵌套）/ `reasoning_effort`（顶层）统一装配。 */
+  private def knobJson(knob: String, value: String): Json =
+    knob.split('.').foldRight(value.asJson: Json)((part, acc) => Json.obj(part -> acc))
+
+  /**
+   * 档位 wire 片段（thinking-mode-gap 阶段 2 批，2026-12-14 重写）：旋钮与档位值
+   * 以内置端点能力表（[[ThinkingCaps]]，136 次端点实测）为准——glm 族 anthropic 面
+   * 实发 `output_config.effort`（与 `thinking:{type:enabled}` 并发；顶层
+   * `reasoning_effort` 被端点忽略，旧形态作废）；端点 400 的档位按表自动映射并
+   * WARN（非静默）。无表条目 ⇒ 回落旧 effortAllowlist（空 = 不发，零行为变化）。
+   */
   private def effortFragment(params: SendMessageParams, kind: ThinkingKind): Option[Json] =
     val effort = params.thinkingResolved.flatMap(_.effort)
-    val allowed =
-      effort.filter(e => effortAllowlist.flatMap(_.get(endpoint)).flatMap(_.get(params.model)).exists(_.contains(e)))
-    val fragment = allowed.flatMap { e =>
-      kind match
-        case ThinkingKind.EffortAnthropic | ThinkingKind.Adaptive =>
-          Some(Json.obj("output_config" -> Json.obj("effort" -> e.wireName.asJson)))
-        case ThinkingKind.EffortTopLevel | ThinkingKind.Toggle =>
-          Some(Json.obj("reasoning_effort" -> e.wireName.asJson))
-        case ThinkingKind.Budget => None
+    val cap = ThinkingCaps.find(endpoint, params.model, thinkingCaps)
+    val resolvedSend: Option[(TierSend, String)] = cap match
+      case Some(c) if !c.unverified =>
+        effort.flatMap(e => c.tierSend(e).map(t => (t, c.knob.getOrElse(defaultKnob(kind)))))
+      case _ =>
+        effort
+          .filter(e => effortAllowlist.flatMap(_.get(endpoint)).flatMap(_.get(params.model)).exists(_.contains(e)))
+          .map(e => (TierSend(e), defaultKnob(kind)))
+    resolvedSend.collect {
+      case (send, knob) if knob.nonEmpty && kind != ThinkingKind.Budget =>
+        if send.mapped then
+          nebflow.shared.NebflowLogger
+            .forName("stand.llm.anthropic")
+            .warnSync(
+              s"thinking effort mapped: model=${params.model} requested=${effort.map(_.wireName).getOrElse("-")} " +
+                s"sent=${send.wire.wireName} endpoint=$endpoint (endpoint 400s the requested tier)"
+            )
+        knobJson(knob, send.wire.wireName)
     }
-    for
-      requested <- effort
-      sent <- fragment.flatMap(_.hcursor.get[String]("reasoning_effort").toOption)
-      if sent != requested.wireName
-    do
-      nebflow.shared.NebflowLogger
-        .forName("nebflow.llm.anthropic")
-        .warnSync(
-          s"thinking effort mapped: model=${params.model} requested=${requested.wireName} sent=$sent endpoint=$endpoint"
-        )
-    fragment
 
   end effortFragment
 
@@ -566,7 +627,8 @@ class AnthropicAdapter(
 
   /**
    * `max_tokens` for this face (maxcfg batch 2026-09-16; clamp batch
-   * 2026-10-21, author ruling 「总输出上限改为128000」).
+   * 2026-10-21, author ruling 「总输出上限改为128000」; #5431 提交 D
+   * 2026-12-19, 作者追问「max_tokens 现在是不是太少了」).
    *
    * The Anthropic API REQUIRES `max_tokens`, and additionally requires
    * `budget_tokens < max_tokens`. The output cap is not user configurable
@@ -578,20 +640,32 @@ class AnthropicAdapter(
    *     faces pin `Defaults.ProbeMaxTokens` (16384, the pre-raise proven
    *     value) and must stay byte-identical to pre-batch requests, so the
    *     override deliberately bypasses every clamp below.
-   *  2. **Raise leg (unchanged in form)** — base = `Defaults.MaxTokens`
-   *     (128000), raised to `budget + Defaults.MaxTokens` when thinking is
-   *     on, keeping the API invariant `budget_tokens < max_tokens` with a
-   *     FULL output allowance above the budget.
-   *  3. **Clamp legs (new)** — the constant is never sent blindly to an
-   *     endpoint that would 400 it:
+   *  2. **Raise leg** — base = `Defaults.MaxTokens` (128000), raised to
+   *     `budget + Defaults.MaxTokens` when thinking is on, keeping a full
+   *     output allowance above the budget on unclamped faces.
+   *  3. **Clamp legs** — the constant is never sent blindly to an endpoint
+   *     that would 400 it:
    *       - family cap: models with a documented smaller real output cap
-   *         (glm family → 32768) are bounded below the constant;
+   *         (glm-4.x family → 32768) are bounded below the constant;
    *       - window cap: `contextWindow − (estimated input + 8192 headroom)`,
    *         floored at 16384 — the output allowance must leave room for the
    *         input that shares the same window.
-   *     After both, the thinking invariant is re-asserted as a hard floor
-   *     (`budget + 1`): a clamp that would make `max_tokens ≤ budget_tokens`
-   *     turns a truncation risk into a guaranteed 400, so the invariant wins.
+   *
+   * **#5431 提交 D — structural output reserve (replaces the `budget + 1`
+   * floor)**: the wire `max_tokens` MUST be at least `budget_tokens +
+   * Defaults.OutputReserveTokens` (8192). A clamp that leaves only 1 token
+   * above the thinking budget is not "legal", it is an empty-burn machine
+   * (glm + high/max: max_tokens=32769, thinking eats 32768, visible output
+   * has 1 token — production log outputTokens=32769 stopReason=max_tokens).
+   * When the available cap cannot hold the requested budget plus the reserve,
+   * the THINKING BUDGET is lowered:
+   *
+   *     effectiveBudget = min(requestedBudget, availableCap − OutputReserveTokens)
+   *
+   * so `max_tokens − budget_tokens ≥ OutputReserveTokens` holds by
+   * construction for every effort tier × family cap × window combination.
+   * Budget-kind endpoints send this same effective budget on the wire
+   * ([[wireThinkingFragment]]), never the unclamped request budget.
    *
    * The clamp is best-effort by design: family caps are conservative floors
    * (under-clamping only shortens output, never 400s), and the window leg is
@@ -599,21 +673,42 @@ class AnthropicAdapter(
    * effect on the next restart window.
    */
   private[providers] def maxTokensFor(params: SendMessageParams): Int =
+    maxTokensFor(params, None)
+
+  private[providers] def maxTokensFor(params: SendMessageParams, maxTokensCapOverride: Option[Int]): Int =
     params.maxTokensOverride match
       case Some(fixed) => fixed
-      case None =>
-        val budget =
-          if kindOf(params) == ThinkingKind.Adaptive then 0
-          else params.thinking.flatMap(_.hcursor.get[Int]("budget_tokens").toOption).getOrElse(0)
-        val base = math.max(Defaults.MaxTokens, budget + Defaults.MaxTokens)
-        val clamped = familyOutputCap(params.model) match
-          case Some(family) => math.min(base, family)
-          case None => base
-        val windowClamped = params.contextWindow match
-          case Some(cw) => math.min(clamped, windowOutputCap(cw, params))
-          case None => clamped
-        // Hard API invariant: budget_tokens < max_tokens (see doc, leg 3).
-        if budget > 0 then math.max(windowClamped, budget + 1) else windowClamped
+      case None => outputBudgetFor(params, maxTokensCapOverride)._2
+
+  /**
+   * #5431 提交 D：`(effectiveThinkingBudget, maxTokens)` 的**单点算式**——
+   * max_tokens 与思考预算必须同源同刻求解，不能一个钳一个不钳。调用方：
+   * `maxTokensFor`（wire max_tokens）与 `wireThinkingFragment`（Budget 类
+   * 端点的 budget_tokens）；`maxTokensCapOverride` 用于 400 自愈重试（提交 E）。
+   */
+  private[providers] def outputBudgetFor(
+    params: SendMessageParams,
+    maxTokensCapOverride: Option[Int] = None
+  ): (Int, Int) =
+    val requestedBudget =
+      if kindOf(params) == ThinkingKind.Adaptive then 0
+      else params.thinking.flatMap(_.hcursor.get[Int]("budget_tokens").toOption).getOrElse(0)
+    val base = math.max(Defaults.MaxTokens, requestedBudget + Defaults.MaxTokens)
+    val familyCapped = familyOutputCap(params.model) match
+      case Some(family) => math.min(base, family)
+      case None => base
+    val windowCapped = params.contextWindow match
+      case Some(cw) => math.min(familyCapped, windowOutputCap(cw, params))
+      case None => familyCapped
+    val available = maxTokensCapOverride match
+      case Some(cap) => math.min(windowCapped, cap)
+      case None => windowCapped
+    // Structural guarantee (#5431 D): max_tokens − budget_tokens ≥ reserve.
+    // 上限不够时降的是思考预算，不再靠 budget + 1 地板凑数。
+    val effectiveBudget =
+      if requestedBudget <= 0 then 0
+      else math.max(0, math.min(requestedBudget, available - Defaults.OutputReserveTokens))
+    (effectiveBudget, available)
 
   /**
    * Known per-family output caps — CONSERVATIVE floors, not vendor truth:
@@ -624,16 +719,25 @@ class AnthropicAdapter(
    * entry only with verified vendor documentation; a missing entry degrades
    * to the window leg + smoke tests, a wrong entry silently caps outputs.
    */
+  // #5431 提交 E（2026-12-19）：glm-5.x 的家族上限按型号放开到 128000——依据等级：
+  // 多家接入商文档一致写 GLM-5.4 单次最大输出 128K、思考与正文共用该额度（官方
+  // 原文未直接打开；故仍保留 400 自愈兜底）。glm-4.x（含 flash 档）与 4.5/4.6
+  // 保持现状 32768，不顺手改。
   private val FamilyOutputCaps: List[(String, Int)] = List(
-    // glm family: zhipu documents output caps well below 128000 across SKUs
-    // (GLM-4.x flash tiers ≤ 8K, 4.5/4.6 ≥ 96K — 32768 is safe on all of them
-    // and still clears MaxThinkingBudget-class budgets via the floor leg).
+    // glm-4.x/4.5/4.6: conservative floor 32768 (GLM-4.x flash tiers ≤ 8K;
+    // 4.5/4.6 ≥ 96K) — unchanged from the clamp batch.
     "glm" -> 32768
   )
+  private val Glm5OutputCap = 128000
+  private val Glm5ModelPattern = Pattern.compile("glm-5(?:[.\\-_]|$)")
 
   private def familyOutputCap(model: String): Option[Int] =
     val m = model.toLowerCase
-    FamilyOutputCaps.collectFirst { case (needle, cap) if m.contains(needle) => cap }
+    if AnthropicAdapter.isMaxTokensDownshifted(providerId, model) then
+      // #5431 提交 E：该型号在本进程曾因 max_tokens 被端点 400 ⇒ 记住并降回 32768。
+      Some(AnthropicAdapter.MaxTokensFallbackCap)
+    else if Glm5ModelPattern.matcher(m).find() then Some(Glm5OutputCap)
+    else FamilyOutputCaps.collectFirst { case (needle, cap) if m.contains(needle) => cap }
 
   /**
    * Window leg: the input shares the context window with the output, so the
@@ -671,7 +775,11 @@ class AnthropicAdapter(
   private val WindowFloorTokens = Defaults.ProbeMaxTokens
 
   /** 请求体裁剪：engine 侧唯一的 body 装配点（两发送面共用同一形状）。private[providers] = CacheBreakpointSpec 直接钉全 body 断点预算。 */
-  private[providers] def bodyOf(params: SendMessageParams, streaming: Boolean): Json =
+  private[providers] def bodyOf(
+    params: SendMessageParams,
+    streaming: Boolean,
+    maxTokensCapOverride: Option[Int] = None
+  ): Json =
     val systemBlocks = buildSystemBlocks(params)
     // cache-warmup 批（2026-11-06）：持久/临时分界显式化——断点只钉**持久历史**
     // 尾块；REQUEST-ONLY 提醒段与 systemDynamic 作为临时尾段排在断点之后（顺序 =
@@ -707,7 +815,7 @@ class AnthropicAdapter(
       // cache-hit 批（2026-11-06）：消息尾增量 cache 断点（见
       // [[withTailCacheBreakpoint]]）——这是「同会话连续请求必须命中」判据的装配点。
       "messages" -> Json.fromValues(wireMessages),
-      "max_tokens" -> maxTokensFor(params).asJson
+      "max_tokens" -> maxTokensFor(params, maxTokensCapOverride).asJson
     )
     val withStream = if streaming then base.deepMerge(Json.obj("stream" -> true.asJson)) else base
     val withSystem =
@@ -721,7 +829,7 @@ class AnthropicAdapter(
       case None => withSystem
     // thinking-config 批（2026-10-28）+ protocol-compat 批（2026-11-01）：
     // wire 翻译单点——按能力类发参数/省略键/显式关态（[[wireThinkingFragment]]）。
-    val withThinking = withTools.deepMerge(wireThinkingFragment(params))
+    val withThinking = withTools.deepMerge(wireThinkingFragment(params, maxTokensCapOverride))
     val userIdOpt = SessionIdWire.normalize(params.sessionId).map(SessionIdWire.anthropicUserIdJson(_))
     val metadataFields: List[(String, Json)] = List(
       userIdOpt.map("user_id" -> _.asJson),
@@ -788,8 +896,8 @@ class AnthropicAdapter(
     HttpHeaders.edgeBlockHint(status, body)
 
   def sendMessage(params: SendMessageParams): IO[AdapterResponse] =
-    def attempt(p: SendMessageParams): IO[AdapterResponse] =
-      IO.defer(IO(bodyOf(p, streaming = false).noSpaces)).flatMap { bodyStr =>
+    def attempt(p: SendMessageParams, maxTokensCapOverride: Option[Int] = None): IO[AdapterResponse] =
+      IO.defer(IO(bodyOf(p, streaming = false, maxTokensCapOverride).noSpaces)).flatMap { bodyStr =>
         val request = applyHeaders(
           basicRequest
             .post(uri"$endpoint")
@@ -832,11 +940,24 @@ class AnthropicAdapter(
       case e: sttp.client4.HttpError[?]
           if WireShape.isThinkingPassbackRejection(e.statusCode.code, Option(e.body).map(_.toString).getOrElse("")) =>
         nebflow.shared.NebflowLogger
-          .forName("nebflow.llm.anthropic")
+          .forName("stand.llm.anthropic")
           .warn(
             s"thinking-passback rejection — degraded retry with thinking disabled: " +
               WireShape.routeLine(providerId, params.model)
           ) *> attempt(thinkingOffParams(params))
+      case e: sttp.client4.HttpError[?]
+          if WireShape.isMaxTokensRejection(e.statusCode.code, Option(e.body).map(_.toString).getOrElse("")) &&
+            maxTokensFor(params) > AnthropicAdapter.MaxTokensFallbackCap =>
+        // #5431 提交 E：端点是 max_tokens 400（不是形状错）⇒ 进程内记住该型号、
+        // 降到 32768 重试一次；后续同型号请求由 familyOutputCap 自动走 32768。
+        val fallback = AnthropicAdapter.MaxTokensFallbackCap
+        AnthropicAdapter.markMaxTokensDownshifted(providerId, params.model)
+        nebflow.shared.NebflowLogger
+          .forName("stand.llm.anthropic")
+          .warn(
+            s"max_tokens rejection — remembered model, downshifting max_tokens to $fallback and retrying once: " +
+              WireShape.routeLine(providerId, params.model)
+          ) *> attempt(params, Some(fallback))
       case other => IO.raiseError(other)
     }
 
@@ -904,7 +1025,7 @@ class AnthropicAdapter(
       val kinds = content.map(b => b.hcursor.downField("type").as[String].toOption.getOrElse("?")).mkString(">")
       if kinds.nonEmpty then
         nebflow.shared.NebflowLogger
-          .forName("nebflow.llm.anthropic")
+          .forName("stand.llm.anthropic")
           .warnSync(
             s"response produced no text/tool content: ${WireShape.routeLine(providerId, params.model)} " +
               s"contentTypes=$kinds request=${WireShape.requestShape(params.messages)}"
@@ -929,8 +1050,8 @@ class AnthropicAdapter(
     }
 
   def sendMessageStream(params: SendMessageParams): Stream[IO, StreamChunk] =
-    def attempt(p: SendMessageParams): Stream[IO, StreamChunk] =
-      Stream.eval(IO(bodyOf(p, streaming = true).noSpaces)).flatMap { bodyStr =>
+    def attempt(p: SendMessageParams, maxTokensCapOverride: Option[Int] = None): Stream[IO, StreamChunk] =
+      Stream.eval(IO(bodyOf(p, streaming = true, maxTokensCapOverride).noSpaces)).flatMap { bodyStr =>
         Stream.eval(IO.ref(Map.empty[Int, (String, String, StringBuilder)])).flatMap { toolCallState =>
           Stream.eval(IO.ref(Tokens(0, None, None))).flatMap { tokenRef =>
             // 头装配在 .response/.readTimeout 之前完成（后两者返回 StreamRequest，
@@ -975,13 +1096,30 @@ class AnthropicAdapter(
         Stream
           .eval(
             nebflow.shared.NebflowLogger
-              .forName("nebflow.llm.anthropic")
+              .forName("stand.llm.anthropic")
               .warn(
                 s"thinking-passback rejection — degraded retry with thinking disabled: " +
                   WireShape.routeLine(providerId, params.model)
               )
           )
           .drain ++ attempt(thinkingOffParams(params))
+      case e: sttp.client4.HttpError[?]
+          if WireShape.isMaxTokensRejection(e.statusCode.code, Option(e.body).map(_.toString).getOrElse("")) &&
+            maxTokensFor(params) > AnthropicAdapter.MaxTokensFallbackCap =>
+        // #5431 提交 E：max_tokens 400 自愈——进程内记住该型号并降到 32768 重试
+        // 一次。接缝安全同上：400 在响应头到达，重试前零 StreamChunk 已发出。
+        val fallback = AnthropicAdapter.MaxTokensFallbackCap
+        AnthropicAdapter.markMaxTokensDownshifted(providerId, params.model)
+        Stream
+          .eval(
+            nebflow.shared.NebflowLogger
+              .forName("stand.llm.anthropic")
+              .warn(
+                s"max_tokens rejection — remembered model, downshifting max_tokens to $fallback and retrying once: " +
+                  WireShape.routeLine(providerId, params.model)
+              )
+          )
+          .drain ++ attempt(params, Some(fallback))
       case other => Stream.raiseError(other)
     }
 
@@ -1009,6 +1147,9 @@ class AnthropicAdapter(
               // processAnthropicEvent's empty-event case.
               case None => processAnthropicEvent("", data, toolCallState, tokenRef, params)
             }
+          // SSE comment line (e.g. `: keep-alive`): liveness-only heartbeat, no content.
+          // Does not consume the pending eventTypeRef (keeps it for the following data line).
+          else if line.startsWith(":") then IO.pure(List(StreamChunk.Heartbeat))
           else IO.pure(Nil)
         }
         .flatMap(cs => if cs.nonEmpty then Stream.emits(cs) else Stream.empty)
@@ -1028,7 +1169,7 @@ class AnthropicAdapter(
           // Observability (issue #18 follow-up): dropped SSE data used to be
           // invisible; log so malformed provider frames are diagnosable.
           nebflow.shared.NebflowLogger
-            .forName("nebflow.llm.anthropic")
+            .forName("stand.llm.anthropic")
             .warn(s"dropped unparseable SSE data (${err.message}): ${data.take(120)}")
             .as(Nil)
         case Right(json) =>
@@ -1040,7 +1181,7 @@ class AnthropicAdapter(
               val cacheRead = usageObj.downField("cache_read_input_tokens").as[Option[Int]].toOption.flatten
               val cacheWrite = usageObj.downField("cache_creation_input_tokens").as[Option[Int]].toOption.flatten
               nebflow.shared.NebflowLogger
-                .forName("nebflow.llm.anthropic")
+                .forName("stand.llm.anthropic")
                 .infoSync(
                   s"message_start: model=${params.model} usage_json=${usageObj.as[Json].getOrElse(Json.Null).noSpaces} inputTokens=$inputTokens cacheRead=$cacheRead cacheWrite=$cacheWrite"
                 )
@@ -1081,7 +1222,7 @@ class AnthropicAdapter(
                     case WireShape.Block.Thinking(t, _) => List(StreamChunk.ThinkingDelta(t))
                     case WireShape.Block.Opaque(_) =>
                       nebflow.shared.NebflowLogger
-                        .forName("nebflow.llm.anthropic")
+                        .forName("stand.llm.anthropic")
                         .warnSync(
                           s"skipped unmodelled delta type '${other.getOrElse("(absent)")}' with no text/reasoning " +
                             s"payload: ${WireShape.routeLine(providerId, params.model)}"
@@ -1119,7 +1260,7 @@ class AnthropicAdapter(
                       IO.pure(StreamChunk.ThinkingDelta(t) :: s.toList.map(StreamChunk.ThinkingSignature.apply))
                     case WireShape.Block.Opaque(k) =>
                       nebflow.shared.NebflowLogger
-                        .forName("nebflow.llm.anthropic")
+                        .forName("stand.llm.anthropic")
                         .warnSync(
                           s"skipped unmodelled content block type '$k' (no text/reasoning payload): " +
                             WireShape.routeLine(providerId, params.model)
@@ -1158,7 +1299,7 @@ class AnthropicAdapter(
                 val cacheWrite = deltaCacheWrite.orElse(t.cacheWrite)
                 val totalInput = inputTokens + cacheRead.getOrElse(0) + cacheWrite.getOrElse(0)
                 nebflow.shared.NebflowLogger
-                  .forName("nebflow.llm.anthropic")
+                  .forName("stand.llm.anthropic")
                   .infoSync(
                     s"message_delta: model=${params.model} deltaInput=$deltaInput stored_input=${t.input} final_input=$inputTokens cacheRead=$cacheRead cacheWrite=$cacheWrite totalInput=$totalInput outputTokens=$outputTokens stopReason=$stopReason"
                   )
@@ -1190,7 +1331,7 @@ class AnthropicAdapter(
               val frameType =
                 json.hcursor.downField("type").as[String].toOption.map(_.take(40)).getOrElse("(absent)")
               nebflow.shared.NebflowLogger
-                .forName("nebflow.llm.anthropic")
+                .forName("stand.llm.anthropic")
                 .warn(
                   "dropped SSE frame with empty event type (data line without a preceding 'event:' line): " +
                     s"frame_type=$frameType payloadChars=${data.length} model=${params.model} " +
@@ -1218,6 +1359,27 @@ end AnthropicAdapter
  * one candidate only — there the two forms coincide.
  */
 object AnthropicAdapter:
+
+  /**
+   * #5431 提交 E（2026-12-19）：max_tokens 400 自愈的降档目标值 = 既有保守
+   * 家族钳（glm-4.x 全族与历史 glm 安全值）。
+   */
+  val MaxTokensFallbackCap: Int = 32768
+
+  /** provider/model → 已在进程内因 max_tokens 400 降档（只存内存，重启清空）。 */
+  private val maxTokensDownshifted = new ConcurrentHashMap[String, java.lang.Boolean]()
+
+  private def downshiftKey(providerId: String, model: String): String = s"$providerId/$model"
+
+  /** 记住某型号在端点 400 后降档（进程内，不落盘、无配置项）。 */
+  def markMaxTokensDownshifted(providerId: String, model: String): Unit =
+    maxTokensDownshifted.put(downshiftKey(providerId, model), java.lang.Boolean.TRUE)
+
+  def isMaxTokensDownshifted(providerId: String, model: String): Boolean =
+    maxTokensDownshifted.get(downshiftKey(providerId, model)) != null
+
+  /** Test/seam hook: forget learned max_tokens downshifts (process-restart semantics). */
+  def clearMaxTokensDownshifted(): Unit = maxTokensDownshifted.clear()
 
   def modelListUrls(baseUrl: String): List[String] =
     val base = baseUrl.replaceAll("/+$", "")

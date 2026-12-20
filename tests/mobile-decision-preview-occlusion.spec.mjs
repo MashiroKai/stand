@@ -14,6 +14,10 @@ try {
     apiStubs: { '/api/canvas-writer': { body: { role: 'writer', epoch: 1 } }, '/api/canvas-tabs': { body: { v: 2, tabs: [] } } } });
   await boot();
   await page.waitForSelector('body.mobile-layer');
+  // 4-tab dock（e6ded8a3c）后手机默认首页 = 消息页；本 spec 的观测对象是对话页
+  // 输入条（#input-bar）与 dock 的遮挡 ⇒ 先进入 chat 页（原 chat 中键已退役）。
+  await page.evaluate(async () => { (await import('/js/mobile/navController.js')).navigateTo('chat'); });
+  await page.waitForFunction(() => window.__nfMobileNav?.top === 'chat', null, { timeout: 8000 });
   await settle(page);
   const result = await page.evaluate(() => {
     const entry = document.querySelector('button.decision-preview-entry');

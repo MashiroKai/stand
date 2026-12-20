@@ -3,7 +3,7 @@ package nebflow.core.tools
 import cats.effect.std.Semaphore
 import cats.effect.{IO, Ref}
 import io.circe.{Json, JsonObject}
-import nebflow.actor.{RootAgentIdentity, *}
+import nebflow.actor.{MainBotIdentity, *}
 import nebflow.core.hooks.*
 import nebflow.core.task.TaskStore
 import nebflow.core.{AgentLibraryView, AgentRuntimePort, FileChangeLedger, FileChangeTracker}
@@ -17,24 +17,24 @@ object ToolExecutionIdentity:
 
   /**
    * 会话层面的执行身份（引擎执行门 2026-12-11 放行批）。角色集合是**会话层面**，
-   * 不是特权等级：`root`（Nebula 主会话，depth 0）/ `temp`（临时会话，depth 0）/
-   * `bot`（用户可见 bot 及 delegate / ask / gitviz 会话，depth 0）/
-   * `subagent`（depth > 0 的子智能体会话，名字无固定值）。
+   * 不是特权等级：`bot`（主 Bot 会话、用户可见 bot 及 delegate / ask / gitviz
+   * 会话，depth 0）/ `temp`（临时会话，depth 0）/ `subagent`（depth > 0 的子智能体
+   * 会话，名字无固定值）。去 root 化批（2026-12-17）：主会话 = Bot，原 `root` 角色
+   * 已并入 `bot`。
    *
    * 身份本身**不授权任何工具**：每个 trusted-identity 工具各自声明认哪些层面
    * （[[Tool.allowsTempSessionIdentity]] / [[Tool.allowsBotSessionIdentity]] /
-   * [[Tool.allowsSubagentIdentity]]），未声明的工具仍只认 root——subagent 拿到身份
+   * [[Tool.allowsSubagentIdentity]]），未声明的工具仍只认主 Bot——subagent 拿到身份
    * 不等于拿到全部高危工具。
    */
   private[nebflow] def issue(agentName: String, role: String): ToolExecutionIdentity =
     val named = agentName.trim.nonEmpty
-    val validRoot = agentName == RootAgentIdentity.Name && role == "root"
     val validTemp = agentName == "temp" && role == "temp"
     val validBot = role == "bot" && named
     val validSubagent = role == "subagent" && named
     require(
-      validRoot || validTemp || validBot || validSubagent,
-      "an execution identity is minted only for a session layer: root (Nebula), temp, bot, or subagent"
+      validTemp || validBot || validSubagent,
+      "an execution identity is minted only for a session layer: temp, bot, or subagent"
     )
     new ToolExecutionIdentity(agentName, role, seal)
   private[tools] def isAuthentic(identity: ToolExecutionIdentity): Boolean = identity.seal eq seal
@@ -108,31 +108,10 @@ case class ToolContext(
    */
   projectName: Option[String] = None,
   /**
-   * Project 任务板身份：flowNodeId = project 节点
-   * 会话的 NodeDef.id；isDispatcher = 分发器会话标记。由 AgentCore 从
-   * SessionContext 透传（引擎侧身份，不信客户端参数）——TaskBoardTool 权限
-   * 矩阵判定来源；两字段皆空 = 非项目会话（工具未挂载 + 工具内拒绝双保险）。
+   * Project 任务板身份：isDispatcher = 分发器会话标记。由 AgentCore 从
+   * SessionContext 透传（引擎侧身份，不信客户端参数）。
    */
-  flowNodeId: Option[String] = None,
   isDispatcher: Boolean = false,
-  /**
-   * 节点角色：本节点会话所属
-   * `NodeDef.role`（`task` | `verifier`，见 `NodeRoles`）。由 AgentCore 从
-   * SessionContext 透传（引擎侧身份，不信客户端参数）——提示词面角色分支
-   * （`ProtocolFootnote` 的 verifier 附录段）的唯一来源。
-   * None / 非项目会话 = 回落 `NodeRoles.Task`（与 `NodeDef` 解码缺省同口径）。
-   */
-  flowNodeRole: Option[String] = None,
-  /**
-   * 链级抽象 P2（20260910 process-doc-chain-attribution spec §9.2 项 1）：本节点
-   * 所属链 id = `chain-<分量最早 createdAt 节点 id>`（FlowMapStore.chainIdOf 判据
-   * 单点，分量成员数 ≥2 才带值——孤立单节点链不带，与 payload chainId 条件键
-   * 同口径）。NodeEngine 在节点 spawn 时一次性取值注入，经 SessionContext →
-   * AgentCore 透传至此。分发器/非项目会话/单节点分量 = None。
-   * 快照语义（§4.1 失败面③）：spawn 后接线并链不改本值 → 节点写文档时标
-   * `chain-source: engine`（快照归属），权威归属留给索引。
-   */
-  flowChainId: Option[String] = None,
   /**
    * Bash 卡死防护阈值（#391）：默认 Defaults 值，测试可注入小阈值验证
    * 自动转后台/硬超时/停滞窗口；GatewayMain 从 nebflow.json 顶层键覆写。
@@ -223,15 +202,12 @@ case class ToolContext(
   /** Resolved Bot ID when this tool executes inside a Bot session. */
   botId: Option[String] = None,
   /**
-   * **会话生效模型覆盖**（小 LLM 档门批 2026-12-11，作者裁定 ④ 方案 A 的数据面）：
-   * `/model` 面板给**这个会话**显式切换后的模型引用 `"provider/model"`，由引擎从
-   * `SharedResources.sessionModelOverrides` 现读取值与 `sessionId` 一起注入
-   * （引擎侧身份，**不信模型参数**）。None = 无会话级覆盖。
-   *
-   * 消费单点 = [[nebflow.core.browser.BrowserSmallLlmGate]]（浏览器九动词的小 LLM 档
-   * 门）：`override 优先 > 会话槽链` 的解析链在那一处，本字段只提供原始读数。
+   * Engine-side bound object for a bound temporary session (standard §2).
+   * Never a model parameter: populated from `SessionMeta.boundTarget` by the
+   * engine. Consumed by `diff_edit` authorization, bound-document Edit/Write
+   * closure and bound-document context assembly. None = not a bound session.
    */
-  sessionModelOverride: Option[String] = None
+  boundTarget: Option[nebflow.shared.BoundTarget] = None
 ):
   def hasTrustedExecutionIdentity: Boolean = executionIdentity.exists(ToolExecutionIdentity.isAuthentic)
 
@@ -252,9 +228,9 @@ case class ToolContext(
 
   def isTrustedRootExecution: Boolean =
     hasTrustedExecutionIdentity &&
-      executionIdentity.exists(i => i.agentName == RootAgentIdentity.Name && i.role == "root") &&
+      executionIdentity.exists(i => i.agentName == MainBotIdentity.Name && i.role == "bot") &&
       depth == 0 &&
-      agentDef.exists(_.name == RootAgentIdentity.Name)
+      agentDef.exists(_.name == MainBotIdentity.Name)
 
   def isTrustedTempExecution: Boolean =
     hasTrustedExecutionIdentity &&
@@ -285,34 +261,19 @@ case class ToolContext(
       yield identity.role == "subagent" && identity.agentName == defn.name).getOrElse(false)
 
   /**
-   * 「Nebula 本体根会话」身份判据的**运行期求值面**——**纯委托**给单点 [[nebflow.agent.AgentCore.isRootAgent]]
+   * 「主 Bot 会话」身份判据的**运行期求值面**——**纯委托**给单点 [[nebflow.actor.MainBotIdentity.isMainBot]]
    * （同一份实现的第二个求值面；第一个 = 定义期挑 schema 变体）。**禁**在此
    * 重写 `name=="Nebula" && depth==0`（判红：spec 的静态断言）。
    *
    * 派生 def（不是字段）⇒ 零构造点改动；`agentDef=None`（REST 直调 / harness）
    * fail-closed 为 false。
    */
-  // 单点已下沉 actor.RootAgentIdentity(AgentCore 不留转发别名)。
-  def isRootAgent: Boolean = RootAgentIdentity.isRootAgent(agentDef, depth)
+  def isMainBot: Boolean = MainBotIdentity.isMainBot(agentDef, depth)
 
   /**
-   * 「Nebula 本体根会话」身份判据的**运行期求值面**——**纯委托**给单点 [[nebflow.agent.AgentCore.isNebulaRoot]]
-   * （同一份实现的第二个求值面；第一个 = 定义期挑 schema 变体）。**禁**在此
-   * 重写 `name=="Nebula" && depth==0`（判红：spec 的静态断言）。
-   *
-   * 派生 def（不是字段）⇒ 零构造点改动；`agentDef=None`（REST 直调 / harness）
-   * fail-closed 为 false。
-   *
-   * (W1 provisional shim: ported from main -- the PR blob predates the B1
-   * batch; FQN reference, no import, so the merge keeps main's single
-   * `core/tools/types.scala -> nebflow.agent` edge and nothing else.)
-   */
-  def isNebulaRoot: Boolean = nebflow.agent.AgentCore.isNebulaRoot(agentDef, depth)
-
-  /**
-   * **The symmetric identity gate**: the Nebula root session
+   * **The symmetric identity gate**: the main Bot session
    * may write the task ledger.
-   * The criterion is [[ToolContext.isNebulaRoot]] (**a delegated single point**; never
+   * The criterion is [[ToolContext.isMainBot]] (**a delegated single point**; never
    * re-write the expression here); `agentDef=None` (direct REST calls / a spec harness / a
    * non-agent context) is fail-closed false -- the same discipline as "a direct REST call
    * never writes the ledger", and **not** "nobody can write".
@@ -320,7 +281,7 @@ case class ToolContext(
    * (neither the dispatcher's fixed set nor a node session sees `Task`, and a non-Nebula
    * agent.json declaration grants nothing).
    */
-  def isNebulaWriter: Boolean = isNebulaRoot
+  def isNebulaWriter: Boolean = isMainBot
 end ToolContext
 
 case class ToolError(message: String)

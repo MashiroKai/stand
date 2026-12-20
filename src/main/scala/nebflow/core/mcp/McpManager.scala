@@ -12,7 +12,7 @@ class McpManager private (
   serversRef: Ref[IO, Map[String, (McpClient, List[nebflow.core.tools.Tool])]],
   serverEnabledMap: Ref[IO, Map[String, Boolean]]
 ):
-  private val logger = NebflowLogger.forName("nebflow.mcp")
+  private val logger = NebflowLogger.forName("stand.mcp")
 
   /** Start all enabled MCP servers concurrently. Disabled servers are tracked but not started. */
   def startAll(configs: Map[String, McpServerConfig]): IO[Unit] =

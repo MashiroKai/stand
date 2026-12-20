@@ -8,6 +8,9 @@ import vm from 'node:vm';
 const web = new URL('../../src/main/resources/web/js/', import.meta.url);
 const source = name => readFileSync(new URL(name, web), 'utf8');
 const revisionSource = source('subagentRevision.js').replace(/export /g, '');
+// 统一订阅读真源码（provider 经 openSubscription 走单飞/退避门）。
+const subscriptionSource = source('subscriptionRead.js').replace(/export /g, '')
+  + '\nvar openSubscription = open;';
 
 function providerFixture({ etag, body }) {
   let current = body;
@@ -16,7 +19,7 @@ function providerFixture({ etag, body }) {
   const parses = { count: 0 };
   const calls = [];
   const context = vm.createContext({
-    console, Map, Set, Date, AbortSignal,
+    console, Map, Set, Date, AbortSignal, AbortController,
     window: { addEventListener: () => {}, dispatchEvent: () => {} },
     document: { visibilityState: 'visible' },
     CustomEvent: class { constructor(type) { this.type = type; } },
@@ -31,7 +34,8 @@ function providerFixture({ etag, body }) {
     DELEGATE_API: { children: x => `/api/delegates/${x}/children` },
     setDurableTaskFrameObserver: () => {},
     setInterval: () => 1, clearInterval: () => {},
-    setTimeout, clearTimeout,
+    // 轮询/退避定时器在件内不真触发（测试以显式 refresh 驱动）。
+    setTimeout: () => 1, clearTimeout: () => {},
     fetch: async (url) => {
       calls.push(url);
       if (!url.startsWith('/api/subagent-tasks/')) return { ok: true, json: async () => ({ rows: [] }) };
@@ -43,12 +47,15 @@ function providerFixture({ etag, body }) {
     .replace(/^import .*;$/gm, '')
     .replace(/import \{[\s\S]*?\} from '\.\/delegateChainStub.js';/, '')
     .replace(/export /g, '');
-  vm.runInContext(`${revisionSource}\n${provider}`, context);
+  vm.runInContext(`${subscriptionSource}\n${revisionSource}\n${provider}`, context);
   return {
     parses, calls,
     setBody: b => { current = b; },
     setEtag: e => { headerEtag = e; },
-    refresh: () => vm.runInContext("refreshScopedTasks('root-a')", context),
+    refresh: async () => {
+      await vm.runInContext("refreshScopedTasks('root-a')", context);
+      for (let i = 0; i < 25; i++) await new Promise(resolve => setImmediate(resolve));
+    },
     rows: () => vm.runInContext("listScopedTasks('root-a')", context),
   };
 }
@@ -148,14 +155,18 @@ function extractWikiGraph(src) {
 
 function wikiFixture({ fail = false } = {}) {
   let fetches = 0;
+  // bgFetch（bgFetch.js）进 wikiGraph 取数腿后，切片里多出这个自由标识 —— 沙箱里
+  // 委托给同一枚计数 stub，单飞/失败共享语义与 fetch 直连完全一致。
+  const fetchStub = async () => {
+    fetches++;
+    await new Promise(r => setTimeout(r, 5));
+    if (fail) return { ok: false, status: 503, json: async () => ({}) };
+    return { ok: true, status: 200, json: async () => ({ nodes: [], edges: [] }) };
+  };
   const context = vm.createContext({
     console, Promise, Date,
-    fetch: async () => {
-      fetches++;
-      await new Promise(r => setTimeout(r, 5));
-      if (fail) return { ok: false, status: 503, json: async () => ({}) };
-      return { ok: true, status: 200, json: async () => ({ nodes: [], edges: [] }) };
-    },
+    fetch: fetchStub,
+    bgFetch: (url, init, opts) => fetchStub(url, init, opts),
     __authHeaders: () => ({}),
   });
   const block = extractWikiGraph(markdownSrc)

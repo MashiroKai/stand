@@ -261,7 +261,7 @@ object ConnGuard:
   lazy val disabled: ConnGuard = new ConnGuard(
     ConnGuardConfig(enabled = false),
     Ref.unsafe[IO, State](State()),
-    NebflowLogger.forName("nebflow.conn-guard")
+    NebflowLogger.forName("stand.conn-guard")
   )
 
   // ── 工具 ────────────────────────────────────────────────────────────────

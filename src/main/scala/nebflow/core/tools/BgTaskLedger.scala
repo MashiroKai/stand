@@ -35,7 +35,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  * 空账本 + WARN（账本故障绝不阻断主投递路径——所有写入点 fail-soft）。
  */
 object BgTaskLedger:
-  private val logger = NebflowLogger.forName("nebflow.bg-ledger")
+  private val logger = NebflowLogger.forName("stand.bg-ledger")
 
   /** 转录判重键长度：payload 头部截断（直投注入件 = payload 原文进转录）。 */
   val PayloadHeadLen: Int = 160

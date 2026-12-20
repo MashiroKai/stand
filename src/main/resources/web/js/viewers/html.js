@@ -1,3 +1,5 @@
+import { setHtmlTree } from '../dom.js';
+import { EVENTS } from '../events.js';
 // viewers/html.js — HTML viewer (sandboxed iframe, full browser-grade rendering).
 // Migrated verbatim from fileViewers.js (viewHtml + its private iframe scripts).
 // Zoom (2026-09-04): the whole iframe is transformed translate+scale via the
@@ -5,9 +7,7 @@
 // ctrl/cmd+wheel and ⌘/ctrl key presses over the iframe reach the parent
 // through zoomBridgeScript postMessage (cross-frame events don't bubble).
 
-import { buildThemeVarsCSS, resolveLocalFiles, addSourceToggle, addElementRefToggle, addFindToggle, localLinkNavScript, bindLocalLinkBridge, imgClickScript } from './shared.js';
-import { EVENTS } from '../events.js';
-import { setHtmlTree } from '../dom.js';
+import { buildThemeVarsCSS, resolveLocalFiles, addSourceToggle, addElementRefToggle, addFindToggle, localLinkNavScript, anchorNavScript, bindLocalLinkBridge, imgClickScript, readCanvasSafeAreaInsets, observeCanvasSafeArea } from './shared.js';
 import { frameFindScript } from '../fileSearch.js';
 import { makeReference } from '../reference.js';
 import { t } from '../i18n.js';
@@ -28,66 +28,6 @@ const themePropScript = `<script>
       if(!s){s=document.createElement('style');s.id='nf-canvas-theme';document.head.appendChild(s);}
       s.textContent=':root{'+e.data._nfThemeVars+'}';
     }
-  });
-})();
-<\/script>`;
-
-/** Script injected into the iframe to intercept # anchor clicks and scroll
- *  within the iframe instead of navigating to the parent URL.
- *
- *  2026-09-12 (canvas-preview nav parity): the OTHER half of link routing — a
- *  local-file or external link — is handled by `localLinkNavScript()` from
- *  viewers/shared.js, injected into the same srcdoc below. It lives there (not
- *  here) because the chat card renders the same kind of documents and must get
- *  the identical handler: one implementation, no drift. The two scripts do not
- *  overlap — this one only ever claims `a[href^="#"]`, the shared one returns
- *  early for `#` hrefs.
- *
- *  2026-09-20 (mdscroll r2 — same-family fix, author order 「同族面……若同实现一并
- *  修」): until now this path called `target.scrollIntoView({block:'start'})`, i.e.
- *  the same leak the markdown TOC path was fixed for — and the last one. The
- *  CSSOM View algorithm is NOT scoped to this frame's scroller: after aligning
- *  the target inside the frame it leaves the nested browsing context and aligns
- *  the FRAME ELEMENT against every scrollable box of the HOST document, each one
- *  clamped to its own residual (`overflow: hidden` boxes are scroll containers
- *  too). One in-frame hash click therefore also wrote the host: in the harness
- *  (tests/mdscroll-toc-scroll.spec.mjs R5, declared host residual, both engines,
- *  both trees) `documentElement.scrollTop` 0 → 24 with `#main` +24, and
- *  `#canvas-panel.scrollTop` 0 → 26 with `#canvas-panel` +24 (the verifier's
- *  independent probe read 0 → 28 for the panel under its own injection
- *  geometry) — in both readings the write equals THAT layer's own residual.
- *  With no host residual nothing can move, which is why the pre-r2
- *  zero-residual reading was green by construction — it could not falsify this
- *  site. The fix writes ONE container's own scrollTop, and that container is
- *  this frame's own scrolling element: same discipline as
- *  viewers/markdown.js `scrollHeadingToTop` and messages.js
- *  `revealQuoteTarget`. */
-const anchorNavScript = `<script>
-(function(){
-  // Scroll one anchor target to the TOP of THIS frame's own scroller - and of
-  // nothing else. Not Element.scrollIntoView: that algorithm also leaves the
-  // frame and aligns the frame element against every scrollable box of the
-  // parent document, so one in-frame hash click moved the host client too
-  // (see the note above this script). document.scrollingElement is this
-  // document's scroller (= documentElement); writing it cannot reach the host.
-  // Same shape as the parent viewer's scrollHeadingToTop: offset = target top -
-  // scrollport top, clamped to [0, residual]; 'smooth' kept.
-  function scrollAnchorToTop(target){
-    var scroller = document.scrollingElement || document.documentElement;
-    if(!scroller) return;
-    var max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    var delta = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-    scroller.scrollTo({ top: Math.max(0, Math.min(max, scroller.scrollTop + delta)), behavior: 'smooth' });
-  }
-  document.addEventListener('click', function(e) {
-    var link = e.target.closest('a[href^="#"]');
-    if (!link) return;
-    var href = link.getAttribute('href');
-    if (!href || href === '#') { e.preventDefault(); window.scrollTo(0, 0); return; }
-    e.preventDefault();
-    var id = href.slice(1);
-    var target = document.getElementById(id);
-    if (target) scrollAnchorToTop(target);
   });
 })();
 <\/script>`;
@@ -301,7 +241,7 @@ const selectionBridgeScript = `<script>
     if(document.getElementById('nf-cn-style')) return;
     var st=document.createElement('style'); st.id='nf-cn-style';
     st.textContent=
-      'mark.nf-cn-hl{color:inherit;border-radius:4px;padding:1px 2px;cursor:pointer;-webkit-box-decoration-break:clone;box-decoration-break:clone;transition:box-shadow .18s ease;}'+
+      'mark.nf-cn-hl{color:inherit;border-radius:var(--ds-radius-badge);padding:1px 2px;cursor:pointer;-webkit-box-decoration-break:clone;box-decoration-break:clone;transition:box-shadow .18s ease;}'+
       'mark.nf-cn-hl[data-cn-color="yellow"]{background:rgba(250,204,21,.34);border-bottom:1.5px solid rgba(234,179,8,.72);}'+
       'mark.nf-cn-hl[data-cn-color="green"]{background:rgba(52,211,153,.28);border-bottom:1.5px solid rgba(16,185,129,.68);}'+
       'mark.nf-cn-hl[data-cn-color="blue"]{background:rgba(56,189,248,.28);border-bottom:1.5px solid rgba(14,165,233,.68);}'+
@@ -412,6 +352,27 @@ function syncPaneBackgroundFromFrame(pane, iframe) {
     bg = 'var(--color-bg, var(--color-surface, transparent))';
   }
   pane.style.backgroundColor = bg;
+}
+
+/** 悬浮 chrome 让位 = **iframe 文档内部**的首尾滚动内边距（canvas-floating 标准）：
+ *  iframe 自身满高铺满 pane（不裁短、不留占位带），文档 body 上下各垫出悬浮
+ *  胶囊/工具条的净空并同步 scroll-padding —— 首屏首行落在钮下、末行能滚到
+ *  工具条之上，滚动途中正文从按钮下方穿过（与 Markdown 面同一语义）。
+ *  @param {HTMLElement|number} paneOrTop
+ *  @param {number} [maybeBottom]
+ *  @returns {string} */
+function htmlSafeAreaCSS(paneOrTop, maybeBottom) {
+  let top = 0;
+  let bottom = 0;
+  if (typeof paneOrTop === 'number') {
+    top = paneOrTop;
+    bottom = Number(maybeBottom) || 0;
+  } else if (paneOrTop) {
+    ({ top, bottom } = readCanvasSafeAreaInsets(paneOrTop));
+  }
+  const padTop = Math.max(12, top);
+  const padBottom = Math.max(12, bottom);
+  return `html body{padding-top:${padTop}px!important;padding-bottom:${padBottom}px!important;scroll-padding-top:${padTop}px!important;scroll-padding-bottom:${padBottom}px!important;}`;
 }
 
 function initCanvasThemeWatcher() {
@@ -648,10 +609,12 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
 
   // 3. Build theme CSS from parent document
   const themeCSS = buildThemeVarsCSS();
-  // Container-level safe-area clearance: pane owns top/bottom clearance so
-  // position:fixed/sticky headers, 100vh shells, and opaque-origin frames
-  // never get overlapped by floating Canvas chrome, with zero double padding.
-  pane.classList.add('canvas-viewer-safe-top', 'canvas-viewer-safe-bottom');
+  // Iframe content owns scrolling, so its initial chrome clearance must scroll
+  // away inside the document, not shrink the iframe below a permanent band.
+  // 回归回滚（2026-12-18 作者令）：pane 不再挂 canvas-viewer-safe-top/bottom
+  // （那会把 iframe 裁在顶部胶囊之下 / 底部工具条之上 = 两条占位带）。
+  const initialSafeArea = readCanvasSafeAreaInsets(pane);
+  const mobileClearanceCSS = htmlSafeAreaCSS(initialSafeArea.top, initialSafeArea.bottom);
   pane.style.backgroundColor = 'var(--color-bg, var(--color-surface, transparent))';
 
   // 4. CSS overrides for graphviz SVGs: edges/labels use theme vars, not hardcoded black
@@ -698,7 +661,7 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
   <\/script>`;
 
   // 6. Assemble srcdoc with base styles (transparent bg, theme-aware, scrollable)
-  const srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCSS}${graphvizCSS}html,body{margin:0;padding:0;font-size:var(--ds-fs-title);line-height:1.5;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;background:var(--color-bg,var(--color-surface,white));color:var(--color-text,#1a1a1a);overflow:auto;}*,*:before,*:after{box-sizing:inherit;}svg{max-width:100%;height:auto;}img{max-width:100%;height:auto;}mark.nf-find-hit{background:rgba(255,213,0,0.45);color:inherit;}mark.nf-find-current{background:rgba(94,106,210,0.55);color:#fff;}</style></head><body>${html}${refSelectScript}${localLinkNavScript()}${frameFindMarkup()}${zoomBridgeScript}${selectionBridgeScript}${svgInlineScript}${imgClickMarkup}${anchorNavScript}${themePropScript}</body></html>`;
+  const srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCSS}${graphvizCSS}html,body{margin:0;padding:0;font-size:var(--ds-fs-title);line-height:1.5;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;background:var(--color-bg,var(--color-surface,white));color:var(--color-text,#1a1a1a);overflow:auto;}*,*:before,*:after{box-sizing:inherit;}svg{max-width:100%;height:auto;}img{max-width:100%;height:auto;}mark.nf-find-hit{background:rgba(255,213,0,0.45);color:inherit;}mark.nf-find-current{background:rgba(94,106,210,0.55);color:#fff;}</style><style id="nf-mobile-clearance">${mobileClearanceCSS}</style></head><body>${html}${refSelectScript}${localLinkNavScript()}${frameFindMarkup()}${zoomBridgeScript}${selectionBridgeScript}${svgInlineScript}${imgClickMarkup}${anchorNavScript()}${themePropScript}</body></html>`;
 
   const iframe = document.createElement('iframe');
   iframe.style.width = '100%';
@@ -720,10 +683,18 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
     : 'allow-scripts allow-same-origin allow-forms allow-popups');
   iframe.setAttribute('scrolling', 'auto');
   iframe.dataset.nfCanvasHtml = '1';
+  const applyFrameSafeArea = (top, bottom) => {
+    try {
+      const style = iframe.contentDocument?.getElementById('nf-mobile-clearance');
+      if (style) style.textContent = htmlSafeAreaCSS(top, bottom);
+    } catch { /* A navigated cross-origin frame owns its own layout. */ }
+  };
   iframe.addEventListener('load', () => {
     syncPaneBackgroundFromFrame(pane, iframe);
+    const { top, bottom } = readCanvasSafeAreaInsets(pane);
+    applyFrameSafeArea(top, bottom);
     try {
-      pane.dispatchEvent(new CustomEvent(EVENTS.NF_HTML_IFRAME_READY, {
+      pane.dispatchEvent(new CustomEvent(EVENTS.HTML_IFRAME_READY, {
         bubbles: true,
         detail: { pane, iframe },
       }));
@@ -731,6 +702,8 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
   });
   iframe.srcdoc = srcdoc;
   pane.appendChild(iframe);
+  /** @type {any} */ (pane)._nfStopHtmlSafeArea?.();
+  /** @type {any} */ (pane)._nfStopHtmlSafeArea = observeCanvasSafeArea(pane, ({ top, bottom }) => applyFrameSafeArea(top, bottom));
 
   // Unresolved local references reported by the Pop tool (toolfail batch): list
   // them above the frame so a broken asset is never a silent blank box. This is
@@ -932,7 +905,11 @@ export default {
     }
     slot._nfZoomDestroy = null;
     slot._nfHtmlZoom = null;
-    pane.classList.remove('canvas-viewer-safe-top', 'canvas-viewer-safe-bottom');
+    if (typeof slot._nfStopHtmlSafeArea === 'function') {
+      try { slot._nfStopHtmlSafeArea(); } catch { /* 观测器已卸 */ }
+    }
+    slot._nfStopHtmlSafeArea = null;
+    slot._nfHtmlSafeArea = null;
     pane.style.backgroundColor = '';
   },
 };

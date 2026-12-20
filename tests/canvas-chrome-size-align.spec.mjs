@@ -44,7 +44,10 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const WEB_DIR = resolve(HERE, '../src/main/resources/web');
+// 缺省 = 本树 web 根；NEBFLOW_WEB_ROOT 可指向历史树（修前/修后对照，与 canvas-buttons-standard-audit 同口径）。
+const WEB_DIR = process.env.NEBFLOW_WEB_ROOT
+  ? resolve(process.env.NEBFLOW_WEB_ROOT)
+  : resolve(HERE, '../src/main/resources/web');
 const PORT = Number(process.env.PORT || 8244);
 const BASE = `http://127.0.0.1:${PORT}`;
 const SHOTS_DIR = process.env.CHROME_SIZE_SHOTS_DIR || resolve(HERE, '../evidence/20261102_title-capsule-height/canvas-chrome');

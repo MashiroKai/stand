@@ -18,28 +18,25 @@ import java.nio.file.{Files, Path, Paths}
  * The frontend injects the auth token into these URLs before rendering.
  * Only whitelisted media extensions are processed — arbitrary files are skipped.
  *
- * == 授权面（card-tool-revive 批，2026-11-18 作者令）==
+ * == 授权面（2026-12-18 v3 §6 #3 头注修正，与实现一致）==
  *
- * 作者令「找到我们 git 历史中的 card 工具 让 canvas ask 可以使用 card 工具」：
- * 实现与语义按退役前最后一版（`02d781530^`）**一字未改**复活，授权面收窄为
- * **Canvas Ask 唯一**（`AskSessions.AskExclusiveTools` 单点；非 ask 身份被
- * `buildAllowedToolSet` 尾段剥净），工具内侧另有 `isAskSession` 身份闸兜底。
- * Nebula root / 项目节点 / 分发器 / delegate / subagent / kernel 工具面逐字不变。
+ * Card 工具按实际 gate 覆盖 **Bot 会话 / 临时会话 / Canvas Ask 会话**
+ * （`call` 判据：`AskSessions.isAskSession` 或 `SessionScope.isMainSession`；
+ * 后台/节点会话被拒 `CARD_FORBIDDEN`）。实现与语义沿用 card-tool-revive 批
+ * （`02d781530^`）基线；本批只修正头注与展示时入库（P4），不改授权结构。
  *
  * == 与 Pop 的分工（两牌并存、职责不重叠）==
  *
- *   - **Card（本件，ask 专属）**：提问的人在 canvas 文件问答里让 agent 直接给一张
- *     HTML 卡（图表 / 表格 / 小工具）——渲染在 ask 会话的对话流里，源与告警回给
- *     模型，载荷给浏览器。它**不是**工件交付面，也没有对应的 Canvas tab。
- *   - **Pop（Nebula 专属，2026-09-10 裁定，逐字不动）**：Nebula root 展示**已完成
- *     工件**——媒体（图 / 视频 / 音频）在对话内直显（多件叠卡），其余文件渲染成
- *     文件卡、转发按钮开 Canvas。Pop 的「不得授予他人」红线与 Nebula 专属语义
- *     本批零触碰；插件白名单（`BuiltinToolWhitelist`）两边都不含。
+ *   - **Card（本件，Bot / 临时 / Canvas Ask 可用）**：agent 直接给一张
+ *     HTML 卡（图表 / 表格 / 小工具）——渲染在对话流里，源与告警回给模型，
+ *     载荷给浏览器。它**不是**工件交付面，也没有对应的 Canvas tab。
+ *   - **Pop（Bot 会话 / 临时会话，2026-09-10 裁定）**：展示**已完成工件**——
+ *     媒体（图 / 视频 / 音频）在对话内直显（多件叠卡），其余文件渲染成文件卡、
+ *     转发按钮开 Canvas。插件白名单（`BuiltinToolWhitelist`）两边都不含。
  *
- * 什么情况该出卡 / 什么情况该 Pop：**在 ask 会话里要向提问者呈现一张由本次问答
- * 现场生成的 HTML 视图** ⇒ Card；**在 Nebula 根会话里要把一个已经存在的磁盘工件
- * （文件 / 媒体 / URL）呈现给用户** ⇒ Pop。ask 身份拿不到 Pop，Nebula 身份拿不到
- * Card，故不存在「同一场景两张牌都可用」的歧义面。
+ * 展示时入库（P4）：被 Card 引用的本地图片（图片扩展名、≤5MB）复制到
+ * `uploads/<sid>/<sha256>.<ext>`（`origin=card`，`msg_key=tool:<ts>:Card:<ord>`），
+ * 内嵌 / `/api/nf-file` 引用改用稳定路径；失败/超限保留原引用。
  */
 object CardTool extends Tool:
 
@@ -53,7 +50,7 @@ object CardTool extends Tool:
    */
   override val maxResultSizeChars: Int = Int.MaxValue
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.tools.card")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.tools.card")
 
   /**
    * The shared local-reference policy (failure enum, file probe, app-route
@@ -161,6 +158,47 @@ object CardTool extends Tool:
    * The file-level probe itself is shared with Pop (`FileRefs.probeFile`); only
    * the resolution policy in this wrapper is Card-specific.
    */
+  /**
+   * Card-only path-shape normalizations (2026-12-15 作者令「解析放宽」):
+   * WSL `/mnt/<drive>/…`, Git Bash/MSYS `/<single-letter>/…` (only a single
+   * letter — `/tmp/…` is NOT mapped), `file:///…` URLs and backslash paths are
+   * accepted as FALLBACK forms after the raw/decoded forms fail. This is NOT
+   * shared with Pop/AskUserQuestion (they call `FileRefs.resolveCandidates`
+   * without `expandForms`), and the normalized path still goes through the
+   * existing `FileRefs.probeFile` credential ladder unchanged.
+   */
+  private val WslRefPath = """(?i)^/mnt/([A-Za-z])/(.+)$""".r
+  private val MsysRefPath = """^/([A-Za-z])/(.+)$""".r
+
+  private def normalizeCardRefForms(form: String): List[String] =
+    val out = scala.collection.mutable.ListBuffer.empty[String]
+    def add(s: String): Unit =
+      if s.nonEmpty && s != form && !out.contains(s) then out += s
+    def expand(s: String): Unit =
+      if s.regionMatches(true, 0, "file://", 0, 7) then
+        var rest = s.substring(7)
+        if rest.regionMatches(true, 0, "localhost/", 0, 10) then rest = rest.substring(9)
+        if rest.startsWith("/") && rest.length >= 3 && rest.charAt(1).isLetter && rest.charAt(2) == ':' then
+          rest = rest.substring(1)
+        if rest != s then
+          val rSlash = rest.replace('\\', '/')
+          add(rSlash)
+          expand(rSlash)
+      else
+        s match
+          case WslRefPath(drive, rest) => add(s"${drive.toUpperCase}:/$rest")
+          case MsysRefPath(drive, rest) => add(s"${drive.toUpperCase}:/$rest")
+          case _ => ()
+      end if
+    end expand
+    expand(form)
+    val slashed = form.replace('\\', '/')
+    if slashed != form then
+      add(slashed)
+      expand(slashed)
+    out.toList
+  end normalizeCardRefForms
+
   private def decideRef(rawValue: String): RefVerdict =
     val value = rawValue.trim
     if !isLocalFilePath(value) || !looksLikeFilePath(value) then RefVerdict(RefDecision.Ignore, None)
@@ -175,7 +213,7 @@ object CardTool extends Tool:
             ),
             None
           )
-        else if !isAnchoredRefPath(value) then
+        else if !isAnchoredRefPath(value) && !normalizeCardRefForms(value).exists(isAnchoredRefPath) then
           RefVerdict(
             unresolvable(
               value,
@@ -201,7 +239,8 @@ object CardTool extends Tool:
           val hit = FileRefs.resolveCandidates(
             value,
             FileRefs.resolvePath,
-            v => unresolvable(v, "the reference is not a usable filesystem path")
+            v => unresolvable(v, "the reference is not a usable filesystem path"),
+            normalizeCardRefForms
           )
           // The path travels with the verdict: the inline pass needs it for
           // `FileRefs.embedImage` (extension + size + read) and re-resolving
@@ -331,7 +370,7 @@ object CardTool extends Tool:
    * replacement already covers, because splicing overlapping ranges would
    * corrupt the document.
    */
-  private def embedLocalFiles(html: String): EmbedOutcome =
+  private def embedLocalFiles(html: String, sid: Option[String] = None): EmbedOutcome =
     val matches: List[ScannedRef] =
       (SrcAttrRegex
         .findAllMatchIn(html)
@@ -405,14 +444,44 @@ object CardTool extends Tool:
     var budgetDeferred = 0
     var inlined = 0
     var proxied = 0
+    val cardTs = System.currentTimeMillis()
+    val dataRoot = nebflow.shared.PathUtil.dataRoot
+    var ingestOrd = 0
     // Refusals the inline leg actually took over — they must NOT be reported as
     // failures (nothing failed: the bytes are in the payload).
     val takenOver = scala.collection.mutable.ListBuffer.empty[RejectedRef]
     val replacements: List[(Int, Int, String)] = rewriteSpans.flatMap { (start, end, ref) =>
+      // P4 展示时入库（best-effort）：本地图片（图片扩展名、≤5MB）复制到
+      // uploads/<sid>/<sha256>.<ext>，改写统一用稳定路径；失败保留原路径。
+      val stablePath: Option[Path] =
+        if !ref.resourceFace then None
+        else
+          sid match
+            case None => None
+            case Some(s) =>
+              ref.path.flatMap { p =>
+                if !nebflow.core.media.MediaIngest.isEmbeddableImage(p.toString) then None
+                else
+                  val sz =
+                    try Files.size(p)
+                    catch case _: Throwable => -1L
+                  if sz <= 0L || sz > nebflow.core.media.MediaIngest.MaxEmbedImageSize then None
+                  else
+                    try
+                      val ord = ingestOrd
+                      nebflow.core.media.MediaIngest
+                        .copyImageForCard(dataRoot, s, p, cardTs, ord, p.getFileName.toString)
+                        .map { i =>
+                          ingestOrd += 1
+                          Paths.get(i.stablePath)
+                        }
+                    catch case _: Throwable => None
+              }
+      val effectivePath: Option[Path] = stablePath.orElse(ref.path)
       val attempt: Either[InlineSkip, String] =
         if !ref.resourceFace then Left(InlineSkip.NotEmbeddable)
         else
-          ref.path match
+          effectivePath match
             case None => Left(InlineSkip.NotEmbeddable)
             case Some(p) => embedImage(p, budget)
       attempt match
@@ -430,7 +499,10 @@ object CardTool extends Tool:
             case RefDecision.Proxy(url) =>
               if skip == InlineSkip.OverBudget then budgetDeferred += 1
               proxied += 1
-              Some((start, end, url))
+              val finalUrl = stablePath match
+                case Some(sp) => s"/api/nf-file?path=${FileRefs.encodePathParam(sp.toString)}"
+                case None => url
+              Some((start, end, finalUrl))
             // Nothing was embedded and there is no URL to emit: the endpoint's
             // refusal stands, so the raw value stays in the markup and the
             // rejection is reported (`failed` + a `warnings` entry with a fix).
@@ -494,8 +566,6 @@ object CardTool extends Tool:
       .flatMap(_.asNumber)
       .flatMap(_.toInt)
       .getOrElse(0)
-
-  private def unresolvedFileRefs(result: String): Int = fileRefCount(result, "failed")
 
   /**
    * App-route references the exemption suppressed — surfaced in the chat
@@ -647,11 +717,11 @@ HTML must be self-contained (all styles/tags inline, no external CSS/JS **files*
 
 **Inline `<script>` runs** (缺陷 3 实证批 2026-12-11：`tests/card-sandbox-js.spec.mjs` 在真宿主上钉住 —— 沙箱 = `sandbox="allow-scripts allow-same-origin"`，内联脚本、`document` 级事件委托、`DOMContentLoaded` 三腿全部执行，交互按钮可点且回写真实 DOM）。写交互卡片时按浏览器语义排布：**`<script>` 放在它要操作的元素之后**（脚本在解析期立即执行，放在元素之前 `document.getElementById` 拿到 `null` 就是「按钮死了」；要么把脚本移到最后，要么把初始化包进 `DOMContentLoaded`）。不要引入外部脚本文件、不要依赖打包器。
 
-Local file paths in `src`/`href` are proxied by the backend to `/api/nf-file`, so **you MUST use absolute paths** — `/Users/you/project/plot.png`, `/tmp/output.svg`, `C:\\Users\\you\\project\\plot.png` (a Windows drive path; either separator works — `C:/Users/you/project/plot.png` too), or `${nebflow.shared.PathUtil.dataRootRenderValue}/projects/<name>/reports/plot.svg`. `~` expands to the user's home directory, and project workspaces live under `${nebflow.shared.PathUtil.dataRootRenderValue}/projects/<name>/` — write that full path, not `~/projects/<name>/…`. Relative paths are never resolved — that includes a drive-relative `C:plot.png`; Windows UNC references (`\\\\server\\share\\…`) are not resolved either.
+Local file paths in `src`/`href` are proxied by the backend to `/api/nf-file`, so **you MUST use absolute paths** — `/Users/you/project/plot.png`, `/tmp/output.svg`, `C:\\Users\\you\\project\\plot.png` (a Windows drive path; either separator works — `C:/Users/you/project/plot.png` too), or `${nebflow.shared.PathUtil.dataRootRenderValue}/projects/<name>/reports/plot.svg`. `~` expands to the user's home directory, and project workspaces live under `${nebflow.shared.PathUtil.dataRootRenderValue}/projects/<name>/` — write that full path, not `~/projects/<name>/…`. Relative paths are never guessed — that includes a drive-relative `C:plot.png`; Windows UNC references (`\\\\server\\share\\…`) are not resolved either. Path shapes are normalized as a fallback when the raw form is not found: WSL `/mnt/<drive>/…` (e.g. `/mnt/d/projects/x.png` → `D:/projects/x.png` on Windows), Git Bash/MSYS `/<single-letter>/…` (`/tmp/…` is not mapped), `file:///…` URLs, and backslash paths; percent-encoded spellings are still decoded (`%20`/`%E4…`). The normalized path still goes through the same credential-location refusal.
 
 **Images are embedded, not referenced** (2026-09-16): a local `png`/`jpg`/`jpeg`/`gif`/`webp`/`svg`/`bmp` referenced by `src=`, a `srcset` candidate or a CSS `url(...)` is embedded in the card as a base64 `data:` URI when it is ≤5MB — it renders with no request at all, and keeps rendering on replay. Inline bytes are capped **per card in TOTAL**: at most 40,000 characters of `data:` URI (≈30 KB of source bytes) go inline in one card, counted in document order — once that budget is spent, further images of the same card keep the `/api/nf-file?path=…` reference instead (they still render, but need the ticket below). Everything else (larger images, video/audio/fonts/PDF/office/CSS/JS) is referenced as `/api/nf-file?path=…` and needs a per-path ticket the gateway mints at render time; the gateway serves the path only if its credential-namespace policy allows it — the data directory serves `${DataRootServedNamespacesText}` and the project `.nebflow/` serves `evidence*/**`. A >5MB image or a non-image asset in a location the gateway does not serve cannot be shown. To show such a file, put it under one of the served locations above — `projects/**` is the usual route, but not the only one: a path outside the data directory and the project `.nebflow/` stays servable where it is (an absolute `/tmp/output.svg` renders), as long as it is not credential-shaped. (Shrinking the image below 5MB also works.)
 
-Every reference that could not be proxied is reported in this tool's result under `warnings` (`ref` → `resolvedPath` → `reason`: not-found / unresolvable / extension-not-allowed / size-exceeded / not-regular-file / not-readable / not-servable, plus `fileRefs` counts) and renders as a visible placeholder in the card instead of a silent blank box. Scanned: `src=`, `href=`, every `srcset` candidate, every CSS `url(...)`, a bare `@import "..."`. The app's own routes (`/js/`, `/css/`, `/assets/`, `/vendor/`, `/uploads/`, `/agents/`, `/voice-models/`, plus `/style.css` `/app.js` `/logo.svg` `/favicon.*`) are exempt — the app serves them, not the disk — and are counted in `fileRefs.exempt` instead of being reported. Read `warnings` and fix the references before finishing. A path containing spaces is fine and needs no special spelling: write it as it is on disk (the server reads a bare `+` in a URL's `path=` parameter as a space, and `%20` also works). If a reference you wrote used URL escapes or a `+` and the tool resolved it in the decoded form, `notes` in this result says so."""
+Every local reference that does not resolve is **left blank in the card** (no placeholder text) and does NOT block rendering: the card renders normally, the source is saved verbatim (in place when `filePath` already names a file inside `cards/`, otherwise as `<dataRoot>/cards/yyyyMMdd_HHmmss_<title>.html`), and the result stays `rendered: true`. The model result carries a short neutral one-line `unresolved` list (file name + reason code, e.g. `fig1.png (missing)`) and the structured `warnings` array (ref → resolvedPath → reason → count, for tests) — **no re-render is needed for unresolved references**; do not render the card again just for them. Scanned: `src=`, `href=`, every `srcset` candidate, every CSS `url(...)`, a bare `@import "..."`. The app's own routes (`/js/`, `/css/`, `/assets/`, `/vendor/`, `/uploads/`, `/agents/`, `/voice-models/`, plus `/style.css` `/app.js` `/logo.svg` `/favicon.*`) are exempt — the app serves them, not the disk — and are counted in `fileRefs.exempt` instead of being reported. `notes` (for example a path whose `+` or `%20` was resolved in decoded form) is disclosure only and never affects rendering. A path containing spaces is fine and needs no special spelling: write it as it is on disk (the server reads a bare `+` in a URL's `path=` parameter as a space, and `%20` also works). If a reference you wrote used URL escapes or a `+` and the tool resolved it in the decoded form, `notes` in this result says so. The card is NOT rendered (`rendered: false`) only when the card itself cannot be produced — the render source cannot be saved, or processing the source fails (a structural error)."""
 
   /**
    * Load the design prompt for the data root in force NOW (cached by
@@ -752,15 +822,23 @@ Rule of thumb: **if the card would contain only sentences, do not use Card.** Th
 
 ## Workflow
 
-1. Have the kernel create the material you need — a simple one-off execution task like this is routed with `Mail(address="kernel", message=...)`: the brief must be fully self-contained, and the kernel produces files via its Bash tool face. Material that needs plugin-backed production still goes to a project with the matching capability.
+1. Have a background executor create the material you need — a simple one-off execution task like this is routed with `Delegate(task=..., executor=...)`: the brief must be fully self-contained, and the executor produces files via its Bash tool face (when your tool surface has no Delegate, produce the files yourself with Bash). Material that needs plugin-backed production still goes to a project with the matching capability.
 2. Embed the material it returns into the Card you show the user.
 3. Embed the SVG in the Card — two options:
    - **Simple:** `<img src="/tmp/output.svg" style="width:100%;height:auto">` (recommended default)
    - **Dark-mode CSS:** Read the SVG file, strip `<?xml?>`/`<!DOCTYPE>`, replace `width` with `width="100%"`, inline the SVG content, add `<style>` CSS overrides (see templates below)
 
-## Persistence
+## Persistence and in-place revision
 
-Every card you render is also written to disk, as `${nebflow.shared.PathUtil.dataRootRenderValue}/cards/`, named `yyyyMMdd_HHmmss_<title>.html` (a second card in the same second gets a `-1`, `-2`, … suffix — nothing is ever overwritten). The bytes written are the **render source** exactly as supplied: what you passed as `html`, or the file's own content on the `filePath` leg — never the rewritten markup, so the saved file is the thing you would edit. The result carries a `persist` field: `{"ok": true, "path": "<absolute path>"}` on success, `{"ok": false, "reason": "…"}` when the write failed — a failed write never affects the rendered card. To change a card later, `Edit` its saved file and render that path with `filePath`.
+Every card call keeps its **render source** exactly as supplied (`html`, or the file's own bytes on the `filePath` leg — never the rewritten markup):
+- `html` input, or a `filePath` OUTSIDE `<dataRoot>/cards/`: the source is copied verbatim into `${nebflow.shared.PathUtil.dataRootRenderValue}/cards/` as `yyyyMMdd_HHmmss_<title>.html` (same-second collision gets `-1`, `-2`, …; nothing is overwritten). The result keeps `persist`: `{"ok": true, "path": "<absolute path>", "draft": false}` (or `{"ok": false, "reason": "…"}` when the source could not be saved) plus a one-line `nextStep`.
+- `filePath` INSIDE `<dataRoot>/cards/` (the normal Edit → re-render loop): NO copy is made — `persist.path` is that same file, so the path never changes between iterations.
+- Unresolved local references: the card STILL renders (`rendered: true`); those spots stay **blank** in the card with no placeholder text and no chat warning banner. The model result gets a short neutral `unresolved` line (file name + code) and structured `warnings` (ref → resolvedPath → reason → count); no re-render is needed for them.
+- NOT rendered (`rendered: false`) ONLY when the card itself cannot be produced — the render source could not be saved, or processing the source failed (a structural error). The source is saved verbatim when possible (no `_draft_` marker — state lives in the result); the result carries `rendered: false`, `persist`, `draftPath`, `notRenderedReason` and `nextStep`.
+
+**Next step after any call:** to change the card, `Edit` the saved file and call Card again with `filePath=<that absolute path>` — never resend the full card content. `notes` (decoded-form disclosures such as a `+` or `%20` path resolved as a space) never affect rendering.
+
+**Large or repeatedly edited cards:** `Write` the HTML to a file first (inside the data root or this project's `.nebflow/` directory — the only trees Card reads `filePath` from) and call Card with `filePath` directly; subsequent edits are `Edit` + `filePath` calls carrying only the path. Passing `html` directly stays supported for one-shot small cards.
 
 ## Rendering from a file
 
@@ -772,9 +850,9 @@ Pass `filePath` instead of `html` to render a local `.html`/`.htm` file (at most
 - filePath (string): absolute path to a local `.html`/`.htm` file (at most 2MB) whose content is rendered as the card — mutually exclusive with `html`. `~` expands to the user's home directory.
 - title (string, optional): title above card. Also the base of the saved file's name.
 
-Note: Local file paths in `src`/`href` are proxied by the backend to `/api/nf-file`, so **you MUST use absolute paths** — `/Users/you/project/plot.png`, `/tmp/output.svg`, `C:\\Users\\you\\project\\plot.png` (a Windows drive path; either separator works — `C:/Users/you/project/plot.png` too), or `${nebflow.shared.PathUtil.dataRootRenderValue}/projects/<name>/reports/plot.svg`. `~` expands to the user's home directory, and project workspaces live under `${nebflow.shared.PathUtil.dataRootRenderValue}/projects/<name>/` — write that full path, not `~/projects/<name>/…`. Relative paths are never resolved, on either leg — a card has no containing directory, so even when the HTML came from a file, a relative `src` is left alone and reported; that includes a drive-relative `C:plot.png`; Windows UNC references (`\\\\server\\share\\…`) are not resolved either. Local images ≤5MB (`png`/`jpg`/`jpeg`/`gif`/`webp`/`svg`/`bmp`) are embedded as base64 `data:` URIs, so they need no request — up to a TOTAL of 40,000 characters of `data:` URI per card, spent in document order (images past that total keep the `/api/nf-file?path=…` reference); every other reference needs a ticket the gateway mints only for paths its credential-namespace policy serves (data root: `${DataRootServedNamespacesText}`; project `.nebflow/`: `evidence*/`).
+Note: Local file paths in `src`/`href` are proxied by the backend to `/api/nf-file`, so **you MUST use absolute paths** — `/Users/you/project/plot.png`, `/tmp/output.svg`, `C:\\Users\\you\\project\\plot.png` (a Windows drive path; either separator works — `C:/Users/you/project/plot.png` too), or `${nebflow.shared.PathUtil.dataRootRenderValue}/projects/<name>/reports/plot.svg`. `~` expands to the user's home directory, and project workspaces live under `${nebflow.shared.PathUtil.dataRootRenderValue}/projects/<name>/` — write that full path, not `~/projects/<name>/…`. Relative paths are never resolved, on either leg — a card has no containing directory, so even when the HTML came from a file, a relative `src` is left alone and reported; that includes a drive-relative `C:plot.png`; Windows UNC references (`\\\\server\\share\\…`) are not resolved either. Path shapes are normalized as a fallback when the raw form is not found: WSL `/mnt/<drive>/…` (e.g. `/mnt/d/projects/x.png` → `D:/projects/x.png` on Windows), Git Bash/MSYS `/<single-letter>/…` (`/tmp/…` is not mapped), `file:///…` URLs, and backslash paths; percent-encoded spellings are still decoded (`%20`/`%E4…`); the normalized path still goes through the same credential-location refusal. Local images ≤5MB (`png`/`jpg`/`jpeg`/`gif`/`webp`/`svg`/`bmp`) are embedded as base64 `data:` URIs, so they need no request — up to a TOTAL of 40,000 characters of `data:` URI per card, spent in document order (images past that total keep the `/api/nf-file?path=…` reference); every other reference needs a ticket the gateway mints only for paths its credential-namespace policy serves (data root: `${DataRootServedNamespacesText}`; project `.nebflow/`: `evidence*/`).
 
-Every reference that could not be proxied is reported in this tool's result under `warnings` (`ref` → `resolvedPath` → `reason`: not-found / unresolvable / extension-not-allowed / size-exceeded / not-regular-file / not-readable / not-servable / other, plus `fileRefs` counts) and renders as a visible placeholder in the card instead of a silent blank box. Read `warnings` and fix the references before finishing. A path containing spaces is fine and needs no special spelling: write it as it is on disk (the server reads a bare `+` in a URL's `path=` parameter as a space, and `%20` also works). If a reference you wrote used URL escapes or a `+` and the tool resolved it in the decoded form, `notes` in this result says so.
+Every local reference that does not resolve is **left blank in the card** (no placeholder text) and does NOT block rendering: the card renders normally (`rendered: true`), the source stays verbatim in `cards/` (an existing `filePath` inside `cards/` stays in place, otherwise it is copied in as `yyyyMMdd_HHmmss_<title>.html`), and the model result gets a short neutral one-line `unresolved` list (file name + reason code, e.g. `fig1.png (missing)`) plus the structured `warnings` array (ref → resolvedPath → reason → count, no prose). **No re-render is needed for unresolved references** — do not render the card again just for them. A path containing spaces is fine and needs no special spelling: write it as it is on disk (the server reads a bare `+` in a URL's `path=` parameter as a space, and `%20` also works). If a reference you wrote used URL escapes or a `+` and the tool resolved it in the decoded form, `notes` in this result says so — `notes` is disclosure only and never affects rendering. The card is NOT rendered (`rendered: false`) only when the card itself cannot be produced — the render source could not be saved, or processing the source failed (a structural error).
 
 Example (graphviz SVG via img — recommended default):
 {"html":"<img src=\"/tmp/output.svg\" style=\"width:100%;height:auto;display:block\" alt=\"Architecture\"/>","title":"Architecture"}
@@ -856,11 +934,16 @@ Example (render a card from a file on disk — including one you saved earlier a
     val slug =
       val kept = title.filter(c => c.isLetterOrDigit && c < 128 || c == '.' || c == '_' || c == '-')
       if kept.isEmpty then "card" else kept.take(60)
+    // No `_draft_`/state marker in the name: `cards/` is a source store, not a
+    // rendered-card gallery (nothing lists it as a card list). The unrendered
+    // state lives in the result payload (`rendered:false` / `persist.draft:true`),
+    // so a draft that later renders in place keeps ONE stable file name.
+    val stem = s"${stamp}_$slug"
     var n = 0
-    var candidate = s"${stamp}_$slug.html"
+    var candidate = s"$stem.html"
     while java.nio.file.Files.exists(cardsDir.resolve(candidate)) do
       n += 1
-      candidate = s"${stamp}_$slug-$n.html"
+      candidate = s"$stem-$n.html"
     candidate
 
   /**
@@ -879,18 +962,47 @@ Example (render a card from a file on disk — including one you saved earlier a
    * must still render — the caller gets the ordinary payload plus
    * `"persist":{"ok":false,"reason":"…"}`, never a `Left`.
    */
-  private def persistCardSource(source: String, title: String): Json =
+  private def persistCardSource(source: String, title: String, draft: Boolean): Json =
     try
       java.nio.file.Files.createDirectories(cardsDir)
       val name = cardFileName(java.time.LocalDateTime.now().format(CardFileStamp), title)
       val path = cardsDir.resolve(name)
       java.nio.file.Files.write(path, source.getBytes(java.nio.charset.StandardCharsets.UTF_8))
-      Json.obj("ok" -> true.asJson, "path" -> path.toAbsolutePath.normalize.toString.asJson)
+      Json.obj(
+        "ok" -> true.asJson,
+        "path" -> path.toAbsolutePath.normalize.toString.asJson,
+        "draft" -> draft.asJson
+      )
     catch
       case e: Throwable =>
         val reason = Option(e.getMessage).filter(_.nonEmpty).getOrElse(e.getClass.getSimpleName)
         logger.warn(s"Card: could not persist the render source to $cardsDir (${e.getClass.getSimpleName}: $reason)")
-        Json.obj("ok" -> false.asJson, "reason" -> s"${e.getClass.getSimpleName}: $reason".asJson)
+        Json.obj(
+          "ok" -> false.asJson,
+          "reason" -> s"${e.getClass.getSimpleName}: $reason".asJson,
+          "draft" -> draft.asJson
+        )
+
+  /** True when `file` really resolves to a file inside `<dataRoot>/cards/`. */
+  private def isInsideCardsDir(file: Path): Boolean =
+    try
+      val dir = cardsDir.toRealPath()
+      val real = file.toRealPath()
+      real.startsWith(dir) && real != dir
+    catch case _: Throwable => false
+
+  /**
+   * Persist result for a `filePath` that ALREADY lives in `<dataRoot>/cards/`:
+   * the file itself IS the persisted source (no second copy). Both a failed and
+   * a successful re-render report the same stable path, so Edit → re-render
+   * iterates on one file forever. `draft` still reflects this call's outcome.
+   */
+  private def inPlaceCardPersist(file: Path, draft: Boolean): Json =
+    Json.obj(
+      "ok" -> true.asJson,
+      "path" -> file.toAbsolutePath.normalize.toString.asJson,
+      "draft" -> draft.asJson
+    )
 
   /**
    * The directories this server reads a card source from: the **data root**
@@ -900,7 +1012,7 @@ Example (render a card from a file on disk — including one you saved earlier a
    *  deliberately wider than the endpoint's served subset).
    */
   private def cardSourceRoots: List[Path] =
-    List(nebflow.shared.PathUtil.dataRoot.toNIO, java.nio.file.Paths.get(os.pwd.toString).resolve(".nebflow"))
+    List(nebflow.shared.PathUtil.dataRoot.toNIO, java.nio.file.Paths.get(os.pwd.toString).resolve(".stand"))
       .map(p =>
         try p.toRealPath()
         catch case _: Throwable => p.toAbsolutePath.normalize
@@ -961,9 +1073,9 @@ Example (render a card from a file on disk — including one you saved earlier a
    *  throws) refuses. Every message names the reason; the file's bytes and the
    *  credential path's own content are never echoed.
    */
-  private def readCardSource(rawPath: String): Either[ToolError, String] =
+  private def readCardSource(rawPath: String): Either[ToolError, (Path, String)] =
     val supplied = rawPath.trim
-    def refuse(reason: String): Either[ToolError, String] =
+    def refuse(reason: String): Either[ToolError, (Path, String)] =
       Left(ToolError(s"Card: cannot render `filePath` — $reason. Supplied: `$supplied`"))
     if supplied.isEmpty then refuse("the path is empty")
     else
@@ -1060,10 +1172,11 @@ Example (render a card from a file on disk — including one you saved earlier a
                         )
                       else
                         Right(
-                          new String(
-                            java.nio.file.Files.readAllBytes(real),
-                            java.nio.charset.StandardCharsets.UTF_8
-                          )
+                          path.toAbsolutePath.normalize ->
+                            new String(
+                              java.nio.file.Files.readAllBytes(real),
+                              java.nio.charset.StandardCharsets.UTF_8
+                            )
                         )
                   end match
                 end if
@@ -1091,7 +1204,7 @@ Example (render a card from a file on disk — including one you saved earlier a
   def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     if nebflow.core.ask.AskSessions.isAskSession(ctx.sessionId) ||
       ctx.sessionId.exists(nebflow.shared.SessionScope.isMainSession)
-    then renderCard(input)
+    then renderCard(input, ctx.sessionId.filter(_.trim.nonEmpty))
     else
       IO.pure(
         Left(
@@ -1101,7 +1214,7 @@ Example (render a card from a file on disk — including one you saved earlier a
         )
       )
 
-  private def renderCard(input: JsonObject): IO[Either[ToolError, String]] =
+  private def renderCard(input: JsonObject, sid: Option[String] = None): IO[Either[ToolError, String]] =
     val suppliedHtml = input("html").flatMap(_.asString).filter(_.nonEmpty)
     val suppliedFilePath = input("filePath").flatMap(_.asString).filter(_.nonEmpty)
     (suppliedHtml, suppliedFilePath) match
@@ -1121,30 +1234,14 @@ Example (render a card from a file on disk — including one you saved earlier a
         IO.blocking {
           readCardSource(filePath) match
             case Left(error) => Left(error)
-            case Right(source) =>
-              val outcome = embedLocalFiles(source)
-              val persist = persistCardSource(source, title)
-              Right(s"$CardSentinel${cardPayload(outcome, title, persist)}")
+            case Right((sourcePath, source)) => Right(completeCardSource(source, title, Some(sourcePath), sid))
         }
       case _ =>
         extractHtml(input) match
           case Some(rawHtml) =>
             val title = extractTitle(input)
             IO.blocking {
-              // A3: persist BEFORE `embedLocalFiles` rewrites a single byte.
-              val persist = persistCardSource(rawHtml, title)
-              val outcome = embedLocalFiles(rawHtml)
-              val distinct = distinctRejections(outcome.rejects)
-              val listed = distinct.take(MaxListedWarnings)
-              if distinct.nonEmpty then
-                logger.warn(
-                  s"Card: ${outcome.rejects.size} local file reference(s) NOT proxied (" +
-                    listed
-                      .map { case (rejected, count) => s"${rejected.value} [${rejected.failure.code}]x$count" }
-                      .mkString(", ") +
-                    ")"
-                )
-              Right(s"$CardSentinel${cardPayload(outcome, title, persist)}")
+              Right(completeCardSource(rawHtml, title, sid = sid))
             }
 
           case None =>
@@ -1167,9 +1264,88 @@ Example (render a card from a file on disk — including one you saved earlier a
   end renderCard
 
   /**
-   * The card payload object. Field order is a contract with the guard
+   * Finish one card call from its EXACT render source (the `html` argument or
+   * the `filePath` file's bytes): scan local references, persist the source
+   * verbatim, and decide the outcome.
+   *
+   * 2026-12-15 作者令（放宽）：
+   *   - 解析不到的本地引用**不再阻断渲染**：卡片照常渲染，引用位留空白；源文件
+   *     照常落盘（A3 不变：落盘的永远是 source 原文，绝不是改写后的 markup）。
+   *   - 「不渲染」只留给卡片本身渲染不了的情况：源文件存不下来（persist 写失败）
+   *     或处理源文时抛错（结构坏到出不来）。
+   * 2026-12-15 收口：`filePath` 指向的文件若已经在 `<dataRoot>/cards/` 内，
+   * 不再另存副本 —— persist.path 就是该文件本身，成功与失败都指向同一路径。
+   * 只有来源在卡片目录之外（项目/临时文件，或 `html` 直传）才复制进 `cards/`。
+   */
+  private def completeCardSource(
+    source: String,
+    title: String,
+    sourceFile: Option[Path] = None,
+    sid: Option[String] = None
+  ): String =
+    val outcomeAttempt =
+      try Right(embedLocalFiles(source, sid))
+      catch
+        case e: Throwable =>
+          logger.warn(
+            s"Card: NOT rendered — source processing failed (${e.getClass.getSimpleName}: " +
+              Option(e.getMessage).getOrElse("") + ")"
+          )
+          Left(e)
+    outcomeAttempt match
+      case Left(e) =>
+        val reason =
+          s"source processing failed (${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse("")})"
+        val persist = sourceFile
+          .filter(isInsideCardsDir)
+          .map(p => inPlaceCardPersist(p, draft = true))
+          .getOrElse(persistCardSource(source, title, draft = true))
+        s"$CardSentinel${cardFailurePayload(EmbedOutcome(source, 0, 0, 0, Nil, 0, Nil), title, persist, reason)}"
+      case Right(outcome) =>
+        val persist = sourceFile
+          .filter(isInsideCardsDir)
+          .map(p => inPlaceCardPersist(p, draft = false))
+          .getOrElse(persistCardSource(source, title, draft = false))
+        val saved = persist.hcursor.get[Boolean]("ok").toOption.contains(true)
+        if !saved then
+          val reason = persist.hcursor.get[String]("reason").toOption.getOrElse("unknown error")
+          logger.warn(s"Card: NOT rendered — render source could not be saved ($reason)")
+          s"$CardSentinel${cardFailurePayload(outcome, title, persist, s"render source could not be saved ($reason)")}"
+        else
+          val unresolved = distinctRejections(outcome.rejects).size
+          if unresolved > 0 then logger.info(s"Card rendered with $unresolved unresolved local reference(s) left blank")
+          s"$CardSentinel${cardPayload(outcome, title, persist)}"
+
+  /** One-line next step for a NOT-RENDERED structural failure. */
+  private def failureNextStep(persist: Json, reason: String): String =
+    val saved =
+      persist.hcursor.get[Boolean]("ok").toOption.contains(true) &&
+        persist.hcursor.get[String]("path").toOption.exists(_.nonEmpty)
+    if saved then
+      val p = persist.hcursor.get[String]("path").getOrElse("")
+      s"Card NOT rendered — $reason. Source at $p. Next: Edit this file, then call Card with " +
+        s"{\"filePath\":\"$p\"} to render it again — do not resend the full card."
+    else s"Card NOT rendered — $reason. Fix the problem and call Card again."
+
+  /** One-line next step for a rendered card: revise in place via filePath. */
+  private def successNextStep(persist: Json): String =
+    val saved =
+      persist.hcursor.get[Boolean]("ok").toOption.contains(true) &&
+        persist.hcursor.get[String]("path").toOption.exists(_.nonEmpty)
+    if saved then
+      val p = persist.hcursor.get[String]("path").getOrElse("")
+      s"To revise this card, Edit $p and call Card with {\"filePath\":\"$p\"} to render it again — " +
+        "do not resend the full card."
+    else
+      val reason = persist.hcursor.get[String]("reason").toOption.getOrElse("unknown error")
+      s"The card rendered, but its source could not be saved ($reason) — pass the full html again to revise it."
+
+  /**
+   * The rendered card payload object. Field order is a contract with the guard
    *  (fileRefs/warnings lead so a >50K card's 2048-char preview keeps the
-   *  failure visible) — see the note at the `fileRefs` key.
+   *  reference facts visible) — see the note at the `fileRefs` key.
+   *  Unresolved references do NOT block: `rendered:true` + html are always here;
+   *  `warnings` stays structured for tests/frontend diagnostics.
    */
   private def cardPayload(outcome: EmbedOutcome, title: String, persist: Json): String =
     val distinct = distinctRejections(outcome.rejects)
@@ -1185,13 +1361,52 @@ Example (render a card from a file on disk — including one you saved earlier a
         ),
         "warnings" -> warningsJson(listed),
         "notes" -> Json.arr(outcome.notes.map(_.asJson)*),
+        "rendered" -> true.asJson,
         "html" -> outcome.html.asJson,
         "title" -> title.asJson,
-        "persist" -> persist
+        "persist" -> persist,
+        "nextStep" -> successNextStep(persist).asJson
       )
       .noSpaces
 
   end cardPayload
+
+  /**
+   * The NOT-RENDERED payload (structural failure ONLY — source not saved or
+   * unrenderable): same leading fields so `summarizeResult` / the frontend
+   * still read `fileRefs` and `warnings`, but NO `html` key (nothing to render).
+   * `draftPath` is the saved source path when available.
+   */
+  private def cardFailurePayload(
+    outcome: EmbedOutcome,
+    title: String,
+    persist: Json,
+    reason: String
+  ): String =
+    val distinct = distinctRejections(outcome.rejects)
+    val listed = distinct.take(MaxListedWarnings)
+    val draftPath = persist.hcursor.get[String]("path").toOption
+    Json
+      .obj(
+        "fileRefs" -> fileRefsJson(
+          outcome.proxied,
+          distinct.size,
+          distinct.size - listed.size,
+          outcome.exempt,
+          List("inlined" -> outcome.inlined, "deferred" -> outcome.deferred)
+        ),
+        "warnings" -> warningsJson(listed),
+        "notes" -> Json.arr(outcome.notes.map(_.asJson)*),
+        "rendered" -> false.asJson,
+        "title" -> title.asJson,
+        "persist" -> persist,
+        "draftPath" -> draftPath.fold(Json.Null: Json)(_.asJson),
+        "notRenderedReason" -> reason.asJson,
+        "nextStep" -> failureNextStep(persist, reason).asJson
+      )
+      .noSpaces
+
+  end cardFailurePayload
 
   /**
    * Try to extract valid HTML from the input with multi-level fallback:
@@ -1232,17 +1447,71 @@ Example (render a card from a file on disk — including one you saved earlier a
 
   def summarizeResult(input: JsonObject, result: String): String =
     val title = input("title").flatMap(_.asString).getOrElse("Card")
-    val failed = unresolvedFileRefs(result)
     val exempt = exemptFileRefs(result)
-    // Visibility (carderr batch): a card whose local references were dropped
-    // used to look like a clean `Card rendered` in the chat header as well.
-    // toolfail batch: a suppressed app-route exemption is surfaced too, so
-    // `fileRefs.exempt` is not a silent counter.
-    val note =
-      if failed > 0 then s" — $failed file reference(s) NOT proxied"
-      else if exempt > 0 then s" — $exempt app-route reference(s) exempt"
-      else ""
-    s"$title rendered$note"
+    val json =
+      if result.startsWith(CardSentinel) then result.substring(CardSentinel.length)
+      else result
+    val rendered = io.circe.parser
+      .parse(json)
+      .toOption
+      .flatMap(_.asObject)
+      .flatMap(_.apply("rendered"))
+      .flatMap(_.asBoolean)
+      .getOrElse(true)
+    // 2026-12-15 作者令：解析不到的图片引用不再在对话里显示「N file references …」
+    // 提示 —— 头部只报卡片已渲染/未渲染；`exempt` 仍保留为一行的计数可见性。
+    val note = if exempt > 0 then s" — $exempt app-route reference(s) exempt" else ""
+    if !rendered then s"$title NOT rendered"
+    else s"$title rendered$note"
+
+  /**
+   * Neutral reason code for the model-facing one-line unresolved list (作者令:
+   * 不用 could not / not-found 这种报错措辞). The structured payload `warnings`
+   * keeps the original machine codes for tests.
+   */
+  private def neutralRefCode(code: String): String =
+    code match
+      case "not-found" => "missing"
+      case "unresolvable" => "unresolved"
+      case "extension-not-allowed" => "unsupported-type"
+      case "size-exceeded" => "too-large"
+      case "not-regular-file" => "not-a-file"
+      case "not-readable" => "unreadable"
+      case "not-servable" => "restricted"
+      case "" => "other"
+      case other => other
+
+  private def refFileName(ref: String): String =
+    val parts = ref.trim.split("""[\\/]""").filter(_.nonEmpty)
+    parts.lastOption.getOrElse(ref.trim)
+
+  /** Structured warnings for the model face — no prose `detail` field. */
+  private def conciseWarnings(payload: Json): Json =
+    val arr = payload.hcursor.downField("warnings").focus.flatMap(_.asArray).getOrElse(Vector.empty)
+    Json.arr(
+      arr.map { w =>
+        Json.obj(
+          "ref" -> w.hcursor.downField("ref").focus.getOrElse(Json.Null),
+          "resolvedPath" -> w.hcursor.downField("resolvedPath").focus.getOrElse(Json.Null),
+          "reason" -> w.hcursor.downField("reason").focus.getOrElse(Json.Null),
+          "count" -> w.hcursor.downField("count").focus.getOrElse(1.asJson)
+        )
+      }*
+    )
+
+  /** One short neutral line: `file.png (missing), other.png (missing x2)`. */
+  private def unresolvedLine(payload: Json): Option[String] =
+    val arr = payload.hcursor.downField("warnings").focus.flatMap(_.asArray).getOrElse(Vector.empty)
+    if arr.isEmpty then None
+    else
+      val parts = arr.map { w =>
+        val ref = w.hcursor.get[String]("ref").toOption.getOrElse("")
+        val code = neutralRefCode(w.hcursor.get[String]("reason").toOption.getOrElse(""))
+        val count = w.hcursor.get[Int]("count").toOption.getOrElse(1)
+        val name = refFileName(ref)
+        if count > 1 then s"$name ($code x$count)" else s"$name ($code)"
+      }
+      Some(parts.mkString(", "))
 
   /**
    * The **model-facing projection** of a card result (imgticket batch ii,
@@ -1282,12 +1551,35 @@ Example (render a card from a file on disk — including one you saved earlier a
     io.circe.parser.parse(json).toOption match
       case Some(payload) =>
         val title = payload.hcursor.get[String]("title").toOption.filter(_.nonEmpty).getOrElse("Card")
-        val htmlChars = payload.hcursor.get[String]("html").toOption.map(_.length)
-        Json
-          .obj(
+        val rendered = payload.hcursor.get[Boolean]("rendered").toOption.getOrElse(true)
+        if !rendered then
+          // Structural failure ONLY (source not saved / source processing failed).
+          // Keep facts minimal: persist.reason / notRenderedReason / nextStep.
+          Json
+            .obj(
+              "card" -> title.asJson,
+              "rendered" -> false.asJson,
+              "fileRefs" -> payload.hcursor.downField("fileRefs").focus.getOrElse(Json.obj()),
+              "warnings" -> conciseWarnings(payload),
+              "notes" -> payload.hcursor.downField("notes").focus.getOrElse(Json.arr()),
+              "draftPath" -> payload.hcursor.downField("draftPath").focus.getOrElse(Json.Null),
+              "persist" -> payload.hcursor.downField("persist").focus.getOrElse(Json.obj()),
+              "notRenderedReason" -> payload.hcursor.downField("notRenderedReason").focus.getOrElse(Json.Null),
+              "nextStep" -> payload.hcursor.downField("nextStep").focus.getOrElse(Json.Null),
+              "htmlChars" -> 0.asJson,
+              "note" -> ("The card was NOT rendered (the render source was not saved or the source could not be "
+                + "processed). Fix the reported problem and call Card again.").asJson
+            )
+            .noSpaces
+        else
+          val htmlChars = payload.hcursor.get[String]("html").toOption.map(_.length)
+          val unresolved = unresolvedLine(payload)
+          val fields = List(
             "card" -> title.asJson,
+            "rendered" -> true.asJson,
             "fileRefs" -> payload.hcursor.downField("fileRefs").focus.getOrElse(Json.obj()),
-            "warnings" -> payload.hcursor.downField("warnings").focus.getOrElse(Json.arr()),
+            // Structured only, no prose detail (作者令：warnings 可为测试保留，但不要散文).
+            "warnings" -> conciseWarnings(payload),
             // imgref batch: the decoded-form disclosures ride into the model
             // face too — the model must be able to see that its escape-spelled
             // path was accepted in a different form (作者令：命中即须说明形态）。
@@ -1296,11 +1588,15 @@ Example (render a card from a file on disk — including one you saved earlier a
             // file, then render that path" is a loop the model can only close
             // itself if it is told the path it just wrote.
             "persist" -> payload.hcursor.downField("persist").focus.getOrElse(Json.obj()),
-            "htmlChars" -> htmlChars.getOrElse(0).asJson,
+            "nextStep" -> payload.hcursor.downField("nextStep").focus.getOrElse(Json.Null),
+            "htmlChars" -> htmlChars.getOrElse(0).asJson
+          ) ++ unresolved.toList.map(line => "unresolved" -> line.asJson) ++ List(
             "note" -> ("The card HTML (including any inlined images) is rendered to the user and is not returned as "
-              + "text; `fileRefs` and `warnings` above are the facts to act on.").asJson
+              + "text; `fileRefs` and `warnings` above are the facts to act on. Unresolved references are left blank "
+              + "in the card — no re-render is needed for them. To revise, Edit the persisted file and call Card "
+              + "with `filePath` — do not resend the full card.").asJson
           )
-          .noSpaces
+          Json.obj(fields*).noSpaces
       // 载荷不可解析（构造上不该发生）：回一句固定的极小摘要 —— 🔴 绝不把 `result`
       // 原样回灌（那正是本批要关掉的行为）。
       case None =>

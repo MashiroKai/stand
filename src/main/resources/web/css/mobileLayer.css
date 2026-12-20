@@ -532,9 +532,11 @@ body.mobile-layer #canvas-toggle-btn {
 }
 
 /* 手机绑定 / 文件浏览器的间接入口一并退场：
-   项目卡「在文件浏览器中打开」按钮（projectTab.js 桌面渲染零改动，仅隐藏） */
+   项目卡「用其他编辑器打开」（含选择下拉）按钮手机层隐藏；
+   非本机/手机层只剩「内置浏览器打开」时（.project-open-split.is-builtin-only）保留可见
+   （作者 2026-12-16：「只能使用内置浏览器打开」）。 */
 body.mobile-layer .project-open-btn,
-body.mobile-layer .project-open-split {
+body.mobile-layer .project-open-split:not(.is-builtin-only) {
   display: none !important;
 }
 
@@ -988,7 +990,8 @@ body.mobile-layer .mobile-back-btn svg {
    padding-top 让出首屏初始位置；滚动时内容从悬浮标题胶囊、二级切换胶囊与四角浮钮下方
    穿过并透过毛玻璃折射，零顶部硬切截断。 */
 body.mobile-layer .mobile-subpage {
-  --mobile-scroll-end: calc(var(--ds-space-6, 24px) + env(safe-area-inset-bottom, 0px));
+  border-radius: var(--ds-radius-none);
+  --mobile-subpage-scroll-end: calc(var(--ds-space-6, 24px) + env(safe-area-inset-bottom, 0px));
   position: fixed;
   inset: 0;
   z-index: 9000;
@@ -1011,7 +1014,7 @@ body.mobile-layer .mobile-subpage-scroll {
   padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
   padding-left: var(--ds-space-4, 16px);
   padding-right: var(--ds-space-4, 16px);
-  padding-bottom: var(--mobile-scroll-end, calc(var(--ds-space-6, 24px) + env(safe-area-inset-bottom, 0px)));
+  padding-bottom: var(--mobile-subpage-scroll-end, calc(var(--ds-space-6, 24px) + env(safe-area-inset-bottom, 0px)));
   scroll-padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
   box-sizing: border-box;
 }
@@ -1041,7 +1044,7 @@ body.mobile-layer .mobile-subpage-seg::-webkit-scrollbar { display: none; }
 body.mobile-layer .mobile-subpage-seg > button {
   flex: 0 0 auto;
   height: 32px;
-  padding: 0 var(--ds-space-3h, 14px);
+  padding: 0 var(--ds-space-3, 14px);
   border: 0;
   border-radius: var(--ds-radius-pill);
   background: transparent;
@@ -1098,6 +1101,27 @@ body.mobile-layer .mobile-page-body {
    不受本档影响。 */
 body.mobile-layer .mobile-page:not(.mobile-page-nohead) .mobile-page-body {
   padding-top: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+}
+/* 设置层级子页顶部渐隐带（录音面板批 2b，作者验收 2026-12-15 ①）：
+   设置子页的折叠体在手机层是同一页体里滚动的长内容，滚动态会从返回钮/标题胶囊
+   底下穿过——作者实拍「编辑转写引擎」头一个字被返回钮盖掉。这里给设置子页的
+   滚动体加一道与让位同源（--mchrome-clear）的渐隐：内容进入 chrome 带即淡出，
+   静止态首件仍在带下方完整可见（padding-top 不变）。只覆盖 data-page^=settings-
+   的四个设置子页，其余页保持既有 scroll-under 观感（不扩大改动面）。 */
+body.mobile-layer .mobile-page[data-page^="settings-"] .mobile-page-body {
+  --settings-chrome-fade: calc(var(--mchrome-clear) + env(safe-area-inset-top, 0px));
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent var(--settings-chrome-fade),
+    currentColor calc(var(--settings-chrome-fade) + 12px)
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent var(--settings-chrome-fade),
+    currentColor calc(var(--settings-chrome-fade) + 12px)
+  );
 }
 /* 合流批注（顶栏批 15:19 ∪ 悬浮钮批 16:03）：dock 根页顶栏整体退役
    （.mobile-page-nohead，无 chrome 带可让位）——页体顶归零（安全区顶距由
@@ -1287,6 +1311,26 @@ body.mobile-layer .mobile-page[data-page='conversation'] .fm-select-bar:not([hid
   margin: 0;
   z-index: 4;
   border-radius: var(--ds-radius-input);
+}
+/* 主会话 / Bot 窗（2026-12-15 手机端转发链路整改）：`#input-area` 是 bottom:0
+   绝对层（含 dock 座位内距）⇒ 流内的 `.fm-select-bar` 落到 dock 之下，转发/退出
+   被 dock 拦截点击（before 实拍复现）。改为悬浮在整块 #input-area 之上（高度由
+   chat.js watchComposerFootprint 实测发布到 body 的 --mobile-main-composer-measured），
+   材质/圆角/描边取输入条同族玻璃单源 ⇒ 条在消息之上可读、两枚动作键可点。 */
+body.mobile-layer #main .fm-select-bar:not([hidden]) {
+  position: absolute;
+  left: var(--dock-inset-x);
+  right: var(--dock-inset-x);
+  bottom: calc(var(--mobile-main-composer-measured, 128px) + var(--ds-space-2, 8px));
+  margin: 0;
+  z-index: 4;
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border: 1px solid var(--ds-border, var(--color-frame-border));
+  border-top: 1px solid var(--ds-border, var(--color-frame-border));
+  border-radius: var(--ds-radius-input);
+  background: var(--ds-surface, var(--color-surface));
+  box-shadow: var(--ds-shadow-pop);
+  color: var(--color-text);
 }
 /* 玻璃 backdrop 捕获修复（浮层三件批实测）：`overflow: hidden` 的祖先会把
    `backdrop-filter` 的取材截断到该祖先自己的底面上（实测：输入条玻璃带在
@@ -1875,7 +1919,7 @@ body.mobile-layer #memory-modal .memory-tabs::-webkit-scrollbar { display: none;
 body.mobile-layer #memory-modal .memory-tab {
   flex: 0 0 auto;
   height: 32px;
-  padding: 0 var(--ds-space-3h, 14px);
+  padding: 0 var(--ds-space-3, 14px);
   border-radius: var(--ds-radius-pill);
   white-space: nowrap;
 }
@@ -2074,8 +2118,8 @@ body.mobile-layer .mf-strip-chip { pointer-events: auto; }
    放在顶栏下面」的原语义，只是顶栏变高了）。
    特异性注：split.css 的同源规则是 `#canvas-content .canvas-md-scroll.canvas-viewer-
    safe-top`（(1,2,0)），本条带 id + 类链 (1,4,0) 才压得住；别把它降成无 id 形态。 */
-body.mobile-layer #canvas-content .canvas-viewer-safe-top:not(.canvas-monaco-container),
-body.mobile-layer .mf-canvas-page .canvas-viewer-safe-top:not(.canvas-monaco-container),
+body.mobile-layer #canvas-content .canvas-viewer-safe-top:not(.canvas-monaco-container):not(.canvas-tab-pane),
+body.mobile-layer .mf-canvas-page .canvas-viewer-safe-top:not(.canvas-monaco-container):not(.canvas-tab-pane),
 body.mobile-layer #canvas-content .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)),
 body.mobile-layer .mf-canvas-page .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer)) {
   padding-top: var(--mf-strip-h, calc(var(--mchrome-clear) + var(--ds-space-6) - var(--ds-space-1)));
@@ -2462,6 +2506,9 @@ body.mobile-layer .mf-strip-chip.on:has(.bu-header-status) .mf-strip-label {
   overflow: hidden;
   min-width: 0;
   padding-right: 0;
+;overflow-wrap: anywhere;
+  -webkit-line-clamp: unset;
+  text-overflow: ellipsis;
 }
 /* 防复活钉（水平渐隐）：签视觉层 / 展开腿在旧档里各挂过方向 mask，本批一并归零。
    scripts/check-mobile-canvas-strip.mjs S2 同时会红 —— 想再加水平羽化，先改本块
@@ -2804,19 +2851,25 @@ body.mobile-layer .mf-deck-card {
   background: var(--card-bg);
   color: var(--color-frame-text);
   box-shadow: var(--ds-shadow-deck-card);
-  /* 位姿：横移（--dtx，卡列）+ 纵坠（--dty，跟手预览）+ 缩径（--dsc）。
-     origin = center：中央卡缩 1 时不位移，邻卡缩径后仍以自身中心为轴。 */
+                                                
+                                                  
   transform: translate(-50%, -50%) translate(var(--dtx, 0px), var(--dty, 0px)) scale(var(--dsc, 1));
   opacity: var(--dop, 1);
-  /* 越靠边越暗越模糊（参考图两侧卡的明显变暗）：brightness 压暗 + blur 化开，
-     与 --dsc/--dop 同一曲线族（JS 六变量同源）。 */
+                                                   
+                                      
   filter: brightness(var(--ddark, 1)) blur(var(--dblur, 0px));
   transition:
     transform var(--dur-2, 320ms) cubic-bezier(0.22, 0.61, 0.36, 1),
     opacity 220ms ease;
   will-change: transform, opacity;
-  contain: layout style;
+  /* 8e8233a7b 误给卡面加 `overflow-y:auto` 使其成为滚动容器（touch-action 解析落
+     自身 auto）⇒ CDP/浏览器在斜滑/竖滑中发 pointercancel，轴锁手势被中途收走
+     （mobile-stack-swipe-axis-lock A1/A2/A3/A3b 全红）。卡面是只读快照（内层已按
+     槽宽等比缩放进 thumb），不需要原生滚动；显式 touch-action:none 把双轴交回
+     stage 的 JS 轴锁。 */
   cursor: pointer;
+  touch-action: none;
+  contain: layout style paint;
 }
 body.mobile-layer .mf-deck-card.is-far { pointer-events: none; visibility: hidden; }
 /* 拖 Gesture 中跟手（JS 每次 layoutDeck 改变量）：过渡关掉，直写即跟手。 */
@@ -3065,14 +3118,13 @@ body.mobile-layer #usage-overlay.closing {
    返回/双关闭——页面壳 .mobile-page-header 唯一「<」统管出页；桌面关闭路径
    本身保留（Escape/外部关闭 ⇒ 对账弹栈，见 navController）。
    清查面：设置 X / 用量 X（沿袭）＋ 搜索 X / 心跳 X / 会话窗 ✕ /
-   任务面板 X / 项目页链视图返回条（返回条其余件——标题/摘要/视图筛选——保留）。 */
+   任务面板 X。 */
 body.mobile-layer #settings-modal-close,
 body.mobile-layer #usage-close,
 body.mobile-layer #search-modal-close,
 body.mobile-layer #daemon-close-btn,
 body.mobile-layer #mobile-pages .fm-modal-close,
-body.mobile-layer #mobile-pages .mh-tpanel .tp-x,
-body.mobile-layer #mobile-pages .flowmap-nav-bar .flowmap-back-btn {
+body.mobile-layer #mobile-pages .mh-tpanel .tp-x {
   display: none !important;
 }
 
@@ -3430,8 +3482,12 @@ body.mobile-layer .mf-social-sealed-sub {
    就行」）：.mf-notify-* / .mf-msgrow* 四条样式随段落一起摘除，零残留死样式。
    站内通知仍由桌面 #notification-banner（#top-overlays 内）承载。 */
 
-/* ── 附件条 v4（uifix 批 2026-10-22）：手机层单行 + 「+N」折叠差异 ── */
-body.mobile-layer #attachment-preview { flex-wrap: nowrap; }
+/* ── 附件条 v4（uifix 批 2026-10-22）：手机层单行 + 「+N」折叠差异 ──
+   composer-quote-attachment-unify 批返修（作者验收打回 2026-12-12）：条带已是两行
+   结构（第一行胶囊 / 第二行全部附件，见 css/input.css），「单行 + 折叠」语义落在
+   **第二行**上 —— 本作用域令牌与折叠腿（js/attachStripFold.js）同改该行。 */
+body.mobile-layer #attachment-preview .att-strip-atts,
+body.mobile-layer .fm-quote-strip .att-strip-atts { flex-wrap: nowrap; }
 
 /* ── 待办入口**端区分**（作者令 2026-11-05 09:28，逐字）──────────────────
    「手机端的待办…跟电脑端的区分开，电脑端是一个胶囊，手机端还是需要是之前那个
@@ -3857,6 +3913,7 @@ body.mobile-layer .ask-dock.closed .ask-input {
 }
 /* ── 大图查看器顶部悬浮圆钮（item 16：手机层归 48px g2-fab 基准；桌面保持 30px）── */
 body.mobile-layer .nf-lightbox-close,
+body.mobile-layer .nf-lightbox-locate,
 body.mobile-layer .nf-lightbox-fav,
 body.mobile-layer .nf-lightbox-quote,
 body.mobile-layer .nf-lightbox-opentab {
@@ -3866,6 +3923,11 @@ body.mobile-layer .nf-lightbox-opentab {
   opacity: 1;
 }
 body.mobile-layer .nf-lightbox-close { left: var(--mchrome-top, 16px); }
+/* 「定位到消息」钮（媒体统一索引批 P6）：与其余顶部圆钮同一排、同 .g2-fab 规格，
+   左组第二枚（关闭钮 16 + 48 + 8 缝 = 72）。 */
+body.mobile-layer .nf-lightbox-locate {
+  left: calc(var(--mchrome-top, 16px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px));
+}
 body.mobile-layer .nf-lightbox-fav,
 body.mobile-layer .nf-lightbox-quote,
 body.mobile-layer .nf-lightbox-opentab { right: var(--mchrome-top, 16px); }
@@ -3878,6 +3940,7 @@ body.mobile-layer .nf-lightbox[data-nf-lb-gallery="on"][data-nf-lb-fav="on"] .nf
   right: calc(var(--mchrome-top, 16px) + (var(--mtap-lg, 48px) + var(--ds-space-2, 8px)) * 2);
 }
 body.mobile-layer .nf-lightbox-close svg,
+body.mobile-layer .nf-lightbox-locate svg,
 body.mobile-layer .nf-lightbox-fav svg,
 body.mobile-layer .nf-lightbox-quote svg,
 body.mobile-layer .nf-lightbox-opentab svg {
@@ -4284,6 +4347,7 @@ body:not(.mobile-layer) .mfs-back { display: none !important; }
 body.mobile-layer .bgt-overlay,
 body.mobile-layer #secrets-overlay,
 body.mobile-layer .wsp-overlay,
+body.mobile-layer .recording-vp-overlay,
 body.mobile-layer #modal-overlay:not(.takeover-live),
 body.mobile-layer #rules-overlay,
 body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay),
@@ -4360,6 +4424,7 @@ body.mobile-layer #modal-overlay.takeover-live {
 body.mobile-layer .bgt-overlay .bgt-modal,
 body.mobile-layer #secrets-modal,
 body.mobile-layer .wsp-panel,
+body.mobile-layer .recording-vp-dialog,
 body.mobile-layer #modal-box,
 body.mobile-layer #delete-box,
 body.mobile-layer #conflict-box,
@@ -4372,7 +4437,7 @@ body.mobile-layer #dropbox-overlay .dropbox-modal {
   height: 100% !important;
   max-height: none !important;
   margin: 0 !important;
-  border-radius: 0 !important;
+  border-radius: var(--ds-radius-none) !important;
   border-left: none !important;
   border-right: none !important;
   transform: none !important;
@@ -4448,6 +4513,172 @@ body.mobile-layer .fm-context-menu button.danger:not(.mfs-back) {
 }
 /* 注入的左上返回钮：保持 g2-fab 48px 几何（按钮行的全宽规则不得吞它）。 */
 body.mobile-layer .fm-context-menu > .mfs-back { flex: none; }
+
+/* ── B 族补：消息类长按菜单 → 锚定浮层（task#4749 阶段 2 · 作者令 2026-12-14
+   02:28 五项拍板②⑤）────────────────────────────────────────────────
+   上面 B 族的全屏动作表 = 弹窗退场批②令——**联系人行/设备切换等非消息调用方
+   维持**（不回退）；消息类菜单（主会话/好友窗气泡行、文件卡，showAnchoredMenu
+   落 .nf-anchor-menu **独立类**——刻意不带 .fm-context-menu：B 族铺平规则以该类
+   为作用域且带 !important，共用类名会让 `top/left:auto!important` 压过
+   placeStandPopover 的内联定位把浮层钉死在 (0,0)）改锚定浮层：圆角浮层 + 三角尾
+   指向长按的消息内容盒，气泡上方优先、空间不足翻下方（JS 侧 placeStandPopover），
+   横向钳在视口安全区内。配色**跟随主题**（拍板②）：--ds-surface /
+   --ds-border / --color-frame-text / --ds-shadow-pop 令牌，亮主题浅色浮层、
+   暗主题深色浮层——不是样张默认的「始终深色」。
+   菜单本体 user-select:none + -webkit-touch-callout:none（IMG_2556 双弹病灶：
+   菜单打开期间整层抑制 iOS 原生选词/系统菜单）。消息内容上的系统 callout
+   抑制见本文件「iOS 长按消息系统 callout 抑制」（task#5171；手势中途不再翻
+   转消息行的 user-select）。项触击域 ≥44px（--mtap 梯）。
+   本块与 B 族无选择器交集，零 !important。 */
+body.mobile-layer .nf-anchor-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  /* 2026-12-15 手机端转发链路整改（作者令：长按菜单做小一点，风格与 Canvas 合并
+     按钮/胶囊组一致）：材质 = Canvas 胶囊组共享的玻璃单源（--fab-glass-bg /
+     --nf-glass-input-filter / --fab-glass-border / --btn-shadow），几何 =
+     --ds-radius-pill 胶囊，内距收小（5px）。 */
+  background: var(--fab-glass-bg, var(--nf-glass-input-bg));
+  border: 1px solid var(--fab-glass-border, var(--glass-border));
+  border-radius: var(--ds-radius-pill);
+  box-shadow: var(--btn-shadow);
+  padding: 5px;
+  color: var(--color-frame-text, var(--color-text));
+  z-index: 330;
+  animation: nf-anchor-pop 0.14s ease-out;
+  transform-origin: 50% 100%;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* 网格与滚动在内层（外层零裁剪——::after 尾半出框才可见，见 showAnchoredMenu
+   注释；max-height 同步下移：100vh-88px 减外层上下 padding）。
+   终审作者令 2026-12-14 09:54 裁定 2：横排一格一项、菜单宽度随内容收窄——
+   列数随项数（auto-flow column + auto-columns），不再声明 5 列定宽。
+   2026-12-15：列宽 64 → 54（菜单整体收小，5 项仍在 390 视口内单行）。 */
+body.mobile-layer .nf-anchor-menu .nf-anchor-scroll {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: min(54px, calc((100vw - 36px) / 5));
+  justify-content: center;
+  align-content: start;
+  max-height: calc(100vh - 100px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+/* 翻到锚下方 ⇒ 尾在上缘、弹出原点随向（scale 起点在顶边）。 */
+body.mobile-layer .nf-anchor-menu.nf-anchor-below { transform-origin: 50% 0%; }
+@keyframes nf-anchor-pop {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+/* 三角尾：背景同浮层面色，12×12 旋转 45° 半出半入；X = 锚心钳在浮层内边距内
+   （JS 每次落位写 --nf-tail-x）。浮层自带 1px 描边，尾件取「无描边」取近似
+   （样张同款 background 折衷）。 */
+body.mobile-layer .nf-anchor-menu::after {
+  content: '';
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: var(--fab-glass-bg, var(--nf-glass-input-bg));
+  border-radius: var(--ds-radius-thin);
+  transform: rotate(45deg);
+  left: var(--nf-tail-x, 50%);
+  margin-left: -6px; overflow-y: auto;
+}
+body.mobile-layer .nf-anchor-menu:not(.nf-anchor-below)::after {
+  top: calc(100% - 6px);
+}
+body.mobile-layer .nf-anchor-menu.nf-anchor-below::after {
+  top: -6px;
+}
+/* 网格行间细分隔线（>5 项时 JS 渲染 .nf-anchor-cut）与通栏标题。 */
+body.mobile-layer .nf-anchor-menu .nf-anchor-cut {
+  grid-column: 1 / -1;
+  height: 1px;
+  border-radius: var(--ds-radius-thin);
+  margin: 2px 8px;
+  background: var(--ds-border);
+}
+body.mobile-layer .nf-anchor-menu .nf-anchor-head {
+  grid-column: 1 / -1;
+  padding: 4px 8px 2px;
+  font-size: var(--mfs-min, 13px);
+  color: var(--color-frame-text-muted, var(--color-text-dim));
+}
+/* 项：图标上/文字下的微信式格；危险项沿用 --status-word 档——当前消息集合
+   无删除类破坏项，档位留给未来作者令。 */
+body.mobile-layer .nf-anchor-menu button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: var(--mtap, 44px);
+  padding: 5px 2px 6px;
+  border: none;
+  border-radius: var(--ds-radius-pill);
+  background: none;
+  color: inherit;
+  font-size: var(--ds-fs-hint, 12px);
+  text-align: center;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+body.mobile-layer .nf-anchor-menu button:active {
+  background: var(--color-frame-hover);
+}
+/* 焦点环只属于键盘（验收退回 ③ 2026-12-14）：开层落焦首项是脚本落焦，Chromium
+   对脚本落焦一律命中 :focus-visible（真触腿实测同亮环），启发式不可依赖——
+   contextMenu.js 开层挂 .nf-anchor-keyless，首个真实 keydown 摘除 ⇒ 指针/触摸
+   开层零环、键盘 Tab/方向键立刻恢复 UA 焦点环（可达性不回退）。 */
+body.mobile-layer .nf-anchor-menu.nf-anchor-keyless button {
+  outline: none;
+}
+body.mobile-layer .nf-anchor-menu button.danger {
+  color: var(--status-word);
+}
+/* ── iOS 长按消息系统 callout 抑制（task#5171）───────────────────────────────
+   长按消息文本会同时触发 iOS 原生 callout（拷贝/查询/分享）与自绘锚定浮层 ⇒
+   系统弹窗与「复制/转发/引用/多选转发/解释」双弹冲突。只关 callout 不动
+   user-select：蓝色选区高亮与选区手柄照常保留（作者 2026-12-15 裁定「菜单弹出
+   时保留选区高亮」），系统操作由本应用菜单承接。挂在消息流容器（.fm-flow /
+   #chat）上 —— -webkit-touch-callout 可继承，整棵消息子树（气泡/工具卡/引用块）
+   一并生效；只给 .nf-anchor-menu 设 callout:none 覆盖不到长按消息的触发瞬间
+   （task#5171 作者真机上报）。 */
+body.mobile-layer .fm-flow,
+body.mobile-layer #chat {
+  -webkit-touch-callout: none;
+}
+body.mobile-layer .nf-anchor-menu button .nf-anchor-ic {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+}
+body.mobile-layer .nf-anchor-menu button .nf-anchor-ic svg {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+body.mobile-layer .nf-anchor-menu button .nf-anchor-label {
+                                                   
+                                                        
+  overflow: hidden;
+  white-space: nowrap;
+  max-width: 100%;
+  line-height: 1.2;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
 
 /* 词条点击提示保留为视口内小弹层；此处不得将它改回页面化全屏卡。 */
 /* ── D 族：灯箱（本就已全屏）——只补返回钮层级与触击安全。 ────────────── */
@@ -4694,8 +4925,7 @@ body.mobile-layer #attachment-preview .att-file {
      圆角剪影由色块自身的 8px 圆角承担，与 .att-thumb 同剪影。 */
 }
 /* ② 旧内联 glyph（12px 线框文件图标）退场：色块自身即图标语言。 */
-body.mobile-layer #attachment-preview .att-file > .att-file-glyph { display: none; }
-/* ③ 色块 = 28×28 图标盒（.fc-icon 色族单源；这里补满格几何与角标字级）。
+body.mobile-layer #attachment-preview .att-file > .att-file-glyph { display: none; }/* ③ 色块 = 28×28 图标盒（.fc-icon 色族单源；这里补满格几何与角标字级）。
    色族档（.fc-icon.pdf/.doc/.xls/.ppt/.zip/.code/.data/.epub/.html/.md）
    定义在 css/chat.css，桌面同一套 token，手机层零第二张色表。 */
 body.mobile-layer #attachment-preview .att-file > .att-file-icon {
@@ -4715,9 +4945,10 @@ body.mobile-layer #attachment-preview .att-file > .att-file-icon {
   user-select: none;
   -webkit-user-select: none;
 }
-/* ④ 文件名文字褪出条面（信息不丢：chip title + 色块 aria-hidden 的面文本
-   仍在 DOM，读屏走 chip 的 title；发送链零触碰 —— 名字不出 UI 面即本令）。 */
-body.mobile-layer #attachment-preview .att-file > .att-file-name { display: none; }
+/* ④ 文件名文字褪出条面（composer-quote-attachment-unify 批 2026-12-12 起：桌面与
+   手机同标准 —— 输入框附件只有缩略图/类型图标，文件名只进 title 与 aria-label，
+   故本条对「带名 chip」的兜底已无条带内消费者；AskUser 卡区的同名规则在下方各
+   自作用域里独立存在）。 */
 body.mobile-layer #attachment-preview .att-file.att-uploading { padding-left: 0; }
 body.mobile-layer #attachment-preview .att-file.att-uploading > .att-file-icon { opacity: 0.45; }
 body.mobile-layer #attachment-preview .att-uploading .att-progress-ring {
@@ -4728,7 +4959,7 @@ body.mobile-layer #attachment-preview .att-uploading .att-progress-ring {
   /* 正方由 width + aspect-ratio 钉死，不写定高（浮层的「高度上限 + 裁切」判据不误伤圆环）。 */
   aspect-ratio: 1;
   border-radius: var(--ds-radius-pill);
-  background: rgba(15, 23, 42, 0.62);
+  background: rgba(15, 23, 42, 0.62); overflow-y: auto;
 }
 body.mobile-layer #attachment-preview .att-uploading .att-progress-track { stroke: rgba(255, 255, 255, 0.28); }
 body.mobile-layer #attachment-preview .att-uploading .att-progress-arc { stroke: #fff; }
@@ -4736,15 +4967,18 @@ body.mobile-layer #attachment-preview .att-uploading .att-progress-pct {
   font-size: 10px;
   color: #fff;
 }
+body.mobile-layer #attachment-preview .att-uploading .att-progress-ring.att-finalizing .att-progress-pct {
+  letter-spacing: -0.04em;
+}
 /* ⑤ ✕ 删除角标：盒子从「胶囊」缩成 28px 方盒后沿用既有 -4px 悬出位
    （.att-remove 基座），但圆盘随盒缩一档（16 → 13px，与 composer 内
    chat-message 引用 chip 的 ✕ 同档），命中域外扩同步收一档。 */
 body.mobile-layer #attachment-preview .att-file .att-remove {
-  /* 标准批：删除角标视觉盘 13 → 22（与 44 盒比例协调；13px 的 ✕ 已落在
-     最小档之下）。attachment-thumb-unify 批 2026-11-05：盘径改为**单点 token
-     值**——位置偏移由 calc(--att-remove-size / -2) 自动跟随（圆心恒压盒右上角，
-     不再手写 -8px），命中盒由 ::after 外扩到 --mtap（44×44）同法算。 */
-  --att-remove-size: 22px;
+  /* 标准批：删除角标视觉盘 13 → 22；**返修 2026-12-12**：22 → 18px —— 作者令第 4
+     条「红色 × 圆钮过大，盖住 1/4 图标面积，还压到相邻件与上方胶囊底边」，且要与
+     桌面小盘档同比例（盒径 44 的 41%，桌面 28 的 43%）。位置偏移由
+     calc(--att-remove-size / -2) 自动跟随，命中盒仍由 ::after 外扩到 --mtap。 */
+  --att-remove-size: 18px;
   font-size: var(--mfs-min);
   display: flex;
   align-items: center;
@@ -4759,7 +4993,8 @@ body.mobile-layer #attachment-preview .att-file .att-remove svg {
   height: var(--mfs-min);
 }
 body.mobile-layer #attachment-preview .att-thumb-wrap .att-remove {
-  --att-remove-size: 22px;
+  /* 返修 2026-12-12：与文件图标项同一小盘档（22 → 18），两类件严格同款。 */
+  --att-remove-size: 18px;
   font-size: var(--mfs-min);
 }
 body.mobile-layer #attachment-preview .att-thumb-wrap .att-remove::after {
@@ -4770,6 +5005,56 @@ body.mobile-layer #attachment-preview .att-thumb-wrap .att-remove svg {
   height: var(--mfs-min);
 }
 body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] {
+  height: var(--mtap);
+  min-height: var(--mtap);
+  padding: 0 var(--ds-space-2);
+  gap: var(--ds-space-1h);
+}
+/* 引用胶囊 + 携带附件组（composer-quote-attachment-unify 批 2026-12-12）：手机层条带
+   是**单行 + 「+N」折叠**（attachStripFold.js），基座的 `flex-basis: 100%`（成组自占
+   一行）会把同行其余 chip 全挤进折叠 —— 手机层改回内容宽，让整组与其余 chip 同处一
+   行、由既有折叠腿按需收起（一折不拆组：组是 bundle 的子节点）。 */
+/* 载体（composer-quote-attachment-unify 批返修 2026-12-12）：手机层第二行的唯一
+   边长令牌 ---- 图片缩略帧与文件类型图标**同一值**（作者令第 1 条：严格等宽等高；
+   改前文件盒被交互标准抬到 --mtap(44) 而缩略帧仍 28 ⇒ 大小不一的实际成因）。
+   件间距按小盘档外溢算：18/2 + 4 = 13 → 取 18px 留净空（作者令第 4 条零碰撞）。 */
+body.mobile-layer #attachment-preview .att-strip-atts,
+body.mobile-layer .fm-quote-strip .att-strip-atts,
+body.mobile-layer .ask-answer-attach-chips {
+  --att-face-size: var(--mtap);
+  --att-quote-gap: 18px;
+}
+body.mobile-layer .ask-answer-attach-chips .att-remove {
+  --att-remove-size: 18px;
+  font-size: var(--mfs-min);
+}
+body.mobile-layer .ask-answer-attach-chips .att-remove::after {
+  inset: calc((var(--mtap) - var(--att-remove-size)) / -2);
+}
+body.mobile-layer .ask-answer-attach-chips .att-remove svg {
+  width: var(--mfs-min);
+  height: var(--mfs-min);
+}
+/* 上留白（18/2 + 4 = 13px）与基座同一条条件：只在第一行**确有引用胶囊**时存在
+   （附件-only 引用批 2026-12-13 —— 胶囊不渲染时不留空高）。 */
+body.mobile-layer #attachment-preview .att-strip-quotes:not(:empty) + .att-strip-atts,
+body.mobile-layer .fm-quote-strip .att-strip-quotes:not(:empty) + .att-strip-atts {
+  margin-top: calc(var(--att-remove-size, 18px) / 2 + 4px);
+}
+body.mobile-layer #attachment-preview .att-thumb-wrap,
+body.mobile-layer .fm-quote-strip .att-thumb-wrap,
+body.mobile-layer #attachment-preview .att-thumb,
+body.mobile-layer .fm-quote-strip .att-thumb {
+  width: var(--att-face-size);
+  height: var(--att-face-size);
+}
+/* ✕ 小盘档（手机层）：盒径 44 的 41% ⇒ 18px（主会话两条既有规则已给同值；本行补
+   fm 宿主）。盘心仍压角，外溢 9px 被 18px 件间距与 11px 上留白吸收 —— 零压盖相邻件、
+   零压上方胶囊底边。 */
+body.mobile-layer .fm-quote-strip .att-remove { --att-remove-size: 18px; }
+/* 消息面引用胶囊（好友/群/设备 composer）：与主会话引用牌同一触控档
+   （--mtap；触控标准「所有可点元素 ≥44×44pt」）。 */
+body.mobile-layer .fm-quote-strip .att-ref {
   height: var(--mtap);
   min-height: var(--mtap);
   padding: 0 var(--ds-space-2);
@@ -4801,6 +5086,14 @@ body.mobile-layer .fm-quote-strip .fm-quote-remove svg {
   width: var(--mfs-min);
   height: var(--mfs-min);
 }
+/* 附件-only 引用的 ✕（附件-only 引用批 2026-12-13）：纯图片/纯文件引用不再有胶囊 ⇒
+   **图标块上的这枚 ✕ 是整条引用的唯一清除键**，触控热区必须与胶囊 ✕ 同档（≥ --mtap
+   44）：视觉盘沿用 18px 小盘档，命中域按同一式子外扩。主会话宿主的 44 命中盒已由
+   `.att-file` / `.att-thumb-wrap` 两条既有 ::after 规则给出；消息面宿主要这一条补上。
+   只覆盖 inset（定位/生成盒归属基座 `.att-remove::after` 既有声明，零新定位盒）。 */
+body.mobile-layer .fm-quote-strip .att-quote-atts .att-remove::after {
+  inset: calc((var(--mtap) - var(--att-remove-size)) / -2);
+}
 
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -4814,7 +5107,7 @@ body.mobile-layer .fm-quote-strip .fm-quote-remove svg {
    ③ 降级原因档/重试键同升 --mfs-min，重试键热区 --mtap；
    ④ 折叠键（共 N 个）/「展开 N」钮 44 热区档；
    ⑤ 附件区标题词 --mfs-min。
-   令牌全走 --mfs-*/--mtap 桥（--ds-* 手机字号层），零新色值。 */
+   令牌全走 --mfs-* 与 --mtap 桥（--ds-* 手机字号层），零新色值。 */
 body.mobile-layer .option-box .att-file.ask-att-file {
   min-height: var(--mtap);
   padding: var(--ds-space-block-y) var(--ds-space-3);
@@ -5255,19 +5548,13 @@ body.mobile-layer #mobile-pages .project-link-btn:not([hidden]) {
   padding: 0 var(--ds-space-1);
 }
 /* 浮动圆钮 40 → 48（与站内全部悬浮圆钮 --mtap-lg 同档）。 */
-body.mobile-layer .proj-create-fab,
-body.mobile-layer .proj-flowmap-fab {
+body.mobile-layer .proj-create-fab {
   width: var(--fab-size, var(--mtap-lg));
   height: var(--fab-size, var(--mtap-lg));
   min-width: var(--fab-size, var(--mtap-lg));
   min-height: var(--fab-size, var(--mtap-lg));
   right: var(--fab-corner-right, 16px);
-}
-body.mobile-layer .proj-create-fab {
   bottom: var(--fab-corner-bottom, calc(var(--mobile-dock-top) + 16px));
-}
-body.mobile-layer .proj-flowmap-fab {
-  bottom: calc(var(--fab-corner-bottom, calc(var(--mobile-dock-top) + 16px)) + var(--fab-size, 48px) + var(--fab-corner-gap, 8px));
 }
 
 /* ── 搜索面：类型行 tabs（44×31）与「重试」小键（50×27）───────────────── */
@@ -5447,7 +5734,7 @@ body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name) {
   top: calc(100% + 6px);
   left: 50%;
   transform: translateX(-50%);
-  max-width: min(260px, calc(100vw - 144px)); /* 左右各留 72 的双钮足印 */
+  max-width: min(260px, calc(100vw - 144px));                    
   margin: 0;
   padding: var(--ds-space-1) 14px;
   border-radius: var(--ds-radius-pill);
@@ -5464,7 +5751,8 @@ body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name) {
   text-align: center;
   -webkit-user-select: none;
   user-select: none;
-  pointer-events: auto; /* 群窗：胶囊仍是群设置的第二入口（热区随名迁入头） */
+  pointer-events: auto;                               
+  text-overflow: ellipsis;
 }
 body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name):empty {
   display: none;
@@ -5572,8 +5860,12 @@ body.mobile-layer #settings-profile-overlay .settings-profile-modal {
 }
 #mobile-device-switch-menu {
   z-index: 10020;
+  /* 段 1 ④：设备清单扩为三类分组（引擎 + 桌面客户端 + 手机端）后 360px 封顶会截
+     掉末行（Pixel-9）—— 放宽到 min(560px, 68vh)，在视口/dock 之上仍完整列出。 */
+  max-height: min(560px, 68vh);
 }
 body.mobile-layer #mobile-device-switch-menu .mf-device-switch-item {
+  border-radius: var(--ds-radius-button);
   min-height: 44px;
 }
 /* 状态点（作者 2026-12-12 裁定②：只渲染本机 + 在线对端 ⇒ 恒为在线实心）；本面是
@@ -5588,6 +5880,14 @@ body.mobile-layer #mobile-device-switch-menu .fm-menu-dot {
 }
 body.mobile-layer #mobile-device-switch-menu .fm-menu-dot.is-online {
   background: var(--status-ok, #3dd68c);
+}
+/* 段 1 ④：客户端只展示行的离线/未知状态点（引擎清单仍只渲染在线对端）。 */
+body.mobile-layer #mobile-device-switch-menu .fm-menu-dot.is-offline {
+  background: var(--color-text-muted);
+}
+body.mobile-layer #mobile-device-switch-menu .fm-menu-dot.is-unknown {
+  background: transparent;
+  border: 1px solid var(--color-text-muted);
 }
 /* 可点暗示（作者 2026-12-12 裁定④）：右槽箭头退役 ⇒ 只有行悬停/按压高亮。 */
 body.mobile-layer #mobile-device-switch-menu .mf-device-switch-item:not(:disabled):active {
@@ -5708,7 +6008,9 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-type="pdf"] 
   display: flex;
   bottom: var(--mf-row-bottom);
   left: var(--ds-space-4);
-  height: var(--mtap-lg);
+  /* 高度不再本地钉（原 `height: var(--mtap-lg)`）：玻璃批的组几何已把手机档
+     组高钉成 48 = --mtap-lg，两处同值重复正是「改一档漏一处」的来源。
+     本规则只负责「让条回到手机 PDF 行的底锚」（位置），几何归 glass.css 单源。 */
 }
 /* Mobile bottom corner FABs: hard cap <= 3 visible buttons per side */
 body.mobile-layer .stand-fab-group--bl > .stand-fab-pill-btn:nth-child(n+4),
@@ -5789,7 +6091,7 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-office-toolbo
   border-radius: var(--ds-radius-xl, 16px) var(--ds-radius-xl, 16px) 0 0;
   padding-bottom: calc(var(--mf-row-bottom, 76px) + var(--mtap-lg, 48px) + 12px);
   transform-origin: bottom center;
-  transform: translateY(100%);
+  transform: translateY(100%); overflow-y: auto;
 }
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-pptx-slides-drawer.is-open,
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-office-toolbox.is-open {
@@ -5804,9 +6106,9 @@ body.mobile-layer:has(.mf-cv-host > .canvas-tab-pane:is([data-type="browser-take
   max-width: 100%;
   overflow: hidden;
 }
-body.mobile-layer .takeover-viewer {
-  padding-top: var(--mf-strip-h, var(--mchrome-clear, 72px));
-}
+/* 2026-12-18 回滚（回归 15b9271ef）：`.takeover-viewer` 是查看器**外层 pane**，
+   不再给 pane 垫顶带——顶部初态让位由内层滚动容器 `.takeover-viewport` 的
+   `.canvas-safe-top` padding 承担（随内容滚动、内容从悬浮钮下穿过）。 */
 body.mobile-layer #canvas-content .cu-watch-root > .takeover-viewport.canvas-viewer-safe-top,
 body.mobile-layer .mf-canvas-page .cu-watch-root > .takeover-viewport.canvas-viewer-safe-top {
   padding-top: 0;
@@ -5834,20 +6136,26 @@ body.mobile-layer .mobile-page[data-page="canvas"] .takeover-image {
       var(--mobile-scroll-end, 72px),
       var(--mf-row-bottom, 70px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px)
     ) - var(--ds-space-2)
-  );
+  ); overflow-y: auto;
 }
 /* ── Canvas `url` 页签手机端顶/底悬浮胶囊让位 + 内置浏览器流适配 ─────────── */
 body.mobile-layer .mf-canvas-page .canvas-tab-pane[data-type="url"],
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-type="url"] {
-  padding-top: var(--mf-strip-h, calc(var(--mchrome-clear) + var(--ds-space-6) - var(--ds-space-1)));
+  padding-top: 0;
   padding-bottom: 0;
   box-sizing: border-box;
   max-width: 100%;
   overflow: hidden;
 }
-body.mobile-layer .mf-canvas-page .canvas-tab-pane[data-type="url"] .takeover-viewer,
-body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-type="url"] .takeover-viewer {
-  padding-top: 0;
+/* URL 页签的降级卡（无浏览器流 ⇒ 无 .takeover-viewer/.takeover-viewport）：
+   外层 pane 已全幅零垫，初态顶/底让位内收进 .canvas-url-body 自身的滚动内边距
+   —— 卡片落在悬浮钮之下、末边不被底部控件带盖住；滚动流（有 .takeover-viewer）
+   由 .takeover-viewport 自持内边距，不在这里双垫。 */
+body.mobile-layer .mf-canvas-page .canvas-tab-pane[data-type="url"] .canvas-url-body:not(:has(.takeover-viewer)),
+body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-type="url"] .canvas-url-body:not(:has(.takeover-viewer)) {
+  padding-top: var(--mf-strip-h, calc(var(--mchrome-clear) + var(--ds-space-6) - var(--ds-space-1)));
+  padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end), calc(var(--mf-row-bottom, 70px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px)));
+  overflow-y: auto;
 }
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-type="url"] .takeover-text-input:not([hidden]) {
   bottom: calc(var(--mf-row-bottom) + var(--fab-size, 40px) + var(--ds-space-2));
@@ -6984,12 +7292,16 @@ body.mobile-layer .bgagent-overlay .bgagent-floating-header { display: none; }
 /* ── ④ 底部控制栏统一由 .bgagent-bottom-bar 承担（状态/思考/模型/终止同款主会话）；
    旧 .flow-agent-footer 隐藏。 */
 body.mobile-layer .bgagent-overlay .flow-agent-footer { display: none; }
-body.mobile-layer .bgagent-overlay .flow-agent-modal { padding-top: 0; }
+/* 悬浮顶带：弹窗本身必须零顶垫——滚动体自模态顶缘起（= 透明顶带之下），向上滚动时
+   内容才能从标题/状态胶囊下方穿过；共享手机模态规则带 .flow-agent-overlay.fullscreen
+   的 (0,4,1) 顶垫优先级更高，这里按同一复合选择器显式压回 0。 */
+body.mobile-layer .bgagent-overlay.flow-agent-overlay.fullscreen .flow-agent-modal { padding-top: 0; }
 
 /* ── ① 状态胶囊（顶带中）：只显示当前状态（词面 + 时长），不带任务标题全文。
    几何 = 聊天 chrome 带（top 16+safe；48px 钮带内垂直居中 = +10）；材质 =
-   .mobile-page-title 胶囊同款（--cv-bg 底 / --cv-border 描边 / 零投影，无独立
-   backdrop——悬浮钮统一批的标题胶囊语言，零新配方）。只读面：不拦交互。 */
+   .mobile-page-title 胶囊同款（--cv-bg 底 / --cv-border 描边 / 零投影）；模糊由
+   glass.css 成员登记表同源供给（#5404，与标题胶囊同配方，本块不写 backdrop-filter）。
+   只读面：不拦交互。 */
 body.mobile-layer .bgagent-overlay .bgagent-mobile-heading {
   position: absolute;
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
@@ -7008,6 +7320,23 @@ body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .mobile-panel-capsule
   left: auto;
   transform: none;
 }
+/* #5167 复核回滚：顶部标题胶囊恢复单行原高度（48px 带内单行收边，不折行、不撑高
+   头部）；悬浮层与内容层分离，内容向上滚动时可从胶囊下方穿过。
+   收边用 clip 而非 ellipsis——mobile-chrome-spec §3 R3 与 noclip-floating 闸均
+   禁止在 .bgagent-mobile-title 上声明 ellipsis（不新增台账豁免）。 */
+body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .bgagent-mobile-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+}
+body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .bgagent-mobile-title-text {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
+}
 body.mobile-layer .bgagent-overlay .bgagent-status-pill {
   max-width: 100%;
   height: 28px;
@@ -7020,9 +7349,10 @@ body.mobile-layer .bgagent-overlay .bgagent-status-pill {
   border: 1px solid var(--cv-border, var(--glass-border));
   font-size: var(--ds-fs-hint);
   font-weight: var(--ds-fw-btn);
+  font-variant-numeric: tabular-nums;
   color: var(--color-frame-text, var(--color-text));
   white-space: nowrap;
-  overflow: hidden;
+  overflow: visible;
   pointer-events: none;
   user-select: none;
   transition: width 200ms ease, background-color 200ms ease, border-color 200ms ease;
@@ -7036,15 +7366,15 @@ body.mobile-layer .bgagent-overlay .bgagent-pill-status {
 }
 body.mobile-layer .bgagent-overlay .bgagent-pill-status .st-ic { width: 12px; height: 12px; }
 body.mobile-layer .bgagent-overlay .bgagent-pill-word {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
+  text-overflow: clip;
+  flex-shrink: 0;
 }
 body.mobile-layer .bgagent-overlay .bgagent-pill-dur {
   color: var(--color-frame-text-muted, var(--ds-text-muted));
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
-
 /* ── ③ 右上 ⋯ 键：48px g2-fab 圆钮，几何 = 会话页三点键 .mh-sess-more 同一条档
    （top 16+safe / right 16；材质与四态全在 .g2-fab 基类，本块只声明落位与图标）。 */
 body.mobile-layer .bgagent-overlay .bgagent-more {
@@ -7195,8 +7525,10 @@ body.mobile-layer .bgagent-overlay .bgagent-stop-fab svg {
    测量缺席前的兜底为 0：该钮本身也由 JS 挂载，两者同生命周期，不存在「JS 未到而
    钮已压住末条」的窗口（常量兜底只会把作者报的死白再带回来）。 */
 body.mobile-layer .bgagent-overlay .flow-agent-chat {
-  padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
-  scroll-padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
+  /* 静止态首条消息让开顶部悬浮栈：标题胶囊原高度 48 + 状态胶囊 28 + 间距 4
+     （= --mchrome-clear 之上再 +32）；向上滚动时内容从透明顶带/胶囊下方穿过。 */
+  padding-top: calc(var(--mchrome-clear, 76px) + 32px + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear, 76px) + 32px + env(safe-area-inset-top, 0px));
   padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3));
   scroll-padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3));
 }
@@ -7242,7 +7574,7 @@ body.mobile-layer .mobile-page[data-page="canvas"] .mobile-page-body {
   padding-top: 0;
   padding-bottom: 0;
 }
-body.mobile-layer .mobile-page[data-page="canvas"] :is(.canvas-md-scroll, .canvas-txt-scroll, .canvas-viewer-safe-bottom, .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer))) {
+body.mobile-layer .mobile-page[data-page="canvas"] :is(.canvas-md-scroll, .canvas-txt-scroll, .canvas-viewer-safe-bottom:not(.canvas-tab-pane), .canvas-tab-pane.scrollable:not([data-diff-mode="1"]):not(:has(> .nf-dv, > .canvas-monaco-container, > iframe[data-nf-canvas-html], > .canvas-md-scroll, > .canvas-txt-scroll, > .canvas-pdf-viewer, > .epub-reader-viewport, > .lt-root, > .canvas-image-viewer))) {
   bottom: 0;
   padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end));
   scroll-padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end));
@@ -7329,21 +7661,19 @@ body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal {
      本胶囊是空盒装饰件（图标由 #mobile-edge-swipe-pill 内联 svg 给），
      min-height 得到同一几何而无「封顶」语义。 */
   min-height: 52px;
-  border-radius: 0 26px 26px 0;
+  border-radius: 0 var(--ds-radius-shell) var(--ds-radius-shell) 0;
   display: flex;
   align-items: center;
   justify-content: center;
   background: var(--glass-bg, rgba(28, 28, 32, 0.72));
   color: var(--text-primary, #ffffff);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.16));
+  border: 1px solid var(--glass-border);
   border-left: none;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--btn-shadow);
   pointer-events: none;
   opacity: 0;
   transform: translate3d(-40px, -50%, 0) scale(0.86);
-  transition: opacity 150ms ease, background-color 150ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 150ms ease, background-color 150ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1); overflow-y: auto;
 }
 .mobile-edge-swipe-pill.visible {
   transition: background-color 150ms ease;
@@ -7484,41 +7814,39 @@ body.mobile-layer #rules-overlay #rules-modal {
 }
 
 /* ── B-P1 阶段 2 手机端专项：转发选择器 / 引用块 / 引用条删除钮 / 失败重试条 ── */
+/* 转发选择器（mobile-chrome-spec §3.2 #48）：顶部悬浮件 = mobileSheetBack 注入的
+   .mfs-back.g2-fab + .mobile-panel-capsule.nf-glass（与其它面板同一套）；
+   弹窗体通顶滚动（S-2：无流内实底横条），内部 padding-top 让出 --mchrome-clear + 安全区，
+   内容从玻璃胶囊下方穿过；底部留呼吸 + 安全区。 */
 body.mobile-layer .nf-fwd-overlay.is-mobile {
   z-index: 330;
 }
 body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-dialog {
-  height: 100dvh;
-  max-height: 100dvh;
-  /* 浮层不截断（铁律 9）：满屏高上限必须配可滚轴 —— 本值与 forwardPicker.css
-     .nf-fwd-dialog 的 overflow-y:auto 同值重申（列表已由 .nf-fwd-list-wrap 内滚）。 */
-  overflow-y: auto;
-  padding-top: env(safe-area-inset-top, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(var(--ds-space-6, 24px) + env(safe-area-inset-bottom, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
 }
-body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-header {
-  min-height: calc(var(--mtap, 44px) + 8px);
-}
-body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-header-cancel,
 body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-search-clear,
 body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-item,
 body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-btn-cancel,
-body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-btn-send,
-body.mobile-layer .nf-fwd-toast-jump {
+body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-btn-send {
   min-height: var(--mtap, 44px);
 }
-body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-search-input,
+body.mobile-layer .nf-fwd-overlay.is-mobile .sf-field-input,
 body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-confirm-note {
   font-size: 16px;
+}
+body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-confirm-backdrop {
+  z-index: 60;
+  padding: calc(var(--ds-space-4, 16px) + env(safe-area-inset-top, 0px))
+    var(--ds-space-4, 16px)
+    calc(var(--ds-space-4, 16px) + env(safe-area-inset-bottom, 0px));
 }
 body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-confirm-card {
   width: calc(100vw - 32px);
   max-width: 358px;
-}
-body.mobile-layer .nf-fwd-toast {
-  z-index: 340;
-  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
-  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
 }
 
 body.mobile-layer .fm-quote-strip .fm-quote-remove {

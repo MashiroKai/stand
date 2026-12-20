@@ -21,7 +21,6 @@ object CommandRegistry:
       // Gateway commands
       ChatCommand,
       RunCommand,
-      AskCommand,
       InterruptCommand,
       SessionCommand,
       FolderCommand,

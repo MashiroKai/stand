@@ -34,7 +34,7 @@ import nebflow.shared.NebflowLogger
  */
 object DelegateTtlSweep:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.delegate-ttl-sweep")
+  private val logger = NebflowLogger.forName("stand.agent.delegate-ttl-sweep")
 
   final case class Report(
     /** 到期条目（进了清理面的 id，按处理序）。 */
@@ -125,7 +125,8 @@ object DelegateTtlSweep:
                           s"${nebflow.core.delegate.DelegateTerminalTtl.TtlMs / 86400000L}-day terminal TTL " +
                           s"(anchor=${expired.anchorName} age=${(now - expired.anchorMs) / 86400000L}d) — " +
                           s"taskRow=${if rowsById.contains(rec.id) then "pruned" else "none"} " +
-                          s"record=${rm.fold(err => s"kept($err)", _ => "removed")}"
+                          s"record=${rm.fold(err => s"kept($err)", _ => "removed")} " +
+                          s"waitDetail=${rec.reportDetail.getOrElse("").trim.take(120)}"
                       )
                       _ <- ref.update { r =>
                         r.copy(

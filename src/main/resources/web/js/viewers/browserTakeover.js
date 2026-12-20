@@ -17,6 +17,7 @@ import { buildFileCard } from '../popArtifacts.js';
 import { t } from '../i18n.js';
 import { viewerControlIcon } from './shared.js';
 import { enableViewerZoom } from './zoom.js';
+import { bindPointerZoom } from './pointerZoom.js';
 import { setHtmlTree } from '../dom.js';
 import { getActiveDeviceId } from '../deviceScope.js';
 
@@ -86,10 +87,20 @@ export async function openBrowserWorkspaceTab(id, item, { tabs, openTab, setActi
   }
   if (itemType === 'browser-watch') {
     if (!item.agentSessionId || !item.ticket) return;
-    if (tabs.has(id)) { if (!item.background) setActiveTab(id); return; }
-    const tabTitle = item.title || t('browserWatch.tabTitle', { name: String(item.agentName || '').trim() });
-    const entry = openTab(id, tabTitle, { type: 'browser-watch', pinned: true, background: !!item.background });
-    if (!entry) return;
+    let entry = tabs.get(id);
+    if (entry) {
+      if (!item.background) setActiveTab(id);
+      // 已挂载同一票据的实时查看页 = 幂等聚焦（不叠第二签）。
+      if (entry._watchState === 'live' && entry._watchTicket === item.ticket) return;
+    } else {
+      const tabTitle = item.title || t('browserWatch.tabTitle', { name: String(item.agentName || '').trim() });
+      entry = openTab(id, tabTitle, { type: 'browser-watch', pinned: true, background: !!item.background });
+      if (!entry) return;
+    }
+    entry._watchPending = false;
+    entry._watchState = 'live';
+    entry._watchTicket = item.ticket;
+    if (entry.paneEl) entry.paneEl.dataset.liveWatchState = 'live';
     entry.buStatus = item.buStatus || '';
     if (entry.tabEl) { if (entry.buStatus) entry.tabEl.dataset.buStatus = entry.buStatus; else delete entry.tabEl.dataset.buStatus; }
     if (getActiveTabId() === id) renderCanvasHeader();
@@ -235,10 +246,10 @@ export function mountBrowserTakeover(pane, ticket, correlationId, ctx = {}) {
 /**
  * Mount a direct BU browser stream inside a Canvas `url` tab (no AskHost correlationId).
  * @param {HTMLElement} pane
- * @param {{ ticket: string, session?: string, tabId?: string, onReady?: () => void, onUrlChange?: (msg: any) => void, onFallback?: (reason: string) => void }} opts
+ * @param {{ ticket?: string, session?: string, tabId?: string, onReady?: () => void, onUrlChange?: (msg: any) => void, onFallback?: (reason: string, code?: string) => void }} [opts]
  */
-export function mountCanvasBrowserStream(pane, opts = /** @type {any} */ ({})) {
-  /** @type {(action: string) => boolean} */
+export function mountCanvasBrowserStream(pane, opts = {}) {
+  /** @type {(action: string) => boolean|void} */
   let navFn = () => false;
   const dispose = mountBrowserViewer(pane, {
     mode: 'takeover',
@@ -256,7 +267,7 @@ export function mountCanvasBrowserStream(pane, opts = /** @type {any} */ ({})) {
 
 /**
  * @param {HTMLElement} pane
- * @param {{ mode: string, ticket?: string, correlationId?: string, agentSessionId?: string, agentName?: string, session?: string, tabId?: string, canvasUrlMode?: boolean, onReady?: () => void, onUrlChange?: (msg: any) => void, onFallback?: (reason: string) => void, onNavReady?: (fn: (action: string) => void) => void }} opts
+ * @param {{ mode: string, ticket?: string, correlationId?: string, agentSessionId?: string, agentName?: string, session?: string, tabId?: string, canvasUrlMode?: boolean, onReady?: () => void, onUrlChange?: (msg: any) => void, onFallback?: (reason: string, code?: string) => void, onNavReady?: (fn: (action: string) => boolean|void) => void }} opts
  */
 function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId, agentName, session, tabId, canvasUrlMode = false, onReady, onUrlChange, onFallback, onNavReady }) {
   const watch = mode === 'watch';
@@ -341,7 +352,9 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     if (disconnected) {
       banner.className = 'live-banner-strip live-banner-disconnected';
       bannerDot.className = 'live-banner-dot dot-off';
-      bannerText.textContent = t(watch ? 'browserWatch.bannerDisconnected' : 'takeover.bannerDisconnected');
+      bannerText.textContent = watch
+        ? (t('liveSessions.lastFrameArchive') || t('browserWatch.bannerDisconnected'))
+        : t('takeover.bannerDisconnected');
       if (watch) {
         bannerMeta.textContent = t('browserWatch.statusWatching');
       } else {
@@ -528,31 +541,80 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     pane.replaceChildren(viewportBox, notice, disconnectOverlay, closedOverlay, textInput, pillGroup);
   }
   createIconsIn(pane);
-  let zoom = 1;
-  const updateZoom = () => {
-    image.style.maxWidth = zoom === 1 ? '' : 'none';
-    image.style.maxHeight = zoom === 1 ? '' : 'none';
-    image.style.width = zoom === 1 ? '' : '100%';
-    image.style.height = 'auto';
-    stage.style.width = zoom === 1 ? '' : `${zoom * 100}%`;
-    stage.style.maxWidth = zoom === 1 ? '' : 'none';
-    if (selecting && !watch && !inputRevoked) send({ type: 'elements' });
-  };
-  if (zoomInBtn) {
-    zoomInBtn.onclick = () => {
-      zoom = Math.min(3, +(zoom + 0.5).toFixed(2));
-      updateZoom();
+  // cu-align-1（2026-12-14）：围观腿缩放/平移走共享 pointerZoom 引擎（与 cu-watch
+  // 同构：双指捏合中点锚 + 放大后单指平移 + 双击 fit⇄2x + ctrl/cmd 滚轮锚缩放）。
+  // 接管腿保持既有宽百分比模型（元素选择/点选坐标换算依赖它，不动）。
+  let gzDestroy = null;
+  if (watch) {
+    image.style.transformOrigin = '0 0';
+    let zoomMode = 'fit';
+    const applyManual = (s) => {
+      image.style.transform = `translate(${s.tx}px, ${s.ty}px) scale(${s.scale})`;
     };
+    const enterManual = (s) => {
+      zoomMode = 'manual';
+      image.style.maxWidth = 'none';
+      image.style.maxHeight = 'none';
+      image.style.width = '100%';
+      stage.style.width = '';
+      stage.style.maxWidth = '';
+      applyManual(s);
+      zoomBtn.classList.remove('is-active');
+      if (zoomInBtn) zoomInBtn.classList.add('is-active');
+    };
+    const setFit = () => {
+      zoomMode = 'fit';
+      image.style.transform = '';
+      image.style.maxWidth = '100%';
+      image.style.maxHeight = '75vh';
+      image.style.width = '100%';
+      zoomBtn.classList.add('is-active');
+      if (zoomInBtn) zoomInBtn.classList.remove('is-active');
+    };
+    const gz = bindPointerZoom(viewportBox, {
+      min: 0.25,
+      max: 3,
+      panWhen: () => zoomMode === 'manual' && gz.getState().scale > 1,
+      fitMode: () => zoomMode === 'fit',
+      contentSize: () => ({ w: image.clientWidth, h: image.clientHeight }),
+      onState: (s) => {
+        if (zoomMode === 'manual') applyManual(s);
+        else if (s.scale > 1) enterManual(s);
+      },
+      onManualZoomRequested: (z) => gz.setState({ scale: z, tx: 0, ty: 0 }),
+      onFitRequested: () => {
+        setFit();
+        gz.setState({ scale: 1, tx: 0, ty: 0 });
+      },
+    });
+    gzDestroy = () => gz.destroy();
+    if (zoomInBtn) zoomInBtn.onclick = () => gz.zoomBy(1.5);
+    zoomBtn.onclick = () => {
+      setFit();
+      gz.setState({ scale: 1, tx: 0, ty: 0 });
+    };
+  } else {
+    let zoom = 1;
+    const updateZoom = () => {
+      image.style.maxWidth = zoom === 1 ? '100%' : 'none';
+      image.style.maxHeight = zoom === 1 ? '75vh' : 'none';
+      image.style.width = zoom === 1 ? '' : '100%';
+      image.style.height = 'auto';
+      stage.style.width = zoom === 1 ? '' : `${zoom * 100}%`;
+      stage.style.maxWidth = zoom === 1 ? '' : 'none';
+      if (selecting && !watch && !inputRevoked) send({ type: 'elements' });
+    };
+    zoomBtn.onclick = () => { zoom = 1; updateZoom(); };
+    const sharedZoom = enableViewerZoom(pane, {
+      min: 1, max: 3,
+      getScale: () => zoom,
+      applyScale: value => { zoom = value; updateZoom(); },
+      reset: () => { zoom = 1; updateZoom(); },
+      attachTo: viewportBox,
+      controls: 'none',
+    });
+    gzDestroy = () => sharedZoom.destroy();
   }
-  zoomBtn.onclick = () => { zoom = 1; updateZoom(); };
-  const sharedZoom = enableViewerZoom(pane, {
-    min: 1, max: 3,
-    getScale: () => zoom,
-    applyScale: value => { zoom = value; updateZoom(); },
-    reset: () => { zoom = 1; updateZoom(); },
-    attachTo: viewportBox,
-    controls: 'none',
-  });
   if (!watch) keyboard.onclick = () => {
     if (inputRevoked) return;
     textInput.hidden = !textInput.hidden;
@@ -635,7 +697,9 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
           if (msg.error) {
             inputRevoked = true;
             if (canvasUrlMode && onFallback) {
-              onFallback(msg.error);
+              // bu-owner-restore-20261213：把服务端加性 `code` 一并交回调用方，供
+              // fallback 卡分档（未登记归属 ⇒ 「引擎刚重启过，需重开一次」）。
+              onFallback(msg.error, msg.code);
               return;
             }
             setDisconnectedBanner(true);
@@ -739,7 +803,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     return () => {
       if (!closed) {
         closed = true;
-        sharedZoom.destroy();
+        gzDestroy?.();
         if (socket) try { socket.close(1000); } catch {}
         image.removeAttribute('src');
         pane.classList.remove('takeover-viewer');
@@ -814,7 +878,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   return () => {
     if (!closed) {
       closed = true;
-      sharedZoom.destroy();
+      gzDestroy?.();
       if (socket) try { socket.close(1000); } catch {}
       image.removeAttribute('src');
       pane.classList.remove('takeover-viewer');

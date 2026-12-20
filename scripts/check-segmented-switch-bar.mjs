@@ -53,7 +53,13 @@ export function runSegmentedSwitchBarAudit(root = DEFAULT_ROOT) {
     ['src/main/resources/web/js/userMemoryEntry.js', ['createUiSegmentedBar', 'setUiSegmentedValue']],
     ['src/main/resources/web/js/botMode.js', ['createUiSegmentedBar', 'setUiSegmentedValue']],
     ['src/main/resources/web/js/usageDashboard.js', ['createUiSegmentedBar']],
-    ['src/main/resources/web/js/changeQueuePanel.js', ['bindUiSegmentedBar', 'ui-seg-bar', 'ui-seg-tab']],
+    // #4801 changeQueuePanel 退役（#4801 批 20261214）：继任模块 deliveryConfigPanel
+    // 承接项目 pills 与 A/B 模式分段条，标准组件接入清单同步换血。
+    ['src/main/resources/web/js/deliveryConfigPanel.js', ['bindUiSegmentedBar', 'ui-seg-bar', 'ui-seg-tab']],
+    // #4958 转发确认卡模式切换（逐条/合并）收编标准分段切换条。
+    ['src/main/resources/web/js/forwardPicker.js', ['createUiSegmentedBar']],
+    // #5282 插件 Hub M2：插件面板三面（已装 / 可用 / 市场）+ 市场能力筛选条收编标准分段切换条。
+    ['src/main/resources/web/js/plugins.js', ['createUiSegmentedBar']],
   ];
   for (const [rel, required] of jsMigrations) {
     const src = read(rel);
@@ -70,7 +76,7 @@ export function runSegmentedSwitchBarAudit(root = DEFAULT_ROOT) {
   const retiredCssRules = [
     ['src/main/resources/web/css/botMode.css', [/^\.spm-tabs\s*\{/m, /^\.spm-tab\s*\{/m, /^\.bot-create-avatar-tabs\s*\{/m, /^\.bot-create-avatar-tab\s*\{/m]],
     ['src/main/resources/web/css/usage.css', [/^\.ud-sranges\s*\{/m, /^\.ud-srange\s*\{/m, /^\.ud-hdims\s*\{/m, /^\.ud-hdim\s*\{/m, /^\.ud-colormode,\s*\.ud-drill-dims\s*\{/m]],
-    ['src/main/resources/web/css/changeQueuePanel.css', [/^\.cq-tabs\s*\{/m, /^\.cq-ev-tabs\s*\{/m]],
+    // changeQueuePanel.css 已随 #4801 批退役；其分段条继任面 deliveryConfigPanel 已走标准组件。
   ];
   for (const [rel, patterns] of retiredCssRules) {
     const css = read(rel);

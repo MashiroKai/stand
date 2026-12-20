@@ -115,17 +115,39 @@ private[nebflow] object RevealPath:
       case other => Refusal(d.status, other, d.message)
 
   /**
+   * 跨平台绝对路径判据（与 [[nebflow.shared.PathUtil.isAbsolute]] 同族，并拒绝
+   *  盘符相对形态 `C:` / `C:foo`）：相对路径会被 `Paths.get` 按**引擎进程 cwd**
+   *  解析 ⇒ 同名/同相对路径的文件会被定位到错位置（#5205）。故在进入 nf-file
+   *  阶梯**之前**显式拒绝，绝不把裸相对路径当成可定位目标。
+   */
+  private def isAbsolutePath(s: String): Boolean =
+    val driveRelative =
+      s.length >= 2 && s.charAt(1) == ':' &&
+        (s.length == 2 || (s.charAt(2) != '\\' && s.charAt(2) != '/'))
+    nebflow.shared.PathUtil.isAbsolute(s) && !driveRelative
+
+  /**
    * 路径判据 = `/api/nf-file` 的**同一份阶梯**（零复制、零旁路，见文件头③）。
-   * 阶梯之后补最后一步：**realpath 上**再确认一次常规文件 —— 词法检查与
-   * `toRealPath` 之间可能被替换，而「链接指向目录」这类形态也只在这一步可见。
+   *
+   * 入口先判绝对性：空路径 = `missing-path`（400），相对路径 = `not-absolute`
+   * （400，绝不按 cwd 解析）。此后才是同一份 nf-file 阶梯；阶梯之后补最后一步：
+   * **realpath 上**再确认一次常规文件 —— 词法检查与 `toRealPath` 之间可能被替换，
+   * 而「链接指向目录」这类形态也只在这一步可见。
    */
   def resolvePath(rawPath: String): IO[Either[Refusal, Path]] =
-    NfFilePolicy.nfFileVerdict(rawPath, NfPathPolicy.current()).map {
-      case NfVerdict.Allowed(real, _) =>
-        if Files.isRegularFile(real) then Right(real)
-        else Left(Refusal(Status.Conflict, "not-a-file", s"not a regular file: $real"))
-      case denied: NfVerdict.Denied => Left(mapDenied(denied))
-    }
+    val trimmed = Option(rawPath).getOrElse("").trim
+    if trimmed.isEmpty then IO.pure(Left(Refusal(Status.BadRequest, "missing-path", "Missing 'path' parameter")))
+    else
+      val expanded = nebflow.shared.PathUtil.expandTilde(trimmed)
+      if !isAbsolutePath(expanded) then
+        IO.pure(Left(Refusal(Status.BadRequest, "not-absolute", s"path must be absolute: $trimmed")))
+      else
+        NfFilePolicy.nfFileVerdict(trimmed, NfPathPolicy.current()).map {
+          case NfVerdict.Allowed(real, _) =>
+            if Files.isRegularFile(real) then Right(real)
+            else Left(Refusal(Status.Conflict, "not-a-file", s"not a regular file: $real"))
+          case denied: NfVerdict.Denied => Left(mapDenied(denied))
+        }
 
   /**
    * 执行（argv、无 shell、无 stdin）。返回打开器退出码。

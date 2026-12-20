@@ -19,7 +19,7 @@ object AuthoritativeWritePolicy:
 
     def fromToolContext(ctx: ToolContext): SessionRole =
       if ctx.agentDef.isEmpty && !ctx.isDispatcher && !ctx.isRemoteExec then SessionRole.HumanConsole
-      else if ctx.isNebulaRoot && !ctx.isDispatcher && !ctx.isRemoteExec then SessionRole.RootNebula
+      else if ctx.isMainBot && !ctx.isDispatcher && !ctx.isRemoteExec then SessionRole.RootNebula
       else SessionRole.NonRootAgent
 
   enum WritePolicyDecision:

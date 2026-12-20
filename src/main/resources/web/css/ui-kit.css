@@ -15,7 +15,7 @@
   background: var(--color-surface);
   color: var(--color-text);
   border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-modal, 18px);
+  border-radius: var(--ds-radius-card-lg, 18px);
   box-shadow: var(--cv-shadow);
   /* 浮层不截断（铁律 9）：高度上限必须配可滚轴 —— 纵向 auto；横向维持圆角硬裁
      （只写 overflow-y 会让 overflow-x 计算成 auto，宽内容会冒横条）。 */
@@ -30,10 +30,10 @@ body.mobile-layer .ui-panel {
   max-width: 100%;
   height: 100%;
   border: none;
-  border-radius: 0;
+  border-radius: var(--ds-radius-none);
   box-shadow: none;
   padding-top: env(safe-area-inset-top, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px); overflow-y: auto;
 }
 
 .ui-panel-header {
@@ -50,7 +50,7 @@ body.mobile-layer .ui-panel {
   flex: 1 1 auto;
   min-width: 0;
   font-size: var(--ds-panel-title-fs, var(--ds-fs-title-lg, 17px));
-  font-weight: var(--ds-fw-semibold, 600);
+  font-weight: var(--ds-fw-title, 600);
   color: var(--color-text);
   line-height: 1.3;
 }
@@ -287,6 +287,7 @@ body.mobile-layer .ui-pill-group > .ui-pill-btn-primary {
 
 /* 次级按钮 */
 .ui-btn-secondary {
+  border-radius: var(--ds-radius-pill);
   background: var(--ds-control-bg, rgba(128, 128, 128, 0.1));
   color: var(--color-text);
   border: 1px solid var(--ds-border);
@@ -313,9 +314,10 @@ body.mobile-layer .ui-pill-group > .ui-pill-btn-primary {
 
 /* 危险按钮 */
 .ui-btn-danger {
+  border-radius: var(--ds-radius-pill);
   background: rgb(220 38 38 / 0.12);
   color: var(--color-danger, #ef4444);
-  border: 1px solid rgb(220 38 38 / 0.28);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 28%, transparent);
 }
 
 @media (hover: hover) {

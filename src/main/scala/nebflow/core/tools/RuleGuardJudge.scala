@@ -8,8 +8,9 @@ import scala.util.control.NonFatal
 
 /**
  * loop-guard v2 三期 · 规则守卫灰区小模型裁决的**装配面**（作者裁定 ⑤：只覆盖
- * 误判最多的三处——`AgentInstructionWriteGate` / `AskBashGuard` / `BashTool`
- * 警告级灰区）。
+ * 误判最多的灰区——`AgentInstructionWriteGate` / `BashTool` 警告级灰区；
+ * `AskBashGuard` 灰区随 2026-12-13 作者裁定「ask Bash 退回通用路径」退役，
+ * 2026-12-17 #5159 删）。
  *
  * == 分层纪律 ==
  * core 不 import agent（DelegateJudgePort 同款 M2 形态）：本对象就是那张端口——
@@ -33,15 +34,51 @@ object RuleGuardJudge:
 
   final case class Face(judge: RuleJudgeLeg):
 
-    /** 便捷裁决（判词折叠：allow ⇒ true，deny/unavailable ⇒ false = 维持原判）。 */
-    def allows(gate: String, userIntent: String, toolName: String, toolInput: String, concern: String): IO[Boolean] =
+    /**
+     * **三态复核**（P3，tasks.md「四处判定腿失败语义统一到转人工」）：返回判词原态
+     * `Allow` / `Deny` / `Unavailable`——与 [[allows]] 的区别是**失败与拒绝可分**：
+     * 调用方据此把「判官答不上来」如实记进审计行并转人工（出卡），而不是把它当成
+     * 一次沉默的 deny。
+     *
+     * 任何异常折叠为 `Unavailable`（不是 `Deny`）：分类器故障 ≠ 命令有问题。
+     */
+    def review(
+      gate: String,
+      userIntent: String,
+      toolName: String,
+      toolInput: String,
+      concern: String
+    ): IO[RuleJudgeLeg.Verdict] =
       judge
         .judge(RuleJudgeLeg.Review(gate, userIntent, toolName, toolInput, concern))
-        .map {
-          case RuleJudgeLeg.Allow(_) => true
-          case _ => false // deny 与 unavailable 都维持确定性原判（fail-closed）
-        }
-        .handleErrorWith(_ => IO.pure(false))
+        .handleErrorWith(_ => IO.pure(RuleJudgeLeg.Unavailable))
+
+    /** 便捷裁决（判词折叠：allow ⇒ true，deny/unavailable ⇒ false = 维持原判）。 */
+    def allows(gate: String, userIntent: String, toolName: String, toolInput: String, concern: String): IO[Boolean] =
+      review(gate, userIntent, toolName, toolInput, concern).map {
+        case RuleJudgeLeg.Allow(_) => true
+        case _ => false // deny 与 unavailable 都维持确定性原判（fail-closed）
+      }
+
+    /**
+     * **灰区失败 ⇒ 转人工**（P3 的统一口径，供三处灰区调用方直接使用）：
+     *  - `Allow` ⇒ `Right(true)`（放行）；
+     *  - `Deny` ⇒ `Right(false)`（判官明确说不行）；
+     *  - `Unavailable` ⇒ `None`（判官答不上来 ⇒ 调用方按自己的动作口径处理，
+     *    但**必须**留痕/出卡，不许把它当成 deny 静默处理）。
+     */
+    def review3(
+      gate: String,
+      userIntent: String,
+      toolName: String,
+      toolInput: String,
+      concern: String
+    ): IO[Option[Boolean]] =
+      review(gate, userIntent, toolName, toolInput, concern).map {
+        case RuleJudgeLeg.Allow(_) => Some(true)
+        case RuleJudgeLeg.Deny(_) => Some(false)
+        case RuleJudgeLeg.Unavailable => None
+      }
 
   private val ref = new java.util.concurrent.atomic.AtomicReference[Option[Face]](None)
 
@@ -70,21 +107,7 @@ object RuleGuardJudge:
     opaque && t.trim.nonEmpty
 
   /**
-   * ② `AskBashGuard` 灰区：拒绝**只**来自 RawForbiddenChars 扫描（含 `>`/`<`/
-   * `$` 的只读形态，如 `grep "a>b"`）且首词在只读白名单内——方案 §2.4 明记的
-   * 过度收紧面。白名单外首词 / find -exec 等真写通道**不进灰区**。
-   */
-  def askBashAmbiguous(command: String, refusalReason: String): Boolean =
-    val firstWord = Option(command).flatMap(_.trim.split("\\s+").headOption).getOrElse("").toLowerCase
-    val inWhitelist =
-      nebflow.core.ask.AskBashGuard.ReadCommands.contains(firstWord) ||
-        nebflow.core.ask.AskBashGuard.UtilityCommands.contains(firstWord) ||
-        firstWord == "git"
-    val rawCharOnly = refusalReason.contains("write/expansion metacharacter refused")
-    inWhitelist && rawCharOnly
-
-  /**
-   * ③ `BashTool` 警告级灰区：`dangerVerdict` 落在 **warning 档（level 1）**且
+   * ② `BashTool` 警告级灰区：`dangerVerdict` 落在 **warning 档（level 1）**且
    * 规则属于**误报噪声源**（git 切换分支 / rebase / merge / stash-drop——这些
    * 规则正则易被参数注释与字符串字面量触发；方案 §2.4）。档位事实：这五条
    * git 规则在 `BashTool.WarningRules`（level 1，id 形 `bash.level1.*`）；

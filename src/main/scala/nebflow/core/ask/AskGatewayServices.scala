@@ -57,7 +57,7 @@ final case class AskServices(
           IO.pure(
             nebflow.actor.AgentDef(
               name = "ask-gitviz",
-              description = s"分支管理问答分身 · ${binding.fileName}",
+              description = s"文档临时会话（GitViz）· ${binding.fileName}",
               tools = Nil,
               systemPrompt = AskGitVizPrompt.build(binding),
               category = "standalone"
@@ -74,7 +74,7 @@ final case class AskServices(
           cachedPrompt(sessionId, binding).map { prompt =>
             nebflow.actor.AgentDef(
               name = "ask",
-              description = s"Canvas 文件问答分身 · ${binding.fileName}",
+              description = s"文档临时会话（Canvas 文档）· ${binding.fileName}",
               tools = Nil,
               systemPrompt = prompt,
               category = "standalone"
@@ -93,7 +93,7 @@ final case class AskServices(
       .map(res => AskContextAssembler.identityFrom(Some(res)))
       .handleErrorWith(e =>
         IO {
-          NebflowLogger.forName("nebflow.ask").warn(s"ask project identity resolve failed (non-fatal): ${e.getMessage}")
+          NebflowLogger.forName("stand.ask").warn(s"ask project identity resolve failed (non-fatal): ${e.getMessage}")
           None
         }
       )
@@ -125,8 +125,11 @@ final case class AskServices(
       ).mapN { (ctx, identity) =>
         val prompt = AskContextAssembler.promptFor(binding.fileName, binding.file, ctx.block, identity)
         prompts.put(sessionId, prompt, now)
-        registry.setAssemblyState(sessionId, AskCooldown.afterAssemble(now, ctx.fingerprint))
-        prompt
+        (prompt, AskCooldown.afterAssemble(now, ctx.fingerprint))
+      }.flatMap { (prompt, state) =>
+        // setAssemblyState 返回 IO，必须执行：丢弃它会让 lastAssembledAt 恒为 0，
+        // AskCooldown.plan 每次都判 Assemble（askOpen 每次同步跑 RecallEngine）。
+        registry.setAssemblyState(sessionId, state).as(prompt)
       }
   end assembleNow
 
@@ -157,8 +160,10 @@ final case class AskServices(
           ).mapN { (ctx, identity) =>
             val prompt = AskContextAssembler.promptFor(binding.fileName, binding.file, ctx.block, identity)
             prompts.put(sessionId, prompt, now)
-            registry.setAssemblyState(sessionId, AskCooldown.afterAssemble(now, ctx.fingerprint))
-            Some(ctx.sources): Option[List[String]]
+            (Some(ctx.sources): Option[List[String]], AskCooldown.afterAssemble(now, ctx.fingerprint))
+          }.flatMap { (sourcesOpt, st) =>
+            // 同 assembleNow：冷却状态 IO 必须执行，否则每次 askOpen 都重组装。
+            registry.setAssemblyState(sessionId, st).as(sourcesOpt)
           }
     yield res
     end for
@@ -175,7 +180,7 @@ end AskGatewayServices
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * 活体检索源（§3.1 三路的进程内实现；gateway 装配注入）。
- *   ① 文件全文：os 直读（只读，16k 预算截断在拼装层）；
+ *   ① 文件全文：os 直读（只读，单路预算 AskBudgets.FileMaxChars 的截断在拼装层）；
  *   ② 记忆检索：stand recall --json（三候选定位复用 MemoryRecallDaemon）；
  *   ③ 图谱邻接：WikiService.current(neblink).graph()——按文件名/rel 匹配节点，
  *     1-2 跳邻接标题 + summary（§3.1 的「锚段全文」以 summary + 首节名为代理，
@@ -186,7 +191,7 @@ end AskGatewayServices
  * ═══════════════════════════════════════════════════════════════════════════ */
 object AskLiveSources:
 
-  private val logger = NebflowLogger.forName("nebflow.ask")
+  private val logger = NebflowLogger.forName("stand.ask")
 
   def make(neblink: Option[NeblinkServicePort], dataRoot: os.Path): AskContextSources =
     new AskContextSources:
@@ -205,7 +210,9 @@ object AskLiveSources:
           case Right((bytes, _, sha)) =>
             val version = java.nio.ByteBuffer.wrap(java.util.HexFormat.of().parseHex(sha.take(16))).getLong
             Some((new String(bytes, java.nio.charset.StandardCharsets.UTF_8), version, bytes.length.toLong))
-          case Left(err) => logger.warn(s"ask remote source read failed for $device:$path: $err"); None
+          case Left(err) =>
+            logger.warn(s"ask remote source read failed for $device:$path: $err")
+            Option.empty[(String, Long, Long)]
         }
 
       override def remoteFileText(device: String, path: String): IO[Option[(String, Long, Long)]] =
@@ -216,18 +223,31 @@ object AskLiveSources:
 
       override def fileText(absPath: String): IO[Option[(String, Long, Long)]] =
         IO.blocking {
-          try
-            val p = os.Path(absPath, os.pwd)
-            // PDF note/ask 批（2026-11-18）：.pdf 不整篇载入（懒解析契约——组装
-            // 腿永不触发解析、也绝不把二进制当文本读进上下文）。文件腿以身份行
-            // 代替；取页走 PdfPage（提示词 PDF 模式补章指路）。
-            if AskSessions.isPdf(absPath) then
-              if os.isFile(p) then
-                Some((s"（PDF 文档《${p.last}》——按懒解析契约不整篇载入；问答按页取用 PdfPage 工具，见 PDF 模式补章。）", os.mtime(p), os.size(p)))
-              else None
-            else if os.isFile(p) then Some((os.read(p), os.mtime(p), os.size(p)))
+          val p = os.Path(absPath, os.pwd)
+          // PDF note/ask 批（2026-11-18）：.pdf 不整篇载入（懒解析契约——组装
+          // 腿永不触发解析、也绝不把二进制当文本读进上下文）。文件腿以身份行
+          // 代替；取页走 PdfPage（提示词 PDF 模式补章指路）。
+          if AskSessions.isPdf(absPath) then
+            if os.isFile(p) then
+              Some(
+                (
+                  s"（PDF 文档《${p.last}》——按懒解析契约不整篇载入；问答按页取用 PdfPage 工具，见 PDF 模式补章。）",
+                  os.mtime(p),
+                  os.size(p)
+                )
+              )
             else None
-          catch case NonFatal(e) => logger.warn(s"ask file read failed: ${e.getMessage}"); None
+          else if os.isFile(p) then Some((os.read(p), os.mtime(p), os.size(p)))
+          else None
+          // 明文注入修复批（2026-12-13，作者报障「canvas ask 会话反馈无法读取明文、
+          // 需要自行调用 Read、误导会话」）：**根因就是这里**——旧写法是单行
+          // `catch case NonFatal(e) => logger.warn(...); None`，Scala 3 把尾随的
+          // `; None` 解析成 IO.blocking 块的最后一句（在 try 之外）⇒ **无论读盘
+          // 成功与否，本方法恒返回 None** ⇒ 组装块永远走「文件暂不可读」分支，
+          // 模型只好自己 Read。改用 IO 错误通道（`.handleErrorWith`），成功值
+          // 与降级值各自显式，不再依赖碰巧的语句边界。
+        }.handleErrorWith { e =>
+          logger.warn(s"ask file read failed: ${e.getMessage}") *> IO.pure(Option.empty[(String, Long, Long)])
         }
 
       override def graphNeighbors(absPath: String): IO[List[AskNeighbor]] =

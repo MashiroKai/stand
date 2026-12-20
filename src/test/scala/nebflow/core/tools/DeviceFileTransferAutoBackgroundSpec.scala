@@ -5,7 +5,7 @@ import io.circe.parser.parse
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorPath, ActorRef, AgentCommand, AgentDef, RootAgentIdentity}
+import nebflow.actor.{ActorPath, ActorRef, AgentCommand, AgentDef, MainBotIdentity}
 import nebflow.core.xfer.EgressWhitelist
 import nebflow.neblink.misc.FileTransferAction
 import nebflow.shared.{AttachContract, BashResilienceConfig, PeerInfo}
@@ -68,7 +68,7 @@ class DeviceFileTransferAutoBackgroundSpec extends CatsEffectSuite:
   ): ToolContext =
     ToolContext(
       projectRoot = localRoot.toString,
-      agentDef = Some(AgentDef(name = RootAgentIdentity.Name, description = "", tools = Nil)),
+      agentDef = Some(AgentDef(name = MainBotIdentity.Name, description = "", tools = Nil)),
       depth = 0,
       sessionId = Some("root-test-session"),
       rootSessionId = Some("root-test-session"),
@@ -446,6 +446,294 @@ class DeviceFileTransferAutoBackgroundSpec extends CatsEffectSuite:
       rj = parse(resumeOut).getOrElse(fail("invalid resume json"))
       _ = assertEquals(rj.hcursor.downField("summary").downField("completed").as[Int].toOption, Some(1))
       _ = assertEquals(shaOfFile(dst), shaOf(data))
+    yield ()
+  }
+
+  // ---------- 提前转后台（2026-12-18：首块速率预估 / 低速率阈值 / 阈值可配置） ----------
+
+  private def withProp[A](key: String, value: String)(io: IO[A]): IO[A] =
+    IO {
+      val prev = Option(System.getProperty(key))
+      System.setProperty(key, value)
+      prev
+    }.bracket(prev => io)(prev =>
+      IO {
+        prev.fold(System.clearProperty(key))(v => System.setProperty(key, v))
+        ()
+      }
+    )
+
+  test("slow link auto-backgrounds early well before a long wait budget (rate below threshold)") {
+    val data = payload(5 * AttachContract.ChunkSize, seed = 61)
+    val src = localPath("early-rate-src.bin")
+    val dst = peerPath("early-rate-dst.bin")
+    writeBytes(src, data)
+
+    val transport = new SlowLoopbackTransport(chunkDelay = 200.millis)
+    val svc = new DeviceXferService(transport, os.Path(ledgerFile))
+    val events = new ConcurrentLinkedQueue[AgentCommand]()
+    val ctx = rootCtx(budgetMs = 60000L, events = events)
+
+    withProp("nebflow.xfer.minRateBytesPerSec", "100000000") {
+      for
+        res <- DeviceFileTransferTool
+          .callWith(
+            JsonObject(
+              "op" -> "push".asJson,
+              "device" -> peer.deviceName.asJson,
+              "paths" -> Json.arr(src.toString.asJson),
+              "remotePath" -> dst.toString.asJson
+            ),
+            ctx,
+            svc,
+            Some(peer)
+          )
+          .timeout(15.seconds)
+        out = res.fold(e => fail(e.message), identity)
+        j = parse(out).getOrElse(fail(s"invalid json: $out"))
+        hc = j.hcursor
+        _ = assertEquals(hc.downField("status").as[String].toOption, Some("backgrounded"), s"out=$out")
+        _ = assertEquals(hc.downField("backgroundReason").as[String].toOption, Some("rate_below_threshold"))
+        waited = hc.downField("waitedMs").as[Long].getOrElse(-1L)
+        _ = assert(
+          waited >= 0L && waited < 5000L,
+          s"expected early background well before the 60s budget, waitedMs=$waited"
+        )
+        _ = assert(hc.downField("measuredRateBytesPerSec").as[Long].toOption.exists(_ > 0L), s"out=$out")
+        _ = assertEquals(hc.downField("foregroundWaitBudgetMs").as[Long].toOption, Some(60000L))
+        _ = assertEquals(hc.downField("minRateBytesPerSec").as[Long].toOption, Some(100000000L))
+        _ = assertEquals(hc.downField("totalBytes").as[Long].toOption, Some(data.length.toLong))
+        _ = assert(hc.downField("bytesTransferred").as[Long].toOption.exists(b => b > 0L && b < data.length.toLong))
+        jobId = hc.downField("jobId").as[String].getOrElse(fail(s"missing jobId: $out"))
+        tid = hc.downField("transferId").as[String].getOrElse(fail(s"missing transferId: $out"))
+        receiptText = hc.downField("receipt").as[String].getOrElse("")
+        _ = assert(receiptText.contains(s"[Background job started] Job ID: $jobId"))
+        _ = assert(receiptText.contains("threshold"), s"receipt must explain the rate reason: $receiptText")
+        _ = assert(hc.downField("query").as[String].getOrElse("").contains("status"))
+        _ = assert(hc.downField("cancel").as[String].getOrElse("").contains("cancel"))
+        ev <- pollEvent(events, jobId)
+        _ = assertEquals(ev.eventType, "completed")
+        _ = assert(ev.payload.contains(tid))
+        _ = assertEquals(shaOfFile(dst), shaOf(data))
+      yield ()
+    }
+  }
+
+  test("fast link (small/fast transfer) stays in the foreground and completes within budget") {
+    val data = payload(5 * AttachContract.ChunkSize, seed = 62)
+    val src = localPath("early-fast-src.bin")
+    val dst = peerPath("early-fast-dst.bin")
+    writeBytes(src, data)
+
+    val transport = new SlowLoopbackTransport(chunkDelay = 60.millis)
+    val svc = new DeviceXferService(transport, os.Path(ledgerFile))
+    val events = new ConcurrentLinkedQueue[AgentCommand]()
+    val ctx = rootCtx(budgetMs = 5000L, events = events)
+
+    for
+      res <- DeviceFileTransferTool
+        .callWith(
+          JsonObject(
+            "op" -> "push".asJson,
+            "device" -> peer.deviceName.asJson,
+            "paths" -> Json.arr(src.toString.asJson),
+            "remotePath" -> dst.toString.asJson
+          ),
+          ctx,
+          svc,
+          Some(peer)
+        )
+        .timeout(15.seconds)
+      out = res.fold(e => fail(e.message), identity)
+      j = parse(out).getOrElse(fail(s"invalid json: $out"))
+      _ = assertNotEquals(
+        j.hcursor.downField("status").as[String].toOption,
+        Some("backgrounded"),
+        s"fast transfer must stay foreground, out=$out"
+      )
+      _ = assertEquals(j.hcursor.downField("summary").downField("completed").as[Int].toOption, Some(1))
+      _ = assertEquals(shaOfFile(dst), shaOf(data))
+    yield ()
+  }
+
+  test(
+    "estimated remaining time over the wait budget triggers early background (reason=estimated_remaining_exceeds_budget)"
+  ) {
+    val data = payload(5 * AttachContract.ChunkSize, seed = 63)
+    val src = localPath("early-estimate-src.bin")
+    val dst = peerPath("early-estimate-dst.bin")
+    writeBytes(src, data)
+
+    val transport = new SlowLoopbackTransport(chunkDelay = 400.millis)
+    val svc = new DeviceXferService(transport, os.Path(ledgerFile))
+    val events = new ConcurrentLinkedQueue[AgentCommand]()
+    val ctx = rootCtx(budgetMs = 1500L, events = events)
+
+    // Disable the rate rule so only the remaining-time estimate decides.
+    withProp("nebflow.xfer.minRateBytesPerSec", "1") {
+      for
+        res <- DeviceFileTransferTool
+          .callWith(
+            JsonObject(
+              "op" -> "push".asJson,
+              "device" -> peer.deviceName.asJson,
+              "paths" -> Json.arr(src.toString.asJson),
+              "remotePath" -> dst.toString.asJson
+            ),
+            ctx,
+            svc,
+            Some(peer)
+          )
+          .timeout(15.seconds)
+        out = res.fold(e => fail(e.message), identity)
+        j = parse(out).getOrElse(fail(s"invalid json: $out"))
+        hc = j.hcursor
+        _ = assertEquals(hc.downField("status").as[String].toOption, Some("backgrounded"), s"out=$out")
+        _ = assertEquals(
+          hc.downField("backgroundReason").as[String].toOption,
+          Some("estimated_remaining_exceeds_budget")
+        )
+        waited = hc.downField("waitedMs").as[Long].getOrElse(-1L)
+        _ = assert(waited < 1200L, s"expected early decision before the 1500ms budget, waitedMs=$waited")
+        est = hc.downField("estimatedRemainingMs").as[Long].getOrElse(-1L)
+        _ = assert(est > 1500L, s"expected estimate beyond the budget, got $est")
+        _ = assert(hc.downField("measuredRateBytesPerSec").as[Long].toOption.exists(_ > 0L), s"out=$out")
+        jobId = hc.downField("jobId").as[String].getOrElse(fail(s"missing jobId: $out"))
+        receiptText = hc.downField("receipt").as[String].getOrElse("")
+        _ = assert(receiptText.contains("exceeds the foreground wait budget"), s"receipt=$receiptText")
+        ev <- pollEvent(events, jobId)
+        _ = assertEquals(ev.eventType, "completed")
+        _ = assertEquals(shaOfFile(dst), shaOf(data))
+      yield ()
+    }
+  }
+
+  test("budget boundary and rate-threshold boundary in earlyBackgroundDecision (pure)") {
+    IO {
+      // remaining 600,000 B at 1,000 B/s => estimate 600,000 ms
+      val atBoundary =
+        DeviceFileTransferTool.earlyBackgroundDecision(400_000L, 1_000_000L, 1000.0, 600_000L, 1000L)
+      assertEquals(atBoundary, None, "estimate == budget (and rate == threshold) stays foreground")
+      val overBoundary =
+        DeviceFileTransferTool.earlyBackgroundDecision(400_000L, 1_000_000L, 1000.0, 599_999L, 1000L)
+      assertEquals(overBoundary.map(_.reason), Some("estimated_remaining_exceeds_budget"))
+      assertEquals(overBoundary.flatMap(_.estimatedRemainingMs), Some(600_000L))
+      val belowRate =
+        DeviceFileTransferTool.earlyBackgroundDecision(400_000L, 1_000_000L, 999.0, 600_000L, 1000L)
+      assertEquals(belowRate.map(_.reason), Some("rate_below_threshold"))
+      val nothingLeft =
+        DeviceFileTransferTool.earlyBackgroundDecision(1_000_000L, 1_000_000L, 0.0, 1000L, 1000L)
+      assertEquals(nothingLeft, None, "no remaining bytes never backgrounds")
+      val zeroRate =
+        DeviceFileTransferTool.earlyBackgroundDecision(0L, 1_000_000L, 0.0, 1000L, 1L)
+      assertEquals(zeroRate.map(_.reason), Some("rate_below_threshold"))
+    }
+  }
+
+  test("thresholds are configurable: rate threshold flip, and firstDecisionWait window") {
+    val data = payload(5 * AttachContract.ChunkSize, seed = 64)
+    val src = localPath("early-config-src.bin")
+    val dstForeground = peerPath("early-config-fg.bin")
+    writeBytes(src, data)
+
+    val transport = new SlowLoopbackTransport(chunkDelay = 200.millis)
+    val svc = new DeviceXferService(transport, os.Path(ledgerFile))
+    val events = new ConcurrentLinkedQueue[AgentCommand]()
+
+    // (a) minRateBytesPerSec = 0 disables the rate rule -> same link stays foreground within 60s.
+    val fgIo = withProp("nebflow.xfer.minRateBytesPerSec", "0") {
+      DeviceFileTransferTool
+        .callWith(
+          JsonObject(
+            "op" -> "push".asJson,
+            "device" -> peer.deviceName.asJson,
+            "paths" -> Json.arr(src.toString.asJson),
+            "remotePath" -> dstForeground.toString.asJson
+          ),
+          rootCtx(budgetMs = 60000L, events = events),
+          svc,
+          Some(peer)
+        )
+        .timeout(20.seconds)
+        .map { res =>
+          val out = res.fold(e => fail(e.message), identity)
+          val j = parse(out).getOrElse(fail(s"invalid json: $out"))
+          assertNotEquals(j.hcursor.downField("status").as[String].toOption, Some("backgrounded"), s"out=$out")
+          assertEquals(j.hcursor.downField("summary").downField("completed").as[Int].toOption, Some(1))
+          assertEquals(shaOfFile(dstForeground), shaOf(data))
+        }
+    }
+
+    // (b) minRateBytesPerSec = 1 is the default threshold; a high override backgrounds the same link.
+    val rateIo = withProp("nebflow.xfer.minRateBytesPerSec", "100000000") {
+      DeviceFileTransferTool
+        .callWith(
+          JsonObject(
+            "op" -> "push".asJson,
+            "device" -> peer.deviceName.asJson,
+            "paths" -> Json.arr(src.toString.asJson),
+            "remotePath" -> peerPath("early-config-rate.bin").toString.asJson
+          ),
+          rootCtx(budgetMs = 60000L, events = events),
+          svc,
+          Some(peer)
+        )
+        .timeout(15.seconds)
+        .flatMap { res =>
+          val out = res.fold(e => fail(e.message), identity)
+          val j = parse(out).getOrElse(fail(s"invalid json: $out"))
+          assertEquals(j.hcursor.downField("status").as[String].toOption, Some("backgrounded"), s"out=$out")
+          assertEquals(j.hcursor.downField("backgroundReason").as[String].toOption, Some("rate_below_threshold"))
+          val jobId = j.hcursor.downField("jobId").as[String].getOrElse(fail(s"missing jobId: $out"))
+          pollEvent(events, jobId).void
+        }
+    }
+
+    // (c) firstDecisionWaitMs: no chunk acknowledged inside the window -> rate ceiling below threshold -> early background.
+    val slowChunk = payload(2 * AttachContract.ChunkSize, seed = 65)
+    val srcSlow = localPath("early-window-src.bin")
+    val dstSlow = peerPath("early-window-dst.bin")
+    writeBytes(srcSlow, slowChunk)
+    val slowTransport = new SlowLoopbackTransport(chunkDelay = 1500.millis)
+    val slowSvc = new DeviceXferService(slowTransport, os.Path(ledgerFile))
+    val windowIo =
+      withProp("nebflow.xfer.firstDecisionWaitMs", "400") {
+        withProp("nebflow.xfer.minRateBytesPerSec", "20000000") {
+          DeviceFileTransferTool
+            .callWith(
+              JsonObject(
+                "op" -> "push".asJson,
+                "device" -> peer.deviceName.asJson,
+                "paths" -> Json.arr(srcSlow.toString.asJson),
+                "remotePath" -> dstSlow.toString.asJson
+              ),
+              rootCtx(budgetMs = 60000L, events = events),
+              slowSvc,
+              Some(peer)
+            )
+            .timeout(15.seconds)
+            .flatMap { res =>
+              val out = res.fold(e => fail(e.message), identity)
+              val j = parse(out).getOrElse(fail(s"invalid json: $out"))
+              val hc = j.hcursor
+              assertEquals(hc.downField("status").as[String].toOption, Some("backgrounded"), s"out=$out")
+              assertEquals(hc.downField("backgroundReason").as[String].toOption, Some("rate_below_threshold"))
+              assertEquals(hc.downField("measuredRateBytesPerSec").as[Long].toOption, Some(0L))
+              val waited = hc.downField("waitedMs").as[Long].getOrElse(-1L)
+              assert(waited < 1200L, s"expected decision at the 400ms window, waitedMs=$waited")
+              val jobId = hc.downField("jobId").as[String].getOrElse(fail(s"missing jobId: $out"))
+              pollEvent(events, jobId).map { ev =>
+                assertEquals(ev.eventType, "completed")
+                assertEquals(shaOfFile(dstSlow), shaOf(slowChunk))
+              }
+            }
+        }
+      }
+
+    for
+      _ <- fgIo
+      _ <- rateIo
+      _ <- windowIo
     yield ()
   }
 

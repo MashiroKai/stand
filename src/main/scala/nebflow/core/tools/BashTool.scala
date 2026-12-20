@@ -67,6 +67,7 @@ Service-type background jobs (persistent):
 Waiting on background jobs:
 - `background_job_id` starts a bounded wait (card: `bgwait`); without `timeout` it uses the foreground wait budget (default 300s). An explicit timeout below 60000ms is clamped to 60000ms and the response notes the clamp. This minimum may be configured by the host.
 - Timeout is a maximum: if the job completes earlier, the wait returns immediately. At the deadline the job is not killed or cancelled. Never poll for status; end your turn for the completion notification instead.
+  Session-role waiting discipline: when a job is still running, either wait inside the turn with `background_job_id` + `timeout` (call again on timeout) or end the turn for the completion notification — your role prompt states which applies to you.
 - Pair the ID with `cancel_background_job: true` to cancel (card: `bgcancel`).
 
 Do not use Bash when a dedicated tool exists:
@@ -585,21 +586,55 @@ Git safety:
   // ── Pipe truncation handling ──────────────────────────────────────────
   // `cmd | tail -N` causes tail to buffer ALL output until EOF, so the stuck
   // detector sees zero output lines even though the real command is printing.
-  // We strip the trailing `| tail -N` and apply truncation in Java instead.
+  // We strip the trailing `| tail -N` and apply truncation in Java instead —
+  // but ONLY for a single-pipeline command (no newline, `;`, `&&`, `||`).
+  //
+  // Why the restriction (#4936): for that form the stdout tail would have
+  // received IS the whole stdout, so "strip pipe + keep last N lines in Java"
+  // is equivalent to bash running `| tail -N`. A multi-statement command
+  // (`echo a; echo b; ls | tail -n 1`) has earlier statements' output on the
+  // same stdout; applying tail-N to the WHOLE stdout silently discards every
+  // earlier line. Multi-statement commands therefore keep `| tail -N`
+  // verbatim and bash executes the pipeline as written.
+  //
+  // Exit-code semantics (pinned by spec):
+  //  · single pipeline, stripped: the returned exit code is the UPSTREAM
+  //    command's exit code (`false | tail -n 1` ⇒ exit 1), not tail's. This
+  //    has always been the stripped form's behavior (one of its original
+  //    motivations) and is kept as-is;
+  //  · multi-statement: bash semantics (the pipeline's own exit status,
+  //    normally tail's 0).
+  //
+  // For un-stripped trailing-tail pipelines the stall detectors treat "output
+  // line count not growing" as a legitimate wait, not a stall — see
+  // `ShellSession.isTrailingTailPipe`.
 
   private val TrailingTailRe = """\|\s*tail\s+(?:-n\s+)?-?(\d+)\s*$""".r
 
-  /** Extract trailing `| tail -N`, returning (command without pipe, N). */
-  private def extractTailTruncation(command: String): (String, Option[Int]) =
-    TrailingTailRe.findFirstMatchIn(command) match
-      case Some(m) =>
-        val stripped = command.substring(0, m.start).trim
-        if stripped.nonEmpty then (stripped, Some(m.group(1).toInt))
-        else (command, None)
-      case None => (command, None)
+  /** True when the whole command is a single pipeline: no newline, `;`, `&&`, `||`. */
+  private[tools] def isSinglePipelineCommand(command: String): Boolean =
+    command != null &&
+      !command.exists(ch => ch == '\n' || ch == '\r' || ch == ';') &&
+      !command.contains("&&") &&
+      !command.contains("||")
+
+  /**
+   * Extract trailing `| tail -N`, returning (command without pipe, N).
+   * Only enabled for a single-pipeline command; multi-statement commands keep
+   * the pipeline verbatim (see block comment above).
+   */
+  private[tools] def extractTailTruncation(command: String): (String, Option[Int]) =
+    if !isSinglePipelineCommand(command) then (command, None)
+    else
+      TrailingTailRe.findFirstMatchIn(command) match
+        case Some(m) =>
+          val stripped = command.substring(0, m.start).trim
+          if stripped.nonEmpty then (stripped, Some(m.group(1).toInt))
+          else (command, None)
+        case None => (command, None)
 
   /** Take the last N lines of output. */
-  private def applyTailTruncation(stdout: String, n: Int): String =
+  private[tools] def applyTailTruncation(stdout: String, n: Int): String =
     val lines = stdout.split("\n")
     if lines.length <= n then stdout
     else lines.takeRight(n).mkString("\n")
@@ -730,7 +765,7 @@ Git safety:
       val missing = nebflow.core.secrets.SecretInjection.unresolved(entries, env)
       if missing.nonEmpty then
         NebflowLogger
-          .forName("nebflow.secrets")
+          .forName("stand.secrets")
           .warn(s"allowlisted secrets did not resolve (absent / unreadable / oversized): ${missing.mkString(", ")}")
       env
     } ++ sessionEnv
@@ -1147,7 +1182,7 @@ Git safety:
     // artifacts while an un-killable timeout ran). Log the start too (same
     // "nebflow.handlers" logger as the completion line so the pair greps
     // together), and keep a once-a-minute running log from the bridge below.
-    val handlersLogger = NebflowLogger.forName("nebflow.handlers")
+    val handlersLogger = NebflowLogger.forName("stand.handlers")
     val agentName = ctx.agentDef.map(_.name).getOrElse("-")
     val sessionLabel = ctx.sessionName.getOrElse("-")
     val logCtx = handlersLogger.ctxPrefix(agentName, sessionLabel)
@@ -1407,7 +1442,7 @@ Git safety:
     ctx: ToolContext,
     checkInterval: FiniteDuration = 30.seconds
   ): IO[Fiber[IO, Throwable, Unit]] =
-    val handlersLogger = NebflowLogger.forName("nebflow.handlers")
+    val handlersLogger = NebflowLogger.forName("stand.handlers")
     val agentName = ctx.agentDef.map(_.name).getOrElse("-")
     val sessionLabel = ctx.sessionName.getOrElse("-")
     val logCtx = handlersLogger.ctxPrefix(agentName, sessionLabel)
@@ -1442,7 +1477,11 @@ Git safety:
               IO(if elapsed >= 600 then handlersLogger.warnSync(msg) else handlersLogger.infoSync(msg))
             else IO.unit
           val sleepLike = shell.SleepCommandRe.findFirstIn(command).isDefined
-          val hasProgress = alive && (lines > lastLines || cpuActive || sleepLike)
+          // An un-stripped trailing `| tail` pipeline waits silently (tail buffers
+          // until EOF) — treat its zero line-growth as a legitimate wait, same as
+          // sleep-like commands (the existing exemption point in this bridge).
+          val idleSafe = sleepLike || shell.isTrailingTailPipe(command)
+          val hasProgress = alive && (lines > lastLines || cpuActive || idleSafe)
           runningLog *> (if hasProgress then touchProcessActivity(ctx) *> loop(lines, cpu, tick)
                          else loop(lastLines, lastCpu, tick))
         }
@@ -1482,7 +1521,22 @@ Git safety:
           m.get(sid) match
             case Some(rec) =>
               // 纯函数已下沉 actor.AgentState(AgentCore 不留转发别名)。
-              (m.updated(sid, AgentState.markToolProgress(rec.copy(processActivityMs = now), now)), ())
+              // kill-gate P0-a 止血（2026-12-12）：子会话的工具活动**同时代理写父会话**
+              // 的正信号——父在等 `Subagent` 时，「这一家子还在动」本身就是进展事实，
+              // 父会话不该被判死（12-11/12-12 两起事故的主导形态）。写点仍只有
+              // `markToolProgress` 一个，只是多了来源标记 `child-activity`；父会话不在
+              // registry（已移除/未注册）⇒ 只写子会话，fail-soft。开关 =
+              // `nebflow.stuck.childActivityBridge`（灰度 §14，缺省开）。
+              // kill-gate P0-a 止血（2026-12-12）：子会话的工具活动**同时代理写父会话**
+              // 的正信号——父在等 `Subagent` 时，「这一家子还在动」本身就是进展事实，
+              // 父会话不该被判死（12-11/12-12 两起事故的主导形态）。写点仍只有
+              // `markToolProgress` 一个（经纯函数 `bridgeChildProgress` 投影），只多了
+              // 来源标记 `child-activity`；父会话不在 registry（已移除/未注册）⇒ 只写子
+              // 会话，fail-soft。开关 = `nebflow.stuck.childActivityBridge`（灰度 §14，
+              // 缺省开）。
+              val bridged =
+                if Defaults.ChildActivityBridgeEnabled then AgentState.bridgeChildProgress(m, sid, now) else m
+              (bridged.updated(sid, AgentState.markToolProgress(rec.copy(processActivityMs = now), now)), ())
             case None => (m, ())
         }
       case _ => IO.unit
@@ -1627,7 +1681,7 @@ Git safety:
    * spawn 的单发 Flow 会话）。前缀常量单一来源 = NodeEngine.SessionPrefix。
    */
   private def isNodeSession(ctx: ToolContext): Boolean =
-    ctx.sessionId.exists(_.startsWith(nebflow.core.project.NodeEngine.SessionPrefix))
+    ctx.sessionId.exists(_.startsWith("node-"))
 
   /**
    * Build the terminal-completion callback: agent + frontend + ledger + output retention.
@@ -1778,7 +1832,7 @@ Git safety:
               system = ctx.actorSystem,
               registry = ctx.sharedResources.map(_.agentRegistry),
               projectName = ctx.projectName,
-              flowNodeId = ctx.flowNodeId,
+              flowNodeId = None,
               jobId = jobId,
               source = "background-task",
               eventType = eventType,
@@ -1865,7 +1919,7 @@ Git safety:
    * 解析不到 ⇒ 静默 no-op，只留 `logger.warn`；猜错 = 把事件写进别人的日志更糟）。
    */
   private def auditBgSlow(ctx: ToolContext, jobId: String, summary: String): IO[Unit] =
-    val nodeId = ctx.flowNodeId.map(_.trim).filter(_.nonEmpty)
+    val nodeId: Option[String] = None
     ctx.projectName.map(_.trim).filter(_.nonEmpty) match
       case None => IO.unit
       case Some(name) =>

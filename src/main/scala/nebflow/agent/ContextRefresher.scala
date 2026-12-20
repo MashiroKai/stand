@@ -45,7 +45,7 @@ object ContextRefresher:
   // AGENTS.md 注入（§E.2，project-architecture phase2 设计 §E）
   // ============================================================
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.agent")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.agent")
 
   /** E.2 长度护栏：>16KB（16*1024 字节）截断 + 尾注（提示词膨胀防护）。 */
   val AgentsMdMaxBytes: Int = 16 * 1024
@@ -78,7 +78,7 @@ object ContextRefresher:
    * 公开供 spec 断言（参照 skillCatalogEnabledFor 同文件先例）。
    */
   def agentsMdEnabledFor(projectSession: Boolean, projectRoot: Option[String], agentName: String = ""): Boolean =
-    projectSession && projectRoot.exists(_.nonEmpty) && agentName != RootAgentIdentity.Name
+    projectSession && projectRoot.exists(_.nonEmpty) && agentName != MainBotIdentity.Name
 
   /**
    * E.2 读取：`<projectRoot>/AGENTS.md`，每 turn 重读盘（对齐 rulesMd 同机制）。
@@ -261,18 +261,20 @@ object ContextRefresher:
     isBot: Boolean = false,
     isTempSession: Boolean = false
   ): Boolean =
-    !headless && !isTempSession && (isBot || agentName == RootAgentIdentity.Name)
+    !headless && !isTempSession && (isBot || agentName == MainBotIdentity.Name)
 
   /**
-   * Bot unify Phase 1: build the `# Memory` block for a Bot session using:
+   * Bot unify Phase 1 + M1a: build the `# Memory` block for a Bot session using:
    *   - Per-bot independent `Soul.md` (`<dataRoot>/bots/<botId>/Soul.md`)
+   *   - Per-bot `Memory.md` index (`<dataRoot>/bots/<botId>/Memory.md`)
    *   - Global shared `User.md` (`<dataRoot>/User.md`)
    */
   def buildMemoryBlockForBot(
     botId: String,
     contextWindow: Int = nebflow.shared.Defaults.ContextWindow
   ): String =
-    val botSoul = MemoryStore.loadBotSoulMemory(botId)
+    val botSoul = MemoryStore.loadEffectiveBotSoulMemory(botId, MainBotIdentity.Name)
+    val botIndex = MemoryStore.loadEffectiveBotMemoryIndex(botId)
     val cfg = nebflow.shared.MemoryMergeConfig.current()
     val ledger = nebflow.core.project.TaskLedgerStore.open()
     val tasksBlock =
@@ -283,7 +285,9 @@ object ContextRefresher:
       botSoul,
       MemoryHygieneSignal.takePending(),
       tasksBlock,
-      contextWindow
+      contextWindow,
+      memoryIndexContent = botIndex,
+      botId = Some(botId)
     )
   end buildMemoryBlockForBot
 
@@ -318,7 +322,9 @@ object ContextRefresher:
     agentName: String,
     contextWindow: Int = nebflow.shared.Defaults.ContextWindow
   ): String =
-    val agentMemory = MemoryStore.loadSoulMemory(agentName)
+    val defaultBotId = nebflow.shared.MemoryPaths.DefaultBotId
+    val agentMemory = MemoryStore.loadEffectiveBotSoulMemory(defaultBotId, agentName)
+    val botIndex = MemoryStore.loadEffectiveBotMemoryIndex(defaultBotId)
     val cfg = nebflow.shared.MemoryMergeConfig.current()
     val ledger = nebflow.core.project.TaskLedgerStore.open()
     val tasksBlock =
@@ -329,7 +335,9 @@ object ContextRefresher:
       agentMemory,
       MemoryHygieneSignal.takePending(),
       tasksBlock,
-      contextWindow
+      contextWindow,
+      memoryIndexContent = botIndex,
+      botId = Some(defaultBotId)
     )
   end buildMemoryBlock
 
@@ -343,7 +351,7 @@ object ContextRefresher:
    * ——两块标题即语义边界，模型能分辨「关于我」与「关于你」。
    *
    * 头部固定携带一段检索指引（2026-10-29 作者令批）：改制后记忆主库 = 对话
-   * 检索库（`~/.stand/memory-db/`），CLI = `stand recall`（全局命令，任意目录可执行）
+   * 检索库（`~/.stand/memory-db/`），检索入口 = `ConversationSearch` 工具（scope=self）
    * ——指引是固定文案，只随非空 base 渲染（主体
    * 缺省 ⇒ 整块不渲染的既有语义不变）。
    *
@@ -360,10 +368,13 @@ object ContextRefresher:
     agentContent: Option[String],
     lifecycleSignal: (Boolean, Boolean),
     openTasksLine: String = "",
-    contextWindow: Int = nebflow.shared.Defaults.ContextWindow
+    contextWindow: Int = nebflow.shared.Defaults.ContextWindow,
+    memoryIndexContent: Option[String] = None,
+    botId: Option[String] = None
   ): String =
     val sections = List(
       agentContent.map(content => s"## Soul\n\n$content"),
+      memoryIndexContent.map(content => s"## Memory index\n\n$content"),
       userContent.map(content => s"## User\n\n$content")
     ).flatten
 
@@ -372,17 +383,16 @@ object ContextRefresher:
       else
         s"""# Memory
            |
-           |## Recall archive — `stand recall`
+           |## Recall archive — `ConversationSearch`
            |
-           |Your full conversation history with the user is auto-indexed into a searchable archive at `~/.stand/memory-db/`. When context is missing, a past ruling is uncertain, or compaction ate a detail you need — search FIRST, then act:
+           |Your full conversation history with the user is auto-indexed into a searchable archive at `~/.stand/memory-db/`. When context is missing, a past ruling is uncertain, or compaction ate a detail you need — call the `ConversationSearch` tool first (`query="<natural language query>"`), then act.
            |
-           |    stand recall "<natural language query>"
-           |
-           |Works from any directory. Output: relevance-ranked conversation snippets — timestamp, role, session anchor, `←`/`→` neighbor lines. Exhaust self-retrieval before asking the user: try multiple keyword rounds, switching to synonyms / English / commit hashes when words miss.
+           |Output: relevance-ranked conversation snippets — timestamp, role, session anchor, `←`/`→` neighbor lines. Exhaust self-retrieval before asking the user: try multiple keyword rounds, switching to synonyms / English / commit hashes when words miss.
            |
            |${sections.mkString("\n\n")}""".stripMargin
 
-    val notice = memoryHygieneNotice(userContent, agentContent, lifecycleSignal, contextWindow)
+    val notice =
+      memoryHygieneNotice(userContent, agentContent, lifecycleSignal, contextWindow, memoryIndexContent, botId)
     List(base, notice, openTasksLine).filter(_.nonEmpty).mkString("\n\n---\n\n")
   end renderMemoryBlock
 
@@ -401,37 +411,59 @@ object ContextRefresher:
     userContent: Option[String],
     agentContent: Option[String],
     lifecycleSignal: (Boolean, Boolean),
-    contextWindow: Int = nebflow.shared.Defaults.ContextWindow
+    contextWindow: Int = nebflow.shared.Defaults.ContextWindow,
+    memoryIndexContent: Option[String] = None,
+    botId: Option[String] = None
   ): String =
     val bytesOf = (s: Option[String]) =>
       s.map(_.getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong).getOrElse(0L)
     val userBytes = bytesOf(userContent)
     val agentBytes = bytesOf(agentContent)
+    val indexMeta = nebflow.shared.MemoryBudget.indexMeta(memoryIndexContent.getOrElse(""))
+    val indexBytes = indexMeta.bytes
+    val indexCaseCount = indexMeta.caseCount
+    val indexCountOver = indexCaseCount > indexMeta.caseLimit
     val (restartPending, compactPending) = lifecycleSignal
+
+    val safeBotId =
+      botId.filter(nebflow.shared.MemoryPaths.isValidBotId).getOrElse(nebflow.shared.MemoryPaths.DefaultBotId)
+    val userLabel = s"${nebflow.shared.PathUtil.dataRootRenderValue}/User.md"
+    val soulLabel = nebflow.shared.MemoryPaths.renderBotSoulPath(safeBotId)
+    val indexLabel = nebflow.shared.MemoryPaths.renderBotMemoryPath(safeBotId)
 
     val userSoft = nebflow.shared.MemoryBudget.userInjectionSoftBytes(contextWindow)
     val agentSoft = nebflow.shared.MemoryBudget.agentInjectionSoftBytes(contextWindow)
+    val indexSoft = nebflow.shared.MemoryBudget.indexInjectionSoftBytes(contextWindow)
     val userHard = nebflow.shared.MemoryBudget.userInjectionHardBytes(contextWindow)
     val agentHard = nebflow.shared.MemoryBudget.agentInjectionHardBytes(contextWindow)
+    val indexHard = nebflow.shared.MemoryBudget.indexInjectionHardBytes(contextWindow)
 
     val userOver = userBytes > userSoft
     val agentOver = agentBytes > agentSoft
+    val indexOver = indexBytes > indexSoft
 
-    if userOver || agentOver then
+    if userOver || agentOver || indexOver then
+      val indexLine =
+        s"- $indexLabel: $indexBytes bytes (soft line $indexSoft, hard $indexHard; $indexCaseCount cases — advisory guideline ≤ ${indexMeta.caseLimit}, count never blocks a write) — case-only index; trim stale/duplicate `- trigger → memory source` lines in place"
       val lines = List(
         Option.when(userOver)(
-          s"- ~/.stand/User.md: $userBytes bytes (soft line $userSoft, hard $userHard)"
+          s"- $userLabel: $userBytes bytes (soft line $userSoft, hard $userHard)"
         ),
         Option.when(agentOver)(
-          s"- ~/.stand/Soul.md: $agentBytes bytes (soft line $agentSoft, hard $agentHard)"
-        )
+          s"- $soulLabel: $agentBytes bytes (soft line $agentSoft, hard $agentHard)"
+        ),
+        Option.when(indexOver)(indexLine)
       ).flatten
       s"""## Memory hygiene — IMMEDIATE TASK
          |
-         |A persona file is over the 80% budget line:
+         |A memory file is over the 80% budget line:
          |${lines.mkString("\n")}
          |
-         |Clean it up THIS TURN (memory-consolidation skill): `~/.stand/Soul.md` and `~/.stand/User.md` hold persona only. Delete non-persona content (working notes, dispatch lessons, incident records, task state) rather than consolidating or keeping summaries — past work memory lives in conversation search (`stand recall`), and the write-side gate will reject appends at the hard line.""".stripMargin
+         |Clean it up THIS TURN (memory-consolidation skill): `$soulLabel` and `$userLabel` hold persona only — Delete non-persona content (working notes, dispatch lessons, incident records, task state) rather than consolidating or keeping summaries. `$indexLabel` is a case-only lookup index — trim stale/duplicate `- trigger → memory source` lines in place and never store facts, summaries or task state. Past work memory lives in conversation search (the `ConversationSearch` tool), and the write-side gate will reject appends at the hard line.""".stripMargin
+    else if indexCountOver then
+      s"""## Memory index advisory
+         |
+         |`$indexLabel` has $indexCaseCount cases (advisory guideline ≤ ${indexMeta.caseLimit} lines). This is advisory only — the write gate never blocks by line count (only bytes > ${nebflow.shared.MemoryBudget.IndexHardBytes} are refused). Trim stale/duplicate `- trigger → memory source` lines in place; never store facts, summaries or task state.""".stripMargin
     else if restartPending || compactPending then
       val cause = (restartPending, compactPending) match
         case (true, true) => "The host just restarted AND your memory was just compacted"
@@ -439,7 +471,7 @@ object ContextRefresher:
         case _ => "Your memory was just compacted"
       s"""## Memory hygiene
          |
-         |$cause. `~/.stand/Soul.md` and `~/.stand/User.md` hold persona only — never working notes, dispatch lessons, incident records or task state. If non-persona content crept in, delete it this turn (memory-consolidation skill) rather than keeping summaries; rely on conversation history search (`stand recall`) for past work.""".stripMargin
+         |$cause. `$soulLabel` and `$userLabel` hold persona only — never working notes, dispatch lessons, incident records or task state. `$indexLabel` is a case-only index (one `- trigger → memory source` line per entry), never a store for facts. If non-persona content crept in, delete it this turn (memory-consolidation skill) rather than keeping summaries; rely on conversation history search (the `ConversationSearch` tool) for past work.""".stripMargin
     else ""
     end if
   end memoryHygieneNotice
@@ -494,6 +526,10 @@ object ContextRefresher:
    */
   private def applyRuntimeOverrides(running: AgentDef, fresh: AgentDef): AgentDef =
     fresh.copy(
+      // Spawn-time systemPrompt overrides (temp sessions, ask sessions) are not on disk:
+      // keep the running prompt when the disk reload carries none, otherwise the
+      // fallback prompt replaces the temp session prompt on the very first turn.
+      systemPrompt = if fresh.systemPrompt.nonEmpty then fresh.systemPrompt else running.systemPrompt,
       flowContract = if running.flowContract.nonEmpty then running.flowContract else fresh.flowContract,
       // 阶段 2b Plugins（§B.4 第 3/4 步）：node 分配是 spawn 时运行时注入
       // （NodeEngine 写入 pluginMcpServers/pluginTools，不落 agent.json）——
@@ -509,7 +545,17 @@ object ContextRefresher:
     resources: SharedResources,
     agentDef: AgentDef,
     botId: Option[String] = None,
-    isTempSession: Boolean = false
+    isTempSession: Boolean = false,
+    /**
+     * 思考解析链的角色面（thinking-mode-gap 阶段 2 批，2026-12-14）：
+     * `botThinking` = Bot 角色面（Bot 主会话的 `mainThinking` / 子智能体 owner bot
+     * 的 `subagentThinking`，调用点已按会话形态解析）；`slotThinking` = 槽位面
+     * （temp / subagent / bot-default 槽 sidecar 热读）。链序：会话手选 > Bot >
+     * 槽位 > 全局——None = 跟随下层（不是「关」）。缺省 None = 既有测试构造点
+     * 零改动（等价旧行为：手选 > 全局）。
+     */
+    botThinking: Option[nebflow.shared.ThinkingConfig] = None,
+    slotThinking: Option[nebflow.shared.ThinkingConfig] = None
   ): IO[TurnContext] =
     for
       // 团队类型面删除批阶段 B2：`teamNameOpt` 自团队会话登记表退役（阶段 3）起
@@ -547,7 +593,15 @@ object ContextRefresher:
         else IO.pure(None)
       globalThinkingConfig <- resources.thinkingConfigRef.get
       sessionThinkingOverrides <- resources.sessionThinkingOverrides.get
-      thinkingConfig = state.sessionId.flatMap(sessionThinkingOverrides.get).getOrElse(globalThinkingConfig)
+      // 思考解析链（阶段 2 批，2026-12-14）：会话手选 > Bot > 槽位 > 全局。
+      // 派发冻结语义不变：子智能体按**自己的**会话 id 解析（父会话手选不下传，
+      // 2026-10-07 设计）；Bot/槽位面逐轮热读（切类 = 显式用户动作，同类会话都变，
+      // 与模型槽「槽链压过钉链」同一语义）。
+      thinkingConfig = state.sessionId
+        .flatMap(sessionThinkingOverrides.get)
+        .orElse(botThinking)
+        .orElse(slotThinking)
+        .getOrElse(globalThinkingConfig)
       (branchReminder, currentBranch) <- checkBranchChange(projectRoot, state.gitBranch)
       // D.1-12（阶段 2d）：skill 目录注入新模型停注——node/general 会话不再
       // 注入 skill 目录段（§B.4 plugin 全文注入取代「目录+自读」，裁定 8/9）。
@@ -558,14 +612,6 @@ object ContextRefresher:
         if !isTempSession && skillCatalogEnabledFor(globalDef.name) then
           SkillService.buildPerAgentCatalog(globalDef.skills)
         else IO.pure("")
-      // flowCatalog 停注（2026-09-06 工具面裁撤批）：FlowTrigger 退役后 flows
-      // 白名单目录失去消费工具——生产点置空，order 808 section（condition=
-      // nonEmpty）自然不渲染（与 skillCatalog D.1-12 同款先例）；TurnContext
-      // 字段保留至阶段 3。
-      flowCatalog = ""
-      // 团队目录注入（T4）停注：生产点置空，order 816 section（condition=nonEmpty）
-      // 自然不渲染——与 flowCatalog 同款先例；TurnContext 字段保留至阶段 3。
-      teamCatalog = ""
       // Memory: only Nebula (2026-08-31 裁定①). Team agents, standalone
       // agents get no memory block — clean context.
       // Headless (NEBFLOW_HEADLESS=1): none at all — benchmark determinism.
@@ -589,8 +635,6 @@ object ContextRefresher:
       branchReminder,
       currentBranch,
       skillCatalog,
-      teamCatalog,
-      flowCatalog,
       memoryBlock
     )
 
@@ -609,6 +653,6 @@ object ContextRefresher:
    * 裁定 8/9）；legacy agent 保留至阶段 3。公开供 spec 断言。
    */
   def skillCatalogEnabledFor(agentName: String): Boolean =
-    !AgentCore.ConvergedAgentNames.contains(agentName) || agentName == RootAgentIdentity.Name
+    !AgentCore.ConvergedAgentNames.contains(agentName) || agentName == MainBotIdentity.Name
 
 end ContextRefresher

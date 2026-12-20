@@ -290,7 +290,7 @@ object NfFilePolicy extends FilePolicyPort:
      */
     def standard(): NfPathPolicy =
       val root = canonicalOrSelf(java.nio.file.Paths.get(PathUtil.dataRoot.toString))
-      val workspace = canonicalOrSelf(java.nio.file.Paths.get(os.pwd.toString).resolve(".nebflow"))
+      val workspace = canonicalOrSelf(java.nio.file.Paths.get(os.pwd.toString).resolve(".stand"))
       NfPathPolicy(root, workspace, scanCredentialInodes(root))
 
     /** Memoized so the inode scan is a startup cost, not a per-request one. */

@@ -36,7 +36,7 @@ import scala.concurrent.duration.*
  */
 final class PerceptionEngineLeg(enginePort: Int, token: String):
 
-  private val logger = NebflowLogger.forName("nebflow.perception.engine-leg")
+  private val logger = NebflowLogger.forName("stand.perception.engine-leg")
 
   // 构造点进层（阶段 3 第二批）：HttpFaces.httpClient(策略) memoized——
   // version/connectTimeout/proxy 由 httpPolicy 逐字承接，消费面（send）留腿。

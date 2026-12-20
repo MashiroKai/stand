@@ -252,9 +252,11 @@ class DeviceXferService(
                       bytesOnPeer
                     )
                   else
-                    // ③ 从权威断点起逐块推。零字节源发一个零块帧（附件腿先例：空件也必须
+                    // ③ 从权威断点起逐块推（已在对端的字节记入 resumedBytes，提前转后台的
+                    // 速率测量扣掉它）。零字节源发一个零块帧（附件腿先例：空件也必须
                     // 存在才能 commit）；「temp 已含整件、只欠 commit」的发**幂等末块**触发
                     // （接收端 alreadyAtOrPastTotal 支回 ack ⇒ xfer 包装层执行 commit）。
+                    flight.resumedBytes.set(bytesOnPeer)
                     val plan = AttachContract.plan(size, chunkSize)
                     val firstIdx = AttachContract.indexForOffset(math.min(bytesOnPeer, size), chunkSize)
                     val rest =
@@ -750,6 +752,7 @@ class DeviceXferService(
       case Left(err) => fail(AttachContract.Codes.InvalidArgument, err, 0L, "")
       case Right(existingBytes) =>
         flight.bytesVerified.set(existingBytes)
+        flight.resumedBytes.set(existingBytes)
         ledger
           .append(row("running", 0L, existingBytes, "", "", None))
           .flatMap { _ =>
@@ -1098,7 +1101,7 @@ end DeviceXferService
 
 object DeviceXferService:
 
-  private val logger = NebflowLogger.forName("nebflow.core.tools.DeviceXferService")
+  private val logger = NebflowLogger.forName("stand.core.tools.DeviceXferService")
 
   /** 批量上限（作者给定数：单次 ≤9 件；SendMessage/附件腿同源）。 */
   val MaxBatch: Int = 9
@@ -1377,6 +1380,9 @@ object DeviceXferService:
     val cancelled = new AtomicBoolean(false)
     val bytesVerified = new AtomicLong(0L)
     val totalBytes = new AtomicLong(0L)
+
+    /** 开始前接收侧已有的字节（续传偏移）——提前转后台的速率测量要扣掉它。 */
+    val resumedBytes = new AtomicLong(0L)
     private val legsRef = new AtomicReference[List[String]](Nil)
 
     /** 实际用过的腿序列（首次出现的顺序；directOnly=true 时恒不出现 "relay"）。 */
@@ -1407,6 +1413,15 @@ object DeviceXferService:
     def recordDone(rec: ItemReceipt): Unit =
       doneMap.put(rec.transferId, rec)
       ()
+
+    /** 各在途件在本调用开始前已有的字节合计（续传偏移）——提前转后台的速率测量基线。 */
+    def resumedBaselineBytes(): Long =
+      entriesRef
+        .get()
+        .map { e =>
+          service.flights.get(e.tid).map(_.resumedBytes.get()).getOrElse(0L)
+        }
+        .sum
 
     def snapshot(): List[TransferProgress] =
       entriesRef.get().map { e =>

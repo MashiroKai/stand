@@ -53,7 +53,7 @@ object LlmInterface extends LlmRuntime:
   // 零回归兜底(见 core/LlmRuntimePort.scala)。
   LlmRuntimePort.set(this)
 
-  private val logger = NebflowLogger.forName("nebflow.llm")
+  private val logger = NebflowLogger.forName("stand.llm")
 
   /**
    * Test hook (issue #31 Fix B spec): overrides the whole-stream no-progress
@@ -70,6 +70,17 @@ object LlmInterface extends LlmRuntime:
    * MUST reset it to None in a finally.
    */
   private[llm] var streamInactivityOverride: Option[(FiniteDuration, FiniteDuration)] = None
+
+  /**
+   * Test hook (heartbeat liveness spec): overrides the first-token wall-clock
+   * cap (Defaults.LlmFirstTokenWallClockCapSec). Global var — specs MUST reset
+   * it to None in a finally.
+   */
+  private[llm] var firstTokenWallClockCapOverride: Option[FiniteDuration] = None
+
+  /** Resolve `llm.streamTimeouts.firstTokenWallClockCapSec`: 0/absent ⇒ default. */
+  private[llm] def resolveFirstTokenWallClockCap(sec: Option[Int]): FiniteDuration =
+    sec.filter(_ > 0).map(_.seconds).getOrElse(Defaults.LlmFirstTokenWallClockCapSec.seconds)
 
   /**
    * 直连路由选择器（direct-connect 批 2026-11-19，作者令「把我配置的llm 都改直连」）。
@@ -213,7 +224,8 @@ object LlmInterface extends LlmRuntime:
   def applyStreamTimeouts(
     firstTokenSec: Option[Int],
     inactivitySec: Option[Int],
-    noProgressSec: Option[Int]
+    noProgressSec: Option[Int],
+    firstTokenWallClockCapSec: Option[Int] = None
   ): Unit =
     if firstTokenSec.isDefined || inactivitySec.isDefined then
       streamInactivityOverride = Some(
@@ -223,6 +235,7 @@ object LlmInterface extends LlmRuntime:
         )
       )
     noProgressTimeoutOverride = noProgressSec.map(_.seconds)
+    firstTokenWallClockCapOverride = firstTokenWallClockCapSec.map(s => resolveFirstTokenWallClockCap(Some(s)))
 
   // ── In-flight LLM request registry (shutdown abort, Task 2 2026-08-19) ──
   // Every active sendStream registers an abort signal here; a JVM shutdown
@@ -280,7 +293,7 @@ object LlmInterface extends LlmRuntime:
    * layer). Returns how many requests were aborted. Used by TaskStuckWatcher
    * after repeated Stop mailbox messages went unconsumed.
    */
-  def cancelInflightFor(sessionId: String): IO[Int] =
+  def cancelInflightFor(sessionId: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Int] =
     inflight.get.flatMap { m =>
       val matching = m.toList.collect { case (k, e) if e.sessionId.contains(sessionId) => (k, e) }
       matching.traverse_ { case (_, e) =>
@@ -300,7 +313,7 @@ object LlmInterface extends LlmRuntime:
    * deterministically RecoverableAbort). No-op (0 aborted) when
    * PerRequestTransport is disabled — callers verify and escalate (设计 P2).
    */
-  def transportAbortFor(sessionId: String): IO[Int] =
+  def transportAbortFor(sessionId: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Int] =
     inflight.get.flatMap { m =>
       val matching = m.toList.collect { case (k, e) if e.sessionId.contains(sessionId) => (k, e) }
       matching.traverse_ { case (_, e) =>
@@ -500,11 +513,24 @@ object LlmInterface extends LlmRuntime:
     // 默认恒等（裸差值 = 现状逐字节）；仅整流 no-progress 守卫调用点注入
     // `PowerStateTracker.effectiveElapsed` 扣减宿主睡眠冻结秒。每供应商 120s Transient
     // 看门狗调用点零改动（卡「明确不改」：跨睡眠快速失败 + 重试正是软着陆本体）。
-    effectiveElapsed: (Long, Long) => Long = (startMs, nowMs) => nowMs - startMs
+    effectiveElapsed: (Long, Long) => Long = (startMs, nowMs) => nowMs - startMs,
+    // SSE heartbeat liveness (2026-12-18): a heartbeat element resets the
+    // silence timer but never flips `gotFirst` (phase-1 stays the first-token
+    // window, phase-2 the inactivity window). Default: no element is a heartbeat.
+    isHeartbeat: O => Boolean = (_: O) => false,
+    // First-token wall-clock cap: heartbeats renew silence, not forever. When
+    // set, once the total wall-clock wait for a real (non-heartbeat) chunk
+    // exceeds the cap, the watchdog fails just like a first-token timeout.
+    firstTokenWallClockCap: Option[FiniteDuration] = None
   ): fs2.Pipe[IO, O, O] =
     val firstEx = new java.util.concurrent.TimeoutException(
       s"LLM stream: no response within ${firstToken.toSeconds}s"
     )
+    val wallClockEx: FiniteDuration => Throwable = cap =>
+      new java.util.concurrent.TimeoutException(
+        s"LLM stream: no response within ${firstToken.toSeconds}s " +
+          s"(first-token wall-clock cap ${cap.toSeconds}s exceeded)"
+      )
     // Phase-2 exception shape depends on the caller (flow-node supervision P1):
     //  - per-provider stream watchdog (transientPhase2=true): StreamInactivityTimeout
     //    → Transient. A mid-stream stall is upstream jitter, not a dead provider.
@@ -514,31 +540,40 @@ object LlmInterface extends LlmRuntime:
       if transientPhase2 then age => StreamInactivityTimeout(age, s"LLM stream inactive for ${subsequent.toSeconds}s")
       else _ => new java.util.concurrent.TimeoutException(s"LLM stream inactive for ${subsequent.toSeconds}s")
     in =>
-      fs2.Stream.eval(IO.ref(System.currentTimeMillis())).flatMap { lastActivity =>
-        fs2.Stream.eval(IO.ref(false)).flatMap { gotFirst =>
-          val main = in.evalTap(_ => lastActivity.set(System.currentTimeMillis()) *> gotFirst.set(true))
-          // Check interval: use the shorter timeout / 5 (min 2s, max 30s)
-          val shorterMs = math.min(firstToken.toMillis, subsequent.toMillis)
-          val checkInterval = math.max(math.min(shorterMs / 5, 30000L), 500L).millis
-          val watchdog = fs2.Stream
-            .awakeEvery[IO](checkInterval)
-            .evalMap { _ =>
-              IO(System.currentTimeMillis()).flatMap { now =>
-                lastActivity.get.flatMap { last =>
-                  gotFirst.get.flatMap { first =>
-                    val now2 = now
-                    if first then
-                      val age = effectiveElapsed(last, now2)
-                      if age > subsequent.toMillis then IO.raiseError(phase2Ex(age))
-                      else IO.unit
-                    else if effectiveElapsed(last, now2) > firstToken.toMillis then IO.raiseError(firstEx)
-                    else IO.unit
+      fs2.Stream.eval(IO(System.currentTimeMillis())).flatMap { startedAt =>
+        fs2.Stream.eval(IO.ref(startedAt)).flatMap { lastActivity =>
+          fs2.Stream.eval(IO.ref(false)).flatMap { gotFirst =>
+            val main = in.evalTap { elem =>
+              val now = System.currentTimeMillis()
+              if isHeartbeat(elem) then lastActivity.set(now)
+              else lastActivity.set(now) *> gotFirst.set(true)
+            }
+            // Check interval: use the shorter timeout / 5 (min 2s, max 30s)
+            val shorterMs = math.min(firstToken.toMillis, subsequent.toMillis)
+            val checkInterval = math.max(math.min(shorterMs / 5, 30000L), 500L).millis
+            val watchdog = fs2.Stream
+              .awakeEvery[IO](checkInterval)
+              .evalMap { _ =>
+                IO(System.currentTimeMillis()).flatMap { now =>
+                  lastActivity.get.flatMap { last =>
+                    gotFirst.get.flatMap { first =>
+                      val age = effectiveElapsed(last, now)
+                      if first then
+                        if age > subsequent.toMillis then IO.raiseError(phase2Ex(age))
+                        else IO.unit
+                      else if age > firstToken.toMillis then IO.raiseError(firstEx)
+                      else
+                        firstTokenWallClockCap match
+                          case Some(cap) if effectiveElapsed(startedAt, now) > cap.toMillis =>
+                            IO.raiseError(wallClockEx(cap))
+                          case _ => IO.unit
+                    }
                   }
                 }
               }
-            }
-            .drain
-          main.concurrently(watchdog)
+              .drain
+            main.concurrently(watchdog)
+          }
         }
       }
 
@@ -724,7 +759,7 @@ object LlmInterface extends LlmRuntime:
                 val clampKey = s"${candidate.providerId}|${candidate.model}|${resolved.budgetTokens}|$capped"
                 if thinkingClampLogSeen.putIfAbsent(clampKey, java.lang.Boolean.TRUE) == null then
                   NebflowLogger
-                    .forName("nebflow.llm.thinking")
+                    .forName("stand.llm.thinking")
                     .warnSync(
                       s"thinking budget clamped: provider=${candidate.providerId} model=${candidate.model} requested=${resolved.budgetTokens} effective=$capped"
                     )
@@ -775,7 +810,7 @@ object LlmInterface extends LlmRuntime:
             alarm *> skipsLine
           end logCandidateLedger
 
-          val handle = new LlmHandle[IO]:
+          val innerHandle = new LlmHandle[IO]:
 
             /**
              * 请求入口候选账本的 **seeded 层单点**（模型路由记账批 2026-11-18）——
@@ -877,9 +912,15 @@ object LlmInterface extends LlmRuntime:
                       candidate =>
                         val (cappedThinking, resolvedThinking) =
                           prepareThinkingFor(req, candidate, sessionThinkingOverride)
-                        // visionfix (甲): no pre-send rewriting. Images are sent
-                        // verbatim on every candidate — whether the endpoint accepts
-                        // them is decided by the provider, not by a local heuristic.
+                        // task #5251: a provider/model that already answered an
+                        // image-limit 400 in this process gets the oldest images
+                        // pre-stripped to M−1 before the request leaves; no
+                        // declarative config, in-process memory only.
+                        val attemptMessages =
+                          ImageLimitRetry.preSendMessages(req.messages, candidate.providerId, candidate.model)
+                        // visionfix (甲): images are sent verbatim unless the
+                        // learned image-limit cap applies — whether the endpoint
+                        // accepts them is decided by the provider.
                         //
                         // kernel-spec 批（2026-11-19）：wire 参数不再就地构造——
                         // 统一内核的 `LlmKernel.assemble` 是**全仓唯一**的
@@ -889,7 +930,7 @@ object LlmInterface extends LlmRuntime:
                         val kernelCall = LlmKernel.KernelCall(
                           site = KernelCallSites.MainAgent,
                           systemPrefix = LlmKernel.declaredPrefix(req.systemStable),
-                          messages = req.messages,
+                          messages = attemptMessages,
                           source = LlmKernel.CandidateSource.Slot(req.agentModel),
                           requestOnlyContext = req.requestOnlyContext,
                           systemDynamic = req.systemDynamic,
@@ -1337,6 +1378,15 @@ object LlmInterface extends LlmRuntime:
                                         // exceeds their limit).
                                         val (cappedThinking, resolvedThinking) =
                                           prepareThinkingFor(req, candidate, sessionThinkingOverride)
+                                        // task #5251: learned image-limit cap for
+                                        // this provider/model (in-process only) —
+                                        // pre-strip the oldest images to M−1.
+                                        val attemptMessages =
+                                          ImageLimitRetry.preSendMessages(
+                                            req.messages,
+                                            candidate.providerId,
+                                            candidate.model
+                                          )
                                         // irical-stability 批（2026-12-01）：本 attempt 的计时锚 +
                                         // 请求体近似字节数——失败日志三面（sessionId/attemptMs/reqBytes）
                                         // 的事实源。锚在流被 pull 时写入（force 内首个 IO 步）；
@@ -1378,7 +1428,7 @@ object LlmInterface extends LlmRuntime:
                                                   agentId = req.agentId,
                                                   providerId = candidate.providerId,
                                                   model = candidate.model,
-                                                  hadImage = hadImageIn(req.messages)
+                                                  hadImage = hadImageIn(attemptMessages)
                                                 )
                                                 _ <- IO(attemptStartRef.set(System.currentTimeMillis()))
                                                 adapter <- registry.getAdapter(candidate.providerId)
@@ -1390,7 +1440,7 @@ object LlmInterface extends LlmRuntime:
                                                 val kernelCall = LlmKernel.KernelCall(
                                                   site = KernelCallSites.MainAgent,
                                                   systemPrefix = LlmKernel.declaredPrefix(req.systemStable),
-                                                  messages = req.messages,
+                                                  messages = attemptMessages,
                                                   source = LlmKernel.CandidateSource.Slot(req.agentModel),
                                                   requestOnlyContext = req.requestOnlyContext,
                                                   systemDynamic = req.systemDynamic,
@@ -1436,7 +1486,14 @@ object LlmInterface extends LlmRuntime:
                                                     streamInactivityOverride
                                                       .map(_._2)
                                                       .getOrElse(Defaults.LlmStreamInactivitySec.seconds),
-                                                    transientPhase2 = true
+                                                    transientPhase2 = true,
+                                                    // SSE 注释行心跳：续「静默」，不置 gotFirst；
+                                                    // 首字节墙钟上限兜底「首字永不来但心跳不断」。
+                                                    isHeartbeat = (c: StreamChunk) => c == StreamChunk.Heartbeat,
+                                                    firstTokenWallClockCap = Some(
+                                                      firstTokenWallClockCapOverride
+                                                        .getOrElse(Defaults.LlmFirstTokenWallClockCapSec.seconds)
+                                                    )
                                                   )
                                                 )
                                                 .evalTap { chunk =>
@@ -1448,6 +1505,8 @@ object LlmInterface extends LlmRuntime:
                                                     case StreamChunk.ThinkingDelta(delta)
                                                         if candidate.provider.protocol == LlmProtocol.OpenAI && delta.trim.isEmpty =>
                                                       IO.unit
+                                                    // 心跳（SSE 注释行）不携带内容：不置锁、不选胜者、不 markUp。
+                                                    case StreamChunk.Heartbeat => IO.unit
                                                     case StreamChunk.TextDelta(_) | StreamChunk.ToolCallChunk(_) |
                                                         StreamChunk.ThinkingDelta(_) =>
                                                       // 修 2026-10-21 「恢复不回绿」腿②：调用成功即清除。
@@ -1896,7 +1955,13 @@ object LlmInterface extends LlmRuntime:
                             // 时间基修正（hostresume 批 2026-09-22，设计卡 §4 #5，D-3 裁定「扣睡眠
                             // 后仍 Permanent」）：宿主睡眠冻结秒经 PowerStateTracker 扣减，跨睡眠
                             // 不再误触整流硬超时。空窗集 / kill-switch ⇒ 逐字节现状。
-                            effectiveElapsed = nebflow.shared.PowerStateTracker.effectiveElapsed
+                            effectiveElapsed = nebflow.shared.PowerStateTracker.effectiveElapsed,
+                            // 心跳续静默但不置 gotFirst；墙钟上限 = no-progress 窗（保持既有
+                            // 「无真实 chunk 超窗即整流失败」上界，心跳不得无限续）。
+                            isHeartbeat = (c: StreamChunk) => c == StreamChunk.Heartbeat,
+                            firstTokenWallClockCap = Some(
+                              noProgressTimeoutOverride.getOrElse(Defaults.LlmStreamNoProgressTimeoutSec.seconds)
+                            )
                           )
                         )
                         .interruptWhen(halt.get)
@@ -1905,6 +1970,10 @@ object LlmInterface extends LlmRuntime:
                 }
             end sendStream
 
+          // task #5251: request-level image-limit 400 recovery for EVERY outbound
+          // LLM call (both stream and non-stream) — strip the oldest image(s) and
+          // auto-retry the original request; only the request body changes.
+          val handle: LlmHandle[IO] = ImageLimitRetry.wrapHandle(innerHandle)
           (handle, registry, healthMonitor, release)
         end result
         IO(result).onError(_ => release)

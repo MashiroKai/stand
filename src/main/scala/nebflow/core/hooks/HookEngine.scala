@@ -122,7 +122,7 @@ end HookEngine
 
 object HookEngine:
 
-  private val logger = NebflowLogger.forName("nebflow.hooks")
+  private val logger = NebflowLogger.forName("stand.hooks")
 
   def apply(config: HooksConfig): HookEngine = new HookEngine:
 

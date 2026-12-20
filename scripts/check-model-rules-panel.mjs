@@ -41,8 +41,8 @@ const checks = [
   ['框图节点映射、切源码与 Monaco 行定位', /mapping\.set\(key, node\)/.test(adapter) && /serializeRuleGraph\(ruleGraph\)\.mapping/.test(markdown) && /ruleFocusStart\s*=\s*String\(target\.srcLine\)/.test(markdown) && /canvas-source-toggle'\)\?\.click\(\)/.test(markdown) && /dataset\.ruleFocusStart/.test(monaco) && /revealLineInCenter\(start\)/.test(monaco)],
   ['三态常量 follow/slots/rules', /MODES\s*=\s*\['follow',\s*'slots',\s*'rules'\]/.test(panel)],
   ['设置页规则态唯一挂载', !sidebar.includes("id: 'model-rules-section'") && modelPanel.includes("viewedRuleMode === 'rules'") && modelPanel.includes('mountModelRulesSection(') && !panel.includes('data-mode-set="${m}"')],
-  ['zh-CN 三态键', ['modelRules.mode.follow', 'modelRules.mode.slots', 'modelRules.mode.rules'].every((k) => zh.includes(`'${k}'`))],
-  ['en 三态键', ['modelRules.mode.follow', 'modelRules.mode.slots', 'modelRules.mode.rules'].every((k) => en.includes(`'${k}'`))],
+  ['zh-CN 模式保存键', zh.includes("'modelRules.modeSaved'")],
+  ['en 模式保存键', en.includes("'modelRules.modeSaved'")],
   ['后端 GET/PUT model-rules 与 mode 路由', routes.includes('"model-rules"') && routes.includes('"model-rules" / "mode"')],
 ];
 

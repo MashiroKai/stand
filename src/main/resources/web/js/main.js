@@ -1,18 +1,13 @@
+import { setHtmlTree } from './dom.js';
 // chat-ui-package 批①②（2026-11-16）：对话 UI 壳（主输入条 / 搜索壳）在
 // chatMount.js 里工厂装配 —— 必须是**首位 import**：#input-bar / #search-overlay
 // 的静态壳要在任何应用模块求值取节点之前填充完成（时序契约见 chatMount.js 头注）。
 import './chatMount.js';
-import { EVENTS } from './events.js';
-import { setHtmlTree } from './dom.js';
-
-/** 元素的单点取用（voice 面宿主由本模块两处装配；按 id 取，避免同一 id 在
- *  跨面门禁 R2 的口径里被重复计成「跨面直查」）。 */
-const byId = (/** @type {string} */ id) => document.getElementById(id);
 import { renderProviderFailureStatus, isSessionFrozenExpired } from './providerFailureStatus.js';
 import { renderLlmFailureCard, findLlmFailureCard, llmFailureKey, createLlmDismissStore } from './llmFailureCard.js';
 import { saveSlotPreferredModel, getAllModelRefs } from './modelPanel.js';
 import { key, setDeviceScopeId } from './branding.js'; // MUST be first: storage-key migration runs at module init, before state.js/i18n.js read localStorage.
-import { setActiveDeviceId } from './deviceScope.js';
+import { evaluateConfigFrameSource } from './deviceScope.js';
 import state from './state.js';
 import { installPanelBackSwipeWire as initBackSwipe, hasBackHandler, topBackHandler } from './gesture/backSwipe.js';
 import { initBranding, brand } from './brand.js';
@@ -22,9 +17,12 @@ import { initBranding, brand } from './brand.js';
 // `scripts/build-web.mjs` 的孤儿守卫要求 web/js/**/*.js 每个文件都出现在 esbuild
 // metafile inputs 里。三个模块在 import 期零副作用（纯导出），不改变启动顺序。
 import './dom.js';
-import './events.js';
+import { EVENTS } from './events.js';
 import './component.js';
-import { initFirstUserOnboarding, noteOnboardingConfig } from './firstUserOnboarding.js';
+// Bound temp session batch (canvas-ask-temp-session): header document chip + per-doc history,
+// and the Canvas inline diff edit review component (frames diffEditPending/State/Resolved).
+import './boundSessionChrome.js';
+import './diffEditReview.js';
 // 输入嫌体（input-surface-unify 批 2026-11-06）：把「最近一次交互是键盘还是指针」
 // 写进 html[data-nf-modality]，供 css/inputSurface.css 的焦点态读取 —— 纯 CSS
 // 做不到「点进去不出环 / Tab 进去出环」，因为浏览器对文本输入件的 :focus-visible
@@ -56,8 +54,16 @@ if (document.documentElement.dataset.nfEmbedded === '1') {
 // 为什么在产品侧：打包后 `/js/xxx.js` 路由不存在、导出名被压成单字母别名，
 // 验证脚本只能从产品自己的模块图取到**同一实例**，否则键盘闸永远只能验源树。
 installProbeSurface();
+// nf-touchdiag 真机触控取证探针（iOS 输入框内滚批 2026-12-14）：与上一条探针面同
+// 一个挂载纪律（嵌入式守卫之后）。默认**零副作用**——hash 不含 `nf-touchdiag` 时
+// 动态 import 不发起、模块体一行不执行；esbuild 懒边界保留（touchDiag.js 独立
+// chunk，默认态不加载）。命中才挂：document 级旁观监听 + preventDefault 归因补丁
+// + 右上角浮层面板（window.__nfTouchDiag.dump()）。取证契约见 touchDiag.js 头注。
+if (/nf-touchdiag/.test(String(location.hash || ''))) {
+  import('./touchDiag.js').catch(() => {});
+}
 import { getLsSessionsKey, getLsModelInfoKey } from './state.js';
-import { createIconsIn, initSpinner, initMarkdown, smartScroll, renderMarkdownWithMath, isNearBottom, shouldFollowBottom, initScrollFollow, refreshScrollPill, countsAsRealMessage, setMentionListProvider, setBotMentionListProvider, setTodoListProvider, enhanceMentionSpansInDom, bgHealthNorm, seedMainUnreadOnOpen } from './utils.js';
+import { createIconsIn, initSpinner, initMarkdown, smartScroll, renderMarkdownWithMath, isNearBottom, shouldFollowBottom, initScrollFollow, refreshScrollPill, countsAsRealMessage, setMentionListProvider, setBotMentionListProvider, setTodoListProvider, enhanceMentionSpansInDom, bgHealthNorm, seedMainUnreadOnOpen, setMainUnreadReporter, beginMainTurn, endMainTurn } from './utils.js';
 // mermaid-md batch (2026-10-23): ONE global hydration point — every markdown
 // face that shares renderMarkdownWithMath gets its ```mermaid placeholders
 // hydrated by this observer (chat bubbles, flow/report cards, popups). The
@@ -84,9 +90,10 @@ import { getMentionTargetsSnapshot, getBotsListGen, preheatBots, onBotsArrival }
 // 清单 provider。两个模块都在这里 import 一次，引擎与渲染从此各有一份真源。
 import './todoComplete.js';
 import { todoStore } from './todoStore.js';
-import { initServiceWorker } from './swReg.js'; // console-load-perf 批：温访问秒开注册器（load 后注册，降级零影响）
+import { initServiceWorker, handleBuildUpgrade } from './swReg.js'; // console-load-perf 批：温访问秒开注册器（load 后注册，降级零影响）
 import { initHotStampWatch } from './hotStamp.js'; // 台账 #919：热更新地基——asset stamp 轮询自愈（端点缺席 = 静默空转）
 import { initClientVersionHandshake } from './clientHandshake.js'; // 客户端版本握手（去主机化 §6.1）：版本上报 + 一次性升级提示
+import { startSecretsBanner } from './secretsBanner.js'; // 密钥缺失中文横幅（台账 #5492）：/api/health/secrets 轮询 + 立即补配
 // 冻结状态两套真相批（2026-11-05）：冻结面的合并/派生单点在 freezeState.js
 // （`mergeFreeze` 按后端权威块的 asOf 定序，允许「不再冻结」降级）。
 import { mergeFreeze } from './freezeState.js';
@@ -105,7 +112,6 @@ import {
   renderModelUnavailable,
   reclaimAskUserCards, hasLiveOrAnsweredAskCard, isAskCardAnsweredInDom,
   renderAttachmentPreview,
-  appendAskAnswer, finishAskAnswer, renderAskError,
   appendThinkingDelta, finishThinking,
   appendToolStreamDelta, cancelToolStreamRAF,
   finalizeStreamingFaces,
@@ -114,15 +120,16 @@ import {
 } from './chat.js';
 // stream-ux redesign (2026-10-03): the pre-token 「思考中」 placeholder lives
 // ON the turn line (dots + live timer), not in a bubble row.
-import { startWorklineDots, beginRound } from './workline.js';
+import { startWorklineDots, ensureWorklineDots, streamTextWorklineItem, beginRound } from './workline.js';
 import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
+import { applyHistoryMeta, archiveBelowOrdinalOf, pickHistoryMeta } from './chat/historyArchive.js';
 // 进场落底「武装窗」撤窗口（手机端进场落顶修复批 · 2026-11-02）：回看补页腿
 // （分帧挂载 + 相对补偿）必须与每帧钉底互斥 —— 见下方补页分支的注释。
 import { cancelSettleBottom } from './chat/settleBottom.js';
 import { installMsgTokenChip } from './chat/msgTokenChip.js'; // msgchip 批：带短名引用小牌交互/取数腿
 import { installDelegateRefCard } from './chat/delegateRefCard.js'; // delegate-ref-card 批：delegate 引用卡交互/取数腿
-import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync, notePermissionAskSeen, closeStaleAskCards, activatePendingHistoryCards, isAskCertainlyClosed } from './askPending.js';
-import { isBotOrTempSessionId, isBotSessionFocused, incrementBotUnread, initBotUnread } from './botUnread.js';
+import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync, notePermissionAskSeen, closeStaleAskCards, activatePendingHistoryCards, isAskCertainlyClosed, clearLocallyClosed } from './askPending.js';
+import { isBotOrTempSessionId, isBotSessionFocused, incrementBotUnread, initBotUnread, setBotSessionUnreadCount } from './botUnread.js';
 import { initScrollUnderGlass } from './scrollUnderGlass.js'; // uifix ⑤
 import { initComposerCapsules } from './composerCapsules.js'; // 输入条胶囊批（作者令 2026-12-06 09:22）
 import { startSelectEnhancer } from './dropdown.js'; // 下拉统一批（F 批 2026-11-17）：select → 点击展开点选
@@ -131,6 +138,7 @@ import {
   deleteSession, formatSessionTime, setSessionAttention,
   persistUnread, createNewFolder, getCurrentFolderId,
   resetChatForActiveSession,
+  clearDeviceSwitchLoading,
   computeAgentStates,
   openSettingsPanel
 } from './sidebar.js';
@@ -145,7 +153,7 @@ import {
   showDeleteFolderModal,
   initModals
 } from './modal.js';
-import { send, handleSlash, addFileAttachment, initInput, initGlobalFileDrop, injectUserMessage, enterAskMode, cancelAskMode, registerSkillCommands, drainMessageQueue, restoreQueue, takeRealUserTurn } from './input.js';import { saveMsg, loadMsgs, restoreFromStorage, mountHistoryPageChunked, captureHistoryAnchor, restoreHistoryAnchor, migrateLegacyIfNeeded, emergencyCacheCleanup, findLastRealMessage, saveAskMsgDedup, historyRowKey } from './persistence.js';
+import { send, handleSlash, addFileAttachment, initInput, initGlobalFileDrop, injectUserMessage, registerSkillCommands, drainMessageQueue, restoreQueue, takeRealUserTurn } from './input.js';import { saveMsg, loadMsgs, restoreFromStorage, mountHistoryPageChunked, captureHistoryAnchor, restoreHistoryAnchor, migrateLegacyIfNeeded, emergencyCacheCleanup, findLastRealMessage, saveAskMsgDedup, historyRowKey } from './persistence.js';
 import { initMicOrb } from './micOrb.js';
 // delegate 链真 provider（N1 刀3 · #1228 setSource 换源）：模块副作用 = setSource
 // 挂 liveSource + boot 首刷 + WS 触发防刷/重连对账。渲染面（taskList/delegateChainView
@@ -170,7 +178,7 @@ import { listDelegateRows, listDelegateChildren, getChainByTask } from './delega
 // 来源链批（作者令 2026-11-01 19:23）：后台 agent badge 标注来源链——「上层 · 下层」
 // 名字链（delegate 短名/subagent 名/node 名）。解析 = 纯显示层既有镜像读数
 // （bgSourceChain 单点；引擎侧 id 生成与协议字段零触碰）。
-import { chainForTask, chainLabel } from './bgSourceChain.js';
+import { chainForTask, chainLabel, bgOpenerSessionName } from './bgSourceChain.js';
 // taskList.js 引用已随旧任务区退役移除（2026-09-05 10:54 裁定）：面板渲染
 // 由 taskList.js 自包含节点订阅驱动，session 切换重渲走 sidebar.js。
 import { renderWithRegistry, cleanupCardIframes } from './cardRegistry.js';
@@ -186,7 +194,12 @@ import { bgStatusHtml } from './bgRowStatus.js';
 // （local/self）的解析第二源（花名册 self 为第一源），两源皆缺不渲染、绝不「local」。
 import { noteSelfDeviceName, currentSelfDeviceName } from './deviceRoster.js';
 import { showMemoryButton, handleMemoryData, handleMemoryChanged, initMemory, clearMemoryCache } from './memory.js';
-import { initBgMergedPanel } from './bgMergedPanel.js';
+import {
+  initBgMergedPanel,
+  syncBgMergedChrome,
+  countLiveBgTasks,
+  isBgTaskTerminal,
+} from './bgMergedPanel.js';
 import { addNotification } from './notificationBanner.js';
 import { handleRulesData, handleRulesSaved, handleRulesDeleted, initRulesModal } from './sidebar.js';
 import { t, getLocale } from './i18n.js';
@@ -206,12 +219,26 @@ import {
 /** P2: pending B-engine older history pages awaiting A's unchanged/reconcile verdict. */
 const pendingLocalOlderPages = new Map();
 
+// 空页自动回填闸（2026-12-18 recovered-session-open-perf）：一条历史页如果全是
+// 零痕迹系统行（压缩生命周期 notice，重放不产生 .row），视口撑不满 ⇒ 旧逻辑会
+// 立即续拉更旧页，一路串行拉满整个会话（「帮我找一下德…」实测 34 次 getHistory，
+// 16 条/页级联；中继/远程往返下首屏十几秒）。连续 N 页无可见行就停自动续拉，
+// 首屏先可用；用户仍可手动滚顶触发 _primScrollGate。
+const MAX_EMPTY_AUTO_FILL_PAGES = 2;
+function noteEmptyAutoFill(view, mountedRowCount) {
+  if (!view || !view.pagination) return;
+  view.pagination.emptyAutoPages = mountedRowCount > 0 ? 0 : ((view.pagination.emptyAutoPages || 0) + 1);
+}
+function autoFillAllowed(view) {
+  return ((view && view.pagination && view.pagination.emptyAutoPages) || 0) < MAX_EMPTY_AUTO_FILL_PAGES;
+}
+
 function sendOlderHistoryRequest(sid, beforeOffset) {
   const pv = chatViews.primary;
   if (!pv?.pagination || !sid || pv.pagination.loading) return;
   if (beforeOffset > 0) {
     pv.pagination.loading = true;
-    showHistoryLoader();
+    showHistoryLoaderAtTop();
   }
   if (typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled && beforeOffset > 0) {
     void getLocalBotHistoryPage(sid, 'before:' + beforeOffset).then((bHit) => {
@@ -245,6 +272,12 @@ import { initExplorer, refreshExplorer } from './explorer.js';
 import { initChatView, chatViews, findViewBySessionId, activeView, setActiveView } from './chatView.js';
 // 前端未捕获报错上报（作者 2026-12-12 批 ⑥）。
 import { installFrontendErrorReport } from './frontendErrorReport.js';
+// 刷新恢复当前会话（会话「刷新即消失」修复批 2026-12-13）：本窗口落点记账/读回。
+import {
+  installActiveSessionRestore,
+  readActiveSessionRestore,
+  forgetActiveSession,
+} from './activeSessionRestore.js';
 // 🔴 引用入口移入 footer 批（2026-11-02 11:00）的 initQuoteItemButton 接线随
 // 2026-11-03 10:11 ②（输入框引用图标移除）整链退役：本文件不再 import 该装配面。
 // 回合活动流条（turnActivity.js，对话层活性批 2026-10-22）已整链退役 ——
@@ -253,7 +286,8 @@ import { installFrontendErrorReport } from './frontendErrorReport.js';
 import { isErrorReason, normalizeReason, applyErrorFrozen, clearErrorFrozen, renderEscalationCard, syncCenterRecoveryOverlay } from './errorRecovery.js';
 import { handleFlowAgentHistory, handleFlowAgentHistoryError, openStepPopup as openFlowStepPopup } from './flowAgentPopup.js';
 import { handleBgAgentHistory, handleBgAgentHistoryError, openStepPopup as openBgAgentPopup, cleanupBgAgentView } from './bgAgentPopup.js';
-import { sendTrackedGetHistory, matchHistoryResponse, scheduleHistoryRetry, releaseInFlightPagination } from './chat/historyPagination.js';
+import { matchHistoryResponse, scheduleHistoryRetry, releaseInFlightPagination } from './chat/historyPagination.js';
+import { fetchPrimaryHistory, showPrimaryHistoryFailure } from './chat/primaryHistoryFetch.js';
 import { openBgTaskOutput } from './bgTaskOutputPopup.js';
 import { fmtUptime, isFailedSnapshotStatus } from './managePanel.js';
 import { initNeblink } from './neblink.js';
@@ -310,8 +344,8 @@ import { applyVoiceSeal } from './voiceSeal.js';
 // window.* 挂钩行与顶层 setInterval/addEventListener 挂点保留在 main.js 原位置)。
 import { stopThinkingTimer } from './main/thinkingTimer.js';
 import { applyLocalFreeze, setFrozenBarState, skipCurrentFreeze } from './main/freeze.js';
-import { showHistoryLoader, hideHistoryLoader, showHistoryEnd, clearHistoryIndicators } from './main/historyIndicators.js';
-import { updateBgAgentIndicator, bgAgentKindFromSession, renderBgAgentDropdown, armBgUptimeTick, fetchActiveAgentsOnOpen, clearBgStuck, bgScopeRootForBucket, refreshAllBgAgentIndicators, clearBgTerminalGrace, isBgTerminalGraceActive, BG_TERMINAL_GRACE_MS } from './main/bgAgents.js';
+import { showHistoryLoader, showHistoryLoaderAtTop, hideHistoryLoader, showHistoryEnd, clearHistoryIndicators } from './main/historyIndicators.js';
+import { updateBgAgentIndicator, bgPanelRowCount, bgAgentKindFromSession, renderBgAgentDropdown, armBgUptimeTick, fetchActiveAgentsOnOpen, clearBgStuck, bgScopeRootForBucket, refreshAllBgAgentIndicators, clearBgTerminalGrace, isBgTerminalGraceActive, BG_TERMINAL_GRACE_MS } from './main/bgAgents.js';
 // 术语统一批（2026-11-06 作者令「统一 根据英文」）：身份/类型徽标词只从单源词表取
 // （js/termWords.js）——后台任务面板的 mode chip 不再走 locale 键。
 import { badgeWord } from './termWords.js';
@@ -337,6 +371,10 @@ let friendsGateDecided = false;
 // 的静态封存姿态（`hidden`，预绘制零闪现）。
 let voiceGateDecided = false;
 
+// Bot 预热/壳同步 latch（2026-12-17）：botEnabled() 在 configData 前保持 false
+// （防空拉 /api/bots）；配置落地后补一次预热并按真实开关刷新会话壳。
+let botConfigDecided = false;
+
 // Expose for cross-module cleanup (input.js)
 window.__stopThinkingTimer = stopThinkingTimer;
 
@@ -346,11 +384,11 @@ state.dom = {
   input: document.getElementById('input'),
   sendBtn: document.getElementById('send-btn'),
   stopBtn: document.getElementById('stop-btn'),
-  voiceBtn: byId('voice-btn'),
+  voiceBtn: document.querySelector('.micbubble'),
   attachBtn: document.getElementById('attach-btn'),
   attPreview: document.getElementById('attachment-preview'),
-  voiceOverlay: byId('voice-overlay'),
-  voiceText: byId('voice-text'),
+  voiceOverlay: document.querySelector('.voice-overlay'),
+  voiceText: document.querySelector('.voice-text'),
   sessionList: document.getElementById('session-list'),
   sessionNameEl: document.getElementById('session-name'),
   slashDropdown: document.getElementById('slash-dropdown'),
@@ -369,8 +407,8 @@ state.dom = {
   agentSystemInput: document.getElementById('agent-system-input'),
   agentModalCancel: document.getElementById('agent-modal-cancel'),
   agentModalSave: document.getElementById('agent-modal-save'),
-  bgIndicatorEl: document.getElementById('bg-indicator'),
-  bgCountEl: document.getElementById('bg-indicator')?.querySelector('.bg-count'),
+  // 合并面板批（2026-12-12）：原 #bg-indicator（绿色后台任务胶囊）整链退役——
+  // 后台任务并入后台智能体键 / 合并面板，本视图dom不再有其槽位。
   bgDropdownEl: document.getElementById('bg-dropdown'),
   bgDropdownListEl: document.getElementById('bg-dropdown')?.querySelector('.bg-dropdown-list'),
   // Header status indicators — surfaced on state.dom for ws.js indicator updates.
@@ -385,6 +423,10 @@ state.dom = {
 // 前端未捕获报错上报（作者 2026-12-12 批 ⑥）：组合根最先安装 —— 之后每一个
 // 装配步骤的异常都留得下定位信息（单行 `[nf-js-error]` + 环形缓冲/localStorage）。
 installFrontendErrorReport();
+// 刷新恢复当前会话（2026-12-13）：装在组合根 —— 之后每一次 `nebflow-session-change`
+// 都会被记账（单一监听点覆盖 sidebar/botMode 全部切换路径），整页刷新后由
+// `sessionList` 帧的落点判定读回。
+installActiveSessionRestore();
 initLightbox();
 // Single view instance for the main panel. The chatViews registry supports
 // future multi-view expansion — additional views can register via
@@ -402,11 +444,9 @@ initChatView(
     attPreview: document.getElementById('attachment-preview'),
     slashDropdown: document.getElementById('slash-dropdown'),
     queueBar: document.getElementById('queue-bar'),
-    voiceBtn: byId('voice-btn'),
-    voiceOverlay: byId('voice-overlay'),
-    voiceText: byId('voice-text'),
-    bgIndicatorEl: document.getElementById('bg-indicator'),
-    bgCountEl: document.getElementById('bg-indicator')?.querySelector('.bg-count'),
+    voiceBtn: document.querySelector('.micbubble'),
+    voiceOverlay: document.querySelector('.voice-overlay'),
+    voiceText: document.querySelector('.voice-text'),
     bgDropdownEl: document.getElementById('bg-dropdown'),
     bgDropdownListEl: document.getElementById('bg-dropdown')?.querySelector('.bg-dropdown-list'),
     bgagentIndicatorEl: document.getElementById('bgagent-indicator'),
@@ -438,6 +478,10 @@ initHotStampWatch(); // 台账 #919：热更新地基——stamp 轮询自愈（
 // 独立 boot 腿——带 `X-Nf-Client-Version` 探一次 /api/health，服务端判定本端落后时
 // 出**一次性可关**的顶栏提示；老引擎没有读数 / 本端无版本 ⇒ 静默（不阻断、不弹卡）。
 initClientVersionHandshake();
+// 密钥缺失中文横幅（台账 #5492，secretsBanner.js）：轮询 /api/health/secrets（60s），
+// 缺失 ⇒ #top-overlays #secrets-banner（桌面/手机同宿主）+「立即补配」（syncNow）。
+// 读数面缺席的老引擎上为静默空转（fetch 404 即忽略），零阻断。
+startSecretsBanner();
 
 // ---------- 2. Init libraries ----------
 // Guard: Safari may execute module scripts before CDN scripts finish loading.
@@ -552,8 +596,8 @@ const TURN_ROW_CLASS = Object.freeze({
  *     可能是**上一 turn** 留下的（1113），读它会跨 turn 污染判据。
  *  本函数只判**助手腿**（正文 / 思考）。「真人消息腿」（r2 补，R-1）见紧随其后的
  *  `takeRealUserTurn`（input.js）—— 两条腿在 `done` 的未读门上取「或」。 */
-function turnProducedRealMessage(sid) {
-  if (!sid) return false;
+function turnRealRowCount(sid) {
+  if (!sid) return 0;
   const rows = [];
   const project = (cls) => {
     const row = document.createElement('div');
@@ -561,11 +605,19 @@ function turnProducedRealMessage(sid) {
     rows.push(row);
   };
   const segments = state.sessionPendingAiMessages[sid] || [];
-  if (segments.some((seg) => ((seg && seg.text) || '').trim() !== '')) project(TURN_ROW_CLASS.ai);
+  // 每个 tool/round 边界段在实际渲染时**各成一行** ⇒ 计数 = 段数（不是「有没有」）。
+  for (const seg of segments) if (((seg && seg.text) || '').trim() !== '') project(TURN_ROW_CLASS.ai);
   if ((state.sessionTexts[sid] || '').trim() !== '') project(TURN_ROW_CLASS.ai);
   if ((state.sessionThinkingBuffers[sid] || '').trim() !== '') project(TURN_ROW_CLASS.thinking);
   // 判据 = 单点，本文件不作任何「哪一行算真消息」的独立判断。
-  return rows.some((row) => countsAsRealMessage(row));
+  let n = 0;
+  for (const row of rows) if (countsAsRealMessage(row)) n += 1;
+  return n;
+}
+
+/** 布尔形态（既有终态门仍在用）；真值 = `turnRealRowCount(sid) > 0`。 */
+function turnProducedRealMessage(sid) {
+  return turnRealRowCount(sid) > 0;
 }
 
 // ── 真人消息腿（2026-09-16 msunread-r2；复核 r1 的 R-1 阻断项）──────────────
@@ -1303,7 +1355,6 @@ onMessage('textDelta', (msg, view) => {
   if (sid) {
     state.sessionTexts[sid] = (state.sessionTexts[sid] || '') + msg.delta;
     // 追加批（2026-11-22）：缓冲身份 = 帧上服务端戳（`=== true` 才是 root；缺戳 ⇒ false，不猜）。
-    state.sessionTextIdentity[sid] = msg.isRoot === true;
   }
   resetStreamTimeout(sid);
   state.lastStreamActivity = Date.now();
@@ -1314,7 +1365,12 @@ onMessage('textDelta', (msg, view) => {
     // Finish thinking bubble before first text delta
     if (activeView.stream.currentThinkingBubble) finishThinking();
     // B2 (RC-2): hand the frame's identity (round, block) to the renderer.
-    appendAiText(msg.delta, { round: msg.round, block: msg.block, isRoot: msg.isRoot });
+    appendAiText(msg.delta, { round: msg.round, block: msg.block });
+    // 正文流式预览（stream-visible 批 2026-12-14）：主窗正文受 report 纪律与缓冲
+    // 契约闸住，段末才整段落地；把最新一段正文同步到工作线单行，过程面从首个
+    // delta 起就有可见动静（工作线无法被「过程不可见」开关压掉，见 chat.css
+    // 的 live workline 豁免规则）。弹窗视图正文本来就逐帧可见，不重复投影。
+    if (activeView.id === 'primary') streamTextWorklineItem(activeView, state.sessionTexts[sid] || activeView.stream.aiText);
   }
 });
 
@@ -1353,7 +1409,7 @@ onMessage('textDone', (msg, view) => {
     // (must reset between turns to avoid cross-turn concatenation).
     const thinkingText = state.sessionThinkingBuffers[sid] || '';
     saveMsg({type: 'ai', text: state.sessionTexts[sid], thinking: thinkingText || undefined}, sid);
-    state.pendingRestore[sid] = { text: state.sessionTexts[sid], thinking: thinkingText || undefined, isRoot: state.sessionTextIdentity[sid] === true };
+    state.pendingRestore[sid] = { text: state.sessionTexts[sid], thinking: thinkingText || undefined };
     delete state.sessionTexts[sid];
     if (state.sessionThinkingBuffers[sid]) delete state.sessionThinkingBuffers[sid];
   }
@@ -1420,8 +1476,6 @@ onMessage('toolCallDetected', (msg, view) => {
       prevData.thinking = tThinking || undefined;
       saveMsg(prevData, msg.sessionId);
     }
-    // In ask mode, finalize the current ask bubble so the tool card renders below it
-    if (activeView.stream.currentAskBubble) finishAskAnswer();
     // If the existing pending card was claimed by a previous tool (toolStart fired),
     // close its streaming display and clear the slot so a new card is created.
     const existingCard = state.sessionToolCards[sid];
@@ -1484,8 +1538,6 @@ onMessage('toolStart', (msg, view) => {
       prevData.thinking = tThinking || undefined;
       saveMsg(prevData, msg.sessionId);
     }
-    // In ask mode, finalize the current ask bubble so the tool card renders below it
-    if (activeView.stream.currentAskBubble) finishAskAnswer();
     // 残片清理批晚到帧闸（同 toolCallDetected）：终态后到达的 toolStart 不开新
     // 待命卡 + 不落工作线 spinner 项。
     if (state.turnExpecting[toolStartSid] || state.busySessionIds.has(toolStartSid)) {
@@ -1644,6 +1696,9 @@ onMessage('done', (msg, view) => {
   // 非激活会话没有 DOM，本 turn 的行只活在缓冲里（见 turnProducedRealMessage）；
   // 真人腿同刻取：flush 会给非激活会话落盘助手条目，晚取会把缓存末条换成助手行。
   const turnHadRealMessage = view ? false : turnProducedRealMessage(msg.sessionId);
+  // 真未读（G6）：非在场会话的角标按**行**计（不是按回合 +1）—— 与胶囊、开窗种入
+  // 同一口径；纯工具轮 = 0 行 ⇒ 不置未读（与 turnProducedRealMessage 同一判据）。
+  const turnRows = view ? 0 : turnRealRowCount(msg.sessionId);
   // 真人消息腿（r2）：**不得 || 短路**（取用即清要走到；活动会话侧也要收口）。
   // 该痕迹 = input.js 的 per-session Set，与本次 flush 无关（无时序脆弱性）。
   const turnHadRealUserMessage = takeRealUserTurn(msg.sessionId);
@@ -1670,7 +1725,7 @@ onMessage('done', (msg, view) => {
         saveMsg({type: 'ai', text, thinking: thinkingText || undefined, durationMs, model: msg.model, terminal: true}, msg.sessionId);
         // pendingRestore only contains the LAST round's data (not concatenated across rounds),
         // so dedup against backend history (last Ai message) works correctly.
-        state.pendingRestore[msg.sessionId] = { text, thinking: thinkingText || undefined, durationMs, model: msg.model, isRoot: state.sessionTextIdentity[msg.sessionId] === true };
+        state.pendingRestore[msg.sessionId] = { text, thinking: thinkingText || undefined, durationMs, model: msg.model };
       }
       delete state.sessionTexts[msg.sessionId];
       delete state.sessionThinkingBuffers[msg.sessionId];
@@ -1746,16 +1801,18 @@ onMessage('done', (msg, view) => {
     // 在场流式块全数 final 化 —— 终态后仍有流式残片 = 渲染器 bug 形态（晚到帧
     // 开出的第二块 / 指针不在场的重建面），一视同仁就地收口。
     finalizeStreamingFaces(activeView);
-    if (isBotOrTempSessionId(sid) && !isBotSessionFocused(sid) && (!!data || turnHadRealUserMessage)) {
-      incrementBotUnread(sid, { count: 1, preview: (data && data.text) || '' });
-    }
+    // 回合单元（G2）：回合终态一次性结算本回合暂存行并只弹一次胶囊。
+    endMainTurn(activeView);
+    // 角标同源（G6）：在场会话的角标由 utils 的 reportMainUnread 按**同一份未读行集**
+    // 写回（`setMainUnreadReporter`），这里不再按回合 +1 —— 否则开窗种入的 N 与角标
+    // 又是两个数（作者病历「多行回合标漏/错位」）。
   } else if (turnHadRealMessage || turnHadRealUserMessage) {
     // 未读门（2026-09-16 msunread）：**只计真消息** ⇒ 纯工具 turn（thinking +
     // 工具、没有正文，也不含真实用户消息，本 turn 不产出任何被 countsAsRealMessage
     // 接受的行）不置未读。r2：加性并入「真人消息腿」（见 takeRealUserTurn / input.js）。
     markSessionUnread(msg.sessionId);
     if (isBotOrTempSessionId(msg.sessionId) && !isBotSessionFocused(msg.sessionId)) {
-      incrementBotUnread(msg.sessionId, { count: 1, preview: nonViewPreview });
+      incrementBotUnread(msg.sessionId, { count: Math.max(1, turnRows), preview: nonViewPreview });
     }
   }
   // Queue drainage handled by clearBusyFor above — no duplicate call here.
@@ -1827,6 +1884,7 @@ onMessage('error', (msg, view) => {
   // into the conversation. A refusal without a requestId keeps the generic handling below.
   if (msg.msgType === 'updateConfig' && msg.requestId) return;
   clearBusyFor(msg);
+  if (view) endMainTurn(view);   // 回合单元（G2）：错误/截断终态同样一次性结算暂存行
   const sid = msg.sessionId || state.activeSessionId;
   delete state.sessionPendingTools[sid];
   if (sid) delete state.pendingRestore[sid];
@@ -1954,6 +2012,7 @@ onMessage('messageTooLarge', (msg) => {
 
 onMessage('interrupted', (msg, view) => {
   clearBusyFor(msg);
+  if (view) endMainTurn(view);   // 回合单元（G2）：错误/截断终态同样一次性结算暂存行
   const sid = msg.sessionId || state.activeSessionId;
   delete state.sessionPendingTools[sid];
   if (sid) delete state.pendingRestore[sid];
@@ -1980,6 +2039,7 @@ onMessage('interrupted', (msg, view) => {
 
 onMessage('timeout', (msg, view) => {
   clearBusyFor(msg);
+  if (view) endMainTurn(view);   // 回合单元（G2）：超时终态同样一次性结算暂存行
   const sid = msg.sessionId || state.activeSessionId;
   if (sid && state.attentionSessions.has(sid)) setSessionAttention(sid, false);
   if (sid) delete state.sessionPendingAiMessages[sid];
@@ -2004,6 +2064,7 @@ onMessage('timeout', (msg, view) => {
 
 onMessage('maxTokens', (msg, view) => {
   clearBusyFor(msg);
+  if (view) endMainTurn(view);   // 回合单元（G2）：错误/截断终态同样一次性结算暂存行
   const sid = msg.sessionId || state.activeSessionId;
   delete state.sessionPendingTools[sid];
   if (sid) delete state.pendingRestore[sid];
@@ -2023,7 +2084,13 @@ onMessage('maxTokens', (msg, view) => {
     finishAi();
     failTurn(activeView); // #346: truncated turns stay expanded
     finalizeStreamingFaces(activeView); // 残片清理批终态兜底（截断终态同律）
-    renderError('Max tokens reached — response truncated');
+    // #5431（提交 C/F）：同一张 maxTokens 提示卡承接「空轮可见反馈」——载荷可带
+    // code（稳定码，如 emptyTurn；前端按当前界面语言出文案）与 message（后端英文
+    // 兜底）；缺省保持既有截断文案逐字不变。
+    renderError(
+      (msg.code === 'emptyTurn' ? t('chat.emptyTurnNotice') : '') ||
+      msg.message || 'Max tokens reached — response truncated'
+    );
     clearStatus();
   } else {
     // 未读门（2026-09-16 msunread）不适用：截断终态行 = `.row.error`
@@ -2290,6 +2357,12 @@ onMessage('askPermissionTimedOut', (msg) => {
 // 无 hub / 请求形状错时卡不转「已取消」，静默 = 点了没反应（#250 ⑥ 同款教训）。
 onMessage('askUserCancelResult', (msg) => {
   if (msg && msg.ok) return;
+  // #5149：取消未生效 ⇒ 清掉本地收口墓碑并立刻向权威对账，让仍挂着的待答行
+  // 恢复显示（界面不得停在「已从待办条移除」的假状态）。
+  if (msg && msg.requestId) {
+    clearLocallyClosed(msg.requestId);
+    requestPendingAskSync();
+  }
   const st = (msg && msg.state) || 'unknown';
   window.__showToast?.(t('askUser.cancelFailed', { state: st }), 'error');
 });
@@ -2388,10 +2461,23 @@ onMessage('askPermission', (msg, view) => {
   // 去重——引擎现在把权限卡纳入 pending 快照/订阅重放（replayed:true），不去重 =
   // 每次重连在对话流里叠一张同 id 卡。
   notePermissionAskSeen(msg);
+  // 裁决卡可答批（2026-12-14）：HumanDecision 转人工卡的裁决载荷（title/question/
+  // detail/kind/options）此前在帧里就被丢弃（本 handler 只读工具权限字段 ⇒ 卡面退化
+  // 成通用「允许 ?」）。现在整体收进 decision 对象传给渲染器 + 随行落盘（非活动会话
+  // 腿），历史恢复/重放腿同形还原。旧帧（无 decisionEscalation）⇒ null ⇒ 既有面。
+  const decisionPayload = msg && msg.decisionEscalation
+    ? {
+      title: typeof msg.title === 'string' ? msg.title : '',
+      question: typeof msg.question === 'string' ? msg.question : '',
+      detail: typeof msg.detail === 'string' ? msg.detail : '',
+      kind: typeof msg.decisionKind === 'string' && msg.decisionKind ? msg.decisionKind : 'notify',
+      options: Array.isArray(msg.options) ? msg.options.map(o => String(o)) : []
+    }
+    : null;
   if (msg.replayed || msg.replaces) {
     if (view) {
       reclaimAskUserCards(view.dom.chat, msg.requestId);
-      renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail);
+      renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail, decisionPayload);
       if (msg.timedOut) markPermissionCardTimedOut(msg.sessionId, msg.requestId);
     }
     // 无视图（非活动会话）：不再重复落盘（后端历史已有该行），快照清扫与重放腿
@@ -2399,11 +2485,11 @@ onMessage('askPermission', (msg, view) => {
     return;
   }
   if (view) {
-    renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail);
+    renderPermissionPrompt(msg.toolName, msg.summary, msg.input, msg.sessionId, msg.dangerLevel, msg.sourceAgent, msg.sourceSession, msg.sourceTeam, msg.requestId, msg.safetyMode, msg.retargetedFrom, msg.permDetail, decisionPayload);
     if (msg.timedOut) markPermissionCardTimedOut(msg.sessionId, msg.requestId);
   } else if (sid) {
     // Non-active session: persist so it can be restored on session switch
-    saveMsg({ type: 'askPermission', toolName: msg.toolName, summary: msg.summary, input: msg.input, dangerLevel: msg.dangerLevel, sourceAgent: msg.sourceAgent, sourceSession: msg.sourceSession, sourceTeam: msg.sourceTeam, requestId: msg.requestId, safetyMode: msg.safetyMode, retargetedFrom: msg.retargetedFrom, permDetail: msg.permDetail }, sid);
+    saveMsg({ type: 'askPermission', toolName: msg.toolName, summary: msg.summary, input: msg.input, dangerLevel: msg.dangerLevel, sourceAgent: msg.sourceAgent, sourceSession: msg.sourceSession, sourceTeam: msg.sourceTeam, requestId: msg.requestId, safetyMode: msg.safetyMode, retargetedFrom: msg.retargetedFrom, permDetail: msg.permDetail, ...(decisionPayload && { decision: decisionPayload }) }, sid);
   }
 });
 
@@ -2420,7 +2506,7 @@ onMessage('nf-cache-invalidate', (msg) => {
     // 靠 scheduleFileRefresh 的冷却窗口碰运气，脏页签则被静默跳过（用户接着
     // 保存就覆盖掉别人的改动）。canvas.js 收到后按「干净 ⇒ 重读 / 脏 ⇒ 冲突条」
     // 分流（该文件同批注释）。
-    window.dispatchEvent(new CustomEvent(EVENTS.NF_FILE_EXTERNAL_CHANGE, { detail: { path: p } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.FILE_EXTERNAL_CHANGE, { detail: { path: p } }));
   }
 });
 
@@ -2428,6 +2514,8 @@ onMessage('nf-cache-invalidate', (msg) => {
 let restoredSessionId = null;
 onMessage('sessionList', (msg, view) => {
   state.initialSessionListReceived = true;
+  // #5156：目标设备的会话清单落地 ⇒ 撤掉切换加载态（sidebar.js resetConsoleForDeviceSwitch）。
+  clearDeviceSwitchLoading();
   // Build sessionAgentMap from ALL sessions
   const allSessions = msg.sessions || [];
   const allFolders = msg.folders || [];
@@ -2499,10 +2587,41 @@ onMessage('sessionList', (msg, view) => {
   const popoutBotId = isPopoutWin ? (popoutParams.get('botId') || '') : '';
   const forcePopoutSess = Boolean(popoutSessId && !restoredSessionId);
   const keepCur = Boolean(curId && (curIsSpecial || mergedSessions.some(s => s.id === curId)));
-  const activeId = forcePopoutSess ? popoutSessId : (keepCur ? curId : msg.activeId);
+
+  // ── 刷新恢复当前会话（会话「刷新即消失」修复批，2026-12-13，作者令 P0/5-2/5-3）──
+  // 修前：整页刷新后 curId 为 null ⇒ keepCur 假 ⇒ activeId = msg.activeId，即**服务端
+  // 全局唯一槽位**成了本窗口的落点。临时/Bot 会话在主窗口打开不走 switchSession，
+  // 槽位不动 ⇒ 刷新后落回另一个会话，用户看到「刚才的会话消失了」。
+  // 现在：只有在**没有本窗口记录**（冷启动/新标签页且无持久记录）时才让服务端槽位
+  // 兜底；有记录且该会话仍在列表里 ⇒ 回到它；记录指向 bot/temp 而列表里没有 ⇒ 乐观
+  // 恢复（这类会话本就不一定落索引）。列表帧语义不变（服务端仍发全局 activeId），
+  // 落点判定只在前端这一处（作者令 5-3 的最小形态）。
+  const restoreRec = (!curId && !forcePopoutSess) ? readActiveSessionRestore() : null;
+  const restoreKind = restoreRec ? String(restoreRec.kind || '') : '';
+  const restoreIsSpecial = Boolean(
+    restoreRec && (restoreKind === 'bot' || restoreKind === 'temp' || restoreRec.id.startsWith('bot-sess-'))
+  );
+  const restoreInList = Boolean(restoreRec && mergedSessions.some(s => s && s.id === restoreRec.id));
+  const restoredRec = (restoreRec && (restoreInList || restoreIsSpecial)) ? restoreRec : null;
+  const activeId = forcePopoutSess
+    ? popoutSessId
+    : (keepCur ? curId : (restoredRec ? restoredRec.id : msg.activeId));
   let sessionsForSidebar = (curIsSpecial && curMeta && !mergedSessions.some(s => s.id === curId))
     ? [curMeta, ...mergedSessions]
     : mergedSessions;
+  if (restoredRec && !restoreInList && !sessionsForSidebar.some(s => s && s.id === restoredRec.id)) {
+    // 临时/Bot 会话可能不在索引里：补一条最小 meta，否则单会话架构画不出它
+    // （`renderSessionSidebarInner` 只画 active 那一条）。
+    sessionsForSidebar = [{
+      id: restoredRec.id,
+      ...(restoreKind === 'bot' || restoredRec.id.startsWith('bot-sess-')
+        ? { sessionKind: 'bot' }
+        : { sessionKind: 'temp' }),
+      name: restoreKind === 'bot' || restoredRec.id.startsWith('bot-sess-') ? 'Bot' : '新对话',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }, ...sessionsForSidebar];
+  }
   if (forcePopoutSess && !sessionsForSidebar.some(s => s && s.id === popoutSessId)) {
     sessionsForSidebar = [{
       id: popoutSessId,
@@ -2547,23 +2666,8 @@ onMessage('sessionList', (msg, view) => {
   }
 });
 
-function fetchPrimaryHistory(view, sid, opts = {}) {
-  if (!view?.pagination || !sid) return null;
-  if (opts.beforeIndex != null) {
-    view.pagination.loading = true;
-    showHistoryLoader();
-  }
-  return sendTrackedGetHistory(view, sid, opts, {
-    onTimeout: () => {
-      hideHistoryLoader();
-    },
-    onRetry: (v, targetSid, retryOpts) => {
-      if (state.activeSessionId !== targetSid || v.sessionId !== targetSid) return;
-      if (retryOpts.beforeIndex != null && (!v.pagination.hasMore || v.pagination.offset <= 0)) return;
-      fetchPrimaryHistory(v, targetSid, retryOpts);
-    },
-  });
-}
+/** P1-1 页字节上限（与后端 `WsSessionChatHandlers.DefaultHistoryMaxBytes` = 512 KiB 对齐）。 */
+const HISTORY_PAGE_MAX_BYTES = 512 * 1024;
 
 function handlePrimaryHistoryError(msg, view) {
   if (handleBgAgentHistoryError(msg)) return;
@@ -2571,24 +2675,46 @@ function handlePrimaryHistoryError(msg, view) {
   const sid = msg?.sessionId;
   if (!view || !matchHistoryResponse(view, msg)) return;
   const cursor = msg.requestedBeforeIndex ?? view.pagination.activeRequestCursor ?? null;
+  // 初载/对账请求（无 beforeIndex 游标）：自动重试在飞期间保留 pending 标志（下面
+  // canRetry 分支重新立起），让重试成功的全量帧按初载重放而不是被「无进展」守卫跳过。
+  const wasInitialRequest = cursor == null;
   view.pagination.loading = false;
   view.pagination.pendingInitialLoad = false;
   view.pagination.pendingReconcile = false;
-  hideHistoryLoader();
-  // Never clear existing rows/cache, never advance cursor, never show history-end on error.
+  // P1-1：重试未耗尽时保持 loading 指示可见（不静默隐藏）；耗尽/不可重试才出可见失败态。
+  // Never clear existing rows/cache, never advance cursor, never show history-end on error
+  // while automatic retries remain.
   if (msg.errorCode === 'cursor_stale') {
+    hideHistoryLoader();
     view.pagination.pendingReconcile = true;
-    fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: 2 * 1024 * 1024 });
+    fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: HISTORY_PAGE_MAX_BYTES });
     return;
   }
-  if (cursor != null && view.pagination.hasMore && view.pagination.offset > 0 && state.activeSessionId === sid) {
-    scheduleHistoryRetry(view, sid, { limit: 50, beforeIndex: cursor }, {
-      onRetry: (v, targetSid, retryOpts) => {
+  const retryOpts = (cursor != null && view.pagination.hasMore && view.pagination.offset > 0)
+    ? { limit: 50, beforeIndex: cursor }
+    : { limit: 50, maxBytes: HISTORY_PAGE_MAX_BYTES };
+  const canRetry = msg.retryable !== false && state.activeSessionId === sid &&
+    (cursor == null || (view.pagination.hasMore && view.pagination.offset > 0));
+  if (canRetry) {
+    const scheduled = scheduleHistoryRetry(view, sid, retryOpts, {
+      onRetry: (v, targetSid, opts2) => {
         if (state.activeSessionId !== targetSid || v.sessionId !== targetSid) return;
-        if (!v.pagination.hasMore || v.pagination.offset <= 0) return;
-        fetchPrimaryHistory(v, targetSid, retryOpts);
+        if (opts2.beforeIndex != null && (!v.pagination.hasMore || v.pagination.offset <= 0)) return;
+        fetchPrimaryHistory(v, targetSid, opts2);
       },
     });
+    if (scheduled) {
+      view.pagination.loading = true;
+      if (wasInitialRequest) {
+        view.pagination.pendingInitialLoad = true;
+        view.pagination.pendingReconcile = true;
+      }
+      showHistoryLoader();
+    } else {
+      showPrimaryHistoryFailure(view, sid, retryOpts);
+    }
+  } else {
+    showPrimaryHistoryFailure(view, sid, retryOpts);
   }
 }
 
@@ -2627,7 +2753,7 @@ onMessage('historyPage', (msg, view) => {
     // without touching the active session's DOM or hiding its loader.
     if (sid && !msg.unchanged && Array.isArray(msg.messages) && msg.requestedBeforeIndex == null) {
       if (msg.appendDelta === true) {
-        appendCachedSessionHistory(sid, msg.messages, msg.total, msg.pageFingerprint);
+        appendCachedSessionHistory(sid, msg.messages, msg.total, msg.pageFingerprint, msg);
       } else {
         const isTailPage = (msg.offset || 0) + msg.messages.length >= (msg.total || 0);
         if (isTailPage || !getCachedSessionHistory(sid)) {
@@ -2643,6 +2769,9 @@ onMessage('historyPage', (msg, view) => {
     return;
   }
   hideHistoryLoader();
+
+  // 分段历史归档元数据（裁定 ⑥/⑧）：每帧先落账，供到顶文案与归档段标记使用。
+  applyHistoryMeta(view.pagination, msg);
 
   if (msg.unchanged === true) {
     const olderKey = sid + ':' + ((msg.pageFingerprint && typeof msg.pageFingerprint.last === 'number') ? (msg.pageFingerprint.last + 1) : -1);
@@ -2673,7 +2802,8 @@ onMessage('historyPage', (msg, view) => {
         view.pagination.hasMore = !!msg.hasMore;
       }
       const chat = view.dom?.chat;
-      if (chat && (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
+      if (chat && autoFillAllowed(view) &&
+          (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
           view.pagination.hasMore && !view.pagination.loading &&
           state.activeSessionId === sid && view.pagination.offset > 0) {
         sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
@@ -2688,7 +2818,7 @@ onMessage('historyPage', (msg, view) => {
     view.pagination.loading = false;
     view.pagination.total = typeof msg.total === 'number' ? msg.total : view.pagination.total;
     view.pagination.hasMore = typeof msg.hasMore === 'boolean' ? msg.hasMore : view.pagination.hasMore;
-    const updatedEntry = appendCachedSessionHistory(sid, msg.messages, msg.total, msg.pageFingerprint);
+    const updatedEntry = appendCachedSessionHistory(sid, msg.messages, msg.total, msg.pageFingerprint, msg);
     const ledger = view.pagination.mountedKeys || (view.pagination.mountedKeys = new Set());
     const deltaMsgs = [];
     for (const m of msg.messages) {
@@ -2700,7 +2830,8 @@ onMessage('historyPage', (msg, view) => {
     }
     const maybePrefetchTop = () => {
       const chat = view.dom?.chat;
-      if (chat && (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
+      if (chat && autoFillAllowed(view) &&
+          (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
           view.pagination.hasMore && !view.pagination.loading &&
           state.activeSessionId === sid && view.pagination.offset > 0) {
         sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
@@ -2711,7 +2842,13 @@ onMessage('historyPage', (msg, view) => {
       const paginationAtStart = view.pagination;
       const followBottom = shouldFollowBottom(view, chat);
       const hasTransientDom = !!(state.pendingRestore[sid] || chat.querySelector('.thinking-row, .cursor'));
-      if (hasTransientDom && updatedEntry) {
+      // scroll-up-jump fix (2026-12-15): while the reader is paused up in history,
+      // never full-replay from the cache-capped message list — that wipes the
+      // prepended older pages in the DOM and clamps the scroll anchor to the
+      // shorter list (viewport jumps back to newer messages). Append the delta
+      // rows instead, keeping the DOM and reading position intact.
+      const readingHistory = !followBottom && !!chat.querySelector('.row');
+      if (hasTransientDom && updatedEntry && !readingHistory) {
         replayHistoryPageInitialLoad({
           type: 'historyPage',
           sessionId: sid,
@@ -2772,6 +2909,49 @@ onMessage('historyPage', (msg, view) => {
     view.pagination.pendingReconcile = false;
   }
   if (isInitialLoad) {
+    // scroll-up-jump fix (2026-12-15): a reconnect/reconcile initial frame carries
+    // only the latest tail page (limit 50) — it does NOT contain the older pages
+    // the reader scrolled up into. While the user is paused in history, replaying
+    // it wipes the DOM (`chat.innerHTML = ''`) and applies the old absolute
+    // scrollTop to the much shorter list, which clamps to the tail bottom ⇒ the
+    // viewport jumps back to newer messages. Preserve the DOM and append only the
+    // genuinely new tail rows (same row-key ledger as the prepend path).
+    const chatEl = view.dom?.chat;
+    const mountedKeys = view.pagination.mountedKeys;
+    const readingHistory = !!chatEl && !!chatEl.querySelector('.row') && !shouldFollowBottom(view, chatEl);
+    if (readingHistory && mountedKeys && mountedKeys.size && Array.isArray(msg.messages)) {
+      const msgs = msg.messages;
+      const fresh = [];
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        const k = historyRowKey(msgs[i]);
+        if (mountedKeys.has(k)) break;
+        fresh.unshift(msgs[i]);
+      }
+      for (const m of fresh) mountedKeys.add(historyRowKey(m));
+      view.pagination.total = typeof msg.total === 'number' ? msg.total : view.pagination.total;
+      view.pagination.offset = typeof msg.offset === 'number' ? msg.offset : view.pagination.offset;
+      view.pagination.hasMore = !!msg.hasMore;
+      if (fresh.length) {
+        appendCachedSessionHistory(sid, fresh, msg.total, msg.pageFingerprint, msg);
+        const paginationAtStart = view.pagination;
+        mountHistoryPageChunked(fresh, { scrollAnchor: chatEl }, {
+          onBuilt: (container) => {
+            if (view.pagination !== paginationAtStart || view.sessionId !== sid) return false;
+            chatEl.append(container);
+            return true;
+          },
+          onDone: () => {
+            if (view.pagination !== paginationAtStart || view.sessionId !== sid) return;
+            view.pagination.pendingInitialLoad = false;
+            view.pagination.pendingReconcile = false;
+          },
+        }).catch(() => {});
+      } else {
+        view.pagination.pendingInitialLoad = false;
+        view.pagination.pendingReconcile = false;
+      }
+      return;
+    }
     // 重连折叠持久批（2026-10-20，续作 chain 69e5e2e1）：初载重放腿整体迁至
     // chat/historyReplay.js —— main.js 与 reconnect-collapse harness 同源驱动
     // 真实代码；幂等重放（#570 家族封口 + 整块重挂载抽动收敛）与折叠态跨重放
@@ -2782,10 +2962,18 @@ onMessage('historyPage', (msg, view) => {
     // scrollbar to trigger _primScrollGate; auto-fetch the next page after layout.
     requestAnimationFrame(() => {
       const chat = view.dom?.chat;
-      if (chat && view.pagination.hasMore && !view.pagination.loading &&
+      const visibleRows = chat ? chat.querySelectorAll('.row').length : 0;
+      noteEmptyAutoFill(view, visibleRows);
+      if (chat && autoFillAllowed(view) && view.pagination.hasMore && !view.pagination.loading &&
           view.pagination.offset > 0 && state.activeSessionId === sid &&
           (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4)) {
         sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
+      } else if (visibleRows === 0 && !view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) {
+        // #5519：只有真到最早一条（hasMore=false 且游标归零）才显示到底面；
+        // hasMore=true 的零行页（全被隐藏/零痕迹系统行）不得显示假「没有更多」。
+        // #5529 合入：传整个 pagination —— 归档三态元数据（裁定 ⑧：lostBefore /
+        // lostBeforeUnknown）优先，无元数据回退 historyEndKind(msg.total) 启发式。
+        showHistoryEnd(view.pagination);
       }
     });
   } else if (msg.offset >= view.pagination.offset) {
@@ -2829,27 +3017,40 @@ onMessage('historyPage', (msg, view) => {
     // 服务端消失 = 数据面真相，不在此补（回放档语义）。
     const ledger = view.pagination.mountedKeys || (view.pagination.mountedKeys = new Set());
     const fresh = [];
-    for (const m of (msg.messages || [])) {
+    const msgOrdinals = [];
+    const pageMsgs = msg.messages || [];
+    for (let mi = 0; mi < pageMsgs.length; mi++) {
+      const m = pageMsgs[mi];
       const k = historyRowKey(m);
       if (ledger.has(k)) continue;
       ledger.add(k);
       fresh.push(m);
+      msgOrdinals.push(typeof msg.offset === 'number' ? msg.offset + mi : null);
     }
     if (!fresh.length) {
       // 整页皆已挂载（裁移重叠）：窗口落账前进 + 放闸，无行可挂。
       view.pagination.offset = msg.offset;
       view.pagination.hasMore = msg.hasMore;
-      if (!view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) showHistoryEnd();
+      if (typeof msg.total === 'number') view.pagination.total = msg.total;
+      if (!view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) showHistoryEnd(view.pagination);
       view.pagination.loading = false;
       hideHistoryLoader();
-      if ((chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
+      // 整页皆重复键（压缩系统行共享同一 historyRowKey）：页面挂不出任何新行，
+      // 同样计入空页闸，避免「无新行 → 续拉」无限链。
+      noteEmptyAutoFill(view, chat.querySelectorAll('.row').length);
+      if (autoFillAllowed(view) &&
+          (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
           view.pagination.hasMore && !view.pagination.loading &&
           state.activeSessionId === msg.sessionId && view.pagination.offset > 0) {
         sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
       }
       return;
     }
-    mountHistoryPageChunked(fresh, { scrollAnchor: chat }, {
+    mountHistoryPageChunked(fresh, {
+      scrollAnchor: chat,
+      archiveBelowOrdinal: archiveBelowOrdinalOf(msg),
+      messageOrdinals: msgOrdinals,
+    }, {
       onBuilt: (container) => {
         // 中途被整替（resetPagination 换对象）⇒ 本页作废（行未挂载，整页弃置；
         // 已挂载行只会随 wipe 一起被清）。
@@ -2859,16 +3060,26 @@ onMessage('historyPage', (msg, view) => {
         for (const child of container.children) {
           if (child.classList.contains('row')) child.classList.add('prepend-skip-anim');
         }
+        // 归档段淡分隔只保留最顶一条（归档页不断向前补载时随之上移）。
+        if (container.querySelector('.history-archive-divider')) {
+          chat.querySelectorAll('.history-archive-divider').forEach((el) => el.remove());
+        }
         const anchor = captureHistoryAnchor(chat);
+        const loader = chat.querySelector(':scope > .history-loader');
+        // 补页挂载口在 loader 规范位（首位）之后：初载对账窗可能把同一条 loader 暂挂
+        // 到流尾（showInitialHistoryLoadingIn），先归位再插页（锚已在归位前采好，恢复
+        // 时会把 36px 的位移一并补偿），旧页才不会接到流尾。
+        if (loader && chat.firstElementChild !== loader) chat.prepend(loader);
         const previousOverflowAnchor = chat.style.overflowAnchor;
         chat.style.overflowAnchor = 'none';
-        const loader = chat.querySelector(':scope > .history-loader');
         if (loader) loader.after(container);
         else chat.prepend(container);
         restoreHistoryAnchor(anchor);
         chat.style.overflowAnchor = previousOverflowAnchor;
         view.pagination.offset = msg.offset;
         view.pagination.hasMore = msg.hasMore;
+        if (typeof msg.total === 'number') view.pagination.total = msg.total;
+        noteEmptyAutoFill(view, container.querySelectorAll('.row').length);
         prependCachedSessionHistory(sid, fresh, msg.offset, msg.hasMore);
         if (!msg._fromLocalEngine && typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled && Array.isArray(msg.messages)) {
           const bKey = 'before:' + (msg.offset + msg.messages.length);
@@ -2880,7 +3091,7 @@ onMessage('historyPage', (msg, view) => {
             pageFingerprint: msg.pageFingerprint,
           });
         }
-        if (!view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) showHistoryEnd();
+        if (!view.pagination.hasMore && view.pagination.offset === 0 && msg.total > 0) showHistoryEnd(view.pagination);
         return true;
       },
       onDone: () => {
@@ -2888,11 +3099,16 @@ onMessage('historyPage', (msg, view) => {
         hideHistoryLoader();
         // 停在顶部续拉：用户已滚到顶（或页面仍未撑满视口）且还有更旧页 ⇒
         // 不等下一次滚动手势，直接预取下一页（单飞闸在握；hasMore 收口 / 非本会话时不续）。
-        if ((chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
+        if (autoFillAllowed(view) &&
+            (chat.scrollTop < HISTORY_PREFETCH_PX || chat.scrollHeight <= chat.clientHeight + 4) &&
             view.pagination.hasMore && !view.pagination.loading &&
             state.activeSessionId === msg.sessionId && view.pagination.offset > 0) {
           sendOlderHistoryRequest(state.activeSessionId, view.pagination.offset);
         }
+        // #5519：删除旧「空页 + hasMore ⇒ showHistoryEnd」分支——hasMore 仍为 true
+        // 说明更早消息还在服务端，绝不能显示到底面（假「没有更多」）。
+        //（#5529 的归档三态元数据只在真到底面（hasMore=false && offset=0）生效，
+        // 见上 onBuilt 腿 showHistoryEnd(view.pagination)。）
       },
     }).catch(() => {
       // 构建异常：放闸 + 收指示器，绝不楔死分页（与迟到帧同款落点）。
@@ -2900,6 +3116,11 @@ onMessage('historyPage', (msg, view) => {
       hideHistoryLoader();
     });
   }
+});
+
+// 媒体统一索引批 P6：只读归档窗口应答（chatArchiveWindow.js 监听 EVENTS.NF_ARCHIVE_WINDOW_RESULT）。
+onMessage('archivedMessageWindow', (msg) => {
+  window.dispatchEvent(new CustomEvent(EVENTS.NF_ARCHIVE_WINDOW_RESULT, { detail: msg || {} }));
 });
 
 onMessage('historyAnchorResult', (msg, view) => {
@@ -2920,6 +3141,7 @@ onMessage('historyAnchorResult', (msg, view) => {
   const page = msg.page;
   if (typeof page.windowVersion === 'number') view.pagination.windowVersion = page.windowVersion;
   if (typeof page.trimVersion === 'number') view.pagination.trimVersion = page.trimVersion;
+  applyHistoryMeta(view.pagination, page);
 
   if (msg.replace) {
     view.pagination.pendingInitialLoad = false;
@@ -2942,21 +3164,30 @@ onMessage('historyAnchorResult', (msg, view) => {
   const paginationAtStart = view.pagination;
   const ledger = view.pagination.mountedKeys || (view.pagination.mountedKeys = new Set());
   const fresh = [];
-  for (const m of (page.messages || [])) {
+  const msgOrdinals = [];
+  const pageMsgs = page.messages || [];
+  for (let mi = 0; mi < pageMsgs.length; mi++) {
+    const m = pageMsgs[mi];
     const k = historyRowKey(m);
     if (ledger.has(k)) continue;
     ledger.add(k);
     fresh.push(m);
+    msgOrdinals.push(typeof page.offset === 'number' ? page.offset + mi : null);
   }
   if (!fresh.length) {
     view.pagination.offset = page.offset;
     view.pagination.hasMore = page.hasMore;
+    if (typeof page.total === 'number') view.pagination.total = page.total;
     view.pagination.loading = false;
     hideHistoryLoader();
     dispatchAnchor(true);
     return;
   }
-  mountHistoryPageChunked(fresh, { scrollAnchor: chat }, {
+  mountHistoryPageChunked(fresh, {
+    scrollAnchor: chat,
+    archiveBelowOrdinal: archiveBelowOrdinalOf(page),
+    messageOrdinals: msgOrdinals,
+  }, {
     onBuilt: (container) => {
       if (view.pagination !== paginationAtStart) return false;
       container.classList.add('history-page');
@@ -2964,18 +3195,23 @@ onMessage('historyAnchorResult', (msg, view) => {
       for (const child of container.children) {
         if (child.classList.contains('row')) child.classList.add('prepend-skip-anim');
       }
+      if (container.querySelector('.history-archive-divider')) {
+        chat.querySelectorAll('.history-archive-divider').forEach((el) => el.remove());
+      }
       const anchor = captureHistoryAnchor(chat);
+      const loader = chat.querySelector(':scope > .history-loader');
+      if (loader && chat.firstElementChild !== loader) chat.prepend(loader);
       const previousOverflowAnchor = chat.style.overflowAnchor;
       chat.style.overflowAnchor = 'none';
-      const loader = chat.querySelector(':scope > .history-loader');
       if (loader) loader.after(container);
       else chat.prepend(container);
       restoreHistoryAnchor(anchor);
       chat.style.overflowAnchor = previousOverflowAnchor;
       view.pagination.offset = page.offset;
       view.pagination.hasMore = page.hasMore;
+      if (typeof page.total === 'number') view.pagination.total = page.total;
       prependCachedSessionHistory(sid, fresh, page.offset, page.hasMore);
-      if (!view.pagination.hasMore && view.pagination.offset === 0 && page.total > 0) showHistoryEnd();
+      if (!view.pagination.hasMore && view.pagination.offset === 0 && page.total > 0) showHistoryEnd(view.pagination);
       return true;
     },
     onDone: () => {
@@ -2996,6 +3232,9 @@ state.updateBgAgentIndicator = updateBgAgentIndicator;
 // 后台合并批（2026-10-23 ⑥）：bgagent 键与 bg 键开**同一个**后台面板
 // （#bg-dropdown，含「智能体」分节 —— bgMergedPanel.js 收编）；
 // 旧幽灵面 #bgagent-dropdown 恒 display:none，不再被解隐。
+// 合并面板单一化批（2026-12-12 · 作者令）：本键 = 后台面板的**唯一**桌面入口，
+// 开面即两节同显（旧桌面单族视图类退役）——任务侧同时拉一次权威快照
+// （getActiveBgTasks），与手机层页面收编同一数据面，零分叉。
 Object.values(chatViews).forEach(v => {
   const indicator = v.dom.bgagentIndicatorEl;
   const dropdown = v.dom.bgDropdownEl;
@@ -3006,19 +3245,18 @@ Object.values(chatViews).forEach(v => {
     const opening = dropdown.classList.contains('hidden');
     if (opening) {
       fetchActiveAgentsOnOpen();
-      // 面板拆分批（2026-10-31 ④ · 作者追加令）：桌面端两键各开单族视图——本键
-      // （智能体键）只显智能体节；手机端（mobile-layer）维持合并单面板不变，视图
-      // 类由 CSS（body:not(.mobile-layer) 闸）兜住不生效。
-      if (!document.body.classList.contains('mobile-layer')) {
-        dropdown.classList.remove('bg-view-tasks');
-        dropdown.classList.add('bg-view-agents');
-      }
+      sendWs({ type: 'getActiveBgTasks' });
+      // 先解隐再渲两节：两渲染器都以「载体在场」为前提（renderBgAgentDropdown 在
+      // 载体 hidden 时直接早退）——顺序反了就是空壳面板（本批实测）。
       dropdown.classList.remove('hidden');
+      renderBgDropdown();
       renderBgAgentDropdown();
       armBgUptimeTick(v);
     } else {
       dropdown.classList.add('hidden');
     }
+    // 节显隐 + 空态在开合与重渲后各对一轮（行集为空时开面 = 合规空态，不是空壳）。
+    syncBgMergedChrome();
     indicator.setAttribute('aria-expanded', String(opening));
   };
   indicator.addEventListener('click', toggle);
@@ -3195,12 +3433,50 @@ onMessage('taskStuck', (msg) => {
     for (const info of Object.values(agents)) {
       const entrySid = (info.sessionId || '').replace(/^team-/, '');
       if (entrySid !== bare) continue;
-      info.stuck = { idleSecs: msg.idleSecs, action: msg.action };
+      info.stuck = { idleSecs: msg.idleSecs, action: msg.action, reason: msg.reason || '' };
       if (msg.kind) info.kind = msg.kind;
       if (msg.action === 'restart') info.retryCount = (info.retryCount || 0) + 1;
       updateBgAgentIndicator(rootSid);
     }
   }
+});
+
+// #5247（stuck 自动出口）：taskStuck 之外的可读通知——帧带事实（哪个任务 / 卡在哪条
+// 工具调用 / 已自动重启几次 / 现在需要人做什么）。在归属会话的聊天流里落一张中性
+// notice 卡（同一会话同一 kind 只留一张）并弹一次 toast。kind 取值：
+//   frozen         超预算冻结（不是 failed，状态保留）
+//   inconclusive   工具无进度传感器，拿不准 ⇒ 只通知、不自动重启
+//   cannot-restart 自动重启入口拒绝（如受保护执行）
+onMessage('stuckAutoNotice', (msg) => {
+  const kind = msg.kind || 'inconclusive';
+  const params = {
+    task: msg.task || msg.sessionId || '',
+    tool: msg.toolName || '?',
+    secs: msg.stuckSecs ?? '?',
+    restarts: msg.autoRestarts ?? 0,
+    wake: msg.wakeAddress || `delegate:${msg.sessionId || ''}`,
+    reason: msg.detail || '',
+  };
+  const text = kind === 'frozen'
+    ? t('stuckNotice.frozenText', params)
+    : kind === 'cannot-restart'
+      ? t('stuckNotice.cannotRestartText', params)
+      : t('stuckNotice.inconclusiveText', params);
+  import('./modal.js').then((m) => m.showToast(text, 'info')).catch(() => {});
+  const view = findViewBySessionId(msg.rootSessionId || msg.sessionId || '') || findViewBySessionId(msg.sessionId || '');
+  if (!view || !view.dom || !view.dom.chat) return;
+  const chat = view.dom.chat;
+  const mark = `${msg.sessionId || ''}:${kind}`;
+  if (chat.querySelector(`[data-stuck-auto-notice="${CSS.escape(mark)}"]`)) return;
+  const row = document.createElement('div');
+  row.className = 'row notice';
+  row.dataset.stuckAutoNotice = mark;
+  const card = document.createElement('div');
+  card.className = 'notice-card notice-info';
+  card.textContent = text;
+  row.appendChild(card);
+  chat.appendChild(row);
+  smartScroll();
 });
 
 // ── Held-receipt 投递可靠性批（2026-10-21 · fix 3 可见化；2026-10-29 过程态摘除）──
@@ -3664,14 +3940,23 @@ onMessage('compactComplete', (msg, view) => {
     // emergency 卡（安全阀，保留现状口径）。
     const text = t('chat.compacted', { before: msg.before, after: msg.after, detail: '' });
     delete view.compactStartTs; // 防陈旧用时戳串入后续 emergency 卡
-    if (msg.emergency) {
+    // #5110：乒乓（pingpong）模式 = 无感压缩 —— 该模式下**不渲染**任何
+    // 「上下文已压缩」提示卡（哪怕帧带 emergency 安全阀标志：乒乓会话的历史
+    // 压缩由影子换入完成，硬守卫残余帧同样零可见痕迹）；普通路径保持现状。
+    const pingpongSilent = msg.mode === 'pingpong';
+    if (msg.emergency && !pingpongSilent) {
       renderCompactDoneCard(view, { before: msg.before, after: msg.after, detail: '' });
     }
-    // 缓存条目带 i18nKey + params（emergency 随行）——重放腿按 restoreCompactCardRow
-    // 一点静默/放行；WS 帧由后端 recording send 照常落 ui.json（数据面零削减）。
+    // 缓存条目带 i18nKey + params（emergency / mode 随行）——重放腿按
+    // restoreCompactCardRow 一点静默/放行；WS 帧由后端 recording send 照常落
+    // ui.json（数据面零削减）。
     saveMsg({
       type: 'system', content: text, i18nKey: 'chat.compacted',
-      params: { before: msg.before, after: msg.after, ...(msg.emergency ? { emergency: true } : {}) }
+      params: {
+        before: msg.before, after: msg.after,
+        ...(msg.emergency ? { emergency: true } : {}),
+        ...(pingpongSilent ? { mode: 'pingpong' } : {})
+      }
     }, sid);
   }
   // Drain queued messages only if agent is NOT busy. During auto-compaction
@@ -3741,7 +4026,7 @@ onMessage('agentList', (msg, view) => {
 onMessage('agentIdentityChanged', (msg) => {
   reprobeRootName();
   sendWs({ type: 'listAgents' });
-  try { window.dispatchEvent(new CustomEvent(EVENTS.NEBFLOW_AGENT_IDENTITY_CHANGED, { detail: { agent: msg && msg.agent } })); }
+  try { window.dispatchEvent(new CustomEvent(EVENTS.AGENT_IDENTITY_CHANGED, { detail: { agent: msg && msg.agent } })); }
   catch { /* 早于 window 就绪等：探针/agentsData 两腿已覆盖 */ }
 });
 
@@ -3777,7 +4062,14 @@ onMessage('agentSessionList', (msg, view) => {
 
 // --- Server config ---
 onMessage('serverConfig', (msg, view) => {
-  if (msg && typeof msg.deviceId === 'string' && msg.deviceId) setActiveDeviceId(msg.deviceId);
+  // 设备切换稳定性批（2026-12-13 作者报障「切到对端后弹回原设备 + 消息串台」）：
+  // 修前这里每帧无条件 `setActiveDeviceId(msg.deviceId)` —— 这是**引擎自报身份**，
+  // 不是用户手选的控制台作用域；WS 一重连就把作用域按回原设备，随后的
+  // sessionList/增量帧全是原设备内容 ⇒ 串台。现在 `deviceId` 只作**帧来源守卫**：
+  // 来源 = 当前作用域 ⇒ 放行；来源 ≠ 且用户从未手选 ⇒ 播种；来源 ≠ 且手选过 ⇒
+  // 整帧丢弃并记诊断（`deviceScope.evaluateConfigFrameSource` 单点判定）。
+  const frameSource = evaluateConfigFrameSource(msg && msg.deviceId);
+  if (!frameSource.accept) return;
   if (msg.streamTimeoutMs) state.streamTimeoutMs = msg.streamTimeoutMs;
   if (msg.version) state.serverVersion = msg.version;
   if (msg.channel === 'stable' || msg.channel === 'beta') state.serverChannel = msg.channel;
@@ -3824,7 +4116,16 @@ onMessage('serverConfig', (msg, view) => {
   // canvasreg ⓪-b（2026-12-01 · 作者令「检测到了就自动刷新加载，不需要提示」）：
   // 手点横幅退役，比对命中改走 hotStamp 同一判路（checkNow）——安全门（无进行中
   // 输入/回合，忙让位有上限）满足即自动整页重载，绝不再弹需要手点的卡。
+  //
+  // 同 VERSION 热更的旧页腿（作者 2026-12-13 12:33 裁定转修）：hotStamp 的基线是
+  // **引擎当时的 stamp**，所以「开场就拿到旧前端」（SW 缓存优先）那一族它恒判
+  // 'same' —— 它只认运行中换字节。构建指纹不等 = 本页被 serve 的字节落后于引擎
+  // 当前静态树（哪怕 VERSION 没变），这条腿走 swReg.handleBuildUpgrade：与
+  // INDEX_UPDATED 完全同一条判路（让位判据已收窄到「当前会话在流式输出」，后台
+  // Delegate / 其他会话在跑不再拦住升级）。两条腿分工不重：本页字节是旧的 ⇒ 这里
+  // 认出来；运行中引擎换了字节 ⇒ hotStamp 的 stamp 变化认出来。
   if (msg.webFingerprint && window.__WEB_FINGERPRINT__ && msg.webFingerprint !== window.__WEB_FINGERPRINT__) {
+    handleBuildUpgrade(msg.webFingerprint);
     import('./hotStamp.js').then((m) => m._hotStampTestHooks().checkNow()).catch(() => {});
   }
   if (msg.stt) {
@@ -3856,6 +4157,9 @@ onMessage('toolsList', (msg) => {
   if (msg.tools) state.availableTools = msg.tools;
 });
 onMessage('configData', (msg, view) => {
+  // #5156：目标设备的 configData 落地（设备帧闸只放行可信来源帧）⇒ 切换已接入目标源，
+  // 撤掉切换加载态（随后的 sessionList 会画出新设备会话清单）。
+  clearDeviceSwitchLoading();
   // 入场加载卡（接管/入场同族批 2026-11-01 作者令③）：「同步数据」项的真实完成
   // 信号——首帧 configData 落地即数据面就位（揭幕随后同步发生，露出的是已
   // 渲染完的壳）。迟到帧（重连/配置更新）经门脚本 revealed 旗标零副作用。
@@ -3910,6 +4214,12 @@ onMessage('configData', (msg, view) => {
     applyVoiceSeal(voiceEnabled(), voiceOrbEnabled());
     if (voiceOrbEnabled()) initMicOrb();
   }
+  // Bot 预热/壳同步推迟到配置真值落地之后（见顶部 botConfigDecided 注释）。
+  if (!botConfigDecided) {
+    botConfigDecided = true;
+    preheatBots();
+    syncMainSessionChrome();
+  }
   // Wiki-graph 边栏入口封存 latch（graphseal 批，作者手写想法① 2026-10-29）：
   const editor = document.getElementById('config-editor');
   if (editor) (/** @type {HTMLTextAreaElement} */ (editor)).value = state.configText;
@@ -3918,9 +4228,7 @@ onMessage('configData', (msg, view) => {
   if (settingsOverlay && settingsOverlay.classList.contains('on')) {
     renderSettings();
   }
-  window.dispatchEvent(new CustomEvent(EVENTS.NF_CONFIG_UPDATED));
-  initFirstUserOnboarding();
-  noteOnboardingConfig(msg.configured);
+  window.dispatchEvent(new CustomEvent(EVENTS.CONFIG_UPDATED));
 });
 
 window.addEventListener('nf:open-settings-models', () => {
@@ -3970,7 +4278,11 @@ onMessage('modelOptions', (msg, view) => {
     }
     if (msg.safetyMode !== undefined) {
       state.safetyModes ||= {};
-      state.safetyModes[msg.sessionId] = msg.safetyMode || state.defaultSafetyMode || 'confirm-edits';
+      // 未知（空/null）不落值：不得用 confirm-edits 兜底伪装（#5151）。会话显示
+      // 回落到继承链（safetySnapshot / currentMode 自行计算 bot 默认 → 全局）。
+      const sm = typeof msg.safetyMode === 'string' ? msg.safetyMode : '';
+      if (sm) state.safetyModes[msg.sessionId] = sm;
+      else delete state.safetyModes[msg.sessionId];
     }
     if (msg.safetyModeOverride !== undefined) {
       state.sessionSafetyOverrides ||= {};
@@ -4029,6 +4341,8 @@ onMessage('sessionSafetyModeSet', (msg) => {
   if (msg.safetyMode) {
     state.safetyModes[msg.sessionId] = msg.safetyMode;
   }
+  // #5151：广播帧（含其他窗口/设备触发的改动）到达后同步头牌 + 输入条胶囊。
+  state.updateSafetyToggle?.();
 });
 
 // --- Runtime model change (fallback kicked in) ---
@@ -4122,6 +4436,14 @@ onMessage('deviceMailInjectFailed', (msg) => {
   }));
 });
 
+// --- Account cloud sync notices (2026-12-19 删除事故修复 O2/O5/O6):
+// 后端经 wsHub 广播 {type:'accountSyncNotice', code, level, text}——
+// 批量删除拒绝 / 远端删除密钥已备份 / 登录过期暂停，三处均为中文文案，直接显示为持久横幅。
+onMessage('accountSyncNotice', (msg) => {
+  if (!msg || typeof msg.text !== 'string' || !msg.text) return;
+  addNotification('account-sync', msg.text, { dismissAfter: 0 });
+});
+
 // --- Bridge user message (e.g. from external platform) ---
 // 媒体统一适配批（2026-10-20）：帧上的 `attachments`（社交通道入站媒体指针登记
 // 行 [{name,type,path}]，控制台 attJson 同形）增加性透传 —— renderUserBubble 的
@@ -4181,10 +4503,21 @@ onMessage('sessionBusy', (msg, view) => {
     const busySid = msg.sessionId;
     if (busySid && !state.busySessionIds.has(busySid)) phaseStamp(busySid);
     setBusy(msg.sessionId);
+    // 回合单元（G2）：本回合内到达的真实行先进暂存集 —— 进行中不弹、不计。
+    if (view) beginMainTurn(view);
+    // 流式可见性批（2026-12-14，作者报「切窗后只剩一个干巴巴的思考中」）：
+    // 回合在飞 = 工作线该在。改前工作线只在 `thinking` / `thinkingDelta` 帧到场时
+    // 由 appendThinkingDelta／thinking 处理器开面——模型长时间不吐思考增量（或
+    // provider 不流式回传 reasoning）时，主窗一个可见过程面都没有；切窗重放又把
+    // 上一枚 dots 一并拆掉。此处按引擎权威开轮事实补一拍：线上已有思维/工具项
+    // 时 ensureWorklineDots 不动它（恢复腿判据见 workline.worklineItemOf）。
+    if (view) ensureWorklineDots(view, state.phaseStartAt[sid] || state.turnStartTimes[sid]);
     // Server explicitly set busy — mark as expecting a turn (e.g. pendingEvents round)
     if (sid) state.turnExpecting[sid] = true;
   } else {
     clearBusy(msg.sessionId);
+    // 回合单元（G2）：sessionBusy{false} 是引擎权威的回合终态 ⇒ 暂存行在此一次性结算。
+    if (view) endMainTurn(view);
     // ①-2 (2026-09-11, 队列不自动发出 症状①): sessionBusy{busy:false} is the
     // AUTHORITATIVE end-of-turn signal — it is what drives state.busySessionIds —
     // yet it had NO drain wiring, so when the 'done' frame was lost the local
@@ -4283,9 +4616,9 @@ const TERMINAL_ROW_TTL_MS = 60000;
 const TERMINAL_ROW_MAX = 5;
 
 /** The terminal triple (same set the row state machine treats as ended). */
-function isTerminalBgStatus(status) {
-  return status === 'completed' || status === 'failed' || status === 'cancelled';
-}
+// 终态判定收编 bgMergedPanel 单点（合并面板单一化批 2026-12-12）：任务状态集合
+// 只写一次——面板行过滤、寿命清扫、徽章计数、空态判据全读它，禁止第二份。
+const isTerminalBgStatus = isBgTaskTerminal;
 
 /** taskId of the row whose output detail card is currently open — the popup
  *  stamps `data-task-id` on its overlay (bgTaskOutputPopup.js) — else null.
@@ -4388,6 +4721,9 @@ function formatDuration(ms) {
 function bgTaskRowState(task) {
   if (task.status === 'cancelling') return 'cancelling';
   if (task.status === 'failed') return 'failed';
+  // 后台处置批 B4（2026-12-15）：重启截断终态 / 远端对端已结束 —— 各走 bgRowStatus
+  // 单表同名键（图标/色调/无障碍词由表出，行内状态词走 statusLabel）。
+  if (task.status === 'interrupted-by-restart' || task.status === 'broken') return task.status;
   if (task.status === 'completed' || task.status === 'cancelled') return 'done';
   const hb = task.heartbeat;
   if (hb) {
@@ -4431,7 +4767,11 @@ function bgTaskOrigin(task) {
   // 读通用称呼）。后端 originLabel 携带的是机制名（BgTaskRegistry.originFor =
   // RootAgentIdentity.Name），只作数据面标记，**不上屏** ⇒ 此分支整体覆盖 label。
   // 后台 agent 的 chip 不变：delegate 短名 / dispatcher / node 名 / 设备名 = 自身身份。
-  if (cat === 'nebula') return { cat, label: rootDisplayName() };
+  // 执行者标签跟会话批（作者令 2026-12-14「temp会话调用后台任务会出现spider…没有
+  // 跟着你的botname走」）：nebula 桶的名字读**开启会话**的归属名（bgOpenerSessionName
+  // —— Bot 会话 = Bot 现名、temp = 既有称呼、根会话照旧 rootDisplayName），解析不出
+  // 才回落全局根名（旧后端快照/无清单行兜底，口径不变）。
+  if (cat === 'nebula') return { cat, label: bgOpenerSessionName(task.sessionId) || rootDisplayName() };
   if (!label) {
     label = cat === 'dispatcher' ? (task.sessionId ? 'dispatcher' : 'dispatcher')
       : cat === 'device' ? (deviceFromDesc || 'device')
@@ -4493,8 +4833,10 @@ const bgFamilyExpanded = new Map();
 
 function bgAggregateDot(states) {
   if (states.includes('stuck')) return 'bg-status-stuck';
-  if (states.includes('failed')) return 'bg-status-error';
+  if (states.includes('failed') || states.includes('broken')) return 'bg-status-error';
   if (states.includes('running') || states.includes('idle') || states.includes('cancelling')) return 'bg-status-active';
+  // 后台处置批 B4（2026-12-15）：同族全为重启截断终态 ⇒ 中性灰档（非完成 ✓）。
+  if (states.includes('interrupted-by-restart')) return 'bg-status-cancelled';
   return 'bg-status-done';
 }
 
@@ -4520,11 +4862,12 @@ function renderBgDropdown() {
   const headerEl = dropdown.querySelector('.bg-dropdown-header');
   if (headerEl) headerEl.textContent = t('bg.header', { count: visible.length });
   if (visible.length === 0) {
-    // Empty state (subagent parity): restrained i18n line, never fake rows.
-    // Auto-hide on drain stays in updateBgTasksUI (count→0 hides the dropdown);
-    // this line covers the transient/stale-count open path.
-    setHtmlTree(listEl, '<div class="bg-dropdown-empty">' + escapeHtml(t('bg.empty')) + '</div>');
+    // 空态归载体级单点（合并面板单一化批 2026-12-12）：任务节不再写自己的空态行
+    // ——节 0 行即整节不出镜，两节皆空由 bgMergedPanel 出**唯一**空态文案（临时会话
+    // 走任务语）。节内空态与载体空态并存会出两行字，只写一行才是「干净空态」。
+    setHtmlTree(listEl, '');
     stopBgTimer();
+    syncBgMergedChrome();
     return 0;
   }
   const now = Date.now();
@@ -4554,13 +4897,15 @@ function renderBgDropdown() {
       task.status === 'completed' ? t('bg.completed')
       : task.status === 'failed' ? t('bg.failed')
       : task.status === 'cancelled' ? t('bg.cancelled')
+      : task.status === 'interrupted-by-restart' ? t('bg.interruptedByRestart')
+      : task.status === 'broken' ? t('bg.broken')
       : rowState === 'cancelling' ? t('bg.cancelling')
       : rowState === 'stuck' ? t('bg.stuck')
       : t('bg.running');
     // 三行结构批：状态位走 bgRowStatus 单表（图标 + 色调 + 无障碍词），行内不再写
     // 中文状态词——词只作 aria-label / title / sr-only 文本存在。
     const bgState = rowState === 'failed' ? 'error' : rowState;
-    const endedClass = (rowState === 'done' || rowState === 'failed') ? ' bg-task-ended' : '';
+    const endedClass = (rowState === 'done' || rowState === 'failed' || rowState === 'interrupted-by-restart' || rowState === 'broken') ? ' bg-task-ended' : '';
     const { cat, label } = bgTaskOrigin(task);
     // 设备同级批（作者令 2026-11-01「本地/远程这组徽标整对退役」）：行内一律带设备
     // chip（本机也是普通设备——读设备名册现名，不再出现「本地」字样），原
@@ -4688,6 +5033,8 @@ function renderBgDropdown() {
     const states = members.map((m) => bgTaskRowState(m));
     const runningCount = states.filter((s) => s === 'running' || s === 'idle' || s === 'stuck').length;
     const cancellingCount = states.filter((s) => s === 'cancelling').length;
+    const brokenCount = states.filter((s) => s === 'broken').length;
+    const interruptedCount = states.filter((s) => s === 'interrupted-by-restart').length;
     // 族头聚合态（三行结构批）：聚合点词表 → bgRowStatus 状态键（stuck > failed >
     // running/idle/cancelling > done 的优先级同 bgAggregateDot，单表出图标/色调）。
     const aggTone = bgAggregateDot(states).replace('bg-status-', '');
@@ -4695,6 +5042,8 @@ function renderBgDropdown() {
     const stateWord = runningCount > 0
       ? t('bg.familyRunning', { count: runningCount })
       : cancellingCount > 0 ? t('bg.cancelling')
+      : brokenCount > 0 ? t('bg.broken')
+      : interruptedCount > 0 ? t('bg.interruptedByRestart')
       : t('bg.familyDone', { count: members.length });
     const totalLines = members.reduce((acc, m) => {
       const hb = m.heartbeat;
@@ -4889,35 +5238,35 @@ function updateBgTasksUI(targetView) {
     (task.finishedAt && (now - task.finishedAt < 3000))
   );
   const totalCount = active.length;
-  if (!state.bgTaskCountBySession) state.bgTaskCountBySession = {};
-  if (view.sessionId) state.bgTaskCountBySession[view.sessionId] = totalCount;
-  const isTempSession = document.getElementById('main')?.dataset.sessionKind === 'temp';
-  const el = view.dom.bgIndicatorEl;
-  const countEl = view.dom.bgCountEl;
   const dropdown = view.dom.bgDropdownEl;
-  if (!el || !countEl) return;
-  if (totalCount > 0) {
-    el.classList.remove('hidden');
-    countEl.textContent = totalCount;
-  } else {
-    el.classList.add('hidden');
-    el.setAttribute('aria-expanded', 'false');
-    // §3 invariant (badge count == listed rows): the TTL sweep now drives the
-    // count to 0 as a NORMAL path (a lone terminal row expiring), so the stale
-    // last value must be zeroed — otherwise the hidden badge keeps counting a
-    // row that no longer exists (0 rows ⇔ badge "0", hidden).
-    countEl.textContent = '0';
-    if (dropdown && !isTempSession) dropdown.classList.add('hidden');
+  if (totalCount === 0) {
+    // 面板收合判据（合并面板单一化批 2026-12-12）：自动收起只在**排空这一跳**发生
+    // ——合并前面板只有任务一节，任务归零无条件收起安全；合并后同显智能体节，无条件
+    // 收起会把用户正看的一面关掉，而**刚打开就已空**的面板又必须在场（作者令：空态
+    // 干干净净地摆出来，不是点一下什么都没有）。故判据 = 「原本有行 ∧ 现在两侧皆空」。
+    const agentCount = bgPanelRowCount(view.sessionId);
+    const hadRows = !!(dropdown && dropdown.querySelector('.bg-task-row'));
+    if (dropdown && !dropdown.classList.contains('hidden') && agentCount === 0 && hadRows) {
+      dropdown.classList.add('hidden');
+      const indicator = view.dom.bgagentIndicatorEl;
+      if (indicator) indicator.setAttribute('aria-expanded', 'false');
+    }
     stopBgTimer();
   }
   if (dropdown && !dropdown.classList.contains('hidden')) {
     renderBgDropdown();
+    syncBgMergedChrome();
   }
+  // 合并面板单一化批（2026-12-12）：任务侧变化同样驱动那枚**唯一**入口徽标
+  // （#bgagent-indicator）——它的数字 = 智能体活跃行 + 后台任务行，任务起落必须
+  // 立刻反映，否则「徽章 == 面板内容」不变式在任务侧失效（旧绿色任务胶囊曾独自
+  // 承担这一读数，退休后由本键接管）。
+  if (view.sessionId) updateBgAgentIndicator(view.sessionId);
   // R1/R3: keep the retention ticker alive whenever any bucket holds rows — the
   // eviction (and the badge falling back) must not wait for the panel to be opened.
   ensureBgTimer();
   if (!targetView || view === activeView) {
-    window.dispatchEvent(new CustomEvent(EVENTS.NF_BG_TASKS_UPDATED, { detail: { sessionId: view.sessionId, count: totalCount } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.BG_TASKS_UPDATED, { detail: { sessionId: view.sessionId, count: totalCount } }));
   }
 }
 
@@ -4930,48 +5279,6 @@ function refreshBgBadgeFor(sid) {
   else if (activeView && activeView.sessionId === sid) updateBgTasksUI(activeView);
 }
 state.updateBgTasksUI = updateBgTasksUI;
-
-// Toggle dropdown on indicator click — register for ALL views
-Object.values(chatViews).forEach(v => {
-  const indicator = v.dom.bgIndicatorEl;
-  const dropdown = v.dom.bgDropdownEl;
-  if (!indicator || !dropdown) return;
-  const toggle = (e) => {
-    e.stopPropagation();
-    setActiveView(v);
-    const opening = dropdown.classList.contains('hidden');
-    if (opening) {
-      // renderBgDropdown renders rows or the i18n empty-state line (2026-09-07
-      // redesign — subagent parity; the stale-count empty-dropdown fork fixed
-      // 2026-09-05 now surfaces as a proper empty state instead of nothing).
-      renderBgDropdown();
-      const isTemp = document.getElementById('main')?.dataset.sessionKind === 'temp';
-      dropdown.classList.toggle('bg-temp-tasks', isTemp);
-      // 面板拆分批（2026-10-31 ④ · 作者追加令）：桌面端本键（后台任务键）只显
-      // 任务节；手机端 mobile-layer 维持合并单面板（CSS 闸兜住视图类）。
-      if (!document.body.classList.contains('mobile-layer')) {
-        dropdown.classList.remove('bg-view-agents');
-        dropdown.classList.add('bg-view-tasks');
-      }
-      dropdown.classList.remove('hidden');
-      // Any retained row (terminal included) keeps the 1s sweep running while the
-      // panel is open; ensureBgTimer() also covers the bucket-non-empty case.
-      ensureBgTimer();
-    } else {
-      dropdown.classList.add('hidden');
-      // The retention ticker keeps running while the bucket is non-empty (the
-      // sweep must not depend on the panel being open) — see ensureBgTimer().
-    }
-    indicator.setAttribute('aria-expanded', String(opening));
-    const tempBtn = document.getElementById('temp-bg-tasks-btn');
-    if (tempBtn) tempBtn.setAttribute('aria-expanded', String(opening));
-  };
-  indicator.addEventListener('click', toggle);
-  // role=button keyboard parity (subagent indicator precedent).
-  indicator.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(e); }
-  });
-});
 
 // Temp session topbar background-tasks button — opens the same #bg-dropdown
 // restricted to the current temp session's background tasks (no bg-agents section).
@@ -4987,16 +5294,15 @@ if (tempBgTasksBtnEl) {
     if (opening) {
       sendWs({ type: 'getActiveBgTasks' });
       renderBgDropdown();
+      // 临时会话本就没有智能体侧：bg-temp-tasks 让空态走任务语文案（合并面板
+      // 单一化批 2026-12-12 —— 旧桌面单族视图类退役，节显隐由行集决定）。
       dropdown.classList.add('bg-temp-tasks');
-      if (!document.body.classList.contains('mobile-layer')) {
-        dropdown.classList.remove('bg-view-agents');
-        dropdown.classList.add('bg-view-tasks');
-      }
       dropdown.classList.remove('hidden');
       ensureBgTimer();
     } else {
       dropdown.classList.add('hidden');
     }
+    syncBgMergedChrome();
     tempBgTasksBtnEl.setAttribute('aria-expanded', String(opening));
   };
   tempBgTasksBtnEl.addEventListener('click', toggleTempBgTasks);
@@ -5006,11 +5312,13 @@ if (tempBgTasksBtnEl) {
 }
 
 // Close dropdown when clicking outside — check all views' dropdowns
+// 合并面板单一化批（2026-12-12）：入口 = 后台智能体键（原任务键退役），外点守卫
+// 随之改读该键；临时会话任务键仍在守卫名单里。
 document.addEventListener('click', (e) => {
   const tempBtn = document.getElementById('temp-bg-tasks-btn');
   Object.values(chatViews).forEach(v => {
     const dropdown = v.dom.bgDropdownEl;
-    const indicator = v.dom.bgIndicatorEl;
+    const indicator = v.dom.bgagentIndicatorEl;
     if (dropdown && !dropdown.contains(/** @type {Node} */ (e.target)) && indicator && !indicator.contains(/** @type {Node} */ (e.target)) && (!tempBtn || !tempBtn.contains(/** @type {Node} */ (e.target)))) {
       dropdown.classList.add('hidden');
       if (indicator) indicator.setAttribute('aria-expanded', 'false');
@@ -5119,56 +5427,23 @@ onMessage('authoritativeFileReverted', (msg) => {
   import('./modal.js').then((m) => m.showToast(text, 'error')).catch(() => {});
 });
 
-// --- /ask command ---
+// --- 选区 Ask（共用 `{type:'ask'}` 帧；主会话 /ask 命令已随 D2 退役） ---
 import { selectionAskFrame, selectionExplainFrame, initSelectionAsk } from './selectionAsk.js';
 import { canvasSelectionExplainFrame, initCanvasSelectionAsk } from './canvasSelectionAsk.js';
 import { initCanvasNotes } from './canvasNotes.js';
-// 选区解释（r2 批 2026-11-23）：小模型一次解释的回包（非 /ask 会话帧）。
+// 选区解释（r2 批 2026-11-23）：小模型一次解释的回包（独立帧，非 ask 会话帧）。
 onMessage('selectionExplain', (msg) => { selectionExplainFrame('selectionExplain', msg); canvasSelectionExplainFrame('selectionExplain', msg); });
 onMessage('selectionExplainError', (msg) => { selectionExplainFrame('selectionExplainError', msg); canvasSelectionExplainFrame('selectionExplainError', msg); });
-onMessage('askTextDelta', (msg, view) => {
-  if (selectionAskFrame('askTextDelta', msg)) return;
+// askTextDelta/askDone/askError 只服务选区 Ask 对话框（selectionAsk.js 的 pending 台账消费）；
+// 主会话 `/ask` 一次性问答入口已退役（D2 2026-12-17），无 pending 时忽略。
+onMessage('askTextDelta', (msg) => { selectionAskFrame('askTextDelta', msg); });
+onMessage('askDone', (msg) => {
   const sid = msg.sessionId || state.activeSessionId;
-  if (sid && !state.turnStartTimes[sid]) state.turnStartTimes[sid] = Date.now();
-  // Accumulate ask text for ALL sessions
-  if (sid) {
-    if (!state.sessionAskBuffers[sid]) state.sessionAskBuffers[sid] = { question: '', answer: '' };
-    state.sessionAskBuffers[sid].answer = (state.sessionAskBuffers[sid].answer || '') + msg.delta;
-  }
-  if (view) appendAskAnswer(msg.delta);
-});
-onMessage('askDone', (msg, view) => {
-  if (selectionAskFrame('askDone', msg)) return;
-  const sid = msg.sessionId || state.activeSessionId;
-  const durationMs = consumeTurnDuration(sid) || msg.durationMs;
-  const buf = sid ? state.sessionAskBuffers[sid] : null;
-  if (view) {
-    // Prefer buf.answer (complete accumulated text across tool boundaries)
-    // over askAnswerText (only the last bubble segment)
-    const answer = (buf ? buf.answer : '') || activeView.stream.askAnswerText || '';
-    const question = buf ? buf.question : '';
-    finishAskAnswer(durationMs, msg.model);
-    if (question || answer) {
-      // R1（footer 统一 · 带时间，2026-09-14）：本地缓存行也落真实时刻 —— 缓存路径
-      // 原先无 timestamp ⇒ 刷新后 ask 行 footer 只能 copy-only（与后端 .ui.json 同批修）。
-      saveMsg({ type: 'ask', question, answer, durationMs, model: msg.model, timestamp: Date.now() }, msg.sessionId);
-    }
-  } else if (buf && (buf.question || buf.answer)) {
-    // Non-active session: save buffered ask to localStorage
-    saveMsg({ type: 'ask', question: buf.question, answer: buf.answer, durationMs, model: msg.model, timestamp: Date.now() }, sid);
-  }
-  if (sid) delete state.sessionAskBuffers[sid];
-  // Clean up thinking buffer so the subsequent 'done' event doesn't save
-  // ask-mode thinking as a separate AI message (stray thinking fragment).
+  if (!selectionAskFrame('askDone', msg)) return;
   if (sid && state.sessionThinkingBuffers[sid]) delete state.sessionThinkingBuffers[sid];
-  if (view && activeView?.stream?.currentThinkingBubble) finishThinking();
+  if (activeView?.stream?.currentThinkingBubble) finishThinking();
 });
-onMessage('askError', (msg, view) => {
-  if (selectionAskFrame('askError', msg)) return;
-  const sid = msg.sessionId || state.activeSessionId;
-  if (sid) delete state.sessionAskBuffers[sid];
-  if (view) renderAskError(msg.message);
-});
+onMessage('askError', (msg) => { selectionAskFrame('askError', msg); });
 
 // --- Skills ---
 onMessage('skillList', (msg, view) => {
@@ -5313,8 +5588,9 @@ onMessage('forkComplete', (msg, view) => {
   // not enumerated in the 11:36 ruling text but is the same content-driven
   // capsule family (D6 批 F2, AskUser pending) → top tier beside bg/bgagent.
   const CHAIN = [
-    'bg-indicator',            // v2 tier 1 — hides LAST (11:36 裁定)
-    'bgagent-indicator',       // v2 tier 1
+    // 合并面板单一化批（2026-12-12）：原 'bg-indicator'（后台任务键）退役，tier 1 首位
+    // 由后台面板唯一入口接替（11:36 裁定的「最后才隐藏」语义随键移交给它）。
+    'bgagent-indicator',       // v2 tier 1 — hides LAST
     'pending-asks-indicator',  // v2 tier 1 (same capsule family)
     'held-receipts-indicator', // v2 tier 1 (held-receipt 投递可靠性批 2026-10-21，同胶囊族)
     'reminder-btn',            // v2 tier 3 — survives longest …
@@ -5468,7 +5744,7 @@ onMessage('forkComplete', (msg, view) => {
   // loop-safe: layout() toggling nb-header-hide changes their size, which
   // fires one extra observer pass that converges (a steady-state pass changes
   // nothing → no further observer events).
-  ['sidebar-toggle', 'session-name', 'bg-indicator', 'bgagent-indicator',
+  ['sidebar-toggle', 'session-name', 'bgagent-indicator',
     'pending-asks-indicator', 'canvas-toggle-btn']
     .forEach(id => { const el = byId(id); if (el) ro.observe(el); });
   layout();
@@ -5945,15 +6221,18 @@ onMessage('sessionRenamed', (msg) => {
   // current session only and reverted after a restart — no longer true).
   const titleFor = (mode) => t('bypass.title.' + (SAFETY_MODES.includes(mode) ? mode : 'confirm-edits'));
 
-  /** Effective mode: local per-session mirror first, then the config snapshot.
-   *  Fallback `'auto-all'` MUST equal the backend's missing-key branch
-   *  (`GlobalSafety.defaultMode` → `fold(SafetyMode.AutoAll)`,
-   *  permissions.scala:146) or the shield would show a mode the backend is not
-   *  actually enforcing. */
+  /** Effective mode (3-tier display, same order as composerCapsules.safetySnapshot):
+   *  per-session override → server effective mirror → bot default → global default.
+   *  Unknown (no server frame yet) ⇒ '' — never猜测 confirm-edits (#5151). */
   function currentMode(view) {
     const v = view || activeView;
-    const m = (v && v.sessionId && state.safetyModes[v.sessionId]) || state.defaultSafetyMode || state.parsedConfig?.safety?.defaultMode;
-    return SAFETY_MODES.includes(m) ? m : 'confirm-edits';
+    const sid = v && v.sessionId;
+    const m = (sid && state.sessionSafetyOverrides?.[sid]) ||
+      (sid && state.safetyModes?.[sid]) ||
+      (sid && state.botSafetyDefaults?.[sid]) ||
+      state.defaultSafetyMode ||
+      state.parsedConfig?.safety?.defaultMode;
+    return SAFETY_MODES.includes(m) ? m : '';
   }
 
   state.updateSafetyToggle = function(view) {
@@ -6090,11 +6369,11 @@ window.addEventListener('locale-changed', () => {
   if (state.agentsData.length > 0) {
     renderAgentList();
   }
-  // Update input placeholders (may have been overwritten by skill/ask mode)
+  // Update input placeholders (may have been overwritten by skill/compact mode)
   if (chatViews.primary?.dom?.input) {
     const v = chatViews.primary;
     setActiveView(v);
-    if (!v.skillMode && !v.stream.askMode) {
+    if (!v.skillMode) {
       v.dom.input.placeholder = t('input.placeholder');
     }
   }
@@ -6140,25 +6419,26 @@ onReconnect((isReconnect) => {
               offset: bHit.offset,
               hasMore: bHit.hasMore,
               pageFingerprint: bHit.pageFingerprint,
+              ...pickHistoryMeta(bHit),
               _fromCache: true,
             }, view);
             fetchPrimaryHistory(view, sid, {
               limit: 50,
-              maxBytes: 2 * 1024 * 1024,
+              maxBytes: HISTORY_PAGE_MAX_BYTES,
               ...(bHit.pageFingerprint ? { knownFingerprint: bHit.pageFingerprint } : {}),
             });
           } else {
-            fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: 2 * 1024 * 1024 });
+            fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: HISTORY_PAGE_MAX_BYTES });
           }
         }).catch(() => {
-          fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: 2 * 1024 * 1024 });
+          fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: HISTORY_PAGE_MAX_BYTES });
         });
       } else {
         view.pagination.pendingInitialLoad = !cached;
         view.pagination.pendingReconcile = !!cached;
         fetchPrimaryHistory(view, sid, {
           limit: 50,
-          maxBytes: 2 * 1024 * 1024,
+          maxBytes: HISTORY_PAGE_MAX_BYTES,
           ...(cached?.pageFingerprint ? { knownFingerprint: cached.pageFingerprint } : {}),
         });
       }
@@ -6214,7 +6494,10 @@ onMessage('activeBgTasks', (msg) => {
         status: (prev && prev.status === 'cancelling' && t.status === 'running') ? 'cancelling' : t.status,
         startedAt: t.startedAt || (prev ? prev.startedAt : Date.now()),
         heartbeat: (prev && prev.heartbeat) || t.heartbeat || null,
-        finishedAt: prev ? prev.finishedAt : undefined,
+        // 后台处置批 B4（2026-12-15）：快照终态展示行（interrupted-by-restart /
+        // broken）带后端 finishedAt —— 冻结时长与留存截止都读它（旧行为只用本地
+        // prev.finishedAt，刷新后新会话桶里 prev 缺席会丢时间戳）。
+        finishedAt: (typeof t.finishedAt === 'number') ? t.finishedAt : (prev ? prev.finishedAt : undefined),
         evictAt: prev ? prev.evictAt : undefined,
         // 来源/kind（2026-09-07 重设计）：快照为权威源（BgTaskRegistry
         // activeTasksJson 已补 origin/originLabel/kind），旧后端缺省时沿用
@@ -6441,7 +6724,7 @@ onMessage('activeAgents', (msg) => {
             'engine-fault': t('subagents.frozenReasonEngine'),
             'cancelled-by-quota': t('subagents.frozenReasonQuota'),
           }[code] || code),
-          frozenDetail: (prev && prev.frozenDetail) || '',
+          frozenDetail: a.frozenDetail || (prev && prev.frozenDetail) || '',
           wakeAddress: a.wakeAddress || ((prev && prev.wakeAddress) || ('delegate:' + String(a.sessionId || ''))),
           dormantHours: (prev && prev.dormantHours) || 0,
         };
@@ -6647,6 +6930,15 @@ const _primScrollGate = () => {
 // "↓ N new messages" pill + the follow-intent latch + the pagination gate).
 // Popups attach their own in ensureStepView.
 initScrollFollow(chatViews.primary, { onScroll: _primScrollGate });
+
+// 角标同源（G6，作者 2026-12-12 裁定之②）：主窗未读行集是角标的**唯一事实源** ——
+// 读一条减一、点一次归零、开窗种入多少就是多少。写入口 = botUnread 的既有 setter
+// （不新增第二份计数状态；不往服务端推，行级口径只在本机成立）。
+setMainUnreadReporter((count) => {
+  const sid = state.activeSessionId;
+  if (!sid || !isBotOrTempSessionId(sid)) return;
+  setBotSessionUnreadCount(sid, Math.max(0, count | 0), { syncServer: false });
+});
 
 // ---------- 6. Expose global Nebflow API for plugins ----------
 // Theme tokens extracted from CSS custom properties — agents can read these for consistency.

@@ -253,6 +253,9 @@ function ensureShell() {
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && overlay && !overlay.hidden) {
+      // backSwipe 已消费的 Esc 在此静立（子页先退由 kit 子页 back 注册承载，
+      // task#4749 阶段 2 并回批同款守卫）。
+      if (e.defaultPrevented) return;
       if (activeSubPage) {
         activeSubPage.close();
         return;
@@ -292,9 +295,14 @@ function renderBody(onSaveAll) {
   modal.dataset.profileCard = current?.kind === 'group' ? 'group-profile' : 'friend-profile';
 
   const modalTitle = el('h3', 'profile-modal-title', titleText);
+  // 关闭「×」去冗余（作者令 2026-12-14「统一只保留左上角的一个叉号」）：每卡只留
+  // 左上角一颗 ×，走统一悬浮按钮标准（createUiCloseButton → .ui-close-btn.nf-glass，
+  // 几何/材质/悬停态单源 css/glass.css）。id=profile-face-close 自底部药丸栏旧叉
+  // 迁到本钮（check-panel-uniform 的桌面关闭单源判据锚点不变）。
+  const header = el('div', 'profile-modal-header');
   if (!isMobile) {
-    const header = el('div', 'profile-modal-header');
     header.appendChild(createUiCloseButton({
+      id: 'profile-face-close',
       className: 'pf-close',
       ariaLabel: t('profile.close'),
       title: t('profile.close'),
@@ -380,16 +388,8 @@ function renderBody(onSaveAll) {
     });
     mobileSaveBtn = ov.querySelector('#pf-save-fab');
   } else {
-    const closeBtn = createUiButton({
-      icon: 'x',
-      label: t('profile.close'),
-      title: t('profile.close'),
-      variant: 'pill',
-      iconOnly: true,
-      className: 'pf-close-btn',
-      onClick: () => closeProfile(),
-    });
-    closeBtn.id = 'profile-face-close';
+    // 底部药丸栏旧叉退役（作者令 2026-12-14 ×去冗余）：关闭单源 = 左上角 ×，
+    // 关闭能力不丢（遮罩点击 / Esc / 返回手势均原样保留）；药丸栏只剩保存一钮。
     desktopSaveBtn = createUiButton({
       icon: 'check',
       label: t('profile.save'),
@@ -400,7 +400,7 @@ function renderBody(onSaveAll) {
       onClick: runSave,
     });
     const actionsBar = el('div', 'ui-panel-fab-bar pf-fab-bar');
-    actionsBar.appendChild(createUiPillGroup([closeBtn, desktopSaveBtn], { ariaLabel: titleText }));
+    actionsBar.appendChild(createUiPillGroup([desktopSaveBtn], { ariaLabel: titleText }));
     const frame = el('div', 'profile-modal-frame pf-modal-frame');
     modalFrameEl = frame;
     frame.append(modal, actionsBar);
@@ -422,7 +422,7 @@ function renderBody(onSaveAll) {
     setActive: (next) => { activeSubPage = next; },
   });
 
-  return { ov, body, modalTitle, heroSubEl, openSubPage };
+  return { ov, body, modalTitle, heroSubEl, openSubPage, runSave };
 }
 
 function afterMount(ov) {
@@ -483,7 +483,7 @@ export async function openFriendProfile(friend) {
     return true;
   };
 
-  const { ov, body, modalTitle, openSubPage } = renderBody(commitAll);
+  const { ov, body, modalTitle, openSubPage, runSave } = renderBody(commitAll);
 
   let fresh = friend;
   try {
@@ -558,12 +558,30 @@ export async function openFriendProfile(friend) {
     syncRow.appendChild(syncCtrl);
     card.group.append(wrap, syncRow);
 
+    // 脏态基线 = 进入子页瞬间的字段值（验收退回 ② 2026-12-14）：未修改 ⇒ 保存钮
+    // 禁用灰显；改一字复亮。bioInput 只在本子页可编辑 ⇒ 开层时快照即基线。
+    // 在途门用本地旗（desktopSaveBtn 是 renderBody 私有，本作用域不可见；runSave
+    // 成功即整页收口，失败复回重试）。
+    const bioInitial = bioInput.value;
+    let bioSaving = false;
+
     openSubPage({
       id: 'bio',
       title: t('profile.friendBioLabel'),
       mountBody: (container) => {
         container.appendChild(card.sec);
         void refreshSyncBadges();
+      },
+      // 保存 = 右下角圆形悬浮钮（task#4749 终审 作者令 2026-12-14 09:54 修改意见 e）：
+      // 与主卡 ✓ 同一 runSave 保存链，行为一字不变。isDisabled = 脏态门（未修改
+      // 禁用）∪ 本地在途旗（runSave 成功即整页关闭，失败复回可重试）。
+      saveFab: {
+        onClick: async () => {
+          if (bioSaving) return;
+          bioSaving = true;
+          try { await runSave(); } finally { bioSaving = false; }
+        },
+        isDisabled: () => bioSaving || bioInput.value === bioInitial,
       },
       onLeave: () => {
         const s = summarize(bioInput.value);

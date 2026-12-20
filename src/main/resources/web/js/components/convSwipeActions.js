@@ -6,6 +6,7 @@ import { getCacheAccount } from '../fmMessageCache.js';
 import { key as brandKey } from '../branding.js';
 import { resolveHorizontalPriorityAxis } from '../gesture/axisLock.js';
 import { authHeaders } from '../flowHelpers.js';
+import { t } from '../i18n.js';
 import state from '../state.js';
 
 const LS_MANUAL_UNREAD = brandKey('conv_manual_unread');
@@ -219,10 +220,14 @@ export async function persistBotSessionArchive(sessionId, archived) {
     if (!resp.ok) return null;
     const data = await resp.json().catch(() => null);
     if (data && typeof data === 'object') {
-      const serverArchived = data.archived === true;
-      const serverArchivedAt = typeof data.archivedAt === 'number' ? data.archivedAt : null;
-      if (serverArchived) archiveBotSession(sid, serverArchivedAt);
-      else unarchiveBotSession(sid);
+      // #5260: only an explicit boolean server verdict overrides the local
+      // state — an older/minimal reply without `archived` must not flip the
+      // freshly archived row back to unarchived.
+      if (typeof data.archived === 'boolean') {
+        const serverArchivedAt = typeof data.archivedAt === 'number' ? data.archivedAt : null;
+        if (data.archived) archiveBotSession(sid, serverArchivedAt);
+        else unarchiveBotSession(sid);
+      }
       return data;
     }
     return null;
@@ -343,15 +348,15 @@ function deleteConfirmCopy(deleteKind, title) {
   const label = title ? `「${title}」` : '该会话';
   if (deleteKind === 'bot') {
     return {
-      title: `清空 ${label} 的聊天记录？`,
-      desc: '将清空该常驻 Bot 的全部聊天记录与对话上下文并从消息列表移除；常驻 Bot 本身（Soul、头像、项目绑定与插件）不会被删除，可随时从联系人重新发起对话。',
+      title: t('messages.trashDeleteBotTitle', { label }),
+      desc: t('messages.trashDeleteBotDesc'),
       confirmLabel: '确认清空',
     };
   }
   if (deleteKind === 'temp') {
     return {
-      title: `删除临时会话 ${label}？`,
-      desc: '将永久删除该临时会话及其全部聊天记录，无法恢复。',
+      title: t('messages.trashDeleteTempTitle', { label }),
+      desc: t('messages.trashDeleteTempDesc'),
       confirmLabel: '确认删除',
     };
   }
@@ -441,6 +446,28 @@ export function showDeleteConfirmModal(deleteKind, title, onConfirm) {
 
 // ── Row enhancer: swipe track + 3 action buttons + contextmenu ────────
 
+/** 收尾吞点击的时长窗（WebKit/Blink 合成 click 的收尾延迟都在其内）。 */
+export const SWIPE_CLICK_SUPPRESS_MS = 250;
+
+/**
+ * 「行真的位移、露出操作面」的下限（CSS px）。横滑判轴死区见
+ * `gesture/axisLock.js`（触屏 10px）——本值刻意高于它：只锁定而**没位移多少**
+ * 的轻点（10–15px 的指腹漂移）绝不吞点击，点击照常进会话；位移过本值 ⇒ 操作面
+ * 已经露出来了，收尾那次合成 click 必须被吞（否则刚展开的横滑会被自己的点击
+ * 立刻收起）。作者 2026-12-13 12:33 裁定（`#4669` 批⑤残余）。
+ */
+export const SWIPE_CLICK_SUPPRESS_PX = 16;
+
+/**
+ * 手感收尾判据（纯函数）：横滑收尾这一次合成点击是否该被吞。
+ * @param {{movedPx?: number}} [input] `movedPx` = 手势期间行内容的**实际**位移
+ *   （|当前偏移 - 手势起点偏移|），不是手指位移——没引起行位移的触摸一律不吞。
+ * @returns {boolean}
+ */
+export function shouldSuppressRowClick({ movedPx = 0 } = {}) {
+  return Math.abs(movedPx) >= SWIPE_CLICK_SUPPRESS_PX;
+}
+
 export function enhanceConvRowSwipe(row, opts) {
   const {
     mode = 'conversation',
@@ -462,6 +489,9 @@ export function enhanceConvRowSwipe(row, opts) {
   } = opts || {};
   const isContact = mode === 'contact';
   const isArchive = mode === 'archive';
+  // #5260: deleted category reuses the archive row action surface, with restore
+  // as the only action (no delete/permanent-delete — author ruling 2026-12-17 23:57).
+  const isDeleted = mode === 'deleted';
 
   ensureDocDismissBound();
 
@@ -516,7 +546,11 @@ export function enhanceConvRowSwipe(row, opts) {
   confirmDelBtn.textContent = deleteKind === 'bot' ? '确认清空' : '确认删除';
   confirmDelBtn.hidden = true;
 
-  if (isContact) {
+  if (isDeleted) {
+    // Single button: the sliding panel width is exactly the restore button
+    // (no hidden slots / blank tail).
+    actions.append(restoreBtn);
+  } else if (isContact) {
     actions.append(delBtn);
   } else if (isArchive) {
     actions.append(restoreBtn, delBtn, cancelDelBtn, confirmDelBtn);
@@ -531,10 +565,12 @@ export function enhanceConvRowSwipe(row, opts) {
   function measureActionsWidth() {
     const w = actions.getBoundingClientRect().width;
     if (w > 0) return Math.floor(w);
+    if (isDeleted) return 72;
     return isContact ? 68 : (isArchive ? 140 : 222);
   }
 
   function setConfirmMode(on) {
+    if (isDeleted) return;
     readBtn.hidden = on;
     hideBtn.hidden = on;
     restoreBtn.hidden = on;
@@ -758,6 +794,9 @@ export function enhanceConvRowSwipe(row, opts) {
     const wasHorizontal = lock === 'horizontal';
     const dx = e.clientX - startX;
     const dt = Date.now() - startTime;
+    // 行内容的**实际**位移（手指位移不算数：被判轴死区锁住的轻点在判轴这步就
+    // 已不落锁，这里再兜一层——只有行真的动了、操作面露出来了才吞收尾这次点击）。
+    const movedPx = Math.abs(currentOffset - baseOffset);
     pointerId = null;
     lock = null;
     captured = false;
@@ -766,29 +805,44 @@ export function enhanceConvRowSwipe(row, opts) {
     } catch { /* ignore */ }
 
     if (!wasHorizontal) return;
-    suppressClickUntil = Date.now() + 250;
     const maxW = measureActionsWidth();
-    if (e.type === 'pointercancel') {
-      if (currentOffset < -maxW * 0.38) {
-        openSwipe();
-      } else {
-        closeSwipe(true);
-      }
-      return;
-    }
-    const fastLeft = dx < -28 && dt < 240;
-    const fastRight = dx > 28 && dt < 240;
-    if (fastRight) {
-      closeSwipe(true);
-    } else if (fastLeft || currentOffset < -maxW * 0.38) {
-      openSwipe();
-    } else {
-      closeSwipe(true);
+    // 收尾落态（与改前逐支等价）：pointercancel 只看露出比例；快速左甩或越过
+    // 38% 露出 ⇒ 展开；其余（含右甩）⇒ 回位。落态与「是否吞点击」同处判定，
+    // 保证操作面**真的露出来了**才拦点击（行没动过的轻点照常进会话）。
+    const wantsOpen = e.type === 'pointercancel'
+      ? currentOffset < -maxW * 0.38
+      : !(dx > 28 && dt < 240) && ((dx < -28 && dt < 240) || currentOffset < -maxW * 0.38);
+    if (wantsOpen) openSwipe();
+    else closeSwipe(true);
+    if (wantsOpen || shouldSuppressRowClick({ movedPx })) {
+      suppressClickUntil = Date.now() + SWIPE_CLICK_SUPPRESS_MS;
     }
   }
 
   row.addEventListener('pointerup', finishPointer);
   row.addEventListener('pointercancel', finishPointer);
+
+  // #5260: keyboard reachability for the deleted category (no inline button).
+  // Deleted rows are not openable, so Enter/Space opens the action panel and
+  // moves focus to the only action (restore); Escape closes and returns focus.
+  if (isDeleted) {
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        if (e.target !== row) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!row.classList.contains('is-open')) openSwipe();
+        restoreBtn.focus({ preventScroll: true });
+        return;
+      }
+      if (e.key === 'Escape' && row.classList.contains('is-open')) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeSwipe(true);
+        row.focus({ preventScroll: true });
+      }
+    });
+  }
 
   if (bindContextMenu) {
     // Desktop right-click context menu
@@ -797,6 +851,15 @@ export function enhanceConvRowSwipe(row, opts) {
       e.stopPropagation();
       closeActiveSwipe();
       const items = [];
+      if (isDeleted) {
+        // #5260: deleted category action set = restore only (no divider/delete).
+        items.push({
+          label: restoreLabel,
+          onClick: () => onRestore?.(),
+        });
+        showPopupMenu(e.clientX, e.clientY, items);
+        return;
+      }
       if (isArchive) {
         items.push({
           label: restoreLabel,

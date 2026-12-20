@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // mobile/memoryFace.js — P5「记忆」手机面（mobile-secondary-screens 实施批；
 // 样张 v3.5 P5 + 开放点①②③按设计批推荐，④后端无字段不实施）。
 //

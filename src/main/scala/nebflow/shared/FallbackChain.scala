@@ -33,9 +33,9 @@ package nebflow.shared
 object FallbackChain:
 
   /** Config node path of the section (single spelling; panels/docs quote this). */
-  final val SectionKey: String = "llm.fallback"
+  final val SectionKey: String = "llm.default"
 
-  private val logger = NebflowLogger.forName("nebflow.config.fallback")
+  private val logger = NebflowLogger.forName("stand.config.fallback")
 
   /**
    * Refs of the section — **preferred only**（fallback 废除批：`fallbacks` 数组
@@ -45,7 +45,8 @@ object FallbackChain:
     chain.toList.flatMap(c => c.preferred.toList).map(_.trim).filter(_.nonEmpty)
 
   /** The configured global chain (empty = section absent / carries no ref). */
-  def configured(config: NebflowServiceConfig): List[String] = refs(config.llm.fallback)
+  def configured(config: NebflowServiceConfig): List[String] =
+    refs(ServiceLlmConfig.effectiveDefault(config.llm))
 
   /**
    * Readable warnings for a chain section — empty list = healthy.

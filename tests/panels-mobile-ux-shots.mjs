@@ -112,7 +112,7 @@ for (const scheme of ['dark', 'light']) {
   await sleep(400);
 
   // d3 后台合并面板（任务节 + 「智能体」分组节；幽灵面退场）
-  await d.locator('#bg-indicator').click();
+  await d.locator('#bgagent-indicator').click();
   await d.waitForSelector('#bg-dropdown:not(.hidden)', { timeout: 8000 });
   await sleep(500);
   await d.screenshot({ path: join(OUT, `desktop-bg-merged-${scheme}.png`) });
@@ -148,7 +148,7 @@ for (const scheme of ['dark', 'light']) {
   // m4 后台合并面板（左列 bg 键；紧凑化 + 「智能体」分组节）
   await m.locator('.mh-dd[data-dd="left"] .mh-dd-hd').click();
   await sleep(500);
-  await m.locator('#bg-indicator').click();
+  await m.locator('#bgagent-indicator').click();
   await m.waitForSelector('#bg-dropdown:not(.hidden)', { timeout: 8000 });
   await sleep(600);
   await m.screenshot({ path: join(OUT, `mobile-bg-merged-${scheme}.png`) });

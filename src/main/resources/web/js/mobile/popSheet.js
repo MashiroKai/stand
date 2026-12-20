@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // mobile/popSheet.js — 弹窗退场批（2026-10-31 作者令②「手机端不再有任何形式的
 // 弹窗界面：所有弹层改铺满屏幕+左上角返回按钮」）的共享注入器。
 //
@@ -17,7 +18,7 @@
 import { registerOverlayBack } from '../gesture/backSwipe.js';
 import { createIconsIn } from '../utils.js';
 import { key } from '../branding.js';
-import { buildPanelTitleCapsule } from './panelHeader.js';
+import { buildPanelTitleCapsule, setPanelTitleCapsuleText } from './panelHeader.js';
 
 /** 与 navController.js 同源的语言判定（localStorage → html lang → navigator）。 */
 function tt(zh, en) {
@@ -66,7 +67,7 @@ export function mobileSheetBack(overlay, onBack, opts = {}) {
     // body.mobile-layer）；g2-fab = 液体玻璃材质；mfs-back = 本批标记
     // （桌面隐藏 + z 序 + 按压态在 mobileLayer.css「弹窗退场批」块）。
     back.className = 'mfs-back mobile-back-btn g2-fab';
-    back.innerHTML = '<i data-lucide="chevron-left"></i>';
+    setHtmlTree(back, '<i data-lucide="chevron-left"></i>');
     overlay.appendChild(back);
     if (typeof lucide !== 'undefined') createIconsIn(back);
   }
@@ -95,7 +96,7 @@ export function mobileSheetBack(overlay, onBack, opts = {}) {
         cap = buildPanelTitleCapsule(rawTitle);
         overlay.appendChild(cap);
       } else {
-        cap.textContent = rawTitle;
+        setPanelTitleCapsuleText(cap, rawTitle);
       }
       overlay.dataset.mfsHasCapsule = '1';
     }

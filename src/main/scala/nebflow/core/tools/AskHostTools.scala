@@ -4,7 +4,7 @@ import cats.effect.{Deferred, IO}
 import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
-import nebflow.actor.{AgentCommand, RootAgentIdentity}
+import nebflow.actor.{AgentCommand, MainBotIdentity}
 import nebflow.shared.{NebflowLogger, PathUtil}
 
 import java.util.UUID
@@ -745,7 +745,7 @@ object AskHostTool extends Tool:
         resources.sessionStore
           .getSessionMeta(r.sessionId)
           .map(
-            _.filter(m => m.agentName.getOrElse(RootAgentIdentity.Name) == RootAgentIdentity.Name).map(_ => r.sessionId)
+            _.filter(m => m.agentName.getOrElse(MainBotIdentity.Name) == MainBotIdentity.Name).map(_ => r.sessionId)
           )
       )
       .map(_.flatten match
@@ -885,7 +885,7 @@ object AskHostClarifyTool extends Tool:
 
   def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     val id = input("correlationId").flatMap(_.asString).getOrElse("").trim
-    if !ctx.isRootAgent then IO.pure(Left(ToolError("AskHostClarify: root identity required")))
+    if !ctx.isMainBot then IO.pure(Left(ToolError("AskHostClarify: root identity required")))
     else if id.isEmpty then IO.pure(Left(ToolError("AskHostClarify: correlationId is required")))
     else
       AskHostLedger.requestState(id).flatMap {
@@ -1005,7 +1005,7 @@ object AskHostReplyTool extends Tool:
           )
         case None =>
           IO.blocking(nebflow.core.delegate.DelegateRegistry.find(worker)).flatMap {
-            case Some(record) if record.executor == nebflow.core.executor.ExecutorRegistry.DefaultId =>
+            case Some(record) if nebflow.core.executor.ExecutorRegistry.isBuiltinId(record.executor) =>
               resources.subAgentTaskStore.findByTaskId(worker).flatMap { task =>
                 if nebflow.core.delegate.SessionResumption.requiresManual(Some(record), task, None) then
                   persist(
@@ -1145,7 +1145,7 @@ object AskHostReplyTool extends Tool:
   def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     val id = input("correlationId").flatMap(_.asString).getOrElse("").trim
     val decision = input("decision").flatMap(_.asString).getOrElse("").trim
-    if !ctx.isRootAgent then IO.pure(Left(ToolError("AskHostReply: root identity required")))
+    if !ctx.isMainBot then IO.pure(Left(ToolError("AskHostReply: root identity required")))
     else if id.isEmpty || decision.isEmpty then
       IO.pure(Left(ToolError("AskHostReply: correlationId and decision are required")))
     else

@@ -204,11 +204,12 @@ status: active
 | `.explorer-folder-btn` | 按禁hover过减 | — |
 | `.fm-attach-btn` | 焦 | — |
 | `.fm-device-desc-btn` | 焦 | — |
-| `.fm-fab` | 按禁hover过减 | — |
 | `.fm-gs-open` | 按焦禁hover过减 | — |
 | `.fm-modal-close` | 按焦禁hover过减 | — |
 | `.fm-modal-title-btn` | 按禁hover过减 | — |
 | `.fm-msg-btn` | 焦 | — |
+| `.fm-req-accept` | 按禁hover过 | 联系人请求主行动胶囊（共享态层 ⑧） |
+| `.fm-req-decline` | 按焦禁hover过 | 联系人请求次级胶囊（共享态层 ⑧） |
 | `.folder-delete` | 按焦禁hover过减 | — |
 | `.icon-btn` | 禁 | — |
 | `.login-modal-btn` | 焦 | — |
@@ -220,7 +221,6 @@ status: active
 | `.panel-toggle-btn` | 按禁 | — |
 | `.pp-btn` | 按焦hover过减 | — |
 | `.proj-create-fab` | 按禁hover过减 | — |
-| `.proj-flowmap-fab` | 按禁hover过减 | — |
 | `.project-desc-edit-btn` | 按禁hover过减 | — |
 | `.project-link-btn` | 按禁hover过减 | — |
 | `.project-unmount-btn` | 按禁hover过减 | — |
@@ -238,6 +238,7 @@ status: active
 | `.tw-btn` | 按焦禁 | 本批收尾补位 |
 | `.ui-btn` | 按焦禁 | UI Kit 统一按钮基类（2026-12-08） |
 | `.ui-pill-btn` | 按焦禁 | UI Kit 胶囊组子按钮（2026-12-08） |
+| `.fm-unblock-btn` | 按焦禁hover过 | 拉黑解除次级胶囊（共享态层 ⑧） |
 | `.viewer-retry-btn` | 按焦禁hover过 | canvas-button-unify 收口（2026-11-18） |
 
 > **撤登记（与「新增一行」对称，同样两处同步）**：`.neblink-switch-btn` 行已随设置页
@@ -254,4 +255,6 @@ status: active
 
 | 选择器片段 | 禁项号 | 理由 |
 |---|---|---|
+| `.mobile-edge-swipe-pill` | F1,F5 | 手机边缘滑动返回手势的拖拽手柄（非按钮，无点击语义；`transform` 是滑入/跟手位移，`box-shadow` 是浮层手柄投影） |
+| `.profile-subpage-title-pill` | F1,F3 | 子页居中标题胶囊（非按钮，`pointer-events: none` 纯标题面；折射发丝线与 `--frost-shadow` 是玻璃标题材质） |
 | `.canvas-button` | F1 | 作者令 2026-11-16：仅 canvas 按钮统一 ask/note 阴影；仅允许 canvas 共享规则中的统一阴影令牌，其余按钮仍禁影。canvas-button-unify 收口（2026-11-18）：私有钩子 `.canvas-button.canvas-button`（split.css，已删）的投影回归由 glass.css「Canvas 单钮共享面」一条整列 `.canvas-button.族名` 复合规则供给（值仍 `var(--ds-shadow-float)`，`check-flat-buttons.mjs` exceptionCovers 对该形态逐字符校验）；此外任何按钮禁影不变。 |

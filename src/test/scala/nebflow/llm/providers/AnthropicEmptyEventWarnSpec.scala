@@ -27,7 +27,7 @@ import scala.jdk.CollectionConverters.*
  */
 class AnthropicEmptyEventWarnSpec extends CatsEffectSuite:
 
-  private val LogName = "nebflow.llm.anthropic"
+  private val LogName = "stand.llm.anthropic"
 
   /** Minimal in-memory StreamBackend serving a canned SSE body. */
   private class CannedSseBackend(body: fs2.Stream[IO, Byte]) extends StreamBackend[IO, Fs2Streams[IO]]:

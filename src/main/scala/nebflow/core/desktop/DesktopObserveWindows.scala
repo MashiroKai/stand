@@ -34,7 +34,7 @@ object DesktopObserveWindows:
 
   /** PowerShell 编码纪律的公共前缀：UTF-8 控制台输出 + 静默非致命错误（只读查询的空结果不算故障）。 */
   val ScriptPreamble: String =
-    "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $ErrorActionPreference='SilentlyContinue'; "
+    "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $ErrorActionPreference='SilentlyContinue'; $ProgressPreference='SilentlyContinue'; "
 
   /** 脚本 → base64(UTF-16LE)，经 powershell -EncodedCommand 执行（无引号转义面）。 */
   def encodedCommand(script: String): String =
@@ -53,17 +53,28 @@ object DesktopObserveWindows:
     "Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | " +
       "ForEach-Object { \"{0}`t{1}\" -f $_.ProcessName, $_.Id }"
 
-  /** UIA 根元素子树顶层窗口：`app\ttitle\tx\ty\tw\th`（DesktopPolicy.parseWindowLines 同形）。 */
+  /**
+   * UIA 根元素子树顶层窗口：`app\ttitle\tx\ty\tw\th`（DesktopPolicy.parseWindowLines 同形）。
+   * 2026-12-15 修复：个别窗口 BoundingRectangle 为 Infinity/NaN，[int] 强转会抛非终止错误
+   * 导致进程 exit 1；改为 double 读取 + 有限值守卫跳过，并逐窗口 try/catch 隔离。
+   */
   val ListWindowsScript: String =
     """Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes;
       |$root=[Windows.Automation.AutomationElement]::RootElement;
       |$cond=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Window);
       |$ws=$root.FindAll([Windows.Automation.TreeScope]::Children,$cond);
-      |foreach($w in $ws){ $c=$w.Current; $r=$c.BoundingRectangle;
-      |  $p=Get-Process -Id $c.ProcessId;
-      |  $app=if($p){ $p.ProcessName } else { '' };
-      |  $title=($c.Name -replace "[`t`r`n]",' ');
-      |  "{0}`t{1}`t{2}`t{3}`t{4}`t{5}" -f $app,$title,[int]$r.X,[int]$r.Y,[int]$r.Width,[int]$r.Height }""".stripMargin
+      |foreach($w in $ws){ try { $c=$w.Current; $r=$c.BoundingRectangle;
+      |  $x=[double]$r.X; $y=[double]$r.Y; $wd=[double]$r.Width; $ht=[double]$r.Height;
+      |  $finite = -not ([double]::IsNaN($x) -or [double]::IsInfinity($x) -or
+      |    [double]::IsNaN($y) -or [double]::IsInfinity($y) -or
+      |    [double]::IsNaN($wd) -or [double]::IsInfinity($wd) -or
+      |    [double]::IsNaN($ht) -or [double]::IsInfinity($ht));
+      |  if ($finite) {
+      |    $p=Get-Process -Id $c.ProcessId -ErrorAction SilentlyContinue;
+      |    $app=if($p){ $p.ProcessName } else { '' };
+      |    $title=($c.Name -replace "[`t`r`n]",' ');
+      |    "{0}`t{1}`t{2}`t{3}`t{4}`t{5}" -f $app,$title,[int]$x,[int]$y,[int]$wd,[int]$ht
+      |  } } catch { } }""".stripMargin
 
   /** 区域截图（x,y,w,h 为引擎侧已校验整数；落 captures 目录）。PS 变量经 $$ 转义（s 插值）。 */
   def screenshotScript(x: Int, y: Int, w: Int, h: Int, out: String): String =
@@ -180,6 +191,7 @@ object DesktopObserveWindows:
       |  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
       |  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
       |  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
+      |  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
       |  public static string GetTitle(IntPtr hWnd) {
       |    int len = GetWindowTextLengthW(hWnd);
       |    if (len <= 0) return "";
@@ -226,6 +238,31 @@ object DesktopObserveWindows:
        |};
        |$$rows -join "`n"""".stripMargin
 
+  /**
+   * bot / temp 现场可视批（2026-12-15 · D3）前台窗口身份：与 ListWindowsWithIdScript 同一
+   *  行格式（`app\ttitle\thwnd\tpid\tprocessStartTimeMs\tx\ty\tw\th`），只读；无前台窗口输出空串。
+   */
+  val ForegroundWindowScript: String =
+    s"""Add-Type -TypeDefinition @'
+       |$Win32WindowHelperCSharp
+       |'@;
+       |$$h = [StandCuWin32]::GetForegroundWindow();
+       |if ($$h -eq [IntPtr]::Zero) { exit 0 }
+       |$$title = [StandCuWin32]::GetTitle($$h);
+       |if ([string]::IsNullOrWhiteSpace($$title)) { exit 0 }
+       |$$wpid = [StandCuWin32]::GetPid($$h);
+       |if ($$wpid -eq 0) { exit 0 }
+       |$$r = New-Object StandCuWin32+RECT;
+       |if (-not [StandCuWin32]::GetWindowRect($$h, [ref]$$r)) { exit 0 }
+       |$$w = $$r.Right - $$r.Left; $$hgt = $$r.Bottom - $$r.Top;
+       |if ($$w -le 0 -or $$hgt -le 0) { exit 0 }
+       |try {
+       |  $$p = [System.Diagnostics.Process]::GetProcessById([int]$$wpid);
+       |  $$startMs = ([DateTimeOffset]$$p.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds();
+       |  $$cleanTitle = ($$title -replace "[`t`r`n]", ' ').Trim();
+       |  "{0}`t{1}`t{2}`t{3}`t{4}`t{5}`t{6}`t{7}`t{8}" -f $$p.ProcessName, $$cleanTitle, $$h.ToInt64(), $$wpid, $$startMs, $$r.Left, $$r.Top, $$w, $$hgt
+       |} catch {}""".stripMargin
+
   /** R2 窗口三元组存活探针脚本：输出 ALIVE 或 GONE。 */
   def probeWindowScript(hwnd: Long, pid: Long, processStartTimeMs: Long): String =
     s"""Add-Type -TypeDefinition @'
@@ -267,16 +304,28 @@ object DesktopObserveWindows:
       |    $g.ReleaseHdc($hdc);
       |    $g.Dispose();
       |  }
-      |  if (-not $ok) {
-      |    $bmp.Dispose();
-      |    return 'ERR:ISOLATED_CAPTURE_UNAVAILABLE'
-      |  }
-      |  $ms = New-Object System.IO.MemoryStream;
-      |  try {
-      |    $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1;
-      |    if ($jpegCodec) {
-      |      $ep = New-Object System.Drawing.Imaging.EncoderParameters(1);
-      |      $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]75);
+  |  if (-not $ok) {
+  |    $bmp.Dispose();
+  |    return 'ERR:ISOLATED_CAPTURE_UNAVAILABLE'
+  |  }
+  |  $maxW = 1280;
+  |  if ($w -gt $maxW) {
+  |    $nh = [int]([double]$hgt * $maxW / $w);
+  |    if ($nh -lt 1) { $nh = 1 }
+  |    $scaled = New-Object System.Drawing.Bitmap($maxW, $nh);
+  |    $gs = [System.Drawing.Graphics]::FromImage($scaled);
+  |    $gs.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBilinear;
+  |    $gs.DrawImage($bmp, 0, 0, $maxW, $nh);
+  |    $gs.Dispose();
+  |    $bmp.Dispose();
+  |    $bmp = $scaled; $w = $maxW; $hgt = $nh;
+  |  }
+  |  $ms = New-Object System.IO.MemoryStream;
+  |  try {
+  |    $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1;
+  |    if ($jpegCodec) {
+  |      $ep = New-Object System.Drawing.Imaging.EncoderParameters(1);
+  |      $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]60);
       |      $bmp.Save($ms, $jpegCodec, $ep);
       |      $ep.Dispose();
       |    } else {
@@ -341,6 +390,14 @@ object DesktopObserveWindows:
 
   def listWindowsWithId: IO[Either[String, List[DesktopPolicy.WindowIdentityRow]]] =
     execPs(ListWindowsWithIdScript).map(_.map(parseWindowsWithId))
+
+  /** 前台窗口行解析（与 [[parseWindowsWithId]] 同行格式 + 同一宿主剔除）；空/坏行 ⇒ None。 */
+  def parseForegroundWindow(text: String): Option[DesktopPolicy.WindowIdentityRow] =
+    parseWindowsWithId(text).headOption
+
+  /** 读当前前台窗口的实例身份（只读；无前台/宿主窗口/查询失败 ⇒ None）。 */
+  def foregroundWindowWithId: IO[Option[DesktopPolicy.WindowIdentityRow]] =
+    execPs(ForegroundWindowScript).map(_.toOption.flatMap(parseForegroundWindow))
 
   def probeWindowAlive(hwnd: Long, pid: Long, processStartTimeMs: Long): IO[Either[String, Boolean]] =
     execPs(probeWindowScript(hwnd, pid, processStartTimeMs)).map(_.map(_.trim == "ALIVE"))

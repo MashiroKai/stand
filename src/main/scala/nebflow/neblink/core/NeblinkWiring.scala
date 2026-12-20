@@ -33,7 +33,7 @@ object NeblinkWiring:
   nebflow.core.DeviceMailAckPort.set(DeviceMailAck.await)
   nebflow.core.FriendRosterPort.install(FriendRoster)
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.wiring")
+  private val logger = NebflowLogger.forName("stand.neblink.wiring")
 
   /**
    * Build the boot-singleton `FriendService`.
@@ -85,7 +85,17 @@ object NeblinkWiring:
      * 缺省空 ⇒ 既有调用点/测试零改动（`remarks` 的加性先例逐字同形）。
      */
     descriptions: ProfileDescriptions = ProfileDescriptions.empty,
-    remarkSync: FriendRemarkSyncState = FriendRemarkSyncState.empty
+    remarkSync: FriendRemarkSyncState = FriendRemarkSyncState.empty,
+    /**
+     * group-bot 批2（2026-12-14，design §6/§7）：共享 `SocialHistoryStore` ——
+     * 生产由 `GatewayMain` 传入与 `GroupBotTriggerEngine` **同一实例**（补拉落库
+     * 写者与触发判定/幂等台账读者同库同实例，SQLite 单写者口径不造第二份连接
+     * 语义）；缺省自建 ⇒ 既有调用点/测试零改动。判定缝 `onGroupMessagesPulled`
+     * 原样透传（`None` = 不判定，逐字现状）。
+     */
+    historyStore: SocialHistoryStore = new SocialHistoryStore(() => nebflow.shared.PathUtil.dataRoot),
+    onGroupMessagesPulled: Option[(String, List[MessageSummary]) => IO[Unit]] = None,
+    onGroupBotChanged: Option[(String, io.circe.Json) => IO[Unit]] = None
   ): FriendService =
     new FriendService(
       clientProvider,
@@ -96,7 +106,10 @@ object NeblinkWiring:
       remarkRef = Ref.unsafe[IO, Map[String, String]](remarks),
       ackSender = ackSender,
       descriptionsRef = Ref.unsafe[IO, ProfileDescriptions](descriptions),
-      remarkSyncRef = Ref.unsafe[IO, FriendRemarkSyncState](remarkSync)
+      historyStore = historyStore,
+      remarkSyncRef = Ref.unsafe[IO, FriendRemarkSyncState](remarkSync),
+      onGroupMessagesPulled = onGroupMessagesPulled,
+      onGroupBotChanged = onGroupBotChanged
     )
 
   /**

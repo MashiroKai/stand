@@ -43,7 +43,7 @@ import scala.concurrent.duration.*
  */
 object RemoteUpdateAction:
 
-  private val logger = NebflowLogger.forName("nebflow.hotupdate")
+  private val logger = NebflowLogger.forName("stand.hotupdate")
 
   /** 交接环境变量名（install.sh download_jar 消费，两侧同字面，禁漂移）。 */
   val StagedJarEnv = "NEBFLOW_STAGED_JAR"
@@ -51,6 +51,34 @@ object RemoteUpdateAction:
 
   /** 已校验交接件。 */
   final case class StagedJar(path: os.Path, sha256: String, sizeBytes: Long)
+
+  /**
+   * 取件失败类别（B1）：把「取不到 / 包不合格 / 不该装」分成可判别的机器 token，
+   * 供 [[UpdateCoordinator]] 映射成相位原因（界面上三种不同的话），而不是靠字符串猜。
+   *
+   * 🔴 这是**取件腿的唯一失败词汇表**——新增失败类别必须进本枚举。
+   */
+  enum StageFailureKind(val wire: String):
+    /** manifest 读不到（网络/超时/schema 不识别）。 */
+    case ManifestUnavailable extends StageFailureKind("manifest-unavailable")
+
+    /** manifest 可达但缺 `artifacts.jar` 的 url/sha256/sizeBytes。 */
+    case ManifestIncomplete extends StageFailureKind("manifest-incomplete")
+
+    /** 在役版本低于清单的 `minCompatibleEngine`。 */
+    case MinEngineTooLow extends StageFailureKind("min-engine-too-low")
+
+    /** 取件失败（DNS/连接/超时/HTTP 码/IO）。 */
+    case DownloadFailed extends StageFailureKind("download-failed")
+
+    /** 落盘后体积与清单不符。 */
+    case SizeMismatch extends StageFailureKind("size-mismatch")
+
+    /** 落盘后 sha256 与清单不符。 */
+    case Sha256Mismatch extends StageFailureKind("sha256-mismatch")
+
+  /** 取件失败（类别 + 人类可读明细）。 */
+  final case class StageFailure(kind: StageFailureKind, detail: String)
 
   private[hotupdate] def isWindowsOs(osName: String = sys.props.getOrElse("os.name", "")): Boolean =
     osName.toLowerCase.contains("win")
@@ -135,50 +163,144 @@ object RemoteUpdateAction:
       }
 
   /**
-   * 取件校验（读序与语义见文件头）。manifest 不可读 ⇒ `Right(None)`（legacy 路径）；
-   * 校验字段不齐 ⇒ `Right(None)` + WARN（发布侧 schema 违约的防御性降级，M1 校验器
-   * 本应拦住）；校验失败 ⇒ `Left`（拒装）。
+   * 取件 + 校验的**唯一核心**（B1 抽取；两条腿共用，禁第二套下载/校验）：
+   *   · 安装腿 [[verifiedStagedJar]]：`dest = None` ⇒ 落系统临时目录，装完即删（既有语义逐字不变）；
+   *   · 准备腿 [[stageArtifactTo]]：`dest = Some(p)` ⇒ 落安装目录待装区，确认前一直在。
+   *
+   * 失败语义：`Left(StageFailure(类别, 明细))`，且**任何失败都不留包**（临时件 / `.part` /
+   * 目标件一律删）——「失败不留包、在役包零接触」由本函数的 finally 保证。
    */
-  private[nebflow] def verifiedStagedJar(
+  private def stageCore(
     beta: Boolean,
-    onProgress: UpdateProgressDetail => IO[Unit] = _ => IO.unit
-  ): IO[Either[String, Option[StagedJar]]] =
+    dest: Option[os.Path],
+    onProgress: UpdateProgressDetail => IO[Unit]
+  ): IO[Either[StageFailure, Option[StagedJar]]] =
     VersionCheck.fetchManifest(beta).flatMap {
-      case None => IO.pure(Right(None)) // txt 回落时代：无校验面，legacy 照旧
+      case None =>
+        IO.pure(
+          Left(
+            StageFailure(
+              StageFailureKind.ManifestUnavailable,
+              s"release manifest for ${
+                  if beta then "beta" else "stable"
+                } channel is unavailable (network / timeout / schema)"
+            )
+          )
+        )
       case Some(m) =>
         val current = nebflow.Version.string
-        // minCompatibleEngine 防呆（DESIGN §5）：低于 ⇒ 不自动装，可见解释
         m.minCompatibleEngine match
           case Some(minimum) if VersionCheck.compareVersions(current, minimum.stripPrefix("v")) < 0 =>
             IO.pure(
               Left(
-                s"current version $current is below minCompatibleEngine ${minimum.stripPrefix("v")} — " +
-                  "automatic update refused; a manual cross-version update is required first"
+                StageFailure(
+                  StageFailureKind.MinEngineTooLow,
+                  s"current version $current is below minCompatibleEngine ${minimum.stripPrefix("v")} — " +
+                    "automatic update refused; a manual cross-version update is required first"
+                )
               )
             )
           case _ =>
             (m.jarUrl, m.jarSha256, m.jarSizeBytes) match
               case (Some(url), Some(sha), Some(size)) =>
-                pullAndVerify(url, sha, size, onProgress).map(_.map(Some(_)))
+                pullAndVerify(url, sha, size, dest, onProgress).map(_.map(Some(_)))
               case _ =>
-                logger.warn(
-                  s"[hotupdate] manifest ${m.version} reachable but artifacts.jar integrity fields " +
-                    "missing — falling back to the legacy install path (no staged-jar verification)"
+                IO.pure(
+                  Left(
+                    StageFailure(
+                      StageFailureKind.ManifestIncomplete,
+                      s"manifest ${m.version} is reachable but artifacts.jar integrity fields (url/sha256/sizeBytes) are missing"
+                    )
+                  )
                 )
-                IO.pure(Right(None))
         end match
     }
 
-  /** 拉 jar 到临时文件（流式读块实时计算字节/百分比/速率并节流上报）+ sizeBytes/sha256 逐项校验；任一不过 ⇒ Left（临时件即删）。 */
+  /**
+   * 取件校验（安装腿的读序与语义见文件头，**逐字保留**）：manifest 不可读 / 校验字段不齐
+   * ⇒ `Right(None)`（legacy 路径，界面/安装脚本自行取件）；校验失败 ⇒ `Left(明细)`（拒装）。
+   *
+   * B1 起本方法只是 [[stageCore]] 到「临时文件 + 旧失败口径」的适配器，判据一条没变。
+   */
+  private[nebflow] def verifiedStagedJar(
+    beta: Boolean,
+    onProgress: UpdateProgressDetail => IO[Unit] = _ => IO.unit
+  ): IO[Either[String, Option[StagedJar]]] =
+    stageCore(beta, None, onProgress).map {
+      case Right(v) => Right(v)
+      case Left(f @ StageFailure(StageFailureKind.ManifestUnavailable | StageFailureKind.ManifestIncomplete, detail)) =>
+        logger.warn(s"[hotupdate] ${f.kind.wire}: $detail — falling back to the legacy install path")
+        Right(None)
+      case Left(f) => Left(f.detail)
+    }
+
+  /**
+   * **准备腿的取件入口（B1）**：把清单指定的 jar 下载到 `dest` 并按 sha256 + sizeBytes 校验，
+   * 通过后返回已就位的 [[StagedJar]]（`.part` 已原子改名到 `dest`）；任一失败 ⇒ 删干净后
+   * 返回类型化失败。调用方 = [[UpdateCoordinator]]（唯一调用点）。
+   */
+  def stageArtifactTo(
+    beta: Boolean,
+    dest: os.Path,
+    onProgress: UpdateProgressDetail => IO[Unit] = _ => IO.unit
+  ): IO[Either[StageFailure, StagedJar]] =
+    stageCore(beta, Some(dest), onProgress).map {
+      case Right(Some(staged)) => Right(staged)
+      case Right(None) =>
+        Left(StageFailure(StageFailureKind.ManifestIncomplete, "manifest reported no verifiable artifact"))
+      case Left(f) => Left(f)
+    }
+
+  /**
+   * 装**已就位且已校验**的包（B1 确认腿的唯一安装入口）。
+   *
+   * 与 [[runInstallScriptWithProgress]] 的差别只有两点，且都是刻意的：
+   *   1. 不再下载、不再取清单——校验在准备相位已做完（sha256 + sizeBytes），这里只把
+   *      已就位件经既有交接变量交给安装脚本（脚本侧**再验一次哈希**才采用，双向不信任）；
+   *   2. **不删包**——待装区的件留着，供安装失败重试 / 用户选「稍后」后稍后再装。
+   *
+   * 安装动作本体仍是 [[runScript]] 单一处（禁第二套安装实现）。
+   */
+  def installStaged(
+    beta: Boolean,
+    staged: StagedJar,
+    onProgress: UpdateProgressDetail => IO[Unit] = _ => IO.unit
+  ): IO[Either[String, String]] =
+    if nebflow.core.InstallLayout.isMsiInstall then
+      IO.pure(
+        Left(
+          "This copy was installed with the Windows installer (msi); the in-app update " +
+            "script would replace it with a plain-jar layout, so it was skipped. " +
+            "Please download the latest msi from the download page and install it over this copy."
+        )
+      )
+    else
+      onProgress(
+        UpdateProgressDetail(
+          step = UpdateStep.Staging,
+          stepIndex = UpdateStep.Staging.defaultIndex,
+          detail =
+            s"installing the verified package at ${staged.path} (channel=${if beta then "beta" else "stable"}, sha256 ${staged.sha256.take(16)}…)"
+        )
+      ) *> runScript(beta, Some(staged))
+
+  /** 拉 jar（流式读块实时计算字节/百分比/速率并节流上报）+ sizeBytes/sha256 逐项校验；任一不过 ⇒ Left（残件即删）。 */
   private def pullAndVerify(
     url: String,
     expectedSha: String,
     expectedSize: Long,
+    dest: Option[os.Path],
     onProgress: UpdateProgressDetail => IO[Unit]
-  ): IO[Either[String, StagedJar]] =
+  ): IO[Either[StageFailure, StagedJar]] =
     cats.effect.std.Dispatcher.sequential[IO].use { dispatcher =>
       IO.blocking {
-        val target = os.temp(prefix = "stand-staged-jar-", suffix = ".jar")
+        // dest = None ⇒ 系统临时件（安装腿，装完即删）；
+        // dest = Some(p) ⇒ 先写 `p.part`，全套校验通过后才原子改名到 p（准备腿）。
+        val target: os.Path = dest match
+          case None => os.temp(prefix = "stand-staged-jar-", suffix = ".jar")
+          case Some(p) =>
+            os.makeDir.all(p / os.up)
+            os.Path(p.toString + ".part")
         val emit: UpdateProgressDetail => Unit = detail =>
           try dispatcher.unsafeRunAndForget(onProgress(detail))
           catch case _: Throwable => ()
@@ -271,18 +393,45 @@ object RemoteUpdateAction:
           val actualSize = os.size(target)
           if actualSize != expectedSize then
             os.remove(target)
-            Left(s"size mismatch for $url: got $actualSize bytes, manifest declares $expectedSize")
+            Left(
+              StageFailure(
+                StageFailureKind.SizeMismatch,
+                s"size mismatch for $url: got $actualSize bytes, manifest declares $expectedSize"
+              )
+            )
           else
             val actualSha = sha256Of(target)
             if actualSha != expectedSha then
               os.remove(target)
-              Left(s"sha256 mismatch for $url: got $actualSha, manifest declares $expectedSha")
-            else Right(StagedJar(target, actualSha, actualSize))
+              Left(
+                StageFailure(
+                  StageFailureKind.Sha256Mismatch,
+                  s"sha256 mismatch for $url: got $actualSha, manifest declares $expectedSha"
+                )
+              )
+            else
+              // 准备腿：校验通过后才把 `.part` 换成正式名（确认前一直在，失败时不留包）
+              val finalPath = dest match
+                case None => target
+                case Some(p) =>
+                  java.nio.file.Files.move(
+                    target.toNIO,
+                    p.toNIO,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE
+                  )
+                  p
+              Right(StagedJar(finalPath, actualSha, actualSize))
         catch
           case t: Throwable =>
             try os.remove(target)
             catch case _: Throwable => ()
-            Left(s"artifact fetch failed for $url: ${Option(t.getMessage).getOrElse(t.toString)}")
+            Left(
+              StageFailure(
+                StageFailureKind.DownloadFailed,
+                s"artifact fetch failed for $url: ${Option(t.getMessage).getOrElse(t.toString)}"
+              )
+            )
         end try
       }
     }

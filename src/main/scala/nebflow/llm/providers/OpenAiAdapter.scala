@@ -67,6 +67,11 @@ class OpenAiAdapter(
   providerHeaders: Option[Map[String, String]] = None,
   effortAllowlist: Option[Map[String, Map[String, List[ThinkingEffort]]]] = None,
   /**
+   * provider 级思考能力覆盖（thinking-mode-gap 阶段 2 批；键 = 模型 id，
+   * `ProviderConfig.thinkingCaps` 透传）。缺省 None = 只用内置实测表。
+   */
+  thinkingCaps: Option[Map[String, EndpointThinkingCap]] = None,
+  /**
    * 隐式缓存路由粘性键（cache-attribution 修复批，2026-11-28）：`true` ⇒ 每个带
    * `sessionId` 的请求在 body 顶层附 `prompt_cache_key`（值 = sessionId）。
    *
@@ -86,7 +91,7 @@ class OpenAiAdapter(
   compressRequest: Option[Boolean] = None
 ) extends ProviderAdapter[IO]:
   private val base = baseUrl.replaceAll("/+$", "")
-  private val logger = NebflowLogger.forName("nebflow.llm.openai")
+  private val logger = NebflowLogger.forName("stand.llm.openai")
 
   // ── 请求体 gzip（irical-stability 批 2026-12-01）─────────────────────────
   // 状态：端点一旦拒绝（415 / 400 明说 encoding 不支持）⇒ 本实例永久回退无压缩
@@ -164,27 +169,65 @@ class OpenAiAdapter(
     if base.endsWith("/chat/completions") then base else s"$base/chat/completions"
 
   /**
-   * Build thinking-related request body based on the model.
-   *  - GLM models: send `thinking: { type: "enabled" }` (GLM's native format)
-   *  - OpenAI o-series: send `reasoning_effort` (OpenAI's format)
-   *  - Others: send nothing (API will ignore unknown params)
-   *
-   * Compatible protocol and model names are not evidence of endpoint effort support;
-   * unknown endpoints omit reasoning_effort rather than converting a numeric budget.
+   * Thinking-related request body（thinking-mode-gap 阶段 2 批，2026-12-14 重写）。
+   * 线上形态以内置端点能力表（[[ThinkingCaps]]，136 次端点实测）为准，不再按模型名
+   * 单独猜测档位支持：
+   *   - 语义载体缺席（辅助面：probe / judge / allocator）⇒ 什么都不发（零变化）。
+   *   - 显式 off（载体 Null 或 layer 关）：**可关**端点发真关态（如
+   *     `reasoning_effort:"none"`，实测思考归零）；**不可关**端点不发任何关态键
+   *     （口径 A 2026-12-14：disabled/none 对它们是谎言或 400）。
+   *   - 开 + 档位：glm 族 `thinking:{type:enabled}` 与 `reasoning_effort` **并发**
+   *     （UTSC 实测同发被接受且档位有效）；其余模型只发档位。端点 400 的档位按
+   *     能力表自动映射并发 WARN（非静默）。无表条目 ⇒ 回落旧 `effortAllowlist`
+   *     白名单（配置里空 = 不发，既有部署逐字节不变）。
    */
   private def thinkingBody(model: String, thinking: Option[io.circe.Json], resolved: Option[ResolvedThinking]): Json =
     thinking match
-      case Some(t) if t.hcursor.get[String]("type").toOption.contains("enabled") =>
-        val m = model.toLowerCase
-        if m.contains("glm") then
-          // GLM uses its own `thinking` parameter, not OpenAI's `reasoning_effort`
-          Json.obj("thinking" -> Json.obj("type" -> "enabled".asJson))
-        else
-          resolved
-            .filter(_.enabled)
-            .flatMap(_.effort)
-            .filter(e => effortAllowlist.flatMap(_.get(endpoint)).flatMap(_.get(model)).exists(_.contains(e)))
-            .fold(Json.obj())(e => Json.obj("reasoning_effort" -> e.wireName.asJson))
+      case None => Json.obj()
+      case Some(t) =>
+        val cap = ThinkingCaps.find(endpoint, model, thinkingCaps)
+        val layerOff = resolved.exists(!_.enabled)
+        val on = t.hcursor.get[String]("type").toOption.contains("enabled") && !layerOff
+        if on then onBody(model, resolved, cap) else offBody(model, cap)
+
+  /** 开态基座：glm 族仍发自家 `thinking` 开关键（与档位旋钮并发；kimi 搜索互斥腿不经过此处）。 */
+  private def onBase(model: String): Json =
+    if model.toLowerCase.contains("glm") then Json.obj("thinking" -> Json.obj("type" -> "enabled".asJson))
+    else Json.obj()
+
+  /** 开 + 档位的 wire 片段（能力表驱动；无表条目回落旧白名单）。 */
+  private def onBody(model: String, resolved: Option[ResolvedThinking], cap: Option[EndpointThinkingCap]): Json =
+    resolved.flatMap(_.effort) match
+      case None => onBase(model)
+      case Some(requested) =>
+        val send: Option[(TierSend, String)] = cap match
+          case Some(c) if !c.unverified =>
+            c.tierSend(requested).map(t => (t, c.knob.getOrElse("reasoning_effort")))
+          case _ =>
+            // 无实测条目：回落旧 effortAllowlist（显式配置通道；空 = 不发，零行为变化）。
+            effortAllowlist
+              .flatMap(_.get(endpoint))
+              .flatMap(_.get(model))
+              .filter(_.contains(requested))
+              .map(_ => (TierSend(requested), "reasoning_effort"))
+        send match
+          case None => onBase(model)
+          case Some((t, knob)) =>
+            if t.mapped then
+              logger.warnSync(
+                s"thinking effort mapped: model=$model requested=${requested.wireName} " +
+                  s"sent=${t.wire.wireName} endpoint=$endpoint (endpoint 400s the requested tier)"
+              )
+            onBase(model).deepMerge(Json.obj(knob -> t.wire.wireName.asJson))
+
+  /**
+   * 显式 off 的 wire（口径 A，2026-12-14 拍板）：可关端点发真关态键；不可关 / 未
+   * 验证 / 无表条目一律不发关态键（不发 `thinking:{type:disabled}` 这类被端点
+   * 无视或 400 的假关态）。
+   */
+  private def offBody(model: String, cap: Option[EndpointThinkingCap]): Json =
+    cap match
+      case Some(c) if !c.unverified && c.canOff => c.offWire.getOrElse(Json.obj())
       case _ => Json.obj()
 
   /**
@@ -220,7 +263,17 @@ class OpenAiAdapter(
    * 不变；语义与 Anthropic 面一致，CachePrefixAssemblySpec 判据⑤钉两面）。
    */
   private[providers] def requestMessages(params: SendMessageParams, passback: Boolean): List[Json] =
-    val history = buildSystemMessage(params).toList ++ toOpenAiMessages(params.messages, passback)
+    // #5110：wire 前最后一道 tool 配对修复——历史里任何位置出现孤立 tool_result
+    // （无先导 tool_use）或悬空 tool_use（无后续结果）都会被丢弃；全部工具块成对
+    // 时返回值与入参逐字相同（零漂移）。不合法就绝不把 `role:"tool"` 的孤立
+    // tool_call_id 送上线路（现场 400：`messages.[10].tool_call_id ... invalid`）。
+    val repaired = nebflow.core.compact.CompactUtils.repairToolPairs(params.messages)
+    if repaired != params.messages then
+      logger.warnSync(
+        s"openai wire: dropped unpaired tool blocks before send (provider=$providerId " +
+          s"messages=${params.messages.size}→${repaired.size})"
+      )
+    val history = buildSystemMessage(params).toList ++ toOpenAiMessages(repaired, passback)
     val roTail = params.requestOnlyContext.map(_.textContent).filter(_.nonEmpty).map { text =>
       Json.obj("role" -> "user".asJson, "content" -> text.asJson)
     }
@@ -249,7 +302,20 @@ class OpenAiAdapter(
           List(Json.obj("role" -> Json.fromString(role), "content" -> Json.fromString(text)))
         case Right(blocks) =>
           val textParts = blocks.collect { case ContentBlock.Text(t) => t }
-          val imageParts = blocks.collect { case ContentBlock.Image(data, mediaType) => (data, mediaType) }
+          // Wire-side image self-heal (author ruling 2026-12-16 00:40): every
+          // image block is validated before serialisation; undecodable /
+          // truncated / mime-mismatched historical images degrade to a text
+          // placeholder + warn observation (session file stays untouched).
+          val imageParts = blocks.collect { case ContentBlock.Image(data, mediaType) => (data, mediaType) }.map {
+            case (data, mediaType) =>
+              nebflow.core.tools.ImageInject.validateWireImage(data, mediaType) match
+                case Right(mime) => (Some((data, mime)), None)
+                case Left(reason) =>
+                  logger.warnSync(
+                    s"openai wire: image degraded to text placeholder (provider=$providerId): $reason"
+                  )
+                  (None, Some(nebflow.core.tools.ImageInject.omittedImageText(reason)))
+          }
           val toolUseParts = blocks.collect { case ContentBlock.ToolUse(id, name, input, _) => (id, name, input) }
           val toolResultParts = blocks.collect { case ContentBlock.ToolResult(toolUseId, content, _) =>
             (toolUseId, content)
@@ -299,11 +365,15 @@ class OpenAiAdapter(
           else
             val contentParts = scala.collection.mutable.ListBuffer.empty[Json]
             textParts.foreach(t => contentParts += Json.obj("type" -> "text".asJson, "text" -> t.asJson))
-            imageParts.foreach { case (data, mediaType) =>
-              contentParts += Json.obj(
-                "type" -> "image_url".asJson,
-                "image_url" -> Json.obj("url" -> s"data:$mediaType;base64,$data".asJson)
-              )
+            imageParts.foreach {
+              case (Some((data, mediaType)), _) =>
+                contentParts += Json.obj(
+                  "type" -> "image_url".asJson,
+                  "image_url" -> Json.obj("url" -> s"data:$mediaType;base64,$data".asJson)
+                )
+              case (None, Some(placeholder)) =>
+                contentParts += Json.obj("type" -> "text".asJson, "text" -> placeholder.asJson)
+              case _ => ()
             }
             val base =
               if contentParts.nonEmpty then
@@ -319,9 +389,6 @@ class OpenAiAdapter(
     }
 
   end toOpenAiMessages
-
-  private def toOpenAiTools(tools: List[ToolDefinition]): Json =
-    Json.fromValues(OpenAiAdapter.serializeToolsForWire(tools))
 
   // ── WebSearch P0: provider-native search injection ─────────────────
   // Injection shapes per provider (SearchProviderResolver.capabilityFor):
@@ -475,9 +542,12 @@ class OpenAiAdapter(
       }
 
   /**
-   * True if the response carries reasoning output (reasoning_content / thinking)
-   * even when `content` is empty. Thinking models (GLM-5.2, DeepSeek reasoning)
-   * can spend the whole token budget on reasoning — such a response is NOT empty.
+   * True if the response carries reasoning output (reasoning_content / thinking /
+   * reasoning) even when `content` is empty. Thinking models (GLM-5.2, DeepSeek
+   * reasoning) can spend the whole token budget on reasoning — such a response is
+   * NOT empty. thinking-mode-gap 阶段 2 批：DeepSeek V4.1 非流式回包的思考字段名是
+   * `reasoning`（不是 reasoning_content，2026-12-13 端点实测）——补认，否则该族
+   * 「纯思考轮」被判空响应误触发 fallback。
    */
   private[providers] def hasReasoningContent(response: Json): Boolean =
     val message = response.hcursor.downField("choices").downN(0).downField("message")
@@ -485,6 +555,7 @@ class OpenAiAdapter(
       .downField("reasoning_content")
       .as[String]
       .toOption
+      .orElse(message.downField("reasoning").as[String].toOption)
       .orElse(message.downField("thinking").as[String].toOption)
       .exists(_.trim.nonEmpty)
 
@@ -675,7 +746,7 @@ class OpenAiAdapter(
             Option(e.body).map(_.toString).getOrElse("")
           ) =>
         nebflow.shared.NebflowLogger
-          .forName("nebflow.llm.openai")
+          .forName("stand.llm.openai")
           .warn(
             s"thinking-passback rejection — degraded retry with reasoning_content replay: " +
               WireShape.routeLine(providerId, params.model)
@@ -799,7 +870,7 @@ class OpenAiAdapter(
         Stream
           .eval(
             nebflow.shared.NebflowLogger
-              .forName("nebflow.llm.openai")
+              .forName("stand.llm.openai")
               .warn(
                 s"thinking-passback rejection — degraded retry with reasoning_content replay: " +
                   WireShape.routeLine(providerId, params.model)
@@ -825,6 +896,8 @@ class OpenAiAdapter(
           val data = line.drop(5).trim
           if data == "[DONE]" then IO.pure(Nil)
           else processOpenAiData(data, toolCallState, params)
+        // SSE comment line (e.g. `: keep-alive`): liveness-only heartbeat, no content.
+        else if line.startsWith(":") then IO.pure(List(StreamChunk.Heartbeat))
         else IO.pure(Nil)
       }
       .flatMap(cs => if cs.nonEmpty then Stream.emits(cs) else Stream.empty)
@@ -846,7 +919,7 @@ class OpenAiAdapter(
         // Observability (issue #18 follow-up): dropped SSE data used to be
         // invisible; log so malformed provider frames are diagnosable.
         NebflowLogger
-          .forName("nebflow.llm.openai")
+          .forName("stand.llm.openai")
           .warn(s"dropped unparseable SSE data (${err.message}): ${data.take(120)}")
           .as(Nil)
       case Right(json) =>
@@ -867,9 +940,16 @@ class OpenAiAdapter(
         else
           val delta = json.hcursor.downField("choices").downN(0).downField("delta").as[Json].toOption
           val finishReason = json.hcursor.downField("choices").downN(0).downField("finish_reason").as[String].toOption
+          // Usage-only frames do not always carry `choices: []`: gateways such as
+          // UTSC/LiteLLM send `choices:[{"index":0,"delta":{}}]` together with the
+          // trailing `usage` (after the separate finish_reason frame). Emit a
+          // standalone Done for any usage carried by a frame that has no
+          // finish_reason/content — the content branches below used to drop it.
+          val standaloneUsage: List[StreamChunk] =
+            usageOpt.map(u => StreamChunk.Done(None, Some(u), Some(makeMeta), None)).toList
 
           delta match
-            case None => IO.pure(Nil)
+            case None => IO.pure(standaloneUsage)
             case Some(d) =>
               // 正文归一化（protocol-compat 批）：`content` 规范上是字符串，但
               // 兼容端点会发数组（[{type:text,text:..}]）或 null。旧实现只认
@@ -1031,7 +1111,7 @@ class OpenAiAdapter(
                         }
                       else if finishReason.isDefined then
                         IO.pure(allTextDeltas ++ acc :+ StreamChunk.Done(finishReason, usageOpt, Some(makeMeta), None))
-                      else IO.pure(allTextDeltas ++ acc)
+                      else IO.pure(allTextDeltas ++ acc ++ standaloneUsage)
                     }
                 case None =>
                   // finish_reason may arrive in a chunk with empty delta (no tool_calls field).
@@ -1050,7 +1130,7 @@ class OpenAiAdapter(
                     }
                   else if finishReason.isDefined then
                     IO.pure(allTextDeltas :+ StreamChunk.Done(finishReason, usageOpt, Some(makeMeta), None))
-                  else IO.pure(allTextDeltas)
+                  else IO.pure(allTextDeltas ++ standaloneUsage)
               end match
           end match
         end if
@@ -1165,7 +1245,7 @@ object OpenAiAdapter:
   private val MinPerToolWireBytes: Int = 400
 
   private val TruncationSuffix: String = "\n… [truncated for wire limit]"
-  private val capLogger = NebflowLogger.forName("nebflow.llm.openai")
+  private val capLogger = NebflowLogger.forName("stand.llm.openai")
   private val warnedToolCaps = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
 
   private def utf8ByteLength(json: Json): Int =

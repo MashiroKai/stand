@@ -12,7 +12,7 @@ import java.nio.file.{Files, Paths}
 
 import scala.concurrent.duration.*
 
-private val fileDiffLogger = NebflowLogger.forName("nebflow.filediff")
+private val fileDiffLogger = NebflowLogger.forName("stand.filediff")
 
 /**
  * Per-node file-change report: the durable artifact behind the frontend diff
@@ -27,7 +27,7 @@ private val fileDiffLogger = NebflowLogger.forName("nebflow.filediff")
  *     git face cannot express (non-git directories) or does not list (changes
  *     already committed during the session).
  *
- * Safety envelope (mirrors CompletionGate's discipline):
+ * Safety envelope (mirrors the former completion gate's discipline):
  *  - git is always invoked `--no-optional-locks -C <root>` and READ-ONLY
  *    (status / diff only — never add/commit/checkout/stash);
  *  - every git failure is fail-open: that source degrades, the completion
@@ -40,6 +40,26 @@ private val fileDiffLogger = NebflowLogger.forName("nebflow.filediff")
  * `GET /api/projects/<name>/flow-map/nodes/<nodeId>/file-changes`.
  */
 object FileChangeReport:
+
+  /**
+   * git 只读执行器：(cwd, git 子命令参数) → stdout（exit 0）或错误摘要（非 0）。
+   * 可注入（spec stub）；默认实现 ProcessBuilder + IO.blocking，命令恒带
+   * `--no-optional-locks -C <cwd>` 前缀（只读不建 index.lock）。
+   * （原 CompletionGate.GitRunner 随节点引擎退役迁入本件，行为逐字保留。）
+   */
+  type GitRunner = (String, List[String]) => IO[Either[String, String]]
+
+  val defaultRunner: GitRunner = (cwd, args) =>
+    IO.blocking {
+      val pb = new java.lang.ProcessBuilder(("git" :: "--no-optional-locks" :: "-C" :: cwd :: args)*)
+      pb.redirectErrorStream(true)
+      pb.redirectInput(java.lang.ProcessBuilder.Redirect.INHERIT)
+      val p = pb.start()
+      val out = new String(p.getInputStream.readAllBytes(), StandardCharsets.UTF_8)
+      val code = p.waitFor()
+      if code == 0 then Right(out.trim)
+      else Left(s"git ${args.mkString(" ")} exit=$code: ${out.trim.take(300)}")
+    }
 
   /**
    * Files above this size are not read into a diff — counts-only entry.
@@ -92,7 +112,7 @@ object FileChangeReport:
     worktree: Option[String],
     nodeId: String,
     ledger: FileChangeLedger,
-    runner: CompletionGate.GitRunner = CompletionGate.defaultRunner,
+    runner: GitRunner = defaultRunner,
     persistWorkspace: Option[String] = None
   ): IO[Option[String]] =
     val persistWs = persistWorkspace.getOrElse(workspace)
@@ -113,7 +133,7 @@ object FileChangeReport:
   end buildAndPersist
 
   def reportFilePath(workspace: String, nodeId: String): String =
-    (os.Path(workspace, PathUtil.dataRoot) / ".nebflow" / FileChangesDirName / s"$nodeId.json").toString
+    (os.Path(workspace, PathUtil.dataRoot) / ".stand" / FileChangesDirName / s"$nodeId.json").toString
 
   // ── Delegate-completion chat face (file-diff → delegate result row) ───────
 
@@ -142,7 +162,7 @@ object FileChangeReport:
     worktree: Option[String],
     delegateId: String,
     ledger: FileChangeLedger,
-    runner: CompletionGate.GitRunner = CompletionGate.defaultRunner
+    runner: GitRunner = defaultRunner
   ): IO[Option[Json]] =
     val leg = for
       // Drain (not peek) the delegate session's slice: the session id bucket
@@ -172,7 +192,7 @@ object FileChangeReport:
     worktree: Option[String],
     nodeId: String,
     events: List[FileChangeEvent],
-    runner: CompletionGate.GitRunner = CompletionGate.defaultRunner
+    runner: GitRunner = defaultRunner
   ): IO[Report] =
     val root = PathUtil.resolveNodeProjectRoot(workspace, worktree)
     for
@@ -199,7 +219,7 @@ object FileChangeReport:
    * from the node root (the nested-workspace escape case — see [[build]]).
    * Fail-open: any runner failure degrades to None (ledger-only report).
    */
-  private def gitToplevel(root: String, runner: CompletionGate.GitRunner): IO[Option[String]] =
+  private def gitToplevel(root: String, runner: GitRunner): IO[Option[String]] =
     runner(root, List("rev-parse", "--show-toplevel")).map {
       case Right(top) =>
         val topPath = Paths.get(top.trim).toAbsolutePath.normalize
@@ -214,7 +234,7 @@ object FileChangeReport:
     catch case _: Exception => false
 
   /** `git status --porcelain` lines (empty on any failure — fail-open). */
-  private def gitStatus(root: String, runner: CompletionGate.GitRunner): IO[List[String]] =
+  private def gitStatus(root: String, runner: GitRunner): IO[List[String]] =
     runner(root, List("status", "--porcelain")).map {
       case Right(out) => out.linesIterator.map(_.stripTrailing).filter(_.nonEmpty).toList
       case Left(_) => Nil
@@ -223,7 +243,7 @@ object FileChangeReport:
   private def gitEntriesFor(
     root: String,
     lines: List[String],
-    runner: CompletionGate.GitRunner
+    runner: GitRunner
   ): IO[List[Entry]] =
     dedupePaths(lines.flatMap(parsePorcelain)).traverse { case (path, changeType) =>
       buildGitEntry(root, path, changeType, runner)
@@ -246,7 +266,7 @@ object FileChangeReport:
 
   /** Parse one porcelain line; unparseable lines are dropped (defensive). */
   private[project] def parsePorcelain(line: String): Option[PorcelainPath] =
-    // CompletionGate.defaultRunner trims the whole output, so the FIRST status
+    // defaultRunner trims the whole output, so the FIRST status
     // line loses its leading status column (" D p" → "D p"). Re-align to the
     // porcelain v1 "XY<space>path" shape: when column 3 is not the separator
     // space, the X column alone survived the trim — reinsert the pad column.
@@ -280,7 +300,7 @@ object FileChangeReport:
     root: String,
     path: String,
     changeType: String,
-    runner: CompletionGate.GitRunner
+    runner: GitRunner
   ): IO[Entry] =
     changeType match
       case FileChangeType.Added =>
@@ -439,7 +459,7 @@ object FileChangeReport:
   /** Persist atomically to `<workspace>/.nebflow/file-changes/<nodeId>.json`. */
   def persist(workspace: String, report: Report): IO[Unit] =
     IO.blocking {
-      val dir = os.Path(workspace, PathUtil.dataRoot) / ".nebflow" / FileChangesDirName
+      val dir = os.Path(workspace, PathUtil.dataRoot) / ".stand" / FileChangesDirName
       os.makeDir.all(dir)
       AtomicJson.writeSync(dir / s"${report.nodeId}.json", reportJson(report).noSpaces)
     }

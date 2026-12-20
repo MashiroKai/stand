@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // lightbox.js — Click-to-zoom preview for chat bubbles and Canvas viewers.
 //
 // Trigger surfaces:
@@ -42,7 +43,12 @@
 import { t } from './i18n.js';
 import { pushLayer, popLayer } from './focusTrap.js';
 import { createIconsIn } from './utils.js';
-import { reMint, decodePathParam, contentAddressedUrl, ticketRejects } from './nfTicket.js';
+import {
+  reMint, decodePathParam, contentAddressedUrl, objUrlPath, ticketRejects, ticketSizeOf, videoPosterUrl, ticketUrl,
+  cidOf, videoPreviewUrlOf, videoPreviewUrl,
+} from './nfTicket.js';
+// 媒体压缩批 P1（2026-12-16）：字节格式化与 L1 缩略宽度单源。
+import { formatBytes, thumbWidthForPath } from './mediaThumbWidth.js';
 import { figureSize } from './fenceKit.js';
 // 媒体点击统一批（P16 · 2026-11-11 作者令「电脑端的媒体统一都是canvas打开，手机端
 // 的媒体统一都是直接打开」）：markdown 气泡图与帧消息图片两类入口的分流单点。
@@ -62,7 +68,7 @@ import { nfViewerSource, nfViewerSourceSync, nfCacheDrop } from './nfFileCache.j
 import {
   ZOOM_MIN, PINCH_MIN_DIST, EDGE_SWITCH_PX,
   clampZoom, axisBounds, rubber, overrun, anchorZoom, pinchView, fitDragOutcome,
-  createWheelClassifier, wheelPanDelta, wheelZoomFactor, doubleTapTarget,
+  createWheelClassifier, wheelPanDelta, wheelZoomFactor, doubleTapTarget, createDoubleTapTracker,
 } from './mediaZoom.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层灯箱补左上返回（灯箱本已全屏；桌面零变化）。
 import { registerOverlayBack } from './gesture/backSwipe.js';
@@ -113,7 +119,7 @@ const DRAG_SLOP = 8;
    改开本组件的画廊面：
    · 遮罩 + 居中大图；进/退场 = 平滑淡入淡出（既有 .nf-lightbox-img 的 loaded
      过渡面；缩略图缩放起飞**不做**——申报制）；
-   · 多图（图组）左右滑**跟手**切图 + 页码 `n / m`；下滑**跟手**关闭（图随指
+   · 多图（图组）左右滑**跟手**切图；下滑**跟手**关闭（图随指
      位移 + 淡出，松手过阈提交）；
    · 底层滚动锁：既有 body.nf-lightbox-open{overflow:hidden} 之外，手机页体
      的真实滚动容器 .mobile-page-body 补一条锁（见 lightbox.css——手机层页
@@ -129,8 +135,17 @@ const DRAG_SLOP = 8;
 /** @type {?Array<{kind: string, name?: string, src?: string, path?: string, resolver?: (p: string) => string, blob?: Blob, onQuote?: (text: string) => void, previewReady?: (el: Element) => void, previewSrc?: string, poster?: string}>} */
 let galItems = null;
 let galIndex = 0;
-/** .nf-lightbox-pager 页码（组内 ≥2 才显示）。 */
-let galPagerEl = null;
+/** 媒体统一索引批 P3（2026-12-18）：全历史游标（mediaCursor.createMediaCursor）。
+ *  null = 无游标（旧调用方直接传数组）；非 null 时列表/索引以游标为准，打开与滑动
+ *  零新增 getHistory，滑到最早且 hasMore 时自动加载更早页。 */
+/** @type {any|null} */
+let galCursor = null;
+/** @type {(() => void)|null} */
+let galCursorUnsub = null;
+/** 媒体统一索引批 P6：查看器顶部「定位到消息」钮（仅画廊态且当前项可定位时显示）。 */
+let galLocateBtnEl = null;
+/** @type {((item: any) => any)|null} */
+let galLocateHandler = null;
 /** .nf-lightbox-opentab 「在标签页打开」次级入口钮。 */
 let galTabBtnEl = null;
 let galPrevBtnEl = null;
@@ -139,11 +154,33 @@ let favBtnEl = null;
 /** @type {{path: string, title: string}|null} */
 let currentFavTarget = null;
 let quoteBtnEl = null;
+/** 媒体压缩批 P1（§2.6）：「查看原图」胶囊 + 视频大小提示 chip（单例，ensureDom 建）。 */
+let origBtnEl = null;
+let mediaMetaEl = null;
+/** 'hidden' | 'available' | 'loading' | 'loaded' | 'error' */
+let origState = 'hidden';
+let origAction = null;
+let origLoadArgs = null;
+/** 原图加载序号：切图/关闭/重试时作废在飞的旧加载回答。 */
+let origSeq = 0;
+/** 媒体压缩批 P2（§5.3）：画廊视频默认「流畅 720p」预览码流（`?vp=1`），可切「原画质」。 */
+let galVideoMode = 'smooth'; // 'smooth' | 'original'
+let galVideoSmoothUrl = '';
+let galVideoOrigUrl = '';
+let galVideoRawSize = 0;
+let galVideoSwitchSeq = 0;
 /** @type {((item: any, index: number) => any)|null} */
 let currentQuoteHandler = null;
 /** @type {((item: any, index: number) => any)|null} */
 let galQuoteHandler = null;
 let galMediaEl = null;
+/** 画廊临时接管的预览媒体元素（同源复用）：{ el, parent, next, classes, controls,
+ *  hadAutoplay, autoplay, hadPoster, poster }。接管 = 原元素搬进浮层（缓冲/已下字节
+ *  随元素走，点开零重取）；收尾由 [[restoreAdoptedMedia]] 原位放回。 */
+/** @type {{el: HTMLMediaElement, parent: Node|null, next: Node|null, classes: string[],
+ *   controls: boolean, hadAutoplay: boolean, autoplay: boolean,
+ *   hadPoster: boolean, poster: string}|null} */
+let galAdopted = null;
 const GAL_HEAL_BACKOFF_MS = [300, 1000, 3000];
 const galPrefetched = new Set();
 /* ── 缩放/平移态（媒体查看器缩放批 2026-11-18）─────────────────────────
@@ -158,6 +195,8 @@ let galGesture = null;
 let galMouseDrag = null;
 /** 滑切换序号：慢腿（blob 铸 URL 等）不得盖掉更新的滑。 */
 let galSlideSeq = 0;
+/** 更早页加载中的滑切闸（防连续右滑重复发页请求）。 */
+let galOlderSlidePending = false;
 let galEdgeTimer = 0;
 let galEdgeClassTimer = 0;
 let galWheelAccX = 0;
@@ -194,10 +233,33 @@ let galPendingPinch = false;
 let galSwallowClick = false;
 /** 滚轮判别器（有状态：触控板会话粘连；见 mediaZoom.js 的判定次序）。 */
 const galClassifyWheel = createWheelClassifier();
+/** 最近一次 pointerdown 的指针类型：桌面鼠标 dblclick 腿与触屏 tap 腿的分流闸
+ *  （图像查看统一手势批 2026-12-15：触屏双击走 tap 判定，浏览器合成的 dblclick
+ *  让路，两路不会各触发一次）。 */
+let galPointerType = 'mouse';
+/** 触屏双击判定器（两次 tap 间隔 ≤ DOUBLE_TAP_MS 且位移 ≤ DOUBLE_TAP_SLOP_PX）。
+ *  纯状态机在 mediaZoom.js；这里只在纯点按收尾喂 tap，成轴拖动/双指/取消时 cancel。 */
+const galTap = createDoubleTapTracker();
+/** 双击手势读数序号（落 data-nf-lb-dbl-seq，供验收区分「无双击」与「已双击过」）。 */
+let galDblSeq = 0;
+/** 手势判定轨迹（仅内存读数组，供实拍/触摸序列读数：事件时刻 + 判定结果）。
+ *  上限 400 条，防长会话无界增长。 */
+function galLog(entry) {
+  if (typeof window === 'undefined') return;
+  const w = /** @type {any} */ (window);
+  const log = w.__nfLightboxGestureLog || (w.__nfLightboxGestureLog = []);
+  log.push({ t: Math.round(performance.now()), ...entry });
+  if (log.length > 400) log.shift();
+}
 
-/** The proxied local path behind an /api/nf-file URL ('' when not one). */
+/** The proxied local path behind an /api/nf-file URL ('' when not one).
+ *  cid URL（`/api/nf-obj/<cid>/<name>`）本身不携带 path 字形 ⇒ 反查已铸票缓存
+ *  （objUrlPath；本页发过的 cid ⇒ 真实路径），查不到才落空。 */
 function nfPathOf(src) {
-  if (typeof src !== 'string' || src.indexOf('/api/nf-file?') === -1) return '';
+  if (typeof src !== 'string') return '';
+  const objPath = objUrlPath(src);
+  if (objPath) return objPath;
+  if (src.indexOf('/api/nf-file?') === -1) return '';
   const m = /[?&]path=([^&]*)/.exec(src);
   if (!m) return '';
   // imgref batch (2026-09-18): the ONE discipline, imported — a bare `+` in a
@@ -206,6 +268,16 @@ function nfPathOf(src) {
   // re-mint asked for the wrong file.
   const p = decodePathParam(m[1]);
   return p === null ? '' : p;
+}
+
+/** 离线判定（S0-3 判据「未浏览媒体给明确离线提示」）：浏览器明确离线时
+ *  取图失败不是文件坏了，而是网络不可用 —— 文案要说明原因，别只说「加载失败」。
+ *  `navigator.onLine === false` 才走离线文案（与 ws.js isBrowserOffline 同口径的
+ *  无法区分网络不可达时的保守侧：在线但主机不可达仍按既有 loadError）。 */
+function loadErrorText() {
+  return (typeof navigator !== 'undefined' && navigator.onLine === false)
+    ? t('lightbox.loadOffline')
+    : t('lightbox.loadError');
 }
 
 /** True when `src` is the contentWindow of a frame THIS APP renders: a chat
@@ -385,7 +457,7 @@ function syncLightboxQuote(handler) {
 
 function syncMobileLightboxFabs() {
   const on = document.body.classList.contains('mobile-layer');
-  for (const btn of [overlayEl?.querySelector('.nf-lightbox-close'), favBtnEl, quoteBtnEl, galTabBtnEl]) {
+  for (const btn of [overlayEl?.querySelector('.nf-lightbox-close'), favBtnEl, quoteBtnEl, galTabBtnEl, galLocateBtnEl]) {
     if (btn) btn.classList.toggle('g2-fab', on);
   }
 }
@@ -404,7 +476,7 @@ function ensureDom() {
   closeBtn.className = 'nf-lightbox-close';
   closeBtn.title = t('lightbox.close');
   closeBtn.setAttribute('aria-label', t('lightbox.close'));
-  closeBtn.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>';
+  setHtmlTree(closeBtn, '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>');
   closeBtn.addEventListener('click', closeLightbox);
 
   favBtnEl = document.createElement('button');
@@ -464,7 +536,23 @@ function ensureDom() {
   statusEl = document.createElement('div');
   statusEl.className = 'nf-lightbox-status';
 
-  overlayEl.append(closeBtn, favBtnEl, quoteBtnEl, imgEl, statusEl);
+  // 媒体压缩批 P1（§2.6）：底部居中胶囊「查看原图 N MB」（点击才取原件）——只在
+  // 确实存在更大原件时出现（判据见 shouldOfferOriginal）；加载完变「原图」chip。
+  origBtnEl = document.createElement('button');
+  origBtnEl.type = 'button';
+  origBtnEl.className = 'nf-lightbox-origin';
+  origBtnEl.style.display = 'none';
+  origBtnEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (origState === 'loading' || origState === 'loaded') return;
+    if (typeof origAction === 'function') origAction();
+  });
+  // 视频大小 / Phase 2 画质切换的底部提示 chip（图片态隐藏）。
+  mediaMetaEl = document.createElement('div');
+  mediaMetaEl.className = 'nf-lightbox-media-meta';
+  mediaMetaEl.style.display = 'none';
+
+  overlayEl.append(closeBtn, favBtnEl, quoteBtnEl, imgEl, statusEl, origBtnEl, mediaMetaEl);
   // Backdrop click closes; clicks on the image itself do not.
   // 画廊态多一道「刚拖完」闸：跟手拖动松手会续派一次 click 到遮罩（指针捕获把它
   // 重定向到浮层），那一枚不当作关闭 —— 闸是**一次性旗标**（拖动收尾置位、这一枚
@@ -472,6 +560,13 @@ function ensureDom() {
   overlayEl.addEventListener('click', (e) => {
     if (galSuppressBackdrop) { galSuppressBackdrop = false; return; }
     if (e.target !== overlayEl) return;
+    // 触屏点按图片：指针捕获会把随后的合成 click 重定向到遮罩（e.target = overlayEl）。
+    // 落点实际仍在媒体盒上 ⇒ 这不是点遮罩，不关闭（单击图面零动作；双击由 tap 腿判）。
+    if (galItems && lmode === 'img' && (e.clientX || e.clientY)) {
+      const hit = document.elementFromPoint(e.clientX, e.clientY);
+      const el = galTarget();
+      if (el && hit && (hit === el || el.contains(hit))) return;
+    }
     closeLightbox();
   });
   document.body.appendChild(overlayEl);
@@ -843,6 +938,254 @@ export function openDiagramLightbox(svg) {
  *   previewReady?: (el: Element) => void, previewSrc?: string,
  *   poster?: string}} [pathOrOpts] proxied local path (derived from `src` when omitted) 或选项包
  */
+/* ── 「查看原图」与视频 meta（媒体压缩批 P1 · 设计稿 §2.6 / AC-3 / AC-4）────────
+   · 按钮门槛（§3）：原件 ≥ 100 KiB **且** 原件 ≥ 显示图字节 × 1.5（小图/无原图场景
+     自动隐藏 —— 主会话破坏性压缩后原件与显示图同一份 ⇒ 1.5× 不成立）；
+   · 快路① 账本命中原件 ⇒ 直显原图、不出现按钮（0 请求复用保留）；
+   · 快路② 预览已解码 ⇒ 立即显示压缩图，**不再后台自动拉原图** —— 等用户点按钮；
+   · 加载中显示 `原图加载中 N%`（Content-Length 可得则百分比）；失败变
+     `查看原图 · 重试` + 状态行 loadError，不阻断压缩图浏览；成功变 `原图` chip。 */
+const ORIG_MIN_BYTES = 100 * 1024;
+const ORIG_SCALE = 1.5;
+
+function shouldOfferOriginal(originalSize, displayedBytes) {
+  const orig = Number(originalSize) || 0;
+  if (orig < ORIG_MIN_BYTES) return false;
+  const disp = Number(displayedBytes) || 0;
+  if (!(disp > 0)) return false;
+  return orig >= disp * ORIG_SCALE;
+}
+
+/** 正在显示的图字节数：data: 算术 / blob: 本地读（零网络）/ 已缓存的 ?w= 内容寻址 URL。 */
+async function displayedBytesOf(src) {
+  if (typeof src !== 'string' || !src) return 0;
+  if (src.startsWith('data:')) {
+    const i = src.indexOf(',');
+    if (i < 0) return 0;
+    return Math.floor((src.length - i - 1) * 3 / 4);
+  }
+  try {
+    if (src.startsWith('blob:')) {
+      const r = await fetch(src);
+      return (await r.blob()).size;
+    }
+    if (/^\/api\/nf-obj\//.test(src)) {
+      // 同一 URL 浏览器 immutable 缓存命中（零网络）；取不到则按未知处理。
+      const r = await fetch(src, { credentials: 'same-origin' });
+      if (!r.ok) return 0;
+      return (await r.blob()).size;
+    }
+  } catch (e) { /* 未知 ⇒ 0 */ }
+  return 0;
+}
+
+function resetOriginUi() {
+  origState = 'hidden';
+  origAction = null;
+  origLoadArgs = null;
+  origSeq += 1;
+  if (origBtnEl) {
+    origBtnEl.style.display = 'none';
+    origBtnEl.className = 'nf-lightbox-origin';
+    origBtnEl.disabled = false;
+    origBtnEl.textContent = '';
+  }
+  if (mediaMetaEl) { mediaMetaEl.style.display = 'none'; mediaMetaEl.style.pointerEvents = ''; mediaMetaEl.textContent = ''; }
+  galVideoMode = 'smooth';
+  galVideoSmoothUrl = '';
+  galVideoOrigUrl = '';
+  galVideoRawSize = 0;
+  galVideoSwitchSeq += 1;
+  if (overlayEl) {
+    overlayEl.removeAttribute('data-nf-lb-orig');
+    overlayEl.removeAttribute('data-nf-lb-orig-shown');
+  }
+}
+
+function setMediaMeta(text) {
+  if (!mediaMetaEl) return;
+  mediaMetaEl.textContent = text || '';
+  mediaMetaEl.style.display = text ? '' : 'none';
+}
+
+/** 画廊视频底部信息条：有预览码流时带「流畅 720p / 原画质 N MB」切换按钮。 */
+function renderVideoMeta() {
+  if (!mediaMetaEl) return;
+  mediaMetaEl.textContent = '';
+  const size = galVideoRawSize;
+  if (!galVideoSmoothUrl || !galVideoOrigUrl) {
+    setMediaMeta(size > 0 ? t('media.originalVideo', { size: formatBytes(size) }) : '');
+    return;
+  }
+  const label = document.createElement('span');
+  label.textContent = galVideoMode === 'smooth'
+    ? t('media.smoothStream')
+    : (size > 0 ? t('media.originalVideo', { size: formatBytes(size) }) : t('media.originalQuality', { size: '' }));
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'nf-lightbox-video-quality';
+  btn.textContent = galVideoMode === 'smooth'
+    ? t('media.originalQuality', { size: size > 0 ? formatBytes(size) : '' })
+    : t('media.smoothStream');
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleVideoQuality();
+  });
+  mediaMetaEl.append(label, btn);
+  mediaMetaEl.style.display = '';
+  mediaMetaEl.style.pointerEvents = 'auto';
+  if (overlayEl) overlayEl.setAttribute('data-nf-lb-video-mode', galVideoMode);
+}
+
+function videoOrigUrlOf(item) {
+  if (typeof item.previewSrc === 'string' && item.previewSrc) return item.previewSrc;
+  if (item.path && typeof item.resolver === 'function') {
+    try { const u = item.resolver(item.path); if (u) return u; } catch (e) { /* fallthrough */ }
+  }
+  return '';
+}
+
+function toggleVideoQuality() {
+  if (!galMediaEl || galMediaEl.tagName !== 'VIDEO') return;
+  const nextMode = galVideoMode === 'smooth' ? 'original' : 'smooth';
+  const target = nextMode === 'smooth' ? galVideoSmoothUrl : galVideoOrigUrl;
+  if (!target) return;
+  galVideoMode = nextMode;
+  galVideoSwitchSeq += 1;
+  const sw = galVideoSwitchSeq;
+  const media = /** @type {HTMLVideoElement} */ (galMediaEl);
+  const keepTime = media.currentTime || 0;
+  const wasPlaying = !media.paused && !media.ended;
+  renderVideoMeta();
+  media.addEventListener('loadedmetadata', () => {
+    if (sw !== galVideoSwitchSeq || !media.isConnected) return;
+    if (keepTime > 0) { try { media.currentTime = keepTime; } catch (e) { /* noop */ } }
+    if (wasPlaying) media.play().catch(() => {});
+  }, { once: true });
+  media.addEventListener('error', () => {
+    if (sw !== galVideoSwitchSeq || !media.isConnected) return;
+    if (galVideoMode === 'smooth') {
+      // 预览码流加载失败（含按需下载中/不可用的 503）⇒ 诚实回退原画质（不卡在黑屏）。
+      galVideoMode = 'original';
+      renderVideoMeta();
+      if (galVideoOrigUrl) {
+        media.src = galVideoOrigUrl;
+        media.play().catch(() => {});
+      } else {
+        const cur = galItems && galItems[galIndex];
+        if (cur && cur.path && typeof cur.resolver !== 'function') {
+          contentAddressedUrl(cur.path).then((u) => {
+            if (sw !== galVideoSwitchSeq || !media.isConnected) return;
+            if (u) {
+              galVideoOrigUrl = u;
+              renderVideoMeta();
+              media.src = u;
+              media.play().catch(() => {});
+            }
+          }).catch(() => {});
+        }
+      }
+    }
+  }, { once: true });
+  media.src = target;
+}
+
+function setOriginAvailable(sizeBytes, loaderArgs) {
+  if (!origBtnEl) return;
+  origLoadArgs = loaderArgs;
+  origState = 'available';
+  origAction = () => { void runOriginalLoad(); };
+  origBtnEl.className = 'nf-lightbox-origin';
+  origBtnEl.disabled = false;
+  origBtnEl.textContent = Number(sizeBytes) > 0
+    ? t('lightbox.viewOriginalSize', { size: formatBytes(sizeBytes) })
+    : t('lightbox.viewOriginal');
+  origBtnEl.style.display = '';
+  if (overlayEl) overlayEl.setAttribute('data-nf-lb-orig', 'available');
+}
+
+function setOriginLoading(pct) {
+  if (!origBtnEl) return;
+  origState = 'loading';
+  origBtnEl.className = 'nf-lightbox-origin loading';
+  origBtnEl.disabled = true;
+  origBtnEl.textContent = pct >= 0
+    ? t('lightbox.originalProgress', { pct })
+    : t('lightbox.originalLoadingUnknown');
+  origBtnEl.style.display = '';
+  if (overlayEl) overlayEl.setAttribute('data-nf-lb-orig', 'loading');
+}
+
+function setOriginLoaded() {
+  if (!origBtnEl) return;
+  origState = 'loaded';
+  origAction = null;
+  origBtnEl.className = 'nf-lightbox-origin chip';
+  origBtnEl.disabled = true;
+  origBtnEl.textContent = t('lightbox.originalLoaded');
+  origBtnEl.style.display = '';
+  if (overlayEl) overlayEl.setAttribute('data-nf-lb-orig', 'loaded');
+}
+
+function setOriginError() {
+  if (!origBtnEl) return;
+  origState = 'error';
+  origAction = () => { void runOriginalLoad(); };
+  origBtnEl.className = 'nf-lightbox-origin error';
+  origBtnEl.disabled = false;
+  origBtnEl.textContent = t('lightbox.originalRetry');
+  origBtnEl.style.display = '';
+  if (overlayEl) overlayEl.setAttribute('data-nf-lb-orig', 'error');
+}
+
+/** 点击「查看原图」后的加载腿（localPath ⇒ 账本/内容寻址原件；好友群 ⇒ fetchOriginal）。 */
+async function runOriginalLoad() {
+  const args = origLoadArgs;
+  if (!args || origState === 'loading' || origState === 'loaded') return;
+  const mySeq = ++origSeq;
+  const seqAtStart = openSeq;
+  setOriginLoading(-1);
+  const onProgress = (loaded, total) => {
+    if (mySeq !== origSeq || seqAtStart !== openSeq || origState !== 'loading') return;
+    if (Number.isFinite(total) && total > 0) {
+      const pct = Math.min(100, Math.round((Number(loaded) / total) * 100));
+      setOriginLoading(pct);
+    }
+  };
+  try {
+    let url = '';
+    if (args.localPath) {
+      const r = await nfViewerSource({ absPath: args.localPath, objectUrl: null, pane: overlayEl, onProgress });
+      url = r.url || '';
+    } else if (typeof args.fetchOriginal === 'function') {
+      const got = await args.fetchOriginal({ onProgress });
+      const blob = got && got.blob ? got.blob : got;
+      if (!blob) throw new Error('original-empty');
+      url = URL.createObjectURL(blob);
+    } else {
+      throw new Error('original-unavailable');
+    }
+    if (mySeq !== origSeq || seqAtStart !== openSeq) {
+      if (url && url.startsWith('blob:') && url !== objectUrl) { try { URL.revokeObjectURL(url); } catch (e) { /* noop */ } }
+      return;
+    }
+    if (!url) throw new Error('original-empty');
+    releaseObjectUrl();
+    objectUrl = url;
+    imgEl.classList.remove('loaded');
+    imgEl.src = url;
+    statusEl.style.display = 'none';
+    setOriginLoaded();
+    if (overlayEl) overlayEl.setAttribute('data-nf-lb-orig-shown', '1');
+  } catch (e) {
+    if (mySeq !== origSeq || seqAtStart !== openSeq) return;
+    setOriginError();
+    statusEl.className = 'nf-lightbox-status error';
+    statusEl.textContent = loadErrorText();
+    statusEl.style.display = '';
+  }
+}
+
 export function openLightbox(src, alt, pathOrOpts) {
   if (!src || typeof src !== 'string') return;
   const path = typeof pathOrOpts === 'string' ? pathOrOpts : pathOrOpts?.path;
@@ -857,7 +1200,7 @@ export function openLightbox(src, alt, pathOrOpts) {
   lastFocus = document.activeElement;
   syncLightboxFav({ path: path || nfPathOf(src), title: alt || '' });
   syncLightboxQuote(onQuote);
-  presentImage(src, alt, path);
+  presentImage(src, alt, path, typeof pathOrOpts === 'object' && pathOrOpts ? pathOrOpts : undefined);
 
   overlayEl.classList.add('on');
   // B4：看图大图 = 第 9 个壳（body 级 overlay）。入层栈 ⇒ Tab 不跑到背后的画布。
@@ -874,20 +1217,23 @@ export function openLightbox(src, alt, pathOrOpts) {
  * @param {{previewSrc?: string}} [opts]
  */
 function presentImage(src, alt, path, opts) {
-  if (!src && !path && !(opts && opts.previewSrc)) return;
+  const o = opts || {};
+  if (!src && !path && !o.previewSrc) return;
   // Reset to initial fit state
   galGesture = null;
   galSnapToFit();
   delete imgEl.dataset.nfLbRetried; // 账本自愈旗标按次开清零（每开恰一次自愈机会）
   releaseObjectUrl();
+  resetOriginUi();
 
   const seq = ++openSeq;
   const localPath = path || nfPathOf(src);
-  const previewSrc = (opts && opts.previewSrc) || '';
+  const previewSrc = o.previewSrc || '';
+  const fetchOriginal = typeof o.fetchOriginal === 'function' ? o.fetchOriginal : null;
   const fail = () => {
     if (seq !== openSeq) return;
     statusEl.className = 'nf-lightbox-status error';
-    statusEl.textContent = t('lightbox.loadError');
+    statusEl.textContent = loadErrorText();
     statusEl.style.display = '';
   };
   /** 既有直取腿（C2-20 语义逐字：本腿永远新铸票据、字节自取）——现在只由账本腿
@@ -946,44 +1292,54 @@ function presentImage(src, alt, path, opts) {
     }
   };
 
+  /** 按门槛决定是否出「查看原图」按钮（不满足 ⇒ 保持隐藏，绝不假装有原图）。 */
+  const offerIfEligible = async (displaySrc, displayedBytesHint) => {
+    const seqNow = seq;
+    let origSize = Number(o.originalSize) || 0;
+    if (!origSize && localPath) origSize = ticketSizeOf(localPath);
+    if (!origSize) return;
+    if (!localPath && !fetchOriginal) return;
+    let dispBytes = Number(displayedBytesHint) || 0;
+    if (!dispBytes) dispBytes = await displayedBytesOf(displaySrc);
+    if (seqNow !== openSeq || origState !== 'hidden') return;
+    if (!shouldOfferOriginal(origSize, dispBytes)) return;
+    setOriginAvailable(origSize, { localPath, fetchOriginal });
+  };
+
   if (localPath) {
-    // 0ms 快路①：内存账本已有原图字节 ⇒ 同步命中，零网络请求、零转圈。
+    // 0ms 快路①：内存账本已有原图字节 ⇒ 同步命中，零网络请求、零转圈；已显示原图
+    // ⇒ 不出现「查看原图」按钮（AC-4：0 请求复用保留）。
     const syncHit = nfViewerSourceSync({ absPath: localPath, objectUrl: null, pane: overlayEl });
     if (syncHit && syncHit.url) {
       objectUrl = syncHit.url;
       showSyncOrReady(syncHit.url);
       return;
     }
-    // 0ms 快路②：聊天流/卡片预览图已解码（complete && naturalWidth > 0）⇒
-    // 立即 0ms 显示预览图（不弹 loading 转圈），后台静默升级原图。
+    // 0ms 快路②：聊天流/卡片预览图已解码 ⇒ 立即 0ms 显示**压缩图**；媒体压缩批 P1
+    // 起**不再后台自动升级原图** —— 只按门槛显示「查看原图 N MB」胶囊，点击才取
+    // 原件（AC-3：点开大图不自动请求原图）。
     const instantSrc = previewSrc || (src && !nfPathOf(src) ? src : '');
     if (instantSrc) {
       showSyncOrReady(instantSrc);
-      nfViewerSource({ absPath: localPath, objectUrl: null, pane: overlayEl })
-        .then(({ url }) => {
-          if (seq !== openSeq) {
-            if (url && url !== instantSrc) { try { URL.revokeObjectURL(url); } catch (e) { /* already dead */ } }
-            return;
-          }
-          if (url && url !== instantSrc) {
-            objectUrl = url;
-            imgEl.src = url;
-          }
-        })
-        .catch(() => { /* 预览已显示，静默保留 */ });
+      void offerIfEligible(instantSrc, Number(o.previewBytes) || 0);
       return;
     }
-    // 冷启动未缓存：显示 loading 并异步取数。
+    // 冷启动未缓存：先取 L1 压缩图（?w=1600，历史/兜底懒生成；GIF ≤2MiB 直出原图），
+    // **不**直接拉原图。
     imgEl.classList.remove('loaded');
     imgEl.removeAttribute('src');
     statusEl.className = 'nf-lightbox-status loading';
     statusEl.textContent = t('lightbox.loading');
     statusEl.style.display = '';
-    nfViewerSource({ absPath: localPath, objectUrl: null, pane: overlayEl })
-      .then(({ url }) => {
+    const initialSize = Number(o.originalSize) || ticketSizeOf(localPath) || 0;
+    const l1Width = thumbWidthForPath(localPath, initialSize, 1600);
+    nfViewerSource({ absPath: localPath, objectUrl: null, pane: overlayEl, width: l1Width })
+      .then(({ url, blob }) => {
         if (seq !== openSeq) { try { URL.revokeObjectURL(url); } catch (e) { /* already dead */ } return; }
         objectUrl = url;
         imgEl.src = url;
+        const shownBytes = blob && typeof blob.size === 'number' ? blob.size : 0;
+        if (l1Width > 0) void offerIfEligible(url, shownBytes);
       })
       .catch(() => { if (seq === openSeq) legacyFetch(); });
   } else {
@@ -997,6 +1353,10 @@ function presentImage(src, alt, path, opts) {
       statusEl.className = 'nf-lightbox-status loading';
       statusEl.textContent = t('lightbox.loading');
       statusEl.style.display = '';
+    }
+    // 好友/群附件（内联预览 b64 + 原件在服务端）等 pathless 件：给 fetchOriginal 才出按钮。
+    if (fetchOriginal || Number(o.originalSize) > 0) {
+      void offerIfEligible(direct, Number(o.previewBytes) || 0);
     }
   }
 }
@@ -1027,13 +1387,12 @@ export function closeLightbox() {
 
 /* ── 画廊模式：开/滑/页码/次级入口/手势 ──────────────────────────────── */
 
-/** 画廊 chrome（页码 + 「在标签页打开」钮）：惰性建一次、只在画廊态显示——桌面
- *  DOM 永不出现这两枚节点（画廊只在手机层进入）。 */
+/** 画廊 chrome（「在标签页打开」/ 上一张 / 下一张 / 定位到消息）：惰性建一次、
+ *  只在画廊态显示。底部计数已按定稿 P1 去掉（2026-12-18 作者裁定 ①）：浮层底部
+ *  不再有任何计数/页码文本，内部索引 galIndex 与 data-nf-lb-gal-total 只为逻辑与
+ *  验收保留。 */
 function ensureGalleryChrome() {
-  if (galPagerEl && galPagerEl.isConnected) { syncMobileLightboxFabs(); return; }
-  galPagerEl = document.createElement('div');
-  galPagerEl.className = 'nf-lightbox-pager';
-  galPagerEl.setAttribute('aria-live', 'polite');
+  if (galTabBtnEl && galTabBtnEl.isConnected) { syncMobileLightboxFabs(); return; }
 
   galTabBtnEl = document.createElement('button');
   galTabBtnEl.type = 'button';
@@ -1096,15 +1455,48 @@ function ensureGalleryChrome() {
   galPrevBtnEl = makeNavBtn(-1, 'M15 18l-6-6 6-6');
   galNextBtnEl = makeNavBtn(1, 'M9 18l6-6-6-6');
 
-  overlayEl.append(galPagerEl, galTabBtnEl, galPrevBtnEl, galNextBtnEl);
+  // 媒体统一索引批 P6（2026-12-18）：查看器顶部「定位到消息」钮。仅当当前项可定位
+  // （有 msg_key / 直查行 / 调用方注入 onLocate）时显示；点击对当前项走三路跳转
+  // （DOM → 保留窗 → 只读归档窗口；好友/群聊走 around 窗口）。
+  // 同款图标钮（作者 2026-12-18 16:28 退回）：与关闭/收藏/引用/下载同一套圆钮规格——
+  // 只放图标（18px，同 fav/下载），文案仅作 title/aria-label；手机层挂 .g2-fab。
+  galLocateBtnEl = document.createElement('button');
+  galLocateBtnEl.type = 'button';
+  galLocateBtnEl.className = 'nf-lightbox-locate';
+  if (document.body.classList.contains('mobile-layer')) galLocateBtnEl.classList.add('g2-fab');
+  galLocateBtnEl.style.display = 'none';
+  {
+    const icon = document.createElementNS(svgNs, 'svg');
+    for (const [name, value] of Object.entries({ width: '18', height: '18', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) icon.setAttribute(name, value);
+    const p1 = document.createElementNS(svgNs, 'path');
+    p1.setAttribute('d', 'M12 2v3m0 14v3M2 12h3m14 0h3');
+    const p2 = document.createElementNS(svgNs, 'circle');
+    p2.setAttribute('cx', '12'); p2.setAttribute('cy', '12'); p2.setAttribute('r', '4');
+    icon.append(p1, p2);
+    galLocateBtnEl.append(icon);
+    galLocateBtnEl.title = t('lightbox.locateMessage');
+    galLocateBtnEl.setAttribute('aria-label', t('lightbox.locateMessage'));
+  }
+  galLocateBtnEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const item = /** @type {any} */ (galItems && galItems[galIndex]);
+    if (!item) return;
+    const handler = typeof item.onLocate === 'function' ? item.onLocate
+      : (typeof galLocateHandler === 'function' ? galLocateHandler : null);
+    if (!handler) return;
+    // 先收查看器再跳转：目标行/归档窗口需要露在消息面之上；item 引用在 close 前取出。
+    closeLightbox();
+    Promise.resolve(handler(item)).catch(() => {});
+  });
+
+  overlayEl.append(galTabBtnEl, galPrevBtnEl, galNextBtnEl, galLocateBtnEl);
 }
 
-/** 页码读数（`n / m`；组内 ≥2 才显示）。index/total 同步落 data-*，供验收断言。 */
+/** 画廊 chrome 状态同步（无底部计数文本：定稿 P1 去掉页数显示）。当前项是否可
+ *  定位驱动「定位到消息」钮显隐；index/total 同步落 data-*，供验收断言。 */
 function updateGalChrome() {
-  if (!galPagerEl || !galItems) return;
+  if (!galItems) return;
   const n = galItems.length;
-  galPagerEl.style.display = n > 1 ? '' : 'none';
-  galPagerEl.textContent = (galIndex + 1) + ' / ' + n;
   if (galPrevBtnEl) {
     galPrevBtnEl.style.display = n > 1 ? '' : 'none';
     galPrevBtnEl.disabled = galIndex <= 0;
@@ -1113,17 +1505,101 @@ function updateGalChrome() {
     galNextBtnEl.style.display = n > 1 ? '' : 'none';
     galNextBtnEl.disabled = galIndex >= n - 1;
   }
-  overlayEl.setAttribute('data-nf-lb-gal-index', String(galIndex));
-  overlayEl.setAttribute('data-nf-lb-gal-total', String(n));
+  const cur = /** @type {any} */ (galItems[galIndex] || null);
+  const canLocate = !!cur && (typeof cur.onLocate === 'function'
+    || typeof galLocateHandler === 'function'
+    || !!(cur.msgKey || cur.mid || cur.messageId || cur.msg_key || cur._anchorEl));
+  if (galLocateBtnEl) {
+    const showLocate = canLocate && lmode === 'img';
+    galLocateBtnEl.style.display = showLocate ? '' : 'none';
+    galLocateBtnEl.disabled = !canLocate;
+  }
+  if (overlayEl) {
+    overlayEl.setAttribute('data-nf-lb-gal-index', String(galIndex));
+    overlayEl.setAttribute('data-nf-lb-gal-total', String(n));
+    overlayEl.setAttribute('data-nf-lb-locate', canLocate ? 'on' : 'off');
+  }
+}
+
+/** 接管预览媒体元素（同源复用，作者 2026-12-16 10:21 缺陷）：
+ *  卡片叠卡/平铺的 `<video>`/`<audio>` 已经把同源字节加载（甚至播完）在元素里——
+ *  直接把这枚原元素搬进画廊浮层，缓冲与已下字节随元素走 ⇒ 点开零重取、零重播
+ *  前的重新下载。`galMediaEl` 置为该元素；旧腿（新建元素 + loadGalleryAv）仅在无
+ *  句柄/句柄不可用时出场。返回 false = 不可接管。 */
+function adoptPreviewMedia(item) {
+  const tag = item && item.kind === 'video' ? 'VIDEO' : item && item.kind === 'audio' ? 'AUDIO' : '';
+  const el = item && item.previewEl;
+  if (!tag || !(el instanceof HTMLMediaElement) || el.tagName !== tag) return false;
+  if (!el.isConnected || !(el.currentSrc || el.src)) return false;
+  if (el.dataset && el.dataset.nfMediaFailed === '1') return false;
+  const video = tag === 'VIDEO' ? /** @type {HTMLVideoElement} */ (el) : null;
+  galAdopted = {
+    el,
+    parent: el.parentNode,
+    next: el.nextSibling,
+    classes: [...el.classList],
+    controls: el.controls,
+    hadAutoplay: el.hasAttribute('autoplay'),
+    autoplay: el.autoplay,
+    hadPoster: !!video && video.hasAttribute('poster'),
+    poster: video ? video.poster : '',
+  };
+  // 画廊态外观：卸下卡片类（`.pop-video` 的 width/height:100% 会撑破适配盒），
+  // 只留 `.nf-lightbox-av` 的 contain 适配盒；controls/autoplay 按画廊语义开。
+  el.className = 'nf-lightbox-av';
+  el.controls = true;
+  if (video) {
+    if (!video.hasAttribute('playsinline')) video.setAttribute('playsinline', '');
+    video.autoplay = true;
+  }
+  overlayEl.appendChild(el);
+  galMediaEl = el;
+  return true;
+}
+
+/** 接管元素原位放回（关闭/换图/换组共用）：恢复原类名/属性，放回原父节点槽位。
+ *  **绝不** removeAttribute('src') / remove()——那会把卡片预览本身也一起废掉。 */
+function restoreAdoptedMedia() {
+  const a = galAdopted;
+  if (!a) return;
+  galAdopted = null;
+  const el = a.el;
+  try { el.pause(); } catch (e) { /* noop */ }
+  el.classList.remove('nf-lightbox-av', 'nf-gal-in-left', 'nf-gal-in-right', 'nf-gal-edge-left', 'nf-gal-edge-right');
+  el.style.transform = '';
+  el.style.opacity = '';
+  el.style.transition = '';
+  // 还回原类名，同时保留接管期间由通用失败/状态处理新加的类（如 nf-img-failed）。
+  const extra = [...el.classList].filter((c) => !a.classes.includes(c));
+  el.classList.remove(...el.classList);
+  for (const c of a.classes) el.classList.add(c);
+  for (const c of extra) el.classList.add(c);
+  el.controls = a.controls;
+  if (a.hadAutoplay) el.autoplay = a.autoplay; else el.removeAttribute('autoplay');
+  const video = el.tagName === 'VIDEO' ? /** @type {HTMLVideoElement} */ (el) : null;
+  if (video) { if (a.hadPoster) video.poster = a.poster; else video.removeAttribute('poster'); }
+  if (galMediaEl === el) galMediaEl = null;
+  const parent = a.parent;
+  if (parent && parent.isConnected) {
+    if (a.next && a.next.parentNode === parent) parent.insertBefore(el, a.next);
+    else parent.appendChild(el);
+  }
 }
 
 /** 画廊态清零：页码/钮隐藏、组内 objectURL 回收、跟手内联样式复位。openLightbox
  *  （单图面进入）与 closeLightbox 都走这里；非画廊时除属性清零外零动作。 */
 function clearGalleryState() {
+  if (galCursorUnsub) {
+    try { galCursorUnsub(); } catch (e) { /* already dead */ }
+    galCursorUnsub = null;
+  }
+  galCursor = null;
+  galLocateHandler = null;
   galItems = null;
   galQuoteHandler = null;
   galIndex = 0;
   galSlideSeq += 1;               // 作废在飞的滑装载
+  galOlderSlidePending = false;
   galPrefetched.clear();
   galDrag = null;
   galPts.clear();                 // 指针登记/捏合会话/跟手层一并清零
@@ -1132,6 +1608,9 @@ function clearGalleryState() {
   galSwallowClick = false;
   galSuppressBackdrop = false;    // 关灯箱即复位：闸绝不跨「开」存活
   galPendingPinch = false;
+  galPointerType = 'mouse';
+  galTap.reset();
+  galDblSeq = 0;
   if (galTransitionTimer) { clearTimeout(galTransitionTimer); galTransitionTimer = 0; }
   if (galEdgeTimer) { clearTimeout(galEdgeTimer); galEdgeTimer = 0; }
   if (galEdgeClassTimer) { clearTimeout(galEdgeClassTimer); galEdgeClassTimer = 0; }
@@ -1139,6 +1618,7 @@ function clearGalleryState() {
   galWheelAccX = 0;
   galWheelSuppressedUntil = 0;
   galZoom = ZOOM_MIN; galPanX = 0; galPanY = 0; galMouseDrag = null;
+  restoreAdoptedMedia();          // 接管的预览元素先原位放回（不废其 src/缓冲）
   if (galMediaEl) {
     galMediaEl.pause();
     galMediaEl.removeAttribute('src');
@@ -1165,10 +1645,14 @@ function clearGalleryState() {
   overlayEl.removeAttribute('data-nf-lb-gal-index');
   overlayEl.removeAttribute('data-nf-lb-gal-total');
   overlayEl.removeAttribute('data-nf-lb-edge');
-  if (galPagerEl) galPagerEl.style.display = 'none';
+  overlayEl.removeAttribute('data-nf-lb-dbl-at');
+  overlayEl.removeAttribute('data-nf-lb-dbl-seq');
+  overlayEl.removeAttribute('data-nf-lb-locate');
+  resetOriginUi();
   if (galTabBtnEl) galTabBtnEl.style.display = 'none';
   if (galPrevBtnEl) galPrevBtnEl.style.display = 'none';
   if (galNextBtnEl) galNextBtnEl.style.display = 'none';
+  if (galLocateBtnEl) galLocateBtnEl.style.display = 'none';
   for (const u of galBlobUrls.splice(0)) {
     try { URL.revokeObjectURL(u); } catch (e) { /* already dead */ }
   }
@@ -1177,6 +1661,11 @@ function clearGalleryState() {
 /** 预取相邻项（i-1, i+1）：图片走 nfViewerSource 账本预热并校验 contentCid（立即
  *  释放临时 objectURL，字节留在账本）；视频走 contentAddressedUrl 预热票据与 cid。 */
 function galPrefetch(center) {
+  // 媒体统一索引批 P3：游标腿的预取先走（距已知最早可用项 ≤10 条 ⇒ 预取更早页；
+  // 相邻项的字节由下方既有腿继续预热）。游标缺省时这里零动作。
+  if (galCursor && typeof galCursor.prefetch === 'function') {
+    try { galCursor.prefetch(center); } catch (e) { /* cursor must never break paint */ }
+  }
   if (!galItems || galItems.length < 2) return;
   for (const idx of [center - 1, center + 1]) {
     if (idx < 0 || idx >= galItems.length) continue;
@@ -1204,15 +1693,19 @@ function galPrefetch(center) {
 /** 视频/音频装载（画廊态）：优先复用卡片已水合的 `item.previewSrc`（同源稳定 URL，
  *  直接命中浏览器已缓冲数据，零重铸、零重拉）；缺省时走 `contentAddressedUrl`
  *  （不强刷 freshMeta），失败带退避自愈重铸。视频在大图内直接可播。 */
+/** @param {any} item @param {HTMLMediaElement} media @param {number} seq */
 function loadGalleryAv(item, media, seq) {
   let attempt = 0;
   const fail = () => {
     if (seq !== galSlideSeq) return;
-    statusEl.textContent = t('lightbox.loadError');
+    statusEl.textContent = loadErrorText();
     statusEl.className = 'nf-lightbox-status error';
     statusEl.style.display = '';
   };
   const resolveUrl = async (forceRemint) => {
+    if (!forceRemint && item.kind === 'video' && galVideoMode === 'smooth' && galVideoSmoothUrl) {
+      return galVideoSmoothUrl;
+    }
     if (!forceRemint && typeof item.previewSrc === 'string' && item.previewSrc) {
       return item.previewSrc;
     }
@@ -1253,6 +1746,31 @@ function loadGalleryAv(item, media, seq) {
   });
   media.addEventListener('error', () => {
     if (seq !== galSlideSeq) return;
+    // 媒体压缩批 P2 + 按需下载：预览码流失败（含 503 ffmpeg_downloading / ffmpeg_unavailable）
+    // ⇒ 静默切回原画质（同一源件），不在 UI 上报错不卡黑屏；原画质 URL 尚未异步补齐时等它到齐。
+    if (item.kind === 'video' && galVideoMode === 'smooth') {
+      galVideoMode = 'original';
+      renderVideoMeta();
+      if (galVideoOrigUrl) {
+        media.src = galVideoOrigUrl;
+        media.play().catch(() => {});
+        return;
+      }
+      if (item.path && typeof item.resolver !== 'function') {
+        contentAddressedUrl(item.path).then((u) => {
+          if (seq !== galSlideSeq) return;
+          if (u) {
+            galVideoOrigUrl = u;
+            renderVideoMeta();
+            media.src = u;
+            media.play().catch(() => {});
+          } else {
+            fail();
+          }
+        }).catch(() => { if (seq === galSlideSeq) fail(); });
+        return;
+      }
+    }
     const rejectReason = item.path ? ticketRejects().get(item.path) : undefined;
     if (item.path && typeof item.resolver !== 'function' && !rejectReason && attempt < GAL_HEAL_BACKOFF_MS.length) {
       const delay = GAL_HEAL_BACKOFF_MS[attempt++];
@@ -1270,8 +1788,9 @@ function loadGalleryAv(item, media, seq) {
 function galGo(i) {
   if (!galItems || !galItems.length) return;
   galIndex = Math.min(Math.max(0, i), galItems.length - 1);
+  if (galCursor && typeof galCursor.setIndex === 'function') galCursor.setIndex(galIndex);
   updateGalChrome();
-  const item = galItems[galIndex];
+  const item = /** @type {any} */ (galItems[galIndex]);
   syncLightboxFav({ path: item.path || nfPathOf(item.src), title: item.name || '' });
   syncLightboxQuote(typeof item.onQuote === 'function' ? item.onQuote : galQuoteHandler);
   // 换图 = 回到初始态（作者令「再次打开同一张时回到初始态」，横向切图同理）：
@@ -1280,18 +1799,96 @@ function galGo(i) {
   galPinch = null;
   galDrag = null;
   galZoom = ZOOM_MIN; galPanX = 0; galPanY = 0;
-  if (overlayEl) overlayEl.removeAttribute('data-nf-lb-edge');
+  galTap.reset();
+  if (overlayEl) {
+    overlayEl.removeAttribute('data-nf-lb-edge');
+    overlayEl.removeAttribute('data-nf-lb-dbl-at');
+  }
   if (statusEl && statusEl.dataset.nfEdgeHint === '1') {
     delete statusEl.dataset.nfEdgeHint;
     statusEl.style.display = 'none';
   }
   galPaint();
+  // 媒体压缩批 P1：换图即清「查看原图」按钮 / 视频大小 chip / 在飞的原图加载。
+  resetOriginUi();
+  // 上一张收尾：接管的预览元素先原位放回（不摘 src/不 remove）；非接管元素照旧销毁。
+  restoreAdoptedMedia();
   if (galMediaEl) { galMediaEl.pause(); galMediaEl.removeAttribute('src'); galMediaEl.remove(); galMediaEl = null; }
   imgEl.style.display = item.kind === 'image' ? '' : 'none';
   const seq = ++galSlideSeq;
   if (item.kind === 'video' || item.kind === 'audio') {
     ++openSeq;
     imgEl.removeAttribute('src'); releaseObjectUrl();
+    // 媒体压缩批 P1+P2：底部显示视频大小，并在有 cid 时默认「流畅 720p」预览码流
+    // （`?vp=1`）供直接播放，可一键切「原画质 N MB」；无 cid / >64MiB 诚实走原票据流。
+    if (item.kind === 'video') {
+      galVideoRawSize = Number(item.size) || Number(item.originalSize) || (item.path ? ticketSizeOf(item.path) : 0) || 0;
+      galVideoOrigUrl = videoOrigUrlOf(item);
+      galVideoSmoothUrl = item.path && typeof item.resolver !== 'function'
+        ? videoPreviewUrlOf(item.path, cidOf(item.path))
+        : '';
+      galVideoMode = galVideoSmoothUrl ? 'smooth' : 'original';
+      renderVideoMeta();
+      if (item.path && typeof item.resolver !== 'function' && !galVideoOrigUrl) {
+        // 原画质 URL 异步补齐（账本/内容寻址单点；流式件回落票据 URL），供画质切换用。
+        const oseq = seq;
+        contentAddressedUrl(item.path).then((u) => {
+          if (u && oseq === galSlideSeq) {
+            galVideoOrigUrl = u;
+            renderVideoMeta();
+          }
+        }).catch(() => {});
+      }
+      if (item.path && typeof item.resolver !== 'function' && !galVideoSmoothUrl) {
+        // cid 尚未在票据缓存（极少见）：异步补齐后仅当元素还没开始加载才切预览流。
+        const prepSeq = seq;
+        videoPreviewUrl(item.path).then((u) => {
+          if (!u || prepSeq !== galSlideSeq || !galMediaEl || galMediaEl.tagName !== 'VIDEO') return;
+          galVideoSmoothUrl = u;
+          if (!galVideoMode || galVideoMode === 'original') {
+            if (galMediaEl.readyState === 0 && !(galMediaEl.currentTime > 0)) {
+              galVideoMode = 'smooth';
+              galMediaEl.src = u;
+            }
+          }
+          renderVideoMeta();
+        }).catch(() => {});
+      }
+    }
+    // 同源复用（作者 2026-12-16 10:21）：卡片预览元素已加载/播完同源媒体 ⇒ 直接接管
+    // 原元素（缓冲与已下字节随元素走，零重取）；卡片元素自带 hydrateMedia 自愈链。
+    if (adoptPreviewMedia(item)) {
+      const media = galMediaEl;
+      if (item.kind === 'video') {
+        if (!galVideoOrigUrl) {
+          const s0 = /** @type {HTMLVideoElement} */ (media).currentSrc || media.src || '';
+          if (s0) galVideoOrigUrl = s0;
+        }
+        // 已加载/已播过原字节（同源复用批要求零重取）⇒ 保持原画质；未加载则改挂预览流。
+        if (media.readyState >= 2 || media.currentTime > 0) {
+          if (galVideoMode === 'smooth') {
+            galVideoMode = 'original';
+            renderVideoMeta();
+          }
+        } else if (galVideoMode === 'smooth' && galVideoSmoothUrl) {
+          media.src = galVideoSmoothUrl;
+        }
+      }
+      if (media.readyState >= 2) {
+        statusEl.style.display = 'none';
+      } else {
+        statusEl.className = 'nf-lightbox-status loading';
+        statusEl.textContent = t('lightbox.loading');
+        statusEl.style.display = '';
+        const hideLoading = () => {
+          if (galMediaEl === media && statusEl.classList.contains('loading')) statusEl.style.display = 'none';
+        };
+        media.addEventListener('loadeddata', hideLoading, { once: true });
+      }
+      if (item.kind === 'video' && !media.ended) media.play().catch(() => {});
+      galPrefetch(galIndex);
+      return;
+    }
     if (item.previewReady) {
       statusEl.style.display = 'none';
     } else {
@@ -1305,7 +1902,22 @@ function galGo(i) {
     if (item.kind === 'video') {
       galMediaEl.setAttribute('playsinline', '');
       galMediaEl.autoplay = true;
-      if (item.poster) /** @type {HTMLVideoElement} */ (galMediaEl).poster = item.poster;
+      const vid = /** @type {HTMLVideoElement} */ (galMediaEl);
+      const applyPathPoster = () => {
+        if (!item.path) return;
+        // 媒体压缩批 P1：服务端持久 poster（`?poster=1`）先到；没有就保持现状面。
+        videoPosterUrl(item.path).then((url) => {
+          if (url && galMediaEl && galMediaEl.tagName === 'VIDEO') /** @type {HTMLVideoElement} */ (galMediaEl).poster = url;
+        }).catch(() => {});
+      };
+      if (item.poster) vid.poster = item.poster;
+      else if (item.posterPath) {
+        // 本地 poster 走与媒体同一票腿（盘符路径不得直接当 URL）；无票 ⇒ 回退内容封面腿。
+        ticketUrl(item.posterPath).then((url) => {
+          if (/[?&]ticket=/.test(url) && galMediaEl && galMediaEl.tagName === 'VIDEO') /** @type {HTMLVideoElement} */ (galMediaEl).poster = url;
+          else applyPathPoster();
+        }).catch(applyPathPoster);
+      } else applyPathPoster();
     }
     overlayEl.appendChild(galMediaEl);
     loadGalleryAv(item, galMediaEl, seq);
@@ -1314,13 +1926,18 @@ function galGo(i) {
   }
   const apply = (src, path) => {
     if (seq !== galSlideSeq) return;
-    presentImage(src, item.name || '', path || '', { previewSrc: item.previewSrc || '' });
+    presentImage(src, item.name || '', path || '', {
+      previewSrc: item.previewSrc || '',
+      originalSize: Number(item.originalSize) || Number(item.size) || 0,
+      previewBytes: Number(item.previewBytes) || 0,
+      fetchOriginal: typeof item.fetchOriginal === 'function' ? item.fetchOriginal : null,
+    });
     galPrefetch(galIndex);
   };
   const fail = () => {
     if (seq !== galSlideSeq) return;
     statusEl.className = 'nf-lightbox-status error';
-    statusEl.textContent = t('lightbox.loadError');
+    statusEl.textContent = loadErrorText();
   };
   const s = typeof item.src === 'string' ? item.src : '';
   if (s) return apply(s, item.path || nfPathOf(s));
@@ -1393,6 +2010,23 @@ function galSlide(dir) {
   if (!galItems) return;
   const next = galIndex + dir;
   if (next < 0 || next >= galItems.length) {
+    // 媒体统一索引批 P3（定稿 §7.2）：滑到已知最早一张且游标报告 hasMore ⇒ 自动加载
+    // 更早一页后继续滑；只有 hasMore=false 才给「已经是第一张」边界反馈。hasMore 未知
+    // （接口未就绪/失败）不误报到头。
+    if (dir < 0 && next < 0 && galCursor) {
+      if (galCursor.hasMore === false) { galBoundaryFeedback(dir); return; }
+      if (galCursor.hasMore !== true) return;   // 未知：不误报，也不空转
+      if (galOlderSlidePending) return;
+      galOlderSlidePending = true;
+      const seqAtRequest = openSeq;
+      Promise.resolve(galCursor.ensureOlder()).then((loaded) => {
+        galOlderSlidePending = false;
+        if (!galItems || seqAtRequest !== openSeq) return;
+        if (loaded && galIndex > 0) { galSlide(-1); return; }
+        if (galCursor && galCursor.hasMore === false) galBoundaryFeedback(-1);
+      }).catch(() => { galOlderSlidePending = false; });
+      return;
+    }
     galBoundaryFeedback(dir);
     return;
   }
@@ -1423,27 +2057,46 @@ function galSlide(dir) {
  * @returns {boolean} 是否真开（无可装载项 = false，调用方落直开兜底）
  */
 export function openImageGallery(items, index, opts) {
-  const list = (Array.isArray(items) ? items : []).filter(
+  const cursor = opts && opts.cursor ? opts.cursor : null;
+  let list = (Array.isArray(items) ? items : []).filter(
     (it) => it && ['image', 'video', 'audio'].includes(it.kind) && (it.src || it.path || it.blob),
   );
+  if (cursor && Array.isArray(cursor.items) && cursor.items.length) list = cursor.items.slice();
   if (!list.length) return false;
   ensureDom();
   setMode('img');
   syncViewportPin();
   const wasOn = overlayEl.classList.contains('on');
   if (!wasOn) lastFocus = document.activeElement;
-  clearGalleryState();            // 上一组的 objectURL/页码/跟手内联样式先收
+  clearGalleryState();            // 上一组的 objectURL/游标订阅/跟手内联样式先收
   galItems = list;
   galQuoteHandler = (opts && typeof opts.onQuote === 'function') ? opts.onQuote : null;
+  galLocateHandler = (opts && typeof opts.onLocate === 'function') ? opts.onLocate : null;
+  galCursor = cursor;
+  if (galCursor) {
+    // 游标更新 = 以游标为准重取列表/索引（保持当前项身份）；视觉未变只刷 chrome，
+    // 视觉源变化（如 API 项补到了 src）才重绘当前项。
+    const paintKey = (it) => (it ? `${it.kind || ''}|${it.src || ''}|${it.path || ''}|${it.previewSrc || ''}` : '');
+    galCursorUnsub = galCursor.subscribe(() => {
+      if (!galCursor || !galItems || !overlayEl || !overlayEl.classList.contains('on')) return;
+      const beforeItem = galItems[galIndex] || null;
+      const beforeKey = paintKey(beforeItem);
+      galItems = galCursor.items.slice();
+      galIndex = Math.min(Math.max(0, galCursor.index), Math.max(0, galItems.length - 1));
+      updateGalChrome();
+      const after = galItems[galIndex] || null;
+      if (after && paintKey(after) !== beforeKey) galGo(galIndex);
+    });
+  }
   openCount += 1;
   overlayEl.setAttribute('data-nf-open-seq', String(openCount));
   overlayEl.setAttribute('data-nf-lb-gallery', 'on');
   overlayEl.setAttribute('aria-label', t('lightbox.ariaLabel'));
   ensureGalleryChrome();
-  galPagerEl.style.display = '';
   galTabBtnEl.style.display = '';
+  const startIndex = typeof index === 'number' ? index : (galCursor ? galCursor.index : 0);
   // 返回键/右滑返 = 既有链路；每开幂等补注（singleton 首建早于手机层跨档的时序兜底）。
-  galGo(typeof index === 'number' ? index : 0);
+  galGo(startIndex);
   overlayEl.classList.add('on');
   if (!wasOn) {
     pushLayer(overlayEl, { name: 'lightbox' });
@@ -1540,6 +2193,36 @@ function galSnapToFit() {
   if (el) el.style.transition = '';
   galZoom = ZOOM_MIN; galPanX = 0; galPanY = 0; galGesture = null;
   galPaint();
+}
+
+/**
+ * 双击放大 / 还原（图像查看统一手势批 2026-12-15）：未放大（≤1.05×适应档）→
+ * 2.5× 以双击点为锚；已放大 → 回适应屏幕居中。动画 = CSS `.nf-lightbox-img` 的
+ * 200ms ease transform 过渡（reduced-motion 由 CSS 直接关掉过渡 ⇒ 无动画到位）；
+ * 进行中的跟手过渡定时器先收掉并把内联 transition 交还 CSS。
+ * 鼠标 dblclick 与触屏 double-tap 共用这一个收束点 ⇒ 所有入口同一套手感与参数。
+ * @param {{x:number,y:number}|null} pivot 视口中心相对的双击点（null = 居中）
+ */
+function galDoubleTap(pivot) {
+  const it = galItems ? (galItems[galIndex] || null) : null;
+  if (!it || it.kind !== 'image') return;
+  const next = doubleTapTarget(galZoom);
+  if (galTransitionTimer) { clearTimeout(galTransitionTimer); galTransitionTimer = 0; }
+  const el = galTarget();
+  if (el) el.style.transition = '';
+  if (overlayEl) {
+    galDblSeq += 1;
+    overlayEl.setAttribute('data-nf-lb-dbl-seq', String(galDblSeq));
+    overlayEl.setAttribute('data-nf-lb-dbl-at',
+      pivot ? `${Math.round(pivot.x)},${Math.round(pivot.y)}` : 'center');
+  }
+  galLog({
+    type: 'dbltap', next,
+    pivot: pivot ? { x: Math.round(pivot.x), y: Math.round(pivot.y) } : null,
+  });
+  if (next <= ZOOM_MIN) { galSnapToFit(); return; }
+  const v = anchorZoom({ s: galZoom, tx: galPanX, ty: galPanY }, next, pivot);
+  galSetView(v.s, v.tx, v.ty, false);
 }
 
 /** 视频/音频**原生控件带**（元素盒下沿起量）：落在这里的指针与滚轮一律交给元素
@@ -1650,9 +2333,14 @@ function bindGalleryGestures() {
     galSetView(galZoom, galPanX + d.dx, galPanY + d.dy, false);
   }, { passive: false });
 
-  /* ── 鼠标腿 ②：双击 fit ↔ 2×（锚 = 双击点；视频不夺原生双击全屏）────── */
+  /* ── 鼠标腿 ②：左键双击 fit ↔ 2.5×（锚 = 双击点；视频不夺原生双击全屏）──────
+     触屏双击由下方 pointer 腿的 tap 判定接管（同一收束点 galDoubleTap）；触屏起手
+     或手机层里浏览器合成的 dblclick 一律让路，避免同一次双击被两路各触发一次。 */
   overlayEl.addEventListener('dblclick', (e) => {
     if (!active()) return;
+    if (e.button !== 0) return;                       // 只认鼠标左键双击
+    if (galPointerType === 'touch') return;            // 触屏合成 dblclick：让给 tap 腿
+    if (document.body.classList.contains('mobile-layer')) return; // 手机层单一手势管线
     const it = current();
     if (!it || it.kind !== 'image') return;
     const pivot = pivotOf(e);
@@ -1663,10 +2351,7 @@ function bindGalleryGestures() {
     // pivot 非空 = 点在媒体盒内且不受捕获影响；pivot 为空时仍保留既有的
     // 「合成 dblclick 直落在 img 上」腿（既有桌面 spec 就是这样派的）。
     if (!pivot && e.target !== galTarget()) return;
-    const next = doubleTapTarget(galZoom);
-    if (next <= ZOOM_MIN) { galSnapToFit(); return; }
-    const v = anchorZoom({ s: galZoom, tx: galPanX, ty: galPanY }, next, pivot);
-    galSetView(v.s, v.tx, v.ty, false);
+    galDoubleTap(pivot);
   });
   /* ── 键盘：←/→ 切图（既有面零改动；缩放态下同样生效） ── */
   document.addEventListener('keydown', e => {
@@ -1679,6 +2364,7 @@ function bindGalleryGestures() {
   /* ── 指针起手：鼠标腿（放大态按住拖动平移）与触屏腿（捏合 / 单指）分流 ── */
   overlayEl.addEventListener('pointerdown', (e) => {
     if (!active()) return;
+    galPointerType = e.pointerType || 'mouse';
     galSwallowClick = false;
     galSuppressBackdrop = false;   // 新手势起手：作废上一轮遗留的收尾闸
     if (e.pointerType === 'mouse' && !document.body.classList.contains('mobile-layer')) {
@@ -1687,6 +2373,7 @@ function bindGalleryGestures() {
       if (e.button !== 0 || galZoom <= ZOOM_MIN || !zoomable()) return;
       if (galOnAvControl(e.target, e.clientX, e.clientY)) return;
       if (e.target !== galTarget()) return;
+      galTap.cancel();
       galMouseDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, tx: galPanX, ty: galPanY };
       galHoldTransition();
       try { overlayEl.setPointerCapture(e.pointerId); } catch (err) { /* released */ }
@@ -1704,6 +2391,8 @@ function bindGalleryGestures() {
     galHoldTransition();                     // 跟手期间零过渡（见 galHoldTransition）
     if (galPts.size === 2) {
       if (!zoomable()) { galPts.delete(e.pointerId); return; }
+      galTap.cancel();                       // 双指手势一旦开始就不判双击
+      galLog({ type: 'pinch-start', pointerType: galPointerType });
       const [a, b] = twoPts();
       const f = galFrame();
       const mid = midOf(a, b);
@@ -1763,6 +2452,8 @@ function bindGalleryGestures() {
     if (!d.axis) {
       if (Math.abs(d.dx) < DRAG_SLOP && Math.abs(d.dy) < DRAG_SLOP) return;
       d.axis = Math.abs(d.dx) > Math.abs(d.dy) ? 'x' : 'y';
+      galTap.cancel();                       // 拖动起手后不再是点按：作废双击序列
+      galLog({ type: 'drag-axis', axis: d.axis });
     }
     if (d.mode === 'pan') {
       // 放大态：单指平移（触屏腿 pin=true：装得下的轴钉居中；界外橡皮筋）。
@@ -1838,7 +2529,24 @@ function bindGalleryGestures() {
     galDrag = null;
     if (!d.axis) {
       // 纯点按：click 语义自己走；但若这一枚是捏合收束的挂起腿，收束仍要执行。
+      const hadPendingPinch = galPendingPinch;
       if (galPendingPinch) { galPendingPinch = false; finishPinch(); }
+      if (!cancelled && !hadPendingPinch) {
+        const it = current();
+        const pivot = pivotOf(e);            // 落在媒体盒内才是「点图」；落在遮罩上不算
+        if (it && it.kind === 'image' && pivot) {
+          const verdict = galTap.tap(e.clientX, e.clientY, performance.now());
+          galLog({
+            type: 'tap', x: Math.round(e.clientX), y: Math.round(e.clientY),
+            pointerType: e.pointerType || galPointerType, verdict,
+          });
+          if (verdict === 'double') galDoubleTap(pivot);
+        } else {
+          galTap.cancel();                   // 点遮罩/视频/音频：作废双击序列，单击不误判
+        }
+      } else if (cancelled) {
+        galTap.cancel();
+      }
       return;
     }
     galPendingPinch = false;
@@ -1905,7 +2613,7 @@ function mediaPathOf(src, explicitPath) {
   if (!s) return '';
   const viaTicket = nfPathOf(s);
   if (viaTicket) return viaTicket;
-  if (s.startsWith('/') && !s.startsWith('//')) return s;
+  if (s.startsWith('/') && !s.startsWith('//') && !s.startsWith('/api/')) return s;
   return '';
 }
 
@@ -1914,23 +2622,13 @@ export function initLightbox() {
   // （模块重入、宿主重初始化）不得叠第二份监听——叠了就会一次点击开两次。
   if (initDone) return;
   initDone = true;
-  // 1. Delegated click on tagged markdown images (chat + canvas md viewer).
-  //    媒体点击统一批 P16：分流单点——手机 = 系统直开；桌面带 path（nf-file /
-  //    原始本机路径）= Canvas；桌面 pathless（data:/远程）= 灯箱（既 Face）。
-  document.addEventListener('click', (e) => {
-    const img = /** @type {HTMLImageElement|null} */ ((/** @type {Element} */ (e.target)).closest('img.nf-zoom-img'));
-    if (!img) return;
-    e.preventDefault();
-    const src = img.currentSrc || img.src;
-    // Canvas 文档腿的图在 hydration 后常为 blob: src（账本命中零抓取）——真实
-    // 本机路径在 data-nf-md-path（markdown viewer 改写腿写入），优先取它。
-    const dsPath = (img.dataset && img.dataset.nfMdPath) || '';
-    const path = mediaPathOf(src, dsPath);
-    // 画廊图组（mobile-image-lightbox 批）：同一消息气泡内的全部 .nf-zoom-img
-    // 为一组（微信式多图消息，手机画廊可左右滑）；无气泡宿主（Canvas 文档等）
-    // = 单图。group 只被手机腿消费——桌面行为逐字不变。
-    const host = img.closest('.bubble, .fm-msg-bubble');
-    const imgs = host ? Array.from(host.querySelectorAll(/** @type {'img'} */ ('img.nf-zoom-img'))) : [img];
+  // 1. Delegated click on tagged images. 图像查看统一批（2026-12-15）：本委托在
+  //    **捕获阶段** —— Ask 面板在面板根上 stopPropagation（askDialog.js 的 panel
+  //    click 监听），冒泡阶段到不了 document；捕获阶段先于它收到，于是 Ask 内图片
+  //    （用户气泡附图 / 输入条附图 / AI 正文图）与聊天、Canvas、设置页生图测试缩略、
+  //    输入队列附件缩略全部汇入同一个媒体点击单点 routeMediaClick → 统一灯箱。
+  //    媒体点击统一批 P16：分流单点（图片/视频/音频一律灯箱画廊；非媒体文档走 Canvas）。
+  const routeElGroup = (imgs, img) => {
     const gi = Math.max(0, imgs.indexOf(img));
     const row = /** @type {any} */ (img.closest('.row'));
     const fmWrap = !row ? /** @type {any} */ (img.closest('[data-message-id]')) : null;
@@ -1944,21 +2642,64 @@ export function initLightbox() {
       const p = mediaPathOf(s, (im.dataset && im.dataset.nfMdPath) || '');
       return {
         kind: 'image',
-        name: im.alt || p.split('/').pop(),
+        name: im.alt || p.split('/').pop() || '',
         src: s,
         path: p,
         ...(quoteImgRow ? { onQuote: quoteImgRow } : {}),
       };
     });
+    const first = group[gi] || {
+      kind: 'image', name: img.alt || '', src: img.currentSrc || img.src, path: '',
+      ...(quoteImgRow ? { onQuote: quoteImgRow } : {}),
+    };
     routeMediaClick(
-      group[gi] || { kind: 'image', name: img.alt || path.split('/').pop(), src, path, ...(quoteImgRow ? { onQuote: quoteImgRow } : {}) },
+      first,
       openCanvasLazy,
-      () => openLightbox(src, img.alt, { path, onQuote: quoteImgRow }),
+      () => openLightbox(img.currentSrc || img.src, img.alt, { path: first.path || '', onQuote: quoteImgRow }),
       group,
       gi,
       img
     );
-  });
+  };
+  document.addEventListener('click', (e) => {
+    const target = /** @type {Element} */ (e.target);
+    if (!(target instanceof Element)) return;
+    const img = /** @type {HTMLImageElement|null} */ (target.closest(
+      'img.nf-zoom-img, img.ask-msg-img, img.ask-media-thumb, img.cfg-test-thumb, img.queue-item-att-thumb'
+    ));
+    if (!img) return;
+    e.preventDefault();
+    if (img.classList.contains('nf-zoom-img')) {
+      // 画廊图组：同一消息气泡内的全部 .nf-zoom-img 为一组（微信式多图消息可左右滑）；
+      // 无气泡宿主（Canvas 文档等） = 单图。Canvas 文档腿的图在 hydration 后常为
+      // blob: src——真实本机路径在 data-nf-md-path（markdown viewer 改写腿写入），优先取它。
+      const host = img.closest('.bubble, .fm-msg-bubble');
+      const imgs = host
+        ? Array.from(host.querySelectorAll(/** @type {'img'} */ ('img.nf-zoom-img')))
+        : [img];
+      routeElGroup(imgs, img);
+      return;
+    }
+    if (img.classList.contains('ask-msg-img')) {
+      const wrap = img.closest('.ask-msg-imgs');
+      const imgs = wrap
+        ? Array.from(wrap.querySelectorAll(/** @type {'img'} */ ('img.ask-msg-img')))
+        : [img];
+      routeElGroup(imgs, img);
+      return;
+    }
+    if (img.classList.contains('ask-media-thumb')) {
+      const chip = img.closest('.ask-media-chip');
+      const strip = chip ? chip.parentElement : null;
+      const imgs = strip
+        ? Array.from(strip.querySelectorAll(/** @type {'img'} */ ('img.ask-media-thumb')))
+        : [img];
+      routeElGroup(imgs, img);
+      return;
+    }
+    // 设置页生图测试缩略（.cfg-test-thumb）/ 输入队列附件缩略（.queue-item-att-thumb）。
+    routeElGroup([img], img);
+  }, true);
 
   // 1b. 框图（mermaid / 内联 SVG 围栏）→ 看大图。**一处接线覆盖气泡与 Canvas
   //     文档两面**：两面走同一条围栏渲染（js/fenceKit.js），DOM 形态一致，所以

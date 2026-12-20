@@ -1,5 +1,7 @@
 package nebflow.agent
 
+import nebflow.TestPermit
+
 import cats.effect.std.Dispatcher
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
@@ -186,7 +188,7 @@ class BackoffSupervisorTombstoneSpec extends CatsEffectSuite:
         )
         // 崩溃注入：child 死 → Terminated →（修前）respawn 把 cancelled 行翻回
         // restarting；（修后）墓碑闸拒绝 → 直接落 cancelled 终态。
-        _ <- childRef ! AgentCommand.Stop("test-crash")
+        _ <- childRef ! AgentCommand.Stop("test-crash", TestPermit.any())
         _ <- waitUntil(5.seconds)(
           resources.subAgentTaskStore
             .loadTasks(parentSid)
@@ -271,7 +273,7 @@ class BackoffSupervisorTombstoneSpec extends CatsEffectSuite:
           ),
           "supervisor-tomb-2"
         )
-        _ <- childRef ! AgentCommand.Stop("test-crash")
+        _ <- childRef ! AgentCommand.Stop("test-crash", TestPermit.any())
         _ <- waitUntil(5.seconds)(spawnCalls.get.map(_ >= 1))
         _ <- waitUntil(5.seconds)(
           resources.subAgentTaskStore

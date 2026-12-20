@@ -1,19 +1,25 @@
 package nebflow.core.tools
 
-import nebflow.actor.RootAgentIdentity
+import nebflow.actor.MainBotIdentity
 
 class ToolExecutionIdentitySpec extends munit.FunSuite:
 
   /** 九动词是 2026-12-11 放行批显式 opt-in 全会话层面的工具面（下面两条隔离断言要排除它们）。 */
   private def isBrowserVerb(name: String): Boolean = BrowserVerbNames.All.contains(name)
 
-  test("identity is absent by default and a minted root identity is recognized") {
+  /** computer-use 十三动词：2026-12-15 放行 temp / bot 层面（隔离断言排除它们；subagent 仍不认）。 */
+  private def isComputerUseVerb(name: String): Boolean =
+    DesktopVerbNames.All.contains(name) ||
+      DesktopWriteVerbNames.All.contains(name) ||
+      DesktopRecordVerbNames.All.contains(name)
+
+  test("identity is absent by default and a minted main-bot identity is recognized") {
     val plain = ToolContext(projectRoot = "/tmp")
-    val rootDef = nebflow.actor.AgentDef(name = RootAgentIdentity.Name, description = "", tools = Nil)
+    val rootDef = nebflow.actor.AgentDef(name = MainBotIdentity.Name, description = "", tools = Nil)
     assert(!plain.hasTrustedExecutionIdentity)
     assert(!plain.isTrustedRootExecution)
 
-    val identity = ToolExecutionIdentity.issue("Nebula", "root")
+    val identity = ToolExecutionIdentity.issue("Nebula", "bot")
     val trusted = plain.copy(executionIdentity = Some(identity), agentDef = Some(rootDef))
     assert(trusted.hasTrustedExecutionIdentity)
     assert(trusted.isTrustedRootExecution)
@@ -24,11 +30,11 @@ class ToolExecutionIdentitySpec extends munit.FunSuite:
     assert(AskUserQuestionTool.requiresTrustedExecutionIdentity)
   }
 
-  test("only the root issuer can mint a root identity; depth remains part of runtime validation") {
+  test("issuer mints only legal session-layer identities; depth remains part of runtime validation") {
     val base = ToolContext(projectRoot = "/tmp")
-    val rootDef = nebflow.actor.AgentDef(name = RootAgentIdentity.Name, description = "", tools = Nil)
+    val rootDef = nebflow.actor.AgentDef(name = MainBotIdentity.Name, description = "", tools = Nil)
     val root = base.copy(
-      executionIdentity = Some(ToolExecutionIdentity.issue(RootAgentIdentity.Name, "root")),
+      executionIdentity = Some(ToolExecutionIdentity.issue(MainBotIdentity.Name, "bot")),
       agentDef = Some(rootDef)
     )
 
@@ -37,6 +43,7 @@ class ToolExecutionIdentitySpec extends munit.FunSuite:
     assert(AskUserQuestionTool.trustedIdentityError(base).nonEmpty)
     intercept[IllegalArgumentException](ToolExecutionIdentity.issue("Nebula", "agent"))
     intercept[IllegalArgumentException](ToolExecutionIdentity.issue("worker", "root"))
+    intercept[IllegalArgumentException](ToolExecutionIdentity.issue("Nebula", "root"))
   }
 
   test("temp session identity allows AskUserQuestion at depth 0 while staying isolated from root-only tools") {
@@ -55,7 +62,11 @@ class ToolExecutionIdentitySpec extends munit.FunSuite:
     assert(AskUserQuestionTool.trustedIdentityError(temp).isEmpty)
     assert(AskUserQuestionTool.trustedIdentityError(temp.copy(depth = 1)).nonEmpty)
     ToolRegistry.TOOL_MAP.values
-      .filter(t => t.requiresTrustedExecutionIdentity && t != AskUserQuestionTool && !isBrowserVerb(t.name))
+      .filter(t =>
+        t.requiresTrustedExecutionIdentity && t != AskUserQuestionTool && !isBrowserVerb(t.name) && !isComputerUseVerb(
+          t.name
+        )
+      )
       .foreach { tool =>
         assert(!tool.allowsTempSessionIdentity, s"${tool.name} must not allow temp session identity")
       }
@@ -80,7 +91,11 @@ class ToolExecutionIdentitySpec extends munit.FunSuite:
     assert(AskUserQuestionTool.trustedIdentityError(bot).isEmpty)
     assert(AskUserQuestionTool.trustedIdentityError(bot.copy(depth = 1)).nonEmpty)
     ToolRegistry.TOOL_MAP.values
-      .filter(t => t.requiresTrustedExecutionIdentity && t != AskUserQuestionTool && !isBrowserVerb(t.name))
+      .filter(t =>
+        t.requiresTrustedExecutionIdentity && t != AskUserQuestionTool && !isBrowserVerb(t.name) && !isComputerUseVerb(
+          t.name
+        )
+      )
       .foreach { tool =>
         assert(!tool.allowsBotSessionIdentity, s"${tool.name} must not allow bot session identity")
       }
@@ -150,6 +165,38 @@ class ToolExecutionIdentitySpec extends munit.FunSuite:
       }
       assert(!tool.admitsExecutionIdentity(anonymous), s"$n must stay closed without an execution identity")
       assert(tool.allowsTempSessionIdentity && tool.allowsBotSessionIdentity && tool.allowsSubagentIdentity)
+    }
+  }
+
+  test("computer-use verbs admit temp / bot layers while subagent stays refused") {
+    val base = ToolContext(projectRoot = "/tmp")
+    val tempDef = nebflow.actor.AgentDef(name = "temp", description = "", tools = Nil)
+    val botDef = nebflow.actor.AgentDef(name = "custom-bot", description = "", tools = Nil)
+    val subDef = nebflow.actor.AgentDef(name = "subagent-worker", description = "", tools = Nil)
+    val temp = base.copy(
+      executionIdentity = Some(ToolExecutionIdentity.issue("temp", "temp")),
+      agentDef = Some(tempDef)
+    )
+    val bot = base.copy(
+      executionIdentity = Some(ToolExecutionIdentity.issue("custom-bot", "bot")),
+      agentDef = Some(botDef)
+    )
+    val sub = base.copy(
+      depth = 1,
+      executionIdentity = Some(ToolExecutionIdentity.issue("subagent-worker", "subagent")),
+      agentDef = Some(subDef)
+    )
+    val anonymous = base.copy(agentDef = Some(botDef))
+    val verbs = DesktopVerbNames.All ++ DesktopWriteVerbNames.All ++ DesktopRecordVerbNames.All
+    assertEquals(verbs.size, 13)
+    verbs.foreach { n =>
+      val tool = ToolRegistry.TOOL_MAP.getOrElse(n, fail(s"missing CU verb $n"))
+      assert(tool.admitsExecutionIdentity(temp), s"$n must admit temp")
+      assert(tool.admitsExecutionIdentity(bot), s"$n must admit bot")
+      assert(!tool.admitsExecutionIdentity(sub), s"$n must keep refusing subagent")
+      assert(!tool.admitsExecutionIdentity(anonymous), s"$n must stay closed without an execution identity")
+      assert(tool.allowsTempSessionIdentity && tool.allowsBotSessionIdentity)
+      assert(!tool.allowsSubagentIdentity)
     }
   }
 end ToolExecutionIdentitySpec

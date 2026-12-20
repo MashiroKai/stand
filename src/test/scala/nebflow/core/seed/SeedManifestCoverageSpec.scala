@@ -62,10 +62,12 @@ class SeedManifestCoverageSpec extends FunSuite:
    * （`PluginSourceCatalog.Builtins`，git@git.ustc.edu.cn:kaiyu/stand-dev.git）由
    * `PluginSourceSync.selfHeal()` 在 boot 期按需拉取，不再随引擎分发。判据不变：本锚点
    * 仍是**精确集合相等**，只是面积收缩一条；「自研包不得进 seed」由下方 K9-d 单独钉死。
+   *
+   * **2026-12-17 作者令（#5125「把 slideblocks 从内置插件中移除」）**：`slideblocks`
+   * 整目录移出种子树并删除 manifest 条目（6 → 5）。
    */
   private val ExpectedDefaultPlugins: Set[String] =
     Set(
-      "slideblocks",
       "visual-report",
       "web-search-toolkit",
       "browser-use",
@@ -175,9 +177,9 @@ class SeedManifestCoverageSpec extends FunSuite:
         malformed.mkString(", ")
     )
 
-  // ── c. 默认预装集恰为六条（写死锚点）────────────────────────
+  // ── c. 默认预装集恰为五条（写死锚点）────────────────────────
   test(
-    "K9-c: default preinstall set is exactly {slideblocks, visual-report, web-search-toolkit, browser-use, computer-use, document-production}"
+    "K9-c: default preinstall set is exactly {visual-report, web-search-toolkit, browser-use, computer-use, document-production}"
   ):
     val declared = declaredPluginNames()
     val added = (declared -- ExpectedDefaultPlugins).toList.sorted
@@ -229,6 +231,21 @@ class SeedManifestCoverageSpec extends FunSuite:
       sourced.contains("stand-dev"),
       "stand-dev must be a source-managed builtin (it left the seed tree on 2026-11-01 — it is fetched from " +
         "git@github.com:MashiroKai/stand-dev.git, not shipped in the jar)"
+    )
+
+  // ── e. 退役内置包：slideblocks 不在种子树 / manifest（#5125, 2026-12-17）──
+  test("K9-e: retired built-in slideblocks is absent from the seed tree and the seed manifest"):
+    assert(
+      !seedPluginNames().contains("slideblocks"),
+      s"slideblocks must be removed from src/main/resources/seed/plugins/ (#5125), got tree: ${seedPluginNames().toList.sorted}"
+    )
+    assert(
+      !declaredPluginNames().contains("slideblocks"),
+      s"slideblocks must be removed from seed/manifest.json items (#5125), got: ${declaredPluginNames().toList.sorted}"
+    )
+    assert(
+      getClass.getClassLoader.getResource("seed/plugins/slideblocks/plugin.json") == null,
+      "seed/plugins/slideblocks/plugin.json must not be on the classpath (#5125)"
     )
 
 end SeedManifestCoverageSpec

@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // agentManager.js — Agent management as a Canvas tab (VSCode Extensions style).
 // The Agents tab lists compact agent cards. Click opens a Canvas detail tab.
 //
@@ -140,11 +141,11 @@ function agentsContentEl() {
 export function renderAgentManager() {
   const content = agentsContentEl();
   if (!content) return;
-  content.innerHTML = `<div class="agent-mgr-loading" data-cv-hint="loading">${t('agentManager.loading')}</div>`;
+  setHtmlTree(content, `<div class="agent-mgr-loading" data-cv-hint="loading">${t('agentManager.loading')}</div>`);
 
   fetchAgents().then(agents => {
     if (agents.length === 0) {
-      content.innerHTML = `<div class="agent-mgr-empty" data-cv-hint="empty">${t('agentManager.noAgents')}</div>`;
+      setHtmlTree(content, `<div class="agent-mgr-empty" data-cv-hint="empty">${t('agentManager.noAgents')}</div>`);
       return;
     }
 
@@ -202,7 +203,7 @@ export function renderAgentManager() {
       html += `</div>`;
     }
 
-    content.innerHTML = html;
+    setHtmlTree(content, html);
     // Replace <i data-lucide> placeholders (orchestrator group header + Nebula avatar)
     createIconsIn(content);
 
@@ -228,7 +229,7 @@ async function populateModelTag(name) {
   if (!tag) return;
   const current = model.current || head;
   const isFallback = !!model.current && model.current !== head;
-  tag.innerHTML = `<span class="agent-mgr-model-pill${isFallback ? ' fallback' : ''}">${esc(shortModel(head))}</span>`;
+  setHtmlTree(tag, `<span class="agent-mgr-model-pill${isFallback ? ' fallback' : ''}">${esc(shortModel(head))}</span>`);
 }
 
 // ── Canvas detail tab ──────────────────────────────────────
@@ -247,7 +248,7 @@ export async function openAgentDetail(name, pin = false) {
   if (!pane) return;
 
   // Loading state
-  pane.innerHTML = `<div class="agent-detail-loading">${t('agentManager.loading')}</div>`;
+  setHtmlTree(pane, `<div class="agent-detail-loading">${t('agentManager.loading')}</div>`);
 
   // Fetch detail + model in parallel
   const [detail, model] = await Promise.all([
@@ -265,15 +266,15 @@ function renderModelSection(pane, model) {
   const noteEl = pane.querySelector('#agent-detail-model-note');
   if (noteEl) noteEl.textContent = t(modelSourceNoteKey(model || {}), rootNameParams());
   const chainEl = pane.querySelector('#agent-detail-model-chain');
-  if (chainEl) chainEl.innerHTML = resolvedChainChipsHtml(model || {});
+  if (chainEl) setHtmlTree(chainEl, resolvedChainChipsHtml(model || {}));
   const currentEl = pane.querySelector('#agent-detail-model-current');
   if (currentEl) {
     const head = chainRefs(model?.effectiveChain)[0] || '';
     const current = model?.current || head;
     const isFallback = !!model?.current && head && current !== head;
-    currentEl.innerHTML = current
+    setHtmlTree(currentEl, current
       ? `${esc(t('model.currentRun'))}: <span class="agent-detail-current-ref">${esc(current)}</span>${isFallback ? `<span class="agent-detail-fallback-dot" title="fallback"></span>` : ''}`
-      : '';
+      : '');
   }
 }
 
@@ -307,7 +308,7 @@ function renderAgentDetail(pane, name, detail, model) {
         </div>
         <div class="agent-detail-face-hint" data-cv-hint="page" id="agent-detail-face-hint">${esc(t(FACE_HINT_KEYS[faces[0].face] || ''))}</div>` : '';
 
-  pane.innerHTML = `
+  setHtmlTree(pane, `
     <div class="agent-detail">
       <div class="agent-detail-header">
         <span class="agent-detail-avatar">${esc(displayName.charAt(0).toUpperCase())}</span>
@@ -337,7 +338,7 @@ function renderAgentDetail(pane, name, detail, model) {
         ${builtin ? '' : `<textarea class="agent-detail-prompt-edit" data-agent="${esc(name)}" spellcheck="false" autocapitalize="off" autocorrect="off" style="display:none">${esc(prompt)}</textarea>
         <button class="agent-detail-save-btn" id="agent-detail-save-prompt" style="display:none">${t('agentManager.save')}</button>`}
       </div>
-    </div>`;
+    </div>`);
 
   // Model section: read-only resolved chain (source note + chips + current).
   renderModelSection(pane, model);
@@ -352,7 +353,7 @@ function renderAgentDetail(pane, name, detail, model) {
     let activeFace = faces[0] || null;
     const renderActiveFace = () => {
       import('./mdRender.js').then(() => {
-        if (pane.isConnected) roRender.innerHTML = window.renderMarkdown(activeFace ? (activeFace.systemPrompt || '') : prompt);
+        if (pane.isConnected) setHtmlTree(roRender, window.renderMarkdown(activeFace ? (activeFace.systemPrompt || '') : prompt));
       });
     };
     renderActiveFace();
@@ -381,18 +382,18 @@ function renderAgentDetail(pane, name, detail, model) {
   let sourceMode = false;
   import('./mdRender.js').then(() => {
     rendererReady = true;
-    if (pane.isConnected) promptRender.innerHTML = window.renderMarkdown(prompt);
+    if (pane.isConnected) setHtmlTree(promptRender, window.renderMarkdown(prompt));
   });
 
   const setPromptMode = (src) => {
     sourceMode = src;
-    promptToggle.innerHTML = src ? EYE_ICON_SVG : CODE_ICON_SVG;
+    setHtmlTree(promptToggle, src ? EYE_ICON_SVG : CODE_ICON_SVG);
     promptToggle.title = src ? t('agentManager.viewRendered') : t('agentManager.viewSource');
     promptRender.style.display = src ? 'none' : '';
     promptEdit.style.display = src ? '' : 'none';
     saveBtn.style.display = src ? '' : 'none';
     // Switching back to rendered re-renders the current textarea value
-    if (!src && rendererReady) promptRender.innerHTML = window.renderMarkdown(promptEdit.value);
+    if (!src && rendererReady) setHtmlTree(promptRender, window.renderMarkdown(promptEdit.value));
   };
 
   promptToggle?.addEventListener('click', () => setPromptMode(!sourceMode));

@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // messages/fmComposer.js — 好友 / 群聊 / 设备三面输入条**唯一**装配点
 // （三面-composer 统一批 2026-11-02 · 作者令「好友/群/设备的 composer 收口为同一
 // 组件（同布局同能力同行为）」+「现状设备面板缺语音输入 ⇒ 以能力最全的面为基准
@@ -43,6 +44,7 @@ import { getMicOrb } from '../micOrb.js';
 // 换行（textarea），本文件只留 `onSend` 接线；autosize 同走 `growComposerInput`。
 import { bindComposerKeys, growComposerInput, setComposerText, composerPlaceholder } from '../input/composer.js';
 import { bindComposerPaste } from '../input/pasteDrop.js';
+import { isImeComposing } from '../imeGuard.js';
 // 预发送附件条（社交同标准批 2026-11-30）：chip 面与主会话附件条**同一组件**
 // （js/chat/attachmentFace.js 单源 `.att-thumb`/`.att-file`/`.att-remove`）。
 // 队列/发送时机是本面行为；通道与闸位仍在宿主（dispatchFiles / attachAvailable 单点）。
@@ -110,7 +112,7 @@ export function buildFmComposer(opts) {
   const pendingFiles = [];
   const pendingUrls = new Map(); // File -> objectURL（缩略字节源；移除/清空时回收）
   const renderPending = () => {
-    attStrip.innerHTML = '';
+    setHtmlTree(attStrip, '');
     for (const item of pendingFiles) {
       const rm = attachmentRemoveButton(() => {
         const i = pendingFiles.indexOf(item);
@@ -122,7 +124,10 @@ export function buildFmComposer(opts) {
       });
       attStrip.appendChild(renderAttachmentFace(
         { name: item.file.name, src: pendingUrls.get(item.file) || '', mime: item.file.type || '' },
-        { rm },
+        // composer-quote-attachment-unify 批（作者令 2026-12-12）：与主会话附件条同一
+        // 形态 —— 只有纯缩略图 / 类型图标，文件名只进 title/aria-label。
+        // 视频档的字节源（objectURL）交单源默认激活，点开走统一视频播放路径。
+        { rm, iconOnly: true },
       ));
     }
   };
@@ -131,7 +136,9 @@ export function buildFmComposer(opts) {
     for (const f of Array.from(fileList || [])) {
       if (!f) continue;
       pendingFiles.push({ file: f });
-      if (/^image\//.test(f.type || '') || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(f.name || '')) {
+      const isImageFile = /^image\//.test(f.type || '') || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(f.name || '');
+      const isVideoFile = /^video\//.test(f.type || '') || /\.(mp4|m4v|webm|mov|ogv|mkv|avi)$/i.test(f.name || '');
+      if (isImageFile || isVideoFile) {
         try { pendingUrls.set(f, URL.createObjectURL(f)); } catch { /* 无缩略源 = 文件 chip 档 */ }
       }
     }
@@ -324,7 +331,7 @@ export function buildFmComposer(opts) {
     onTextChange();
   });
   input.addEventListener('keydown', (e) => {
-    if (e.isComposing || input.dataset.imeComposing === '1') return;
+    if (isImeComposing(e, input)) return;
     if (e.key === 'ArrowUp' && input.selectionStart === 0 && input.selectionEnd === 0) {
       const hist = readFmHistory();
       if (!hist.length) return;

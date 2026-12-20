@@ -32,7 +32,7 @@ import nebflow.shared.NebflowLogger
  * via Interrupt; the restarted hub serves FUTURE requests.
  */
 object InteractionHub:
-  private val logger = NebflowLogger.forName("nebflow.agent.interaction")
+  private val logger = NebflowLogger.forName("stand.agent.interaction")
 
   /**
    * permission-card-timeout 批（2026-12-02）**单点**：请求方自己的有界等待到期 ⇒
@@ -61,7 +61,7 @@ object InteractionHub:
    * 注意作用域：hub 是全局单点，故审计行覆盖一切 ask 源（内核 + 项目节点）——
    * 按前缀过滤即内核面。
    */
-  private val audit = NebflowLogger.forName("nebflow.audit")
+  private val audit = NebflowLogger.forName("stand.audit")
 
   /**
    * 槽位条目。可见性 `private[agent]`（而非 `private`）：P0-1 验收 A1-5/A1-7 要求对
@@ -593,16 +593,6 @@ object InteractionHub:
       case (item, i) if item.hcursor.downField("secret").as[Boolean].toOption.getOrElse(false) => i
     }
 
-  /** 单题的一次性参数（审计/回执用；非 ephemeral 题恒 None）。 */
-  private def ephemeralTtlOf(p: PendingRequest, idx: Int): Option[Int] =
-    p.payload.hcursor
-      .downField("items")
-      .as[List[Json]]
-      .toOption
-      .getOrElse(Nil)
-      .lift(idx)
-      .flatMap(_.hcursor.downField("ttlSec").as[Int].toOption)
-
   private def isEphemeralSlot(p: PendingRequest, idx: Int): Boolean =
     p.payload.hcursor
       .downField("items")
@@ -786,6 +776,10 @@ object InteractionHub:
     latePermissionDeliverer: Option[(PendingRequest, InteractionAnswered) => IO[Unit]] = None,
     lateAskDeliverer: Option[(PendingRequest, InteractionAnswered, List[String], List[Json]) => IO[Unit]] = None
   ): IO[Unit] =
+    // kill-gate P2（C2 第 3 条）：把「这张卡确已被答」记进 kill-gate 的已答卡台账——human
+    // 票执行前要在这里查到答案，查不到即拒绝执行（模型/引擎不许替人点）。只记已答，
+    // 不记已发；内存态，重启即清。非 IO 语句：纯内存写，无失败面。
+    nebflow.shared.killgate.KillCardLedger.markAnswered(ans.requestId)
     // 重启孤儿对账批：消费槽位随行销账（两条消费路同源——requestId 精确路 + 旧前端
     // FIFO 兜底路）。best-effort，绝不影响答复链。
     def ledgerRemove(rid: String): IO[Unit] = ledger.fold(IO.unit)(_.remove(rid))

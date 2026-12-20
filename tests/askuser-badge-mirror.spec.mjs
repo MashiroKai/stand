@@ -18,6 +18,9 @@
 //   A4 权威对账摘僵尸（重启恢复形态：旧 live 条目不在快照 ⇒ 摘除）
 //   B5 重放帧不再豁免对账（本批缺陷的核心形态钉——改前此形常驻）
 //   B6 live 帧竞态豁免保留（#250 ③ 原保护不回归）
+//   C1 修复批 2026-12-18：找不到卡时点条行只提示不取消，待答行保留（取消只认
+//      用户显式操作；重连/重放期不得把活卡当死行）
+//   C2 活卡在场时点条行只定位不取消（不回归）
 //
 // Drives the REAL mirror module (askPending.js) through
 // tests/fixtures/askuser-badge-mirror/harness.html over a throwaway static
@@ -202,6 +205,65 @@ test.describe('待答徽章镜像语义（修复批 2026-10-25）', () => {
     await new Promise(r => setTimeout(r, 15));
     await page.evaluate(() => window.__snapshot([], Date.now()));
     expect(await page.evaluate(() => window.__badge())).toEqual({ visible: false, count: '0' });
+    expect(pageErrors).toEqual([]);
+    await context.close();
+  });
+
+  // 修复批（2026-12-18）：旧 #5149 行为「点待办条找不到卡 ⇒ 走 cancelAsk 权威取消」
+  // 被证明是误杀活卡的根因（重连风暴里 DOM 暂时没有卡，自动推进/点击都会把仍在
+  // hub 的活卡取消，且服务端记成 user-cancelled）。新契约：找不到卡**不取消**，
+  // 待答行与镜像保留，只给非破坏性提示；取消只认用户显式操作。
+  test('C1 找不到卡时点条行只提示不取消：不发 askUserCancel、待答行保留', async ({ browser }) => {
+    const { context, page, pageErrors } = await newPage(browser);
+    const rid = 'asknb-dead-5149';
+    await page.evaluate((m) => window.__note(m), ask(rid, { sessionId: '' }));
+    expect(await page.evaluate(() => window.__barRows())).toBe(1);
+    await page.evaluate(() => { window.__captured.length = 0; window.__toasts.length = 0; });
+
+    // 点条行：页面无该卡 ⇒ 500ms 一次重试后仍定位不到 → 只给提示，绝不发取消帧。
+    await page.evaluate((r) => window.__jump(r), rid);
+    await page.waitForFunction(() => window.__toasts.length > 0, null, { timeout: 4000 });
+    await new Promise(r => setTimeout(r, 700)); // 越过重试窗口，确认没有延迟取消帧
+
+    const frames = await page.evaluate(() => window.__captured);
+    expect(frames.find(f => f && f.type === 'askUserCancel')).toBeFalsy();
+
+    // 待答行与镜像原样保留（权威快照仍会把它挂回来，不产生假「已移除」）。
+    expect(await page.evaluate(() => window.__badge())).toEqual({ visible: true, count: '1' });
+    expect(await page.evaluate(() => window.__barRows())).toBe(1);
+    expect(await page.evaluate(() => window.__count())).toBe(1);
+    const toasts = await page.evaluate(() => window.__toasts);
+    expect(toasts.length).toBe(1);
+    expect(toasts[0].kind).toBe('info');
+    expect(toasts[0].text).toContain('仍待作答');
+
+    expect(pageErrors).toEqual([]);
+    await context.close();
+  });
+
+  test('C2 活卡在场时点条行只定位不取消（不回归）', async ({ browser }) => {
+    const { context, page, pageErrors } = await newPage(browser);
+    const rid = 'asknb-live-card-5149';
+    await page.evaluate((m) => window.__note(m), ask(rid, { sessionId: '' }));
+    await page.evaluate((r) => {
+      const row = document.createElement('div');
+      row.className = 'row ai';
+      const box = document.createElement('div');
+      box.className = 'option-box';
+      box.dataset.requestId = r;
+      row.appendChild(box);
+      document.body.appendChild(row);
+    }, rid);
+    await page.evaluate(() => { window.__captured.length = 0; window.__toasts.length = 0; });
+
+    await page.evaluate((r) => window.__jump(r), rid);
+    await new Promise(r => setTimeout(r, 750)); // 越过一次重试窗口
+
+    expect(await page.evaluate(() => window.__captured)).toEqual([]);
+    expect(await page.evaluate(() => window.__toasts)).toEqual([]);
+    expect(await page.evaluate(() => window.__count())).toBe(1);
+    expect(await page.evaluate(() => window.__barRows())).toBe(1);
+
     expect(pageErrors).toEqual([]);
     await context.close();
   });

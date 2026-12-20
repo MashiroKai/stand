@@ -101,54 +101,6 @@ object ChatCommand extends CliCommand:
 
 end ChatCommand
 
-object AskCommand extends CliCommand:
-  def name = "ask"
-  def description = "Single question (no session)"
-  def subcommands = List(AskRun)
-
-  def examples = List("stand ask \"what is 2+2?\"")
-
-  private object AskRun extends CliSubcommand:
-    def name = "ask"
-    def description = "Ask a question"
-
-    def params = List(
-      // A11: this list used to omit the very positional the body consumes as
-      // the question, which is why the router could not tell that `ask "q"`
-      // was missing its required `session`. Declaration order is the slot
-      // order (question first: that is what the body reads from position 0).
-      CliParam("question", None, "Question text", required = true),
-      CliParam("session", Some('s'), "Session ID (required for ask)", required = true)
-    )
-
-    def run(ctx: CliContext): IO[CliResult] =
-      ctx.client match
-        case None => IO.pure(CliResult.Error("Gateway not running"))
-        case Some(client) =>
-          val question = ctx.positionalArgs.headOption.getOrElse("")
-          val sessionId = ctx.args.get("session").getOrElse("")
-          if question.isEmpty then IO.pure(CliResult.Error("No question provided"))
-          else if sessionId.isEmpty then IO.pure(CliResult.Error("Session ID required (--session)"))
-          else
-            client
-              .command(
-                Json.obj(
-                  "type" -> "ask".asJson,
-                  "question" -> question.asJson,
-                  "sessionId" -> sessionId.asJson
-                )
-              )
-              .map(resp =>
-                // C2: `ask` had no text mode — it always printed the raw JSON.
-                if ctx.json then CliResult.Json(resp)
-                else CliResult.text(s"Question sent to session $sessionId")
-              )
-          end if
-
-  end AskRun
-
-end AskCommand
-
 object InterruptCommand extends CliCommand:
   def name = "interrupt"
   def description = "Interrupt current response"

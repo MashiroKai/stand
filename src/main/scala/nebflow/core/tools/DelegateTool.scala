@@ -56,7 +56,7 @@ object DelegateTool extends Tool:
    * 的腿照常收尾，阻塞事实写进终稿正文。
    */
   val BriefReportLine: String =
-    """[report] For implementation tasks, reconnaissance and a decision are intermediate steps: continue the authorized implementation and checks, and map each acceptance criterion to its artifact and verification before ending. Your final assistant text IS the deliverable: end the task by writing the work result as your final text — self-contained, the work result first, verification evidence included. Commit changes on your branch before wrapping up when the task produces them. If the task could not be completed, say the blocker plainly in the same final text — there is no separate blocked channel. Your identity and workspace remain open for Mail after this round. Once your branch passes full green verification, merge it promptly into the local baseline branch (`feat/base` or the project's local integration line) by default unless the task specifies otherwise, and state plainly what landed or sits on which branch. Do not push, publish, tag, promote to `main`/release lines, or restart production services without explicit author approval. Wrapping up while your own scope still has nonterminal nodes is refused by the engine: finish or cancel them first."""
+    """[finish] For implementation tasks, reconnaissance and a decision are intermediate steps: continue the authorized implementation and checks, and map each acceptance criterion to its artifact and verification before ending. Your deliverable goes into `Finish(summary)` — the call is what the caller receives, so put the work result first, self-contained, with the verification evidence, and list produced files under `artifacts`. Commit changes on your branch before calling Finish when the task produces them. If the task could not be completed, say the blocker plainly under `issues` — there is no separate blocked channel. Your identity and workspace remain open for Mail after this round. Once your branch passes full green verification, merge it promptly into the local baseline branch (or the project's local integration line) by default unless the task specifies otherwise, and state plainly what landed or sits on which branch. Do not push, publish, tag, promote to `main`/release lines, or restart production services without explicit author approval."""
 
   /**
    * D12-b reset 警示行（delegate reset 零闸治理，作者裁定 2026-10-23）：就地腿
@@ -88,7 +88,7 @@ object DelegateTool extends Tool:
 
 **Rules:**
 - Do not duplicate the delegate's work; the ACK is not the result.
-- Knowledge docs (designs, audits, research) land in `<dataRoot>/projects/<project>/.stand/docs/` (Obsidian frontmatter + ≥1 wikilink; validate via `check_wiki_docs.py --project <project>`).
+- Knowledge docs (designs, audits, research) land in `<dataRoot>/projects/<project>/.stand/docs/` (Obsidian frontmatter + ≥1 wikilink; follow the mounted visual-report / wiki-docs discipline for validation, `--project <project>`).
 - **Limits:** No hard concurrency limit — in-flight delegates run concurrently.
 - **Safety:** Protect running instances by PID/port/data root; never use `pkill -f java`, `killall java`, or `pkill sbt`. For isolated instances you created, record PID, run `kill -TERM <pid>`, verify the PID is gone and the port has no listener (escalate to `kill -KILL <pid>` if needed), and retain verification output. Guarded restart (`~/.stand/bin/stand-restart.sh --canary` with compile/canary/idle checks intact; idle checks are not a guarantee; never `--hot`, `--force`, or `--no-compile`) requires explicit user authorization and higher-priority runtime/tool permission; otherwise ask the user to run it manually."""
 
@@ -135,7 +135,7 @@ object DelegateTool extends Tool:
             "verbatim). Images are visible to the delegate through Read (vision-ready); an image above the 10 MiB Read cap is " +
             "refused explicitly and the manifest says so. A project that executes on another device is DELIVERED, not refused: " +
             "the files are pushed to that device in verified chunks (the device re-computes each chunk digest and the " +
-            "whole-file sha256 — both must match the original) into <device workspace>/.nebflow/attachments/<taskId>/, and the " +
+            "whole-file sha256 — both must match the original) into <device workspace>/.stand/attachments/<taskId>/, and the " +
             "manifest lists those DEVICE absolute paths (the local path stays as provenance only). Device offline / refused / " +
             "disk full / digest mismatch / engine too old = the WHOLE dispatch fails and names the file and the reason — never " +
             "a silent 'path in the brief'.").asJson
@@ -170,10 +170,16 @@ object DelegateTool extends Tool:
   /**
    * delegate brief 装配单点（sleep-poll 禁令批 C 段抽纯函数——spec 判红锚）。
    * 布局：工作座行（+ 绑定行）→ reset 警示行（D12-b）→ 终态语义行
-   * （[[BriefReportLine]]）→ 交付落点纪律行（[[Defaults.DeliveryLandingLine]]，
-   * worktree/tmp 落点批 2026-11-19）→ 等待纪律铁律（[[Defaults.NoSleepPollRule]]）→
-   * 插件能力查询行（[[Defaults.PluginDiscoveryLine]]，stand-plugins 批）→
-   * 空行 → 任务全文（→ 插件注入块）。
+   * （[[BriefReportLine]]）→ 终态契约（[[Defaults.FinishRule]]）→ 执行面等待纪律
+   * （[[Defaults.ExecutorWaitingRule]]）→ 交付落点纪律行（[[Defaults.DeliveryLandingLine]]，
+   * worktree/tmp 落点批 2026-11-19）→ 插件能力查询行（[[Defaults.PluginDiscoveryLine]]，
+   * stand-plugins 批）→ 空行 → 任务全文（→ 插件注入块）。
+   *
+   * retire-report-block PR A（作者裁定 2026-12-14 21:14/21:24）：后台三面的
+   * report 块纪律注入（delegate / 节点 / subagent）整体删除——执行面不再产出
+   * `<report>` 块，收口改由 `Finish` 工具承担；执行面的等待纪律改引
+   * [[Defaults.ExecutorWaitingRule]]（在飞的活必须在回合内 bgwait 等完）。
+   * PR B 删除旧等待铁律常量本身（零注入点，不反向注入 root / temp）。
    * 铁律置于任务正文之前：单 turn 会话的第一屏即见（747cd36a 形态的启动面
    * 防线——与其在长轮询后靠 LoopGuard 兜底，不如开局立规）。
    *
@@ -181,13 +187,6 @@ object DelegateTool extends Tool:
    * （设计稿 proposal 逐字：the kill switch is retired rather than allowing a
    * full-text leak）——纪律行**恒注入**，不再有闸态分支（原来那个
    * `includeOutputRule=false` 口子在生产侧从无调用点，只服务离线两态 spec）。
-   *
-   * 等级泄露修复批（2026-12-11，作者裁定①移交修复 + 原令「后台智能体不需要有这个
-   * 提示词」）：report 块纪律行的 brief 注入**整体回收**——纪律只服务用户可见会话
-   * （root 面 PromptSections order-375 / temp order-374 / ask 装配腿），delegate 是
-   * 后台智能体，它的产出是**交接**（agent-to-agent 全程不过滤），指示词进 brief 属
-   * 提示词泄露。回收后 delegate 产出纯文本 ⇒ 过程腿全文显示（见
-   * [[nebflow.agent.ChildReport.body]] 的全文 fallback）。
    */
   private[tools] def assembleBrief(
     workspaceLine: String,
@@ -210,9 +209,11 @@ ${ResetHazardLine}
 ${nebflow.prompts.PromptCatalog.Shared.WorktreeDiscipline}
 ${reportLine}
 
-${Defaults.DeliveryLandingLine}
+${Defaults.FinishRule}
 
-${Defaults.NoSleepPollRule}
+${Defaults.ExecutorWaitingRule}
+
+${Defaults.DeliveryLandingLine}
 
 ${Defaults.PluginDiscoveryLine}${dispatcherDiscipline.map(l => s"\n\n$l").getOrElse("")}
 
@@ -671,42 +672,68 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
     attachmentPaths: List[String],
     ctx: ToolContext
   ): IO[Either[ToolError, String]] =
-    // 执行器选择：显式 `executor` 参数是唯一选择输入，参数缺省 ⇒ 配置默认
-    // （executor.default；未配置/不可用 ⇒ 内置执行器）。
+    // 执行器选择：显式 `executor` 参数优先；参数缺省 ⇒ 本 Bot 默认执行器（#5146，
+    // Bot.defaultExecutor）⇒ 全局配置默认 executor.default（未配置/不可用 ⇒ 内置）。
     // fail-closed：不可用的选择 = 显式错误，零静默回落。
-    ExecutorRegistry.resolveRequested(input("executor").flatMap(_.asString)) match
-      case Left(err) => IO.pure(Left(ToolError(err)))
-      case Right(ExecutorRegistry.ResolvedSelection.Internal) =>
-        // 模式参数（Batch 1 封口）：词表解析单点 = 纯函数 [[nebflow.core.delegate.ModeParam.resolve]]——
-        // 不填 ⇒ 确定性 kernel；`dispatcher` / `auto` / `merger` / 其它词 ⇒ 显式报错。
-        val modeParam = input("mode").flatMap(_.asString).map(_.trim.toLowerCase).filter(_.nonEmpty)
-        nebflow.core.delegate.ModeParam.resolve(modeParam) match
-          case Right(modeDecision) =>
-            internalSpawn(
-              project,
-              task,
-              description,
-              ctx,
-              input("executor").flatMap(_.asString),
-              modeDecision,
-              shortName,
-              attachmentPaths
-            )
-          case Left(err) => IO.pure(Left(ToolError(err)))
-        end match
-      case Right(ExecutorRegistry.ResolvedSelection.External(defn, binPath)) =>
-        // 外部执行器腿不参与双模式（Q5 裁定：恒单会话执行形态 = kernel 语义）；
-        // mode 参数在场 = 显式拒（语义不存在的参数不静默吞）。
-        if input("mode").exists(_.asString.exists(_.trim.nonEmpty)) then
-          IO.pure(
-            Left(
-              ToolError(
-                "Delegate: the mode parameter applies to the built-in executor only — external executors are always single-session (kernel semantics). Drop the parameter or omit executor."
+    val explicitExecutor = input("executor").flatMap(_.asString)
+    val executorParamIO: IO[Option[String]] =
+      if explicitExecutor.exists(_.trim.nonEmpty) then IO.pure(explicitExecutor)
+      else resolveBotDefaultExecutor(ctx).map(_.orElse(explicitExecutor))
+    executorParamIO.flatMap { executorParam =>
+      ExecutorRegistry.resolveRequested(executorParam) match
+        case Left(err) => IO.pure(Left(ToolError(err)))
+        case Right(ExecutorRegistry.ResolvedSelection.Internal) =>
+          // 模式参数（Batch 1 封口）：词表解析单点 = 纯函数 [[nebflow.core.delegate.ModeParam.resolve]]——
+          // 不填 ⇒ 确定性 kernel；`dispatcher` / `auto` / `merger` / 其它词 ⇒ 显式报错。
+          val modeParam = input("mode").flatMap(_.asString).map(_.trim.toLowerCase).filter(_.nonEmpty)
+          nebflow.core.delegate.ModeParam.resolve(modeParam) match
+            case Right(modeDecision) =>
+              internalSpawn(
+                project,
+                task,
+                description,
+                ctx,
+                input("executor").flatMap(_.asString),
+                modeDecision,
+                shortName,
+                attachmentPaths
+              )
+            case Left(err) => IO.pure(Left(ToolError(err)))
+          end match
+        case Right(ExecutorRegistry.ResolvedSelection.External(defn, binPath)) =>
+          // 外部执行器腿不参与双模式（Q5 裁定：恒单会话执行形态 = kernel 语义）；
+          // mode 参数在场 = 显式拒（语义不存在的参数不静默吞）。
+          if input("mode").exists(_.asString.exists(_.trim.nonEmpty)) then
+            IO.pure(
+              Left(
+                ToolError(
+                  "Delegate: the mode parameter applies to the built-in executor only — external executors are always single-session (kernel semantics). Drop the parameter or omit executor."
+                )
               )
             )
-          )
-        else externalSpawn(project, task, description, defn, binPath, ctx, shortName, attachmentPaths)
+          else externalSpawn(project, task, description, defn, binPath, ctx, shortName, attachmentPaths)
+    }
   end dispatchLeg
+
+  /**
+   * #5146：本会话所属 Bot 的 `defaultExecutor`（None = 未设/无此 Bot ⇒ 跟随全局默认）。
+   * 会话查不到（子智能体会话）时回落到 rootSessionId 所属 Bot。
+   */
+  private[nebflow] def resolveBotDefaultExecutor(ctx: ToolContext): IO[Option[String]] =
+    val candidates = List(ctx.sessionId, ctx.rootSessionId).flatten.map(_.trim).filter(_.nonEmpty).distinct
+    def lookup(ids: List[String]): IO[Option[String]] =
+      ids match
+        case Nil => IO.pure(None)
+        case id :: rest =>
+          nebflow.core.BotStore.default
+            .findBySessionId(id)
+            .map(_.flatMap(_.defaultExecutor))
+            .handleError(_ => None)
+            .flatMap {
+              case Some(v) => IO.pure(Some(v))
+              case None => lookup(rest)
+            }
+    lookup(candidates)
 
   /** 派发台账一条（fail-soft：失败不阻断派发，回执无号码）。 */
   private def createLedgerEntry(
@@ -779,7 +806,7 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
             //
             // 附件 × 设备座位（跨设备附件批 2026-11-05，作者令「这个也要支持」）：**不再拒**
             // —— 附件先经 [[nebflow.core.delegate.RemoteAttachments]] 逐块送到**设备盘**的
-            // `<设备 workspace>/.nebflow/attachments/<id>/`（接收端自算块/整件摘要，本机
+            // `<设备 workspace>/.stand/attachments/<id>/`（接收端自算块/整件摘要，本机
             // sha256 与对端重算值逐件等值），清单里给的是**对端绝对路径**。
             for
               rootSid <- callerRootOf(ctx, resources)
@@ -808,8 +835,11 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
                     devTarget
                   )
               preSubagentId = s"delegate-$KernelAgentName-${java.util.UUID.randomUUID().toString.take(8)}"
+              // 座位策略（mode 批 2026-12-14）：本机项目派发才解析策略（B=绑定 / A=座位即派发工作区）；
+              // 设备腿 / 无项目派发没有座位策略概念——合成 A 座位占位，回执不加行（逐字不变）。
+              projectLocalDispatch = sessionDevice.isEmpty && resolvedProject.isDefined
               ensuredRes <-
-                if sessionDevice.isEmpty && resolvedProject.isDefined then
+                if projectLocalDispatch then
                   ensureWorkspaceForDispatch(
                     workspace = workspace,
                     project = resolvedProject,
@@ -818,10 +848,20 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
                     originDevice = binding.map(_.deviceId).filter(_.nonEmpty).getOrElse("local"),
                     owner = resolvedProject.getOrElse("stand")
                   )
-                else IO.pure(Right(None))
+                else
+                  IO.pure[Either[ToolError, nebflow.core.project.ChangeAcceptanceEngine.DispatchSeat]](
+                    Right(
+                      nebflow.core.project.ChangeAcceptanceEngine.DispatchSeat(
+                        mode = "A",
+                        mainRoot = java.nio.file.Paths.get(workspace).toAbsolutePath.normalize,
+                        policyFile = None,
+                        ensured = None
+                      )
+                    )
+                  )
               result <- ensuredRes match
                 case Left(err) => IO.pure(Left(err))
-                case Right(ensuredOpt) =>
+                case Right(seat) =>
                   staged match
                     case Left(err) => IO.pure[Either[ToolError, String]](Left(err))
                     case Right(attachmentPlan) =>
@@ -856,7 +896,10 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
                           shortName = shortName,
                           // 附件传输批：稳定副本计划（清单在 brief 末尾渲染）。
                           attachmentPlan = attachmentPlan,
-                          ensuredWorkspace = ensuredOpt,
+                          ensuredWorkspace = seat.ensured,
+                          // 座位策略回执行（mode 批 2026-12-14 裁定 d）：实际策略文件路径进回执
+                          // （仅本机项目派发；设备腿 / 无项目派发逐字不变）。
+                          seatPolicyLine = if projectLocalDispatch then seatPolicyReceiptLine(seat) else "",
                           subagentIdOverride = Some(preSubagentId)
                         )
                       yield r
@@ -869,7 +912,7 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
         // 不进此分支（resolveRequested 已折叠为 Internal）。
         //
         // 附件 × 设备执行（跨设备附件批 2026-11-05）：**不再拒** —— 附件先送到**设备盘**
-        // 的 `<origin workspace>/.nebflow/attachments/<id>/`（逐块 + 接收端自算摘要，
+        // 的 `<origin workspace>/.stand/attachments/<id>/`（逐块 + 接收端自算摘要，
         // 整批失败则 nothing is spawned），清单随 task 文本进 delegate-spawn 载荷，
         // 里面是对端绝对路径；本机路径只作溯源行。
         executorParam.map(_.trim).filter(_.nonEmpty) match
@@ -1198,6 +1241,20 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
   private def withAttachmentManifest(task: String, plan: DelegateAttachments.Plan): String =
     if plan.isEmpty then task else task + "\n\n" + DelegateAttachments.render(plan)
 
+  /**
+   * 座位策略回执行（mode 批 2026-12-14 裁定 d）：派发回执记录实际使用的策略文件路径。
+   * A 无文件 ⇒ 点名检查过的路径（缺省 A）；A 有文件 ⇒ via <路径>；B ⇒ 策略文件 +
+   * （绑定行已给托管树）。非项目 / 设备腿没有座位策略概念 ⇒ 不加行（回执逐字不变）。
+   */
+  private def seatPolicyReceiptLine(
+    seat: nebflow.core.project.ChangeAcceptanceEngine.DispatchSeat
+  ): String =
+    val policyRef = seat.policyFile match
+      case Some(p) => p.toString.replace('\\', '/')
+      case None => seat.mainRoot.toString.replace('\\', '/') + "/.stand/branch-policy.json (absent)"
+    val seatNote = if seat.ensured.isDefined then "" else " — dispatch workspace is the seat; no managed worktree"
+    s"\nSeat policy: mode=${seat.mode} via $policyRef$seatNote"
+
   private[nebflow] def ensureWorkspaceForDispatch(
     workspace: String,
     project: Option[String],
@@ -1205,10 +1262,19 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
     delegateId: String,
     originDevice: String = "local",
     owner: String = "stand"
-  ): IO[Either[ToolError, Option[nebflow.core.project.ChangeAcceptanceEngine.EnsuredWorkspace]]] =
+  ): IO[Either[ToolError, nebflow.core.project.ChangeAcceptanceEngine.DispatchSeat]] =
     IO.blocking {
       val wsPath = os.Path(workspace)
-      if !nebflow.core.GitWorktrees.isGitRepo(wsPath) then Right(None)
+      if !nebflow.core.GitWorktrees.isGitRepo(wsPath) then
+        // 非 git 工作区：没有策略概念 —— 缺省 A，座位 = 派发工作区（不建树、不写绑定）。
+        Right(
+          nebflow.core.project.ChangeAcceptanceEngine.DispatchSeat(
+            mode = "A",
+            mainRoot = wsPath.toNIO.toAbsolutePath.normalize,
+            policyFile = None,
+            ensured = None
+          )
+        )
       else
         val tid = taskId.map(_.trim).filter(_.nonEmpty).getOrElse(s"dispatch-${delegateId.takeRight(8)}")
         nebflow.core.project.ChangeAcceptanceEngine.ensureWorkspace(
@@ -1220,19 +1286,21 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
         ) match
           case Left(err) =>
             Left(ToolError(s"Delegate: ensureWorkspace failed — $err"))
-          case Right(ensured) =>
-            scala.util.Try {
-              TaskLedgerStore
-                .open()
-                .recordEvidenceSync(
-                  tid,
-                  branch = Some(ensured.sourceBranch),
-                  worktree = Some(ensured.worktreePath),
-                  commit = Some(ensured.baseSha),
-                  delegateAddress = Some(s"delegate:$delegateId")
-                )
+          case Right(seat) =>
+            seat.ensured.foreach { ensured =>
+              scala.util.Try {
+                TaskLedgerStore
+                  .open()
+                  .recordEvidenceSync(
+                    tid,
+                    branch = Some(ensured.sourceBranch),
+                    worktree = Some(ensured.worktreePath),
+                    commit = Some(ensured.baseSha),
+                    delegateAddress = Some(s"delegate:$delegateId")
+                  )
+              }
             }
-            Right(Some(ensured))
+            Right(seat)
     }
 
   private def spawnKernel(
@@ -1261,6 +1329,8 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
     /** 附件传输批（2026-11-05）：已落地的稳定副本计划（空 = 本次不带附件）。 */
     attachmentPlan: DelegateAttachments.Plan = DelegateAttachments.empty,
     ensuredWorkspace: Option[nebflow.core.project.ChangeAcceptanceEngine.EnsuredWorkspace] = None,
+    /** 座位策略回执行（mode 批 2026-12-14）：非项目派发 = 空串（回执逐字不变）。 */
+    seatPolicyLine: String = "",
     subagentIdOverride: Option[String] = None
   ): IO[Either[ToolError, String]] =
     // 提示词来源拆分批（2026-10-08）：delegate spawn 走 **delegate 面解析路径**
@@ -1291,6 +1361,7 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
           shortName = shortName,
           attachmentPlan = attachmentPlan,
           ensuredWorkspace = ensuredWorkspace,
+          seatPolicyLine = seatPolicyLine,
           subagentIdOverride = subagentIdOverride
         ).map(_.map { case (subagentId, ack) => ack + DelegateRegistry.continuationLine(subagentId) })
     }
@@ -1353,6 +1424,8 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
      */
     resumedFrom: Option[String] = None,
     ensuredWorkspace: Option[nebflow.core.project.ChangeAcceptanceEngine.EnsuredWorkspace] = None,
+    /** 座位策略回执行（mode 批 2026-12-14）：非项目派发 = 空串（回执逐字不变）。 */
+    seatPolicyLine: String = "",
     subagentIdOverride: Option[String] = None
   ): IO[Either[ToolError, (String, String)]] =
     val childDepth = parentDepth + 1
@@ -1388,10 +1461,10 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
     // kernel/未判定：spawn 时对整 brief 一次分配（现状逐字）；
     // dispatcher：本体零插件——跳过 allocatePreparation，审计行记
     // allocation=dispatcher-off（Inert 族新词：模式性豁免，非故障）。
-    val pluginLeg: IO[Either[String, (NodeEngine.PluginPreparation, PluginInjection.AllocatedSet)]] =
+    val pluginLeg: IO[Either[String, (PluginInjection.PluginPreparation, PluginInjection.AllocatedSet)]] =
       if isDispatcher then
         modeAudit.as(
-          Right(NodeEngine.PluginPreparation.empty -> PluginInjection.AllocatedSet(Nil, "dispatcher-off"))
+          Right(PluginInjection.PluginPreparation.empty -> PluginInjection.AllocatedSet(Nil, "dispatcher-off"))
         )
       else modeAudit *> PluginInjection.allocatePreparation(subject = subagentId, taskText = task, project = project)
 
@@ -1436,7 +1509,8 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
               shortName = shortName,
               resumedFrom = resumedFrom,
               attachmentPlan = attachmentPlan,
-              ensuredWorkspace = ensuredWorkspace
+              ensuredWorkspace = ensuredWorkspace,
+              seatPolicyLine = seatPolicyLine
             )
         }
     }
@@ -1464,7 +1538,7 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
     safetyMode: String,
     resolvedRoot: String,
     subagentId: String,
-    preparation: nebflow.core.project.NodeEngine.PluginPreparation,
+    preparation: nebflow.core.project.PluginInjection.PluginPreparation,
     allocated: nebflow.core.project.PluginInjection.AllocatedSet,
     delegatedBy: Option[String] = None,
     /** 跨设备批（2026-10-25）：会话默认设备上下文（设备项目 delegate）。None = 本机。 */
@@ -1489,7 +1563,9 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
      * brief 与回执逐字节不变）。
      */
     attachmentPlan: DelegateAttachments.Plan = DelegateAttachments.empty,
-    ensuredWorkspace: Option[nebflow.core.project.ChangeAcceptanceEngine.EnsuredWorkspace] = None
+    ensuredWorkspace: Option[nebflow.core.project.ChangeAcceptanceEngine.EnsuredWorkspace] = None,
+    /** 座位策略回执行（mode 批 2026-12-14）：非项目派发 = 空串（回执逐字不变）。 */
+    seatPolicyLine: String = ""
   ): IO[Either[ToolError, (String, String)]] =
     val agentName = agentDef.name
     val isDispatcher = modeDecision.mode == DualModeConfig.ModeDispatcher
@@ -1521,9 +1597,8 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
         projectBinding = projectBinding
       )
       // brief：工作座行 + 终态语义行（[[BriefReportLine]]，来源拆分批上提为公开
-      // 常量以便判据门钉住）+ sleep-poll 禁令批 C 段：等待纪律铁律
-      // （Defaults.NoSleepPollRule 单点文本）。装配单点 = [[assembleBrief]]（spec
-      // 判红锚）。
+      // 常量以便判据门钉住）+ 执行面等待纪律（[[Defaults.ExecutorWaitingRule]] 单点
+      // 文本）。装配单点 = [[assembleBrief]]（spec 判红锚）。
       val reportLine = BriefReportLine
       // 设备项目 workspace 行（跨设备批）：真实工作区在设备本盘——行里给设备盘
       // 路径 + 默认路由语义（本机座位 = brain 根仅是引擎侧锚点，非项目文件）。
@@ -1598,7 +1673,9 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
       }
       val ack =
         s"""Delegate task started in the background${taskId.map(n => s" (task #$n)").getOrElse("")}.
-Executor: ${agentName}; workspace: $effectiveWs${project.map(p => s" (project '$p')").getOrElse("")}.$bindingAckLine
+Executor: ${agentName}; workspace: $effectiveWs${project
+            .map(p => s" (project '$p')")
+            .getOrElse("")}.$bindingAckLine$seatPolicyLine
 Mode: ${modeDecision.mode} (${modeDecision.leg} — ${modeDecision.reason}).${
             if attachmentLine.isEmpty then "" else "\n" + attachmentLine
           }
@@ -1890,28 +1967,6 @@ You will be notified when it completes via a system message. Do NOT duplicate th
             )
           )
           .handleErrorWith(e => logger.warn(s"ChainStore delegate-spawn line failed: ${e.getMessage}").void)
-        // N1 刀1（v3 §6/A3 宿主挂载腿）：spawn 成功即挂 delegate 作用域宿主——FlowMapStore
-        // openScope（`<基工作区>/.nebflow/flow-maps/<会话id>/`）＋ NodeEngine 实例（自根：
-        // rootSessionId = 会话 id，节点 out=Nebula 投 delegate 本人）。存储锚 = 基工作区
-        // （`workspace` 参数——判是腿的 worktree 只作座位不作存储根，台账寿命长于 worktree）。
-        // fail-soft：挂载失败只 WARN，绝不拖垮 delegate 本体（刀1 面 additive——工具面在刀2
-        // 接入作用域；「查无作用域图」在刀2 有显式报错形态）。
-        _ <-
-          nebflow.core.project.DelegateFlowHosts
-            .mount(
-              delegateId = subagentId,
-              project = project,
-              baseWorkspace = workspace,
-              engineCwd = effectiveWs,
-              system = system,
-              resources = resources,
-              wsSend = Some(childWsSend)
-            )
-            .handleErrorWith(e =>
-              logger
-                .warn(s"delegate flow-host mount failed (delegate continues without a scope map): ${e.getMessage}")
-                .as(None)
-            )
         // 派发即落账（防断链片 1b）：与外部执行器腿、跨设备腿共用同一函数
         // `DelegateLedgerReconcile.recordDispatchSync`（锚点解析口径只有一处）；
         // 写入失败/条目缺失必须留痕，不再静默吞掉。

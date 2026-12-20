@@ -6,9 +6,9 @@
 
 工具注册表与内置工具（最大子模块，83 个文件）。
 
-**入口建议**：先读 [`NodeEditTool.scala`](NodeEditTool.scala)（本模块最大文件）。
+**入口建议**：先读 [`RemoteExecutor.scala`](RemoteExecutor.scala)（本模块最大文件）。
 
-## 文件（83）
+## 文件（76）
 
 | 文件 | 说明 |
 |---|---|
@@ -28,7 +28,6 @@
 | [`BgTaskRegistry.scala`](BgTaskRegistry.scala) | Global registry of active background tasks (local Bash + remote). Used by the WS reconnect handler to sync fro |
 | [`BlockingSubagent.scala`](BlockingSubagent.scala) | BlockingSubagent —— 阻塞式只读侦察子会话的单一 spawn 点。 Explore 同型（外部 CLI agent 的 explore 型子代理）：spawn 一个 `subagent` |
 | [`BrowseGetCursor.scala`](BrowseGetCursor.scala) | BrowseGetCursor —— 浏览取件**分块拉取腿**的收端游标（M2 · 设计 v1 §7 M2-1）。 作者令「Windows 下载进度条」的正主腿：改前浏览取件 = `RemoteExecutor.tra |
-| [`ChainWriteTool.scala`](ChainWriteTool.scala) | ChainWrite —— **整链一次登记**（N1 刀2 · 设计 v3 §5/S4；⑴′ 代裁＝独立件，不塞 既有工具件）。 |
 | [`CurlTool.scala`](CurlTool.scala) | 定义: CurlTool |
 | [`DelegateTool.scala`](DelegateTool.scala) | DelegateTool —— Nebula 唯一的派发入口（unified-delegate 批 2026-10-03）。 大改后的形态（作者令）：**只填 `task` 与 `project`（选填）**—— |
 | [`DeviceProfile.scala`](DeviceProfile.scala) | 单个实测字段的值 + 探测时刻。`source` 恒为 "auto"（结构即声明，不另设键）。 |
@@ -40,23 +39,17 @@
 | [`FileOpenCache.scala`](FileOpenCache.scala) | 索引条目（持久层账面；`last` 变量字段供 LRU touch 原地更新）。 |
 | [`FileRefs.scala`](FileRefs.scala) | Shared policy for local file references inside HTML that a tool hands to a browser context (Card → chat iframe |
 | [`FleetRoster.scala`](FleetRoster.scala) | Fleet roster —— `# Devices` 段的花名册渲染器（台账 #913 ①，2026-10-26）。 纯函数件：输入 = 本机身份（deviceId/名称/platform/能力面/version）+  |
-| [`FlowReportStore.scala`](FlowReportStore.scala) | Stored flow-node report payload: verdict + output + structured slots. FlowReportTool 随 flow 三工具退役删除，本数据 |
 | [`FriendMessageTool.scala`](FriendMessageTool.scala) | SendMessage tool — A2A 一期 agent 发消息能力（friends-messaging-arch §7.1 冻结设计 + 方向补充 spec §2），附件腿批扩为**统一目标模型 |
 | [`GenerateImageTool.scala`](GenerateImageTool.scala) | 内置生图工具（imagegen 双层批 2026-10-24；功能开放批 2026-10-30 正式产品面； 交互修正批 2026-10-30 作者令：非阻塞 job → **阻塞语义**——照 Codex 玩法定案）。 |
 | [`GlobTool.scala`](GlobTool.scala) | /*.ts" - `*` matches a single path level only (e.g. "*.js" = files directly in path, NOT recursive); use "**"  |
 | [`GrepTool.scala`](GrepTool.scala) | Grep results are typically large — lower threshold to persist early. |
 | [`ImageInject.scala`](ImageInject.scala) | Shared image-preparation pipeline for LLM injection. Two consumers: |
 | [`ListFriendsTool.scala`](ListFriendsTool.scala) | ListFriends — Nebula 编排面**只读**好友名册（好友消息改造批 ⑩；方案 `20260912_011320_好友消息改造批方案` §4.5 定稿 + 判词 |
-| [`LoadTool.scala`](LoadTool.scala) | Agent-name set a team's references may resolve against: global agents ∪ the team's own local agents (teams/<na |
 | [`MailTool.scala`](MailTool.scala) | Agent-to-agent communication tool. Delivery — **every Mail is immediate**: one mode, and no parameter to choos |
 | [`MemoryChangeNotifier.scala`](MemoryChangeNotifier.scala) | Detects when agent modifies memory files via Write/Edit and pushes a `memoryChanged` WebSocket event so the fr |
 | [`MemoryDirectWriteGuard.scala`](MemoryDirectWriteGuard.scala) | MemoryDirectWriteGuard — budget pre-check + over-budget system-reminder for the direct-write memory form ( |
 | [`NfCacheInvalidator.scala`](NfCacheInvalidator.scala) | NfCacheInvalidator —— 引擎侧文件变更 ⇒ `nf-cache-invalidate {path}` WS 广播的 单一发射点（M2 · 设计 v1 §6.1 事件失效腿）。 |
-| [`NodeCancelTool.scala`](NodeCancelTool.scala) | 定义: NodeCancelTool |
-| [`NodeEditTool.scala`](NodeEditTool.scala) | notifyDispatcher 参数载体：call() 解析的 （flag, provided）经 implicit 从 call() 词法作用域自动填入 createNode/proceed/ |
-| [`NodeListTool.scala`](NodeListTool.scala) | status 过滤参数解析（语义⑤a）：三形态宽容（单值 string / array / 逗号串， 复用 parseIn 语义），逐值对生命周期枚举校验——非法值给可行动错误（列出全部 |
 | [`NodeTools.scala`](NodeTools.scala) | Node 工具集（#28 阶段 0，方案 §2.2 —— Flow Map 节点拓扑与执行编排）。 全部走工具、0 文件写入（验收①）：拓扑变更经 FlowMapStore 单事务原子更新； |
-| [`PerceptionMailTool.scala`](PerceptionMailTool.scala) | `EmailSend` 工具（r2 §7 / §13 agent 工具面，r3+ 增强）：感知邮件发送的 拟稿入口。**工具只负责「落草稿 + 弹快照卡」**——发送动作永远由用户在 |
 | [`PointerPickup.scala`](PointerPickup.scala) | PointerPickup —— 浏览面单件取件的本地落盘（v2.1 阶段 1 §C.2「按需取件」的 落位单点；产物指针登记不迁移语义的本地读数端）。 |
 | [`PopTool.scala`](PopTool.scala) | Pop tool — shows finished artifacts to the user (pop-upgrade batch, 2026-10-03). == 2026-10-03 author ruling ( |
 | [`PresetResolver.scala`](PresetResolver.scala) | Preset resolution helper; the former Delegate/SubTask per-call preset parameters are historical. |
@@ -74,12 +67,9 @@
 | [`StringMatcher.scala`](StringMatcher.scala) | Normalize curly quotes to straight quotes for comparison. |
 | SubTask (retired) | The SubTask tool is retired; the Subagent primitive provides the corresponding reconnaissance capability. Historical task records remain readable. |
 | [`SubagentTool.scala`](SubagentTool.scala) | SubagentTool —— 只读侦察子代理入口（builtin-merge 批 2026-10-03，Explore 同型）。挂载面 = 合并执行 agent `nebflow`（[[nebflow.agent.Ag |
-| [`TaskBoardTool.scala`](TaskBoardTool.scala) | TaskBoard 工具（TaskBoard 批 2 接线，规格 project-task-board 规格件 §1b/§1d/§1e/§2，2026-09-08）——项目内共享工作项看板的工具面。 |
 | [`TaskListHistory.scala`](TaskListHistory.scala) | TaskList 变更史 —— 独立 append-only JSONL 数据面（TaskList 升级批）。 动机：`tasks.json` 是整库覆盖写（read-modify-write），前后值即弃；定案口径： |
-| [`TaskListTool.scala`](TaskListTool.scala) | TaskList 任务工具。 动机（设计文档 ~/.nebflow/memory/tasklist-design.md）：「Nebula 把记忆当任务 |
 | [`TaskSearchTool.scala`](TaskSearchTool.scala) | TaskSearch —— 任务语义检索工具（Nebula 面；task-rag 批 #1227 / §Batch 7）。 管线（原文口径）：query → embed → cosine top-k（可选重排腿已随 JeV 退役 |
 | [`TaskTool.scala`](TaskTool.scala) | The `Task` tool -- the **single write face of the unified ledger** (Nebula-exclusive; taskunify batch 2026-09- |
-| [`TaskToolHelper.scala`](TaskToolHelper.scala) | Shared helper for task-related tools to emit list-update events. 任务工具重做（2026-08-30）：TaskArchive/归档索引退役——事件推送保留 |
 | [`TeamTaskCreateTool.scala`](TeamTaskCreateTool.scala) | Team task tool — create. 任务工具重做 (2026-08-30): injected into EVERY team member (progress-display semantics); th |
 | [`TeamTaskListTool.scala`](TeamTaskListTool.scala) | Team Manager task tool — list (spec §2.1/§2.3). READ-ONLY by hard constraint: no mutation parameters exist on  |
 | [`TeamTaskUpdateTool.scala`](TeamTaskUpdateTool.scala) | Team task tool — update. 任务工具重做 (2026-08-30): injected into every team member (progress-display). |

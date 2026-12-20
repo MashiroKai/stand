@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // workline.js — the turn line: ONE persistent line that IS both the running
 // process and the terminal badge (stream-ux redesign, 2026-10-03 author demo).
 //
@@ -57,7 +58,7 @@ function chevronSvg() {
   const span = document.createElement('span');
   span.className = 'nf-chevron';
   span.setAttribute('aria-hidden', 'true');
-  span.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>';
+  setHtmlTree(span, '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>');
   return span;
 }
 
@@ -290,15 +291,15 @@ function buildItem(labelText, icon, extraClass) {
   if (icon) {
     const iconEl = document.createElement('span');
     iconEl.className = 'nf-wl-icon' + (icon === 'chk' ? ' nf-wl-chk' : '');
-    if (icon === 'chk') iconEl.innerHTML = CHECK_SVG;
-    else iconEl.innerHTML = '<span class="nf-wl-spin"></span>';
+    if (icon === 'chk') setHtmlTree(iconEl, CHECK_SVG);
+    else setHtmlTree(iconEl, '<span class="nf-wl-spin"></span>');
     item.appendChild(iconEl);
   } else if (extraClass && extraClass.indexOf('is-error') !== -1) {
     // Error state: the check glyph is replaced by a plain cross so the failed
     // tool reads at a glance (the row itself stays a single line).
     const iconEl = document.createElement('span');
     iconEl.className = 'nf-wl-icon nf-wl-x';
-    iconEl.innerHTML = CROSS_SVG;
+    setHtmlTree(iconEl, CROSS_SVG);
     item.appendChild(iconEl);
   }
   const label = document.createElement('span');
@@ -403,6 +404,32 @@ function swap(wl, item, { key, kind, roll }) {
   wl.key = key;
   wl.kind = kind;
   wl.slot.appendChild(item);
+}
+
+/**
+ * 当前工作线上仍在场的项（任何 kind；节点已脱离文档 ⇒ null）。
+ *
+ * 切会话/重连恢复腿的判据：恢复补件只在「线上**什么都没在跑**」时落，
+ * 已有思维流/工具项则一律不打扰——`startWorklineDots` 自己的 kind 判据只在
+ * `kind === 'dots'` 时早退，遇到 thinking/tool 会 swap 掉，不能当恢复判据用。
+ * @param {any} view
+ * @returns {HTMLElement|null}
+ */
+export function worklineItemOf(view) {
+  const wl = state(view);
+  return wl && wl.item && wl.item.isConnected ? wl.item : null;
+}
+
+/**
+ * 恢复腿：线上没有项时补一枚 dots（带上「思考中」段的计时锚）。
+ * @param {any} view
+ * @param {number} [startedAt] 当前「思考中」段起点（state.phaseStartAt）
+ * @returns {boolean} 是否补了 dots
+ */
+export function ensureWorklineDots(view, startedAt) {
+  if (!view || worklineItemOf(view)) return false;
+  startWorklineDots(view, startedAt);
+  return true;
 }
 
 /** Turn started, nothing streaming yet: dots + 「思考中」 + a live seconds
@@ -606,6 +633,54 @@ export function thinkingWorklineItem(view, text) {
   think._nfText = next;
   // Tail anchor (see the doc above): pin the scroller to its right edge so the
   // newest text sits at the row's end and the old text slides out left.
+  pinTail(think);
+}
+
+/** 正文预览的取尾口径（单点）：去掉 report 标签与行首 markdown 记号，取最后
+ *  一条非空行；超长只留尾部 220 字（预览是「此刻在说什么」，不是全文）。 */
+function answerPreviewText(text) {
+  const src = String(text == null ? '' : text).replace(/<\/?report>/g, '');
+  const lines = src.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].replace(/^[\s>*#`\-+|]+/, '').replace(/[*_`]/g, '').trim();
+    if (line) return line.length > 220 ? '…' + line.slice(-220) : line;
+  }
+  return '';
+}
+
+/**
+ * 正文流式预览项（stream-visible 批 2026-12-14）。
+ *
+ * 作者报「切换窗口之后只有一个干巴巴的思考中，可能要等很久才有单行流式过程」：
+ * 主窗正文受 report/过程可见性纪律闸（且 2026-11-26 的缓冲契约）约束，ask 正文
+ * 在回合边界前只进缓冲——两条腿在「模型正在吐正文」的整个窗口里都没有可见反馈。
+ * 本函数把最新一段正文落到工作线**单行**（视觉件 = 既有 `.nf-wl-think`：尾锚 +
+ * 光标，与思维揭示同一形态），于是过程面从首个 textDelta 起就有动静。
+ *
+ * 纪律：工具项在跑时不抢行（工具名/参数是更具体的在飞事实）；kind 固定 'text'，
+ * 与 thinking/tool 的 swap 互斥由本函数首行判据保证。正文终态仍由气泡面唯一收口，
+ * 本项只活到下一次 swap / turn 终态。
+ * @param {any} view
+ * @param {string} text 已累积的正文（调用方给全量，本函数自己取尾）
+ */
+export function streamTextWorklineItem(view, text) {
+  const wl = ensureRow(view);
+  if (!wl) return;
+  if (wl.kind === 'tool') return;
+  const preview = answerPreviewText(text);
+  if (!preview) return;
+  if (!wl.item || wl.kind !== 'text') {
+    const item = buildItem('', '', '');
+    const label = item.querySelector('.nf-wl-label');
+    label.textContent = '';
+    const think = document.createElement('span');
+    think.className = 'nf-wl-think';
+    item.replaceChild(think, label);
+    swap(wl, item, { key: 'text', kind: 'text', roll: true });
+  }
+  const think = wl.item.querySelector('.nf-wl-think');
+  if (!think) return;
+  if (think.textContent !== preview) think.textContent = preview;
   pinTail(think);
 }
 

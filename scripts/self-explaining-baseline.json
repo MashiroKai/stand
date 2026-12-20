@@ -71,12 +71,6 @@
     {
       "file": "src/main/resources/web/js/locales/en.js",
       "rule": "path-guidance",
-      "key": "content.plugin.nebflow-plugin-creator.desc",
-      "text": "Plugin packager — nodes gain the full-pipeline ability to package a capability requirement into a compliant plugin pack (three-input analysis → pack generation "
-    },
-    {
-      "file": "src/main/resources/web/js/locales/en.js",
-      "rule": "path-guidance",
       "key": "content.skill.nebflow-plugin-creator/plugin-packaging.desc",
       "text": "Execution manual for packaging a capability requirement into a compliant {brand} plugin pack — the whole pipeline (three-input form determination: migrating an "
     },
@@ -139,12 +133,6 @@
       "rule": "path-guidance",
       "key": "plugins.sourceUpdateTitle",
       "text": "拉取并生效：v{from} → v{to}"
-    },
-    {
-      "file": "src/main/resources/web/js/locales/zh-CN.js",
-      "rule": "path-guidance",
-      "key": "content.plugin.nebflow-plugin-creator.desc",
-      "text": "插件封装器包——节点获得把能力需求封装为合规插件包的全流程执行能力（三输入分析→包生成→机械自检→落盘即生效的交付自检）。适用于把已有 skill 或能力封装成插件、做一个能 Y 的新插件、写 plugin.json 与 SKILL.md、插件描述质量体检、跑包校验脚本等任务。内含 skills：plugin-pack"
     },
     {
       "file": "src/main/resources/web/js/locales/zh-CN.js",

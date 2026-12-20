@@ -46,6 +46,15 @@ object MemoryStore:
   /** Bot unify Phase 1: per-bot independent `Soul.md` (`<dataRoot>/bots/<botId>/Soul.md`). */
   def botSoulPath(botId: String): os.Path = PathUtil.dataRoot / "bots" / botId / "Soul.md"
 
+  /**
+   * M1a (2026-12-19): per-bot `Memory.md` case-only index
+   * (`<dataRoot>/bots/<botId>/Memory.md`). Rejects unsafe bot ids (path traversal).
+   */
+  def botMemoryPath(botId: String): os.Path =
+    val clean = Option(botId).map(_.trim).getOrElse("")
+    if !MemoryPaths.isValidBotId(clean) then throw new IllegalArgumentException(s"invalid botId '$botId'")
+    PathUtil.dataRoot / "bots" / clean / "Memory.md"
+
   /** 旧位：`agents/<name>/memory.md`。双读过渡的回落腿 + 迁移源。 */
   def legacyAgentMemoryPath(agentName: String): os.Path =
     PathUtil.dataRoot / "agents" / agentName / "memory.md"
@@ -137,7 +146,7 @@ object MemoryStore:
    * 「已迁移 + 未迁移」两种 home 都拿到同一份内容。
    *
    * `agentName` 由调用方传入（注入闸只放行根 agent ⇒ 实际恒为
-   * `RootAgentIdentity.Name`）：**本层不硬编码该名**——`shared` 不依赖 `actor`（层序
+   * `MainBotIdentity.Name`）：**本层不硬编码该名**——`shared` 不依赖 `actor`（层序
    * shared ← actor ← agent ← core ← gateway），且根名是机制键单点，不得出现第二份字面。
    */
   def loadSoulMemory(agentName: String): Option[String] =
@@ -151,11 +160,16 @@ object MemoryStore:
     else getBotSoulCache(clean).get.unsafeRunSync().flatten
 
   /**
-   * 旧位读取（`agents/<name>/memory.md`）——**归档/诊断面**用（孤儿记忆清单、
-   * 迁移前快照）。注入路径请用 [[loadSoulMemory]]（含回落语义）。
+   * Per-bot Soul read for the root/main Bot: an existing per-bot file (even when
+   * empty) is authoritative; only when it does not exist yet does the default Bot
+   * fall back to the legacy global / root `loadSoulMemory(agentName)`.
    */
-  def loadAgentMemory(agentName: String): Option[String] =
-    getAgentCache(agentName).get.unsafeRunSync().flatten
+  def loadEffectiveBotSoulMemory(botId: String, agentName: String): Option[String] =
+    val clean = Option(botId).map(_.trim).getOrElse("")
+    if !MemoryPaths.isValidBotId(clean) then None
+    else if os.exists(botSoulPath(clean)) then loadBotSoulMemory(clean)
+    else if clean == MemoryPaths.DefaultBotId then loadSoulMemory(agentName)
+    else None
 
   def loadTeamAgentMemory(teamName: String, agentName: String): Option[String] =
     getTeamAgentCache(teamName, agentName).get.unsafeRunSync().flatten
@@ -182,8 +196,44 @@ object MemoryStore:
     if !os.exists(memoryIndexPath) then None
     else parseMemory(os.read(memoryIndexPath))
 
-  def saveMemoryIndex(content: String): IO[Unit] =
-    IO.blocking(os.write.over(memoryIndexPath, content, createFolders = true))
+  /** Per-bot `Memory.md` index (missing / blank / invalid botId ⇒ None). */
+  def loadBotMemoryIndex(botId: String): Option[String] =
+    val clean = Option(botId).map(_.trim).getOrElse("")
+    if !MemoryPaths.isValidBotId(clean) then None
+    else
+      val path = botMemoryPath(clean)
+      if !os.exists(path) then None
+      else parseMemory(os.read(path))
+
+  /**
+   * Per-bot index read for injection/routes: default Bot falls back to the legacy
+   * global `Memory.md` ONLY when its per-bot file does not exist yet (an existing
+   * empty file stays empty — it never resurrects the global backup).
+   */
+  def loadEffectiveBotMemoryIndex(botId: String): Option[String] =
+    val clean = Option(botId).map(_.trim).getOrElse("")
+    if !MemoryPaths.isValidBotId(clean) then None
+    else
+      val path = botMemoryPath(clean)
+      if os.exists(path) then parseMemory(os.read(path))
+      else if clean == MemoryPaths.DefaultBotId then loadMemoryIndex
+      else None
+
+  /**
+   * Index save single point: validate case-only rules + budget → snapshot → write
+   * ([[MemoryWriteGate]], target `"index"`; rejection raises `Rejected` via IO).
+   */
+  private def saveIndexAt(path: os.Path, content: String): IO[Unit] =
+    MemoryWriteGate.guard("index", path, content) *>
+      IO.blocking(os.write.over(path, content, createFolders = true))
+
+  def saveMemoryIndex(content: String): IO[Unit] = saveIndexAt(memoryIndexPath, content)
+
+  /** Per-bot `Memory.md` save (same index gate as the global path). */
+  def saveBotMemoryIndex(botId: String, content: String): IO[Unit] =
+    val clean = Option(botId).map(_.trim).getOrElse("")
+    if !MemoryPaths.isValidBotId(clean) then IO.raiseError(new IllegalArgumentException(s"invalid botId '$botId'"))
+    else saveIndexAt(botMemoryPath(clean), content)
 
   /**
    * 落盘 `~/.nebflow/Soul.md`（personal-agent 批起 agent 记忆的**新位**）。
@@ -246,14 +296,6 @@ object MemoryStore:
   def userPreview: Option[String] = preview(userMemoryPath)
   def agentPreview(agentName: String): Option[String] = preview(agentMemoryPath(agentName))
 
-  /** Soul 预览（双读，与 [[loadSoulMemory]] 同判据）。 */
-  def soulPreview(agentName: String): Option[String] =
-    preview(soulMemoryPath).orElse(preview(agentMemoryPath(agentName)))
-
-  def botSoulPreview(botId: String): Option[String] =
-    val clean = botId.trim
-    if clean.isEmpty then None else preview(botSoulPath(clean))
-
   def teamAgentPreview(teamName: String, agentName: String): Option[String] =
     preview(teamAgentMemoryPath(teamName, agentName))
 
@@ -264,14 +306,6 @@ object MemoryStore:
 
   def userExists: Boolean = fileExists(userMemoryPath)
   def agentExists(agentName: String): Boolean = fileExists(agentMemoryPath(agentName))
-
-  /** Soul 存在性（双读）。 */
-  def soulExists(agentName: String): Boolean =
-    fileExists(soulMemoryPath) || fileExists(agentMemoryPath(agentName))
-
-  def botSoulExists(botId: String): Boolean =
-    val clean = botId.trim
-    clean.nonEmpty && fileExists(botSoulPath(clean))
 
   def teamAgentExists(teamName: String, agentName: String): Boolean =
     fileExists(teamAgentMemoryPath(teamName, agentName))

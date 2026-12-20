@@ -111,9 +111,9 @@ class ProjectArchiveSpec extends CatsEffectSuite:
     for
       _ <- ProjectStore.create("arch-files", ws.toString, None, template)
       _ <- IO.blocking {
-        // 预置工作区内容：模板 + .nebflow/flow-map.json 脚手架 + 用户文件
+        // 预置工作区内容：模板 + .stand/flow-map.json 脚手架 + 用户文件（cac5c9936：隐藏状态目录 .nebflow → .stand）
         os.write.over(ws / "AGENTS.md", "# user customized\n")
-        os.write.over(ws / ".nebflow" / "flow-map.json", """{"v":1,"project":"arch-files","updatedAt":0,"nodes":{}}""")
+        os.write.over(ws / ".stand" / "flow-map.json", """{"v":1,"project":"arch-files","updatedAt":0,"nodes":{}}""")
         os.makeDir.all(ws / "src")
         os.write.over(ws / "src" / "main.txt", "user data")
       }

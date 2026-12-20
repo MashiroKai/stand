@@ -10,7 +10,7 @@ import nebflow.shared.NebflowLogger
 
 import java.nio.file.{Files, Path, Paths}
 
-private val logger = NebflowLogger.forName("nebflow.edit")
+private val logger = NebflowLogger.forName("stand.edit")
 
 /**
  * Structured failure of a single old→new edit applied to a buffer.
@@ -136,6 +136,11 @@ Edit patterns:
     // 阶段 2a 沙箱（§A.3）：写闸门——fresh canonical 路径执行。沙箱关时旧行为。
     FileSandbox.checkWrite(ctx, filePathStr) match
       case Left(err) => IO.pure(Left(err))
+      case Right(filePath)
+          if nebflow.core.docedit.BoundDocGuard.ordinaryWriteDenied(ctx, filePath.toString, "Edit").isDefined =>
+        IO.pure(
+          Left(ToolError(nebflow.core.docedit.BoundDocGuard.ordinaryWriteDenied(ctx, filePath.toString, "Edit").get))
+        )
       case Right(filePath) =>
         val oldString = input("old_string").flatMap(_.asString).getOrElse("")
         val newString = input("new_string").flatMap(_.asString).getOrElse("")
@@ -163,7 +168,7 @@ Edit patterns:
                   // file-diff feature: append one ledger event per successful write
                   // (reads the raw result string before any reminder text is appended)
                   ctx.fileChangeLedger.traverse_(
-                    _.recordToolResult(ctx.sessionId, ctx.flowNodeId, ctx.taskId, "Edit", filePath.toString, result)
+                    _.recordToolResult(ctx.sessionId, None, ctx.taskId, "Edit", filePath.toString, result)
                   ) *>
                   // M2 缓存一致性（v1 §6.1）：本机文件被引擎改写 ⇒ 广播失效。
                   NfCacheInvalidator.invalidated(filePath.toString) *>

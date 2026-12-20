@@ -1,10 +1,11 @@
+import { setHtmlTree } from './dom.js';
 // cardRegistry.js — Universal HTML card renderer for Stand
 // Detects ___<AGENT>_HTML___ markers and renders HTML in sandboxed iframes.
 // Theme CSS variables are injected into iframes for dark mode support.
 
 import state from './state.js';
 import { t } from './i18n.js';
-import { smartScroll, isNearBottom } from './utils.js';
+import { smartScroll, shouldFollowBottom, isNearBottom } from './utils.js';
 import { cancelSettleBottom } from './chat/settleBottom.js';
 import { mintTickets, reMintAll, stripCredentialParams, nfFilePathsIn, injectTickets } from './nfTicket.js';
 import {
@@ -21,7 +22,7 @@ import {
 // guard, the frame is simply gone), and `target="_blank"` does nothing at all —
 // the card sandbox has no allow-popups, so the browser swallows the popup with
 // no tab, no navigation and no message.
-import { localLinkNavScript, bindLocalLinkBridge, imgClickScript } from './viewers/shared.js';
+import { localLinkNavScript, anchorNavScript, bindLocalLinkBridge, imgClickScript } from './viewers/shared.js';
 // Layer identity for the phone-only card affordances (B 段 ①, 2026-12-12).
 // Single source: never re-write `body.classList.contains('mobile-layer')` here
 // (scripts/check-panel-unify.mjs P2 keeps the judgement in one place).
@@ -673,11 +674,16 @@ window.addEventListener('message', (e) => {
       if (!chat.contains(iframe)) return;
       // A-branch: shared NEAR_BOTTOM_PX unit (was a local 100) — a card that
       // grows while the user is reading history must not move their viewport.
-      const nearBottom = isNearBottom(chat);
-      if (nearBottom) {
+      // #5104: follow intent uses the app's single judgement shouldFollowBottom
+      // (honours userPausedFollow); a paused reader must never be yanked to the
+      // bottom. Re-checked inside rAF because a scroll/gesture may land before
+      // the frame runs (the card's growth itself does not change scrollTop).
+      const following = () => (view && view.stream ? shouldFollowBottom(view, chat) : isNearBottom(chat));
+      if (following()) {
         requestAnimationFrame(() => {
-          chat.scrollTop = chat.scrollHeight;
           const v = state.getActiveView ? state.getActiveView() : null;
+          if (v && v.stream ? !shouldFollowBottom(v, chat) : !isNearBottom(chat)) return;
+          chat.scrollTop = chat.scrollHeight;
           if (v) v.stream.scrollSnapped = true;
         });
       } else {
@@ -777,12 +783,18 @@ window.addEventListener('message', (e) => {
  *   - scope is img/video/audio (+ a <source> child targets its media parent);
  *     <script>/<link>/CSS url() failures are NOT covered (registered as an
  *     open gap in the batch report, deliberately not widened here). */
-function buildMediaFallbackScript(id) {
+function buildMediaFallbackScript(id, unresolvedRefs) {
   const labels = JSON.stringify({ failed: t('card.imageFailed'), ticket: t('card.imageTicketFailed'), fetch: t('card.imageFetchFailed'), empty: t('card.imageEmpty'), retry: t('card.imageRetry') }).replace(/</g, '\\u003c');
+  const blankRefs = JSON.stringify(Array.isArray(unresolvedRefs) ? unresolvedRefs.map(String) : []).replace(/</g, '\\u003c');
   return `<script>
 (function(){
-  var labels=${labels}, cardId=${id};
+  var labels=${labels}, cardId=${id}, blankRefs=${blankRefs};
   var HINT='This reference was not proxied or the file is unreachable. The Card tool result lists unresolved references (warnings).';
+  function isBlankRef(s){ return !!s && blankRefs.indexOf(s) >= 0; }
+  function blank(el){
+    el.setAttribute('data-nf-blank','1');
+    el.style.visibility='hidden';
+  }
   var stripToken=${stripCredentialParams.toString()};
   function placeholder(el,src){
     var tag=(el.tagName||'media').toLowerCase();
@@ -825,14 +837,24 @@ function buildMediaFallbackScript(id) {
       tag=hostTag;
     }
     if(tag!=='IMG'&&tag!=='VIDEO'&&tag!=='AUDIO') return;
-    if(t.getAttribute('data-nf-load-error')) return;
+    if(t.getAttribute('data-nf-load-error')||t.getAttribute('data-nf-blank')) return;
     if(!reported) reported=t.currentSrc||'';
+    var rawSrc=(t.getAttribute&&t.getAttribute('src'))||'';
+    if(isBlankRef(rawSrc)||isBlankRef(reported)){
+      blank(t);
+      return;
+    }
     t.setAttribute('data-nf-load-error','1');
     placeholder(t,reported);
   },true);
   document.addEventListener('load',function(ev){
     var img=ev.target;
-    if(img&&img.tagName==='IMG'&&img.complete&&img.naturalWidth===0&&!img.getAttribute('data-nf-load-error')){
+    if(img&&img.tagName==='IMG'&&img.complete&&img.naturalWidth===0&&!img.getAttribute('data-nf-load-error')&&!img.getAttribute('data-nf-blank')){
+      var rawSrc=(img.getAttribute&&img.getAttribute('src'))||'';
+      if(isBlankRef(rawSrc)||isBlankRef(img.currentSrc||'')){
+        blank(img);
+        return;
+      }
       img.setAttribute('data-nf-empty','1'); img.setAttribute('data-nf-load-error','1'); placeholder(img,img.currentSrc||img.getAttribute('src')||'');
     }
   },true);
@@ -881,6 +903,77 @@ export function renderCardWarnings(wrap, iframe, warnings) {
   return box;
 }
 
+/**
+ * A NOT-RENDERED Card call (`rendered:false`, structural failure only) renders
+ * NOTHING in the conversation (2026-12-15 作者令：「失败说明不需要显示，就空白就行」).
+ * Mark the host so search-result rows do not run their iframe liveness probe.
+ */
+function suppressNotRendered(container) {
+  if (container) {
+    setHtmlTree(container, '');
+    if (container.dataset) container.dataset.cardNotRendered = '1';
+  }
+  return true;
+}
+
+/**
+ * Bottom bar on a rendered card showing where the render source was saved
+ * (card-tool-revise-in-place batch, 2026-12-15). Reuses the card shell's
+ * existing hairline strip / hint typography (`html-card-wide-hint` /
+ * `html-card-warning` family) — no new toolbar system. Clicking the bar
+ * reveals the absolute path (and a copy button); the bar itself is the entry.
+ */
+export function renderCardSavedBar(wrap, persist) {
+  if (!wrap || !persist || !persist.ok || !persist.path) return null;
+  const path = String(persist.path);
+  const base = path.split(/[\\/]/).filter(Boolean).pop() || path;
+  const footer = document.createElement('div');
+  footer.className = 'html-card-footer';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'html-card-footer-btn';
+  btn.setAttribute('aria-expanded', 'false');
+  btn.title = t('card.reviseHint');
+  const label = document.createElement('span');
+  label.className = 'html-card-footer-label';
+  label.textContent = t('card.savedSource');
+  const name = document.createElement('span');
+  name.className = 'html-card-footer-name';
+  name.textContent = base;
+  btn.appendChild(label);
+  btn.appendChild(name);
+  const panel = document.createElement('div');
+  panel.className = 'html-card-footer-path';
+  panel.hidden = true;
+  const code = document.createElement('code');
+  code.textContent = path;
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'html-card-footer-copy';
+  copy.textContent = t('card.copyPath');
+  copy.addEventListener('click', () => {
+    try {
+      const p = navigator.clipboard && navigator.clipboard.writeText(path);
+      if (p && typeof p.then === 'function') {
+        p.then(() => { copy.textContent = t('card.copied'); }, () => {});
+      }
+    } catch (e) { /* clipboard unavailable — path stays visible/selectable */ }
+  });
+  panel.appendChild(code);
+  panel.appendChild(copy);
+  btn.addEventListener('click', () => {
+    const open = panel.hidden;
+    panel.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+    footer.classList.toggle('is-open', open);
+  });
+  footer.appendChild(btn);
+  footer.appendChild(panel);
+  wrap.appendChild(footer);
+  wrap.classList.add('has-saved-footer');
+  return footer;
+}
+
 /** Render HTML content inside a sandboxed iframe.
  *  Uses lazy loading: the iframe's srcdoc is not set until it scrolls near the
  *  viewport (IntersectionObserver). This prevents dozens of iframe browsing
@@ -888,8 +981,8 @@ export function renderCardWarnings(wrap, iframe, warnings) {
  *  being created simultaneously when a session with many cards is opened.
  *  Additionally, <audio>/<video> elements get preload="none" so the browser
  *  never auto-fetches media files; the user must click play. */
-function renderHtmlCard(container, html, title, warnings) {
-  container.innerHTML = '';
+function renderHtmlCard(container, html, title, warnings, persist) {
+  setHtmlTree(container, '');
   // One global listener for the whole app (idempotent) — the chat card is a
   // second producer of the same _nfOpenLocalFile / _nfOpenExternalUrl messages.
   bindLocalLinkBridge();
@@ -901,7 +994,13 @@ function renderHtmlCard(container, html, title, warnings) {
   const themeCSS = buildThemeVarsCSS();
   const heightScript = buildHeightScript(id);
   const fitScript = buildFitScript(id);
-  const mediaFallbackScript = buildMediaFallbackScript(id);
+  // Unresolved local references are left BLANK inside the card (no placeholder
+  // text, no chat warning banner — 2026-12-15 作者令). The media fallback stays
+  // for other load failures (tickets/fetch) and skips these known refs.
+  const unresolvedRefs = (Array.isArray(warnings) ? warnings : [])
+    .map((w) => (w && w.ref ? String(w.ref) : ''))
+    .filter(Boolean);
+  const mediaFallbackScript = buildMediaFallbackScript(id, unresolvedRefs);
 
   // Add preload="none" to <audio>/<video> elements that don't already have it.
   // Without this, a session with 200+ audio elements causes the browser to
@@ -942,7 +1041,12 @@ function renderHtmlCard(container, html, title, warnings) {
   // closes above) is untouched, and it changes no existing message:
   // `_nfCardH` / `_nfCardFused` / `_nfThemeVars` / `_nfOpenLocalFile` keep
   // their shape.
-  const srcdocTail = `</div><style id="nf-card-lock">html,body{height:auto!important;min-height:0!important;max-height:none!important;overflow-x:hidden!important;overflow-y:hidden!important;max-width:100%!important;touch-action:pan-y;}</style>${localLinkNavScript()}${imgClickScript()}${heightScript}${fitScript}</body></html>`;
+  // anchorNavScript() (mobile-math-card batch, 2026-12-16, author report
+  // IMG_2644): the card frame inherited the app base URL, so an in-page
+  // `<a href="#s1">` navigated the whole frame onto the app shell. Same script
+  // as the Canvas HTML viewer (viewers/shared.js) — its auto-height branch
+  // forwards the target offset to the parent (bindLocalLinkBridge above).
+  const srcdocTail = `</div><style id="nf-card-lock">html,body{height:auto!important;min-height:0!important;max-height:none!important;overflow-x:hidden!important;overflow-y:hidden!important;max-width:100%!important;touch-action:pan-y;}</style>${localLinkNavScript()}${imgClickScript()}${anchorNavScript()}${heightScript}${fitScript}</body></html>`;
   /** @param {Map<string, string>} [tickets] */
   const buildSrcdoc = (tickets) =>
     srcdocHead + injectTickets(processedHtml, tickets || new Map()) + srcdocTail;
@@ -964,10 +1068,6 @@ function renderHtmlCard(container, html, title, warnings) {
   iframe.dataset.nfCardId = String(id);
   wrap.appendChild(iframe);
 
-  // Unresolved local references reported by the Card tool (carderr batch):
-  // list them above the card so a broken asset is never a silent blank box.
-  renderCardWarnings(wrap, iframe, warnings);
-
   // Phone-width swipe hint (card-mobile-fit batch): inert until the frame's fit
   // script reports wide content (`_nfCardWide` above toggles `.is-wide`). The
   // node always exists so the class toggle stays a pure CSS switch — no DOM
@@ -977,6 +1077,11 @@ function renderHtmlCard(container, html, title, warnings) {
   wideHint.className = 'html-card-wide-hint';
   wideHint.textContent = t('card.wideHint');
   wrap.appendChild(wideHint);
+
+  // Saved-source entry (card-tool-revise-in-place batch): the success card
+  // exposes where its editable render source lives, reusing the card shell's
+  // existing bottom-strip style (no new toolbar system).
+  renderCardSavedBar(wrap, persist);
 
   container.appendChild(wrap);
 
@@ -1158,9 +1263,14 @@ export function cleanupCardIframes(root) {
  */
 export function renderWithRegistry(container, text, toolName) {
   // Direct {html, title} object — used by Card tool (no marker needed)
-  if (text && typeof text === 'object' && !Array.isArray(text) && text.html) {
-    renderHtmlCard(container, text.html, text.title || '', text.warnings);
-    return true;
+  if (text && typeof text === 'object' && !Array.isArray(text)) {
+    if (text.rendered === false) {
+      return suppressNotRendered(container);
+    }
+    if (text.html) {
+      renderHtmlCard(container, text.html, text.title || '', text.warnings, text.persist);
+      return true;
+    }
   }
 
   // Extract string from wrapped object (persistence format: {content, summary, ...})
@@ -1186,8 +1296,12 @@ export function renderWithRegistry(container, text, toolName) {
     try {
       const json = text.substring(htmlMatch[0].length);
       const data = JSON.parse(json);
+      // Structural failure ONLY (rendered:false, no html): render nothing.
+      if (data.rendered === false) {
+        return suppressNotRendered(container);
+      }
       if (data.html) {
-        renderHtmlCard(container, data.html, data.title || '', data.warnings);
+        renderHtmlCard(container, data.html, data.title || '', data.warnings, data.persist);
         return true;
       }
     } catch (e) {}
@@ -1200,8 +1314,11 @@ export function renderWithRegistry(container, text, toolName) {
       const json = text.substring(jsonMatch[0].length);
       const data = JSON.parse(json);
       const inner = data.data || data;
+      if (inner.rendered === false) {
+        return suppressNotRendered(container);
+      }
       if (inner.html) {
-        renderHtmlCard(container, inner.html, inner.title || '', inner.warnings);
+        renderHtmlCard(container, inner.html, inner.title || '', inner.warnings, inner.persist);
         return true;
       }
     } catch (e) {}

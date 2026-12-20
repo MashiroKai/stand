@@ -87,7 +87,8 @@ export function toPreviewPlainText(text) {
   let out = String(text || '');
   if (!out) return '';
 
-  // 1. Prefer <report>...</report> body when present
+  // 1. Prefer <report>...</report> body when present (2026-12-16 显示层兼容：旧
+  //    历史消息的 report 块在显示时取块内正文；无块时剥掉散标签记号)
   const reportBodies = [];
   RE_REPORT_CLOSED.lastIndex = 0;
   let rm;

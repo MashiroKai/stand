@@ -34,7 +34,7 @@ import scala.concurrent.duration.FiniteDuration
  */
 object WorkspaceTmpSweep:
 
-  private val logger = NebflowLogger.forName("nebflow.shared.workspace-tmp")
+  private val logger = NebflowLogger.forName("stand.shared.workspace-tmp")
 
   /** Project-root-relative script that owns the clean semantics (single source). */
   val ScriptRelPath: String = "scripts/stand-wt.py"

@@ -5,7 +5,7 @@
     {
       "key": "src/main/resources/web/css/ask.css::cap-without-scroll:::is(.ask-fab, .ask-fab-base) .ask-sess-dot",
       "file": "src/main/resources/web/css/ask.css",
-      "line": 174,
+      "line": 178,
       "rule": "cap-without-scroll",
       "selector": ":is(.ask-fab, .ask-fab-base) .ask-sess-dot",
       "severity": "P3",
@@ -15,7 +15,7 @@
     {
       "key": "src/main/resources/web/css/ask.css::float-overflow-hidden::.note-dock .note-body",
       "file": "src/main/resources/web/css/ask.css",
-      "line": 394,
+      "line": 519,
       "rule": "float-overflow-hidden",
       "selector": ".note-dock .note-body",
       "severity": "P1",
@@ -25,7 +25,7 @@
     {
       "key": "src/main/resources/web/css/ask.css::text-truncation::.ask-handoff-body",
       "file": "src/main/resources/web/css/ask.css",
-      "line": 479,
+      "line": 582,
       "rule": "text-truncation",
       "selector": ".ask-handoff-body",
       "severity": "P2",
@@ -35,7 +35,7 @@
     {
       "key": "src/main/resources/web/css/ask.css::text-truncation::.ask-dock .ask-addr",
       "file": "src/main/resources/web/css/ask.css",
-      "line": 527,
+      "line": 967,
       "rule": "text-truncation",
       "selector": ".ask-dock .ask-addr",
       "severity": "P2",
@@ -45,7 +45,7 @@
     {
       "key": "src/main/resources/web/css/ask.css::text-truncation::.ask-state-diag",
       "file": "src/main/resources/web/css/ask.css",
-      "line": 527,
+      "line": 677,
       "rule": "text-truncation",
       "selector": ".ask-state-diag",
       "severity": "P2",
@@ -55,7 +55,7 @@
     {
       "key": "src/main/resources/web/css/ask.css::text-truncation::.ask-user-source-parent, .ask-user-source-node",
       "file": "src/main/resources/web/css/ask.css",
-      "line": 830,
+      "line": 1299,
       "rule": "text-truncation",
       "selector": ".ask-user-source-parent, .ask-user-source-node",
       "severity": "P2",
@@ -65,7 +65,7 @@
     {
       "key": "src/main/resources/web/css/ask.css::cap-without-scroll::.ask-media-rm",
       "file": "src/main/resources/web/css/ask.css",
-      "line": 1038,
+      "line": 1346,
       "rule": "cap-without-scroll",
       "selector": ".ask-media-rm",
       "severity": "exempt",
@@ -75,7 +75,7 @@
     {
       "key": "src/main/resources/web/css/base.css::cap-without-scroll::.header-dropdown-menu::before",
       "file": "src/main/resources/web/css/base.css",
-      "line": 394,
+      "line": 650,
       "rule": "cap-without-scroll",
       "selector": ".header-dropdown-menu::before",
       "severity": "P3",
@@ -85,7 +85,7 @@
     {
       "key": "src/main/resources/web/css/canvasFavorites.css::text-truncation::.cfp-row-src",
       "file": "src/main/resources/web/css/canvasFavorites.css",
-      "line": 178,
+      "line": 340,
       "rule": "text-truncation",
       "selector": ".cfp-row-src",
       "severity": "exempt",
@@ -125,7 +125,7 @@
     {
       "key": "src/main/resources/web/css/cards.css::cap-without-scroll::.nf-entry-item[data-state=\"done\"] .nf-entry-dot::after",
       "file": "src/main/resources/web/css/cards.css",
-      "line": 321,
+      "line": 333,
       "rule": "cap-without-scroll",
       "selector": ".nf-entry-item[data-state=\"done\"] .nf-entry-dot::after",
       "severity": "P3",
@@ -135,7 +135,7 @@
     {
       "key": "src/main/resources/web/css/cards.css::cap-without-scroll::.nf-entry-item[data-state=\"fail\"] .nf-entry-dot::before, .nf-entry-item[data-state=\"fail\"] .nf-entry-dot::after",
       "file": "src/main/resources/web/css/cards.css",
-      "line": 338,
+      "line": 350,
       "rule": "cap-without-scroll",
       "selector": ".nf-entry-item[data-state=\"fail\"] .nf-entry-dot::before, .nf-entry-item[data-state=\"fail\"] .nf-entry-dot::after",
       "severity": "P3",
@@ -145,7 +145,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::float-overflow-hidden::#header .header-center",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 89,
+      "line": 136,
       "rule": "float-overflow-hidden",
       "selector": "#header .header-center",
       "severity": "exempt",
@@ -155,7 +155,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bgagent-tool",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 270,
+      "line": 286,
       "rule": "text-truncation",
       "selector": ".bgagent-tool",
       "severity": "P2",
@@ -165,7 +165,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::float-overflow-hidden::.bg-dropdown-list",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 307,
+      "line": 323,
       "rule": "float-overflow-hidden",
       "selector": ".bg-dropdown-list",
       "severity": "P1",
@@ -175,7 +175,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-root-anchor-name",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 423,
+      "line": 476,
       "rule": "text-truncation",
       "selector": ".bg-root-anchor-name",
       "severity": "P2",
@@ -185,7 +185,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-struct-parent-name",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 443,
+      "line": 496,
       "rule": "text-truncation",
       "selector": ".bg-struct-parent-name",
       "severity": "P2",
@@ -195,7 +195,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-flow-deps",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 456,
+      "line": 509,
       "rule": "text-truncation",
       "selector": ".bg-flow-deps",
       "severity": "P2",
@@ -205,7 +205,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-task-sub",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 482,
+      "line": 535,
       "rule": "text-truncation",
       "selector": ".bg-task-sub",
       "severity": "P2",
@@ -215,7 +215,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-task-orphan",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 502,
+      "line": 555,
       "rule": "text-truncation",
       "selector": ".bg-task-orphan",
       "severity": "P2",
@@ -225,7 +225,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-task-row-line1 > .bg-task-name",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 534,
+      "line": 587,
       "rule": "text-truncation",
       "selector": ".bg-task-row-line1 > .bg-task-name",
       "severity": "P2",
@@ -235,7 +235,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-task-row-line3 > :not(.bg-task-sub)",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 569,
+      "line": 623,
       "rule": "text-truncation",
       "selector": ".bg-task-row-line3 > :not(.bg-task-sub)",
       "severity": "P2",
@@ -245,7 +245,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-task-name-line .bg-task-name",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 615,
+      "line": 669,
       "rule": "text-truncation",
       "selector": ".bg-task-name-line .bg-task-name",
       "severity": "P2",
@@ -255,7 +255,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-task-main .bg-task-name",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 649,
+      "line": 703,
       "rule": "text-truncation",
       "selector": ".bg-task-main .bg-task-name",
       "severity": "P2",
@@ -265,7 +265,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-task-origin",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 708,
+      "line": 762,
       "rule": "text-truncation",
       "selector": ".bg-task-origin",
       "severity": "P2",
@@ -275,7 +275,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-task-project",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 787,
+      "line": 860,
       "rule": "text-truncation",
       "selector": ".bg-task-project",
       "severity": "P2",
@@ -285,7 +285,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-task-badge",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 803,
+      "line": 906,
       "rule": "text-truncation",
       "selector": ".bg-task-badge",
       "severity": "P2",
@@ -295,7 +295,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-task-device",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 823,
+      "line": 926,
       "rule": "text-truncation",
       "selector": ".bg-task-device",
       "severity": "P2",
@@ -305,7 +305,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::clip-no-scroll::.bg-row-sr",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 908,
+      "line": 1029,
       "rule": "clip-no-scroll",
       "selector": ".bg-row-sr",
       "severity": "exempt",
@@ -315,7 +315,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::clip-path::.bg-row-sr",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 908,
+      "line": 1029,
       "rule": "clip-path",
       "selector": ".bg-row-sr",
       "severity": "exempt",
@@ -325,7 +325,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-task-addr",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 963,
+      "line": 1216,
       "rule": "text-truncation",
       "selector": ".bg-task-addr",
       "severity": "P2",
@@ -335,7 +335,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-task-idle-detail",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 985,
+      "line": 1238,
       "rule": "text-truncation",
       "selector": ".bg-task-idle-detail",
       "severity": "P2",
@@ -345,7 +345,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::cap-without-scroll::#bg-dropdown::before",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 1059,
+      "line": 1320,
       "rule": "cap-without-scroll",
       "selector": "#bg-dropdown::before",
       "severity": "P3",
@@ -355,7 +355,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::float-overflow-hidden::#bg-dropdown .bg-section",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 1091,
+      "line": 1352,
       "rule": "float-overflow-hidden",
       "selector": "#bg-dropdown .bg-section",
       "severity": "P1",
@@ -365,7 +365,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::float-overflow-hidden::#bg-dropdown .bg-dropdown-list",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 1092,
+      "line": 1353,
       "rule": "float-overflow-hidden",
       "selector": "#bg-dropdown .bg-dropdown-list",
       "severity": "P1",
@@ -375,7 +375,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-task-desc",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 1140,
+      "line": 1406,
       "rule": "text-truncation",
       "selector": ".bg-task-desc",
       "severity": "P2",
@@ -385,7 +385,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bubble.injected .nf-inject-summary",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 1400,
+      "line": 1757,
       "rule": "text-truncation",
       "selector": ".bubble.injected .nf-inject-summary",
       "severity": "P2",
@@ -395,7 +395,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.ask-mail-addr",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 1445,
+      "line": 1832,
       "rule": "text-truncation",
       "selector": ".ask-mail-addr",
       "severity": "P2",
@@ -405,7 +405,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::cap-without-scroll::.bubble.user.att-bubble .att-img",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 1476,
+      "line": 1881,
       "rule": "cap-without-scroll",
       "selector": ".bubble.user.att-bubble .att-img",
       "severity": "P3",
@@ -415,7 +415,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bubble.user .att-ref-card-title",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 1548,
+      "line": 2057,
       "rule": "text-truncation",
       "selector": ".bubble.user .att-ref-card-title",
       "severity": "P2",
@@ -425,7 +425,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bubble.user .att-ref-card-source",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 1560,
+      "line": 2069,
       "rule": "text-truncation",
       "selector": ".bubble.user .att-ref-card-source",
       "severity": "P2",
@@ -435,7 +435,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bubble.user .att-ref-card-content",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 1568,
+      "line": 2077,
       "rule": "text-truncation",
       "selector": ".bubble.user .att-ref-card-content",
       "severity": "P2",
@@ -445,7 +445,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.bubble.user .att-ref-card.file-lang .fc-sub.att-ref-card-source",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 1596,
+      "line": 2105,
       "rule": "text-truncation",
       "selector": ".bubble.user .att-ref-card.file-lang .fc-sub.att-ref-card-source",
       "severity": "P2",
@@ -455,7 +455,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.att-task-line-name",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 1631,
+      "line": 2140,
       "rule": "text-truncation",
       "selector": ".att-task-line-name",
       "severity": "P2",
@@ -465,7 +465,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.att-task-line-opinion",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 1638,
+      "line": 2147,
       "rule": "text-truncation",
       "selector": ".att-task-line-opinion",
       "severity": "P2",
@@ -473,19 +473,9 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/chat.css::cap-without-scroll::.bubble.ai img, .bubble.peer img, .bubble.injected img, .ask-bub.ai img",
-      "file": "src/main/resources/web/css/chat.css",
-      "line": 1667,
-      "rule": "cap-without-scroll",
-      "selector": ".bubble.ai img, .bubble.peer img, .bubble.injected img, .ask-bub.ai img",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.compact-card-label",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 2053,
+      "line": 2812,
       "rule": "text-truncation",
       "selector": ".compact-card-label",
       "severity": "P2",
@@ -495,7 +485,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::cap-without-scroll::.option-btn.picked .option-check::after",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 2313,
+      "line": 3108,
       "rule": "cap-without-scroll",
       "selector": ".option-btn.picked .option-check::after",
       "severity": "P3",
@@ -505,7 +495,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.ask-attachments-head .ds-att-origin",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 2661,
+      "line": 3542,
       "rule": "text-truncation",
       "selector": ".ask-attachments-head .ds-att-origin",
       "severity": "P2",
@@ -515,7 +505,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.notif-text",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 3360,
+      "line": 3993,
       "rule": "text-truncation",
       "selector": ".notif-text",
       "severity": "P2",
@@ -525,7 +515,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.ask-pending-source",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 3439,
+      "line": 4054,
       "rule": "text-truncation",
       "selector": ".ask-pending-source",
       "severity": "P2",
@@ -535,7 +525,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.ask-pending-summary",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 3452,
+      "line": 4067,
       "rule": "text-truncation",
       "selector": ".ask-pending-summary",
       "severity": "P2",
@@ -545,7 +535,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::clip-no-scroll::.row.nf-tucked",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 3688,
+      "line": 4315,
       "rule": "clip-no-scroll",
       "selector": ".row.nf-tucked",
       "severity": "exempt",
@@ -555,7 +545,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::#skill-indicator-label",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 3852,
+      "line": 4446,
       "rule": "text-truncation",
       "selector": "#skill-indicator-label",
       "severity": "P2",
@@ -565,7 +555,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::float-overflow-hidden::.html-card-wrap",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 3914,
+      "line": 4508,
       "rule": "float-overflow-hidden",
       "selector": ".html-card-wrap",
       "severity": "P1",
@@ -575,7 +565,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::clip-no-scroll::.wsp-panel",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 4215,
+      "line": 5135,
       "rule": "clip-no-scroll",
       "selector": ".wsp-panel",
       "severity": "exempt",
@@ -585,7 +575,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::float-overflow-hidden::.wsp-panel",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 4215,
+      "line": 5135,
       "rule": "float-overflow-hidden",
       "selector": ".wsp-panel",
       "severity": "exempt",
@@ -595,7 +585,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.wsp-row-name",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 4286,
+      "line": 5232,
       "rule": "text-truncation",
       "selector": ".wsp-row-name",
       "severity": "P2",
@@ -605,7 +595,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.wsp-cur",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 4338,
+      "line": 5287,
       "rule": "text-truncation",
       "selector": ".wsp-cur",
       "severity": "P2",
@@ -615,7 +605,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::cap-without-scroll::.scroll-new-pill",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 4526,
+      "line": 5509,
       "rule": "cap-without-scroll",
       "selector": ".scroll-new-pill",
       "severity": "P3",
@@ -625,7 +615,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.nf-wl-item.nf-wl-tool > .nf-wl-label",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 4718,
+      "line": 5702,
       "rule": "text-truncation",
       "selector": ".nf-wl-item.nf-wl-tool > .nf-wl-label",
       "severity": "P2",
@@ -635,7 +625,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.nf-wl-detail",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 4776,
+      "line": 5760,
       "rule": "text-truncation",
       "selector": ".nf-wl-detail",
       "severity": "P2",
@@ -645,7 +635,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::float-overflow-hidden::.fm-att-media .pop-media:has(.pop-img)",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 5063,
+      "line": 6092,
       "rule": "float-overflow-hidden",
       "selector": ".fm-att-media .pop-media:has(.pop-img)",
       "severity": "P1",
@@ -655,7 +645,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::cap-without-scroll::.nf-video-cover",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 5131,
+      "line": 6166,
       "rule": "cap-without-scroll",
       "selector": ".nf-video-cover",
       "severity": "P3",
@@ -665,7 +655,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::cap-without-scroll::.play-ring",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 5202,
+      "line": 6259,
       "rule": "cap-without-scroll",
       "selector": ".play-ring",
       "severity": "P3",
@@ -675,7 +665,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::cap-without-scroll::.vd-progress",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 5222,
+      "line": 6286,
       "rule": "cap-without-scroll",
       "selector": ".vd-progress",
       "severity": "P3",
@@ -685,7 +675,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::float-overflow-hidden::.pop-media-flat",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 5242,
+      "line": 6308,
       "rule": "float-overflow-hidden",
       "selector": ".pop-media-flat",
       "severity": "P1",
@@ -695,7 +685,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.fc-name",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 5293,
+      "line": 6363,
       "rule": "text-truncation",
       "selector": ".fc-name",
       "severity": "P2",
@@ -705,7 +695,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.pop-warn",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 5325,
+      "line": 6422,
       "rule": "text-truncation",
       "selector": ".pop-warn",
       "severity": "P2",
@@ -715,7 +705,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::cap-without-scroll::.pop-media-canvas",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 5361,
+      "line": 6458,
       "rule": "cap-without-scroll",
       "selector": ".pop-media-canvas",
       "severity": "P3",
@@ -725,7 +715,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::cap-without-scroll::.nf-lightbox--media .nf-lightbox-stage",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 5423,
+      "line": 6522,
       "rule": "cap-without-scroll",
       "selector": ".nf-lightbox--media .nf-lightbox-stage",
       "severity": "P3",
@@ -735,7 +725,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.nf-lightbox-name",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 5432,
+      "line": 6531,
       "rule": "text-truncation",
       "selector": ".nf-lightbox-name",
       "severity": "P2",
@@ -745,7 +735,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::cap-without-scroll::.nf-lightbox-media",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 5449,
+      "line": 6548,
       "rule": "cap-without-scroll",
       "selector": ".nf-lightbox-media",
       "severity": "P3",
@@ -755,7 +745,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::float-overflow-hidden::.search-media-card",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 5688,
+      "line": 6849,
       "rule": "float-overflow-hidden",
       "selector": ".search-media-card",
       "severity": "P1",
@@ -765,7 +755,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.search-media-name",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 5707,
+      "line": 6870,
       "rule": "text-truncation",
       "selector": ".search-media-name",
       "severity": "P2",
@@ -775,7 +765,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.search-media-url",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 5736,
+      "line": 6907,
       "rule": "text-truncation",
       "selector": ".search-media-url",
       "severity": "P2",
@@ -785,7 +775,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.msg-quote-block .msg-quote-text",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 5791,
+      "line": 6962,
       "rule": "text-truncation",
       "selector": ".msg-quote-block .msg-quote-text",
       "severity": "P2",
@@ -795,7 +785,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.msg-quote-att-file-name",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 5918,
+      "line": 7090,
       "rule": "text-truncation",
       "selector": ".msg-quote-att-file-name",
       "severity": "P2",
@@ -805,7 +795,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::text-truncation::.msg-token-pop-session",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 6191,
+      "line": 7408,
       "rule": "text-truncation",
       "selector": ".msg-token-pop-session",
       "severity": "P2",
@@ -815,7 +805,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::clip-no-scroll::.msg-token-pop-body.clamped",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 6214,
+      "line": 7431,
       "rule": "clip-no-scroll",
       "selector": ".msg-token-pop-body.clamped",
       "severity": "P1",
@@ -825,7 +815,7 @@
     {
       "key": "src/main/resources/web/css/chat.css::float-overflow-hidden::.msg-token-pop-body.clamped",
       "file": "src/main/resources/web/css/chat.css",
-      "line": 6214,
+      "line": 7431,
       "rule": "float-overflow-hidden",
       "selector": ".msg-token-pop-body.clamped",
       "severity": "P1",
@@ -835,7 +825,7 @@
     {
       "key": "src/main/resources/web/css/design-system.css::float-overflow-hidden::.ds-tool-card",
       "file": "src/main/resources/web/css/design-system.css",
-      "line": 972,
+      "line": 1061,
       "rule": "float-overflow-hidden",
       "selector": ".ds-tool-card",
       "severity": "P1",
@@ -845,7 +835,7 @@
     {
       "key": "src/main/resources/web/css/design-system.css::text-truncation::.ds-tool-card .label",
       "file": "src/main/resources/web/css/design-system.css",
-      "line": 1005,
+      "line": 1125,
       "rule": "text-truncation",
       "selector": ".ds-tool-card .label",
       "severity": "P2",
@@ -855,7 +845,7 @@
     {
       "key": "src/main/resources/web/css/design-system.css::float-overflow-hidden::.ds-tool-card .ds-tool-card__preview",
       "file": "src/main/resources/web/css/design-system.css",
-      "line": 1043,
+      "line": 1165,
       "rule": "float-overflow-hidden",
       "selector": ".ds-tool-card .ds-tool-card__preview",
       "severity": "P1",
@@ -865,7 +855,7 @@
     {
       "key": "src/main/resources/web/css/design-system.css::text-truncation::.ds-tool-card .ds-tool-card__preview .label",
       "file": "src/main/resources/web/css/design-system.css",
-      "line": 1052,
+      "line": 1174,
       "rule": "text-truncation",
       "selector": ".ds-tool-card .ds-tool-card__preview .label",
       "severity": "P2",
@@ -875,7 +865,7 @@
     {
       "key": "src/main/resources/web/css/design-system.css::text-truncation::.ds-tool-card .tool-img-ref",
       "file": "src/main/resources/web/css/design-system.css",
-      "line": 1201,
+      "line": 1328,
       "rule": "text-truncation",
       "selector": ".ds-tool-card .tool-img-ref",
       "severity": "P2",
@@ -885,7 +875,7 @@
     {
       "key": "src/main/resources/web/css/design-system.css::text-truncation::.ds-side-title",
       "file": "src/main/resources/web/css/design-system.css",
-      "line": 1287,
+      "line": 1414,
       "rule": "text-truncation",
       "selector": ".ds-side-title",
       "severity": "P2",
@@ -895,7 +885,7 @@
     {
       "key": "src/main/resources/web/css/design-system.css::text-truncation::.ds-side-meta",
       "file": "src/main/resources/web/css/design-system.css",
-      "line": 1302,
+      "line": 1429,
       "rule": "text-truncation",
       "selector": ".ds-side-meta",
       "severity": "P2",
@@ -905,7 +895,7 @@
     {
       "key": "src/main/resources/web/css/design-system.css::float-overflow-hidden::.ds-media-card",
       "file": "src/main/resources/web/css/design-system.css",
-      "line": 1442,
+      "line": 1577,
       "rule": "float-overflow-hidden",
       "selector": ".ds-media-card",
       "severity": "P1",
@@ -925,7 +915,7 @@
     {
       "key": "src/main/resources/web/css/diffView.css::text-truncation::.nf-rcpt-name",
       "file": "src/main/resources/web/css/diffView.css",
-      "line": 360,
+      "line": 404,
       "rule": "text-truncation",
       "selector": ".nf-rcpt-name",
       "severity": "P2",
@@ -935,7 +925,7 @@
     {
       "key": "src/main/resources/web/css/diffView.css::text-truncation::.nf-rcpt-aggregate-child > span",
       "file": "src/main/resources/web/css/diffView.css",
-      "line": 425,
+      "line": 469,
       "rule": "text-truncation",
       "selector": ".nf-rcpt-aggregate-child > span",
       "severity": "P2",
@@ -945,7 +935,7 @@
     {
       "key": "src/main/resources/web/css/diffView.css::text-truncation::.nf-rcpt-summary-text",
       "file": "src/main/resources/web/css/diffView.css",
-      "line": 430,
+      "line": 474,
       "rule": "text-truncation",
       "selector": ".nf-rcpt-summary-text",
       "severity": "P2",
@@ -955,7 +945,7 @@
     {
       "key": "src/main/resources/web/css/diffView.css::text-truncation::.nfp-meta",
       "file": "src/main/resources/web/css/diffView.css",
-      "line": 517,
+      "line": 560,
       "rule": "text-truncation",
       "selector": ".nfp-meta",
       "severity": "P2",
@@ -965,7 +955,7 @@
     {
       "key": "src/main/resources/web/css/diffView.css::text-truncation::.nf-ar-conflict-err",
       "file": "src/main/resources/web/css/diffView.css",
-      "line": 674,
+      "line": 693,
       "rule": "text-truncation",
       "selector": ".nf-ar-conflict-err",
       "severity": "P2",
@@ -985,7 +975,7 @@
     {
       "key": "src/main/resources/web/css/dropbox.css::text-truncation::.dropbox-file-name",
       "file": "src/main/resources/web/css/dropbox.css",
-      "line": 204,
+      "line": 195,
       "rule": "text-truncation",
       "selector": ".dropbox-file-name",
       "severity": "P2",
@@ -995,7 +985,7 @@
     {
       "key": "src/main/resources/web/css/dropbox.css::text-truncation::.dropbox-file-info-line",
       "file": "src/main/resources/web/css/dropbox.css",
-      "line": 212,
+      "line": 203,
       "rule": "text-truncation",
       "selector": ".dropbox-file-info-line",
       "severity": "P2",
@@ -1005,7 +995,7 @@
     {
       "key": "src/main/resources/web/css/dropdown.css::text-truncation::.nf-select-val",
       "file": "src/main/resources/web/css/dropdown.css",
-      "line": 59,
+      "line": 53,
       "rule": "text-truncation",
       "selector": ".nf-select-val",
       "severity": "P2",
@@ -1015,7 +1005,7 @@
     {
       "key": "src/main/resources/web/css/executors.css::text-truncation::.executor-card-desc",
       "file": "src/main/resources/web/css/executors.css",
-      "line": 79,
+      "line": 82,
       "rule": "text-truncation",
       "selector": ".executor-card-desc",
       "severity": "P2",
@@ -1025,7 +1015,7 @@
     {
       "key": "src/main/resources/web/css/executors.css::text-truncation::.executor-card-path",
       "file": "src/main/resources/web/css/executors.css",
-      "line": 88,
+      "line": 91,
       "rule": "text-truncation",
       "selector": ".executor-card-path",
       "severity": "P2",
@@ -1033,159 +1023,9 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/flowMap.css::text-truncation::.flowmap-summary",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 18,
-      "rule": "text-truncation",
-      "selector": ".flowmap-summary",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/flowMap.css::float-overflow-hidden::.flowmap-card",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 57,
-      "rule": "float-overflow-hidden",
-      "selector": ".flowmap-card",
-      "severity": "P1",
-      "reason": "浮动定位（fixed/absolute/sticky）+ overflow hidden/clip：浮层自身或被祖先裁切（铁律 9·①）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/flowMap.css::text-truncation::.fm-flag-queue",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 219,
-      "rule": "text-truncation",
-      "selector": ".fm-flag-queue",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/flowMap.css::text-truncation::.fm-cfg-badge",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 252,
-      "rule": "text-truncation",
-      "selector": ".fm-cfg-badge",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/flowMap.css::text-truncation::.fm-result-summary, .fm-desc",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 319,
-      "rule": "text-truncation",
-      "selector": ".fm-result-summary, .fm-desc",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/flowMap.css::text-truncation::.flowmap-card .solar-node.fm-node .solar-node-label",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 358,
-      "rule": "text-truncation",
-      "selector": ".flowmap-card .solar-node.fm-node .solar-node-label",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/flowMap.css::text-truncation::.flowmap-card .solar-node.fm-node .solar-node-sub",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 376,
-      "rule": "text-truncation",
-      "selector": ".flowmap-card .solar-node.fm-node .solar-node-sub",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/flowMap.css::text-truncation::.flowmap-card .solar-node.fm-node .fm-desc",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 388,
-      "rule": "text-truncation",
-      "selector": ".flowmap-card .solar-node.fm-node .fm-desc",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/flowMap.css::text-truncation::.fm-wait-note-text",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 834,
-      "rule": "text-truncation",
-      "selector": ".fm-wait-note-text",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/flowMap.css::text-truncation::.fm-entry-name",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 1037,
-      "rule": "text-truncation",
-      "selector": ".fm-entry-name",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/flowMap.css::text-truncation::.fm-entry-preview",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 1061,
-      "rule": "text-truncation",
-      "selector": ".fm-entry-preview",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/flowMap.css::text-truncation::.fm-member-name",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 1078,
-      "rule": "text-truncation",
-      "selector": ".fm-member-name",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/flowMap.css::text-truncation::.fm-member-meta",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 1084,
-      "rule": "text-truncation",
-      "selector": ".fm-member-meta",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/flowMap.css::text-truncation::.fm-member-preview",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 1094,
-      "rule": "text-truncation",
-      "selector": ".fm-member-preview",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/flowMap.css::text-truncation::.fm-detail-title",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 1135,
-      "rule": "text-truncation",
-      "selector": ".fm-detail-title",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-row-name",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 105,
+      "line": 95,
       "rule": "text-truncation",
       "selector": ".fm-row-name",
       "severity": "P2",
@@ -1195,7 +1035,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-row-sub",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 114,
+      "line": 104,
       "rule": "text-truncation",
       "selector": ".fm-row-sub",
       "severity": "P2",
@@ -1205,7 +1045,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-conv-summary",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 629,
+      "line": 786,
       "rule": "text-truncation",
       "selector": ".fm-conv-summary",
       "severity": "P2",
@@ -1215,7 +1055,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::clip-no-scroll::.fm-modal",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 640,
+      "line": 804,
       "rule": "clip-no-scroll",
       "selector": ".fm-modal",
       "severity": "exempt",
@@ -1225,7 +1065,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::float-overflow-hidden::.fm-modal",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 640,
+      "line": 804,
       "rule": "float-overflow-hidden",
       "selector": ".fm-modal",
       "severity": "exempt",
@@ -1235,7 +1075,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-modal-name",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 801,
+      "line": 967,
       "rule": "text-truncation",
       "selector": ".fm-modal-name",
       "severity": "P2",
@@ -1245,7 +1085,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-modal-id",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 1002,
+      "line": 997,
       "rule": "text-truncation",
       "selector": ".fm-modal-id",
       "severity": "P2",
@@ -1255,7 +1095,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-msg-md a.md-ext-img",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 1391,
+      "line": 1390,
       "rule": "text-truncation",
       "selector": ".fm-msg-md a.md-ext-img",
       "severity": "P2",
@@ -1265,7 +1105,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::cap-without-scroll::.fm-msg.fm-sending::before",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 1649,
+      "line": 1557,
       "rule": "cap-without-scroll",
       "selector": ".fm-msg.fm-sending::before",
       "severity": "P3",
@@ -1275,7 +1115,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::text-truncation::.pf-modal > .sp-panel-header > span",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 1767,
+      "line": 1764,
       "rule": "text-truncation",
       "selector": ".pf-modal > .sp-panel-header > span",
       "severity": "P2",
@@ -1285,7 +1125,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::text-truncation::.pf-hero-name",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 1787,
+      "line": 1781,
       "rule": "text-truncation",
       "selector": ".pf-hero-name",
       "severity": "P2",
@@ -1295,7 +1135,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::text-truncation::.pf-hero-sub",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 1797,
+      "line": 1791,
       "rule": "text-truncation",
       "selector": ".pf-hero-sub",
       "severity": "P2",
@@ -1305,7 +1145,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::cap-without-scroll::.fm-msg-check",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 1991,
+      "line": 2093,
       "rule": "cap-without-scroll",
       "selector": ".fm-msg-check",
       "severity": "P3",
@@ -1315,7 +1155,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-member-name",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 2311,
+      "line": 2435,
       "rule": "text-truncation",
       "selector": ".fm-member-name",
       "severity": "P2",
@@ -1325,7 +1165,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::cap-without-scroll::.fm-pick-modal",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 2387,
+      "line": 2518,
       "rule": "cap-without-scroll",
       "selector": ".fm-pick-modal",
       "severity": "P3",
@@ -1335,7 +1175,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-msg-sender",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 2562,
+      "line": 2724,
       "rule": "text-truncation",
       "selector": ".fm-msg-sender",
       "severity": "P2",
@@ -1345,7 +1185,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-att-device-path",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 2610,
+      "line": 3029,
       "rule": "text-truncation",
       "selector": ".fm-att-device-path",
       "severity": "P2",
@@ -1355,7 +1195,7 @@
     {
       "key": "src/main/resources/web/css/friends.css::text-truncation::#header .fm-main-head .fm-modal-id",
       "file": "src/main/resources/web/css/friends.css",
-      "line": 2785,
+      "line": 3245,
       "rule": "text-truncation",
       "selector": "#header .fm-main-head .fm-modal-id",
       "severity": "P2",
@@ -1365,7 +1205,7 @@
     {
       "key": "src/main/resources/web/css/gitViz.css::text-truncation::.gitviz-subject",
       "file": "src/main/resources/web/css/gitViz.css",
-      "line": 272,
+      "line": 270,
       "rule": "text-truncation",
       "selector": ".gitviz-subject",
       "severity": "exempt",
@@ -1375,7 +1215,7 @@
     {
       "key": "src/main/resources/web/css/gitViz.css::text-truncation::.gitviz-ref-chip",
       "file": "src/main/resources/web/css/gitViz.css",
-      "line": 285,
+      "line": 283,
       "rule": "text-truncation",
       "selector": ".gitviz-ref-chip",
       "severity": "exempt",
@@ -1385,7 +1225,7 @@
     {
       "key": "src/main/resources/web/css/glass.css::cap-without-scroll::#input-bar::before, .fm-input-bar::before",
       "file": "src/main/resources/web/css/glass.css",
-      "line": 441,
+      "line": 511,
       "rule": "cap-without-scroll",
       "selector": "#input-bar::before, .fm-input-bar::before",
       "severity": "P3",
@@ -1395,7 +1235,7 @@
     {
       "key": "src/main/resources/web/css/glass.css::cap-without-scroll::#queue-bar.visible::before",
       "file": "src/main/resources/web/css/glass.css",
-      "line": 466,
+      "line": 536,
       "rule": "cap-without-scroll",
       "selector": "#queue-bar.visible::before",
       "severity": "P3",
@@ -1405,7 +1245,7 @@
     {
       "key": "src/main/resources/web/css/input.css::text-truncation::.error-recovery-strip .error-recovery-text",
       "file": "src/main/resources/web/css/input.css",
-      "line": 96,
+      "line": 120,
       "rule": "text-truncation",
       "selector": ".error-recovery-strip .error-recovery-text",
       "severity": "P2",
@@ -1415,7 +1255,7 @@
     {
       "key": "src/main/resources/web/css/input.css::text-truncation::.att-file .att-file-name",
       "file": "src/main/resources/web/css/input.css",
-      "line": 394,
+      "line": 509,
       "rule": "text-truncation",
       "selector": ".att-file .att-file-name",
       "severity": "P2",
@@ -1425,7 +1265,7 @@
     {
       "key": "src/main/resources/web/css/input.css::text-truncation::.att-taskref-subject",
       "file": "src/main/resources/web/css/input.css",
-      "line": 442,
+      "line": 659,
       "rule": "text-truncation",
       "selector": ".att-taskref-subject",
       "severity": "P2",
@@ -1435,7 +1275,7 @@
     {
       "key": "src/main/resources/web/css/input.css::text-truncation::.att-taskref-opinion",
       "file": "src/main/resources/web/css/input.css",
-      "line": 451,
+      "line": 668,
       "rule": "text-truncation",
       "selector": ".att-taskref-opinion",
       "severity": "P2",
@@ -1445,7 +1285,7 @@
     {
       "key": "src/main/resources/web/css/input.css::text-truncation::.att-ref-label",
       "file": "src/main/resources/web/css/input.css",
-      "line": 517,
+      "line": 735,
       "rule": "text-truncation",
       "selector": ".att-ref-label",
       "severity": "P2",
@@ -1453,49 +1293,9 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/input.css::cap-without-scroll::.att-ref-fm",
-      "file": "src/main/resources/web/css/input.css",
-      "line": 550,
-      "rule": "cap-without-scroll",
-      "selector": ".att-ref-fm",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/input.css::text-truncation::.att-ref-fm-name",
-      "file": "src/main/resources/web/css/input.css",
-      "line": 575,
-      "rule": "text-truncation",
-      "selector": ".att-ref-fm-name",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/input.css::text-truncation::.att-ref-fm-text",
-      "file": "src/main/resources/web/css/input.css",
-      "line": 587,
-      "rule": "text-truncation",
-      "selector": ".att-ref-fm-text",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/input.css::text-truncation::.att-ref-fm.expanded .att-ref-fm-text",
-      "file": "src/main/resources/web/css/input.css",
-      "line": 600,
-      "rule": "text-truncation",
-      "selector": ".att-ref-fm.expanded .att-ref-fm-text",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/input.css::text-truncation::.voice-text",
       "file": "src/main/resources/web/css/input.css",
-      "line": 1100,
+      "line": 1495,
       "rule": "text-truncation",
       "selector": ".voice-text",
       "severity": "P2",
@@ -1505,7 +1305,7 @@
     {
       "key": "src/main/resources/web/css/input.css::text-truncation::.mention-path",
       "file": "src/main/resources/web/css/input.css",
-      "line": 1272,
+      "line": 1769,
       "rule": "text-truncation",
       "selector": ".mention-path",
       "severity": "P2",
@@ -1515,7 +1315,7 @@
     {
       "key": "src/main/resources/web/css/input.css::clip-no-scroll::#queue-bar",
       "file": "src/main/resources/web/css/input.css",
-      "line": 1302,
+      "line": 1861,
       "rule": "clip-no-scroll",
       "selector": "#queue-bar",
       "severity": "exempt",
@@ -1525,7 +1325,7 @@
     {
       "key": "src/main/resources/web/css/input.css::clip-no-scroll::#queue-bar.collapsed",
       "file": "src/main/resources/web/css/input.css",
-      "line": 1367,
+      "line": 1926,
       "rule": "clip-no-scroll",
       "selector": "#queue-bar.collapsed",
       "severity": "P1",
@@ -1535,7 +1335,7 @@
     {
       "key": "src/main/resources/web/css/input.css::text-truncation::.queue-item-text",
       "file": "src/main/resources/web/css/input.css",
-      "line": 1405,
+      "line": 1967,
       "rule": "text-truncation",
       "selector": ".queue-item-text",
       "severity": "P2",
@@ -1545,7 +1345,7 @@
     {
       "key": "src/main/resources/web/css/input.css::text-truncation::.queue-item-att-file",
       "file": "src/main/resources/web/css/input.css",
-      "line": 1435,
+      "line": 1997,
       "rule": "text-truncation",
       "selector": ".queue-item-att-file",
       "severity": "P2",
@@ -1555,7 +1355,7 @@
     {
       "key": "src/main/resources/web/css/keyboard.css::clip-no-scroll::#nf-quickinput-host .quick-input-message",
       "file": "src/main/resources/web/css/keyboard.css",
-      "line": 222,
+      "line": 245,
       "rule": "clip-no-scroll",
       "selector": "#nf-quickinput-host .quick-input-message",
       "severity": "exempt",
@@ -1565,7 +1365,7 @@
     {
       "key": "src/main/resources/web/css/keyboard.css::clip-path::#nf-quickinput-host .quick-input-message",
       "file": "src/main/resources/web/css/keyboard.css",
-      "line": 222,
+      "line": 245,
       "rule": "clip-path",
       "selector": "#nf-quickinput-host .quick-input-message",
       "severity": "exempt",
@@ -1585,7 +1385,7 @@
     {
       "key": "src/main/resources/web/css/lightbox.css::cap-without-scroll::.nf-lightbox-close",
       "file": "src/main/resources/web/css/lightbox.css",
-      "line": 51,
+      "line": 53,
       "rule": "cap-without-scroll",
       "selector": ".nf-lightbox-close",
       "severity": "P3",
@@ -1595,7 +1395,7 @@
     {
       "key": "src/main/resources/web/css/lightbox.css::float-overflow-hidden::.nf-lightbox-stage",
       "file": "src/main/resources/web/css/lightbox.css",
-      "line": 129,
+      "line": 136,
       "rule": "float-overflow-hidden",
       "selector": ".nf-lightbox-stage",
       "severity": "P1",
@@ -1605,7 +1405,7 @@
     {
       "key": "src/main/resources/web/css/lightbox.css::float-overflow-hidden::.nf-lightbox-canvas",
       "file": "src/main/resources/web/css/lightbox.css",
-      "line": 145,
+      "line": 152,
       "rule": "float-overflow-hidden",
       "selector": ".nf-lightbox-canvas",
       "severity": "P1",
@@ -1615,7 +1415,7 @@
     {
       "key": "src/main/resources/web/css/lightbox.css::float-overflow-hidden::.nf-lightbox[data-nf-lb-gallery=\"on\"]",
       "file": "src/main/resources/web/css/lightbox.css",
-      "line": 222,
+      "line": 230,
       "rule": "float-overflow-hidden",
       "selector": ".nf-lightbox[data-nf-lb-gallery=\"on\"]",
       "severity": "P1",
@@ -1625,7 +1425,7 @@
     {
       "key": "src/main/resources/web/css/lightbox.css::cap-without-scroll::.nf-lightbox-opentab",
       "file": "src/main/resources/web/css/lightbox.css",
-      "line": 250,
+      "line": 348,
       "rule": "cap-without-scroll",
       "selector": ".nf-lightbox-opentab",
       "severity": "P3",
@@ -1635,7 +1435,7 @@
     {
       "key": "src/main/resources/web/css/llmFailureCard.css::text-truncation::.llm-failure-agents, .llm-failure-summary",
       "file": "src/main/resources/web/css/llmFailureCard.css",
-      "line": 38,
+      "line": 43,
       "rule": "text-truncation",
       "selector": ".llm-failure-agents, .llm-failure-summary",
       "severity": "P2",
@@ -1645,7 +1445,7 @@
     {
       "key": "src/main/resources/web/css/mermaid.css::cap-without-scroll::#nf-mermaid-stage",
       "file": "src/main/resources/web/css/mermaid.css",
-      "line": 40,
+      "line": 46,
       "rule": "cap-without-scroll",
       "selector": "#nf-mermaid-stage",
       "severity": "P3",
@@ -1655,7 +1455,7 @@
     {
       "key": "src/main/resources/web/css/mermaid.css::clip-no-scroll::body > [id^='dnf-mermaid-svg-']",
       "file": "src/main/resources/web/css/mermaid.css",
-      "line": 48,
+      "line": 54,
       "rule": "clip-no-scroll",
       "selector": "body > [id^='dnf-mermaid-svg-']",
       "severity": "exempt",
@@ -1665,7 +1465,7 @@
     {
       "key": "src/main/resources/web/css/mermaid.css::float-overflow-hidden::body > [id^='dnf-mermaid-svg-']",
       "file": "src/main/resources/web/css/mermaid.css",
-      "line": 48,
+      "line": 54,
       "rule": "float-overflow-hidden",
       "selector": "body > [id^='dnf-mermaid-svg-']",
       "severity": "exempt",
@@ -1675,7 +1475,7 @@
     {
       "key": "src/main/resources/web/css/mermaid.css::contain-clip::.nf-mermaid .nf-mermaid-body, .nf-svg .nf-svg-body",
       "file": "src/main/resources/web/css/mermaid.css",
-      "line": 67,
+      "line": 73,
       "rule": "contain-clip",
       "selector": ".nf-mermaid .nf-mermaid-body, .nf-svg .nf-svg-body",
       "severity": "P2",
@@ -1685,7 +1485,7 @@
     {
       "key": "src/main/resources/web/css/mermaid.css::cap-without-scroll::.nf-figure-open",
       "file": "src/main/resources/web/css/mermaid.css",
-      "line": 91,
+      "line": 100,
       "rule": "cap-without-scroll",
       "selector": ".nf-figure-open",
       "severity": "P3",
@@ -1695,7 +1495,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .dock-key .dock-label",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 639,
+      "line": 713,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .dock-key .dock-label",
       "severity": "exempt",
@@ -1705,7 +1505,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .dock-key.dock-key-center .dock-center",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 671,
+      "line": 745,
       "rule": "float-overflow-hidden",
       "selector": "body.mobile-layer .dock-key.dock-key-center .dock-center",
       "severity": "exempt",
@@ -1715,7 +1515,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::cap-without-scroll::body.mobile-layer .dock-badge",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 746,
+      "line": 820,
       "rule": "cap-without-scroll",
       "selector": "body.mobile-layer .dock-badge",
       "severity": "P3",
@@ -1725,7 +1525,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .mobile-page",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 815,
+      "line": 875,
       "rule": "float-overflow-hidden",
       "selector": "body.mobile-layer .mobile-page",
       "severity": "exempt",
@@ -1735,7 +1535,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-flow",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 957,
+      "line": 1155,
       "rule": "float-overflow-hidden",
       "selector": "body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-flow",
       "severity": "exempt",
@@ -1745,7 +1545,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal, body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard, body.mobile-layer #mobile-pages .mobile-page-body > #search-modal, body.mobile-layer #mobile-pages .mobile-page-body > #reminder-panel, body.mobile-layer #mobile-pages .mobile-page-body > #daemon-panel, body.mobile-layer #mobile-pages .mobile-page-body > #bg-dropdown, body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal, body.mobile-layer #mobile-pages .mobile-page-body > #mobile-task-panel, body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 999,
+      "line": 1199,
       "rule": "float-overflow-hidden",
       "selector": "body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal, body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard, body.mobile-layer #mobile-pages .mobile-page-body > #search-modal, body.mobile-layer #mobile-pages .mobile-page-body > #reminder-panel, body.mobile-layer #mobile-pages .mobile-page-body > #daemon-panel, body.mobile-layer #mobile-pages .mobile-page-body > #bg-dropdown, body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal, body.mobile-layer #mobile-pages .mobile-page-body > #mobile-task-panel, body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal",
       "severity": "P1",
@@ -1755,7 +1555,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mh-tpanel .tp-stats",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 1091,
+      "line": 1404,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .mh-tpanel .tp-stats",
       "severity": "P2",
@@ -1765,7 +1565,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mh-tpanel .tp-ttl",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 1165,
+      "line": 1484,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .mh-tpanel .tp-ttl",
       "severity": "P2",
@@ -1775,7 +1575,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mh-tpanel .tp-mem > span:last-child",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 1198,
+      "line": 1517,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .mh-tpanel .tp-mem > span:last-child",
       "severity": "P2",
@@ -1785,7 +1585,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer #daemon-panel .daemon-command",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 1363,
+      "line": 1782,
       "rule": "text-truncation",
       "selector": "body.mobile-layer #daemon-panel .daemon-command",
       "severity": "P2",
@@ -1795,7 +1595,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer #bg-dropdown .bg-section",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 1416,
+      "line": 1835,
       "rule": "float-overflow-hidden",
       "selector": "body.mobile-layer #bg-dropdown .bg-section",
       "severity": "P1",
@@ -1805,7 +1605,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mh-memory-card-title",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 1518,
+      "line": 1966,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .mh-memory-card-title",
       "severity": "P2",
@@ -1815,7 +1615,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mh-memory-card-excerpt",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 1526,
+      "line": 1974,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .mh-memory-card-excerpt",
       "severity": "P2",
@@ -1825,7 +1625,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::cap-without-scroll::body.mobile-layer .mf-strip",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 1640,
+      "line": 2091,
       "rule": "cap-without-scroll",
       "selector": "body.mobile-layer .mf-strip",
       "severity": "P3",
@@ -1835,7 +1635,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::cap-without-scroll::body.mobile-layer .mf-strip-chip",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 1705,
+      "line": 2159,
       "rule": "cap-without-scroll",
       "selector": "body.mobile-layer .mf-strip-chip",
       "severity": "P3",
@@ -1845,7 +1645,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::clip-no-scroll::body.mobile-layer .mf-cv-count",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 1979,
+      "line": 2601,
       "rule": "clip-no-scroll",
       "selector": "body.mobile-layer .mf-cv-count",
       "severity": "exempt",
@@ -1855,7 +1655,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::clip-path::body.mobile-layer .mf-cv-count",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 1979,
+      "line": 2601,
       "rule": "clip-path",
       "selector": "body.mobile-layer .mf-cv-count",
       "severity": "exempt",
@@ -1865,7 +1665,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::cap-without-scroll::body.mobile-layer .mf-swipe-ring",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2130,
+      "line": 2752,
       "rule": "cap-without-scroll",
       "selector": "body.mobile-layer .mf-swipe-ring",
       "severity": "P3",
@@ -1875,7 +1675,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .mf-stack-view",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2153,
+      "line": 2775,
       "rule": "float-overflow-hidden",
       "selector": "body.mobile-layer .mf-stack-view",
       "severity": "P1",
@@ -1885,7 +1685,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .mf-deck",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2200,
+      "line": 2828,
       "rule": "float-overflow-hidden",
       "selector": "body.mobile-layer .mf-deck",
       "severity": "P1",
@@ -1895,7 +1695,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .mf-deck-card",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2212,
+      "line": 2840,
       "rule": "float-overflow-hidden",
       "selector": "body.mobile-layer .mf-deck-card",
       "severity": "P1",
@@ -1905,7 +1705,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mf-deck-title",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2270,
+      "line": 2904,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .mf-deck-title",
       "severity": "P2",
@@ -1915,7 +1715,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .mf-deck-thumb",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2301,
+      "line": 2935,
       "rule": "float-overflow-hidden",
       "selector": "body.mobile-layer .mf-deck-thumb",
       "severity": "P1",
@@ -1925,7 +1725,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mf-strip-chip.on .mf-strip-label",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2317,
+      "line": 2487,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .mf-strip-chip.on .mf-strip-label",
       "severity": "exempt",
@@ -1935,7 +1735,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::cap-without-scroll::body.mobile-layer .mf-deck-thumb .thumb-grid .ghead",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2321,
+      "line": 2959,
       "rule": "cap-without-scroll",
       "selector": "body.mobile-layer .mf-deck-thumb .thumb-grid .ghead",
       "severity": "P3",
@@ -1945,7 +1745,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::cap-without-scroll::body.mobile-layer .mf-deck-thumb .thumb-img svg",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2331,
+      "line": 2973,
       "rule": "cap-without-scroll",
       "selector": "body.mobile-layer .mf-deck-thumb .thumb-img svg",
       "severity": "P3",
@@ -1955,7 +1755,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::cap-without-scroll::body.mobile-layer .mf-deck-thumb .thumb-page",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2335,
+      "line": 2977,
       "rule": "cap-without-scroll",
       "selector": "body.mobile-layer .mf-deck-thumb .thumb-page",
       "severity": "P3",
@@ -1965,7 +1765,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .mf-deck-snap",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2360,
+      "line": 3002,
       "rule": "float-overflow-hidden",
       "selector": "body.mobile-layer .mf-deck-snap",
       "severity": "P1",
@@ -1975,17 +1775,167 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::cap-without-scroll::body.mobile-layer .mf-hub-row:not(:last-child)::after",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2527,
-      "rule": "cap-without-scroll",
-      "selector": "body.mobile-layer .mf-hub-row:not(:last-child)::after",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
+      "line": 3179,
+      "rule": "float-overflow-hidden",
+      "selector": "body.mobile-layer .mf-deck-thumb",
+      "severity": "P1",
+      "reason": "浮动定位（fixed/absolute/sticky）+ overflow hidden/clip：浮层自身或被祖先裁切（铁律 9·①）",
+      "owner": "noclip-unified-fix (作者排期)"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .mf-stack-view",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 2775,
+      "rule": "float-overflow-hidden",
+      "selector": "body.mobile-layer .mf-stack-view",
+      "severity": "P1",
+      "reason": "浮动定位（fixed/absolute/sticky）+ overflow hidden/clip：浮层自身或被祖先裁切（铁律 9·①）",
+      "owner": "noclip-unified-fix (作者排期)"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .mh-tpanel .tp-bd",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 6586,
+      "rule": "float-overflow-hidden",
+      "selector": "body.mobile-layer .mh-tpanel .tp-bd",
+      "severity": "P1",
+      "reason": "浮动定位（fixed/absolute/sticky）+ overflow hidden/clip：浮层自身或被祖先裁切（铁律 9·①）",
+      "owner": "noclip-unified-fix (作者排期)"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .mobile-page",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 875,
+      "rule": "float-overflow-hidden",
+      "selector": "body.mobile-layer .mobile-page",
+      "severity": "exempt",
+      "reason": "exempt: 手机页面壳（固定整屏容器；内容由 .mobile-page-body 自滚）",
+      "owner": "—"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .mobile-page .tfl-hit",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 7149,
+      "rule": "float-overflow-hidden",
+      "selector": "body.mobile-layer .mobile-page .tfl-hit",
+      "severity": "P1",
+      "reason": "浮动定位（fixed/absolute/sticky）+ overflow hidden/clip：浮层自身或被祖先裁切（铁律 9·①）",
+      "owner": "noclip-unified-fix (作者排期)"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .mobile-page[data-page='conversation'] .fm-modal-header",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 5805,
+      "rule": "float-overflow-hidden",
+      "selector": "body.mobile-layer .mobile-page[data-page='conversation'] .fm-modal-header",
+      "severity": "P1",
+      "reason": "浮动定位（fixed/absolute/sticky）+ overflow hidden/clip：浮层自身或被祖先裁切（铁律 9·①）",
+      "owner": "noclip-unified-fix (作者排期)"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .tfl-menu-panel, body.mobile-layer .tfl-menu-sub",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 6948,
+      "rule": "float-overflow-hidden",
+      "selector": "body.mobile-layer .tfl-menu-panel, body.mobile-layer .tfl-menu-sub",
+      "severity": "P1",
+      "reason": "浮动定位（fixed/absolute/sticky）+ overflow hidden/clip：浮层自身或被祖先裁切（铁律 9·①）",
+      "owner": "noclip-unified-fix (作者排期)"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer #bg-dropdown .bg-section",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 1835,
+      "rule": "float-overflow-hidden",
+      "selector": "body.mobile-layer #bg-dropdown .bg-section",
+      "severity": "P1",
+      "reason": "浮动定位（fixed/absolute/sticky）+ overflow hidden/clip：浮层自身或被祖先裁切（铁律 9·①）",
+      "owner": "noclip-unified-fix (作者排期)"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-flow",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 1155,
+      "rule": "float-overflow-hidden",
+      "selector": "body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal .fm-flow",
+      "severity": "exempt",
+      "reason": "exempt: 会话面收编（壳层 + .fm-flow 自滚）",
+      "owner": "—"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal, body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard, body.mobile-layer #mobile-pages .mobile-page-body > #search-modal, body.mobile-layer #mobile-pages .mobile-page-body > #reminder-panel, body.mobile-layer #mobile-pages .mobile-page-body > #daemon-panel, body.mobile-layer #mobile-pages .mobile-page-body > #bg-dropdown, body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal, body.mobile-layer #mobile-pages .mobile-page-body > #mobile-task-panel, body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 1199,
+      "rule": "float-overflow-hidden",
+      "selector": "body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal, body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard, body.mobile-layer #mobile-pages .mobile-page-body > #search-modal, body.mobile-layer #mobile-pages .mobile-page-body > #reminder-panel, body.mobile-layer #mobile-pages .mobile-page-body > #daemon-panel, body.mobile-layer #mobile-pages .mobile-page-body > #bg-dropdown, body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal, body.mobile-layer #mobile-pages .mobile-page-body > #mobile-task-panel, body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal",
+      "severity": "P1",
+      "reason": "浮动定位（fixed/absolute/sticky）+ overflow hidden/clip：浮层自身或被祖先裁切（铁律 9·①）",
+      "owner": "noclip-unified-fix (作者排期)"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .bgagent-overlay .bgagent-meta-value",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 7444,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer .bgagent-overlay .bgagent-meta-value",
+      "severity": "P2",
+      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
+      "owner": "noclip-unified-fix (作者排期)"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .bgagent-overlay .bgagent-sheet-title",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 7419,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer .bgagent-overlay .bgagent-sheet-title",
+      "severity": "P2",
+      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
+      "owner": "noclip-unified-fix (作者排期)"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .dock-key .dock-label",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 713,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer .dock-key .dock-label",
+      "severity": "exempt",
+      "reason": "exempt: 按钮/标签装饰件（无内容裁切）",
+      "owner": "—"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mf-deck-title",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 2904,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer .mf-deck-title",
+      "severity": "P2",
+      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
+      "owner": "noclip-unified-fix (作者排期)"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mf-hub-row-val",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 3372,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer .mf-hub-row-val",
+      "severity": "P2",
+      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
+      "owner": "noclip-unified-fix (作者排期)"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mf-me-field-value",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 3406,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer .mf-me-field-value",
+      "severity": "P2",
+      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mf-me-name",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2585,
+      "line": 3241,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .mf-me-name",
       "severity": "P2",
@@ -1995,7 +1945,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mf-me-sub",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2594,
+      "line": 3250,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .mf-me-sub",
       "severity": "P2",
@@ -2005,7 +1955,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::cap-without-scroll::body.mobile-layer .mf-me-avatar-photo",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2630,
+      "line": 3286,
       "rule": "cap-without-scroll",
       "selector": "body.mobile-layer .mf-me-avatar-photo",
       "severity": "P3",
@@ -2015,7 +1965,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mf-hub-row-val",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2714,
+      "line": 3372,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .mf-hub-row-val",
       "severity": "P2",
@@ -2025,7 +1975,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::cap-without-scroll::body.mobile-layer .mf-me-field:not(:last-child)::after",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2736,
+      "line": 3394,
       "rule": "cap-without-scroll",
       "selector": "body.mobile-layer .mf-me-field:not(:last-child)::after",
       "severity": "P3",
@@ -2035,7 +1985,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mf-me-field-value",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 2746,
+      "line": 3406,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .mf-me-field-value",
       "severity": "P2",
@@ -2045,7 +1995,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mh-sr-snippet",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 3528,
+      "line": 4248,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .mh-sr-snippet",
       "severity": "P2",
@@ -2055,7 +2005,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .option-box .att-file.ask-att-file > .att-file-name",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 4016,
+      "line": 5115,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .option-box .att-file.ask-att-file > .att-file-name",
       "severity": "P2",
@@ -2065,7 +2015,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::cap-without-scroll::body.mobile-layer .mh-search-clear::before",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 4083,
+      "line": 5182,
       "rule": "cap-without-scroll",
       "selector": "body.mobile-layer .mh-search-clear::before",
       "severity": "P3",
@@ -2075,7 +2025,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::cap-without-scroll::body.mobile-layer #reminder-panel .reminder-circle::after, body.mobile-layer #reminder-panel .reminder-cancel::after",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 4114,
+      "line": 5213,
       "rule": "cap-without-scroll",
       "selector": "body.mobile-layer #reminder-panel .reminder-circle::after, body.mobile-layer #reminder-panel .reminder-cancel::after",
       "severity": "P3",
@@ -2085,7 +2035,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .mobile-page[data-page='conversation'] .fm-modal-header",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 4693,
+      "line": 5805,
       "rule": "float-overflow-hidden",
       "selector": "body.mobile-layer .mobile-page[data-page='conversation'] .fm-modal-header",
       "severity": "P1",
@@ -2095,7 +2045,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .mh-tpanel .tp-bd",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5178,
+      "line": 6586,
       "rule": "float-overflow-hidden",
       "selector": "body.mobile-layer .mh-tpanel .tp-bd",
       "severity": "P1",
@@ -2105,7 +2055,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::clip-no-scroll::.mf-drawer-box",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5354,
+      "line": 6765,
       "rule": "clip-no-scroll",
       "selector": ".mf-drawer-box",
       "severity": "exempt",
@@ -2115,7 +2065,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::.mf-drawer-box",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5354,
+      "line": 6765,
       "rule": "float-overflow-hidden",
       "selector": ".mf-drawer-box",
       "severity": "exempt",
@@ -2125,7 +2075,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .tfl-menu-panel, body.mobile-layer .tfl-menu-sub",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5535,
+      "line": 6948,
       "rule": "float-overflow-hidden",
       "selector": "body.mobile-layer .tfl-menu-panel, body.mobile-layer .tfl-menu-sub",
       "severity": "P1",
@@ -2135,7 +2085,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer #mobile-device-switch-menu .stand-select-item-name",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5601,
+      "line": 5901,
       "rule": "text-truncation",
       "selector": "body.mobile-layer #mobile-device-switch-menu .stand-select-item-name",
       "severity": "exempt",
@@ -2145,7 +2095,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .tfl-menu-row-label",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5605,
+      "line": 7019,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .tfl-menu-row-label",
       "severity": "P2",
@@ -2155,7 +2105,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .tfl-menu-row-sub",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5614,
+      "line": 7028,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .tfl-menu-row-sub",
       "severity": "P2",
@@ -2165,7 +2115,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::cap-without-scroll::body.mobile-layer .tfl-menu-row.is-sep::before",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5644,
+      "line": 7058,
       "rule": "cap-without-scroll",
       "selector": "body.mobile-layer .tfl-menu-row.is-sep::before",
       "severity": "P3",
@@ -2175,7 +2125,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer .mobile-page .tfl-hit",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5735,
+      "line": 7149,
       "rule": "float-overflow-hidden",
       "selector": "body.mobile-layer .mobile-page .tfl-hit",
       "severity": "P1",
@@ -2185,7 +2135,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .tfl-hit-title",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5768,
+      "line": 7184,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .tfl-hit-title",
       "severity": "P2",
@@ -2195,7 +2145,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .tfl-hit-tag",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5783,
+      "line": 7199,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .tfl-hit-tag",
       "severity": "P2",
@@ -2205,7 +2155,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .tfl-hit-detail",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5796,
+      "line": 7212,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .tfl-hit-detail",
       "severity": "P2",
@@ -2215,7 +2165,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::cap-without-scroll::body.mobile-layer .tfl-hit-reply",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5840,
+      "line": 7256,
       "rule": "cap-without-scroll",
       "selector": "body.mobile-layer .tfl-hit-reply",
       "severity": "P3",
@@ -2223,19 +2173,9 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .bgagent-overlay .bgagent-pill-word",
-      "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5929,
-      "rule": "text-truncation",
-      "selector": "body.mobile-layer .bgagent-overlay .bgagent-pill-word",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .bgagent-overlay .bgagent-sheet-title",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5980,
+      "line": 7419,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .bgagent-overlay .bgagent-sheet-title",
       "severity": "P2",
@@ -2245,7 +2185,7 @@
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .bgagent-overlay .bgagent-meta-value",
       "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 6005,
+      "line": 7444,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .bgagent-overlay .bgagent-meta-value",
       "severity": "P2",
@@ -2255,7 +2195,7 @@
     {
       "key": "src/main/resources/web/css/modal.css::cap-without-scroll::#modal-box::before, #delete-box::before, #conflict-box::before, #memory-modal::before, #rules-modal::before, #settings-modal::before, #search-modal::before, .model-panel::before, .wsp-panel::before",
       "file": "src/main/resources/web/css/modal.css",
-      "line": 58,
+      "line": 56,
       "rule": "cap-without-scroll",
       "selector": "#modal-box::before, #delete-box::before, #conflict-box::before, #memory-modal::before, #rules-modal::before, #settings-modal::before, #search-modal::before, .model-panel::before, .wsp-panel::before",
       "severity": "P3",
@@ -2265,7 +2205,7 @@
     {
       "key": "src/main/resources/web/css/modal.css::cap-without-scroll::#memory-modal",
       "file": "src/main/resources/web/css/modal.css",
-      "line": 337,
+      "line": 360,
       "rule": "cap-without-scroll",
       "selector": "#memory-modal",
       "severity": "P3",
@@ -2275,7 +2215,7 @@
     {
       "key": "src/main/resources/web/css/modal.css::cap-without-scroll::#rules-modal",
       "file": "src/main/resources/web/css/modal.css",
-      "line": 441,
+      "line": 464,
       "rule": "cap-without-scroll",
       "selector": "#rules-modal",
       "severity": "P3",
@@ -2285,7 +2225,7 @@
     {
       "key": "src/main/resources/web/css/modal.css::clip-no-scroll::#settings-modal",
       "file": "src/main/resources/web/css/modal.css",
-      "line": 505,
+      "line": 528,
       "rule": "clip-no-scroll",
       "selector": "#settings-modal",
       "severity": "exempt",
@@ -2295,7 +2235,7 @@
     {
       "key": "src/main/resources/web/css/modal.css::float-overflow-hidden::#settings-modal",
       "file": "src/main/resources/web/css/modal.css",
-      "line": 505,
+      "line": 528,
       "rule": "float-overflow-hidden",
       "selector": "#settings-modal",
       "severity": "exempt",
@@ -2305,7 +2245,7 @@
     {
       "key": "src/main/resources/web/css/modal.css::cap-without-scroll::#search-modal",
       "file": "src/main/resources/web/css/modal.css",
-      "line": 532,
+      "line": 602,
       "rule": "cap-without-scroll",
       "selector": "#search-modal",
       "severity": "P3",
@@ -2315,7 +2255,7 @@
     {
       "key": "src/main/resources/web/css/modal.css::cap-without-scroll::.search-tab::after",
       "file": "src/main/resources/web/css/modal.css",
-      "line": 637,
+      "line": 732,
       "rule": "cap-without-scroll",
       "selector": ".search-tab::after",
       "severity": "P3",
@@ -2325,7 +2265,7 @@
     {
       "key": "src/main/resources/web/css/modal.css::cap-without-scroll::#search-date-popover::before",
       "file": "src/main/resources/web/css/modal.css",
-      "line": 718,
+      "line": 798,
       "rule": "cap-without-scroll",
       "selector": "#search-date-popover::before",
       "severity": "P3",
@@ -2335,7 +2275,7 @@
     {
       "key": "src/main/resources/web/css/modal.css::text-truncation::.search-result-session",
       "file": "src/main/resources/web/css/modal.css",
-      "line": 910,
+      "line": 960,
       "rule": "text-truncation",
       "selector": ".search-result-session",
       "severity": "P2",
@@ -2345,7 +2285,7 @@
     {
       "key": "src/main/resources/web/css/modal.css::text-truncation::.search-result-preview",
       "file": "src/main/resources/web/css/modal.css",
-      "line": 958,
+      "line": 1008,
       "rule": "text-truncation",
       "selector": ".search-result-preview",
       "severity": "P2",
@@ -2355,7 +2295,7 @@
     {
       "key": "src/main/resources/web/css/modal.css::cap-without-scroll::.model-panel",
       "file": "src/main/resources/web/css/modal.css",
-      "line": 1183,
+      "line": 1336,
       "rule": "cap-without-scroll",
       "selector": ".model-panel",
       "severity": "P3",
@@ -2365,7 +2305,7 @@
     {
       "key": "src/main/resources/web/css/modal.css::text-truncation::.mp-head-preview",
       "file": "src/main/resources/web/css/modal.css",
-      "line": 1340,
+      "line": 1496,
       "rule": "text-truncation",
       "selector": ".mp-head-preview",
       "severity": "P2",
@@ -2375,7 +2315,7 @@
     {
       "key": "src/main/resources/web/css/modal.css::text-truncation::.mp-model",
       "file": "src/main/resources/web/css/modal.css",
-      "line": 1411,
+      "line": 1569,
       "rule": "text-truncation",
       "selector": ".mp-model",
       "severity": "P2",
@@ -2385,7 +2325,7 @@
     {
       "key": "src/main/resources/web/css/modal.css::text-truncation::.mp-group-title",
       "file": "src/main/resources/web/css/modal.css",
-      "line": 1493,
+      "line": 1653,
       "rule": "text-truncation",
       "selector": ".mp-group-title",
       "severity": "P2",
@@ -2395,7 +2335,7 @@
     {
       "key": "src/main/resources/web/css/nav.css::text-truncation::.nav-agent-label",
       "file": "src/main/resources/web/css/nav.css",
-      "line": 89,
+      "line": 91,
       "rule": "text-truncation",
       "selector": ".nav-agent-label",
       "severity": "P2",
@@ -2405,7 +2345,7 @@
     {
       "key": "src/main/resources/web/css/nav.css::cap-without-scroll::.agent-notif-dot",
       "file": "src/main/resources/web/css/nav.css",
-      "line": 104,
+      "line": 106,
       "rule": "cap-without-scroll",
       "selector": ".agent-notif-dot",
       "severity": "P3",
@@ -2415,7 +2355,7 @@
     {
       "key": "src/main/resources/web/css/nav.css::clip-no-scroll::#activity-bar",
       "file": "src/main/resources/web/css/nav.css",
-      "line": 151,
+      "line": 153,
       "rule": "clip-no-scroll",
       "selector": "#activity-bar",
       "severity": "P1",
@@ -2425,7 +2365,7 @@
     {
       "key": "src/main/resources/web/css/neblink.css::text-truncation::.neblink-peer-name",
       "file": "src/main/resources/web/css/neblink.css",
-      "line": 153,
+      "line": 103,
       "rule": "text-truncation",
       "selector": ".neblink-peer-name",
       "severity": "P2",
@@ -2435,7 +2375,7 @@
     {
       "key": "src/main/resources/web/css/neblink.css::text-truncation::.neblink-update-status",
       "file": "src/main/resources/web/css/neblink.css",
-      "line": 253,
+      "line": 190,
       "rule": "text-truncation",
       "selector": ".neblink-update-status",
       "severity": "P2",
@@ -2445,7 +2385,7 @@
     {
       "key": "src/main/resources/web/css/perception.css::float-overflow-hidden::#perception-panel",
       "file": "src/main/resources/web/css/perception.css",
-      "line": 49,
+      "line": 13,
       "rule": "float-overflow-hidden",
       "selector": "#perception-panel",
       "severity": "P1",
@@ -2455,7 +2395,7 @@
     {
       "key": "src/main/resources/web/css/perception.css::cap-without-scroll::#perception-panel::before",
       "file": "src/main/resources/web/css/perception.css",
-      "line": 65,
+      "line": 29,
       "rule": "cap-without-scroll",
       "selector": "#perception-panel::before",
       "severity": "P3",
@@ -2465,7 +2405,7 @@
     {
       "key": "src/main/resources/web/css/perception.css::text-truncation::.pp-e-sum",
       "file": "src/main/resources/web/css/perception.css",
-      "line": 112,
+      "line": 65,
       "rule": "text-truncation",
       "selector": ".pp-e-sum",
       "severity": "P2",
@@ -2475,7 +2415,7 @@
     {
       "key": "src/main/resources/web/css/perception.css::cap-without-scroll::.pp-cfg::before",
       "file": "src/main/resources/web/css/perception.css",
-      "line": 200,
+      "line": 156,
       "rule": "cap-without-scroll",
       "selector": ".pp-cfg::before",
       "severity": "P3",
@@ -2485,7 +2425,7 @@
     {
       "key": "src/main/resources/web/css/perception.css::text-truncation::.otp-chip .from",
       "file": "src/main/resources/web/css/perception.css",
-      "line": 251,
+      "line": 210,
       "rule": "text-truncation",
       "selector": ".otp-chip .from",
       "severity": "P2",
@@ -2495,7 +2435,7 @@
     {
       "key": "src/main/resources/web/css/perception.css::text-truncation::.pdraft-att .nm",
       "file": "src/main/resources/web/css/perception.css",
-      "line": 272,
+      "line": 360,
       "rule": "text-truncation",
       "selector": ".pdraft-att .nm",
       "severity": "P2",
@@ -2505,7 +2445,7 @@
     {
       "key": "src/main/resources/web/css/projectPanel.css::text-truncation::.project-field-value",
       "file": "src/main/resources/web/css/projectPanel.css",
-      "line": 29,
+      "line": 54,
       "rule": "text-truncation",
       "selector": ".project-field-value",
       "severity": "P2",
@@ -2513,19 +2453,9 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/projectPanel.css::text-truncation::.flowmap-back-btn .flowmap-back-name",
-      "file": "src/main/resources/web/css/projectPanel.css",
-      "line": 189,
-      "rule": "text-truncation",
-      "selector": ".flowmap-back-btn .flowmap-back-name",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/projectPanel.css::clip-no-scroll::.project-new-mark",
       "file": "src/main/resources/web/css/projectPanel.css",
-      "line": 319,
+      "line": 478,
       "rule": "clip-no-scroll",
       "selector": ".project-new-mark",
       "severity": "exempt",
@@ -2535,7 +2465,7 @@
     {
       "key": "src/main/resources/web/css/projectPanel.css::clip-path::.project-new-mark",
       "file": "src/main/resources/web/css/projectPanel.css",
-      "line": 319,
+      "line": 478,
       "rule": "clip-path",
       "selector": ".project-new-mark",
       "severity": "exempt",
@@ -2545,7 +2475,7 @@
     {
       "key": "src/main/resources/web/css/projectPanel.css::clip-no-scroll::.project-live-status",
       "file": "src/main/resources/web/css/projectPanel.css",
-      "line": 332,
+      "line": 491,
       "rule": "clip-no-scroll",
       "selector": ".project-live-status",
       "severity": "exempt",
@@ -2555,7 +2485,7 @@
     {
       "key": "src/main/resources/web/css/projectPanel.css::clip-path::.project-live-status",
       "file": "src/main/resources/web/css/projectPanel.css",
-      "line": 332,
+      "line": 491,
       "rule": "clip-path",
       "selector": ".project-live-status",
       "severity": "exempt",
@@ -2565,7 +2495,7 @@
     {
       "key": "src/main/resources/web/css/projectPanel.css::text-truncation::.proj-create-path",
       "file": "src/main/resources/web/css/projectPanel.css",
-      "line": 590,
+      "line": 660,
       "rule": "text-truncation",
       "selector": ".proj-create-path",
       "severity": "P2",
@@ -2575,7 +2505,7 @@
     {
       "key": "src/main/resources/web/css/projectPanel.css::text-truncation::.dev-note",
       "file": "src/main/resources/web/css/projectPanel.css",
-      "line": 637,
+      "line": 708,
       "rule": "text-truncation",
       "selector": ".dev-note",
       "severity": "P2",
@@ -2585,7 +2515,7 @@
     {
       "key": "src/main/resources/web/css/projectPanel.css::cap-without-scroll::.dev-menu::before",
       "file": "src/main/resources/web/css/projectPanel.css",
-      "line": 680,
+      "line": 751,
       "rule": "cap-without-scroll",
       "selector": ".dev-menu::before",
       "severity": "P3",
@@ -2595,7 +2525,7 @@
     {
       "key": "src/main/resources/web/css/projectPanel.css::text-truncation::.dev-item .nm",
       "file": "src/main/resources/web/css/projectPanel.css",
-      "line": 708,
+      "line": 779,
       "rule": "text-truncation",
       "selector": ".dev-item .nm",
       "severity": "P2",
@@ -2605,7 +2535,7 @@
     {
       "key": "src/main/resources/web/css/projectPanel.css::text-truncation::.dev-badge .dev-badge-nm",
       "file": "src/main/resources/web/css/projectPanel.css",
-      "line": 815,
+      "line": 887,
       "rule": "text-truncation",
       "selector": ".dev-badge .dev-badge-nm",
       "severity": "P2",
@@ -2613,29 +2543,9 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/projectPanel.css::text-truncation::.delegate-chain-mono",
-      "file": "src/main/resources/web/css/projectPanel.css",
-      "line": 950,
-      "rule": "text-truncation",
-      "selector": ".delegate-chain-mono",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/projectPanel.css::text-truncation::.delegate-chain-frame",
-      "file": "src/main/resources/web/css/projectPanel.css",
-      "line": 983,
-      "rule": "text-truncation",
-      "selector": ".delegate-chain-frame",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/reminder.css::float-overflow-hidden::#reminder-panel",
       "file": "src/main/resources/web/css/reminder.css",
-      "line": 55,
+      "line": 44,
       "rule": "float-overflow-hidden",
       "selector": "#reminder-panel",
       "severity": "P1",
@@ -2645,7 +2555,7 @@
     {
       "key": "src/main/resources/web/css/reminder.css::cap-without-scroll::#reminder-panel::before",
       "file": "src/main/resources/web/css/reminder.css",
-      "line": 88,
+      "line": 79,
       "rule": "cap-without-scroll",
       "selector": "#reminder-panel::before",
       "severity": "P3",
@@ -2655,7 +2565,7 @@
     {
       "key": "src/main/resources/web/css/reminder.css::text-truncation::.reminder-row-text",
       "file": "src/main/resources/web/css/reminder.css",
-      "line": 375,
+      "line": 385,
       "rule": "text-truncation",
       "selector": ".reminder-row-text",
       "severity": "P2",
@@ -2665,7 +2575,7 @@
     {
       "key": "src/main/resources/web/css/reminder.css::text-truncation::.schedule-card-name",
       "file": "src/main/resources/web/css/reminder.css",
-      "line": 694,
+      "line": 705,
       "rule": "text-truncation",
       "selector": ".schedule-card-name",
       "severity": "P2",
@@ -2675,7 +2585,7 @@
     {
       "key": "src/main/resources/web/css/reminder.css::text-truncation::.schedule-card-ref span",
       "file": "src/main/resources/web/css/reminder.css",
-      "line": 761,
+      "line": 772,
       "rule": "text-truncation",
       "selector": ".schedule-card-ref span",
       "severity": "P2",
@@ -2685,7 +2595,7 @@
     {
       "key": "src/main/resources/web/css/reminder.css::text-truncation::.schedule-card-body",
       "file": "src/main/resources/web/css/reminder.css",
-      "line": 839,
+      "line": 850,
       "rule": "text-truncation",
       "selector": ".schedule-card-body",
       "severity": "P2",
@@ -2695,7 +2605,7 @@
     {
       "key": "src/main/resources/web/css/reminder.css::text-truncation::.schedule-card-body.is-open",
       "file": "src/main/resources/web/css/reminder.css",
-      "line": 845,
+      "line": 856,
       "rule": "text-truncation",
       "selector": ".schedule-card-body.is-open",
       "severity": "P2",
@@ -2705,7 +2615,7 @@
     {
       "key": "src/main/resources/web/css/sapphire.css::cap-without-scroll::.glass::before",
       "file": "src/main/resources/web/css/sapphire.css",
-      "line": 152,
+      "line": 169,
       "rule": "cap-without-scroll",
       "selector": ".glass::before",
       "severity": "P3",
@@ -2715,7 +2625,7 @@
     {
       "key": "src/main/resources/web/css/sapphire.css::text-truncation::.agent-badge, .fm-msg-agent-badge",
       "file": "src/main/resources/web/css/sapphire.css",
-      "line": 942,
+      "line": 967,
       "rule": "text-truncation",
       "selector": ".agent-badge, .fm-msg-agent-badge",
       "severity": "P2",
@@ -2725,7 +2635,7 @@
     {
       "key": "src/main/resources/web/css/searchField.css::text-truncation::#panel-messages .mh-sr-snippet",
       "file": "src/main/resources/web/css/searchField.css",
-      "line": 217,
+      "line": 231,
       "rule": "text-truncation",
       "selector": "#panel-messages .mh-sr-snippet",
       "severity": "P2",
@@ -2735,7 +2645,7 @@
     {
       "key": "src/main/resources/web/css/secrets.css::clip-no-scroll::#secrets-modal",
       "file": "src/main/resources/web/css/secrets.css",
-      "line": 80,
+      "line": 82,
       "rule": "clip-no-scroll",
       "selector": "#secrets-modal",
       "severity": "exempt",
@@ -2745,42 +2655,12 @@
     {
       "key": "src/main/resources/web/css/secrets.css::float-overflow-hidden::#secrets-modal",
       "file": "src/main/resources/web/css/secrets.css",
-      "line": 80,
+      "line": 82,
       "rule": "float-overflow-hidden",
       "selector": "#secrets-modal",
       "severity": "exempt",
       "reason": "exempt: 壳层裁切 + 内部滚动体（#secrets-body）",
       "owner": "—"
-    },
-    {
-      "key": "src/main/resources/web/css/secrets.css::text-truncation::.secrets-row-name",
-      "file": "src/main/resources/web/css/secrets.css",
-      "line": 186,
-      "rule": "text-truncation",
-      "selector": ".secrets-row-name",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/secrets.css::text-truncation::.secrets-row-desc",
-      "file": "src/main/resources/web/css/secrets.css",
-      "line": 551,
-      "rule": "text-truncation",
-      "selector": ".secrets-row-desc",
-      "severity": "P2",
-      "reason": "具名白名单（作者裁定 2026-11-19）：凭据行第二行「说明」——单行省略正确：全文字面量同时存在于该行 title 提示与展开详情的元数据输入框（本文件注释已写明），列表行必须单行以保等行高。",
-      "owner": "noclip-floating 具名白名单 (作者裁定 2026-11-19)"
-    },
-    {
-      "key": "src/main/resources/web/css/secrets.css::text-truncation::.secrets-row-sub .secrets-row-facts .m",
-      "file": "src/main/resources/web/css/secrets.css",
-      "line": 579,
-      "rule": "text-truncation",
-      "selector": ".secrets-row-sub .secrets-row-facts .m",
-      "severity": "P2",
-      "reason": "具名白名单（作者裁定 2026-11-19）：凭据行的元数据 chip（路径 / 消费方等单值）——flex chip 族的一员，值本身在展开详情中完整可见，chip 省略只保列宽、信息不丢。",
-      "owner": "noclip-floating 具名白名单 (作者裁定 2026-11-19)"
     },
     {
       "key": "src/main/resources/web/css/settingsRows.css::cap-without-scroll::#settings-modal:has(.mr-root)",
@@ -2795,7 +2675,7 @@
     {
       "key": "src/main/resources/web/css/settingsRows.css::cap-without-scroll::.set-nav + .set-nav::before, .set-nav + .set-row::before, .set-row + .set-nav::before, .set-row + .set-row::before",
       "file": "src/main/resources/web/css/settingsRows.css",
-      "line": 84,
+      "line": 172,
       "rule": "cap-without-scroll",
       "selector": ".set-nav + .set-nav::before, .set-nav + .set-row::before, .set-row + .set-nav::before, .set-row + .set-row::before",
       "severity": "P3",
@@ -2805,7 +2685,7 @@
     {
       "key": "src/main/resources/web/css/settingsRows.css::cap-without-scroll::#settings-content .sp-panel-group[data-panel-group=\"general\"] > .set-card > * + *::before",
       "file": "src/main/resources/web/css/settingsRows.css",
-      "line": 98,
+      "line": 145,
       "rule": "cap-without-scroll",
       "selector": "#settings-content .sp-panel-group[data-panel-group=\"general\"] > .set-card > * + *::before",
       "severity": "exempt",
@@ -2815,7 +2695,7 @@
     {
       "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.set-nav-label, .set-row-label",
       "file": "src/main/resources/web/css/settingsRows.css",
-      "line": 126,
+      "line": 219,
       "rule": "text-truncation",
       "selector": ".set-nav-label, .set-row-label",
       "severity": "P2",
@@ -2825,7 +2705,7 @@
     {
       "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.set-nav-val, .set-row-val",
       "file": "src/main/resources/web/css/settingsRows.css",
-      "line": 140,
+      "line": 233,
       "rule": "text-truncation",
       "selector": ".set-nav-val, .set-row-val",
       "severity": "P2",
@@ -2835,7 +2715,7 @@
     {
       "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.set-row .set-row-ctrl .set-row-val",
       "file": "src/main/resources/web/css/settingsRows.css",
-      "line": 195,
+      "line": 288,
       "rule": "text-truncation",
       "selector": ".set-row .set-row-ctrl .set-row-val",
       "severity": "P2",
@@ -2845,7 +2725,7 @@
     {
       "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.set-nav > .stt-status .st-badge, .set-nav > .stt-status .st-badge .badge-reason",
       "file": "src/main/resources/web/css/settingsRows.css",
-      "line": 217,
+      "line": 310,
       "rule": "text-truncation",
       "selector": ".set-nav > .stt-status .st-badge, .set-nav > .stt-status .st-badge .badge-reason",
       "severity": "P2",
@@ -2855,7 +2735,7 @@
     {
       "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.set-actions .set-btn",
       "file": "src/main/resources/web/css/settingsRows.css",
-      "line": 270,
+      "line": 370,
       "rule": "text-truncation",
       "selector": ".set-actions .set-btn",
       "severity": "P2",
@@ -2875,7 +2755,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::float-overflow-hidden::#sidebar-panel",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 22,
+      "line": 32,
       "rule": "float-overflow-hidden",
       "selector": "#sidebar-panel",
       "severity": "P1",
@@ -2885,7 +2765,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::float-overflow-hidden::.panel",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 31,
+      "line": 42,
       "rule": "float-overflow-hidden",
       "selector": ".panel",
       "severity": "P1",
@@ -2895,7 +2775,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.creation-path",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 496,
+      "line": 518,
       "rule": "text-truncation",
       "selector": ".creation-path",
       "severity": "P2",
@@ -2905,7 +2785,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.st-badge .badge-reason",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 604,
+      "line": 628,
       "rule": "text-truncation",
       "selector": ".st-badge .badge-reason",
       "severity": "P2",
@@ -2915,7 +2795,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::cap-without-scroll::.settings-avatar-photo",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 756,
+      "line": 785,
       "rule": "cap-without-scroll",
       "selector": ".settings-avatar-photo",
       "severity": "P3",
@@ -2925,7 +2805,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.settings-identity-username",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 807,
+      "line": 844,
       "rule": "text-truncation",
       "selector": ".settings-identity-username",
       "severity": "P2",
@@ -2935,7 +2815,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.settings-identity-email",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 817,
+      "line": 854,
       "rule": "text-truncation",
       "selector": ".settings-identity-email",
       "severity": "P2",
@@ -2945,7 +2825,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::cap-without-scroll::.sp-avatar-photo",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 889,
+      "line": 999,
       "rule": "cap-without-scroll",
       "selector": ".sp-avatar-photo",
       "severity": "P3",
@@ -2955,7 +2835,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.sp-hero-name",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 899,
+      "line": 1009,
       "rule": "text-truncation",
       "selector": ".sp-hero-name",
       "severity": "P2",
@@ -2965,7 +2845,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.sp-hero-sub",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 909,
+      "line": 1019,
       "rule": "text-truncation",
       "selector": ".sp-hero-sub",
       "severity": "P2",
@@ -2975,7 +2855,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::float-overflow-hidden::.cfg-card",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 960,
+      "line": 1065,
       "rule": "float-overflow-hidden",
       "selector": ".cfg-card",
       "severity": "P1",
@@ -2985,7 +2865,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.cfg-card-type",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 1108,
+      "line": 1264,
       "rule": "text-truncation",
       "selector": ".cfg-card-type",
       "severity": "P2",
@@ -2995,7 +2875,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::cap-without-scroll::.cfg-modal::before",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 1310,
+      "line": 1473,
       "rule": "cap-without-scroll",
       "selector": ".cfg-modal::before",
       "severity": "P3",
@@ -3005,7 +2885,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.agent-mgr-card .agent-mgr-name",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 1619,
+      "line": 1772,
       "rule": "text-truncation",
       "selector": ".agent-mgr-card .agent-mgr-name",
       "severity": "P2",
@@ -3015,7 +2895,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.agent-mgr-card .agent-mgr-desc",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 1625,
+      "line": 1778,
       "rule": "text-truncation",
       "selector": ".agent-mgr-card .agent-mgr-desc",
       "severity": "P2",
@@ -3025,7 +2905,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.orb-state-row .orb-state-name",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 2047,
+      "line": 2193,
       "rule": "text-truncation",
       "selector": ".orb-state-row .orb-state-name",
       "severity": "P2",
@@ -3035,7 +2915,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.plugins-item-summary",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 2358,
+      "line": 2603,
       "rule": "text-truncation",
       "selector": ".plugins-item-summary",
       "severity": "P2",
@@ -3045,7 +2925,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.plugins-item-detail .plugins-card-desc",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 2384,
+      "line": 2629,
       "rule": "text-truncation",
       "selector": ".plugins-item-detail .plugins-card-desc",
       "severity": "P2",
@@ -3055,7 +2935,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.plugins-card-desc",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 2485,
+      "line": 2840,
       "rule": "text-truncation",
       "selector": ".plugins-card-desc",
       "severity": "P2",
@@ -3065,7 +2945,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.plugins-skill-capsule-desc",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 2621,
+      "line": 3145,
       "rule": "text-truncation",
       "selector": ".plugins-skill-capsule-desc",
       "severity": "P2",
@@ -3075,7 +2955,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.cfg-model-test-result",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 2784,
+      "line": 3310,
       "rule": "text-truncation",
       "selector": ".cfg-model-test-result",
       "severity": "P2",
@@ -3085,7 +2965,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.cfg-test-line-head",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 2822,
+      "line": 3348,
       "rule": "text-truncation",
       "selector": ".cfg-test-line-head",
       "severity": "P2",
@@ -3095,7 +2975,7 @@
     {
       "key": "src/main/resources/web/css/sidebar.css::cap-without-scroll::.cfg-test-thumb",
       "file": "src/main/resources/web/css/sidebar.css",
-      "line": 2838,
+      "line": 3364,
       "rule": "cap-without-scroll",
       "selector": ".cfg-test-thumb",
       "severity": "P3",
@@ -3105,7 +2985,7 @@
     {
       "key": "src/main/resources/web/css/social.css::clip-no-scroll::#social-modal",
       "file": "src/main/resources/web/css/social.css",
-      "line": 28,
+      "line": 31,
       "rule": "clip-no-scroll",
       "selector": "#social-modal",
       "severity": "exempt",
@@ -3115,7 +2995,7 @@
     {
       "key": "src/main/resources/web/css/social.css::float-overflow-hidden::#social-modal",
       "file": "src/main/resources/web/css/social.css",
-      "line": 28,
+      "line": 31,
       "rule": "float-overflow-hidden",
       "selector": "#social-modal",
       "severity": "exempt",
@@ -3125,7 +3005,7 @@
     {
       "key": "src/main/resources/web/css/social.css::cap-without-scroll::#social-modal",
       "file": "src/main/resources/web/css/social.css",
-      "line": 278,
+      "line": 293,
       "rule": "cap-without-scroll",
       "selector": "#social-modal",
       "severity": "exempt",
@@ -3135,7 +3015,7 @@
     {
       "key": "src/main/resources/web/css/split.css::text-truncation::.explorer-item",
       "file": "src/main/resources/web/css/split.css",
-      "line": 204,
+      "line": 722,
       "rule": "text-truncation",
       "selector": ".explorer-item",
       "severity": "P2",
@@ -3145,7 +3025,7 @@
     {
       "key": "src/main/resources/web/css/split.css::text-truncation::.explorer-label",
       "file": "src/main/resources/web/css/split.css",
-      "line": 352,
+      "line": 890,
       "rule": "text-truncation",
       "selector": ".explorer-label",
       "severity": "P2",
@@ -3155,7 +3035,7 @@
     {
       "key": "src/main/resources/web/css/split.css::text-truncation::.dev-chip .dev-nm",
       "file": "src/main/resources/web/css/split.css",
-      "line": 442,
+      "line": 987,
       "rule": "text-truncation",
       "selector": ".dev-chip .dev-nm",
       "severity": "P2",
@@ -3165,7 +3045,7 @@
     {
       "key": "src/main/resources/web/css/split.css::text-truncation::.explorer-pickup-bar .bar-msg",
       "file": "src/main/resources/web/css/split.css",
-      "line": 542,
+      "line": 1087,
       "rule": "text-truncation",
       "selector": ".explorer-pickup-bar .bar-msg",
       "severity": "P2",
@@ -3175,7 +3055,7 @@
     {
       "key": "src/main/resources/web/css/split.css::float-overflow-hidden::#canvas-panel",
       "file": "src/main/resources/web/css/split.css",
-      "line": 603,
+      "line": 1148,
       "rule": "float-overflow-hidden",
       "selector": "#canvas-panel",
       "severity": "P1",
@@ -3185,7 +3065,7 @@
     {
       "key": "src/main/resources/web/css/split.css::text-truncation::.canvas-tab-label",
       "file": "src/main/resources/web/css/split.css",
-      "line": 995,
+      "line": 1573,
       "rule": "text-truncation",
       "selector": ".canvas-tab-label",
       "severity": "P2",
@@ -3195,7 +3075,7 @@
     {
       "key": "src/main/resources/web/css/split.css::cap-without-scroll::.capsule-ring",
       "file": "src/main/resources/web/css/split.css",
-      "line": 1394,
+      "line": 1994,
       "rule": "cap-without-scroll",
       "selector": ".capsule-ring",
       "severity": "P3",
@@ -3205,7 +3085,7 @@
     {
       "key": "src/main/resources/web/css/split.css::text-truncation::.canvas-title .t-name",
       "file": "src/main/resources/web/css/split.css",
-      "line": 1546,
+      "line": 1934,
       "rule": "text-truncation",
       "selector": ".canvas-title .t-name",
       "severity": "exempt",
@@ -3215,7 +3095,7 @@
     {
       "key": "src/main/resources/web/css/split.css::text-truncation::.cr-capsule .cr-name-head",
       "file": "src/main/resources/web/css/split.css",
-      "line": 1614,
+      "line": 2233,
       "rule": "text-truncation",
       "selector": ".cr-capsule .cr-name-head",
       "severity": "P2",
@@ -3225,7 +3105,7 @@
     {
       "key": "src/main/resources/web/css/split.css::float-overflow-hidden::#deck-layer",
       "file": "src/main/resources/web/css/split.css",
-      "line": 1676,
+      "line": 2372,
       "rule": "float-overflow-hidden",
       "selector": "#deck-layer",
       "severity": "exempt",
@@ -3235,7 +3115,7 @@
     {
       "key": "src/main/resources/web/css/split.css::text-truncation::.cr-capsule .cr-name",
       "file": "src/main/resources/web/css/split.css",
-      "line": 1690,
+      "line": 2093,
       "rule": "text-truncation",
       "selector": ".cr-capsule .cr-name",
       "severity": "exempt",
@@ -3245,7 +3125,7 @@
     {
       "key": "src/main/resources/web/css/split.css::float-overflow-hidden::.deck-card",
       "file": "src/main/resources/web/css/split.css",
-      "line": 1749,
+      "line": 2449,
       "rule": "float-overflow-hidden",
       "selector": ".deck-card",
       "severity": "P1",
@@ -3255,7 +3135,7 @@
     {
       "key": "src/main/resources/web/css/split.css::text-truncation::.deck-card .n-text",
       "file": "src/main/resources/web/css/split.css",
-      "line": 1816,
+      "line": 2523,
       "rule": "text-truncation",
       "selector": ".deck-card .n-text",
       "severity": "P2",
@@ -3265,7 +3145,7 @@
     {
       "key": "src/main/resources/web/css/split.css::float-overflow-hidden::.deck-card .card-thumb",
       "file": "src/main/resources/web/css/split.css",
-      "line": 1834,
+      "line": 2541,
       "rule": "float-overflow-hidden",
       "selector": ".deck-card .card-thumb",
       "severity": "P1",
@@ -3275,7 +3155,7 @@
     {
       "key": "src/main/resources/web/css/split.css::float-overflow-hidden::.deck-card .card-snap",
       "file": "src/main/resources/web/css/split.css",
-      "line": 1883,
+      "line": 2594,
       "rule": "float-overflow-hidden",
       "selector": ".deck-card .card-snap",
       "severity": "P1",
@@ -3285,7 +3165,7 @@
     {
       "key": "src/main/resources/web/css/split.css::cap-without-scroll::.deck-card .thumb-grid .ghead",
       "file": "src/main/resources/web/css/split.css",
-      "line": 1923,
+      "line": 2638,
       "rule": "cap-without-scroll",
       "selector": ".deck-card .thumb-grid .ghead",
       "severity": "P3",
@@ -3295,7 +3175,7 @@
     {
       "key": "src/main/resources/web/css/split.css::cap-without-scroll::.deck-card .thumb-img svg",
       "file": "src/main/resources/web/css/split.css",
-      "line": 1932,
+      "line": 2651,
       "rule": "cap-without-scroll",
       "selector": ".deck-card .thumb-img svg",
       "severity": "P3",
@@ -3305,7 +3185,7 @@
     {
       "key": "src/main/resources/web/css/split.css::cap-without-scroll::.deck-card .thumb-page",
       "file": "src/main/resources/web/css/split.css",
-      "line": 1939,
+      "line": 2658,
       "rule": "cap-without-scroll",
       "selector": ".deck-card .thumb-page",
       "severity": "P3",
@@ -3315,7 +3195,7 @@
     {
       "key": "src/main/resources/web/css/split.css::text-truncation::.epub-menu-title",
       "file": "src/main/resources/web/css/split.css",
-      "line": 2364,
+      "line": 3165,
       "rule": "text-truncation",
       "selector": ".epub-menu-title",
       "severity": "P2",
@@ -3325,7 +3205,7 @@
     {
       "key": "src/main/resources/web/css/split.css::cap-without-scroll::.epub-progress-ticks",
       "file": "src/main/resources/web/css/split.css",
-      "line": 2506,
+      "line": 3310,
       "rule": "cap-without-scroll",
       "selector": ".epub-progress-ticks",
       "severity": "P3",
@@ -3335,7 +3215,7 @@
     {
       "key": "src/main/resources/web/css/split.css::cap-without-scroll::.epub-progress-tick",
       "file": "src/main/resources/web/css/split.css",
-      "line": 2514,
+      "line": 3318,
       "rule": "cap-without-scroll",
       "selector": ".epub-progress-tick",
       "severity": "P3",
@@ -3345,7 +3225,7 @@
     {
       "key": "src/main/resources/web/css/split.css::text-truncation::.epub-toc-item",
       "file": "src/main/resources/web/css/split.css",
-      "line": 2607,
+      "line": 3411,
       "rule": "text-truncation",
       "selector": ".epub-toc-item",
       "severity": "P2",
@@ -3355,7 +3235,7 @@
     {
       "key": "src/main/resources/web/css/split.css::float-overflow-hidden::.epub-flip-stage",
       "file": "src/main/resources/web/css/split.css",
-      "line": 2630,
+      "line": 3434,
       "rule": "float-overflow-hidden",
       "selector": ".epub-flip-stage",
       "severity": "P1",
@@ -3365,7 +3245,7 @@
     {
       "key": "src/main/resources/web/css/split.css::float-overflow-hidden::.epub-flip-layer",
       "file": "src/main/resources/web/css/split.css",
-      "line": 2638,
+      "line": 3442,
       "rule": "float-overflow-hidden",
       "selector": ".epub-flip-layer",
       "severity": "P1",
@@ -3375,7 +3255,7 @@
     {
       "key": "src/main/resources/web/css/split.css::text-truncation::.epub-anno-item-quote",
       "file": "src/main/resources/web/css/split.css",
-      "line": 2771,
+      "line": 3588,
       "rule": "text-truncation",
       "selector": ".epub-anno-item-quote",
       "severity": "P2",
@@ -3385,7 +3265,7 @@
     {
       "key": "src/main/resources/web/css/split.css::text-truncation::.epub-anno-item-note",
       "file": "src/main/resources/web/css/split.css",
-      "line": 2772,
+      "line": 3589,
       "rule": "text-truncation",
       "selector": ".epub-anno-item-note",
       "severity": "P2",
@@ -3395,7 +3275,7 @@
     {
       "key": "src/main/resources/web/css/split.css::cap-without-scroll::.epub-toc",
       "file": "src/main/resources/web/css/split.css",
-      "line": 2806,
+      "line": 3623,
       "rule": "cap-without-scroll",
       "selector": ".epub-toc",
       "severity": "P3",
@@ -3405,7 +3285,7 @@
     {
       "key": "src/main/resources/web/css/split.css::clip-no-scroll::.nf-img-zoom-live",
       "file": "src/main/resources/web/css/split.css",
-      "line": 2881,
+      "line": 3700,
       "rule": "clip-no-scroll",
       "selector": ".nf-img-zoom-live",
       "severity": "exempt",
@@ -3415,7 +3295,7 @@
     {
       "key": "src/main/resources/web/css/split.css::clip-path::.nf-img-zoom-live",
       "file": "src/main/resources/web/css/split.css",
-      "line": 2881,
+      "line": 3700,
       "rule": "clip-path",
       "selector": ".nf-img-zoom-live",
       "severity": "exempt",
@@ -3425,7 +3305,7 @@
     {
       "key": "src/main/resources/web/css/split.css::cap-without-scroll::.canvas-video-stage video.canvas-video",
       "file": "src/main/resources/web/css/split.css",
-      "line": 2965,
+      "line": 3786,
       "rule": "cap-without-scroll",
       "selector": ".canvas-video-stage video.canvas-video",
       "severity": "P3",
@@ -3435,7 +3315,7 @@
     {
       "key": "src/main/resources/web/css/split.css::cap-without-scroll::.canvas-video-stage .nf-video-cover",
       "file": "src/main/resources/web/css/split.css",
-      "line": 2993,
+      "line": 3814,
       "rule": "cap-without-scroll",
       "selector": ".canvas-video-stage .nf-video-cover",
       "severity": "P3",
@@ -3445,7 +3325,7 @@
     {
       "key": "src/main/resources/web/css/split.css::cap-without-scroll::.cvv-scrub-track, .cvv-vol-track",
       "file": "src/main/resources/web/css/split.css",
-      "line": 3084,
+      "line": 3904,
       "rule": "cap-without-scroll",
       "selector": ".cvv-scrub-track, .cvv-vol-track",
       "severity": "P3",
@@ -3455,7 +3335,7 @@
     {
       "key": "src/main/resources/web/css/split.css::cap-without-scroll::.cvv-scrub-fill, .cvv-vol-fill",
       "file": "src/main/resources/web/css/split.css",
-      "line": 3093,
+      "line": 3913,
       "rule": "cap-without-scroll",
       "selector": ".cvv-scrub-fill, .cvv-vol-fill",
       "severity": "P3",
@@ -3465,7 +3345,7 @@
     {
       "key": "src/main/resources/web/css/split.css::cap-without-scroll::.cvv-scrub-knob, .cvv-vol-knob",
       "file": "src/main/resources/web/css/split.css",
-      "line": 3102,
+      "line": 3922,
       "rule": "cap-without-scroll",
       "selector": ".cvv-scrub-knob, .cvv-vol-knob",
       "severity": "P3",
@@ -3475,7 +3355,7 @@
     {
       "key": "src/main/resources/web/css/split.css::cap-without-scroll::.canvas-zoom-bar::before, .nf-findbar::before",
       "file": "src/main/resources/web/css/split.css",
-      "line": 3223,
+      "line": 4054,
       "rule": "cap-without-scroll",
       "selector": ".canvas-zoom-bar::before, .nf-findbar::before",
       "severity": "P3",
@@ -3485,7 +3365,7 @@
     {
       "key": "src/main/resources/web/css/split.css::cap-without-scroll::.col-resizer::after",
       "file": "src/main/resources/web/css/split.css",
-      "line": 3548,
+      "line": 4320,
       "rule": "cap-without-scroll",
       "selector": ".col-resizer::after",
       "severity": "P3",
@@ -3495,7 +3375,7 @@
     {
       "key": "src/main/resources/web/css/split.css::cap-without-scroll::.col-resizer::before",
       "file": "src/main/resources/web/css/split.css",
-      "line": 3558,
+      "line": 4330,
       "rule": "cap-without-scroll",
       "selector": ".col-resizer::before",
       "severity": "P3",
@@ -3505,7 +3385,7 @@
     {
       "key": "src/main/resources/web/css/split.css::text-truncation::.canvas-refback-btn",
       "file": "src/main/resources/web/css/split.css",
-      "line": 4044,
+      "line": 5690,
       "rule": "text-truncation",
       "selector": ".canvas-refback-btn",
       "severity": "P2",
@@ -3535,7 +3415,7 @@
     {
       "key": "src/main/resources/web/css/taskList.css::text-truncation::.task-node-label",
       "file": "src/main/resources/web/css/taskList.css",
-      "line": 223,
+      "line": 231,
       "rule": "text-truncation",
       "selector": ".task-node-label",
       "severity": "P2",
@@ -3545,7 +3425,7 @@
     {
       "key": "src/main/resources/web/css/taskList.css::text-truncation::.task-node-meta",
       "file": "src/main/resources/web/css/taskList.css",
-      "line": 236,
+      "line": 244,
       "rule": "text-truncation",
       "selector": ".task-node-meta",
       "severity": "P2",
@@ -3555,7 +3435,7 @@
     {
       "key": "src/main/resources/web/css/taskList.css::text-truncation::.task-node-word",
       "file": "src/main/resources/web/css/taskList.css",
-      "line": 248,
+      "line": 256,
       "rule": "text-truncation",
       "selector": ".task-node-word",
       "severity": "P2",
@@ -3565,7 +3445,7 @@
     {
       "key": "src/main/resources/web/css/taskList.css::text-truncation::.task-node-time",
       "file": "src/main/resources/web/css/taskList.css",
-      "line": 260,
+      "line": 268,
       "rule": "text-truncation",
       "selector": ".task-node-time",
       "severity": "P2",
@@ -3575,7 +3455,7 @@
     {
       "key": "src/main/resources/web/css/taskList.css::text-truncation::.task-chain-folded-title",
       "file": "src/main/resources/web/css/taskList.css",
-      "line": 335,
+      "line": 349,
       "rule": "text-truncation",
       "selector": ".task-chain-folded-title",
       "severity": "P2",
@@ -3585,7 +3465,7 @@
     {
       "key": "src/main/resources/web/css/taskList.css::text-truncation::.task-chain-folded-word",
       "file": "src/main/resources/web/css/taskList.css",
-      "line": 344,
+      "line": 358,
       "rule": "text-truncation",
       "selector": ".task-chain-folded-word",
       "severity": "P2",
@@ -3595,7 +3475,7 @@
     {
       "key": "src/main/resources/web/css/taskList.css::text-truncation::.task-stats",
       "file": "src/main/resources/web/css/taskList.css",
-      "line": 420,
+      "line": 434,
       "rule": "text-truncation",
       "selector": ".task-stats",
       "severity": "P2",
@@ -3605,7 +3485,7 @@
     {
       "key": "src/main/resources/web/css/taskList.css::text-truncation::.task-chain-member-name",
       "file": "src/main/resources/web/css/taskList.css",
-      "line": 516,
+      "line": 530,
       "rule": "text-truncation",
       "selector": ".task-chain-member-name",
       "severity": "P2",
@@ -3615,7 +3495,7 @@
     {
       "key": "src/main/resources/web/css/taskList.css::text-truncation::.task-chain-member-word",
       "file": "src/main/resources/web/css/taskList.css",
-      "line": 524,
+      "line": 538,
       "rule": "text-truncation",
       "selector": ".task-chain-member-word",
       "severity": "P2",
@@ -3625,7 +3505,7 @@
     {
       "key": "src/main/resources/web/css/timeWheel.css::cap-without-scroll::.tw-band",
       "file": "src/main/resources/web/css/timeWheel.css",
-      "line": 220,
+      "line": 228,
       "rule": "cap-without-scroll",
       "selector": ".tw-band",
       "severity": "P3",
@@ -3635,7 +3515,7 @@
     {
       "key": "src/main/resources/web/css/usage.css::cap-without-scroll::#usage-dashboard::before",
       "file": "src/main/resources/web/css/usage.css",
-      "line": 34,
+      "line": 36,
       "rule": "cap-without-scroll",
       "selector": "#usage-dashboard::before",
       "severity": "P3",
@@ -3645,7 +3525,7 @@
     {
       "key": "src/main/resources/web/css/usage.css::text-truncation::.ud-card-label",
       "file": "src/main/resources/web/css/usage.css",
-      "line": 82,
+      "line": 87,
       "rule": "text-truncation",
       "selector": ".ud-card-label",
       "severity": "P2",
@@ -3655,7 +3535,7 @@
     {
       "key": "src/main/resources/web/css/usage.css::text-truncation::.ud-card-value",
       "file": "src/main/resources/web/css/usage.css",
-      "line": 90,
+      "line": 95,
       "rule": "text-truncation",
       "selector": ".ud-card-value",
       "severity": "P2",
@@ -3665,7 +3545,7 @@
     {
       "key": "src/main/resources/web/css/usage.css::text-truncation::.ud-dimlabel",
       "file": "src/main/resources/web/css/usage.css",
-      "line": 177,
+      "line": 134,
       "rule": "text-truncation",
       "selector": ".ud-dimlabel",
       "severity": "P2",
@@ -3675,7 +3555,7 @@
     {
       "key": "src/main/resources/web/css/usage.css::text-truncation::.ud-rank-key",
       "file": "src/main/resources/web/css/usage.css",
-      "line": 435,
+      "line": 368,
       "rule": "text-truncation",
       "selector": ".ud-rank-key",
       "severity": "P2",
@@ -3685,7 +3565,7 @@
     {
       "key": "src/main/resources/web/css/usage.css::text-truncation::.ud-table td",
       "file": "src/main/resources/web/css/usage.css",
-      "line": 461,
+      "line": 394,
       "rule": "text-truncation",
       "selector": ".ud-table td",
       "severity": "P2",
@@ -3715,12 +3595,382 @@
     {
       "key": "src/main/resources/web/css/voiceMode.css::text-truncation::.vmo-transcript",
       "file": "src/main/resources/web/css/voiceMode.css",
-      "line": 133,
+      "line": 134,
       "rule": "text-truncation",
       "selector": ".vmo-transcript",
       "severity": "P2",
       "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
       "owner": "noclip-unified-fix (作者排期)"
+    },
+    {
+      "key": "src/main/resources/web/css/input.css::text-truncation::.composer-chips .composer-model:not(.composer-safety):not(.composer-think) .composer-model-chip-text",
+      "file": "src/main/resources/web/css/input.css",
+      "line": 2308,
+      "rule": "text-truncation",
+      "selector": ".composer-chips .composer-model:not(.composer-safety):not(.composer-think) .composer-model-chip-text",
+      "severity": "exempt",
+      "reason": "#5167 作者令（2026-12-17 15:11 逐字）「当主输入框中模型的名字过于长时，会把旁边权限和思考模式调整的胶囊挤到一边。这里不要这样，要设置一个最大宽度，不能影响到其他的胶囊」「给模型名设最大宽度（超出省略/截断可读）」：仅模型名这一枚可收缩到 max-width 168px，省略号只在超出上限处出现；权限/思考胶囊 flex-shrink:0 不收缩；完整模型 ref 在 title 悬停可读",
+      "owner": "delegate-live-banner-20261217"
+    },
+    {
+      "key": "src/main/resources/web/css/base.css::text-truncation::.nf-link-card-desc",
+      "file": "src/main/resources/web/css/base.css",
+      "line": 1319,
+      "rule": "text-truncation",
+      "selector": ".nf-link-card-desc",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.bot-identity-pill-name",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 1442,
+      "rule": "text-truncation",
+      "selector": ".bot-identity-pill-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::body:not(.mobile-layer) #header.bot-frameless-header #session-name",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 2949,
+      "rule": "text-truncation",
+      "selector": "body:not(.mobile-layer) #header.bot-frameless-header #session-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::clip-path::.bot-status-text",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 3154,
+      "rule": "clip-path",
+      "selector": ".bot-status-text",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 clip-path: inset(50%)（.bot-status-text 读屏专用隐藏样式，非视觉面）；作者授权重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/boundDoc.css::text-truncation::.bound-doc-chip-name",
+      "file": "src/main/resources/web/css/boundDoc.css",
+      "line": 31,
+      "rule": "text-truncation",
+      "selector": ".bound-doc-chip-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/boundDoc.css::text-truncation::.bound-doc-chip-range",
+      "file": "src/main/resources/web/css/boundDoc.css",
+      "line": 39,
+      "rule": "text-truncation",
+      "selector": ".bound-doc-chip-range",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/boundDoc.css::text-truncation::.bound-doc-history-title",
+      "file": "src/main/resources/web/css/boundDoc.css",
+      "line": 91,
+      "rule": "text-truncation",
+      "selector": ".bound-doc-history-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/boundDoc.css::text-truncation::.bound-doc-history-pop .bound-doc-history-title",
+      "file": "src/main/resources/web/css/boundDoc.css",
+      "line": 187,
+      "rule": "text-truncation",
+      "selector": ".bound-doc-history-pop .bound-doc-history-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/chat.css::text-truncation::.html-card-footer-name",
+      "file": "src/main/resources/web/css/chat.css",
+      "line": 4644,
+      "rule": "text-truncation",
+      "selector": ".html-card-footer-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/chat.css::text-truncation::.nf-finish-card__title",
+      "file": "src/main/resources/web/css/chat.css",
+      "line": 7799,
+      "rule": "text-truncation",
+      "selector": ".nf-finish-card__title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/chat.css::text-truncation::.nf-finish-card__chip-name",
+      "file": "src/main/resources/web/css/chat.css",
+      "line": 7841,
+      "rule": "text-truncation",
+      "selector": ".nf-finish-card__chip-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/design-system.css::text-truncation::.ds-bgwait-group-card__title",
+      "file": "src/main/resources/web/css/design-system.css",
+      "line": 1091,
+      "rule": "text-truncation",
+      "selector": ".ds-bgwait-group-card__title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-req-row .fm-row-name, .fm-req-row .fm-row-sub, .fm-friend-row .fm-row-name, .fm-friend-row .fm-row-sub",
+      "file": "src/main/resources/web/css/friends.css",
+      "line": 125,
+      "rule": "text-truncation",
+      "selector": ".fm-req-row .fm-row-name, .fm-req-row .fm-row-sub, .fm-friend-row .fm-row-name, .fm-friend-row .fm-row-sub",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-msg-bot-owner",
+      "file": "src/main/resources/web/css/friends.css",
+      "line": 2765,
+      "rule": "text-truncation",
+      "selector": ".fm-msg-bot-owner",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-group-ask-answer-text",
+      "file": "src/main/resources/web/css/friends.css",
+      "line": 2949,
+      "rule": "text-truncation",
+      "selector": ".fm-group-ask-answer-text",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-group-ask-answerer-name",
+      "file": "src/main/resources/web/css/friends.css",
+      "line": 2957,
+      "rule": "text-truncation",
+      "selector": ".fm-group-ask-answerer-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/input.css::text-truncation::.composer-bot-chip-name",
+      "file": "src/main/resources/web/css/input.css",
+      "line": 1812,
+      "rule": "text-truncation",
+      "selector": ".composer-bot-chip-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mf-strip-chip.on:has(.bu-header-status) .mf-strip-label",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 2499,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer .mf-strip-chip.on:has(.bu-header-status) .mf-strip-label",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::contain-clip::body.mobile-layer .mf-deck-card",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 2840,
+      "rule": "contain-clip",
+      "selector": "body.mobile-layer .mf-deck-card",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 contain: layout style paint（浮层/卡片合成隔离）；作者授权重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .nf-anchor-menu button .nf-anchor-label",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 4672,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer .nf-anchor-menu button .nf-anchor-label",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name)",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 5732,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name)",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/modal.css::text-truncation::body:not(.mobile-layer) #settings-modal #settings-modal-title",
+      "file": "src/main/resources/web/css/modal.css",
+      "line": 573,
+      "rule": "text-truncation",
+      "selector": "body:not(.mobile-layer) #settings-modal #settings-modal-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/perception.css::text-truncation::.pdraft-preview",
+      "file": "src/main/resources/web/css/perception.css",
+      "line": 261,
+      "rule": "text-truncation",
+      "selector": ".pdraft-preview",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/projectPanel.css::text-truncation::.project-open-primary-label",
+      "file": "src/main/resources/web/css/projectPanel.css",
+      "line": 152,
+      "rule": "text-truncation",
+      "selector": ".project-open-primary-label",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/recordingEngines.css::text-truncation::#recording-proto .ui-seg-tab, #recording-role .ui-seg-tab",
+      "file": "src/main/resources/web/css/recordingEngines.css",
+      "line": 57,
+      "rule": "text-truncation",
+      "selector": "#recording-proto .ui-seg-tab, #recording-role .ui-seg-tab",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/recordingPanel.css::text-truncation::.recording-vp-title",
+      "file": "src/main/resources/web/css/recordingPanel.css",
+      "line": 207,
+      "rule": "text-truncation",
+      "selector": ".recording-vp-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/recordingPanel.css::text-truncation::body:not(.mobile-layer) .recording-vp-title",
+      "file": "src/main/resources/web/css/recordingPanel.css",
+      "line": 228,
+      "rule": "text-truncation",
+      "selector": "body:not(.mobile-layer) .recording-vp-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/reminder.css::text-truncation::.reminder-panel-title",
+      "file": "src/main/resources/web/css/reminder.css",
+      "line": 112,
+      "rule": "text-truncation",
+      "selector": ".reminder-panel-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.profile-subpage-title-pill",
+      "file": "src/main/resources/web/css/settingsRows.css",
+      "line": 1432,
+      "rule": "text-truncation",
+      "selector": ".profile-subpage-title-pill",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/sidebar.css::text-truncation::body:not(.mobile-layer) #settings-profile-overlay .sp-modal-title",
+      "file": "src/main/resources/web/css/sidebar.css",
+      "line": 929,
+      "rule": "text-truncation",
+      "selector": "body:not(.mobile-layer) #settings-profile-overlay .sp-modal-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.explorer-context-menu .fm-menu-label",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 612,
+      "rule": "text-truncation",
+      "selector": ".explorer-context-menu .fm-menu-label",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/split.css::text-truncation::.canvas-title:has(.bu-header-status:not([hidden])) .t-name, .canvas-tab[data-tab-id^=\"browser-\"] .canvas-tab-title",
+      "file": "src/main/resources/web/css/split.css",
+      "line": 1950,
+      "rule": "text-truncation",
+      "selector": ".canvas-title:has(.bu-header-status:not([hidden])) .t-name, .canvas-tab[data-tab-id^=\"browser-\"] .canvas-tab-title",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/standSelect.css::text-truncation::.stand-select-val",
+      "file": "src/main/resources/web/css/standSelect.css",
+      "line": 68,
+      "rule": "text-truncation",
+      "selector": ".stand-select-val",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/standSelect.css::text-truncation::body.mobile-layer #mobile-device-switch-menu .stand-select-item-name",
+      "file": "src/main/resources/web/css/standSelect.css",
+      "line": 247,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer #mobile-device-switch-menu .stand-select-item-name",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/usage.css::text-truncation::.ud-keyname",
+      "file": "src/main/resources/web/css/usage.css",
+      "line": 479,
+      "rule": "text-truncation",
+      "selector": ".ud-keyname",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
+    },
+    {
+      "key": "src/main/resources/web/css/usage.css::text-truncation::.ud-topagent-name-clamped",
+      "file": "src/main/resources/web/css/usage.css",
+      "line": 550,
+      "rule": "text-truncation",
+      "selector": ".ud-topagent-name-clamped",
+      "severity": "exempt",
+      "reason": "#5459 第二步 / 作者裁定 2026-12-19 05:16：回滚 12-17 第 15 波（8e8233a7b，合并 6d44f1dce）删掉的钳制声明，本条按 pre-wave15 6bb884298 原文恢复 text-overflow:ellipsis / line-clamp 单行/行数钳制（共享标题胶囊按单行省略契约，其余恢复原截断/封顶面）；作者授权将这批恢复规则重新登记为已知豁免",
+      "owner": "clamp-rollback-20261219"
     }
   ],
   "runtime": [

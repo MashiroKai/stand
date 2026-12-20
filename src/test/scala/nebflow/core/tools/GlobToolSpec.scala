@@ -95,21 +95,21 @@ class GlobToolSpec extends FunSuite:
   // ── 三形态回归（显式相对 path / 绝对 path / 默认根）────────────
 
   test("form 1: explicit relative path param") {
-    val r = call("**/NodeEngine.scala", Some("src/main/scala"))
+    val r = call("**/ProjectActor.scala", Some("src/main/scala"))
     assert(r.isRight)
-    assert(r.toOption.get.contains("NodeEngine.scala"), s"got: ${r.toOption.get.take(300)}")
+    assert(r.toOption.get.contains("ProjectActor.scala"), s"got: ${r.toOption.get.take(300)}")
   }
 
   test("form 2: absolute path param") {
-    val r = call("**/NodeEngine.scala", Some((os.pwd / "src" / "main" / "scala").toString))
+    val r = call("**/ProjectActor.scala", Some((os.pwd / "src" / "main" / "scala").toString))
     assert(r.isRight)
-    assert(r.toOption.get.contains("NodeEngine.scala"))
+    assert(r.toOption.get.contains("ProjectActor.scala"))
   }
 
   test("form 3: default root, pattern carries the directory prefix (fixed path itself)") {
-    val r = call("src/main/scala/**/NodeEngine.scala")
+    val r = call("src/main/scala/**/ProjectActor.scala")
     assert(r.isRight)
-    assert(r.toOption.get.contains("NodeEngine.scala"))
+    assert(r.toOption.get.contains("ProjectActor.scala"))
   }
 
   // ── ".." 段拒绝（对齐旧行为：拒；可行动文案；os-lib 原文不外泄）──────

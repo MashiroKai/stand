@@ -44,7 +44,7 @@ object KernelCallSites:
   /** 主 agent 腿（`LlmInterface` 的 `LlmRequest` 路径；前缀随请求声明）。 */
   val MainAgent: Site = Site(
     id = "agent",
-    logName = "nebflow.llm.kernel",
+    logName = "stand.llm.kernel",
     logTag = "agent",
     systemPrefix =
       "declared per request — Stable(LlmRequest.systemStable) when the caller supplies a non-empty stable prompt, " +
@@ -54,7 +54,7 @@ object KernelCallSites:
   /** 插件分配腿（`LlmAllocator`；B2 + 作者裁定 2026-11-19 17:22 = 常量段整体入 system）。 */
   val PluginAlloc: Site = Site(
     id = "plugin-alloc",
-    logName = "nebflow.llm.plugin-alloc",
+    logName = "stand.llm.plugin-alloc",
     logTag = "llm allocator",
     systemPrefix =
       "Stable(LlmAllocator.stableBlock) — the whole constant segment (preamble + headers + catalog, ≈5288 tokens, " +
@@ -64,7 +64,7 @@ object KernelCallSites:
   /** 决策卡判官腿（`DelegateJudgeMachine`；B2 = 判令模板提为 `systemStable`）。 */
   val DelegateJudge: Site = Site(
     id = "delegate-judge",
-    logName = "nebflow.llm.delegate-judge",
+    logName = "stand.llm.delegate-judge",
     logTag = "delegate-judge",
     systemPrefix =
       "Stable(DelegateJudgeMachine.JudgeSystemTemplate) — the constant judging template; the delegate state stays in the user message"
@@ -73,7 +73,7 @@ object KernelCallSites:
   /** 健康探针腿（`HealthMonitor.probe`；K6 = 计量但不过闸）。 */
   val HealthProbe: Site = Site(
     id = "health-check",
-    logName = "nebflow.llm.health",
+    logName = "stand.llm.health",
     logTag = "health-check",
     systemPrefix =
       "Absent(HealthProbeAbsence) — a byte-frozen single-token probe body has no shared system prefix to reuse"
@@ -98,7 +98,7 @@ object KernelCallSites:
    */
   val SelectionExplain: Site = Site(
     id = "selection-explain",
-    logName = "nebflow.llm.selection-explain",
+    logName = "stand.llm.selection-explain",
     logTag = "selection-explain",
     systemPrefix =
       "Stable(SelectionExplainLeg.Instruction) — the constant explanation instruction; the selected passage stays in the user message"
@@ -111,7 +111,7 @@ object KernelCallSites:
    */
   val ColdPreCompact: Site = Site(
     id = "cold-pre-compact",
-    logName = "nebflow.compact.cold-pre-compact",
+    logName = "stand.compact.cold-pre-compact",
     logTag = "cold-pre-compact",
     systemPrefix =
       "Absent(ColdPreCompactAbsence) — one-off structured summary; the constant instruction rides in the message tail, " +
@@ -124,7 +124,7 @@ object KernelCallSites:
    */
   val SessionAutoTitle: Site = Site(
     id = "session-auto-title",
-    logName = "nebflow.llm.session-auto-title",
+    logName = "stand.llm.session-auto-title",
     logTag = "session-auto-title",
     systemPrefix =
       "Stable(SessionAutoTitleLeg.Instruction) — the constant title-generation instruction; the user prompt stays in the user message"
@@ -137,10 +137,22 @@ object KernelCallSites:
    */
   val LoopJudge: Site = Site(
     id = "loop-judge",
-    logName = "nebflow.llm.loop-judge",
+    logName = "stand.llm.loop-judge",
     logTag = "loop-judge",
     systemPrefix =
       "Stable(LoopJudgeLeg.JudgeSystemTemplate) — the constant judging template; the evidence packet stays in the user message"
+  )
+
+  /**
+   * 强杀门禁判官腿（`KillJudgeLeg`；kill-gate P2 2026-12-12，small-llm 单槽单次判词，
+   * 10s 超时，失败一律转人工）。前缀 = 判令模板常量整体入 system；证据包留 user 消息。
+   */
+  val KillJudge: Site = Site(
+    id = "kill-judge",
+    logName = "stand.llm.kill-judge",
+    logTag = "kill-judge",
+    systemPrefix =
+      "Stable(KillJudgeLeg.SystemTemplate) — the constant kill-gate judging template; the evidence packet stays in the user message"
   )
 
   /**
@@ -150,7 +162,7 @@ object KernelCallSites:
    */
   val RuleJudge: Site = Site(
     id = "rule-judge",
-    logName = "nebflow.llm.rule-judge",
+    logName = "stand.llm.rule-judge",
     logTag = "rule-judge",
     systemPrefix =
       "Stable(RuleJudgeLeg.JudgeSystemTemplate) — the constant grey-zone adjudication rules; the bare tool call under review stays in the user message"
@@ -163,7 +175,7 @@ object KernelCallSites:
    */
   val DelegateCardDigest: Site = Site(
     id = "delegate-card-digest",
-    logName = "nebflow.llm.delegate-card-digest",
+    logName = "stand.llm.delegate-card-digest",
     logTag = "delegate-card-digest",
     systemPrefix =
       "Stable(DelegateCardDigest.Instruction) — the constant digest instruction; the delegate brief stays in the user message"
@@ -180,6 +192,7 @@ object KernelCallSites:
       ColdPreCompact,
       SessionAutoTitle,
       LoopJudge,
+      KillJudge,
       RuleJudge,
       DelegateCardDigest
     )

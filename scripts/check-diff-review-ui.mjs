@@ -128,11 +128,15 @@ try {
 
   // ── G 破坏·去掉 canvas 顶部标题（G8a 判据）──────────────────────────────────
   leg('G 破坏（去掉审阅面 canvas 顶部标题段）→ 红', true, () => withMutation(
-    IDX, 'if (titleInfo && !tabChrome) {', 'if (false) {', () => runSpec(mWeb)));
+    // 顶部去重批（2026-12-12）：条件新增 canvas 宿主单文件去重项 ⇒ 锚换字面；
+    // 破坏语义不变 —— 自建标题胶囊的面（非 canvas 宿主）不再建标题胶囊 ⇒ G8a 红。
+    IDX, 'if (titleInfo && !tabChrome && !dupCanvasTitle) {', 'if (false) {', () => runSpec(mWeb)));
 
   // ── H 破坏·动作带退回旧容器类名（G8b/G8c 判据：不再是 canvas 右下角控件带）──
   leg('H 破坏（全部接受/拒绝带退回旧工具条容器类名）→ 红', true, () => withMutation(
-    IDX, "band.className = 'nf-dv-allbar';", "band.className = 'nf-dv-actions';", () => runSpec(mWeb)));
+    // 三令 2026-12-11：流内底带已退役，类名改由单源挂载器给（mountPageActionFabs
+    // 的 groupClassName）——破坏点随之迁到调用侧。
+    IDX, "groupClassName: 'nf-dv-allbar',", "groupClassName: 'nf-dv-actions',", () => runSpec(mWeb)));
 
   // ── I 破坏·带内圆钮吃第二定位层（G8d 判据：流内控制带，零 position 第二层）──
   leg('I 破坏（带内圆钮改 absolute = 第二定位层）→ 红', true, () => withMutation(

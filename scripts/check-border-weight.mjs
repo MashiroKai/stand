@@ -95,7 +95,8 @@ const C_C2_CHROMA_MIN = 1.5;     // C2 合成 chroma ≥ 相邻底色 chroma × 
  * ref 固定 outer（见文件头 C 组注），axis = 色相族轴（Lab a*b* 度数：绿 180° / 蓝 270°）。
  */
 const COLORED_RING_FACES = [
-  { key: 'dropdown|div#bg-indicator|border', name: '后台任务指示环(绿)', axis: 180 },
+  // 合并面板单一化批（2026-12-12）：原 `div#bg-indicator`（绿色后台任务胶囊）随独立
+  // 任务键整链退役 —— 该面已不存在，绿彩边令牌仍由 mcp-card 消费，故只撤本面探针。
   { key: 'dropdown|span.bg-task-origin.bg-origin-delegate|border', name: 'delegate 归属环(蓝)', axis: 270 },
   { key: 'dropdown|div#bgagent-indicator|border', name: '后台 agent 指示环(蓝)', axis: 270 },
   // dark-border-family 批（2026-11-18 作者令「#colored-edge-family-rest 做」）：与
@@ -120,7 +121,6 @@ const COLORED_TINT_RES = {
 };
 /** 彩色语义面（CSS 侧唯一写点）：只许写 var(--nf-hairline-tint-*)，零字面量。 */
 const COLORED_CONSUMER_SITES = [
-  { file: 'css/chat.css', selector: '#bg-indicator', token: '--nf-hairline-tint-green' },
   { file: 'css/chat.css', selector: '#bgagent-indicator', token: '--nf-hairline-tint-sapphire' },
   { file: 'css/chat.css', selector: '.bg-task-origin.bg-origin-delegate', token: '--nf-hairline-tint-sapphire' },
   // dark-border-family 批：两枚同族面并入同一消费面清单（C4 零字面量 + 单源）
@@ -148,8 +148,9 @@ const NEAR_WHITE_LITERAL_LEDGER = {
   // 直接删（令牌已有定义），审阅冲突条/重试钮的琥珀 `rgba(210,153,34,.4/.35)`（照亮度
   // 0.614，落在近白表里）改走 `--nf-dv-warn-border`（= --status-warn-icon 的 color-mix）。
   // 该文件两表条目随之清零，按 `--freeze` 读数删除本条目（只许降不许升，这不叫放松）。
-  'src/main/resources/web/css/flowMap.css': 9,
-  'src/main/resources/web/css/input.css': 4,
+  // flowMap.css / flowCss.js 已随 #5195（Flow Map / 链视图退役）删除，两表条目移除。
+  // 4 → 0：清基线红批（2026-12-17）把 orb/mention 边框字面量全部收进品牌绿通道与
+  // sapphire 通道令牌（rgb(var(--…)/α)），--freeze 读数归零 ⇒ 删本条目（只许降）。
   'src/main/resources/web/css/modal.css': 1,
   'src/main/resources/web/css/nav.css': 1,
   'src/main/resources/web/css/perception.css': 2,
@@ -158,13 +159,12 @@ const NEAR_WHITE_LITERAL_LEDGER = {
   'src/main/resources/web/css/secrets.css': 1,
   'src/main/resources/web/css/sidebar.css': 5,
   'src/main/resources/web/css/social.css': 1,
-  'src/main/resources/web/css/split.css': 3,
+  // 3 → 0：同批把面板叠影内高光与 document-term 边框字面量收进发丝边通道/单源令牌。
   'src/main/resources/web/css/taskList.css': 5,
-  'src/main/resources/web/css/todo-face.css': 4,
+  // todo-face.css 已随 s4 批（c21ec9316）整文件删除（legacy todo 退役），条目随之移除。
   'src/main/resources/web/css/voice.css': 3,
   'src/main/resources/web/css/voiceMode.css': 2,
   'src/main/resources/web/js/daemons.js': 1,
-  'src/main/resources/web/js/flowCss.js': 11,
   'src/main/resources/web/index.html': 4,
 };
 
@@ -182,20 +182,18 @@ const COLORED_LITERAL_LEDGER = {
   // `--nf-dv-*` / `--ds-*-icon` 令牌；`--freeze` 读数已无本文件条目。
   'src/main/resources/web/css/dropbox.css': 1,
   'src/main/resources/web/css/executors.css': 3,
-  'src/main/resources/web/css/flowMap.css': 12,
-  'src/main/resources/web/css/input.css': 9,
+  // 9 → 0：同批（见近白表注）把 input.css 边框字面量全部收进令牌 ⇒ 删本条目。
   'src/main/resources/web/css/modal.css': 7,
   'src/main/resources/web/css/perception.css': 4,
   'src/main/resources/web/css/reminder.css': 14,
   'src/main/resources/web/css/sidebar.css': 11,
   'src/main/resources/web/css/split.css': 3,
   'src/main/resources/web/css/taskList.css': 4,
-  'src/main/resources/web/css/todo-page.css': 5,
+  // todo-page.css 已随 s4 批（c21ec9316）整文件删除（legacy todo 退役），条目随之移除。
   'src/main/resources/web/css/voice.css': 3,
   'src/main/resources/web/css/voiceMode.css': 2,
   'src/main/resources/web/js/daemonPanel.js': 5,
   'src/main/resources/web/js/daemons.js': 10,
-  'src/main/resources/web/js/flowCss.js': 31,
   'src/main/resources/web/index.html': 3,
 };
 

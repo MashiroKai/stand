@@ -208,6 +208,30 @@ object LlmKernel:
 
   private def loggerOf(site: KernelCallSites.Site) = NebflowLogger.forName(site.logName)
 
+  /**
+   * 小 LLM 腿思考注入（thinking-mode-gap 阶段 2 批，2026-12-14）：small-llm 槽
+   * 思考的**内核单点**——`SchemePolicy.smallLlmThinking()` 热读（槽未配置/关态 =
+   * None ⇒ 原样透传，不发任何思考键 = **默认关**，行为与既往逐字节一致）。显式
+   * 配置且开启时补思考载体 + ResolvedThinking（kind 随候选解析，与主腿
+   * `prepareThinkingFor` 的 kind 链同形）。调用点显式带的 `call.thinking` 永不覆盖。
+   * 预算钳 [[nebflow.shared.Defaults.MaxThinkingBudget]]（32768 上限不动）。
+   */
+  private def withSmallLlmThinking(call: KernelCall, cand: ModelCandidate): KernelCall =
+    if call.source != CandidateSource.SmallLlmModel || call.thinking.isDefined then call
+    else
+      nebflow.core.SchemePolicy.smallLlmThinking() match
+        case None => call
+        case Some(tc) =>
+          val kind = cand.thinkingKind
+            .orElse(cand.provider.thinkingKind)
+            .getOrElse(nebflow.shared.ThinkingFamily.forModel(cand.model))
+          val capped = tc.copy(budgetTokens = math.min(tc.budgetTokens, nebflow.shared.Defaults.MaxThinkingBudget))
+          call.copy(
+            thinking = Some(nebflow.shared.ThinkingConfig.toLlmJson(capped)),
+            thinkingResolved =
+              Some(ResolvedThinking(kind, enabled = true, effort = capped.effort, clearThinking = capped.clearThinking))
+          )
+
   private def adapterFor(registry: ProviderRegistry, call: KernelCall, providerId: String): IO[ProviderAdapter[IO]] =
     call.gating match
       case Gating.Throttled => registry.getAdapter(providerId)
@@ -219,14 +243,21 @@ object LlmKernel:
     cand: ModelCandidate
   ): IO[Either[Throwable, KernelReply]] =
     val send: IO[Either[Throwable, KernelReply]] =
-      adapter.sendMessage(assemble(call, cand)).attempt.map {
-        // 空回文（HTTP 200 但 body 空）= provider 侧故障，与传输错同侧处理：试下一
-        // 候选，不落 parse-fail（parse-fail 只收「有回文但不可用」的模型行为面）。
-        case Right(resp) if resp.reply.trim.isEmpty =>
-          Left(new RuntimeException("empty reply (HTTP 200, empty body)"))
-        case Right(resp) => Right(KernelReply(resp.reply, resp.usage, cand.providerId, cand.model))
-        case Left(e) => Left(e)
-      }
+      // task #5251: direct adapter call (small-LLM / auxiliary one-shot) — same
+      // image-limit 400 recovery (pre-strip learned cap + strip-oldest retry).
+      ImageLimitRetry
+        .recoverSendParams(assemble(withSmallLlmThinking(call, cand), cand), cand.providerId, cand.model) { p =>
+          adapter.sendMessage(p)
+        }
+        .attempt
+        .map {
+          // 空回文（HTTP 200 但 body 空）= provider 侧故障，与传输错同侧处理：试下一
+          // 候选，不落 parse-fail（parse-fail 只收「有回文但不可用」的模型行为面）。
+          case Right(resp) if resp.reply.trim.isEmpty =>
+            Left(new RuntimeException("empty reply (HTTP 200, empty body)"))
+          case Right(resp) => Right(KernelReply(resp.reply, resp.usage, cand.providerId, cand.model))
+          case Left(e) => Left(e)
+        }
     call.timeout.fold(send)(d => send.timeout(d))
 
   end oneShot
@@ -387,7 +418,11 @@ object LlmKernel:
           case cand :: _ =>
             adapterFor(registry, call, cand.providerId).map { adapter =>
               CacheAttribution.accountStream(
-                adapter.sendMessageStream(assemble(call, cand)),
+                // task #5251: direct adapter stream (probe / auxiliary) — same
+                // image-limit 400 recovery as the LlmHandle path.
+                ImageLimitRetry.recoverSendParamsStream(assemble(call, cand), cand.providerId, cand.model) { p =>
+                  adapter.sendMessageStream(p)
+                },
                 call.sessionId.orElse(Some(call.purpose)).getOrElse(call.purpose),
                 cand.providerId,
                 cand.model,

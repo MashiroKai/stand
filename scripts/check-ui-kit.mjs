@@ -92,9 +92,16 @@ const profileSlice = profileStart >= 0 && profileEnd > profileStart ? botModeJs.
 
 assert(profileSlice.includes('createUiPillGroup('), 'botMode.js openBotProfileModal 桌面端必须使用 createUiPillGroup 包裹操作按钮');
 assert(profileSlice.includes('createUiButton('), 'botMode.js openBotProfileModal 必须使用 createUiButton');
+// ×去冗余（作者令 2026-12-14「统一只保留左上角的一个叉号」）：药丸栏只剩 check 一颗
+// 纯图标钮；关闭 × 单源 = 左上角 .ui-close-btn（bot-profile-modal-close），底部旧叉
+// （bot-profile-close-btn / icon: 'x'）不得回流。
 assert(
-  profileSlice.includes("icon: 'x'") && profileSlice.includes("icon: 'check'"),
-  'botMode.js openBotProfileModal 桌面端悬浮胶囊必须全部使用纯图标（x / check），禁止文字按钮',
+  profileSlice.includes("icon: 'check'") && !profileSlice.includes("icon: 'x'"),
+  'botMode.js openBotProfileModal 桌面端悬浮胶囊必须全部使用纯图标（check），禁止文字按钮',
+);
+assert(
+  profileSlice.includes('bot-profile-modal-close') && !profileSlice.includes('bot-profile-close-btn'),
+  'botMode.js openBotProfileModal 关闭×必须单源左上角（bot-profile-modal-close），底部药丸栏旧叉已退役',
 );
 assert(!profileSlice.includes('openEditBotModal'), 'botMode.js openBotProfileModal 不得再跳转已删除的编辑 Bot 次级面板');
 assert(!profileSlice.includes('bot-btn-primary') && !profileSlice.includes('bot-btn-secondary'), 'botMode.js openBotProfileModal 不得再使用旧版 bot-btn-primary/secondary');
@@ -107,7 +114,9 @@ assert(/\.bot-btn-primary\s*\{[^}]*rgb\(var\(--sapphire\)\)/s.test(botModeCss), 
 // ── 4. 连续悬浮/顶栏图标按钮胶囊组审计 ──────────────────────────────────────
 // 4a. 胶囊组内部子按钮不得自带独立边框
 assert(/\.ui-pill-btn,\s*\.ui-pill-group > \.ui-btn\s*\{[^}]*border:\s*0/s.test(uiKitCss), 'css/ui-kit.css .ui-pill-btn 必须设置 border: 0（禁止独立边框）');
-assert(/\.stand-fab-pill-btn\s*\{[^}]*border:\s*0/s.test(glassCss), 'css/glass.css .stand-fab-pill-btn 必须设置 border: 0');
+// 成员面可以是选择器列表的一员（2026-12-12 批把 .canvas-zoom-btn 并入同一份共享
+// 声明，列表首位仍是 .stand-fab-pill-btn）—— 判据是「该块声明了 border: 0」。
+assert(/\.stand-fab-pill-btn[\s,>~+][^{}]*\{[^}]*border:\s*0/s.test(glassCss), 'css/glass.css .stand-fab-pill-btn 必须设置 border: 0');
 
 // 4b. 扫描 mountCornerFabs 调用：2+ 按钮的角落自动合入 .stand-fab-group.is-pill；禁止手工拼装多颗 .g2-fab 相邻兄弟
 const jsFiles = [];
@@ -158,22 +167,25 @@ for (const [rel, re, expected] of DESKTOP_WINDOW_CLOSE_TARGETS) {
   const hits = new Set([...src.matchAll(re)].filter((m) => /\bui-close-btn\b/.test(m[0])).map((m) => m[1]));
   assert(hits.size === expected, `${rel} 存在未统一为 .ui-close-btn 的桌面端窗口关闭按钮（已合规 ${hits.size}/${expected}）`);
 }
-const FORBIDDEN_HEADER_CLOSE_RE = /class="[^"]*\b(settings-modal-close|social-modal-close|secrets-modal-close|search-modal-close|daemon-close-btn|todo-close-btn|usage-close|mp-close|fm-modal-close|bgt-close|fleet-close|flow-viewer-close|flow-agent-close|fm-panel-close|fm-detail-close|document-term-close|delegate-archive-drawer-close|settings-profile-close|daemon-config-close)\b[^"]*\b(ds-close-btn|panel-btn)\b/;
+// 注意：button-style-unify 的 U5 要求关闭叉族调用点同时挂 .ds-close-btn，
+// 与 .ui-close-btn.nf-glass 并存；此处只拦「没有 .ui-close-btn」的旧版关闭钮。
+const FORBIDDEN_HEADER_CLOSE_RE = /class="[^"]*\b(settings-modal-close|social-modal-close|secrets-modal-close|search-modal-close|daemon-close-btn|todo-close-btn|usage-close|mp-close|fm-modal-close|bgt-close|fleet-close|flow-viewer-close|flow-agent-close|fm-panel-close|fm-detail-close|document-term-close|delegate-archive-drawer-close|settings-profile-close|daemon-config-close)\b[^"]*\b(ds-close-btn|panel-btn)\b[^"]*"/g;
+const hasLegacyHeaderClose = (src) => [...src.matchAll(FORBIDDEN_HEADER_CLOSE_RE)].some((m) => !/\bui-close-btn\b/.test(m[0]));
 for (const file of jsFiles) {
   const rel = path.relative(ROOT, file).replace(/\\/g, '/');
   const src = fs.readFileSync(file, 'utf8');
-  if (FORBIDDEN_HEADER_CLOSE_RE.test(src)) {
+  if (hasLegacyHeaderClose(src)) {
     errors.push(`[CLOSE-BTN] ${rel}: 检测到窗口/弹窗关闭按钮仍使用旧版 .ds-close-btn / .panel-btn，必须统一为 .ui-close-btn.nf-glass`);
   }
 }
-if (FORBIDDEN_HEADER_CLOSE_RE.test(indexHtml)) {
+if (hasLegacyHeaderClose(indexHtml)) {
   errors.push('[CLOSE-BTN] src/main/resources/web/index.html: 检测到窗口/弹窗关闭按钮仍使用旧版 .ds-close-btn / .panel-btn');
 }
 
 // ── 5. 输出全站面板合规盘点表 ────────────────────────────────────────────────
 const inventory = [
   ['Bot 资料卡 (桌面 + 手机)', 'src/main/resources/web/js/botMode.js', 'COMPLIANT', 'ui-panel-fab-bar + createUiPillGroup + ui-btn-primary + createStandSelect'],
-  ['Bot 顶栏胶囊 (桌面 + 手机)', 'index.html / js/mobile/chatChrome.js', 'COMPLIANT', '.bot-topbar-pill 统一毛玻璃胶囊包裹 3 颗图标钮'],
+  ['Bot 顶栏胶囊 (桌面 + 手机)', 'index.html / js/mobile/chatChrome.js', 'COMPLIANT', '.bot-topbar-pill 统一毛玻璃胶囊；数量分端规范见 top-pill-spec（手机 ≤3 / 电脑允许 >3，含按需 live-view 条件项）'],
   ['角落多钮工厂 (mountCornerFabs)', 'src/main/resources/web/js/mobile/panelHeader.js', 'COMPLIANT', '2-3 颗自动合入 .stand-fab-group.is-pill'],
   ['画布左下角悬浮钮群', 'src/main/resources/web/js/viewers/shared.js', 'LEGACY', '3 颗独立 48px 圆钮，待合并为 .ui-pill-group'],
   ['桌面主顶栏右侧按钮群', 'src/main/resources/web/index.html (.header-right)', 'LEGACY', '多个独立 .icon-btn，待收拢为统一毛玻璃胶囊'],

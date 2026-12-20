@@ -1,8 +1,43 @@
+import { setHtmlTree } from '../dom.js';
 // officeShell.js — Stand 轻量 Office Canvas 原生外壳（复用 Canvas 顶栏、左下角组胶囊 + 打开方式 + 外部保存自动刷新）
 import { openDropdownMenu } from '../dropdownMenu.js';
+import { uiBridge } from '../state.js';
+import { ensureLocalConsole } from '../localConsole.js';
+import { nfViewerSource } from '../nfFileCache.js';
+import { reMint } from '../nfTicket.js';
 
-import { setHtmlTree } from '../dom.js';
-import { visibleAskFabIn } from '../askDock.js';
+/**
+ * 读取 Office 查看器（pptx/docx/xlsx）所需的整件字节 —— 单一入口，三 viewer 共用。
+ *
+ * #5202 回归：修前每个 viewer 各写 `const { blob } = await nfViewerSource({ needUrl:false });
+ * const buf = await blob.arrayBuffer();`，而 `nfViewerSource` 的 `objectUrl` 腿（附件
+ * 预览/乐观打开/remotePointer）返回 `blob: null` ⇒ 抛 `Cannot read properties of null
+ * (reading 'arrayBuffer')`。此处统一兜住 `blob` 缺省腿（回落 `src.url` 读取），并保留
+ * 空字节票据重铸一次（原语义）。
+ * @param {Element} pane @param {{absPath?: string, objectUrl?: string}} ctx
+ * @returns {Promise<Blob>}
+ */
+export async function readOfficeBlob(pane, ctx) {
+  const absPath = ctx?.absPath || '';
+  const objectUrl = ctx?.objectUrl || '';
+  async function source() {
+    const src = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
+    if (src.blob) return src.blob;
+    if (src.url) {
+      const resp = await fetch(src.url);
+      if (!resp.ok) throw new Error(`Could not read file (HTTP ${resp.status})`);
+      return resp.blob();
+    }
+    throw new Error('无法读取文件内容');
+  }
+  let blob = await source();
+  if (absPath && !objectUrl && blob.size === 0) {
+    await reMint(absPath);
+    blob = await source();
+  }
+  return blob;
+}
+
 const ICONS = {
   word: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="4" fill="#2B579A"/><path d="M7.5 8l2 8 2.5-6 2.5 6 2-8" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   wps: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="4" fill="#E64A19"/><path d="M7 8.5l2.8 7 2.2-4.8 2.2 4.8L17 8.5" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -25,7 +60,7 @@ const appsCache = new Map();
 function iconHtmlForApp(app) {
   if (!app) return ICONS.sys;
   if (app.icon) {
-    return `<img src="${app.icon}" alt="" width="15" height="15" style="border-radius:3px;object-fit:contain;" />`;
+    return `<img src="${app.icon}" alt="" width="15" height="15" style="border-radius:var(--ds-radius-badge);object-fit:contain;" />`;
   }
   const id = String(app.id || '');
   if (id === 'ms-word') return ICONS.word;
@@ -163,9 +198,14 @@ export function createOfficeShell(pane, opts) {
   fabRowRight.appendChild(fabPillGroupRight);
 
   // ── Open-With Split Pill (.project-open-split) ──
+  // 本机控制台门（作者 2026-12-16）：外部编辑器/本地应用打开只在本机控制台显示；
+  // 非本机控制台隐藏整枚入口（Office 内置视图本身就是「内置打开」）。标记到达前先隐身，
+  // 判定为本地后再显示，避免远端短暂闪烁。
   if (absPath && !readOnly) {
+    let localAppsAllowed = false;
     const split = document.createElement('div');
     split.className = 'project-open-split nf-glass';
+    split.style.display = 'none';
 
     const primaryBtn = document.createElement('button');
     primaryBtn.type = 'button';
@@ -211,6 +251,7 @@ export function createOfficeShell(pane, opts) {
     };
 
     const launchExternal = async (appIdOverride, customOverride) => {
+      if (!localAppsAllowed) return;
       const pref = loadPref(fmt);
       const app = appIdOverride !== undefined ? appIdOverride : (pref.appId || (detectedApps[0]?.id || 'system'));
       const customPath = customOverride !== undefined ? customOverride : pref.customPath;
@@ -328,10 +369,21 @@ export function createOfficeShell(pane, opts) {
       openDropdownMenu(caretBtn, menu);
     });
 
-    fetchOfficeApps(fmt).then((list) => {
+    ensureLocalConsole().then((local) => {
       if (disposed) return;
-      detectedApps = list;
-      renderPrimaryApp();
+      if (!local) {
+        // 非本机控制台：整枚外部打开入口摘除（隐藏，不是置灰）；不探测也不调用本地应用。
+        split.remove();
+        fabRowRight.hidden = fabPillGroupRight.hidden && !fabRowRight.querySelector('.project-open-split');
+        return;
+      }
+      localAppsAllowed = true;
+      split.style.display = '';
+      fetchOfficeApps(fmt).then((list) => {
+        if (disposed) return;
+        detectedApps = list;
+        renderPrimaryApp();
+      });
     });
   }
 
@@ -340,7 +392,7 @@ export function createOfficeShell(pane, opts) {
 
   function syncCanvasDirtyIndicator(isDirty) {
     if (!pane.classList.contains('active')) return;
-    const canvasTitle = document.querySelector('[id="canvas-title"]');
+    const canvasTitle = document.querySelector('.canvas-title');
     if (canvasTitle) canvasTitle.classList.toggle('is-dirty', !!isDirty);
     const mobileTitle = document.querySelector('.mf-cv-title');
     if (mobileTitle) mobileTitle.classList.toggle('is-dirty', !!isDirty);
@@ -387,10 +439,7 @@ export function createOfficeShell(pane, opts) {
   }
 
   function syncAskFabAvoidance() {
-    const scope = pane.closest('[id="canvas-slide"], .mf-cv-page') || document;
-    const askFab = visibleAskFabIn(scope);
-    const hasVisibleAsk = !!(askFab && getComputedStyle(askFab).display !== 'none' && getComputedStyle(askFab).visibility !== 'hidden');
-    fabRowRight.classList.toggle('has-ask-offset', hasVisibleAsk);
+    fabRowRight.classList.toggle('has-ask-offset', Boolean(uiBridge.hasVisibleAskFab?.()));
   }
 
   function setFabItems(leftItems, rightItems) {

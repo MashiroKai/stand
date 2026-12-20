@@ -9,6 +9,7 @@ import nebflow.core.*
 import nebflow.core.delegate.DelegateRegistry
 import nebflow.core.entity.EntityLoader
 import nebflow.core.flow.MailQueueStore
+import nebflow.core.mail.SessionMailbox
 import nebflow.core.project.*
 import nebflow.shared.{MailQueueItem, NebflowLogger, *}
 
@@ -30,8 +31,8 @@ object MailTool extends Tool:
   // （团队名 / `team/agent` / 裸团队内短名）一并删除。团队名此后落通用
   // 「不认识的地址」错误（`unresolvableError`），无专门错误码、无特判。
 
-  /** Nebula root agent 定义名（分层地址面与 root 解析的判据单点；值单源于 RootAgentIdentity.Name）。 */
-  private val RootAgentName = RootAgentIdentity.Name
+  /** Nebula root agent 定义名（分层地址面与 root 解析的判据单点；值单源于 MainBotIdentity.Name）。 */
+  private val RootAgentName = MainBotIdentity.Name
 
   // ============================================================
   //  target face and retirement word
@@ -70,6 +71,10 @@ object MailTool extends Tool:
   //                          `device` tombstones — the schema key is deleted and the
   //                          engine does zero JSON-Schema validation => the stale key
   //                          still reaches call(), where one read line refuses it)
+  //   MAIL_TARGET_NOT_LIVE   the target session exists on disk but is not live and
+  //                          could NEITHER be cold-activated NOR durably retained in
+  //                          its session mailbox — nothing was delivered; the error
+  //                          names the cause and the retry advice
   // ============================================================
   val ErrTargetMissing: String = "MAIL_TARGET_MISSING"
   val ErrDeviceLegRetired: String = "MAIL_DEVICE_UNSUPPORTED"
@@ -82,6 +87,7 @@ object MailTool extends Tool:
   val ErrAskNotFound: String = "MAIL_ASK_NOT_FOUND"
   val ErrAskNotRoutable: String = "MAIL_ASK_NOT_ROUTABLE"
   val ErrAskUnavailable: String = "MAIL_ASK_UNAVAILABLE"
+  val ErrTargetNotLive: String = "MAIL_TARGET_NOT_LIVE"
 
   /** Project-address refusal (pure constructor, for direct spec testing). */
   private[tools] def projectTriggerUnsupportedError(address: String): ToolError =
@@ -690,6 +696,11 @@ Delivery follows recipient state (there is no delivery parameter to set):
     else if deliveryTombstone == "queue" then IO.pure(Left(ToolError(deliveryQueueRetiredMessage(address))))
     // task 墓碑闸：任何非空 `task=` 显式拒绝（先于 chainId 校验与一切路由/投递）。
     else if taskTombstone.isDefined then IO.pure(Left(taskParamUnsupportedError(taskTombstone.get)))
+    // #5271 裁定 A（地址种类检查最先）：`project:` 对一切角色都不是 Mail 目标 —— 地址
+    // 种类拒绝先于 chainId / 图片参数校验（确定性错误优先于附件面报错）；路由层
+    // `layeredRoute` 的同款 project 分支保留作为兜底。参数墓碑闸（device/delivery/task）
+    // 仍保持在更前（旧参数显式拒绝口径不变）。
+    else if address.startsWith(ProjectPrefix) then IO.pure(Left(projectTriggerUnsupportedError(address)))
     else
       // B2-x：chainId 只校验不落库（零链级账本）——校验在一切投递副作用之前。
       validateChainId(chainIdRaw, ctx).flatMap {
@@ -973,25 +984,15 @@ Delivery follows recipient state (there is no delivery parameter to set):
       val nodeRef = address.stripPrefix(NodePrefix).trim
       Some(
         if nodeRef.isEmpty then IO.pure(Left(ToolError(s"Malformed address '$address' — expected \"node:<节点id或名>\".")))
-        else if role == SenderRole.Delegate then
-          countMailUsage(
-            deliverToScopeNode(nodeRef, withChainAnnotation(message, chainId), imagePaths, ctx),
-            chainId,
-            ctx
+        else
+          IO.pure(
+            Left(
+              ToolError(
+                s"Cannot route to node '$nodeRef' — chain nodes are retired with the node engine; " +
+                  "address a live delegate as delegate:<id>, or Nebula."
+              )
+            )
           )
-        else if role == SenderRole.Dispatcher then
-          countMailUsage(
-            deliverToNode(nodeRef, withChainAnnotation(message, chainId), imagePaths, ctx),
-            chainId,
-            ctx
-          )
-        else if role == SenderRole.Root then
-          countMailUsage(
-            deliverToRootNodeRef(nodeRef, withChainAnnotation(message, chainId), imagePaths, ctx),
-            chainId,
-            ctx
-          )
-        else IO.pure(Left(outOfFaceError(address, role)))
       )
     else if address.startsWith(ProjectPrefix) then
       // Project-trigger 拆除：project 地址对**一切角色**都是显式拒绝（Mail 不再
@@ -1117,18 +1118,98 @@ Delivery follows recipient state (there is no delivery parameter to set):
       store.getSessionMeta(address).flatMap {
         case None => IO.pure(Left(unresolvableError(address, role)))
         case Some(meta) =>
-          liveActorOrActivate(address, res, sys, ctx).flatMap {
-            case Some(ref) =>
+          // 2026-12-14 生产事故修复（task-4802）：冷激活可能失败也可能**抛错**（此前
+          // os-lib 空段异常整腿报废、回报蒸发）。义务回报（作者令：转交任务结束回报
+          // 丢不得）在此三态分流：
+          //   激活成功 → sendMail 直投（ImmediateInput 经 InputLanding 落盘，崩溃安全）；
+          //   激活失败/异常 → SessionMailbox（回投底座）留存，目标下次激活时 W1 扫箱必注；
+          //   留存也失败 → 显式 MAIL_TARGET_NOT_LIVE（带原因与建议），绝不以裸异常出炉。
+          liveActorOrActivate(address, res, sys, ctx).attempt.flatMap {
+            case Right(Some(ref)) =>
               sendMail(ref, s"session ${address.take(8)}", message, blocks, eventType, ctx, sys)
-            case None =>
-              IO.pure(
-                Left(
-                  ToolError(
-                    s"Session '$address' exists (${meta.name}) but could not be activated for Mail delivery."
-                  )
-                )
+            case Right(None) =>
+              retainForNextActivation(
+                address,
+                meta.name,
+                message,
+                blocks,
+                eventType,
+                ctx,
+                activationCause = "cold activation did not produce a live actor"
+              )
+            case Left(boom) =>
+              retainForNextActivation(
+                address,
+                meta.name,
+                message,
+                blocks,
+                eventType,
+                ctx,
+                activationCause = s"cold activation failed: ${boom.getMessage}"
               )
           }
+      }
+
+  /**
+   * 暂不活跃目标的持久留存（复用 SessionMailbox「回投」底座）：盘上唯一真源，
+   * 件落 `sessions/<sid>/mailbox/pending/`，目标会话任何唤醒点的首扫
+   * （AgentIdle.RecoverPersistedQueues → MailboxDrain.recoverSweep，W1）注入；
+   * 非 delegate 会话不被人工闸扣留（SessionResumption.requiresManual）。
+   * 留存成功 = 投递义务达成，诚实回报「已留存、下次激活注入」；留存失败 =
+   * 显式 [[ErrTargetNotLive]]（带原因与重试建议）。mailOnce 的 IO 错误在此
+   * 降级为 Failed（2026-12-14 事故的反面承诺：本腿绝不抛 os-lib 裸异常）。
+   */
+  private def retainForNextActivation(
+    address: String,
+    targetName: String,
+    message: String,
+    blocks: Option[List[ContentBlock]],
+    eventType: String,
+    ctx: ToolContext,
+    activationCause: String
+  ): IO[Either[ToolError, String]] =
+    val event = AgentCommand.ExternalEvent(
+      source = "mail",
+      eventType = eventType,
+      payload = message,
+      metadata = JsonObject(
+        "fromSession" -> Json.fromString(ctx.sessionId.getOrElse("")),
+        "retainedBecause" -> Json.fromString(activationCause)
+      ),
+      blocks = blocks
+    )
+    SessionMailbox
+      .mailOnce(
+        address,
+        event,
+        kind = "mail",
+        identity =
+          s"mail-${ctx.sessionId.getOrElse("anon")}-${System.currentTimeMillis()}-${java.util.UUID.randomUUID().toString.take(8)}",
+        producer = "mail"
+      )
+      .handleErrorWith(e => IO.pure(SessionMailbox.MailResult.Failed(e.getMessage)))
+      .flatMap {
+        case SessionMailbox.MailResult.Enqueued(_) | SessionMailbox.MailResult.Coalesced(_) |
+            SessionMailbox.MailResult.AlreadyPresent =>
+          IO.pure(
+            Right(
+              s"Target session ${address.take(8)} ($targetName) is not live and could not be activated " +
+                s"($activationCause). The message was durably retained in its session mailbox and will be " +
+                "injected automatically at the session's next activation — delivery is pending, not lost. " +
+                "No further action is required."
+            )
+          )
+        case SessionMailbox.MailResult.Failed(cause) =>
+          IO.pure(
+            Left(
+              ToolError(
+                s"[$ErrTargetNotLive] Session ${address.take(8)} ($targetName) is not live, cold activation " +
+                  s"did not succeed ($activationCause), and durable mailbox retention also failed ($cause). " +
+                  "Nothing was delivered and nothing was retained. Retry after the target session becomes " +
+                  "active, or verify its session record and disk mailbox path, then send again."
+              )
+            )
+          )
       }
 
   /**
@@ -1174,14 +1255,8 @@ Delivery follows recipient state (there is no delivery parameter to set):
    * 吞错——真出偏差时 `NodeEngine` 侧 WARN 仍可观察）。
    */
   private def noteChainReferences(ctx: ToolContext, ids: List[String], faceId: String): IO[Unit] =
-    ctx.projectName.map(_.trim).filter(_.nonEmpty) match
-      case None => IO.unit
-      case Some(name) =>
-        ProjectRuntimeRegistry.get(name).flatMap {
-          case Some(rt) =>
-            ids.distinct.foldLeft(IO.unit)((acc, id) => acc *> rt.engine.noteChainReference(id, faceId))
-          case None => IO.unit
-        }
+    // 节点链台账已随节点引擎退役（#5195）：引用面计数不再有落点，保留钩子签名。
+    IO.unit
 
   /**
    * B2-x / R-17 + **chainmodel 批三 ①（chainmail）**：`chainId` **只校验、不落库**
@@ -1196,32 +1271,8 @@ Delivery follows recipient state (there is no delivery parameter to set):
    * 「未知也放行」。改造前口径 = 纯派生链集比对（零台账），旧号在链号重归后必然失效。
    */
   private[tools] def validateChainId(chainId: Option[String], ctx: ToolContext): IO[Either[ToolError, Option[String]]] =
-    chainId match
-      case None => IO.pure(Right(None: Option[String]))
-      case Some(id) =>
-        ctx.projectName match
-          case None => IO.pure(Right(Some(id): Option[String]))
-          case Some(projectName) =>
-            ProjectRuntimeRegistry.get(projectName).flatMap {
-              case None => IO.pure(Right(Some(id): Option[String])) // 项目未挂载：无链集可对，交投递侧报错
-              case Some(rt) =>
-                rt.engine.resolveMailChainId(id).flatMap {
-                  case Some(_) => IO.pure(Right(Some(id): Option[String]))
-                  case None =>
-                    // 错误路径才取「已知链」清单（避免每次成功校验都多一次全量派生）
-                    rt.engine.mailChainIds.map { ids =>
-                      Left(
-                        ToolError(
-                          s"Unknown chainId '$id' in project '$projectName' (MAIL_CHAIN_NOT_FOUND). " +
-                            s"Known chains: ${
-                                if ids.isEmpty then "(none registered)" else ids.toList.sorted.mkString(", ")
-                              }. " +
-                            "chainId is validated only — it is never persisted; omit it if the Mail does not belong to a batch."
-                        )
-                      )
-                    }
-                }
-            }
+    // 节点链台账已随节点引擎退役（#5195）：无链集可对，形态通过即放行（Step5 复核）。
+    IO.pure(Right(chainId))
 
   /**
    * 本会话作为发信方的**来源标注**（单点构造）：
@@ -1273,149 +1324,7 @@ Delivery follows recipient state (there is no delivery parameter to set):
 
   end mailAttribution
 
-  /**
-   * 腿②（分发器 → 节点）：**复用引擎侧单点** `NodeEngine.sendNodeMessage`——三态判据
-   * 与三个错误码**不复制**（复制必然漂移）。注入 source 保持 `"system"`（D-3：
-   * 节点侧既有呈现零 UI 行为变化）；来源标注经 attribution 参数传（sender/
-   * senderTeam/eventType），节点会话蓝气泡顶栏因此可辨「来自谁」。
-   *
-   * S6=C（N1 刀3 · A5 双寻址）：地址 payload 升格为 `<id|name>`——解析单点 =
-   * [[NodeTools.resolveNodeRefIO]]（id 精确命中即止 → name 唯一 → 歧义显式列候选
-   * `CHAIN_ADDR_AMBIGUOUS` / 零命中 `CHAIN_NODE_NOT_FOUND`；活动区未命中兜归档区，
-   * 与 NodeEdit/NodeList/NodeCancel 三调用点同一判据源）。解析域 = 调用会话的
-   * per-project face（ctx.projectName，既有判定零改动）。
-   */
-  private def deliverToNode(
-    nodeRef: String,
-    message: String,
-    imagePaths: List[String],
-    ctx: ToolContext
-  ): IO[Either[ToolError, String]] =
-    // B6（静默丢修）：本腿结构上只能收字符串 ⇒ `images` 无承载面。
-    // 旧行为 = 静默丢（零报错、零投递）；现行为 = 显式拒绝（判据与文案见
-    // [[sameMachineVisionUnsupportedError]]）。
-    if imagePaths.nonEmpty then IO.pure(Left(sameMachineVisionUnsupportedError(s"node:$nodeRef", imagePaths.size)))
-    else
-      ctx.projectName match
-        case None | Some("") =>
-          IO.pure(
-            Left(
-              ToolError(
-                s"Cannot route to node '$nodeRef' — this session has no project context (the 'node:' leg resolves the project from the calling session)."
-              )
-            )
-          )
-        case Some(projectName) =>
-          ProjectRuntimeRegistry.get(projectName).flatMap {
-            case Some(rt) =>
-              NodeTools.resolveNodeRefIO(rt, nodeRef).flatMap {
-                case Left(err) => IO.pure(Left(ToolError(err)))
-                case Right(node) =>
-                  mailAttribution("info", ctx).flatMap { attribution =>
-                    rt.engine.sendNodeMessage(node.id, message, Some(attribution)).map(_.left.map(ToolError(_)))
-                  }
-              }
-            case None =>
-              IO.pure(
-                Left(
-                  ToolError(
-                    s"Project '$projectName' is not mounted — cannot route to node '$nodeRef'. Re-mount / restart (projects mount at startup)."
-                  )
-                )
-              )
-          }
-
-  /**
-   * 腿②′（S6=C · N1 刀3 · v3 §7.2 ①授权面扩）：**delegate 会话 → 自己作用域链图**
-   * 的 `node:<id|name>` 腿。解析域 = [[NodeTools.resolveRuntime]]（delegate 会话只
-   * 解析自己作用域图——查无宿主 `DELEGATE_SCOPE_UNAVAILABLE` fail-closed、显式他项目
-   * `DELEGATE_SCOPE_FOREIGN`，与 NodeEdit/NodeList/NodeCancel 同一单点）；双寻址 =
-   * [[NodeTools.resolveNodeRefIO]]（A5 序，同上）。投递 = 同一引擎单点
-   * `sendNodeMessage`（三态判据 + `node-message` EventLog 审计皆现成，零第二实现）。
-   * 挂载面授权在 buildAllowedToolSet 尾段（本腿为工具内第二保险）。
-   */
-  private def deliverToScopeNode(
-    nodeRef: String,
-    message: String,
-    imagePaths: List[String],
-    ctx: ToolContext
-  ): IO[Either[ToolError, String]] =
-    if imagePaths.nonEmpty then IO.pure(Left(sameMachineVisionUnsupportedError(s"node:$nodeRef", imagePaths.size)))
-    else
-      NodeTools.resolveRuntime(None, ctx).flatMap {
-        case Left(err) => IO.pure(Left(ToolError(err)))
-        case Right(rt) =>
-          NodeTools.resolveNodeRefIO(rt, nodeRef).flatMap {
-            case Left(err) => IO.pure(Left(ToolError(err)))
-            case Right(node) =>
-              mailAttribution("info", ctx).flatMap { attribution =>
-                rt.engine.sendNodeMessage(node.id, message, Some(attribution)).map(_.left.map(ToolError(_)))
-              }
-          }
-      }
-
-  /**
-   * 腿②″（S6=C · N1 刀3 · v3 §7.2 ①授权面扩）：**root → 已登记 delegate 链节点**。
-   * root 无单一项目语境 ⇒ 解析域 = **全部已挂载 delegate 作用域宿主**
-   * （[[nebflow.core.project.DelegateFlowHosts.all]]）；每域内 A5 序双寻址（同一
-   * [[NodeTools.resolveNodeRefIO]] 单点），跨域 >1 命中 = 显式歧义列 **scope 限定**
-   * 候选（不猜不取首）；恰 1 命中 = 投该域引擎（同一 `sendNodeMessage` 单点）；零
-   * 命中 = 显式未找到（提示到属主 delegate 会话 NodeList 核对）。per-project 分发
-   * 器腿不经此腿（逐字节不变）。
-   */
-  private def deliverToRootNodeRef(
-    nodeRef: String,
-    message: String,
-    imagePaths: List[String],
-    ctx: ToolContext
-  ): IO[Either[ToolError, String]] =
-    if imagePaths.nonEmpty then IO.pure(Left(sameMachineVisionUnsupportedError(s"node:$nodeRef", imagePaths.size)))
-    else
-      nebflow.core.project.DelegateFlowHosts.all.flatMap { hosts =>
-        hosts
-          .traverse { h =>
-            NodeTools.resolveNodeRefIO(h.projectRuntime, nodeRef).map(_.map(n => (h, n)))
-          }
-          .flatMap { hits =>
-            val resolved = hits.collect { case Right(pair) => pair }
-            val failures = hits.collect { case Left(err) => err }
-            if resolved.size > 1 then
-              val candidates =
-                resolved
-                  .map((h, n) => s"scope ${h.delegateId} → ${n.id}(${n.task.getOrElse("").take(30)})")
-                  .mkString(", ")
-              IO.pure(
-                Left(
-                  ToolError(
-                    s"'$nodeRef' matches ${resolved.size} nodes across delegate scopes — $candidates — " +
-                      "address by node id, or rename. (CHAIN_ADDR_AMBIGUOUS)"
-                  )
-                )
-              )
-            else
-              resolved.headOption match
-                case Some((h, node)) =>
-                  mailAttribution("info", ctx).flatMap { attribution =>
-                    h.engine.sendNodeMessage(node.id, message, Some(attribution)).map(_.left.map(ToolError(_)))
-                  }
-                case None =>
-                  IO.pure(
-                    Left(
-                      ToolError(
-                        s"no node '$nodeRef' (id or name) in any mounted delegate chain scope" +
-                          (if hosts.isEmpty then " (no delegate scopes are mounted right now)"
-                           else
-                             s" (${hosts.size} scope(s) checked${
-                                 if failures.isEmpty then ""
-                                 else "; per-scope lookup notes: " + failures.mkString(" | ")
-                               })") +
-                          " — check NodeList on the owning delegate session. (CHAIN_NODE_NOT_FOUND)"
-                      )
-                    )
-                  )
-            end if
-          }
-      }
+  // 腿②（分发器/delegate → 节点）已随节点引擎退役删除（#5195）。
 
   // ============================================================
   // kernel leg ("Delegate triggers kernels; Mail is demoted to communication"): the ONLY kernel address leg left is
@@ -1524,7 +1433,7 @@ Delivery follows recipient state (there is no delivery parameter to set):
       case nebflow.core.delegate.DelegateRoundLedger.MailRoundDecision.OpenNewRound =>
         IO.blocking(nebflow.core.delegate.DelegateRoundLedger.openNewRound(record)).void.handleErrorWith { e =>
           NebflowLogger
-            .forName("nebflow.core.tools.mail")
+            .forName("stand.core.tools.mail")
             .warn(s"new-round opening failed for '${record.id}' (${e.getMessage}) — continuing in the current round")
         }
       case _ => IO.unit
@@ -1816,7 +1725,7 @@ Delivery follows recipient state (there is no delivery parameter to set):
                       // 消息、工作实际已完成）。父不 live 时传 None 也可，监督者的
                       // terminal-result-undelivered 兜底会发出可见告警，绝不静默。
                       resolveContinuationParentRef(res, record).flatMap { parentRef =>
-                        if record.executor != nebflow.core.executor.ExecutorRegistry.DefaultId then
+                        if !nebflow.core.executor.ExecutorRegistry.isBuiltinId(record.executor) then
                           nebflow.core.executor.ExternalSessionRunner
                             .continueExternal(
                               record,
@@ -2335,7 +2244,7 @@ $message"""
     system: ActorSystem,
     senderSessionId: String
   ): IO[Either[ToolError, String]] =
-    val senderName = ctx.agentDef.map(_.name).getOrElse(RootAgentIdentity.Name)
+    val senderName = ctx.agentDef.map(_.name).getOrElse(MainBotIdentity.Name)
     val item = MailQueueItem(
       id = s"mail-q-${java.util.UUID.randomUUID().toString.take(8)}",
       from = senderName,
@@ -2496,10 +2405,33 @@ $message"""
    * 团队 agent」，其三条团队专用输入（parentSessionMap 的挂载根、parentForRecord 的
    * Manager 链、actorMap 双写）随团队会话登记表一并删除。当前唯一调用面 = 遗留
    * queue 层（`queueToSession` → [[liveActorOrActivate]]，该层禁摘除，见其退役登记）
-   * 与其 spec；rootSessionId 锚点改取**调用方会话的 root 桶**（`ctx.rootSessionId`，
-   * 与分发器/节点注入同源），零团队语境。
+   * 与其 spec。
+   *
+   * #5175 归属语义修正：其余可达目标（temp / bot / root / standalone 主会话）由
+   * **规范唤醒面**（[[AgentRuntimePort.mainSessionEnsurer]] = gateway 的
+   * `WebSocketRoutes.ensureSessionActor` ⇒ 唯一 depth-0 spawn 点 `doSpawnRootAgent`）
+   * 接管——自根（rootSessionId = sessionId）、录制 wsSend 落本会话 `.ui.json`、并向
+   * InteractionHub `RegisterRoot`。接线缺席（测试 / 早期 boot）才回落本文件的 legacy
+   * spawn 腿，且该腿的 rootSessionId 同样取**目标会话自身**（不得再取发送方的
+   * `ctx.rootSessionId`：那是另一会话的根，会把被唤醒会话的权限 / AskUser 卡误归到
+   * 发送方根窗口与落盘桶）。
    */
   private[tools] def activateAgent(
+    sessionId: String,
+    resources: AgentRuntimePort,
+    actorSystem: ActorSystem,
+    ctx: ToolContext
+  ): IO[Option[ActorRef[AgentCommand]]] =
+    resources.mainSessionEnsurer.flatMap {
+      case Some(ensure) =>
+        // 接线在位：规范入口说了算（返回 None = 确实唤不醒，绝不回落 legacy 直 spawn）。
+        ensure(sessionId)
+      case None =>
+        activateAgentLegacy(sessionId, resources, actorSystem, ctx)
+    }
+
+  /** #5175：规范唤醒面未接线（测试 / 早期 boot）时的 Mail 冷激活腿。 */
+  private def activateAgentLegacy(
     sessionId: String,
     resources: AgentRuntimePort,
     actorSystem: ActorSystem,
@@ -2514,11 +2446,22 @@ $message"""
           )
       }
       refOpt <- sessionOpt.traverse_ { session =>
-        val agentName = session.agentName.getOrElse("")
+        // 2026-12-14 生产 Mail 事故修复（task-4802）：转交方根会话（temp 会话）的
+        // `agentName=None` 是盘上常态，原 `getOrElse("")` 把空串送进
+        // `EntityLoader.loadAgent` ⇒ `agentsDir / ""` ⇒ os-lib PathError$InvalidSegment
+        // （`[] is not a valid path segment`）——目标不活跃的裸 UUID 投递整腿报废
+        // （热更重启清空注册表后大面积显形）。空名/空白按「无定制身份」解析，与
+        // root 会话恢复的 canonical 口径一致（WebSocketRoutes.resolveAgentDef /
+        // doSpawnRootAgent 的 `.getOrElse(MainBotIdentity.Name)`）；运行期身份无虞：
+        // AgentSessionExecution 每轮经 BotIdentityResolver 按 sessionKind 重解析。
+        val agentName = session.agentName.map(_.trim).filter(_.nonEmpty).getOrElse(RootAgentName)
         for
-          // P2: 权限桶锚点 = 调用方会话的 root 会话（团队挂载根已随团队退役消失；
-          // 该锚点与节点/分发器注入同源，保证 InteractionRequest 仍渲染在 root 窗口）。
-          rootSid <- IO.pure(ctx.rootSessionId.getOrElse(session.id))
+          // #5175：主会话（temp / bot / root / standalone）在规范 spawn 点
+          // （doSpawnRootAgent）即**自根**（rootSessionId = sessionId）。Mail 冷激活
+          // 沿用同一归属语义——旧团队挂载根语境随团队面退役已消失，且绝不取发送方
+          // 的 `ctx.rootSessionId`（另一会话的根会把本会话的权限/AskUser 卡误归到
+          // 发送方根窗口/落盘桶 + 未注册 hub ⇒ 卡片无合法可达 root）。
+          rootSid <- IO.pure(session.id)
           // permshield：有效档位 = 应用级全局持久值，走**唯一入口**
           // `SharedResources.effectiveSafetyMode`。既不读 `session.safetyMode`
           // （`_index.json` 的盘上遗留值：全局 confirm-edits 时被 Mail 激活的成员会
@@ -2535,7 +2478,16 @@ $message"""
               )
           }
           _ <- entryOpt.traverse_ { entry =>
-            val agentDef = entry.toAgentDef
+            // #5138: a Mail-revived user-facing session (temp / bot / main / standalone
+            // root) is NOT a supervised child of the sender. It keeps depth = 0 and no
+            // parentRef so its role flags (MainBotIdentity / FinishPolicy / prompt
+            // sections / reminder gates) match a normally-spawned session of that role.
+            // Only background child sessions (delegate / subagent / flow node) keep the
+            // depth = 1 + parentRef shape.
+            val isUserFacingMain =
+              nebflow.shared.SessionScope.isMainSession(session.id) &&
+                !nebflow.core.ask.AskSessions.isAskSession(session.id) &&
+                !nebflow.core.delegate.DelegateSessions.isDelegateSession(Some(session.id))
             // Route team agent events with a "team-" prefixed nodeSessionId so
             // the frontend can distinguish Mail-activated team agents from flow
             // agents (whose nodeSessionId is "dag-..."). Without this prefix,
@@ -2582,6 +2534,7 @@ $message"""
               }
             for
               history <- historyIo
+              roleAgentDef <- resources.resolveSessionRoleAgentDef(session, entry.toAgentDef)
               // Actor name = session.id pins the event contract
               // "agentId == sessionId" (documented at the getActiveAgents
               // reply: restored bg-agent entries key by sessionId so they
@@ -2601,18 +2554,20 @@ $message"""
               ref <- resources.spawnAgentActor(
                 actorSystem,
                 nebflow.core.node.NodeRunner.SpawnParams(
-                  agentDef = agentDef,
+                  agentDef = roleAgentDef,
                   resources = resources,
                   sessionId = session.id,
                   sessionName = session.name,
-                  depth = 1,
-                  parentRef = ctx.agentActorRef,
+                  depth = if isUserFacingMain then 0 else 1,
+                  parentRef = if isUserFacingMain then None else ctx.agentActorRef,
                   wsSend = teamWsSend,
                   projectRoot = Some(ctx.projectRoot),
                   safetyMode = safetyMode,
                   rootSessionId = rootSid,
                   initialMessages = history,
-                  expectsMail = entry.name != "Manager",
+                  // Finish is the terminal channel; the legacy team Mail-report
+                  // reminder must not fire on revived user-facing sessions.
+                  expectsMail = false,
                   withTracking = false,
                   contextWindowOverride = Some(Defaults.ContextWindow),
                   ruleKind = nebflow.actor.AgentKind.Root,
@@ -2731,7 +2686,7 @@ $message"""
     ctx: ToolContext,
     system: ActorSystem
   ): IO[Either[ToolError, String]] =
-    val senderName = ctx.agentDef.map(_.name).getOrElse(RootAgentIdentity.Name)
+    val senderName = ctx.agentDef.map(_.name).getOrElse(MainBotIdentity.Name)
     val senderSid = ctx.sessionId.getOrElse("")
     for
       _ <- ref ! AgentCommand.ImmediateInput(

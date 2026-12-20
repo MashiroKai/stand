@@ -41,8 +41,9 @@ function buildMsgSearch() {
   wrap.setAttribute('aria-label', t('mhsearch.placeholder'));
 
   const input = document.createElement('input');
-  input.type = 'text';
-  input.autocomplete = 'off';
+  // type/autocomplete **不在此处自设**：归 buildFieldShell 的防自动填充加固
+  // （js/searchFieldGuard.js 防线①）。作者 2026-12-12 反馈的误填正是
+  // 「type=text + autocomplete=off」被 Chrome/Edge 当成用户名候选塞了邮箱。
   input.id = 'fm-msg-search-input';
   const { shell, clear } = buildFieldShell(input, { placeholder: t('mhsearch.placeholder') });
 

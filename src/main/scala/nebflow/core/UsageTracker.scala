@@ -51,14 +51,7 @@ case class UsagePattern(
   idleWindows: List[TimeWindow],
   totalRecords: Int,
   lastUpdated: Long
-):
-  def isReliable: Boolean = totalRecords > 500
-
-  def isInIdleWindow(now: Long): Boolean =
-    val zdt = ZonedDateTime.ofInstant(Instant.ofEpochMilli(now), ZoneId.systemDefault())
-    val dow = zdt.getDayOfWeek.getValue % 7
-    val hour = zdt.getHour
-    idleWindows.exists(w => w.dayOfWeek == dow && hour >= w.startHour && hour < w.startHour + w.durationHours)
+)
 
 object UsagePattern:
 
@@ -86,7 +79,7 @@ object UsagePattern:
 end UsagePattern
 
 object UsageTracker:
-  private val logger = NebflowLogger.forName("nebflow.usage")
+  private val logger = NebflowLogger.forName("stand.usage")
   // defs (not vals): PathUtil.dataRoot is mutated by tests between suites; a
   // val here froze the first-seen root for the whole JVM and made
   // loadPattern read a stale path after any earlier spec (e.g. one running

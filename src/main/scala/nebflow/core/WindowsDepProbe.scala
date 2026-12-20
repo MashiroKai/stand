@@ -15,7 +15,7 @@ import nebflow.shared.NebflowLogger
  */
 object WindowsDepProbe:
 
-  private val logger = NebflowLogger.forName("nebflow.core.deps")
+  private val logger = NebflowLogger.forName("stand.core.deps")
 
   def warnIfMissing: IO[Unit] =
     IO.delay {

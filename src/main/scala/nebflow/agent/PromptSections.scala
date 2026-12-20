@@ -3,6 +3,7 @@ package nebflow.agent
 import io.circe.{Json, parser}
 import nebflow.actor.*
 import nebflow.neblink.core.*
+import nebflow.prompts.PromptCatalog
 import nebflow.shared.PathUtil
 
 /**
@@ -26,20 +27,19 @@ import nebflow.shared.PathUtil
  *
  *   100-199  — fixed foundational sections (env info)
  *   350      — 文档溯源规范（唯一权威面，always）
- *   370      — 根代理路由纪律（Nebula 根会话 only，条件 isRootAgent）
- *   374      — report 块纪律·temp 临时会话（条件 isTempSession && !isRootAgent；
- *              同源单点文本 = [[nebflow.shared.Defaults.OutputBlockRule]]）
- *   375      — report 块纪律（Nebula 根会话 only，条件 isRootAgent；同源单点
- *              文本 = [[nebflow.shared.Defaults.OutputBlockRule]]）
- *   376      — SendMessage/Pop 边界（Nebula 根会话 only，条件 isRootAgent；同源
- *              单点文本 = [[nebflow.shared.Defaults.SendMessageScopeRule]]）
+ *   370      — 根代理路由纪律（Nebula 根会话 only，条件 isMainBot）
+ *   376      — SendMessage/Pop 边界（同时持有 SendMessage + Pop 两件工具的会话，
+ *              条件 [[sendMessagePopBoundaryAudience]]；同源单点文本 =
+ *              [[nebflow.shared.Defaults.SendMessageScopeRule]]）
  *   377      — 密钥教义（所有 agent 会话，always；同源单点文本 =
  *              [[nebflow.shared.Defaults.SecretsRule]]）
  *   378      — 引牌教义（所有 agent 会话，always；同源单点文本 =
  *              [[nebflow.shared.Defaults.MsgQuoteRule]]）
  *   379      — 时间纪律（所有 agent 会话，always；同源单点文本 =
  *              [[nebflow.shared.Defaults.TimeDisciplineRule]]）——**纪律**在 stable，
- *              **锚**（「现在」的值）在请求级 systemDynamic，永不进 stable
+ *              **锚**（「现在」的值）走真用户轮持久化时钟行，永不进 stable
+ *   382      — 展示规范（Bot + Temp 三支；生效集合 = 单一允许清单
+ *              [[presentationAudienceKinds]]，delegate/subagent 不注入）
  *   400-499  — tool-dependent sections（阶段 2d §D.2：条件工具指南段已全部
  *              下迁进工具 description——AskUserQuestion/Read/Pop/TeamTask 三件，
  *              提示词层不再按「是否有该工具」注入用法段落）
@@ -77,13 +77,6 @@ object PromptSections:
     deviceInfo: String = "",
     /** Pre-rendered skill catalog (per-agent, from SkillService.buildPerAgentCatalog). */
     skillCatalog: String = "",
-    /** Pre-rendered flow catalog (per-agent, from SkillService.buildPerAgentFlowCatalog). */
-    flowCatalog: String = "",
-    /**
-     * Pre-rendered team catalog — 恒空串（团队类型面删除批阶段 B2 后无生产者；
-     *  order 816 section 的 condition=nonEmpty 因此永不渲染，字段保留至阶段 3）。
-     */
-    teamCatalog: String = "",
     /** Pre-rendered memory block (from ContextRefresher.buildMemoryBlock). */
     memoryBlock: String = "",
     /** Pre-rendered active-sessions block (from formatAgentSessions). */
@@ -99,10 +92,6 @@ object PromptSections:
     agentsMd: Option[String] = None,
     /** 轨道二 #5: dedicatedAgents guardrails flag (hot-read per turn). */
     guardrailsOn: Boolean = false,
-    /** 轨道二 #5: true when this agent is a flow DAG node (#406). */
-    isFlowNode: Boolean = false,
-    /** 轨道二 #5: this flow node's userFacing whitelist declaration. */
-    userFacingNode: Boolean = false,
     /** Whether this session's agent is the team lead (Manager). */
     isTeamLead: Boolean = false,
     /**
@@ -110,11 +99,20 @@ object PromptSections:
      * mounted-project list is Nebula-only — dispatcher/node sessions must not
      * see it, they already carry AGENTS.md / project memory).
      */
-    isRootAgent: Boolean = false,
+    isMainBot: Boolean = false,
     /** Whether this session is a lightweight temporary session (`sessionKind = "temp"`). */
     isTempSession: Boolean = false,
+    /**
+     * Whether this session is a canvas document session (temp third branch;
+     * `ask-*` / `ask-gv-*`, judged by `AskSessions.isAskSession`). These
+     * sessions carry no `sessionKind = temp` SessionMeta, so they are not
+     * covered by `isTempSession` (D1 2026-12-17: they are temp third class).
+     */
+    isCanvasDocSession: Boolean = false,
     /** Whether this session belongs to a resident Bot (`BotIdentityResolver` matched and not temp). */
     isBotSession: Boolean = false,
+    /** M1a: Bot id whose per-bot Memory.md/Soul.md this session injects (None ⇒ bot-default). */
+    botId: Option[String] = None,
     /**
      * Pre-rendered mounted-project list body (sorted bullet lines, or the
      * "当前无挂载项目" placeholder). From AgentCore via ProjectRuntimeRegistry.
@@ -212,7 +210,7 @@ object PromptSections:
   //
   // These are core product sections that must be available in every
   // environment (including CI). Users can OVERRIDE them by placing a
-  // .md file with the same Order value in ~/.nebflow/prompts/sections/.
+  // .md file with the same Order value in <dataRoot>/prompts/sections/ (~/.stand by default).
   //
   // 阶段 2d（§D.2）：工具用法类常量（askUserSection / readLiveSection /
   // visualReportingSection / tasksGuideSection / workerBlock）已删除——内容
@@ -224,7 +222,7 @@ object PromptSections:
 
   /** Shared clause for both T1 variants (extracted single point — no duplication). */
   private val flowWorkerCommonClause: String =
-    """- Write every intermediate artifact to disk and give absolute paths in the FlowReport;
+    """- Write every intermediate artifact to disk and give absolute paths in your report;
       |  "write a file for downstream" always beats "render it for a human".""".stripMargin
 
   /** T1 flow worker 条款。userFacing=false：受众=编排器与下游节点（严格版）。 */
@@ -307,7 +305,7 @@ object PromptSections:
       |- Provenance goes only into the filename tail: stage doc `<topic>__<YYYYMMDD>_<HHMMSS>[__<chainId>].md` (topic first, time after; no suffix when unattributed); the body carries zero metadata header.""".stripMargin
 
   // ============================================================
-  // 根代理路由纪律（冷启动路由批 2026-09-17；order 370，条件 isRootAgent）
+  // 根代理路由纪律（冷启动路由批 2026-09-17；order 370，条件 isMainBot）
   //
   // 存在理由：Nebula 的提示词字面量（现 = nebflow.core.entity.BuiltinAgents，
   // 史实 = AgentLibrary.Seeds.Nebula）里作者六句
@@ -330,8 +328,8 @@ object PromptSections:
   // 路径本身会变成新的猜测锚点。
   // ============================================================
 
-  val rootRoutingDisciplineSection: String =
-    """## Routing discipline (root agent)
+  val botRoutingDisciplineSection: String =
+    """## Routing discipline (bot agent)
       |
       |Applies to every task that reaches you, before anything else:
       |
@@ -342,41 +340,84 @@ object PromptSections:
       |5. **Workspace paths are never guessed.** If a path is genuinely required, omit `workspace` and let auto-creation or the user's picker resolve it — never invent one.
       |6. **Missing information goes to the project, not to your own shell.** Put it in the dispatch text as an open item for the project to perceive (the project can see its own filesystem), or ask the user through `AskUserQuestion`.""".stripMargin
 
+  // #5210 presentation channel rewrite (author correction 2026-12-17 18:27):
+  // nine scenarios + actual renderer/grant constraints. The audience gate lives
+  // in [[presentationAudienceKinds]] / [[presentationSectionAudience]] (single
+  // allowlist: bot + temp, all three temp branches); delegate/subagent sessions
+  // never receive this section.
   val uiCardSelectionSection: String =
     """## Presentation & uicard Catalog v0
       |
-      |Choose the presentation channel by content type:
-      |- **流程/层级/对比/指标** → ```` ```uicard ```` JSON fenced block (in-stream static component; zero JS, auto-downgrades on text channels).
-      |- **一次性演示/画稿（可含交互）** → `Card`（全会话主会话可用；delegate/subagent 等次级 agent 除外）— one-off visual or interactive demo rendered inline and persisted to `cards/` (for a quick interactive demo shown once to the user, call `Card` directly).
-      |- **交付物/要留存的文件（不限 HTML）** → `Pop` → opens in Canvas (any retained file type: reports, data files, images, or reusable tools/dashboards; for retained interactive tools/dashboards, write a self-contained HTML file with inline CSS/JS/data and opt-in theme vars `--surface`, `--box`, `--line`, `--text`, `--text-sub`, `--accent`, `--accent-soft`, then deliver via `Pop`).
-      |- **握手图/文件树** → ASCII code block using box-drawing characters (`┌ ─ ┐ │ └ ┘ ├ ┤ ┬ ┴ ┼`); avoid mixing CJK full-width characters inside aligned columns/borders so alignment stays intact.
-      |- **少量多维数据** → Markdown table.
-      |- **其余** → plain prose.
-      |
-      |### uicard Schema (Catalog v0)
-      |- Envelope: `{"type":"...","title":"...","cap":"..."}` (`title` and `cap` optional; `cap` is the bottom conclusion/footnote).
-      |- `flow-h` | `flow-v`: `steps: [{"t","s"?,"icon"?}]` (max 6 steps).
-      |- `tree`: `root: {"t","icon"?}`, `children: [{"t","s"?,"icon"?}]` (strictly 2 levels).
-      |- `compare`: `left`/`right: {"t","s"?,"icon"?,"points":[...]}` (max 4 points per column).
-      |- `kv`: `items: [{"k","v","s"?}]`.
-      |- Icon whitelist (13): `chip`, `cpu`, `database`, `image`, `code`, `search`, `shield`, `box`, `users`, `git-branch`, `file`, `clock`, `arrow-right`.
-      |- Unknown type, nested >2 levels, or >limit degrades the whole block to a code block; overflow complex visuals (charts/curves/large topologies/sequences) to `Card` (demo) or `Pop` (delivery).""".stripMargin
+      |Applies to Bot and Temp sessions (temp branches: ordinary, pet, canvas document). Choose the presentation channel by content type:
+      |1. **流程/层级/对比/指标/数据图表** → ```` ```uicard ```` JSON fenced block (in-stream static component; zero JS; a valid block auto-downgrades to readable Markdown on text-only channels: flow → numbered list, tree → indented list, compare/kv/chart → Markdown tables). Envelope: `{"type":"...","title":"...","cap":"..."}` (`title` and `cap` optional; `cap` is the bottom conclusion/footnote). Types: `flow-h`/`flow-v` = `steps: [{"t","s"?,"icon"?}]` (max 6 steps); `tree` = `root: {"t","icon"?}`, `children: [{"t","s"?,"icon"?}]` (strictly 2 levels); `compare` = `left`/`right`: `{"t","s"?,"icon"?,"points":[...]}` (max 4 points per column; a point is a string or `{"t","s"?}`); `kv` = `items: [{"k","v","s"?}]` (non-empty); `chart` = `{"kind":"bar"|"line","labels":[...],"series":[{"label"?,"values":[numbers]}]}` or single-series shorthand `values: [numbers]` (labels 1–8 categories, series 1–3, every `values` length = `labels`, finite numbers only; optional `unit`; negative/zero allowed; single series shows value labels, multi-series shows a legend + tooltips; pure SVG renderer). Icon whitelist (13): `chip`, `cpu`, `database`, `image`, `code`, `search`, `shield`, `box`, `users`, `git-branch`, `file`, `clock`, `arrow-right` (an unknown icon falls back to `box`). Invalid JSON, unknown type, nested >2 levels, or >limit (flow >6 steps / compare >4 points / chart >8 labels / >3 series / values length mismatch) is NOT rendered — the whole block stays as a code block (never a table); move overflow complex visuals (large datasets, curves/financial charts, large topologies, sequences) to `Card` (demo) or `Pop` (delivery).
+      |2. **复杂图表/曲线/大拓扑/可交互演示（uicard 装不下时）** → `Card` — one-off visual or interactive demo rendered inline in the chat and persisted to `cards/` (self-contained HTML with inline CSS/JS/data). Use only when `uicard` cannot express it. Do NOT use `Card` for prose-only content (status updates, results, lists, plans, answers) and do NOT restate in a Card something already written in the chat text. Charts/diagrams for a Card: generate SVG with professional tools (matplotlib / graphviz / mermaid-cli etc.) — do not hand-draw SVG and do not embed PNG/JPG (raster colors break dark mode). Granted to Bot and Temp sessions (including canvas document sessions); not granted to delegate/subagent sessions.
+      |3. **要留存的交付物（报告/文档/数据/图片/可复用 HTML 工具）** → `Pop` — opens in Canvas (any retained file type: reports, data files, images, or reusable tools/dashboards; for retained interactive tools/dashboards, write a self-contained HTML file with inline CSS/JS/data and opt-in theme vars `--surface`, `--box`, `--line`, `--text`, `--text-sub`, `--accent`, `--accent-soft`, then deliver via `Pop`). Call `Pop` AFTER the final reply text; put one deliverable group's files in ONE call as an array (up to 20); use absolute paths (or `{"device","path"}` for a file on another device); a path written in text alone is NOT delivery. Images/videos/audio render directly in chat; other files render as a file card that opens in Canvas on click; an HTTP/HTTPS URL takes its own call and must not be mixed with file paths in an array. Canvas document sessions (`ask-*`, the temp canvas-document branch) are NOT granted `Pop`: put inline visual/interactive HTML in `Card`; for implementation/modification/delivery work hand the task to the project's Bot via `SendMessage(to="bot:<Bot id or name>")` (the Bot has `Pop`); or state the file's absolute path in the reply text — a path alone is not delivery.
+      |4. **文件树/握手图** → ASCII code block using box-drawing characters (`┌ ─ ┐ │ └ ┘ ├ ┤ ┬ ┴ ┼`); do not mix CJK full-width characters inside aligned columns/borders (alignment stays fixed).
+      |5. **少量多维数据** → Markdown table.
+      |6. **真实截图/生成示意图** → Markdown image. An image must carry information; place it right after the paragraph that explains it; give every image a number and caption in the text (e.g. `*Figure 1: ...*`, then refer to it as "as shown in Figure 1"), and describe what the image shows in `alt`. Path rules: in a chat reply use a local ABSOLUTE path (relative paths cannot resolve in the chat bubble); in a Markdown file use a relative path and keep images in `assets/` next to the document (the Markdown viewer resolves the document's own directory first, then vault `attachments/` / `assets/`). Control display size with `<img width="...">` where supported: the Markdown file viewer honours it (capped at content width); in chat a standalone image fills the bubble width, while an inline image (inside a paragraph or table cell) is capped at ~220px. Click-to-enlarge is automatic on every Markdown image (`.nf-zoom-img` → lightbox/Canvas), so use plain `![alt](path)` — do not wrap the image in a link. For before/after comparisons put the images side by side in a Markdown table, one image per cell.
+      |7. **结构图/流程图/时序图** → `mermaid` code block (prefer over an image; reserve `Card` for large/interactive topologies).
+      |8. **重点提醒** → blockquote (`> **注意**：…`); never bold large paragraphs.
+      |9. **其余** → plain prose.""".stripMargin
 
+  // ============================================================
+  // Presentation section audience (#5210 correction, author 2026-12-17 18:27)
+  //
+  // 目标架构只有 bot / temp / delegate / subagent 四种会话场景（worker 归
+  // subagent；主会话 = BOT，没有 Root；Canvas ask 已并入 temp 文档支）。
+  // 生效集合 = 单一允许清单 bot + temp（temp 三支：普通 / 宠物 / canvas 文档
+  // 会话都算）。之后要加种类只改 [[presentationAudienceKinds]] 这一处，正文不动。
+  //
+  // 会话种类判据全部复用 feat/base 既有身份单点（禁另造 Root / ask 分支）：
+  //   - temp：`sessionKind = "temp"`（普通 / 宠物 / 绑定文档 temp，isTempSession）
+  //     或 canvas 文档会话 `ask-*` / `ask-gv-*`（D1 归位 temp 第三类，
+  //     AskSessions.isAskSession，经 isCanvasDocSession 透传）；
+  //   - bot：驻留 Bot（sessionKind = "bot"，isBotSession）或主 Bot（isMainBot）。
+  // delegate / subagent（含 worker）不属于任何一类 ⇒ 不注入。
+  // ============================================================
+
+  /** 单一允许清单：本节只注入 bot 与 temp（temp 三支全算）。 */
+  val presentationAudienceKinds: Set[String] = Set("bot", "temp")
+
+  /**
+   * 本节会话种类判据（单一函数；内部委托既有身份单点，禁写第二份 Root / ask 判据）。
+   * temp 先判——`isTempSession` 与 `isMainBot` 在生产互斥，先判 temp 可防异常 ctx 串面。
+   */
+  def presentationSessionKind(ctx: PromptContext): Option[String] =
+    if ctx.isTempSession || ctx.isCanvasDocSession then Some("temp")
+    else if ctx.isBotSession || ctx.isMainBot then Some("bot")
+    else None
+
+  /** order-382 注入闸：单一允许清单的成员判定。 */
+  def presentationSectionAudience(ctx: PromptContext): Boolean =
+    presentationSessionKind(ctx).exists(presentationAudienceKinds.contains)
+
+  /**
+   * order-376 SendMessage/Pop 边界段的受众判据（#5222 对齐实际持工具面）。
+   *
+   * 同时持有 SendMessage 与 Pop 两件工具的会话才注入：Bot（主 Bot / 驻留 Bot，
+   * 工具面 = BotOrchestrationTools）与 Temp（普通 / 宠物 / 绑定文档，
+   * `AskSessions.TempSessionAllowedTools`）都含两件；Canvas 文档会话
+   * （`ask-*` / `ask-gv-*`，`AskSessions.AllowedTools` 去 Pop）只有 SendMessage
+   * 无 Pop ⇒ 不注入；delegate / subagent 等后台会话两件皆无 ⇒ 不注入。
+   */
+  def sendMessagePopBoundaryAudience(ctx: PromptContext): Boolean =
+    ctx.availableTools.contains("SendMessage") && ctx.availableTools.contains("Pop")
+
+  // 交接口径收紧（作者 2026-12-12 19:46 令「约束一下 temp 的提示词 只在用户明确要求交接
+  // 的时候才交接」）：本段此前把「需要改代码 / 实现测试 / 部署 / 长跑编排」列为**并列**
+  // 的主动转交理由，等于把执行类问题默认交出去。现改为**用户明确要求是唯一触发条件**，
+  // 修改本身不再是转交理由（temp 工具面本就有 Write/Edit/Bash 全能力：
+  // [[nebflow.core.ask.AskSessions.TempSessionAllowedTools]] = KernelBaseTools ++ 用户可见件）；
+  // [[nebflow.agent.BotIdentityResolver.buildTempSessionSystemPrompt]] 同批对齐，两处口径不得再分叉。
   val tempSessionSection: String =
     """## Temporary Session Scope & Bot Handoff
       |
       |This is a lightweight temporary session (`sessionKind = "temp"`) designed for fast discussion, exploration, and direct answers. It has no long-term project orchestration, task-board, or cross-session memory capabilities.
       |
-      |- **Default Self-Handling (Non-Modification Tasks — DO NOT Hand Off)**:
-      |  - For any **non-modification / read-only task** — including solution/architecture discussions, read-only code or document inventories, status research, troubleshooting/diagnosis, comparisons, or Q&A — **handle it directly in this session** using your available tools (`Read`, `Glob`, `Grep`, read-only `Bash`, `WebSearch`, `WebFetch`, `ChatHistorySearch`, `Card`, `Pop`) and discuss with the user right here.
-      |  - **`#<project>` Is Scoping Only, Not a Handoff Trigger**: When the user mentions `#<project>` in a non-modification question or inventory request, resolve its workspace path from `# Mounted Projects` and inspect it directly with read-only tools. Do **NOT** hand off to a Bot just because `#<project>` is present or the project has a responsible Bot.
-      |- **When to Hand Off (`SendMessage`)**:
-      |  - Only call `SendMessage` (setting `to="bot:<name|botId>"`, `message=<taskDetail>`, and optional `taskTitle` / `contextRefs` as needed) when:
-      |    1. The user **explicitly requests** handing off to a Bot or mentions `@<Bot>` to take over; OR
-      |    2. The task requires **modifying code/files, executing implementation and test delivery, deploying/releasing, long-running background orchestration, or write permissions / exclusive plugins** owned by a project/resident Bot.
-      |  - When a handoff is genuinely warranted and multiple Bots are responsible for the project without user specification, ask the user to choose via `AskUserQuestion` (or let `SendMessage(to="bot:...")` return candidate Bots) before handing off.
-      |- **Default Plain Visual Output**: By default, present answers using platform-supported visual formats (`uicard`, `mermaid` flowcharts/diagrams, Markdown tables, or clear comparisons and bullet points) rather than walls of dry plain text. Explain complex ideas in plain, simple, down-to-earth language ("说人话")—never show off or pile up obscure jargon.
-      |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.""".stripMargin
+      |""".stripMargin + "\n" + PromptCatalog.Shared.TempSessionHandoffRule + "\n" +
+      """- **Owned-Repo Modification Gate**: A project that has a responsible Bot is an owned repo. Before changing an owned repo's content (writing/editing/deleting files, any git write operation, or dispatching a task that would modify it) you MUST first call `AskUserQuestion` with exactly two options: 「授权我直接改」 and 「转发给 <Bot名>」 — never pick an option for the user by default. The engine enforces this gate too: an unauthorized write to an owned repo is rejected before execution with a reason naming the responsible Bot. Read-only inspection is not a modification; projects with no responsible Bot are not gated; the user's answer, not the ownership marker alone, decides whether a handoff happens.
+        |- **Default Plain Visual Output**: By default, present answers using platform-supported visual formats (`uicard`, `mermaid` flowcharts/diagrams, Markdown tables, or clear comparisons and bullet points) rather than walls of dry plain text. Explain complex ideas in plain, simple, down-to-earth language ("说人话")—never show off or pile up obscure jargon.
+        |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.""".stripMargin
 
   val botHandoffSection: String =
     """## 转交任务回报义务（Bot 会话）
@@ -386,6 +427,36 @@ object PromptSections:
       |- **(b) 过程回报**：每个里程碑 / 关卡 / 阻塞向 `replyTo` 回报一次；
       |- **(c) 结束回报**：结束时向 `replyTo` 回报：**已完成 / 未完成清单 + 证据路径**；
       |- **(d) 无法开工回报**：无法开工也要向 `replyTo` 回一条说明原因。""".stripMargin
+
+  // ============================================================
+  // 自动任务使用指引（#4984，作者裁定 2026-12-16：「可以加 但是代码要注释好 如果这个
+  // 工具被移除 这个提示词要一起移除」）
+  //
+  // 🔴 依赖声明（机械绑定，勿拆）：本段是 Schedule 工具的使用指引——工具入口 =
+  // ScheduleTool.scala（nebflow.core.tools.ScheduleTool），定时/条件任务载体 =
+  // EventTaskTool.scala（nebflow.core.tools.EventTaskTool，内部实现、不再单独注册为
+  // 工具）。注册项（order 373）的注入闸 =
+  // `ctx.isBotSession && !ctx.isTempSession && ctx.availableTools.contains("Schedule")`：
+  // 一旦 Schedule 退役，或 bot 会话不再授予 Schedule 工具，本段自动不再注入；此时
+  // **必须把本常量与 order-373 注册项一并删除**，不得留下无工具承载的提示词。
+  //
+  // 2026-12-19 作者令（00:43「任务 和事件驱动型这个 我觉得要小小的在提示词加一句提醒这么用」）：
+  // 新增 bullet「自己要等外部状态时也一样」（定稿措辞 2026-12-19 由 Nebula 改写，替代初稿
+  // 「自己等也要这么办」）——覆盖「agent 自己在等外部状态」这一类（旧文本只从作者提出等待
+  // 诉求出发）；要追的事记 Task（`nextAction` 写触发后做什么），要等的状态建条件触发
+  // （`condition` 填探针、`content` 写任务号），状态被别人解决就取消探测。仅本段一处，其它提示词不动。
+  // ============================================================
+  val eventTaskGuideSection: String =
+    """## 自动任务使用指引（Schedule）
+      |
+      |当用户提出跨回合、需要等待的诉求——「X 发生之后提醒我」「看到某状态就做某事」「某时刻提醒我」「每天 / 每周重复做某事」——用 `Schedule` 工具建自动任务，别只口头答应自己盯。
+      |
+      |- **自己要等外部状态时也一样**：设备上线、链路恢复、分支有新提交、节点跑完这类事，不用等作者开口——要追的事记 Task（`nextAction` 写触发后做什么），要等的状态建条件触发（`condition` 填探针、`content` 写任务号），触发后自动回来续做；不要 sleep 轮询，也不要只回一句「等着」；状态已被别人解决就及时取消那条探测。
+      |- **触发条件三形态**（`condition`，按需填）：① 裸 sh 探针（退出码 0 = 真；写绝对路径；60 秒超时 = 未满足）；② `git-tip:<repo>[#<branch>]`（先记下当前提交为基线，分支有新提交才触发）；③ `task-terminal:<project>:<nodeId>`（该节点到终态时触发）。纯定时或重复直接用 `triggerAt` + `repeat`。
+      |- **建前查重**：先 `Schedule`（`action="list"`）看看本 Bot 是否已有同名 / 同用途任务，并给例行任务稳定的 `name` 防止堆叠；目标会话默认当前会话，不要改。
+      |- **按 Bot 隔离**：自动任务归属当前 Bot，`Schedule`（`list` / `get` / `cancel` / `edit`）只作用于本 Bot 的任务，看不到也改不了其他 Bot 的任务。
+      |- **建后回报**：把任务 id 与触发条件告诉用户，并说明可在「自动任务」面板暂停 / 编辑 / 删除。
+      |- **未满足不注入**：一次性条件每 30 分钟复查、满 24 小时自动暂停；重复任务未满足顺延到下一个周期。""".stripMargin
 
   // ============================================================
   // Dynamic section registry
@@ -401,8 +472,8 @@ object PromptSections:
       body = traceSection
     ),
 
-    // --- 根代理路由纪律（冷启动路由批 2026-09-17）：条件 isRootAgent ⇒ 唯一
-    // 注入面 = 根 Nebula 会话；项目分发器 / 节点会话（isRootAgent=false）收不到
+    // --- 根代理路由纪律（冷启动路由批 2026-09-17）：条件 isMainBot ⇒ 唯一
+    // 注入面 = 根 Nebula 会话；项目分发器 / 节点会话（isMainBot=false）收不到
     // 本段，正合其义（分发器自己就是被路由到的落点，不需要「先路由」纪律）。
     // 段序 370 = 落在 stable 段之后、order-395 identity 段之前；本段
     // 必须排在 system.md 之后（所有条件段的共同前提），故不追求更早槽位——与
@@ -412,12 +483,12 @@ object PromptSections:
     // 单点 = 输入面脚注 `NodeEngine.ProtocolFootnote`，纯文本锚定。）
     PromptSection(
       370,
-      condition = ctx => ctx.isRootAgent,
-      body = rootRoutingDisciplineSection
+      condition = ctx => ctx.isMainBot,
+      body = botRoutingDisciplineSection
     ),
     PromptSection(
       371,
-      condition = ctx => ctx.isTempSession && !ctx.isRootAgent,
+      condition = ctx => ctx.isTempSession && !ctx.isMainBot,
       body = tempSessionSection
     ),
     PromptSection(
@@ -426,87 +497,36 @@ object PromptSections:
       body = botHandoffSection
     ),
 
-    // --- report 块纪律（output 块注入链核验批 2026-10-31，作者 21:44「怎么没看到
-    // 变化」追批）：条件 isRootAgent ⇒ 唯一注入面 = 根 Nebula 会话。段体**逐字引用**
-    // [[nebflow.shared.Defaults.OutputBlockRule]]（同源单点，勿复制改写）。
-    //
-    // 为什么单独立段而不是只靠 NebulaPromptTemplate `## Voice` 节里的一行 bullet：
-    // 注入链核验批实证——① 线上 jar（17:57 构建）已含 Voice bullet；② builtin 名
-    // 从代码解析（AgentLibrary.get 不走磁盘）；③ AgentState 不持久化、重启即
-    // lifecycle 重建（AgentSessionExecution `isLifecycleRebuild`）——三条链都通，
-    // 规则其实自 17:58 重启起就在根会话上下文里；④ 但根会话 17:59 之后的全部回复
-    // 实测零块包裹（sessions/<root>.json 逐条核验），且根自己给出的理由
-    // 是「我是重启前的老会话、规则没进我的上下文」——证明**单条 bullet 的显著性
-    // 不足以让模型感知并遵从**。本段把同一条规则提升为 systemStable 内的独立
-    // 段（紧跟根路由纪律段后，段序 375），存在性由引擎编译注入保证（与 order-360
-    // 节点申报段同款 belt 语义），不再依赖模型在 Voice 节里注意到那一行。
-    //
-    // 生效面：段随 systemStable 装配——新会话首 turn 即携带；既有会话在生命周期
-    // 节点（重启 / 压缩）重建时携带（AgentState 不持久化 ⇒ 重启即重建，「重启
-    // 恢复路径」与首装同缝，无单独恢复缝可断）；轮间复用缓存的 stable 串，中期
-    // 不逐 turn 重注（与全部 stable 段同语义，不为此段开逐 turn 提醒特例——
-    // 部署本修复必走引擎重启，重启即生命周期节点，老会话零等待）。
-    // 与 `## Voice` 节 bullet 的并存是刻意的：Voice 节管风格（类微信、画像驱动），
-    // 本段管行为契约（必须包裹）；同文本两处出现不构成冲突（与 order-370 路由
-    // 纪律段和 system.md 内「Recon: Read only」的显式优先级并存先例同形）。
-    // 后台智能体（分发器 / 节点 / delegate / subagent）收不到本段，也用不着：report
-    // 块纪律只服务**用户可见会话**（bot / temp / ask）——本批（等级泄露修复批
-    // 2026-12-11，作者裁定①「移交修复」②「temp / ask 补注入」）已把后台三处注入
-    // （DelegateTool brief / ProtocolFootnote / BlockingSubagent 首条消息）**整体
-    // 回收**：后台产出纯文本，过程腿全文显示（见 order-374 与
-    // [[nebflow.agent.ChildReport]]）。
-    //
-    // output 块总闸·提示词面（prompt-face 补批 2026-11-01，同一作者令「把
-    // output 块相关的内容先关闭」）：**report 块可见性批 2026-11-20 整体退役**
-    // （设计稿 proposal 逐字：the old `outputBlock` kill switch is retired for
-    // root rather than allowing a full-text leak）——本段从此**恒注入**（条件只剩
-    // `isRootAgent`），不再读任何闸读数；「关 = 全文泄漏」的回退面不存在。
+    // --- 自动任务使用指引（#4984，作者裁定 2026-12-16）：段体 = eventTaskGuideSection。
+    // 条件**机械绑定 Schedule 工具存在**（isBotSession && !isTempSession &&
+    // availableTools.contains("Schedule")）⇒ Schedule 一旦从工具面移除 / 不再授予 bot，
+    // 本段自动不再注入；该工具退役时仍须连同常量与注册项一并删除（见上方依赖声明）。
+    // 无 Schedule 的会话（root / temp / standalone / 无该工具的 bot）零命中 ⇒ 提示词
+    // 逐字不变（前缀缓存零扰动）。
     PromptSection(
-      375,
-      condition = ctx => ctx.isRootAgent,
-      body = nebflow.shared.Defaults.OutputBlockRule
-    ),
-
-    // --- report 块纪律·temp 临时会话段（等级泄露修复批 2026-12-11，作者裁定②
-    // 「temp / ask 补注入」）：条件 isTempSession && !isRootAgent ⇒ 唯一注入面 =
-    // 轻量临时会话（`sessionKind = "temp"`）。段体**逐字引用**
-    // [[nebflow.shared.Defaults.OutputBlockRule]]（同源单点，勿复制改写——与
-    // order-375 同一常量，不存在第二份文本）。
-    //
-    // 钉因（本批要修的等级泄露对面的那一半）：纪律本是「用户可见会话」的纪律，
-    // 可见性却只有 root 面被保证——temp 是用户与 root 之外的 agent 直接对话的
-    // 窗口（显示面 = 主会话 chat，`isConversationalSession` 一族按 `temp` 认领），
-    // 模型侧无此段 ⇒ 产出裸文本；补注入后模型侧与显示面同等级，且前端
-    // 主会话腿（chat.js/persistence.js 的 `chat.id === 'chat'` 分支 +
-    // `applyOutputFace`）本就把平衡块收敛成块内正文，temp 面因此**零标签裸露**。
-    // ask 面同样补注入，但装配缝不在这里（ask 提示词单一构造点 =
-    // `AskContextAssembler.promptFor` / `AskGitVizPrompt.build`，ask 会话不是
-    // bot/temp 会话、不走本段），故本段只覆盖 temp。
-    // 段序 374 = 紧邻 order-375 之前：同族相邻，root 面与之互斥（条件已排除
-    // isRootAgent），任一会话至多命中一段、绝不重复注入同一常量文本。
-    PromptSection(
-      374,
-      condition = ctx => ctx.isTempSession && !ctx.isRootAgent,
-      body = nebflow.shared.Defaults.OutputBlockRule
+      373,
+      condition = ctx => ctx.isBotSession && !ctx.isTempSession && ctx.availableTools.contains("Schedule"),
+      body = eventTaskGuideSection
     ),
 
     // --- SendMessage/Pop 边界（渠道文件出站+工具说明批 2026-10-31，作者 22:10
-    // 令 + 22:30 追加令「不能只进画像记忆，要改在提示词源」）：条件 isRootAgent ⇒
-    // 唯一注入面 = 根 Nebula 会话（SendMessage 的机制固定携带者 = Root 静态集，
-    // 正是会误用 SendMessage 给用户发渠道消息/文件的那张面）。段体逐字引用
-    // [[nebflow.shared.Defaults.SendMessageScopeRule]]（order-375 同源单点同款
-    // 机制）；与 FriendMessageTool description 的 Scope 节、NebulaPromptTemplate
-    // Tool surface 行同口径并存（工具面 = 调用边界，本段 = 存在性保证）。
-    // 段序 376 = 紧跟 order-375 后；stable 段，生命周期节点重建时携带。
+    // 令 + 22:30 追加令「不能只进画像记忆，要改在提示词源」）：#5222 对齐注入面 ——
+    // 条件 = 同时持有 SendMessage 与 Pop 两件工具的会话（单点判据
+    // [[sendMessagePopBoundaryAudience]]：Bot 主/驻留 + Temp 普通/宠物/绑定文档；
+    // Canvas 文档会话 ask-*/ask-gv-* 只有 SendMessage 无 Pop、delegate/subagent
+    // 两件皆无 ⇒ 不注入）。段体逐字引用 [[nebflow.shared.Defaults.SendMessageScopeRule]]
+    // （2026-10-31 作者裁定一字不改）；与 FriendMessageTool description 的 Scope 节、
+    // NebulaPromptTemplate Tool surface 行同口径并存（工具面 = 调用边界，本段 =
+    // 存在性保证）。段序 376；stable 段，生命周期节点重建时携带。
     PromptSection(
       376,
-      condition = ctx => ctx.isRootAgent,
+      condition = ctx => sendMessagePopBoundaryAudience(ctx),
       body = nebflow.shared.Defaults.SendMessageScopeRule
     ),
 
     // --- 密钥教义（密钥能力三件套批 B 件，作者令 2026-11-01「agent/分发器提示词
-    // 加一节『密钥的使用与创建』」）：条件 **always** —— 与 order-375/376 的
-    // root-only 刻意不同：凭证经任务文本与指针回执流进**每张面**（分发器把它
+    // 加一节『密钥的使用与创建』」）：条件 **always** —— 与 order-376（仅持
+    // SendMessage+Pop 两件工具的会话）刻意不同：凭证经任务文本与指针回执流进**每张面**（分发器把它
     // 写进 brief、节点在 Bash 里消费它），纪律只护根会话等于没护。段体逐字引用
     // [[nebflow.shared.Defaults.SecretsRule]]（同源单点，勿复制改写）；机制细节
     // 的单一权威 = AskUserQuestion 工具 description（引牌不引文）。段序 377 =
@@ -537,19 +557,26 @@ object PromptSections:
     // [[nebflow.shared.Defaults.TimeDisciplineRule]]（同源单点，勿复制改写）。
     // 段序 379 = 紧跟 order-378 后；静态体落 systemStable（生命周期节点重建时携带）——
     // 🔴 **纪律**（静态文本）进 stable 是对的，**锚**（「现在」的值）绝不能进：
-    // 值一旦固化进 systemStable，长会话就停在装配那一刻（本批修的正是这种冻结）。
-    // 锚的两条腿 = 请求级 `LlmRequest.systemDynamic`（每请求现取）+ 起始轮持久化
-    // reminder（`SystemReminders`），同源 [[nebflow.shared.TimeAnchor]]。
+    // 值一旦固化进 systemStable，长会话就停在装配那一刻。
+    // 锚的唯一注入面 = 真用户轮的持久化时钟行（[[nebflow.shared.TimeAnchor]]；请求级 systemDynamic 已退役）。
     PromptSection(
       379,
       condition = _ => true,
       body = nebflow.shared.Defaults.TimeDisciplineRule
     ),
-    PromptSection.fixed(
+    // Memory index is a main-BOT instruction (its header says "(bot)"):
+    // other faces get their memory context from their own prompt / brief.
+    // M1a: per-bot index path — current Bot's Memory.md (None ⇒ bot-default).
+    PromptSection.dynamic(
       381,
-      """## Memory index (root agent)
-
-Read `~/.stand/Memory.md` when a request depends on prior user/profile context or a historical decision. It is an index only: maintain one `- trigger → memory source` case per line. Point to profile dimensions (for current identity/preferences, e.g. K3) or `stand-recall` conversation search (for how/when a decision was made). Never put the remembered fact, personal detail, event summary or decision outcome in Memory.md. Invalid example: `- Alex prefers compact blue UI` (content); rewrite as `- When deciding visual style → profile-db K3`."""
+      condition = ctx => ctx.isMainBot,
+      renderer = ctx =>
+        val path = nebflow.shared.MemoryPaths.renderBotMemoryPath(
+          ctx.botId.getOrElse(nebflow.shared.MemoryPaths.DefaultBotId)
+        )
+        s"""## Memory index (bot)
+           |
+           |Read `$path` when a request depends on prior user/profile context or a historical decision. It is an index only: maintain one `- trigger → memory source` case per line. Point to profile dimensions (for current identity/preferences; query with `stand profile`) or the `ConversationSearch` tool (for how/when a decision was made). Never put the remembered fact, personal detail, event summary or decision outcome in Memory.md. Invalid example: `- <user> prefers compact blue UI` (content); rewrite as `- When deciding visual style → profile dimension <dimension>`.""".stripMargin
     ),
 
     // --- 动态插件加载用法（dynload-layer2 批，作者令三连 02:22/08:12/08:27）：
@@ -565,18 +592,22 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
       condition = _ => nebflow.core.DynamicToolLoadConfig.snapshot().agentLoad,
       body = nebflow.shared.Defaults.DynamicPluginLoadRule
     ),
+    // 展示规范（#5210 场景重写）：注入面 = presentationAudienceKinds 单一允许
+    // 清单（bot + temp 三支；delegate / subagent 不注入），判据单点 =
+    // presentationSectionAudience。
     PromptSection(
       382,
-      condition = _ => true,
+      condition = ctx => presentationSectionAudience(ctx),
       body = uiCardSelectionSection
     ),
     // --- 全用户对话型 Bot 共享硬约束（AskUserQuestion 强制规范）：
     // 待拍板必走 AskUserQuestion，严禁纯文本软问句收尾；单源 Defaults.AskUserHardRule。
     // 仅注入拥有 AskUserQuestion 的用户对话型会话（root / temp / bot / standalone / dispatcher）；
-    // 后台纯执行 worker（nebflow / subagent / subagent-worker）与 Canvas Ask 不注入。
+    // 后台纯执行 worker（nebflow / subagent / subagent-worker）与 canvas 文档临时会话（`ask-*`，
+    // temp 第三类，工具面不含 AskUserQuestion）不注入。
     PromptSection(
       383,
-      condition = ctx => ctx.availableTools.contains("AskUserQuestion") || ctx.isRootAgent || ctx.isTempSession,
+      condition = ctx => ctx.availableTools.contains("AskUserQuestion"),
       body = nebflow.shared.Defaults.AskUserHardRule
     ),
 
@@ -589,8 +620,7 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
       395,
       condition = ctx => ctx.guardrailsOn,
       renderer = ctx =>
-        if ctx.isFlowNode then flowWorkerIdentityBlock(ctx.userFacingNode)
-        else if !ctx.isTeamLead && ctx.agentCategory == "team" then teamMemberIdentityBlock
+        if !ctx.isTeamLead && ctx.agentCategory == "team" then teamMemberIdentityBlock
         else ""
     ),
 
@@ -640,13 +670,14 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
     ),
     // --- Mounted projects (progressive disclosure, 2026-09-07) ---
     // 根 Nebula 会话可见当前挂载项目清单（project.json name/description）。
-    // 分发器/节点会话不注入（isRootAgent=false）——它们已有 AGENTS.md / 项目
-    // memory。mountedProjectsText 对根代理恒非空（无项目时渲染为占位
+    // 分发器/节点/temp 会话不注入（isMainBot=false）——它们已有 AGENTS.md / 项目
+    // memory；temp 只在本轮自处理范围内用工作区上下文，不暴露全局项目清单。
+    // mountedProjectsText 对根代理恒非空（无项目时渲染为占位
     // 「当前无挂载项目」），空清单也显式呈现。mid-session 挂载/卸载/新建由
     // SystemReminders.projectsReminder 增量通报（不改 systemStable 缓存）。
     PromptSection.dynamic(
       630,
-      condition = ctx => (ctx.isRootAgent || ctx.isTempSession) && ctx.mountedProjectsText.nonEmpty,
+      condition = ctx => ctx.isMainBot && ctx.mountedProjectsText.nonEmpty,
       renderer = ctx =>
         val boundaryRule =
           if ctx.mountedProjectsText.contains("[只读]") then "\n\n" + MountedProjectList.ReadOnlyBoundaryRule
@@ -655,12 +686,12 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
     ),
     // --- 可用执行器段 ────────────────────────────────────────────────────
     // 主 agent 的选择输入：可用集 = GET /api/executors 检测面（快照语义）。
-    // 仅根代理注入（isRootAgent，同 Mounted Projects 判据；分发器/节点会话
+    // 仅根代理注入（isMainBot，同 Mounted Projects 判据；分发器/节点会话
     // 零面）。注入时机 = 会话装配快照（systemStable 生命周期重建时刷新；
     // 中期变化靠 Delegate 失败面的显式可用集自纠错——fail-closed，零静默回落）。
     PromptSection.dynamic(
       640,
-      condition = ctx => ctx.isRootAgent && ctx.executorsText.nonEmpty,
+      condition = ctx => ctx.isMainBot && ctx.executorsText.nonEmpty,
       renderer = ctx =>
         s"""# Available executors (Delegate)
 
@@ -674,22 +705,14 @@ External executors receive the task text only — no platform tools or plugins a
     // ——内容下迁进 TeamTask 三件 description（双轨期语义，阶段 3 随 team
     // 退役一并拆除）。team 成员人手三件，协议文本随工具定义必达。
     // 注：630 槽位现被上方的 Mounted Projects 段复用（原协议段已不存在）。
+    // flow/team catalog 段（order 808/816）同批删除——生产者早已不在
+    // （SkillService 不再产出 flow/team 目录），恒空段不得留。
 
     // --- Catalog sections ---
     PromptSection.dynamic(
       800,
       condition = _.skillCatalog.nonEmpty,
       renderer = _.skillCatalog
-    ),
-    PromptSection.dynamic(
-      808,
-      condition = _.flowCatalog.nonEmpty,
-      renderer = _.flowCatalog
-    ),
-    PromptSection.dynamic(
-      816,
-      condition = _.teamCatalog.nonEmpty,
-      renderer = _.teamCatalog
     ),
     PromptSection.dynamic(
       810,
@@ -712,13 +735,11 @@ External executors receive the task text only — no platform tools or plugins a
       condition = _.rulesMd.isDefined,
       renderer = ctx => s"## Project Rules\n\n${ctx.rulesMd.get}"
     )
-    // --- 阶段 2d（§D.1-14/§D.2）：原 order 999 Worker Identity Block 注入已
-    // 删除——worker 身份由 general 模版 §C.4 第 4 节（无团队上下文）取代；
-    // 新模型 node 会话自带该节；SubTask 工具与其 worker 路径已退役。
   )
 
   // ============================================================
-  // File-based static sections (~/.nebflow/prompts/sections/*.md)
+  // File-based static sections (<dataRoot>/prompts/sections/*.md;
+  // dataRoot is ~/.stand by default — the old ~/.nebflow name is legacy)
   // ============================================================
 
   private var cachedSections: (Long, List[PromptSection]) = (0L, Nil)
@@ -1079,7 +1100,6 @@ External executors receive the task text only — no platform tools or plugins a
   private def languageBlock(lang: String): String =
     s"# Language\n" +
       s"- Respond in $lang.\n" +
-      s"- When creating tasks (TeamTaskCreate), the `subject` and `activeForm` fields MUST be in $lang.\n" +
       s"- When writing to persona files (Soul.md / User.md) or project memory, all content MUST be in $lang.\n" +
       s"- All user-visible text must be in $lang."
 

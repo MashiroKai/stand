@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // mobileEdgeSwipeBack.js — 手机端统一左边缘右滑返回控制器（唯一真源）。
 //
 // 职责：
@@ -10,7 +11,6 @@
 
 import { topBackHandler, runTopBack } from './gesture/backSwipe.js';
 
-import { setHtmlTree } from './dom.js';
 const EDGE_HOTSPOT_PX = 40;
 const LOCK_DX_PX = 8;
 const LOCK_VERTICAL_PX = 12;
@@ -31,18 +31,16 @@ const FORM_OR_BACK_SEL = [
   '.mobile-back-btn',
   '.mfs-back',
   '.fm-pick-back',
-  '.flowmap-back-btn',
   '#bot-mobile-return-btn',
 ].join(',');
 
 const STANDALONE_BACK_SEL = [
-  '#canvas-fav-page.is-open .mobile-back-btn',
+  '.cfp-page.is-open .mobile-back-btn',
   '.mobile-subpage .mobile-back-btn',
   '#fm-group-create-overlay .mobile-back-btn',
   '#fm-group-create-overlay .fm-pick-back',
   '.ds-overlay.on .mobile-back-btn',
   '.mfs-overlay .mfs-back',
-  '.flowmap-back-btn',
 ].join(',');
 
 let installed = false;
@@ -123,7 +121,7 @@ function findHighestStandaloneBack() {
   }
   if (!best) return null;
   const container = best.closest(
-    '[id="canvas-fav-page"], .mobile-subpage, #fm-group-create-overlay, .ds-overlay, .mfs-overlay, section',
+    '.cfp-page, .mobile-subpage, #fm-group-create-overlay, .ds-overlay, .mfs-overlay, section',
   ) || best.parentElement;
   return {
     el: container instanceof HTMLElement ? container : null,

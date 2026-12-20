@@ -1,17 +1,25 @@
-// CU M2 只读窗口观察查看器（严格只读：零输入控件、零接管按钮、零重复关闭按钮）。
-import { viewerControlIcon } from './shared.js';
-import { EVENTS } from '../events.js';
 import { setHtmlTree } from '../dom.js';
+import { EVENTS } from '../events.js';
+// CU M2 只读窗口观察查看器（严格只读：零输入控件、零接管按钮、零重复关闭按钮）。
+// cu-align-1（2026-12-14）：缩放/平移改走共享 pointerZoom 引擎——双指捏合（中点锚）
+// + 放大后单指平移 + 双击 fit⇄2x + ctrl/cmd 滚轮锚点缩放；胶囊钮同状态机。
+// （此前：按钮步进缩放 origin top-left、放大后不可平移、移动端无手势。）
+import { viewerControlIcon } from './shared.js';
 import { createIconsIn } from '../utils.js';
+import { bindPointerZoom } from './pointerZoom.js';
+import { t } from '../i18n.js';
 
 const disposers = new WeakMap();
 
-export function cuWatchTabKey(taskSessionId, deviceId, targetKey, generation) {
+/**
+ * CU 查看签键（#5102 · 设计稿拍板点 5）：每目标固定签槽（去掉 `@generation`）。
+ * 代次变化不新开第二签——仅在用户显式点击后把旧末帧签替换为新代次实时画面。
+ */
+export function cuWatchTabKey(taskSessionId, deviceId, targetKey) {
   const s = String(taskSessionId || 'local').trim();
   const d = String(deviceId || 'local').trim();
   const k = String(targetKey || '').trim();
-  const g = String(generation || '0').trim();
-  return `cu-watch:${s}:${d}:${k}@${g}`;
+  return `cu-watch:${s}:${d}:${k}`;
 }
 
 export async function openCuWorkspaceTab(
@@ -20,13 +28,21 @@ export async function openCuWorkspaceTab(
   { tabs, openTab, setActiveTab, renderCanvasHeader, importFileViewers, renderFilePlaceholder, getActiveTabId }
 ) {
   if (!item?.ticket) return;
-  if (tabs.has(id)) {
+  let entry = tabs.get(id);
+  if (entry) {
     if (!item.background) setActiveTab(id);
-    return;
+    // 已挂载同一票据的实时查看页 = 幂等聚焦（不叠第二签、不重启流）。
+    if (entry._watchState === 'live' && entry._watchTicket === item.ticket) return;
+  } else {
+    const tabTitle = item.title || 'CU 窗口只读观察';
+    entry = openTab(id, tabTitle, { type: 'cu-watch', pinned: true, background: !!item.background });
+    if (!entry) return;
   }
-  const tabTitle = item.title || 'CU 窗口只读观察';
-  const entry = openTab(id, tabTitle, { type: 'cu-watch', pinned: true, background: !!item.background });
-  if (!entry) return;
+  entry._watchPending = false;
+  entry._watchState = 'live';
+  entry._watchTicket = item.ticket;
+  entry._watchGeneration = item.generation;
+  if (entry.paneEl) entry.paneEl.dataset.liveWatchState = 'live';
   entry.buStatus = '';
   if (entry.tabEl) delete entry.tabEl.dataset.buStatus;
   if (getActiveTabId() === id) renderCanvasHeader();
@@ -87,7 +103,7 @@ function mountCuWatch(pane, ctx) {
 
   const closedBadge = document.createElement('div');
   closedBadge.className = 'cu-closed-badge';
-  closedBadge.textContent = '已失活 · 末帧存档（非直播）';
+  closedBadge.textContent = t('liveSessions.lastFrameArchive') || '已失活 · 末帧存档（非直播）';
 
   const closedText = document.createElement('div');
   closedText.className = 'bu-window-closed-text';
@@ -98,7 +114,7 @@ function mountCuWatch(pane, ctx) {
   reselectBtn.className = 'ui-btn ui-btn-secondary cu-reselect-btn';
   reselectBtn.textContent = '重选窗口';
   reselectBtn.addEventListener('click', () => {
-    window.dispatchEvent(new CustomEvent(EVENTS.STAND_OPEN_LIVE_SESSIONS, { detail: { preferCuPicker: true } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.OPEN_LIVE_SESSIONS, { detail: { preferCuPicker: true } }));
   });
   closedOverlay.append(closedBadge, closedText, reselectBtn);
 
@@ -126,7 +142,7 @@ function mountCuWatch(pane, ctx) {
   switchWindowBtn.setAttribute('aria-label', '切换窗口');
   setHtmlTree(switchWindowBtn, '<i data-lucide="monitor"></i>');
   switchWindowBtn.addEventListener('click', () => {
-    window.dispatchEvent(new CustomEvent(EVENTS.STAND_OPEN_LIVE_SESSIONS, { detail: { preferCuPicker: true } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.OPEN_LIVE_SESSIONS, { detail: { preferCuPicker: true } }));
   });
 
   const refreshBtn = document.createElement('button');
@@ -174,35 +190,59 @@ function mountCuWatch(pane, ctx) {
 
   pills.append(zoomInBtn, zoomResetBtn, fullscreenBtn);
 
+  // cu-align-1（2026-12-14）：手势态机 = pointerZoom 共享引擎（捏合/平移/双击/滚轮）。
+  // fit 形态 = CSS max-width/max-height 100%（无 transform）；manual 形态 = origin 0 0
+  // 的 translate+scale。scale>1 才劫持单指（平移）；scale=1 放行页面纵向滚动。
   let zoomMode = 'fit';
-  let scale = 1;
-  const applyZoom = () => {
-    if (zoomMode === 'fit') {
-      scale = 1;
-      image.style.maxWidth = '';
-      image.style.maxHeight = '';
-      image.style.transform = '';
-      zoomResetBtn.classList.add('is-active');
-      zoomInBtn.classList.remove('is-active');
-    } else {
-      image.style.maxWidth = 'none';
-      image.style.maxHeight = 'none';
-      image.style.transform = `scale(${scale})`;
-      image.style.transformOrigin = 'top left';
-      zoomResetBtn.classList.remove('is-active');
-      zoomInBtn.classList.add('is-active');
-    }
+  image.style.transformOrigin = '0 0';
+
+  const applyManual = (s) => {
+    image.style.transform = `translate(${s.tx}px, ${s.ty}px) scale(${s.scale})`;
   };
-  zoomInBtn.addEventListener('click', () => {
+
+  const enterManual = (s) => {
     zoomMode = 'manual';
-    scale = Math.min(2.5, +(scale + 0.25).toFixed(2));
-    applyZoom();
-  });
-  zoomResetBtn.addEventListener('click', () => {
+    image.style.maxWidth = 'none';
+    image.style.maxHeight = 'none';
+    applyManual(s);
+    zoomResetBtn.classList.remove('is-active');
+    zoomInBtn.classList.add('is-active');
+  };
+
+  const setFit = () => {
     zoomMode = 'fit';
-    applyZoom();
+    image.style.transform = '';
+    image.style.maxWidth = '100%';
+    image.style.maxHeight = '100%';
+    zoomResetBtn.classList.add('is-active');
+    zoomInBtn.classList.remove('is-active');
+  };
+
+  const gz = bindPointerZoom(stage, {
+    min: 0.25,
+    max: 2.5,
+    panWhen: () => zoomMode === 'manual' && gz.getState().scale > 1,
+    fitMode: () => zoomMode === 'fit',
+    contentSize: () => ({ w: image.clientWidth, h: image.clientHeight }),
+    onState: (s) => {
+      if (zoomMode === 'manual') applyManual(s);
+      else if (s.scale > 1) enterManual(s); // fit 态捏合/滚轮进入 manual
+    },
+    onManualZoomRequested: (z) => {
+      const r = stage.getBoundingClientRect();
+      gz.setState({ scale: z, tx: r.width / 2, ty: r.height / 2 });
+    },
+    onFitRequested: () => {
+      setFit();
+      gz.setState({ scale: 1, tx: 0, ty: 0 });
+    },
   });
-  applyZoom();
+
+  zoomInBtn.addEventListener('click', () => gz.zoomBy(1.25));
+  zoomResetBtn.addEventListener('click', () => {
+    setFit();
+    gz.setState({ scale: 1, tx: 0, ty: 0 });
+  });
 
   root.append(banner, viewport, leftPills, pills, closedOverlay);
   pane.append(root);
@@ -216,7 +256,7 @@ function mountCuWatch(pane, ctx) {
     terminalClosed = true;
     banner.className = 'live-banner-strip live-banner-disconnected';
     bannerDot.className = 'live-banner-dot dot-off';
-    bannerText.textContent = '已失活 · 末帧存档（非直播）';
+    bannerText.textContent = t('liveSessions.lastFrameArchive') || '已失活 · 末帧存档（非直播）';
     bannerMeta.textContent = '非直播';
     image.classList.add('cu-last-frame-locked');
     closedText.textContent = `目标窗口已关闭或句柄已失效（${reasonCode}），不自动跟随新窗口`;
@@ -273,7 +313,7 @@ function mountCuWatch(pane, ctx) {
       if (ws !== socket || disposed || terminalClosed) return;
       banner.className = 'live-banner-strip live-banner-disconnected';
       bannerDot.className = 'live-banner-dot dot-off';
-      bannerText.textContent = '观察连接已断开 · 末帧保留（非直播）';
+      bannerText.textContent = t('liveSessions.lastFrameArchive') || '已失活 · 末帧存档（非直播）';
       bannerMeta.textContent = '已断开';
       image.classList.add('cu-last-frame-locked');
     };
@@ -293,6 +333,7 @@ function mountCuWatch(pane, ctx) {
 
   const cleanup = () => {
     disposed = true;
+    gz.destroy();
     if (socket) {
       try {
         socket.close(1000);

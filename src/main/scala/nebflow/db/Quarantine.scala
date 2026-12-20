@@ -18,7 +18,7 @@ import scala.jdk.CollectionConverters.*
  */
 object Quarantine:
 
-  private val log = LoggerFactory.getLogger("nebflow.db")
+  private val log = LoggerFactory.getLogger("stand.db")
 
   val Suffix: String = ".corrupt-"
 

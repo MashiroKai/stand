@@ -104,7 +104,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
     // 打开面板读行（canonical read：终态行只在 dropdown 打开时写入 DOM）
     const openPanel = async () => p.evaluate(async () => {
-      const ind = document.getElementById('bg-indicator');
+      const ind = document.getElementById('bgagent-indicator');
       const d = document.getElementById('bg-dropdown');
       for (let i = 0; i < 3 && d && d.classList.contains('hidden'); i++) { ind?.click(); await new Promise((r) => setTimeout(r, 150)); }
       return !d.classList.contains('hidden');

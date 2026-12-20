@@ -596,7 +596,7 @@
   gap: var(--ds-space-1);
   font-size: var(--ds-fs-meta);
   padding: var(--ds-space-half) var(--ds-space-2);
-  border-radius: var(--ds-radius-badge);
+  border-radius: var(--ds-radius-chip);
   border: 1px solid transparent;
   color: var(--ds-status-word);
   flex-shrink: 0;
@@ -900,7 +900,7 @@
   --fab-corner-right: 16px;
   background: var(--ds-surface-sunken, var(--color-bg));
   -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+  backdrop-filter: none; overflow-y: auto;
 }
 #settings-profile-overlay .settings-profile-modal::before {
   display: none;
@@ -921,7 +921,7 @@ body:not(.mobile-layer) #settings-profile-overlay .sp-modal-head {
   margin: 0;
   border-bottom: none;
   background: transparent;
-  pointer-events: none;
+  pointer-events: none; overflow-y: auto;
 }
 body:not(.mobile-layer) #settings-profile-overlay .sp-modal-head > * {
   pointer-events: auto;
@@ -946,6 +946,8 @@ body:not(.mobile-layer) #settings-profile-overlay .sp-modal-title {
   white-space: nowrap;
   overflow: hidden;
   pointer-events: none;
+;overflow-wrap: anywhere;
+  text-overflow: ellipsis;
 }
 #settings-profile-overlay .sp-modal-body {
   flex: 1 1 auto;
@@ -1053,7 +1055,7 @@ body:not(.mobile-layer) #settings-profile-overlay .sp-modal-body {
   line-height: 17px;
   color: var(--ds-text-muted, var(--color-text-muted));
 }
-.sp-note-warn { padding-bottom: 0; color: var(--ds-text-secondary, var(--color-text-secondary)); }
+.sp-note-warn { padding-bottom: 0; color: var(--ds-text-muted, var(--color-text-secondary)); }
 
 
 /* ── Config Cards (Providers) ──────────────────────────────────────────── */
@@ -1153,6 +1155,47 @@ body:not(.mobile-layer) #settings-profile-overlay .sp-modal-body {
      提成 class 只为让 LLM / Jev / 生图三面共用一份，不引入新数值。 */
 .cfg-card[data-active="1"] { border-color: rgb(var(--sapphire) / 0.55); }
 .cfg-card-action-row { display: flex; gap: 8px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
+
+/* provider 卡片 · 套餐额度徽标（provider-quota-chip 批 2026-12-13）：
+   卡 meta 尾部的惰性增值读数（quotaChip.js 注入，supported=false/失败零注入）。
+   零新造型语言：字号/间距用 --ds-* 档，三档语气复用 st-badge 同款
+   --ds-success/warn/danger-icon token + color-mix 配方；条形 = 迷你进度条，
+   用量 ≥85% 危、≥60% 警、其余绿。徽标永不顶宽（meta 行允许换行）。 */
+.cfg-quota-chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+.cfg-quota-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--ds-fs-meta);
+  color: var(--color-frame-text-muted);
+  cursor: default;
+}
+.cfg-quota-kind { flex-shrink: 0; }
+.cfg-quota-bar {
+  width: 34px;
+  height: 4px;
+  border-radius: var(--ds-radius-pill, 999px);
+  background: color-mix(in srgb, var(--color-frame-text-muted) 22%, transparent);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.cfg-quota-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ds-success-icon);
+}
+.cfg-quota-cell[data-tone="warn"] .cfg-quota-fill { background: var(--ds-warn-icon); border-radius: inherit; }
+.cfg-quota-cell[data-tone="danger"] .cfg-quota-fill { background: var(--ds-danger-icon); border-radius: inherit; }
+.cfg-quota-pct { flex-shrink: 0; font-variant-numeric: tabular-nums; }
 
 /* ── 服务商面板（provider-add-tabs 批 2026-11-06）──────────────────────────
    作者令：「在『添加服务商』顶部加几个标签，支持选择添加比如生图模型的服务商等，
@@ -2267,7 +2310,10 @@ body:not(.mobile-layer) #settings-profile-overlay .sp-modal-body {
   scrollbar-color: var(--color-frame-border) transparent;
 }
 #plugins-content > .plugins-section,
-#plugins-content .plugins-topbar {
+#plugins-content .plugins-topbar,
+#plugins-content .plugins-face-bar,
+#plugins-content .plugins-market-tools,
+#plugins-content .plugins-market-results {
   max-width: 720px;
   margin-left: auto;
   margin-right: auto;
@@ -2356,6 +2402,89 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
   color: var(--cv-hint-color);
   font-style: normal;
 }
+
+/* ── 三面切换 + 可用面 + 市场面（M2 T3 #5282）──────────────────────────────
+   面切换条 = uiKit 标准分段条（createUiSegmentedBar，本区块只提供容器布局，不改
+   组件外观）；市场/可用卡片复用 .plugins-card 家族，不另造卡片族；全部色/距走
+   既有 token（零裸色值；提示文字走 canvasHint 三字档令牌）。 */
+.plugins-face-bar { margin-bottom: var(--ds-space-stack-gap); }
+.plugins-face-tabs { width: 100%; }
+.plugins-market-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+  margin-bottom: var(--ds-space-3);
+}
+.plugins-market-search { flex: 1 1 220px; min-width: 0; }
+.plugins-market-face-filter { flex: 0 0 auto; max-width: 100%; overflow-x: auto; }
+.plugins-market-meta {
+  font-size: var(--cv-hint-fs-m);
+  font-weight: var(--cv-hint-fw-s);
+  line-height: var(--cv-hint-lh-m);
+  color: var(--cv-hint-color);
+  padding: 0 var(--ds-space-half) var(--ds-space-2);
+}
+.plugins-market-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ds-space-2);
+  padding-top: var(--ds-space-2);
+}
+.plugins-market-retry { flex: 0 0 auto; }
+/* 并排按钮收编（button-row BR4，2026-12-20）：分页条容器挂 .ds-btn-row 胶囊档
+   （几何/材质单源在 design-system.css + glass.css）。此处只留分页条自身的定位：
+   display:flex + fit-content + auto margin 让胶囊在结果列里保持水平居中、
+   纵向间距沿用原值；特异性压过 .ds-btn-row 的 inline-flex（design-system.css
+   装载在本文件之后）。 */
+[data-market-results] .plugins-market-pager {
+  display: flex;
+  width: fit-content;
+  margin: var(--ds-space-3) auto var(--ds-space-2);
+}
+.plugins-market-page-info {
+  font-size: var(--cv-hint-fs-h);
+  line-height: var(--cv-hint-lh-h);
+  color: var(--cv-hint-color);
+}
+.plugins-market-detail { display: flex; flex-direction: column; gap: var(--ds-space-1h); }
+.plugins-market-detail-hint {
+  font-size: var(--cv-hint-fs-h);
+  line-height: var(--cv-hint-lh-h);
+  color: var(--cv-hint-color);
+}
+.plugins-market-fields { display: flex; flex-direction: column; gap: var(--ds-space-1); }
+.plugins-market-field { display: flex; gap: var(--ds-space-2); align-items: baseline; }
+.plugins-market-field-label {
+  flex: 0 0 auto;
+  min-width: 4.5em;
+  font-size: var(--cv-hint-fs-m);
+  font-weight: var(--cv-hint-fw-strong);
+  line-height: var(--cv-hint-lh-m);
+  color: var(--cv-hint-color);
+}
+.plugins-market-field > span:last-child {
+  font-size: var(--cv-hint-fs-h);
+  line-height: var(--cv-hint-lh-h);
+  color: var(--color-frame-text);
+  overflow-wrap: anywhere;
+}
+.plugins-market-versions { display: flex; flex-direction: column; gap: var(--ds-space-1); }
+.plugins-market-version { display: flex; gap: var(--ds-space-2); align-items: baseline; }
+.plugins-market-version-num {
+  font-size: var(--cv-hint-fs-h);
+  font-weight: var(--cv-hint-fw-s);
+  line-height: var(--cv-hint-lh-h);
+  color: var(--color-frame-text);
+  font-variant-numeric: tabular-nums;
+}
+.plugins-market-version-meta {
+  font-size: var(--cv-hint-fs-m);
+  line-height: var(--cv-hint-lh-m);
+  color: var(--cv-hint-color);
+}
+.plugins-market-install { flex: 0 0 auto; margin-left: auto; }
 
 /* Plugin cards — glass-control material; .on adds a sapphire whisper edge */
 .plugins-card-list {
@@ -2604,7 +2733,8 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
 .plugins-state-pill.blocked .st-ic { width: 10px; height: 10px; margin-right: var(--ds-space-1); }
 .plugins-state-pill.bot,
 .plugins-type-pill,
-.plugins-builtin-pill {
+.plugins-builtin-pill,
+.plugins-kind-pill {
   display: inline-flex;
   align-items: center;
   font: 500 var(--ds-fs-meta) -apple-system, sans-serif;
@@ -2619,6 +2749,11 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
   background: rgb(var(--sapphire) / 0.08);
   border-color: rgb(var(--sapphire) / 0.22);
 }
+.plugins-kind-pill {
+  color: var(--color-frame-text-muted);
+  background: var(--glass-control-bg);
+  border-color: var(--glass-control-border);
+}
 .plugins-state-pill.bot,
 .plugins-type-pill.bot {
   color: rgb(var(--sapphire));
@@ -2626,7 +2761,7 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
   border-color: rgb(var(--sapphire) / 0.22);
 }
 .plugins-type-pill.project {
-  color: var(--ds-accent-text, rgb(var(--sapphire)));
+  color: rgb(var(--sapphire));
   background: color-mix(in srgb, var(--ds-accent, rgb(var(--sapphire))) 10%, transparent);
   border-color: color-mix(in srgb, var(--ds-accent, rgb(var(--sapphire))) 24%, transparent);
   /* 浮层不截断（铁律 9）：类型胶囊宽上限仍在，文字改折行而不省略号截断。 */
@@ -2807,6 +2942,100 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
   word-break: break-word;
   overflow-wrap: anywhere;
   max-width: 100%;
+}
+/* M1（SPEC §3.10）：Canvas 查看器区（viewers[] —— 名称 / 扩展名 / 标签 /
+   权限 / 每 viewer 一个共享开关）。只在 manifest.viewers 非空时渲染。 */
+.plugins-viewers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1h);
+  min-width: 0;
+  max-width: 100%;
+}
+.plugins-viewers-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ds-space-1) var(--ds-space-2);
+}
+.plugins-viewers-label {
+  font: 600 var(--ds-fs-meta) -apple-system, sans-serif;
+  color: var(--color-frame-text);
+}
+.plugins-viewers-hint {
+  font: 400 var(--ds-fs-meta) -apple-system, sans-serif;
+  color: var(--color-frame-text-muted);
+}
+.plugins-viewer-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  padding: var(--ds-space-1h) var(--ds-space-2);
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--glass-control-border);
+  background: var(--glass-control-bg);
+  min-width: 0;
+  max-width: 100%;
+}
+.plugins-viewer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-1h);
+  min-width: 0;
+  max-width: 100%;
+}
+.plugins-viewer-name {
+  font: 600 var(--ds-fs-meta) -apple-system, sans-serif;
+  color: var(--color-frame-text);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.plugins-viewer-exts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1);
+}
+.plugins-viewer-ext {
+  font: 500 var(--ds-fs-meta) ui-monospace, SFMono-Regular, monospace;
+  padding: var(--ds-space-hair) var(--ds-space-1h);
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--glass-control-border);
+  color: var(--color-frame-text-muted);
+}
+.plugins-viewer-tag {
+  font: 500 var(--ds-fs-meta) -apple-system, sans-serif;
+  padding: 0 var(--ds-space-1h);
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--glass-control-border);
+  color: var(--color-frame-text-muted);
+}
+.plugins-viewer-tag.warn {
+  color: var(--status-word);
+  border-color: color-mix(in srgb, var(--status-error-icon) 30%, transparent);
+}
+.plugins-viewer-tag[hidden] { display: none; }
+.plugins-viewer-head .plugins-card-dispatch {
+  margin-left: auto;
+}
+.plugins-viewer-perms {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-1);
+  min-width: 0;
+  max-width: 100%;
+}
+.plugins-viewer-perms-label {
+  font: 400 var(--ds-fs-meta) -apple-system, sans-serif;
+  color: var(--color-frame-text-dim);
+}
+.plugins-viewer-perm {
+  font: 500 var(--ds-fs-meta) -apple-system, sans-serif;
+  padding: 0 var(--ds-space-1h);
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--glass-control-border);
+  color: var(--color-frame-text-muted);
 }
 /* 卡片级提示条（2026-10-21 作者令④后唯一消费方 = blocked）：布局归 base、
    颜色归 .blocked（error 族）——amber 底色随「变更」提示退役整段删除。 */

@@ -151,11 +151,10 @@ check('activityBar: settings button wiring intact', activityBarSrc.includes('bin
 // （上游 a60af705d 申报 S10/S11 零复用）——原「再锚定在场」断言随面翻转为退役脸断言。
 check('main: flowAnim side-effect import removed (retired)', !/import\s+['"]\.\/flowAnim\.js['"]/.test(main));
 check('main: flowAgentPopup import kept (bg-agent popup domain)', main.includes("from './flowAgentPopup.js'"));
-const flowAnim = read('js/flowAnim.js') ?? '';
-// 文件留盘（脱离模块图，build-web ORPHAN_EXEMPTIONS 在案）候 #1229 随 REST/WS 退役批删除。
-check('flowAnim.js kept on disk (dormant, orphan-exempt, #1229 batch)', flowAnim.includes('solar-node'));
+// #5195：flowAnim.js / flowCss.js 随链视图与 Flow Map 退役删除。
+check('flowAnim.js deleted (#5195)', !existsSync(join(WEB, 'js/flowAnim.js')));
 const flowCss = read('js/flowCss.js') ?? '';
-check('flowCss.js kept (shared with projectTab list / delegate-chain views)', flowCss.includes('ensureFlowCss'));
+check('flowCss.js deleted (#5195)', !existsSync(join(WEB, 'js/flowCss.js')));
 const flowViewers = read('js/flowViewers.js') ?? '';
 check('flowViewers.js kept (agentFileViewer consumes)', flowViewers.includes('openViewerShell'));
 const ws = read('js/ws.js') ?? '';
@@ -200,38 +199,21 @@ for (const [name, re] of [
   }
   check(`retire G: ${name}`, hits.length === 0, hits.join(', '));
 }
-// 面 1（改指面在场钉）：项目卡标题入口与 delegate 行 S10 入口改指 delegate-chain。
-check('retire G: projectTab card title routes to delegate-chain',
-  /import\(['"]\.\/delegateChainView\.js['"]\)/.test(codeOnly(retireFiles['js/projectTab.js'])) &&
-  /openDelegateChainStructure/.test(codeOnly(retireFiles['js/projectTab.js'])));
-// 换源即切翻转（#56 残项 · 晨裁②「并行一窗不保留」）：原「节点行/链徽标入口 ≥3 处」
-// 断言随节点区块退役——taskList 仅存 delegate 行 S10 入口（openDelegateChainTask）；
-// S11 结构入口 = 项目卡标题点击 ＋ S10 视图内结构钮（不在 taskList）。
-check('retire G: taskList keeps only the delegate-row S10 entry; node-row/badge structure entries retired',
-  (codeOnly(retireFiles['js/taskList.js']).match(/import\(['"]\.\/delegateChainView\.js['"]\)/g) || []).length === 1 &&
-  /openDelegateChainTask/.test(codeOnly(retireFiles['js/taskList.js'])) &&
-  !/openDelegateChainStructure/.test(codeOnly(retireFiles['js/taskList.js'])));
-// 拆出件单源确认（零重复拆出、零复制双权威；上游 a60af705d 申报＋delegate-chain-stub T6 静态钉）。
-check('retire G: fmNodeCard single source intact (flowMapTab import edge present in file kept on disk)',
-  (read('js/flowMapTab.js') ?? '').includes("from './fmNodeCard.js'") &&
-  retireFiles['js/fmNodeCard.js'].includes("from './nodeData.js'"));
-
-// 面 2：flowMapArchive 消费面——live 消费面只剩 fmNodeCard 的 isTerminalStatus 纯函数
-// 单源（T6 钉）；归档面板 face 随 flowMapTab 断链休眠（文件留盘，无豁免必要＝在图）。
-check('retire G: fmNodeCard keeps flowMapArchive isTerminalStatus single source',
-  retireFiles['js/fmNodeCard.js'].includes("from './flowMapArchive.js'"));
-
-// 面 4：状态色 token 保留＋per-project 布局面摘除。
-check('retire G: flowCss solar status tokens kept',
-  flowCss.includes('@keyframes solar-spin') && flowCss.includes('.solar-node-status') &&
-  flowCss.includes('.solar-node.blocked .solar-ring'));
-check('retire G: flowCss per-project layout face removed',
-  (() => {
-    const cssCode = codeOnly(flowCss); // 注释历史提及豁免（B 段同法）
-    return !cssCode.includes('.solar-card {') && !cssCode.includes('.solar-scroll') &&
-      !cssCode.includes('.solar-canvas') && !cssCode.includes('.solar-edges') &&
-      !cssCode.includes('@keyframes flow-dash');
-  })());
+// 面 1（#5195 翻转）：delegate-chain 链视图整体退役，项目面板零引用。
+check('retire G: projectTab no longer routes to delegate-chain (#5195)',
+  !/delegateChainView/.test(codeOnly(retireFiles['js/projectTab.js'])) &&
+  !/openDelegateChainStructure/.test(codeOnly(retireFiles['js/projectTab.js'])) &&
+  !existsSync(join(WEB, 'js/delegateChainView.js')));
+// 换源即切翻转（#56 残项 · 晨裁②「并行一窗不保留」）→ #5195 再翻转：链视图整体
+// 退役后 taskList.js 一并删除，delegate 行 S10 入口（openDelegateChainTask）与
+// 节点行/徽标结构入口随文件退场——文件复活即回归。
+check('retire G: taskList.js deleted (#5195) — S10/node-row/badge entries gone with it',
+  !existsSync(join(WEB, 'js/taskList.js')));
+// #5195：fmNodeCard.js / flowMapTab.js / flowMapArchive.js 随链视图与 Flow Map 退役删除。
+check('retire G: fmNodeCard/flowMapTab/flowMapArchive deleted (#5195)',
+  !existsSync(join(WEB, 'js/fmNodeCard.js')) &&
+  !existsSync(join(WEB, 'js/flowMapTab.js')) &&
+  !existsSync(join(WEB, 'js/flowMapArchive.js')));
 
 // ── H. 换源即切承接位（#56 残项 · 晨裁②「并行一窗不保留」＋入口键退役）───────
 // 原裁出处：20261006_201326 呈审稿 §2.2 REST/WS 行内嵌候裁项（并行一窗 vs 换源即切）
@@ -242,37 +224,40 @@ const switchFiles = {
   'js/projectTab.js': read('js/projectTab.js') ?? '',
   'css/taskList.css': read('css/taskList.css') ?? '',
   'js/delegateChainProvider.js': read('js/delegateChainProvider.js') ?? '',
+  'js/main/bgAgents.js': read('js/main/bgAgents.js') ?? '',
 };
 const taskListCode = codeOnly(switchFiles['js/taskList.js']);
 const projectTabCode = codeOnly(switchFiles['js/projectTab.js']);
+const bgAgentsCode = codeOnly(switchFiles['js/main/bgAgents.js']);
 
 // 节点区块数据腿零残留（快照对账/WS 订阅/链控缓存——代码符号形态，注释豁免）。
 check('switchcut H: taskList node snapshot/WS-cache legs absent',
   !/refreshNodeSnapshot|applyNodeWsEvent|nodeCache|chainCache|chainPendingAction|collectNodes\b/.test(taskListCode));
-// 面板行脸 = 链块（delegate 数据源）：树时代与平铺时代构建器零残留，
-// 链块构建器（块/头行/成员行/收集/拓扑）在场。
-check('chain-blocks H: taskList tree/flat-era builders absent, chain-block builders present',
-  !/buildDelegateDetail|buildTreeChevron|delegateTreeOpenable|appendInlineBadges|buildChainBadge|collectPanelItems|expandedFlowTrees/.test(taskListCode) &&
-  /buildChainBlock|buildChainHeaderRow|buildChainMemberRow|collectChains|chainEdgesOf/.test(taskListCode));
+// 面板行脸随 taskList.js 退役（#5195）：树时代/平铺时代构建器与链块构建器全部
+// 退场；驻留面板模块（bgAgents/projectTab/main）不得复活任一符号。
+check('chain-blocks H: builders retired with taskList.js (#5195); none resurrected in retained panels',
+  !existsSync(join(WEB, 'js/taskList.js')) &&
+  !/buildDelegateDetail|buildTreeChevron|delegateTreeOpenable|appendInlineBadges|buildChainBadge|collectPanelItems|expandedFlowTrees|buildChainBlock|buildChainHeaderRow|buildChainMemberRow|collectChains|chainEdgesOf/.test(projectTabCode + codeOnly(retireFiles['js/main.js']) + bgAgentsCode));
 // 面板零 WS 知识：帧只当 provider 刷新触发器；面板重渲走镜像事件（换源即切接线）。
 check('switchcut H: taskList has no direct WS subscription (provider-mirror driven)',
   !/from\s+['"]\.\/ws\.js['"]/.test(taskListCode) && !/onMessage\(/.test(taskListCode));
-// nodeData 消费面收敛到 NODE_STATUS_CLS（fetchFlowMap/controlChain/fetchProjects 随
-// 节点区块退役；projectTab 摘要腿保留边不动＝#1229 面）。
-check('switchcut H: taskList nodeData import shrunk to NODE_STATUS_CLS',
-  /import \{ NODE_STATUS_CLS \} from '\.\/nodeData\.js';/.test(taskListCode) &&
-  !/fetchFlowMap|controlChain|fetchProjects/.test(taskListCode));
+// nodeData 消费面（#5195 后）：taskList.js 删除 ⇒ 其 nodeData 消费随文件清零；
+// projectTab 摘要腿保留边不动（fetchProjectsRaw 族仍在＝#1229 面）。
+check('switchcut H: taskList nodeData legs retired with file; projectTab summary leg retained',
+  !existsSync(join(WEB, 'js/taskList.js')) &&
+  /from\s+['"]\.\/nodeData\.js['"]/.test(projectTabCode));
 // 入口键 project.openFlowMap 退役照荐落：零 t() 消费（键值保留在册＝零文案 diff）。
 check('switchcut H: openFlowMap entry key retired (zero t() consumption)',
   !/project\.openFlowMap/.test(taskListCode) && !/project\.openFlowMap/.test(projectTabCode));
-// 统计口径：task.statsProgress 挂总单元数（根＋成员，与折叠态无关——经典
-// 节点计数语义）。
-check('chain-blocks H: stats = total unit count',
-  /task\.statsProgress', \{ progress: unitCount \}/.test(taskListCode));
-// 换源即切接线：provider 镜像刷新完成广播 ↔ 面板监听重渲（零载荷、零帧解读）。
-check('switchcut H: provider mirror event wired (dispatch + panel listener)',
-  switchFiles['js/delegateChainProvider.js'].includes("new CustomEvent('delegate-chain-mirror-updated')") &&
-  taskListCode.includes("'delegate-chain-mirror-updated'"));
+// 统计口径：task.statsProgress 面随 taskList.js 退役（#5195）——驻留模块零消费
+// （键值留册＝零文案 diff；复活消费即回归）。
+check('chain-blocks H: task.statsProgress face retired — no consumer in retained panels',
+  !/task\.statsProgress/.test(projectTabCode + codeOnly(retireFiles['js/main.js']) + bgAgentsCode));
+// 换源即切接线（#5195 后）：provider 镜像刷新完成广播（events.js 单点键名）
+// ↔ 面板监听重渲移驻 main/bgAgents.js（事件零载荷、零帧解读不变）。
+check('switchcut H: provider mirror event wired (dispatch + bgAgents panel listener)',
+  /new CustomEvent\(EVENTS\.DELEGATE_CHAIN_MIRROR_UPDATED\)/.test(codeOnly(switchFiles['js/delegateChainProvider.js'])) &&
+  bgAgentsCode.includes('EVENTS.DELEGATE_CHAIN_MIRROR_UPDATED'));
 // CSS 面：链块族在场（点图/成员行/迁移动效 + 项目分组族）；树时代面（chevron 树/
 // 展开详情/行内徽标/子行族/flow 子行）与平铺时代徽标胶囊摘除；节点行基样与
 // delegate 出口面保留。

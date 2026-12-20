@@ -2,6 +2,7 @@ package nebflow.core.tools
 
 import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
+import nebflow.shared.SecretKeys
 
 import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
@@ -109,7 +110,7 @@ object BgTaskOutputStore:
   private val entries: Ref[IO, Map[String, Entry]] = Ref.unsafe(Map.empty)
 
   /** 崩溃对账（生存边界批）的对账日志面（boot WARN 逐行）。 */
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.bg-crash-accounting")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.bg-crash-accounting")
 
   // ── 落盘面（输出查看补全批）：sink 线程直连的 writer 表 + 惰性开启的目录 ──
   @volatile private var persistDir: Option[os.Path] = None
@@ -245,11 +246,16 @@ object BgTaskOutputStore:
   /**
    * sink 同线程复合口：内存缓冲 append + 落盘行写（persistDir 未开启 = 纯内存）。
    * BashTool 的 outputSink 单点消费——读取线程每次回调 O(1)（ConcurrentHashMap get）。
+   *
+   * B·全链路脱敏（Bash 溢写治理批 · 作者拍板 2026-12-14）：行先过
+   * SecretKeys.redactText 再进缓冲 + 盘——bg-task-logs 盘面与面板缓冲同源脱敏，
+   * 明文密钥不落盘、不进回看面。逐行口径与 OutputTailWindow / ToolResultGuard 一致。
    */
   def lineSink(jobId: String, buffer: BgTaskOutputBuffer): String => Unit = line =>
-    buffer.append(line)
+    val safe = SecretKeys.redactText(line)
+    buffer.append(safe)
     val w = writers.get(jobId)
-    if w != null then w.writeLine(line)
+    if w != null then w.writeLine(safe)
 
   /**
    * 远程后台任务终态输出灌账（输出查看补全批）：open（幂等）→ 全量行 append
@@ -269,8 +275,11 @@ object BgTaskOutputStore:
     open(jobId, Some(origin)).flatMap { buf =>
       IO {
         if output.nonEmpty then
+          // B·全链路脱敏（作者拍板 2026-12-14）：整段先过 redactText（一次调用，
+          // Bearer 腿可跨行），再逐行进缓冲 + 盘——与 lineSink 同一脱敏口径。
+          val safe = SecretKeys.redactText(output)
           val w = writers.get(jobId)
-          output.split("\n", -1).foreach { line =>
+          safe.split("\n", -1).foreach { line =>
             buf.append(line)
             if w != null then w.writeLine(line)
           }

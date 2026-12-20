@@ -161,7 +161,7 @@ class OpenAiChatShimSpec extends CatsEffectSuite:
       case Right(wire) =>
         assertEquals(
           wire.agentModel,
-          Some(AgentModelConfig(preferred = Some("paid/paid-model"), fallbacks = Nil))
+          Some(AgentModelConfig(preferred = Some("paid/paid-model")))
         )
 
     // Two DIFFERENT model refs must produce two DIFFERENT carriers — this is the
@@ -184,6 +184,11 @@ class OpenAiChatShimSpec extends CatsEffectSuite:
   }
 
   test("request: content parts — text + inline image data URL become blocks") {
+    // 8b25e7be3 起 OpenAiChatShim 用 ImageInject.validateWireImage 校验 data URL 的
+    // base64 字节（PNG 签名 + 结构完整 + ImageIO 可解码）；旧夹具 "AAAA" 会被
+    // invalid_image_data 拒。换成仓内通行的最小合法 1x1 PNG（UnifiedMediaSpec 同款）。
+    val pngB64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
     val body = Json.obj(
       "model" -> "paid/paid-model".asJson,
       "messages" -> Json.arr(
@@ -193,7 +198,7 @@ class OpenAiChatShimSpec extends CatsEffectSuite:
             Json.obj("type" -> "text".asJson, "text" -> "what is this".asJson),
             Json.obj(
               "type" -> "image_url".asJson,
-              "image_url" -> Json.obj("url" -> "data:image/png;base64,AAAA".asJson)
+              "image_url" -> Json.obj("url" -> s"data:image/png;base64,$pngB64".asJson)
             )
           )
         )
@@ -207,7 +212,7 @@ class OpenAiChatShimSpec extends CatsEffectSuite:
         val blocks = wire.messages.head.content.getOrElse(fail("expected blocks"))
         assertEquals(
           blocks,
-          List(ContentBlock.Text("what is this"), ContentBlock.Image("AAAA", "image/png"))
+          List(ContentBlock.Text("what is this"), ContentBlock.Image(pngB64, "image/png"))
         )
   }
 
@@ -603,8 +608,8 @@ class OpenAiChatShimSpec extends CatsEffectSuite:
     yield assertEquals(
       seen.reverse.map(_.agentModel),
       List(
-        Some(AgentModelConfig(preferred = Some("paid/paid-model"), fallbacks = Nil)),
-        Some(AgentModelConfig(preferred = Some("other/other-model"), fallbacks = Nil))
+        Some(AgentModelConfig(preferred = Some("paid/paid-model"))),
+        Some(AgentModelConfig(preferred = Some("other/other-model")))
       ),
       "the two distinct wire models must reach the handle as two distinct carrier values"
     )
