@@ -249,3 +249,226 @@ test('cursor: 更早页失败置 hasMore=null（未知不误报）；dispose 停
   unsub();
   assert.equal(cursor.items.length, 1);
 });
+
+// ── 上滑循环修复批（2026-12-20）──────────────────────────────────────────
+// 症状（作者 2026-12-20 11:29）：「无限上滑图片好像会出现循环，也就是重复出现
+// 同一组图片」。根因：同一张图的「换键副本行」直接进分页流（社交未镜像附件先以
+// psha 占位 sha 落行，查看后镜像落盘、重扫改真实 sha 重键，旧行不删 ⇒ /api/media
+// 同图两行不同 itemId），单 itemId 去重拦不住；且 (ts, ord) 并列时两元 keyset
+// 游标把并列行整块跳过（上滑到不了最早一张）。
+
+test('cursor: 分页去重键三维化 —— 同 msgKey+ord 换键副本 / 同 sha256 跨键副本都跳过', async () => {
+  const cursor = createMediaCursor({
+    scope: 'friend', id: 'c1', domItems: [], index: 0,
+    fetchPage: async (q) => (q.before
+      ? page([
+        // 换键副本：与首页 it-a 同 msgKey+ord（psha 行），itemId 不同 ⇒ 外观位命中跳过
+        { itemId: 'it-a2', kind: 'image', name: 'n-a.png', ts: 1000, msgKey: 'social:c1:13', ord: 0, sha256: 'psha:zz' },
+        // 跨键副本：与 it-a 同 sha256（同字节不同来源行）⇒ 字节身份命中跳过
+        { itemId: 'it-b2', kind: 'image', name: 'n-a-copy.png', ts: 900, msgKey: 'social:c1:12', ord: 0, sha256: 'sha-a' },
+        // 真正的更早项：保留
+        { itemId: 'it-c', kind: 'image', name: 'n-c.png', ts: 500, msgKey: 'social:c1:11', ord: 0, sha256: 'sha-c' },
+      ], { hasMore: false })
+      : page([
+        { itemId: 'it-a', kind: 'image', name: 'n-a.png', ts: 1000, msgKey: 'social:c1:13', ord: 0, sha256: 'sha-a' },
+      ], { hasMore: true, nextCursor: 'c1' })),
+  });
+  await cursor.ready;
+  await cursor.ensureOlder();
+  assert.deepEqual(
+    cursor.items.map((x) => x.itemId),
+    ['it-c', 'it-a'],
+    '换键副本（同外观位）与同字节副本（同 sha256）都不得重复入列',
+  );
+});
+
+test('cursor: 同 msgKey 不同 ord（同消息多图）不去重；无 ord 旧载荷按 0 处理', async () => {
+  const cursor = createMediaCursor({
+    scope: 'friend', id: 'c1', domItems: [], index: 0,
+    fetchPage: async () => page([
+      { itemId: 'm1', kind: 'image', name: '1.png', ts: 3000, msgKey: 'social:c1:13', ord: 0, sha256: 's1' },
+      { itemId: 'm2', kind: 'image', name: '2.png', ts: 3000, msgKey: 'social:c1:13', ord: 1, sha256: 's2' },
+      { itemId: 'm3', kind: 'image', name: '3.png', ts: 3000, msgKey: 'social:c1:13', ord: 2, sha256: 's3' },
+    ], { hasMore: false }),
+  });
+  await cursor.ready;
+  assert.deepEqual(cursor.items.map((x) => x.itemId), ['m1', 'm2', 'm3'], '同消息多图各自保留');
+});
+
+test('cursor: 终止守卫① —— hasMore=true 但 nextCursor 缺席 ⇒ 收口不再空转', async () => {
+  let calls = 0;
+  const cursor = createMediaCursor({
+    scope: 'bot', id: 's1', domItems: [], index: 0,
+    fetchPage: async () => {
+      calls += 1;
+      return page([apiItem(1, { ts: 1000 })], { hasMore: true, nextCursor: '' });
+    },
+  });
+  await cursor.ready;
+  const firstPageCalls = calls;
+  const loaded = await cursor.ensureOlder();
+  assert.equal(loaded, false);
+  assert.equal(cursor.hasMore, false, '空游标无从翻页：按到头收口');
+  assert.equal(await cursor.ensureOlder(), false, '收口后不再发请求');
+  assert.equal(calls - firstPageCalls, 1, '收口前至多再请求一页，不循环');
+});
+
+test('cursor: 终止守卫② —— 游标不前进且无新项 ⇒ 收口（防同一页无限重取）', async () => {
+  const calls = [];
+  const cursor = createMediaCursor({
+    scope: 'bot', id: 's1', domItems: [], index: 0,
+    fetchPage: async (q) => {
+      calls.push(q.before || '');
+      // 服务端坚持返回同一页（游标原地踏步），内容与已加载完全重复
+      return page([apiItem(1, { ts: 1000 })], { hasMore: true, nextCursor: 'c1' });
+    },
+  });
+  await cursor.ready;
+  const loaded = await cursor.ensureOlder();
+  assert.equal(loaded, false);
+  assert.equal(cursor.hasMore, false, '游标不前进 + 无新项 ⇒ 到头收口');
+  assert.equal(await cursor.ensureOlder(), false, '收口后不再发请求');
+  assert.deepEqual(calls, ['', 'c1'], '同一游标至多请求一次');
+});
+
+test('cursor: ts=0 的 API 行（归档段缺时间戳）按最早端归位，不甩到尾项', async () => {
+  // 改前：mergeItems 把 ts<=0 的 API 行当「无 ts DOM 尾项」追加到列表末尾（最新端）
+  // —— 上滑到不了它们，回滑又在新端撞见同一组图（作者报的循环观感来源之一）。
+  const cursor = createMediaCursor({
+    scope: 'bot', id: 's1', domItems: [], index: 0,
+    fetchPage: async () => page([
+      { itemId: 'new', kind: 'image', name: 'new.png', ts: 9000, msgKey: 'mk-new', ord: 0 },
+      { itemId: 'arch-1', kind: 'image', name: 'a1.png', ts: 0, msgKey: 'ts:0:assistant:1', ord: 0 },
+      { itemId: 'arch-0', kind: 'image', name: 'a0.png', ts: 0, msgKey: 'ts:0:assistant:0', ord: 0 },
+    ], { hasMore: false }),
+  });
+  await cursor.ready;
+  assert.deepEqual(
+    cursor.items.map((x) => x.itemId),
+    ['arch-0', 'arch-1', 'new'],
+    'ts=0 API 行 = 最早端；同 (ts, ord) 并列按 itemId 升序',
+  );
+  // DOM 无 ts 项仍是「最新未索引尾项」：追加在尾，语义不回退。
+  const cursor2 = createMediaCursor({
+    scope: 'bot', id: 's1',
+    domItems: [{ kind: 'image', name: 'dom-fresh.png', src: 'data:image/png;base64,AAA' }],
+    index: 0,
+    fetchPage: async () => page([
+      { itemId: 'new', kind: 'image', name: 'new.png', ts: 9000, msgKey: 'mk-new', ord: 0 },
+    ], { hasMore: false }),
+  });
+  await cursor2.ready;
+  assert.deepEqual(cursor2.items.map((x) => x.name), ['new.png', 'dom-fresh.png']);
+});
+
+test('cursor: 连续上滑多页 —— 同图换键副本行下无重复可见序列，到最早一张停住', async () => {
+  // 模拟社交会话真实形态：最老区段 8 张已查看图各有 psha+真实 sha 两行（同
+  // msgKey/ord/ts），其余为单行图；两条不同消息并列同秒（(ts, ord) 并列，两元
+  // keyset 会整块跳过）。上滑链：打开即停在最老已知项，向上逐页加载更早页。
+  const rows = [];
+  let img = 0;
+  for (let m = 0; m < 122; m++) {
+    const ts = 1766000000000 + m * 1000;
+    const mk = `social:c1:${m}`;
+    const push = (itemId, sha) => rows.push({
+      itemId, ts, ord: 0, kind: 'image', name: `img-${itemId}.png`, msgKey: mk, sha256: sha,
+    });
+    if (m % 4 === 0 && m <= 28) {
+      // 最老区段已查看图：psha 占位行 + 镜像落盘后的真实行（缺陷形态 = 两行并存）
+      push(`mi_p_${m}`, `psha:${m}`);
+      push(`mi_r_${m}`, `real:${m}`);
+    } else {
+      push(`mi_${String(img++).padStart(3, '0')}`, `sha:${m}`);
+    }
+  }
+  // (ts, ord) 并列对：两条不同消息同一秒（落在最老区段，必被上滑走过）
+  rows.push({ itemId: 'mi_tie_a', ts: 1766000000000 + 10 * 1000, ord: 0, kind: 'image', name: 'tie-a.png', msgKey: 'social:c1:tie-a', sha256: 'sha-tie-a' });
+  rows.push({ itemId: 'mi_tie_b', ts: 1766000000000 + 10 * 1000, ord: 0, kind: 'image', name: 'tie-b.png', msgKey: 'social:c1:tie-b', sha256: 'sha-tie-b' });
+  // 三键 keyset 后端模拟（与 MediaIndexStore.listPage 新语义逐条对齐）
+  const sorted = rows.slice().sort((a, b) => (b.ts - a.ts) || (b.ord - a.ord) || (b.itemId < a.itemId ? -1 : 1));
+  const b64 = (o) => Buffer.from(JSON.stringify(o), 'utf8').toString('base64url');
+  const unc = (s) => { try { return JSON.parse(Buffer.from(s, 'base64url').toString('utf8')); } catch { return null; } };
+  const fetchPage = async ({ before, limit }) => {
+    const lim = Math.max(1, Math.min(500, limit | 0));
+    const c = before ? unc(before) : null;
+    let list = sorted;
+    if (c) {
+      if (c.id) list = list.filter((r) => r.ts < c.ts || (r.ts === c.ts && (r.ord < c.ord || (r.ord === c.ord && r.itemId < c.id))));
+      else list = list.filter((r) => r.ts < c.ts || (r.ts === c.ts && r.ord < c.ord));
+    }
+    const take = list.slice(0, lim + 1);
+    const items = take.slice(0, lim);
+    const hasMore = take.length > lim;
+    return {
+      items: items.map((r) => ({
+        itemId: r.itemId, kind: r.kind, name: r.name, ts: r.ts,
+        msgKey: r.msgKey, ord: r.ord, sha256: r.sha256, available: true,
+      })),
+      hasMore,
+      nextCursor: hasMore && items.length ? b64({ ts: items[items.length - 1].ts, ord: items[items.length - 1].ord, id: items[items.length - 1].itemId }) : '',
+      status: 'ready',
+    };
+  };
+  const cursor = createMediaCursor({ scope: 'friend', id: 'c1', domItems: [], index: 0, limit: 100, fetchPage });
+  await cursor.ready;
+  // galSlide 上滑链同款驱动：index 0 且 hasMore ⇒ ensureOlder ⇒ loaded&&index>0 再滑一步
+  const seenAppearance = new Set();
+  const seenSha = new Set();
+  const dupes = [];
+  const visitedKeys = [];
+  let slides = 0;
+  let boundary = false;
+  const viewOf = () => ({ items: cursor.items.slice(), index: cursor.index });
+  let view = viewOf();
+  const unsub = cursor.subscribe(() => { view = viewOf(); });
+  const keyOf = (it) => (it ? `${it.msgKey || ''}|#${it.ord || 0}|${it.sha256 || ''}` : '');
+  const record = (it) => {
+    const k = keyOf(it);
+    if (!k) return;
+    if (seenAppearance.has(k) || (it.sha256 && seenSha.has(it.sha256))) dupes.push(k);
+    seenAppearance.add(k);
+    if (it.sha256) seenSha.add(it.sha256);
+    visitedKeys.push(k);
+  };
+  record(view.items[view.index]); // 起始项（打开时所看的第一张）也在可见序列里
+  const startKey = keyOf(view.items[view.index]);
+  while (slides < 500) {
+    slides += 1;
+    const next = view.index - 1;
+    if (next >= 0) {
+      cursor.setIndex(next);
+      view = viewOf();
+      record(view.items[view.index]);
+      continue;
+    }
+    if (cursor.hasMore === false) { boundary = true; break; }
+    if (cursor.hasMore !== true) break;
+    const loaded = await cursor.ensureOlder();
+    view = viewOf();
+    if (loaded && view.index > 0) {
+      cursor.setIndex(view.index - 1);
+      view = viewOf();
+      record(view.items[view.index]);
+      continue;
+    }
+    if (cursor.hasMore === false) { boundary = true; break; }
+  }
+  unsub();
+  assert.equal(dupes.length, 0, `上滑可见序列不得重复（发现 ${dupes.length} 处）`);
+  assert.equal(boundary, true, '必须正常滑到边界停住（hasMore=false），不空转');
+  // 上滑窗口 = 起始项及其更早的全部项：每个外观位（含换键副本对的保留行）恰走过一次
+  const startPos = view.items.findIndex((it) => keyOf(it) === startKey);
+  assert.ok(startPos >= 0, '起始项应仍在列表中');
+  assert.equal(visitedKeys.length, startPos + 1, '窗口内每项恰走一步');
+  const appearanceOf = (k) => k.split('|').slice(0, 2).join('|');
+  assert.equal(
+    new Set(visitedKeys.map(appearanceOf)).size,
+    visitedKeys.length,
+    '可见序列中无重复外观位（换键副本对只出现保留行）',
+  );
+  // (ts, ord) 并列的两条消息都要可达（两元 keyset 会整块跳过其一）
+  assert.ok(visitedKeys.some((x) => x.startsWith('social:c1:tie-a|')), '并列消息 A 可达');
+  assert.ok(visitedKeys.some((x) => x.startsWith('social:c1:tie-b|')), '并列消息 B 可达');
+  assert.equal(cursor.items[0].ts, Math.min(...rows.map((r) => r.ts)), '列表最前 = 最早 ts');
+  assert.equal(view.items[view.index].ts, Math.min(...rows.map((r) => r.ts)), '上滑终点 = 最早一张');
+});

@@ -480,6 +480,22 @@ object MediaIndexStore:
       }
     upsertItem(conn, item)
 
+  /**
+   * 外观行唯一化（社交索引自愈，上滑循环修复批 2026-12-20）：同一
+   * (session_key, msg_key, ord) 只保留本次扫描产出的那一行。背景：好友/群聊/设备
+   * 未镜像附件先以 `psha:` 占位 sha 落行（state=ready、按需取回）；取回落盘后重扫
+   * 改以真实 sha 重键 —— 旧行不删则同一张图在 media_items 里有两行（不同 itemId、
+   * 同 msg_key/ord），/api/media 各出一行，查看器上滑即见「同一组图片重复出现」，
+   * 且看过的图越多累积越多。社交扫描里 (msg_key, ord) 唯一确定一个附件出现位，
+   * 删除其余行即自愈历史存量。返回删除行数。
+   */
+  def deleteSupersededAppearance(conn: Connection, item: ItemRow): Int =
+    execUpdate(
+      conn,
+      "DELETE FROM media_items WHERE session_key=? AND msg_key=? AND ord=? AND item_id<>?",
+      Seq(item.sessionKey, item.msgKey, item.ord, item.itemId)
+    )
+
   // ── 读取 ─────────────────────────────────────────────────────────────────
 
   def getItem(conn: Connection, itemId: String): Option[ItemRow] =
@@ -547,11 +563,14 @@ object MediaIndexStore:
         Seq(reason, sha256)
       )
 
-  def encodeCursor(ts: Long, ord: Int): String =
-    val raw = Json.obj("ts" -> Json.fromLong(ts), "ord" -> Json.fromInt(ord)).noSpaces
+  def encodeCursor(ts: Long, ord: Int, itemId: String = ""): String =
+    val raw = Json
+      .obj("ts" -> Json.fromLong(ts), "ord" -> Json.fromInt(ord), "id" -> Json.fromString(itemId))
+      .noSpaces
     Base64.getUrlEncoder.withoutPadding().encodeToString(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8))
 
-  def decodeCursor(s: String): Option[(Long, Int)] =
+  /** (ts, ord, item_id) 三元游标；旧两元游标（无 id 字段）解码为 id=""（listPage 回落旧语义）。 */
+  def decodeCursor(s: String): Option[(Long, Int, String)] =
     if s == null || s.isEmpty then None
     else
       scala.util
@@ -562,20 +581,29 @@ object MediaIndexStore:
           for
             ts <- j.hcursor.downField("ts").as[Long].toOption
             ord <- j.hcursor.downField("ord").as[Int].toOption
-          yield (ts, ord)
+          yield (ts, ord, j.hcursor.downField("id").as[String].getOrElse(""))
         }
 
-  /** 查看器分页：按 (ts, ord) 倒序（最新→最早），游标 keyset；只出 ready 项。 */
+  /** 查看器分页：按 (ts, ord, item_id) 倒序（最新→最早），游标 keyset；只出 ready 项。
+   *  游标带 item_id（上滑循环修复批 2026-12-20）：(ts, ord) 在同秒消息/同消息多副本
+   *  （如社交 psha→真实 sha 换键的先后两行）下不唯一，两元 keyset 的严格 `<` 会把
+   *  并列行整块跳过（上滑永远到不了最早一张）；第三键 item_id 全序唯一 ⇒ 每行恰好
+   *  可达一次。id 为空（旧游标）回落两元语义。 */
   def listPage(
     conn: Connection,
     sessionKey: String,
     scope: String,
-    before: Option[(Long, Int)],
+    before: Option[(Long, Int, String)],
     limit: Int
   ): PageResult =
     val lim = math.max(1, math.min(limit, 500))
     val (whereCursor, params) = before match
-      case Some((ts, ord)) =>
+      case Some((ts, ord, id)) if id.nonEmpty =>
+        (
+          " AND (ts < ? OR (ts = ? AND (ord < ? OR (ord = ? AND item_id < ?))))",
+          Seq(sessionKey, scope, ts, ts, ord, ts, ord, id)
+        )
+      case Some((ts, ord, _)) =>
         (" AND (ts < ? OR (ts = ? AND ord < ?))", Seq(sessionKey, scope, ts, ts, ord))
       case None =>
         ("", Seq(sessionKey, scope))
@@ -583,14 +611,14 @@ object MediaIndexStore:
       conn,
       s"""SELECT $ItemCols FROM media_items
          |WHERE session_key=? AND scope=? AND state='ready' $whereCursor
-         |ORDER BY ts DESC, ord DESC
+         |ORDER BY ts DESC, ord DESC, item_id DESC
          |LIMIT ?""".stripMargin,
       params :+ (lim + 1)
     )(readItem)
     val page = rows.take(lim)
     val hasMore = rows.size > lim
     val nextCursor =
-      if hasMore && page.nonEmpty then encodeCursor(page.last.ts, page.last.ord) else ""
+      if hasMore && page.nonEmpty then encodeCursor(page.last.ts, page.last.ord, page.last.itemId) else ""
     PageResult(page, hasMore, nextCursor)
 
   /** 归档窗口媒体：按会话 + msg_key 列表取出现行（ready）。 */

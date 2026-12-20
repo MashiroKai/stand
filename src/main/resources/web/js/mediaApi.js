@@ -74,6 +74,10 @@ function normalizeApiItem(raw) {
     origin: String(raw.origin || ''),
     available: raw.available !== false,
     msgKey: String(raw.msgKey || raw.msg_key || raw.mid || ''),
+    // 上滑循环修复批 2026-12-20：外观键（msgKey+ord）与字节身份键（sha256）随行——
+    // 分页层去重（mediaCursor.dedupeIds）据此跳过「同图不同 itemId」的换键副本行。
+    ord: Number(raw.ord) || 0,
+    sha256: String(raw.sha256 || ''),
     src: mediaItemUrl(itemId),
   };
 }
