@@ -1,3 +1,32 @@
+# Worktree Manifest — 合入列车 20261220e：waiting-merge 收尾批并入 feat/base（#4706 续派）
+
+（本节为本批记录；下节起为更早批次记录。）
+
+- Branch: `merge/train-20261220-e`（worktree `.stand/worktrees/merge-train-20261220e`，起点 `feat/base` @ `e0d9e05c`；CAS 合入 `feat/base`，未 push、未 tag、未改 VERSION、未碰 :6138 与 sidecar）
+- Task: 台账 #4706 续派——作者令「换吧」+「确保工作都合并」：扫 waiting-merge / 未合入的 stand 工作，编收尾列车把剩余成员并入。
+- 成员与结论（14 候选：11 支合入、3 支剔除；列车提交序）：
+  1. #4810 `2237dd01ea`、#5577 `e85304b95`——**已内容在册剔除**（merge-base 证实为 `e0d9e05c` 祖先，内容已在基线）。
+  2. #5559 `e65e6abfc` 合入 `0c49ddb96`：chat.css 整文件冲突（成员 fork 基座远旧，merge-tree 预探漏报）→ `-X ours` 后手工移植语义——展开态整宽 7 选择器收进 `body.mobile-layer`（作者 12-19 23:08 改裁）；popArtifacts 注释与 image-stack-expand 宽度判据自动带入。验证：C1/C3 宽度判据绿；C4 waitForFunction 超时=基线同红（先在）。
+  3. #5429 `e083af6fc`——**随 #5433 在册**（canvas 两分支堆叠：e083af6fc 是 #5433 tip `18970f838` 的祖先；曾单独合并后被重编组 reset，重排后由 #5433 一并带入）。定向验证：canvas-mobile-button-haptics 2/2 + bound-doc-ask-diff-edit 8/8 绿。
+  4. #5375 `3e9e64f948` 合入 `75d541dc2`：ExternalSessionRunner 外置 delegate ACK 文案并集（theirs 插件契约+pluginNote、ours no-project-context+git-closure 句）。
+  5. #5433 `18970f838` 合入 `8d147957e`：navController.js JSDoc g 类型行取 ours（该函数 g 用 captured；lock 处 g 类型行已自动并入）。
+  6. #5516 `bf6da822aa` 合入 `8f78d2e11`：零冲突（14 文件）。
+  7. #5428 `c9012a0bff` 合入 `99c8bc526`（修正版 RecordingRoutesSpec 随 `cf924c179` 载入）：六冲突——RecordingRoutesSpec 结构级并集（theirs 全文为壳 + base 独有「删除运行中 409」「PATCH 改名」两测试 graft）；css 双块并集；locales 键不相交双块；recordingMobile import 并集；TranscriptTab 取 summaryBarHtml 弃已取代的 retryRow。验证：RecordingRoutesSpec 10/10、recording-panel-core 14/14、recording-panel-ui 124 PASS。
+  8. #5518 `5f0de8c88` 合入（amend 载体 `cf924c179`，修正版 #5428 spec 同载）：GatewayMain 双巨冲突（644/1440 行）按 #5491 先例取 ours 整段+手工移植 18 行真实增量——F 裁定 sink（`KillGate.setDecisionLegFailureSink`）注入 hubSetup IO 链、C/R5 staleSession 探针+isPendingLive 桩进 pendingAskBootSweep。
+  9. #5500 `516761ac2d`——**语义级冲突剔除**：botMode.js `openBotProfileModal` 两侧独立演化两套实现（base 带 @type+后继适配无 memory UI；成员为 memory UI 宿主重写 botMemoryClient/botMemoryCard/botMemory spec），自动并产生双 `let hostEl` 声明宿主（probe 证实 SyntaxError）。不可稳判，留作者裁定后单独移植（分支 `feat/per-bot-memory-20261219` 未动）。
+  10. #5527 `9b50c5c4fc` 合入 `a90071b06`：GatewayMain event-task bootstrap——构造段已在册（merge-base 即含同名装配），补 graft theirs 49 行事件接线（`TaskLedgerStore.setChangeListener` + `DevicePresenceProbe.setProvider` + `addPeerChangeCallback`，+2 缩进对位 ours 嵌套）；probes/probe-selftest/CliRouter/EventTask 簇零冲突自动并入。验证：Test/compile 绿；EventTriggerEventDriveSpec+PromptSectionsEventTaskGuideSpec 13/13。
+  11. #5616 `eb099c173` 合入 `3840b951c`：零冲突（4 文件）。LoginHintInjectSpec 10/10 绿。
+  12. #5502 `fce234d82a` 合入 `42688444f`：六冲突——README ours 重写+theirs 索引行；profile-card-standard `group-profile`(ours：属主 friendGroups.openGroupSettings)+`device-profile`(theirs) 双行；friends.css ours 全文 + entity-avatar 槽/fm-avatar-36/fm-avgrid-36 三块 graft（CRLF 宿主归一）；botIdentityPill 取 ours（theirs export 目标 renderBotAvatarNode 已在 ours 删除）；messages.js ours + entityAvatar 导入（petAvatar 死导入弃）+ 设备腿自动并集；profileFace 八块 device-only 并集（group 分支弃——已迁 friendGroups）。entityAvatar.js bot 腿改走 `resolveBotAvatar`（ours 唯一解析器）。验证：session-window-parity playwright **4/4**（spec 两处适配：group 卡寻址改登记属性 `[data-profile-card]`——group-profile 登记位属主=friendGroups.openGroupSettings 单面板批；fm-gs 面板清场补 `.fm-gs-close` 产品腿）；Test/compile 绿；check-profile-card-standard/bot-avatar-source/bot-identity-pill/panel-uniform/selector-standard 全绿。
+  13. #5482 `acc14e04d` 合入 `b2a97de91`：三冲突——AgentSessionExecution 审批放行腿并集（theirs M1b `withAuthoritativeFallbackGuard` 包 executeTool + ours recordShadow/grantMerge 链保留）；PromptSections Schedule 段 ours 富化条件形态（#5527 事件源/探针族）+ theirs D-029/D-030 双条；forwardPicker ours 全文 + `rootDisplayName` 导入/`kindMainBot` 兼容读/`mainBotName` payload 三 graft。验证：Test/compile 绿；六 spec 56 过 0 败 2 skip；forward-picker.spec 82/82 + node:test 0 败；check-badge-words/dead-copy-keys/prompt-single-source/prompt-catalog-imports 全绿。
+- 适配提交一 `1dacca25a`（js-types 类型面，零运行时改动）：handoffCards 恢复 `createBotIdentityPill` 导入（#5502 合并 import 侧取 theirs/用点侧留 ours 的 TS2552）+ llmFailureCard msg/deps typedef 补判定腿与重试确认腿字段（#5518 带入消费点未扩 typedef）。check-js-types 修复前 57 且 3 文件越基线 → 修复后 43 vs 基线 343 PASS；llm-failure-card-dismiss PASS、handoff-card-collapse 1/1。
+- 适配提交二 `edbdc0f28`（全量门唯一真实红修复）：① #5527 扩写的 ScheduleTool description 4948 字符 > wire cap 4500（OpenAiAdapterSpec wire gate 实红）——编辑性压缩回 4467（三形态与事件源键名全保留，探针全清单仍由 `stand probe list`/PromptSections 承载），OpenAiAdapterSpec 41/41 绿；② session-window-parity 静态钉 entityAvatar「Bot 头像单出口」由 renderBotAvatarNode 换名 resolveBotAvatar（基座唯一解析器，语义不变），钉 8/8 绿。
+- 全量门（终轮，落树=测树）：sbt test 串行 sbt test 串行 58m59s——**Passed: Total 13789, Failed 0, Errors 0, Passed 13635, Skipped 154, Ignored 16，全绿**（log: evidence/fullgate-sbt-test.log；昨基线 13702 → +87 测随成员并入）。
+  - 首轮（`ded07f03e`，适配提交一后）：Total 13789 / Failed 4 / Passed 13631 / Skipped 154 / Ignored 16——4 红点名重跑：AskUserCrossRestartSpec、AutoCompactLivelockSpec、StreamDropRetrySpec 单独重跑全过（宿主环境类抖动，evidence/fullgate-rerun-4specs.log）；OpenAiAdapterSpec wire gate 为真红 → 适配提交二修复。
+  - 静态门 14/14：13 闸直扫（check-js-types 43 vs 343、copy-budget、component-contract、dead-copy-keys、resource-field-surfaces、sidebar-top、select-unify、settings-ios-rows、noclip-floating 391 全在册、bot-avatar-source、profile-card-standard、bot-identity-pill = GREEN；check-design-spec-sync 唯一漂移 `--ds-bubble-pad` 经 `e0d9e05c` 版本对照归证**先在既有漂移**（基线同源同漂，非本趟引入））+ script-tests 套件 679 例：8 红 → 1 红为本趟面（entityAvatar 钉，已随适配提交二修复）+ 7 红**基线同败先在红**（button-row×2 BR4/.rm-sheet-actions、stale-guards prompt 计数 16→17（S11 闸已先在）、floating-discovery allowlist、message-item-css-audit G6 friends.css duration-badge、sidebar-top-negative 删除基线条目、check-dupe-fetch mdImagePass reMint）——经临时基线工作树 `base-adjudicate-20261220e` @ `e0d9e05c` 逐闸对照同败归证（evidence/script-tests.log）。
+- evidence: `.stand/tmp/merge-train-20261220e/evidence/`。
+
+---
+
 # Worktree Manifest — 合入列车 20261220d：两支传输/附件成员并入 feat/base（#4706 续派）
 
 - Branch: `merge/train-20261220-d`（worktree `.stand/worktrees/merge-train-20261220d`，起点 `feat/base` @ `3c3ad4e36`；CAS 合入 `feat/base`，未 push、未 tag、未改 VERSION、未碰 :6138 与 sidecar）
