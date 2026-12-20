@@ -23,6 +23,12 @@ const RE_MSG_TOKEN_OPEN = /\{\{msg[：:]([^\n]*)$/gi;
 const RE_DELEGATE_TOKEN = /\{\{delegate[：:]([^{}\n]*)\}\}/gi;
 const RE_DELEGATE_TOKEN_OPEN = /\{\{delegate[：:]([^\n]*)$/gi;
 
+// Bot onboarding card markers (backend injects them as Ai message text:
+// `___BOT_ONBOARDING_MODEL___{"botId":…}`); the chat bubble renders a card, so the
+// session-list preview must show the card title instead of the raw marker + JSON.
+const RE_ONBOARDING_PROFILE_MARKER = /_{2,}BOT_ONBOARDING_PROFILE_{2,}\S*/gi;
+const RE_ONBOARDING_MODEL_MARKER = /_{2,}BOT_ONBOARDING_MODEL_{2,}\S*/gi;
+
 const RE_TAKEOVER_TOKEN = /\{\{takeover[：:][^{}\n]*\}\}/gi;
 const RE_TAKEOVER_TOKEN_OPEN = /\{\{takeover[：:][^\n]*$/gi;
 
@@ -105,6 +111,8 @@ export function toPreviewPlainText(text) {
   out = out.replace(RE_DETAILS_CLOSED, ' ').replace(RE_DETAILS_UNCLOSED, ' ');
 
   // 3. Stand card & command tokens
+  out = out.replace(RE_ONBOARDING_PROFILE_MARKER, ' [认识一下] ');
+  out = out.replace(RE_ONBOARDING_MODEL_MARKER, ' [模型配置] ');
   out = out.replace(RE_QUOTE_EXPANDED, (_m, shortName) => {
     const name = String(shortName || '').trim();
     return name ? ` [引用: ${name}] ` : ' [引用消息] ';

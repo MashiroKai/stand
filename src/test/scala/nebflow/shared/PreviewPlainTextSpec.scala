@@ -30,6 +30,25 @@ class PreviewPlainTextSpec extends FunSuite:
     assertEquals(PreviewPlainText.toPlainPreview("处理 {{takeover:corr-1}}"), "处理 [浏览器接管]")
   }
 
+  test("bot onboarding card markers render as readable card titles, never raw marker + JSON") {
+    assertEquals(
+      PreviewPlainText.toPlainPreview("""___BOT_ONBOARDING_MODEL___{"botId":"bot-default"}"""),
+      "[模型配置]"
+    )
+    assertEquals(
+      PreviewPlainText.toPlainPreview("""___BOT_ONBOARDING_PROFILE___{"botId":"bot-default","botName":"Stand"}"""),
+      "[认识一下]"
+    )
+    assertEquals(
+      PreviewPlainText.toPlainPreview("""前言 ___BOT_ONBOARDING_MODEL___{"botId":"b1"} 尾声"""),
+      "前言 [模型配置] 尾声"
+    )
+    val snippet = PreviewPlainText.toSnippet("""___BOT_ONBOARDING_MODEL___{"botId":"bot-default"}""", 80)
+    assertEquals(snippet, "[模型配置]")
+    assert(!snippet.contains("botId"))
+    assert(!snippet.contains("BOT_ONBOARDING"))
+  }
+
   test("details, inline HTML, legacy report block body, and Markdown are sanitized (display-time report compat)") {
     val raw =
       "过程<details><summary>思考</summary>细节</details><report><span style=\"color:red\">结论</span>：**完成** [链接](https://a.com) ![图](https://a.png) 🎉</report>"
