@@ -1553,8 +1553,11 @@ object FriendCodecs:
       }
     }
 
-  /** `senderBot` 编码助手（对称于 decodeSenderBot：name 缺席 ⇒ 省该键）。 */
-  private def encodeSenderBot(b: SenderBotIdentity): Json =
+  /** `senderBot` 编码助手（对称于 decodeSenderBot：name 缺席 ⇒ 省该键）。
+   *  消费方 = `MessageSummary` Encoder + 补拉回放帧（FriendService.dispatchPulled，
+   *  2026-12-20：回放帧补带 `senderBot`/`mentions` —— 与主腿 push「同源携带」，
+   *  修「回放腿丢身份键 ⇒ 代发行降级成通用徽章」的缺陷）。 */
+  def encodeSenderBot(b: SenderBotIdentity): Json =
     Json.fromFields(List("id" -> b.id.asJson) ++ b.name.map(n => "name" -> n.asJson))
 
   /** `mentions` 解码助手（键缺席 / null / 空数组 ⇒ None；坏 ref 丢弃不抛）。 */
@@ -1572,7 +1575,7 @@ object FriendCodecs:
         if refs.isEmpty then None else Some(refs)
 
   /** `mentions` 编码助手（对称：None / 空 ⇒ 省键）。 */
-  private def encodeMentions(refs: List[SocialMentionRef]): Json =
+  def encodeMentions(refs: List[SocialMentionRef]): Json =
     Json.fromValues(
       refs.map(r => Json.obj("ownerUserId" -> r.ownerUserId.asJson, "botId" -> r.botId.asJson))
     )
@@ -1702,6 +1705,47 @@ object FriendCodecs:
       bots <- c.get[List[MyGroupBotRow]]("bots")
       selfUserId <- c.get[String]("selfUserId")
     yield MyGroupBotsPage(bots, selfUserId)
+  }
+
+  // ─────────── 群成员名册（群 Bot 上下文人名缓存批，2026-12-20）───────────
+
+  /**
+   * `GET /api/groups/{gid}/members` 的单行**最小面**（上游 `FriendPublic` + role +
+   * joinedAt；本仓只吃显示名三源）。解析键宽容（与 [[MyGroupBotRow]] 同一条
+   * 「加性键缺席不炸整页」纪律）：`display_name` / `displayName` 双形态都认
+   * （wire 是 snake_case 字面，见 `FriendSummary` Encoder 同款键），`remark` /
+   * `username` 缺席 ⇒ `None`。`userId` 空 ⇒ 行无意义，由消费方过滤。
+   */
+  final case class GroupMemberName(
+    userId: String,
+    displayName: Option[String] = None,
+    remark: Option[String] = None,
+    username: Option[String] = None
+  )
+
+  /** `GET /api/groups/{gid}/members` 响应页：`{members:[…], selfUserId}`（信封
+   *  camelCase，成员条目档案键 snake_case——前端 `friendsApi` 同源契约）。 */
+  final case class GroupMembersPage(members: List[GroupMemberName], selfUserId: Option[String] = None)
+
+  given Decoder[GroupMemberName] = Decoder.instance { c =>
+    val displayName = strField(c, "display_name").orElse(strField(c, "displayName"))
+    Right(
+      GroupMemberName(
+        userId = strField(c, "userId").getOrElse(""),
+        displayName = displayName.map(_.trim).filter(_.nonEmpty),
+        remark = strField(c, "remark").map(_.trim).filter(_.nonEmpty),
+        username = strField(c, "username").map(_.trim).filter(_.nonEmpty)
+      )
+    )
+  }
+
+  given Decoder[GroupMembersPage] = Decoder.instance { c =>
+    for
+      members <- c.get[List[GroupMemberName]]("members")
+    yield GroupMembersPage(
+      members = members.filter(_.userId.trim.nonEmpty),
+      selfUserId = strField(c, "selfUserId")
+    )
   }
 
   // Encoders for gateway REST responses (client decodes server JSON; gateway

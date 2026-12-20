@@ -50,7 +50,7 @@ import { bindComposerDrop } from './input/pasteDrop.js';
 import { stackGroupFooter } from './chatItem.js';
 // bubble-side-color 批（2026-11-06）：气泡归属方判定/类名工厂单点。本文件行结构已交
 // messageRow（词表里自行取用），此处**零**气泡类拼装（禁第二处）。
-import { createIconsIn, markCopyFailed, escapeHtml, looksLikeMarkdown, appendTextWithRefs } from './utils.js';
+import { createIconsIn, markCopyFailed, escapeHtml, looksLikeMarkdown, appendTextWithRefs, reportFaceText } from './utils.js';
 import './mdRender.js';
 import { bindMdExtGate } from './mdLinkGate.js';
 import state from './state.js';
@@ -3019,6 +3019,23 @@ function markConvRead(conv) {
   renderList();
 }
 
+/** 群 Bot 未读去重（作者令 2026-12-20 项1）：清掉**绑定到本群**的 Bot 会话已有的未读
+ *  （本地计数 + `state.unreadSessions` + 服务端 `hasUnread` 位，`clearBotUnread` 单点
+ *  全包）。绑定判据 = `SessionMeta.bridges["neblink-group"].conversationId` 命中本群
+ *  （对账器写的唯一绑定面，进 `state.sessions` 的 meta 随行）。非群会话零动作；键
+ *  缺席（旧 meta / 未对账）⇒ 无可清，静默。 */
+function clearGroupBoundBotUnread(conv) {
+  if (!conv || conv.kind !== 'group' || !conv.conversationId) return;
+  const convId = String(conv.conversationId);
+  const sessions = Array.isArray(state.sessions) ? state.sessions : [];
+  for (const s of sessions) {
+    if (!s || !s.id) continue;
+    const bind = s.bridges && s.bridges['neblink-group'];
+    const boundConv = bind && typeof bind === 'object' ? bind.conversationId : null;
+    if (boundConv && String(boundConv) === convId) clearBotUnread(s.id, { respectManual: true });
+  }
+}
+
 /** ⑨ 把当前已加载窗口写进本地层（水位 = 已见到过的最大数值 id）。
  *  sessperf Phase B：写路径收口到 `localStore`（IndexedDB）；本地层不可用（L1）
  *  ⇒ 回落 legacy L2（`fmMessageCache.saveConversation`）—— 两者**不双写**
@@ -3147,6 +3164,11 @@ export async function openConversation(conversationId, rowEl) {
   // 上，而手动标未读的会话必然有末条消息 ⇒ 该 `if` 恒假 ⇒ `conv-manual-unread.json`
   // 永不清除，刷新后 `syncManualUnreadConversations()` 原样复活绿标（僵尸位）。
   clearServerManualUnread(conversationId, wasManualUnread);
+  // 群 Bot 未读去重（作者令 2026-12-20 项1）：进入群会话 ⇒ 该群绑定的 Bot 会话
+  // （SessionMeta.bridges["neblink-group"] 命中本群）已有的未读**一并清掉** —— 群里的
+  // @ 消息只在群会话计一次未读，原 Bot 会话不再多出/残留计数（清前历史存量）。手动
+  // 「标为未读」是用户显式意图，不撤（respectManual 同关窗/回前台腿）。
+  clearGroupBoundBotUnread(conv);
   // Already shown in the main area: nothing to rebuild, the live window keeps its draft and position.
   if (modalEls && modalEls.inMain && openConvId === conversationId) {
     // 早退同步服务端（作者 2026-12-12 批 ②-c）：本分支只清了本地手动未读，服务端
@@ -5825,12 +5847,18 @@ function fmBodyParts(m, conv, atts) {
   const raw = (m && m.body) || '';
   const quote = parseQuoteBody(raw);
   const body = quote ? quote.reply : raw;
+  // report 外壳剔除（作者令 2026-12-20 项4，IMG_2761 验收）：**仅群会话**渲染面剥掉
+  // `<report>…</report>` 外壳只显示正文（utils#reportFaceText 单点：配对 ⇒ 取内芯；
+  // 游离标签 ⇒ 剔标签不吞正文；无 report ⇒ 原文逐字）。存储面不动：`m.body` /
+  // dataset.body / 复制腿仍走原文；非群会话（好友/设备/bot 窗）与 bot 窗流式渲染的
+  // 既有 report 处理面（chat.js reportFaceText 消费点）不受影响。
+  const displayBody = (conv && conv.kind === 'group') ? reportFaceText(body, false) : body;
   // 占位正文（媒体独占消息的路径占位串）在附件在场时不上屏（既有口径逐字保留）。
   const hidePlaceholder = atts.length > 0 && body !== '' && body === attPlaceholderBody(atts);
   const quoteNodes = quote
     ? [quoteBlockEl(quote, quoteCoordOf(m, conv))].filter(Boolean)
     : [];
-  const textNode = hidePlaceholder ? null : fmTextNode(body, {
+  const textNode = hidePlaceholder ? null : fmTextNode(displayBody, {
     looksLikeMarkdown,
     bindExtLinks: bindMdExtGate,
   });
@@ -5904,10 +5932,20 @@ function oursBySenderId(m, conv) {
   // （返回 false = 左侧），不落「单侧在场 ⇒ out」的 direct 兜底（群行兜底
   // 会把他人消息画到右侧，比 P5 的 direct 残余更常见）。
   if (conv && conv.kind === 'group') {
+    // 群 Bot 代发行（作者令 2026-12-20，IMG_2761 验收「回复应该是对方视角的白色气泡」）：
+    // 行带 `senderBot` ⇒ **恒为对方视角**（左侧白），不再「按 owner 判方向」——
+    // 本机 Bot 代发回群时服务端落库的 sender_id = 本人（鉴权发送者），旧判据把回复
+    // 画成我方绿气泡；批3 的「senderId 权威第一腿」口径自此对本形态让位（owner 人
+    // 判据仅保留给**无 senderBot** 的普通行）。footer「Agent 代发｜时间｜已送达」
+    // 不变（fmFooterSpec 的 bot 档），未读口径不受影响（countsAsUnreadInbound 恒
+    // 排除 isAgentSent）。
+    if (senderBotOf(m)) return false;
     if (sid === 'me') return true;
     // 批3（senderBot 行 · 设计 §9「按 owner 判方向」）：`senderBot.owner.userId` 是
     // **第二证据腿**（服务端盖章的归属者；senderId 缺席的帧形态兜底）。两者都在场时
     // senderId 仍是权威第一腿（服务端群发落库的 sender_id = 鉴权发送者 = owner）。
+    // 🔴 2026-12-20 起，带 senderBot 的行已在上方整支短路（作者新令覆盖本判据）；
+    // 本腿只剩「senderBot.owner 在场但行键缺席」的旧数据兜底形态，保留不动。
     const ownerId = (m && m.senderBot && m.senderBot.owner && m.senderBot.owner.userId)
       ? String(m.senderBot.owner.userId) : '';
     const eff = sid || ownerId;
@@ -8865,6 +8903,9 @@ async function onFriendEvent(msg, retried = false) {
     //
     // P5：方向由**事件类型**正向确证（self 事件恒为本机所发）。补拉回放帧另按逐条
     // `senderId` 判（`backfill` 帧恒带该字段），证据缺席才回落事件级极性。
+    // 群 Bot 代发行（作者令 2026-12-20）：self 事件里带 `senderBot` 的行 = 本机 Bot
+    // 代发回群，**不标记 ours**（resolveOut 走 oursBySenderId 的群分支 senderBot 短路
+    // ⇒ 对方视角白气泡）；否则优先级①的显式标记会把回复锁死在我方绿气泡。
     if (msg.backfill === true) {
       markOurs(m, frameOursHint(m, conv) === true);
       if (openConvId === msg.conversationId) appendMessage(m, false);
@@ -8872,7 +8913,7 @@ async function onFriendEvent(msg, retried = false) {
       updateBadge();
       return;
     }
-    markOurs(m, true);
+    markOurs(m, !senderBotOf(m));
     if (openConvId === msg.conversationId) appendMessage(m, true); // 复用既有 append 腿
     // 未开会话：仅下方刷新（列表预览 + 角标），不 append、不计未读。
     resortAndRender();

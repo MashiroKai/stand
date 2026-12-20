@@ -1467,6 +1467,17 @@ final class FriendService(
           Some("backfill" -> true.asJson),
           m.attachments.filter(_.nonEmpty).map("attachments" -> _.asJson),
           m.origin.filter(_.nonEmpty).map("origin" -> _.asJson),
+          // 代发身份与 @ 提及（群 Bot 会话缺陷修复批 2026-12-20）：**回放腿与主腿 push
+          // 同源携带** —— 与下条 `senderDeviceId` 的既有纪律同一条（下方注释逐字：
+          // 「漏一行即静默丢字段，同一条消息经两条腿在 UI 上呈现两种形态」）。修前
+          // 回放帧缺这两键：`senderBot` 缺 ⇒ footer 的 Bot 身份牌降级成通用
+          // 「Agent 代发」徽章（作者报障「footer 优化没应用上」的成因之一，与
+          // message_new_self 回放帧竞速谁先到谁定形态）；`mentions` 缺 ⇒ 前端
+          // mention 面两腿不同形。编码复用 `FriendCodecs` 单点（None ⇒ 省键，
+          // 与本列表 `origin`/`attachments` 的 filter 纪律同源）；`8-key` 红线不受
+          // 影响 —— 本帧是**引擎→前端**的派发帧，不是服务端 wire 帧。
+          m.senderBot.map("senderBot" -> FriendCodecs.encodeSenderBot(_)),
+          m.mentions.filter(_.nonEmpty).map("mentions" -> FriendCodecs.encodeMentions(_)),
           // MVP-2 设备会话（契约 §8.3）：**回放帧必须与主腿 push 同源携带**该键 ——
           // 主腿由服务端**唯一** payload builder 条件携带（`sender_device_id` 非 NULL
           // 才带），而回放腿的键集就是本列表 ⇒ 漏一行即静默丢字段，同一条消息经两条腿

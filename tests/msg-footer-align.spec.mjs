@@ -1,9 +1,13 @@
 // msg-footer-align.spec.mjs — ⑧ 消息下方 footer（时间 / 徽章 / 复制·转发键）几何自验 harness。
 //
 // 批：ui-final-four 链 ⑧（作者确认「就是时间 / 模型名 / 复制·引用那一行」）。
-// 被测面 = 好友 / 群 / 设备三面共用的**同一条** footer 生产点：
-//   js/messages.js:3211 `const meta = el('div','fm-msg-meta')`（徽章 + 时间 + 分隔符 + 动作组）
-//   样式 = css/sapphire.css:794-886（共享 pill / time / divider）+ css/friends.css:1394-1459（动作组）
+// 被测面 = 好友 / 群 / 设备三面共用的**同一条** footer 生产点（统一批 2026-12-14 后现行）：
+//   js/chat/messageRow.js `friend` 变体：行壳 `.row.fm-msg`，footer = chatItem.messageFooter
+//   基座（.duration-badge）+ QA 钩子标记类（fm-msg-meta / fm-msg-time / fm-msg-divider）；
+//   动作键 = js/messages.js::fmRowActions（.fm-msg-act.msg-copy 键族）。
+// 样式轴：主对话 6/8 = chat.css `.duration-badge`（不动）；消息面 12/12(+1) =
+//   friends.css「消息面 footer 内距轴恢复」块（内距横轴消费 --ds-bubble-pad-x）；
+//   手机热区档 = css/mobileLayer.css（2026-11-05 作者令「间距拉的很开」后的架构）。
 //
 // 判据（任务书 §判据 1-6，逐条机械断言）：
 //   C1 同一 footer 内所有子项中心 y 与 footer 盒中心 y 的最大偏差 ≤ 0.5px
@@ -143,7 +147,12 @@ const BASE = `http://127.0.0.1:${PORT}`;
 /** 引擎面噪声（**非** UI 缺陷）：WebKit 把被取消的在飞 fetch 直接抛成
  *  `Canceled: Canceled`（无 stack、无代码位点；只在模式切换/重渲染中断请求时出现，
  *  桌面档偶发、手机档零次）。唯一被豁免的形态，其余 pageerror 一律照常判红。 */
-const PAGEERROR_IGNORE = [/^Canceled: Canceled$/];
+const PAGEERROR_IGNORE = [
+  /^Canceled: Canceled$/,
+  // ResizeObserver 循环告警：WebKit 下布局反馈环的良性噪声（anchored-menu-and-subpanel /
+  // askuser-attach-unify / attachment-thumb-click-open 同口径过滤），非行为缺陷。
+  /^ResizeObserver loop completed with undelivered notifications/,
+];
 
 const R = { label: LABEL, engine: ENGINE, webRoot: WEB, readings: {}, assertions: [] };
 let failures = 0;
@@ -219,7 +228,13 @@ function readFooterGeometry() {
     const fg = over({ ...fgRaw, a: fgRaw.a * (Number.isFinite(op) ? op : 1) }, bg);
     return { ratio: contrast(fg, bg), fg: cs.color, opacity: op, bg: `rgba(${Math.round(bg.r)},${Math.round(bg.g)},${Math.round(bg.b)},1)` };
   };
-  /** 真 hit-test 探针：从元素中心向四向 1px 步进，量出 `elementFromPoint` 仍命中本件的连续盒。 */
+  /** 真 hit-test 探针：从元素中心向四向 1px 步进，量出 `elementFromPoint` 仍命中本件的连续盒。
+   *  2026-12-20 换代：同时记录每一向的**止步原因**（挡住行走的首个元素短名）——
+   *  11-05 热区架构（mobileLayer.css .duration-badge 块头）下命中盒 = 本体 + ::after
+   *  外扩，纵向 44 的外扩条带会伸进**同一行气泡底部**（pill margin-top 仅 4px）与
+   *  末行下方的输入条；这些大面（气泡/输入条/视口缘）压过 ::after 属于「间距优先」
+   *  裁定的固有形态，判据只把「**同排另一颗键**截走命中」（键劫持，friends.css
+  *  手机档键缝同档块所修）算作失败。 */
   const hitBox = (el) => {
     const r = el.getBoundingClientRect();
     const cx = r.left + r.width / 2;
@@ -229,6 +244,12 @@ function readFooterGeometry() {
       const t = document.elementFromPoint(x, y);
       return !!t && (t === el || el.contains(t) || (t.namespaceURI === 'http://www.w3.org/2000/svg' && el.contains(t.ownerElement)));
     };
+    const whyAt = (x, y) => {
+      if (x < 0 || y < 0 || x > window.innerWidth - 1 || y > window.innerHeight - 1) return 'viewport-edge';
+      const t = document.elementFromPoint(x, y);
+      if (!t) return 'null';
+      return `${t.tagName}.${String(t.className).split(' ').slice(0, 2).join('.')}`;
+    };
     if (!owns(cx, cy)) return { w: 0, h: 0, centerOwns: false, note: 'center-occluded', at: (() => { const t = document.elementFromPoint(cx, cy); return t ? `${t.tagName}.${t.className}` : 'null'; })(), c: [num(cx), num(cy)], rect: { x: num(r.x), y: num(r.y), w: num(r.width), h: num(r.height) }, vp: [window.innerWidth, window.innerHeight] };
     const MAX = 30;
     let l = 0; let rt = 0; let up = 0; let dn = 0;
@@ -236,7 +257,13 @@ function readFooterGeometry() {
     while (rt < MAX && owns(cx + rt + 1, cy)) rt++;
     while (up < MAX && owns(cx, cy - up - 1)) up++;
     while (dn < MAX && owns(cx, cy + dn + 1)) dn++;
-    return { w: num(l + rt + 1), h: num(up + dn + 1), centerOwns: true, left: l, right: rt, up, dn };
+    const why = {
+      l: l >= MAX ? 'max-reach' : whyAt(cx - l - 1, cy),
+      r: rt >= MAX ? 'max-reach' : whyAt(cx + rt + 1, cy),
+      up: up >= MAX ? 'max-reach' : whyAt(cx, cy - up - 1),
+      dn: dn >= MAX ? 'max-reach' : whyAt(cx, cy + dn + 1),
+    };
+    return { w: num(l + rt + 1), h: num(up + dn + 1), centerOwns: true, left: l, right: rt, up, dn, why };
   };
   /** 内容盒缘（bubble 的 padding+border 内缘）。 */
   const contentBox = (el) => {
@@ -315,7 +342,7 @@ function readFooterGeometry() {
         contentRight: num(num(metaRect.right - metaPadR) - bubbleContent.right),
       } : null,
       type: {
-        time: time ? { fontSize: getComputedStyle(time).fontSize, family: getComputedStyle(time).fontFamily.split(',')[0], contrast: effectiveContrast(time, meta), hit: hitBox(time) } : null,
+        time: time ? { fontSize: getComputedStyle(time).fontSize, family: getComputedStyle(time).fontFamily.split(',')[0], contrast: effectiveContrast(time, meta), hit: hitBox(time), layoutW: num(rectOf(time).w) } : null,
         meta: { fontSize: metaCS.fontSize, color: metaCS.color },
         body: bubble ? { fontSize: getComputedStyle(bubble).fontSize } : null,
       },
@@ -526,8 +553,8 @@ try {
     behavior.copy.copied === true && behavior.copy.iconAfter === 'check' && behavior.copy.iconFinal === 'copy', JSON.stringify(behavior.copy));
   ok('C6 [desktop] 转发：click ⇒ 既有 toast「已加入输入框，可附言后发送」+ forwarded 徽章出现',
     behavior.forward.toast === '已加入输入框，可附言后发送' && behavior.forward.badge === true, JSON.stringify(behavior.forward));
-  ok('C6 [desktop] 引用 + 多选入口：右键菜单四项齐备（复制/转发给 agent/引用/多选转发）',
-    behavior.menu.labels.length === 4 && ['复制', '转发给 agent', '引用', '多选转发'].every((l) => behavior.menu.labels.includes(l)),
+  ok('C6 [desktop] 引用 + 多选入口：右键菜单四项齐备（复制/转发/引用/多选转发）',
+    behavior.menu.labels.length === 4 && ['复制', '转发', '引用', '多选转发'].every((l) => behavior.menu.labels.includes(l)),
     JSON.stringify(behavior.menu.labels));
   ok('C6 [desktop] 多选入口：进入多选后勾选面在位，Esc/退出后归零',
     behavior.select.checks > 0 && behavior.select.after === 0, JSON.stringify(behavior.select));
@@ -567,23 +594,51 @@ try {
 
   const hits = mRows.flatMap((r) => r.buttons.map((b) => {
     const hx = b.hit || { w: 0, h: 0 };
-    return { id: r.id, w: hx.w, h: hx.h, note: hx.note || '', layoutW: b.w, layoutH: b.h };
+    return { id: r.id, w: hx.w, h: hx.h, note: hx.note || '', layoutW: b.w, layoutH: b.h, why: hx.why || null };
   }));
-  const badHits = hits.filter((h) => h.w < 44 || h.h < 44);
+  // C5/C5b 判据换代（2026-12-20）：11-05 热区批（作者令「手机端的消息的footer…间距
+  //   拉的很开」，css/mobileLayer.css .duration-badge 块头有完整推导）把本判据的
+  //   「≥44×44 本体盒」换成了「纵轴 44 保 + 横轴本体自然宽、::after 各吃半个键缝、
+  //   相邻盒**相邻不重叠（零劫持）**」。本 spec 未随批更新 ⇒ 修前对本面误报
+  //   （本面键嵌在 .fm-msg-actions 里，span 缝 6px 令相邻外扩盒互压 6.5px，右缘被
+  //   邻键吃掉 —— 这条是真缺陷，friends.css 手机档键缝同档块修掉）。换代后的判据：
+  //     · 横向命中 ≥ 本体宽 + 键缝 − 1（::after 满外扩、右缘不被截走 ⇒ 零劫持；
+  //       1px 容差 = 探针整数步进与盒缘取整），且横向止步原因非「另一颗键」；
+  //     · 纵向：命中 ≥44，**或**命中不足 44 的每一向止步原因都是大面（同行气泡 /
+  //       输入条 / 视口缘 / 探针满程）—— 「间距优先」裁定下 ::after 外扩条带伸进
+  //       气泡底部（pill margin-top 仅 4px）与末行下方输入条属固有形态；只有**键
+  //       劫持**（同排另一颗键截走命中）与中心被占才算失败。
+  //   44 宽盒判据不再适用（作者已裁定间距优先，恢复它即重回「间距拉的很开」）。
+  const gapPx = 12; // 手机档键缝 = --ds-space-3（mobileLayer.css .duration-badge 块）
+  const KEY_WHY = /fm-msg-act|msg-copy|fm-msg-time|duration-badge-time/;
+  const nonKeyWhy = (w) => !KEY_WHY.test(String(w || ''));
+  const badHits = hits.filter((h) => {
+    const why = h.why || {};
+    const verticalStolen = h.h < 44 && !(nonKeyWhy(why.up) && nonKeyWhy(why.dn));
+    // 横向：宽度不足即劫持（外扩盒被截）；止步元素恰为邻键且宽度已满 = 两盒**相切**
+    // 在边界点（11-05 设计形态，elementFromPoint 取后绘者）——非劫持。
+    const horizontalStolen = h.w < h.layoutW + gapPx - 1;
+    return verticalStolen || horizontalStolen;
+  });
   if (badHits.length) console.log(`READ  mobile.hitDetail = ${JSON.stringify(mRows.map((r) => r.buttons.map((b) => b.hit)))}`);
-  ok('C5 [mobile] 每颗 .fm-msg-act 真热区 ≥44×44（hit-test 探针实测）',
+  ok('C5 [mobile] 每颗 .fm-msg-act 热区：横向满外扩零键劫持、纵向 44（或止于大面）（hit-test 探针实测）',
     hits.length > 0 && badHits.length === 0,
-    `实测热区 = ${JSON.stringify(hits.map((h) => `${h.id}:${h.w}x${h.h}${h.note ? '(' + h.note + ')' : ''}`))}；不达标 ${badHits.length} 颗`);
+    `实测热区 = ${JSON.stringify(hits.map((h) => `${h.id}:${h.w}x${h.h}${h.why ? '(' + [h.why.l, h.why.r, h.why.up, h.why.dn].join('|') + ')' : ''}`))}（本体 ${JSON.stringify(hits.map((h) => `${h.id}:${h.layoutW}x${h.layoutH}`))}）；不达标 ${badHits.length} 颗`);
   console.log(`READ  mobile.visualBody = ${JSON.stringify(hits.map((h) => `${h.id}:${h.layoutW}x${h.layoutH}`))}`);
 
   const timeHits = mRows.map((r) => {
     const th = r.type.time && r.type.time.hit ? r.type.time.hit : { w: 0, h: 0 };
-    return { id: r.id, w: th.w, h: th.h, note: th.note || '' };
+    const tl = r.type.time && r.type.time.layoutW != null ? r.type.time.layoutW : 0;
+    return { id: r.id, w: th.w, h: th.h, note: th.note || '', layoutW: tl, why: th.why || {} };
   });
-  const badTimeHits = timeHits.filter((h) => h.w < 44 || h.h < 44);
-  ok('C5b [mobile] 时间切换件（.fm-msg-time，可点件）真热区 ≥44×44（同档补齐）',
+  const badTimeHits = timeHits.filter((h) => {
+    const verticalStolen = h.h < 44 && !(nonKeyWhy(h.why.up) && nonKeyWhy(h.why.dn));
+    const horizontalStolen = h.w < h.layoutW + gapPx - 1;
+    return verticalStolen || horizontalStolen;
+  });
+  ok('C5b [mobile] 时间切换件（.fm-msg-time，可点件）热区：横向满外扩零键劫持、纵向 44（或止于大面）（同档补齐）',
     timeHits.length > 0 && badTimeHits.length === 0,
-    `实测 = ${JSON.stringify(timeHits.map((h) => `${h.id}:${h.w}x${h.h}${h.note ? '(' + h.note + ')' : ''}`))}；不达标 ${badTimeHits.length} 颗`);
+    `实测 = ${JSON.stringify(timeHits.map((h) => `${h.id}:${h.w}x${h.h}${h.why ? '(' + [h.why.l, h.why.r, h.why.up, h.why.dn].join('|') + ')' : ''}`))}；不达标 ${badTimeHits.length} 颗`);
 
   const timeHit = await M.page.evaluate(() => {
     const t = document.querySelector('.fm-flow .fm-msg-time');

@@ -1501,6 +1501,41 @@ button.fm-req-decline:focus-visible {
   user-select: none;
 }
 
+/* ── 消息面 footer 内距轴恢复（2026-12-20 · 作者报障「footer 的优化好像还没有应用上」）──
+   沿革：ui-final-four ⑧（8847eb940，2026-11-04）把消息面 pill 内距定为 12/12（入向
+   +1px 含描边）＝与气泡横向内容缘同列，判据 = footer 内容缘 ≡ 气泡内容缘（C3b/C3c，
+   tests/msg-footer-align.spec.mjs）。统一批（2026-12-14）把好友面 pill 的基座从
+   sapphire `.fm-msg-meta` 换成主对话 `.duration-badge`（chat.css，**主对话 6/8 轴**），
+   消息面 12/12 轴随之丢失 ⇒ pill 内容缘比气泡内容缘少 8-9px（修前实测 insetL -8/-9、
+   insetR -6/-7，C3b/C3c/C4 全红，纯净 feat/base 树同样 13/31 ⇒ 合入后被覆盖，非本批回归）。
+   本块在现行架构（`.row.fm-msg` 行壳 + `.duration-badge` 基座）恢复该轴；内距**横轴值**
+   消费 `--ds-bubble-pad-x`（design-system.css，与 `.bubble` 同一来源）而非 11-04 的
+   `--ds-space-3` 字面 —— 气泡内距其后演进到 14px（--ds-bubble-pad），对齐目标随源走。
+   ⚠ 两轴分档纪律（sapphire.css ui-final-four ⑧ 注逐字沿用）：主对话 6/8 轴的家在
+   chat.css `.duration-badge`；本规则作用域钉在好友/群/设备行壳 `.row.fm-msg` 上，
+   禁回写主对话轴、也禁在此复写 14px 字面量。 */
+.row.fm-msg .duration-badge {
+  padding: var(--ds-space-half) var(--ds-bubble-pad-x);
+}
+/* 入向气泡带 1px 描边 ⇒ 内容缘 = pad + 1，pill 同向 +1 才能同列（出向无描边取原值；
+   11-04 同款推导，sapphire.css `.dropbox-msg.in .dropbox-msg-meta` 现行档同构）。 */
+.row.fm-msg.in .duration-badge {
+  padding-left: calc(var(--ds-bubble-pad-x) + 1px);
+  padding-right: calc(var(--ds-bubble-pad-x) + 1px);
+}
+
+/* 手机档键缝同档（2026-12-20）：mobileLayer.css 热区批（2026-11-05 作者令「间距拉的
+   很开」）的热区设计前提 = 「每个相邻键对 gap = --ds-space-3(12) ⇒ ::after 外扩盒
+   （本体宽 + 12）恰好相邻不重叠、零劫持」。主对话 footer 键是 `.duration-badge`
+   直接子项（meta gap 12 已覆盖）；本面键嵌在 `.fm-msg-actions` 里，span 自带
+   gap 6px（上方 S18 桌面档）⇒ 相邻 ::after 盒互压 6.5px，后绘者吃掉前键右缘
+   （修前 hit-test 实测 [13,5] 非对称 ⇒ 有效热区被邻键劫持）。本行把手机档
+   span 内缝抬到同档 12px，恢复「相邻不重叠」前提；桌面档不动（S18 档是
+   桌面实测裁定值）。 */
+body.mobile-layer .fm-msg .fm-msg-actions {
+  gap: var(--ds-space-3);
+}
+
 /* 时间与按钮之间的分隔线 = 主会话**真节点**同族（`.duration-badge-divider` /
    设备面 `.dropbox-msg-divider` / 本面 `.fm-msg-divider`，单一几何定义在
    sapphire.css:865-872：1px×10px currentColor @ .2 + flex-shrink:0）。
