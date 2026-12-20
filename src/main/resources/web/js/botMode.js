@@ -3373,6 +3373,9 @@ export function syncMainSessionChrome() {
       const petSize = Math.max(24, Math.round(avatarEl.clientWidth || 40));
       attachPetAvatar(fallbackAvatar, botMatch, {
         size: petSize,
+        // 分档输入（#5512）= 槽位外径（桌面 40 / 手机 48）→ ≥40 恒为 full 档（=H1 同参）；
+        // 内径 38 只是旧圆框时代的贴合余量，不作档位依据。
+        tierSize: Math.round(avatarEl.getBoundingClientRect().width) || undefined,
         // 状态源 = composerCapsules.petStateKeyForSession（经 uiBridge 注入，见该文件）；
         // 未注入/未到首帧 ⇒ idle。
         getStateKey: () => /** @type {any} */ (uiBridge).petStateKeyForSession?.(state.activeSessionId || '') || 'idle',

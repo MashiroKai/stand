@@ -221,9 +221,18 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
    帧位移/表总尺寸在 JS（列数/行号来自 pet 数据），这里管盒子与像素风渲染。无 pet /
    表失败时节点不存在，原像素/图片头像原样保留。
 
-   样式口径 H1「落地柔影」（#5465，作者 2026-12-19 12:00 选定）：无边框（透明底、圆角 0、
-   无可见边界）+ 宠物轻浮起 + 贴身两层 drop-shadow（接触影 + 柔影）+ 脚下一枚椭圆径向
-   柔影。作用面三处且仅限宠物头像：消息列表 Bot 行、对话窗头/顶栏宠物位
+   样式口径 H1「落地柔影」（#5465，作者 2026-12-19 12:00 选定）+ 尺寸分档（#5512，
+   作者 2026-12-20 11:12 裁定）：无边框（透明底、圆角 0、无可见边界）+ 宠物轻浮起 +
+   贴身两层 drop-shadow（接触影 + 柔影）+ 脚下一枚椭圆径向柔影；影的剂量按挂载槽位
+   尺寸分四档（≥40 全参 = H1 同参 / 28–39 单层 / 24–27 极淡单层 / ≤23 不画影），档位由
+   js/petAvatar.js 写在 data-pet-shadow 属性上，本文件是唯一分档规则落点。
+
+   影恒定（#5512）：贴身影不画在动画帧上——节点内分两层子元素：.bot-avatar-pet-shadow
+   （静态 idle 首帧剪影，brightness(0) 染黑 + drop-shadow 均在本文件滤镜链，影恒定
+   不随帧抖）与 .bot-avatar-pet-frame（动画帧层，paint() 唯一写点，零 filter）。
+   40px 档渲染结果与 H1 单独生效时同参（transform 同值、drop-shadow 同参、椭圆同渐变）。
+
+   作用面三处且仅限宠物头像：消息列表 Bot 行、对话窗头/顶栏宠物位
    #bot-header-avatar、Bot 资料卡头部头像环（.bot-profile-avatar-ring--pet，由
    js/botMode.js 在 Bot 有合法宠物形象且头像为图片时加标记类）。普通头像 / 其它 Bot
    圆框 / Lean 行一律不变；精灵映射沿用 inline（background-size/position 不动），
@@ -237,15 +246,57 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   aspect-ratio: 1 / 1;
   border-radius: 0;
   overflow: visible;
-  background-color: transparent;
-  background-repeat: no-repeat;
-  /* 像素风素材必须最近邻缩放。 */
+  background: transparent;
+  /* 像素风素材必须最近邻缩放（该属性不继承，子层各自再声明）。 */
   image-rendering: pixelated;
   transform-origin: 50% 100%;
   transform: translateY(-1.5px) scale(1.02);
+}
+
+/* 动画帧层：paint() 唯一写点，零 filter（影不在此层 ⇒ 不随帧抖、每帧零滤镜成本）。 */
+.bot-avatar-pet .bot-avatar-pet-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+/* 剪影层：静态 idle 首帧经 brightness(0) 染黑，贴身影的唯一来源（恒定）；
+   档位剂量在下方分档规则里切换，none 档整层不画。 */
+.bot-avatar-pet .bot-avatar-pet-shadow {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: block;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  pointer-events: none;
   filter:
+    brightness(0)
     drop-shadow(0 1px 0.6px var(--pet-avatar-contact))
     drop-shadow(0 2.2px 1.8px var(--pet-avatar-soft));
+}
+
+/* ── 尺寸分档（#5512，唯一分档落点；档位属性由 js/petAvatar.js petShadowTier 写）──
+   full（≥40 槽位）= 上面默认规则，与 H1 同参；single（28–39）单层贴身影；faint（24–27）
+   极淡单层（作者裁定：24 是极淡影，不是无影）；none（≤23，产品面即 ≤20 胶囊/@提及）
+   不画影。低档一律不浮起（transform 归零），宿主椭圆在下方关停。 */
+.bot-avatar-pet[data-pet-shadow="single"],
+.bot-avatar-pet[data-pet-shadow="faint"],
+.bot-avatar-pet[data-pet-shadow="none"] {
+  transform: none;
+}
+.bot-avatar-pet[data-pet-shadow="single"] .bot-avatar-pet-shadow {
+  filter: brightness(0) drop-shadow(0 1px 1px var(--pet-avatar-contact-1));
+}
+.bot-avatar-pet[data-pet-shadow="faint"] .bot-avatar-pet-shadow {
+  filter: brightness(0) drop-shadow(0 1px 0.8px var(--pet-avatar-soft-24));
+}
+.bot-avatar-pet[data-pet-shadow="none"] .bot-avatar-pet-shadow {
+  display: none;
 }
 
 /* 宠物头像宿主：去边框/圆框/底色，容器透明无边界；特指度压过各处的圆框/阴影规则
@@ -255,6 +306,19 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
 body #header.bot-frameless-header #bot-header-avatar:has(> .bot-avatar-pet),
 .bot-profile-avatar-ring.bot-profile-avatar-ring--pet {
   position: relative;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+/* 宿主补面（#5512 七面清单）：气泡旁（群入站/代发 28px 槽）与联系人行/转发行等
+   .fm-avatar 系宿主——分档样式就位。今日宠物节点不挂这些面（作者 2026-12-16 裁定：
+   宠物仅两头像面），unify(#5511) 解析器接管挂载后即命中。position 不在此改写
+   （.fm-msg-avatar 是绝对定位槽位，改写会破布局）；这些面无落地椭圆，无 ::after。 */
+.fm-msg-avatar:has(> .bot-avatar-pet),
+.fm-avatar:has(> .bot-avatar-pet) {
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -280,6 +344,19 @@ body #header.bot-frameless-header #bot-header-avatar:has(> .bot-avatar-pet),
     var(--pet-avatar-soft) 58%,
     transparent 88%);
   filter: blur(1px);
+}
+
+/* 低档宿主椭圆关停：28/32 档椭圆会糊成脏斑、24/≤20 档无落地椭圆（#5512 分档表
+   「落地椭圆」列）。显式列出三档（不用 :not([data-pet-shadow="full"])——那会把
+   「无属性」也关掉，破坏 H1 兼容缺省：无属性 = full = 椭圆在）。资料卡环恒为
+   full（72px），不在关停列。 */
+.bot-avatar-wrap:has(> .bot-avatar-pet[data-pet-shadow="single"])::after,
+.bot-avatar-wrap:has(> .bot-avatar-pet[data-pet-shadow="faint"])::after,
+.bot-avatar-wrap:has(> .bot-avatar-pet[data-pet-shadow="none"])::after,
+#bot-header-avatar:has(> .bot-avatar-pet[data-pet-shadow="single"])::after,
+#bot-header-avatar:has(> .bot-avatar-pet[data-pet-shadow="faint"])::after,
+#bot-header-avatar:has(> .bot-avatar-pet[data-pet-shadow="none"])::after {
+  content: none;
 }
 
 /* 资料卡头部头像图：同一 H1 无边框 + 轻浮起 + 贴身两层影（inline 的圆角/cover 由
