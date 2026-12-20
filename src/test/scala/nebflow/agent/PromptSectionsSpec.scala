@@ -741,7 +741,7 @@ class PromptSectionsSpec extends munit.FunSuite:
       )
       // 「禁止无依据的日期推断」+「允许引用时间锚」两条都在段体里（规则原文面）
       val body = nebflow.shared.Defaults.TimeDisciplineRule
-      assert(body.contains("MUST be derived from that anchor"), body)
+      assert(body.contains("MUST be derived from the winning anchor"), body)
       assert(body.contains("Never from memory, never from feeling, never from a training prior"), body)
       assert(body.contains("you may NOT state an absolute date"), body)
       assert(body.contains("epoch_ms"), "让模型用精确底座换算，而不是凭印象")
