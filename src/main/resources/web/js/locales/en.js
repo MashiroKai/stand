@@ -2598,7 +2598,12 @@ export default {
   'canvas.imgFailBusy': 'Service busy (HTTP {status})',
   'canvas.imgFailBadPath': 'Invalid path (HTTP {status})',
   'canvas.imgFailUnsupported': 'This type is not served as image bytes (HTTP {status})',
-  'canvas.imgFailUnreachable': 'Cannot read this image (invalid path or no permission)',
+  // md-embed-image-load batch 2026-12-20: status 0 means NO HTTP status was ever
+  // obtained (network-level failure — tunnel blip / interrupted transfer / bad
+  // local bytes), not "invalid path or no permission"; the old copy mis-blamed a
+  // healthy path (author-verified: path and all four server legs healthy). The
+  // same batch adds one bounded terminal self-heal (scheduleTerminalHeal).
+  'canvas.imgFailUnreachable': 'Image transfer incomplete (network hiccup or partial data) — one retry is scheduled',
   'canvas.imgFailUnknown': 'Read failed (HTTP {status})',
   // ask-image-ticket batch (2026-11-24): placeholder reason when an answer has no
   // document context (selection Ask has no asked file) — explicit placeholder

@@ -2534,7 +2534,11 @@ export default {
   'canvas.imgFailBusy': '服务繁忙（HTTP {status}）',
   'canvas.imgFailBadPath': '路径不合法（HTTP {status}）',
   'canvas.imgFailUnsupported': '这个类型不供图片取字节（HTTP {status}）',
-  'canvas.imgFailUnreachable': '读不到这张图（路径无效或无权限）',
+  // md-embed-image-load 批 2026-12-20：status 0 = 端到端**没拿到任何 HTTP 状态**
+  // （网络级失败——隧道瞬断/传输中断/本地坏块），不是「路径无效或无权限」；
+  // 旧文案把健康路径误判成路径问题（作者实证：路径与服务端四腿全部健康）。
+  // 同批终局占位挂了一次有界自愈腿（scheduleTerminalHeal）⇒ 文案如实写明。
+  'canvas.imgFailUnreachable': '图片传输未完成（网络瞬断或数据不完整），稍后自动重试一次',
   'canvas.imgFailUnknown': '读取失败（HTTP {status}）',
   // ask-image-ticket 批（2026-11-24 · 作者报「Ask 回答正文相对路径图片看不了」）：
   // 无文档上下文（选区档 Ask 没有所问文档）时相对引用的占位原因——无从解析基准，
