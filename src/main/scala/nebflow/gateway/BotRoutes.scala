@@ -786,14 +786,17 @@ private[gateway] object BotRoutes:
                                     )
                                   )
                               }
-                        saveSoulIo.flatMap {
-                          case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                        // 2026-12-22：memory 腿先行。索引闸（格式/预算）是资料页保存最常见
+                        // 的硬拒腿；旧序 soul 先写、memory 后拒会把 Soul 半套落盘（磁盘已变、
+                        // 返回却 400）。先跑 memory 腿 ⇒ 拒 ⇒ 零落盘，Soul 与 Bot 字段原样。
+                        saveMemoryIo.flatMap {
+                          case Left((code, detail)) =>
+                            BadRequest(
+                              MemoryIndexPayload.rejectedFields(memoryOpt.getOrElse(""), code, detail)
+                            )
                           case Right(_) =>
-                            saveMemoryIo.flatMap {
-                              case Left((code, detail)) =>
-                                BadRequest(
-                                  MemoryIndexPayload.rejectedFields(memoryOpt.getOrElse(""), code, detail)
-                                )
+                            saveSoulIo.flatMap {
+                              case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                               case Right(_) =>
                                 val hasBotUpdate =
                                   name.isDefined || avatar.isDefined || intro.isDefined ||

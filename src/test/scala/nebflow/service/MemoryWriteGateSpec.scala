@@ -321,4 +321,53 @@ class MemoryWriteGateSpec extends FunSuite:
     assertEquals(metaWithin.advisoryOnly, false, "exactly 25 cases has no count advisory")
   }
 
+  // ── 2026-12-22 批：同内容写 = 无操作（Bot 资料页索引拒写修复腿） ──────
+  //
+  // 生产事故形态（2026-12-22 00:41）：资料页每次保存整文件回传 memory，存量
+  // 不合规索引（M1a 前经 Edit 直写落盘）随未改动的上送反复撞闸，把与索引无关的
+  // 资料保存整个打成 400。修复 = 落盘单点对「trim 级相等」的同内容写跳闸跳写。
+
+  test("M1a index skip-unchanged: identical (even invalid legacy) content ⇒ no-op, zero write, no snapshot") {
+    val path = home / "bots" / "bot-skip" / "Memory.md"
+    // 复刻生产存量形态：M1a 前经 Edit 直写落盘、不合新 case 规则的行（来源段超长 / 双箭头）
+    val legacy =
+      """- When delivering images/videos to the author → profile dimension agent-requirements.A3, field `media_delivery_routing`（`stand profile get agent-requirements.A3 --field media_delivery_routing`）
+        |- PsCube 实验怎么开分支、怎么写记录卡、收尾怎么回填 → 仓 `D:/projects/PsCube/docs/` 与知识库同名文档；裁定原话 → ConversationSearch 检索「实验仓结构裁定」
+        |- 每次派发前要不要先把计划给作者确认 → profile dimension agent-requirements.A2, field `dispatch_plan_review`（`stand profile get agent-requirements.A2 --field dispatch_plan_review`）""".stripMargin + "\n"
+    os.write.over(path, legacy, createFolders = true)
+    val snapshotsBefore = snapshotDirsFor(MemorySnapshot.backupFileName(path)).size
+
+    // 未改动上送（作者只改了资料页其它字段）⇒ 跳闸跳写，不抛 = 不再拦保存
+    MemoryStore.saveBotMemoryIndex("bot-skip", legacy).unsafeRunSync()
+    assertEquals(os.read(path), legacy, "同内容写 ⇒ 磁盘零变化")
+    assertEquals(
+      snapshotDirsFor(MemorySnapshot.backupFileName(path)).size,
+      snapshotsBefore,
+      "同内容写 ⇒ 不快照（磁盘无变化，无可回滚对象）"
+    )
+
+    // 编辑器往返的尾部换行差异：trim 级相等同样跳过
+    MemoryStore.saveBotMemoryIndex("bot-skip", legacy + "\n").unsafeRunSync()
+    assertEquals(os.read(path), legacy, "trim 级相等 ⇒ 跳过")
+  }
+
+  test("M1a index skip-unchanged: real changes still gated (changed invalid content ⇒ Code.IndexValidation)") {
+    val path = home / "bots" / "bot-skip2" / "Memory.md"
+    os.write.over(path, "- 旧场景 → stand profile user.K1\n", createFolders = true)
+
+    val err = intercept[MemoryWriteGate.Rejected](
+      MemoryStore.saveBotMemoryIndex("bot-skip2", "- 旧场景 → stand profile user.K1\n- 新增但不合规\n").unsafeRunSync()
+    )
+    assertEquals(err.code, MemoryWriteGate.Code.IndexValidation, "真改动 ⇒ 照常过闸（跳过只对同内容写）")
+    assertEquals(os.read(path), "- 旧场景 → stand profile user.K1\n")
+  }
+
+  test("M1a skip-unchanged: absent file + blank content ⇒ no-op (no empty file materialized)") {
+    MemoryStore.saveBotSoulMemory("bot-skip3", "").unsafeRunSync()
+    assert(
+      !os.exists(home / "bots" / "bot-skip3" / "Soul.md"),
+      "缺席 + 空内容 ⇒ 不造空文件（保留「缺席 = 回落全局」的既有读语义）"
+    )
+  }
+
 end MemoryWriteGateSpec

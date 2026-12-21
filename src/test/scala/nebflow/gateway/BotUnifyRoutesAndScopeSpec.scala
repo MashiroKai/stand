@@ -8,7 +8,7 @@ import nebflow.agent.{BotIdentityResolver, ContextRefresher, MountedProjectList,
 import nebflow.core.{BotRecord, BotStore, SessionStore}
 import nebflow.core.project.{ProjectDef, ProjectStore}
 import nebflow.llm.ModelCandidate
-import nebflow.shared.{MemoryStore, NebflowServiceConfig, PathUtil, ServiceLlmConfig}
+import nebflow.shared.{MemoryStore, MemoryWriteGate, NebflowServiceConfig, PathUtil, ServiceLlmConfig}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.headers.Authorization
@@ -535,6 +535,80 @@ class BotUnifyRoutesAndScopeSpec extends CatsEffectSuite:
     assertEquals(hardJson.hcursor.downField("caseCount").as[Int], Right(150))
     assertEquals(hardJson.hcursor.downField("advisoryOnly").as[Boolean], Right(false))
     assertEquals(MemoryStore.loadBotMemoryIndex(botA.id), Some(over25.trim), "hard reject leaves previous index")
+  }
+
+  // ── 2026-12-22 批：资料页保存 × 存量不合规索引（生产事故回归） ──────
+  //
+  // 生产事故形态（2026-12-22 00:41，bot-a604e137）：作者在手机端 Bot 资料页只改
+  // 置顶聊天等字段点保存，前端把 memory 编辑框内容**整文件回传**，存量不合规索引
+  // （M1a 前经 Edit 直写落盘）随未改动的上送撞 MEMORYSTORE_INDEX_INVALID 闸，
+  // 整个保存 400；且旧序 soul 先写，Soul 被半套落盘。修复 = ① 同内容写跳闸跳写
+  // ② memory 腿先行（拒 ⇒ 零落盘）③ 错误改人话（error）+ 原始文案进 detail。
+
+  test(
+    "M1a profile save with legacy-invalid index: unchanged ⇒ 200 zero-write; changed invalid ⇒ 400 friendly zero-write; changed valid ⇒ 200"
+  ) {
+    val botStore = BotStore.default
+    val bot = botStore.create(name = "MemLegacyBot").unsafeRunSync().toOption.get
+    // 复刻生产存量：直接 os.write 绕闸造「M1a 前落盘」的不合规行（来源段超长 / 双箭头）
+    val legacy =
+      "- 场景一 → profile dimension agent-requirements.A3, field `media_delivery_routing`（`stand profile get agent-requirements.A3 --field media_delivery_routing`）\n" +
+        "- 场景二 → 仓 `D:/projects/PsCube/docs/` 与知识库同名文档；裁定原话 → ConversationSearch 检索「实验仓结构裁定」\n"
+    val legacyPath = PathUtil.dataRoot / "bots" / bot.id / "Memory.md"
+    os.write.over(legacyPath, legacy, createFolders = true)
+
+    // ① 未改动索引 + 只改名字 ⇒ 200，索引文件零变化（作者手机端场景）
+    val okPut = routes
+      .run(
+        authed(
+          Request[IO](Method.PUT, Uri.unsafeFromString(s"/api/bots/${bot.id}/profile"))
+            .withEntity(Json.obj("name" -> "改名后".asJson, "memory" -> legacy.asJson))
+        )
+      )
+      .unsafeRunSync()
+    assertEquals(okPut.status, Status.Ok, "未改动的存量不合规索引不得拦资料保存")
+    assertEquals(os.read(legacyPath), legacy, "未改动 ⇒ 索引零变化")
+    assertEquals(botStore.get(bot.id).unsafeRunSync().get.name, "改名后")
+
+    // ② 改动索引但不合规 ⇒ 400：error=人话（无裸路径），detail=原始机制文案，code=稳定码；
+    //    memory 腿先行 ⇒ Soul 与索引零落盘
+    val soulPath = PathUtil.dataRoot / "bots" / bot.id / "Soul.md"
+    val badPut = routes
+      .run(
+        authed(
+          Request[IO](Method.PUT, Uri.unsafeFromString(s"/api/bots/${bot.id}/profile"))
+            .withEntity(
+              Json.obj(
+                "soul" -> "新 Soul 内容".asJson,
+                "memory" -> (legacy + "- 新增但不合规\n").asJson
+              )
+            )
+        )
+      )
+      .unsafeRunSync()
+    assertEquals(badPut.status, Status.BadRequest)
+    val badJson = badPut.as[Json].unsafeRunSync()
+    val errMsg = badJson.hcursor.downField("error").as[String].toOption.getOrElse("")
+    assert(errMsg.contains("记忆索引格式不合规"), s"UI 主文案应为人话: $errMsg")
+    assert(errMsg.contains("问题片段"), s"应附问题片段: $errMsg")
+    assert(!errMsg.contains(legacyPath.toString), s"UI 主文案不得携带裸绝对路径: $errMsg")
+    val rawDetail = badJson.hcursor.downField("detail").as[String].toOption.getOrElse("")
+    assert(rawDetail.contains("拒绝写入"), s"原始机制文案保留在 detail: $rawDetail")
+    assertEquals(badJson.hcursor.downField("code").as[String], Right(MemoryWriteGate.Code.IndexValidation))
+    assertEquals(os.read(legacyPath), legacy, "被拒 ⇒ 索引零写")
+    assert(!os.exists(soulPath), "memory 腿先行 ⇒ 被拒时 Soul 不半套落盘")
+
+    // ③ 改动索引且合规 ⇒ 200 正常落盘
+    val goodPut = routes
+      .run(
+        authed(
+          Request[IO](Method.PUT, Uri.unsafeFromString(s"/api/bots/${bot.id}/profile"))
+            .withEntity(Json.obj("memory" -> "- 新场景 → stand profile user.K1\n".asJson))
+        )
+      )
+      .unsafeRunSync()
+    assertEquals(goodPut.status, Status.Ok)
+    assertEquals(os.read(legacyPath), "- 新场景 → stand profile user.K1\n")
   }
 
   test("M1a profile rename linkage: default agent.json displayName, Bot Soul name line, displayNameForRoot") {

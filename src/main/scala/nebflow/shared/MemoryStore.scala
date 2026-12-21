@@ -183,10 +183,25 @@ object MemoryStore:
   // 闸序（作者 2026-09-14 v2 裁定）= **预算 → 快照 → 落盘**：拒绝路径**零文件写**——不落
   // 目标文件、也不落备份面（`backups/`）；快照唯一触发点 = 预算放行、即将落盘。
   // 拒绝/失败走 IO 错误通道（`MemoryWriteGate.Rejected`）且必须由调用方暴露。
+  //
+  // 同内容写 = 无操作（2026-12-22 批，Bot 资料页索引拒写修复腿）：资料/记忆编辑面
+  // 每次保存都把 memory/soul **整文件回传**（前端不做 diff），存量不合规索引（如
+  // M1a 前经 Edit 直写落盘的行）会随**未改动**的上送反复撞闸，把与索引无关的资料
+  // 保存整个打成 400。trim 级相等 ⇒ 跳过闸与落盘——磁盘本就没有变化，校验/预算/
+  // 快照都无意义；只有真改动才进闸。文件缺席 + 空内容同理（不去造一个空文件，
+  // 保留「缺席 = 回落全局」的既有读语义）。
+
+  private def unchangedOnDisk(path: os.Path, content: String): Boolean =
+    if os.exists(path) then os.read(path).trim == content.trim
+    else content.trim.isEmpty
 
   private def saveFile(path: os.Path, target: String, content: String, invalidateCache: () => IO[Unit]): IO[Unit] =
-    MemoryWriteGate.guard(target, path, content) *>
-      IO.blocking(os.write.over(path, content, createFolders = true)) *> invalidateCache()
+    IO.blocking(unchangedOnDisk(path, content)).flatMap {
+      case true => IO.unit
+      case false =>
+        MemoryWriteGate.guard(target, path, content) *>
+          IO.blocking(os.write.over(path, content, createFolders = true)) *> invalidateCache()
+    }
 
   def saveUserMemory(content: String): IO[Unit] =
     IO.delay(rebindIfRootChanged()) *>
@@ -220,12 +235,17 @@ object MemoryStore:
       else None
 
   /**
-   * Index save single point: validate case-only rules + budget → snapshot → write
-   * ([[MemoryWriteGate]], target `"index"`; rejection raises `Rejected` via IO).
+   * Index save single point: skip identical content (see [[unchangedOnDisk]]) →
+   * validate case-only rules + budget → snapshot → write ([[MemoryWriteGate]],
+   * target `"index"`; rejection raises `Rejected` via IO).
    */
   private def saveIndexAt(path: os.Path, content: String): IO[Unit] =
-    MemoryWriteGate.guard("index", path, content) *>
-      IO.blocking(os.write.over(path, content, createFolders = true))
+    IO.blocking(unchangedOnDisk(path, content)).flatMap {
+      case true => IO.unit
+      case false =>
+        MemoryWriteGate.guard("index", path, content) *>
+          IO.blocking(os.write.over(path, content, createFolders = true))
+    }
 
   def saveMemoryIndex(content: String): IO[Unit] = saveIndexAt(memoryIndexPath, content)
 

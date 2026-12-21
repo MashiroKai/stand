@@ -398,10 +398,13 @@ private[gateway] object WsMemoryFoldersHandlers:
             ("SAVEMEMORY_FAILED", Option(other.getMessage).getOrElse(other.getClass.getSimpleName))
         // `logger.warn` 返回 IO —— 必须 *> 进链才会真的执行（旧写法把它当语句丢弃 ⇒
         // 该 WARN 从不落日志：一处既有的静默出口，随本批一并接上）。
+        // 2026-12-22 批：message 走 [[MemoryIndexPayload.friendlyMessage]] 人话映射，
+        // 原始机制文案保留在 detail 字段与本日志；前缀 "saveMemory" 保留——
+        // userMemoryEntry.js 以 `message.includes('saveMemory')` 识别保存类错误，不能摘。
         val baseErrorFrame = io.circe.Json.obj(
           "type" -> "error".asJson,
           "code" -> code.asJson,
-          "message" -> s"saveMemory failed: $detail".asJson
+          "message" -> s"saveMemory failed: ${MemoryIndexPayload.friendlyMessage(code, detail)}".asJson
         )
         val errorFrame =
           if scope == "memory" then baseErrorFrame.deepMerge(MemoryIndexPayload.rejectedFields(content, code, detail))
