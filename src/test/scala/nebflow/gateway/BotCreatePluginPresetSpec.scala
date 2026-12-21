@@ -141,13 +141,15 @@ class BotCreatePluginPresetSpec extends CatsEffectSuite:
     os.makeDir.all(dir)
     os.write.over(
       dir / "plugin.json",
-      Json.obj(
-        "$schema" -> PluginRegistry.CanonicalSchema.asJson,
-        "name" -> name.asJson,
-        "version" -> "1.0.0".asJson,
-        "description" -> s"Test plugin $name".asJson,
-        "useWhen" -> s"When testing $name".asJson
-      ).spaces2
+      Json
+        .obj(
+          "$schema" -> PluginRegistry.CanonicalSchema.asJson,
+          "name" -> name.asJson,
+          "version" -> "1.0.0".asJson,
+          "description" -> s"Test plugin $name".asJson,
+          "useWhen" -> s"When testing $name".asJson
+        )
+        .spaces2
     )
     val skillDir = dir / "skills" / "main"
     os.makeDir.all(skillDir)
