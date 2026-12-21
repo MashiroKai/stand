@@ -2086,6 +2086,8 @@ export default {
   'composer.status.title': 'Session status (source: engine runtime mirror)',
   'composer.status.idle': 'Idle',
   'composer.status.working': 'Working',
+  'composer.status.stopping': 'Stopping…',
+  'composer.status.queued': 'Queued',
   'composer.status.waiting': 'Awaiting',
   'composer.status.compacting': 'Compacting',
   'composer.status.offline': 'Offline',

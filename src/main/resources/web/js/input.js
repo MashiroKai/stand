@@ -1882,8 +1882,11 @@ export function initInput(view) {
     // 「busy 尚未清 + 上次派发后有新轮事实」的窗口里，被运行中事实闸当成本轮仍在
     // 跑而拦下（无 re-arm = 触发丢失）——正是实测撞到的滞留形态。派发闸的冷却窗/
     // 运行中事实闸照旧把关。
+    // 输入框状态文字及时批（2026-12-21）：本腿的 clearBusy 是**提前收口**（引擎仍在
+    // 收尾，终态帧未到），keepStopping 让状态胶囊的「停止中」中间态保留到终态帧——
+    // 否则胶囊会在这里跳回「空闲」、引擎停稳后又一次「无动作」，文字与真态错位。
     import('./chat.js').then(({ clearBusy }) => {
-      clearBusy(sid);
+      clearBusy(sid, { keepStopping: true });
       // queue-one-per-turn（2026-10-24）：stop = 用户权威「本 turn 到此为止」⇒ 落
       // 终态戳放行投递未决闸（interrupted 帧丢失形态下无戳则队列滞留——本腿就是
       // 该形态的收口，queue-idle-flush R3 语义保留）。

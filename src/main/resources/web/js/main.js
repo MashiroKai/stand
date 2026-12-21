@@ -107,7 +107,7 @@ import { connect, onMessage, sendWs, onReconnect, onDisconnect } from './ws.js';
 import { renderMcpCard, updateMcpCardInDom, showMcpCardActionError } from './mcpCard.js';
 import { syncFavoritesFromEngine, handleFavoritesChangedFrame } from './canvasFavorites.js';
 import {
-  setBusy, clearBusy, clearStatus,
+  setBusy, clearBusy,
   renderUserBubble, renderInjectedBubble, appendAiText, finishAi, resetStreamingDraft,
   appendAgentText, finishAgent, getAgentColor,
   renderTool, renderToolPending, renderError, renderTimeoutNotice,
@@ -1116,6 +1116,14 @@ function clearBusyFor(msg) {
   cancelTurnConfirm(sid);
   if (state.busySessionIds.has(sid)) {
     clearBusy(sid);
+  } else if (sid && state.stoppingSessionIds) {
+    // 输入框状态文字及时批（2026-12-21）：busy 已被提前腿清掉（停止腿 keepStopping
+    // 收口就是此形）但「停止中」仍在册 ⇒ 终态帧是权威收口，必须撤册——否则中间态
+    // 残留到 20s TTL（胶囊停在「停止中」而引擎早已停稳 = 旧文案残留复发）。
+    state.stoppingSessionIds.delete(sid);
+    // 同拍广播既有 SESSION_BUSY 语义（本形态下监听方还没收到过 busy:false）——胶囊
+    // 立即回落，不等 rAF 对账/1s 节拍；广播的是真事实（终态帧 = 回合已收口）。
+    window.dispatchEvent(new CustomEvent(EVENTS.SESSION_BUSY, { detail: { sessionId: sid, busy: false } }));
   }
   // ①-2 (2026-09-11): record this terminal frame — armBusyFromStream gates on it
   // until a new turn supersedes it.
@@ -1806,7 +1814,6 @@ onMessage('done', (msg, view) => {
     Object.keys(activeView.stream.agentBubbles).forEach(id => finishAgent(id));
     activeView.stream.agentBubbles = {};
     activeView.stream.activeAgentId = null;
-    clearStatus();
     // #346: gather this turn's process rows and collapse immediately
     // (synchronous, no linger). The summary freezes the phrase + model
     // (both visible, v1.2); the timestamp rides in the title tooltip.
@@ -1942,7 +1949,6 @@ onMessage('error', (msg, view) => {
     failTurn(activeView); // #346: group but keep expanded for troubleshooting
     finalizeStreamingFaces(activeView); // 残片清理批终态兜底（错误终态同律）
     renderError(msg.message);
-    clearStatus();
   } else {
     saveMsg({type: 'error', text: msg.message}, msg.sessionId);
     // 未读门（2026-09-16 msunread）在本支**不适用**：失败终态行 = `.row.error`
@@ -2065,7 +2071,6 @@ onMessage('interrupted', (msg, view) => {
     finishAi();
     failTurn(activeView); // #346: interrupted turns stay expanded
     finalizeStreamingFaces(activeView); // 残片清理批终态兜底（打断终态同律）
-    clearStatus();
   }
 });
 
@@ -2085,7 +2090,6 @@ onMessage('timeout', (msg, view) => {
     failTurn(activeView); // #346: timed-out turns stay expanded
     finalizeStreamingFaces(activeView); // 残片清理批终态兜底（超时终态同律）
     renderTimeoutNotice();
-    clearStatus();
   } else {
     // 未读门（2026-09-16 msunread）不适用：超时终态行 = `.row.error`
     // （renderTimeoutNotice，chat.js:1421）⇒ 被 countsAsRealMessage 计入。
@@ -2124,7 +2128,6 @@ onMessage('maxTokens', (msg, view) => {
       (msg.code === 'emptyTurn' ? t('chat.emptyTurnNotice') : '') ||
       msg.message || 'Max tokens reached — response truncated'
     );
-    clearStatus();
   } else {
     // 未读门（2026-09-16 msunread）不适用：截断终态行 = `.row.error`
     // （renderError，chat.js:1407）⇒ 被 countsAsRealMessage 计入。
@@ -4633,7 +4636,6 @@ onMessage('sessionBusy', (msg, view) => {
       Object.keys(activeView.stream.agentBubbles).forEach(id => finishAgent(id));
       activeView.stream.agentBubbles = {};
       activeView.stream.activeAgentId = null;
-      clearStatus();
     }
   }
   // ⑩ busy start (woken mid-window) drops the frozen visual; busy end (idle
