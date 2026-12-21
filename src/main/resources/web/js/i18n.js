@@ -194,10 +194,6 @@ export function applyLocaleToHtml() {
     if (key) btn.textContent = t(key);
   });
 
-  // Daemon panel title (single element — precise selector, not class-first match)
-  const daemonPanelTitle = document.querySelector('#daemon-panel .daemon-panel-title');
-  if (daemonPanelTitle) daemonPanelTitle.textContent = t('daemons.title');
-
   // Settings nav item title
   const settingsNavItem = document.querySelector('.nav-item[data-tab="settings"]');
   if (settingsNavItem) (/** @type {HTMLElement} */ (settingsNavItem)).title = t('nav.settings');

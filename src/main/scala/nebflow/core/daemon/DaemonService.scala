@@ -72,7 +72,8 @@ final class DaemonService(
   // ── Lifecycle ──────────────────────────────────────────
 
   /**
-   * Start all daemons with autoStart=true. Called once on gateway boot.
+   * Store-shaped boot entry (existing spec / single-call surface): stale-process
+   * reclaim FIRST, then the autoStart fan-out over the persisted configs.
    *
    * Runs stale-process reclaim FIRST: a previous instance killed outside its
    * shutdown hook (SIGKILL, restart-script KILL escalation) leaves its spawned
@@ -83,19 +84,28 @@ final class DaemonService(
    * server the user started manually is never touched.
    */
   def autoStart(store: DaemonStore): IO[Unit] =
-    reclaimStaleDaemons() *>
-      store.load().flatMap { configs =>
-        val autoStartConfigs = configs.filter(_.autoStart)
-        if autoStartConfigs.nonEmpty then
-          logger.info(
-            s"[daemon] Auto-starting ${autoStartConfigs.length} daemon(s): ${autoStartConfigs.map(_.name).mkString(", ")}"
-          )
-            *> autoStartConfigs.traverse_(cfg =>
-              start(cfg)
-                .handleErrorWith(e => logger.error(s"[daemon] Failed to auto-start '${cfg.name}': ${e.getMessage}"))
-            )
-        else IO.unit
-      }
+    reclaimStaleDaemons() *> store.load().flatMap(autoStartConfigs)
+
+  /**
+   * Boot fan-out body（常驻进程统一批 2026-12-21，作者令「常驻进程是需要跟随
+   * stand 启动而启动的」）：autoStart=true 的常驻进程随引擎启动，**不再经
+   * Mail/Heartbeat 封存门**（2026-11-03 seal 批把 daemon 家族与心跳同封，常驻
+   * 进程在默认配置下从不随启动拉起——本批解除；封存语义保留在 GatewayMain 的
+   * 感知 dock 半腿）。GatewayMain 先按 [[ResidentBootPolicy]] 预筛（Mail 封存时
+   * 剔除引擎内置感知条目）再喂进来；重复拉起由 [[start]] 的 Running 短路与
+   * 端口预检双保险挡住，失败走既有 Crashed 可见面 + auto-restart。
+   */
+  def autoStartConfigs(configs: List[DaemonConfig]): IO[Unit] =
+    val autoStartList = configs.filter(_.autoStart)
+    if autoStartList.nonEmpty then
+      logger.info(
+        s"[daemon] Auto-starting ${autoStartList.length} daemon(s): ${autoStartList.map(_.name).mkString(", ")}"
+      )
+        *> autoStartList.traverse_(cfg =>
+          start(cfg)
+            .handleErrorWith(e => logger.error(s"[daemon] Failed to auto-start '${cfg.name}': ${e.getMessage}"))
+        )
+    else IO.unit
 
   /**
    * seal 批（2026-11-03）：**孤儿收尸**单点。`autoStart` 内部本来就先收尸再拉起；

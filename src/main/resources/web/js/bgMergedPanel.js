@@ -76,6 +76,8 @@ let grpLabel = null;
 let grpList = null;
 /** @type {HTMLElement|null} 载体级空态行（两节皆空时的唯一内容）。 */
 let emptyRow = null;
+/** @type {HTMLElement|null} 常驻进程节（骨架属主 = 本文件；行渲染/签文案 = daemons.js）。 */
+let dSec = null;
 
 /**
  * 面板外框同步（空节收节 + 载体级空态）。
@@ -91,14 +93,18 @@ export function syncBgMergedChrome() {
   if (!carrier) return;
   const tSec = carrier.querySelector('.bg-section-tasks');
   const aSec = carrier.querySelector('.bg-section-agents');
+  const dSecNow = carrier.querySelector('.bg-section-daemons');
   const tList = tSec ? tSec.querySelector('.bg-dropdown-list') : null;
   const aList = aSec ? aSec.querySelector('.bg-dropdown-list') : null;
+  const dList = dSecNow ? dSecNow.querySelector('.bg-daemon-list') : null;
   const taskRows = tList ? tList.querySelectorAll('.bg-task-row').length : 0;
   const agentRows = aList ? aList.querySelectorAll('.bg-task-row').length : 0;
+  const daemonRows = dList ? dList.querySelectorAll('.bg-daemon-row').length : 0;
   if (tSec) tSec.hidden = taskRows === 0;
   if (aSec) aSec.hidden = agentRows === 0;
+  if (dSecNow) dSecNow.hidden = daemonRows === 0; // 空节收节（无内容不摆空壳）
   if (emptyRow) {
-    const bothEmpty = taskRows === 0 && agentRows === 0;
+    const bothEmpty = taskRows === 0 && agentRows === 0 && daemonRows === 0;
     emptyRow.hidden = !bothEmpty;
     if (bothEmpty) {
       emptyRow.textContent = carrier.classList.contains('bg-temp-tasks') ? t('bg.empty') : t('bg.emptyMerged');
@@ -144,6 +150,20 @@ export function initBgMergedPanel() {
   aSec.appendChild(gList);
   grpList = /** @type {HTMLElement} */ (gList);
 
+  // 常驻进程节（常驻进程统一批 2026-12-21，作者令「常驻进程是需要跟随stand启动
+  // 而启动的」）：daemon 家族的唯一入口自本面板出——自动任务面板的常驻进程页签
+  // 与旧顶栏 #daemon-panel（无入口死面）同时退役。骨架在此（与两节同构、空节收
+  // 节同律）；行渲染/动作/签文案（含 running 计数）在 daemons.js。
+  dSec = document.createElement('div');
+  dSec.className = 'bg-section bg-section-daemons';
+  const daemonLabelNode = document.createElement('div');
+  daemonLabelNode.className = 'mh-bg-grp ds-section-label';
+  dSec.appendChild(daemonLabelNode);
+  const daemonListNode = document.createElement('div');
+  daemonListNode.className = 'bg-dropdown-list bg-daemon-list';
+  dSec.appendChild(daemonListNode);
+  carrier.appendChild(dSec);
+
   // 载体级空态行（两节皆空时的唯一内容；结构常驻、显隐由 syncBgMergedChrome 定）。
   emptyRow = document.createElement('div');
   emptyRow.className = 'bg-dropdown-empty bg-merged-empty';
@@ -162,6 +182,7 @@ export function initBgMergedPanel() {
   grpMo = new MutationObserver(sync);
   grpMo.observe(gList, { childList: true });
   grpMo.observe(cList, { childList: true });
+  grpMo.observe(daemonListNode, { childList: true });
   sync();
 
   window.addEventListener('locale-changed', sync);

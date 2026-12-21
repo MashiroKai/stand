@@ -2440,6 +2440,22 @@ export default {
   'aih.unavailable': 'Unreadable right now',
   'aih.noRecord': 'No delegate record',
   'bg.sectionAgents': 'Sub-agents',
+  // Resident-process section (unify batch 2026-12-21, author: resident processes
+  // must start with Stand): section label + row status words + log modal; single
+  // entry = the background panel.
+  'bg.sectionDaemons': 'Resident Processes',
+  'bg.daemon.running': 'Running',
+  'bg.daemon.starting': 'Starting',
+  'bg.daemon.stopped': 'Stopped',
+  'bg.daemon.crashed': 'Crashed',
+  'bg.daemon.autoStart': 'Auto-start',
+  'bg.daemon.autoOn': 'on',
+  'bg.daemon.autoOff': 'off',
+  'bg.daemon.lastOutput': 'Last output',
+  'bg.daemon.log': 'Logs',
+  'bg.daemon.logTitle': 'Process log',
+  'bg.daemon.logClose': 'Close log',
+  'bg.daemon.noOutput': 'No output yet',
   'bg.empty': 'No background tasks running',
   'bg.emptyMerged': 'No background agents or tasks',
   // 设备同级批（作者令 2026-11-01「本地/远程这组徽标整对退役」）：bg.kind.local /
@@ -3106,18 +3122,14 @@ export default {
   'search.cardLoadFailed': 'Card assets failed to load',
 
   // === Daemons (Heartbeat) ===
-  'daemons.title': 'Heartbeat',
-  'daemons.pollEvery': 'Polls every 5 s',
-  'daemons.empty': 'No heartbeats',
-  'daemons.emptyHint': 'Heartbeats are created by your Agent while it runs tasks (e.g. ask it to start a dev server) — for services that need to stay online.',
-  'daemons.emptyHint2': 'The host periodically probes the service port and relaunches the process about 10 seconds after it goes down.',
-  'daemons.emptyHint3': 'Typical uses: dev servers, scheduled jobs, continuous monitoring.',
+  // Resident-process unify batch (2026-12-21): old panel title / empty-state copy
+  // retired with the dead #daemon-panel; action words reused by the background
+  // panel section rows (daemons.js). Terminology per author: "resident process".
   'daemons.start': 'Start',
   'daemons.stop': 'Stop',
   'daemons.restart': 'Restart',
-  'daemons.restartFirst': 'Start first',
-  'daemons.deleteTitle': 'Delete Daemon',
-  'daemons.deleteConfirm': 'Delete daemon "{name}"?',
+  'daemons.deleteTitle': 'Delete Resident Process',
+  'daemons.deleteConfirm': 'Delete resident process "{name}"?',
   // daemonpanel Phase A — config panel (daemons.config* keys)
   'daemons.config': 'Configure',
   'daemons.configClose': 'Close',

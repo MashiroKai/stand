@@ -217,7 +217,7 @@ async function stageScene(page) {
 
 async function geometry(page, tag) {
   const g = await page.evaluate(() => {
-    const ids = ['reminder-panel', 'daemon-panel', 'settings-modal', 'memory-modal', 'rules-modal'];
+    const ids = ['reminder-panel', 'settings-modal', 'memory-modal', 'rules-modal'];
     const out = { ids: [], band: null, extra: [] };
     for (const id of ids) {
       const el = document.getElementById(id);
@@ -240,7 +240,7 @@ async function geometry(page, tag) {
     const sug = window.__scrollUnderGlass;
     return { ...out, sug: sug ? sug.state() : null };
   });
-  ok(`G1[${tag}] 五面套用清点（挂类 + ::after blur + mask 渐变 + 28px）`,
+  ok(`G1[${tag}] 四面套用清点（挂类 + ::after blur + mask 渐变 + 28px；daemon-panel 已随常驻进程统一批退役）`,
     g.ids.every((x) => x.present && /blur/.test(x.blur) && /linear-gradient/.test(x.mask) && approx(parseFloat(x.h), 28, 0.5)),
     g.ids.map((x) => `${x.id}:${x.present ? '✓' : '✗'}/blur=${/blur/.test(x.blur) ? '✓' : '✗'}/mask=${/linear-gradient/.test(x.mask) ? '✓' : '✗'}/h=${x.h}`).join(' '));
   ok(`G1[${tag}] 顶带裙边退役：#top-overlays 不挂类、::after 不存在（穿顶首行零蒙层）`,
