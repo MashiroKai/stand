@@ -111,7 +111,7 @@ pub struct EngineBinary {
     pub jar: PathBuf,
 }
 
-fn pick_newest_jar(dir: &Path) -> Option<PathBuf> {
+pub fn pick_newest_jar(dir: &Path) -> Option<PathBuf> {
     let entries = std::fs::read_dir(dir).ok()?;
     let mut best: Option<PathBuf> = None;
     for e in entries.flatten() {

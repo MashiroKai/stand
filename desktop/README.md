@@ -8,6 +8,7 @@
 desktop/
   package.json              # 仅声明 @tauri-apps/cli；未接入根 package.json 脚本
   package-lock.json         # 锁定打包用的 @tauri-apps/cli 版本
+  packaging/                # 换包链路脚本与文档（build-desktop-installer / swap-engine-jar / rollback-engine-jar / README）
   ui/index.html             # 启动失败时的本地兜底页（frontendDist）
   src-tauri/
     Cargo.toml / build.rs
@@ -15,13 +16,14 @@ desktop/
     capabilities/default.json
     icons/
     src/
-      main.rs               # 入口：决策→窗/托盘/日志/退出
-      config.rs             # 数据根与端口解析（含单测）
+      main.rs               # 入口：决策→窗/托盘/日志/退出；--swap-jar 启动换包；托盘「更换引擎包（本地 jar）」
+      config.rs             # 数据根与端口解析 + --swap-jar/--expect-sha256 解析（含单测）
       engine.rs             # 健康探测 / Attach·Launch·Refuse 判定 / 子进程拉起与停止 / STOP_GRACE / 残留 .pid 清理（含单测）
+      swap.rs               # 更换引擎包（本地 jar）：sha256 校验→暂存→备份→原子切换→回滚（含单测）
       http.rs               # loopback HTTP（GET/POST，ureq）
       auth.rs               # ticket URL 获取与重试、URL 脱敏（含单测）
     bundle/                 # 打包暂存（不入库，见 .gitignore）：bundle/engine/stand-assembly-*.jar + bundle/runtime/（jlink 产物）
-  evidence/                 # 取证（B1 见 evidence/b1-20261219-235144/；B2 见 evidence/b2-20261220-0137/；B2b 见 evidence/b2b-icon-20261220-0216/）
+  evidence/                 # 取证（B1 见 evidence/b1-20261219-235144/；B2 见 evidence/b2-20261220-0137/；B2b 见 evidence/b2b-icon-20261220-0216/；换包批次见 D:\stand\stand\.stand\tmp\desktop-app-swap-20261221\）
 ```
 
 ## 怎么跑（开发 / 验收）
@@ -92,6 +94,15 @@ cd desktop && TAURI_BUNDLER_TOOLS_GITHUB_MIRROR="https://gh-proxy.com" npm run t
 - **安装版验收（B2）**：用隔离数据根运行（`--home <worktree>/.stand/tmp/desktop-home-b2 --port 6182`），壳日志确认引擎由安装目录的 `runtime\bin\java.exe` + `engine\stand-assembly-2026.12.18-beta.4.jar` 拉起（`engine ready pid=8120 version=Some("2026.12.18-beta.4")`），窗口显示已认证控制台，全程未碰生产 `:6138`（PID 60916）与 `~/.stand`。卸载后隔离数据根 280 文件 / 3,459,860 字节原样保留。
 - **B2b 卸载实测注意**：本构建的 `uninstall.exe /S` 仍会弹出 NSIS 确认对话框（含「Delete the application data」复选框，默认不勾选，见 `14-uninstaller-dialog.png`）——不是完全静默；点 `Uninstall` 后才真正卸载（exit 0 只代表启动器返回）。不勾选时只删安装目录、开始菜单快捷方式、HKCU 卸载项，`%LOCALAPPDATA%\space.mystand.desktop`（WebView2 缓存）与 `--home` 隔离数据根保留。
 
+## 更换引擎包（本地 jar，B2-补交付）
+
+「以后换新包 = 桌面版内直接换引擎 jar」，取代手工换包。两个入口同一套代码路径（`swap.rs`）：
+
+- **托盘菜单**「更换引擎包（本地 jar）…」：文件选择器选 jar → 有 `<jar>.sha256` sidecar 则强校验（错则拒装、引擎不动）；没有则弹确认框展示算出的哈希（设计 §五口径：不假装校验过）→ 后台执行：停自有引擎（优雅 60s）→ 备份旧包到 `engine\backup\<旧包名>.prev-<时间戳>`（带 `.sha256`，保 3 份）→ 暂存副本复验哈希后原子换入 → 重启引擎 → `/api/health` 读新版本 → 窗口自动重载、tooltip 更新。壳全程不退出。
+- **脚本化** `--swap-jar <jar>`（可加 `--expect-sha256 <hex>`）：摘要必须有（sidecar 或 `--expect-sha256` 二选一，缺则拒装）。壳启动时先校验（校验不过引擎分毫不动），再停自有引擎、换包，然后正常拉起新 jar。对应脚本 `packaging/swap-engine-jar.ps1`（自动停壳→带参重启→health 校验）与 `packaging/rollback-engine-jar.ps1`（取最新备份按 sidecar 校验后原路换回）。
+
+拒装/失败行为：sha256 不符 → `swap: rejected` 落日志、旧版继续服务；新 jar 起不来（`wait_ready` 120s）→ 自动回滚最新备份并重启，旧版继续服务；附着模式（引擎归别的壳管）、`STAND_DESKTOP_JAR` 开发覆盖、exe 旁无安装布局 `engine\`、端口被别的数据根占用 → 拒绝换包。换包只写安装目录（`engine\`、`engine\backup\`），数据根零接触。完整链路与命令见 `packaging/README.md`；隔离验收证据见本批 evidence 目录。
+
 ## 图标（B2b，方案 A 墨牌书法 S）
 
 品牌规矩：单色墨/纸，不用绿蓝。作者 2026-12-20 01:22 选定方案 A「官网原版书法 S」，替换掉原来的占位蓝紫方块图标。方案文档：`D:\stand-data\projects\stand\.stand\docs\独立App图标方案__20261220_010847.md`。
@@ -138,12 +149,14 @@ cd desktop && TAURI_BUNDLER_TOOLS_GITHUB_MIRROR="https://gh-proxy.com" npm run t
 ## 窗口与托盘
 
 - 关闭窗口（X）不会退出：隐藏到托盘，壳与引擎继续跑。
-- 托盘图标：左键点击 = 显示主窗口；右键菜单五项：
+- 托盘图标：左键点击 = 显示主窗口；右键菜单六项：
   - `Show Stand`：显示并聚焦窗口
   - `Hide window`：隐藏窗口
   - `Open data folder`：在资源管理器打开数据根
   - `Open logs folder`：在资源管理器打开 `<数据根>/logs`
+  - `更换引擎包（本地 jar）…`：选一个 `stand-assembly-*.jar` 换入（见下节）；附着模式/开发覆盖/无安装布局时置灰
   - `Quit Stand`：壳先向自己拉起的引擎发 `POST /api/shutdown`（带本数据根令牌）请求排空退出，最多等 **60s**（`STOP_GRACE`），超时则 kill 子进程并清理残留 `.pid`，然后壳退出；若是 Attach 模式则不动别人的引擎，只退出壳
+- 托盘 tooltip 显示双版本：`Stand Desktop v<壳版本> · engine <引擎版本>`（引擎起后由 `/api/health` 读得）。
 - 启动失败时窗口加载本地 `ui/index.html` 并显示失败原因。
 - B2 在安装版（隔离数据根 + 6182）上实测：菜单五项齐全（tooltip「Stand Desktop」）；`Hide window` 后窗口消失、壳与引擎存活、`:6182` 仍在监听；`Show Stand` 后窗口恢复并显示控制台；`Quit Stand` 优雅退出，详见下节。`Open data folder` / `Open logs folder` 两项当晚只确认了菜单存在，未点击。
 
@@ -239,7 +252,8 @@ B1 的 15s 宽限在真实窗口场景下不够：点 `Quit Stand` 时引擎 15s
 
 ## 已知现象与限制
 
-- **整包更新**（壳 + runtime + jar 一起更新）未做，等段 1 版本同步合入后再接。
+- **整包更新**（壳 + runtime + jar 一起更新）未做，等段 1 版本同步合入后再接；本批补齐的是设计 §五的「本地包」换 jar 路径，发布清单 stable/beta 来源仍未做。
+- **换包（B2-补）边界**：附着模式不换包（菜单置灰）；引擎侧「应用安装形态守卫」未做（`InstallLayout` 只有 msi 守卫，需改 Scala 走 sbt）——守卫上线前不要对应用装的引擎从控制台发远端更新。
 - **Attach 路径**只过了单测（`engine::tests::same_home_attaches` 等），未在真机做「先起引擎再开壳附着」的端到端验收；`--home` 指向标准根 `~/.stand` 的真机验收也未做（红线：只用隔离数据根）。
 - **托盘 watcher 的自动重启**只用单测与代码走读覆盖，未做真机 kill 引擎验收。
 - **`Open data folder` / `Open logs folder`** 菜单项在 B2 只确认存在，未点击验收。

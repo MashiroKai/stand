@@ -4,6 +4,7 @@ mod auth;
 mod config;
 mod engine;
 mod http;
+mod swap;
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -41,12 +42,13 @@ fn log_line(home: &Path, msg: &str) {
 
 pub struct ShellState {
     pub cfg: ShellConfig,
-    pub bin: Option<EngineBinary>,
+    pub bin: Mutex<Option<EngineBinary>>,
     pub child: Mutex<Option<Child>>,
     pub quitting: AtomicBool,
     pub attached: AtomicBool,
     pub watch: AtomicBool,
     pub restarts: AtomicUsize,
+    pub swapping: AtomicBool,
     pub open_url: Mutex<String>,
     pub startup_error: Mutex<Option<String>>,
 }
@@ -104,6 +106,296 @@ fn reload_window(app: &AppHandle, url: &str) {
     }
 }
 
+fn set_tray_tooltip(app: &AppHandle, engine_version: Option<&str>) {
+    let shell_v = app.package_info().version.to_string();
+    let text = match engine_version {
+        Some(v) => format!("Stand Desktop v{shell_v} · engine {v}"),
+        None => format!("Stand Desktop v{shell_v}"),
+    };
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_tooltip(Some(text));
+    }
+}
+
+fn short_digest(d: &str) -> String {
+    if d.len() > 32 {
+        format!("{}…{}", &d[..16], &d[d.len() - 16..])
+    } else {
+        d.to_string()
+    }
+}
+
+/// Scripted swap at startup (`--swap-jar`): verify the selected jar first (a
+/// rejected jar never disturbs a running engine), stop our own engine
+/// gracefully if it is running, then install (backup kept) so the normal
+/// launch below boots the new jar.
+fn startup_swap(
+    cfg: &ShellConfig,
+    exe_dir: &Path,
+    dev_override: bool,
+    selected: &Path,
+    expect: Option<&str>,
+) -> Result<swap::InstallOutcome, String> {
+    if dev_override {
+        return Err(
+            "STAND_DESKTOP_JAR dev override is active; swapping only applies to the installed engine/ layout"
+                .to_string(),
+        );
+    }
+    let ed = swap::engine_dir(exe_dir);
+    if !swap::installed_layout(exe_dir, dev_override) {
+        return Err(format!("no installed engine/ layout at {}", ed.display()));
+    }
+    let digest = swap::verify_digest(selected, expect)?;
+    log_line(&cfg.home, &format!("swap: verified {} sha256={digest}", selected.display()));
+    if let Some(h) = engine::probe_health(cfg.port) {
+        let own_pid = engine::read_pid_file(&cfg.home);
+        let occupant_pid = engine::probe_shutdown_pid(cfg.port);
+        match engine::decide(Some(&h), occupant_pid, own_pid, config::BRAND_PRODUCT) {
+            Decision::Attach { .. } => {
+                log_line(&cfg.home, "swap: stopping our engine for the swap (graceful)");
+                let _ = engine::request_shutdown(cfg.port, &cfg.home, 2500);
+                if !swap::wait_engine_down(cfg.port, engine::STOP_GRACE) {
+                    return Err("engine did not stop within grace; swap aborted".to_string());
+                }
+            }
+            Decision::Refuse(r) => {
+                return Err(format!("port occupant is not our engine: {r}"));
+            }
+            Decision::Launch => {}
+        }
+    }
+    let label = swap::now_label();
+    let out = swap::install_jar(&ed, selected, Some(&digest), &label)?;
+    log_line(
+        &cfg.home,
+        &format!(
+            "swap: installed {} (previous backed up to {})",
+            out.installed.display(),
+            out.backup
+                .as_ref()
+                .map(|b| b.display().to_string())
+                .unwrap_or_else(|| "<none>".to_string())
+        ),
+    );
+    Ok(out)
+}
+
+/// Tray「更换引擎包（本地 jar）…」: pick a jar, verify its digest (sidecar when
+/// present, explicit confirm otherwise), then swap in a worker thread so the
+/// tray stays responsive. Refused in attach mode — the engine belongs to
+/// another shell instance there.
+fn run_swap_menu(app: &AppHandle, st: &Arc<ShellState>, exe_dir: &Path) {
+    let home = st.cfg.home.clone();
+    if st.attached.load(Ordering::SeqCst) {
+        log_line(&home, "swap: unavailable in attach mode (engine owned by another shell instance)");
+        return;
+    }
+    if st
+        .swapping
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        log_line(&home, "swap: already in progress");
+        return;
+    }
+    let Some(selected) = rfd::FileDialog::new()
+        .set_title("选择新的引擎包 stand-assembly-*.jar")
+        .add_filter("stand-assembly jar", &["jar"])
+        .pick_file()
+    else {
+        st.swapping.store(false, Ordering::SeqCst);
+        return;
+    };
+    let digest = match confirm_swap_digest(&selected) {
+        Ok(d) => d,
+        Err(e) => {
+            st.swapping.store(false, Ordering::SeqCst);
+            log_line(&home, &format!("swap: rejected: {e}"));
+            if !e.contains("cancelled") {
+                rfd::MessageDialog::new()
+                    .set_title("更换引擎包")
+                    .set_level(rfd::MessageLevel::Error)
+                    .set_description(format!("拒绝安装：{e}\n\n当前引擎未受影响。"))
+                    .show();
+            }
+            return;
+        }
+    };
+    log_line(&home, &format!("swap: begin selected={} sha256={digest}", selected.display()));
+    let app = app.clone();
+    let st = st.clone();
+    let exe_dir = exe_dir.to_path_buf();
+    std::thread::spawn(move || {
+        let result = run_swap_in_shell(&app, &st, &exe_dir, &selected, &digest);
+        st.swapping.store(false, Ordering::SeqCst);
+        match result {
+            Ok(v) => log_line(&st.cfg.home, &format!("swap: ok, engine now {v}")),
+            Err(e) => {
+                log_line(&st.cfg.home, &format!("swap: FAILED: {e}"));
+                rfd::MessageDialog::new()
+                    .set_title("更换引擎包")
+                    .set_level(rfd::MessageLevel::Warning)
+                    .set_description(format!(
+                        "换包未完成：{e}\n\n有备份时已自动回滚到上一版，详见 logs/desktop-shell.log。"
+                    ))
+                    .show();
+            }
+        }
+    });
+}
+
+/// Digest policy for the interactive path: a sidecar `<jar>.sha256` must match
+/// when present; without one, show the computed hash and require explicit
+/// consent (设计 §五：没给摘要时不假装校验过).
+fn confirm_swap_digest(selected: &Path) -> Result<String, String> {
+    match swap::read_sidecar_digest(selected) {
+        Ok(Some(expected)) => {
+            let d = swap::sha256_hex(selected)?;
+            if d == expected {
+                Ok(d)
+            } else {
+                Err(format!(
+                    "sha256 mismatch: {} says {expected}, file is {d}",
+                    swap::sidecar_path(selected).display()
+                ))
+            }
+        }
+        Ok(None) => {
+            let d = swap::sha256_hex(selected)?;
+            let name = selected
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let ok = matches!(
+                rfd::MessageDialog::new()
+                    .set_title("更换引擎包")
+                    .set_level(rfd::MessageLevel::Info)
+                    .set_buttons(rfd::MessageButtons::YesNo)
+                    .set_description(format!(
+                        "未找到摘要文件 {name}.sha256，本次按你确认的哈希安装（未做自动校验）。\n\n文件：{name}\nsha256：{}\n\n确认更换并重启引擎？",
+                        short_digest(&d)
+                    ))
+                    .show(),
+                rfd::MessageDialogResult::Yes | rfd::MessageDialogResult::Ok
+            );
+            if ok {
+                Ok(d)
+            } else {
+                Err("cancelled by user".to_string())
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The in-shell swap: stop own engine child → install jar → restart → health
+/// check; on failed readiness roll back to the newest backup automatically.
+fn run_swap_in_shell(
+    app: &AppHandle,
+    st: &Arc<ShellState>,
+    exe_dir: &Path,
+    selected: &Path,
+    digest: &str,
+) -> Result<String, String> {
+    let ed = swap::engine_dir(exe_dir);
+    let stopped = {
+        let mut g = st.child.lock().unwrap();
+        match g.as_mut() {
+            Some(ch) => engine::stop_child(ch, st.cfg.port, &st.cfg.home),
+            None => true,
+        }
+    };
+    log_line(
+        &st.cfg.home,
+        &format!(
+            "swap: engine child stopped ({})",
+            if stopped { "graceful" } else { "killed after grace timeout" }
+        ),
+    );
+    let label = swap::now_label();
+    let out = swap::install_jar(&ed, selected, Some(digest), &label)?;
+    log_line(
+        &st.cfg.home,
+        &format!(
+            "swap: installed {} (previous backed up to {})",
+            out.installed.display(),
+            out.backup
+                .as_ref()
+                .map(|b| b.display().to_string())
+                .unwrap_or_else(|| "<none>".to_string())
+        ),
+    );
+    match spawn_ready(st, &out.installed) {
+        Ok((ch, h)) => {
+            *st.child.lock().unwrap() = Some(ch);
+            st.watch.store(true, Ordering::SeqCst);
+            st.restarts.store(0, Ordering::SeqCst);
+            let (url, why) = auth::open_url_detailed(st.cfg.port, &st.cfg.home, 5000, 30);
+            reload_window(app, &url);
+            set_tray_tooltip(app, h.version.as_deref());
+            log_line(
+                &st.cfg.home,
+                &format!(
+                    "swap: engine ready version={:?} auth={}",
+                    h.version,
+                    if why.is_none() { "ticket".to_string() } else { format!("unauthenticated ({})", why.unwrap()) }
+                ),
+            );
+            Ok(h.version.unwrap_or_else(|| "unknown".to_string()))
+        }
+        Err(e) => {
+            log_line(&st.cfg.home, &format!("swap: new jar not ready ({e}); rolling back"));
+            match swap::restore_latest_backup(&ed) {
+                Ok(p) => {
+                    log_line(&st.cfg.home, &format!("swap: restored previous jar {}", p.display()));
+                    match spawn_ready(st, &p) {
+                        Ok((ch, h)) => {
+                            *st.child.lock().unwrap() = Some(ch);
+                            st.watch.store(true, Ordering::SeqCst);
+                            let (url, _) = auth::open_url_detailed(st.cfg.port, &st.cfg.home, 5000, 30);
+                            reload_window(app, &url);
+                            set_tray_tooltip(app, h.version.as_deref());
+                            Err(format!(
+                                "new jar failed readiness ({e}); previous version {} is serving again",
+                                h.version.unwrap_or_default()
+                            ))
+                        }
+                        Err(e2) => Err(format!(
+                            "new jar failed readiness ({e}); rollback restart also failed ({e2})"
+                        )),
+                    }
+                }
+                Err(e2) => Err(format!("new jar failed readiness ({e}); rollback failed ({e2})")),
+            }
+        }
+    }
+}
+
+/// Update the shell's engine jar and spawn + wait for readiness.
+fn spawn_ready(st: &Arc<ShellState>, jar: &Path) -> Result<(Child, engine::Health), String> {
+    {
+        let mut g = st.bin.lock().unwrap();
+        match g.as_mut() {
+            Some(b) => b.jar = jar.to_path_buf(),
+            None => return Err("no engine binary resolved".to_string()),
+        }
+    }
+    let bin = st.bin.lock().unwrap().clone().ok_or("no engine binary")?;
+    let mut ch = engine::spawn_engine(&bin, &st.cfg)?;
+    let pid = ch.id();
+    match engine::wait_ready(st.cfg.port, &mut ch, Duration::from_secs(120)) {
+        Ok(h) => {
+            log_line(&st.cfg.home, &format!("swap: engine spawned pid={pid}"));
+            Ok((ch, h))
+        }
+        Err(e) => {
+            let _ = ch.kill();
+            Err(e)
+        }
+    }
+}
+
 fn spawn_watcher(app: AppHandle, st: Arc<ShellState>) {
     std::thread::spawn(move || {
         loop {
@@ -144,7 +436,7 @@ fn spawn_watcher(app: AppHandle, st: Arc<ShellState>) {
             if st.quitting.load(Ordering::SeqCst) {
                 return;
             }
-            let Some(bin) = st.bin.clone() else {
+            let Some(bin) = st.bin.lock().unwrap().clone() else {
                 log_line(&st.cfg.home, "watcher: no engine binary resolved; cannot restart");
                 continue;
             };
@@ -181,6 +473,7 @@ fn spawn_watcher(app: AppHandle, st: Arc<ShellState>) {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let cfg = ShellConfig::resolve(&args, |k| std::env::var(k).ok());
+    let swap_args = config::resolve_swap_args(&args);
     let _ = std::fs::create_dir_all(&cfg.home);
     let _ = std::fs::create_dir_all(cfg.home.join("logs"));
     log_line(
@@ -192,7 +485,22 @@ fn main() {
         .ok()
         .and_then(|p| p.parent().map(|x| x.to_path_buf()))
         .unwrap_or_else(|| Path::new(".").to_path_buf());
-    let bin = engine::resolve_engine_binary(&exe_dir, &|k| std::env::var(k).ok());
+    let dev_override = std::env::var("STAND_DESKTOP_JAR")
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false);
+
+    // Scripted swap (`--swap-jar`): verify first — a rejected jar must never
+    // disturb a running engine. On success the engine binary below resolves to
+    // the freshly installed jar; on rejection we continue with the old one.
+    let mut swapped: Option<swap::InstallOutcome> = None;
+    if let Some(selected) = &swap_args.jar {
+        match startup_swap(&cfg, &exe_dir, dev_override, selected, swap_args.expect_sha256.as_deref()) {
+            Ok(out) => swapped = Some(out),
+            Err(e) => log_line(&cfg.home, &format!("swap: rejected: {e}")),
+        }
+    }
+
+    let mut bin = engine::resolve_engine_binary(&exe_dir, &|k| std::env::var(k).ok());
     match &bin {
         Ok(b) => log_line(
             &cfg.home,
@@ -280,7 +588,44 @@ fn main() {
                             Err(e) => {
                                 log_line(&cfg.home, &format!("engine did not become ready: {e}"));
                                 let _ = ch.kill();
-                                startup_error = Some(e);
+                                if swapped.is_some() {
+                                    // Auto-rollback: the freshly swapped jar never
+                                    // came up, put the previous one back and retry.
+                                    match swap::restore_latest_backup(&swap::engine_dir(&exe_dir)) {
+                                        Ok(p) => {
+                                            log_line(&cfg.home, &format!("swap: rolled back to {}", p.display()));
+                                            if let Ok(b) = bin.as_mut() {
+                                                b.jar = p;
+                                            }
+                                            let spawn_res = match bin.as_ref() {
+                                                Ok(b) => engine::spawn_engine(b, &cfg),
+                                                Err(e) => Err(format!("no engine binary: {e}")),
+                                            };
+                                            match spawn_res {
+                                                Ok(mut ch2) => {
+                                                    match engine::wait_ready(cfg.port, &mut ch2, Duration::from_secs(120)) {
+                                                        Ok(h) => {
+                                                            log_line(&cfg.home, &format!("engine ready (rolled back) pid={} version={:?}", ch2.id(), h.version));
+                                                            child = Some(ch2);
+                                                            watch = true;
+                                                            let (u, why) = auth::open_url_detailed(cfg.port, &cfg.home, 5000, 30);
+                                                            log_line(&cfg.home, &format!("console url: {} auth={}", auth::redact_url(&u), if why.is_none() { "ticket".to_string() } else { format!("unauthenticated ({})", why.unwrap()) }));
+                                                            open_url = u;
+                                                        }
+                                                        Err(e2) => {
+                                                            let _ = ch2.kill();
+                                                            startup_error = Some(format!("rollback engine not ready: {e2}"));
+                                                        }
+                                                    }
+                                                }
+                                                Err(e2) => startup_error = Some(format!("rollback spawn failed: {e2}")),
+                                            }
+                                        }
+                                        Err(e2) => startup_error = Some(format!("rollback failed: {e2} (engine error: {e})")),
+                                    }
+                                } else {
+                                    startup_error = Some(e);
+                                }
                             }
                         }
                     }
@@ -298,17 +643,19 @@ fn main() {
 
     let state = Arc::new(ShellState {
         cfg: cfg.clone(),
-        bin: bin.ok(),
+        bin: Mutex::new(bin.ok()),
         child: Mutex::new(child),
         quitting: AtomicBool::new(false),
         attached: AtomicBool::new(attached),
         watch: AtomicBool::new(watch),
         restarts: AtomicUsize::new(0),
+        swapping: AtomicBool::new(false),
         open_url: Mutex::new(open_url.clone()),
         startup_error: Mutex::new(startup_error.clone()),
     });
 
     let st_setup = state.clone();
+    let exe_dir_setup = exe_dir.clone();
 
     tauri::Builder::default()
         .manage(state.clone())
@@ -357,11 +704,23 @@ fn main() {
             let hide_item = MenuItem::with_id(app, "hide", "Hide window", true, None::<&str>)?;
             let data_item = MenuItem::with_id(app, "open-data", "Open data folder", true, None::<&str>)?;
             let logs_item = MenuItem::with_id(app, "open-logs", "Open logs folder", true, None::<&str>)?;
+            // 更换引擎包（本地 jar）: only when the shell owns the engine in the
+            // installed layout (attach mode and dev jar override disable it).
+            let swap_ok = !st.attached.load(Ordering::SeqCst)
+                && st.bin.lock().unwrap().is_some()
+                && swap::installed_layout(&exe_dir_setup, dev_override);
+            let swap_item = MenuItem::with_id(
+                app,
+                "swap-jar",
+                "更换引擎包（本地 jar）…",
+                swap_ok,
+                None::<&str>,
+            )?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Stand", true, None::<&str>)?;
             let menu = Menu::with_items(
                 app,
-                &[&show_item, &hide_item, &data_item, &logs_item, &sep, &quit_item],
+                &[&show_item, &hide_item, &data_item, &logs_item, &swap_item, &sep, &quit_item],
             )?;
 
             let mut tray = TrayIconBuilder::with_id("main-tray")
@@ -378,6 +737,7 @@ fn main() {
                         }
                         "open-data" => open_path(&st.cfg.home),
                         "open-logs" => open_path(&st.cfg.home.join("logs")),
+                        "swap-jar" => run_swap_menu(app, &st, &exe_dir_setup),
                         "quit" => do_quit(app, &st),
                         _ => {}
                     }
@@ -397,6 +757,10 @@ fn main() {
             }
             let _tray = tray.build(app)?;
             log_line(&st.cfg.home, "tray icon built");
+
+            // 版本一处显示：壳版本 + 引擎版本（托盘 tooltip）。
+            let v = engine::probe_health(st.cfg.port).and_then(|h| h.version);
+            set_tray_tooltip(&handle, v.as_deref());
 
             spawn_watcher(app.handle().clone(), st);
             Ok(())
