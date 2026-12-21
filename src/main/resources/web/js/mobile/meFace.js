@@ -170,7 +170,7 @@ function buildMeHome(body, teardowns = [], nav = null) {
   const gapNote = el(body, 'mf-me-gapnote');
   gapNote.hidden = true;
 
-  el(body, 'mf-hub-label mf-me-grouplabel').textContent = ttSync('个人资料与记忆', 'Profile & Memory');
+  el(body, 'mf-hub-label mf-me-grouplabel').textContent = ttSync('个人资料', 'Profile');
   const memHost = el(body, 'mf-hub-rows mf-me-fields');
   /** @type {{ getMode: () => 'preview'|'source', setMode: (m: 'preview'|'source') => void, toggleMode: () => void, save: () => void } | null} */
   let memApi = null;
@@ -223,7 +223,7 @@ function buildMeHome(body, teardowns = [], nav = null) {
         {
           id: 'me-memory-save-fab',
           icon: 'check',
-          label: '保存个人资料与记忆',
+          label: '保存个人资料',
           title: '保存',
           className: 'me-memory-save-fab',
           onClick: () => memApi?.save(),

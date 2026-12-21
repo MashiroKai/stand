@@ -428,7 +428,7 @@ export function openProfileFace() {
         {
           id: 'sp-memory-save-fab',
           icon: 'check',
-          label: '保存个人资料与记忆',
+          label: '保存个人资料',
           title: '保存',
           className: 'sp-memory-save-fab',
           onClick: () => memApi?.save(),

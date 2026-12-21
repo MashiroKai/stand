@@ -155,6 +155,15 @@ async function verifyBotProfileCommon(page, scopeSelector, containerSelector, la
   const toolbarCount = await scope.locator('.md-doc-toolbar').count();
   ok(`${labelPrefix} 无旧版顶部 Markdown 预览/源码条`, toolbarCount === 0, `toolbarCount=${toolbarCount}`);
 
+  // （基线陈旧重锚 2026-12-21）Soul.md 编辑器已下钻 Soul 子页（task#4749 · 作者令
+  // 2026-12-14「面板内下钻」）：< > 源码 FAB 与 Soul 预览断言随子页取证，断言本体
+  // 不变——容器从主卡换为子页面板（桌面 .bot-profile-subpage-panel / 手机
+  // .mobile-subpage[data-subpage="bot-profile-soul"]，FAB 由 kit mountCornerFabs
+  // 挂在子页内，stand-fab--bl 左下 16/24px 不变）。
+  await scope.locator('.bot-profile-soul-nav').click();
+  containerSelector = '.bot-profile-subpage-panel[data-profile-subpage="soul"], .mobile-subpage[data-subpage="bot-profile-soul"]';
+  await page.waitForSelector(containerSelector, { timeout: 8000 });
+
   // 3. Bottom-left Canvas-style FAB exists and sits in bottom-left of container
   const fab = page.locator('#bot-profile-source-fab');
   await fab.waitFor({ state: 'visible', timeout: 5000 });
@@ -180,7 +189,9 @@ async function verifyBotProfileCommon(page, scopeSelector, containerSelector, la
     Boolean(fabMetrics)
       && fabMetrics.hasClasses
       && fabMetrics.leftOffset >= 8 && fabMetrics.leftOffset <= 32
-      && fabMetrics.bottomOffset >= 8 && fabMetrics.bottomOffset <= 60,
+      // 底部上界含手机档让位令牌：mobileLayer.css :640 手机层 --fab-corner-bottom
+      // = --mobile-dock-top + 16px（实测 78px，FAB 抬到 dock 之上）；桌面子页 = 24px。
+      && fabMetrics.bottomOffset >= 8 && fabMetrics.bottomOffset <= 96,
     JSON.stringify(fabMetrics)
   );
 
@@ -267,7 +278,7 @@ try {
     await s.page.click('#bot-profile-source-fab');
     await settle(s.page, 250);
     const sourceState = await s.page.evaluate(() => {
-      const sub = document.querySelector('.mobile-subpage[data-subpage="bot-profile"]');
+      const sub = document.querySelector('.mobile-subpage[data-subpage="bot-profile-soul"]');
       const box = sub?.querySelector('.md-doc-box');
       const ta = sub?.querySelector('.md-doc-textarea');
       const fab = document.querySelector('#bot-profile-source-fab');
@@ -278,10 +289,7 @@ try {
         taVisible: Boolean(ta && ta.offsetParent !== null),
         taScrollH: ta ? ta.scrollHeight : 0,
         taClientH: ta ? ta.clientHeight : 0,
-        taBorderW: taCs ? taCs.borderTopWidth : '',
-        taBorderStyle: taCs ? taCs.borderTopStyle : '',
-        taRadius: taCs ? parseFloat(taCs.borderRadius) : 0,
-        taBg: taCs ? taCs.backgroundColor : '',
+        taMono: taCs ? taCs.fontFamily.toLowerCase().includes('mono') : false,
         pressed: fab?.getAttribute('aria-pressed'),
         fabColor: fabCs ? fabCs.color : '',
         fabBg: fabCs ? fabCs.backgroundColor : '',
@@ -289,14 +297,15 @@ try {
       };
     });
     ok(
-      'M2 点击左下角悬浮按钮切到源码态、textarea 自适应撑开且带清晰输入框边框，按钮保持中性玻璃态不变绿',
+      // （基线陈旧重锚 2026-12-21）Soul 源码态已是无框化 unclipped 设计
+      // （mdDocToggle.css :122/:144 —— border:none / 透明底 / 自适应通高），
+      // 旧「清晰输入框边框 / radius / 实底」断言随该设计退役；现断言 =
+      // monospace 源码态 + 自适应撑开 + FAB pressed 与中性玻璃态不变。
+      'M2 点击左下角悬浮按钮切到源码态、textarea 自适应撑开（monospace 无框化），按钮保持中性玻璃态不变绿',
       sourceState.mode === 'source'
         && sourceState.taVisible
         && sourceState.taScrollH <= sourceState.taClientH + 2
-        && sourceState.taBorderW !== '0px'
-        && sourceState.taBorderStyle === 'solid'
-        && sourceState.taRadius >= 8
-        && sourceState.taBg !== 'rgba(0, 0, 0, 0)'
+        && sourceState.taMono
         && sourceState.pressed === 'true'
         && Boolean(fabPreviewColor)
         && sourceState.fabColor === fabPreviewColor.color
@@ -313,10 +322,12 @@ try {
     // Toggle back to preview mode
     await s.page.click('#bot-profile-source-fab');
     await settle(s.page, 200);
-    const backMode = await s.page.locator('.mobile-subpage[data-subpage="bot-profile"] .md-doc-box').getAttribute('data-md-mode');
+    const backMode = await s.page.locator('.mobile-subpage[data-subpage="bot-profile-soul"] .md-doc-box').getAttribute('data-md-mode');
     ok('M3 再次点击左下角悬浮按钮切回渲染预览态', backMode === 'preview', `mode=${backMode}`);
 
-    // Close Bot profile -> FAB must not leak
+    // Close Bot profile -> FAB must not leak（子页先退：Soul 子页 › 返回主卡 › 关资料页）
+    await s.page.click('.mobile-subpage[data-subpage="bot-profile-soul"] .mobile-back-btn');
+    await settle(s.page, 250);
     await s.page.click('.mobile-subpage[data-subpage="bot-profile"] .mobile-back-btn');
     await settle(s.page, 250);
     const leakedFabs = await s.page.locator('#bot-profile-source-fab').count();
@@ -393,18 +404,19 @@ try {
       const fabCs = fab ? getComputedStyle(fab) : null;
       return {
         mode: box?.getAttribute('data-md-mode'),
-        taBorderW: taCs ? taCs.borderTopWidth : '',
-        taRadius: taCs ? parseFloat(taCs.borderRadius) : 0,
+        taMono: taCs ? taCs.fontFamily.toLowerCase().includes('mono') : false,
         fabColor: fabCs ? fabCs.color : '',
         fabBg: fabCs ? fabCs.backgroundColor : '',
         fabBorder: fabCs ? fabCs.borderColor : '',
       };
     });
     ok(
-      'M4c 个人主页左下角悬浮按钮可切到源码编辑态、带输入框边框且按钮保持中性玻璃态',
+      // （基线陈旧重锚 2026-12-21）与 M2 同案：unclipped 无框化设计下源码 textarea
+      // 不再有「输入框边框/radius」（类链 cfg-input set-field spm-textarea 基线同款，
+      // 实测 borderTop=0）；现断言 = monospace 源码态 + FAB 中性玻璃态不变。
+      'M4c 个人主页左下角悬浮按钮可切到源码编辑态（monospace 无框化）且按钮保持中性玻璃态',
       meSrcState.mode === 'source'
-        && meSrcState.taBorderW !== '0px'
-        && meSrcState.taRadius >= 8
+        && meSrcState.taMono
         && Boolean(meFabPreview)
         && meSrcState.fabColor === meFabPreview.color
         && meSrcState.fabBg === meFabPreview.bg
@@ -506,8 +518,11 @@ try {
       animations: 'disabled',
     });
 
-    // Close desktop modal -> FAB must not leak
-    await s.page.locator('.bot-profile-modal button', { hasText: '关闭' }).click();
+    // Close desktop modal -> FAB must not leak（子页先退再关面板：header × 在父面板，
+    // 子页打开期间父面板 hidden ⇒ 先 .profile-subpage-back-btn 退子页）
+    await s.page.locator('.profile-subpage-back-btn').click();
+    await settle(s.page, 250);
+    await s.page.locator('.bot-profile-modal .bot-profile-modal-close').click();
     await settle(s.page, 250);
     const leakedDesktopFabs = await s.page.locator('#bot-profile-source-fab').count();
     ok('D2 桌面关闭资料页后左下角悬浮按钮无残留', leakedDesktopFabs === 0, `leaked=${leakedDesktopFabs}`);
@@ -523,7 +538,9 @@ try {
     });
     ok('D3 好友 DM 对话内头像具备 pointer 与 button 语义', dmAvatarClickable);
     await s.page.click('.fm-modal-avatar');
-    await s.page.waitForSelector('.pf-modal .pf-field', { state: 'visible', timeout: 8000 });
+    // （基线陈旧重锚 2026-12-21）资料卡重构后字段容器为 .pf-fields（profileFace.js:368），
+    // 旧 .pf-field 已不存在；断言意图 = 打开好友资料页，锚 .pf-modal 即可。
+    await s.page.waitForSelector('.pf-modal', { state: 'visible', timeout: 8000 });
     ok('D4 好友 DM 对话内点击头像成功打开好友资料页', true);
 
     await s.close();
