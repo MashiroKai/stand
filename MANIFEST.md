@@ -614,3 +614,14 @@ Sublime / Notepad++ / JetBrains 的安装器默认**不写 PATH**（VS Code 用�
 - MANIFEST.md 冲突裁决：两侧原文并存（5429 先例，零改写；上两节即两侧原文）。唯一冲突文件即本文件，代码文件零冲突。
 - 全量门在本合并车道补跑（sbt Test / test + npm run check:frontend），读数与证据见 merge commit message
   与 `D:\stand\stand\.stand\tmp\group-pop-merge-20261220\evidence\`。
+
+---
+
+## NebLink 客户端中继提速批（perf/neblink-client-throughput-20261221，2026-12-21，additive 补记）
+
+- **Branch**: `perf/neblink-client-throughput-20261221`（基 feat/base `0498cc4fc`；worktree `.stand/worktrees/neblink-client-throughput-20261221`；未 push、未合 feat/base、未动主检出、未重启 :6138）。
+- **Task**: #5728 NebLink 提速诊断的作者侧客户端改动（服务端批见 link-server `perf/neblink-relay-throughput-20261221`）。
+- **Scope**: ① portal 上行 bulk 有界在途窗口（`RelayFrameSender.sendPipelined/sendPipelinedAwait` + 专用写出线程，`PortalTunnelBridge.scala:1726-1818`）；② `BodyChunkBytes` 44→128 KiB（驱逐窗安全档）+ 分片面 256 KiB 档 + env `NEBLINK_BODY_CHUNK_BYTES` 覆写（`:2352/:2368`）；③ dropbox 降速门（仅摘要/容量类失败降速，`DropboxService.scala:1132` + `AttachContract.scala:142`）；④ 初始假设速率 24→48 KiB/s（`AttachContract.scala:96`，DeviceXfer 别名同步）；⑤ ChunkTransport 停等不动（服务端 I9 强约束）；⑥ v2 二进制面客户端兼容确认（stand 不 offer `neblink.relay.v2` ⇒ env 翻转零影响）。
+- **验证**: Test/compile 全绿；定向 12 spec 122/122 绿；SendCycleSpec 含新增 P1–P6 17/17 绿（P6 读数 serialAdmit4Ms=355 / pipelinedAdmit4Ms=0）；T9（既有 sleep 型测试）在列车 e 全量门并行时抖过一次，单独复跑两轮均绿。
+- **Evidence**: `D:\stand\stand\.stand\tmp\neblink-client-throughput-20261221\`（REPORT.md + testlog2/3/4/5/final.txt + figs/）。
+- 全量门：未跑（列车 e 正在全量门，避让 sbt；定向全绿后回报「待全量门」）。

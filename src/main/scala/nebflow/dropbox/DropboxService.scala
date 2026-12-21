@@ -244,6 +244,10 @@ final class DropboxService private (
    * 失败后的速率假设下调（**有界减半**，下限 `AttachContract.MinRateBytesPerSec`）：
    * 一块在死线内没传完 ⇒ 该链路的实际速率 < 块/死线 ⇒ 下次会话取更小的块、更宽的死线。
    * 依据 = 失败自己的算术（改前失败恒 ≈367 s，与文件大小无关，正是因为参数没跟着链路走）。
+   *
+   * 提速批 2026-12-21：本方法**只在** `AttachContract.shouldDegradeRateOn(err)` 为真时
+   * 被调用（摘要/容量类；调用点见本文件「降速门」注释）——纯超时/对端不可达不再进入，
+   * 防止把协议慢化误读成链路慢的死循环。
    */
   private def degradeRate(deviceId: String): IO[Unit] =
     peerRateRef.update { m =>
@@ -1125,8 +1129,14 @@ final class DropboxService private (
                         case Right(u) => Right(u)
                       }
                   case Left(err) =>
-                    // 失败 ⇒ 有界下调该对端的速率假设（下次会话块更小、死线更宽）。
-                    degradeRate(t.peerDeviceId) *>
+                    // 降速门（提速批 2026-12-21）：只对**摘要/容量类**失败下调速率假设
+                    // （判据 = `AttachContract.shouldDegradeRateOn`）——纯超时/对端不可达
+                    // 不再降。修前「失败即降速」把协议慢化（portal 上行单发锁全串行
+                    // ≈30 KB/s，NebLink 提速诊断 2026-12-21）误读成链路慢 ⇒ 下次会话块
+                    // 更小 ⇒ 停等更慢 ⇒ 更易超时（失败恒 ≈367s 的放大器）。
+                    val degrade =
+                      if AttachContract.shouldDegradeRateOn(err) then degradeRate(t.peerDeviceId) else IO.unit
+                    degrade *>
                       markTransferFailedWith(transferId, t.peerDeviceId, t.msgId, err, resumable = isResumable(err))
                         .as(Left(err))
               yield out
