@@ -474,9 +474,9 @@ object RecallEngine:
               // 「碎片」）。占位行只为**没有**真实路径登记的图片块兜底（转录里
               // 独存的图，如无附件落盘的渠道入站图），有真实登记的按数量对销。
               val realImages = realAtts.count(_.kind == "image")
-              imageBlocks(content).drop(realImages).foreach(mt =>
-                atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
-              )
+              imageBlocks(content)
+                .drop(realImages)
+                .foreach(mt => atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>"))
               rows += MessageRow("user", ts, t)
     else if role == "assistant" then
       if content.isArray then

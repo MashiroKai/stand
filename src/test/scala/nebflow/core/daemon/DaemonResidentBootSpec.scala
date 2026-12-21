@@ -70,8 +70,11 @@ class DaemonResidentBootSpec extends FunSuite:
 
       // 「上一实例」：同 store、独立实例，先拉起再整体停掉（模拟引擎退出收尸）。
       val prev = new DaemonService(disp, dir / "daemon-pids.json")
-      prev.autoStartConfigs(ResidentBootPolicy.bootConfigs(store.load().unsafeRunSync(), perceptionSealed = true)).unsafeRunSync()
-      val prevPid = prev.getState("web").unsafeRunSync().flatMap(_.pid).getOrElse(fail("precondition: first boot started it"))
+      prev
+        .autoStartConfigs(ResidentBootPolicy.bootConfigs(store.load().unsafeRunSync(), perceptionSealed = true))
+        .unsafeRunSync()
+      val prevPid =
+        prev.getState("web").unsafeRunSync().flatMap(_.pid).getOrElse(fail("precondition: first boot started it"))
       assert(isAlive(prevPid))
       prev.stopAll().unsafeRunSync()
       assert(!isAlive(prevPid), "precondition: previous instance stopped its daemons")
@@ -79,14 +82,18 @@ class DaemonResidentBootSpec extends FunSuite:
       // 「重启」：全新实例（进程内 Ref 为空、marker 文件同位）——boot 扇出必须
       // 重新拉起，不需要任何手动再启动。
       val next = new DaemonService(disp, dir / "daemon-pids.json")
-      next.autoStartConfigs(ResidentBootPolicy.bootConfigs(store.load().unsafeRunSync(), perceptionSealed = true)).unsafeRunSync()
+      next
+        .autoStartConfigs(ResidentBootPolicy.bootConfigs(store.load().unsafeRunSync(), perceptionSealed = true))
+        .unsafeRunSync()
       val fresh = next.getState("web").unsafeRunSync()
       assertEquals(fresh.map(_.status), Some(DaemonStatus.Running), "重启后常驻进程必须随启动自动拉起")
       val freshPid = fresh.flatMap(_.pid).getOrElse(fail("fresh process must have a pid"))
       assert(freshPid != prevPid && isAlive(freshPid), "拉起的是新进程（不是复活旧句柄）")
 
       // 重复扇出（双保险路径）：Running 短路 ⇒ 不重复 spawn。
-      next.autoStartConfigs(ResidentBootPolicy.bootConfigs(store.load().unsafeRunSync(), perceptionSealed = true)).unsafeRunSync()
+      next
+        .autoStartConfigs(ResidentBootPolicy.bootConfigs(store.load().unsafeRunSync(), perceptionSealed = true))
+        .unsafeRunSync()
       val again = next.getState("web").unsafeRunSync()
       assertEquals(again.flatMap(_.pid), Some(freshPid), "重复扇出零重复 spawn（同一进程仍在跑）")
       next.stopAll().unsafeRunSync()
@@ -105,7 +112,9 @@ class DaemonResidentBootSpec extends FunSuite:
           .add(DaemonConfig("web", "Web", sleeperArgv(30), autoStart = true, port = Some(port)))
           .unsafeRunSync()
         val svc = new DaemonService(disp, dir / "daemon-pids.json")
-        svc.autoStartConfigs(ResidentBootPolicy.bootConfigs(store.load().unsafeRunSync(), perceptionSealed = true)).unsafeRunSync()
+        svc
+          .autoStartConfigs(ResidentBootPolicy.bootConfigs(store.load().unsafeRunSync(), perceptionSealed = true))
+          .unsafeRunSync()
         val st = svc.getState("web").unsafeRunSync()
         assertEquals(st.map(_.status), Some(DaemonStatus.Stopped), "端口被外部进程占住 ⇒ 不许再 spawn 一份")
         assertEquals(st.flatMap(_.pid), None, "被占端口 ⇒ 没有 pid（零重复进程）")

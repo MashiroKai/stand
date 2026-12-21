@@ -67,26 +67,24 @@ class ChatSearchImageDedupeSpec extends FunSuite:
         (h.kind, name, ref)
       }
 
-  private def attRowCount(root: os.Path, sql: String, params: Seq[Any]): Int = {
+  private def attRowCount(root: os.Path, sql: String, params: Seq[Any]): Int =
     val conn = DriverManager.getConnection(s"jdbc:sqlite:${RecallEngine.dbPathOf(root)}")
-    try {
+    try
       val st = conn.prepareStatement(sql)
-      try {
+      try
         params.zipWithIndex.foreach { case (p, i) =>
-          p match {
+          p match
             case s: String => st.setString(i + 1, s)
-            case l: Long   => st.setLong(i + 1, l)
-            case n: Int    => st.setInt(i + 1, n)
-          }
+            case l: Long => st.setLong(i + 1, l)
+            case n: Int => st.setInt(i + 1, n)
         }
         val rs = st.executeQuery()
-        try {
+        try
           rs.next()
           rs.getInt(1)
-        } finally rs.close()
-      } finally st.close()
-    } finally conn.close()
-  }
+        finally rs.close()
+      finally st.close()
+    finally conn.close()
 
   test("写侧对销：图片块与 [用户附加图片: …] 真实登记并存 ⇒ 只写真行，占位行零增量") {
     // 同一条消息：一个真实登记文本 + 一个图片块（作者报障截图里的典型形态——
@@ -132,19 +130,19 @@ class ChatSearchImageDedupeSpec extends FunSuite:
     withTempRoot(msgs, s"""[{"role":"user","content":"无关文本","timestamp":$T0}]""") { root =>
       // 手工铸出生产存量形态：同一消息（同会话同 ts）被双登记——真行 + 占位行。
       val conn = DriverManager.getConnection(s"jdbc:sqlite:${RecallEngine.dbPathOf(root)}")
-      try {
+      try
         val st = conn.prepareStatement(
           "INSERT INTO attachments(session_id, ts, kind, path, source, name) VALUES (?,?,?,?,?,?)"
         )
-        try {
+        try
           st.setString(1, MainId); st.setLong(2, T0); st.setString(3, "image")
           st.setString(4, "/tmp/legacy-real-2.jpg"); st.setString(5, "user"); st.setString(6, "legacy-real-2.jpg")
           st.executeUpdate()
           st.setString(1, MainId); st.setLong(2, T0); st.setString(3, "image-inline")
           st.setString(4, "<inline image/jpeg>"); st.setString(5, "user"); st.setString(6, "<inline image/jpeg>")
           st.executeUpdate()
-        } finally st.close()
-      } finally conn.close()
+        finally st.close()
+      finally conn.close()
 
       val hits = mediaHits(root, sid = Some(MainId))
       assertEquals(hits.map(_._2), List("legacy-real-2.jpg"), s"placeholder must be deduped at query time, got $hits")
@@ -163,16 +161,16 @@ class ChatSearchImageDedupeSpec extends FunSuite:
     withTempRoot(mainMsgs, otherMsgs) { root =>
       // 主会话甲铸真行（无占位）；会话乙只有占位行
       val conn = DriverManager.getConnection(s"jdbc:sqlite:${RecallEngine.dbPathOf(root)}")
-      try {
+      try
         val st = conn.prepareStatement(
           "INSERT INTO attachments(session_id, ts, kind, path, source, name) VALUES (?,?,?,?,?,?)"
         )
-        try {
+        try
           st.setString(1, MainId); st.setLong(2, T0); st.setString(3, "image")
           st.setString(4, "/tmp/only-real-3.jpg"); st.setString(5, "user"); st.setString(6, "only-real-3.jpg")
           st.executeUpdate()
-        } finally st.close()
-      } finally conn.close()
+        finally st.close()
+      finally conn.close()
 
       // 甲：真行可见
       assertEquals(mediaHits(root, sid = Some(MainId)).map(_._2), List("only-real-3.jpg"))

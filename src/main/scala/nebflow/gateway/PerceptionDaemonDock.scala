@@ -37,8 +37,10 @@ object PerceptionDaemonDock:
 
   private val logger = NebflowLogger.forName("stand.perception.dock")
 
-  /** 托管条目 id（daemons.json 单一标识；面板行同名显示）。字面单源在
-    * core.daemon.ResidentBootPolicy.PerceptionEntryId（boot 扇出预筛同读一份）。 */
+  /**
+   * 托管条目 id（daemons.json 单一标识；面板行同名显示）。字面单源在
+   * core.daemon.ResidentBootPolicy.PerceptionEntryId（boot 扇出预筛同读一份）。
+   */
   val EntryId: String = nebflow.core.daemon.ResidentBootPolicy.PerceptionEntryId
 
   /** 握手预算（有界；超时 WARN-only）。 */
