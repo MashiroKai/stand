@@ -8,11 +8,14 @@ import { transformLinksAndPaths } from './linkLayer.js';
 import { diffStats, renderDiffFenceBody } from './diffRender.js';
 // 链接形式图片（md-link-image 批，2026-12-16）：`[说明](https://…/x.png)` / 裸图片
 // URL → 内联图片（ChatGPT 式）；失败回退普通链接（mdImagePass 单一实现）。
-import { classifyImageLink, renderImageLinkMarkup } from './mdLinkImages.js';
-import { installMdLinkImageFallback } from './mdImagePass.js';
+// 标准图片 token 远端腿（card-external-image-load 批，2026-12-21）：
+// `![alt](https://…)` → 同源代理渲染；失败走 nf-md-img-fail 明确占位。
+import { classifyImageLink, renderImageLinkMarkup, renderImageTokenMarkup } from './mdLinkImages.js';
+import { installMdLinkImageFallback, installRemoteMdImageFallback } from './mdImagePass.js';
 import state from './state.js';
 
 installMdLinkImageFallback();
+installRemoteMdImageFallback();
 
 // ask-code-copy 修（2026-12-01）：代码块复制改走剪贴板单源（安全上下文
 // navigator.clipboard；局域网 http 非安全上下文回退 textarea+execCommand）。
@@ -289,11 +292,26 @@ function linkImageMarkedRenderer() {
   if (typeof Base !== 'function') return null;
   const r = new Base();
   const defaultLink = r.link;
+  const defaultImage = r.image;
   r.link = function (/** @type {any} */ href, /** @type {any} */ title, /** @type {any} */ text) {
     const a = _linkArgs(href, title, text, r);
     const img = renderImageLinkMarkup(a.href, a.title, a.label);
     if (img != null) return img;
     return defaultLink.call(this, a.href, a.title, a.label);
+  };
+  // 标准图片 token 远端腿（card-external-image-load 批，2026-12-21）：`![alt](https://…)`
+  // 此前落到 marked 默认渲染器 ⇒ 直连外域 src，被控制台 CSP `img-src 'self' …` 拦下
+  // （作者报障「健身卡片图片加载不出来」同源病类——卡片 srcdoc iframe 继承父页 CSP；
+  // 聊天气泡/历史/文档查看器共用本管线，同修）。改走既有同源代理；失败面 =
+  // nf-md-img-fail 明确占位（data-nf-md-remote 监听，mdImagePass.installRemoteMdImageFallback）。
+  // 本地/相对/data:/blob: 返回 null ⇒ 默认渲染器（既有候选级联管线零变更）。
+  r.image = function (/** @type {any} */ href, /** @type {any} */ title, /** @type {any} */ text) {
+    const a = _linkArgs(href, title, text, r);
+    const token = renderImageTokenMarkup(a.href, a.label, a.title);
+    if (token != null) return token;
+    return typeof defaultImage === 'function'
+      ? defaultImage.call(this, a.href, a.title, a.label)
+      : '';
   };
   _linkImageRenderer = r;
   return r;

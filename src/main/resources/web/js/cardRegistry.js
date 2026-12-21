@@ -27,6 +27,11 @@ import { localLinkNavScript, anchorNavScript, bindLocalLinkBridge, imgClickScrip
 // Single source: never re-write `body.classList.contains('mobile-layer')` here
 // (scripts/check-panel-unify.mjs P2 keeps the judgement in one place).
 import { isMobileLayer } from './mobile/popSheet.js';
+// External-image same-origin proxy (card-external-image-load batch, 2026-12-21):
+// the single URL builder of the existing Link Layer v0.1 proxy (`/api/link/img?u=`
+// — SSRF gating / per-hop re-gating / content-type sniffing / caching all live on
+// the endpoint side). No second URL shape.
+import { buildProxiedImageUrl } from './linkLayer.js';
 
 let _iframeId = 0;
 
@@ -784,7 +789,7 @@ window.addEventListener('message', (e) => {
  *     <script>/<link>/CSS url() failures are NOT covered (registered as an
  *     open gap in the batch report, deliberately not widened here). */
 function buildMediaFallbackScript(id, unresolvedRefs) {
-  const labels = JSON.stringify({ failed: t('card.imageFailed'), ticket: t('card.imageTicketFailed'), fetch: t('card.imageFetchFailed'), empty: t('card.imageEmpty'), retry: t('card.imageRetry') }).replace(/</g, '\\u003c');
+  const labels = JSON.stringify({ failed: t('card.imageFailed'), ticket: t('card.imageTicketFailed'), fetch: t('card.imageFetchFailed'), empty: t('card.imageEmpty'), retry: t('card.imageRetry'), proxyStatus: t('card.imageProxyStatus') }).replace(/</g, '\\u003c');
   const blankRefs = JSON.stringify(Array.isArray(unresolvedRefs) ? unresolvedRefs.map(String) : []).replace(/</g, '\\u003c');
   return `<script>
 (function(){
@@ -807,7 +812,20 @@ function buildMediaFallbackScript(id, unresolvedRefs) {
     var isImage=tag==='img';
     var clean=stripToken(src);
     var filename='';
-    try { var u=new URL(clean,document.baseURI); filename=(u.searchParams.get('path')||u.pathname).split('/').pop()||''; filename=decodeURIComponent(filename); } catch(e) {}
+    try {
+      var u=new URL(clean,document.baseURI);
+      // Proxied source (card-external-image-load batch): the readable name is
+      // the ORIGINAL image's basename (the u search parameter), not the proxy
+      // path's own last segment ("img"). NOTE: no backticks in this comment —
+      // it lives inside a template literal.
+      if(u.pathname.indexOf('/api/link/img')===0 && u.searchParams.get('u')){
+        var inner=new URL(u.searchParams.get('u'),document.baseURI);
+        filename=(inner.pathname||'').split('/').pop()||'';
+      } else {
+        filename=(u.searchParams.get('path')||u.pathname).split('/').pop()||'';
+      }
+      filename=decodeURIComponent(filename);
+    } catch(e) {}
     head.textContent=isImage?labels.failed+(filename?' · '+filename:''):tag+' could not be loaded'+(alt?' — '+alt:'');
     var why=document.createElement('div');
     why.textContent=isImage?(el.getAttribute('data-nf-empty')?labels.empty:(src.indexOf('/api/nf-file?path=')>=0&&!/[?&]ticket=/.test(src)?labels.ticket:labels.fetch)):HINT;
@@ -820,6 +838,20 @@ function buildMediaFallbackScript(id, unresolvedRefs) {
       var retry=document.createElement('button'); retry.type='button'; retry.textContent=labels.retry;
       retry.addEventListener('click',function(){retry.disabled=true;parent.postMessage({_nfCardRetry:cardId},'*');});
       box.appendChild(retry);
+    }
+    if(isImage && src.indexOf('/api/link/img?')>=0){
+      // Proxied-source readable reason (card-external-image-load batch): the
+      // <img> error event carries no status, so probe the SAME proxied URL once
+      // (same-origin, credentials flow) and surface the endpoint's verdict —
+      // HTTP status + X-Nf-Reason — in place of the generic fetch-failed line.
+      // An explicit retry remounts the card with a fresh nonce parameter, which
+      // replaces this placeholder wholesale.
+      fetch(src,{cache:'no-store'}).then(function(r){
+        if(!box.isConnected||r.ok) return;
+        var reason='';
+        try{ reason=r.headers.get('X-Nf-Reason')||''; }catch(e){}
+        why.textContent=labels.proxyStatus.replace('{status}',String(r.status)).replace('{reason}',reason||'fetch-failed');
+      }).catch(function(){ /* probe failed — the generic line already shown stays */ });
     }
     if(el.parentNode) el.parentNode.replaceChild(box,el);
   }
@@ -974,6 +1006,70 @@ export function renderCardSavedBar(wrap, persist) {
   return footer;
 }
 
+// ── External-image same-origin proxy pass (card-external-image-load batch,
+//    2026-12-21 · author report: fitness card images all failed to load) ──────
+// A card is a srcdoc iframe, and a srcdoc iframe INHERITS the parent document's
+// CSP (`img-src 'self' data: blob:` — StaticRoutes.scala). An `<img
+// src="https://wger.de/…">` in the card HTML is therefore blocked by CSP before
+// any request leaves the browser — the placeholder shows 图片获取失败 even though
+// the origin itself serves the bytes fine (verified by curl: HTTP 200). The
+// markdown faces already route external images through the existing same-origin
+// proxy (`/api/link/img?u=` — Link Layer v0.1); the card surface was the one
+// producer still emitting direct external media sources.
+//
+// This pass rewrites absolute http(s) `src` / `srcset` / `poster` values on
+// img/video/source tags to `buildProxiedImageUrl` (the single proxy URL builder
+// — device-route query included for relay/mobile). Everything else (relative
+// paths, `/api/nf-file` ticketed URLs, `data:`, `blob:`, already-proxied
+// `/api/link/img?`) is left untouched. Deliberately narrow: only quoted
+// attribute forms are rewritten (LLM card HTML is quoted in practice); an
+// unquoted external src fails as before and lands in the existing media
+// fallback placeholder — no worse than before, no parser invented here.
+// `retrySeq > 0` appends `&retry=<n>` so the explicit retry button busts the
+// proxy's negative cache (route reads it; LinkImgProxyService skips the cache
+// READ but keeps in-flight dedup and cache writes).
+
+/** Rewrite one media attribute value. Returns the new attribute value, or null
+ *  to keep the original (non-external / nothing proxied). */
+function proxyCardMediaAttrValue(attr, rawValue, retrySeq) {
+  const decoded = String(rawValue == null ? '' : rawValue).replace(/&amp;/gi, '&').trim();
+  if (!decoded) return null;
+  if (attr === 'srcset') {
+    // srcset grammar: comma-separated candidates "url [descriptor]". URLs with
+    // embedded commas are pathological and out of scope (see pass header).
+    let touched = false;
+    const rewritten = decoded.split(',').map((part) => {
+      const t = part.trim();
+      if (!/^https?:\/\//i.test(t)) return part;
+      const m = /^(\S+)(\s+[\w.]+)?$/.exec(t);
+      if (!m) return part;
+      const base = buildProxiedImageUrl(m[1]);
+      if (!base) return part;
+      touched = true;
+      return base + (retrySeq > 0 ? '&retry=' + encodeURIComponent(String(retrySeq)) : '') + (m[2] || '');
+    });
+    return touched ? rewritten.join(',') : null;
+  }
+  if (!/^https?:\/\//i.test(decoded)) return null;
+  const base = buildProxiedImageUrl(decoded);
+  if (!base) return null;
+  return retrySeq > 0 ? base + '&retry=' + encodeURIComponent(String(retrySeq)) : base;
+}
+
+/** Rewrite external http(s) media sources in card HTML to the same-origin
+ *  proxy. Idempotent: already-proxied values start with `/api/` and never
+ *  match the absolute-http(s) predicate. Exported for the spec harness. */
+export function proxyExternalCardImages(html, retrySeq = 0) {
+  const raw = String(html || '');
+  if (!raw || raw.indexOf('://') < 0) return raw; // fast path: no scheme anywhere
+  return raw.replace(/<(img|video|source)\b[^>]*>/gi, (tag) =>
+    tag.replace(/\b(src|srcset|poster)\s*=\s*(["'])([^"']*)\2/gi, (m, attr, q, val) => {
+      const next = proxyCardMediaAttrValue(attr.toLowerCase(), val, retrySeq);
+      return next == null ? m : `${attr}=${q}${next}${q}`;
+    })
+  );
+}
+
 /** Render HTML content inside a sandboxed iframe.
  *  Uses lazy loading: the iframe's srcdoc is not set until it scrolls near the
  *  viewport (IntersectionObserver). This prevents dozens of iframe browsing
@@ -1047,9 +1143,15 @@ function renderHtmlCard(container, html, title, warnings, persist) {
   // as the Canvas HTML viewer (viewers/shared.js) — its auto-height branch
   // forwards the target offset to the parent (bindLocalLinkBridge above).
   const srcdocTail = `</div><style id="nf-card-lock">html,body{height:auto!important;min-height:0!important;max-height:none!important;overflow-x:hidden!important;overflow-y:hidden!important;max-width:100%!important;touch-action:pan-y;}</style>${localLinkNavScript()}${imgClickScript()}${anchorNavScript()}${heightScript}${fitScript}</body></html>`;
+  // External-image retry nonce (card-external-image-load batch): bumped by the
+  // card's retry button (_nfCardRetry below). The rewrite runs PER BUILD so a
+  // retried mount re-requests the proxy with `&retry=<n>` — bypassing the
+  // endpoint's negative cache — while the initial mount keeps the plain
+  // cache-friendly URL.
+  let externalRetrySeq = 0;
   /** @param {Map<string, string>} [tickets] */
   const buildSrcdoc = (tickets) =>
-    srcdocHead + injectTickets(processedHtml, tickets || new Map()) + srcdocTail;
+    srcdocHead + injectTickets(proxyExternalCardImages(processedHtml, externalRetrySeq), tickets || new Map()) + srcdocTail;
 
   // Mint candidates, computed once: the paths this card actually references.
   // Empty ⇒ every mint call short-circuits with zero requests (§4.3 F1).
@@ -1111,6 +1213,11 @@ function renderHtmlCard(container, html, title, warnings, persist) {
   let disposed = false;
   const retryCard = (event) => {
     if (event.source !== iframe.contentWindow || !event.data || event.data._nfCardRetry !== id) return;
+    // External-image retry (card-external-image-load batch): bump the nonce so
+    // the rebuilt srcdoc re-requests `/api/link/img?u=…&retry=<n>` — the route
+    // skips its negative cache read for that attempt (in-flight dedup and
+    // cache writes stay). Ticket re-mint keeps its existing semantics.
+    externalRetrySeq += 1;
     mintForCard(true).then((tickets) => {
       if (!disposed) iframe.setAttribute('srcdoc', buildSrcdoc(tickets));
     });

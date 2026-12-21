@@ -8,6 +8,7 @@ export default {
   'card.imageFetchFailed': '图片获取失败。',
   'card.imageEmpty': '图片内容为空或无效。',
   'card.imageRetry': '重试',
+  'card.imageProxyStatus': '代理取图失败 · HTTP {status}（{reason}）',
   'card.wideHint': '内容较宽 · 可左右滑动',
   'card.savedSource': '源文件已留存',
   'card.reviseHint': '点击查看留存源文件的完整路径，修改后可原地重新渲染',

@@ -8,6 +8,7 @@ export default {
   'card.imageFetchFailed': 'Could not fetch the image.',
   'card.imageEmpty': 'The image is empty or invalid.',
   'card.imageRetry': 'Retry',
+  'card.imageProxyStatus': 'Image proxy failed · HTTP {status} ({reason})',
   'card.wideHint': 'Wide content · swipe sideways',
   'card.savedSource': 'Source saved',
   'card.reviseHint': 'Click to show the saved source path; edit it and render it in place again',

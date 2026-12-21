@@ -307,6 +307,36 @@ final class LinkUnfurlServiceSpec extends munit.FunSuite:
       assertEquals(hits.get(), 3) // 1 for /html, 1 for /huge.png (Content-Length fast reject), 1 for /404.png
     }
 
+  test("LinkImgProxyService: explicit retry (bypassCache=true) re-fetches past the negative cache and re-caches the verdict"):
+    val hits = new AtomicInteger(0)
+    withLocalServer { ex =>
+      hits.incrementAndGet()
+      sendHtml(ex, 404, "missing")
+    } { port =>
+      val testGate: nebflow.gateway.ExternalFetch.Gate =
+        uri => Right((uri, "imgretry.example", List(InetAddress.getLoopbackAddress)))
+      val proxy = new LinkImgProxyService.Instance(gate = testGate)
+      val url = s"http://imgretry.example:$port/missing.png"
+
+      // First fetch = origin hit; second = 1h negative cache (no origin hit).
+      val m1 = proxy.fetchImage(url).unsafeRunSync()
+      assert(m1.isInstanceOf[LinkImgProxyService.ImageResult.Miss])
+      val m2 = proxy.fetchImage(url).unsafeRunSync()
+      assert(m2.isInstanceOf[LinkImgProxyService.ImageResult.Miss])
+      assertEquals(hits.get(), 1)
+
+      // Explicit retry (card retry button → /api/link/img?…&retry=<n>) skips the
+      // cache READ: the origin is re-hit even inside the negative TTL.
+      val m3 = proxy.fetchImage(url, bypassCache = true).unsafeRunSync()
+      assert(m3.isInstanceOf[LinkImgProxyService.ImageResult.Miss])
+      assertEquals(hits.get(), 2)
+
+      // The retried verdict is re-cached: non-retry callers stay cache-served.
+      val m4 = proxy.fetchImage(url).unsafeRunSync()
+      assert(m4.isInstanceOf[LinkImgProxyService.ImageResult.Miss])
+      assertEquals(hits.get(), 2)
+    }
+
   test("transient failure uses shorter negative cache TTL and refresh=true bypasses negative cache"):
     val hits = new AtomicInteger(0)
     var clock = System.currentTimeMillis()
