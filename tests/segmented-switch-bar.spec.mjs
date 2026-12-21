@@ -150,7 +150,7 @@ test.afterAll(async () => {
 });
 
 for (const [label, scheme] of [['light', 'light'], ['dark', 'dark']]) {
-  test(`Desktop (${label}): Settings LLM provider & Profile Memory switch bars share standard`, async ({ browser }) => {
+  test(`Desktop (${label}): Settings LLM provider switch bar meets segmented standard`, async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
     await setupRoutes(page, scheme);
@@ -172,53 +172,18 @@ for (const [label, scheme] of [['light', 'light'], ['dark', 'dark']]) {
     await expect(providerTabs.locator('[data-provider-type="llm"]')).toHaveAttribute('aria-selected', 'true');
 
     await page.screenshot({ path: join(EVIDENCE_DIR, `settings-provider-desktop-${label}.png`) });
-
-    // 2. Open Profile Modal -> Personal Memory switch bar (User.md / Memory.md)
-    await page.evaluate(async () => {
-      const m = await import('/js/settingsIdentity.js');
-      m.openProfileFace();
-    });
-    const spmTabs = page.locator('#settings-profile-memory .ui-seg-bar.spm-tabs');
-    await spmTabs.waitFor({ state: 'visible', timeout: 10000 });
-    const spmInfo = await assertSegmentedBarStandard(spmTabs);
-
-    // Same active background token as #provider-type-tabs
-    expect(spmInfo.activeBg).toBe(provInfo.activeBg);
-
-    // Switch to Memory.md tab via click, then back to User.md via ArrowLeft
-    await spmTabs.locator('[data-scope="memory"]').click();
-    await expect(spmTabs.locator('[data-scope="memory"]')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('#settings-profile-memory .spm-hint')).toContainText('Memory.md');
-    await spmTabs.locator('[data-scope="memory"]').focus();
-    await page.keyboard.press('ArrowLeft');
-    await expect(spmTabs.locator('[data-scope="user"]')).toHaveAttribute('aria-selected', 'true');
-
-    await page.screenshot({ path: join(EVIDENCE_DIR, `profile-memory-desktop-${label}.png`) });
     await context.close();
   });
 }
 
-test('Mobile (390x844): Settings LLM provider & Me page Memory switch bars share standard with zero overflow', async ({ browser }) => {
+test('Mobile (390x844): Settings LLM provider switch bar meets segmented standard with zero overflow', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const page = await context.newPage();
   await setupRoutes(page, 'light');
   await page.goto(base, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('body.mobile-layer', { timeout: 10000 });
 
-  // 1. Mobile Me page -> User.md / Memory.md switch bar
-  await page.evaluate(async () => {
-    const nav = await import('/js/mobile/navController.js');
-    nav.navigateTo('me');
-  });
-  const meMemTabs = page.locator('.mobile-page[data-page="me"] .ui-seg-bar.spm-tabs');
-  await meMemTabs.waitFor({ state: 'visible', timeout: 10000 });
-  const meInfo = await assertSegmentedBarStandard(meMemTabs);
-  await meMemTabs.locator('[data-scope="memory"]').click();
-  await expect(meMemTabs.locator('[data-scope="memory"]')).toHaveAttribute('aria-selected', 'true');
-  await page.waitForTimeout(350);
-  await page.screenshot({ path: join(EVIDENCE_DIR, 'profile-memory-mobile.png') });
-
-  // 2. Mobile Settings page -> expand Providers disclosure -> LLM provider switch bar
+  // Mobile Settings page -> expand Providers disclosure -> LLM provider switch bar
   await page.evaluate(async () => {
     const nav = await import('/js/mobile/navController.js');
     nav.navigateTo('settings');
@@ -228,7 +193,7 @@ test('Mobile (390x844): Settings LLM provider & Me page Memory switch bars share
   const mobProvTabs = page.locator('.mobile-page[data-page="settings"] #provider-type-tabs');
   await mobProvTabs.waitFor({ state: 'visible', timeout: 10000 });
   const mobProvInfo = await assertSegmentedBarStandard(mobProvTabs);
-  expect(meInfo.activeBg).toBe(mobProvInfo.activeBg);
+  expect(mobProvInfo.activeBg).toBeTruthy();
   await page.screenshot({ path: join(EVIDENCE_DIR, 'settings-provider-mobile.png') });
 
   await context.close();

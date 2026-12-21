@@ -119,6 +119,7 @@ function attachBotRoutes(s) {
         ...(body.plugins !== undefined ? { plugins: body.plugins } : {}),
         ...(Array.isArray(body.projectIds) ? { projectIds: body.projectIds } : {}),
         ...(Object.prototype.hasOwnProperty.call(body, 'modelRef') ? { modelRef: body.modelRef } : {}),
+        ...(Object.prototype.hasOwnProperty.call(body, 'subagentModelRef') ? { subagentModelRef: body.subagentModelRef } : {}),
         updatedAt: Date.now(),
       };
       await route.fulfill({
@@ -178,13 +179,22 @@ try {
   await s.page.locator('.bot-profile-pixel-panel .bot-preset-btn:has-text("换一个图案")').click();
 
   await s.page.locator('.bot-profile-name-input').fill('图像与日程助手');
-  await s.page.locator('.bot-profile-intro-input').fill('负责日程安排并可生成配图。');
+  // 介绍编辑在「面板内下钻」子页（2026-12-11 重构）：进子页填写后返回，值随整页 ✓ 保存。
+  await s.page.locator('.bot-profile-intro-nav').click();
+  await s.page.waitForSelector('.bot-profile-subpage-panel .bot-profile-intro-input', { timeout: 8000 });
+  await s.page.locator('.bot-profile-subpage-panel .bot-profile-intro-input').fill('负责日程安排并可生成配图。');
+  await s.page.locator('.profile-subpage-back-btn').click();
+  await s.page.waitForTimeout(250);
 
-  // 切换模型 mock/model-b
-  await s.page.locator('.bot-profile-model-picker .stand-select-trigger').click();
+  // 切换子智能体模型 mock/model-b（作者令 2026-12-14：Bot 资料页只调整子智能体的模型，
+  // 主模型入口移设置 ⇒ 本页 picker = bot-profile-subagent-model-picker，PUT 带	subagentModelRef）。
+  await s.page.locator('.bot-profile-subagent-model-picker .stand-select-trigger').click();
   const mockGroup = s.page.locator('.stand-select-group-item:has-text("mock")');
   if (await mockGroup.count()) await mockGroup.click();
   await s.page.locator('.stand-select-item:has-text("Mock Model B")').click();
+  // 生效范围确认卡（2026-12-14 第二阶段）：确认 = 仅新派发（#delete-confirm-btn）。
+  await s.page.locator('#delete-confirm').click();
+  await s.page.waitForTimeout(250);
 
   // 勾选 imagegen 插件（保留 ptc-python）
   await s.page.locator('.bot-profile-plugin-picker .stand-select-trigger').click();
@@ -202,7 +212,7 @@ try {
       && lastPut.name === '图像与日程助手'
       && !!lastPut.avatar
       && lastPut.intro === '负责日程安排并可生成配图。'
-      && lastPut.modelRef === 'mock/model-b'
+      && lastPut.subagentModelRef === 'mock/model-b'
       && Array.isArray(lastPut.plugins)
       && lastPut.plugins.includes('ptc-python')
       && lastPut.plugins.includes('imagegen'),
@@ -214,8 +224,13 @@ try {
   await s.page.waitForSelector('.bot-profile-modal', { timeout: 8000 });
   await settle(s.page, 250);
   const nameVal = await s.page.locator('.bot-profile-name-input').inputValue();
-  const introVal = await s.page.locator('.bot-profile-intro-input').inputValue();
-  const modelText = await s.page.locator('.bot-profile-model-picker').textContent();
+  // 介绍值在子页（2026-12-11 重构）：进子页读值再返回。
+  await s.page.locator('.bot-profile-intro-nav').click();
+  await s.page.waitForSelector('.bot-profile-subpage-panel .bot-profile-intro-input', { timeout: 8000 });
+  const introVal = await s.page.locator('.bot-profile-subpage-panel .bot-profile-intro-input').inputValue();
+  await s.page.locator('.profile-subpage-back-btn').click();
+  await s.page.waitForTimeout(250);
+  const modelText = await s.page.locator('.bot-profile-subagent-model-picker').textContent();
   const pluginText = await s.page.locator('.bot-profile-plugin-picker').textContent();
   ok(
     'P3 重开资料页即时回显新名称、介绍、模型与两个插件',
@@ -229,11 +244,12 @@ try {
   await s.page.locator('.bot-profile-modal .bot-profile-modal-close').click();
   await s.page.waitForSelector('.bot-profile-modal', { state: 'detached', timeout: 8000 });
 
-  // 4. 桌面端「新建常驻 Bot」仍可正常打开
+  // 4. 桌面端「新建常驻 Bot」仍可正常打开（表单弹窗重构后与资料卡同类壳，
+  //    唯一钩子 = data-profile-card="bot-create"，标题 = .bot-profile-modal-title）
   await s.page.locator('#panel-contacts [aria-label="新建 Bot"]').first().click();
-  await s.page.waitForSelector('.bot-modal:not(.bot-profile-modal)', { timeout: 8000 });
-  const createTitle = await s.page.locator('.bot-modal:not(.bot-profile-modal) .bot-modal-title').textContent();
-  ok('P4 桌面端「新建常驻 Bot」流程正常', (createTitle || '').trim() === '新建常驻 Bot', createTitle);
+  await s.page.waitForSelector('.bot-modal[data-profile-card="bot-create"]', { timeout: 8000 });
+  const createTitle = await s.page.locator('.bot-modal[data-profile-card="bot-create"] .bot-profile-modal-title').textContent();
+  ok('P4 桌面端「新建常驻 Bot」流程正常', (createTitle || '').trim() === '新建 Bot', createTitle);
   ok('P5 桌面端无 JS 异常', s.errors.length === 0, s.errors.join('; '));
   await s.close();
 

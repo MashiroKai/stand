@@ -50,7 +50,10 @@ export function runSegmentedSwitchBarAudit(root = DEFAULT_ROOT) {
   // 已迁移 JS 模块必须接入标准组件
   const jsMigrations = [
     ['src/main/resources/web/js/sidebar/providerPanel.js', ['createUiSegmentedBar', 'bindUiSegmentedBar']],
-    ['src/main/resources/web/js/userMemoryEntry.js', ['createUiSegmentedBar', 'setUiSegmentedValue']],
+    // userMemoryEntry.js 曾挂「个人资料与记忆」双 scope 切换条；2026-12-21 作者令
+    // 「memory 每 Bot 独立」把 Memory.md 编辑面摘出用户资料面（per-bot Memory.md
+    // 移到 Bot 资料页），本模块收敛为单 scope User.md 编辑器、不再持有切换条 ⇒
+    // 退出本钉扎清单（无条可接）。
     ['src/main/resources/web/js/botMode.js', ['createUiSegmentedBar', 'setUiSegmentedValue']],
     ['src/main/resources/web/js/usageDashboard.js', ['createUiSegmentedBar']],
     // #4801 changeQueuePanel 退役（#4801 批 20261214）：继任模块 deliveryConfigPanel

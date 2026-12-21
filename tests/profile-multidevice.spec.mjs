@@ -133,7 +133,7 @@ for (const mobile of [false, true]) {
 
     // ② 只读身份 + 官网编辑指引（纯文本）；零身份可编辑控件 / 零 <a href> / 零 window.open。
     //    ⚠️ 2026-12-12 判据重锚（bot-unify 相 3，be4639798 2026-12-07）：本面此后挂了
-    //    共享「个人资料与记忆」编辑器（`#settings-profile-memory` →
+    //    共享「个人资料」编辑器（`#settings-profile-memory` →
     //    `mountSharedPersonalMemory`），其源码编辑框是一枚真实 `<textarea>` ⇒ 旧判据
     //    「整面零 input/select/textarea/switch」与产品现状不符。身份读数面**仍**零
     //    可编辑控件，故判据收窄而不放宽：input/select/switch/contenteditable 恒 0，

@@ -220,7 +220,7 @@ test('T3 个人主页单页：子页与空动作整族退役，身份读数与�
   //      「零外链」的旧判据变成「外链只有头像这一枚」。
   //    · GitHub 绑定不再写死「未知」，读夹具的 `githubLogin`。
   //    ⚠️ 2026-12-12 判据重锚（bot-unify 相 2，e6ded8a3c 2026-12-07）：本页此后挂了
-  //      共享「个人资料与记忆」编辑器（`mountSharedPersonalMemory`），其源码编辑框是
+  //      共享「个人资料」编辑器（`mountSharedPersonalMemory`），其源码编辑框是
   //      一枚真实 `<textarea>` ⇒ 旧判据「整页零 input/select/textarea/switch」与产品
   //      现状不符。身份读数面**仍**零可编辑控件，故判据收窄而不放宽：
   //      input/select/switch/contenteditable 恒 0，`<textarea>` 恰 1 枚且在记忆编辑器内。

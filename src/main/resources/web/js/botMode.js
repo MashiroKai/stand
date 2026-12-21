@@ -294,13 +294,15 @@ export async function fetchInstalledExecutors() {
 }
 
 /**
- * 保存 Bot 资料（名称 / Soul / 人设 / 项目 / 插件）。模型与思考字段不在这里写——它们
+ * 保存 Bot 资料（名称 / Soul / Memory / 人设 / 项目 / 插件）。模型与思考字段不在这里写——它们
  * 走 `updateBot`（PUT /api/bots/:id）：同一份 subagentModelRef 曾在本函数与 updateBot
  * 各写一遍（双写），task#4833 第二阶段按作者令清掉资料页腿。
+ * memory = 该 Bot 独立的 Memory.md（后端 PUT /api/bots/:id/profile 的 memory 腿与 soul 同纪律）。
  */
-export async function saveBotProfile(id, { name, soul, intro, projectIds, plugins }) {
+export async function saveBotProfile(id, { name, soul, memory, intro, projectIds, plugins }) {
   /** @type {Record<string, any>} */
   const payload = { name, soul };
+  if (memory !== undefined) payload.memory = memory;
   if (intro !== undefined) payload.intro = intro;
   if (projectIds !== undefined) payload.projectIds = projectIds;
   if (plugins !== undefined) payload.plugins = plugins;
@@ -1323,7 +1325,53 @@ function markPetProfileRing(ring, bot) {
     .catch(() => {});
 }
 
-/** Unified Bot Profile Sheet: Avatar (crop/upload) + Name + per-bot Soul.md only (no User/Memory). */
+/**
+ * Bot 资料页「创建动态头像」temp 会话入口（作者令 2026-12-21；bound-temp-session
+ * standard §2/§3 type:"bot"）：该 Bot 已有绑定临时会话 ⇒ 直接进入；没有 ⇒ 创建
+ * 「设计 · <Bot 名>」（BoundTarget.nameVerb 对 bot 类即「设计」）并预填首条草稿——
+ * 目标 Bot 明确写进首条消息（pet-creator SKILL 铁律 2「目标 Bot 不许猜」），意图 =
+ * 按 pet-creator 第 0–5 步做完动态头像并写回。会话带 boundTarget，主会话列表不显示
+ * （messages.js isTempSessionListVisible 对 boundTarget 一律过滤）。
+ * @param {any} bot
+ * @param {() => void} [closeProfile] 进聊天前收起 Bot 资料面板
+ */
+function openBotAvatarDesignSession(bot, closeProfile) {
+  const rawId = bot && (bot.id ?? '');
+  if (rawId === '' || rawId == null) return;
+  const botIdStr = String(rawId);
+  const botName = String(bot.name || 'Bot');
+  const sessions = Array.isArray(state.sessions) ? state.sessions : [];
+  const existing = sessions
+    .filter((s) => s && s.sessionKind === 'temp' && s.boundTarget && s.boundTarget.type === 'bot' &&
+      String(s.boundTarget.ref) === botIdStr && !s.deletedAt)
+    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))[0] || null;
+  if (typeof closeProfile === 'function') closeProfile();
+  if (existing) {
+    openSessionInMainWindow(existing);
+    return;
+  }
+  void createTempSession({
+    name: `设计 · ${botName}`,
+    sessionKind: 'temp',
+    boundTarget: {
+      type: 'bot',
+      ref: botIdStr,
+      device: null,
+      name: botName,
+      anchor: { field: 'pet' },
+      params: { botTask: 'pet-design' },
+    },
+    initialDraft:
+      `给这个 Bot 做一套动态头像（会动的形象）。目标 Bot：${botName}（id：${botIdStr}）。` +
+      `请先读 pet-creator 技能说明（~/.stand/plugins/pet-creator/skills/pet-creator/SKILL.md；` +
+      `找不到插件根时按该技能第 0 步的候选人目录找），按它的第 0–5 步走完：` +
+      `环境自检 → 定形象 → 生图 → 拼表过闸 → 预览 → 用 pet_apply.py 写回这个 Bot。`,
+  }).catch((err) => {
+    console.warn('[botMode] open avatar design temp session failed:', err);
+  });
+}
+
+/** Unified Bot Profile Sheet: Avatar (crop/upload) + Name + per-bot Soul.md & Memory.md. */
 export function openBotProfileModal(bot) {
   if (!bot) return;
   const isMobile = document.body.classList.contains('mobile-layer');
@@ -1460,7 +1508,14 @@ export function openBotProfileModal(bot) {
   pixelToggleBtn.className = 'profile-hero-action-btn bot-profile-pixel-toggle';
   pixelToggleBtn.textContent = '编辑像素头像';
   pixelToggleBtn.setAttribute('aria-expanded', 'false');
-  heroActions.append(changeAvatarBtn, pixelToggleBtn);
+  // 创建动态头像（作者令 2026-12-21）：起/进绑定该 Bot 的 temp 会话，专做动态头像
+  // （boundTarget type:"bot" + pet-creator 意图草稿；见 openBotAvatarDesignSession）。
+  const avatarTempBtn = document.createElement('button');
+  avatarTempBtn.type = 'button';
+  avatarTempBtn.className = 'profile-hero-action-btn bot-profile-avatar-temp-btn';
+  avatarTempBtn.textContent = '创建动态头像';
+  avatarTempBtn.addEventListener('click', () => openBotAvatarDesignSession(currentBot, close));
+  heroActions.append(changeAvatarBtn, pixelToggleBtn, avatarTempBtn);
 
   const pixelPanel = document.createElement('div');
   pixelPanel.className = 'bot-profile-pixel-panel';
@@ -1779,9 +1834,11 @@ export function openBotProfileModal(bot) {
     return clean || '未填写';
   };
   const summarizeSoul = (val) => (String(val || '').trim() ? '已配置' : '未配置');
+  const summarizeMemory = (val) => (String(val || '').trim() ? '已配置' : '未配置');
 
   let openIntroSubPage = () => {};
   let openSoulSubPage = () => {};
+  let openMemorySubPage = () => {};
   let openFeishuSubPage = () => {};
 
   const introNavRow = createBotNavRow({
@@ -1797,6 +1854,16 @@ export function openBotProfileModal(bot) {
     value: '加载中…',
     onClick: () => openSoulSubPage(),
     extraClass: 'bot-profile-soul-nav',
+  });
+  // Memory.md（作者令 2026-12-21「memory 是和 soul 一样每个 bot 独立…放 bot 资料页」）：
+  // 该 Bot 独立的 Memory.md（bots/<botId>/Memory.md，M1a 起 per-bot），与 Soul.md 同一
+  // 资料卡模式（导航行 + 子页 + 整页 ✓ 保存走 profile REST 的 memory 腿）。
+  const memoryNavRow = createBotNavRow({
+    icon: 'brain',
+    title: 'Memory.md',
+    value: '加载中…',
+    onClick: () => openMemorySubPage(),
+    extraClass: 'bot-profile-memory-nav',
   });
 
   const primaryGroup = createBotSectionCard();
@@ -1842,6 +1909,7 @@ export function openBotProfileModal(bot) {
     nameRow.frag,
     introNavRow.btn,
     soulNavRow.btn,
+    memoryNavRow.btn,
     subagentRow.frag,
     subagentThinkingRow.frag,
     executorRow.frag,
@@ -2361,6 +2429,38 @@ export function openBotProfileModal(bot) {
   });
   soulGroup.group.appendChild(soulDoc.root);
 
+  /** @type {HTMLButtonElement|null} */
+  let memorySourceFabBtn = null;
+  const syncMemorySourceFab = (nextMode) => {
+    if (!memorySourceFabBtn) return;
+    const isSource = nextMode === 'source';
+    const label = isSource ? '切换为渲染预览' : '切换为源码编辑';
+    memorySourceFabBtn.title = label;
+    memorySourceFabBtn.setAttribute('aria-label', label);
+    memorySourceFabBtn.setAttribute('aria-pressed', isSource ? 'true' : 'false');
+    const ic = document.createElement('i');
+    ic.setAttribute('data-lucide', isSource ? 'eye' : 'code');
+    ic.setAttribute('aria-hidden', 'true');
+    memorySourceFabBtn.replaceChildren(ic);
+    if (typeof lucide !== 'undefined') createIconsIn(memorySourceFabBtn);
+  };
+  // Memory.md 子页体（作者令 2026-12-21 per-bot 记忆）：与 Soul.md 同一件式组卡，
+  // 挂 Bot 资料子页（openMemorySubPage），内容随 fetchBotProfile 的 data.memory 预置。
+  const memoryGroup = createBotSectionCard('bot-profile-memory-card');
+  const memoryDoc = createMdDocToggle({
+    value: '',
+    placeholder: '加载中…',
+    emptyText: '暂无 Memory.md 内容，点击左下角「源码」即可编写',
+    disabled: true,
+    rows: 10,
+    hideToolbar: true,
+    unclipped: true,
+    textareaClass: 'bot-input bot-textarea bot-profile-memory-input',
+    ariaLabel: 'Memory.md（该 Bot 独立记忆索引）',
+    onModeChange: syncMemorySourceFab,
+  });
+  memoryGroup.group.appendChild(memoryDoc.root);
+
   const errEl = document.createElement('div');
   errEl.className = 'bot-modal-error';
   modalBody.appendChild(errEl);
@@ -2436,6 +2536,14 @@ export function openBotProfileModal(bot) {
       });
       soulNavRow.valEl.textContent = summarizeSoul(nextSoul);
       soulNavRow.valEl.title = soulNavRow.valEl.textContent;
+      // per-bot Memory.md（作者令 2026-12-21）：GET /api/bots/:id/profile 的 memory 腿。
+      const nextMemory = typeof data?.memory === 'string' ? data.memory : '';
+      memoryDoc.setValue(nextMemory, {
+        placeholder: '该 Bot 的记忆索引，每行一条「- 触发场景 → 记忆来源」',
+        disabled: false,
+      });
+      memoryNavRow.valEl.textContent = summarizeMemory(nextMemory);
+      memoryNavRow.valEl.title = memoryNavRow.valEl.textContent;
     })
     .catch((e) => {
       soulDoc.setValue('', {
@@ -2443,6 +2551,11 @@ export function openBotProfileModal(bot) {
         disabled: false,
       });
       soulNavRow.valEl.textContent = '未配置';
+      memoryDoc.setValue('', {
+        placeholder: '加载 Memory 失败',
+        disabled: false,
+      });
+      memoryNavRow.valEl.textContent = '未配置';
       errEl.textContent = e?.message || '加载资料失败';
     });
 
@@ -2540,6 +2653,9 @@ export function openBotProfileModal(bot) {
       const res = await saveBotProfile(currentBot.id, {
         name: nextName,
         soul: soulDoc.getValue(),
+        // per-bot Memory.md（作者令 2026-12-21）：与 soul 同一保存链，走 profile
+        // REST 的 memory 腿（MemoryStore.saveBotMemoryIndex(botId, …)）。
+        memory: memoryDoc.getValue(),
         intro: nextIntro,
         projectIds: nextProjects,
         plugins: nextPlugins,
@@ -2648,6 +2764,39 @@ export function openBotProfileModal(bot) {
         const summary = summarizeSoul(soulDoc.getValue());
         soulNavRow.valEl.textContent = summary;
         soulNavRow.valEl.title = summary;
+      },
+    });
+  };
+
+  const memorySourceFabItem = {
+    id: 'bot-profile-memory-source-fab',
+    icon: 'code',
+    label: '切换为源码编辑',
+    title: '切换为源码编辑',
+    className: 'bot-profile-source-fab',
+    pressed: false,
+    onClick: () => {
+      memoryDoc.setMode(memoryDoc.getMode() === 'preview' ? 'source' : 'preview');
+    },
+  };
+
+  openMemorySubPage = () => {
+    openBotSubPage({
+      id: 'memory',
+      title: 'Memory.md',
+      mountBody: (container) => {
+        container.appendChild(memoryGroup.sec);
+      },
+      cornerFabs: { bl: [memorySourceFabItem] },
+      onEnter: (fabHost) => {
+        memorySourceFabBtn = fabHost.querySelector('#bot-profile-memory-source-fab');
+        syncMemorySourceFab(memoryDoc.getMode());
+      },
+      onLeave: () => {
+        memorySourceFabBtn = null;
+        const summary = summarizeMemory(memoryDoc.getValue());
+        memoryNavRow.valEl.textContent = summary;
+        memoryNavRow.valEl.title = summary;
       },
     });
   };

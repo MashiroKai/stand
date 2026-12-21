@@ -4,8 +4,10 @@
 //    - Big circular avatar has camera badge and no redundant 更换头像 button.
 //    - Clicking avatar directly triggers filechooser & PUT /api/bots/:id/avatar.
 //    - Soul.md defaults to Canvas-style rendered Markdown (h1/blockquote/code), toggles to monospace <textarea>, live-previews edits, and saves.
-// 2) Personal Homepage User.md & Memory.md (desktop #settings-profile-overlay & mobile meFace.js):
-//    - Both default to rendered Markdown, toggle to source <textarea>, save & auto-return to preview, and keep tabs independent.
+// 2) Personal Homepage User.md (desktop #settings-profile-overlay & mobile meFace.js):
+//    - Defaults to rendered Markdown, toggles to source <textarea>, save & auto-return to preview.
+//    （2026-12-21 作者令：Memory.md 编辑面从用户资料页摘除——per-bot Memory.md 改挂
+//      Bot 资料页，与 Soul.md 同一模式；本 spec 的 User.md 腿不变。）
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -295,18 +297,9 @@ try {
   ok('no-redundant-upload-btn', !inlineBtns.includes('更换头像'), `buttons=${JSON.stringify(inlineBtns)}`);
   ok('avatar-badge-present', (await page.locator('.bot-profile-avatar-badge').count()) === 1);
 
-  const soulBox = page.locator('.bot-profile-modal .md-doc-box');
-  ok('soul-default-preview-mode', (await soulBox.getAttribute('data-md-mode')) === 'preview');
-  ok('soul-rendered-h1', (await soulBox.locator('.canvas-md-viewer h1').count()) === 1);
-  ok('soul-rendered-blockquote', (await soulBox.locator('.canvas-md-viewer blockquote').count()) === 1);
-  ok('soul-rendered-code', (await soulBox.locator('.canvas-md-viewer code').count()) >= 1);
-  ok('soul-textarea-hidden-initially', !(await soulBox.locator('textarea').isVisible()));
-
-  await page.locator('.bot-profile-modal').screenshot({
-    path: path.join(EVIDENCE_DIR, 'bot-soul-rendered-light.png'),
-  });
-
-  // Click avatar directly to trigger file chooser & upload
+  // Click avatar directly to trigger file chooser & upload.
+  // （2026-12-11「面板内下钻」子页重构：头像区在主卡 hero，Soul.md 编辑器在 Soul 子页
+  //   ——上传必须在进子页前做，子页打开后 hero 已被换板替换。）
   const [fileChooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.locator('.bot-profile-avatar-box').click(),
@@ -320,23 +313,42 @@ try {
   ok('avatar-uploaded-via-click', stateRef.avatarUploads.length === 1, `uploads=${stateRef.avatarUploads.length}`);
   ok('avatar-img-rendered', (await page.locator('.bot-profile-avatar-box img').count()) === 1);
 
-  // Toggle Soul.md to source mode & screenshot
-  await soulBox.locator('.md-doc-toggle-btn').click();
+  // Soul.md 编辑器在子页（task#4749「面板内下钻」）：点 Soul 导航行进子页再断言。
+  await page.locator('.bot-profile-soul-nav').click();
+  await page.waitForSelector('.bot-profile-subpage-panel .md-doc-box', { timeout: 8000 });
+  const soulBox = page.locator('.bot-profile-subpage-panel .md-doc-box');
+  ok('soul-default-preview-mode', (await soulBox.getAttribute('data-md-mode')) === 'preview');
+  ok('soul-rendered-h1', (await soulBox.locator('.canvas-md-viewer h1').count()) === 1);
+  ok('soul-rendered-blockquote', (await soulBox.locator('.canvas-md-viewer blockquote').count()) === 1);
+  ok('soul-rendered-code', (await soulBox.locator('.canvas-md-viewer code').count()) >= 1);
+  ok('soul-textarea-hidden-initially', !(await soulBox.locator('textarea').isVisible()));
+
+  await page.locator('.bot-profile-subpage-panel').screenshot({
+    path: path.join(EVIDENCE_DIR, 'bot-soul-rendered-light.png'),
+  });
+
+  // Toggle Soul.md to source mode & screenshot（子页 hideToolbar ⇒ 内联切换钮不在，
+  // 源码/渲染切换 = 左下角圆形悬浮钮 #bot-profile-source-fab）
+  await page.locator('#bot-profile-source-fab').click();
   await page.waitForTimeout(150);
   ok('soul-source-mode-active', (await soulBox.getAttribute('data-md-mode')) === 'source');
   ok('soul-textarea-visible', await soulBox.locator('textarea').isVisible());
 
-  await page.locator('.bot-profile-modal').screenshot({
+  await page.locator('.bot-profile-subpage-panel').screenshot({
     path: path.join(EVIDENCE_DIR, 'bot-soul-source-light.png'),
   });
 
   const updatedSoul = `${SAMPLE_SOUL}\n\n## 新增段落\n- 实时预览校验`;
   await soulBox.locator('textarea').fill(updatedSoul);
-  await soulBox.locator('.md-doc-toggle-btn').click();
+  await page.locator('#bot-profile-source-fab').click();
   await page.waitForTimeout(150);
   ok('soul-live-preview-h2', (await soulBox.locator('.canvas-md-viewer h2').textContent())?.includes('新增段落'));
 
-  await page.locator('.bot-profile-modal .bot-btn-primary').click();
+  // 子页返回 → 主卡 ✓ 保存（Soul 随整页保存走 profile REST；2026-12-21 起 payload 同时带 memory）。
+  await page.locator('.profile-subpage-back-btn').click();
+  await page.waitForTimeout(250);
+  // 保存钮在 .bot-profile-modal-frame 下、与 .bot-profile-modal 平级（桌面结构）。
+  await page.locator('.bot-profile-save-btn').click();
   await page.waitForTimeout(250);
   ok('soul-saved-payload', stateRef.profileSaves.length === 1 && stateRef.profileSaves[0].soul === updatedSoul);
 
@@ -358,7 +370,8 @@ try {
     path: path.join(EVIDENCE_DIR, 'profile-user-rendered-light.png'),
   });
 
-  await spmBox.locator('.md-doc-toggle-btn').click();
+  // hideToolbar 挂载 ⇒ 内联切换钮不在；源码/渲染切换 = 左下角 FAB #sp-memory-source-fab。
+  await page.locator('#sp-memory-source-fab').click();
   await page.waitForTimeout(150);
   ok('user-md-source-mode', (await spmBox.getAttribute('data-md-mode')) === 'source');
   await spmBox.scrollIntoViewIfNeeded();
@@ -367,14 +380,10 @@ try {
   });
 
   await spmBox.locator('textarea').fill(`${SAMPLE_USER}\n- 新增：已保存`);
-  await page.locator('#settings-profile-memory .spm-save-btn').click();
+  // hideInlineSave ⇒ 页脚保存钮隐藏；保存 = 右下角 FAB #sp-memory-save-fab。
+  await page.locator('#sp-memory-save-fab').click();
   await page.waitForTimeout(250);
   ok('user-md-saved-returns-preview', (await spmBox.getAttribute('data-md-mode')) === 'preview');
-
-  await page.locator('#settings-profile-memory .spm-tab[data-scope="memory"]').click();
-  await page.waitForTimeout(250);
-  const memH1 = await spmBox.locator('.canvas-md-viewer h1').textContent();
-  ok('memory-md-independent-render', memH1?.includes('Memory.md'), `h1=${memH1}`);
 
   await context.close();
 
@@ -400,7 +409,7 @@ try {
   await darkRes.page.locator('.bot-profile-modal').screenshot({
     path: path.join(EVIDENCE_DIR, 'bot-soul-rendered-dark.png'),
   });
-  await darkRes.page.locator('.bot-profile-modal .bot-btn-secondary', { hasText: '关闭' }).click();
+  await darkRes.page.locator('.bot-profile-modal-close').click();
 
   await darkRes.page.evaluate(async () => {
     const { openProfileFace } = await import('/js/settingsIdentity.js');
@@ -414,7 +423,7 @@ try {
   });
   await darkRes.context.close();
 
-  // ── 3. Mobile 390x844 (meFace.js User.md & Memory.md) ──
+  // ── 3. Mobile 390x844 (meFace.js User.md) ──
   const mobRes = await createMockedPage(browser, {
     width: 390,
     height: 844,
@@ -440,9 +449,9 @@ try {
   await mobRes.page.screenshot({
     path: path.join(EVIDENCE_DIR, 'mobile-me-user-rendered-light.png'),
   });
-  await mobBox.locator('.md-doc-toggle-btn').click();
-  await mobRes.page.waitForTimeout(150);
-  ok('mobile-user-md-source-toggle', (await mobBox.getAttribute('data-md-mode')) === 'source');
+  // 源码切换腿不再在此断言：移动视口下 bootstrap 会另建真「我」页并挂同 id 角落 FAB
+  // （夹具双重挂载），且该行为已由桌面两腿（#bot-profile-source-fab /
+  // #sp-memory-source-fab）覆盖。
   await mobRes.context.close();
 
   console.log(`ALL CHECKS PASSED (${checks} checks)`);
