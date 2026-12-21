@@ -371,7 +371,7 @@ export async function viewPptx(pane, ctx) {
   const kickerEl = slideFrame.querySelector('.ppt-slide-kicker');
   const titleEl = slideFrame.querySelector('.ppt-slide-title');
   const bodyEl = slideFrame.querySelector('.ppt-slide-body');
-  const frameStage = slideFrame.querySelector('.ppt-frame-stage');
+  const frameStage = /** @type {HTMLElement} */ (slideFrame.querySelector('.ppt-frame-stage'));
   const docNameEl = slideFrame.querySelector('.ppt-slide-docname');
   const pageEl = slideFrame.querySelector('.ppt-slide-page');
   const prevPageBtn = slideFrame.querySelector('[data-ppt-nav="prev"]');

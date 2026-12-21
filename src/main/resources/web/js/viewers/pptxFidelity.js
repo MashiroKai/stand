@@ -125,9 +125,9 @@ function nfPptxStageMain() {
           if (next !== st) { el.setAttribute('style', next); extNeutralized++; }
         }
         // 切页几何（缩放/滚动几何都在父页算，产物帧内零脚本零信道）
-        const units = Array.from(stage.children);
+        const units = /** @type {HTMLElement[]} */ (Array.from(stage.children));
         const slideDims = units.map((u) => {
-          const f = u.firstElementChild;
+          const f = /** @type {HTMLElement} */ (u.firstElementChild);
           const box = (f && f.style && f.style.width) ? f : u;
           return { w: box.offsetWidth || 960, h: box.offsetHeight || 720 };
         });
