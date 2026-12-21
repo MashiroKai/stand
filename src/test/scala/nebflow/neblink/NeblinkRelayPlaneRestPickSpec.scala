@@ -50,6 +50,7 @@ class NeblinkRelayPlaneRestPickSpec extends FunSuite:
     val calls = scala.collection.mutable.ListBuffer.empty[Call]
     private var ticketIdx = 0
     private var nodeIdx = 0
+
     val client = new NeblinkClient(
       NeblinkServerConfig(url = AuthOrigin, networkId = "net", secret = "s"),
       serverPort = 1,
@@ -72,8 +73,7 @@ class NeblinkRelayPlaneRestPickSpec extends FunSuite:
               val r = ticketReplies(math.min(ticketIdx, ticketReplies.size - 1))
               ticketIdx += 1
               r
-            case _ => authExecReply
-          )
+            case _ => authExecReply)
 
       // 分块/探针腿按调用传超时 ⇒ 走 sendRequestTimed；桩里同样接管（否则真 HTTP）。
       override protected def sendRequestTimed(
@@ -89,6 +89,7 @@ class NeblinkRelayPlaneRestPickSpec extends FunSuite:
 
     def ticketCalls: Vector[Call] = calls.toVector.filter(_.url.endsWith("/relay-ticket"))
     def nodeCalls: Vector[Call] = calls.toVector.filter(_.url.startsWith(s"$NodeOrigin/api/relay/"))
+
     def authCalls: Vector[Call] =
       calls.toVector.filter(c => c.url.startsWith(s"$AuthOrigin/api/relay/"))
 

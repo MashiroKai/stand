@@ -90,6 +90,7 @@ class NeblinkRelayPlaneDownlinkSpec extends FunSuite:
 
   private class HbClient(uplink: Option[IO[Option[RelayPlaneUplink]]]):
     var bodies = List.empty[String]
+
     val client = new NeblinkClient(
       NeblinkServerConfig(url = "http://auth:9000", networkId = "net", secret = "s"),
       serverPort = 1,
@@ -115,8 +116,10 @@ class NeblinkRelayPlaneDownlinkSpec extends FunSuite:
     val c = HbClient(Some(IO.pure(Some(RelayPlaneUplink("kai", "connected")))))
     val out = c.client.heartbeat.unsafeRunSync()
     assert(out.isRight)
-    assert(c.bodies.head.contains(""""relay":{"node":"kai","state":"connected"}"""),
-      s"心跳体必须带 relay presence：${c.bodies.head}")
+    assert(
+      c.bodies.head.contains(""""relay":{"node":"kai","state":"connected"}"""),
+      s"心跳体必须带 relay presence：${c.bodies.head}"
+    )
   }
 
   test("heartbeat body: uplink IO fails -> key omitted, heartbeat still succeeds") {

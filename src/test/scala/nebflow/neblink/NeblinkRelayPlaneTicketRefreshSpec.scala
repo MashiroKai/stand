@@ -37,6 +37,7 @@ class NeblinkRelayPlaneTicketRefreshSpec extends FunSuite:
   ):
     case class Call(method: String, url: String, body: String, token: Option[String])
     val calls = scala.collection.mutable.ListBuffer.empty[Call]
+
     val client = new NeblinkClient(
       NeblinkServerConfig(url = "http://auth:9000", networkId = "net", secret = "s"),
       serverPort = 1,
@@ -53,8 +54,7 @@ class NeblinkRelayPlaneTicketRefreshSpec extends FunSuite:
         IO { calls += Call(method, url, body, token) } *>
           IO(url match
             case u if u.endsWith("/relay-ticket") => ticketReply()
-            case _                                => loginReply
-          )
+            case _ => loginReply)
 
   private def ticketOk(id: String) = Right(
     s"""{"ticket":"$id","nodeName":"kai","url":"http://node:19090","expiresAt":"2026-12-22T03:30:00Z"}"""
@@ -69,7 +69,11 @@ class NeblinkRelayPlaneTicketRefreshSpec extends FunSuite:
 
   test("mint success -> cached; second read within hint window hits cache (1 POST total)") {
     var count = 0
-    val c = MintClient(Some(dl300), () => { count += 1; ticketOk(s"tk-$count") })
+    val c = MintClient(
+      Some(dl300),
+      () =>
+        count += 1; ticketOk(s"tk-$count")
+    )
     c.client.setRelayDownlinkForSpec(Some(dl300))
     val first = c.client.currentRelayTicket.unsafeRunSync()
     assert(first.isDefined)
@@ -86,7 +90,11 @@ class NeblinkRelayPlaneTicketRefreshSpec extends FunSuite:
   test("refreshHintSec=0 -> every read re-mints (rolling renewal rhythm observable)") {
     val dl = dl300.copy(refreshHintSec = 0)
     var count = 0
-    val c = MintClient(Some(dl), () => { count += 1; ticketOk(s"tk-$count") })
+    val c = MintClient(
+      Some(dl),
+      () =>
+        count += 1; ticketOk(s"tk-$count")
+    )
     c.client.setRelayDownlinkForSpec(Some(dl))
     val a = c.client.currentRelayTicket.unsafeRunSync()
     val b = c.client.currentRelayTicket.unsafeRunSync()
@@ -98,7 +106,8 @@ class NeblinkRelayPlaneTicketRefreshSpec extends FunSuite:
     var count = 0
     val c = new MintClient(
       Some(dl300),
-      () => { count += 1; if count == 1 then Left("HTTP 401: Invalid or expired token") else ticketOk("tk-2") }
+      () =>
+        count += 1; if count == 1 then Left("HTTP 401: Invalid or expired token") else ticketOk("tk-2")
     )
     c.client.setRelayDownlinkForSpec(Some(dl300))
     val out = c.client.currentRelayTicket.unsafeRunSync()

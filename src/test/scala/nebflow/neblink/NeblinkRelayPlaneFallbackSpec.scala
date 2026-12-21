@@ -49,15 +49,21 @@ class NeblinkRelayPlaneFallbackSpec extends FunSuite:
     super.afterEach(context)
 
   private def withService[A](f: NeblinkService => IO[A]): A =
-    Dispatcher.parallel[IO].use { dispatcher =>
-      NeblinkService.create(0, dispatcher).flatMap { ms =>
-        ms
-          .updateConfig(
-            _.copy(enabled = true, neblinkServer = Some(NeblinkServerConfig(url = Auth, networkId = "net", secret = "s")))
-          )
-          .flatMap(_ => f(ms))
+    Dispatcher
+      .parallel[IO]
+      .use { dispatcher =>
+        NeblinkService.create(0, dispatcher).flatMap { ms =>
+          ms
+            .updateConfig(
+              _.copy(
+                enabled = true,
+                neblinkServer = Some(NeblinkServerConfig(url = Auth, networkId = "net", secret = "s"))
+              )
+            )
+            .flatMap(_ => f(ms))
+        }
       }
-    }.unsafeRunSync()
+      .unsafeRunSync()
 
   // ===== R1：数据面选址（拨 url 与 REST origin 同源）=====
 
@@ -139,8 +145,14 @@ class NeblinkRelayPlaneFallbackSpec extends FunSuite:
         _ <- ms.updateConfig(
           _.copy(
             enabled = true,
-            neblinkServer =
-              Some(NeblinkServerConfig(url = Auth, networkId = "net", secret = "s", relayUrl = Some("http://kai-debug:19090")))
+            neblinkServer = Some(
+              NeblinkServerConfig(
+                url = Auth,
+                networkId = "net",
+                secret = "s",
+                relayUrl = Some("http://kai-debug:19090")
+              )
+            )
           )
         )
         overrideDial <- ms.relayPlaneDialUrl
@@ -179,7 +191,10 @@ class NeblinkRelayPlaneFallbackSpec extends FunSuite:
     // 最近拨号 = 权威 ⇒ fallback（R1 回落态）
     assertEquals(NeblinkRelayTunnel.planeStateOf(running = true, Some(Auth), Node, Some(Auth)), "fallback")
     // 防御支：非节点非权威的地址也按离节点处理
-    assertEquals(NeblinkRelayTunnel.planeStateOf(running = true, Some("http://elsewhere:1"), Node, Some(Auth)), "fallback")
+    assertEquals(
+      NeblinkRelayTunnel.planeStateOf(running = true, Some("http://elsewhere:1"), Node, Some(Auth)),
+      "fallback"
+    )
   }
 
   test("uplink wiring: constructed data tunnel (never dialed) reports off with node name") {
