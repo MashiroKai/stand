@@ -69,6 +69,7 @@ export function runBotAvatarAudit(rootDir = DEFAULT_ROOT) {
     assert(src.includes('petStaticUrl'), `${resolverRel} 静态场景必须取静态形象（petStaticUrl）`);
     assert(src.includes('petSheetUrl'), `${resolverRel} 动态场景必须取动态精灵表（petSheetUrl）`);
     assert(src.includes('fetchBotPet'), `${resolverRel} 必须经 fetchBotPet 取声明（版本自愈）`);
+    assert(src.includes('onSettled'), `${resolverRel} 必须提供 onSettled 落定回调（资料卡环样式挂点；2026-12-21 统一口径批）`);
   }
   if (exists(markRel)) {
     assert(read(markRel).includes('export function renderBotAvatarSvg'), `${markRel} 缺少 renderBotAvatarSvg`);
@@ -121,6 +122,9 @@ export function runBotAvatarAudit(rootDir = DEFAULT_ROOT) {
     assert(!/\brenderBotAvatarNode\b/.test(src), `${rel}: 旧入口 renderBotAvatarNode 必须删除（改用 resolveBotAvatar）`);
     assert(!/\battachPetAvatar\b/.test(src), `${rel}: 旧入口 attachPetAvatar 必须删除（改用 resolveBotAvatar）`);
     assert(!/from\s+['"][^'"]*petAvatar\.js['"]/.test(src), `${rel}: 禁止再 import 已删除的 petAvatar.js`);
+    // keepImgFallback 零残留（2026-12-21 统一口径批）：不得为保某个面的 <img> 契约而
+    // 在「有形象」时回退上传图——那会造出资料卡与列表/群聊不同图的优先级反转。
+    assert(!/\bkeepImgFallback\b/.test(src), `${rel}: keepImgFallback 已删除（有形象 ⇒ 形象赢；img 契约改走 onSettled 落定回调）`);
 
     // 展示面只能经解析器取头像
     if (!allowedResolverFiles.has(rel)) {
