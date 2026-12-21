@@ -47,13 +47,19 @@ object LinkUnfurlRoutes:
         }
 
       // Same-origin image proxy for favicon & og:image (CSP stays 'self'-only; zero CSP header changes).
+      // `&retry=<n>`（card-external-image-load 批 2026-12-21）：显式重试腿（卡片
+      // 重试按钮的重挂 srcdoc 带递增 n）跳过负缓存读；n=0/缺席 = 既有缓存语义。
       case req @ GET -> Root / "link" / "img" =>
         withAuth(req) {
           req.uri.query.params.get("u").map(_.trim).filter(_.nonEmpty) match
             case None =>
               BadRequest(Json.obj("error" -> "missing u parameter".asJson))
             case Some(rawUrl) =>
-              LinkImgProxyService.fetchImage(rawUrl).flatMap {
+              val bypassCache = req.uri.query.params.get("retry").exists { v =>
+                val t = v.trim
+                t.nonEmpty && t != "0"
+              }
+              LinkImgProxyService.fetchImage(rawUrl, bypassCache).flatMap {
                 case LinkImgProxyService.ImageResult.Hit(ct, bytes, _) =>
                   val mediaType = MediaType.parse(ct).getOrElse(MediaType.application.`octet-stream`)
                   Ok(Stream.emits(bytes).covary[IO]).map(

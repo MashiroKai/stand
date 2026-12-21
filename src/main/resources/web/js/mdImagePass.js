@@ -413,6 +413,28 @@ export function installMdLinkImageFallback() {
   }, true);
 }
 
+let _remoteMdImgFallbackBound = false;
+
+// ── 远端标准图片的失败占位（card-external-image-load 批，2026-12-21）────────
+// `![alt](https://…)` 经同源代理渲染（mdLinkImages.renderImageTokenMarkup）后，
+// 代理失败（404 / 415 非图 / 5xx 上游死）⇒ 落**既有 nf-md-img-fail 明确占位**
+// （作者裁定 2026-12-16：标准图片语法走明确占位、不回退普通链接）。零第二套
+// 失败面：showMdImageFailure 的 probe 腿会把代理应答状态码映射进原因文案，
+// data-nf-md-src（原 URL）就是占位里显示的「原路径」。
+export function installRemoteMdImageFallback() {
+  if (_remoteMdImgFallbackBound || typeof document === 'undefined') return;
+  _remoteMdImgFallbackBound = true;
+  document.addEventListener('error', (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLImageElement)) return;
+    const ds = target.dataset || {};
+    if (ds.nfMdRemote !== '1') return;
+    const src = target.getAttribute('src') || '';
+    if (!src.startsWith('/api/link/img?')) return;
+    if (showMdImageFailure(target)) event.stopPropagation();
+  }, true);
+}
+
 // ── onerror 级联（与文档查看器逐字同源）─────────────────────────────────────
 // 顺序：①账本 blob 解码失败的自愈腿（逐出账本 + 回落票据 URL 恰一次）→ ①′ 票据
 // 自愈（401/403 重铸 ≤3 次）→ ②候选级联（文档目录腿失败 ⇒ vault 根腿，一次一张、

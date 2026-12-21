@@ -97,6 +97,56 @@ export function classifyImageLink(rawHref) {
   return { href: raw, src: raw, remote: false };
 }
 
+// ── 标准图片 token 的远端腿（card-external-image-load 批，2026-12-21）────────
+// `![alt](https://…)` 此前落到 marked 默认渲染器 ⇒ 直连外域 src，被控制台 CSP
+// `img-src 'self' …` 拦下（作者报障「健身卡片图片加载不出来」的同源病类——卡片
+// srcdoc iframe 继承父页 CSP）。改走既有同源代理 `buildProxiedImageUrl`。
+//
+// 与链接形式图片（classifyImageLink）的两点口径差异：
+//   · 不做扩展名嗅探：图片 token 的语法本身已声明「这是图」，任意 http(s) 都
+//     代理（非图片 content-type 由代理端 415 判决 → 失败占位）；
+//   · 失败面不同：作者裁定（2026-12-16）标准图片语法走 **nf-md-img-fail 明确
+//     占位**、不回退链接 —— 所以这里不带 data-nf-link-*，改带
+//     data-nf-md-remote="1" + data-nf-md-src=<原 URL>，由
+//     mdImagePass.installRemoteMdImageFallback 接管失败占位。
+
+/** 标准图片 token 的远端分类：返回原始 http(s) URL（供 data-nf-md-src 与回退
+ *  文案），非远端（相对/本地/data:/blob:/其它 scheme/越界长度）返回 ''。 */
+export function remoteImageTokenUrl(rawHref) {
+  const raw = String(rawHref == null ? '' : rawHref).trim();
+  if (!raw || raw.length > MAX_LINK_HREF_LEN || CONTROL_CHARS_RE.test(raw)) return '';
+  if (raw.startsWith('//') || raw.startsWith('\\')) return '';
+  const m = SCHEME_RE.exec(raw);
+  if (!m) return '';
+  const proto = m[1].toLowerCase();
+  if (proto !== 'http' && proto !== 'https') return '';
+  try {
+    const u = new URL(raw);
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname) return '';
+  } catch { return ''; }
+  return raw;
+}
+
+/**
+ * 标准图片 token（`![alt](url)`）的远端渲染：src = 同源代理 URL；非远端返回
+ * null（调用方走 marked 默认渲染器，本地候选级联管线零变更）。
+ * @param {string} href marked image token href
+ * @param {string} altText alt 文本（marked label）
+ * @param {string|null|undefined} titleStr 可选 title
+ * @returns {string|null}
+ */
+export function renderImageTokenMarkup(href, altText, titleStr) {
+  const url = remoteImageTokenUrl(href);
+  if (!url) return null;
+  const proxied = buildProxiedImageUrl(url);
+  if (!proxied) return null;
+  const title = String(titleStr == null ? '' : titleStr).trim();
+  let html = `<img class="nf-zoom-img" src="${escAttr(proxied)}" alt="${escAttr(String(altText == null ? '' : altText))}"`;
+  if (title) html += ` title="${escAttr(title)}"`;
+  html += ` data-nf-md-src="${escAttr(url)}" data-nf-md-remote="1">`;
+  return html;
+}
+
 /**
  * 把链接 token 渲染成链接图 <img>；非图片链接返回 null（调用方走默认链接渲染）。
  * @param {string} href marked 链接 href

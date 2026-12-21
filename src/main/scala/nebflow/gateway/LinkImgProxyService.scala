@@ -66,13 +66,26 @@ object LinkImgProxyService:
 
     def clearCache(): Unit = cache.clear()
 
-    def fetchImage(rawUrl: String): IO[ImageResult] =
+    def fetchImage(rawUrl: String): IO[ImageResult] = fetchImage(rawUrl, bypassCache = false)
+
+    /**
+     * `bypassCache = true`（card-external-image-load 批 2026-12-21）：显式重试腿
+     * （卡片重试按钮 → `/api/link/img?u=…&retry=<n>`）跳过缓存**读**，让负缓存的
+     * 失败判決（1h TTL）不吞掉重试；in-flight 去重与本轮缓存**写**原样保留 ——
+     * 重试拿到的新判决照常入缓存，未重试的并发请求仍单一飞行。
+     */
+    def fetchImage(rawUrl: String, bypassCache: Boolean): IO[ImageResult] =
       val normalized = Option(rawUrl).getOrElse("").trim
       val ts = now()
-      Option(cache.get(normalized)) match
-        case Some(entry) if entry.expiresAt > ts =>
-          IO.pure(entry.result)
-        case _ =>
+      val cached: Option[ImageResult] =
+        if bypassCache then None
+        else
+          Option(cache.get(normalized)) match
+            case Some(entry) if entry.expiresAt > ts => Some(entry.result)
+            case _                                   => None
+      cached match
+        case Some(res) => IO.pure(res)
+        case None      =>
           cache.remove(normalized)
           Deferred[IO, ImageResult].flatMap { fresh =>
             val existing = inFlight.putIfAbsent(normalized, fresh)
@@ -207,7 +220,10 @@ object LinkImgProxyService:
 
   val defaultInstance: Instance = new Instance()
 
-  def fetchImage(rawUrl: String): IO[ImageResult] = defaultInstance.fetchImage(rawUrl)
+  def fetchImage(rawUrl: String): IO[ImageResult] = fetchImage(rawUrl, bypassCache = false)
+
+  def fetchImage(rawUrl: String, bypassCache: Boolean): IO[ImageResult] =
+    defaultInstance.fetchImage(rawUrl, bypassCache)
 
   private def requestBytes(uri: URI, host: String, port: Int, defaultPort: Int): Array[Byte] =
     val path = Option(uri.getRawPath).filter(_.nonEmpty).getOrElse("/")
