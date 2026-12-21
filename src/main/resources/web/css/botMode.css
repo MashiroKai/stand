@@ -1914,6 +1914,8 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   border: 1px solid var(--ask-card-bd);
   box-shadow: var(--ask-card-shadow), var(--ask-card-highlight);
   box-sizing: border-box;
+  /* 鲁棒性（作者令 2026-12-21）：极端内容/极窄宽度下内容收敛在卡内，绝不外溢撑宽会话列。 */
+  overflow: hidden;
   cursor: pointer;
   user-select: none;
   transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
@@ -2158,22 +2160,21 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+  min-width: 0;
   font-variant-numeric: tabular-nums;
 }
 
-/* 三指标（缓存命中 · diff · 总 token）：分隔点挂在后续指标的 ::before 上，
-   指标出现/消失时分隔自动增减，行内不残留孤儿点。 */
+/* 三指标成组靠右（margin-left:auto），组内 gap 固定——不随容器变宽被拉开。
+   指标文本一律普通行内流（禁止字符级 flex：一旦字符变 flex 项，容器 gap 会落到
+   每两个字符之间，token 读数被逐字撑开——2026-12-21 作者反馈实证）。
+   分隔点挂后续指标 ::before，指标出现/消失自动增减。 */
 .nf-dc-meta-right > * {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
   white-space: nowrap;
 }
 
 .nf-dc-meta-right > * + *::before {
   content: '·';
-  flex-shrink: 0;
+  margin: 0 4px;
   color: var(--color-text-muted);
   opacity: 0.55;
 }
@@ -2183,17 +2184,21 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
 }
 
 .nf-dc-metric-label {
-  flex-shrink: 0;
+  margin-right: 3px;
 }
 
 .nf-dc-metric-num {
-  display: inline-flex;
-  justify-content: flex-end;
+  display: inline-block;
   min-width: 4ch;
+  text-align: right;
 }
 
 .nf-dc-diff {
   font-weight: 600;
+}
+
+.nf-dc-diff-add + .nf-dc-diff-del {
+  margin-left: 4px;
 }
 
 .nf-dc-diff-add {

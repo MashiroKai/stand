@@ -9,8 +9,11 @@ import { extname, join, resolve } from 'node:path';
 //   ② 三指标（作者裁定逐字「就放三个 缓存命中 diff 总 token 消耗」）：
 //      缓存命中占比 · diff(+N/−M) · 总 token，分隔点自动增减，明细进 title；
 //   ③ 数字变化走既有逐字翻转动效（tabular-nums），prefers-reduced-motion 退化静止；
-//   ④ diff 实时：agentToolEnd 本地解析与 delegateStatsUpdate 服务端快照都即时上卡。
-// 证据：../../tmp/delegate-banner-stable-metrics-20261221/evidence（手机 375 + 桌面 1440）。
+//   ④ diff 实时：agentToolEnd 本地解析与 delegateStatsUpdate 服务端快照都即时上卡；
+//   ⑤ 反拉伸 + 宽度不变量（作者 10:01 反馈，10:09 澄清只做本项）：指标文本普通行内流，
+//      字符间距 == 字体自然间距；三指标成组靠右，组宽 320/1440/2560 三档不变；
+//      任何宽度不拉伸、不换行、不撑高。（作者原话的「鲁棒性」指图片路径显示，另一批处理。）
+// 证据：../../tmp/delegate-banner-stable-metrics-20261221/evidence（手机 375 + 桌面 1440 + 超宽 2560）。
 
 const WEB_ROOT = resolve('src/main/resources/web');
 const EVIDENCE_DIR = resolve('../../tmp/delegate-banner-stable-metrics-20261221/evidence');
@@ -224,7 +227,7 @@ test('fixed three-row card: height constant across hydration/usage/local diff/se
   const h1 = await cardHeight(page);
   expect(Math.abs(h1 - h0)).toBeLessThanOrEqual(0.5);
 
-  // 三指标：缓存 62.6% · diff（暂无）· 1.3k tok；明细在 title。
+  // 三指标：缓存 62.6% · 1.3k tok；diff 未到不占槽，明细在 title。
   await expect(card.locator('.nf-dc-cache')).toHaveText(/缓存\s*62\.6%/);
   await expect(card.locator('.nf-dc-cache')).toHaveAttribute(
     'title',
@@ -233,12 +236,30 @@ test('fixed three-row card: height constant across hydration/usage/local diff/se
   const metrics1 = await card.evaluate((el) => {
     const row = el.querySelector('.nf-dc-meta-right');
     return {
-      children: row ? Array.from(row.children).map((n) => n.className) : [],
+      children: row ? Array.from(row.children).map((n) => n.className.split(' ')[0]) : [],
       tabular: row ? getComputedStyle(row).fontVariantNumeric : '',
     };
   });
   expect(metrics1.children).toEqual(['nf-dc-cache', 'nf-dc-tokens']);
   expect(metrics1.tabular).toContain('tabular-nums');
+
+  // 反拉伸（作者 2026-12-21 10:01 反馈）：token 读数宽度必须等于同字体自然文本宽度
+  // （指标文本禁止字符级 flex 化——字符间不得出现容器 gap 撑出的额外间距）。
+  const stretch = await card.evaluate(() => {
+    const tok = document.querySelector(
+      '.nf-delegate-card[data-delegate-id="delegate-fixed-1"] .nf-dc-tokens'
+    );
+    const ref = document.createElement('span');
+    ref.style.cssText =
+      'position:absolute;visibility:hidden;white-space:nowrap;pointer-events:none;';
+    ref.textContent = tok.textContent;
+    tok.parentNode.insertBefore(ref, tok);
+    const natural = ref.getBoundingClientRect().width;
+    const actual = tok.getBoundingClientRect().width;
+    ref.remove();
+    return { natural: +natural.toFixed(2), actual: +actual.toFixed(2) };
+  });
+  expect(Math.abs(stretch.actual - stretch.natural)).toBeLessThanOrEqual(1.5);
 
   // ③ 本地 diff 实时上卡（Write/Edit 结果解析）：高度仍不变。
   sendWs({
@@ -420,4 +441,106 @@ test('mobile 375x812: fixed card, three metrics fit without overflow, dark+light
   await page.screenshot({ path: join(EVIDENCE_DIR, 'mobile-375-light.png') });
 
   await context.close();
+});
+
+test('width: metrics group compact & invariant across 320/1440/2560, right-aligned, single-line, no stretch, height constant', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { sendWs } = await setupAppRoutes(page);
+  await page.goto(srv.baseUrl + '/');
+  await page.waitForSelector('#chat');
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(300);
+
+  await mountDelegateCard(page);
+  const card = page.locator('.nf-delegate-card[data-delegate-id="delegate-fixed-1"]');
+  await expect(card).toBeVisible();
+  await expect(card).toHaveAttribute('data-status', 'running');
+
+  // 正常数据三指标齐：缓存 62.6% · +7/-2 · 1.3k tok。
+  sendWs({
+    type: 'usageUpdate',
+    sessionId: 'sess-1',
+    nodeSessionId: 'delegate-fixed-1',
+    inputTokens: 1000,
+    outputTokens: 300,
+    cacheReadTokens: 626,
+    model: 'zhipu/glm-5.3-flash',
+  });
+  sendWs({
+    type: 'delegateStatsUpdate',
+    sessionId: 'sess-1',
+    nodeSessionId: 'delegate-fixed-1',
+    diffStats: { additions: 7, deletions: 2, files: 1, source: 'worktree' },
+  });
+  await expect(card.locator('.nf-dc-tokens')).toHaveText('1.3k tok');
+  await expect(card.locator('.nf-dc-diff-add')).toHaveText('+7');
+  await expect(card.locator('.nf-dc-diff-del')).toHaveText('-2');
+  await expect(card.locator('.nf-dc-cache')).toHaveText(/缓存\s*62\.6%/);
+
+  const measure = () =>
+    page.evaluate(() => {
+      const card = document.querySelector(
+        '.nf-delegate-card[data-delegate-id="delegate-fixed-1"]'
+      );
+      const row = card.querySelector('.nf-dc-meta-right');
+      const tok = row.querySelector('.nf-dc-tokens');
+      const ref = document.createElement('span');
+      ref.style.cssText =
+        'position:absolute;visibility:hidden;white-space:nowrap;pointer-events:none;';
+      ref.textContent = tok.textContent;
+      row.insertBefore(ref, tok);
+      const natural = ref.getBoundingClientRect().width;
+      ref.remove();
+      const cardRect = card.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      const tokRect = tok.getBoundingClientRect();
+      return {
+        groupW: +rowRect.width.toFixed(2),
+        groupRight: +rowRect.right.toFixed(2),
+        cardRight: +cardRect.right.toFixed(2),
+        cardH: +cardRect.height.toFixed(2),
+        tokW: +tokRect.width.toFixed(2),
+        tokNatural: +natural.toFixed(2),
+        tokRects: tok.getClientRects().length,
+        tabular: getComputedStyle(row).fontVariantNumeric,
+        docOverflow: document.documentElement.scrollWidth > window.innerWidth,
+      };
+    });
+
+  const m1440 = await measure();
+  expect(m1440.docOverflow).toBe(false);
+  expect(m1440.tabular).toContain('tabular-nums');
+  // 反拉伸核心（作者 2026-12-21 10:01 反馈）：token 读数宽度 == 同字体自然文本宽度
+  // （指标文本不得字符级 flex 化——否则容器 gap 落到每两个字符之间把读数撑开）。
+  expect(Math.abs(m1440.tokW - m1440.tokNatural)).toBeLessThanOrEqual(1.5);
+  // 单行不换行、不撑高。
+  expect(m1440.tokRects).toBe(1);
+  // 成组靠右：组右缘贴卡片内容右缘（卡 padding 12px + border 1px）。
+  const inset = m1440.cardRight - m1440.groupRight;
+  expect(inset).toBeGreaterThanOrEqual(12);
+  expect(inset).toBeLessThanOrEqual(15);
+
+  // 极窄 320：无溢出、高度不变、组宽不变。
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.waitForTimeout(250);
+  const m320 = await measure();
+  expect(m320.docOverflow).toBe(false);
+  expect(Math.abs(m320.cardH - m1440.cardH)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(m320.groupW - m1440.groupW)).toBeLessThanOrEqual(1);
+
+  // 超宽 2560：组宽与 1440 完全一致（组不随容器拉开），无溢出、高度不变；出证据图。
+  await page.setViewportSize({ width: 2560, height: 1080 });
+  await page.waitForTimeout(250);
+  const m2560 = await measure();
+  expect(m2560.docOverflow).toBe(false);
+  expect(Math.abs(m2560.groupW - m1440.groupW)).toBeLessThanOrEqual(1);
+  expect(Math.abs(m2560.cardH - m1440.cardH)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(m2560.tokW - m2560.tokNatural)).toBeLessThanOrEqual(1.5);
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+  await page.waitForTimeout(200);
+  await card.screenshot({ path: join(EVIDENCE_DIR, 'desktop-ultrawide-2560-card.png') });
+  await page.screenshot({ path: join(EVIDENCE_DIR, 'desktop-ultrawide-2560.png') });
 });
