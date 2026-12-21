@@ -1093,7 +1093,9 @@ class PromptSectionsSpec extends munit.FunSuite:
       )
     }
 
-  test("order 383 outside auto-all renders byte-identically to the pre-change body (None / confirm-edits / auto-edits)"):
+  test(
+    "order 383 outside auto-all renders byte-identically to the pre-change body (None / confirm-edits / auto-edits)"
+  ):
     withIsolatedDataRoot {
       val base = nebflow.shared.Defaults.AskUserHardRule
       val none = buildConditionalBlocks(PromptContext(availableTools = Set("AskUserQuestion")))
@@ -1107,7 +1109,13 @@ class PromptSectionsSpec extends munit.FunSuite:
       val unknown = buildConditionalBlocks(
         PromptContext(availableTools = Set("AskUserQuestion"), safetyMode = Some("yolo"))
       )
-      for (label, blocks) <- List("none" -> none, "confirm-edits" -> confirm, "auto-edits" -> autoEdits, "unknown" -> unknown) do
+      for (label, blocks) <- List(
+          "none" -> none,
+          "confirm-edits" -> confirm,
+          "auto-edits" -> autoEdits,
+          "unknown" -> unknown
+        )
+      do
         assert(blocks.contains(base), s"$label 必须仍携带硬约束")
         assert(!blocks.contains(nebflow.shared.Defaults.AutoAllNoConfirmRule), s"$label 不得追加修订段: $blocks")
       // 前缀缓存不变量：同 ctx 重复构建逐字节相同

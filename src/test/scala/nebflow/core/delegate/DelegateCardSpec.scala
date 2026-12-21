@@ -46,7 +46,10 @@ class DelegateCardSpec extends FunSuite:
     assertEquals(r.status, DelegateCard.Status.Partial)
     assertEquals(r.source, DelegateCard.Source.TaskRow)
     // 活体消失后 partial 行不降级为 interrupted（终态是既成事实）。
-    assertEquals(DelegateCard.readingOf(None, Some("partial"), liveRunning = true, None).status, DelegateCard.Status.Partial)
+    assertEquals(
+      DelegateCard.readingOf(None, Some("partial"), liveRunning = true, None).status,
+      DelegateCard.Status.Partial
+    )
   }
 
   test("diagnosticNotesOf counts distinct diagnostic segments (badge『已完成（备注 N 条）』的 N)") {

@@ -110,15 +110,19 @@ class ExternalPluginBridgeSpec extends CatsEffectSuite:
     yield shared
 
   private def installAllocator(names: List[String]): Unit =
-    PluginAllocator.install(new PluginAllocator.Face:
-      def allocatePlugins(
-        subject: String,
-        taskText: String,
-        catalog: List[nebflow.core.jev.CatalogEntry]
-      ): IO[PluginAllocator.PluginAllocationResult] =
-        IO.pure(
-          PluginAllocator.PluginAllocationResult(JevAllocation.Allocated(names), Some(PluginAllocator.AllocationVia.LlmFallback))
-        )
+    PluginAllocator.install(
+      new PluginAllocator.Face:
+        def allocatePlugins(
+          subject: String,
+          taskText: String,
+          catalog: List[nebflow.core.jev.CatalogEntry]
+        ): IO[PluginAllocator.PluginAllocationResult] =
+          IO.pure(
+            PluginAllocator.PluginAllocationResult(
+              JevAllocation.Allocated(names),
+              Some(PluginAllocator.AllocationVia.LlmFallback)
+            )
+          )
     )
 
   private def writePlugin(
@@ -201,7 +205,13 @@ class ExternalPluginBridgeSpec extends CatsEffectSuite:
     )
     candidates.find(p => os.isFile(os.Path(p, os.root)))
 
-  private def writeFakeCli(dir: os.Path, record: os.Path, pidFile: os.Path, gated: os.Path, childPid: os.Path): os.Path =
+  private def writeFakeCli(
+    dir: os.Path,
+    record: os.Path,
+    pidFile: os.Path,
+    gated: os.Path,
+    childPid: os.Path
+  ): os.Path =
     val recordPath = record.toString.replace("\\", "/")
     val pidPath = pidFile.toString.replace("\\", "/")
     val gatePath = gated.toString.replace("\\", "/")
@@ -322,7 +332,8 @@ class ExternalPluginBridgeSpec extends CatsEffectSuite:
 
   test("blocks: injected-plugins caps keep opening + headings + marker; project-context caps at 16 KB; no empty tags") {
     val small = "<injected-plugins>\n<plugin name=\"p\">\n# Title\nsmall\n</plugin>\n</injected-plugins>"
-    val (keptSmall, cutSmall) = ExternalPluginBridge.capInjectedPlugins(small, scala.collection.mutable.ListBuffer.empty)
+    val (keptSmall, cutSmall) =
+      ExternalPluginBridge.capInjectedPlugins(small, scala.collection.mutable.ListBuffer.empty)
     assertEquals(keptSmall, small)
     assert(!cutSmall)
 
@@ -418,7 +429,8 @@ class ExternalPluginBridgeSpec extends CatsEffectSuite:
   test("launch args: read-only tools merged into allowed list; empty list and no config produce zero extra flags") {
     val py = ExternalExecutor.QoderCn.launchArgsFor("t", None, None, ExternalExecutor.PluginLaunchArgs.empty)
     assertEquals(py, ExternalExecutor.QoderCn.launchArgs("t", None))
-    val claudeEmpty = ExternalExecutor.ClaudeCode.launchArgsFor("t", None, None, ExternalExecutor.PluginLaunchArgs.empty)
+    val claudeEmpty =
+      ExternalExecutor.ClaudeCode.launchArgsFor("t", None, None, ExternalExecutor.PluginLaunchArgs.empty)
     assertEquals(claudeEmpty, ExternalExecutor.ClaudeCode.launchArgs("t", None))
     assert(!py.contains("--mcp-config") && !py.contains("--strict-mcp-config"))
 
@@ -429,7 +441,10 @@ class ExternalPluginBridgeSpec extends CatsEffectSuite:
       Some("auto"),
       ExternalExecutor.PluginLaunchArgs(Some("/tmp/external-mcp.json"), mcpTools)
     )
-    assert(args.containsSlice(List("--mcp-config", "/tmp/external-mcp.json", "--strict-mcp-config")), args.mkString(" "))
+    assert(
+      args.containsSlice(List("--mcp-config", "/tmp/external-mcp.json", "--strict-mcp-config")),
+      args.mkString(" ")
+    )
     assertEquals(args.count(_ == "--allowed-tools"), 1, "must merge into the single existing allowed flag")
     val allowed = args(args.indexOf("--allowed-tools") + 1)
     assert(allowed.contains("Bash(git commit:*)"), allowed)
@@ -474,20 +489,23 @@ class ExternalPluginBridgeSpec extends CatsEffectSuite:
         root,
         "ro",
         "# RO Plugin\n\nRead things.\n\n## Use\nUse it.\n",
-        Some(s"""{"srv":{"type":"stdio","command":"$py","args":["${(root / "ro_mcp.py").toString.replace("\\", "/")}"]}}""")
+        Some(
+          s"""{"srv":{"type":"stdio","command":"$py","args":["${(root / "ro_mcp.py").toString.replace("\\", "/")}"]}}"""
+        )
       )
       val wrs = writePlugin(
         root,
         "wr",
         "# WR Plugin\n\nWrite things.\n",
-        Some(s"""{"srv":{"type":"stdio","command":"$py","args":["${(root / "wr_mcp.py").toString.replace("\\", "/")}"]}}"""),
+        Some(
+          s"""{"srv":{"type":"stdio","command":"$py","args":["${(root / "wr_mcp.py").toString.replace("\\", "/")}"]}}"""
+        ),
         toolsExtension = Some(List("WebFetch"))
       )
       val ws = root / "workspace"
       os.makeDir.all(ws)
       os.write.over(ws / "AGENTS.md", "# Project Rules\n\nAlways be careful.\n")
-      for
-        none <- ExternalPluginBridge.prepareForSpawnWith(
+      for none <- ExternalPluginBridge.prepareForSpawnWith(
           "session-none",
           "plain task",
           Some("proj-x"),
@@ -515,13 +533,17 @@ class ExternalPluginBridgeSpec extends CatsEffectSuite:
         root,
         "ro",
         "# RO Plugin\n\nRead things.\n\n## Use\nUse it.\n",
-        Some(s"""{"srv":{"type":"stdio","command":"$py","args":["${(root / "ro_mcp.py").toString.replace("\\", "/")}"]}}""")
+        Some(
+          s"""{"srv":{"type":"stdio","command":"$py","args":["${(root / "ro_mcp.py").toString.replace("\\", "/")}"]}}"""
+        )
       )
       writePlugin(
         root,
         "wr",
         "# WR Plugin\n\nWrite things.\n",
-        Some(s"""{"srv":{"type":"stdio","command":"$py","args":["${(root / "wr_mcp.py").toString.replace("\\", "/")}"]}}"""),
+        Some(
+          s"""{"srv":{"type":"stdio","command":"$py","args":["${(root / "wr_mcp.py").toString.replace("\\", "/")}"]}}"""
+        ),
         toolsExtension = Some(List("WebFetch"))
       )
       val ws = root / "workspace"
@@ -529,8 +551,13 @@ class ExternalPluginBridgeSpec extends CatsEffectSuite:
       os.write.over(ws / "AGENTS.md", "# Project Rules\n\nAlways be careful.\n")
       installAllocator(List("ro", "wr"))
       ExternalPluginBridge
-        .prepareForSpawnWith("session-a", "use plugins", Some("proj-x"), ws.toString, "qoder-cn", cfg =>
-          ExternalPluginBridge.probeServer(cfg)
+        .prepareForSpawnWith(
+          "session-a",
+          "use plugins",
+          Some("proj-x"),
+          ws.toString,
+          "qoder-cn",
+          cfg => ExternalPluginBridge.probeServer(cfg)
         )
         .map { result =>
           val plan = result.toOption.getOrElse(fail(s"plan failed: $result"))
@@ -569,13 +596,17 @@ class ExternalPluginBridgeSpec extends CatsEffectSuite:
         root,
         "ro",
         "# RO Plugin\n\nRead things.\n\n## Use\nUse it.\n",
-        Some(s"""{"srv":{"type":"stdio","command":"$py","args":["${(root / "ro_mcp.py").toString.replace("\\", "/")}"]}}""")
+        Some(
+          s"""{"srv":{"type":"stdio","command":"$py","args":["${(root / "ro_mcp.py").toString.replace("\\", "/")}"]}}"""
+        )
       )
       writePlugin(
         root,
         "wr",
         "# WR Plugin\n\nWrite things.\n",
-        Some(s"""{"srv":{"type":"stdio","command":"$py","args":["${(root / "wr_mcp.py").toString.replace("\\", "/")}"]}}""")
+        Some(
+          s"""{"srv":{"type":"stdio","command":"$py","args":["${(root / "wr_mcp.py").toString.replace("\\", "/")}"]}}"""
+        )
       )
       val ws = root / "workspace"
       os.makeDir.all(ws)
@@ -623,8 +654,11 @@ class ExternalPluginBridgeSpec extends CatsEffectSuite:
               .findByTaskId(sid)
               .map(_.exists(t => t.executionStatus.contains("finished") && t.notificationPending.contains(false)))
           ).handleErrorWith { _ =>
-            (shared.subAgentTaskStore.findByTaskId(sid), ExternalOutputStore.read(sid, 0L), shared.agentRegistry.get)
-              .tupled
+            (
+              shared.subAgentTaskStore.findByTaskId(sid),
+              ExternalOutputStore.read(sid, 0L),
+              shared.agentRegistry.get
+            ).tupled
               .flatMap { case (row, out, reg) =>
                 IO.raiseError(
                   new AssertionError(
@@ -634,10 +668,13 @@ class ExternalPluginBridgeSpec extends CatsEffectSuite:
               }
           }
           _ <- pollUntil("runner detach and child exit")(
-            (shared.agentRegistry.get, IO.blocking {
-              val h = ProcessHandle.of(childPid)
-              !h.isPresent || !h.get().isAlive
-            }).mapN((registry, childDead) => !registry.contains(sid) && childDead)
+            (
+              shared.agentRegistry.get,
+              IO.blocking {
+                val h = ProcessHandle.of(childPid)
+                !h.isPresent || !h.get().isAlive
+              }
+            ).mapN((registry, childDead) => !registry.contains(sid) && childDead)
           )
           output <- ExternalOutputStore.read(sid, 0L)
           _ <- pollUntil("mcp-config cleanup")(
@@ -694,7 +731,9 @@ class ExternalPluginBridgeSpec extends CatsEffectSuite:
         root,
         "ro",
         "# RO Plugin\n\nRead things.\n",
-        Some(s"""{"srv":{"type":"stdio","command":"$py","args":["${(root / "ro_mcp.py").toString.replace("\\", "/")}"]}}""")
+        Some(
+          s"""{"srv":{"type":"stdio","command":"$py","args":["${(root / "ro_mcp.py").toString.replace("\\", "/")}"]}}"""
+        )
       )
       val ws = root / "workspace"
       os.makeDir.all(ws)
@@ -735,17 +774,25 @@ class ExternalPluginBridgeSpec extends CatsEffectSuite:
           cancelled <- ExternalSessionRunner.cancel(sid, "test cancel", "spec")
           _ = assert(cancelled.isRight, cancelled.toString)
           _ <- pollUntil("cancelled terminal and child gone")(
-            (shared.subAgentTaskStore.findByTaskId(sid), IO.blocking {
-              val h = ProcessHandle.of(childPid)
-              !h.isPresent || !h.get().isAlive
-            }).mapN((row, childDead) =>
-              row.exists(t => t.executionStatus.contains("cancelled") && t.notificationPending.contains(false)) && childDead
+            (
+              shared.subAgentTaskStore.findByTaskId(sid),
+              IO.blocking {
+                val h = ProcessHandle.of(childPid)
+                !h.isPresent || !h.get().isAlive
+              }
+            ).mapN((row, childDead) =>
+              row.exists(t =>
+                t.executionStatus.contains("cancelled") && t.notificationPending.contains(false)
+              ) && childDead
             )
           ).handleErrorWith { _ =>
-            (shared.subAgentTaskStore.findByTaskId(sid), IO.blocking {
-              val h = ProcessHandle.of(childPid)
-              h.isPresent && h.get().isAlive
-            }).tupled.flatMap { case (row, childAlive) =>
+            (
+              shared.subAgentTaskStore.findByTaskId(sid),
+              IO.blocking {
+                val h = ProcessHandle.of(childPid)
+                h.isPresent && h.get().isAlive
+              }
+            ).tupled.flatMap { case (row, childAlive) =>
               IO.raiseError(new AssertionError(s"cancel wait failed: row=$row childAlive=$childAlive"))
             }
           }

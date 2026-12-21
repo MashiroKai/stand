@@ -14,13 +14,7 @@ import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentDef}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
-import nebflow.core.tools.{
-  FileLockManager,
-  RuleGuardJudge,
-  ToolContext,
-  WriteCardMerge,
-  WriteGateShadow
-}
+import nebflow.core.tools.{FileLockManager, RuleGuardJudge, ToolContext, WriteCardMerge, WriteGateShadow}
 import nebflow.core.{RateLimiter, SafetyMode, SessionStore}
 import nebflow.llm.kernel.LlmKernel
 import nebflow.llm.{LlmFailureCard, ModelCandidate, ProviderHealthMonitor}
@@ -147,7 +141,9 @@ class WriteGateDecisionSpec extends CatsEffectSuite:
 
   // ── E：影子模式（缺省）——仍出卡，但记判定 vs 将生效 ─────────────────────
 
-  test("shadow mode: structured AGENTS.md Edit by non-root still asks (Ask) but calls the judge and logs would=allow/block") {
+  test(
+    "shadow mode: structured AGENTS.md Edit by non-root still asks (Ask) but calls the judge and logs would=allow/block"
+  ) {
     val (decAllow, callsAllow, rowsAllow) = withJudge(
       mode = RuleGuardJudge.WriteGateJudgeMode.Shadow,
       stub = _ => IO.pure(Some(stubReply("""{"decision":"allow","reason":"harmless doc update"}""")))

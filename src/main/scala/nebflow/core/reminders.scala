@@ -285,8 +285,7 @@ object SystemReminders:
         // 自带「档位变更」头行），单源纪律：文案只活在一处。
         nebflow.shared.Defaults.AutoAllNoConfirmRule.linesIterator.drop(2).mkString("\n")
       case _ =>
-        "- Confirmation discipline resumes: matters requiring the user's decision, confirmation, choice, or authorization go through `AskUserQuestion` again (per the base rule)."
-    )
+        "- Confirmation discipline resumes: matters requiring the user's decision, confirmation, choice, or authorization go through `AskUserQuestion` again (per the base rule).")
     sb += s"(Previous: $prev)"
     sb.mkString("\n")
   end renderSafetyModeChange

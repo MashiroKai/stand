@@ -157,7 +157,8 @@ object ChainStore:
       if !os.exists(dir) then Nil
       else
         val present = new java.util.HashSet[String]()
-        val entries = os.list(dir)
+        val entries = os
+          .list(dir)
           .filter(_.ext == "json")
           .toList
           .flatMap { p =>
@@ -181,8 +182,7 @@ object ChainStore:
           }
         // 剪除已消失文件的缓存键（目录被清理/记录删除后不积存）。
         val it = digestCache.keySet().iterator()
-        while it.hasNext() do
-          if !present.contains(it.next()) then it.remove()
+        while it.hasNext() do if !present.contains(it.next()) then it.remove()
         entries.sortBy(_._1)
     catch case _: Throwable => Nil
 

@@ -78,7 +78,8 @@ private[gateway] object MediaRoutes:
                   val page = MediaIndexStore.listPage(conn, sessionKey, scope, before, limit)
                   // 收藏真腿接线（2026-12-20）：同一读连接内按行解析本地文件腿，
                   // 行内媒体在本地确有文件时补 path（本地绝对路径；无则不给字段）。
-                  val legs = page.items.map(it => localMediaPath(dataRoot, MediaIndexStore.locationsFor(conn, it.sha256)))
+                  val legs =
+                    page.items.map(it => localMediaPath(dataRoot, MediaIndexStore.locationsFor(conn, it.sha256)))
                   (page, legs)
                 }
               }

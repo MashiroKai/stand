@@ -30,6 +30,7 @@ object SmallLlmMemoryExtractor:
   private val logger = NebflowLogger.forName("stand.llm.memory.extractor")
   val MaxLookupRounds: Int = 3
   val MaxCommitRetries: Int = 1
+
   /**
    * 整条提炼循环的总时限（C 项 2026-12-19 修复）：旧值 30s 会让「大窗口 + 多轮
    * 工具循环」必然超时——`extractEnvelopes` 把整个 `runLoop` 包在同一个

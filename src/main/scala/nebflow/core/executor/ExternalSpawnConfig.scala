@@ -55,9 +55,11 @@ object ExternalSpawnConfig:
 
   /** 无人值守权限档。 */
   sealed trait UnattendedPermission extends Product with Serializable
+
   object UnattendedPermission:
     /** 免审批（默认；作者 2026-12-20 10:19 裁定「不拒绝」）。 */
     case object Bypass extends UnattendedPermission
+
     /** 询问（旧口径：accept_edits ＋ 白名单；headless 下未命中即自动拒绝）。 */
     case object Ask extends UnattendedPermission
 

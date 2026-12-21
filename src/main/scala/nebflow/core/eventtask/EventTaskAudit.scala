@@ -32,6 +32,7 @@ final case class EventTaskAuditRow(
 object EventTaskAudit:
 
   private val logger = NebflowLogger.forName("stand.eventtask.audit")
+
   private val timeFmt =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
 

@@ -87,7 +87,12 @@ object UsageEstimator:
     else math.max(1, math.round(bytes * tokensPerByte(provider)).toInt)
 
   /** Estimated output tokens from generated text (text + thinking + tool-call args). */
-  def estimateOutputTokens(provider: String, text: String, thinking: Option[String] = None, toolCalls: List[ToolCall] = Nil): Int =
+  def estimateOutputTokens(
+    provider: String,
+    text: String,
+    thinking: Option[String] = None,
+    toolCalls: List[ToolCall] = Nil
+  ): Int =
     val textChars = (Option(text).map(_.length).getOrElse(0) +
       thinking.map(_.length).getOrElse(0) +
       toolCalls.map(tc => tc.input.toString.length).sum).toLong

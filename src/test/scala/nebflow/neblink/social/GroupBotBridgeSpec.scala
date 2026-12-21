@@ -612,7 +612,13 @@ class GroupBotBridgeSpec extends munit.FunSuite:
       val f = newEngine(root).unsafeRunSync()
       val now = System.currentTimeMillis()
       f.store
-        .upsertMessages("conv-1", "group", "u-alice", "群A", List(MessageSummary(1L, "u-alice", "text", "ctx", now - 1000L)))
+        .upsertMessages(
+          "conv-1",
+          "group",
+          "u-alice",
+          "群A",
+          List(MessageSummary(1L, "u-alice", "text", "ctx", now - 1000L))
+        )
         .unsafeRunSync()
       val msg = MessageSummary(
         id = 2L,

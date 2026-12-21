@@ -1380,7 +1380,8 @@ case class SharedResources(
           .flatMap(root => root.hcursor.downField("supervision").downField("ruleGuard").get[Long]("timeoutMs").toOption)
           .filter(_ > 0L)
           .getOrElse(5000L)
-      catch case _: Throwable => 5000L
+      catch
+        case _: Throwable => 5000L
     // E 项（作者 2026-12-19 裁定）：AGENTS.md 写入判定灰度模式
     // `supervision.ruleGuard.writeGateJudgeMode` = off | shadow（缺省）| enforce。
     // 影子模式：照常调判定腿并记「若生效会放行/拦截」，但仍然出卡（零行为变更）；

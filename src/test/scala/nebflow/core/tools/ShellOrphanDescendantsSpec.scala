@@ -75,7 +75,9 @@ class ShellOrphanDescendantsSpec extends CatsEffectSuite:
         Seq("powershell", "-NoProfile", "-NonInteractive", "-Command", ps),
         Map("STAND_ORPHAN_SPEC_MARKER" -> marker),
         15000L
-      ).map(_.linesIterator.map(_.trim).filter(l => l.nonEmpty && l.headOption.exists(_.isDigit) && l.contains('|')).toList)
+      ).map(
+        _.linesIterator.map(_.trim).filter(l => l.nonEmpty && l.headOption.exists(_.isDigit) && l.contains('|')).toList
+      )
     else
       capture(Seq("ps", "-A", "-o", "pid=,args="), Map.empty, 5000L)
         .map(_.linesIterator.map(_.trim).filter(l => l.nonEmpty && l.contains(marker)).toList)
@@ -286,7 +288,9 @@ class ShellOrphanDescendantsSpec extends CatsEffectSuite:
           ctx
         )
         _ <- IO(assert(receipt.contains("[Background job started]"), s"expected auto-bg receipt, got: $receipt"))
-        jobId <- IO.fromEither(JobReceiptRe.findFirstMatchIn(receipt).map(_.group(1)).toRight(new RuntimeException(s"no Job ID: $receipt")))
+        jobId <- IO.fromEither(
+          JobReceiptRe.findFirstMatchIn(receipt).map(_.group(1)).toRight(new RuntimeException(s"no Job ID: $receipt"))
+        )
         _ <- waitUntil(marker, 1, 15000, "auto-bg single visible")
         _ <- BashTool.call(
           JsonObject("background_job_id" -> jobId.asJson, "cancel_background_job" -> true.asJson),
@@ -320,7 +324,9 @@ class ShellOrphanDescendantsSpec extends CatsEffectSuite:
           ctx
         )
         _ <- IO(assert(receipt.contains("[Background job started]"), s"expected auto-bg receipt, got: $receipt"))
-        jobId <- IO.fromEither(JobReceiptRe.findFirstMatchIn(receipt).map(_.group(1)).toRight(new RuntimeException(s"no Job ID: $receipt")))
+        jobId <- IO.fromEither(
+          JobReceiptRe.findFirstMatchIn(receipt).map(_.group(1)).toRight(new RuntimeException(s"no Job ID: $receipt"))
+        )
         _ <- waitUntil(marker, 3, 15000, "auto-bg pipeline visible")
         _ <- BashTool.call(
           JsonObject("background_job_id" -> jobId.asJson, "cancel_background_job" -> true.asJson),

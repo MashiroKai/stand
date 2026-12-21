@@ -391,7 +391,9 @@ class SystemRemindersSpec extends FunSuite:
   // （devices/identity 同款差量提醒；stable 前缀在下一个生命周期节点拾取新值）。
   // ============================================================
 
-  test("safety-mode reminder fires when safetyModeDelta is non-empty and carries the no-confirm directive for auto-all"):
+  test(
+    "safety-mode reminder fires when safetyModeDelta is non-empty and carries the no-confirm directive for auto-all"
+  ):
     val taskStore = freshTaskStore()
     val delta = SystemReminders.renderSafetyModeChange(previous = Some("confirm-edits"), current = Some("auto-all"))
     val reminders = SystemReminders

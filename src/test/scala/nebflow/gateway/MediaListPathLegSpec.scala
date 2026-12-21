@@ -61,7 +61,8 @@ class MediaListPathLegSpec extends munit.FunSuite:
 
   test("social_mirror 已镜像 ⇒ Some(ref.path)；未落盘 / ref 无 path ⇒ None"):
     withRoot { root =>
-      val mirrored = """{"conversationId":"c1","attachmentId":"att-1","name":"x.png","path":"social-media/c1/att-1-x.png"}"""
+      val mirrored =
+        """{"conversationId":"c1","attachmentId":"att-1","name":"x.png","path":"social-media/c1/att-1-x.png"}"""
       val noPath = """{"conversationId":"c1","attachmentId":"att-2","name":"y.png"}"""
       writeRel(root, "social-media/c1/att-1-x.png", "sm")
       val mirrorAbs = (root / "social-media" / "c1" / "att-1-x.png").toNIO.toAbsolutePath.normalize().toString
@@ -75,7 +76,8 @@ class MediaListPathLegSpec extends munit.FunSuite:
 
   test("位置序优先级：upload 在前取 upload，upload 缺文件再落到已镜像 social_mirror"):
     withRoot { root =>
-      val mirror = """{"conversationId":"c1","attachmentId":"att-1","name":"x.png","path":"social-media/c1/att-1-x.png"}"""
+      val mirror =
+        """{"conversationId":"c1","attachmentId":"att-1","name":"x.png","path":"social-media/c1/att-1-x.png"}"""
       writeRel(root, "social-media/c1/att-1-x.png", "pri")
       // locationsFor 的 ORDER BY = upload → archive → social_mirror；此处按同序给行
       val mirrorAbs = (root / "social-media" / "c1" / "att-1-x.png").toNIO.toAbsolutePath.normalize().toString

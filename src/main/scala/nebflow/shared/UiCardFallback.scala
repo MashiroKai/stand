@@ -328,8 +328,7 @@ object UiCardFallback:
         (if labels.size > MaxChartPoints then Some(s"类目 ${labels.size} 个 > $MaxChartPoints 个上限") else None) ::
           (if series.size > MaxChartSeries then Some(s"系列 ${series.size} 个 > $MaxChartSeries 个上限") else None) :: Nil
       val note =
-        if lenient && notes.exists(_.isDefined) then
-          Some(s"卡片降级显示：${notes.flatten.mkString("，")}，已改为表格")
+        if lenient && notes.exists(_.isDefined) then Some(s"卡片降级显示：${notes.flatten.mkString("，")}，已改为表格")
         else None
       ((("| " + head.map(escapeCell).mkString(" | ") + " |") :: sep :: rows).mkString("\n"), note)
 

@@ -191,8 +191,12 @@ class BotSessionPluginLoadSpec extends CatsEffectSuite:
 
   test("available: 每条带 type/kind；bot 会话未 spawn 也 sessionKnown=true（fresh bot 聊天的 mounted 如实）"):
     val (sid, _) = createBotSession()
-    writePlugin("spec-bot-pack", pluginType = Some("bot"), tools = List("WebSearch"), botExt =
-      Some(Json.obj("prompt" -> "bot prompt".asJson, "capabilities" -> List("triage").asJson)))
+    writePlugin(
+      "spec-bot-pack",
+      pluginType = Some("bot"),
+      tools = List("WebSearch"),
+      botExt = Some(Json.obj("prompt" -> "bot prompt".asJson, "capabilities" -> List("triage").asJson))
+    )
     writePlugin("spec-viewer-pack", kind = List("canvas"), withSkill = false, withViewer = true)
     writePlugin("spec-plain-pack", tools = List("Curl"))
 
@@ -212,8 +216,12 @@ class BotSessionPluginLoadSpec extends CatsEffectSuite:
 
   test("bot 会话挂载 bot 型插件 ⇒ BotRecord.plugins 追加 + 账本记账 + authorizedPlugins 交集腿可消费（无卡、无 hub）"):
     val (sid, bot) = createBotSession()
-    writePlugin("spec-bot-pack", pluginType = Some("bot"), tools = List("WebSearch"), botExt =
-      Some(Json.obj("prompt" -> "bot prompt".asJson, "capabilities" -> List("triage").asJson)))
+    writePlugin(
+      "spec-bot-pack",
+      pluginType = Some("bot"),
+      tools = List("WebSearch"),
+      botExt = Some(Json.obj("prompt" -> "bot prompt".asJson, "capabilities" -> List("triage").asJson))
+    )
 
     // 故意不设 interaction hub：bot 腿是配置动作，不需要确认卡。
     val resp = routes.run(mountReq(sid, "spec-bot-pack")).unsafeRunSync()

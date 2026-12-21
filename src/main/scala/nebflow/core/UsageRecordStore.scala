@@ -96,12 +96,12 @@ object LlmUsageRecord:
       case Some(obj) =>
         val obj0 = obj("usageSource") match
           case Some(_) => obj
-          case None    => obj.add("usageSource", io.circe.Json.fromString(UsageSourceProvider))
+          case None => obj.add("usageSource", io.circe.Json.fromString(UsageSourceProvider))
         val obj1 = obj0("status") match
           case Some(_) => obj0
-          case None    => obj0.add("status", io.circe.Json.fromString(StatusOk))
+          case None => obj0.add("status", io.circe.Json.fromString(StatusOk))
         val obj2 = obj1("provider").flatMap(_.asString).exists(_.trim.nonEmpty) match
-          case true  => obj1
+          case true => obj1
           case false => obj1.add("provider", io.circe.Json.fromString(UsageAggCache.UnknownProvider))
         io.circe.Json.fromJsonObject(obj2)
       case None => value
@@ -323,6 +323,7 @@ class UsageRecordStore(baseDir: os.Path):
    * （cacheWrite / reasoning 为 null 即「未上报」）。
    */
   private val debugHourByProvider = new java.util.concurrent.ConcurrentHashMap[String, java.lang.Long]()
+
   private def logRawUsageSummary(r: LlmUsageRecord): Unit =
     try
       val p = UsageAggCache.canonicalProvider(r.provider)
@@ -836,9 +837,15 @@ class UsageRecordStore(baseDir: os.Path):
                 dest.toNIO,
                 java.nio.file.StandardCopyOption.COPY_ATTRIBUTES
               )
-              logger.warnSync("usage aggregate cache backed up before schema rebuild", "schema" -> v.toString, "backup" -> dest.last)
+              logger.warnSync(
+                "usage aggregate cache backed up before schema rebuild",
+                "schema" -> v.toString,
+                "backup" -> dest.last
+              )
         }
-      catch case NonFatal(e) => logger.warnSync("usage aggregate cache backup failed (rebuild continues)", "error" -> e.getMessage)
+      catch
+        case NonFatal(e) =>
+          logger.warnSync("usage aggregate cache backup failed (rebuild continues)", "error" -> e.getMessage)
 
   private def cacheFileStamp: (Boolean, Long, Long) =
     if os.exists(cachePath) then (true, os.size(cachePath), os.mtime(cachePath))

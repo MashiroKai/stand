@@ -126,7 +126,9 @@ final class UiCardFallbackSpec extends munit.FunSuite:
     assert(out.contains("| 周二 | 22.25 | 0 | 1.5M |"))
     assert(out.contains("| 周三 | -1.8 | 3.25 | -2M |"))
 
-  test("chart hard rules: bad kind, bad lengths/numbers, both/neither forms, beyond degrade bounds preserve code block"):
+  test(
+    "chart hard rules: bad kind, bad lengths/numbers, both/neither forms, beyond degrade bounds preserve code block"
+  ):
     // #5672: 9–20 labels / 4–6 series degrade to a readable table (see the
     // degrade-ladder test below); only beyond those bounds the code block stays.
     val overLabels =

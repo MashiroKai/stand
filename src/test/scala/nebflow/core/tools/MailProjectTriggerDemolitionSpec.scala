@@ -287,7 +287,11 @@ class MailProjectTriggerDemolitionSpec extends FunSuite:
             s"delegate refusal must point at AskHost / the Finish receipt: ${err.message}"
           )
         case Right(v) => fail(s"delegate: must be refused, got: $v")
-      assertEquals(record.get.unsafeRunSync(), Nil, "no ProjectCommand may reach the project actor for a refused delegate")
+      assertEquals(
+        record.get.unsafeRunSync(),
+        Nil,
+        "no ProjectCommand may reach the project actor for a refused delegate"
+      )
       assertEquals(ledgerEntryCount(), entriesBefore, "the ledger must gain no entry (delegate refused)")
       assertDemolished(resPlain, record, entriesBefore)
     finally

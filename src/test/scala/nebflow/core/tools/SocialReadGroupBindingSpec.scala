@@ -179,7 +179,12 @@ final class SocialReadGroupBindingSpec extends munit.FunSuite:
       override def presenceServiceOpt: Option[PresenceServicePort] = None
       override def syncIntervalSec: IO[Int] = IO.pure(30)
     val dbx = new DropboxServicePort[Unit]:
-      override def sendText(deviceId: String, text: String, origin: String, senderBot: Option[nebflow.neblink.core.SenderBotIdentity]): IO[Boolean] = IO.pure(true)
+      override def sendText(
+        deviceId: String,
+        text: String,
+        origin: String,
+        senderBot: Option[nebflow.neblink.core.SenderBotIdentity]
+      ): IO[Boolean] = IO.pure(true)
       override def sendLocalFiles(
         deviceId: String,
         files: List[os.Path],

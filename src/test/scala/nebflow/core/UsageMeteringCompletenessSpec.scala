@@ -48,7 +48,8 @@ class UsageMeteringCompletenessSpec extends FunSuite:
   test("estimated success is counted in total and split out; failed attempt is separate and excluded from total") {
     val dir = os.temp.dir()
     val s = new UsageRecordStore(dir)
-    s.record(rec(ts = 1000L, input = 1000, output = 100, usageSource = LlmUsageRecord.UsageSourceProvider)).unsafeRunSync()
+    s.record(rec(ts = 1000L, input = 1000, output = 100, usageSource = LlmUsageRecord.UsageSourceProvider))
+      .unsafeRunSync()
     s.record(
       rec(
         ts = 2000L,
@@ -135,12 +136,28 @@ class UsageMeteringCompletenessSpec extends FunSuite:
     val dir = os.temp.dir()
     val s = new UsageRecordStore(dir)
     val sid = Some("delegate-abc")
-    s.record(rec(ts = 1000L, sessionId = sid, input = 1000, output = 100, cacheRead = 500, cacheWrite = Some(10L))).unsafeRunSync()
+    s.record(rec(ts = 1000L, sessionId = sid, input = 1000, output = 100, cacheRead = 500, cacheWrite = Some(10L)))
+      .unsafeRunSync()
     s.record(
-      rec(ts = 2000L, sessionId = sid, input = 300, output = 30, cacheRead = 0, usageSource = LlmUsageRecord.UsageSourceEstimated)
+      rec(
+        ts = 2000L,
+        sessionId = sid,
+        input = 300,
+        output = 30,
+        cacheRead = 0,
+        usageSource = LlmUsageRecord.UsageSourceEstimated
+      )
     ).unsafeRunSync()
     s.record(
-      rec(ts = 3000L, sessionId = sid, input = 5000, output = 500, cacheRead = 0, usageSource = LlmUsageRecord.UsageSourceEstimated, status = LlmUsageRecord.StatusFailed)
+      rec(
+        ts = 3000L,
+        sessionId = sid,
+        input = 5000,
+        output = 500,
+        cacheRead = 0,
+        usageSource = LlmUsageRecord.UsageSourceEstimated,
+        status = LlmUsageRecord.StatusFailed
+      )
     ).unsafeRunSync()
     val sum = s.sessionUsage("delegate-abc").unsafeRunSync().get
     assertEquals(sum.inputTokens, 1300L)

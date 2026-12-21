@@ -145,7 +145,10 @@ class PendingAskR5Spec extends CatsEffectSuite:
       assertEquals(report.closed, 0, "live wait must not be counted as closed")
       assertEquals(loaded.map(_.requestId), List("ask-live-1"), "entry retained")
       assertEquals(fs, Nil, "no close frame broadcast")
-      assert(!logs.exists(_.contains("Pending-ask cleanup dropped")), s"no dropped log expected:\n${logs.mkString("\n")}")
+      assert(
+        !logs.exists(_.contains("Pending-ask cleanup dropped")),
+        s"no dropped log expected:\n${logs.mkString("\n")}"
+      )
   }
 
   test("guard: a failing isPendingLive probe is treated conservatively as still awaited (retained)") {
@@ -208,8 +211,8 @@ class PendingAskR5Spec extends CatsEffectSuite:
         val dropped = logs.filter(_.contains("Pending-ask cleanup dropped 1 stale db entry(s)"))
         assertEquals(dropped.size, 1, s"expected db dropped-list log, got:\n${logs.mkString("\n")}")
         assert(dropped.head.contains("ask-db-stale") && dropped.head.contains("reason=task-row-terminal"), dropped.head)
-      }
     }
+  }
 
   test("guard: db pending ask that is still awaited (isPendingLive=true) is retained, not expired or rehung") {
     openDbAt().flatMap { case (_, db) =>
@@ -233,8 +236,8 @@ class PendingAskR5Spec extends CatsEffectSuite:
         assert(!msgs.exists(_.isInstanceOf[InteractionHubCommand.Request]), "awaited ask must not be replayed")
         assertEquals(loaded.map(_.requestId), List("ask-db-live"), "entry retained in the ledger")
         assertEquals(fs, Nil, "no close frame")
-      }
     }
+  }
 
   // ── 作者 2026-12-21 裁定：非 delegate 来源跨重启保留并重挂（事件回归）──────
   //
@@ -259,8 +262,7 @@ class PendingAskR5Spec extends CatsEffectSuite:
         completedAt: Option[Long]
       ): IO[Unit] = IO.unit
       def findRunningTasks: IO[List[nebflow.shared.SubAgentTask]] = IO.pure(Nil)
-      def findByTaskId(taskId: String): IO[Option[nebflow.shared.SubAgentTask]] = IO.pure(None)
-    )
+      def findByTaskId(taskId: String): IO[Option[nebflow.shared.SubAgentTask]] = IO.pure(None))
     for
       (sink, seen) <- captureSink()
       _ = ledger.attachReinstallSink(sink)

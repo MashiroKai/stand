@@ -448,7 +448,6 @@ final class GroupBotTriggerEngine(
   private def memberNameEntry(m: GroupMemberName): Option[(String, String)] =
     val id = m.userId.trim
     if id.isEmpty then None
-    else
-      m.displayName.orElse(m.remark).orElse(m.username).map(_.trim).filter(_.nonEmpty).map(id -> _)
+    else m.displayName.orElse(m.remark).orElse(m.username).map(_.trim).filter(_.nonEmpty).map(id -> _)
   end memberNameEntry
 end GroupBotTriggerEngine

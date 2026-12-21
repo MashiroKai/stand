@@ -264,7 +264,10 @@ class RemoteBotDeliverSpec extends CatsEffectSuite:
       _ = assertEquals(ack.hcursor.downField("botName").as[String].toOption, Some(bot.name))
       // 收端审计一行。
       lines <- IO.blocking(auditLines)
-      _ = assert(lines.exists(l => l.contains("RemoteBotDeliver.inject") && l.contains("d-inject")), lines.mkString("\n"))
+      _ = assert(
+        lines.exists(l => l.contains("RemoteBotDeliver.inject") && l.contains("d-inject")),
+        lines.mkString("\n")
+      )
     yield ()
 
   test("receiver: unknown Bot returns explicit TARGET_BOT_NOT_FOUND error (negative ack)"):
@@ -412,13 +415,13 @@ class RemoteBotDeliverSpec extends CatsEffectSuite:
     peerList: List[PeerInfo],
     onSend: (String, String, Json) => IO[Boolean] = (_, _, _) => IO.pure(true)
   ) extends NeblinkServicePort:
+
     def identity: IO[DeviceIdentityView] = IO.pure(new DeviceIdentityView:
       def deviceId: String = selfId
       def deviceName: String = selfName
       def userDescription: String = ""
       def platform: String = "windows"
-      def capabilities: Map[String, String] = Map.empty
-    )
+      def capabilities: Map[String, String] = Map.empty)
     def peers: IO[List[PeerInfo]] = IO.pure(peerList)
     def scanNow: IO[List[PeerInfo]] = peers
     def addDataHandler(handler: Json => IO[Unit]): IO[Unit] = IO.unit
@@ -523,7 +526,10 @@ class RemoteBotDeliverSpec extends CatsEffectSuite:
       _ = assert(payload.hcursor.downField("fromBotName").as[String].toOption.exists(_.nonEmpty))
       _ = assert(payload.hcursor.downField("sig").as[String].toOption.exists(_.nonEmpty))
       lines <- IO.blocking(auditLines)
-      _ = assert(lines.exists(l => l.contains("SendMessage.remoteBot") && l.contains("status=injected")), lines.mkString("\n"))
+      _ = assert(
+        lines.exists(l => l.contains("SendMessage.remoteBot") && l.contains("status=injected")),
+        lines.mkString("\n")
+      )
     yield ()
 
   test("sender remote delivery: negative ack surfaces explicit rejection (no queue)"):
@@ -627,7 +633,10 @@ class RemoteBotDeliverSpec extends CatsEffectSuite:
     val d = FriendMessageTool.description
     assert(d.contains("`bot:<name|botId>@<deviceName|deviceId>`"), "remote bot syntax documented")
     assert(d.contains("PURE TRANSPORT"), "device leg pure transport")
-    assert(d.contains("peer's AGENT is NOT aware") || d.contains("peer's agent is NOT aware"), "device leg unaware peer agent")
+    assert(
+      d.contains("peer's AGENT is NOT aware") || d.contains("peer's agent is NOT aware"),
+      "device leg unaware peer agent"
+    )
     assert(d.contains("peer Bot is aware and starts a turn"), "remote bot handoff aware peer Bot")
     val toDesc = FriendMessageTool
       .inputSchema("properties")

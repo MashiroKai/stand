@@ -56,7 +56,10 @@ object WriteCardMerge:
       val target = normalizeTarget(raw, call, ctx)
       if target.isEmpty then None
       else
-        val identity = ctx.taskId.map(_.trim).filter(_.nonEmpty).map(t => s"task:$t")
+        val identity = ctx.taskId
+          .map(_.trim)
+          .filter(_.nonEmpty)
+          .map(t => s"task:$t")
           .orElse(ctx.sessionId.map(_.trim).filter(_.nonEmpty).map(s => s"session:$s"))
         identity.map(id => s"$id|$target")
 
@@ -93,7 +96,10 @@ object WriteGateShadow:
 
   def keyFor(call: ToolCall, ctx: ToolContext): String =
     val target = WriteCardMerge.normalizeTarget(nebflow.core.PermissionCardDetail.targetPathOf(call), call, ctx)
-    val identity = ctx.taskId.map(_.trim).filter(_.nonEmpty).map(t => s"task:$t")
+    val identity = ctx.taskId
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .map(t => s"task:$t")
       .orElse(ctx.sessionId.map(_.trim).filter(_.nonEmpty).map(s => s"session:$s"))
       .getOrElse("session:?")
     val raw = s"$identity|$target|${call.id}"

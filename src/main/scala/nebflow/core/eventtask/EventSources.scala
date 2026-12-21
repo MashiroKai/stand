@@ -140,7 +140,8 @@ object TaskLedgerEvaluator extends TaskConditionEvaluator:
               ConditionOutcome(
                 ConditionVerdict.Met,
                 Some(curSnap),
-                output = Some(s"${entry.title}: $oldDesc -> status=${entry.status} phase=${entry.phase.getOrElse("-")}"),
+                output =
+                  Some(s"${entry.title}: $oldDesc -> status=${entry.status} phase=${entry.phase.getOrElse("-")}"),
                 oldValue = Some(oldDesc),
                 newValue = Some(s"status=${entry.status} phase=${entry.phase.getOrElse("-")}"),
                 reason = Some(
@@ -179,7 +180,9 @@ object TaskLedgerEvaluator extends TaskConditionEvaluator:
                 oldValue = Some(s"phase=${if prevPhase.isEmpty then "-" else prevPhase}"),
                 newValue = Some(s"phase=$expected"),
                 reason = Some(
-                  s"task #${entry.id} (${entry.title}) phase ${if prevPhase.isEmpty then "-" else prevPhase} -> $expected"
+                  s"task #${entry.id} (${entry.title}) phase ${
+                      if prevPhase.isEmpty then "-" else prevPhase
+                    } -> $expected"
                 )
               )
             else
@@ -249,8 +252,7 @@ object DeviceOnlineEvaluator extends TaskConditionEvaluator:
                   newValue = Some(state),
                   reason = Some(s"$label ${prev.get} -> $state")
                 )
-              else
-                ConditionOutcome(ConditionVerdict.Unmet, Some(state), reason = Some(s"$label is $state"))
+              else ConditionOutcome(ConditionVerdict.Unmet, Some(state), reason = Some(s"$label is $state"))
             case None =>
               val prev = conditionState
               if wantOffline && prev.contains("online") then

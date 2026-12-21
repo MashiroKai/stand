@@ -1553,10 +1553,12 @@ object FriendCodecs:
       }
     }
 
-  /** `senderBot` 编码助手（对称于 decodeSenderBot：name 缺席 ⇒ 省该键）。
+  /**
+   * `senderBot` 编码助手（对称于 decodeSenderBot：name 缺席 ⇒ 省该键）。
    *  消费方 = `MessageSummary` Encoder + 补拉回放帧（FriendService.dispatchPulled，
    *  2026-12-20：回放帧补带 `senderBot`/`mentions` —— 与主腿 push「同源携带」，
-   *  修「回放腿丢身份键 ⇒ 代发行降级成通用徽章」的缺陷）。 */
+   *  修「回放腿丢身份键 ⇒ 代发行降级成通用徽章」的缺陷）。
+   */
   def encodeSenderBot(b: SenderBotIdentity): Json =
     Json.fromFields(List("id" -> b.id.asJson) ++ b.name.map(n => "name" -> n.asJson))
 
@@ -1723,8 +1725,10 @@ object FriendCodecs:
     username: Option[String] = None
   )
 
-  /** `GET /api/groups/{gid}/members` 响应页：`{members:[…], selfUserId}`（信封
-   *  camelCase，成员条目档案键 snake_case——前端 `friendsApi` 同源契约）。 */
+  /**
+   * `GET /api/groups/{gid}/members` 响应页：`{members:[…], selfUserId}`（信封
+   *  camelCase，成员条目档案键 snake_case——前端 `friendsApi` 同源契约）。
+   */
   final case class GroupMembersPage(members: List[GroupMemberName], selfUserId: Option[String] = None)
 
   given Decoder[GroupMemberName] = Decoder.instance { c =>
@@ -1740,8 +1744,7 @@ object FriendCodecs:
   }
 
   given Decoder[GroupMembersPage] = Decoder.instance { c =>
-    for
-      members <- c.get[List[GroupMemberName]]("members")
+    for members <- c.get[List[GroupMemberName]]("members")
     yield GroupMembersPage(
       members = members.filter(_.userId.trim.nonEmpty),
       selfUserId = strField(c, "selfUserId")

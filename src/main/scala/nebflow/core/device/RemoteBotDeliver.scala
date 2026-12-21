@@ -82,7 +82,11 @@ object RemoteBotDeliver:
    * 右段设备解析：命中已配对（[[DeviceRegistry]]）或已发现（Neblink peers）设备。
    * 解析不到 = 显式错误（列出可用设备），**绝不回落本机同名 Bot**。歧义同样显式列候选。
    */
-  def resolveDevice(query: String, paired: List[DeviceEntry], peers: List[PeerInfo]): Either[ToolError, ResolvedDevice] =
+  def resolveDevice(
+    query: String,
+    paired: List[DeviceEntry],
+    peers: List[PeerInfo]
+  ): Either[ToolError, ResolvedDevice] =
     val q = Option(query).getOrElse("").trim
     if q.isEmpty then Left(ToolError("SendMessage: device target after `@` is empty (DEVICE_MISSING)."))
     else
@@ -273,9 +277,7 @@ object RemoteBotDeliver:
         sendRes <- (sendOverride match
           case Some(send) => send(deviceId, payload)
           case None => DeviceDelegate.sendToDevice(resources, deviceId, payload)
-        ).handleErrorWith(e =>
-          IO.pure(Left(Option(e.getMessage).getOrElse(e.getClass.getSimpleName)))
-        )
+        ).handleErrorWith(e => IO.pure(Left(Option(e.getMessage).getOrElse(e.getClass.getSimpleName))))
         out <- sendRes match
           case Left(err) =>
             IO.pure(
@@ -478,7 +480,9 @@ object RemoteBotDeliver:
         case Right(_) => IO.unit
       }
       .handleErrorWith(e =>
-        logger.warn(s"[remote-bot-deliver] ack send errored (device=$targetDeviceId, deliveryId=$deliveryId): ${e.getMessage}")
+        logger.warn(
+          s"[remote-bot-deliver] ack send errored (device=$targetDeviceId, deliveryId=$deliveryId): ${e.getMessage}"
+        )
       )
 
   private def reject(
@@ -490,7 +494,9 @@ object RemoteBotDeliver:
     sendAckOverride: Option[(String, Json) => IO[Either[String, Json]]]
   ): IO[Unit] =
     logger.warn(
-      s"[remote-bot-deliver] REJECTED (deliveryId=${if deliveryId.isEmpty then "?" else deliveryId} from=${if fromDeviceId.isEmpty then "?" else fromDeviceId}): $code — $reason"
+      s"[remote-bot-deliver] REJECTED (deliveryId=${
+          if deliveryId.isEmpty then "?" else deliveryId
+        } from=${if fromDeviceId.isEmpty then "?" else fromDeviceId}): $code — $reason"
     ) *>
       (if fromDeviceId.isEmpty then IO.unit
        else
@@ -529,8 +535,9 @@ object RemoteBotDeliver:
           targetDeviceId = selfId,
           via = "device-data",
           action = "RemoteBotDeliver.inject",
-          command =
-            s"← bot:$srcBot@$srcDev → $botName($botId); deliveryId=$deliveryId; sessionId=$sessionId${if duplicate then "; duplicate=true" else ""}",
+          command = s"← bot:$srcBot@$srcDev → $botName($botId); deliveryId=$deliveryId; sessionId=$sessionId${
+              if duplicate then "; duplicate=true" else ""
+            }",
           projectRoot = "",
           cwd = Option(System.getProperty("user.dir")).getOrElse(""),
           kind = "remote-bot-deliver"
@@ -554,7 +561,10 @@ object RemoteBotDeliver:
     val taskTitle = hc.downField("taskTitle").as[String].toOption.getOrElse("").trim
     val taskDetail = hc.downField("taskDetail").as[String].toOption.getOrElse("").trim
     val contextRefs = hc.downField("contextRefs").as[List[Json]].toOption.getOrElse(Nil)
-    val tsOpt = hc.downField("ts").as[Long].toOption
+    val tsOpt = hc
+      .downField("ts")
+      .as[Long]
+      .toOption
       .orElse(hc.downField("ts").as[String].toOption.flatMap(_.trim.toLongOption))
     val nonce = str(hc, "nonce")
     val sig = str(hc, "sig")
@@ -670,7 +680,14 @@ object RemoteBotDeliver:
                   botStore.list.handleError(_ => Nil).flatMap { bots =>
                     BotHandoff.resolveTargetBotForQuery(toBot, bots) match
                       case Left(err) =>
-                        reject(resources, fromDeviceId, deliveryId, "TARGET_BOT_NOT_FOUND", err.message, sendAckOverride)
+                        reject(
+                          resources,
+                          fromDeviceId,
+                          deliveryId,
+                          "TARGET_BOT_NOT_FOUND",
+                          err.message,
+                          sendAckOverride
+                        )
                       case Right(Left(candidates)) =>
                         val names = candidates.map(b => s"${b.name} [${b.id}]").mkString(", ")
                         reject(

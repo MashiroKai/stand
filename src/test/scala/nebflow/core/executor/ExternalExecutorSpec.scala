@@ -511,7 +511,9 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
     assertEquals(noise, Nil)
   }
 
-  test("qoder-cn launchArgs: -p+stream-json+bypass_permissions (unattended default), grants from dataRoot, allowlist + push gate, resume tail") {
+  test(
+    "qoder-cn launchArgs: -p+stream-json+bypass_permissions (unattended default), grants from dataRoot, allowlist + push gate, resume tail"
+  ) {
     withTempDataRoot { tmp =>
       os.makeDir.all(tmp / "projects")
       os.makeDir.all(tmp / "docs")
@@ -568,11 +570,17 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
     withTempDataRoot { tmp =>
       val configPath = PathUtil.configJsonReadPath(tmp)
       // 缺省（无配置文件）= Bypass（作者裁定默认，2026-12-20 10:19）。
-      assertEquals(ExternalSpawnConfig.unattendedPermissionFrom(configPath), ExternalSpawnConfig.UnattendedPermission.Bypass)
+      assertEquals(
+        ExternalSpawnConfig.unattendedPermissionFrom(configPath),
+        ExternalSpawnConfig.UnattendedPermission.Bypass
+      )
       // 显式 ask = 旧口径（accept_edits 询问档）。
       os.makeDir.all(configPath / os.up)
       os.write(configPath, """{"externalExecutors":{"permissionMode":"ask"}}""")
-      assertEquals(ExternalSpawnConfig.unattendedPermissionFrom(configPath), ExternalSpawnConfig.UnattendedPermission.Ask)
+      assertEquals(
+        ExternalSpawnConfig.unattendedPermissionFrom(configPath),
+        ExternalSpawnConfig.UnattendedPermission.Ask
+      )
       // ask 档下 launchArgs 回 accept_edits / acceptEdits；硬禁照旧。
       val qoder = ExternalExecutor.QoderCn.launchArgs("task", None)
       assert(qoder.containsSlice(List("--permission-mode", "accept_edits")), qoder.mkString(" "))
@@ -581,10 +589,16 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
       assert(claude.containsSlice(List("--permission-mode", "acceptEdits")), claude.mkString(" "))
       // 未知值 = 宽容回落 Bypass（配置坏不楔死派发）。
       os.write.over(configPath, """{"externalExecutors":{"permissionMode":"yolo-typo"}}""")
-      assertEquals(ExternalSpawnConfig.unattendedPermissionFrom(configPath), ExternalSpawnConfig.UnattendedPermission.Bypass)
+      assertEquals(
+        ExternalSpawnConfig.unattendedPermissionFrom(configPath),
+        ExternalSpawnConfig.UnattendedPermission.Bypass
+      )
       // 坏 JSON 同样回落 Bypass。
       os.write.over(configPath, "{not json")
-      assertEquals(ExternalSpawnConfig.unattendedPermissionFrom(configPath), ExternalSpawnConfig.UnattendedPermission.Bypass)
+      assertEquals(
+        ExternalSpawnConfig.unattendedPermissionFrom(configPath),
+        ExternalSpawnConfig.UnattendedPermission.Bypass
+      )
     }
 
   test("Claude adapter preserves assistant identity and original content block indexes") {

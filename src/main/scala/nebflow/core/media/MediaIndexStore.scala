@@ -584,11 +584,13 @@ object MediaIndexStore:
           yield (ts, ord, j.hcursor.downField("id").as[String].getOrElse(""))
         }
 
-  /** 查看器分页：按 (ts, ord, item_id) 倒序（最新→最早），游标 keyset；只出 ready 项。
+  /**
+   * 查看器分页：按 (ts, ord, item_id) 倒序（最新→最早），游标 keyset；只出 ready 项。
    *  游标带 item_id（上滑循环修复批 2026-12-20）：(ts, ord) 在同秒消息/同消息多副本
    *  （如社交 psha→真实 sha 换键的先后两行）下不唯一，两元 keyset 的严格 `<` 会把
    *  并列行整块跳过（上滑永远到不了最早一张）；第三键 item_id 全序唯一 ⇒ 每行恰好
-   *  可达一次。id 为空（旧游标）回落两元语义。 */
+   *  可达一次。id 为空（旧游标）回落两元语义。
+   */
   def listPage(
     conn: Connection,
     sessionKey: String,

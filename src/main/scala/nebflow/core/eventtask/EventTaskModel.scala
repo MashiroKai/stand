@@ -29,12 +29,16 @@ enum ConditionalProbeKind(val wire: String):
   case ShellProbe extends ConditionalProbeKind("sh")
   case GitTip extends ConditionalProbeKind("git-tip")
   case TaskTerminal extends ConditionalProbeKind("task-terminal")
+
   /** Built-in event source: task ledger status/phase change (push + fallback). */
   case TaskLedger extends ConditionalProbeKind("task-ledger")
+
   /** Built-in event source: device online/offline (push + fallback). */
   case DeviceOnline extends ConditionalProbeKind("device-online")
+
   /** Probe template library (`probe:<template> [args...]`) — external state check scripts. */
   case Probe extends ConditionalProbeKind("probe")
+
   /** Plugin-declared event source (e.g. mail arrival); real detection via PluginEventRuntime. */
   case PluginEvent extends ConditionalProbeKind("plugin-event")
 
@@ -70,8 +74,7 @@ object ConditionalProbeKind:
     if trimmed.startsWith("git-tip:") then (GitTip, trimmed)
     else if trimmed.startsWith("task-terminal:") then (TaskTerminal, trimmed)
     else if trimmed.startsWith("task-ledger:") then (TaskLedger, trimmed)
-    else if trimmed.startsWith("device-online:") || trimmed.startsWith("device-offline:") then
-      (DeviceOnline, trimmed)
+    else if trimmed.startsWith("device-online:") || trimmed.startsWith("device-offline:") then (DeviceOnline, trimmed)
     else if trimmed.startsWith("probe:") then (Probe, trimmed)
     else if trimmed.startsWith(PluginEventPrefix) then (PluginEvent, trimmed)
     else (ShellProbe, trimmed)
@@ -141,8 +144,10 @@ object EventTriggerSpec:
     conditionState: Option[String] = None,
     referencePath: Option[String] = None,
     probeMode: Option[String] = None,
-    /** Edge trigger: wake only on false→true transition. `Some(true)` = new event-driven
-      * contract; `None` = legacy stored row (level-triggered unless probeMode="edge"). */
+    /**
+     * Edge trigger: wake only on false→true transition. `Some(true)` = new event-driven
+     * contract; `None` = legacy stored row (level-triggered unless probeMode="edge").
+     */
     edge: Option[Boolean] = None
   ) extends EventTriggerSpec
 

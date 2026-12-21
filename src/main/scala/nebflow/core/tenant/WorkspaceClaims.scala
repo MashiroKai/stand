@@ -103,7 +103,7 @@ object WorkspaceClaims:
           Left(
             s"Workspace '$norm' is occupied by ${claimantLabel(existing.accountSub)} " +
               s"(project '${existing.project}', claimed ${java.time.Instant
-                .ofEpochMilli(existing.updatedAt)}). Cross-tenant workspace sharing is denied by " +
+                  .ofEpochMilli(existing.updatedAt)}). Cross-tenant workspace sharing is denied by " +
               "default (tenant stage 1, ruling 8 — no sharing override this phase): use a different " +
               s"workspace directory for '$projectName', or work in the occupying tenant. " +
               s"Declaration file: ${path(machineRoot)}"

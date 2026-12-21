@@ -161,7 +161,9 @@ class ProcessSealSpec extends FunSuite:
 
   // ── 3. 接线落点 + 发布剔除 ─────────────────────────────────────────
 
-  test("K · 接线落点：GatewayMain 的 daemon 家族扇出在场（常驻进程统一批 2026-12-21 作者令「常驻进程是需要跟随 stand 启动而启动的」：boot 扇出不再经 Mail/Heartbeat 封存门，封存语义保留在感知 dock 半腿）与 HeldDeliveryWatchdog 拍仍经 ProcessSeal 门"):
+  test(
+    "K · 接线落点：GatewayMain 的 daemon 家族扇出在场（常驻进程统一批 2026-12-21 作者令「常驻进程是需要跟随 stand 启动而启动的」：boot 扇出不再经 Mail/Heartbeat 封存门，封存语义保留在感知 dock 半腿）与 HeldDeliveryWatchdog 拍仍经 ProcessSeal 门"
+  ):
     val src = os.read(os.pwd / "src/main/scala/nebflow/gateway/GatewayMain.scala")
     val daemonIdx = src.indexOf("ResidentBootPolicy.bootConfigs(")
     assert(daemonIdx > 0, "daemon 家族 boot 扇出必须仍在 GatewayMain（常驻进程统一批后由 ResidentBootPolicy.bootConfigs 承载）")

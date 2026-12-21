@@ -247,8 +247,8 @@ object ExternalSessionRunner:
                     ack =
                       s"""Delegate task started in the background${spec.taskId.map(n => s" (task #$n)").getOrElse("")}.
 Executor: ${ex.displayName} (external CLI); workspace: $seatWs${spec.project
-                      .map(p => s" (project '$p')")
-                      .getOrElse("")}.
+                          .map(p => s" (project '$p')")
+                          .getOrElse("")}.
 It runs in session $sessionId with no project context and no memory; the brief is its entire context. External executors receive the task text plus at most injected plugin knowledge and read-only plugin MCP tools — no platform tools and no plugin builtin tool grants are exposed.$pluginNote
 The external executor does not run git closure (commit/merge/push are denied at the executor boundary); if you commit on its behalf, state the submitting channel (who committed, when, which commit) in your completion report.
 You will be notified when it completes via a system message. Do NOT duplicate this task — wait for the result or work on something unrelated."""
@@ -1150,7 +1150,8 @@ You will be notified when it completes via a system message. Do NOT duplicate th
     deniedCount: Int = 0
   ): IO[Unit] =
     val identity = runId.fold(sessionId)(r => s"$sessionId#$r")
-    val event = terminalEvent(sessionId, spec.title, spec.executorId, outcome, text, reasonOpt, runId, diagnostic, deniedCount)
+    val event =
+      terminalEvent(sessionId, spec.title, spec.executorId, outcome, text, reasonOpt, runId, diagnostic, deniedCount)
     enqueueResult(spec.parentSessionId, identity, event) *>
       spec.resources.agentRegistry.get.map(_.get(spec.parentSessionId)).flatMap {
         case Some(record) if nebflow.actor.ExternalAgentRecord.isMessagable(record.kind) =>

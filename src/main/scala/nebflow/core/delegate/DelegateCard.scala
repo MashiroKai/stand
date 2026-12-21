@@ -71,8 +71,10 @@ object DelegateCard:
   /** 一次状态读数（status = wire 值；source = 该读数出自哪个权威面）。 */
   final case class Reading(status: Status, source: String)
 
-  /** 任务行终态值域（[[nebflow.shared.SubAgentTask]] status 全集里的终态子集；
-    * partial = 三态批 2026-12-20 的「部分完成」（有交付但有被拒动作/非零退出）。 */
+  /**
+   * 任务行终态值域（[[nebflow.shared.SubAgentTask]] status 全集里的终态子集；
+   * partial = 三态批 2026-12-20 的「部分完成」（有交付但有被拒动作/非零退出）。
+   */
   private val TerminalTaskStatuses: Set[String] =
     Set("completed", "partial", "failed", "cancelled", "ready-to-merge")
 

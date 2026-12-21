@@ -490,6 +490,7 @@ end FriendServicePort
  */
 // 严格DAG第⑥步第二批裁定(2026-09-27):窄口倒置,签名镜像现实现(传输缝以类型参数抽象,core 零 dropbox 符号),行为保持
 trait DropboxServicePort[Transport]:
+
   def sendText(
     deviceId: String,
     text: String,
