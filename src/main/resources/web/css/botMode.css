@@ -903,7 +903,14 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
   font-weight: var(--conv-row-title-fw);
   line-height: var(--conv-row-title-lh);
   color: var(--conv-row-title-color);
-  overflow-wrap: anywhere;
+  /* 行固定长度恢复批（作者报障 2026-12-21 16:46）：行名单行省略。merge
+     a336180ab（2026-12-20）把本条的 overflow:hidden + ellipsis + nowrap 解到
+     wave-15 侧（overflow-wrap:anywhere）——桌面档由共用类 .fm-row-name
+     （friends.css:124）遮住，手机档此前另有 mobileLayer :is() 叠加压平；
+     两处随本批恢复，text-truncation 走 noclip 台账具名豁免。 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* .bot-conv-badge 与消息列表「群/设备」标识共用 .fm-group-tag 单源（css/friends.css），
@@ -924,7 +931,14 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
   font-weight: var(--conv-row-preview-fw);
   line-height: var(--conv-row-preview-lh);
   color: var(--conv-row-preview-color);
-  overflow-wrap: anywhere;
+  /* 行固定长度恢复批（作者报障 2026-12-21 16:46）：预览单行省略（§3.2 A6）。
+     merge a336180ab（2026-12-20）解冲突取 wave-15 侧把本条钳制解成
+     overflow-wrap:anywhere（桌面档被共用类 .fm-conv-summary 的 nowrap 遮住、
+     手机档被 mobileLayer :is() 叠加压平 ⇒ 双面失效）；本批与 mobileLayer.css
+     防复活钉同批恢复。 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Contacts Bot section add button & row profile card button */

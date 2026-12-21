@@ -1,6 +1,6 @@
 {
   "_comment": "No-clip floating 具名违例台账（作者令 2026-11-18 22:01）。现状全量登记：file:line + 违规条 + 理由 + 归属修复批。 闸只对台账外的新违例判红；台账只许缩短（修一处删一行）；新增条目必须经作者裁定——`--emit-ledger` 只打印候选，工具从不写本文件。 severity: exempt = 已核例外（理由具名）；P1/P2/P3 = 待修优先级。",
-  "generatedAt": "2026-12-20",
+  "generatedAt": "2026-12-21",
   "static": [
     {
       "key": "src/main/resources/web/css/ask.css::cap-without-scroll:::is(.ask-fab, .ask-fab-base) .ask-sess-dot",
@@ -1523,16 +1523,6 @@
       "owner": "—"
     },
     {
-      "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal, body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard, body.mobile-layer #mobile-pages .mobile-page-body > #search-modal, body.mobile-layer #mobile-pages .mobile-page-body > #reminder-panel, body.mobile-layer #mobile-pages .mobile-page-body > #daemon-panel, body.mobile-layer #mobile-pages .mobile-page-body > #bg-dropdown, body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal, body.mobile-layer #mobile-pages .mobile-page-body > #mobile-task-panel, body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal",
-      "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 1199,
-      "rule": "float-overflow-hidden",
-      "selector": "body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal, body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard, body.mobile-layer #mobile-pages .mobile-page-body > #search-modal, body.mobile-layer #mobile-pages .mobile-page-body > #reminder-panel, body.mobile-layer #mobile-pages .mobile-page-body > #daemon-panel, body.mobile-layer #mobile-pages .mobile-page-body > #bg-dropdown, body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal, body.mobile-layer #mobile-pages .mobile-page-body > #mobile-task-panel, body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal",
-      "severity": "P1",
-      "reason": "浮动定位（fixed/absolute/sticky）+ overflow hidden/clip：浮层自身或被祖先裁切（铁律 9·①）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .mh-tpanel .tp-stats",
       "file": "src/main/resources/web/css/mobileLayer.css",
       "line": 1404,
@@ -1558,16 +1548,6 @@
       "line": 1517,
       "rule": "text-truncation",
       "selector": "body.mobile-layer .mh-tpanel .tp-mem > span:last-child",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer #daemon-panel .daemon-command",
-      "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 1782,
-      "rule": "text-truncation",
-      "selector": "body.mobile-layer #daemon-panel .daemon-command",
       "severity": "P2",
       "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
       "owner": "noclip-unified-fix (作者排期)"
@@ -1841,16 +1821,6 @@
       "severity": "exempt",
       "reason": "exempt: 会话面收编（壳层 + .fm-flow 自滚）",
       "owner": "—"
-    },
-    {
-      "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal, body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard, body.mobile-layer #mobile-pages .mobile-page-body > #search-modal, body.mobile-layer #mobile-pages .mobile-page-body > #reminder-panel, body.mobile-layer #mobile-pages .mobile-page-body > #daemon-panel, body.mobile-layer #mobile-pages .mobile-page-body > #bg-dropdown, body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal, body.mobile-layer #mobile-pages .mobile-page-body > #mobile-task-panel, body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal",
-      "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 1199,
-      "rule": "float-overflow-hidden",
-      "selector": "body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal, body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard, body.mobile-layer #mobile-pages .mobile-page-body > #search-modal, body.mobile-layer #mobile-pages .mobile-page-body > #reminder-panel, body.mobile-layer #mobile-pages .mobile-page-body > #daemon-panel, body.mobile-layer #mobile-pages .mobile-page-body > #bg-dropdown, body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal, body.mobile-layer #mobile-pages .mobile-page-body > #mobile-task-panel, body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal",
-      "severity": "P1",
-      "reason": "浮动定位（fixed/absolute/sticky）+ overflow hidden/clip：浮层自身或被祖先裁切（铁律 9·①）",
-      "owner": "noclip-unified-fix (作者排期)"
     },
     {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .bgagent-overlay .bgagent-meta-value",
@@ -3963,16 +3933,6 @@
       "owner": "menu-width-adapt-20261219"
     },
     {
-      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-dc-usage-sub",
-      "file": "src/main/resources/web/css/botMode.css",
-      "line": 2180,
-      "rule": "text-truncation",
-      "selector": ".nf-dc-usage-sub",
-      "severity": "P3",
-      "reason": "委办回执卡用量副行（作者裁定 A，2026-12-19）：单行紧凑省略号；数据源为统计窗口数字串，换行会破卡片行高；全量数字在 hover/详情面可见",
-      "owner": "delegate 链用量副行批 (2026-12-19 作者裁定 A)"
-    },
-    {
       "key": "src/main/resources/web/css/usage.css::text-truncation::.ud-card-extra",
       "file": "src/main/resources/web/css/usage.css",
       "line": 116,
@@ -4122,6 +4082,36 @@
       "selector": "body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal, body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard, body.mobile-layer #mobile-pages .mobile-page-body > #search-modal, body.mobile-layer #mobile-pages .mobile-page-body > #reminder-panel, body.mobile-layer #mobile-pages .mobile-page-body > #bg-dropdown, body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal, body.mobile-layer #mobile-pages .mobile-page-body > #mobile-task-panel, body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal",
       "reason": "20261221b 列车成员批带入（#5693 常驻进程统一：移动页体模态组 overflow-hidden 定高封口属移动层版式）",
       "owner": "#5693 resident-process-unify",
+      "severity": "exempt"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.bot-conv-name",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 898,
+      "rule": "text-truncation",
+      "selector": ".bot-conv-name",
+      "reason": "会话列表行固定长度受规面（作者令 2026-12-21，报障 16:46 实拍手机消息列表行高不一）：单行标题 + 单行省略预览是设计本体（tests/message-preview-single-line.spec.mjs 契约），省略不丢信息（全文在会话内），text-truncation 在此为正确形态",
+      "owner": "fix/mobile-chat-list-fixed-height-20261221 (作者令 2026-12-21)",
+      "severity": "exempt"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.bot-conv-sub",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 927,
+      "rule": "text-truncation",
+      "selector": ".bot-conv-sub",
+      "reason": "会话列表行固定长度受规面（作者令 2026-12-21，报障 16:46 实拍手机消息列表行高不一）：单行标题 + 单行省略预览是设计本体（tests/message-preview-single-line.spec.mjs 契约），省略不丢信息（全文在会话内），text-truncation 在此为正确形态",
+      "owner": "fix/mobile-chat-list-fixed-height-20261221 (作者令 2026-12-21)",
+      "severity": "exempt"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer.mobile-layer :is( .fm-conv-summary, .todo-entry-summary, .entry-name, .bot-conv-sub, .bot-conv-name, .dock-key .dock-label, .mf-me-name, .mf-me-sub, .mf-me-field-value, .mf-hub-row-val, .tfl-row-badge, .tfl-row-notes, .ud-card-label, .ud-card-value, .fm-row-name, .settings-identity-username, .tp-stats )",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 6435,
+      "rule": "text-truncation",
+      "selector": "body.mobile-layer.mobile-layer :is( .fm-conv-summary, .todo-entry-summary, .entry-name, .bot-conv-sub, .bot-conv-name, .dock-key .dock-label, .mf-me-name, .mf-me-sub, .mf-me-field-value, .mf-hub-row-val, .tfl-row-badge, .tfl-row-notes, .ud-card-label, .ud-card-value, .fm-row-name, .settings-identity-username, .tp-stats )",
+      "reason": "防复活钉（H4 右缘渐隐 mask 不得回到任何行文本宿主，作者 2026-11-04 13:03/11-05 09:28）的兜底省略号再断言；行固定长度设计恢复 = 作者令 2026-12-21（报障 16:46 实拍）",
+      "owner": "fix/mobile-chat-list-fixed-height-20261221 (作者令 2026-12-21)",
       "severity": "exempt"
     }
   ],

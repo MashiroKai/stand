@@ -6414,9 +6414,17 @@ body.mobile-layer :is(.duration-badge .msg-copy, .duration-badge-time)::after {
    是所有文本宿主（不再限于三条），万一有人把右缘 mask 加回任一行，本条的
    `mask-image:none` 会把它按回去。选择器保留 `body.mobile-layer.mobile-layer`
    加倍体裁（H4 那条 :is() 若被复活则与本条同特异度，靠源码顺序决胜负太脆）。
-   2026-11-18 no-clip 闸（铁律 9）：本条的「省略号收口」腿随之退役 —— 免裁口径
-   只认「换行增高」，故下面改为 white-space:normal + overflow:visible + anywhere
-   （基座各面的 `overflow:hidden`+nowrap 被本件同特异度叠加覆盖掉）。 */
+   2026-11-18 no-clip 闸（铁律 9）落地批（48cd2c42f，2026-12-13）曾把本条改成
+   `white-space:normal + overflow:visible + overflow-wrap:anywhere` —— 与基座各面
+   的 nowrap+ellipsis 同特异度叠加（本文件最后加载）= **手机档全面压平单行截断**。
+   **行固定长度回归**（作者报障 2026-12-21 16:46 实拍：手机消息列表各行高度不一、
+   预览 2-4 行撑高；机械复现 = tests/message-preview-single-line.spec.mjs 手机档
+   [conv:Alice] whiteSpace=normal 红 + 本批探针 375×812 行高 82.58~102.17px 读数）。
+   本批处置（作者令 2026-12-21，行固定长度设计恢复）：撤除该改写，回 fa9ae0a39
+   （2026-12-07）审计过的 `mask-image:none + text-overflow:ellipsis` 档 —— 会话行
+   是「行固定长度」受规面（单行标题 + 单行截断预览，行高不随内容行数撑高），
+   基座各面自带 nowrap+ellipsis；本条的 text-overflow 声明走 noclip 台账具名豁免
+   （scripts/noclip-floating-baseline.json，作者令 2026-12-21）。 */
 body.mobile-layer.mobile-layer :is(
   .fm-conv-summary, .todo-entry-summary, .entry-name,
   .bot-conv-sub, .bot-conv-name,
@@ -6426,9 +6434,7 @@ body.mobile-layer.mobile-layer :is(
 ) {
   -webkit-mask-image: none;
   mask-image: none;
-  white-space: normal;
-  overflow: visible;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
 }
 
 /* ── .ds-* 组件类在手机档取值 ─────────────────────────────────────────
