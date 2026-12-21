@@ -121,6 +121,23 @@ function formatAutoWhenInput(task) {
   return '每天 09:00';
 }
 
+/** Probe-kind display label for conditional event tasks (plugin-event = E5b 来信提醒). */
+function probeKindLabel(/** @type {any} */ task) {
+  const spec = task && task.triggerSpec ? task.triggerSpec : {};
+  const pk = String(spec.probeKind || '').trim().toLowerCase();
+  if (pk === 'plugin-event') {
+    const raw = String(spec.probeParam || '').replace(/^plugin-event:/, '');
+    const idx = raw.indexOf(':');
+    const plugin = idx >= 0 ? raw.slice(0, idx) : raw;
+    const eventId = idx >= 0 ? raw.slice(idx + 1) : '';
+    return plugin ? `插件事件 · ${plugin}${eventId ? ` / ${eventId}` : ''}` : '插件事件';
+  }
+  if (pk === 'git-tip') return 'Git 分支变化';
+  if (pk === 'task-terminal') return '任务终态';
+  if (pk === 'sh' || pk === 'shell') return 'Shell 条件';
+  return '';
+}
+
 /** @param {string} txt */
 function detectRepeatFromText(txt) {
   if (txt.includes('每天')) return 'daily';
@@ -343,12 +360,15 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
       ? (probeFailure || t.lastError || t.lastResultSummary || '执行失败')
       : (probeFailure || t.lastResultSummary || (t.lastFiredAt ? '已转发至 Bot 会话' : '尚未触发'));
     const lastLine = lastAt ? `上次（${lastAt}）：${lastSummary}` : `上次：${lastSummary}`;
+    const probeLabel = t.kind === 'conditional' ? probeKindLabel(t) : '';
+    const probeKind = String((t.triggerSpec && t.triggerSpec.probeKind) || '').trim();
     return `
       <div class="v2-row ${isFailed ? 'v2-row-failed' : ''}" data-event-id="${esc(t.id)}">
         <div class="v2-main">
           <div class="v2-title">${esc(t.title || t.content)}</div>
           <div class="v2-meta">
             <span class="v2-pill ${pillCls}">${esc(pillLabel)}</span>
+            ${probeLabel ? `<span class="v2-pill v2-pill-paused" data-probe-kind="${esc(probeKind)}">${esc(probeLabel)}</span>` : ''}
             ${repeatBadge ? `<span class="v2-pill v2-pill-paused">${esc(repeatBadge)}</span>` : ''}
             <span>下次：${esc(nextText)}</span>
           </div>

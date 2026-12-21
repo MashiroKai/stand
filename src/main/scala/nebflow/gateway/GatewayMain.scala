@@ -3200,7 +3200,11 @@ object GatewayMain extends IOApp:
                                                               taskLedgerDueReminder = Some(
                                                                 nebflow.core.eventtask.TaskLedgerDueReminder
                                                                   .default(nebflow.shared.PathUtil.dataRoot)
-                                                              )
+                                                              ),
+                                                              pluginEventRuntime =
+                                                                nebflow.core.eventtask.PluginEventRuntime.production(
+                                                                  Some(sharedResourcesWithBridge.pluginMcp)
+                                                                )
                                                             )
                                                           dispatcher.unsafeRunAndForget(eventTaskService.start())
                                                           // 事件驱动接线（台账 #5527）：三个内置事件源即时唤醒。
