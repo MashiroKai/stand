@@ -358,7 +358,6 @@ async function avatarLeg(engineName, scheme) {
       // ⛔ 入口收敛批 2026-11-04：'todo' 页整面退役（#todo-page 不可达）⇒ 腿退役。
       // ['todo', null, '#todo-page .todo-page-header'],
       ['plugins', 'plugins', '#plugins-content'],
-      ['daemon', 'daemon', '#daemon-panel .daemon-panel-header'],
       ['reminder', 'reminder', '#reminder-panel .reminder-panel-header'],
       ['background', 'background', '#bg-dropdown .bg-section'],
     ];

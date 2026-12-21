@@ -478,15 +478,6 @@ body:not(.mobile-layer) #reminder-panel .v2-auto-shell:not(:has(.v2-seg-wrap)) .
   background: var(--btn-press-bg);
 }
 
-/* ② 弹层（进程日志）关闭键同族：几何/材质与角件同一档（.g2-fab 由 JS 挂上，
-   材质与投影由 glass.css .g2-fab 单源供给）。 */
-#reminder-panel .v2-log-dialog .v2-ico-btn {
-  width: var(--cc-corner-size);
-  height: var(--cc-corner-size);
-  min-width: var(--cc-corner-size);
-  min-height: var(--cc-corner-size);
-}
-
 /* Apple Reminders create FAB: one shared button, anchored to its scroll content. */
 .td-scroll { --td-fab-size: var(--mtap-lg, 48px); --td-fab-inset: var(--ds-space-4, 16px); }
 .tfl-list-wrap { --td-fab-size: 48px; --td-fab-inset: 16px; position: relative; }
@@ -801,8 +792,6 @@ body.mobile-layer .v2-scroll {
 .v2-pill-forwarded,
 .v2-pill-sched,
 .v2-pill-event,
-.v2-pill-daemon-run,
-.v2-pill-daemon-err,
 .v2-pill-paused {
   border-radius: var(--ds-radius-pill);
   background: color-mix(in srgb, var(--color-text) 7%, transparent);
@@ -851,62 +840,9 @@ body.mobile-layer .v2-scroll {
   margin-top: 14px;
 }
 
-.v2-title-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.v2-daemon-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: var(--ds-radius-pill);
-  flex-shrink: 0;
-  background: var(--color-text-muted);
-}
-
-.v2-daemon-dot.is-running {
-  background: var(--status-success-icon);
-}
-
-.v2-daemon-dot.is-starting {
-  background: var(--ds-accent);
-}
-
-.v2-daemon-dot.is-crashed {
-  background: var(--ds-danger-icon);
-}
-
-.v2-port-link {
-  font-size: 11.5px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--color-text-muted);
-  background: color-mix(in srgb, var(--color-text) 6%, transparent);
-  border: var(--ds-border-width) solid var(--ds-border);
-  padding: 1px 7px;
-  border-radius: var(--ds-radius-pill);
-  text-decoration: none;
-  white-space: nowrap;
-}
-@media (hover: hover) {
-  .v2-port-link:hover {
-    color: var(--color-text);
-    background: color-mix(in srgb, var(--color-text) 10%, transparent);
-  }
-}
-
-.v2-cmd-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11.5px;
-  color: var(--color-text-muted);
-  background: color-mix(in srgb, var(--color-text) 5%, transparent);
-  padding: 1px 6px;
-  border-radius: var(--ds-radius-input);
-  max-width: 100%;
-  white-space: normal;
-  word-break: break-all;
-}
+/* 常驻进程统一批（2026-12-21）：v2-title-line / v2-daemon-dot 族 / v2-port-link /
+   v2-cmd-code（自动任务面板常驻进程行的全部读面）随该页签退役；常驻进程分节
+   读面 = chat.css .bg-daemon-* 档。 */
 
 .v2-last-res {
   font-size: 12px;
@@ -940,39 +876,6 @@ body.mobile-layer .v2-scroll {
   color: var(--ds-danger-icon);
 }
 
-.v2-ico-btn {
-  width: 30px;
-  height: 30px;
-  min-width: 30px;
-  min-height: 30px;
-  padding: 0;
-  border-radius: var(--ds-radius-button);
-  border: var(--ds-border-width) solid var(--ds-border);
-  background: color-mix(in srgb, var(--color-text) 4%, transparent);
-  color: var(--color-text-muted);
-  box-shadow: var(--btn-shadow);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  position: relative;
-}
-
-.v2-ico-btn.is-primary {
-  border-radius: var(--ds-radius-button);
-  color: var(--ds-accent);
-  border-color: color-mix(in srgb, var(--ds-accent) 30%, transparent);
-  background: color-mix(in srgb, var(--ds-accent) 11%, transparent);
-}
-
-.v2-ico-btn.is-danger {
-  border-radius: var(--ds-radius-button);
-  color: var(--ds-danger-icon);
-  border-color: color-mix(in srgb, var(--ds-danger-icon) 24%, transparent);
-  background: color-mix(in srgb, var(--ds-danger-icon) 8%, transparent);
-  box-shadow: var(--btn-shadow);
-}
-
 .v2-auto-shell.is-mobile .v2-row {
   flex-direction: column;
   gap: 8px;
@@ -985,77 +888,10 @@ body.mobile-layer .v2-scroll {
   border-top: var(--ds-border-width) solid var(--ds-border);
 }
 
-.v2-log-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 20;
-  background: color-mix(in srgb, var(--color-bg) 55%, transparent);
-  /* 全面圆角批（round-corners G1）：铺满面内的背衬层不吃方角 —— 圆角跟随
-     宿主面（inherit = 宿主盒的圆角令牌值，不新造第二把尺）。 */
-  border-radius: inherit;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-}
-
-.v2-log-dialog {
-  width: 100%;
-  max-width: 560px;
-  max-height: 82%;
-  overflow-y: auto;
-  background: var(--ds-surface);
-  border: var(--ds-border-width) solid var(--ds-border);
-  /* 弹层与面壳同档（浮面档）：弹层不从属于卡片阶梯（见 #reminder-panel 同批注）。 */
-  border-radius: var(--ds-radius-shell-2xl);
-  box-shadow: var(--btn-shadow);
-  display: flex;
-  flex-direction: column;
-}
-
-.v2-log-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 14px;
-  border-bottom: var(--ds-border-width) solid var(--ds-border);
-}
-
-.v2-log-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.v2-log-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text);
-}
-
-.v2-log-cmd {
-  padding: 8px 14px 0;
-}
-
-.v2-log-pre {
-  margin: 10px 14px 14px;
-  padding: 10px 12px;
-  border-radius: var(--ds-radius-input);
-  background: var(--color-frame-input-bg);
-  border: var(--ds-border-width) solid var(--ds-border);
-  color: var(--color-text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11.5px;
-  line-height: 1.5;
-  overflow: auto;
-  max-height: 320px;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
+/* 常驻进程统一批（2026-12-21）：v2-log-* 弹层族（进程日志，随自动任务面板页签
+   退役）；后台面板分节的日志弹层 = chat.css .bg-daemon-log-* 档。 */
 
 body.mobile-layer .v2-check::after,
-body.mobile-layer .v2-ico-btn::after,
 body.mobile-layer .v2-top-create-btn::after {
   content: "";
   position: absolute;

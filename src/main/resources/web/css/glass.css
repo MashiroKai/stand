@@ -356,10 +356,7 @@ body.mobile-layer .mh-search-bar:not(.g2-fab) {
    （fleetUpdate.js，选择器是 `#${CARD_ID}` 模板串，写不进 CSS 选择器）走的
    是 `.nf-glass` 类，故不在此列。 */
 #daemon-config-overlay,
-#daemon-panel,
 .bgt-modal,
-.daemon-btn,
-.daemon-btn-icon:hover,
 .dag-card-header,
 .flow-agent-modal,
 .flow-def-card-header,
@@ -1644,7 +1641,6 @@ body:not(.mobile-layer) :is(
   .task-card,
   .tw-panel,
   #usage-dashboard,
-  #daemon-panel,
   #daemon-config-overlay,
   .ask-dock,
   .note-body,
@@ -1750,7 +1746,6 @@ button.fm-add-btn,
 .ui-fab,
 .ui-pill-btn-primary,
 .ui-pill-group > .ui-btn-primary,
-.v2-ico-btn.is-primary,
 .v2-pill,
 .mobile-edge-swipe-pill,
 .mobile-edge-swipe-pill.ready {

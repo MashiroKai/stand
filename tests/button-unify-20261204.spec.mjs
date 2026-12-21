@@ -119,13 +119,6 @@ async function openBootedPage(browser, baseURL, opts) {
                 ],
               }),
             }));
-          } else if (msg.type === 'listDaemons') {
-            queueMicrotask(() => this.onmessage?.({
-              data: JSON.stringify({
-                type: 'daemonList',
-                daemons: [{ id: 'd-1', name: 'heartbeat', status: 'running', pid: 1234 }],
-              }),
-            }));
           } else if (msg.type === 'readFile') {
             queueMicrotask(() => this.onmessage?.({
               data: JSON.stringify({
@@ -279,13 +272,8 @@ async function runDesktopCase(browser, url, colorScheme) {
   await page.locator('#search-modal-close').click();
   await settle(page);
 
-  // 2. Daemon Panel (#daemon-close-btn)
-  await page.locator('#daemon-btn').click();
-  await settle(page);
-  metrics.daemon = await measureButton(page, cdp, '#daemon-close-btn');
-  shots.daemon = await page.locator('#daemon-panel').screenshot({ animations: 'disabled' });
-  await page.locator('#daemon-close-btn').click();
-  await settle(page);
+  // 2. Daemon Panel — 常驻进程统一批（2026-12-21）退役：#daemon-panel/#daemon-btn
+  //    死面已除（唯一入口 = 后台面板分节，见 bg-resident-section.spec）。
 
   // 3. LLM Failure Card (.llm-failure-close) — render via WS llmFailure and verify click dismisses
   await frame({
@@ -370,7 +358,7 @@ async function main() {
         }
       }
 
-      const pairs = ['searchModal', 'daemon', 'llmFailure'].map((k) => {
+      const pairs = ['searchModal', 'llmFailure'].map((k) => {
         const bm = bDesk.metrics[k].normal;
         const am = aDesk.metrics[k].normal;
         return {

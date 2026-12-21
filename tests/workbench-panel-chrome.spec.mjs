@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { loadPlaywright, launchBrowser, createSession, settle } from '../scripts/lib/visual-harness.mjs';
 const cases = {
   projects: '.team-scroll', plugins: '#plugins-content', usage: '.ud-filters',
-  graph: '.wiki-canvas', reminder: '.reminder-panel-body', daemon: '.daemon-panel-body',
+  graph: '.wiki-canvas', reminder: '.reminder-panel-body',
   background: '.bg-section', settings: '#settings-content .set-card',
   'settings-stt': '.set-row', 'settings-ttl': '.set-row', me: '.mf-me-avatar-frame',
 };

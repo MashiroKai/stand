@@ -1,202 +1,35 @@
-import { setHtmlTree } from './dom.js';
-// daemons.js — Dev server daemon management panel.
-// Self-contained module: CSS injection, DOM rendering, REST API calls.
-// Follows the reminder panel pattern (sapphire glass popover from header button).
+// daemons.js — 常驻进程数据面（DaemonService 管家进程的 REST 客户端 + 后台面板分节渲染）。
 //
-// Rendering strategy (no-jump):
-//   - Rows animate in only on first panel open (class .anim), never on updates.
-//   - Button actions update only the affected row (optimistic + silent refresh),
-//     never the whole list.
-//   - Polling re-renders only when displayed fields actually changed.
+// 常驻进程统一批（2026-12-21，作者令「常驻进程是需要跟随stand启动而启动的」）：
+//   · 常驻进程**唯一入口** = 后台面板（#bg-dropdown）的「常驻进程」分节（分节骨架
+//     由 bgMergedPanel.js 建，本文件渲染行 + 动作）；旧的顶栏 #daemon-panel（早已
+//     无入口的死面）与自动任务面板的常驻进程页签一并退役。
+//   · 边界口径：自动任务面板 = 定时/条件触发的任务（转发给 Bot）；常驻进程 =
+//     跟随 Stand 启动的长期服务（daemons.json 持久化定义：命令/cwd/env/端口/
+//     自启动，boot 扇出拉起，崩溃走 Crashed 可见面 + auto-restart）。
+//   · 数据面 = HTTP GET /api/daemons（分节载体开启时 5s 一拍 + 动作后即时刷新）。
+//     旧 WS `daemonStatus` 帧后端从未发出过（全仓零广播点），监听随之删除。
 
-import { onMessage } from './ws.js';
+import { setHtmlTree } from './dom.js';
 import { t } from './i18n.js';
-import { brand } from './brand.js';
+import { toggleHTML } from './toggle.js';
 import { key } from './branding.js';
-import { createIconsIn } from './utils.js';
-import { toggleHTML, setToggleState, setToggleBusy } from './toggle.js';
 import { openDaemonConfig } from './daemonPanel.js';
 
-// ── Inline CSS ─────────────────────────────────────────────
-const DAEMON_CSS = `
-<style id="daemon-css">
-/* ── Panel Container (sapphire glass) ── */
-#daemon-panel {
-  position: absolute; top: 56px; right: 16px; width: 400px;
-  max-height: min(540px, 70vh);
-  background: var(--glass-bg);
-  border-radius: var(--ds-radius-card-lg); border: 1px solid var(--sapphire-edge);
-  box-shadow:
-    inset 0 -1px 0 0 rgba(91, 127, 191, 0.025),
-    inset 1px 0 0 0 rgba(91, 127, 191, 0.02),
-    inset -1px 0 0 0 rgba(91, 127, 191, 0.02),
-    0px 0px 0px 1px rgba(0, 0, 0, 0.03),
-    0px 4px 16px rgba(0, 0, 0, 0.05),
-    0px 8px 36px rgba(0, 0, 0, 0.06);
-  z-index: 300; visibility: hidden; opacity: 0; pointer-events: none;
-  flex-direction: column; overflow: hidden;
-  transition: opacity 0.15s, visibility 0.15s;
-}
-#daemon-panel::before {
-  content: ''; position: absolute; top: 0; left: 10%; right: 10%; height: 1px;
-  background: linear-gradient(90deg, transparent 10%, var(--sapphire-refraction) 50%, transparent 90%);
-  pointer-events: none; z-index: 1;
-}
-#daemon-panel.open {
-  visibility: visible; opacity: 1; pointer-events: auto;
-  animation: daemonPanelIn 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-}
-@keyframes daemonPanelIn {
-  from { opacity: 0; transform: translateY(-8px) scale(0.96); }
-  to   { opacity: 1; transform: translateY(0) scale(1); }
-}
-@media (prefers-color-scheme: dark) {
-  #daemon-panel {
-    box-shadow:
-      inset 0 -1px 0 0 rgba(91, 127, 191, 0.035),
-      inset 1px 0 0 0 rgba(91, 127, 191, 0.025),
-      inset -1px 0 0 0 rgba(91, 127, 191, 0.025),
-      0px 0px 0px 1px rgba(255, 255, 255, 0.035),
-      0px 4px 16px rgba(0, 0, 0, 0.22),
-      0px 8px 36px rgba(0, 0, 0, 0.35);
-  }
-}
-
-/* ── Panel Header ── */
-.daemon-panel-header {
-  display: flex; align-items: center; justify-content: flex-start; gap: 10px;
-  padding: var(--ds-space-3) 14px var(--ds-space-1h); flex-shrink: 0;
-}
-.daemon-panel-title {
-  font-size: var(--ds-fs-body); font-weight: 600; color: var(--color-text);
-  letter-spacing: -0.02em; flex: 1; min-width: 0;
-}
-
-/* ── Close Button (geometry/icon/states owned by .ui-close-btn in glass.css) ── */
-
-/* ── Panel Body ── */
-.daemon-panel-body {
-  flex: 1; overflow-y: auto; padding: var(--ds-space-1) var(--ds-space-1h) var(--ds-space-2); min-height: 80px;
-  overscroll-behavior: contain;
-}
-.daemon-panel-body::-webkit-scrollbar { width: 4px; }
-.daemon-panel-body::-webkit-scrollbar-track { background: transparent; }
-.daemon-panel-body::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.15); border-radius: var(--ds-radius-thin); }
-@media (prefers-color-scheme: dark) {
-  .daemon-panel-body::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.10); }
-}
-
-/* ── Panel Footer ── */
-.daemon-panel-footer { flex-shrink: 0; }
-
-/* ── Empty State ── */
-.daemon-empty {
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding: 40px var(--ds-space-4) 36px; gap: var(--ds-space-1h); user-select: none;
-  border-radius: var(--ds-radius-button); margin: 0 var(--ds-space-1);
-}
-.daemon-empty-text { font-size: var(--ds-fs-hint); color: var(--color-text); opacity: 0.3; letter-spacing: -0.01em; }
-.daemon-empty-hint { font-size: var(--ds-fs-meta); color: var(--color-text); opacity: 0.18; letter-spacing: -0.01em; }
-
-/* ── Daemon Row ── */
-.daemon-row {
-  display: flex; align-items: center; gap: var(--ds-space-inline-gap); padding: var(--ds-space-2) var(--ds-space-inline-x);
-  border-radius: var(--ds-radius-button); margin: var(--ds-space-hair) 0; transition: background 0.15s;
-}
-.daemon-row.anim { animation: daemonRowIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
-.daemon-row.anim:nth-child(1) { animation-delay: 0ms; }
-.daemon-row.anim:nth-child(2) { animation-delay: 30ms; }
-.daemon-row.anim:nth-child(3) { animation-delay: 60ms; }
-.daemon-row.anim:nth-child(4) { animation-delay: 90ms; }
-.daemon-row.anim:nth-child(5) { animation-delay: 120ms; }
-.daemon-row.anim:nth-child(6) { animation-delay: 150ms; }
-.daemon-row:hover { background: rgba(91, 127, 191, 0.04); }
-@keyframes daemonRowIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
-@media (prefers-color-scheme: dark) { .daemon-row:hover { background: rgba(91, 127, 191, 0.05); } }
-
-/* ── Status Dot ── */
-.daemon-status {
-  width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; margin-top: var(--ds-space-1);
-}
-.daemon-status.running { background: var(--color-primary, #07c160); animation: daemon-pulse 1.6s ease-out infinite; }
-.daemon-status.stopped { background: var(--color-text-muted); opacity: 0.3; }
-/* ui-status-redesign：图案圆点保留（铁律一载体面），色值散落字面量 → 状态 token。 */
-.daemon-status.error { background: var(--status-error-icon); }
-.daemon-status.crashed { background: var(--status-error-icon); }
-.daemon-status.starting { background: var(--status-warn-icon); }
-@keyframes daemon-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(7, 193, 96, 0.4); }
-  100% { box-shadow: 0 0 0 7px rgba(7, 193, 96, 0); }
-}
-
-/* ── Row Info ── */
-.daemon-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--ds-space-hair); }
-.daemon-name-row { display: flex; align-items: baseline; gap: var(--ds-space-1); }
-.daemon-name {
-  font-size: var(--ds-fs-body); font-weight: 500; color: var(--color-text);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: -0.01em;
-}
-.daemon-name.clickable { cursor: pointer; text-decoration: none; transition: color 0.15s; }
-.daemon-name.clickable:hover { color: rgb(91, 127, 191); text-decoration: none; }
-.daemon-port {
-  font-size: var(--ds-fs-meta); color: var(--color-text-muted); opacity: 0.6;
-  flex-shrink: 0; font-variant-numeric: tabular-nums;
-}
-.daemon-command {
-  font-size: var(--ds-fs-meta); color: var(--color-text-muted); opacity: 0.4;
-  font-family: ui-monospace, SFMono-Regular, monospace;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-
-/* ── 自动启动开关 ──────────────────────────────────────────────────────────
-   toggle-unify 批 2026-11-05：原 .daemon-autostart 一族（label + 隐藏
-   input[checkbox] + .daemon-autostart-track + .daemon-autostart-thumb，
-   26×15 轨道 / 11px 圆钮 / 圆钮带 0 1px 2px 投影 / 蓝 rgb(91,127,191) 自造色）
-   是**全站第二套开关**，整族删除。开关本体改为共享组件（js/toggle.js 的
-   .nb-toggle，css/sidebar.css，40×22 胶囊 + 16 圆钮），行为走 click + setToggleState，
-   几何/配色/动效全部来自 --nf-toggle-* 令牌。本文件零开关样式。
-   注：本段位于 DAEMON_CSS 模板串内 —— 注释里不许出现反引号（会截断模板串）。 */
-
-/* ── Action Buttons ── */
-.daemon-actions { display: flex; align-items: center; gap: var(--ds-space-1); flex-shrink: 0; }
-.daemon-btn {
-  font: 500 var(--ds-fs-meta) -apple-system, sans-serif; padding: var(--ds-space-1) var(--ds-space-inline-x);
-  border-radius: var(--ds-radius-input); border: 1px solid transparent;
-  background: var(--glass-control-bg);
-  box-shadow:
-    inset 0 1px 0 var(--glass-control-highlight),
-    inset 0 -1px 0 var(--glass-control-underedge);
-  cursor: pointer; transition: all 0.15s; white-space: nowrap;
-}
-.daemon-btn.start { color: var(--btn-primary-bg, #111827); border-color: color-mix(in srgb, var(--btn-primary-bg, #111827) 25%, transparent); }
-.daemon-btn.start:hover { background: color-mix(in srgb, var(--btn-primary-bg, #111827) 8%, transparent); }
-.daemon-btn.stop { color: rgb(91, 127, 191); border-color: rgba(91, 127, 191, 0.25); }
-.daemon-btn.stop:hover { background: rgba(91, 127, 191, 0.08); }
-.daemon-btn-icon {
-  width: 26px; height: 26px; padding: 0; display: flex;
-  align-items: center; justify-content: center; border-radius: var(--ds-radius-input);
-  border: 1px solid transparent; background: transparent; cursor: pointer;
-  color: var(--color-text-muted); transition: all 0.15s;
-}
-.daemon-btn-icon:hover {
-  background: var(--glass-control-bg-hover);
-  border-color: var(--glass-control-border);
-  box-shadow:
-    inset 0 1px 0 var(--glass-control-highlight),
-    inset 0 -1px 0 var(--glass-control-underedge);
-  color: var(--color-text);
-}
-.daemon-btn-icon.restart:hover { color: #ff9800; }
-.daemon-btn-icon.delete:hover { color: #f44336; }
-.daemon-btn-icon svg { width: 13px; height: 13px; stroke-width: 2; }
-.daemon-btn:disabled, .daemon-btn-icon:disabled { opacity: 0.4; cursor: default; }
-</style>
-`;
+// ── Inline icons（与自动任务面板同族的内联描边图标，无 lucide 依赖）──
+const ICON_PLAY = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>`;
+const ICON_STOP = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`;
+const ICON_RESTART = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>`;
+const ICON_LOG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>`;
+const ICON_SLIDERS = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="16" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/></svg>`;
+const ICON_TRASH = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`;
+const ICON_CLOSE = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
 
 // ── State ──────────────────────────────────────────────────
 let daemons = [];
-let panelOpen = false;
 let pollTimer = null;
+/** @type {string|null} 日志弹层当前展示的 daemon id。 */
+let logDaemonId = null;
 /** @type {Set<() => void>} */
 const daemonListeners = new Set();
 
@@ -215,10 +48,12 @@ export function subscribeDaemons(fn) {
 }
 
 // ── Helpers ────────────────────────────────────────────────
-function getToken() { return localStorage.getItem(key('token')) || ''; }
+function getToken() {
+  try { return localStorage.getItem(key('token')) || ''; } catch { return ''; }
+}
 function authHeaders() {
-  const t = getToken();
-  return t ? { Authorization: `Bearer ${t}` } : {};
+  const tok = getToken();
+  return tok ? { Authorization: `Bearer ${tok}` } : {};
 }
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => (
@@ -231,6 +66,10 @@ function rowSignature(d) {
   return `${d.id}|${normalizeStatus(d.status)}|${d.port ?? ''}|${d.autoStart ? 1 : 0}|${d.name || ''}|${d.portOpen ? 1 : 0}`;
 }
 
+function daemonListSignature(list) {
+  return list.map(d => `${rowSignature(d)}|${String(d.recentOutput || '').length}`).join(';');
+}
+
 /** Defensive status normalize — backend DaemonStatus may serialize as an
  *  object ({"Running": {}}) instead of a plain string ("running"). */
 function normalizeStatus(raw) {
@@ -238,6 +77,14 @@ function normalizeStatus(raw) {
   return typeof s === 'object'
     ? (Object.keys(s)[0] || '').toLowerCase() || 'stopped'
     : String(s).toLowerCase();
+}
+
+/** @param {string} [output] 行内「最近输出」只取最后一行（长行截断）。 */
+function lastOutputLine(output) {
+  const lines = String(output || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (lines.length === 0) return '';
+  const last = lines[lines.length - 1];
+  return last.length > 68 ? `${last.slice(0, 65)}...` : last;
 }
 
 // ── API ────────────────────────────────────────────────────
@@ -249,36 +96,23 @@ async function apiCall(method, path, body) {
     const resp = await fetch(path, opts);
     if (!resp.ok) return null;
     try { return await resp.json(); } catch { return null; }
-  } catch (e) { return null; }
+  } catch { return null; }
 }
 
-/**
- * Refresh the daemons list. When `rerender` is true, only re-renders if the
- * displayed fields actually changed (prevents the panel from jumping on every
- * 5s poll / after every button action).
- */
-function daemonListSignature(list) {
-  return list.map(d => `${rowSignature(d)}|${String(d.recentOutput || '').length}`).join(';');
-}
-
-async function fetchDaemons({ rerender = true } = {}) {
+async function fetchDaemons() {
   try {
     const resp = await fetch('/api/daemons', { headers: authHeaders() });
-    if (!resp.ok) { if (panelOpen && rerender) renderList(false); return; }
+    if (!resp.ok) return;
     const data = await resp.json();
     const next = Array.isArray(data) ? data : (data.daemons || []);
     const sigChanged = daemonListSignature(daemons) !== daemonListSignature(next);
-    const changed =
-      daemons.length !== next.length ||
-      daemons.some((d, i) => rowSignature(d) !== rowSignature(next[i]));
     daemons = next;
     if (sigChanged) notifyDaemonSubscribers();
-    if (panelOpen && rerender && changed) renderList(false);
-  } catch (e) { if (panelOpen && rerender) renderList(false); }
+  } catch { /* 网络态不炸分节：保留上一帧数据 */ }
 }
 
 export async function refreshDaemons() {
-  await fetchDaemons({ rerender: panelOpen });
+  await fetchDaemons();
   return daemons.slice();
 }
 
@@ -315,7 +149,6 @@ export async function removeDaemon(id) {
   if (res) {
     daemons = daemons.filter(x => x.id !== id);
     notifyDaemonSubscribers();
-    if (panelOpen) renderList(false);
     return true;
   }
   return false;
@@ -323,254 +156,184 @@ export async function removeDaemon(id) {
 
 export { openDaemonConfig };
 
-// ── Render ─────────────────────────────────────────────────
-function renderList(animate = false) {
-  const body = document.querySelector('#daemon-panel .daemon-panel-body');
-  if (!body) return;
-  setHtmlTree(body, '');
-
-  if (daemons.length === 0) {
-    body.appendChild(buildEmptyState());
-  } else {
-    for (const d of daemons) body.appendChild(buildRow(d, animate));
-  }
-
-  if (typeof lucide !== 'undefined') createIconsIn(body);
+// ── 后台面板分节渲染（唯一入口）────────────────────────────
+function pillLabel(d) {
+  const st = normalizeStatus(d.status);
+  if (st === 'running') return t('bg.daemon.running');
+  if (st === 'starting') return t('bg.daemon.starting');
+  const exitHint = st === 'crashed' && d.exitCode != null ? ` (${d.exitCode})` : '';
+  return (st === 'crashed' ? t('bg.daemon.crashed') : t('bg.daemon.stopped')) + exitHint;
 }
 
-/** Update only the status-dependent parts of an existing row (no rebuild). */
-function updateRowState(row, d) {
-  const status = normalizeStatus(d.status);
-  const dot = row.querySelector('.daemon-status');
-  if (dot) dot.className = `daemon-status ${status}`;
-  const startStop = row.querySelector('[data-act="start"], [data-act="stop"]');
-  if (startStop) {
-    if (status === 'running' || status === 'starting') {
-      startStop.dataset.act = 'stop';
-      startStop.className = 'daemon-btn stop';
-      startStop.textContent = t('daemons.stop');
-    } else {
-      startStop.dataset.act = 'start';
-      startStop.className = 'daemon-btn start';
-      startStop.textContent = t('daemons.start');
-    }
-  }
-  // Restart only makes sense while running/starting — disable it otherwise
-  const restart = row.querySelector('[data-act="restart"]');
-  if (restart) {
-    const can = status === 'running' || status === 'starting';
-    restart.disabled = !can;
-    restart.title = can ? t('daemons.restart') : t('daemons.restartFirst');
-  }
-}
+/** @param {any} d 一行常驻进程（状态点 · 名 · 状态词 · 端口链 / 命令 · 自启动开关 · 动作排）。 */
+function daemonRowHtml(d) {
+  const st = normalizeStatus(d.status);
+  const isRunning = st === 'running';
+  const isStarting = st === 'starting';
+  const portHtml = d.port && d.portOpen
+    ? `<a class="bg-daemon-port" href="http://localhost:${esc(d.port)}" target="_blank" rel="noopener noreferrer">localhost:${esc(d.port)} ↗</a>`
+    : '';
+  const cmdHtml = d.command ? `<code class="bg-daemon-cmd">${esc(d.command)}</code>` : '';
+  const recent = lastOutputLine(d.recentOutput);
+  const autoText = `${esc(t('bg.daemon.autoStart'))} ${d.autoStart ? t('bg.daemon.autoOn') : t('bg.daemon.autoOff')}`;
+  const lastLine = recent ? `${autoText} · ${esc(t('bg.daemon.lastOutput'))}: ${esc(recent)}` : autoText;
 
-function buildEmptyState() {
-  const el = document.createElement('div');
-  el.className = 'daemon-empty';
-  setHtmlTree(el, `
-    <div class="daemon-empty-text">${t('daemons.empty')}</div>
-    <div class="daemon-empty-hint">${t('daemons.emptyHint')}</div>
-    <div class="daemon-empty-hint">${t('daemons.emptyHint2')}</div>
-    <div class="daemon-empty-hint">${t('daemons.emptyHint3')}</div>`);
-  return el;
-}
+  const primaryAction = (isRunning || isStarting)
+    ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="stop" data-id="${esc(d.id)}" title="${esc(t('daemons.stop'))}" aria-label="${esc(t('daemons.stop'))}">${ICON_STOP}</button>`
+    : `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="start" data-id="${esc(d.id)}" title="${esc(t('daemons.start'))}" aria-label="${esc(t('daemons.start'))}">${ICON_PLAY}</button>`;
+  const configBtn = d.hasConfigPanel
+    ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="config" data-id="${esc(d.id)}" title="${esc(t('daemons.config'))}" aria-label="${esc(t('daemons.config'))}">${ICON_SLIDERS}</button>`
+    : '';
+  const deleteBtn = (!isRunning && !isStarting)
+    ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab bg-daemon-danger" data-daemon-act="delete" data-id="${esc(d.id)}" title="${esc(t('daemons.delete'))}" aria-label="${esc(t('daemons.delete'))}">${ICON_TRASH}</button>`
+    : '';
 
-function buildRow(d, animate = false) {
-  const row = document.createElement('div');
-  row.className = 'daemon-row' + (animate ? ' anim' : '');
-  row.dataset.id = d.id;
-  const status = normalizeStatus(d.status);
-  // Clickable based on TCP port probe (portOpen), not process state — an
-  // externally-started dev server has a live port but Stopped process state.
-  const canOpen = !!d.portOpen && !!d.port;
-  const canRestart = status === 'running' || status === 'starting';
-
-  setHtmlTree(row, `
-    <div class="daemon-status ${status}"></div>
-    <div class="daemon-info">
-      <div class="daemon-name-row">
-        ${canOpen
-          /* Native <a> link — never blocked by Safari's popup blocker,
-             unlike window.open() called from a JS click handler. */
-          ? `<a class="daemon-name clickable" href="http://localhost:${esc(d.port)}" target="_blank" rel="noopener">${esc(d.name || d.id)}</a>`
-          : `<span class="daemon-name">${esc(d.name || d.id)}</span>`}
-        ${d.port ? `<span class="daemon-port">:${esc(d.port)}</span>` : ''}
+  return `
+    <div class="bg-daemon-row" data-daemon-id="${esc(d.id)}" role="listitem">
+      <div class="bg-task-info">
+        <div class="bg-task-line bg-daemon-line1">
+          <span class="bg-daemon-dot ${st}"></span>
+          <span class="bg-task-name" title="${esc(d.name || d.id)}">${esc(d.name || d.id)}</span>
+          <span class="bg-daemon-pill is-${esc(st)}">${esc(pillLabel(d))}</span>
+          ${portHtml}
+          <span class="bg-daemon-uptime">${lastLine}</span>
+        </div>
+        ${cmdHtml ? `<div class="bg-task-line bg-daemon-line2">${cmdHtml}</div>` : ''}
       </div>
-      <div class="daemon-command">${esc(d.command || '')}</div>
+      <div class="bg-daemon-controls">
+        ${toggleHTML({ on: !!d.autoStart, label: t('bg.daemon.autoStart'), attrs: `data-daemon-act="autostart" data-id="${esc(d.id)}"` })}
+        <div class="ds-btn-row ds-btn-row--icon">
+          ${primaryAction}
+          <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="restart" data-id="${esc(d.id)}" title="${esc(t('daemons.restart'))}" aria-label="${esc(t('daemons.restart'))}">${ICON_RESTART}</button>
+          <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="log" data-id="${esc(d.id)}" title="${esc(t('bg.daemon.log'))}" aria-label="${esc(t('bg.daemon.log'))}">${ICON_LOG}</button>
+          ${configBtn}
+          ${deleteBtn}
+        </div>
+      </div>
     </div>
-    ${toggleHTML({
-      on: !!d.autoStart,
-      label: `Auto-start with ${brand.productName}`,
-      title: `Auto-start with ${brand.productName}`,
-      attrs: `data-autostart-id="${esc(d.id)}"`,
-    })}
-    <div class="daemon-actions">
-      ${status === 'running' || status === 'starting'
-        ? `<button class="daemon-btn stop" data-act="stop" data-id="${esc(d.id)}">${t('daemons.stop')}</button>`
-        : `<button class="daemon-btn start" data-act="start" data-id="${esc(d.id)}">${t('daemons.start')}</button>`
-      }
-      <button class="daemon-btn-icon restart" data-act="restart" data-id="${esc(d.id)}" title="${canRestart ? t('daemons.restart') : t('daemons.restartFirst')}" ${canRestart ? '' : 'disabled'}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg>
-      </button>
-      <button class="daemon-btn-icon delete" data-act="delete" data-id="${esc(d.id)}" title="${t('daemons.delete')}">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
-      </button>
-      ${d.hasConfigPanel
-        /* daemonpanel Phase A (F-3): appended AFTER delete, so the existing
-           start|stop → restart → delete order is untouched. Native <button>,
-           never a div[role=button] — it must be keyboard-reachable and sit
-           last in the row's Tab sequence (C4). `hasConfigPanel` is true only
-           when the backend published a VALIDATED panel (an invalid declaration
-           is rejected whole ⇒ no button, never a partial render — C1/C2). */
-        ? `<button class="daemon-btn-icon config" data-act="config" data-id="${esc(d.id)}" title="${t('daemons.config')}">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-      </button>`
-        : ''}
-    </div>`);
-
-  // Daemon name is a native <a target="_blank"> when the port is open —
-  // no JS click handler needed (and none that Safari could block).
-
-  // Auto-start toggle — shared switch component（js/toggle.js）：乐观翻面 + PUT，
-  // 失败回滚。toggle-unify 批 2026-11-05 前这里是 label+input[checkbox] 自画开关，
-  // 自带一套 track/thumb 与蓝 rgb(91,127,191) 自造色；现在行为与本行其余控件同源。
-  const autoSwitch = /** @type {HTMLButtonElement|null} */ (row.querySelector('.nb-toggle[data-autostart-id]'));
-  if (autoSwitch) {
-    autoSwitch.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const id = autoSwitch.getAttribute('data-autostart-id');
-      const next = !autoSwitch.classList.contains('on');
-      setToggleState(autoSwitch, next); // 乐观：组件自有翻转（与 bindToggle 同一套视觉态）
-      const target = daemons.find(x => x.id === id);
-      if (target) target.autoStart = next;
-      // 在途用 aria-busy（不确定态）而不是 disabled：禁用一个刚被键盘操作的按钮会
-      // 立刻丢焦点 —— 用户按 Space 之后紧接着按 Enter 就没反应了（本批实测踩到）。
-      setToggleBusy(autoSwitch, true);
-      const resp = await apiCall('PUT', `/api/daemons/${encodeURIComponent(id)}`, { autoStart: next });
-      setToggleBusy(autoSwitch, false);
-      if (!resp) {
-        // Revert on failure — 界面绝不留在假态
-        if (target) target.autoStart = !next;
-        setToggleState(autoSwitch, !next);
-      }
-    });
-  }
-
-  // Action buttons (start/stop/restart/delete) — targeted row updates only.
-  row.querySelectorAll('[data-act]').forEach(btn => {
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const act = btn.getAttribute('data-act');
-      const id = btn.getAttribute('data-id');
-
-      if (act === 'delete') {
-        const name = daemons.find(x => x.id === id)?.name || id;
-        // dialog-unify 2026-09-05: unified glass confirm (was bare native
-        // window.confirm) — same #delete-box family as every other flow.
-        window.__showConfirm?.(t('daemons.deleteTitle'), t('daemons.deleteConfirm', { name }), async () => {
-          (/** @type {HTMLButtonElement} */ (btn)).disabled = true;
-          const resp = await apiCall('DELETE', `/api/daemons/${encodeURIComponent(id)}`);
-          if (resp) {
-            // Optimistic removal — no full re-render
-            daemons = daemons.filter(x => x.id !== id);
-            const body = document.querySelector('#daemon-panel .daemon-panel-body');
-            row.remove();
-            if (body && daemons.length === 0) body.appendChild(buildEmptyState());
-          } else {
-            (/** @type {HTMLButtonElement} */ (btn)).disabled = false;
-            fetchDaemons();
-          }
-        });
-        return;
-      }
-
-      if (act === 'config') {
-        // daemonpanel Phase A: open the config-panel overlay. Its open state is
-        // deliberately independent of `panelOpen` — the 5s poll re-renders the
-        // list and sharing the flag would reset the form (C6).
-        openDaemonConfig(id, btn);
-        return;
-      }
-
-      if (act === 'restart') {
-        (/** @type {HTMLButtonElement} */ (btn)).disabled = true;
-        // Optimistic: show starting state on this row
-        const target = daemons.find(x => x.id === id);
-        if (target) { target.status = 'starting'; updateRowState(row, target); }
-        await apiCall('POST', `/api/daemons/${encodeURIComponent(id)}/restart`);
-        (/** @type {HTMLButtonElement} */ (btn)).disabled = false;
-        await fetchDaemons(); // silent refresh — re-renders only if state differs
-        return;
-      }
-
-      // start / stop
-      const target = daemons.find(x => x.id === id);
-      if (target) {
-        target.status = act === 'start' ? 'starting' : 'stopped';
-        updateRowState(row, target);
-      }
-      await apiCall('POST', `/api/daemons/${encodeURIComponent(id)}/${act}`);
-      // Refresh; if the optimistic status matches the server, nothing jumps.
-      await fetchDaemons();
-    });
-  });
-
-  return row;
+  `;
 }
 
-// ── Panel Control ──────────────────────────────────────────
-function openPanel() {
-  const panel = document.getElementById('daemon-panel');
-  if (!panel) return;
-  panelOpen = true;
-  panel.classList.add('open');
-  if (typeof lucide !== 'undefined') createIconsIn(panel);
-  fetchDaemons({ rerender: false }).then(() => renderList(true));
-  // Poll every 5 seconds while open — only re-renders when something changed
+/** 日志弹层（body 级：后台面板载体 overflow:hidden，弹层必须逃出包含块）。 */
+function renderLogModal() {
+  const existing = document.getElementById('bg-daemon-log-overlay');
+  if (!logDaemonId) {
+    if (existing) existing.remove();
+    return;
+  }
+  const d = daemons.find((x) => x.id === logDaemonId);
+  if (!d) {
+    if (existing) existing.remove();
+    return;
+  }
+  const output = String(d.recentOutput || '').trim();
+  const html = `
+    <div class="bg-daemon-log-backdrop" data-daemon-act="close-log">
+      <div class="bg-daemon-log-dialog" role="dialog" aria-modal="true" aria-label="${esc(t('bg.daemon.logTitle'))}">
+        <div class="bg-daemon-log-head">
+          <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab ui-close-btn" data-daemon-act="close-log" title="${esc(t('bg.daemon.logClose'))}" aria-label="${esc(t('bg.daemon.logClose'))}">${ICON_CLOSE}</button>
+          <div class="bg-daemon-log-title-wrap">
+            <span class="bg-daemon-log-title">${esc(d.name || d.id)}</span>
+            <span class="bg-daemon-pill is-${esc(normalizeStatus(d.status))}">${esc(pillLabel(d))}</span>
+          </div>
+        </div>
+        ${d.command ? `<div class="bg-daemon-log-cmd"><code class="bg-daemon-cmd">${esc(d.command)}</code></div>` : ''}
+        <pre class="bg-daemon-log-pre">${output ? esc(output) : esc(t('bg.daemon.noOutput'))}</pre>
+      </div>
+    </div>
+  `;
+  if (existing) setHtmlTree(existing, html);
+  else {
+    const overlay = document.createElement('div');
+    overlay.id = 'bg-daemon-log-overlay';
+    setHtmlTree(overlay, html);
+    document.body.appendChild(overlay);
+  }
+}
+
+function closeLogModal() {
+  logDaemonId = null;
+  renderLogModal();
+}
+
+function renderSection() {
+  const carrier = document.getElementById('bg-dropdown');
+  const list = carrier?.querySelector('.bg-section-daemons .bg-daemon-list');
+  if (!carrier || !list) return;
+  const runningCount = daemons.filter((d) => normalizeStatus(d.status) === 'running').length;
+  const label = carrier.querySelector('.bg-section-daemons .mh-bg-grp');
+  if (label) label.textContent = `${t('bg.sectionDaemons')} · ${runningCount}`;
+  setHtmlTree(list, daemons.map(daemonRowHtml).join(''));
+  renderLogModal();
+}
+
+function onSectionClick(e) {
+  const target = e.target instanceof Element ? e.target : null;
+  if (!target) return;
+  const btn = target.closest('[data-daemon-act]');
+  if (!btn) return;
+  const act = btn.getAttribute('data-daemon-act');
+  if (act === 'close-log') {
+    if (btn.classList.contains('bg-daemon-log-backdrop') && target !== btn) return;
+    closeLogModal();
+    return;
+  }
+  const id = btn.getAttribute('data-id');
+  if (!id) return;
+  if (act === 'autostart') {
+    toggleDaemonAutoStart(id);
+    return;
+  }
+  if (act === 'start' || act === 'stop' || act === 'restart') {
+    runDaemonAction(id, act);
+    return;
+  }
+  if (act === 'log') {
+    logDaemonId = id;
+    refreshDaemons();
+    renderLogModal();
+    return;
+  }
+  if (act === 'config') {
+    openDaemonConfig(id, btn);
+    return;
+  }
+  if (act === 'delete') {
+    const name = daemons.find(x => x.id === id)?.name || id;
+    window.__showConfirm?.(t('daemons.deleteTitle'), t('daemons.deleteConfirm', { name }), async () => {
+      await removeDaemon(id);
+    });
+  }
+}
+
+/**
+ * 后台面板「常驻进程」分节接线（main.js 启动期调一次）：渲染 + 订阅 + 载体开启
+ * 时低频轮询 + 日志弹层的 Escape 退出。
+ */
+export function initBgResidentSection() {
+  const carrier = document.getElementById('bg-dropdown');
+  const list = carrier?.querySelector('.bg-section-daemons .bg-daemon-list');
+  if (!carrier || !list) return;
+
+  renderSection();
+  // 启动即取数（fire-and-forget）：常驻进程「随 Stand 启动而启动」的面板侧镜像 ——
+  // 不能等首个 5s 轮询或一次动作才见到列表（否则开面就是「· 0」空节）。
+  void refreshDaemons();
+  const unsub = subscribeDaemons(() => renderSection());
+
+  // 面板开着才轮询（旧自动任务面板挂载期常开轮询的收敛）；5s 与旧面板同拍。
+  // 开合真源 = 载体 .hidden 类（main.js toggle；不是 .open —— #reminder-panel 才用）。
   if (pollTimer) clearInterval(pollTimer);
-  pollTimer = setInterval(() => { if (panelOpen) fetchDaemons(); }, 5000);
-}
-
-function closePanel() {
-  const panel = document.getElementById('daemon-panel');
-  if (!panel) return;
-  panelOpen = false;
-  panel.classList.remove('open');
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-}
-
-function togglePanel() {
-  if (panelOpen) closePanel();
-  else openPanel();
-}
-
-// ── Public Init ────────────────────────────────────────────
-export function initDaemons() {
-  // Inject CSS once
-  if (!document.getElementById('daemon-css')) {
-    document.head.insertAdjacentHTML('beforeend', DAEMON_CSS);
-  }
-
-  // Close button in panel header
-  document.getElementById('daemon-close-btn')?.addEventListener('click', (e) => {
-    e.stopPropagation(); closePanel();
-  });
-
-  // Outside click: close panel
-  document.addEventListener('click', (e) => {
-    const panel = document.getElementById('daemon-panel');
-    const hit = /** @type {Element|null} */ (e.target);
-    if (panel && panelOpen && !panel.contains(hit)) {
-      closePanel();
+  pollTimer = setInterval(() => {
+    if (document.visibilityState !== 'hidden' && !carrier.classList.contains('hidden')) {
+      refreshDaemons();
     }
-  });
+  }, 5000);
 
-  // WS real-time push — update status without polling
-  onMessage('daemonStatus', (msg) => {
-    if (Array.isArray(msg.daemons)) {
-      daemons = msg.daemons;
-      notifyDaemonSubscribers();
-      if (panelOpen) renderList(false);
-    }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && logDaemonId) closeLogModal();
   });
+  carrier.addEventListener('click', onSectionClick);
+  window.addEventListener('locale-changed', () => renderSection());
+  void unsub; // 分节随载体页面生命周期常驻（initBgMergedPanel 同生命周期），无需退订
 }

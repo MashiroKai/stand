@@ -270,7 +270,7 @@ import { registerCanvasPanelButton } from './canvas.js';
 import { openProjectsTab } from './projectTab.js';
 import { initScheduledTask, refreshScheduledTasks } from './scheduled-task.js';
 import { initScheduleApi } from './scheduleApi.js';
-import { initDaemons } from './daemons.js';
+import { initBgResidentSection } from './daemons.js';
 import { initPerception } from './perception.js';
 import { initChatSearch } from './chatSearch.js';
 import { initFileSearch } from './fileSearch.js';
@@ -6229,7 +6229,9 @@ initScheduledTask();
 // （scheduledTaskUpdated / Deleted / Completed / error / List）——挂在启动期一次，
 // 卡片本体（js/scheduleCard.js）只调 js/scheduleApi.js 的方法面。
 initScheduleApi();
-initDaemons();
+// 常驻进程统一批（2026-12-21）：常驻进程唯一入口 = 后台面板分节（bgMergedPanel
+// 骨架 + daemons.js 行渲染）；旧顶栏 #daemon-panel 死面与自动任务面板页签退役。
+initBgResidentSection();
 initPerception();
 initChatSearch();
 initUsageDashboard();

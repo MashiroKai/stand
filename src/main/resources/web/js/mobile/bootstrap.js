@@ -60,11 +60,12 @@ async function activate() {
     // dock 批激活序：nav 先行（dock/页面壳就位，chrome/faces 才有栈可推）；
     // 拆除以**数组序**执行 ⇒ teardowns 倒排激活序：faces/chrome 先归还搬移
     // 节点，nav 最后拆（pane/overlay 面归还锚点在页面壳仍在场时执行）。
-    const [nav, socialFaces, chatChrome, daemonFace, memoryFace, socialSearch] = await Promise.all([
+    // 常驻进程统一批（2026-12-21）：daemonFace（死面 #daemon-panel 脚注填充）
+    // 随该面板退役——常驻进程唯一入口 = 后台面板分节（bgMergedPanel + daemons.js）。
+    const [nav, socialFaces, chatChrome, memoryFace, socialSearch] = await Promise.all([
       import('./navController.js'),
       import('./socialFaces.js'),
       import('./chatChrome.js'),
-      import('./daemonFace.js'),
       import('./memoryFace.js'),
       import('./socialSearch.js'),
     ]);
@@ -72,10 +73,9 @@ async function activate() {
     const navTeardown = nav.activateNav();
     const tFaces = socialFaces.activateSocialFaces();
     const tChrome = chatChrome.activateChatChrome();
-    const tDaemonFace = daemonFace.activateDaemonFace();
     const tMemoryFace = memoryFace.activateMemoryFace();
     const tSocialSearch = socialSearch.activateSocialSearch();
-    teardowns = [tSocialSearch, tMemoryFace, tDaemonFace, tChrome, tFaces, navTeardown];
+    teardowns = [tSocialSearch, tMemoryFace, tChrome, tFaces, navTeardown];
   } catch (err) {
     // 控制器加载失败：回到桌面形态（宁可退回可用桌面，不可半挂层）。
     console.error('[mobile-layer] activate failed', err);
