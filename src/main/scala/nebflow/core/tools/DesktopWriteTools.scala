@@ -91,7 +91,7 @@ abstract class DesktopWriteVerbTool extends Tool:
         .info(DesktopWriteGate.auditLine(verb, sid, result, code, ms))
         .handleErrorWith(_ => IO.unit)
 
-  /** 共用骨架：身份 → 静态门（纵深防御）→ CU 租约（执行半边复验）→ 动词本体。 */
+  /** 共用骨架：身份 → 静态门（纵深防御）→ BotAuth 层检（B2）→ CU 租约（执行半边复验）→ 动词本体。 */
   protected def guarded(ctx: ToolContext)(input: JsonObject)(
     body: => IO[Either[ToolError, String]]
   ): IO[Either[ToolError, String]] =
@@ -99,11 +99,16 @@ abstract class DesktopWriteVerbTool extends Tool:
     DesktopWriteGate.staticCheck(callerOk, verb, input) match
       case DesktopWriteGate.StaticDecision.Deny(code, message) => deny(code, message, input, ctx)
       case DesktopWriteGate.StaticDecision.NeedRuntimeProbe =>
-        // cu-align-1：单实例租约在执行半边复验（卡批准→执行之间租约可能已易主；
-        // blockedCode 对持锁会话即续租）。命中不出执行零执行并落账。
-        DesktopWriteLease.blockedCode(ctx.sessionId.getOrElse("")) match
-          case Some((code, message)) => deny(code, message, input, ctx)
-          case None => body
+        // B2 两层注入·调用点前检（协议批 #5320/#5767，裁定③引擎按行为复核腿）：
+        // 写类动词 = 交互性引擎动词——1/2 级（与判不出，fail-closed）一律拒，放在
+        // 静态门之后：已被身份/禁区拒绝的路径错误文本零变化；装配面零授予
+        // （PluginRegistry.engineGrantFor 层级变体）之外的第二道闸。
+        nebflow.core.plugin.BotAuth.interactiveEngineRefusal(ctx.sessionLayer, verb) match
+          case Some(refusal) => deny(DesktopWriteGate.CodeLayerRefused, refusal, input, ctx)
+          case None =>
+            DesktopWriteLease.blockedCode(ctx.sessionId.getOrElse("")) match
+              case Some((code, message)) => deny(code, message, input, ctx)
+              case None => body
 
   /** 执行 + 审计（执行收尾 touch 租约空闲钟；内容永不落账）。 */
   protected def execAndAudit(

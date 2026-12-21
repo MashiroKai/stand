@@ -63,9 +63,13 @@ object AskSessions:
   val KernelBaseTools: Set[String] =
     Set("Read", "Glob", "Grep", "Write", "Edit", "Bash")
 
-  /** Tools exposed only to user-facing main sessions (Bot/Temp，含 canvas 文档临时会话), stripped from delegate/subagent/background/node/general roles. */
-  val UserFacingOnlyTools: Set[String] =
-    Set("ConversationSearch", "SendMessage", "Card")
+  /**
+   * Tools exposed only to user-facing main sessions (Bot/Temp，含 canvas 文档临时会话), stripped from delegate/subagent/background/node/general roles.
+   *
+   * B1 两层注入结构闸（协议批 #5320/#5767）收口：名单单点 = `BotAuth.UserFacingTools`
+   * （1 / 2 级永不装载用户面工具——剥离判定收进 BotAuth 结构闸，两处引用零漂移）。
+   */
+  val UserFacingOnlyTools: Set[String] = nebflow.core.plugin.BotAuth.UserFacingTools
 
   /**
    * Temp session toolset: Kernel base tools + AskUserQuestion + Pop + WebSearch/WebFetch

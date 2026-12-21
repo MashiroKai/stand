@@ -86,6 +86,9 @@ class McpCardLifecycleSpec extends CatsEffectSuite:
       sessionId = Some(sessionId),
       rootSessionId = Some(sessionId),
       mcpCardCoordinator = Some(coordinator),
+      // B1 两层注入结构闸（协议批 #5320/#5767）：本 spec 模拟 0 级有聊天面会话
+      // （Bot/temp）——卡片流程照旧全通；None（未接线）现在 fail-closed 拒卡。
+      sessionLayer = Some(nebflow.core.plugin.BotAuth.Layer.BotChat),
       wsSend = Some((_: Json) => IO.unit)
     )
 

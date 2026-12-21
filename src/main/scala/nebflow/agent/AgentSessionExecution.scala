@@ -2309,6 +2309,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         if state.execution.deviceZoneFallbackAllowed then
           new nebflow.core.eventtask.DeviceZoneReports(nebflow.shared.PathUtil.dataRoot).latest
         else IO.pure(None)
+      // B1 两层注入结构闸（协议批 #5320/#5767）：用户可见 Bot 面判定提为绑定，
+      // 执行身份与结构闸（sessionLayer）两处共用同一判定（零第二份）。
+      userFacingBotFlag = isUserFacingStandaloneBot(effectiveDef, depth, delegateSession, askSession, askGitViz)
       toolCtx = ToolContext(
         projectRoot = effectiveProjectRoot,
         deviceZone = state.execution.deviceZone,
@@ -2380,17 +2383,28 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           isTempSession,
           botRecordOpt.isDefined,
           state.isDispatcher,
-          isUserFacingStandaloneBot(
-            effectiveDef,
-            depth,
-            delegateSession,
-            askSession,
-            askGitViz
-          ),
+          userFacingBotFlag,
           askSession,
           askGitViz,
           delegateSession
         ).map(role => nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, role)),
+        // B1 两层注入结构闸（协议批 #5320/#5767）：会话层级判定与执行身份同一批判据
+        // （`BotAuth.layerOf`——0 级 Bot/temp 有聊天面，1 / 2 级执行侧无）。消费单点 =
+        // 交互卡 MCP 调用闸（McpClient 包装点 awaitCard 前 + McpCardStore.awaitCard
+        // 记录/广播卡片帧前，共用 `BotAuth.interactiveMcpRefusal`）。
+        sessionLayer = Some(
+          nebflow.core.plugin.BotAuth.layerOf(
+            effectiveDef.name,
+            depth,
+            isTempSession,
+            botRecordOpt.isDefined,
+            state.isDispatcher,
+            userFacingBotFlag,
+            askSession,
+            askGitViz,
+            delegateSession
+          )
+        ),
         sandbox = sandboxPolicy,
         parentAllowedTools = Some(allowedTools),
         botId = botRecordOpt.map(_.id),
@@ -4903,12 +4917,31 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 在 PluginRegistry 装载层强制，此处再过滤一次（纵深防御：损坏的 AgentDef
     // 也造不出白名单外授予）。编排类工具（Task/Mail/NodeEdit 等）永不进白名单，
     // §C.1 静态矩阵不被 plugin 授予绕过。
+    // B2 两层注入（协议批 #5320/#5767）：本会话的结构闸层级单点（BotAuth.layerOf）——
+    // 插件授予面（引擎动词 / builtin 白名单）按聊天面过滤交互性成员：1 / 2 级
+    // **写类动词与交互性 builtin 零授予**（0 级 Bot/temp 照旧全量）。
+    val sessionLayer = nebflow.core.plugin.BotAuth.layerOf(
+      agentDef.name,
+      depth,
+      tempSession,
+      botSession,
+      isDispatcher,
+      isUserFacingStandaloneBot(agentDef, depth, delegateSession, askSession, askGitViz),
+      askSession,
+      askGitViz,
+      delegateSession
+    )
+    val chatFace = nebflow.core.plugin.BotAuth.hasChatFace(sessionLayer)
     // dynload-layer2 第二层：会话挂载账本贡献的白名单 builtin 授予（装载层过滤
-    // 已在记账时做——这里纵深防御再过滤一次，同款纪律）。
+    // 已在记账时做——这里纵深防御再过滤一次，同款纪律）。B2：无聊天面再剥
+    // 交互性 builtin（现集合为空——属性面先行，零行为变化，结构位落定）。
+    val pluginBuiltinGrants = (agentDef.pluginTools ++
+      nebflow.core.plugin.SessionPluginMounts.builtinToolsFor(sessionId))
+      .filter(nebflow.core.plugin.PluginRegistry.BuiltinToolWhitelist)
     val pluginGranted =
-      categoryFiltered ++ (agentDef.pluginTools ++
-        nebflow.core.plugin.SessionPluginMounts.builtinToolsFor(sessionId))
-        .filter(nebflow.core.plugin.PluginRegistry.BuiltinToolWhitelist)
+      categoryFiltered ++
+        (if chatFace then pluginBuiltinGrants
+         else pluginBuiltinGrants.filterNot(nebflow.core.plugin.PluginRegistry.InteractiveBuiltinTools))
     // TaskBoard（20260908 任务板批 2，规格 §1c）：project 会话按身份挂载——
     // projectBoardSession = isDispatcher || flowNodeId.isDefined（分发器/项目节点）。
     // 追加点在全部角色过滤与 NebulaExclusiveTools 剥离【之后】：分发器固定面
@@ -4933,7 +4966,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 前缀——挂载即整插件授权，改令第 1 条）。
     val pluginEngineGrant =
       nebflow.core.plugin.PluginRegistry.engineGrantFor(
-        agentDef.pluginMcpServers ++ nebflow.core.plugin.SessionPluginMounts.serverIdsFor(sessionId)
+        agentDef.pluginMcpServers ++ nebflow.core.plugin.SessionPluginMounts.serverIdsFor(sessionId),
+        chatFace
       )
     val stripSet =
       if isRoot then nebflow.core.ask.AskSessions.AskStripTools
