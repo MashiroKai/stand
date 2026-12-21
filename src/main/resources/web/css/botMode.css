@@ -374,16 +374,6 @@ body #header.bot-frameless-header #bot-header-avatar:has(> .bot-avatar-pet),
     drop-shadow(0 2.2px 1.8px var(--pet-avatar-soft));
 }
 
-/* 形象来源提示行（2026-12-21 报障修复）：有动态头像时说明「更换头像 / 编辑像素头像」
-   与动态头像的关系（它们设置的是未启用动态头像时的形象）。默认 hidden，由
-   js/botMode.js paintPetSourceHint 按 fetchBotPet 结果开关。 */
-.bot-profile-avatar-source-hint {
-  margin-top: var(--ds-space-1);
-  text-align: center;
-  font-size: var(--ds-fs-hint);
-  color: var(--ds-text-secondary);
-}
-
 .bot-avatar-wrap {
   flex-shrink: 0;
   border-radius: 50%;

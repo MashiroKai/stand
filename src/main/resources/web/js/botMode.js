@@ -1330,32 +1330,6 @@ function markPetProfileRing(ring, bot) {
 }
 
 /**
- * 资料卡形象来源提示（2026-12-21 报障修复）：Bot 启用动态头像后**全站统一展示动态
- * 头像**，「更换头像 / 编辑像素头像」两按钮设置的是**未启用动态头像时**的形象（上传
- * 图 / 像素标识，同一兜底形象的两个编辑入口）。有形象 ⇒ 显示提示行；无形象 / 未定 ⇒
- * 隐藏。声明经 fetchBotPet（单飞缓存，零额外请求），与 markPetProfileRing 同批落定。
- * @param {HTMLElement} hintEl
- * @param {any} bot
- */
-function paintPetSourceHint(hintEl, bot) {
-  if (!hintEl) return;
-  const rawId = bot && bot.id;
-  if (typeof rawId !== 'string' && typeof rawId !== 'number') { hintEl.hidden = true; return; }
-  const id = String(rawId).trim();
-  if (!id) { hintEl.hidden = true; return; }
-  const ver = Number(bot.updatedAt) || 0;
-  fetchBotPet(id, ver > 0 ? { version: ver } : undefined)
-    .then((entry) => {
-      const hasPet = !!(entry && entry.pet && resolvePetAction(entry.pet, 'idle'));
-      hintEl.hidden = !hasPet;
-      if (hasPet) {
-        hintEl.textContent = '已启用动态头像：全站各处统一展示动态头像；「更换头像 / 编辑像素头像」设置的是未启用动态头像时的形象。';
-      }
-    })
-    .catch(() => {});
-}
-
-/**
  * Bot 资料页「创建动态头像」temp 会话入口（作者令 2026-12-21；bound-temp-session
  * standard §2/§3 type:"bot"）：该 Bot 已有绑定临时会话 ⇒ 直接进入；没有 ⇒ 创建
  * 「设计 · <Bot 名>」（BoundTarget.nameVerb 对 bot 类即「设计」）并预填首条草稿——
@@ -1474,11 +1448,6 @@ export function openBotProfileModal(bot) {
   avatarBtn.className = 'ap-avatar-box bot-profile-avatar-box';
   avatarBtn.title = '点击更换头像';
   avatarBtn.setAttribute('aria-label', '点击更换头像');
-  // 形象来源提示行（2026-12-21 报障修复）：Bot 启用动态头像时说明「更换头像 /
-  // 编辑像素头像」两按钮与动态头像的关系（它们设置的是未启用动态头像时的形象）。
-  const avatarSourceHint = document.createElement('div');
-  avatarSourceHint.className = 'set-row-hint bot-profile-avatar-source-hint';
-  avatarSourceHint.hidden = true;
 
   const renderAvatar = () => {
     const ring = document.createElement('span');
@@ -1487,12 +1456,11 @@ export function openBotProfileModal(bot) {
       mode: 'static',
       size: 72,
       surface: 'bot-profile-card',
-      // 升级落定后再补环样式 / 形象提示：拿到的是最终节点（静态形象 img 或旧 Bot 的
+      // 升级落定后再补环样式：拿到的是最终节点（静态形象 img 或旧 Bot 的
       // 精灵表 idle 首帧 span），与解析器的就地替换零竞态（2026-12-21 报障修复：
       // 资料卡与全站同源同图，绝不再为 <img> 契约回落上传图）。
       onSettled: () => {
         markPetProfileRing(ring, currentBot);
-        paintPetSourceHint(avatarSourceHint, currentBot);
       },
     }));
     const badge = document.createElement('span');
@@ -1559,8 +1527,8 @@ export function openBotProfileModal(bot) {
   // 宠物 temp 会话专做动态头像（boundTarget type:"bot" + pet-creator 意图草稿；见
   // openBotAvatarDesignSession）——已有绑定会话复用进入，没有即新建；与是否已有
   // 动态头像无关，恒可见可点。桌面/手机同一 pane 渲染，两端同钮。
-  // （train 侧 #5691 的 avatarSourceHint 纯文字提示行与本令相抵，合入时按作者澄清
-  // 丢弃文字行、保留本按钮——见 tmp 证据 verification-and-facts §⑦。）
+  // （#5691 的 avatarSourceHint 纯文字提示行已按作者裁定在 20261221b 列车合入时
+  // 删除——本按钮是形象来源的唯一入口。）
   const avatarTempBtn = document.createElement('button');
   avatarTempBtn.type = 'button';
   avatarTempBtn.className = 'profile-hero-action-btn is-primary bot-profile-avatar-temp-btn';
@@ -1605,7 +1573,7 @@ export function openBotProfileModal(bot) {
   });
 
   pixelPanel.append(pixelEditor.el, usePixelBtn);
-  pane.append(avatarWrap, fileInput, heroNameRow, heroSubEl, heroActions, avatarSourceHint, pixelPanel);
+  pane.append(avatarWrap, fileInput, heroNameRow, heroSubEl, heroActions, pixelPanel);
   modalBody.appendChild(pane);
 
   // Settings-style grouped config cards
