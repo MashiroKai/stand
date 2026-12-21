@@ -6,6 +6,7 @@ import com.sun.net.httpserver.{HttpExchange, HttpHandler, HttpServer}
 import io.circe.Json
 import munit.FunSuite
 import nebflow.core.secrets.ConfigCredentialStore
+import nebflow.neblink.portal.ConsoleTicketStore
 import nebflow.shared.{NebflowLogger, PathUtil}
 
 import java.net.InetSocketAddress
@@ -279,6 +280,40 @@ class RecordingTasksSpec extends FunSuite:
         assertEquals(doneOai.status, RecordingStatus.Failed)
         assertEquals(doneOai.error.map(_.code), Some(TranscribeError.Interrupted))
       }
+    }
+  }
+
+  test("重启恢复：owner 登记表缺行的录音补机器本地哨兵归属；已有行不覆盖（#5766）") {
+    withTmp { tmp =>
+      val now = System.currentTimeMillis()
+      // 终态记录：恢复臂（active 扫描）不动它们，只验 owner 登记补行。
+      val orphan = RecordingRecord
+        .fresh("孤儿录音", Some("recordings/a.wav"), None, Some("audio/wav"), Some(1024L), Nil, None, now)
+        .copy(status = RecordingStatus.Failed)
+      val owned = RecordingRecord
+        .fresh("有主录音", Some("recordings/b.wav"), None, Some("audio/wav"), Some(1024L), Nil, None, now + 1)
+        .copy(status = RecordingStatus.Completed)
+      RecordingStore.save(orphan).unsafeRunSync()
+      RecordingStore.save(owned).unsafeRunSync()
+      // 预置一行已有 owner（账号 A）⇒ adoption 补缺不覆盖。
+      Files.writeString(
+        tmp.toNIO.resolve("gateway-owners.json"),
+        """{"version":1,"owners":{"resource:recording:""" + owned.id + """":"logto|user-A"}}"""
+      )
+
+      newTasks().resumeOnBoot().unsafeRunSync()
+
+      val store = OwnerStore.forDataRoot(PathUtil.dataRoot.toNIO)
+      assertEquals(
+        store.resolveResource("recording", orphan.id).unsafeRunSync(),
+        Some(ConsoleTicketStore.LocalAccountSub),
+        "缺行录音应补机器本地哨兵归属（列表可见、点开不再 404）"
+      )
+      assertEquals(
+        store.resolveResource("recording", owned.id).unsafeRunSync(),
+        Some("logto|user-A"),
+        "已有 owner 行必须原样保留（跨账号隔离不变）"
+      )
     }
   }
 

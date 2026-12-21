@@ -5,6 +5,7 @@
 
 import { t } from '../i18n.js';
 import { statusIcon } from '../utils.js';
+import { FORWARD_ICON } from '../forwardIcon.js';
 import { exportRecording } from './recordingApi.js';
 import { transcriptPlainText, forwardSourceOf } from './recordingPanelCore.js';
 
@@ -212,7 +213,11 @@ export async function confirmDeleteRecording({ title, onConfirm }) {
 /** 行内动作图标 HTML（统一复用 statusIcon 的 lucide 字形）。 */
 export const RECORDING_ICON = {
   rename: (size = 18) => statusIcon('pencil', size),
-  forward: (size = 18) => statusIcon('forward', size),
+  // #5766：转发键是**全站统一转发入口**（作者 2026-12-19 14:22 裁定 + #5454 单源），
+  // 必须取 forwardIcon.js 的曲线箭头——此前 B 批误用 lucide 'forward' 字形，破单源。
+  // 曲线箭头 SVG 不带宽高，尺寸由宿主 CSS 单点（.swipe-btn svg / .rm-inline-menu
+  // button svg / .row-menu svg 同档），故 size 参数退役。
+  forward: () => FORWARD_ICON,
   export: (size = 18) => statusIcon('download', size),
   delete: (size = 18) => statusIcon('trash', size),
   more: (size = 18) => statusIcon('ellipsis', size),

@@ -1312,6 +1312,8 @@ export default {
   'recording.list.title': '录音',
   'recording.list.loading': '读取中…',
   'recording.list.loadFailed': '读不到录音列表（{code}）',
+  // #5766：列表/详情遇到后端已不存在的录音——就地移除后的中性提示（不红字报死）。
+  'recording.list.ghostRemoved': '这条录音已不存在，已从列表移除。',
   'recording.list.empty': '还没有录音：点「导入」放一段音频进来。',
   'recording.list.speakerCount': '{n} 个说话人',
   'recording.list.segmentCount': '{n} 段',

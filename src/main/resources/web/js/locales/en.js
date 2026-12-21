@@ -1342,6 +1342,8 @@ export default {
   'recording.list.title': 'Recordings',
   'recording.list.loading': 'Loading...',
   'recording.list.loadFailed': 'Cannot load recordings ({code})',
+  // #5766: soft (non-error) notice after an in-store ghost row is dropped.
+  'recording.list.ghostRemoved': 'This recording no longer exists and was removed from the list.',
   'recording.list.empty': 'No recordings yet - hit Import to add an audio file.',
   'recording.list.speakerCount': '{n} speakers',
   'recording.list.segmentCount': '{n} segments',

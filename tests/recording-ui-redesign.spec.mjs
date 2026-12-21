@@ -9,6 +9,11 @@ import { mkdirSync } from 'node:fs';
 import {
   loadPlaywright, launchBrowser, createSession, settle,
 } from '../scripts/lib/visual-harness.mjs';
+// #5766：统一转发图标单源（forwardIcon.js 零 import 叶子，node 可直引）——「多处是
+// 同一枚」的机械断言读 data-icon + path d 全等，不再依赖 lucide 几何比对
+//（#5454 后全站换曲线箭头，旧 lucide 比对已 stale：pristine 815d9cc17 即红）。
+import { FORWARD_ICON_PATH } from '../src/main/resources/web/js/forwardIcon.js';
+const FWD_PATH_JSON = JSON.stringify(FORWARD_ICON_PATH);
 
 const SHOT_DIR = process.env.RECORDING_UI_SHOTS || '';
 if (SHOT_DIR) mkdirSync(SHOT_DIR, { recursive: true });
@@ -193,6 +198,9 @@ async function mobilePass(browser, colorScheme, tag) {
       fab: rect(fab), fabHidden: !!fab?.hidden,
       dock: rect(dock),
       bodyPB: parseFloat(getComputedStyle(body).paddingBottom) || 0,
+      // #5766：滚域视口让位档 —— 页体盒子（margin 让位）止于 FAB 带上方。
+      bodyMB: parseFloat(getComputedStyle(body).marginBottom) || 0,
+      bodyBottom: Math.round(body.getBoundingClientRect().bottom * 100) / 100,
       padL: parseFloat(cs.paddingLeft), padR: parseFloat(cs.paddingRight),
       contentLeft: done2 ? Math.round(done2.querySelector('.rm-row-open').getBoundingClientRect().left) : null,
       done2H: done2 ? Math.round(done2.getBoundingClientRect().height * 100) / 100 : 0,
@@ -210,7 +218,12 @@ async function mobilePass(browser, colorScheme, tag) {
       && init.fab.x >= 16 && 390 - init.fab.right >= 16 && init.fab.h >= 36 && init.fabLabel.includes('开始录音'),
     JSON.stringify({ fab: init.fab, fabLabel: init.fabLabel }));
   ok(`mobile/${tag} FAB 与 dock 不相交且留缝 ≥8`, init.fab && init.dock && init.dock.y - init.fab.bottom >= 8, JSON.stringify({ fab: init.fab, dock: init.dock }));
-  ok(`mobile/${tag} 页体末端净空 ≥80（FAB 不压末行）`, init.bodyPB >= 80, String(init.bodyPB));
+  // #5766（作者令 2026-12-22「悬浮开始录音按钮压字，修掉重叠」）：旧「scroll-end 末端
+  // 垫底」只保证滚到底时末行完整，中途内容仍从浮钮下穿过（作者实拍）。改为**滚域视口
+  // 让位**：页体盒子（margin 让位 ≥80）直接止于 FAB 带上方——任何滚动位都不压字。
+  ok(`mobile/${tag} FAB 不压行：页体盒子止于 FAB 带上方（margin ≥80）`,
+    init.bodyMB >= 80 && init.fab && init.bodyBottom <= init.fab.y + 1,
+    JSON.stringify({ bodyMB: init.bodyMB, bodyBottom: init.bodyBottom, fabTop: init.fab && init.fab.y }));
   ok(`mobile/${tag} 无横向溢出`, init.overflowX <= 0 && init.pageOverflowX <= 1, JSON.stringify({ overflowX: init.overflowX, pageOverflowX: init.pageOverflowX }));
   ok(`mobile/${tag} 列表无内部术语`, !INTERNAL_TERMS_RE.test(init.text), (init.text.match(INTERNAL_TERMS_RE) || [''])[0]);
   assertContrast(await contrastOf(s.page, [
@@ -255,6 +268,14 @@ async function mobilePass(browser, colorScheme, tag) {
     && JSON.stringify(opened.btns.map((b) => b.text)) === JSON.stringify(['重命名', '交给智能体', '删除'])
     && opened.btns.every((b) => Math.abs(b.w - 84) <= 1)
     && /swipe-btn--danger/.test(opened.btns[2].cls), JSON.stringify(opened.btns));
+  // #5766：左滑转发钮 = 全站统一曲线箭头（RECORDING_ICON.forward → forwardIcon.js 单源，
+  // data-icon 机械断言，替代「各处手抄 path」的旧状态）。
+  const swipeFwd = await s.page.evaluate(`(() => {
+    const svg = document.querySelector('.rm-row[data-rm-row="rec-2"] [data-swipe-action="forward"] .swipe-btn-icon svg');
+    return !!svg && svg.getAttribute('data-icon') === 'forward-entry'
+      && (svg.querySelector('path')?.getAttribute('d') || '') === ${FWD_PATH_JSON};
+  })()`);
+  ok(`mobile/${tag} 左滑转发钮 = 统一曲线箭头（forward-entry 单源）`, swipeFwd);
   ok(`mobile/${tag} 左滑行高恒定（开前=${init.done2H} 开后=${opened.h}）`, Math.abs(opened.h - init.done2H) <= 1, JSON.stringify({ closed: init.done2H, open: opened.h }));
   ok(`mobile/${tag} 左滑内容单行省略不重排`, opened.titleWS === 'nowrap' && opened.titleOverflow === 'ellipsis' && opened.metaOverflow === 'ellipsis', JSON.stringify({ titleWS: opened.titleWS, titleOverflow: opened.titleOverflow, metaOverflow: opened.metaOverflow }));
   ok(`mobile/${tag} 左滑操作栏右缘 16px`, Math.abs(opened.actRight - 374) <= 1, String(opened.actRight));
@@ -396,6 +417,13 @@ async function mobilePass(browser, colorScheme, tag) {
   })();
   ok(`mobile/${tag} 长按菜单不压邻行/其他行`, overlapRows === 0, String(overlapRows));
   assertContrast(await contrastOf(s.page, ['.rm-inline-menu button', '.rm-inline-menu button.danger']), `mobile/${tag} 长按菜单`);
+  // #5766：长按菜单转发钮 = 统一曲线箭头（RECORDING_ICON.forward → forwardIcon.js 单源）。
+  const menuFwd = await s.page.evaluate(`(() => {
+    const svg = document.querySelector('.rm-inline-menu [data-rm-menu-act="forward"] svg');
+    return !!svg && svg.getAttribute('data-icon') === 'forward-entry'
+      && (svg.querySelector('path')?.getAttribute('d') || '') === ${FWD_PATH_JSON};
+  })()`);
+  ok(`mobile/${tag} 长按菜单转发钮 = 统一曲线箭头（forward-entry 单源）`, menuFwd);
   await shot(s.page, `08-longpress-menu-${tag}`);
 
   // 运行中行长按不出菜单
@@ -450,28 +478,27 @@ async function mobilePass(browser, colorScheme, tag) {
   });
   ok(`mobile/${tag} 取消直录后解锁且 FAB 恢复`, !afterLock.locked && !afterLock.fabHidden && !afterLock.bar, JSON.stringify(afterLock));
 
-  // ── 05 文稿页右下悬浮胶囊（搜索圆钮 + 主按钮「交给智能体」曲线箭头） ──
+  // ── 05 文稿页右下悬浮胶囊（搜索圆钮 + 主按钮 = 统一曲线箭头圆钮） ──
+  // #5766：probe 更新至 #5454 后现实（作者 2026-12-19 10:48 裁定②：圆钮仅图标、
+  // 文字只进 aria）——旧探针找 .rm-fab-primary-inline 文字钮 + lucide Forward 几何
+  // 比对，在 feat/base pristine（815d9cc17）即同 FAIL，属 stale 断言非回归。
   await s.page.locator('[data-rm-open="rec-8eff4aea"]').click();
   await settle(s.page, 700);
   const detail = await s.page.evaluate(`(() => {
     const rect = ${RECT_FN};
     const p = document.querySelector('.mobile-page[data-page="recording-detail"]');
     const grp = p?.querySelector('.stand-fab-group');
-    const prim = p?.querySelector('.rm-fab-primary-inline');
+    const prim = p?.querySelector('.rm-fab-primary');
     const svg = prim?.querySelector('svg');
-    let forwardOk = false;
-    if (svg && typeof lucide !== 'undefined' && lucide.icons && lucide.icons.Forward) {
-      const tmp = lucide.createElement([lucide.icons.Forward[0], {}, lucide.icons.Forward[2]]);
-      const ds = (n) => [...n.querySelectorAll('path,circle,line,polyline,polygon,rect')].map((x) => x.getAttribute('d') || x.getAttribute('points'));
-      forwardOk = JSON.stringify(ds(svg)) === JSON.stringify(ds(tmp));
-    }
+    const forwardOk = !!svg && svg.getAttribute('data-icon') === 'forward-entry'
+      && (svg.querySelector('path')?.getAttribute('d') || '') === ${FWD_PATH_JSON};
     return {
       live: !!p?.classList.contains('live'),
       grpCls: grp?.className || '',
       grp: rect(grp),
       search: rect(p?.querySelector('.rm-fabbar .stand-fab-pill-btn')),
       primary: rect(prim),
-      primaryLabel: (prim?.textContent || '').trim(),
+      primaryLabel: (prim?.getAttribute('aria-label') || '').trim(),
       forwardOk,
       padL: p ? parseFloat(getComputedStyle(p.querySelector('.rm-detail')).paddingLeft) : 0,
       inlineActions: p ? p.querySelectorAll('.rm-detail-actions, .recording-doc-actions').length : -1,
@@ -485,9 +512,9 @@ async function mobilePass(browser, colorScheme, tag) {
       && detail.primary && detail.primaryLabel === '交给智能体'
       && detail.grp.right <= detail.vw - 8 && detail.grp.bottom <= detail.vh - 8,
     JSON.stringify(detail));
-  ok(`mobile/${tag} 主按钮图标 = lucide 曲线转发箭头`, detail.forwardOk, JSON.stringify({ forwardOk: detail.forwardOk, primary: detail.primary }));
+  ok(`mobile/${tag} 主按钮图标 = 统一曲线转发箭头（forward-entry 单源）`, detail.forwardOk, JSON.stringify({ forwardOk: detail.forwardOk, primary: detail.primary }));
   ok(`mobile/${tag} 文稿页内距 16 且无内联动作行`, Math.abs(detail.padL - 16) <= 0.5 && detail.inlineActions === 0 && detail.chips === 2, JSON.stringify({ padL: detail.padL, inlineActions: detail.inlineActions, chips: detail.chips }));
-  assertContrast(await contrastOf(s.page, ['.rm-fab-primary-inline']), `mobile/${tag} 文稿悬浮主按钮`);
+  assertContrast(await contrastOf(s.page, ['.mobile-page[data-page="recording-detail"] .rm-fab-primary']), `mobile/${tag} 文稿悬浮主按钮`);
   await shot(s.page, `05-detail-${tag}`);
 
   // ── 06a 引擎底卡：点选即生效，只有取消无完成（动作区类名统一 .rm-sheet-actions） ──
@@ -616,6 +643,15 @@ async function desktopPass(browser, colorScheme, tag) {
       && ctx.items[3].danger && ctx.items.every((i) => !i.disabled),
     JSON.stringify(ctx));
   assertContrast(await contrastOf(s.page, ['.fm-context-menu button']), `desktop/${tag} 右键菜单`);
+  // #5766：右键菜单转发项 = 统一曲线箭头（rowMenuItems iconSvg: FORWARD_ICON，iconSvg 槽优先）。
+  const ctxFwd = await s.page.evaluate(`(() => {
+    const btns = [...document.querySelectorAll('.fm-context-menu button')];
+    const b = btns.find((x) => (x.textContent || '').trim() === '交给智能体');
+    const svg = b?.querySelector('svg');
+    return !!svg && svg.getAttribute('data-icon') === 'forward-entry'
+      && (svg.querySelector('path')?.getAttribute('d') || '') === ${FWD_PATH_JSON};
+  })()`);
+  ok(`desktop/${tag} 右键菜单转发项 = 统一曲线箭头（forward-entry 单源）`, ctxFwd);
   await shot(s.page, `11-desktop-context-menu-${tag}`);
 
   // 重命名居中玻璃卡
@@ -660,6 +696,8 @@ async function desktopPass(browser, colorScheme, tag) {
         h: Math.round(b.getBoundingClientRect().height),
         labelDisplay: getComputedStyle(b.querySelector('.swipe-btn-label')).display,
         svg: !!b.querySelector('.swipe-btn-icon svg'),
+        // #5766：转发钮 = 统一曲线箭头（forward-entry 单源）。
+        fwdEntry: (b.querySelector('.swipe-btn-icon svg')?.getAttribute('data-icon') || '') === 'forward-entry',
       })),
     };
   })()`);
@@ -667,6 +705,7 @@ async function desktopPass(browser, colorScheme, tag) {
     swipe.open && swipe.btns.length === 3
       && JSON.stringify(swipe.btns.map((b) => b.key)) === JSON.stringify(['more', 'forward', 'delete'])
       && swipe.btns.every((b) => Math.abs(b.w - 36) <= 1 && b.labelDisplay === 'none' && b.svg)
+      && swipe.btns.find((b) => b.key === 'forward')?.fwdEntry === true
       && swipe.row && swipe.actRight !== null && Math.abs(swipe.actRight - swipe.row.right) <= 1,
     JSON.stringify(swipe));
   await shot(s.page, `11c-desktop-swipe-${tag}`);
@@ -706,12 +745,10 @@ async function desktopPass(browser, colorScheme, tag) {
     const rect = ${RECT_FN};
     const fab = document.querySelector('.recording-doc-fab');
     const svg = fab?.querySelector('svg');
-    let forwardOk = false;
-    if (svg && typeof lucide !== 'undefined' && lucide.icons && lucide.icons.Forward) {
-      const tmp = lucide.createElement([lucide.icons.Forward[0], {}, lucide.icons.Forward[2]]);
-      const ds = (n) => [...n.querySelectorAll('path,circle,line,polyline,polygon,rect')].map((x) => x.getAttribute('d') || x.getAttribute('points'));
-      forwardOk = JSON.stringify(ds(svg)) === JSON.stringify(ds(tmp));
-    }
+    // #5766：图标判定改 forwardIcon.js 单源（lucide Forward 几何比对在 #5454 后 stale，
+    // pristine feat/base 即红；现在读 data-icon + path d 全等）。
+    const forwardOk = !!svg && svg.getAttribute('data-icon') === 'forward-entry'
+      && (svg.querySelector('path')?.getAttribute('d') || '') === ${FWD_PATH_JSON};
     return {
       hasDoc: !!document.querySelector('.recording-doc'),
       fab: fab ? { cls: fab.className, label: fab.getAttribute('aria-label') || '', text: (fab.textContent || '').trim(), rect: rect(fab), forwardOk } : null,
@@ -735,6 +772,48 @@ async function desktopPass(browser, colorScheme, tag) {
   await s.close();
 }
 
+// #5766：幽灵行优雅降级——列表里点开一条后端已 404（RECORDING_NOT_FOUND）的录音
+// ⇒ 行就地移除 + 中性提示（非 rm-note--err 红字），详情不红字报死。单独 session
+//（多一行会破既有 pass 的行数/行序断言），只走 light 一轮。
+async function ghostPass(browser) {
+  const GHOST = { ...DONE1, id: 'rec-ghost', title: '幽灵行 · 他机已删除', createdAtMs: NOW - 240_000 };
+  const GHOST_API = {
+    ...API,
+    '/api/recordings': { body: { ok: true, recordings: [RUNNING, DONE1, DONE2, GHOST] } },
+    '/api/recordings/rec-ghost': { status: 404, body: { ok: false, code: 'RECORDING_NOT_FOUND', error: 'unknown recording rec-ghost' } },
+  };
+  const s = await createSession(browser, { width: 390, height: 844, isMobile: true, hasTouch: true, colorScheme: 'light', apiStubs: GHOST_API });
+  await s.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
+  await settle(s.page, 700);
+  await s.page.locator('#mobile-dock .dock-key[data-dock="workbench"]').click();
+  await settle(s.page, 400);
+  await s.page.locator('.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="recordings"]').click();
+  await settle(s.page, 800);
+  const before = await s.page.evaluate(() => [...document.querySelectorAll('.rm-row')].map((r) => r.getAttribute('data-rm-row')));
+  ok(`ghost 列表含幽灵行（4 行）`, JSON.stringify(before) === JSON.stringify(['rec-running', 'rec-8eff4aea', 'rec-2', 'rec-ghost']), JSON.stringify(before));
+  await s.page.locator('[data-rm-open="rec-ghost"]').click();
+  await settle(s.page, 900);
+  const after = await s.page.evaluate(() => {
+    const rows = [...document.querySelectorAll('.rm-row')].map((r) => r.getAttribute('data-rm-row'));
+    const note = document.querySelector('.mobile-page[data-page="recordings"] .rm-note');
+    const detailPage = document.querySelector('.mobile-page[data-page="recording-detail"]');
+    return {
+      rows,
+      noteText: note?.textContent?.trim() || '',
+      noteErr: !!note?.classList.contains('rm-note--err'),
+      backOnList: !detailPage?.classList.contains('live'),
+    };
+  });
+  ok(`ghost 点开后行就地移除（回到 3 行）`,
+    JSON.stringify(after.rows) === JSON.stringify(['rec-running', 'rec-8eff4aea', 'rec-2']), JSON.stringify(after.rows));
+  ok(`ghost 提示为中性说明（非红字报死）`,
+    after.noteText.includes('已不存在') && !after.noteErr, JSON.stringify({ noteText: after.noteText, noteErr: after.noteErr }));
+  ok(`ghost 点开不停留详情页`, after.backOnList);
+  ok(`ghost 零页面异常`, s.errors.length === 0, JSON.stringify(s.errors));
+  await shot(s.page, 'ghost-after-light');
+  await s.close();
+}
+
 const pw = loadPlaywright();
 const { browser } = await launchBrowser(pw.mod);
 try {
@@ -742,6 +821,7 @@ try {
   await mobilePass(browser, 'dark', 'dark');
   await desktopPass(browser, 'light', 'light');
   await desktopPass(browser, 'dark', 'dark');
+  await ghostPass(browser);
   console.log(`\nrecording-ui-redesign: ${checks} PASS`);
 } finally {
   await browser.close();
