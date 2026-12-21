@@ -1503,7 +1503,13 @@ body.mobile-layer .rm-lock-note svg { flex: none; width: 14px; height: 14px; dis
    滚动中途内容仍从浮钮下穿过（作者实拍 2026-12-22 02:20：FAB 盖住行元信息）。
    现在 FAB 可见时页体盒子直接止于 FAB 带上方（dock 净空 + 钮带档 --mpage-fab-clearance），
    内容任何滚动位都到不了浮钮底下；旧 ::after 渐隐遮罩与页级 --mobile-fab-layer
-   改写（mobileLayer.css 同名 :has 泛则已覆盖 .stand-fab--bc）随之退役。 */
+   改写（mobileLayer.css 同名 :has 泛则已覆盖 .stand-fab--bc）随之退役。
+   台账 5777（作者 2026-12-22 07:41「录音面板下面那个开始录音的按钮 也要优化」）：
+   旧档只挂落位类、零材质零几何单源（UA 默认钮壳 + svg display:block 竖叠出
+   「图标上/文字下」散钮）；几何/材质/主色/六态收编共享 .g2-fab.ui-fab-primary
+   单源（glass.css + ui-kit.css：--band-d 48 高 pill、sapphire 实底白字、
+   --btn-shadow、hover/按压弹簧/禁用/焦点环），本文件只留 --bc 落位与文本
+   胶囊差档（横内距 + 图标文字缝 + 字档）。 */
 body.mobile-layer .rm-fab-primary svg { display: block; }
 body.mobile-layer .rm-fab-primary.stand-fab--bc {
   position: absolute;
@@ -1514,9 +1520,16 @@ body.mobile-layer .rm-fab-primary.stand-fab--bc {
   transform: translateX(-50%);
   width: max-content;
   max-width: calc(100% - var(--ds-space-4, 16px) * 2);
+  gap: var(--ds-space-2);
+  padding: 0 var(--ds-space-4);
   z-index: 20;
 }
 body.mobile-layer .rm-fab-primary.stand-fab--bc[hidden] { display: none; }
+body.mobile-layer .rm-fab-primary .rm-fab-primary-label {
+  font-size: var(--mfs-sub, 15px);
+  font-weight: var(--ds-fw-title);
+  white-space: nowrap;
+}
 body.mobile-layer .rm-fabbar .stand-fab-pill-btn[hidden],
 body.mobile-layer .rm-fab-primary-inline[hidden] { display: none; }
 body.mobile-layer .mobile-page:has(.rm-fab-primary.stand-fab--bc:not([hidden])) .mobile-page-body {
