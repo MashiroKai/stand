@@ -189,8 +189,11 @@ object BotPetConfig:
   /** `GET /api/bots/<id>/pet/<file>` 的**唯一**白名单（路由与存储共用一份）。 */
   val ServedFiles: List[String] = List("sheet.png", "static.png", "frames.json", "actions.json")
   val SheetFile = "sheet.png"
-  /** 静态形象（2026-12-19 动态头像统一）：转发 / footer / 通知 / 导出等静态场景用，
-   *  与 `sheet.png` 同一份 `updatedAt` 版本键（`?v=<updatedAt>`）。 */
+
+  /**
+   * 静态形象（2026-12-19 动态头像统一）：转发 / footer / 通知 / 导出等静态场景用，
+   *  与 `sheet.png` 同一份 `updatedAt` 版本键（`?v=<updatedAt>`）。
+   */
   val StaticFile = "static.png"
 
   /** 九态键（逐字，顺序即渲染批的默认优先级）。 */

@@ -94,7 +94,7 @@ class SubAgentTaskStorePartialSpec extends FunSuite:
       .acknowledgeNotification(parent, taskId, "run-pc-1", first.notificationId.getOrElse(""))
       .flatMap {
         case Left(err) => IO.raiseError(new IllegalStateException(err))
-        case Right(_)  => IO.unit
+        case Right(_) => IO.unit
       }
       .unsafeRunSync()
     val second: Either[String, SubAgentTask] =

@@ -111,7 +111,10 @@ class KillGateR4Spec extends FunSuite:
       "act without usable action = unusable reply"
     )
     assert(KillGateJudge.parseVerdict("""{"decision":"weird"}""", ladder).modelFailure, "unknown decision")
-    assert(!KillGateJudge.parseVerdict("""{"decision":"undecided"}""", ladder).modelFailure, "undecided is a judge verdict")
+    assert(
+      !KillGateJudge.parseVerdict("""{"decision":"undecided"}""", ladder).modelFailure,
+      "undecided is a judge verdict"
+    )
     assert(
       !KillGateJudge.parseVerdict("""{"decision":"escalate_human","reason":"unsure"}""", ladder).modelFailure,
       "escalate_human is a judge verdict"
@@ -147,7 +150,9 @@ class KillGateR4Spec extends FunSuite:
     assert(hc.downField("elapsedMs").as[Long].toOption.exists(_ >= 0L))
   }
 
-  test("R4 + F: judge escalate_human with a card face that returns empty logs missing-card cause=judge_escalation and no failure card") {
+  test(
+    "R4 + F: judge escalate_human with a card face that returns empty logs missing-card cause=judge_escalation and no failure card"
+  ) {
     KillGate.setDecisionLegFailureSink(Some(j => IO(detailSink.updateAndGet(_ :+ j))))
     KillGate.setJudge(
       new KillGateJudge.Face:
@@ -177,7 +182,9 @@ class KillGateR4Spec extends FunSuite:
     assertEquals(detailSink.get(), Nil, "judge_escalation is not a model failure — no llmFailure card")
   }
 
-  test("R4 + F: empty judge reply (unusable verdict) escalates with model_failure card and raised log when the card face works") {
+  test(
+    "R4 + F: empty judge reply (unusable verdict) escalates with model_failure card and raised log when the card face works"
+  ) {
     KillGate.setDecisionLegFailureSink(Some(j => IO(detailSink.updateAndGet(_ :+ j))))
     KillGate.setJudge(
       new KillGateJudge.Face:
@@ -198,7 +205,9 @@ class KillGateR4Spec extends FunSuite:
     }
     assertEquals(out, KillGate.Outcome.Escalated("card-77"))
     assert(
-      logs.exists(l => l.contains("kill-gate-card-raised") && l.contains("cardId=card-77") && l.contains("cause=model_failure")),
+      logs.exists(l =>
+        l.contains("kill-gate-card-raised") && l.contains("cardId=card-77") && l.contains("cause=model_failure")
+      ),
       s"expected raised-card INFO line, got:\n${logs.mkString("\n")}"
     )
     val frames = detailSink.get()
@@ -227,7 +236,9 @@ class KillGateR4Spec extends FunSuite:
     )
   }
 
-  test("R4: KillGateCardFace with a hub that cannot render the card (no reachable root) returns \"\" and logs missing-card") {
+  test(
+    "R4: KillGateCardFace with a hub that cannot render the card (no reachable root) returns \"\" and logs missing-card"
+  ) {
     val system = ActorSystem("killgate-r4-nohub-root")
     (for
       hub <- system.spawn(InteractionHub(), "hub-r4-nohub")
@@ -273,7 +284,9 @@ class KillGateR4Spec extends FunSuite:
           .start
           .flatTap(_ =>
             // 帧先于 ack 完成回调送达；等 accepted=true 后卡面才写 raised 日志 → 给一点余量
-            awaitTrue()(IO(frames.get().exists(_.hcursor.downField("type").as[String].toOption.contains("askPermission")))) *>
+            awaitTrue()(
+              IO(frames.get().exists(_.hcursor.downField("type").as[String].toOption.contains("askPermission")))
+            ) *>
               IO.sleep(300.millis)
           )
       }

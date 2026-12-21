@@ -355,8 +355,7 @@ final class ShellSession private (
     for
       _ <- activeProcesses.update(_ + proc)
       _ <- activeTrackers.update(_ + (proc.pid() -> tracker))
-    yield
-      activeProcesses.update(_ - proc) *> activeTrackers.update(_ - proc.pid())
+    yield activeProcesses.update(_ - proc) *> activeTrackers.update(_ - proc.pid())
 
   /** 测试观测面：当前登记在本会话活动表里的进程 pid（等辅助进程登记落定用；生产无调用方）。 */
   private[tools] def activeProcessIds: IO[Set[Long]] =
@@ -1162,7 +1161,10 @@ final class ShellSession private (
         (treeFile, proc, tracker)
       catch
         case e: java.io.IOException =>
-          treeFile.foreach(p => try java.nio.file.Files.deleteIfExists(p) catch case _: Exception => ())
+          treeFile.foreach(p =>
+            try java.nio.file.Files.deleteIfExists(p)
+            catch case _: Exception => ()
+          )
           throw new java.io.IOException(
             if isWindows then
               "bash.exe not found. The Bash tool requires Git for Windows.\n" +
@@ -1172,7 +1174,10 @@ final class ShellSession private (
             e
           )
         case e: Throwable =>
-          treeFile.foreach(p => try java.nio.file.Files.deleteIfExists(p) catch case _: Exception => ())
+          treeFile.foreach(p =>
+            try java.nio.file.Files.deleteIfExists(p)
+            catch case _: Exception => ()
+          )
           throw e
     }.bracket { case (treeFile, proc, tracker) =>
       val h = health.getOrElse(new JobHealth())
@@ -1378,7 +1383,12 @@ final class ShellSession private (
         activeTrackers.update(_ - proc.pid()) *>
         execKey.fold(IO.unit)(RemoteExecCancelRegistry.unregister(_)) *>
         ProcessTree.killProcessTree(proc, tracker) *>
-        IO.blocking(treeFile.foreach(p => try java.nio.file.Files.deleteIfExists(p) catch case _: Exception => ())).void
+        IO.blocking(
+          treeFile.foreach(p =>
+            try java.nio.file.Files.deleteIfExists(p)
+            catch case _: Exception => ()
+          )
+        ).void
     }
 
   private def backgroundExecute(
@@ -2233,7 +2243,19 @@ object ShellSession:
       accessRef <- Clock[IO].realTime.map(_.toMillis).flatMap(Ref.of[IO, Long])
       aliveRef <- Ref.of[IO, Boolean](true)
       mutex <- Mutex[IO]
-    yield new ShellSession(sessionId, dirRef, jobsRef, procsRef, trackersRef, fiber, accessRef, aliveRef, mutex, sandbox, secretEnv)
+    yield new ShellSession(
+      sessionId,
+      dirRef,
+      jobsRef,
+      procsRef,
+      trackersRef,
+      fiber,
+      accessRef,
+      aliveRef,
+      mutex,
+      sandbox,
+      secretEnv
+    )
 
   private def startCleanupFiber(jobsRef: Ref[IO, Map[String, BackgroundJob]]): IO[Fiber[IO, Throwable, Unit]] =
     def loop: IO[Unit] =

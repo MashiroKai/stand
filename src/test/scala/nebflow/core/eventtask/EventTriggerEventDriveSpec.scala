@@ -16,9 +16,10 @@ import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import scala.collection.mutable.ListBuffer
 
-/** Event-driven trigger upgrades (ledger #5527): built-in event sources, probe templates,
-  * edge-trigger, evidence snapshot, audit JSONL, boot reconciliation and TTL rules.
-  */
+/**
+ * Event-driven trigger upgrades (ledger #5527): built-in event sources, probe templates,
+ * edge-trigger, evidence snapshot, audit JSONL, boot reconciliation and TTL rules.
+ */
 class EventTriggerEventDriveSpec extends CatsEffectSuite:
 
   private val originalRoot: os.Path = PathUtil.dataRoot
@@ -442,8 +443,7 @@ class EventTriggerEventDriveSpec extends CatsEffectSuite:
       _ = assert(ProbeTemplates.parseRunArgs(List("--timeout", "0")).isLeft)
       _ = assertEquals(ProbeTemplates.catalog.size, 8)
       _ <- cleanupDir(dir)
-    yield
-      server.stop(0)
+    yield server.stop(0)
 
   test("E device presence event source: baseline → online push fires with old→new; no repeat while online"):
     var nowMs = 1_765_500_000_000L
@@ -621,7 +621,9 @@ class EventTriggerEventDriveSpec extends CatsEffectSuite:
       _ <- cleanupDir(dir)
     yield ()
 
-  test("H EventTaskTool: new condition prefixes detected, edge=true, interval clamp min 60s; Schedule description current"):
+  test(
+    "H EventTaskTool: new condition prefixes detected, edge=true, interval clamp min 60s; Schedule description current"
+  ):
     var nowMs = System.currentTimeMillis()
     val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
     for

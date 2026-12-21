@@ -344,16 +344,18 @@ final class DropboxService private (
         senderBotId = senderBot.map(_.id).getOrElse(""),
         senderBotName = senderBot.flatMap(_.name).getOrElse("")
       )
-      val payload = Json.obj(
-        "kind" -> "text".asJson,
-        "senderId" -> id.deviceId.asJson,
-        "senderName" -> id.deviceName.asJson,
-        "msgId" -> msg.msgId.asJson,
-        "text" -> text.asJson,
-        "ts" -> msg.ts.asJson,
-        // 设备会话统一批 MVP-1：来源标记上 wire（收端只作提示级渲染，见 DropboxMessage.origin）。
-        "origin" -> origin.asJson
-      ).deepMerge(senderBotJson(msg))
+      val payload = Json
+        .obj(
+          "kind" -> "text".asJson,
+          "senderId" -> id.deviceId.asJson,
+          "senderName" -> id.deviceName.asJson,
+          "msgId" -> msg.msgId.asJson,
+          "text" -> text.asJson,
+          "ts" -> msg.ts.asJson,
+          // 设备会话统一批 MVP-1：来源标记上 wire（收端只作提示级渲染，见 DropboxMessage.origin）。
+          "origin" -> origin.asJson
+        )
+        .deepMerge(senderBotJson(msg))
       for
         _ <- addMessage(deviceId, msg)
         delivered <- sendDataOrRelay(deviceId, "dropbox", payload)
@@ -369,8 +371,10 @@ final class DropboxService private (
       yield delivered
     }
 
-  /** 代发 Bot 身份的 wire 片段（`{id, name?}`，与好友/群 `senderBot` 同形）；
-   *  无记录 ⇒ 空对象（不落键 —— additive 纪律，旧对端忽略未知键）。 */
+  /**
+   * 代发 Bot 身份的 wire 片段（`{id, name?}`，与好友/群 `senderBot` 同形）；
+   *  无记录 ⇒ 空对象（不落键 —— additive 纪律，旧对端忽略未知键）。
+   */
   private def senderBotJson(msg: DropboxMessage): Json =
     if msg.senderBotId.isEmpty then Json.obj()
     else
@@ -903,24 +907,26 @@ final class DropboxService private (
       senderBotId = senderBot.map(_.id).getOrElse(""),
       senderBotName = senderBot.flatMap(_.name).getOrElse("")
     )
-    val payloadBase = Json.obj(
-      "kind" -> "file-offer".asJson,
-      "senderId" -> id.deviceId.asJson,
-      "senderName" -> id.deviceName.asJson,
-      "transferId" -> transferId.asJson,
-      "msgId" -> msgId.asJson,
-      "fileName" -> spec.fileName.asJson,
-      "fileSize" -> spec.fileSize.asJson,
-      "mimeType" -> spec.mimeType.asJson,
-      // 协议协商：缺失 = 0 = 整件 legacy。双方取 min。本键 = **JSON 面**的等级自报，
-      // 与 P2P 头 `X-Dropbox-Proto`（**恒 1**，见 AttachContract.ProtoAssignDir 文档）**不同轴**。
-      "proto" -> AttachContract.ProtoRelayTemp.asJson,
-      "batchId" -> batchId.asJson,
-      "attachmentIndex" -> index.asJson,
-      "attachmentCount" -> count.asJson,
-      // 设备会话统一批 MVP-1：来源标记上 wire（与 sendText 同轴；收端只作提示级渲染）。
-      "origin" -> origin.asJson
-    ).deepMerge(senderBotJson(msg))
+    val payloadBase = Json
+      .obj(
+        "kind" -> "file-offer".asJson,
+        "senderId" -> id.deviceId.asJson,
+        "senderName" -> id.deviceName.asJson,
+        "transferId" -> transferId.asJson,
+        "msgId" -> msgId.asJson,
+        "fileName" -> spec.fileName.asJson,
+        "fileSize" -> spec.fileSize.asJson,
+        "mimeType" -> spec.mimeType.asJson,
+        // 协议协商：缺失 = 0 = 整件 legacy。双方取 min。本键 = **JSON 面**的等级自报，
+        // 与 P2P 头 `X-Dropbox-Proto`（**恒 1**，见 AttachContract.ProtoAssignDir 文档）**不同轴**。
+        "proto" -> AttachContract.ProtoRelayTemp.asJson,
+        "batchId" -> batchId.asJson,
+        "attachmentIndex" -> index.asJson,
+        "attachmentCount" -> count.asJson,
+        // 设备会话统一批 MVP-1：来源标记上 wire（与 sendText 同轴；收端只作提示级渲染）。
+        "origin" -> origin.asJson
+      )
+      .deepMerge(senderBotJson(msg))
     // targetDir 只在**对端等级已确认（proto >= 2）**时才上 wire（spec §4.2 候选 1）；
     // 缺省 = 现状（键不出现 ⇒ 旧接收端天然忽略）。
     val payload = targetDir match

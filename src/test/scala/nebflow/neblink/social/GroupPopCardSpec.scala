@@ -5,7 +5,14 @@ import cats.effect.{IO, Ref}
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.{BotGroupInfo, BotStore}
-import nebflow.neblink.core.{AgentMessagingConfig, NeblinkClient, NeblinkEndpoint, NeblinkServerConfig, SenderBotIdentity, TransportReply}
+import nebflow.neblink.core.{
+  AgentMessagingConfig,
+  NeblinkClient,
+  NeblinkEndpoint,
+  NeblinkServerConfig,
+  SenderBotIdentity,
+  TransportReply
+}
 import nebflow.shared.PathUtil
 import nebflow.social.GroupBotReplyBridge
 
@@ -70,20 +77,25 @@ class GroupPopCardSpec extends munit.FunSuite:
   private class Legs:
     val seq: Ref[IO, Int] = Ref.unsafe[IO, Int](0)
     val calls: Ref[IO, List[String]] = Ref.unsafe[IO, List[String]](Nil)
+
     val richGroups: Ref[IO, List[(String, List[os.Path], Option[SenderBotIdentity])]] =
       Ref.unsafe[IO, List[(String, List[os.Path], Option[SenderBotIdentity])]](Nil)
+
     def logRich(conv: String, files: List[os.Path], sb: Option[SenderBotIdentity]): IO[Unit] =
       seq.updateAndGet(_ + 1).flatMap { n =>
         calls.update(_ :+ s"$n:rich:${files.map(_.toString).mkString("|")}") *>
           richGroups.update(_ :+ ((conv, files, sb)))
       }
+
     def logText(conv: String, body: String): IO[Unit] =
       seq.updateAndGet(_ + 1).flatMap(n => calls.update(_ :+ s"$n:text:$conv:$body"))
     def read: IO[List[String]] = calls.get
     def textCount: IO[Int] = calls.get.map(_.count(_.contains(":text:")))
     def richLog: IO[List[(String, List[os.Path], Option[SenderBotIdentity])]] = richGroups.get
 
-  private def newBridge(root: os.Path, legs: Legs)(rich: (String, List[os.Path], Option[SenderBotIdentity]) => IO[Either[String, Unit]]): (GroupBotReplyBridge, String) =
+  private def newBridge(root: os.Path, legs: Legs)(
+    rich: (String, List[os.Path], Option[SenderBotIdentity]) => IO[Either[String, Unit]]
+  ): (GroupBotReplyBridge, String) =
     val bots = new BotStore(root / "bots" / "bots.json")
     val created = bots.create("群Bot", sessionId = Some("sid-1")).unsafeRunSync().getOrElse(fail("create failed"))
     bots
@@ -197,7 +209,8 @@ class GroupPopCardSpec extends munit.FunSuite:
   test("富腿失败 ⇒ 显式失败但绝不抑制文本回复（飞书桥同律）") {
     withTempRoot { root =>
       val legs = Legs()
-      val (bridge, _) = newBridge(root, legs)((c, f, s) => legs.logRich(c, f, s) *> IO.pure(Left("rate limited: bucket")))
+      val (bridge, _) =
+        newBridge(root, legs)((c, f, s) => legs.logRich(c, f, s) *> IO.pure(Left("rate limited: bucket")))
       bridge.onAgentEvent("sid-1", toolEndEvent(popPayload(popItem("image", "a.png", "/x/a.png")))).unsafeRunSync()
       bridge.onAgentEvent("sid-1", textDeltaEvent("正文")).unsafeRunSync()
       bridge.onAgentEvent("sid-1", doneEvent).unsafeRunSync()

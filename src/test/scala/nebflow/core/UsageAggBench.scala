@@ -154,7 +154,17 @@ object UsageAggBench:
 
       // ── delta: append new rows, then one request must cost only the delta ──
       val extra = (1 to appendRows).toList.map { i =>
-        LlmUsageRecord(maxTs + i * 1000L, "deepseek", "deepseek-v4-flash", "Backend", Some("bench"), 1000, 100, 900, None)
+        LlmUsageRecord(
+          maxTs + i * 1000L,
+          "deepseek",
+          "deepseek-v4-flash",
+          "Backend",
+          Some("bench"),
+          1000,
+          100,
+          900,
+          None
+        )
       }
       val extraText = extra.map(_.asJson.noSpaces).mkString("", "\n", "\n")
       os.write.append(dir / "usage-records.jsonl", extraText)

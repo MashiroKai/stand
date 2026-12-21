@@ -251,7 +251,11 @@ class SenderOutPathLedgerSpec extends CatsEffectSuite:
         // （本批实测读数 `[READING SELFATTACH-B2] … keys=18`）。「新键在编码面必
         // 在场」意图不变，计数钉随行键面演化更 18。主断言（B′ 恒空串）不受影响
         // （本批合跑读数 `browserLegDeviceOutPath=''` ✓）。
-        assertEquals(row.productElementNames.size, 21, "ledger includes the durable image path field (+senderBot fields)")
+        assertEquals(
+          row.productElementNames.size,
+          21,
+          "ledger includes the durable image path field (+senderBot fields)"
+        )
     }
 
   test("image storage warning threshold includes the boundary"):

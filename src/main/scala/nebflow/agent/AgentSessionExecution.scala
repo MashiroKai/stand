@@ -1260,10 +1260,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               else
                 val prevMode = stateForLlm.stableSnapshot.flatMap(_.safetyMode).orElse(currentSnapshot.safetyMode)
                 if prevMode == currentSnapshot.safetyMode then ""
-                else SystemReminders.renderSafetyModeChange(
-                  stateForLlm.stableSnapshot.flatMap(_.safetyMode),
-                  currentSnapshot.safetyMode
-                )
+                else
+                  SystemReminders.renderSafetyModeChange(
+                    stateForLlm.stableSnapshot.flatMap(_.safetyMode),
+                    currentSnapshot.safetyMode
+                  )
             (systemStable, changeDevices, changeLanguage, changeProjects) =
               if isLifecycleRebuild then (buildSystemPrompt(freshDef, promptCtx), "", Option.empty[String], "")
               else
@@ -2649,7 +2650,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 loopCfg.judgeTimeoutMs
               )
             )
-      loopJudgeFailureInfoHolder = new java.util.concurrent.atomic.AtomicReference[Option[nebflow.llm.decision.LegFailureInfo]](None)
+      loopJudgeFailureInfoHolder = new java.util.concurrent.atomic.AtomicReference[Option[
+        nebflow.llm.decision.LegFailureInfo
+      ]](None)
       loopJudgeOutcome: Option[nebflow.llm.decision.LoopVerdict] <-
         loopVerdictRaw match
           case f: nebflow.core.processor.LoopGuard.Verdict.Freeze if judgeEnabled =>
@@ -3365,7 +3368,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       }
                   case (Some(face), _, true) =>
                     val mode = nebflow.core.tools.RuleGuardJudge.writeGateMode
-                    if mode == nebflow.core.tools.RuleGuardJudge.WriteGateJudgeMode.Off then IO.pure(PermissionDecision.Ask)
+                    if mode == nebflow.core.tools.RuleGuardJudge.WriteGateJudgeMode.Off then
+                      IO.pure(PermissionDecision.Ask)
                     else
                       val userIntent = toolContext.messages
                         .filter(m => m.role == MessageRole.User)
@@ -3414,7 +3418,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                                   roundKeyOf(toolContext),
                                   infoOpt
                                 )
-                                .as(PermissionDecision.Ask)
+                                  .as(PermissionDecision.Ask)
                             case nebflow.core.tools.RuleGuardJudge.WriteGateJudgeMode.Enforce =>
                               verdict match
                                 case nebflow.llm.decision.RuleJudgeLeg.Allow(_) =>
@@ -3792,8 +3796,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               val askReason = gateDecision match
                 case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.RequireCard(matched) =>
                   val scopeNote =
-                    if mergeKeyOpt.isDefined then
-                      s"将修改 ${matched.label}（批准后本任务内对该文件的后续写入自动放行，合并为一张卡）"
+                    if mergeKeyOpt.isDefined then s"将修改 ${matched.label}（批准后本任务内对该文件的后续写入自动放行，合并为一张卡）"
                     else s"将修改 ${matched.label}"
                   Some(
                     nebflow.core.ToolReversibility.AskReason(

@@ -1053,7 +1053,11 @@ object LlmInterface extends LlmRuntime:
                     case None =>
                       (
                         nebflow.core.UsageEstimator.estimateInputTokens(usedProvider, req.messages),
-                        nebflow.core.UsageEstimator.estimateOutputTokens(usedProvider, result.data.reply, toolCalls = result.data.toolCalls),
+                        nebflow.core.UsageEstimator.estimateOutputTokens(
+                          usedProvider,
+                          result.data.reply,
+                          toolCalls = result.data.toolCalls
+                        ),
                         0,
                         None,
                         None,
@@ -1456,9 +1460,8 @@ object LlmInterface extends LlmRuntime:
                                         // 连不上上游的（NetworkUnreachable / RateLimit / Format /
                                         // Auth 等）不记。output 按已收到的 delta 字符估算（无 delta=0）。
                                         def emitFailedAttempt(reasonOpt: Option[FailoverReason]): IO[Unit] =
-                                          val counts = reasonOpt.exists(r =>
-                                            r == FailoverReason.EmptyStream || r == FailoverReason.Timeout
-                                          )
+                                          val counts = reasonOpt
+                                            .exists(r => r == FailoverReason.EmptyStream || r == FailoverReason.Timeout)
                                           if !counts then IO.unit
                                           else
                                             val p = candidate.providerId
@@ -1931,7 +1934,9 @@ object LlmInterface extends LlmRuntime:
                                                           jitter
                                                         )
                                                         fs2.Stream.eval(
-                                                          emitFailedAttempt(Some(classification.reason)) *> notify *> logger.warn(
+                                                          emitFailedAttempt(
+                                                            Some(classification.reason)
+                                                          ) *> notify *> logger.warn(
                                                             // irical-stability 批（2026-12-01）：补 sessionId / 本次
                                                             // attempt 耗时 / 请求体近似字节数——现场判定
                                                             // 「重试烧在哪一档」需要这三面，旧日志只有 reason+delay。

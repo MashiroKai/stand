@@ -70,8 +70,10 @@ object OrphanProcessReaper:
   /** Search-only allowlist (basename, lowercase, `.exe` stripped). */
   private val SearchExecutables: Set[String] = Set("grep", "egrep", "fgrep", "rg", "findstr")
 
-  /** Engine-brand path segment; `.stand` is the workspace/state dir, `stand-data` /
-    * `stand-tmp` are the data/temp roots used by engine-side worktrees. */
+  /**
+   * Engine-brand path segment; `.stand` is the workspace/state dir, `stand-data` /
+   * `stand-tmp` are the data/temp roots used by engine-side worktrees.
+   */
   private val BrandPathSegmentRe =
     """(?i)(?:^|[/\s"'=])(?:\.stand|stand-data|stand-tmp)(?=$|[/\s"'])""".r
 
@@ -204,17 +206,14 @@ object OrphanProcessReaper:
     val trusted = s"$root\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
     val exe =
       if new java.io.File(trusted).isFile then trusted
-      else {
+      else
         val system32 = s"$root\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
         if new java.io.File(system32).isFile then system32 else "powershell"
-      }
-    runCapture(Seq(exe, "-NoProfile", "-NonInteractive", "-Command", WinSnapshotScript), 20000L)
-      .toList
+    runCapture(Seq(exe, "-NoProfile", "-NonInteractive", "-Command", WinSnapshotScript), 20000L).toList
       .flatMap(parseSnapshotJson)
 
   private def snapshotPosix(nowMs: Long): List[RawProcess] =
-    runCapture(Seq("ps", "-A", "-o", "pid=,ppid=,etimes=,comm=,args="), 5000L)
-      .toList
+    runCapture(Seq("ps", "-A", "-o", "pid=,ppid=,etimes=,comm=,args="), 5000L).toList
       .flatMap(_.linesIterator)
       .flatMap { line =>
         val parts = line.trim.split("\\s+", 5)

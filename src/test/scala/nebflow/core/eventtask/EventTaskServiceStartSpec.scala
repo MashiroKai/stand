@@ -79,10 +79,12 @@ class EventTaskServiceStartSpec extends CatsEffectSuite:
           case Left(_: java.util.concurrent.TimeoutException) =>
             for
               _ <- IO(assert(ticks.get >= 5, s"main poll loop must tick while alive; ticked=${ticks.get}"))
-              _ <- IO.blocking(assert(
-                !os.exists(tempRoot / "event-tasks" / "event-spool" / "poke-unknown.json"),
-                "spool watcher must consume the poke file (scanSpool round completed)"
-              ))
+              _ <- IO.blocking(
+                assert(
+                  !os.exists(tempRoot / "event-tasks" / "event-spool" / "poke-unknown.json"),
+                  "spool watcher must consume the poke file (scanSpool round completed)"
+                )
+              )
             yield ()
           case Left(other) =>
             IO(fail(s"start() failed while running: ${other.getClass.getName}: ${other.getMessage}"))

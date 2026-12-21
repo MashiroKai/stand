@@ -336,20 +336,22 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
     extra: Json = Json.obj()
   ): String =
     val now = System.currentTimeMillis()
-    val receiptObj = Json.obj(
-      "targetKind" -> targetKind.asJson,
-      "targetId" -> targetId.asJson,
-      "targetName" -> targetName.asJson,
-      "targetSubtitle" -> targetSubtitle.asJson,
-      "avatarUrl" -> avatarUrl.asJson,
-      "taskTitle" -> summary.asJson,
-      "taskDetail" -> message.asJson,
-      "message" -> message.asJson,
-      "summary" -> summary.asJson,
-      "attachmentsCount" -> attachments.size.asJson,
-      "attachmentNames" -> attachments.map(_.last).asJson,
-      "deliveredAt" -> now.asJson
-    ).deepMerge(extra)
+    val receiptObj = Json
+      .obj(
+        "targetKind" -> targetKind.asJson,
+        "targetId" -> targetId.asJson,
+        "targetName" -> targetName.asJson,
+        "targetSubtitle" -> targetSubtitle.asJson,
+        "avatarUrl" -> avatarUrl.asJson,
+        "taskTitle" -> summary.asJson,
+        "taskDetail" -> message.asJson,
+        "message" -> message.asJson,
+        "summary" -> summary.asJson,
+        "attachmentsCount" -> attachments.size.asJson,
+        "attachmentNames" -> attachments.map(_.last).asJson,
+        "deliveredAt" -> now.asJson
+      )
+      .deepMerge(extra)
     val outPayload = Json.obj(
       "status" -> "delivered".asJson,
       "handoffReceipt" -> receiptObj
@@ -586,65 +588,71 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
     val deviceReceiptExtra = Json.obj("platform" -> peer.platform.asJson)
     senderBotOf(ctx).flatMap { bot =>
       dbx.sendText(peer.deviceId, message, nebflow.shared.DropboxMessage.OriginAgent, bot).flatMap { textDelivered =>
-      if !textDelivered then
-        IO.pure(
-          Left(
-            ToolError(
-              s"Device '${peer.deviceName}' could not be reached on any channel (P2P WS and relay Notify both refused the frame) — nothing was sent."
+        if !textDelivered then
+          IO.pure(
+            Left(
+              ToolError(
+                s"Device '${peer.deviceName}' could not be reached on any channel (P2P WS and relay Notify both refused the frame) — nothing was sent."
+              )
             )
           )
-        )
-      else if attachments.isEmpty then
-        val summary = s"已发送到设备 ${peer.deviceName}（${LocalTime.now().format(TimeFormat)}）"
-        IO.pure(
-          Right(
-            formatUnifiedReceipt(
-              targetKind = "device",
-              targetId = peer.deviceId,
-              targetName = peer.deviceName,
-              targetSubtitle = peer.platform,
-              summary = summary,
-              message = message,
-              extra = deviceReceiptExtra
+        else if attachments.isEmpty then
+          val summary = s"已发送到设备 ${peer.deviceName}（${LocalTime.now().format(TimeFormat)}）"
+          IO.pure(
+            Right(
+              formatUnifiedReceipt(
+                targetKind = "device",
+                targetId = peer.deviceId,
+                targetName = peer.deviceName,
+                targetSubtitle = peer.platform,
+                summary = summary,
+                message = message,
+                extra = deviceReceiptExtra
+              )
             )
           )
-        )
-      else
-        // U-2：一条审计行（每次逻辑下发一次，首次网络尝试前；失败绝不影响发送）。
-        auditAttachSend(ns, peer, attachments, ctx) *>
-          dbx
-            .sendLocalFiles(peer.deviceId, attachments, targetDir, origin = nebflow.shared.DropboxMessage.OriginAgent, senderBot = bot)
-            .map {
-              case Left(err) =>
-                Left(ToolError(s"Text was delivered, but the attachments were rejected: ${err.render}"))
-              case Right(outcomes) =>
-                val total = outcomes.map(_.fileSize).sum
-                val failed = outcomes.filterNot(_.delivered)
-                val note = targetDirEcho(outcomes)
-                if failed.isEmpty then
-                  val summary =
-                    s"已发送到设备 ${peer.deviceName}（${LocalTime.now().format(TimeFormat)}）— 文本已送达，${outcomes.size} 件附件共 $total B 全部完成（分块传输，双侧 sha256 一致）。$note"
-                  Right(
-                    formatUnifiedReceipt(
-                      targetKind = "device",
-                      targetId = peer.deviceId,
-                      targetName = peer.deviceName,
-                      targetSubtitle = peer.platform,
-                      summary = summary,
-                      message = message,
-                      attachments = attachments,
-                      extra = deviceReceiptExtra
+        else
+          // U-2：一条审计行（每次逻辑下发一次，首次网络尝试前；失败绝不影响发送）。
+          auditAttachSend(ns, peer, attachments, ctx) *>
+            dbx
+              .sendLocalFiles(
+                peer.deviceId,
+                attachments,
+                targetDir,
+                origin = nebflow.shared.DropboxMessage.OriginAgent,
+                senderBot = bot
+              )
+              .map {
+                case Left(err) =>
+                  Left(ToolError(s"Text was delivered, but the attachments were rejected: ${err.render}"))
+                case Right(outcomes) =>
+                  val total = outcomes.map(_.fileSize).sum
+                  val failed = outcomes.filterNot(_.delivered)
+                  val note = targetDirEcho(outcomes)
+                  if failed.isEmpty then
+                    val summary =
+                      s"已发送到设备 ${peer.deviceName}（${LocalTime.now().format(TimeFormat)}）— 文本已送达，${outcomes.size} 件附件共 $total B 全部完成（分块传输，双侧 sha256 一致）。$note"
+                    Right(
+                      formatUnifiedReceipt(
+                        targetKind = "device",
+                        targetId = peer.deviceId,
+                        targetName = peer.deviceName,
+                        targetSubtitle = peer.platform,
+                        summary = summary,
+                        message = message,
+                        attachments = attachments,
+                        extra = deviceReceiptExtra
+                      )
                     )
-                  )
-                else
-                  val detail = failed.map(o => s"${o.fileName}: ${o.error.getOrElse("unknown error")}").mkString("; ")
-                  Left(
-                    ToolError(
-                      s"Text was delivered, but ${failed.size}/${outcomes.size} attachment(s) failed — $detail.$note " +
-                        "Retrying reuses the chunked channel's resume (completed chunks are not re-sent)."
+                  else
+                    val detail = failed.map(o => s"${o.fileName}: ${o.error.getOrElse("unknown error")}").mkString("; ")
+                    Left(
+                      ToolError(
+                        s"Text was delivered, but ${failed.size}/${outcomes.size} attachment(s) failed — $detail.$note " +
+                          "Retrying reuses the chunked channel's resume (completed chunks are not re-sent)."
+                      )
                     )
-                  )
-            }
+              }
       }
     }
 
@@ -815,9 +823,8 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
         targetDeviceId = deviceId,
         via = "device-data",
         action = "SendMessage.remoteBot",
-        command =
-          s"→ bot:$botQuery@$deviceName; deliveryId=$deliveryId; status=$status" +
-            (if peerSessionId.nonEmpty then s"; peerSessionId=$peerSessionId" else ""),
+        command = s"→ bot:$botQuery@$deviceName; deliveryId=$deliveryId; status=$status" +
+          (if peerSessionId.nonEmpty then s"; peerSessionId=$peerSessionId" else ""),
         projectRoot = ctx.projectRoot,
         cwd = Option(System.getProperty("user.dir")).getOrElse(""),
         kind = "remote-bot-deliver"
@@ -897,7 +904,8 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
                             .handleError(_ => nebflow.actor.MainBotIdentity.Name)
                         senderBotNameIo.flatMap { senderBotName =>
                           val deliveryId = RemoteBotDeliver.newDeliveryId()
-                          val effSelfName = if selfName.trim.nonEmpty then selfName.trim else RemoteBotDeliver.localDeviceName
+                          val effSelfName =
+                            if selfName.trim.nonEmpty then selfName.trim else RemoteBotDeliver.localDeviceName
                           val payload = RemoteBotDeliver.buildDeliverPayload(
                             sharedKey = entry.sharedKey,
                             fromDeviceId = selfId,
@@ -968,9 +976,19 @@ Device sends are not gated by any confirmation tier. Wait for the tool result �
                                 else
                                   val peerSid = ack.hcursor.downField("sessionId").as[String].getOrElse("")
                                   val botId =
-                                    ack.hcursor.downField("botId").as[String].toOption.filter(_.nonEmpty).getOrElse(botQuery)
+                                    ack.hcursor
+                                      .downField("botId")
+                                      .as[String]
+                                      .toOption
+                                      .filter(_.nonEmpty)
+                                      .getOrElse(botQuery)
                                   val botName =
-                                    ack.hcursor.downField("botName").as[String].toOption.filter(_.nonEmpty).getOrElse(botQuery)
+                                    ack.hcursor
+                                      .downField("botName")
+                                      .as[String]
+                                      .toOption
+                                      .filter(_.nonEmpty)
+                                      .getOrElse(botQuery)
                                   val receipt = remoteBotReceipt(
                                     targetId = botId,
                                     targetName = botName,

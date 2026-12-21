@@ -293,21 +293,54 @@ class MediaIndexCoreSpec extends munit.FunSuite:
       MediaIndexStore.ensureSchema(root)
       MediaIndexStore.withWriteTx(root) { conn =>
         // 社交换键形态：psha 占位行在前，镜像落盘后真实 sha 行换 item_id 重落。
-        val stale = item("soc", "social:c1:13", 1000L, "psha:deadbeef", origin = "social", scope = "friend", itemId = "mi_stale_13")
-        val fresh = item("soc", "social:c1:13", 1000L, "real:beefdead", origin = "social", scope = "friend", itemId = "mi_fresh_13")
+        val stale = item(
+          "soc",
+          "social:c1:13",
+          1000L,
+          "psha:deadbeef",
+          origin = "social",
+          scope = "friend",
+          itemId = "mi_stale_13"
+        )
+        val fresh = item(
+          "soc",
+          "social:c1:13",
+          1000L,
+          "real:beefdead",
+          origin = "social",
+          scope = "friend",
+          itemId = "mi_fresh_13"
+        )
         MediaIndexStore.writeOccurrence(conn, stale, "image/png", 1L, Nil)
         MediaIndexStore.writeOccurrence(conn, fresh, "image/png", 1L, Nil)
         assertEquals(
-          MediaIndexStore.queryAll(conn, "SELECT item_id FROM media_items WHERE session_key='soc' AND msg_key='social:c1:13' AND ord=0")(rs => rs.getString(1)).sorted,
+          MediaIndexStore
+            .queryAll(
+              conn,
+              "SELECT item_id FROM media_items WHERE session_key='soc' AND msg_key='social:c1:13' AND ord=0"
+            )(rs => rs.getString(1))
+            .sorted,
           List("mi_fresh_13", "mi_stale_13"),
           "前置：换键先后两行并存（缺陷形态）"
         )
         assertEquals(MediaIndexStore.deleteSupersededAppearance(conn, fresh), 1)
         val left = MediaIndexStore
-          .queryAll(conn, "SELECT item_id FROM media_items WHERE session_key='soc' AND msg_key='social:c1:13' AND ord=0")(rs => rs.getString(1))
+          .queryAll(
+            conn,
+            "SELECT item_id FROM media_items WHERE session_key='soc' AND msg_key='social:c1:13' AND ord=0"
+          )(rs => rs.getString(1))
         assertEquals(left, List("mi_fresh_13"), "同外观位只保留当前行")
         // 同 msgKey 不同 ord 不受波及。
-        val other = item("soc", "social:c1:13", 1000L, "real:ord1", origin = "social", scope = "friend", ord = 1, itemId = "mi_fresh_13_ord1")
+        val other = item(
+          "soc",
+          "social:c1:13",
+          1000L,
+          "real:ord1",
+          origin = "social",
+          scope = "friend",
+          ord = 1,
+          itemId = "mi_fresh_13_ord1"
+        )
         MediaIndexStore.writeOccurrence(conn, other, "image/png", 1L, Nil)
         assertEquals(MediaIndexStore.deleteSupersededAppearance(conn, fresh), 0, "不同 ord 的行不受影响")
       }

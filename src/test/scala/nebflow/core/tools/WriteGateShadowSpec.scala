@@ -157,7 +157,9 @@ class WriteGateShadowSpec extends FunSuite:
     assertEquals(i("wouldBlockButApproved"), 1)
   }
 
-  test("RuleGuardJudge write-gate mode wire parsing: off/shadow/enforce; unknown defaults to shadow (fail-conservative)") {
+  test(
+    "RuleGuardJudge write-gate mode wire parsing: off/shadow/enforce; unknown defaults to shadow (fail-conservative)"
+  ) {
     import RuleGuardJudge.WriteGateJudgeMode as M
     assertEquals(M.fromWire("off"), M.Off)
     assertEquals(M.fromWire("shadow"), M.Shadow)

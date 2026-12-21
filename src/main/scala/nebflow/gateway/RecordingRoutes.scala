@@ -364,8 +364,7 @@ private[gateway] object RecordingRoutes:
                     errJson(Status.BadRequest, "BAD_REQUEST", s"invalid payload: ${err.message}")
                   case Right(patch) =>
                     val title = patch.title.getOrElse("").trim
-                    if title.isEmpty then
-                      errJson(Status.BadRequest, "BAD_REQUEST", "title is required")
+                    if title.isEmpty then errJson(Status.BadRequest, "BAD_REQUEST", "title is required")
                     else if title.length > RecordingRecord.TitleMaxLength then
                       errJson(
                         Status.BadRequest,

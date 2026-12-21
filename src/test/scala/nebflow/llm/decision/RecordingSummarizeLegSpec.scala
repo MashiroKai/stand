@@ -27,6 +27,7 @@ class RecordingSummarizeLegSpec extends CatsEffectSuite:
     )
 
   private final class StubRegistry(adapter: ProviderAdapter[IO]) extends ProviderRegistry(null, null):
+
     override def getCandidatesForAgent(agentModel: Option[AgentModelConfig]): IO[List[ModelCandidate]] =
       IO.pure(List(candidate))
     override def getAdapter(providerId: String): IO[ProviderAdapter[IO]] = IO.pure(adapter)
@@ -112,9 +113,12 @@ class RecordingSummarizeLegSpec extends CatsEffectSuite:
           assertEquals(out, Right(RecordingSummarizeLeg.SummaryResult("合并后的完整纪要", "stub-small")))
           assertEquals(adapter.callCount, 4)
           val users = adapter.params.map(_.messages.map(_.textContent).mkString("\n"))
-          assert(users.slice(0, 3).zipWithIndex.forall { case (u, i) =>
-            u.contains(s"【分段 ${i + 1}/3】") && u.contains("整理成纪要")
-          }, users.mkString("\n---\n"))
+          assert(
+            users.slice(0, 3).zipWithIndex.forall { case (u, i) =>
+              u.contains(s"【分段 ${i + 1}/3】") && u.contains("整理成纪要")
+            },
+            users.mkString("\n---\n")
+          )
           assert(users(3).contains("【第 1 段纪要】"), users(3))
           assert(users(3).contains("合并成一份完整"), users(3))
         }

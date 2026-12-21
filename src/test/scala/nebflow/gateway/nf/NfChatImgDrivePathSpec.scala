@@ -94,8 +94,13 @@ class NfChatImgDrivePathSpec extends CatsEffectSuite:
       HttpResponse.BodyHandlers.ofString()
     )
     val json = io.circe.parser.parse(resp.body()).toOption.getOrElse(Json.Null)
-    val reason = json.hcursor.downField("rejected").as[List[Json]].toOption.flatMap(_.headOption)
-      .flatMap(_.hcursor.get[String]("reason").toOption).getOrElse("-")
+    val reason = json.hcursor
+      .downField("rejected")
+      .as[List[Json]]
+      .toOption
+      .flatMap(_.headOption)
+      .flatMap(_.hcursor.get[String]("reason").toOption)
+      .getOrElse("-")
     val ticket = json.hcursor.downField("tickets").downField(pathForm).get[String]("t").toOption.getOrElse("")
     val cid = json.hcursor.downField("tickets").downField(pathForm).get[String]("cid").toOption.getOrElse("")
     (resp.statusCode(), reason, ticket, cid)

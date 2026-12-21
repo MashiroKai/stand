@@ -540,7 +540,10 @@ object LlmKernel:
         (
           nebflow.core.UsageEstimator.estimateInputTokens(providerId, call.messages),
           nebflow.core.UsageEstimator.estimateOutputTokensFromChars(providerId, outChars),
-          0, None, None, LlmUsageRecord.UsageSourceEstimated
+          0,
+          None,
+          None,
+          LlmUsageRecord.UsageSourceEstimated
         )
       else
         usage match
@@ -557,7 +560,10 @@ object LlmKernel:
             (
               nebflow.core.UsageEstimator.estimateInputTokens(providerId, call.messages),
               nebflow.core.UsageEstimator.estimateOutputTokensFromChars(providerId, outChars),
-              0, None, None, LlmUsageRecord.UsageSourceEstimated
+              0,
+              None,
+              None,
+              LlmUsageRecord.UsageSourceEstimated
             )
     UsageBotResolver.resolve(call.sessionId).flatMap { botId =>
       UsageSink.emit(

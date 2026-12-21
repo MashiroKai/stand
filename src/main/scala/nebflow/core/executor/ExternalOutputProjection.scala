@@ -25,6 +25,7 @@ object ExternalOutputProjection:
 
   /** 事件分类（readable = AssistantText | ToolCall | PermissionDenied | Result）。 */
   sealed trait Kind extends Product with Serializable
+
   object Kind:
     case object AssistantText extends Kind
     case object ToolCall extends Kind
@@ -69,11 +70,11 @@ object ExternalOutputProjection:
             case kind =>
               eventN += 1L
               kind match
-                case Kind.AssistantText    => assistantN += 1L; readableN += 1L
-                case Kind.ToolCall         => toolN += 1L; readableN += 1L
+                case Kind.AssistantText => assistantN += 1L; readableN += 1L
+                case Kind.ToolCall => toolN += 1L; readableN += 1L
                 case Kind.PermissionDenied => deniedN += 1L; readableN += 1L
-                case Kind.Result           => resultN += 1L; readableN += 1L
-                case _                     => ()
+                case Kind.Result => resultN += 1L; readableN += 1L
+                case _ => ()
     }
 
   object Accumulator:
@@ -101,7 +102,13 @@ object ExternalOutputProjection:
           (kind, subtype) match
             case ("system", "permission_denied") =>
               val message = str(j, "message").orElse(str(j, "decision_reason")).getOrElse("")
-              Some(Event(Kind.PermissionDenied, clipped(str(j, "tool_name").getOrElse("tool"), LabelCap), clipped(message, DetailCap)))
+              Some(
+                Event(
+                  Kind.PermissionDenied,
+                  clipped(str(j, "tool_name").getOrElse("tool"), LabelCap),
+                  clipped(message, DetailCap)
+                )
+              )
             case ("system", "") => Some(Event(Kind.Other, "system", ""))
             case ("system", other) => Some(Event(Kind.Other, clipped(other, LabelCap), ""))
             case ("assistant", _) =>
@@ -132,7 +139,13 @@ object ExternalOutputProjection:
               str(item, "type") match
                 case Some("command_execution") =>
                   val command = str(item, "command").getOrElse("")
-                  Some(Event(Kind.ToolCall, clipped(command.split("\\s+").headOption.getOrElse("command"), LabelCap), clipped(command, DetailCap)))
+                  Some(
+                    Event(
+                      Kind.ToolCall,
+                      clipped(command.split("\\s+").headOption.getOrElse("command"), LabelCap),
+                      clipped(command, DetailCap)
+                    )
+                  )
                 case _ => Some(Event(Kind.Other, "item", ""))
             case ("turn.completed", _) => Some(Event(Kind.Result, "turn", ""))
             case ("turn.failed", _) =>

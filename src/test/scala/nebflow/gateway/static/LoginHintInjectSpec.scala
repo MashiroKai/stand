@@ -50,11 +50,12 @@ class LoginHintInjectSpec extends FunSuite:
       .stripSuffix(";</script>")
     io.circe.parser.parse(payload) match
       case Right(json) => json
-      case Left(e)     => fail(s"tag payload is not JSON: $e\n$tag")
+      case Left(e) => fail(s"tag payload is not JSON: $e\n$tag")
 
   // ── ① 形态钉死 ──────────────────────────────────────────────────────────
   test("loginHintScriptTagOf: 形态钉死（window.__NF_LOGIN_HINT__ 载体 + JSON 体）"):
-    val tag = StaticRoutes.loginHintScriptTagOf(StaticRoutes.LoginHintLeg("direct", loopback = true, sessionSeated = None))
+    val tag =
+      StaticRoutes.loginHintScriptTagOf(StaticRoutes.LoginHintLeg("direct", loopback = true, sessionSeated = None))
     assert(tag.startsWith("<script>window.__NF_LOGIN_HINT__={"), "全局名与载体形态 = L2 消费点配对")
     assert(tag.endsWith(";</script>"), "脚本标签闭合")
     val json = parseTag(tag)
@@ -101,10 +102,16 @@ class LoginHintInjectSpec extends FunSuite:
 
   // ── ③ serve 面集成（T1 双腿 + 未登录读数可取） ──────────────────────────
   test("serve 面：环回腿注入 access=loopback，LAN 腿注入 access=lan（T1 两腿各验一次）"):
-    val loopbackBody = body(StaticRoutes.indexResponseFor(SpecRequests.withRemote(get("/"), Some(SpecRequests.LoopbackV4)), Some(false)).unsafeRunSync())
+    val loopbackBody = body(
+      StaticRoutes
+        .indexResponseFor(SpecRequests.withRemote(get("/"), Some(SpecRequests.LoopbackV4)), Some(false))
+        .unsafeRunSync()
+    )
     assert(loopbackBody.contains("\"access\":\"loopback\""), "环回腿读数")
     assert(loopbackBody.contains("\"sessionSeated\":false"), "未 seated 读数在 served 字节里可取（T2 前置）")
-    val lanBody = body(StaticRoutes.indexResponseFor(SpecRequests.withRemote(get("/"), Some(SpecRequests.Lan)), None).unsafeRunSync())
+    val lanBody = body(
+      StaticRoutes.indexResponseFor(SpecRequests.withRemote(get("/"), Some(SpecRequests.Lan)), None).unsafeRunSync()
+    )
     assert(lanBody.contains("\"access\":\"lan\""), "LAN 腿读数")
     assert(!lanBody.contains("sessionSeated"), "未知 ⇒ 键省略")
 
@@ -121,8 +128,12 @@ class LoginHintInjectSpec extends FunSuite:
     assert(!json.hcursor.downField("sessionSeated").succeeded, "无会话 store ⇒ 票面状态省略")
 
   test("sessionSeated 进 served 字节 ⇒ seated/未 seated 验证器不同（no-cache 重验证语义保持）"):
-    val seated = StaticRoutes.indexResponseFor(SpecRequests.withRemote(get("/"), Some(SpecRequests.LoopbackV4)), Some(true)).unsafeRunSync()
-    val unseated = StaticRoutes.indexResponseFor(SpecRequests.withRemote(get("/"), Some(SpecRequests.LoopbackV4)), Some(false)).unsafeRunSync()
+    val seated = StaticRoutes
+      .indexResponseFor(SpecRequests.withRemote(get("/"), Some(SpecRequests.LoopbackV4)), Some(true))
+      .unsafeRunSync()
+    val unseated = StaticRoutes
+      .indexResponseFor(SpecRequests.withRemote(get("/"), Some(SpecRequests.LoopbackV4)), Some(false))
+      .unsafeRunSync()
     val etagOf = (r: org.http4s.Response[IO]) => r.headers.get(CIString("ETag")).map(_.head.value)
     assert(etagOf(seated).isDefined && etagOf(unseated).isDefined, "两应答都带验证器")
     assert(etagOf(seated) != etagOf(unseated), "读数不同 ⇒ 字节不同 ⇒ ETag 不同（304 不串座）")

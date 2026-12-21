@@ -205,7 +205,12 @@ final class MessagesSocialCommandsSpec extends munit.FunSuite:
           }
       // 设备腿在场但历史为空 ⇒ list_conversations 的 deviceNote 缺席（与 CLI 信封同形）
       val dbx = new DropboxServicePort[Unit]:
-        override def sendText(deviceId: String, text: String, origin: String, senderBot: Option[nebflow.neblink.core.SenderBotIdentity]): IO[Boolean] = IO.pure(true)
+        override def sendText(
+          deviceId: String,
+          text: String,
+          origin: String,
+          senderBot: Option[nebflow.neblink.core.SenderBotIdentity]
+        ): IO[Boolean] = IO.pure(true)
         override def sendLocalFiles(
           deviceId: String,
           files: List[os.Path],

@@ -11,16 +11,15 @@ import nebflow.agent.SharedResources
 import nebflow.core.wiki.TermFixtureDb
 import nebflow.gateway.*
 import nebflow.llm.{AdapterResponse, ModelCandidate, ProviderAdapter, ProviderRegistry, SendMessageParams}
-import nebflow.shared.
-  {
-    AgentModelConfig,
-    LlmProtocol,
-    NebflowServiceConfig,
-    PathUtil,
-    ProviderConfig,
-    ServiceLlmConfig,
-    StreamChunk,
-  }
+import nebflow.shared.{
+  AgentModelConfig,
+  LlmProtocol,
+  NebflowServiceConfig,
+  PathUtil,
+  ProviderConfig,
+  ServiceLlmConfig,
+  StreamChunk
+}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 
@@ -107,6 +106,7 @@ class RecordingRoutesSpec extends CatsEffectSuite:
 
   /** small-llm 候选桩（候选解析走内核单点，适配器直接返回脚本化结果）。 */
   private final class SummarizeRegistry(adapter: ProviderAdapter[IO]) extends ProviderRegistry(null, null):
+
     override def getCandidatesForAgent(agentModel: Option[AgentModelConfig]): IO[List[ModelCandidate]] =
       IO.pure(
         List(
@@ -766,6 +766,7 @@ class RecordingRoutesSpec extends CatsEffectSuite:
       os.remove.all(tmp)
       RecordingPanel.reset().unsafeRunSync()
   }
+
   test("整理：完成后生成成稿并持久化；导出写 summary.md 且原文 md 不变；失败/未完成/跨账号/匿名负控") {
     val tmp = os.temp.dir(prefix = "rec-sum-")
     val original = PathUtil.dataRoot
@@ -1111,8 +1112,7 @@ class RecordingRoutesSpec extends CatsEffectSuite:
         audioFilesAfterRename = Files.list(audioDir).iterator().asScala.map(_.getFileName.toString).toSet
         _ = assertEquals(audioFilesAfterRename, Set("keep-name.wav"))
         _ = assert(
-          patched
-            .hcursor
+          patched.hcursor
             .downField("recording")
             .downField("updatedAtMs")
             .as[Long]

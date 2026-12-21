@@ -38,11 +38,13 @@ object ExternalOutputStore:
     result: Long,
     other: Long
   )
+
   object ExternalSummary:
     given Encoder[ExternalSummary] = Encoder.derived
 
   /** 单个可读事件的 wire 形（`events` 数组元素；kind ∈ text|tool|denied|result|other|noise）。 */
   final case class ExternalEventView(kind: String, label: String, detail: String)
+
   object ExternalEventView:
     given Encoder[ExternalEventView] = Encoder.derived
 
@@ -255,7 +257,8 @@ object ExternalOutputStore:
             result = acc.result,
             other = math.max(0L, acc.event - acc.assistant - acc.tool - acc.denied - acc.result - acc.noise)
           ),
-          events = events.map(ev => ExternalEventView(kind = ev.kind.productPrefix, label = ev.label, detail = ev.detail))
+          events =
+            events.map(ev => ExternalEventView(kind = ev.kind.productPrefix, label = ev.label, detail = ev.detail))
         )
       }
     }

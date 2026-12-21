@@ -140,7 +140,7 @@ class NfFilePickupRefetchSpec extends CatsEffectSuite:
       .nfFileVerdict(seeded.toString, policyFor(root))
       .map {
         case NfVerdict.Denied(_, reason, _) => assertEquals(reason, "pickup-expired")
-        case other                          => fail(s"expected pickup-expired, got $other")
+        case other => fail(s"expected pickup-expired, got $other")
       }
   }
 
@@ -154,7 +154,7 @@ class NfFilePickupRefetchSpec extends CatsEffectSuite:
       .nfFileVerdict(seeded.toString, policyFor(root))
       .map {
         case NfVerdict.Denied(_, reason, _) => assertEquals(reason, "pickup-expired")
-        case other                          => fail(s"expected pickup-expired, got $other")
+        case other => fail(s"expected pickup-expired, got $other")
       }
   }
 

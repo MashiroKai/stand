@@ -71,6 +71,7 @@ object ExternalPluginBridge:
     excluded: List[String],
     toolGrants: List[String]
   ):
+
     /** 任务书前缀（两块按固定序拼接；空块不出现）。 */
     def promptPrefix: String =
       List(injectedBlock, projectContextBlock).filter(_.nonEmpty).mkString("\n\n")
@@ -90,6 +91,7 @@ object ExternalPluginBridge:
       if servers.isEmpty then None else Some(ExternalPluginBridge.renderConfigJson(servers))
 
   object Plan:
+
     val empty: Plan = Plan(
       pluginNames = Nil,
       allocationRecorded = false,
@@ -247,8 +249,7 @@ object ExternalPluginBridge:
               logger.info(s"external plugin block truncated: ${plan.truncatedNotes.mkString("; ")}")
             else IO.unit
           val logExcluded =
-            if plan.excluded.nonEmpty then
-              logger.info(s"external plugin MCP excluded: ${plan.excluded.mkString("; ")}")
+            if plan.excluded.nonEmpty then logger.info(s"external plugin MCP excluded: ${plan.excluded.mkString("; ")}")
             else IO.unit
           (logGrants *> logTruncated *> logExcluded).as(Right(plan))
     yield out
@@ -261,7 +262,10 @@ object ExternalPluginBridge:
   ): IO[Either[String, (List[McpServerPlan], List[String])]] =
     val servers = plugins.flatMap(p => p.mcpServers.toList.sortBy(_._1).map { case (s, c) => (p, s, c) })
     val excluded = scala.collection.mutable.ListBuffer.empty[String]
-    def loop(rest: List[(PluginRegistry.PluginDef, String, McpServerConfig)], acc: List[McpServerPlan]): IO[Either[String, List[McpServerPlan]]] =
+    def loop(
+      rest: List[(PluginRegistry.PluginDef, String, McpServerConfig)],
+      acc: List[McpServerPlan]
+    ): IO[Either[String, List[McpServerPlan]]] =
       rest match
         case Nil => IO.pure(Right(acc))
         case (plugin, serverName, cfg) :: tail =>
@@ -325,7 +329,9 @@ object ExternalPluginBridge:
             IO.pure(Left(s"transport start failed: ${Option(err.getMessage).getOrElse(err.getClass.getSimpleName)}"))
           case Right(transport) =>
             val client = new McpClient("external-plugin-probe", transport, callTimeout = Some(ProbeTimeout))
-            (client.initialize() *> client.listTools()).timeout(ProbeTimeout).attempt
+            (client.initialize() *> client.listTools())
+              .timeout(ProbeTimeout)
+              .attempt
               .map {
                 case Right(tools) => Right(tools)
                 case Left(err) =>
@@ -368,7 +374,7 @@ object ExternalPluginBridge:
       val PluginChunk: Regex = """(?s)<plugin name="([^"]+)">(.*?)</plugin>""".r
       val cappedInner = PluginChunk.replaceAllIn(
         inner,
-        m => {
+        m =>
           val name = m.group(1)
           val body = m.group(2)
           val full = s"""<plugin name="$name">$body</plugin>"""
@@ -378,7 +384,6 @@ object ExternalPluginBridge:
             notes += s"<plugin $name> truncated to $SinglePluginCapBytes bytes"
             val (kept, _) = truncateKeepingHeadings(full, SinglePluginCapBytes, s"plugin '$name'")
             kept
-        }
       )
       val overhead = openTag.length + closeTag.length + 2
       val innerCap = InjectedPluginsCapBytes - overhead

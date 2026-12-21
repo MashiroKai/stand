@@ -53,7 +53,10 @@ class ExternalOutputProjectionSpec extends FunSuite:
     assertEquals(res.kind, ExternalOutputProjection.Kind.Result)
     assert(res.detail.contains("COMPOUND-OK-42"))
     assertEquals(ExternalOutputProjection.classify(initLine).map(_.kind), Some(ExternalOutputProjection.Kind.Other))
-    assertEquals(ExternalOutputProjection.classify(toolResultLine).map(_.kind), Some(ExternalOutputProjection.Kind.Other))
+    assertEquals(
+      ExternalOutputProjection.classify(toolResultLine).map(_.kind),
+      Some(ExternalOutputProjection.Kind.Other)
+    )
 
   test("non-JSON noise never misclassifies as an event; empty lines vanish"):
     val noise = List("not json at all", "{broken json", "[1,2,3]")
@@ -63,7 +66,9 @@ class ExternalOutputProjectionSpec extends FunSuite:
     assertEquals(ExternalOutputProjection.classify(""), None)
     assertEquals(ExternalOutputProjection.classify("   "), None)
 
-  test("codex dialect: item.started command_execution → tool; item.completed agent_message → text; turn.completed → result"):
+  test(
+    "codex dialect: item.started command_execution → tool; item.completed agent_message → text; turn.completed → result"
+  ):
     val tool = ExternalOutputProjection
       .classify("""{"type":"item.started","item":{"type":"command_execution","command":"sbt compile"}}""")
       .getOrElse(fail("codex command line did not classify"))
@@ -80,7 +85,17 @@ class ExternalOutputProjectionSpec extends FunSuite:
 
   test("accumulator exact counts (readable=event-Other-Noise; four readable kinds)"):
     val acc = new ExternalOutputProjection.Accumulator
-    List(initLine, assistantLine, assistantToolLine, deniedLine, deniedLine, resultLine, toolResultLine, "plain noise", "{broken")
+    List(
+      initLine,
+      assistantLine,
+      assistantToolLine,
+      deniedLine,
+      deniedLine,
+      resultLine,
+      toolResultLine,
+      "plain noise",
+      "{broken"
+    )
       .foreach(acc.count)
     assertEquals(acc.event, 7L) // init + assistant + tool + denied×2 + result + tool_result
     assertEquals(acc.noise, 2L)

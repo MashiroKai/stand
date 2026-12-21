@@ -45,6 +45,7 @@ class EventTaskService(
   private val ProbeFailureSummaryPrefix: String = "探针运行失败"
   private val PollIntervalMs: Long = 10_000L
   private val SpoolPollMs: Long = 1_000L
+
   /** git-tip external-change fallback watch: never re-check slower than 60s (land push is immediate). */
   private val GitTipFallbackMs: Long = 60_000L
   private val MaxInjectedProbeOutputChars: Int = 1000
@@ -72,6 +73,7 @@ class EventTaskService(
     catchupNote: Option[String],
     fireAtMs: Long = 0L
   ):
+
     def render: String =
       val lines = scala.collection.mutable.ListBuffer.empty[String]
       lines += "── 触发证据 ──"
@@ -139,9 +141,7 @@ class EventTaskService(
       store
         .pruneCompleted()
         .handleErrorWith(e => logger.warn(s"Startup pruneCompleted failed: ${e.getMessage}").as(0)) *>
-        reconcileOnBoot().handleErrorWith(e =>
-          logger.warn(s"Boot condition reconcile failed: ${e.getMessage}")
-        )
+        reconcileOnBoot().handleErrorWith(e => logger.warn(s"Boot condition reconcile failed: ${e.getMessage}"))
     boot *> spoolLoop.start.flatMap(_ => loop)
 
   /**
@@ -196,16 +196,19 @@ class EventTaskService(
   def onEngineEvent(event: EngineEvent): IO[Unit] =
     tickLock.permit.use { _ =>
       val now = clock()
-      store.listAll().flatMap { all =>
-        val candidates = all.filter(t => t.isRunnable && matchesEvent(t, event))
-        if candidates.isEmpty then IO.unit
-        else
-          candidates
-            .traverse(t => evalCondition(t, now, TriggerOrigin.EventPush, fireEligible = true))
-            .flatMap(evs =>
-              processEvaluated(evs, now, TriggerOrigin.EventPush, allowFuture = true, deferUnmet = false)
-            )
-      }.handleErrorWith(e => logger.warn(s"Engine event handling failed: ${e.getMessage}"))
+      store
+        .listAll()
+        .flatMap { all =>
+          val candidates = all.filter(t => t.isRunnable && matchesEvent(t, event))
+          if candidates.isEmpty then IO.unit
+          else
+            candidates
+              .traverse(t => evalCondition(t, now, TriggerOrigin.EventPush, fireEligible = true))
+              .flatMap(evs =>
+                processEvaluated(evs, now, TriggerOrigin.EventPush, allowFuture = true, deferUnmet = false)
+              )
+        }
+        .handleErrorWith(e => logger.warn(s"Engine event handling failed: ${e.getMessage}"))
     }
 
   private def matchesEvent(t: EventTask, event: EngineEvent): Boolean =
@@ -214,7 +217,7 @@ class EventTaskService(
         event match
           case EngineEvent.LedgerChanged(id) =>
             c.probeKind == ConditionalProbeKind.TaskLedger &&
-              TaskLedgerEvaluator.parse(c.probeParam).toOption.forall(_.taskId == id)
+            TaskLedgerEvaluator.parse(c.probeParam).toOption.forall(_.taskId == id)
           case EngineEvent.GitTipChanged(repo, branch) =>
             c.probeKind == ConditionalProbeKind.GitTip && {
               val (r, b) = GitTipChangeEvaluator.parseTarget(c.probeParam)
@@ -267,10 +270,16 @@ class EventTaskService(
                 if repo.trim.nonEmpty then onEngineEvent(EngineEvent.GitTipChanged(repo, branch)) else IO.unit
               case other =>
                 logger.warn(s"Unknown event spool type '$other' in ${f.last}").as(())
-            handling *> IO.blocking(try os.remove(f) catch case _: Exception => ())
+            handling *> IO.blocking(
+              try os.remove(f)
+              catch case _: Exception => ()
+            )
           case None =>
             logger.warn(s"Invalid event spool JSON: ${f.last}") *>
-              IO.blocking(try os.remove(f) catch case _: Exception => ())
+              IO.blocking(
+                try os.remove(f)
+                catch case _: Exception => ()
+              )
         }
       }
     }
@@ -621,8 +630,7 @@ class EventTaskService(
       case Some(sid) =>
         val pluginEvent = PluginEventRuntime.isPluginEventTask(task)
         val payload =
-          if pluginEvent then
-            s"[事件任务 · 探针运行失败] ${task.title}：探针已连续失败 $streak 次：$reason"
+          if pluginEvent then s"[事件任务 · 探针运行失败] ${task.title}：探针已连续失败 $streak 次：$reason"
           else s"[事件任务 · 探针运行失败] ${task.title}\n探针已连续失败 $streak 次：$reason"
         val meta = Json.obj(
           "taskId" -> task.id.asJson,

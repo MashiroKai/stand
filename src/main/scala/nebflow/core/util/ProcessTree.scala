@@ -179,8 +179,7 @@ object ProcessTree:
     handleOf(fp.pid).exists(h => matchesFingerprint(h, fp))
 
   private def recordHandle(tracker: TreeTracker, h: ProcessHandle): Unit =
-    try
-      if h != null && h.isAlive then tracker.record(fingerprintOfHandle(h))
+    try if h != null && h.isAlive then tracker.record(fingerprintOfHandle(h))
     catch case _: Exception => ()
 
   private def recordPid(tracker: TreeTracker, pid: Long): Unit =
@@ -223,8 +222,7 @@ object ProcessTree:
           if c.isPresent then
             val p = c.get()
             val low = p.toLowerCase(java.util.Locale.ROOT)
-            if low.endsWith("bash.exe") || low.endsWith("sh.exe") then
-              Some(MsysBash(p, p.contains("\\app\\git\\")))
+            if low.endsWith("bash.exe") || low.endsWith("sh.exe") then Some(MsysBash(p, p.contains("\\app\\git\\")))
             else None
           else None
         catch case _: Exception => None
@@ -336,10 +334,12 @@ object ProcessTree:
             if tracker.rootCypidValue > 0 then seedCypids += tracker.rootCypidValue
             if tracker.pgidValue > 0 then seedPgids += tracker.pgidValue
             val rootWinPids: Set[Long] =
-              ((tracker.rootPid :: root.toList.flatMap { h =>
-                try h :: h.descendants().toScala(List)
-                catch case _: Exception => Nil
-              }.map(_.pid()))).filter(_ > 0).toSet
+              ((tracker.rootPid :: root.toList
+                .flatMap { h =>
+                  try h :: h.descendants().toScala(List)
+                  catch case _: Exception => Nil
+                }
+                .map(_.pid()))).filter(_ > 0).toSet
             table.foreach { r =>
               if rootWinPids.contains(r.winpid) then
                 seedCypids += r.cyp
@@ -360,8 +360,7 @@ object ProcessTree:
               tracker.updateSeeds(primaryCyp, primaryPg)
             val included = scala.collection.mutable.Set.empty[Long]
             table.foreach { r =>
-              if seedCypids.contains(r.cyp) || (r.pgid > 0 && seedPgids.contains(r.pgid)) then
-                included += r.cyp
+              if seedCypids.contains(r.cyp) || (r.pgid > 0 && seedPgids.contains(r.pgid)) then included += r.cyp
             }
             var changed = true
             while changed do
@@ -391,11 +390,11 @@ object ProcessTree:
   def recordInitialSnapshot(tracker: TreeTracker, delayMs: Long = 300L): Unit =
     try
       snapshotScheduler.schedule(
-        new Runnable {
+        new Runnable:
           def run(): Unit =
             try refreshTrackerBlocking(tracker, handleOf(tracker.rootPid))
             catch case _: Throwable => ()
-        },
+        ,
         delayMs,
         TimeUnit.MILLISECONDS
       )

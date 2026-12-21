@@ -23,6 +23,7 @@ final case class ProbeTemplateResult(
   timedOut: Boolean,
   elapsedMs: Long
 ):
+
   /** Contract: the LAST non-empty stdout line is the human-readable reason. */
   def lastStdoutLine: String =
     stdout.linesIterator.map(_.trim).filter(_.nonEmpty).toList.lastOption.getOrElse("")
@@ -150,7 +151,8 @@ object ProbeTemplates:
       else if a.startsWith("--timeout=") then
         parseTimeout(a.stripPrefix("--timeout=")) match
           case Some(t) => timeout = t; i += 1
-          case None => error = Some(s"invalid --timeout value: ${a.stripPrefix("--timeout=")} (expected 1..$MaxTimeoutSecs)")
+          case None =>
+            error = Some(s"invalid --timeout value: ${a.stripPrefix("--timeout=")} (expected 1..$MaxTimeoutSecs)")
       else
         rest += a; i += 1
     error.toLeft((timeout, rest.toList))
@@ -201,8 +203,7 @@ object ProbeTemplates:
               os.write.over(tmp, bytes)
               os.move(tmp, target, replaceExisting = true, createFolders = true)
             Right(target)
-          catch
-            case NonFatal(e) => Left(s"cannot materialize probe template $name: ${e.getMessage}")
+          catch case NonFatal(e) => Left(s"cannot materialize probe template $name: ${e.getMessage}")
   }
 
   /** Run one template script; Left = template lookup / launch failure. */

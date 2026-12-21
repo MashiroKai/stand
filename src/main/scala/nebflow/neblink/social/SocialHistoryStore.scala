@@ -1001,7 +1001,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
             finally rs.close()
           finally ps.close()
         // 好友名册回退腿（2026-12-20）：1:1 好友的 display_name / username 本地已有
-        //（saveRosterFriends 同步写），零网络补齐「群成员 = 我好友」这一大类的名字。
+        // （saveRosterFriends 同步写），零网络补齐「群成员 = 我好友」这一大类的名字。
         val ps2 = conn.prepareStatement(
           s"SELECT user_id, username, display_name FROM roster_friends WHERE user_id IN ($placeholders)"
         )
@@ -1198,8 +1198,10 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
    * 系统类事件行（非 `text` kind）/ 空正文行；按时间倒序回退 `limit` 条（调用方
    * 正序输出）。只读一次，服务端无感。
    */
-  /** 群上下文两条查询（`groupContextBefore` / `groupContextAfterId`）共用的行投影，
-   *  禁第二份映射。 */
+  /**
+   * 群上下文两条查询（`groupContextBefore` / `groupContextAfterId`）共用的行投影，
+   *  禁第二份映射。
+   */
   private def groupContextRowOf(rs: java.sql.ResultSet): MessageSummary =
     val atts = Option(rs.getString("attachments_json"))
       .filter(_.trim.nonEmpty)
@@ -1292,8 +1294,10 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
         finally ps.close()
       }.map(_.map(_.getOrElse(Nil)))
 
-  /** 行集读取（两条群上下文查询共用）：按查询序读出后反转为时间正序。SQLException
-   *  交回 `withRead` 的统一捕获面（同原 groupContextBefore 内联形态）。 */
+  /**
+   * 行集读取（两条群上下文查询共用）：按查询序读出后反转为时间正序。SQLException
+   *  交回 `withRead` 的统一捕获面（同原 groupContextBefore 内联形态）。
+   */
   private def readGroupContextRows(ps: java.sql.PreparedStatement): Option[List[MessageSummary]] =
     val rs = ps.executeQuery()
     try
@@ -1326,8 +1330,11 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
    * 游标推进（**MAX 守恒**）：注入成功后把游标推到本次触发消息 id；同键旧值更大
    * （旧消息补投等乱序面）时不回退 —— 游标只增，保「不重复注入」不变式。
    */
-  def saveGroupContextCursor(conversationId: String, botId: String, lastMessageId: Long)
-    : IO[Either[SocialStoreError, Unit]] =
+  def saveGroupContextCursor(
+    conversationId: String,
+    botId: String,
+    lastMessageId: Long
+  ): IO[Either[SocialStoreError, Unit]] =
     withWrite { conn =>
       val ps = conn.prepareStatement(
         """INSERT INTO bot_group_context_cursor(conversation_id, bot_id, last_message_id, updated_at)

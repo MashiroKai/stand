@@ -320,7 +320,9 @@ class MediaSocialSpec extends CatsEffectSuite:
       _ = assertEquals(goneAgain.status, Status.Gone, "missing terminal stays 410 without upstream")
     yield ()
 
-  test("indexSocialConversation self-heals the psha→real key transition: one row per appearance after the mirror lands"):
+  test(
+    "indexSocialConversation self-heals the psha→real key transition: one row per appearance after the mirror lands"
+  ):
     // 上滑循环修复批（2026-12-20）根因回归：未镜像附件（sha 未知）先以 psha 占位行
     // 入列（state=ready）；查看后镜像落盘、重扫以真实 sha 重键 —— 旧行不删则
     // /api/media 同图两行（不同 itemId），查看器上滑即见同一张图重复出现。
@@ -342,14 +344,19 @@ class MediaSocialSpec extends CatsEffectSuite:
       IO.pure(Left("HTTP 503: not configured"))
     )
     val fake = fakeClient(id => clientRef.get.flatMap(f => f(id)))
-    val someFs = Some(new FriendService(currentClient = IO.pure(Some(fake)), config = AgentMessagingConfig(), historyStore = store))
+    val someFs = Some(
+      new FriendService(currentClient = IO.pure(Some(fake)), config = AgentMessagingConfig(), historyStore = store)
+    )
     for
       list1 <- get(someFs, "/media?scope=friend&id=friend-2&limit=100")
       list1Json <- bodyJson(list1)
       items1 = list1Json.hcursor.downField("items").as[List[io.circe.Json]].toOption.get
       _ = assertEquals(items1.size, 1, "首扫：未镜像 ready 行恰一条")
       pshaId = items1.head.hcursor.get[String]("itemId").toOption.get
-      _ <- clientRef.set { case "att-late" => IO.pure(Right(AttachmentFetch(200, lateBytes))); case other => IO.pure(Left(s"HTTP 404: $other")) }
+      _ <- clientRef.set {
+        case "att-late" => IO.pure(Right(AttachmentFetch(200, lateBytes)));
+        case other => IO.pure(Left(s"HTTP 404: $other"))
+      }
       fetch1 <- get(someFs, s"/media/$pshaId")
       _ = assertEquals(fetch1.status, Status.Ok, "psha 行按需取回 200")
       _ = assert(os.isFile(root / "social-media" / "friend-2" / "att-late-late.png"), "镜像落盘")

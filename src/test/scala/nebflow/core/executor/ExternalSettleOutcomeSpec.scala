@@ -31,7 +31,15 @@ class ExternalSettleOutcomeSpec extends FunSuite:
     exitCode: Option[Int] = Some(0),
     diagnostic: Option[String] = None
   ): Settlement =
-    settlementOf(cancelled, hasTerminal, messages.exists(_.text.trim.nonEmpty), protocolFailed, deniedTools, exitCode, diagnostic)
+    settlementOf(
+      cancelled,
+      hasTerminal,
+      messages.exists(_.text.trim.nonEmpty),
+      protocolFailed,
+      deniedTools,
+      exitCode,
+      diagnostic
+    )
 
   // ── 反例修红：success + diagnostic ≠ 失败（事故本体）──────────────────────
 

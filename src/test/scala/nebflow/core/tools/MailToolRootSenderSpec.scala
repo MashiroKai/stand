@@ -152,8 +152,14 @@ class MailToolRootSenderSpec extends FunSuite:
               s"$addr: must carry MAIL_DELEGATE_NO_MAIL, got: ${err.message}"
             )
             assert(err.message.contains("AskHost"), s"$addr: refusal must point at AskHost, got: ${err.message}")
-            assert(err.message.contains("Finish"), s"$addr: refusal must point at the Finish receipt, got: ${err.message}")
-            assert(err.message.contains("Nothing was sent"), s"$addr: fail-closed declaration required, got: ${err.message}")
+            assert(
+              err.message.contains("Finish"),
+              s"$addr: refusal must point at the Finish receipt, got: ${err.message}"
+            )
+            assert(
+              err.message.contains("Nothing was sent"),
+              s"$addr: fail-closed declaration required, got: ${err.message}"
+            )
           case Right(v) => fail(s"$addr: delegate Mail must be refused, got: $v")
     finally system.stopAll.unsafeRunSync()
     end try

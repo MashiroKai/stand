@@ -5,14 +5,16 @@ import cats.syntax.all.*
 import nebflow.core.eventtask.ProbeTemplates
 import nebflow.shared.PathUtil
 
-/** `stand probe` — 探针模板库统一入口（list / show / run / guide；台账 #5527）。
-  *
-  * 纯本机命令：脚本来自打包资源 `probes/<name>.sh`，参数与引擎侧 `probe:` 条件共用
-  * [[ProbeTemplates]]（同一份 tokenizer / --timeout / 环境变量），退出码透传 0/1/2。
-  */
+/**
+ * `stand probe` — 探针模板库统一入口（list / show / run / guide；台账 #5527）。
+ *
+ * 纯本机命令：脚本来自打包资源 `probes/<name>.sh`，参数与引擎侧 `probe:` 条件共用
+ * [[ProbeTemplates]]（同一份 tokenizer / --timeout / 环境变量），退出码透传 0/1/2。
+ */
 object ProbeCommand extends RawCliCommand:
   def name = "probe"
   def description = "探针模板库（事件触发条件用）：list / show / run / guide"
+
   def examples: List[String] = List(
     "stand probe list",
     "stand probe show http-health",

@@ -127,7 +127,10 @@ class DeviceXferRateSpec extends CatsEffectSuite:
     new DeviceXferService(transport = t, ledgerPath = os.Path(ledgerFile))
 
   private def ledgerChunkSize(svc: DeviceXferService, tid: String): Int =
-    svc.status(tid).unsafeRunSync().toOption
+    svc
+      .status(tid)
+      .unsafeRunSync()
+      .toOption
       .flatMap(_.hcursor.downField("chunkSize").as[Int].toOption)
       .getOrElse(-1)
 
@@ -156,15 +159,27 @@ class DeviceXferRateSpec extends CatsEffectSuite:
     val rates = List(4 * 1024L, 24 * 1024L, 64 * 1024L, 88_064L, 200 * 1024L, 1 << 20, 4 << 20, 64 << 20)
     rates.foreach { r =>
       val chunk = AttachContract.adaptiveChunkSize(r)
-      val p2p = AttachContract.chunkDeadline(chunk.toLong, r, AttachContract.P2PDeadlineFloor, AttachContract.P2PDeadlineCeiling)
+      val p2p = AttachContract.chunkDeadline(
+        chunk.toLong,
+        r,
+        AttachContract.P2PDeadlineFloor,
+        AttachContract.P2PDeadlineCeiling
+      )
       val relay =
-        AttachContract.chunkDeadline(chunk.toLong, r, AttachContract.RelayDeadlineFloor, AttachContract.RelayDeadlineCeiling)
+        AttachContract.chunkDeadline(
+          chunk.toLong,
+          r,
+          AttachContract.RelayDeadlineFloor,
+          AttachContract.RelayDeadlineCeiling
+        )
       assert(p2p <= AttachContract.P2PDeadlineCeiling, s"rate=$r chunk=$chunk p2p=$p2p exceeds the 60s window")
       assert(relay <= AttachContract.RelayDeadlineCeiling, s"rate=$r chunk=$chunk relay=$relay exceeds the 45s window")
     }
   }
 
-  test("the old fixed shape is documented as the bug: 4 MiB at the assumed rate pins both ceilings, relay default was 10s") {
+  test(
+    "the old fixed shape is documented as the bug: 4 MiB at the assumed rate pins both ceilings, relay default was 10s"
+  ) {
     // 改前发送侧形态（chunkBytes=4 MiB、rate=0）：P2P 恒顶 60s 上限、relay 恒顶 45s，
     // 而 relay 回落腿此前根本不用这套（默认 10s）⇒ 中继承载的块是确定性超时。
     assertEquals(AttachContract.p2pDeadline(AttachContract.ChunkSize.toLong, 0L), AttachContract.P2PDeadlineCeiling)

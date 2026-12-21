@@ -44,6 +44,7 @@ object RuleGuardJudge:
     case Off, Shadow, Enforce
 
   object WriteGateJudgeMode:
+
     /** 配置值解析（`supervision.ruleGuard.writeGateJudgeMode`）；未知值按 Shadow 保守。 */
     def fromWire(raw: String): WriteGateJudgeMode =
       Option(raw).map(_.trim.toLowerCase(java.util.Locale.ROOT)) match
@@ -121,6 +122,7 @@ object RuleGuardJudge:
       }
 
   private val ref = new java.util.concurrent.atomic.AtomicReference[Option[Face]](None)
+
   private val writeGateModeRef =
     new java.util.concurrent.atomic.AtomicReference[WriteGateJudgeMode](WriteGateJudgeMode.Off)
 

@@ -112,8 +112,8 @@ object RecursiveGrepGuard:
   private def isRecursiveFlag(token: String): Boolean =
     val t = token.trim
     t == "--recursive" || t == "--dereference-recursive" ||
-      (t.startsWith("-") && !t.startsWith("--") && t.length > 1 &&
-        t.drop(1).exists(ch => ch == 'r' || ch == 'R'))
+    (t.startsWith("-") && !t.startsWith("--") && t.length > 1 &&
+      t.drop(1).exists(ch => ch == 'r' || ch == 'R'))
 
   /** True when the token list contains a recursive grep invocation. */
   private def isRecursiveGrep(tokens: List[String]): Boolean =
@@ -133,7 +133,7 @@ object RecursiveGrepGuard:
     val toks = tokenize(segment)
     val direct = isRecursiveGrep(toks) && hasSensitivePath(segment)
     direct ||
-      (depth < 2 && toks.exists(t => t.exists(_.isWhitespace) && segmentViolates(t, depth + 1)))
+    (depth < 2 && toks.exists(t => t.exists(_.isWhitespace) && segmentViolates(t, depth + 1)))
 
   /**
    * Returns a rejection message when the command contains a recursive grep over

@@ -195,7 +195,8 @@ object BotHandoff:
     bots: List[BotRecord]
   ): Either[ToolError, Either[List[BotRecord], BotRecord]] =
     val clean = query.trim
-    if clean.isEmpty then Left(ToolError("SendMessage: bot target after `bot:` must be non-empty. (TARGET_BOT_NOT_FOUND)"))
+    if clean.isEmpty then
+      Left(ToolError("SendMessage: bot target after `bot:` must be non-empty. (TARGET_BOT_NOT_FOUND)"))
     else
       bots.find(b => b.id == clean || b.sessionId == clean) match
         case Some(bot) => Right(Right(bot))
@@ -266,7 +267,9 @@ object BotHandoff:
           case Right(Right(bot)) =>
             val requestIo =
               for
-                sourceBotName <- resolveSenderBotName(ctx, botStore).handleError(_ => nebflow.actor.MainBotIdentity.Name)
+                sourceBotName <- resolveSenderBotName(ctx, botStore).handleError(_ =>
+                  nebflow.actor.MainBotIdentity.Name
+                )
                 sourceDeviceName <- RemoteBotDeliver.resolveLocalDeviceName(ctx.sharedResources)
               yield HandoffToBotPort.Request(
                 sourceSessionId = ctx.sessionId.getOrElse(""),
@@ -279,42 +282,44 @@ object BotHandoff:
                 sourceBotName = sourceBotName,
                 sourceDeviceName = sourceDeviceName
               )
-            requestIo.flatMap(req => HandoffToBotPort.deliver(req).flatMap {
-              case Left(err) => IO.pure(Left(err))
-              case Right(_) =>
-                val now = System.currentTimeMillis()
-                val receiptObj = Json.obj(
-                  "targetKind" -> "bot".asJson,
-                  "targetId" -> bot.id.asJson,
-                  "targetName" -> bot.name.asJson,
-                  "targetSessionId" -> bot.sessionId.asJson,
-                  "botId" -> bot.id.asJson,
-                  "botName" -> bot.name.asJson,
-                  "botSessionId" -> bot.sessionId.asJson,
-                  "replyTo" -> ctx.sessionId.getOrElse("").asJson,
-                  "avatar" -> bot.avatar.asJson,
-                  "avatarUrl" -> bot.avatarUrl.asJson,
-                  "taskTitle" -> taskTitle.asJson,
-                  "taskDetail" -> taskDetail.asJson,
-                  "contextRefs" -> contextRefs.asJson,
-                  "deliveredAt" -> now.asJson
-                )
-                val pushWs = ctx.wsSend match
-                  case Some(send) =>
-                    send(
-                      Json.obj(
-                        "type" -> "handoffReceipt".asJson,
-                        "sessionId" -> ctx.sessionId.getOrElse("").asJson,
-                        "receipt" -> receiptObj
-                      )
-                    ).handleError(_ => ())
-                  case None => IO.unit
-                val outPayload = Json.obj(
-                  "status" -> "delivered".asJson,
-                  "handoffReceipt" -> receiptObj
-                )
-                pushWs.as(Right(ReceiptSentinel + outPayload.noSpaces))
-            })
+            requestIo.flatMap(req =>
+              HandoffToBotPort.deliver(req).flatMap {
+                case Left(err) => IO.pure(Left(err))
+                case Right(_) =>
+                  val now = System.currentTimeMillis()
+                  val receiptObj = Json.obj(
+                    "targetKind" -> "bot".asJson,
+                    "targetId" -> bot.id.asJson,
+                    "targetName" -> bot.name.asJson,
+                    "targetSessionId" -> bot.sessionId.asJson,
+                    "botId" -> bot.id.asJson,
+                    "botName" -> bot.name.asJson,
+                    "botSessionId" -> bot.sessionId.asJson,
+                    "replyTo" -> ctx.sessionId.getOrElse("").asJson,
+                    "avatar" -> bot.avatar.asJson,
+                    "avatarUrl" -> bot.avatarUrl.asJson,
+                    "taskTitle" -> taskTitle.asJson,
+                    "taskDetail" -> taskDetail.asJson,
+                    "contextRefs" -> contextRefs.asJson,
+                    "deliveredAt" -> now.asJson
+                  )
+                  val pushWs = ctx.wsSend match
+                    case Some(send) =>
+                      send(
+                        Json.obj(
+                          "type" -> "handoffReceipt".asJson,
+                          "sessionId" -> ctx.sessionId.getOrElse("").asJson,
+                          "receipt" -> receiptObj
+                        )
+                      ).handleError(_ => ())
+                    case None => IO.unit
+                  val outPayload = Json.obj(
+                    "status" -> "delivered".asJson,
+                    "handoffReceipt" -> receiptObj
+                  )
+                  pushWs.as(Right(ReceiptSentinel + outPayload.noSpaces))
+              }
+            )
       yield res
 
   private def resolveTargetBot(
@@ -493,74 +498,74 @@ object BotHandoff:
                             )
                           )
                           .flatMap { req =>
-                        val deliverFn = deliverOverride.getOrElse(HandoffToBotPort.deliver)
-                        deliverFn(req).flatMap {
-                          case Left(err) =>
-                            releaseInFlight()
-                            IO.pure(SelectionOutcome.Failed(err.message))
-                          case Right(_) =>
-                            val now = System.currentTimeMillis()
-                            val receiptObj = Json.obj(
-                              "targetKind" -> "bot".asJson,
-                              "targetId" -> bot.id.asJson,
-                              "targetName" -> bot.name.asJson,
-                              "targetSessionId" -> bot.sessionId.asJson,
-                              "botId" -> bot.id.asJson,
-                              "botName" -> bot.name.asJson,
-                              "botSessionId" -> bot.sessionId.asJson,
-                              "replyTo" -> cleanSessionId.asJson,
-                              "avatar" -> bot.avatar.asJson,
-                              "avatarUrl" -> bot.avatarUrl.asJson,
-                              "taskTitle" -> effTitle.asJson,
-                              "taskDetail" -> effDetail.asJson,
-                              "contextRefs" -> effRefs.asJson,
-                              "deliveredAt" -> now.asJson
-                            )
-                            keyOpt.foreach { k =>
-                              selectionStates.put(k, SelectionState.Consumed(bot.id, bot.name, now))
-                            }
-                            val markConsumed = sessionStore
-                              .updateToolUiMessage(
-                                cleanSessionId,
-                                t => isMatchingSelectionTool(t, cleanHandoffId),
-                                t =>
-                                  val updatedContent = parse(t.content).toOption
-                                    .map { json =>
-                                      json
-                                        .deepMerge(
-                                          Json.obj(
-                                            "consumed" -> true.asJson,
-                                            "selectedBotId" -> bot.id.asJson,
-                                            "selectedBotName" -> bot.name.asJson,
-                                            "deliveredAt" -> now.asJson
-                                          )
-                                        )
-                                        .spaces2
-                                    }
-                                    .getOrElse(t.content)
-                                  t.copy(content = updatedContent)
-                              )
-                              .handleError(_ => false)
-                            val receiptPayload = Json.obj(
-                              "status" -> "delivered".asJson,
-                              "handoffReceipt" -> receiptObj
-                            )
-                            val appendReceipt = sessionStore
-                              .appendUiMessages(
-                                cleanSessionId,
-                                List(
-                                  UiMessage.Tool(
-                                    label = s"HandoffToBot(${bot.name})",
-                                    summary = s"已转交 ${bot.name}",
-                                    content = ReceiptSentinel + receiptPayload.noSpaces
-                                  )
+                            val deliverFn = deliverOverride.getOrElse(HandoffToBotPort.deliver)
+                            deliverFn(req).flatMap {
+                              case Left(err) =>
+                                releaseInFlight()
+                                IO.pure(SelectionOutcome.Failed(err.message))
+                              case Right(_) =>
+                                val now = System.currentTimeMillis()
+                                val receiptObj = Json.obj(
+                                  "targetKind" -> "bot".asJson,
+                                  "targetId" -> bot.id.asJson,
+                                  "targetName" -> bot.name.asJson,
+                                  "targetSessionId" -> bot.sessionId.asJson,
+                                  "botId" -> bot.id.asJson,
+                                  "botName" -> bot.name.asJson,
+                                  "botSessionId" -> bot.sessionId.asJson,
+                                  "replyTo" -> cleanSessionId.asJson,
+                                  "avatar" -> bot.avatar.asJson,
+                                  "avatarUrl" -> bot.avatarUrl.asJson,
+                                  "taskTitle" -> effTitle.asJson,
+                                  "taskDetail" -> effDetail.asJson,
+                                  "contextRefs" -> effRefs.asJson,
+                                  "deliveredAt" -> now.asJson
                                 )
-                              )
-                              .handleError(_ => ())
-                            (markConsumed *> appendReceipt).as(
-                              SelectionOutcome.Delivered(cleanHandoffId, bot.id, bot.name, now, receiptObj)
-                            )
-                        }
+                                keyOpt.foreach { k =>
+                                  selectionStates.put(k, SelectionState.Consumed(bot.id, bot.name, now))
+                                }
+                                val markConsumed = sessionStore
+                                  .updateToolUiMessage(
+                                    cleanSessionId,
+                                    t => isMatchingSelectionTool(t, cleanHandoffId),
+                                    t =>
+                                      val updatedContent = parse(t.content).toOption
+                                        .map { json =>
+                                          json
+                                            .deepMerge(
+                                              Json.obj(
+                                                "consumed" -> true.asJson,
+                                                "selectedBotId" -> bot.id.asJson,
+                                                "selectedBotName" -> bot.name.asJson,
+                                                "deliveredAt" -> now.asJson
+                                              )
+                                            )
+                                            .spaces2
+                                        }
+                                        .getOrElse(t.content)
+                                      t.copy(content = updatedContent)
+                                  )
+                                  .handleError(_ => false)
+                                val receiptPayload = Json.obj(
+                                  "status" -> "delivered".asJson,
+                                  "handoffReceipt" -> receiptObj
+                                )
+                                val appendReceipt = sessionStore
+                                  .appendUiMessages(
+                                    cleanSessionId,
+                                    List(
+                                      UiMessage.Tool(
+                                        label = s"HandoffToBot(${bot.name})",
+                                        summary = s"已转交 ${bot.name}",
+                                        content = ReceiptSentinel + receiptPayload.noSpaces
+                                      )
+                                    )
+                                  )
+                                  .handleError(_ => ())
+                                (markConsumed *> appendReceipt).as(
+                                  SelectionOutcome.Delivered(cleanHandoffId, bot.id, bot.name, now, receiptObj)
+                                )
+                            }
                           }
                   }
             yield outcome

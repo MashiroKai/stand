@@ -42,7 +42,15 @@ class AuxLegUsageSpec extends FunSuite:
     withSink { buf =>
       val reply = LlmKernel.KernelReply(
         reply = "ok",
-        usage = Some(TokenUsage(inputTokens = 123, outputTokens = 45, cacheReadTokens = Some(100), cacheWriteTokens = Some(7), reasoningTokens = Some(9))),
+        usage = Some(
+          TokenUsage(
+            inputTokens = 123,
+            outputTokens = 45,
+            cacheReadTokens = Some(100),
+            cacheWriteTokens = Some(7),
+            reasoningTokens = Some(9)
+          )
+        ),
         providerId = "zhipu",
         model = "glm-5.4"
       )
@@ -92,7 +100,11 @@ class AuxLegUsageSpec extends FunSuite:
     val root = repoRoot / "src" / "main" / "scala"
     val files = os.walk(root).filter(p => p.last.endsWith(".scala") && os.isFile(p)).toList
     def codeLines(p: os.Path): List[(Int, String)] =
-      os.read.lines(p).zipWithIndex.map((t, i) => (i + 1, t)).toList
+      os.read
+        .lines(p)
+        .zipWithIndex
+        .map((t, i) => (i + 1, t))
+        .toList
         .filterNot { case (_, t) =>
           val s = t.trim
           s.startsWith("//") || s.startsWith("*") || s.startsWith("/*")

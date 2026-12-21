@@ -311,7 +311,8 @@ object KillGate:
               face.verdict(suspect, normalized, KillGateJudge.WatchdogTimeoutMs).attempt.flatMap {
                 case Left(err) =>
                   val info = nebflow.llm.decision.DecisionLegInfo.infoOf(err, elapsed())
-                  val cause = EscalationCause.ModelFailure(info.summary, info.elapsedMs, info.modelRef, info.failureClass)
+                  val cause =
+                    EscalationCause.ModelFailure(info.summary, info.elapsedMs, info.modelRef, info.failureClass)
                   val why = s"judge unavailable: ${err.getClass.getSimpleName} (${info.summary.take(120)})"
                   SegmentLedger.record(key, "escalate_human", None)
                   emitDecisionLegFailureCard(suspect, key, info, EscalationCause.kindOf(cause)) *>
@@ -443,7 +444,9 @@ object KillGate:
     decisionLegFailureSink.get() match
       case Some(send) =>
         send(frame).handleErrorWith(e =>
-          logger.warn(s"kill-gate decision-leg-failure card send failed suspect=${suspect.suspectId}: ${e.getClass.getSimpleName}")
+          logger.warn(
+            s"kill-gate decision-leg-failure card send failed suspect=${suspect.suspectId}: ${e.getClass.getSimpleName}"
+          )
         )
       case None => IO.unit
 

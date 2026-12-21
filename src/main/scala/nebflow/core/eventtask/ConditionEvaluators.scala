@@ -24,8 +24,10 @@ object ConditionVerdict:
 /** 插件事件检测命中：本次新信数量与最大编号（固定注入文本只使用这两个数）。 */
 final case class PluginEventHit(newCount: Int, maxUid: Long)
 
-/** 评估结果：判定 + 可选的新评估器状态（Some ⇒ 调用方持久化到 conditionState）+ 可选探针输出 / 退出码。
-  * oldValue / newValue / reason 供证据快照使用（旧值 → 新值、探针原因行）。 */
+/**
+ * 评估结果：判定 + 可选的新评估器状态（Some ⇒ 调用方持久化到 conditionState）+ 可选探针输出 / 退出码。
+ * oldValue / newValue / reason 供证据快照使用（旧值 → 新值、探针原因行）。
+ */
 case class ConditionOutcome(
   verdict: ConditionVerdict,
   nextState: Option[String],
@@ -38,6 +40,7 @@ case class ConditionOutcome(
 )
 
 object ConditionOutcome:
+
   def lastNonEmptyLine(text: String): Option[String] =
     text.linesIterator.map(_.trim).filter(_.nonEmpty).toList.lastOption
 
@@ -58,7 +61,14 @@ object TaskConditionEvaluator:
 
   /** 前缀评估器链（顺序即优先级；无命中 ⇒ ShellProbeEvaluator 兜底）。 */
   val prefixed: List[TaskConditionEvaluator] =
-    List(GitTipChangeEvaluator, TaskTerminalEvaluator, TaskLedgerEvaluator, DeviceOnlineEvaluator, ProbeTemplateEvaluator, PluginEventEvaluator)
+    List(
+      GitTipChangeEvaluator,
+      TaskTerminalEvaluator,
+      TaskLedgerEvaluator,
+      DeviceOnlineEvaluator,
+      ProbeTemplateEvaluator,
+      PluginEventEvaluator
+    )
 
   /** 兜底评估器：无前缀条件串 = 与 Bash 工具同源 shell 的探针。 */
   val fallback: TaskConditionEvaluator = ShellProbeEvaluator
@@ -283,7 +293,9 @@ object TaskTerminalEvaluator extends TaskConditionEvaluator:
       case _ =>
         logger
           .warn(s"Malformed task-terminal condition \"${condition.take(80)}\" — probe error")
-          .as(ConditionOutcome(ConditionVerdict.Failed(s"malformed task-terminal condition: ${condition.take(80)}"), None))
+          .as(
+            ConditionOutcome(ConditionVerdict.Failed(s"malformed task-terminal condition: ${condition.take(80)}"), None)
+          )
 
   private def nodeStatus(project: String, nodeId: String): IO[Either[String, String]] = IO
     .blocking {
@@ -323,7 +335,9 @@ object ProbeTemplateEvaluator extends TaskConditionEvaluator:
     val tokens = ProbeTemplates.tokenize(raw)
     tokens match
       case Nil =>
-        IO.pure(ConditionOutcome(ConditionVerdict.Failed("probe: missing template name (see `stand probe list`)"), None))
+        IO.pure(
+          ConditionOutcome(ConditionVerdict.Failed("probe: missing template name (see `stand probe list`)"), None)
+        )
       case name :: rest =>
         ProbeTemplates.parseRunArgs(rest) match
           case Left(err) =>
@@ -378,13 +392,21 @@ object ProbeTemplateEvaluator extends TaskConditionEvaluator:
                         val detail =
                           s"probe template $name error (exit $code): ${reasonOpt.getOrElse("no reason line")}" +
                             (if diag.nonEmpty then s" | stderr: $diag" else "")
-                        ConditionOutcome(ConditionVerdict.Failed(detail), None, reasonOpt, Some(code), reason = reasonOpt)
+                        ConditionOutcome(
+                          ConditionVerdict.Failed(detail),
+                          None,
+                          reasonOpt,
+                          Some(code),
+                          reason = reasonOpt
+                        )
               }
               .handleErrorWith { e =>
                 val msg = Option(e.getMessage).filter(_.trim.nonEmpty).getOrElse(e.getClass.getSimpleName)
-                logger.error(s"probe template $name threw for $taskId: $msg").as(
-                  ConditionOutcome(ConditionVerdict.Failed(s"probe template $name error: $msg"), None)
-                )
+                logger
+                  .error(s"probe template $name threw for $taskId: $msg")
+                  .as(
+                    ConditionOutcome(ConditionVerdict.Failed(s"probe template $name error: $msg"), None)
+                  )
               }
 
 end ProbeTemplateEvaluator
