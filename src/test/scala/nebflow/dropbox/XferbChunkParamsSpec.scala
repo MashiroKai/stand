@@ -245,7 +245,10 @@ class XferbChunkParamsSpec extends CatsEffectSuite:
     assert(AttachContract.shouldDegradeRateOn(err(AttachContract.Codes.WholeDigestMismatch)), "整件摘要不符 = 当前块长不可信")
     assert(AttachContract.shouldDegradeRateOn(err(AttachContract.Codes.QueueFull)), "relay 出向队列满 = 路径吃不下当前块长")
     assert(AttachContract.shouldDegradeRateOn(err(AttachContract.Codes.InsufficientDisk)), "接收端容量类降速")
-    assert(!AttachContract.shouldDegradeRateOn(err(AttachContract.Codes.TransferTimeout)), "纯超时不降（协议慢化 ≠ 链路慢；提速批 2026-12-21）")
+    assert(
+      !AttachContract.shouldDegradeRateOn(err(AttachContract.Codes.TransferTimeout)),
+      "纯超时不降（协议慢化 ≠ 链路慢；提速批 2026-12-21）"
+    )
     assert(!AttachContract.shouldDegradeRateOn(err(AttachContract.Codes.PeerUnreachable)), "对端不可达不降")
     assert(!AttachContract.shouldDegradeRateOn(err(AttachContract.Codes.SessionNotFound)), "会话类不降")
     assert(!AttachContract.shouldDegradeRateOn(err(AttachContract.Codes.InvalidArgument)), "参数类不降")

@@ -262,7 +262,11 @@ class DeviceXferRateSpec extends CatsEffectSuite:
     assert(second.isRight, s"second transfer failed: ${second.swap.getOrElse("").take(200)}")
     val seen = transport.puts.asScala.toList
     assertEquals(seen.size, 2)
-    assertEquals(seen.head.chunkSize, 1024 * 1024, "first transfer starts at the assumed-rate chunk (raised 2026-12-21)")
+    assertEquals(
+      seen.head.chunkSize,
+      1024 * 1024,
+      "first transfer starts at the assumed-rate chunk (raised 2026-12-21)"
+    )
     assertEquals(seen.last.chunkSize, AttachContract.MaxChunkSize, "a fast sample converges the chunk to the 4 MiB cap")
     assert(
       seen.last.rateBytesPerSec > DeviceXferService.XferRate.InitialRateBytesPerSec,

@@ -72,5 +72,5 @@ final class NeblinkServerFailover:
     lastGood.getOrElse {
       fallback.flatMap(fallbackOf(primary, _)) match
         case Some(fb) if !preferPrimary => fb
-        case _                          => primary
+        case _ => primary
     }

@@ -831,7 +831,12 @@ class NeblinkClient(
   /** 查号：精确匹配 neblink_id（默认=邮箱），大小写不敏感。 */
   def lookupUser(q: String): IO[Either[String, Json]] =
     withSession { token =>
-      sendRequest("GET", s"${serverOrigin}/api/users/lookup?q=${java.net.URLEncoder.encode(q, "UTF-8")}", "", Some(token))
+      sendRequest(
+        "GET",
+        s"${serverOrigin}/api/users/lookup?q=${java.net.URLEncoder.encode(q, "UTF-8")}",
+        "",
+        Some(token)
+      )
         .map(_.flatMap(body => decode[Json](body).left.map(_.getMessage)))
     }
 
@@ -844,7 +849,12 @@ class NeblinkClient(
    */
   def searchUser(q: String): IO[Either[String, Json]] =
     withSession { token =>
-      sendRequest("GET", s"${serverOrigin}/api/users/search?q=${java.net.URLEncoder.encode(q, "UTF-8")}", "", Some(token))
+      sendRequest(
+        "GET",
+        s"${serverOrigin}/api/users/search?q=${java.net.URLEncoder.encode(q, "UTF-8")}",
+        "",
+        Some(token)
+      )
         .map(_.flatMap(body => decode[Json](body).left.map(_.getMessage)))
     }
 

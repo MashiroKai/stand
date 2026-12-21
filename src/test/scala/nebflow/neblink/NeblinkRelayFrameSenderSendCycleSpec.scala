@@ -524,8 +524,8 @@ class NeblinkRelayFrameSenderSendCycleSpec extends CatsEffectSuite:
       raced <- IO.race(fib6.join, IO.sleep(200.millis).as("blocked"))
       _ <- raced match
         case Right("blocked") => IO.unit
-        case Right(_)         => IO.raiseError(new AssertionError("队列满时第 6 发竟返回（背压失守）"))
-        case Left(_)          => IO.raiseError(new AssertionError("gated 前提失效：第 6 发竟已入队返回？夹具失效"))
+        case Right(_) => IO.raiseError(new AssertionError("队列满时第 6 发竟返回（背压失守）"))
+        case Left(_) => IO.raiseError(new AssertionError("gated 前提失效：第 6 发竟已入队返回？夹具失效"))
       _ <- IO(gated(0).complete(fake)) // B1 写完 ⇒ 写者取 B2 ⇒ 队列腾一槽 ⇒ B6 入队
       _ <- awaitFiber(fib6)
       _ <- IO(assertEquals(fake.sent.toArray.map(_.toString).toSeq, Seq("B1", "B2"), "腾位后写者按 FIFO 取 B2；B6 已入队待写"))
@@ -544,8 +544,8 @@ class NeblinkRelayFrameSenderSendCycleSpec extends CatsEffectSuite:
       raced <- IO.race(fib.join, IO.sleep(150.millis).as("pending"))
       _ <- raced match
         case Right("pending") => IO.unit
-        case Right(_)         => IO.raiseError(new AssertionError("尾帧竟在写完前返回"))
-        case Left(_)          => IO.raiseError(new AssertionError("gated 前提失效：尾帧竟已写完"))
+        case Right(_) => IO.raiseError(new AssertionError("尾帧竟在写完前返回"))
+        case Left(_) => IO.raiseError(new AssertionError("gated 前提失效：尾帧竟已写完"))
       _ <- IO(f1.complete(fake))
       _ <- awaitFiber(fib)
       _ <- IO(assertEquals(fake.sent.toArray.map(_.toString).toSeq, Seq("tail")))
@@ -562,21 +562,21 @@ class NeblinkRelayFrameSenderSendCycleSpec extends CatsEffectSuite:
       if calls.incrementAndGet() == 1 then f1
       else CompletableFuture.completedFuture(fake)
     for
-      _ <- sender.sendPipelined("B1")                 // 出线，gated 在飞
-      _ <- sender.sendPipelined("B2")                 // 入队
+      _ <- sender.sendPipelined("B1") // 出线，gated 在飞
+      _ <- sender.sendPipelined("B2") // 入队
       waiter <- sender.sendPipelinedAwait("B3").start // 入队 + 等待本帧写完
       _ <- IO.sleep(120.millis)
       _ <- IO(f1.completeExceptionally(new IOException("Output closed")))
       outcome <- waiter.join
       _ <- outcome match
         case Outcome.Errored(e: IOException) => IO(assertEquals(e.getMessage, "Output closed"))
-        case Outcome.Errored(other)          => failWith(other, "IOException")
-        case Outcome.Succeeded(_)            => IO.raiseError(new AssertionError("在途写失败竟未传播到等待者"))
-        case Outcome.Canceled()              => IO.raiseError(new AssertionError("等待者竟被取消"))
+        case Outcome.Errored(other) => failWith(other, "IOException")
+        case Outcome.Succeeded(_) => IO.raiseError(new AssertionError("在途写失败竟未传播到等待者"))
+        case Outcome.Canceled() => IO.raiseError(new AssertionError("等待者竟被取消"))
       _ <- sender.sendPipelined("B4").attempt.flatMap {
         case Left(e: IOException) => IO(assertEquals(e.getMessage, "Output closed", "粘滞失败如实传播"))
-        case Left(other)          => failWith(other, "IOException（粘滞）")
-        case Right(_)             => IO.raiseError(new AssertionError("写失败后 admit 竟成功（粘滞失守）"))
+        case Left(other) => failWith(other, "IOException（粘滞）")
+        case Right(_) => IO.raiseError(new AssertionError("写失败后 admit 竟成功（粘滞失守）"))
       }
       _ <- IO(assertEquals(fake.callCount, 1, "失败后无线面再入（绝无半截周期）"))
     yield ()
@@ -588,8 +588,7 @@ class NeblinkRelayFrameSenderSendCycleSpec extends CatsEffectSuite:
     val sender = new RelayFrameSender(fake, sendTimeoutSec = 5, pendingRetryMillis = 5)
     // 每帧 20ms 写完：写出线程在 6 帧上活跃 ~120ms，控制帧与它竞争公平锁 ⇒
     // tunnel-control 车道必须在帧界先行。
-    fake.behavior = () =>
-      CompletableFuture[WebSocket]().completeOnTimeout(fake, 20, TimeUnit.MILLISECONDS)
+    fake.behavior = () => CompletableFuture[WebSocket]().completeOnTimeout(fake, 20, TimeUnit.MILLISECONDS)
     for
       _ <- (1 to 6).toList.traverse_(i => sender.sendPipelined(s"B$i"))
       timed <- sender.sendControl("""{"type":"pong"}""").timed
@@ -609,8 +608,7 @@ class NeblinkRelayFrameSenderSendCycleSpec extends CatsEffectSuite:
     def throttledFake(): (GateFakeWebSocket, RelayFrameSender) =
       val fake = new GateFakeWebSocket()
       val sender = new RelayFrameSender(fake, sendTimeoutSec = 5, pendingRetryMillis = 5)
-      fake.behavior = () =>
-        CompletableFuture[WebSocket]().completeOnTimeout(fake, 50, TimeUnit.MILLISECONDS)
+      fake.behavior = () => CompletableFuture[WebSocket]().completeOnTimeout(fake, 50, TimeUnit.MILLISECONDS)
       (fake, sender)
     val (fakeS, senderS) = throttledFake()
     val (fakeP, senderP) = throttledFake()
