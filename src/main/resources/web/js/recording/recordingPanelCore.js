@@ -54,6 +54,9 @@ export function recordStatusView(summary) {
     etaS: positiveOrNull(summary?.etaS),
     errorCode: err && typeof err.code === 'string' ? err.code : '',
     errorMessage: err && typeof err.message === 'string' ? err.message : '',
+    // #5766：重启打断是**有明确出路**的失败（录音还在，重试即可）——界面按独立
+    // 状态呈现，不再套「失败」泛称。判定与后端 TranscribeError.Interrupted 对表。
+    interrupted: !!(err && err.code === 'INTERRUPTED'),
     usedBackup: Boolean(summary?.usedBackupEngine),
   };
 }

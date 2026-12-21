@@ -50,7 +50,7 @@ import {
 export const MOBILE_LIST_PAGE = 'recordings';
 export const MOBILE_DETAIL_PAGE = 'recording-detail';
 
-/** @type {{items: any[], loaded: boolean, loading: boolean, error: any, importing: boolean, actionError: any, busyId: string, query: string, searchOpen: boolean, engine: {loaded: boolean, engines: any[], defaultEngineId: string|null, backupEngineId: string|null}, engineSheet: any, menuId: string, renameSheet: any, projectId: string, projects: any[], projectsLoaded: boolean, capture: {active: boolean, busy: boolean, startedAtMs: number, error: any, timer: any}}} */
+/** @type {{items: any[], loaded: boolean, loading: boolean, error: any, importing: boolean, actionError: any, softNotice: string, busyId: string, query: string, searchOpen: boolean, engine: {loaded: boolean, engines: any[], defaultEngineId: string|null, backupEngineId: string|null}, engineSheet: any, menuId: string, renameSheet: any, projectId: string, projects: any[], projectsLoaded: boolean, capture: {active: boolean, busy: boolean, startedAtMs: number, error: any, timer: any}}} */
 const list = {
   items: [],
   loaded: false,
@@ -58,6 +58,8 @@ const list = {
   error: null,
   importing: false,
   actionError: null,
+  // #5766：幽灵行（后端已不存在/无归属）清除后的**非报错**提示——不再红字报死。
+  softNotice: '',
   busyId: '',
   query: '',
   searchOpen: false,
@@ -156,6 +158,7 @@ function onLocaleChanged() {
 async function reloadList() {
   list.loading = true;
   list.error = null;
+  list.softNotice = '';
   paintList();
   try {
     const items = await listRecordings();
@@ -266,9 +269,13 @@ function rowHtml(summary) {
     const short = engineShortName(m.engineName);
     parts.push(m.usedBackup ? t('recording.list.engineBackup', { name: short }) : short);
   }
-  const statusText = st.usedBackup
-    ? `${t(st.statusKey)} · ${t('recording.list.backupBadge')}`
-    : t(st.statusKey);
+  // #5766：重启打断有明确出路（录音还在，重试即可）——状态行直接给实情
+  // 「转写被重启打断」，不再套「失败」泛称；副行降级为「该怎么办」提示。
+  const statusText = st.interrupted
+    ? t('recording.err.interruptedTitle')
+    : st.usedBackup
+      ? `${t(st.statusKey)} · ${t('recording.list.backupBadge')}`
+      : t(st.statusKey);
   const progress = pv.running
     ? `<span class="rm-prog" role="progressbar" data-rm-progress="${pv.pct}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pv.pct}">`
       + `<span class="rm-prog-fill" style="width:${pv.pct}%"></span></span>`
@@ -279,7 +286,9 @@ function rowHtml(summary) {
   let errText = '';
   if (st.errorCode || st.errorMessage) {
     const ev = errorView({ code: st.errorCode, message: st.errorMessage });
-    errText = ev.through ? st.errorMessage : t(ev.titleKey);
+    errText = ev.through
+      ? st.errorMessage
+      : (st.interrupted ? (ev.hintKey ? t(ev.hintKey) : '') : t(ev.titleKey));
   }
   const err = errText ? `<span class="rm-row-err">${escapeHtml(errText)}</span>` : '';
   const busy = isBusyStatus(summary?.status) || pv.running;
@@ -481,11 +490,13 @@ function wireListRows() {
 
 async function forwardFromList(summary) {
   if (!summary || isCaptureLocked() || !canForwardRecording(summary)) return;
+  const id = String(summary.id || '');
   list.actionError = null;
   try {
-    await forwardRecording(String(summary.id || ''), summary);
+    await forwardRecording(id, summary);
   } catch (err) {
-    list.actionError = errInfo(err);
+    if (isGhostNotFound(err)) dropGhostRow(id);
+    else list.actionError = errInfo(err);
   }
   paintList();
 }
@@ -543,6 +554,11 @@ function paintList() {
     return;
   }
   const items = filteredSortedItems();
+  // #5766：幽灵行清理提示走**中性** rm-note（非 rm-note--err）——列表/详情遇到缺失
+  // 录音要优雅降级，不红字报死（作者令 2026-12-22）。
+  const softNotice = list.softNotice
+    ? `<div class="rm-note">${escapeHtml(list.softNotice)}</div>`
+    : '';
   const actionErr = list.actionError
     ? `<div class="rm-note rm-note--err" role="alert">${escapeHtml(list.actionError.code
       ? t('recording.list.errorLine', { code: String(list.actionError.code) })
@@ -550,14 +566,14 @@ function paintList() {
     : '';
   if (!items.length) {
     const emptyKey = list.query.trim() ? 'recording.mobile.noMatch' : 'recording.list.empty';
-    setHtmlTree(host, actionErr + `<div class="rm-note">${escapeHtml(t(emptyKey))}</div>` + vpRowHtml());
+    setHtmlTree(host, softNotice + actionErr + `<div class="rm-note">${escapeHtml(t(emptyKey))}</div>` + vpRowHtml());
     return;
   }
   if (list.menuId && !items.some((r) => String(r?.id || '') === list.menuId)) list.menuId = '';
   const today = [];
   const earlier = [];
   for (const it of items) (isTodayMs(it?.createdAtMs) ? today : earlier).push(it);
-  let html = actionErr;
+  let html = softNotice + actionErr;
   if (today.length) {
     html += `<div class="rm-glabel">${escapeHtml(t('recording.mobile.today'))}</div>` + today.map(rowHtml).join('');
   }
@@ -823,6 +839,26 @@ function toggleDirectRecording() {
   void beginDirectRecording();
 }
 
+/** #5766：`RECORDING_NOT_FOUND`（404）判定——幽灵行就地清除，不红字报死。 */
+function isGhostNotFound(err) {
+  return errInfo(err).code === 'RECORDING_NOT_FOUND';
+}
+
+/** #5766：列表/详情遇到后端已不存在的录音 ⇒ 行就地移除 + 中性提示；详情态同步复位。 */
+function dropGhostRow(id) {
+  const recId = String(id || '');
+  if (!recId) return;
+  list.items = list.items.filter((r) => String(r?.id || '') !== recId);
+  list.softNotice = t('recording.list.ghostRemoved');
+  if (detail.id === recId) {
+    detail.id = '';
+    detail.data = null;
+    detail.summary = null;
+    pendingId = '';
+    destroyAudio();
+  }
+}
+
 async function retryFromList(id) {
   if (!id || list.busyId) return;
   list.busyId = id;
@@ -831,7 +867,8 @@ async function retryFromList(id) {
     await retryRecording(id);
     await reloadList();
   } catch (err) {
-    list.actionError = errInfo(err);
+    if (isGhostNotFound(err)) dropGhostRow(id);
+    else list.actionError = errInfo(err);
     paintList();
   } finally {
     list.busyId = '';
@@ -1330,6 +1367,14 @@ async function loadDetail(id) {
     if (vp) applyVoiceprints(vp);
   } catch (err) {
     if (detail.id !== recId) return;
+    // #5766：详情打不开（后端已不存在/无归属）⇒ 幽灵行就地清除 + 中性提示，
+    // 自动退回列表——不红字报死（作者令 2026-12-22）。
+    if (isGhostNotFound(err)) {
+      dropGhostRow(recId);
+      if (typeof nav.pop === 'function') nav.pop();
+      paintList();
+      return;
+    }
     detail.error = errInfo(err);
   } finally {
     if (detail.id === recId) {
@@ -1576,7 +1621,12 @@ function statusBlockHtml(d) {
   if (m.durationS) parts.push(formatClock(m.durationS));
   if (m.speakerCount) parts.push(t('recording.list.speakerCount', { n: String(m.speakerCount) }));
   if (m.engineName) parts.push(m.usedBackup ? t('recording.list.engineBackup', { name: m.engineName }) : m.engineName);
-  const label = st.usedBackup ? `${t(st.statusKey)} · ${t('recording.list.backupBadge')}` : t(st.statusKey);
+  // #5766：详情页与列表行同一口径——打断态直接亮「转写被重启打断」，不套「失败」泛称。
+  const label = st.interrupted
+    ? t('recording.err.interruptedTitle')
+    : st.usedBackup
+      ? `${t(st.statusKey)} · ${t('recording.list.backupBadge')}`
+      : t(st.statusKey);
   let html = `<div class="rm-dstatus rm-tone--${st.tone}">`
     + `<span class="rm-dstatus-label">${escapeHtml(label)}</span>`
     + `<span class="rm-dmeta">${escapeHtml(parts.join(' · '))}</span>`
@@ -2067,7 +2117,11 @@ async function runForward() {
   const id = detail.id;
   if (!id || detail.busy) return;
   let exported = detail.exported && detail.exported.markdown ? detail.exported : null;
-  if (!exported) exported = await runExport({ download: false });
+  if (!exported) exported = await runExport({ download: false }).catch((err) => {
+    // #5766：导出腿 404（录音已不存在）⇒ 幽灵行清理并退回列表，不再续跑转发。
+    if (isGhostNotFound(err)) { dropGhostRow(id); if (typeof nav.pop === 'function') nav.pop(); paintList(); }
+    throw err;
+  });
   const d = detail.data || {};
   const bodyText = exported && exported.markdown
     ? exported.markdown
@@ -2106,6 +2160,13 @@ async function runRetry() {
     await retryRecording(id);
     await loadDetail(id);
   } catch (err) {
+    // #5766：重试打到已不存在的录音 ⇒ 幽灵行清理 + 退回列表，不红字报死。
+    if (isGhostNotFound(err)) {
+      dropGhostRow(id);
+      if (typeof nav.pop === 'function') nav.pop();
+      paintList();
+      return;
+    }
     detail.actionError = errInfo(err);
   } finally {
     detail.busy = '';
@@ -2123,6 +2184,13 @@ async function runCancel() {
     await cancelRecording(id);
     await loadDetail(id);
   } catch (err) {
+    // #5766：取消打到已不存在的录音 ⇒ 同口径幽灵清理（非报错收场）。
+    if (isGhostNotFound(err)) {
+      dropGhostRow(id);
+      if (typeof nav.pop === 'function') nav.pop();
+      paintList();
+      return;
+    }
     detail.actionError = errInfo(err);
   } finally {
     detail.busy = '';

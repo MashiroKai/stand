@@ -1497,7 +1497,13 @@ body.mobile-layer .rm-lock-note {
 }
 body.mobile-layer .rm-lock-note svg { flex: none; width: 14px; height: 14px; display: block; }
 
-/* 01 底部居中「开始录音」主 FAB（居中悬浮、宽度随内容、不与 dock 相交、滚动不占位 + 渐隐遮罩） */
+/* 01 底部居中「开始录音」主 FAB（居中悬浮、宽度随内容、不与 dock 相交）。
+   台账 5766 作者令「悬浮开始录音按钮压字，修掉重叠」：滚域**视口让位**取代旧
+   「scroll-end 末端垫底 + FAB 带渐隐遮罩」——旧机制只保证滚到底时末行完整，
+   滚动中途内容仍从浮钮下穿过（作者实拍 2026-12-22 02:20：FAB 盖住行元信息）。
+   现在 FAB 可见时页体盒子直接止于 FAB 带上方（dock 净空 + 钮带档 --mpage-fab-clearance），
+   内容任何滚动位都到不了浮钮底下；旧 ::after 渐隐遮罩与页级 --mobile-fab-layer
+   改写（mobileLayer.css 同名 :has 泛则已覆盖 .stand-fab--bc）随之退役。 */
 body.mobile-layer .rm-fab-primary svg { display: block; }
 body.mobile-layer .rm-fab-primary.stand-fab--bc {
   position: absolute;
@@ -1513,24 +1519,9 @@ body.mobile-layer .rm-fab-primary.stand-fab--bc {
 body.mobile-layer .rm-fab-primary.stand-fab--bc[hidden] { display: none; }
 body.mobile-layer .rm-fabbar .stand-fab-pill-btn[hidden],
 body.mobile-layer .rm-fab-primary-inline[hidden] { display: none; }
-body.mobile-layer .mobile-page:has(.rm-fab-primary.stand-fab--bc:not([hidden])) {
-  --mobile-fab-layer: var(--mpage-fab-clearance);
-}
-body.mobile-layer .mobile-page:has(.rm-fab-primary.stand-fab--bc:not([hidden]))::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: var(--mobile-dock-top);
-  height: calc(var(--ds-space-4, 16px) + var(--band-d, 48px) + var(--ds-space-4, 16px));
-  z-index: 15;
-  pointer-events: none;
-  background: linear-gradient(
-    to top,
-    var(--color-bg) 0%,
-    color-mix(in srgb, var(--color-bg) 72%, transparent) 42%,
-    transparent 100%
-  );
+body.mobile-layer .mobile-page:has(.rm-fab-primary.stand-fab--bc:not([hidden])) .mobile-page-body {
+  margin-bottom: calc(var(--mobile-dock-clearance) + var(--mpage-fab-clearance));
+  padding-bottom: 0;
 }
 
 /* 05 详情页：横内距 16；右下统一悬浮胶囊（搜索圆钮 + 蓝宝石主按钮「交给智能体」） */
@@ -1600,6 +1591,9 @@ body.mobile-layer .rm-sheet-row--field { grid-template-columns: minmax(0, 1fr); 
    鼠标横拖露出紧凑图标三钮（3×36px）；删除走居中玻璃确认卡；文稿页去掉内联重试/删除行。 */
 
 .recording-row { position: relative; }
+/* 台账 5766：统一转发图标（forwardIcon.js 单源）SVG 不带宽高——桌面行动作槽在此定尺寸
+   （手机层 .swipe-btn svg / .rm-inline-menu button svg 各有一行同档规则）。 */
+.recording-row .recording-swipe-btn svg { width: 18px; height: 18px; display: block; }
 .recording-row .row-more {
   display: none;
   position: absolute;

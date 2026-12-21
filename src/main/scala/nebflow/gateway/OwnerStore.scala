@@ -79,6 +79,32 @@ final class OwnerStore private (file: Path):
   def resolveResource(kind: String, resourceId: String): IO[Option[String]] =
     resolve(resourceKey(kind, resourceId))
 
+  /**
+   * Boot-time adoption (#5766)：给**没有** owner 行的既存资源补一行机器本地哨兵归属
+   * （[[ConsoleTicketStore.LocalAccountSub]]）——补缺不覆盖：已有行（任何 owner）原样
+   * 保留，跨账号隔离与 fail-closed 语义不变。旧记录（登记表建立/落盘前创建的）与
+   * `gateway-owners.json` 丢失后幸存的记录由此重新可开，不再「列表可见、点开 404」。
+   * 返回实际补行数。
+   */
+  def adoptMissingResources(kind: String, resourceIds: Seq[String], ownerSub: String): IO[Int] =
+    IO.blocking(synchronized {
+      if !GatewayOwnership.isKnownOwner(ownerSub) then 0
+      else
+        try
+          val rows = read()
+          var adopted = 0
+          val updated = resourceIds.foldLeft(rows) { (acc, id) =>
+            val key = resourceKey(kind, id)
+            if isValidKey(key) && !acc.contains(key) then
+              adopted += 1
+              acc.updated(key, ownerSub)
+            else acc
+          }
+          if adopted > 0 then persist(updated)
+          adopted
+        catch case NonFatal(_) => 0
+    })
+
   def copyResource(kind: String, sourceId: String, targetId: String, credential: Credential): IO[Boolean] =
     copyOwned(resourceKey(kind, sourceId), resourceKey(kind, targetId), credential)
 

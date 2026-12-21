@@ -4,6 +4,7 @@ import cats.effect.{Fiber, IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
+import nebflow.neblink.portal.ConsoleTicketStore
 import nebflow.shared.{NebflowLogger, PathUtil}
 
 import java.nio.file.{Files, Path}
@@ -122,6 +123,15 @@ class RecordingTasks(
       _ <- RecordingCaptureStore.sweepExpired()
       cfg <- engineConfig()
       recs <- RecordingStore.list()
+      // #5766：owner 登记表缺行的既存录音补机器本地哨兵归属（补缺不覆盖）——
+      // 否则「列表可见、点开/重试 404 unknown recording」（作者实拍 rec-37119826）。
+      adopted <- OwnerStore
+        .forDataRoot(PathUtil.dataRoot.toNIO)
+        .adoptMissingResources("recording", recs.map(_.id), ConsoleTicketStore.LocalAccountSub)
+      _ <-
+        if adopted > 0 then
+          IO(logger.warnSync(s"recording owner registry: adopted $adopted recording(s) without an owner row"))
+        else IO.unit
       active = recs.filterNot(_.status.isTerminal)
       _ <- active.traverse_ { rec =>
         val volcanoResumable =

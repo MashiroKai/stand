@@ -31,6 +31,7 @@ import { pcmCaptureSupported, startPcmCapture, titleStamp } from './recordingCap
 import { createDraftUploader, defaultChunkStore, resumePendingCaptures } from './recordingDraftQueue.js';
 import { enhanceSwipeRow, closeActiveSwipe } from '../components/swipeActions.js';
 import { showPopupMenu } from '../contextMenu.js';
+import { FORWARD_ICON } from '../forwardIcon.js';
 import {
   canForwardRecording, forwardRecording, exportMarkdownForRecording,
   confirmDeleteRecording, openRenameDialog, RECORDING_ICON,
@@ -313,7 +314,9 @@ function rowMenuItems(summary) {
     },
     {
       label: t('recording.doc.forwardBtn'),
-      icon: 'forward',
+      // 台账 5766：统一转发入口（forwardIcon.js 单源，contextMenu 的 iconSvg 槽优先），
+      // 不再走 lucide 'forward' 字形。
+      iconSvg: FORWARD_ICON,
       disabled: !canForward || locked,
       onClick: () => { void forwardFromRow(summary); },
     },
