@@ -23,11 +23,15 @@ import nebflow.shared.{AskItem, AskUserAnswerAttachments, ContentBlock, NebflowL
  *      ensureSessionActorRef（WebSocketRoutes.ensureSessionActor，只激活已持久化会话、
  *      绝不创建幽灵会话）唤醒后投递 ImmediateInput；
  *   3. 原会话为 delegate-* 且非手工恢复 ⇒ SessionResumption.resumeInPlace 原位唤醒并注入；
- *   4. 需手工恢复的 delegate 或其它非持久化会话 ⇒ 落 SessionMailbox 或记 WARN。
+ *   4. 需手工恢复的 delegate 或其它解析/唤醒不了的会话 ⇒ **一律落 SessionMailbox
+ *      持久邮箱**（数据根 sessions/<sid>/mailbox/pending，会话唤醒即排水——作者
+ *      2026-12-21 裁定：答案不因来源暂时不可达而静默丢）；落箱失败 ⇒ ERROR +
+ *      审计行 event=late-answer-undeliverable（记录保留可归因，仍不静默）。
  */
 object LateAskUserReply:
 
   private val logger = NebflowLogger.forName("stand.agent.lateAskUser")
+  private val audit = NebflowLogger.forName("stand.audit")
 
   def deliver(
     resources: SharedResources
@@ -130,9 +134,33 @@ object LateAskUserReply:
                 }
           }
         case _ =>
-          logger.warn(
-            s"late AskUser reply: requestId=$requestId — target session $targetSession could not be resolved/awakened"
-          )
+          // 作者 2026-12-21 裁定：来源会话既不在注册表、经 ensure 唤醒失败，也不是可
+          // 原位恢复的内置执行器 delegate ⇒ 答案落 SessionMailbox **持久邮箱**（数据根
+          // sessions/<sid>/mailbox/pending，会话唤醒即排水）——绝不静默丢；落箱失败
+          // ⇒ ERROR + 审计行（event=late-answer-undeliverable，记录保留可归因）。
+          enqueueMailbox(targetSession, requestId, injectText).flatMap {
+            case SessionMailbox.MailResult.Failed(cause) =>
+              logger
+                .error(
+                  s"late AskUser reply UNDELIVERABLE: requestId=$requestId — target session $targetSession could " +
+                    s"not be resolved/awakened and the durable mailbox enqueue FAILED ($cause); " +
+                    "record kept via audit row (no silent loss)"
+                )
+                .handleErrorWith(_ => IO.unit) *>
+                audit
+                  .info(
+                    s"event=late-answer-undeliverable requestId=$requestId targetSession=$targetSession " +
+                      s"injectChars=${injectText.length} cause=$cause"
+                  )
+                  .handleErrorWith(_ => IO.unit)
+            case other =>
+              logger
+                .info(
+                  s"late AskUser reply: requestId=$requestId — target session $targetSession unresolvable now; " +
+                    s"answer queued in the durable mailbox ($other), drained when the session wakes"
+                )
+                .void
+          }
       }
 
     resources.agentRegistry.get.flatMap { registry =>
@@ -146,7 +174,12 @@ object LateAskUserReply:
         case None => tryEnsureOrDelegate
     }
 
-  private def enqueueMailbox(targetSession: String, requestId: String, injectText: String): IO[Unit] =
+  /** 持久邮箱入队（幂等 identity=askuser-late-reply-<requestId>）；结果交调用方显式处置。 */
+  private def enqueueMailbox(
+    targetSession: String,
+    requestId: String,
+    injectText: String
+  ): IO[SessionMailbox.MailResult] =
     val event = AgentCommand.ExternalEvent(
       "askUser",
       "late-reply",
@@ -164,6 +197,5 @@ object LateAskUserReply:
         producer = "askuser-late-reply",
         deduplicateReceipts = true
       )
-      .void
 
 end LateAskUserReply

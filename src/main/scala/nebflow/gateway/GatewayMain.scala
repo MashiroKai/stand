@@ -1623,6 +1623,11 @@ object GatewayMain extends IOApp:
                                                 // 未闭 permission 单不再重装成卡，改为清除 + 审计；存活条目
                                                 // 原样重装（迟到答复/复活会话语义不破）。判定面异常按存活
                                                 // 处理（PendingAskSessionGate 保守方向）。
+                                                // 作者 2026-12-21 10:10 裁定：非 delegate 来源的挂起提问跨重启
+                                                // 一律保留并重挂（仍可作答）——原 C/R5 的 staleSession 探针在
+                                                // boot 期对上惰性空注册表，把 bot/temp 来源的活问题误判死亡
+                                                // （实证 asknb-c73e88adf5dc48c2，13.4h），已撤销；唤醒不了的
+                                                // 来源由 LateAskUserReply 落 SessionMailbox 持久邮箱兜底。
                                                 nebflow.agent.PendingAskSessionGate
                                                   .production(sharedResources.subAgentTaskStore)
                                                   .flatMap { gate =>
@@ -1632,10 +1637,6 @@ object GatewayMain extends IOApp:
                                                         sessionStore.appendUiMessages(rootSid, List(msg)),
                                                       retireAskTodo = (_: String) => IO.unit,
                                                       requesterGone = gate,
-                                                      // C/R5（作者 2026-12-19 裁定）：来源会话已不在的历史
-                                                      // pending 提问不再重放（一次性清理 + 丢弃清单日志）。
-                                                      staleSession =
-                                                        nebflow.agent.PendingAskSessionGate.liveSessionProbe(sharedResources),
                                                       // boot 期 hub 刚 spawn 为空槽（无在飞等待），且台账接口
                                                       // 对 true / 探测异常按「正在被等待」保守保留。
                                                       isPendingLive = (_: String) => IO.pure(false)
