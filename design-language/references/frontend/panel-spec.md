@@ -158,6 +158,65 @@ width:max-content; min-width:140px; max-width:280px` ⇒ 面板宽 = 最长一�
 shrink-to-fit 块会把多个百分比子项的 max-content 相加，撑出大片空白）。手机锚定浮层
 （`.nf-anchor-menu`）与手机全屏动作表是紧凑手机档，不在此列。
 
+### 5.2 面板横向空间边界（panel-horizontal-bound 批 · 2026-12-21 作者令裁定）
+
+> 作者令（2026-12-21 09:32，语境 = 手机截图：插件卡被视口裁切、插件名切到屏外、
+> scope 药丸横向溢出叠上 kind 药丸、描述出界——逐字）：
+> 「我们面板都必须要有横向的空间限制 作为面板的设计约束 要避免出现目前插件面板
+> 出现的情况。另外群聊设计对话 也要让消息铺满。」
+
+一条裁定两面：**横向有界是面板的设计约束**（本节），**群聊消息行铺满**（第 4 条）。
+
+- **R1 横向有界**：所有面板（§0 三类）内容不得横向溢出视口/所在容器；文档
+  `scrollWidth ≤ 视口宽`；祖先滚动链不得出现可横向平移的滚动体
+  （`scrollWidth − clientWidth ≤ 1`）。
+- **R2 长内容逐件有策略**：长文本、标签/徽章（药丸族）、长路径 URL/token、多键
+  chip 行必须逐件声明折行或截断策略之一——默认**折行**
+  （`overflow-wrap:anywhere` + `min-width:0` + `max-width:100%`）；确实不可折行的
+  小件（单行徽章/行内值）才用 `white-space:nowrap`，且**同块**必须带
+  `overflow:hidden` + `text-overflow:ellipsis`。禁「百分比上限 + 共享 nowrap」同体
+  ——改前插件卡病根：`.plugins-type-pill` 共享 nowrap 压死
+  `overflow-wrap:anywhere`，`max-width:240px` 的 480px 项目串画出药丸 131px。
+- **R3 卡片不撑爆不被裁**：flex/grid 子项一律 `min-width:0`（detail 区直子件再加
+  `max-width:100%` 结构兜底）；卡片在窄视口（390）只折行增高，不出界、不被视口
+  裁切、不与兄弟件重叠。
+- **R4 群聊消息行铺满**：会话窗群行行壳上限对群窗放开为 100%
+  （`.fm-flow[data-conv-kind='group'] .row.fm-msg`，`css/friends.css`；标记单点 =
+  `js/messages.js` `flow.dataset.convKind`）——长消息横向铺满会话窗内容宽（头像列
+  属消息行的一部分，泡吃满行壳内容盒），短消息仍按内容自适应、不强行拉满；
+  好友窗/设备窗维持 `--ds-bubble-max-w`（80%）上限，零变化。
+
+**写面板时的可执行复核清单**（渲染腿 = `tests/panel-horizontal-bound.spec.mjs`：
+插件面板手机 390 + 桌面 1440 两档、群窗桌面 1280 + 手机 390 两档）：
+
+1. 手机 390 与桌面 1440 两档展开全部卡片/长内容夹具，目检零出界、零重叠、零裁切；
+2. `docScrollW ≤ 视口宽`；root 到文档的祖先链无 `scrollWidth − clientWidth > 1`；
+3. 长串夹具（长项目串 / 长 URL / 长 token）逐件有 R2 策略声明（§5.2.1 登记）；
+4. 文字墨迹出盒（文本节点 Range 量法）> 4px = 红；
+5. 新面板/新卡族先在 §5.2.1 登记截断档，再写 CSS（登记陈旧 = 红）。
+
+**机检容差**：≤4px 命中外扩豁免——`.nb-toggle::before`
+（`width:max(100%,--nf-toggle-hit)` 双面 ≈2px）与 mobileLayer 44px 热区
+`::after`（`width:calc(100% + 12px)` 居中，±6px/键）均为既定热区手法且
+`content:''` 零墨迹，Range 量法天然不计；文本类内容溢出无豁免（改前实测
+131/56/30/20/19px 远超该档）。
+
+#### 5.2.1 截断策略登记表（本表被 `scripts/check-panel-unify.mjs` P5 解析，禁改格式）
+
+登记语义：① 登记选择器必须在 CSS 里存在（陈旧登记 = 红）；② `wrap` 档 = 命中
+规则必须声明折行策略（`white-space:normal` / `overflow-wrap` / `word-break`
+任一）且禁 `white-space:nowrap`（级联变体行须保持变体块内的压过声明）；③
+`nowrap` 档 = 命中规则某一块必须同块声明 `white-space:nowrap` +
+`overflow:hidden`（或 `overflow-x:hidden`）+ `text-overflow:ellipsis`。加长内容
+面 = 先改本表再写 CSS。
+
+| 选择器 | 表面 | 截断档 | 备注 |
+|---|---|---|---|
+| `.plugins-type-pill.project` | 插件卡 scope 药丸（项目清单串） | wrap | 改前共享 nowrap+`max-width:240px` 压死折行 ⇒ 480px 项目串画出药丸 131px 叠上 kind 药丸（本批根因）；变体块保持 `white-space:normal` 压过共享档 |
+| `.plugins-card-meta` | 插件卡版本·作者行 | wrap | `min-width:0` + `overflow-wrap:anywhere`（作者名可为长路径「UniUni2000/slideblocks-skill」） |
+| `.plugins-source-text` | 插件卡源行 URL 文本 | wrap | `overflow-wrap:anywhere`（长 GitHub URL token） |
+| `.plugins-source-detail` | 插件卡源行不可达详情 | wrap | `flex-basis:100%` + `overflow-wrap:anywhere`；`[hidden]` 守卫在场 |
+
 ## 6. 滚动与吸顶
 
 - **画布族面板**（项目面板等）：头带让位令牌 `--panel-head-clear`（单行档，56）/ 

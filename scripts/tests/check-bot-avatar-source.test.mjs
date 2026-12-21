@@ -21,7 +21,7 @@ function compliantFixture() {
     'design-language/references/frontend/dynamic-avatar-spec.md':
       '# 动态头像\n静态形象\nresolveBotAvatar\n展示面\n',
     'src/main/resources/web/js/botAvatar.js': [
-      "export function resolveBotAvatar(bot, opts = {}) { const mode = opts.mode || 'auto'; return mode; }",
+      "export function resolveBotAvatar(bot, opts = {}) { const mode = opts.mode || 'auto'; if (opts.onSettled) opts.onSettled(bot); return mode; }",
       'export function syncPetAvatars() {}',
       "const modes = ['static', 'animated', 'auto'];",
       'const u = petStaticUrl(botId) + petSheetUrl(botId);',
@@ -123,6 +123,18 @@ test('check-bot-avatar-source: key surfaces must import and call resolveBotAvata
   }, (res) => {
     assert.equal(res.ok, false);
     assert.ok(res.errors.some((e) => e.includes('forwardPicker.js') && e.includes('resolveBotAvatar')));
+  });
+});
+
+test('check-bot-avatar-source: blocks keepImgFallback reintroduction (2026-12-21 统一口径批)', () => {
+  withFixture({
+    'src/main/resources/web/js/botMode.js': [
+      "import { resolveBotAvatar } from './botAvatar.js';",
+      "resolveBotAvatar({}, { mode: 'static', keepImgFallback: true });",
+    ].join('\n'),
+  }, (res) => {
+    assert.equal(res.ok, false);
+    assert.ok(res.errors.some((e) => e.includes('keepImgFallback')));
   });
 });
 

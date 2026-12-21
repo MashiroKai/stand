@@ -335,13 +335,20 @@ try {
   await ds.page.waitForSelector('.bot-profile-modal:not([hidden])', { timeout: 5000 });
 
   // Change 后台智能体默认模型 and save (cascaded group -> option)
+  // （基线陈旧重锚 2026-12-21）sessionLiveWatch 的 #session-live-watch-menu 复用
+  // .stand-select-menu 类（role="menu"、常驻 hidden、document.body 直挂）会抢走裸
+  // 选择器的首个匹配 ⇒ 超时。standSelect 菜单带 role="listbox"，用它锁定真菜单。
   await ds.page.click('.bot-profile-subagent-model-picker .stand-select-trigger');
-  await ds.page.waitForSelector('.stand-select-menu', { timeout: 5000 });
-  const groupBtn = ds.page.locator('.stand-select-menu .stand-select-group-item').first();
+  await ds.page.waitForSelector('.stand-select-menu[role="listbox"]', { timeout: 5000 });
+  const groupBtn = ds.page.locator('.stand-select-menu[role="listbox"] .stand-select-group-item').first();
   if (await groupBtn.count()) await groupBtn.click();
-  const modelOpt = ds.page.locator('.stand-select-menu .stand-select-item', { hasText: 'Mock Model B' }).first();
+  const modelOpt = ds.page.locator('.stand-select-menu[role="listbox"] .stand-select-item', { hasText: 'Mock Model B' }).first();
   await modelOpt.waitFor({ state: 'visible', timeout: 5000 });
   await modelOpt.click();
+  // 生效范围确认卡（2026-12-14 第二阶段，同 bot-profile-edit.spec :196）：选模型后
+  // 卡片常驻 #modal-overlay 顶层，不确认 ⇒ 保存点被遮罩拦截（基线陈旧第二层，
+  // 随本次重锚一并补上；确认 = 仅新派发）。
+  await ds.page.locator('#delete-confirm').click();
   await settle(ds.page, 150);
 
   await ds.page.click('.bot-profile-save-btn');
@@ -359,8 +366,13 @@ try {
     JSON.stringify({ botBody, profBody })
   );
   ok(
+    // （基线陈旧重锚 2026-12-21）subagentModelRef 单走 PUT /api/bots/:id（含
+    // subagentModelScope=new-only，botMode 保存链实测）；profile PUT 只带
+    // name/soul/memory/intro/projectIds/plugins——「双端同带」是 payload 拆分前的旧契约。
     '保存 payload 正确携带 subagentModelRef',
-    botBody.subagentModelRef === 'mock/model-b' && profBody.subagentModelRef === 'mock/model-b'
+    botBody.subagentModelRef === 'mock/model-b'
+      && profBody.subagentModelRef === undefined,
+    JSON.stringify({ botBody, profBody })
   );
   ok(
     '后端原有 modelRef 与 safetyMode 未被破坏',

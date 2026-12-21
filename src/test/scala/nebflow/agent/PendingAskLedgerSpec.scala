@@ -132,9 +132,12 @@ class PendingAskLedgerSpec extends CatsEffectSuite:
       assertEquals(byRid("fresh-1").hcursor.downField("sessionId").as[String], Right("root-A"))
       assertEquals(byRid("stale-1").hcursor.downField("sessionId").as[String], Right("root-B"))
       assertEquals(byRid("fresh-1").hcursor.downField("type").as[String], Right("askUserClosed"))
-      // 历史回执行：落到各自 root 会话，内容可读（过期语义 + requestId 可归因）
+      // 历史回执行：落到各自 root 会话，内容可读（关闭语义 + requestId 可归因）。
+      // 作者 2026-12-21 裁定：回执不再声称「回答通道失效」——本臂只对 fix3618 判据
+      // （delegate 任务行终态/查无）触发，文案写明真因与继续路径。
       assertEquals(rs.map(_._1).toSet, Set("root-A", "root-B"))
-      assert(rs.forall(_._2.contains("问题已过期关闭")), "receipt must carry the expiry semantics")
+      assert(rs.forall(_._2.contains("问题已关闭（引擎启动对账）")), "receipt must carry the close semantics")
+      assert(rs.forall(!_._2.contains("回答通道失效")), "receipt must not claim the answer channel is dead")
       assert(rs.exists((sid, txt) => sid == "root-A" && txt.contains("fresh-1")), "receipt names the requestId")
     end for
   }

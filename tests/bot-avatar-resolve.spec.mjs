@@ -423,7 +423,7 @@ async function scenarioD(browser) {
 async function scenarioE(browser) {
   const h = await openHarness(browser);
   try {
-    // E1 有 pet + 有上传图：动态/静态场景都优先动态头像
+    // E1b 有 pet + 有上传图 + static.png 可取：静态场景优先静态形象
     h.setBot('bp', { bot: { id: 'bp', updatedAt: 7000, pet: PET, avatarUrl: '/api/bots/bp/avatar' } });
     await h.page.evaluate(() => window.__mk('e1a'));
     await h.page.evaluate(() => window.__mount('e1a', { id: 'bp', updatedAt: 7000, avatarUrl: '/api/bots/bp/avatar' }));
@@ -433,6 +433,17 @@ async function scenarioE(browser) {
     await until(h.page, () => window.__state('e1b').staticTitle.length >= 1);
     const e1a = await h.page.evaluate(() => window.__state('e1a'));
     const e1b = await h.page.evaluate(() => window.__state('e1b'));
+
+    // E1c（2026-12-21 作者报障回归，资料卡口径）：旧 Bot 无 static.png（404）而 sheet
+    // 可取 + 有上传图 ⇒ 静态场景仍回落精灵表 idle 首帧（版本 bump 走新探测），绝不为
+    // 「img 契约」保留上传图（已删的 keepImgFallback 反转）。
+    h.setStaticStatus(404);
+    h.setBot('bp', { bot: { id: 'bp', updatedAt: 7500, pet: PET, avatarUrl: '/api/bots/bp/avatar' } });
+    await h.page.evaluate(() => window.__mk('e1c'));
+    await h.page.evaluate(() => window.__mount('e1c', { id: 'bp', updatedAt: 7500, avatarUrl: '/api/bots/bp/avatar' }, { mode: 'static' }));
+    await until(h.page, () => window.__state('e1c').petStatic >= 1);
+    await sleep(120);
+    const e1c = await h.page.evaluate(() => window.__state('e1c'));
 
     // E2 无 pet + 有上传图：走上传图（带 ?v= 版本）
     h.setBot('bu', { bot: { id: 'bu', updatedAt: 7100, avatarUrl: '/api/bots/bu/avatar' } });
@@ -448,7 +459,7 @@ async function scenarioE(browser) {
     await sleep(200);
     const e3 = await h.page.evaluate(() => window.__state('e3'));
 
-    return { e1a, e1b, e2, e3, errors: h.pageErrors };
+    return { e1a, e1b, e1c, e2, e3, errors: h.pageErrors };
   } finally {
     await h.close();
   }
@@ -522,6 +533,9 @@ try {
     const r = await scenarioE(browser);
     ok('E1 有动态头像时优先动态头像（动画面）', r.e1a.petCount === 1 && r.e1a.uploadedImg.length === 0, JSON.stringify(r.e1a));
     ok('E1 有动态头像时静态场景优先静态形象', r.e1b.staticTitle.length === 1 && r.e1b.uploadedImg.length === 0, JSON.stringify(r.e1b));
+    ok('E1c 旧 Bot（static.png 404）+ 有上传图：静态场景回落精灵表 idle 首帧，上传图不在场（资料卡口径回归）',
+      r.e1c.petStatic === 1 && r.e1c.uploadedImg.length === 0 && /sheet\.png\?v=7500/.test(r.e1c.bg),
+      JSON.stringify(r.e1c));
     ok('E2 无动态头像 → 上传头像（带 ?v=7100）', r.e2.uploadedImg.some((s) => /\/api\/bots\/bu\/avatar\?v=7100/.test(s)), JSON.stringify(r.e2));
     ok('E3 两者都无 → Bot 身份标识像素 SVG（不回落首字母）',
       r.e3.identityMark === 1 && !/bot-mention-avatar-fallback/.test(r.e3.hostHtml) && !/>\s*小/.test(r.e3.hostHtml),

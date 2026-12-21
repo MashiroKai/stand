@@ -4053,6 +4053,76 @@
       "reason": "20261220c 列车成员批带入，台账记 owner 待修（#5484 录音列表手势 A 批：swipe-open 行标题/注记单行省略属手势态版式；stand-fab--bc 直录主钮净空伪元素 cap；row-more 行内 more 盒 cap）",
       "owner": "#5484 recording-gesture-a (作者排期)",
       "severity": "P3"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::float-overflow-hidden::.nf-delegate-card",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 1917,
+      "rule": "float-overflow-hidden",
+      "selector": ".nf-delegate-card",
+      "reason": "20261221b 列车成员批带入（#5685 delegate 卡片定高三行+三指标：宽卡拉伸修复的卡片 overflow-hidden 定高封口属该卡设计版式）",
+      "owner": "#5685 delegate-banner-stable-metrics",
+      "severity": "exempt"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-dc-name",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 2014,
+      "rule": "text-truncation",
+      "selector": ".nf-dc-name",
+      "reason": "20261221b 列车成员批带入（#5685 delegate 卡片定高三行：名称行单行省略属该卡设计版式）",
+      "owner": "#5685 delegate-banner-stable-metrics",
+      "severity": "exempt"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-dc-proj",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 2026,
+      "rule": "text-truncation",
+      "selector": ".nf-dc-proj",
+      "reason": "20261221b 列车成员批带入（#5685 delegate 卡片三指标：项目行单行省略属该卡设计版式）",
+      "owner": "#5685 delegate-banner-stable-metrics",
+      "severity": "exempt"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-dc-phase",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 2126,
+      "rule": "text-truncation",
+      "selector": ".nf-dc-phase",
+      "reason": "20261221b 列车成员批带入（#5685 delegate 卡片三指标：phase 行单行省略属该卡设计版式）",
+      "owner": "#5685 delegate-banner-stable-metrics",
+      "severity": "exempt"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-dc-model",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 2157,
+      "rule": "text-truncation",
+      "selector": ".nf-dc-model",
+      "reason": "20261221b 列车成员批带入（#5685 delegate 卡片三指标：模型行单行省略属该卡设计版式）",
+      "owner": "#5685 delegate-banner-stable-metrics",
+      "severity": "exempt"
+    },
+    {
+      "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-daemon-uptime",
+      "file": "src/main/resources/web/css/chat.css",
+      "line": 1525,
+      "rule": "text-truncation",
+      "selector": ".bg-daemon-uptime",
+      "reason": "20261221b 列车成员批带入（#5693 常驻进程统一：后台面板常驻分节 uptime 单行不折行属分节行版式）",
+      "owner": "#5693 resident-process-unify",
+      "severity": "exempt"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal, body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard, body.mobile-layer #mobile-pages .mobile-page-body > #search-modal, body.mobile-layer #mobile-pages .mobile-page-body > #reminder-panel, body.mobile-layer #mobile-pages .mobile-page-body > #bg-dropdown, body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal, body.mobile-layer #mobile-pages .mobile-page-body > #mobile-task-panel, body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 1196,
+      "rule": "float-overflow-hidden",
+      "selector": "body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal, body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard, body.mobile-layer #mobile-pages .mobile-page-body > #search-modal, body.mobile-layer #mobile-pages .mobile-page-body > #reminder-panel, body.mobile-layer #mobile-pages .mobile-page-body > #bg-dropdown, body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal, body.mobile-layer #mobile-pages .mobile-page-body > #mobile-task-panel, body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal",
+      "reason": "20261221b 列车成员批带入（#5693 常驻进程统一：移动页体模态组 overflow-hidden 定高封口属移动层版式）",
+      "owner": "#5693 resident-process-unify",
+      "severity": "exempt"
     }
   ],
   "runtime": [

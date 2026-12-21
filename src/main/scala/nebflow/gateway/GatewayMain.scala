@@ -10,7 +10,7 @@ import nebflow.agent.*
 import nebflow.bridge.*
 import nebflow.core.*
 import nebflow.core.boot.ProcessSeal
-import nebflow.core.daemon.{DaemonService, DaemonStore}
+import nebflow.core.daemon.{DaemonService, DaemonStore, ResidentBootPolicy}
 import nebflow.core.hooks.*
 import nebflow.core.mcp.*
 import nebflow.core.project.{ProjectRuntimeRegistry, ProjectStore}
@@ -1623,6 +1623,11 @@ object GatewayMain extends IOApp:
                                                 // 未闭 permission 单不再重装成卡，改为清除 + 审计；存活条目
                                                 // 原样重装（迟到答复/复活会话语义不破）。判定面异常按存活
                                                 // 处理（PendingAskSessionGate 保守方向）。
+                                                // 作者 2026-12-21 10:10 裁定：非 delegate 来源的挂起提问跨重启
+                                                // 一律保留并重挂（仍可作答）——原 C/R5 的 staleSession 探针在
+                                                // boot 期对上惰性空注册表，把 bot/temp 来源的活问题误判死亡
+                                                // （实证 asknb-c73e88adf5dc48c2，13.4h），已撤销；唤醒不了的
+                                                // 来源由 LateAskUserReply 落 SessionMailbox 持久邮箱兜底。
                                                 nebflow.agent.PendingAskSessionGate
                                                   .production(sharedResources.subAgentTaskStore)
                                                   .flatMap { gate =>
@@ -1632,10 +1637,6 @@ object GatewayMain extends IOApp:
                                                         sessionStore.appendUiMessages(rootSid, List(msg)),
                                                       retireAskTodo = (_: String) => IO.unit,
                                                       requesterGone = gate,
-                                                      // C/R5（作者 2026-12-19 裁定）：来源会话已不在的历史
-                                                      // pending 提问不再重放（一次性清理 + 丢弃清单日志）。
-                                                      staleSession =
-                                                        nebflow.agent.PendingAskSessionGate.liveSessionProbe(sharedResources),
                                                       // boot 期 hub 刚 spawn 为空槽（无在飞等待），且台账接口
                                                       // 对 true / 探测异常按「正在被等待」保守保留。
                                                       isPendingLive = (_: String) => IO.pure(false)
@@ -3200,7 +3201,11 @@ object GatewayMain extends IOApp:
                                                               taskLedgerDueReminder = Some(
                                                                 nebflow.core.eventtask.TaskLedgerDueReminder
                                                                   .default(nebflow.shared.PathUtil.dataRoot)
-                                                              )
+                                                              ),
+                                                              pluginEventRuntime =
+                                                                nebflow.core.eventtask.PluginEventRuntime.production(
+                                                                  Some(sharedResourcesWithBridge.pluginMcp)
+                                                                )
                                                             )
                                                           dispatcher.unsafeRunAndForget(eventTaskService.start())
                                                           // 事件驱动接线（台账 #5527）：三个内置事件源即时唤醒。
@@ -3370,27 +3375,27 @@ object GatewayMain extends IOApp:
                                                           // Auto-start daemons configured with autoStart=true
                                                           // 统一 daemon 批 2026-10-29：感知 dock 两半腿——prepare
                                                           // （upsert「感知守护进程」托管条目，autoStart=true）前置于
-                                                          // 既有 autoStart（家族语义把它与用户 daemon 一起拉起）；
+                                                          // 常驻进程 boot 扇出（家族语义把它与用户 daemon 一起拉起）；
                                                           // handshake（/health 轮询，10s 有界）随后——失败只 WARN
                                                           // 绝不阻塞启动（原 perceptionBoot 失败契约逐字）。
                                                           // restartOnExit/端口健康探针/pid marker/stopAll 全部为
                                                           // 既有心跳语义。
                                                           //
-                                                          // seal 批（2026-11-03，作者令「邮件和心跳进程功能，进入封存，
-                                                          // 发布剔除，本地sbt run 可用。」）：本扇出被**两族开关分别**包住——
-                                                          //   · Mail 关 ⇒ `perception-daemon` 的 prepare/upsert 不跑（不写
-                                                          //     boot token、不登记托管条目；`prepare` 自身也读同一开关，双保险）；
-                                                          //   · Heartbeat 关 ⇒ daemon 家族 `autoStart` 不跑（零 spawn、零
-                                                          //     reader/monitor/health/low-rate-takeover/auto-restart 纤维），
-                                                          //     随之 handshake 也不跑（没有可握手的进程）。
-                                                          // 关态各留一行 `[seal]` 说明日志；复活 = `-D…=true`（见 Defaults）。
+                                                          // 常驻进程统一批（2026-12-21，作者令「常驻进程是需要跟随
+                                                          // stand 启动而启动的」）：用户 daemon 的 boot 扇出**不再经
+                                                          // Mail/Heartbeat 封存门**——2026-11-03 seal 批把 daemon 家族
+                                                          // 与心跳同封后，默认配置（两开关皆 false）下常驻进程从不
+                                                          // 随启动拉起，面板只余永不启停的空壳。本批解除：扇出无条件
+                                                          // 执行（重复拉起由 start 的 Running 短路 + 端口预检挡住），
+                                                          // Mail 封存时按 ResidentBootPolicy 剔除引擎内置感知条目；
+                                                          // 封存语义保留在感知 dock 半腿（prepare/handshake 随 Mail）。
                                                           dispatcher.unsafeRunAndForget(
                                                             IO.sleep(2.seconds) *>
-                                                              // 收尸腿（两族封存与否都跑，一次性、零常驻）：上一实例被
-                                                              // SIGKILL 时遗留的子进程（含 perception-daemon）继续跑会让
-                                                              // 「封存」名不副实；只 kill marker + startTime 对得上的
-                                                              // 本引擎子进程（用户手起的服务永不触碰）。心跳开启时
-                                                              // autoStart 内部会再收一次（marker 已清 ⇒ no-op）。
+                                                              // 收尸腿（一次性、零常驻）：上一实例被 SIGKILL 时遗留的
+                                                              // 子进程（含 perception-daemon）继续跑会让端口被占、常驻
+                                                              // 进程拉不起来；只 kill marker + startTime 对得上的本引擎
+                                                              // 子进程（用户手起的服务永不触碰）。随后 autoStart 内部
+                                                              // 的收尸是 no-op（marker 已清）。
                                                               daemonService
                                                                 .reclaimStaleOrphans()
                                                                 .handleErrorWith(e =>
@@ -3413,34 +3418,33 @@ object GatewayMain extends IOApp:
                                                                         )
                                                                         .as(None)
                                                                     )
-                                                                    .flatMap(up =>
-                                                                      ProcessSeal
-                                                                        .whenEnabledOr(
-                                                                          ProcessSeal.Realm.Heartbeat,
-                                                                          "DaemonService.autoStart（daemon 家族 boot 扇出）"
-                                                                        )(false)(
-                                                                          daemonService
-                                                                            .autoStart(DaemonStore())
-                                                                            .handleErrorWith(e =>
-                                                                              logger
-                                                                                .warn(
-                                                                                  s"Daemon auto-start failed: ${e.getMessage}"
-                                                                                )
-                                                                            )
-                                                                            .as(true)
-                                                                        )
-                                                                        .flatMap(launched =>
-                                                                          if launched then
-                                                                            up.traverse_(PerceptionDaemonDock.handshake)
-                                                                              .handleErrorWith(e =>
-                                                                                logger.warn(
-                                                                                  s"perception daemon handshake failed: ${e.getMessage}"
-                                                                                )
-                                                                              )
-                                                                          else IO.unit
-                                                                        )
-                                                                    )
                                                                 )
+                                                                .flatMap { prepared =>
+                                                                  // 常驻进程 boot 扇出（无条件，见上批注）：感知 dock 在场时
+                                                                  // 家族语义一并拉起（既有顺序 prepare → autoStart →
+                                                                  // handshake）；Mail 封存时剔除 perception-daemon 历史残留。
+                                                                  DaemonStore().load().flatMap { configs =>
+                                                                    daemonService
+                                                                      .autoStartConfigs(
+                                                                        ResidentBootPolicy.bootConfigs(
+                                                                          configs,
+                                                                          perceptionSealed = !ProcessSeal.Realm.Mail.enabled
+                                                                        )
+                                                                      )
+                                                                      .handleErrorWith(e =>
+                                                                        logger
+                                                                          .warn(
+                                                                            s"Daemon auto-start failed: ${e.getMessage}"
+                                                                          )
+                                                                      )
+                                                                  } *>
+                                                                    prepared.traverse_(PerceptionDaemonDock.handshake)
+                                                                      .handleErrorWith(e =>
+                                                                        logger.warn(
+                                                                          s"perception daemon handshake failed: ${e.getMessage}"
+                                                                        )
+                                                                      )
+                                                                }
                                                           )
 
                                                           // Device mounts retain preflight/path checks and run once,

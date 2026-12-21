@@ -25,13 +25,15 @@
 //   · 流式：stream 帧（opts.stream）里链接图同样被吞掉（零出图、零代理请求），
 //     定稿帧一次出图（与标准图片语法同一口径）。
 
-import { MD_IMG_EXT_RE } from './mdImagePass.js';
+import { MD_IMG_EXT_RE, stripFileScheme } from './mdImagePass.js';
 import { buildProxiedImageUrl } from './linkLayer.js';
 
 const MAX_LINK_HREF_LEN = 2048;
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
 const SCHEME_RE = /^([a-z][a-z0-9+.-]*):/i;
-const WIN_ABS_RE = /^[A-Za-z]:(?:[\\/]|%5c|%2f)/;
+// Windows 绝对路径先于 scheme 判定（`C:` 是盘符不是协议）。/i：保护批写入的
+// 大写 `%5C`（前端 utils.js protectWinPathDests 的编码形态）与小写都算盘符分隔。
+const WIN_ABS_RE = /^[A-Za-z]:(?:[\\/]|%5c|%2f)/i;
 
 /** @param {string} s */
 function escAttr(s) {
@@ -66,6 +68,14 @@ export function classifyImageLink(rawHref) {
   const raw = String(rawHref == null ? '' : rawHref).trim();
   if (!raw || raw.length > MAX_LINK_HREF_LEN || CONTROL_CHARS_RE.test(raw)) return null;
   if (raw.startsWith('//') || raw.startsWith('\\')) return null;
+  // file:// 形态（markdown-image-path-robustness 批 2026-12-21）：剥前缀按本地
+  // 路径档判定（图片扩展名照查）；src 保留原 href 形态，解码/剥前缀统一由
+  // mdImagePass 候选链做（零第二套）。
+  const fileForm = stripFileScheme(raw);
+  if (fileForm !== raw) {
+    const fp = fileForm.split(/[?#]/, 1)[0];
+    return MD_IMG_EXT_RE.test(fp) ? { href: raw, src: raw, remote: false } : null;
+  }
   // Windows 绝对路径先于 scheme 判定（`C:` 是盘符不是协议）。
   if (WIN_ABS_RE.test(raw)) {
     const p = raw.split(/[?#]/, 1)[0];

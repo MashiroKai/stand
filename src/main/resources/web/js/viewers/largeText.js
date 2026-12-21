@@ -252,7 +252,23 @@ class LargeTextView {
       this.syncScrollLayers();
       this.scheduleRender();
       this.schedulePrefetch();
+      // 阅读位记账（会话进度批 2026-12-21）：与 md/txt/epub/pdf 同形态 —— 切走后
+      // 的 display 翻转 artifact 由 active 类判据跳过；canvas-tab-activated 还位
+      // 见下（canvas.js setActiveTab 判据收 `_ltScrollPos`）。
+      if (!pane.classList.contains('active')) return;
+      (/** @type {any} */ (pane))._ltScrollPos = scroller.scrollTop;
     });
+    // 切回本页签时还位：滚动盒在 display 翻转中被重置，主动写回（重渲不叠监听）。
+    if (!(/** @type {any} */ (pane))._ltActivateBound) {
+      (/** @type {any} */ (pane))._ltActivateBound = true;
+      pane.addEventListener('canvas-tab-activated', () => {
+        const keep = /** @type {any} */ (pane)._ltScrollPos;
+        const live = pane.querySelector('.lt-scroll');
+        if (live && typeof keep === 'number' && keep > 0 && Math.abs(live.scrollTop - keep) > 1) {
+          requestAnimationFrame(() => { if (live.isConnected) live.scrollTop = keep; });
+        }
+      });
+    }
 
     const ro = new ResizeObserver(() => this.scheduleRender());
     ro.observe(scroller);

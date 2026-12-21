@@ -1167,6 +1167,16 @@ button.fm-req-decline:focus-visible {
    会话窗行只带 out/in，不带 user/ai。 */
 .row.fm-msg > .bubble { max-width: 100%; }
 
+/* ── 群聊消息行铺满（panel-horizontal-bound 批 2026-12-21 · 作者令「群聊设计
+   对话 也要让消息铺满」）────────────────────────────────────────────────
+   会话窗行壳上限 --ds-bubble-max-w（80%）对**群窗**放开为 100%：群聊长消息横向
+   铺满会话窗内容宽（短消息仍按内容自适应，不强行拉满）。作用域 = 群窗独占——
+   标记单点 = js/messages.js `flow.dataset.convKind`（renderChatModal 唯一建流点），
+   好友窗/设备窗（direct/device）不带 group 档 ⇒ 80% 上限与既有观感零变化。 */
+.fm-flow[data-conv-kind='group'] .row.fm-msg {
+  max-width: 100%;
+}
+
 /* Author selection: use the primary conversation bubble and footer styling on
    desktop as well as mobile; retain only the FM row layout above. */
 
@@ -3532,4 +3542,4 @@ body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill #searc
 }
 .fm-mention-miss-note,
 .fm-mention-miss-avail { display: block; }
-.fm-mention-miss-avail b { font-weight: 600; color: var(--color-text, inherit); }
+.fm-mention-miss-avail b { font-weight: 600; color: var(--color-text, inherit); }

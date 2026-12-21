@@ -810,6 +810,10 @@ export default {
   'input.queueAttachLost': 'Attachment file was lost (not saved before the page refreshed) — auto-send stopped. Recall it, re-add the file, then send',
   'input.queueAttachLostShort': 'Attachment lost · cannot auto-send',
   'input.pasteTooLarge': 'Pasted content too large (>300KB) - inserted as plain text instead',
+  // copied-image-message batch (2026-12-21): copied conversation image recovery
+  // hints (success banner / failure toast — images are never dropped silently).
+  'input.pasteImagesAttached': 'Extracted {n} image(s) from the clipboard',
+  'input.pasteImagesFailed': '{n} clipboard image(s) could not be extracted and were skipped — right-click the image, "Copy image", then paste again',
   'input.removeQueued': 'Remove',
   // fwdguard-impl (2026-09-17): gate hint for an empty-text + ref-only (forwarded)
   // frame — the gateway drops that shape silently (4055), so the composer blocks
@@ -2099,6 +2103,8 @@ export default {
   'composer.status.title': 'Session status (source: engine runtime mirror)',
   'composer.status.idle': 'Idle',
   'composer.status.working': 'Working',
+  'composer.status.stopping': 'Stopping…',
+  'composer.status.queued': 'Queued',
   'composer.status.waiting': 'Awaiting',
   'composer.status.compacting': 'Compacting',
   'composer.status.offline': 'Offline',
@@ -2453,6 +2459,22 @@ export default {
   'aih.unavailable': 'Unreadable right now',
   'aih.noRecord': 'No delegate record',
   'bg.sectionAgents': 'Sub-agents',
+  // Resident-process section (unify batch 2026-12-21, author: resident processes
+  // must start with Stand): section label + row status words + log modal; single
+  // entry = the background panel.
+  'bg.sectionDaemons': 'Resident Processes',
+  'bg.daemon.running': 'Running',
+  'bg.daemon.starting': 'Starting',
+  'bg.daemon.stopped': 'Stopped',
+  'bg.daemon.crashed': 'Crashed',
+  'bg.daemon.autoStart': 'Auto-start',
+  'bg.daemon.autoOn': 'on',
+  'bg.daemon.autoOff': 'off',
+  'bg.daemon.lastOutput': 'Last output',
+  'bg.daemon.log': 'Logs',
+  'bg.daemon.logTitle': 'Process log',
+  'bg.daemon.logClose': 'Close log',
+  'bg.daemon.noOutput': 'No output yet',
   'bg.empty': 'No background tasks running',
   'bg.emptyMerged': 'No background agents or tasks',
   // 设备同级批（作者令 2026-11-01「本地/远程这组徽标整对退役」）：bg.kind.local /
@@ -3106,6 +3128,9 @@ export default {
   'search.groupThisWeek': 'This week',
   'search.timeToday': 'Today {time}',
   'search.groupMonth': 'Month {n}',
+  'search.mediaPlaceholderImage': 'Image',
+  'search.mediaPlaceholderVideo': 'Video',
+  'search.locateMessage': 'View message',
   'search.emptyCategory': 'Nothing in this category yet',
   'search.datePickTitle': 'Pick a date',
   'search.dateClear': 'Clear date',
@@ -3119,18 +3144,14 @@ export default {
   'search.cardLoadFailed': 'Card assets failed to load',
 
   // === Daemons (Heartbeat) ===
-  'daemons.title': 'Heartbeat',
-  'daemons.pollEvery': 'Polls every 5 s',
-  'daemons.empty': 'No heartbeats',
-  'daemons.emptyHint': 'Heartbeats are created by your Agent while it runs tasks (e.g. ask it to start a dev server) — for services that need to stay online.',
-  'daemons.emptyHint2': 'The host periodically probes the service port and relaunches the process about 10 seconds after it goes down.',
-  'daemons.emptyHint3': 'Typical uses: dev servers, scheduled jobs, continuous monitoring.',
+  // Resident-process unify batch (2026-12-21): old panel title / empty-state copy
+  // retired with the dead #daemon-panel; action words reused by the background
+  // panel section rows (daemons.js). Terminology per author: "resident process".
   'daemons.start': 'Start',
   'daemons.stop': 'Stop',
   'daemons.restart': 'Restart',
-  'daemons.restartFirst': 'Start first',
-  'daemons.deleteTitle': 'Delete Daemon',
-  'daemons.deleteConfirm': 'Delete daemon "{name}"?',
+  'daemons.deleteTitle': 'Delete Resident Process',
+  'daemons.deleteConfirm': 'Delete resident process "{name}"?',
   // daemonpanel Phase A — config panel (daemons.config* keys)
   'daemons.config': 'Configure',
   'daemons.configClose': 'Close',
@@ -3355,6 +3376,7 @@ export default {
   'usage.card.total': 'Total',
   'usage.card.net': 'Net',
   'usage.card.hitLine': 'Cache hit {tokens} ({pct}%)',
+  'usage.card.cacheHitShort': 'Cache',
   'usage.card.formula': 'Total = input + output (input includes cache read/write, output includes reasoning) · Net = max(0, input − cache read) + output',
   'usage.totalFormula': 'Total = input + output; input includes cache read/write, output includes reasoning',
   'usage.cacheHit': 'Cache hit',

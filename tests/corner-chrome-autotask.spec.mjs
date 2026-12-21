@@ -42,7 +42,8 @@ const SURFACE_MOBILE = '.mobile-page[data-page="reminder"]';
 const CORNER_SEL = '.cc-corner, .auto-task-fab';
 const SCROLL_SEL = '.v2-auto-scroll';
 // 内容卡：列表行、区块、分段签、空态卡、行内表单 —— 一切「内容」的矩形。
-const CONTENT_SEL = '.v2-row, .v2-sec-block, .v2-sec-label, .v2-seg-wrap, .v2-seg-bar, .v2-empty-card, .v2-inline-form, .v2-filter-bar';
+// （.v2-seg-wrap/.v2-seg-bar 已随常驻进程统一批 2026-12-21 退役——自动任务面板不再有分段签。）
+const CONTENT_SEL = '.v2-row, .v2-sec-block, .v2-sec-label, .v2-empty-card, .v2-inline-form, .v2-filter-bar';
 
 const argv = process.argv.slice(2);
 const argOf = (/** @type {string} */ name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null; };

@@ -161,12 +161,16 @@ class ProcessSealSpec extends FunSuite:
 
   // ── 3. 接线落点 + 发布剔除 ─────────────────────────────────────────
 
-  test("K · 接线落点：GatewayMain 的 daemon 家族扇出与 HeldDeliveryWatchdog 拍都经 ProcessSeal 门"):
+  test("K · 接线落点：GatewayMain 的 daemon 家族扇出在场（常驻进程统一批 2026-12-21 作者令「常驻进程是需要跟随 stand 启动而启动的」：boot 扇出不再经 Mail/Heartbeat 封存门，封存语义保留在感知 dock 半腿）与 HeldDeliveryWatchdog 拍仍经 ProcessSeal 门"):
     val src = os.read(os.pwd / "src/main/scala/nebflow/gateway/GatewayMain.scala")
-    val daemonIdx = src.indexOf("autoStart(DaemonStore())")
-    assert(daemonIdx > 0, "daemon 家族 boot 扇出必须仍在 GatewayMain（本批不搬动行为）")
-    val daemonWindow = src.substring(math.max(0, daemonIdx - 1200), daemonIdx)
-    assert(daemonWindow.contains("ProcessSeal"), s"🔴 autoStart 前必须有 ProcessSeal 门：…${daemonWindow.takeRight(200)}")
+    val daemonIdx = src.indexOf("ResidentBootPolicy.bootConfigs(")
+    assert(daemonIdx > 0, "daemon 家族 boot 扇出必须仍在 GatewayMain（常驻进程统一批后由 ResidentBootPolicy.bootConfigs 承载）")
+    // 常驻进程统一批：扇出无条件执行（重复拉起由 start 的 Running 短路 + 端口预检挡住），
+    // Mail/Heartbeat 封存不再挡用户 daemon 拉起；封存语义保留在感知 dock 半腿——
+    // prepare/upsert 仍走 ProcessSeal 门（GatewayMain 调用点字样「perception-daemon（dock prepare/upsert）」）。
+    val sealedDockIdx = src.indexOf("perception-daemon（dock prepare/upsert）")
+    assert(sealedDockIdx > 0, "🔴 感知 dock prepare 半腿必须仍经 ProcessSeal 门（封存语义保留处）：…未找到封存调用字样")
+    assert(sealedDockIdx < daemonIdx, "🔴 既有顺序保留：prepare（封存半腿）必须前置于常驻 boot 扇出")
 
     val hdwIdx = src.indexOf("nebflow.core.processor.HeldDeliveryWatchdog")
     assert(hdwIdx > 0, "HeldDeliveryWatchdog 拍必须仍在 boot 链")

@@ -257,7 +257,8 @@ test('running banner accumulates live tokens and local diff, ticks elapsed each 
   const card = page.locator(`.nf-delegate-card[data-delegate-id="${id}"]`);
   await expect(card).toBeVisible();
   await expect(card).toHaveAttribute('data-status', 'running');
-  // No stats yet -> no .nf-dc-meta second row.
+  // Fixed 3-row structure (2026-12-21 ruling): the meta row is ALWAYS mounted,
+  // even before any stats arrive (empty state reserved via CSS min-height).
   const metaCount = await card.locator('.nf-dc-meta').count();
 
   // 1) Round 1 usageUpdate: input 1200 + output 300 -> 1.5k tok, model refreshed.

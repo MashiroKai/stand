@@ -1190,7 +1190,6 @@ body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal,
 body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard,
 body.mobile-layer #mobile-pages .mobile-page-body > #search-modal,
 body.mobile-layer #mobile-pages .mobile-page-body > #reminder-panel,
-body.mobile-layer #mobile-pages .mobile-page-body > #daemon-panel,
 body.mobile-layer #mobile-pages .mobile-page-body > #bg-dropdown,
 body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal,
 body.mobile-layer #mobile-pages .mobile-page-body > #mobile-task-panel,
@@ -1766,37 +1765,8 @@ body.mobile-layer .mh-rd-grp {
 }
 body.mobile-layer .reminder-row.disabled { opacity: 0.72; }
 
-/* P4 心跳进程：进程行两行化（308→全宽下仍适用：动作钮换行尾对齐）。 */
-body.mobile-layer #daemon-panel .daemon-row {
-  flex-wrap: wrap;
-  row-gap: var(--ds-space-1);
-}
-body.mobile-layer #daemon-panel .daemon-info {
-  flex: 1 1 calc(100% - 92px);
-  min-width: 0;
-}
-body.mobile-layer #daemon-panel .nb-toggle {
-  order: 2;
-  margin-left: auto;
-}
-body.mobile-layer #daemon-panel .daemon-actions {
-  order: 3;
-  flex: 1 1 100%;
-  justify-content: flex-end;
-}
-body.mobile-layer #daemon-panel .daemon-command {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* 脚注（daemonFace.js 填 .daemon-panel-footer）。 */
-body.mobile-layer .mh-daemon-foot {
-  padding: var(--ds-space-2) 14px calc(8px + env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--glass-border);
-  font-size: var(--mfs-min);
-  line-height: 1.5;
-  color: var(--color-frame-text-muted);
-}
+/* P4 心跳进程进程行两行化与脚注（daemonFace.js）整簇退役：#daemon-panel 无入口
+   死面已删（常驻进程统一批 2026-12-21），常驻进程唯一入口 = 后台面板分节。 */
 
 /* P6 后台合并面板：行密度收紧（几何由统一页面化块承担；.hidden 开合真源
    chat.css 桌面规则不动）。
@@ -3306,8 +3276,8 @@ body.mobile-layer .mf-me-entry :is(.mf-me-name, .mf-me-sub) { max-width: 100%; }
 /* `body.mobile-layer .mf-account-card`（个人主页底部「登录账号」重复栏）与其
    `.neblink-account-actions` 子件随账户卡整件退役（作者令 2026-11-18）——零发射点。 */
 /* Adopted secondary faces are pages, never desktop glass skirts. */
-body.mobile-layer #mobile-pages .mobile-page-body > :is(#settings-modal, #usage-dashboard, #search-modal, #reminder-panel, #daemon-panel, #bg-dropdown, #memory-modal, .canvas-tab-pane, .fm-modal)::after,
-body.mobile-layer #mobile-pages .mobile-page-body > :is(#settings-modal, #usage-dashboard, #search-modal, #reminder-panel, #daemon-panel, #bg-dropdown, #memory-modal, .canvas-tab-pane, .fm-modal)::before {
+body.mobile-layer #mobile-pages .mobile-page-body > :is(#settings-modal, #usage-dashboard, #search-modal, #reminder-panel, #bg-dropdown, #memory-modal, .canvas-tab-pane, .fm-modal)::after,
+body.mobile-layer #mobile-pages .mobile-page-body > :is(#settings-modal, #usage-dashboard, #search-modal, #reminder-panel, #bg-dropdown, #memory-modal, .canvas-tab-pane, .fm-modal)::before {
   content: none;
 }
 /* Keep the adopted settings scroller inside the flex remainder at every depth. */
@@ -4845,8 +4815,7 @@ body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal #settings-co
 }
 body.mobile-layer .mobile-page-body .todo-page-title,
 body.mobile-layer .mobile-page-body #usage-title,
-body.mobile-layer .mobile-page-body #settings-modal-title,
-body.mobile-layer .mobile-page-body #daemon-panel-title {
+body.mobile-layer .mobile-page-body #settings-modal-title {
   display: none;
 }
 /* 大标题退役（ui-unify-panels B 批 2026-11-17）：reduced-motion 显式口径块 +
@@ -5326,17 +5295,8 @@ body.mobile-layer #plugins-content .plugins-item-actions .plugins-item-uninstall
   border-radius: inherit;
 }
 
-/* 心跳行动作键。 */
-body.mobile-layer #daemon-panel .daemon-row {
-  min-height: var(--mrow);
-  padding-left: var(--mpad-x);
-  padding-right: var(--mpad-x);
-  align-items: center;
-}
-body.mobile-layer #daemon-panel .daemon-actions button {
-  min-width: var(--mtap);
-  min-height: var(--mtap);
-}
+/* 心跳行动作键触区规则随 #daemon-panel 死面退役（常驻进程统一批 2026-12-21）；
+   常驻进程分节行触区走 chat.css .bg-daemon-* 档。 */
 
 /* 用量面板：选择控件/维度切换 44 触区。 */
 body.mobile-layer #usage-dashboard .ud-select,
@@ -7588,7 +7548,6 @@ body.mobile-layer .mobile-page-body:has(> :is(#settings-modal, #usage-dashboard,
       智能体页 ap-pane 10px / 记忆卡 12px —— 全都不够（< dock 让位 72），
       即这几页滚到底末行都被 dock 压住一档。 */
 body.mobile-layer #search-results,
-body.mobile-layer .daemon-panel-body,
 body.mobile-layer #mobile-pages .mobile-page-body > #bg-dropdown,
 body.mobile-layer #memory-modal > .ap-pane,
 body.mobile-layer #mh-memory-cards {

@@ -644,7 +644,10 @@ function pruneScrollRecords(archive) {
 
 function attachReadingPosition(entry) {
   const pane = entry.paneEl;
-  const scroller = pane.querySelector('.canvas-md-scroll, .canvas-txt-scroll, .nf-reader-scroll');
+  // 阅读进度补齐批（作者 2026-12-21「切换canvas标签页，保留阅读进度」）：此前
+  // 选择器只认 md/txt/epub 阅读面 —— PDF（.pdf-pages）与 largeText（.lt-scroll）
+  // 的滚动盒从来进不了这套「canvas_scroll* 跨刷新记录」，切签/刷新一律回顶。
+  const scroller = pane.querySelector('.canvas-md-scroll, .canvas-txt-scroll, .nf-reader-scroll, .pdf-pages, .lt-scroll');
   if (!scroller || entry._readingPositionBound) return;
   entry._readingPositionBound = true;
   const prefix = getScrollKeyPrefix();
@@ -663,6 +666,8 @@ function attachReadingPosition(entry) {
       expectedTop = scroller.scrollTop;
       pane._mdScrollPos = expectedTop;
       pane._nfTxtScrollPos = expectedTop;
+      pane._pdfScrollPos = expectedTop;
+      pane._ltScrollPos = expectedTop;
     };
     const observer = new ResizeObserver(restore);
     const stop = () => {
@@ -2723,10 +2728,15 @@ export function setActiveTab(id) {
     // `.txt` 阅读面（viewers/textReader.js `_nfTxtScrollPos`）与 epub/mobi 阅读
     // 器（viewers/readerChrome.js `_nfReaderScrollPos`）。判据是「该 pane 有人
     // 声明了滚动记账」，不是某种格式的白名单。
+    // 阅读进度补齐批（2026-12-21）：PDF（viewers/pdf.js `_pdfScrollPos`）与
+    // largeText（viewers/largeText.js `_ltScrollPos`）的记账键入列 —— 此前这两类
+    // pane 永远不满足判据，切签恢复从源头缺失。
     if (t.id === id && (t.paneEl._editorHandle
         || t.paneEl._mdScrollPos !== undefined
         || (/** @type {any} */ (t.paneEl))._nfTxtScrollPos !== undefined
-        || (/** @type {any} */ (t.paneEl))._nfReaderScrollPos !== undefined)) {
+        || (/** @type {any} */ (t.paneEl))._nfReaderScrollPos !== undefined
+        || (/** @type {any} */ (t.paneEl))._pdfScrollPos !== undefined
+        || (/** @type {any} */ (t.paneEl))._ltScrollPos !== undefined)) {
       t.paneEl.dispatchEvent(new CustomEvent(EVENTS.CANVAS_TAB_ACTIVATED));
     }
   });

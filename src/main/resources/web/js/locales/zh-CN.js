@@ -787,6 +787,10 @@ export default {
   'input.queueAttachLost': '附件文件已丢失（页面刷新时未能保存），此条已停止自动补发——撤回后重新添加附件再发送',
   'input.queueAttachLostShort': '附件已丢失 · 无法自动补发',
   'input.pasteTooLarge': '粘贴内容过大（>300KB），已改为直接插入文本',
+  // copied-image-message 批（2026-12-21）：复制会话带图消息 → 剪贴板无 Files 项的
+  // 图片恢复腿提示（成功横幅 / 失败 toast，绝不静默丢图）。
+  'input.pasteImagesAttached': '已从剪贴板提取 {n} 张图片',
+  'input.pasteImagesFailed': '{n} 张剪贴板图片提取失败，已跳过——可右键图片「复制图片」后重贴',
   'input.removeQueued': '移除',
   // fwdguard-impl (2026-09-17)：空文本 + 纯引用（转发）帧的闸提示 —— 该形态会被
   // 网关 4055 判空静默丢弃 ⇒ 前端禁用发送并显示本句（作者逐字口径）。
@@ -2044,6 +2048,8 @@ export default {
   'composer.status.title': '当前会话状态（来源：引擎运行态镜像）',
   'composer.status.idle': '空闲',
   'composer.status.working': '工作中',
+  'composer.status.stopping': '停止中',
+  'composer.status.queued': '排队中',
   'composer.status.waiting': '等待确认',
   'composer.status.compacting': '整理中',
   'composer.status.offline': '离线',
@@ -2393,6 +2399,21 @@ export default {
   'aih.unavailable': '暂时读不到',
   'aih.noRecord': '无 delegate 记录',
   'bg.sectionAgents': '智能体',
+  // 常驻进程分节（常驻进程统一批 2026-12-21，作者令「常驻进程是需要跟随stand启动
+  // 而启动的」）：分节签 + 行状态词 + 日志弹层；唯一入口 = 后台面板。
+  'bg.sectionDaemons': '常驻进程',
+  'bg.daemon.running': '运行中',
+  'bg.daemon.starting': '启动中',
+  'bg.daemon.stopped': '已停止',
+  'bg.daemon.crashed': '异常退出',
+  'bg.daemon.autoStart': '自启动',
+  'bg.daemon.autoOn': '已开启',
+  'bg.daemon.autoOff': '关闭',
+  'bg.daemon.lastOutput': '最近输出',
+  'bg.daemon.log': '日志',
+  'bg.daemon.logTitle': '进程日志',
+  'bg.daemon.logClose': '关闭日志',
+  'bg.daemon.noOutput': '暂无输出',
   'bg.empty': '当前无运行中的后台任务',
   // 合并面板单一化批（2026-12-12 · 作者令「后台没有智能体的话点击会有一条白线」）：
   // 两节皆空 = 面板唯一空态行（临时会话仍走上面的任务语，它本来就没有智能体侧）。
@@ -3034,6 +3055,9 @@ export default {
   'search.groupThisWeek': '本周',
   'search.timeToday': '今天 {time}',
   'search.groupMonth': '{n} 月',
+  'search.mediaPlaceholderImage': '图片',
+  'search.mediaPlaceholderVideo': '视频',
+  'search.locateMessage': '查看消息',
   'search.emptyCategory': '该栏目下暂无内容',
   'search.datePickTitle': '选择日期',
   'search.dateClear': '清除日期',
@@ -3047,18 +3071,13 @@ export default {
   'search.cardLoadFailed': '卡片资源加载失败',
 
   // === Daemons (Heartbeat) ===
-  'daemons.title': '心跳进程',
-  'daemons.pollEvery': '每 5 秒轮询',
-  'daemons.empty': '暂无心跳进程',
-  'daemons.emptyHint': '心跳进程由 Agent 在执行任务时创建（例如让 Agent 启动开发服务器），用于需要长期在线的服务。',
-  'daemons.emptyHint2': '宿主会周期检测服务端口，进程掉线约 10 秒后自动拉起。',
-  'daemons.emptyHint3': '适用场景：开发服务器、定时任务、持续监控。',
+  // 常驻进程统一批（2026-12-21）：旧面板标题/空态语随 #daemon-panel 死面退役；
+  // 动作词由后台面板分节行沿用（daemons.js）。术语随作者令定名「常驻进程」。
   'daemons.start': '启动',
   'daemons.stop': '停止',
   'daemons.restart': '重启',
-  'daemons.restartFirst': '先启动',
-  'daemons.deleteTitle': '删除心跳进程',
-  'daemons.deleteConfirm': '删除心跳进程「{name}」？',
+  'daemons.deleteTitle': '删除常驻进程',
+  'daemons.deleteConfirm': '删除常驻进程「{name}」？',
   // daemonpanel Phase A — 配置面板（daemons.config* 键）
   'daemons.config': '配置',
   'daemons.configClose': '关闭',
@@ -3281,6 +3300,7 @@ export default {
   'usage.card.total': '合计',
   'usage.card.net': '净消耗',
   'usage.card.hitLine': '缓存命中 {tokens}（占 {pct}%）',
+  'usage.card.cacheHitShort': '缓存',
   'usage.card.formula': '合计 = 输入 + 输出（输入含缓存读/写，输出含推理）· 净消耗 = max(0, 输入 − 缓存读) + 输出',
   'usage.totalFormula': '合计 = 输入 + 输出；输入含缓存读/写，输出含推理',
   'usage.cacheHit': '缓存命中',

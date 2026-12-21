@@ -1,4 +1,6 @@
-// todoV2Panel.js — 自动任务（面向主 Bot）独立面板组件
+// todoV2Panel.js — 自动任务（定时/事件触发，面向主 Bot）独立面板组件。
+// 常驻进程已并入后台面板（常驻进程统一批 2026-12-21，作者令「常驻进程是需要
+// 跟随stand启动而启动的」）——本面板单一职责：定时与条件触发任务。
 
 import { todoStore } from './todoStore.js';
 import { t as tr } from './i18n.js';
@@ -7,26 +9,10 @@ import { setHtmlTree } from './dom.js';
 import { createFab } from './components/createFab.js';
 import { markCornerSurface, syncCornerClearance } from './cornerChrome.js';
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
-import {
-  getDaemons,
-  normalizeDaemonStatus,
-  subscribeDaemons,
-  refreshDaemons,
-  toggleDaemonAutoStart,
-  runDaemonAction,
-  removeDaemon,
-  openDaemonConfig,
-} from './daemons.js';
 
 const ICON_TRASH = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`;
 const ICON_EDIT = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
 const ICON_ZAP = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`;
-const ICON_PLAY = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>`;
-const ICON_STOP = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`;
-const ICON_RESTART = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>`;
-const ICON_LOG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>`;
-const ICON_SLIDERS = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/></svg>`;
-const ICON_CLOSE = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
 const ICON_EMPTY = `<svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>`;
 
 /**
@@ -121,6 +107,23 @@ function formatAutoWhenInput(task) {
   return '每天 09:00';
 }
 
+/** Probe-kind display label for conditional event tasks (plugin-event = E5b 来信提醒). */
+function probeKindLabel(/** @type {any} */ task) {
+  const spec = task && task.triggerSpec ? task.triggerSpec : {};
+  const pk = String(spec.probeKind || '').trim().toLowerCase();
+  if (pk === 'plugin-event') {
+    const raw = String(spec.probeParam || '').replace(/^plugin-event:/, '');
+    const idx = raw.indexOf(':');
+    const plugin = idx >= 0 ? raw.slice(0, idx) : raw;
+    const eventId = idx >= 0 ? raw.slice(idx + 1) : '';
+    return plugin ? `插件事件 · ${plugin}${eventId ? ` / ${eventId}` : ''}` : '插件事件';
+  }
+  if (pk === 'git-tip') return 'Git 分支变化';
+  if (pk === 'task-terminal') return '任务终态';
+  if (pk === 'sh' || pk === 'shell') return 'Shell 条件';
+  return '';
+}
+
 /** @param {string} txt */
 function detectRepeatFromText(txt) {
   if (txt.includes('每天')) return 'daily';
@@ -177,10 +180,6 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
   let cronPreview = null;
   let cronPreviewTimer = null;
   let mobileMode = !!isMobile;
-  /** @type {'all'|'auto'|'daemon'} */
-  let activeTab = 'all';
-  /** @type {string|null} */
-  let logDaemonId = null;
 
   function requestCronPreview(expr) {
     const clean = String(expr || '').trim();
@@ -251,67 +250,6 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
 
   todoStore.init();
 
-  /** @param {string} [output] */
-  function lastOutputLine(output) {
-    const lines = String(output || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-    if (lines.length === 0) return '';
-    const last = lines[lines.length - 1];
-    return last.length > 68 ? `${last.slice(0, 65)}...` : last;
-  }
-
-  function renderDaemonRow(/** @type {any} */ d) {
-    const st = normalizeDaemonStatus(d.status);
-    const isRunning = st === 'running';
-    const isStarting = st === 'starting';
-    const isCrashed = st === 'crashed';
-    const dotCls = isRunning ? 'is-running' : (isStarting ? 'is-starting' : (isCrashed ? 'is-crashed' : 'is-stopped'));
-    const pillCls = isRunning ? 'v2-pill-daemon-run' : (isStarting ? 'v2-pill-sched' : (isCrashed ? 'v2-pill-daemon-err' : 'v2-pill-paused'));
-    const exitHint = isCrashed && d.exitCode != null ? ` (${d.exitCode})` : '';
-    const pillLabel = isRunning ? '运行中' : (isStarting ? '启动中' : (isCrashed ? `异常退出${exitHint}` : '已停止'));
-    const portHtml = d.port && d.portOpen
-      ? `<a class="v2-port-link" href="http://localhost:${esc(d.port)}" target="_blank" rel="noopener noreferrer">localhost:${esc(d.port)} ↗</a>`
-      : '';
-    const cmdHtml = d.command ? `<code class="v2-cmd-code">${esc(d.command)}</code>` : '';
-    const recent = lastOutputLine(d.recentOutput);
-    const autoText = `自启动：${d.autoStart ? '已开启' : '关闭'}`;
-    const lastLine = recent ? `${autoText} · 最近输出：${recent}` : autoText;
-
-    const primaryAction = (isRunning || isStarting)
-      ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="stop" data-id="${esc(d.id)}" title="停止" aria-label="停止">${ICON_STOP}</button>`
-      : `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="start" data-id="${esc(d.id)}" title="启动" aria-label="启动">${ICON_PLAY}</button>`;
-    const configBtn = d.hasConfigPanel
-      ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="config" data-id="${esc(d.id)}" title="配置" aria-label="配置">${ICON_SLIDERS}</button>`
-      : '';
-    const deleteBtn = (!isRunning && !isStarting)
-      ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab v2-btn-danger" data-daemon-act="delete" data-id="${esc(d.id)}" title="删除" aria-label="删除">${ICON_TRASH}</button>`
-      : '';
-
-    return `
-      <div class="v2-row v2-daemon-row" data-daemon-id="${esc(d.id)}">
-        <div class="v2-main">
-          <div class="v2-title-line">
-            <span class="v2-daemon-dot ${dotCls}"></span>
-            <span class="v2-title">${esc(d.name || d.id)}</span>
-            <span class="v2-pill ${pillCls}">${esc(pillLabel)}</span>
-            ${portHtml}
-          </div>
-          ${cmdHtml ? `<div class="v2-meta">${cmdHtml}</div>` : ''}
-          <div class="v2-last-res">${esc(lastLine)}</div>
-        </div>
-        <div class="v2-row-controls">
-          ${toggleHTML({ on: !!d.autoStart, label: '自启动', attrs: `data-daemon-act="autostart" data-id="${esc(d.id)}"` })}
-          <div class="ds-btn-row ds-btn-row--icon">
-            ${primaryAction}
-            <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="restart" data-id="${esc(d.id)}" title="重启" aria-label="重启">${ICON_RESTART}</button>
-            <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="log" data-id="${esc(d.id)}" title="日志" aria-label="日志">${ICON_LOG}</button>
-            ${configBtn}
-            ${deleteBtn}
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
   function renderAutoRow(/** @type {any} */ t) {
     const isRunning = t.status === 'running';
     const isFailed = t.status === 'failed';
@@ -343,12 +281,15 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
       ? (probeFailure || t.lastError || t.lastResultSummary || '执行失败')
       : (probeFailure || t.lastResultSummary || (t.lastFiredAt ? '已转发至 Bot 会话' : '尚未触发'));
     const lastLine = lastAt ? `上次（${lastAt}）：${lastSummary}` : `上次：${lastSummary}`;
+    const probeLabel = t.kind === 'conditional' ? probeKindLabel(t) : '';
+    const probeKind = String((t.triggerSpec && t.triggerSpec.probeKind) || '').trim();
     return `
       <div class="v2-row ${isFailed ? 'v2-row-failed' : ''}" data-event-id="${esc(t.id)}">
         <div class="v2-main">
           <div class="v2-title">${esc(t.title || t.content)}</div>
           <div class="v2-meta">
             <span class="v2-pill ${pillCls}">${esc(pillLabel)}</span>
+            ${probeLabel ? `<span class="v2-pill v2-pill-paused" data-probe-kind="${esc(probeKind)}">${esc(probeLabel)}</span>` : ''}
             ${repeatBadge ? `<span class="v2-pill v2-pill-paused">${esc(repeatBadge)}</span>` : ''}
             <span>下次：${esc(nextText)}</span>
           </div>
@@ -366,30 +307,6 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
     `;
   }
 
-  function renderLogModal(/** @type {any[]} */ daemons) {
-    if (!logDaemonId) return '';
-    const d = daemons.find((x) => x.id === logDaemonId);
-    if (!d) return '';
-    const st = normalizeDaemonStatus(d.status);
-    const pillLabel = st === 'running' ? '运行中' : (st === 'starting' ? '启动中' : (st === 'crashed' ? '异常退出' : '已停止'));
-    const output = String(d.recentOutput || '').trim();
-    return `
-      <div class="v2-log-backdrop" data-daemon-act="close-log">
-        <div class="v2-log-dialog" role="dialog" aria-modal="true" aria-label="进程日志">
-          <div class="v2-log-head">
-            <button type="button" class="v2-ico-btn g2-fab ui-close-btn nf-glass" data-daemon-act="close-log" title="关闭日志" aria-label="关闭日志">${ICON_CLOSE}</button>
-            <div class="v2-log-title-wrap">
-              <span class="v2-log-title">${esc(d.name || d.id)}</span>
-              <span class="v2-pill v2-pill-paused">${esc(pillLabel)}</span>
-            </div>
-          </div>
-          ${d.command ? `<div class="v2-log-cmd"><code class="v2-cmd-code">${esc(d.command)}</code></div>` : ''}
-          <pre class="v2-log-pre">${output ? esc(output) : '暂无输出'}</pre>
-        </div>
-      </div>
-    `;
-  }
-
   function render() {
     const activeEl = document.activeElement;
     const activeId = activeEl && activeEl.id ? activeEl.id : null;
@@ -398,11 +315,8 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
       : null;
 
     const eventTasks = todoStore.eventTasks();
-    const daemons = getDaemons();
-    const totalCount = eventTasks.length + daemons.length;
     const runningTasks = eventTasks.filter((t) => t.status === 'running').length;
-    const runningDaemons = daemons.filter((d) => normalizeDaemonStatus(d.status) === 'running').length;
-    if (typeof onCountChange === 'function') onCountChange(runningTasks + runningDaemons, totalCount);
+    if (typeof onCountChange === 'function') onCountChange(runningTasks, eventTasks.length);
 
     let bodyHtml = '';
     if (autoForm) {
@@ -458,56 +372,26 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
         </div>
       `;
     } else {
-      const showDaemons = activeTab === 'all' || activeTab === 'daemon';
-      const showAuto = activeTab === 'all' || activeTab === 'auto';
-      const daemonEmpty = daemons.length === 0;
       const autoEmpty = eventTasks.length === 0;
-
-      if ((activeTab === 'all' && daemonEmpty && autoEmpty) || (activeTab === 'daemon' && daemonEmpty) || (activeTab === 'auto' && autoEmpty)) {
-        const emptyTitle = activeTab === 'daemon' ? '暂无常驻进程' : '暂无自动任务';
-        const emptySub = activeTab === 'daemon'
-          ? '可在工作区配置文件中添加常驻服务进程'
-          : '点击右下角「+」创建定时或事件触发任务，到点将自动转发给当前 Bot';
+      if (autoEmpty) {
         bodyHtml = `
           <div class="v2-empty-card">
             ${ICON_EMPTY}
-            <div class="v2-empty-title">${emptyTitle}</div>
-            <div class="v2-empty-sub">${emptySub}</div>
+            <div class="v2-empty-title">暂无自动任务</div>
+            <div class="v2-empty-sub">点击右下角「+」创建定时或事件触发任务，到点将自动转发给当前 Bot</div>
           </div>
         `;
       } else {
-        const sections = [];
-        if (showDaemons && !daemonEmpty) {
-          sections.push(`
-            <div class="v2-sec-block">
-              <div class="v2-sec-label"><span>常驻进程</span><span>${daemons.length}</span></div>
-              <div class="v2-card-group">${daemons.map(renderDaemonRow).join('')}</div>
-            </div>
-          `);
-        }
-        if (showAuto && eventTasks.length > 0) {
-          sections.push(`
-            <div class="v2-sec-block">
-              <div class="v2-sec-label"><span>定时与事件触发</span><span>${eventTasks.length}</span></div>
-              <div class="v2-card-group">${eventTasks.map(renderAutoRow).join('')}</div>
-            </div>
-          `);
-        }
-        bodyHtml = sections.join('');
+        // 单一职责（常驻进程统一批 2026-12-21）：常驻进程已迁往后台面板分节，
+        // 这里只剩定时/条件触发任务一族，不再需要分节头与分族筛选。
+        bodyHtml = `
+          <div class="v2-sec-block">
+            <div class="v2-sec-label"><span>定时与事件触发</span><span>${eventTasks.length}</span></div>
+            <div class="v2-card-group">${eventTasks.map(renderAutoRow).join('')}</div>
+          </div>
+        `;
       }
     }
-
-    const filterBarHtml = !autoForm
-      ? `
-        <div class="v2-seg-wrap">
-          <div class="ds-btn-row ds-btn-row--text v2-seg-bar" role="tablist" aria-label="自动任务分类">
-            <button type="button" role="tab" aria-selected="${activeTab === 'all'}" class="ds-btn-row__item ${activeTab === 'all' ? 'is-selected' : ''}" data-auto="tab" data-tab="all">全部 (${totalCount})</button>
-            <button type="button" role="tab" aria-selected="${activeTab === 'auto'}" class="ds-btn-row__item ${activeTab === 'auto' ? 'is-selected' : ''}" data-auto="tab" data-tab="auto">定时与触发 (${eventTasks.length})</button>
-            <button type="button" role="tab" aria-selected="${activeTab === 'daemon'}" class="ds-btn-row__item ${activeTab === 'daemon' ? 'is-selected' : ''}" data-auto="tab" data-tab="daemon">常驻进程 (${daemons.length})</button>
-          </div>
-        </div>
-      `
-      : '';
 
     const headerHtml = showHeader
       ? `
@@ -515,13 +399,12 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
           <div class="v2-title-row">
             <div class="v2-title-left">
               <h2 class="v2-h2">自动任务</h2>
-              <span class="v2-count-pill">${totalCount}</span>
+              <span class="v2-count-pill">${eventTasks.length}</span>
             </div>
           </div>
-          ${filterBarHtml}
         </div>
       `
-      : filterBarHtml;
+      : '';
 
     setHtmlTree(container, `
       <div class="v2-shell v2-auto-shell${mobileMode ? ' is-mobile' : ''}">
@@ -529,7 +412,6 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
         <div class="v2-scroll v2-auto-scroll">
           ${bodyHtml}
         </div>
-        ${renderLogModal(daemons)}
       </div>
     `);
     syncCornerChrome();
@@ -574,12 +456,6 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
     const target = e.target instanceof Element ? e.target : null;
     if (target && isImeComposing(e, target)) return;
     if (e.key === 'Escape') {
-      if (logDaemonId) {
-        e.preventDefault();
-        logDaemonId = null;
-        render();
-        return;
-      }
       if (autoForm) {
         e.preventDefault();
         autoForm = null;
@@ -600,54 +476,11 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
     const target = e.target instanceof Element ? e.target : null;
     if (!target) return;
 
-    const daemonBtn = target.closest('[data-daemon-act]');
-    if (daemonBtn) {
-      const act = daemonBtn.getAttribute('data-daemon-act');
-      const id = daemonBtn.getAttribute('data-id');
-      if (act === 'close-log') {
-        if (daemonBtn.classList.contains('v2-log-backdrop') && target !== daemonBtn) return;
-        logDaemonId = null;
-        render();
-        return;
-      }
-      if (!id) return;
-      if (act === 'autostart') {
-        toggleDaemonAutoStart(id);
-        return;
-      }
-      if (act === 'start' || act === 'stop' || act === 'restart') {
-        runDaemonAction(id, act);
-        return;
-      }
-      if (act === 'log') {
-        logDaemonId = id;
-        refreshDaemons();
-        render();
-        return;
-      }
-      if (act === 'config') {
-        openDaemonConfig(id, daemonBtn);
-        return;
-      }
-      if (act === 'delete') {
-        removeDaemon(id);
-        return;
-      }
-    }
-
     const btn = target.closest('[data-auto]');
     if (!btn) return;
     const act = btn.getAttribute('data-auto');
     const id = btn.getAttribute('data-id');
 
-    if (act === 'tab') {
-      const nextTab = btn.getAttribute('data-tab');
-      if (nextTab === 'all' || nextTab === 'auto' || nextTab === 'daemon') {
-        activeTab = nextTab;
-        render();
-      }
-      return;
-    }
     if (act === 'new') {
       openCreate();
       return;
@@ -744,13 +577,6 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
     cronPreview = msg;
     render();
   });
-  const unsubDaemons = subscribeDaemons(() => render());
-  refreshDaemons();
-  const pollTimer = setInterval(() => {
-    if (document.visibilityState !== 'hidden' && container.isConnected) {
-      refreshDaemons();
-    }
-  }, 5000);
   render();
 
   return {
@@ -763,11 +589,9 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
       }
     },
     destroy() {
-      clearInterval(pollTimer);
       if (cronPreviewTimer) clearTimeout(cronPreviewTimer);
       unsub();
       unsubPreview();
-      unsubDaemons();
       container.removeEventListener('click', onClick);
       container.removeEventListener('input', onInput);
       container.removeEventListener('keydown', onKeyDown);

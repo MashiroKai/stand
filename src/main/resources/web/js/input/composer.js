@@ -38,6 +38,8 @@
 import { bindImeGuard, isImeComposing, commitEnter } from '../imeGuard.js';
 import { sendWs } from '../ws.js';
 import { t } from '../i18n.js';
+import { EVENTS, emit } from '../events.js';
+import state from '../state.js';
 
 // Re-export the composition predicates so consumers take the whole input
 // contract from ONE module face (语义权威仍在 imeGuard.js——本包只转发，不复制).
@@ -91,19 +93,21 @@ export function bindComposerKeys(input, opts = {}) {
 /**
  * Apply the busy↔idle button chrome for one composer's turn state — the
  * PRIMARY window's exact statements (chat.js setBusy/clearBusy legs, moved
- * verbatim): busy = send hidden + stop shown + status pill on; idle = the
- * reverse. Missing elements are skipped individually (popup views without a
- * status pill, the ask dock without one).
+ * verbatim): busy = send hidden + stop shown; idle = the reverse. Missing
+ * elements are skipped individually (popup views, the ask dock). The old
+ * status-pill leg is gone: the turn-state TEXT lives in the composer status
+ * capsule (#composer-status-chip, composerCapsules.js 单源) — the `statusWrap`
+ * element this function used to toggle has existed in NO view dom since the
+ * capsule batch, so the leg was a dead write (输入框状态文字及时批 2026-12-21).
  *
- * @param {{ sendBtn?: HTMLElement|null, stopBtn?: HTMLElement|null, statusWrap?: HTMLElement|null }} chrome
+ * @param {{ sendBtn?: HTMLElement|null, stopBtn?: HTMLElement|null }} chrome
  * @param {boolean} busy
  */
 export function applyTurnChrome(chrome, busy) {
   if (!chrome) return;
-  const { sendBtn, stopBtn, statusWrap } = chrome;
+  const { sendBtn, stopBtn } = chrome;
   if (sendBtn) sendBtn.style.display = busy ? 'none' : 'flex';
   if (stopBtn) stopBtn.style.display = busy ? 'flex' : 'none';
-  if (statusWrap) statusWrap.classList.toggle('on', busy);
 }
 
 /**
@@ -129,10 +133,20 @@ export function createTurnToggle(chrome) {
  * `#stop-btn`, ask `.ask-stop`) stop a turn through HERE — same frame shape,
  * one home (主会话中断回归不破：帧形态逐字节不变).
  *
+ * 输入框状态文字及时批（2026-12-21）：帧出口同拍广播 `EVENTS.TURN_STOPPING`，
+ * 状态胶囊（composerCapsules.js）据此**立即**进「停止中」中间态——不再等引擎的
+ * 终态帧（到达前旧文案「工作中/空闲」会残留或跳变）。
+ *
  * @param {string} sessionId
  */
 export function requestTurnInterrupt(sessionId) {
   sendWs({ type: 'interrupt', sessionId });
+  // 输入框状态文字及时批（2026-12-21）：同拍在册「停止中」中间态（闸 = 该会话此刻
+  // 确在跑——空闲会话的中断重试不出假态），随后广播事件让状态胶囊立即切文字。
+  if (sessionId && state.busySessionIds && state.busySessionIds.has(sessionId)) {
+    state.stoppingSessionIds.set(sessionId, Date.now());
+  }
+  emit(window, EVENTS.TURN_STOPPING, { sessionId });
 }
 
 // ④⑥ 自适应行高 + 程序化写值：实现在叶子模块 input/autosize.js（避免与 ws.js 成环）。

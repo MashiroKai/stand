@@ -18,11 +18,19 @@ import cats.effect.IO
  *     查无任务行时看登记表 DelegateRegistry.find：取消墓碑（cancelRequestedAt）⇒ 死；
  *     在册无行（persistent 座位）⇒ 保守活；两处皆无 ⇒ 查无此会话 ⇒ 死。
  *   - `node-` / `dispatcher-` 腿已随节点引擎退役删除。
- *   - 其余形态（root 会话等，无盘面台账）：**保守判活**（None）＝现行行为，不误清。
+ *   - 其余形态（root / `bot-sess-` / temp 会话等，无盘面台账）：**保守判活**（None）
+ *     ＝现行行为，不误清。
+ *
+ * 历史：本门曾另有 C/R5 的 `liveSessionProbe`（非 delegate 形态查 `agentRegistry`，
+ * 查无 ⇒ 判死）。**作者 2026-12-21 10:10 裁定撤销该面**（挂起 13.4h 的
+ * `asknb-c73e88adf5dc48c2`（来源 PsCube/bot-sess-bot-a604e137）在引擎重启后由此
+ * 被误判过期关闭——boot 期 agentRegistry 是**惰性空表**，会话未唤醒 ≠ 会话已死，
+ * 该探针在 boot 期结构性不可判）。现行裁定：非 delegate 来源的挂起提问跨重启
+ * **保留并重挂回 hub**（仍可作答）；来源唤醒不了的，作答经
+ * [[nebflow.agent.LateAskUserReply]] 落 SessionMailbox 持久邮箱（会话唤醒即排水），
+ * 不再以「来源查无」为由判死。
  */
 object PendingAskSessionGate:
-
-  private val logger = nebflow.shared.NebflowLogger.forName("stand.agent.interaction")
 
   /** delegate 任务行死集（SubAgentTaskStore.projectedStatus 投影后的行值域）。 */
   private val delegateTerminalStatuses = Set("completed", "failed", "cancelled", "removed")
@@ -45,34 +53,6 @@ object PendingAskSessionGate:
     sid =>
       if sid.startsWith(DelegatePrefix) then delegateGone(subTasks, sid)
       else IO.pure(None)
-
-  /**
-   * C/R5（作者 2026-12-19 裁定）：历史 pending 提问的**来源会话存活判定**。
-   * 判据：非 delegate 形态查统一注册表 `agentRegistry`（sessionId → AgentRecord）——
-   * status 为 Processing / WaitingForUser / Waiting（在飞/被等待，可复活）⇒ None（存活保留）；
-   * 其余（查无此会话——上一进程的 temp/一次回合会话，或已非等待终态）⇒
-   * Some("source-session-not-live...")（过期清理）。delegate 形态由 [[requesterGone]] 管，
-   * 此处恒 None（不越权）；空 sid ⇒ Some（结构无效）；判定面异常一律 None（保守保留）。
-   */
-  def liveSessionProbe(resources: nebflow.core.AgentRegistryPort): String => IO[Option[String]] =
-    sid =>
-      if sid.isEmpty then IO.pure(Some("source-session-not-live(empty)"))
-      else if sid.startsWith(DelegatePrefix) then IO.pure(None)
-      else
-        resources.agentRegistry.get
-          .map { reg =>
-            reg.get(sid) match
-              case Some(rec) =>
-                rec.status match
-                  case nebflow.actor.AgentStatus.Processing | nebflow.actor.AgentStatus.WaitingForUser |
-                      nebflow.actor.AgentStatus.Waiting =>
-                    None
-                  case other => Some(s"source-session-not-live(status=${other.toString.toLowerCase})")
-              case None => Some("source-session-not-live(not-found)")
-          }
-          .handleErrorWith(err =>
-            logger.warn(s"liveSessionProbe failed sourceSession=$sid: ${err.getMessage} — retained").as(None)
-          )
 
   /** delegate 腿：任务行 status 终态 ⇒ 死；非终态 ⇒ 活；查无行看登记表（墓碑死/在册活/皆无死）。 */
   private def delegateGone(subTasks: nebflow.core.SubAgentTaskStorePort, sid: String): IO[Option[String]] =

@@ -138,6 +138,26 @@ object BotIdentityResolver:
         }
       }
 
+  /**
+   * E5b 事件探针到点 ensure：确保单个插件已为其 Bot 会话 acquire（进程常驻/引用计数），
+   * 与 [[ensureBotPluginsMounted]] 不同，失败以 Left 返回给探针按失败退避处理。
+   */
+  def ensureBotPluginMounted(
+    sessionId: String,
+    plugin: PluginRegistry.PluginDef,
+    pluginMcp: PluginMcpManager
+  ): IO[Either[String, Unit]] =
+    if !plugin.trust.trusted then IO.pure(Left(s"plugin '${plugin.name}' is blocked (deny-list)"))
+    else
+      pluginMcp.acquire(sessionId, List(plugin)).flatMap {
+        case Left(err) => IO.pure(Left(err))
+        case Right(grant) =>
+          IO {
+            val rec = SessionPluginMounts.recordFrom(sessionId, plugin, grant.serverIds)
+            SessionPluginMounts.record(rec)
+          }.as(Right(()))
+      }
+
   def filterProjectsForBot[T](items: List[T], bot: BotRecord)(nameOf: T => String): List[T] =
     resolveProjectsForBot(items, bot)(nameOf)._1
 

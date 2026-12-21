@@ -107,7 +107,7 @@ import { connect, onMessage, sendWs, onReconnect, onDisconnect } from './ws.js';
 import { renderMcpCard, updateMcpCardInDom, showMcpCardActionError } from './mcpCard.js';
 import { syncFavoritesFromEngine, handleFavoritesChangedFrame } from './canvasFavorites.js';
 import {
-  setBusy, clearBusy, clearStatus,
+  setBusy, clearBusy,
   renderUserBubble, renderInjectedBubble, appendAiText, finishAi, resetStreamingDraft,
   appendAgentText, finishAgent, getAgentColor,
   renderTool, renderToolPending, renderError, renderTimeoutNotice,
@@ -270,7 +270,7 @@ import { registerCanvasPanelButton } from './canvas.js';
 import { openProjectsTab } from './projectTab.js';
 import { initScheduledTask, refreshScheduledTasks } from './scheduled-task.js';
 import { initScheduleApi } from './scheduleApi.js';
-import { initDaemons } from './daemons.js';
+import { initBgResidentSection } from './daemons.js';
 import { initPerception } from './perception.js';
 import { initChatSearch } from './chatSearch.js';
 import { initFileSearch } from './fileSearch.js';
@@ -295,6 +295,9 @@ import { handleFlowAgentHistory, handleFlowAgentHistoryError, openStepPopup as o
 import { handleBgAgentHistory, handleBgAgentHistoryError, openStepPopup as openBgAgentPopup, cleanupBgAgentView } from './bgAgentPopup.js';
 import { matchHistoryResponse, scheduleHistoryRetry, releaseInFlightPagination } from './chat/historyPagination.js';
 import { fetchPrimaryHistory, showPrimaryHistoryFailure } from './chat/primaryHistoryFetch.js';
+// 会话阅读进度批（作者 2026-12-21 10:50「切换会话，保留会话阅读进度」）：滚动闸上
+// 节流落盘视口锚；切换/冷启动回位在 sidebar.js resetChatForActiveSession 一处收口。
+import { scheduleChatReadingPositionSave } from './chat/readingPosition.js';
 import { openBgTaskOutput } from './bgTaskOutputPopup.js';
 import { fmtUptime, isFailedSnapshotStatus } from './managePanel.js';
 import { initNeblink } from './neblink.js';
@@ -1116,6 +1119,14 @@ function clearBusyFor(msg) {
   cancelTurnConfirm(sid);
   if (state.busySessionIds.has(sid)) {
     clearBusy(sid);
+  } else if (sid && state.stoppingSessionIds) {
+    // 输入框状态文字及时批（2026-12-21）：busy 已被提前腿清掉（停止腿 keepStopping
+    // 收口就是此形）但「停止中」仍在册 ⇒ 终态帧是权威收口，必须撤册——否则中间态
+    // 残留到 20s TTL（胶囊停在「停止中」而引擎早已停稳 = 旧文案残留复发）。
+    state.stoppingSessionIds.delete(sid);
+    // 同拍广播既有 SESSION_BUSY 语义（本形态下监听方还没收到过 busy:false）——胶囊
+    // 立即回落，不等 rAF 对账/1s 节拍；广播的是真事实（终态帧 = 回合已收口）。
+    window.dispatchEvent(new CustomEvent(EVENTS.SESSION_BUSY, { detail: { sessionId: sid, busy: false } }));
   }
   // ①-2 (2026-09-11): record this terminal frame — armBusyFromStream gates on it
   // until a new turn supersedes it.
@@ -1806,7 +1817,6 @@ onMessage('done', (msg, view) => {
     Object.keys(activeView.stream.agentBubbles).forEach(id => finishAgent(id));
     activeView.stream.agentBubbles = {};
     activeView.stream.activeAgentId = null;
-    clearStatus();
     // #346: gather this turn's process rows and collapse immediately
     // (synchronous, no linger). The summary freezes the phrase + model
     // (both visible, v1.2); the timestamp rides in the title tooltip.
@@ -1942,7 +1952,6 @@ onMessage('error', (msg, view) => {
     failTurn(activeView); // #346: group but keep expanded for troubleshooting
     finalizeStreamingFaces(activeView); // 残片清理批终态兜底（错误终态同律）
     renderError(msg.message);
-    clearStatus();
   } else {
     saveMsg({type: 'error', text: msg.message}, msg.sessionId);
     // 未读门（2026-09-16 msunread）在本支**不适用**：失败终态行 = `.row.error`
@@ -2065,7 +2074,6 @@ onMessage('interrupted', (msg, view) => {
     finishAi();
     failTurn(activeView); // #346: interrupted turns stay expanded
     finalizeStreamingFaces(activeView); // 残片清理批终态兜底（打断终态同律）
-    clearStatus();
   }
 });
 
@@ -2085,7 +2093,6 @@ onMessage('timeout', (msg, view) => {
     failTurn(activeView); // #346: timed-out turns stay expanded
     finalizeStreamingFaces(activeView); // 残片清理批终态兜底（超时终态同律）
     renderTimeoutNotice();
-    clearStatus();
   } else {
     // 未读门（2026-09-16 msunread）不适用：超时终态行 = `.row.error`
     // （renderTimeoutNotice，chat.js:1421）⇒ 被 countsAsRealMessage 计入。
@@ -2124,7 +2131,6 @@ onMessage('maxTokens', (msg, view) => {
       (msg.code === 'emptyTurn' ? t('chat.emptyTurnNotice') : '') ||
       msg.message || 'Max tokens reached — response truncated'
     );
-    clearStatus();
   } else {
     // 未读门（2026-09-16 msunread）不适用：截断终态行 = `.row.error`
     // （renderError，chat.js:1407）⇒ 被 countsAsRealMessage 计入。
@@ -4633,7 +4639,6 @@ onMessage('sessionBusy', (msg, view) => {
       Object.keys(activeView.stream.agentBubbles).forEach(id => finishAgent(id));
       activeView.stream.agentBubbles = {};
       activeView.stream.activeAgentId = null;
-      clearStatus();
     }
   }
   // ⑩ busy start (woken mid-window) drops the frozen visual; busy end (idle
@@ -6227,7 +6232,9 @@ initScheduledTask();
 // （scheduledTaskUpdated / Deleted / Completed / error / List）——挂在启动期一次，
 // 卡片本体（js/scheduleCard.js）只调 js/scheduleApi.js 的方法面。
 initScheduleApi();
-initDaemons();
+// 常驻进程统一批（2026-12-21）：常驻进程唯一入口 = 后台面板分节（bgMergedPanel
+// 骨架 + daemons.js 行渲染）；旧顶栏 #daemon-panel 死面与自动任务面板页签退役。
+initBgResidentSection();
 initPerception();
 initChatSearch();
 initUsageDashboard();
@@ -6974,6 +6981,9 @@ const _primChat = chatViews.primary.dom.chat;
 const HISTORY_PREFETCH_PX = 400;
 const _primScrollGate = () => {
   const pv = chatViews.primary;
+  // 会话阅读进度批（作者 2026-12-21 10:50）：滚动中节流落盘视口锚（贴底 = 清记录
+  // ⇒ 下次进入落底）；恢复驱动进行中静默（不拿中间态覆盖已存锚点）。
+  scheduleChatReadingPositionSave(pv);
   // Scroll-to-top: load older messages (wait for initial/reconcile tail load to settle
   // so sendOlderHistoryRequest never overwrites activeRequestId mid-reconcile).
   if (_primChat.scrollTop < HISTORY_PREFETCH_PX && pv?.pagination?.hasMore &&

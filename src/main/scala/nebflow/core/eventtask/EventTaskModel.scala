@@ -35,8 +35,24 @@ enum ConditionalProbeKind(val wire: String):
   case DeviceOnline extends ConditionalProbeKind("device-online")
   /** Probe template library (`probe:<template> [args...]`) — external state check scripts. */
   case Probe extends ConditionalProbeKind("probe")
+  /** Plugin-declared event source (e.g. mail arrival); real detection via PluginEventRuntime. */
+  case PluginEvent extends ConditionalProbeKind("plugin-event")
 
 object ConditionalProbeKind:
+
+  val PluginEventPrefix: String = "plugin-event:"
+
+  def pluginEventParam(pluginName: String, eventId: String): String =
+    s"$PluginEventPrefix${pluginName.trim}:${eventId.trim}"
+
+  def parsePluginEventParam(param: String): Option[(String, String)] =
+    val trimmed = param.trim
+    if !trimmed.startsWith(PluginEventPrefix) then None
+    else
+      trimmed.stripPrefix(PluginEventPrefix).split(":", 2).toList match
+        case plugin :: eventId :: Nil if plugin.trim.nonEmpty && eventId.trim.nonEmpty =>
+          Some((plugin.trim, eventId.trim))
+        case _ => None
 
   def fromWire(s: String): Either[String, ConditionalProbeKind] =
     s.trim.toLowerCase match
@@ -46,6 +62,7 @@ object ConditionalProbeKind:
       case "task-ledger" => Right(TaskLedger)
       case "device-online" | "device" => Right(DeviceOnline)
       case "probe" | "template" => Right(Probe)
+      case "plugin-event" | "plugin_event" | "plugin" => Right(PluginEvent)
       case other => Left(s"Unknown probe kind: $other")
 
   def detectFromCondition(condition: String): (ConditionalProbeKind, String) =
@@ -56,6 +73,7 @@ object ConditionalProbeKind:
     else if trimmed.startsWith("device-online:") || trimmed.startsWith("device-offline:") then
       (DeviceOnline, trimmed)
     else if trimmed.startsWith("probe:") then (Probe, trimmed)
+    else if trimmed.startsWith(PluginEventPrefix) then (PluginEvent, trimmed)
     else (ShellProbe, trimmed)
 
   given Codec[ConditionalProbeKind] = Codec.from(
@@ -230,6 +248,8 @@ final case class EventTask(
   lastError: Option[String] = None,
   probeFailureStreak: Int = 0,
   probeFailureNotified: Boolean = false,
+  /** When the current probe-failure streak started (plugin-event 24h pause gate; None when healthy). */
+  probeFailureSince: Option[Long] = None,
   revision: Long = 0L,
   executionPolicy: Option[String] = None,
   botId: Option[String] = None,

@@ -9,8 +9,10 @@
 //
 // 判据（全部读 computed / boundingBox 与 token 实测值，不靠肉眼、不靠截图）：
 //   V1 族一致性：本面全部图标功能键（左上退出角件、右下新建角件、行内执行/编辑/
-//      删除、常驻进程启停/重启/日志/配置、弹层关闭）的 尺寸档 / 圆角档 / 材质底 /
-//      描边 / 图标档 逐项相等（同一 token 档），给出实测矩阵。
+//      删除、弹层关闭）的 尺寸档 / 圆角档 / 材质底 / 描边 / 图标档 逐项相等（同一
+//      token 档），给出实测矩阵。常驻进程启停/重启/日志/配置键已随常驻进程统一批
+//      （2026-12-21）迁往后台面板分节——其族一致性由 tests/bg-resident-section.spec.mjs
+//      同表判（同一 ds-btn-row 图标键档）。
 //   V2 强调唯一：族内非中性底的成员数必须 = 1，且必须是主操作角件（新建）；面上
 //      不得再出现实底墨色主操作钮（--btn-primary-bg）——改前那颗「闪电」就是它。
 //   V3 配色映射：族键 / 卡面 / 面壳 / 弹层 / 胶囊键的渲染底色、字色、描边色必须能在
@@ -47,11 +49,12 @@ if (webRootArg) setWebRoot(webRootArg);
 const SURFACE_DESKTOP = '#reminder-panel';
 const SURFACE_MOBILE = '.mobile-page[data-page="reminder"]';
 const SCROLL_SEL = '.v2-auto-scroll';
-// 图标功能键族（成员 = css/glass.css 圆钮级浮件档 + css/cornerChrome.css 角槽几何）
-const FAMILY_SEL = '.cc-corner, .auto-task-fab, .ds-btn-row--icon > .ds-btn-row__item--icon, .v2-log-dialog .v2-ico-btn';
-// 卡面 / 面壳 / 弹层 / 文字胶囊键（V4 取值表的判定面）
+// 图标功能键族（成员 = css/glass.css 圆钮级浮件档 + css/cornerChrome.css 角槽几何；
+// 常驻进程行内键迁后台面板分节后，本面族 = 角件 + 自动任务行内键）
+const FAMILY_SEL = '.cc-corner, .auto-task-fab, .ds-btn-row--icon > .ds-btn-row__item--icon';
+// 卡面 / 面壳 / 文字胶囊键（V4 取值表的判定面；v2-log-dialog 弹层族已随批退役）
 const CARD_SEL = '.v2-card-group, .v2-empty-card, .v2-inline-form';
-const SHELL_SEL = '#reminder-panel, .v2-log-dialog';
+const SHELL_SEL = '#reminder-panel';
 const CAPSULE_SEL = '.v2-pill, .nb-toggle, .ds-btn-row--text > .ds-btn-row__item, .v2-chip, .v2-inline-form .v2-btn-ghost, .v2-inline-form .v2-btn-primary';
 // 申报值（本批设计取值表；断言与 CSS 静态校验同一张表）
 const DECLARED = {
@@ -77,17 +80,6 @@ const task = (i) => {
   };
 };
 const TASKS = Array.from({ length: 14 }, (_, k) => task(k + 1));
-const DAEMONS = [
-  {
-    id: 'dm-vite', name: '前端 dev server', status: 'running', port: 5173, portOpen: true,
-    command: 'npm run dev -- --port 5173', autoStart: true, hasConfigPanel: true,
-    recentOutput: 'VITE v5.4.2  ready in 412 ms\n➜  Local:   http://localhost:5173/\n',
-  },
-  {
-    id: 'dm-api', name: '本地 API 桩', status: 'stopped', autoStart: false, hasConfigPanel: false,
-    command: 'node scripts/mock-api.mjs', recentOutput: '',
-  },
-];
 
 // ── CSS 侧取证：token / 派生表达式 / 圆角来源 ───────────────────────────────
 const CSS_DIR = join(webRoot(), 'css');
@@ -330,7 +322,6 @@ async function runLeg(browser, spec, log) {
   try {
     await session.boot({ sessionId: 'corner-chrome-root', messages: [] });
     await session.frame({ type: 'eventTaskList', tasks: TASKS });
-    await session.frame({ type: 'daemonStatus', daemons: DAEMONS });
     await settle(session.page);
     if (spec.mobile) {
       await session.page.evaluate(() => import('/js/mobile/navController.js').then((m) => m.pushPage('reminder')));
@@ -512,7 +503,6 @@ async function runLeg(browser, spec, log) {
       await session.page.evaluate(() => { /** @type {any} */ (document.querySelector('.auto-task-fab'))?.click(); });
       await settle(session.page, 400);
       const formData = await session.page.evaluate(probe, cfg);
-      const formShell = formData.shells.filter((s) => /v2-log-dialog|reminder-panel/.test(s.sel));
       const formCard = formData.cards.filter((c) => /v2-inline-form/.test(c.sel));
       check(`${tag} V4e 表单卡=${DECLARED.card}(${data.tokens.card})`,
         formCard.length === 1 && Math.abs(parseFloat(formCard[0].radius) - wantCard) < 0.6,
@@ -532,7 +522,6 @@ async function runLeg(browser, spec, log) {
       if (spec.shoot && wantShots) {
         await session.page.screenshot({ path: join(shotsDir, `autotask-visual-${spec.id}-${spec.colorScheme}-form.png`), animations: 'disabled' });
       }
-      void formShell;
     }
     return data;
   } catch (error) {
@@ -544,7 +533,7 @@ async function runLeg(browser, spec, log) {
 }
 
 // ── 静态圆角来源校验（V4 的「不是写死 px」那一条）───────────────────────────
-const RADIUS_NEEDLES = ['.v2-card-group', '.v2-empty-card', '.v2-inline-form', '.v2-log-dialog', '#reminder-panel', '.v2-inline-form'];
+const RADIUS_NEEDLES = ['.v2-card-group', '.v2-empty-card', '.v2-inline-form', '#reminder-panel', '.v2-inline-form'];
 const radiusHits = radiusDecls(RADIUS_NEEDLES);
 const literalRadius = radiusHits.filter((h) => !/var\(--ds-radius-|50%|inherit/.test(h.value));
 check('静态·V4g 圆角来源只许令牌/50%/inherit', literalRadius.length === 0,

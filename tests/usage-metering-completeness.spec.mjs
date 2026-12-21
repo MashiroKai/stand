@@ -3,7 +3,9 @@
 //   ① 面板：总计卡「其中估算 X」「失败尝试消耗（估算）Y」+「只看实测」toggle +
 //      钻取表估算行标记「估算」+ cacheWrite 未上报显示「未上报」+ 合计公式 tooltip +
 //      en 单位 fmtTokens(1e8) === "100M"；
-//   ② 回执卡：主数字 = 会话累计合计（input+output），可见副行「整个会话 · 缓存命中 X（占 Y%）· 净消耗 Z」；
+//   ② 回执卡：主数字 = 会话累计合计（input+output），三指标行「缓存命中 % · diff · 总 token」；
+//      旧「整个会话 · 缓存命中 X（占 Y%）· 净消耗 Z」副行已移除（作者裁定 2026-12-21），
+//      精确命中量/净消耗/公式移入 tooltip；
 //   ③ 横栏（delegate 会话状态胶囊）：主数字 = 会话累计合计，本轮为次要信息（「累计 X · 本轮 Y」），
 //      刷新后初值 == 服务端会话合计，新一轮增量正确；手机端同一胶囊同源处理；
 //   ④ 断言：横栏累计 == 卡片合计 == 面板同会话同窗口合计（同一会话/同一时刻数据）。
@@ -310,12 +312,14 @@ async function mountCard(page) {
 async function readCard(page) {
   return page.evaluate(() => {
     const c = document.querySelector('.nf-delegate-card');
+    const metricsRow = c?.querySelector('.nf-dc-meta-right');
     return {
       tokens: c?.querySelector('.nf-dc-tokens')?.textContent || '',
       tokensTitle: c?.querySelector('.nf-dc-tokens')?.title || '',
-      sub: c?.querySelector('.nf-dc-usage-sub')?.textContent || '',
-      subVisible: (() => { const e = c?.querySelector('.nf-dc-usage-sub'); return !!e && e.getClientRects().length > 0; })(),
-      subTitle: c?.querySelector('.nf-dc-usage-sub')?.title || '',
+      cache: c?.querySelector('.nf-dc-cache')?.textContent || '',
+      cacheTitle: c?.querySelector('.nf-dc-cache')?.title || '',
+      metricsCount: metricsRow ? metricsRow.children.length : 0,
+      subGone: !c?.querySelector('.nf-dc-usage-sub'),
     };
   });
 }
@@ -350,8 +354,10 @@ async function runCardAndBar(browser, { width, theme, tag }) {
   await mountCard(page);
   const card = await readCard(page);
   ok(`[${tag}] card headline == session cumulative total`, card.tokens === `${fmtCompact(SESSION_TOTAL)} tok` && card.tokens.includes('121.72M'), JSON.stringify(card));
-  ok(`[${tag}] card visible subline: window + cache hit share + net`, card.subVisible && card.sub.includes('整个会话') && card.sub.includes('缓存命中') && card.sub.includes('（占') && card.sub.includes('净消耗'), card.sub);
-  ok(`[${tag}] card subline net == legacy formula`, card.sub.includes(SESSION_NET.toLocaleString('en-US')), `net=${SESSION_NET}`);
+  ok(`[${tag}] card shows cache-hit % metric (三指标行, verbose subline removed)`,
+    card.subGone && card.metricsCount >= 2 && /缓存\s*95\.9%/.test(card.cache), JSON.stringify(card));
+  ok(`[${tag}] card cache tooltip carries exact hit count + window`, card.cacheTitle.includes('整个会话') && card.cacheTitle.includes(SESSION_CACHE_READ.toLocaleString('en-US')) && card.cacheTitle.includes('95.9'), card.cacheTitle);
+  ok(`[${tag}] card net value moved to token tooltip (legacy formula)`, card.tokensTitle.includes(SESSION_NET.toLocaleString('en-US')), `net=${SESSION_NET}`);
   ok(`[${tag}] card tooltip carries total formula`, card.tokensTitle.includes('合计 = 输入 + 输出') && card.tokensTitle.includes('整个会话'), card.tokensTitle);
   await shot(page, `card-${width}-${theme}.png`);
   await page.evaluate(() => document.getElementById('usage-card-harness')?.remove());

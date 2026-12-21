@@ -21,7 +21,10 @@ import { setHtmlTree } from './dom.js';
 import { t } from './i18n.js';
 import { isMobileLayer } from './mobile/popSheet.js';
 import { openMediaDirect } from './mediaOpenRoute.js';
-import { extractClipboardFiles, pasteLandingElement } from './input/pasteDrop.js';
+import { extractClipboardFiles, extractClipboardImageSources, pasteLandingElement } from './input/pasteDrop.js';
+// copied-image-message 批（2026-12-21）：复制会话带图消息 → 剪贴板无 Files 项的
+// 图片恢复腿（与主会话同一实现，见 input/clipboardImages.js）。
+import { attachClipboardImageSources } from './input/clipboardImages.js';
 import { renderAttachmentFace, attachmentRemoveButton, attachmentProgressRing, updateAttachmentProgressRing } from './chat/attachmentFace.js';
 import { uiBridge } from './state.js';
 
@@ -47,8 +50,6 @@ function installPasteListener() {
     // 不逐个调 destroy）⇒ 断连卡就地出册，注册表不随会话时长泄漏。
     [...liveCards].forEach(c => { if (!c.box.isConnected) liveCards.delete(c); });
     if (!liveCards.size) return;
-    const files = extractClipboardFiles(e);
-    if (!files.length) return; // 文本粘贴走浏览器默认，不拦（设计稿 §2.4）
     const cardOf = (el) => (el instanceof Element
       ? [...liveCards].find(c => c.box === el.closest('.option-box'))
       : null);
@@ -57,9 +58,31 @@ function installPasteListener() {
       cardOf(document.activeElement) ||
       [...liveCards].find(c => c.box.matches(':hover'));
     if (!target) return;
-    e.preventDefault(); // 命中活卡（焦点/选区或悬停）⇒ 文件进附件管线
-    e.stopPropagation(); // 主输入框的 document 级监听不得二次消费
-    enqueueFiles(target, files);
+    const files = extractClipboardFiles(e);
+    if (files.length) {
+      e.preventDefault(); // 命中活卡（焦点/选区或悬停）⇒ 文件进附件管线
+      e.stopPropagation(); // 主输入框的 document 级监听不得二次消费
+      enqueueFiles(target, files);
+      return;
+    }
+    // copied-image-message 批（2026-12-21）：复制带图会话消息 = 无 Files 项但
+    // text/html 带内容图 ⇒ 取字节入答复附件管线（enqueueFiles 单点）。正文同时
+    // 在场且卡内没有答复输入可落面时放弃拦截（文本照常默认粘贴，不开「丢文换图」
+    // 的口子）；纯图粘贴才全拦。
+    const sources = extractClipboardImageSources(e);
+    if (!sources.length) return; // 文本粘贴走浏览器默认，不拦（设计稿 §2.4）
+    const text = (e.clipboardData && e.clipboardData.getData('text/plain')) || '';
+    const answerInput = target.box.querySelector('textarea, input[type="text"]');
+    if (text.trim() && !answerInput) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void attachClipboardImageSources({
+      sources,
+      text,
+      input: answerInput,
+      onFiles: (file) => enqueueFiles(target, [file]),
+      onError: (msg) => toast(msg),
+    });
   }, true);
 }
 

@@ -206,6 +206,29 @@ export function openProfileSubPage({
   setActive,
 }) {
   getActive()?.close?.();
+  // 拐角 FAB 项（task#4749 终审 作者令 2026-12-14 09:54 修改意见 b/e）：子页**自带**
+  // 圆形悬浮钮——br = 保存（编辑视图，saveFab 选项传入；只读视图不传即无），
+  // bl = 调用方项（Bot Soul 的 <> 源码切换经 cornerFabs.bl 传入）。父面板的
+  // ×/✓ 药丸底栏在子页打开期间隐藏（closeSub 还原）——底部叉号退役（作者令）。
+  // 🔴 手机腿补齐（基线缺口 2026-12-21 修）：cornerItems 构造原在桌面分支内，
+  //    手机分支从未 mountCornerFabs ⇒ cornerFabs/saveFab 在移动端被静默丢弃
+  //    ——Soul/Memory 子页 hideToolbar 下无源码切换钮（Bot 资料页手机端无法进
+  //    源码编辑）、intro/好友备注子页无保存钮。挂载器自带移动端角落配额与
+  //    合并逻辑（viewportFabs.js capFor），两端同源挂载。
+  const cornerItems = {
+    bl: Array.isArray(cornerFabs?.bl) ? cornerFabs.bl : [],
+    br: [],
+  };
+  if (saveFab) {
+    cornerItems.br.push({
+      id: `${subpagePrefix}-save-fab`,
+      icon: 'check',
+      label: saveFab.label || t('profile.save') || '保存',
+      title: saveFab.label || t('profile.save') || '保存',
+      className: 'profile-subpage-save-fab ui-fab-primary',
+      onClick: () => { if (saveFab.isDisabled?.()) return; void saveFab.onClick(); },
+    });
+  }
   if (isMobile) {
     const subEl = document.createElement('section');
     subEl.className = 'mobile-subpage profile-mobile-subpage';
@@ -233,7 +256,8 @@ export function openProfileSubPage({
 
     const subHeader = buildPanelPageHeader({ label: title, onBack: closeSub });
     subEl.append(subHeader, scrollEl);
-    subFabs = onEnter?.(subEl) || null;
+    subFabs = mountCornerFabs(subEl, cornerItems);
+    subFabs = onEnter?.(subEl) || subFabs;
     document.body.appendChild(subEl);
     subBack = registerOverlayBack(`${subpagePrefix}-${id}`, closeSub, subEl);
     setActive({ id, close: closeSub });
@@ -297,20 +321,6 @@ export function openProfileSubPage({
   if (actionsBarEl) actionsBarEl.style.display = 'none';
   modalFrameEl.insertBefore(subPanel, actionsBarEl || null);
 
-  const cornerItems = {
-    bl: Array.isArray(cornerFabs?.bl) ? cornerFabs.bl : [],
-    br: [],
-  };
-  if (saveFab) {
-    cornerItems.br.push({
-      id: `${subpagePrefix}-save-fab`,
-      icon: 'check',
-      label: saveFab.label || t('profile.save') || '保存',
-      title: saveFab.label || t('profile.save') || '保存',
-      className: 'profile-subpage-save-fab ui-fab-primary',
-      onClick: () => { if (saveFab.isDisabled?.()) return; void saveFab.onClick(); },
-    });
-  }
   subFabs = mountCornerFabs(subPanel, cornerItems);
   // 保存钮禁用态视觉同步（验收退回 ② 2026-12-14）：isDisabled() 不只是点击守卫
   // ——每帧镜像到按钮 disabled/aria-disabled ⇒ 未修改灰显不可点（.profile-subpage-

@@ -143,6 +143,27 @@ object DaemonConfigFile:
   given Decoder[DaemonConfigFile] = deriveDecoder
 
 /**
+ * Boot fan-out selection policy（常驻进程统一批 2026-12-21；作者令「常驻进程是
+ * 需要跟随stand启动而启动的」）。纯函数单源：GatewayMain boot 腿据此预筛
+ * daemons.json 再喂 `DaemonService.autoStartConfigs`，spec 同源钉住。
+ *
+ *   - 只拉 `autoStart = true` 的条目（自启动开关 = 定义的一部分，面板可翻）；
+ *   - `perceptionSealed = true`（Mail 封存态）时剔除引擎内置感知条目
+ *     [[PerceptionEntryId]]——prepare 不跑就不该有新条目，历史残留也不许被
+ *     boot 扇出拉起（引擎内置感知通道不随用户常驻面板起停）。
+ */
+object ResidentBootPolicy:
+
+  /** 引擎内置感知守护进程的托管条目 id（daemons.json；PerceptionDaemonDock 同源）。 */
+  val PerceptionEntryId: String = "perception-daemon"
+
+  def bootConfigs(configs: List[DaemonConfig], perceptionSealed: Boolean): List[DaemonConfig] =
+    val sealedSafe = if perceptionSealed then configs.filterNot(_.id == PerceptionEntryId) else configs
+    sealedSafe.filter(_.autoStart)
+
+end ResidentBootPolicy
+
+/**
  * Runtime marker persisted when DaemonService spawns a process
  * (~/.nebflow/daemon-pids.json). Lets a NEW instance identify and kill
  * processes orphaned by an abnormally-killed previous instance (SIGKILL /

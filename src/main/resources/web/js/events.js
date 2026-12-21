@@ -66,6 +66,13 @@ export const EVENTS = Object.freeze({
   VOICEPLAYER_START: 'voiceplayer:start',
   VOICEPLAYER_END: 'voiceplayer:end',
   SESSION_BUSY: 'session-busy',
+  // 输入框状态文字及时批（2026-12-21 作者令「不同状态对应的文字切换的不够及时」）：
+  // 中断已按下（requestTurnInterrupt 唯一帧出口）⇒ 状态胶囊立即进「停止中」中间态，
+  // 终态帧（clearBusy 家族）到场即撤。发/收两端都走本键，禁字面量。
+  TURN_STOPPING: 'nf:turn-stopping',
+  // 排队条行重渲（chatQueue.renderQueueBar 单一收口）⇒ 状态胶囊立即复算「排队中」
+  // 中间态（入队/派发移除/撤回/移除/立即发送全部经此收口，无需各腿自行发事件）。
+  QUEUE_CHANGED: 'nf:queue-changed',
   AI_REPLY: 'aireply',
   CANVAS_TAB_CLOSED: 'canvas-tab-closed',
   NF_CANVAS_OPEN_INTENT: 'nf:canvas-open-intent',

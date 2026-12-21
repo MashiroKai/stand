@@ -37,6 +37,9 @@ import { askBubbleClass, chatComposerClass } from './chatUi.js';
 // 消息行）；本内核只提供数据（正文节点、时间戳、复制文本）与 ask 身份尾缀。
 import { messageRow, bubbleOfRow } from './chat/messageRow.js';
 import { bindComposerPaste, bindComposerDrop } from './input/pasteDrop.js';
+// copied-image-message 批（2026-12-21）：复制会话带图消息 → 剪贴板无 Files 项的
+// 图片恢复腿（与主会话同一实现，见 input/clipboardImages.js）。
+import { attachClipboardImageSources } from './input/clipboardImages.js';
 import { createIconsIn, reportFaceText } from './utils.js';
 import './mdRender.js';
 // 图片附件（ask 附图批）：压缩管线 = 主会话同款（input/attachments.js 单点导出），
@@ -547,6 +550,18 @@ export function createAskDialog(cfg) {
         filter: isImageFile,
         stopPropagation: true,
         onFiles: (files) => media.add(files),
+        // copied-image-message 批：复制带图会话消息 → 无 Files 项的恢复腿；
+        // 字节取回后仍过 isImageFile 面（限额/大小由 media.add 既有闸把关）。
+        onImageSources: (e, sources, pastedText) => {
+          void attachClipboardImageSources({
+            sources,
+            text: pastedText,
+            input,
+            filter: isImageFile,
+            onFiles: (file) => media.add([file]),
+            onError: (msg) => window.__showToast?.(msg, 'error'),
+          });
+        },
       });
       bindComposerDrop(panel, {
         filter: isImageFile,

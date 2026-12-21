@@ -355,8 +355,11 @@ body #header.bot-frameless-header #bot-header-avatar:has(> .bot-avatar-pet),
 }
 
 /* 资料卡头部头像图：同一 H1 无边框 + 轻浮起 + 贴身两层影（inline 的圆角/cover 由
-   js/botMode.js 给宠物环加标记时清掉，不留两套并存）。 */
-.bot-profile-avatar-ring.bot-profile-avatar-ring--pet > img {
+   js/botMode.js 给宠物环加标记时清掉，不留两套并存）。2026-12-21 统一口径修复：
+   环内最终头像节点也可能是旧 Bot 的精灵表 idle 首帧 span（.bot-avatar-pet，无
+   static.png 时的正当形态，非上传图）——同一 H1 参数对 span 同样生效。 */
+.bot-profile-avatar-ring.bot-profile-avatar-ring--pet > img,
+.bot-profile-avatar-ring.bot-profile-avatar-ring--pet > .bot-avatar-pet {
   position: relative;
   z-index: 2;
   border: 0;
@@ -1914,6 +1917,8 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   border: 1px solid var(--ask-card-bd);
   box-shadow: var(--ask-card-shadow), var(--ask-card-highlight);
   box-sizing: border-box;
+  /* 鲁棒性（作者令 2026-12-21）：极端内容/极窄宽度下内容收敛在卡内，绝不外溢撑宽会话列。 */
+  overflow: hidden;
   cursor: pointer;
   user-select: none;
   transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
@@ -1994,6 +1999,8 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   }
 }
 
+/* 固定长度纪律（作者裁定 2026-12-21）：卡内所有文本一律单行省略——
+   状态/数字变化只换内容不换行数，卡片高度恒定，会话内容零位移。 */
 .nf-dc-name {
   flex: 1;
   min-width: 0;
@@ -2001,7 +2008,9 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   font-weight: 600;
   line-height: 1.3;
   color: var(--color-text);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .nf-dc-proj {
@@ -2014,7 +2023,9 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   line-height: 1.4;
   color: var(--color-text-muted);
   background: var(--color-surface-2, rgba(128, 128, 128, 0.12));
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .nf-dc-status {
@@ -2026,6 +2037,7 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   line-height: 1.45;
   color: var(--color-text-muted);
   background: var(--color-surface-2, rgba(128, 128, 128, 0.12));
+  white-space: nowrap;
 }
 
 .nf-delegate-card[data-status="running"] .nf-dc-status,
@@ -2107,7 +2119,9 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   font-size: 11.5px;
   line-height: 1.35;
   color: var(--color-text-muted);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .nf-dc-elapsed {
@@ -2124,6 +2138,8 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   gap: 8px;
   padding-left: 14px;
   min-width: 0;
+  /* 固定第三行：空态（模型/统计未到达）也保留行高，数据到达不改变卡片高度。 */
+  min-height: 17px;
   font-size: 10.5px;
   line-height: 1.35;
 }
@@ -2136,23 +2152,56 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   border-radius: var(--ds-radius-pill);
   color: var(--color-text-muted);
   background: var(--color-surface-2, rgba(128, 128, 128, 0.1));
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .nf-dc-meta-right {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   flex-shrink: 0;
+  min-width: 0;
   font-variant-numeric: tabular-nums;
 }
 
+/* 三指标成组靠右（margin-left:auto），组内 gap 固定——不随容器变宽被拉开。
+   指标文本一律普通行内流（禁止字符级 flex：一旦字符变 flex 项，容器 gap 会落到
+   每两个字符之间，token 读数被逐字撑开——2026-12-21 作者反馈实证）。
+   分隔点挂后续指标 ::before，指标出现/消失自动增减。 */
+.nf-dc-meta-right > * {
+  white-space: nowrap;
+}
+
+.nf-dc-meta-right > * + *::before {
+  content: '·';
+  margin: 0 4px;
+  color: var(--color-text-muted);
+  opacity: 0.55;
+}
+
+.nf-dc-cache {
+  color: var(--color-text-muted);
+}
+
+.nf-dc-metric-label {
+  margin-right: 3px;
+}
+
+.nf-dc-metric-num {
+  display: inline-block;
+  min-width: 4ch;
+  text-align: right;
+}
+
 .nf-dc-diff {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   font-weight: 600;
+}
+
+.nf-dc-diff-add + .nf-dc-diff-del {
+  margin-left: 4px;
 }
 
 .nf-dc-diff-add {
@@ -2176,18 +2225,8 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   white-space: nowrap;
 }
 
-/* Delegate 回执卡用量副行（作者裁定 A，2026-12-19）：统计窗口 + 缓存命中（占比）· 净消耗 */
-.nf-dc-usage-sub {
-  padding-left: 14px;
-  margin-top: 1px;
-  font-size: 10px;
-  line-height: 1.35;
-  color: var(--color-text-muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+/* 旧「整个会话 · 缓存命中 X（占 Y%）· 净消耗 Z」.nf-dc-usage-sub 副行已移除
+   （作者裁定 2026-12-21）：三指标并入 meta 行，明细进 title。 */
 
 .nf-dc-flip-char {
   position: relative;

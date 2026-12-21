@@ -1460,6 +1460,141 @@
   opacity: 0.65;
   pointer-events: none;
 }
+
+/* ── 常驻进程分节（常驻进程统一批 2026-12-21 · 作者令「常驻进程是需要跟随
+   stand 启动而启动的」）────────────────────────────────────────────────────
+   daemon 家族唯一入口 = 后台面板分节（bgMergedPanel.js 骨架 + daemons.js 行渲染；
+   自动任务面板页签与旧顶栏 #daemon-panel 同批退役）。行面沿用 .bg-task-row 的
+   密度/圆角/hairline 语言，零新色令牌（状态色 = 既有 status token 档）。 */
+.bg-daemon-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  padding: var(--ds-row-pad);
+  border-radius: var(--ds-radius-chip);
+  border-bottom: var(--ds-border-width) solid var(--ds-border-hairline);
+  transition: background var(--ds-dur-hover) var(--ds-ease-std);
+}
+#bg-dropdown .bg-daemon-row { padding-block: var(--ds-space-1h); }
+.bg-daemon-row:hover { background: var(--color-frame-hover); }
+.bg-daemon-row:last-child { border-bottom: none; }
+.bg-daemon-line1 {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.bg-daemon-line2 { margin-top: 1px; }
+.bg-daemon-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ds-text-muted);
+  opacity: 0.5;
+}
+.bg-daemon-dot.running { background: var(--status-success-icon); opacity: 1; }
+.bg-daemon-dot.starting { background: var(--status-warn-icon); opacity: 1; }
+.bg-daemon-dot.crashed { background: var(--status-error-icon); opacity: 1; }
+.bg-daemon-pill {
+  font-size: var(--ds-fs-meta);
+  line-height: 1.4;
+  padding: 0 var(--ds-space-1);
+  border-radius: var(--ds-radius-pill);
+  background: color-mix(in srgb, var(--color-text) 7%, transparent);
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+.bg-daemon-pill.is-running { color: var(--status-success-icon); }
+.bg-daemon-pill.is-crashed { color: var(--status-error-icon); }
+.bg-daemon-port,
+.bg-daemon-cmd {
+  font-size: var(--ds-fs-meta);
+  font-family: var(--ds-font-mono);
+  color: var(--ds-text-muted);
+  background: color-mix(in srgb, var(--color-text) 6%, transparent);
+  border: var(--ds-border-width) solid var(--ds-border);
+  border-radius: var(--ds-radius-pill);
+  padding: 1px var(--ds-space-1);
+  text-decoration: none;
+  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+.bg-daemon-uptime {
+  font-size: var(--ds-fs-meta);
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.bg-daemon-controls {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  flex-shrink: 0;
+}
+.bg-daemon-danger:hover { color: var(--status-error-icon); }
+
+/* 进程日志弹层（body 级：后台面板载体 overflow:hidden，弹层必须逃出包含块）。 */
+.bg-daemon-log-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  background: color-mix(in srgb, var(--color-bg) 55%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ds-space-4);
+}
+.bg-daemon-log-dialog {
+  width: 100%;
+  max-width: 560px;
+  max-height: 82%;
+  overflow-y: auto;
+  background: var(--ds-surface);
+  border: var(--ds-border-width) solid var(--ds-border);
+  border-radius: var(--ds-radius-shell-2xl);
+  box-shadow: var(--btn-shadow);
+  display: flex;
+  flex-direction: column;
+}
+.bg-daemon-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--ds-space-3) var(--ds-space-3) var(--ds-space-1);
+}
+.bg-daemon-log-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  min-width: 0;
+}
+.bg-daemon-log-title {
+  font-size: var(--ds-fs-body);
+  font-weight: 600;
+  color: var(--color-text);
+}
+.bg-daemon-log-cmd { padding: 0 var(--ds-space-3); }
+.bg-daemon-log-pre {
+  margin: var(--ds-space-2) var(--ds-space-3) var(--ds-space-3);
+  padding: var(--ds-space-2);
+  border-radius: var(--ds-radius-input);
+  background: var(--color-frame-input-bg);
+  border: var(--ds-border-width) solid var(--ds-border);
+  color: var(--color-text);
+  font-family: var(--ds-font-mono);
+  font-size: var(--ds-fs-meta);
+  line-height: 1.5;
+  overflow: auto;
+  max-height: 320px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
 /* ── Retained terminal rows (2026-09-09 output viewing) ──────────────────
    completed/failed/cancelled rows stay in the panel until refresh; distinct
    muted style (new state distinction) while keeping the row clickable.
@@ -6935,6 +7070,22 @@ object.search-media-thumb { object-fit: initial; }
   background: rgba(0, 0, 0, 0.55); color: rgba(255, 255, 255, 0.92);
   pointer-events: none;
 }
+/* 「查看消息」定位 chip（历史消息检索图片修复批 2026-12-21，作者报障「没有完整
+   的能够查看全部的消息」）：用户来源媒体卡常驻入口，跳进源会话并定位该条消息。
+   左下角浮层与 .search-media-dur（右下角）对位；**可点**——显式开启 pointer
+   events（source/time 角标是 none），触屏可命中（min-height 28px）。 */
+.search-media-locate {
+  position: absolute; left: 6px; bottom: 30px;
+  display: inline-flex; align-items: center;
+  min-height: 28px;
+  padding: var(--ds-space-half) var(--ds-space-2); border-radius: var(--ds-radius-chip);
+  border: 1px solid rgba(127, 176, 245, 0.45);
+  background: rgba(9, 105, 218, 0.78); color: #fff;
+  font-size: var(--ds-fs-meta); line-height: 16px;
+  cursor: pointer;
+}
+.search-media-locate:hover { background: rgba(9, 105, 218, 0.95); }
+.search-media-locate:focus-visible { outline: 2px solid rgba(127, 176, 245, 0.8); outline-offset: 1px; }
 
 /* ── 消息右键引用（微信式）一期（quote-message 批 2026-10-09，spec §5/§7.6）────
    零新色值对照（逐值来源）：

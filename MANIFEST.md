@@ -1,3 +1,54 @@
+# Worktree Manifest — 合入列车 20261221b（15 支，8 次追加扩编）
+
+## 批次记录（叙述式）
+- **Branch**: `merge/train-20261221-b`（CAS 目标：feat/base **b266b142a** → 新 tip；批内基 2cb96d678，#5706 插队后按调度方更正改以 b266b142a 为 CAS 旧值，见下）
+- **Task**: 调度方批次 20261221b——waiting-merge 收尾合入列车：原 7 支经 8 次追加（#5689/#5691/#5687/#5692 四支追加 + #5683 tip 更正 + Mail 补充包 #5697/#5694/#5693/#5696）扩为 15 支，全部并入 feat/base，只跑一次全量门。
+- **CAS 基更正（#5706 插队）**: 批内 15 支自基 2cb96d678 编成并跑全量门；门后 #5706（`feat/slash-command-plugin-load-20261221` @ `ef39f5588`，作者令 12:30「/ 命令给当前会话加载插件」）由其 delegate 先行 CAS 落 feat/base（2cb96d678→**b266b142a**）。调度方更正 CAS 旧值 → 列车以 merge-tree 预演（零冲突，树 `be8327771`）并入 b266b142a（11 文件：slashCommands.js/slashPlugins.js/slashPluginFilter.js/input.css/locales×2/SessionPluginMounts.scala/PresenceRoutes.scala/SessionPluginMountsSpec/BotSessionPluginLoadSpec/slash-plugin-load.test.mjs），合并树复跑相关 spec 全绿：
+  - script-tests **727/720/7 红与基线逐项一致**（#5706 新 slash-plugin-load.test 绿，零新增）；
+  - scalafmtCheck 红集合仍 **45 文件不变**（PresenceRoutes/SessionPluginMounts 不在列）；
+  - 定向 testOnly BotSessionPluginLoadSpec + SessionPluginMountsSpec + ProcessSealSpec **29/29 绿**（适配钉在 #5706 改动下保持绿）；
+  - mobile-composer-occlusion 2 failures 与 base 逐字节同签名（O2 reserve=0 先在）。
+- **成员与结论**（15/15 合入、0 剔除；列车提交序）:
+  1. **#5682** `panel` (`b3cf72769`) — 零冲突合入（`88d3c3c51`）。
+  2. **#5683** `botprofile` (`6195d955c`) — 零冲突合入（`d8fdd553c`）；调度方后更正 tip `8dd355ab7`→`40e80271f`，二次合入仍零冲突。
+  3. **#5684** `restored` (`4d38acaa0`) — 零冲突合入（`6ba7aacb3`）。
+  4. **#5685** `delegate` (`7de80173a`) — 零冲突合入（`8c79595e3`）；`.nf-delegate-card/.nf-dc-name/proj/phase/model` 5 选择器按体例入 noclip-floating 台账（`4fc64fa3e`）。
+  5. **#5686** `uicard` (`8f1646c50`) — 零冲突合入（`1d3f6aa46`）。
+  6. **#5334/#5323** `emailbot` (`0a155dd32`) — 零冲突合入（`be74ab7b3`）。
+  7. **#5331** `mailarrive` (`64b336a1e`) — 合入（`fa8974bb3`），本趟唯一多文件冲突（5 文件，最小并集裁决）：
+     - `BotRoutes.scala` = HEAD 块全保留 + 调用处补 `previousPlugins = Some(existing.plugins)`（def 已自动合并含该参数）；
+     - `GatewayMain.scala` = `--ours`（HEAD 已重构 boot 序列）+ `pluginEventRuntime` 参数移植到 HEAD 自己的 `EventTaskService` 构造点；
+     - `EventTaskService.scala` = 9 hunk 并集（EvalOutcome 并集 evidence+probeFailure+pluginHit；processEvaluated HEAD 结构+插件分流；checksSinceTrigger 与 probeFailureSince 并存 4 处维护点；fireSingle = evidence 渲染+pluginHit 分支）；
+     - `EventTaskModel.scala` = 3 hunk 枚举并集（TaskLedger/DeviceOnline/Probe/PluginEvent + fromWire + detectFromCondition）；
+     - `ConditionEvaluators.scala` = 4 hunk（PluginEventHit 类型+ConditionOutcome 并集+评估器链+PluginEventEvaluator 对象）。
+     适配提交 `67b1815b5`（scalafmtOnly 三文件）、`cd30ead74`（sourceLabel 补 PluginEvent 臂，-Werror 编译修复——首轮全量门编译红即此）、`d97d460b4`（scalafmtOnly PluginEventTaskSpec）。
+  8. **#5689** `pendingask` (`c7a95e487`) — 零冲突合入（`4354c0e82`）。
+  9. **#5691** `botavatar` (`9cbc6a02d`) — 零冲突合入（`6d46637b2`）；按作者裁定删 avatarSourceHint 文字提示行（botMode.js 创建块+onSettled 调用保留 markPetProfileRing+pane.append+paintPetSourceHint 函数+botMode.css 规则，适配提交 `d0c4fd10a`；spec 复跑 bot-avatar-resolve 35 / pet-avatar-h1-shadow 269 / bot-profile-avatar-temp-memory 11 全绿）。
+  10. **#5687** `mdimage` (`e064845d4`) — 零冲突合入（`3e149e21b`）。
+  11. **#5692** `inputstate` (`48275f6c8`) — 零冲突合入（`f45728ecb`）。
+  12. **#5697** `clipboard` (`512511e4f`) — 零冲突合入（`e0431a559`）。
+  13. **#5694** `historysearch` (`bcdbfbe29`) — 零冲突合入（`db6e4d7e6`；scalafmtOnly 适配 `78386d122`）。
+  14. **#5693** `resident` (`158436ef5`) — 零冲突合入（`eff192cee`；scalafmtOnly 适配 `78386d122`；daemon uptime 单行 + 移动页体模态组定高封口 2 选择器入 noclip-floating 台账 `10527cf48`）。
+  15. **#5696** `reading` (`a9619d117`) — 零冲突合入（`e24d55011`）。
+- **列车修复提交**（7+2）：`67b1815b5` scalafmtOnly #5331 三文件；`4fc64fa3e` noclip 台账登记 #5685 五条；`d0c4fd10a` 按作者裁定删 #5691 文字提示行；`cd30ead74` sourceLabel 补 PluginEvent 臂（编译修复）；`78386d122` scalafmtOnly #5694/#5693 四文件；`fff1e6fa7` js-types 四文件类型面收编（bgMergedPanel HTMLElement|null 注解×3 / clipboardImages NonNullable 收窄 / input.js 死属性摘除 / largeText expando 造型）；`d97d460b4` scalafmtOnly PluginEventTaskSpec；`10527cf48` noclip 台账登记 #5693 两条；`e4f8ab8e3` ProcessSealSpec.K 源钉适配 #5693 新接线（test-only）。
+- **静态门（13 闸）**: 12 PASS + check-design-spec-sync 唯一 `--ds-bubble-pad` 漂移 = 20261220e 起先在，零新增 — evidence/static-gates-13-final.log（最终树全 profile 复扫，curated 13 逐闸核点）
+- **scalafmtCheck**: 双配置（Compile 45 + Test 37）红集合与基 2cb96d678 逐文件 diff **完全一致（RED-SET-IDENTICAL）**，本批零新增（ProcessSealSpec 适配提交后复测仍 45 文件，该文件不在列）— evidence/scalafmt-check.log + scalafmt-red-{base-test,base-prev-train,final}.txt + scalafmt-check-postadapt.log
+- **js-types**: PASS（41 errors / 基线 343 / 零新增）— evidence/js-types-full.log
+- **script-tests**: 727 tests / **720 过 / 7 红** — 先在红集合逐项一致（check-button-row、BR4 capsule、真仓当前树闸、reviewed additions allowlist、G6 message-item-css-audit、删除基线条目、prompt source counts），零新增；noclip 台账修复消掉第 8 红（d97d460b4 上 8 红 1 跳 → 终树 7 红 0 跳）— evidence/script-tests-final.log
+- **全量门 sbt test（串行 65m08s）**: **Total 13817 / Failed 2 / Errors 0 / Passed 13661 / Skipped 154 / Ignored 16**（evidence/fullgate-sbt-test.log + fullgate-exit.txt）——
+  - `LlmLogWriterStreamSpec.T3`：solo 复跑全绿（production+spec 双零列车触碰）＝宿主/并行类，SendLatency 20261221a / ShellOutputSpill 20261220f 同族判例（evidence/sbt-2suite-solo.log）；
+  - `ProcessSealSpec.K`：#5693 常驻进程统一批（源码批注自带作者令「常驻进程是需要跟随 stand 启动而启动的」——daemon boot 扇出不再经 Mail/Heartbeat 封存门）与既有源码字面钉 `autoStart(DaemonStore())` 失配，确定性红 → **test-only 源钉适配 `e4f8ab8e3`**（钉新接线：`ResidentBootPolicy.bootConfigs(` 扇出在 GatewayMain + dock prepare 半腿仍过 ProcessSeal 门 + prepare 前置序；HeldDeliveryWatchdog 钉不动），适配后 solo testOnly **12/12 绿**（evidence/processseal-adapted-solo.log）。**零真红**。
+- **check:frontend 全量（45m04s）**: 129/154——css-structure（base 同红：chat.css 2026-12-19 注释块扫描误报，base L8363/列车 L8514 同缺陷）、noclip-floating 静态腿（陈旧腿：11:46 跑在台账落盘前读旧账 411；终树 solo 绿 395 违规全在册）、mobile-style-regressions / mobile-long-text-clamp（base 32红20绿同宿主渲染类）/ mobile-composer-occlusion（base 同 2 failures）——全部 base 对拍或 solo 归证为先在/环境类，**列车零新增**；base 先在的 delegate 卡高红（201.48）在列车树改善为绿（75.73）— evidence/check-frontend.log + frontend-3legs-base.log
+- **check:static 全 profile（可选加测）**: FAIL 集合 base 对拍 20 闸双树同红（先在）；列车独有 5 红——selection-ask-multi-live（sbt assembly 管道冲突＝环境类，solo 复跑 **VERDICT=PASS**（4m22s，evidence/selection-ask-solo.log）＝归证完毕）、tool-naming×5（`plugins/email/email_mcp_server.py` 新文件 snake_case MCP 工具名，owner #5334/#5323，豁免表冻结 shrink-only 不可登记）、button-style-unify U2（`.bg-daemon-pill` chat.css:1500 未消费 `var(--btn-shadow)`，owner #5693，基线只许降不许升）、focus-ring F1/F2（`.search-media-locate` chat.css:7087 字面 outline/offset，owner #5694，F1/F2 无登记路径）、ui-kit（#5693 统一批整枚移除 `daemon-close-btn`，闸枚举 10→9 过时 + mobileLayer.css:3100 死引用，owner #5693）——**均留作者裁定，批报告点名**（evidence/static-gates-13-final.log + static-gates-base-compare.log）
+- **evidence/**: npm-ci.log、scalafmt-check.log、scalafmt-check-postadapt.log、scalafmt-red-base-test.txt、scalafmt-red-base-prev-train.txt、scalafmt-red-final.txt、static-gates-13.log、static-gates-13-final.log、static-gates-base-compare.log、script-tests.log、script-tests-final.log、script-tests-merged.log、js-types-full.log、compile-and-fmt.log、check-frontend.log、frontend-3legs-base.log、composer-occlusion-merged.log、fullgate-sbt-test.log、fullgate-exit.txt、sbt-2suite-solo.log、processseal-adapted-solo.log、merged-scala-solo.log、merged-testonly.log、selection-ask-solo.log、mergetree-b266b142a.txt、npm-ci-base.log、preflight-*.txt、changed-*.txt
+
+## 红线遵守
+未 push、未打 tag、未动 VERSION、未碰 :6138 / sidecar；主检出只读（CAS update-ref 落地）。
+
+---
+
+---
+
 # Worktree Manifest — 紧急修复列车 20261221a（1 支）
 
 ## 批次记录（叙述式）

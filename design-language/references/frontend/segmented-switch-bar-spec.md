@@ -7,7 +7,7 @@
 
 ## 1. 适用场景与边界
 
-1. **适用场景**：在同一面板、弹窗或页面区域内，需要在 **2–5 个互斥视图、维度、范围或配置域** 之间横向切换时（如设置页服务商类型 `LLM / Image Generation`、个人资料与记忆 `User.md / Memory.md`、Bot 创建头像方式 `像素画板 / 上传图片`、Token 用量统计时间范围与维度 `1d/1w/1m/3m` / `total/model/agent` / `cost/hitRate`、变更队列视图/证据切换等），统一使用标准横向分段切换条。
+1. **适用场景**：在同一面板、弹窗或页面区域内，需要在 **2–5 个互斥视图、维度、范围或配置域** 之间横向切换时（如设置页服务商类型 `LLM / Image Generation`、Bot 创建头像方式 `像素画板 / 上传图片`、Token 用量统计时间范围与维度 `1d/1w/1m/3m` / `total/model/agent` / `cost/hitRate`、变更队列视图/证据切换等），统一使用标准横向分段切换条。
 2. **禁止私造平行切换条**：所有新增或改造的横向分段切换条**必须**使用 `.ui-seg-bar` + `.ui-seg-tab`（JS 动态创建优先调用 `createUiSegmentedBar`，已有 DOM 结构调用 `bindUiSegmentedBar` / `setUiSegmentedValue`），严禁在业务 CSS/JS 中私造平行轨道/激活态样式（如 `.spm-tabs` / `.ud-sranges` / `.bot-create-avatar-tabs` / `.cq-tabs` 等独立视觉定义）。
 3. **不适用（豁免边界）**：
    - **动作工具栏 / 连续纯图标操作按钮**：必须使用 `.ui-pill-group`（见 `action-pill-group-spec.md`）。
@@ -39,7 +39,7 @@
 |---|---|---|
 | 设置页服务商类型切换条（原型基准） | `js/sidebar/providerPanel.js`（`#provider-type-tabs`） | 已接入 `createUiSegmentedBar`（保留 `.nf-ptabs` / `.nf-ptab` 单源别名以满足 `check-provider-panel.mjs` P3） |
 | 设置页模型规则三态切换条 | `js/modelPanel.js`（`#model-chain-modes`） | 通过 `createSegmentedRow` / `createSegmentedButton` 共享 `.ui-seg-bar` + `bindUiSegmentedBar` |
-| 个人资料与记忆切换条（桌面资料弹窗 + 手机「我」页） | `js/userMemoryEntry.js`（`.spm-tabs`） | 已迁移至 `createUiSegmentedBar` / `setUiSegmentedValue`，删除 `css/botMode.css` 旧 `.spm-tabs` / `.spm-tab` 私造样式 |
+| 个人资料编辑器（桌面资料弹窗 + 手机「我」页） | `js/userMemoryEntry.js` | 2026-12-21 作者令「memory 每 Bot 独立」：Memory.md 编辑面从用户资料面摘除（per-bot Memory.md 移到 Bot 资料页，与 Soul.md 同一模式），本模块收敛为单 scope User.md 编辑器，不再持有切换条（原 `.spm-tabs` 行退役） |
 | Bot 创建头像方式切换条 | `js/botMode.js`（`.bot-create-avatar-tabs`） | 已迁移至 `createUiSegmentedBar`，删除 `css/botMode.css` 旧 `.bot-create-avatar-tabs` / `.bot-create-avatar-tab` 样式 |
 | Token 用量统计范围/维度/色阶/下钻切换条（4 处） | `js/usageDashboard.js`（`.ud-sranges` / `.ud-hdims` / `.ud-colormode` / `.ud-drill-dims`） | 已全部迁移至 `createUiSegmentedBar`，删除 `css/usage.css` 重复样式 |
 | 变更队列视图与门禁证据切换条（2 处） | `js/changeQueuePanel.js`（`.cq-tabs` / `.cq-ev-tabs`） | 已迁移至 `.ui-seg-bar` + `.ui-seg-tab` + `bindUiSegmentedBar`，删除 `css/changeQueuePanel.css` 重复样式 |
@@ -50,5 +50,5 @@
 
 `scripts/check-segmented-switch-bar.mjs` 负责强制守卫：
 1. `segmented-switch-bar-spec.md`、`css/ui-kit.css`（`.ui-seg-bar`、`.ui-seg-tab`、`--ctl-neutral-bg`、`--ctl-primary-bg`、`overflow-wrap: anywhere`）与 `js/uiKit.js`（`createUiSegmentedBar`、`bindUiSegmentedBar`、`setUiSegmentedValue`）单源完整；
-2. 已收编的业务模块（`providerPanel.js`、`userMemoryEntry.js`、`botMode.js`、`usageDashboard.js`、`changeQueuePanel.js`）必须调用标准组件或绑定标准类，禁止回退私造平行样式；
+2. 已收编的业务模块（`providerPanel.js`、`botMode.js`、`usageDashboard.js`、`deliveryConfigPanel.js`、`forwardPicker.js`）必须调用标准组件或绑定标准类，禁止回退私造平行样式（`userMemoryEntry.js` 于 2026-12-21 随「memory 每 Bot 独立」批摘除切换条，退出本清单）；
 3. `css/botMode.css`、`css/usage.css`、`css/changeQueuePanel.css` 不得回潮定义已退役的 `.spm-tabs` / `.bot-create-avatar-tabs` / `.ud-sranges` / `.ud-hdims` / `.cq-tabs` / `.cq-ev-tabs` 平行轨道样式。

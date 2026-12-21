@@ -133,7 +133,6 @@ async function assertConfirmOnTop(page, expectTitle) {
       title: document.getElementById('delete-title').textContent,
       overlayZ: zi(overlay),
       settingsZ: zi(document.getElementById('settings-overlay')),
-      daemonPanelZ: zi(document.getElementById('daemon-panel')),
       visible: !!(box.offsetParent !== null || box.getClientRects().length),
       btnHitInsideOverlay: !!hit && (!!hit.closest('#modal-overlay')),
       btnHitIsConfirm: hit === btn,
@@ -145,12 +144,13 @@ async function assertConfirmOnTop(page, expectTitle) {
   expect(dump.title, 'confirm title').toBe(dump.expectTitle);
   expect(dump.visible, 'confirm dialog visible').toBe(true);
   expect(dump.overlayZ, 'confirm layer above settings panel (Bug1 contract)').toBeGreaterThan(dump.settingsZ);
-  expect(dump.overlayZ, 'confirm layer above daemon popover panel').toBeGreaterThan(dump.daemonPanelZ);
   expect(dump.overlayZ, 'confirm layer pinned at 11000').toBe(11000);
   expect(dump.btnHitInsideOverlay, 'confirm button visually top-most (elementFromPoint hits inside #modal-overlay)').toBe(true);
   expect(dump.btnHitIsConfirm, 'confirm button receives the click').toBe(true);
   expect(dump.overlayBgAlpha, 'no overlay dimming behind dialogs (visual ruling)').toBe(0);
-  expect(dump.glassBlur, 'panel itself is frosted glass').toContain('blur');
+  // 覆盖内容之上的弹窗 = 实底 var(--ds-surface) 零透底（glass.css :551 配方裁定，
+  // :1420 显式 backdrop-filter:none）——旧「frosted glass」期望已被该裁定取代。
+  expect(dump.glassBlur, 'confirm dialog follows the solid-surface ruling (backdrop-filter none)').toBe('none');
   return dump;
 }
 
@@ -209,25 +209,30 @@ test('T2 Bug1 preset delete confirm dark theme', async ({ page }) => {
 });
 
 // ══ T3 · Bug2 [light] 心跳进程删除走统一弹窗 ════════════════
+// 常驻进程统一批（2026-12-21）：删除入口 = 后台面板分节行（#bg-dropdown 内，
+// .bg-daemon-row 的删除键）；旧顶栏 #daemon-panel/#daemon-btn 已退役。
 test('T3 Bug2 daemon delete uses unified confirm, no native dialog (light)', async ({ page }) => {
   await bootPage(page, {
     locale: 'zh-CN',
     colorScheme: 'light',
-    daemons: [{ id: 'd1', name: 'nb-docs', port: 8123, command: 'node server.js', status: 'running', autoStart: false }],
+    daemons: [{ id: 'd1', name: 'nb-docs', port: 8123, command: 'node server.js', status: 'stopped', autoStart: false }],
   });
-  await page.route('**/api/daemons/*', async (r) => {
+  await page.route('**/api/daemons**', async (r) => {
     if (r.request().method() === 'DELETE') r.fulfill({ json: { ok: true } });
+    else if (r.request().method() === 'GET') r.fulfill({ json: [{ id: 'd1', name: 'nb-docs', port: 8123, command: 'node server.js', status: 'stopped', autoStart: false }] });
     else r.fulfill({ json: {} });
   });
 
-  await page.click('#daemon-btn');
-  await page.waitForSelector('#daemon-panel.open', { timeout: 5000 });
-  await page.waitForSelector('.daemon-row, .daemon-item, [data-act="delete"]', { timeout: 5000 });
-  await page.click('[data-act="delete"]');
+  // 指示键 idle 态是 .hidden（index.html:892），Playwright actionability 会等可见——
+  // 与 bg-resident-section.spec openBgPanel 同法：evaluate 派发点击 + 等载体解隐。
+  await page.evaluate(() => { /** @type {any} */ (document.getElementById('bgagent-indicator'))?.click(); });
+  await page.waitForSelector('#bg-dropdown:not(.hidden)', { timeout: 5000 });
+  await page.waitForSelector('.bg-daemon-row [data-daemon-act="delete"]', { timeout: 5000 });
+  await page.click('.bg-daemon-row [data-daemon-act="delete"]');
   await page.waitForSelector('#delete-box', { state: 'visible', timeout: 5000 });
   await settleAnimations(page);
 
-  const dump = await assertConfirmOnTop(page, '删除心跳进程');
+  const dump = await assertConfirmOnTop(page, '删除常驻进程');
   const native = await page.evaluate(() => window.__nativeDialogCalls);
   expect(native, 'no bare native confirm()/alert() calls (Bug2 contract)').toEqual([]);
   await page.screenshot({ path: join(SHOTS, 'daemon-delete-confirm-light.png'), animations: 'disabled' });
@@ -239,18 +244,21 @@ test('T4 Bug2 daemon delete unified confirm dark theme', async ({ page }) => {
   await bootPage(page, {
     locale: 'zh-CN',
     colorScheme: 'dark',
-    daemons: [{ id: 'd1', name: 'nb-docs', port: 8123, command: 'node server.js', status: 'running', autoStart: false }],
+    daemons: [{ id: 'd1', name: 'nb-docs', port: 8123, command: 'node server.js', status: 'stopped', autoStart: false }],
   });
-  await page.route('**/api/daemons/*', r => r.fulfill({ json: { ok: true } }));
+  await page.route('**/api/daemons**', async (r) => {
+    if (r.request().method() === 'GET') r.fulfill({ json: [{ id: 'd1', name: 'nb-docs', port: 8123, command: 'node server.js', status: 'stopped', autoStart: false }] });
+    else r.fulfill({ json: { ok: true } });
+  });
 
-  await page.click('#daemon-btn');
-  await page.waitForSelector('#daemon-panel.open', { timeout: 5000 });
-  await page.waitForSelector('[data-act="delete"]', { timeout: 5000 });
-  await page.click('[data-act="delete"]');
+  await page.evaluate(() => { /** @type {any} */ (document.getElementById('bgagent-indicator'))?.click(); });
+  await page.waitForSelector('#bg-dropdown:not(.hidden)', { timeout: 5000 });
+  await page.waitForSelector('.bg-daemon-row [data-daemon-act="delete"]', { timeout: 5000 });
+  await page.click('.bg-daemon-row [data-daemon-act="delete"]');
   await page.waitForSelector('#delete-box', { state: 'visible', timeout: 5000 });
   await settleAnimations(page);
 
-  await assertConfirmOnTop(page, '删除心跳进程');
+  await assertConfirmOnTop(page, '删除常驻进程');
   await page.screenshot({ path: join(SHOTS, 'daemon-delete-confirm-dark.png'), animations: 'disabled' });
 });
 

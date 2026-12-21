@@ -1,5 +1,7 @@
 // composerCapsules.js — 主输入条胶囊组（作者令 2026-12-06 09:22 + 同日 14:58 设计修订）：
-//   B 状态胶囊（语音光球正下方，离线/等待确认/整理中/工作中/后台在跑/空闲）；
+//   B 状态胶囊（语音光球正下方，离线/停止中/等待确认/整理中/工作中/排队中/后台在跑/空闲；
+//     停止中·排队中两中间态 = 输入框状态文字及时批 2026-12-21 增补，状态一变立刻切
+//     文字——TURN_STOPPING / SESSION_BUSY 事件直驱 + 1s 对账节拍兜底）；
 //     状态色与**语音气泡同源**（作者令 2026-12-06 19:24：气泡按状态变色，胶囊只是
 //     补文字说明 ⇒ 胶囊不写色值，只挂气泡的状态类，见 BUBBLE_STATE_CLASS）；
 //   A 模型胶囊（**发送键下方**，只写模型名；点开 = 两级选择：先服务商、再该服务商
@@ -27,6 +29,7 @@
 import state, { uiBridge } from './state.js';
 import { t } from './i18n.js';
 import { onMessage, sendWs } from './ws.js';
+import { EVENTS } from './events.js';
 import { pendingConfirmCountForSession } from './askPending.js';
 import { bgAgentRunningCount, STATES } from './micOrb.js';
 import { placeStandPopover } from './components/standSelect.js';
@@ -51,6 +54,11 @@ export const STATUS_FROZEN = 'frozen';
 export const STATUS_COMPACTING = 'compacting';
 export const STATUS_OFFLINE = 'offline';
 export const STATUS_BGAGENTS = 'bgagents';
+// 中间态（输入框状态文字及时批 2026-12-21）：以前「点停止→引擎停稳前」与「回合
+// 收口→排队消息发出前」两个真实窗口没有任何文字，胶囊直接跳回「空闲」——状态跳变
+// 丢中间态、旧文案残留，正是作者点名的「状态跳转不灵活、文字切换不及时」。
+export const STATUS_STOPPING = 'stopping';
+export const STATUS_QUEUED = 'queued';
 
 /**
  * 状态 → 语音气泡（#mic-orb-wrap）状态类：**状态的色值只从这里来**。
@@ -62,21 +70,27 @@ export const STATUS_BGAGENTS = 'bgagents';
  *
  * 逐条对应关系（作者令 2026-12-06 19:24「跟气泡的样式类型匹配上」）：
  *   · offline   → s-offline   气泡与胶囊同一源（state.connected）
+ *   · stopping  → s-nebula    中断已按下但引擎未停稳——气泡侧的运行态是真态
+ *                             （它仍在跑），胶囊只换文字；终态帧到场即撤
  *   · waiting   → s-frozen    气泡**没有**「待答」态；冻结族是它唯一的「停住、
  *                             等外部动作」态（灰调），字面区分靠文本
  *   · compacting→ s-processing 气泡 processing = 无产出的内部处理中
  *   · working   → s-nebula    气泡与胶囊同一源（state.busySessionIds）
+ *   · queued    → s-idle      排队=本会话回合没有在跑的东西（详情在排队条行），
+ *                             气泡走空闲档，字面区分靠文本
  *   · bgagents  → s-bg        气泡与胶囊同一源（bgAgentRunningCount：面板行 store）
  *   · idle      → s-idle      无活动
  * 新增状态 = 本表加一行 + 气泡状态表本来就有的类名，**不许另造状态色**。
  */
 const BUBBLE_STATE_CLASS = {
   [STATUS_OFFLINE]: 's-offline',
+  [STATUS_STOPPING]: 's-nebula',
   [STATUS_WAITING]: 's-frozen',
   [STATUS_FROZEN_ERROR]: 's-frozenerr',
   [STATUS_FROZEN]: 's-frozen',
   [STATUS_COMPACTING]: 's-processing',
   [STATUS_WORKING]: 's-nebula',
+  [STATUS_QUEUED]: 's-idle',
   [STATUS_BGAGENTS]: 's-bg',
   [STATUS_IDLE]: 's-idle',
 };
@@ -213,9 +227,20 @@ function labelFor(ref) {
 
 // ── 状态源（唯一判据）──────────────────────────────────────────────────
 /**
+ * 「停止中」在册表住在 state.stoppingSessionIds（sid → 在册时刻，跨面共享不藏私袋）：
+ * 写点 = composer.js requestTurnInterrupt（唯一中断帧出口；闸 = busySessionIds 有档），
+ * 撤点 = chat.js clearBusy（终态/收口家族；input.js 停止腿的提前收口带 keepStopping
+ * 豁免）与 main.js clearBusyFor 的 busy-已清分支（终态帧必撤）。TTL 只兜「interrupted
+ * 帧彻底丢失且连接未断」的残局——正常路径终态帧秒到，离线态又压在本态之上，20s 足够宽。
+ */
+const STOPPING_TTL_MS = 20000;
+
+/**
  * 会话运行状态的**真实**来源快照，顺序即优先级：
- *   离线（WS 断开） > 等待确认（hub 待答镜像里本会话有卡） >
+ *   离线（WS 断开） > 停止中（中断已按下、引擎未停稳） >
+ *   等待确认（hub 待答镜像里本会话有卡） >
  *   整理中（compactStart..compactEnd） > 工作中（引擎 sessionBusy 帧置位） >
+ *   排队中（messageQueue 有未失效待发件，且回合不在跑） >
  *   后台智能体在跑（面板行 store：bgAgentRunningCount） > 空闲。
  *
  * 优先级依据（不是偏好，是证据）：
@@ -224,21 +249,33 @@ function labelFor(ref) {
  *     就会出现「胶囊说后台在跑、气泡显示工作中」的自相矛盾。
  *     实际可达性：后台智能体跑在 delegate/子会话里，本会话回合结束后 busy=false
  *     ⇒ 回合收尾后胶囊就显示后台在跑（作者要看见的那一面），不必与工作中抢位。
- *  ② 离线/等待确认/整理中排在前面：离线时其余镜像全部不可信（WS 断开后不再有帧），
- *     等待确认是**唯一需要人动手**的状态（回合被卡住等你答），整理中在引擎侧是
+ *  ② 离线/停止中/等待确认排在前面：离线时其余镜像全部不可信（WS 断开后不再有帧）；
+ *     停止中是用户最新动作的即时回声（不回显就退回「空闲/工作中」旧文案）；等待
+ *     确认是**唯一需要人动手**的状态（回合被卡住等你答），整理中在引擎侧是
  *     独占阶段（会话不能同时产出与压缩）。
+ *  ③ 「排队中」只在回合不在跑时浮出：忙时排队事实由排队条行（#queue-bar）承载，
+ *     胶囊保持「工作中」；回合收口到下一条排队消息发出的窗口里，胶囊如实显示
+ *     「排队中」而不是闪一下「空闲」（输入框状态文字及时批 2026-12-21）。
  * 无任何活动 ⇔ 'idle'（绝不因为「刚跑过」就留在工作中）。
  * @returns {{state: string, source: string, count: number}}
  */
 /**
  * 任意会话的真实运行状态快照（单源：输入条状态胶囊与消息列表共用）：
- *   离线 > 等待确认（AskUser / 权限审批） > 错误 > 冻结中 > 整理中 > 工作中 > 后台在跑 > 空闲。
+ *   离线 > 停止中（中断已按下） > 等待确认（AskUser / 权限审批） > 错误 > 冻结中 >
+ *   整理中 > 工作中 > 排队中（未失效待发件） > 后台在跑 > 空闲。
  * @param {string} sid
  * @param {{ activeBarEl?: HTMLElement|null }} [opts]
  * @returns {{state: string, source: string, count: number}}
  */
 export function sessionStatusSnapshot(sid, opts = {}) {
   if (!state.connected) return { state: STATUS_OFFLINE, source: 'state.connected=false', count: 0 };
+  if (sid && state.stoppingSessionIds) {
+    const armedAt = state.stoppingSessionIds.get(sid);
+    if (armedAt !== undefined) {
+      if (Date.now() - armedAt < STOPPING_TTL_MS) return { state: STATUS_STOPPING, source: 'turn.interrupt-armed', count: 0 };
+      state.stoppingSessionIds.delete(sid); // TTL 兜底撤册（残局自愈，不靠定时器）
+    }
+  }
   if (sid && pendingConfirmCountForSession(sid) > 0) return { state: STATUS_WAITING, source: 'askPending:count>0', count: 0 };
   if (sid && state.errorRecovery && state.errorRecovery[sid]) return { state: STATUS_FROZEN_ERROR, source: 'state.errorRecovery', count: 0 };
   const bar = opts.activeBarEl || null;
@@ -247,6 +284,10 @@ export function sessionStatusSnapshot(sid, opts = {}) {
   }
   if (sid && state.compactingSessionIds && state.compactingSessionIds.has(sid)) return { state: STATUS_COMPACTING, source: 'state.compactingSessionIds', count: 0 };
   if (sid && state.busySessionIds && state.busySessionIds.has(sid)) return { state: STATUS_WORKING, source: 'state.busySessionIds', count: 0 };
+  if (sid && Array.isArray(state.messageQueue[sid])) {
+    const pending = state.messageQueue[sid].filter(q => q && !q.failed);
+    if (pending.length > 0) return { state: STATUS_QUEUED, source: 'messageQueue:pending>0', count: pending.length };
+  }
   const bg = sid ? bgAgentRunningCount(sid) : 0;
   if (bg > 0) return { state: STATUS_BGAGENTS, source: 'sessionBgAgents:processing', count: bg };
   return { state: STATUS_IDLE, source: 'none', count: 0 };
@@ -267,11 +308,13 @@ export function statusSnapshot() {
  */
 export function statusWord(s, count) {
   if (s === STATUS_OFFLINE) return t('composer.status.offline');
+  if (s === STATUS_STOPPING) return t('composer.status.stopping');
   if (s === STATUS_WAITING) return t('composer.status.waiting');
   if (s === STATUS_FROZEN_ERROR) return t('composer.status.error');
   if (s === STATUS_FROZEN) return t('composer.status.frozen');
   if (s === STATUS_COMPACTING) return t('composer.status.compacting');
   if (s === STATUS_WORKING) return t('composer.status.working');
+  if (s === STATUS_QUEUED) return t('composer.status.queued');
   if (s === STATUS_BGAGENTS) return t('composer.status.bgAgents', { n: count || 0 });
   return t('composer.status.idle');
 }
@@ -1094,6 +1137,15 @@ export function initComposerCapsules() {
   window.addEventListener('bot-list-changed', () => refreshAll());
   window.addEventListener('nf:pending-asks-changed', () => renderStatus());
   window.addEventListener('nf:session-runtime-updated', () => renderStatus());
+  // 输入框状态文字及时批（2026-12-21 作者令「状态一变立刻切文案，不滞后」）：这两条
+  // 事件腿让**不经 WS 帧清单**的本地状态迁移也不再等 1s 对账节拍。在册/撤册的写点在
+  // composer.js requestTurnInterrupt 与 chat.js clearBusy / main.js clearBusyFor
+  // （真相随状态走，本模块只读快照）；这里只负责「一变就切文字」——
+  //  · TURN_STOPPING —— 中断已按下，本拍直接 renderStatus（引擎终态帧到达前旧文案
+  //    「工作中」不再残留）；
+  //  · SESSION_BUSY —— setBusy/clearBusy 的既有广播，两向都立即 renderStatus。
+  window.addEventListener(EVENTS.TURN_STOPPING, () => renderStatus());
+  window.addEventListener(EVENTS.SESSION_BUSY, () => renderStatus());
 
   // 对账节拍（只读：同值不写 DOM）。状态/待答镜像/会话切换由多处状态变更驱动，
   // 引擎帧分散在 main.js 各处理器里 —— 这里只把镜像读出来，不另存第二份状态。

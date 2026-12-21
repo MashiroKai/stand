@@ -135,11 +135,9 @@ export function initSpinner() {
   }
 }
 
-export function playSpinner() {
-  const id = state.getActiveView?.()?.dom?.lottieSpinnerEl?.id;
-  if (id && _spinners[id]) _spinners[id].play();
-}
-
+// playSpinner 已删（输入框状态文字及时批 2026-12-21）：唯一调用方 chat.js#setStatus
+// 随死状态条一并退役；#lottie-spinner 宿主元素自胶囊批起就不存在，stopSpinner 的
+// 残存调用方（sidebar.js）实际也是空转，仅保留函数体不扩大本批删除面。
 export function stopSpinner() {
   const id = state.getActiveView?.()?.dom?.lottieSpinnerEl?.id;
   if (id && _spinners[id]) _spinners[id].stop();
@@ -1228,6 +1226,79 @@ function _stripIncompleteImageTail(text) {
   return text;
 }
 
+// ── Windows 路径目的地的转义保护（markdown-image-path-robustness 批，2026-12-21）──
+// 作者令（2026-12-21 10:01–10:09「图片显示鲁棒性」）：聊天正文里
+// `![alt](D:\stand\stand\.stand\tmp\x.png)` 这类 Windows 反斜杠绝对路径，marked
+// v12 的 link/image tokenizer 会对目的地跑 anyPunctuation 反转义（`\\([punct])`
+// → `$1`，vendor marked.min.js；`\`+任意 Unicode 标点/符号都剥反斜杠）——
+// `\.stand` 被当 Markdown 转义吞成 `.stand` ⇒ 请求路径变成
+// `D:\stand\stand.stand\tmp\…` ⇒ 服务端 404（文件其实存在）。
+//
+// 修法（解析前单点保护）：在 prose 分段里（围栏/行内代码已被 RE_CODE_SPLIT 切走）
+// 把 `![…](dest)` / `[…](dest)` 中**盘符开头**的目的地里的 Markdown/URL 危险字符
+// percent-encode 成等价转义（`\`→%5C、空格→%20、()→%28/%29、#→%23、?→%3F）。
+// marked 的 tokenizer 反转义与 cleanUrl 的 encodeURI 都不碰 `%5C` 系 ⇒ 路径逐字符
+// 保真进 DOM；下游 mdImagePass.decodeImgRef / 候选链把它们解回原路径。
+//   · 锚定盘符（`^[A-Za-z]:`）：相对路径、网络 URL、页内锚点、`javascript:` 等
+//     一律零触碰（正常链路面零行为变更；`\(`/`\)` 是合法转义不在此列——盘符
+//     锚定使它们进不了本 pass）；
+//   · 只改写目的地括号内部：label / title / 其余文本逐字节不动；
+//   · 纯函数、无状态、幂等（encode 后的目的地不再含危险字符，重跑零改动）；
+//   · 带空格/括号的目的地顺带修好（CommonMark 裸目的地禁空格，原本整条语法
+//     解析失败显示原始文本；编码后成为合法目的地，还能渲染出来）。
+
+/** 一处 inline 目的地单元：`![label](` 开头（含目的地开括号，opener 捕获）+
+ *  目的地内容（捕获）+ 收尾 `)`（匹配、不捕获）。目的地内容 = 角括号形态 `<…>`
+ *  或裸形态（容忍一层配对括号与尾随空格）。label 与 CommonMark 一样容忍转义
+ *  `]`；嵌套 `[..]` label 不追（匹配不到 = 保持原行为，零新增破坏面）。 */
+const RE_MD_WIN_DEST = /(!?\[(?:[^\]\\]|\\.)*\]\()[ \t]*(<[^<>\n]*>|(?:[^()\n]|\([^()\n]*\))*[ \t]*)\)/g;
+/** 目的地尾部的引号 title（`(dest "title")` 形态）：title 原样保留，不参与编码。 */
+const RE_MD_WIN_DEST_TITLE_TAIL = /[ \t]+("[^"\n]*"|'[^'\n]*')[ \t]*$/;
+/** 防御上限：目的地单元超长直接放弃（正常路径远够不到）。 */
+const WIN_DEST_MAX_LEN = 4096;
+
+/** 目的地内需要 percent-encode 的字符（单点；`%` 本身不动——decodeImgRef 的
+ *  「非法转义保持原文」契约照旧兜底）。 */
+function _encodeWinDestChars(dest) {
+  return dest
+    .replace(/\\/g, '%5C')
+    .replace(/ /g, '%20')
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29')
+    .replace(/#/g, '%23')
+    .replace(/\?/g, '%3F');
+}
+
+/** 改写一个目的地单元（opener 之后、收尾 `)` 之前的那段；不含两侧括号）。
+ *  非盘符路径 / 无危险字符 ⇒ null（原样）。返回值同样不含收尾 `)`。 */
+function _protectWinDestUnit(unit) {
+  if (unit == null || unit.length > WIN_DEST_MAX_LEN) return null;
+  // 角括号形态 `<D:\a b\x.png>`
+  if (unit.length >= 2 && unit.startsWith('<') && unit.endsWith('>')) {
+    const body = unit.slice(1, -1);
+    if (!/^[A-Za-z]:/.test(body)) return null;
+    const enc = _encodeWinDestChars(body);
+    return enc === body ? null : `<${enc}>`;
+  }
+  const inner = unit.trim();
+  const tm = RE_MD_WIN_DEST_TITLE_TAIL.exec(inner);
+  const titleTail = tm ? tm[0] : '';
+  const dest = tm ? inner.slice(0, inner.length - titleTail.length) : inner;
+  if (!/^[A-Za-z]:/.test(dest)) return null;
+  const enc = _encodeWinDestChars(dest);
+  if (enc === dest) return null;
+  return `${enc}${titleTail}`;
+}
+
+/** prose 分段级保护（挂进 _renderMarkdownInternal 的代码分段链）：见区块头注。 */
+function protectWinPathDests(seg) {
+  if (!seg || seg.indexOf('](') === -1) return seg;
+  return seg.replace(RE_MD_WIN_DEST, (m, opener, unit) => {
+    const enc = _protectWinDestUnit(unit);
+    return enc ? opener + enc + ')' : m;
+  });
+}
+
 
 // ── ```human filter fence (human-face batch 2026-10-30) ────────────────────
 // 设计稿：docs/design/20261030_human-readable-presentation.zh-CN.md §3 —
@@ -1642,9 +1713,11 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, msgTokens, sa
     .split(RE_CODE_SPLIT)
     .map((seg, i) => (i % 2 === 1
       ? seg
-      : protectTodoRefs(
+      // Windows 路径目的地保护（markdown-image-path-robustness 批）最外层先跑：
+      // 在 math/mention/token 占位符注入前看到原样 prose，盘符目的地逐字符保真。
+      : protectWinPathDests(protectTodoRefs(
         protectMentions(protectMath(protectDelegateRefs(protectMsgTokens(seg, msgTokens), msgTokens)), mentionBlocks),
-        todoBlocks)))
+        todoBlocks))))
     .join('');
   // safe 档：**逐次调用**注入硬化渲染器（marked.parse 的 per-call option，
   // 实测不污染后续调用 ⇒ agent 面永远走默认渲染器；禁 marked.use 全局换装，

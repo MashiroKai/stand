@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // tests/autotask-panel-redesign.spec.mjs
 // 双端（桌面 1440×900 / 手机 390×844）× 深浅双主题 × 空态/列表态/表单态 E2E 验收。
+// 常驻进程统一批（2026-12-21）：自动任务面板单一职责（定时/条件触发）——常驻进程
+// 页签/分节退役，覆盖面迁至 tests/bg-resident-section.spec.mjs（后台面板分节）。
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { launchBrowser, loadPlaywright, createSession, settle } from '../scripts/lib/visual-harness.mjs';
@@ -35,20 +37,6 @@ const TASKS = [
     nextTriggerAt: Date.parse('2026-12-08T18:00:00+08:00'),
     lastFiredAt: null,
     lastResultSummary: null,
-  },
-];
-
-const DAEMONS = [
-  {
-    id: 'dm-web',
-    name: '前端 dev server',
-    status: 'running',
-    port: 5173,
-    portOpen: true,
-    command: 'npm run dev -- --port 5173',
-    autoStart: true,
-    hasConfigPanel: false,
-    recentOutput: 'VITE ready in 380 ms',
   },
 ];
 
@@ -88,8 +76,6 @@ async function measureLayout(page, mobile) {
     };
     const exitBtn = surface?.querySelector(isMob ? '.mobile-back-btn' : '.auto-task-close');
     const titleCap = surface?.querySelector(isMob ? '.mobile-panel-capsule' : '.reminder-panel-title');
-    const segWrap = surface?.querySelector('.v2-seg-wrap');
-    const segBar = surface?.querySelector('.v2-seg-bar');
     const emptyCard = surface?.querySelector('.v2-empty-card');
     const firstRow = surface?.querySelector('.v2-sec-block');
     const fab = surface?.querySelector('.auto-task-fab');
@@ -99,7 +85,7 @@ async function measureLayout(page, mobile) {
     const panelCs = panelEl ? getComputedStyle(panelEl) : null;
 
     const overflowIssues = [];
-    for (const [name, el] of [['panel', panelEl], ['shell', shellEl], ['scroll', scrollEl], ['segBar', segBar]]) {
+    for (const [name, el] of [['panel', panelEl], ['shell', shellEl], ['scroll', scrollEl]]) {
       if (el && el.scrollWidth > el.clientWidth + 1) {
         overflowIssues.push(`${name}:${el.scrollWidth}>${el.clientWidth}`);
       }
@@ -108,8 +94,6 @@ async function measureLayout(page, mobile) {
     return {
       exitBtn: rect(exitBtn),
       titleCap: rect(titleCap),
-      segBar: rect(segBar),
-      segWrap: rect(segWrap),
       emptyCard: rect(emptyCard),
       firstRow: rect(firstRow),
       fab: rect(fab),
@@ -129,14 +113,11 @@ async function runLeg(browser, spec) {
   try {
     await session.boot({ sessionId: 'redesign-e2e-root', messages: [] });
     await session.frame({ type: 'eventTaskList', tasks: [] });
-    await session.frame({ type: 'daemonStatus', daemons: [] });
     await openAutoTasks(session, spec.mobile);
 
-    // 1. 空态检查
+    // 1. 空态检查（自动任务面板 = 定时/条件触发单族；常驻进程分节在后台面板）
     const empty = await measureLayout(session.page, spec.mobile);
     check(`${tag} 空态 退出钮∩标题胶囊=0`, overlapArea(empty.exitBtn, empty.titleCap) === 0, `overlap=${overlapArea(empty.exitBtn, empty.titleCap)}`);
-    check(`${tag} 空态 标题胶囊∩分段栏=0`, overlapArea(empty.titleCap, empty.segBar) === 0, `overlap=${overlapArea(empty.titleCap, empty.segBar)}`);
-    check(`${tag} 空态 分段栏∩空态卡=0`, overlapArea(empty.segBar, empty.emptyCard) === 0, `overlap=${overlapArea(empty.segBar, empty.emptyCard)}`);
     check(`${tag} 空态 空态卡∩右下FAB=0`, overlapArea(empty.emptyCard, empty.fab) === 0, `overlap=${overlapArea(empty.emptyCard, empty.fab)}`);
     check(`${tag} 空态 横向零溢出`, empty.overflowIssues.length === 0, empty.overflowIssues.join(', ') || 'scrollWidth <= clientWidth');
     if (!spec.mobile) {
@@ -152,14 +133,14 @@ async function runLeg(browser, spec) {
       });
     }
 
-    // 2. 有任务列表态 + Tab 切换 + 表单态检查
+    // 2. 有任务列表态 + 表单态检查
     await session.frame({ type: 'eventTaskList', tasks: TASKS });
-    await session.frame({ type: 'daemonStatus', daemons: DAEMONS });
     await settle(session.page, 300);
 
     const list = await measureLayout(session.page, spec.mobile);
-    check(`${tag} 列表态 分段栏∩首组=0`, overlapArea(list.segBar, list.firstRow) === 0, `overlap=${overlapArea(list.segBar, list.firstRow)}`);
     check(`${tag} 列表态 横向零溢出`, list.overflowIssues.length === 0, list.overflowIssues.join(', ') || 'scrollWidth <= clientWidth');
+    const autoCount = await session.page.locator('.v2-row[data-event-id]').count();
+    check(`${tag} 列表态 定时与触发行数`, autoCount === 2, `autoRows=${autoCount}`);
 
     if (wantShots && ((!spec.mobile && spec.colorScheme === 'dark') || (spec.mobile && spec.colorScheme === 'light'))) {
       mkdirSync(shotsDir, { recursive: true });
@@ -168,20 +149,6 @@ async function runLeg(browser, spec) {
         animations: 'disabled',
       });
     }
-
-    // Tab 切换零回归
-    await session.page.click('.v2-seg-bar [data-tab="daemon"]');
-    await settle(session.page, 150);
-    const daemonCount = await session.page.locator('.v2-daemon-row').count();
-    check(`${tag} Tab切至常驻进程`, daemonCount === 1, `daemonRows=${daemonCount}`);
-
-    await session.page.click('.v2-seg-bar [data-tab="auto"]');
-    await settle(session.page, 150);
-    const autoCount = await session.page.locator('.v2-row[data-event-id]').count();
-    check(`${tag} Tab切至定时与触发`, autoCount === 2, `autoRows=${autoCount}`);
-
-    await session.page.click('.v2-seg-bar [data-tab="all"]');
-    await settle(session.page, 150);
 
     // 表单态：点击 + 打开表单，校验主按钮蓝宝石蓝 + 无阴影 + FAB 退场
     await session.page.click('.auto-task-fab');

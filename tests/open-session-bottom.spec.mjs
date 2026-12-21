@@ -4,6 +4,11 @@
 // returning from another panel/session, refresh restore) lands at the bottom: the newest row
 // is fully visible above the composer.
 //
+// 会话阅读进度批修订（作者令 2026-12-21 10:50「切换会话，保留会话阅读进度」）：
+// 上面这条裁定对两个常态不变 —— ① 贴底离开再回来（S1/S2/S3/D3）；② 重复点开当前
+// 会话（显式「回最新」手势，S5/S8）。**中段离开再回来**改为回位到离开时的阅读锚
+// （S4/S6/S7 按新合同重钉；机制与验收细节见 tests/session-switch-reading-position.spec.mjs）。
+//
 // Message-page conversations (friend/group/device): first visit (no saved position) also lands
 // at the bottom (C1); a conversation that was scrolled up before leaving reopens at the saved
 // reading position instead (C2 — author ruling 2026-12-17 22:10, 「改回记录我们上次查看消息的位置」).
@@ -205,6 +210,45 @@ async function userIdleState(page) {
   });
 }
 
+// ── 会话阅读进度批（2026-12-21）辅助：主聊天窗的已存锚读数与视口锚采集 ──────
+async function storedSessionPos(page, sid) {
+  return page.evaluate((key) => {
+    try {
+      return JSON.parse(localStorage.getItem('nebflow.sessionReadingPositions.v1') || '{}')[key] || null;
+    } catch { return null; }
+  }, sid);
+}
+
+/** 视口顶边锚 = 首个（部分）可见的 data-mid 行（与 chat/readingPosition.js 同判据）。 */
+async function chatAnchorOf(page) {
+  return page.evaluate(() => {
+    const chat = document.getElementById('chat');
+    const cr = chat.getBoundingClientRect();
+    for (const el of chat.querySelectorAll('.row[data-mid]')) {
+      const r = el.getBoundingClientRect();
+      if (r.height <= 0) continue;
+      if (r.bottom > cr.top + 0.5) {
+        return { found: true, mid: el.getAttribute('data-mid'), offset: Math.round((r.top - cr.top) * 100) / 100 };
+      }
+    }
+    return { found: false };
+  });
+}
+
+/** 等回位收敛：锚行到视口顶边的偏移 ±6px（settleAnchor 武装窗收敛后读数稳定）。 */
+async function waitChatRestore(page, want, timeout = 15000) {
+  await page.waitForFunction((w) => {
+    const chat = document.getElementById('chat');
+    const cr = chat.getBoundingClientRect();
+    const esc = (window.CSS && typeof CSS.escape === 'function') ? CSS.escape(w.mid) : w.mid;
+    const el = chat.querySelector(`.row[data-mid="${esc}"]`);
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    return Math.abs((r.top - cr.top) - w.offset) <= 6;
+  }, want, { timeout, polling: 150 });
+  return chatAnchorOf(page);
+}
+
 async function scrollUpUser(page, px = 900) {
   const chat = page.locator('#chat');
   await chat.hover();
@@ -315,8 +359,11 @@ for (const mobile of [true, false]) {
       assertBottom(m, 'temp->bot');
     });
 
-    // ── S4: scroll up in bot -> reopen temp (cache hit) -> bottom ──────────
-    await check(`${tag} S4 bot scrolled up -> reopen cached temp session -> bottom`, async () => {
+    // ── S4: scroll up in bot -> reopen temp (cache hit) ─────────────────────
+    // 会话阅读进度批（作者 2026-12-21 10:50）：temp 在 S3 中段离开时已存锚 ⇒
+    // 重开（缓存命中腿）回位到已存锚点，不再落底；「贴底离开再回来仍落底」
+    // 由 S3 钉。缓存重放与回位驱动共用同一条初载腿 —— 本档兼钉两者不互搏。
+    await check(`${tag} S4 bot scrolled up -> reopen cached temp session -> restores saved position`, async () => {
       await scrollUpUser(page);
       await openMessagesTab(page, mobile);
       await clickSessionRow(page, TEMP);
@@ -325,8 +372,12 @@ for (const mobile of [true, false]) {
       const early = await chatMetrics(page);
       await page.waitForTimeout(900);
       const m = await chatMetrics(page);
-      record(`${tag}-S4-bot-to-cached-temp`, { early, settled: m });
-      assertBottom(m, 'cached temp reopen');
+      const saved = await storedSessionPos(page, TEMP);
+      record(`${tag}-S4-bot-to-cached-temp`, { early, settled: m, saved });
+      assert.ok(saved && saved.mid, `temp has a saved anchor from S3 (${JSON.stringify(saved)})`);
+      const restored = await waitChatRestore(page, saved);
+      assert.ok(restored.found && restored.mid === saved.mid, `cached reopen restores the anchor (${JSON.stringify(restored)})`);
+      assert.ok(m.gap > 150, `cached reopen must not land at bottom (gap=${m.gap})`);
     });
 
     // ── S5: click the already active session row (same session) -> bottom ──
@@ -340,9 +391,15 @@ for (const mobile of [true, false]) {
       assertBottom(m, 'same session click');
     });
 
-    // ── S6: scroll up -> refresh page restores active session -> bottom ────
-    await check(`${tag} S6 page refresh restore lands at bottom`, async () => {
+    // ── S6: scroll up -> refresh page restores active session ──────────────
+    // 会话阅读进度批（2026-12-21）：刷新前进过中段（滚动节流落盘已存锚）⇒ 冷启动
+    // 进场回位到已存锚点（与消息页/canvas「开窗恢复」同口径）；无记录时仍落底
+    // （S1 钉）。落点会话归属判定（activeSessionRestore）不受影响。
+    await check(`${tag} S6 page refresh restore keeps the saved reading position`, async () => {
       await scrollUpUser(page);
+      await page.waitForTimeout(400);
+      const anchor = await chatAnchorOf(page);
+      assert.ok(anchor.found, `precondition: anchor visible before reload (${JSON.stringify(anchor)})`);
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => window.__wsMock, null, { timeout: 15000 });
       await page.evaluate((histories) => {
@@ -377,14 +434,17 @@ for (const mobile of [true, false]) {
       await s.frame({ type: 'sessionList', sessionId: TEMP, activeId: TEMP, folders: [], sessions: SESSIONS });
       await s.frame({ type: 'configData', config: JSON.stringify(CONFIG), configured: true, onboarding: 'done' });
       await page.waitForFunction((mk) => document.getElementById('chat').textContent.includes(mk), `${TEMP} AI_59`, { timeout: 15000 });
-      await page.waitForTimeout(900);
+      const restored = await waitChatRestore(page, anchor);
       const m = await chatMetrics(page);
-      record(`${tag}-S6-refresh-restore`, m);
-      assertBottom(m, 'refresh restore');
+      record(`${tag}-S6-refresh-restore`, { want: anchor, got: restored, metrics: m });
+      assert.ok(restored.found && restored.mid === anchor.mid, `refresh restore keeps the anchor (${JSON.stringify(restored)})`);
+      assert.ok(m.gap > 150, `refresh restore must not land at bottom (gap=${m.gap})`);
     });
 
-    // ── S7: scrolled-up main -> switch away -> switch back to main -> bottom ──
-    await check(`${tag} S7 scrolled-up main -> switch away -> return to main -> bottom`, async () => {
+    // ── S7: scrolled-up main -> switch away -> return to main ───────────────
+    // 会话阅读进度批（作者 2026-12-21 10:50）：中段离开再回来 = 回位到离开时的
+    // 锚点（新合同）；「贴底离开再回来仍落底」由 S3 钉、重复点开由 S5/S8 钉。
+    await check(`${tag} S7 scrolled-up main -> switch away -> return to main -> restores position`, async () => {
       const switchTo = async (sid) => {
         await page.evaluate(async (target) => {
           const m = await import('/js/sidebar.js');
@@ -401,10 +461,14 @@ for (const mobile of [true, false]) {
       await waitChatLoaded(page, `${TEMP} AI_59`);
       await switchTo(ROOT);
       await waitChatLoaded(page, `${ROOT} AI_59`);
+      const saved = await storedSessionPos(page, ROOT);
+      assert.ok(saved && saved.mid, `root has a saved anchor from the scrolled-up leave (${JSON.stringify(saved)})`);
+      const restored = await waitChatRestore(page, saved);
       const m = await chatMetrics(page);
       const st = await userIdleState(page);
-      record(`${tag}-S7-return-to-root`, { ...m, ...st });
-      assertBottom(m, 'return to root');
+      record(`${tag}-S7-return-to-root`, { want: saved, got: restored, ...m, ...st });
+      assert.ok(restored.found && restored.mid === saved.mid, `return to root restores the anchor (${JSON.stringify(restored)})`);
+      assert.ok(m.gap > 150, `return to root must not land at bottom (gap=${m.gap})`);
     });
 
     // ── S8 (desktop): click the active session row in the sidebar -> bottom ─
