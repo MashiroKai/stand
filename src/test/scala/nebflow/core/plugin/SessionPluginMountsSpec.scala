@@ -36,7 +36,9 @@ class SessionPluginMountsSpec extends FunSuite:
     engineTools: List[String] = Nil,
     mcpServers: Map[String, McpServerConfig] = Map.empty,
     skills: List[PluginRegistry.PluginSkill] = Nil,
-    toolsExtension: List[String] = Nil
+    toolsExtension: List[String] = Nil,
+    pluginType: PluginRegistry.PluginType = PluginRegistry.PluginType.Project,
+    kind: List[String] = List("agent")
   ): PluginRegistry.PluginDef =
     PluginRegistry.PluginDef(
       name = name,
@@ -51,7 +53,9 @@ class SessionPluginMountsSpec extends FunSuite:
       warnings = Nil,
       trust = trust,
       dir = s"/plugins/$name",
-      engineTools = engineTools
+      engineTools = engineTools,
+      pluginType = pluginType,
+      kind = kind
     )
 
   private val trusted: PluginRegistry.TrustStatus =
@@ -194,6 +198,17 @@ class SessionPluginMountsSpec extends FunSuite:
       assertEquals(jb.hcursor.downField("mounted").as[Boolean].getOrElse(false), true, "账本已挂 ⇒ mounted")
       assertEquals(jb.hcursor.downField("mountable").as[Boolean].getOrElse(false), false)
       assertEquals(jb.hcursor.downField("mcpServers").as[List[String]].getOrElse(Nil), List("m1"), "能力面如实列出")
+      // 斜杠命令候选过滤面（slash-plugin-load 批 2026-12-21）：每条带 type/kind——
+      // 前端按会话种类过滤（bot 会话只列 bot 型；temp/标准会话非 bot 且非 canvas）。
+      val canvasDef = pdef("c-viewer", kind = List("canvas"))
+      val botDef = pdef("b-bot", pluginType = PluginRegistry.PluginType.Bot)
+      val typed = SessionPluginMounts.availableEntries(List(canvasDef, botDef), Set.empty, Set.empty, true)
+      val jCanvas = typed.find(_.hcursor.downField("name").as[String] == Right("c-viewer")).get
+      assertEquals(jCanvas.hcursor.downField("type").as[String].getOrElse("?"), "project")
+      assertEquals(jCanvas.hcursor.downField("kind").as[List[String]].getOrElse(Nil), List("canvas"))
+      val jBot = typed.find(_.hcursor.downField("name").as[String] == Right("b-bot")).get
+      assertEquals(jBot.hcursor.downField("type").as[String].getOrElse("?"), "bot")
+      assertEquals(jBot.hcursor.downField("kind").as[List[String]].getOrElse(Nil), List("agent"))
     }
 
   test("availableEntries: 无会话查询（sessionKnown=false）照列全局清单但 mountable=false（无标识只许查询拒绝加载）"):

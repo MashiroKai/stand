@@ -1170,6 +1170,19 @@ export default {
   // naming/binding face is gone; deviceIdentity.js derives the roster binding.
   'settings.autostartFailed': 'Failed to update autostart',
   'slash.model': '/model — View or edit model configuration',
+  // Slash plugin loading (slash-plugin-load batch 2026-12-21): `/` candidates list
+  // plugins eligible for the current session (bot sessions: bot-type only; temp/
+  // standard sessions: non-bot, non-canvas).
+  'slash.pluginGroup': 'Load plugin',
+  'slash.pluginBadge': 'plugin',
+  'slash.pluginLoadedBadge': 'loaded',
+  'slash.pluginNoSession': 'Open a session before loading plugins',
+  'slash.pluginLoading': 'Loading {name}… (approve the confirmation card in the chat if one appears)',
+  'slash.pluginMountedToast': '{name} loaded — effective from the next turn',
+  'slash.pluginBotMountedToast': '{name} added to the Bot plugins — effective from the next turn',
+  'slash.pluginMountedBubble': 'Plugin "{name}" was loaded via the / command; its tools and skills take effect in this session from the next turn.',
+  'slash.pluginAlreadyToast': '{name} is already loaded',
+  'slash.pluginFailedToast': 'Failed to load {name}: {reason}',
   'slash.title': 'Slash Commands',
   'settings.save': 'Save',
   'settings.saveFailed': 'Save failed',

@@ -8,6 +8,15 @@ import { escapeHtml } from '../utils.js';
 import { t } from '../i18n.js';
 import { enterSkillMode } from './inputModes.js';
 import { setComposerText } from './composer.js';
+// 斜杠插件加载（slash-plugin-load 批 2026-12-21）：候选数据 + 挂载执行在 slashPlugins.js。
+import state from '../state.js';
+import {
+  dispatchSlashPluginByName,
+  ensureSlashPluginData,
+  runSlashPluginMount,
+  slashPluginDataReady,
+  slashPluginItems,
+} from './slashPlugins.js';
 
 // ---------- Slash Commands ----------
 /* SEALED / 封存待启用 (author ruling 2026-08-29 22:56): the /slash command
@@ -104,15 +113,33 @@ export function registerSkillCommands(skills) {
 // ---------- Slash Command Handler ----------
 export function handleSlash(text) {
   const cmd = text.trim().split(/\s/)[0]; // 解析**先于**判定（D1-B：白名单按命令名判）
-  if (!slashAllowed(cmd)) return false; // SEALED: '/' is plain text（白名单命令除外）
-  if (slashCommands[cmd] && slashCommands[cmd].run) {
+  if (slashAllowed(cmd) && slashCommands[cmd] && slashCommands[cmd].run) {
     slashCommands[cmd].run(text);
     return true;
   }
-  return false;
+  // 斜杠插件加载（slash-plugin-load 批 2026-12-21，作者令）：命令表未命中的
+  // `/<插件名>` 与当前会话「有资格加载」的候选**精确匹配** ⇒ 执行挂载（数据未
+  // 拉取时不猜——与下拉面同一数据源）。未命中保持封存面语义：'/' 纯文本直发。
+  return dispatchSlashPluginByName(text);
 }
 
 // ---------- Slash Autocomplete ----------
+// 异步补渲（slash-plugin-load 批 2026-12-21）：available 数据落地 → 查询未变且输入框
+// 还在斜杠面 ⇒ 重跑同函数补出插件组；seq 防过期回写（连击/切会话竞态）。
+let slashPluginRefreshSeq = 0;
+
+function kickSlashPluginRefresh(query) {
+  const seq = ++slashPluginRefreshSeq;
+  const sid = state.activeSessionId ? String(state.activeSessionId) : '';
+  ensureSlashPluginData(sid).then((data) => {
+    if (!data || seq !== slashPluginRefreshSeq) return;
+    const input = activeView?.dom?.input;
+    if (!input || !input.value.startsWith('/')) return;
+    if (input.value.slice(1).toLowerCase() !== query) return;
+    updateSlashDropdown();
+  });
+}
+
 export function updateSlashDropdown() {
   const input = activeView.dom.input;
   const text = input.value;
@@ -121,9 +148,15 @@ export function updateSlashDropdown() {
     return;
   }
   const query = text.slice(1).toLowerCase();
-  activeView.slashMatches = Object.entries(slashCommands)
+  const cmdMatches = Object.entries(slashCommands)
     .filter(([cmd]) => slashAllowed(cmd) && cmd.slice(1).toLowerCase().startsWith(query))
     .map(([cmd, info]) => ({ cmd, desc: typeof info.desc === 'function' ? info.desc() : info.desc, whenToUse: info.whenToUse || '', isSkill: !!info._skill, source: info._source || '', skillName: info._skillName || '' }));
+  // 斜杠插件加载（slash-plugin-load 批 2026-12-21）：候选 = 当前会话「有资格加载」的
+  // 插件（bot 会话只列 bot 型；temp/标准会话列非 bot 且非 canvas——过滤纯函数在
+  // slashPluginFilter.js）。数据未就绪时先出命令组，落地后按原查询补渲插件组。
+  const pluginMatches = slashPluginItems(query);
+  if (pluginMatches.length === 0 && !slashPluginDataReady()) kickSlashPluginRefresh(query);
+  activeView.slashMatches = cmdMatches.concat(pluginMatches);
   if (activeView.slashMatches.length === 0) {
     closeSlashDropdown();
     return;
@@ -131,15 +164,37 @@ export function updateSlashDropdown() {
   const slashDropdown = activeView.dom.slashDropdown;
   setHtmlTree(slashDropdown, '');
   // 分组标题（换装批 2026-10-31）：类别签纯呈现 —— aria-hidden 非 option，
-  // 行序/键盘导航（.slash-item 索引）零影响。
-  const ddTitle = document.createElement('div');
-  ddTitle.className = 'dd-group-title';
-  ddTitle.setAttribute('aria-hidden', 'true');
-  ddTitle.textContent = t('slash.title');
-  slashDropdown.appendChild(ddTitle);
+  // 行序/键盘导航（.slash-item 索引）零影响。命令组为空时不出空组头。
+  if (cmdMatches.length > 0) {
+    const ddTitle = document.createElement('div');
+    ddTitle.className = 'dd-group-title';
+    ddTitle.setAttribute('aria-hidden', 'true');
+    ddTitle.textContent = t('slash.title');
+    slashDropdown.appendChild(ddTitle);
+  }
+  let pluginGroupShown = false;
   activeView.slashMatches.forEach((item, i) => {
+    if (item.isPlugin && !pluginGroupShown) {
+      pluginGroupShown = true;
+      const pgTitle = document.createElement('div');
+      pgTitle.className = 'dd-group-title';
+      pgTitle.setAttribute('aria-hidden', 'true');
+      pgTitle.textContent = t('slash.pluginGroup');
+      slashDropdown.appendChild(pgTitle);
+    }
     const div = document.createElement('div');
     div.className = 'slash-item' + (i === 0 ? ' active' : '');
+    if (item.isPlugin) {
+      const badge = '<span class="slash-badge plugin">' + escapeHtml(t('slash.pluginBadge')) + '</span>';
+      const loadedBadge = item.mounted
+        ? '<span class="slash-badge skill">' + escapeHtml(t('slash.pluginLoadedBadge')) + '</span>'
+        : '';
+      setHtmlTree(div, '<div style="display:flex;align-items:center"><span class="slash-cmd">/' + escapeHtml(item.name) + '</span>' + badge + loadedBadge + '</div><span class="slash-desc">' + escapeHtml(item.desc) + '</span>');
+      div.onclick = () => { pickSlashCommand(i); };
+      div.onmouseenter = () => { setSlashHighlight(i); };
+      slashDropdown.appendChild(div);
+      return;
+    }
     const badge = item.isSkill ? '<span class="slash-badge skill">' + escapeHtml(t('slash.skillBadge')) + '</span>' : '';
     const whenToUseHtml = item.whenToUse ? '<span class="slash-when">' + escapeHtml(item.whenToUse) + '</span>' : '';
     const deleteHtml = (item.isSkill && item.source === 'user')
@@ -199,13 +254,19 @@ export function setSlashHighlight(index) {
 
 export function pickSlashCommand(index) {
   if (index < 0 || index >= activeView.slashMatches.length) return;
-  const cmd = activeView.slashMatches[index].cmd;
+  const item = activeView.slashMatches[index];
   // 程序化清空走唯一入口（输入框显示缺陷批 2026-11-21）：清空也要量高，
   // 否则上一版草稿留下的 200px 空盒会在界面上留一块空白。
   setComposerText(activeView.dom.input, '');
   closeSlashDropdown();
   activeView.dom.input.focus();
-  if (slashCommands[cmd] && slashCommands[cmd].run) slashCommands[cmd].run();
+  // 斜杠插件加载（slash-plugin-load 批 2026-12-21）：插件行 ⇒ 执行挂载（toast +
+  // 会话内系统气泡反馈在 slashPlugins.runSlashPluginMount）。
+  if (item.isPlugin) {
+    runSlashPluginMount(item.name);
+    return;
+  }
+  if (slashCommands[item.cmd] && slashCommands[item.cmd].run) slashCommands[item.cmd].run();
 }
 
 /** Delete a user-level skill after confirmation. */

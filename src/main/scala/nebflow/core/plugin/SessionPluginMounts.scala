@@ -256,6 +256,12 @@ object SessionPluginMounts:
           "name" -> p.name.asJson,
           "version" -> p.version.asJson,
           "description" -> p.description.asJson,
+          // 斜杠命令候选过滤面（slash-plugin-load 批 2026-12-21）：type（project|bot，
+          // 与 plugin.json "type" / approvalManifest "type" 同口径）+ kind（agent|canvas
+          // 能力面）——前端按会话种类过滤（bot 会话只列 bot 型；temp/标准会话只列
+          // 非 bot 型；canvas 型两种会话都不列）。加性字段，CLI 消费方按键取值不受影响。
+          "type" -> p.pluginType.wireName.asJson,
+          "kind" -> p.kind.asJson,
           "builtin" -> PluginRegistry.isBuiltin(p.name).asJson,
           "useWhen" -> p.useWhen.asJson,
           "tools" -> Json.obj(
