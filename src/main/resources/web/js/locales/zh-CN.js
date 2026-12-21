@@ -2692,6 +2692,11 @@ export default {
   // Pop 文件卡乐观打开批（2026-11-18）：占位里的失败原因必须**可读且分型**——
   // 离线 / 取不到 / 凭据判定拒绝 / 类型不支持 / 超时不再同貌，也不再有空白页。
   'canvas.loadOffline': '网络不可用（离线），无法取到文件。',
+  // 2026-12-21 手机端 deck.pptx 报障批（离线误判回归）：fetch 家族 TypeError 三分
+  // ——真离线（navigator.onLine === false）才说离线；体流中途断（nfStream 标）与
+  // 初连失败/分片拉取失败各自有可读文案，不再一律误报「离线」。
+  'canvas.loadStreamLost': '传输中断（连接中途断开），请重试。',
+  'canvas.loadConnLost': '连接失败（无法连上服务器），请重试。',
   'canvas.loadDenied': '无权读取该文件（凭据判定拒绝）。',
   // canvas-relay-recover 批 2026-12-02：中继门拒（401/403+JSON+无 X-Nf-Reason）的
   // 等待字样——乐观打开腿接静默重座伞的在途窗显示，不再让中继面失败冒「凭据判定拒绝」。

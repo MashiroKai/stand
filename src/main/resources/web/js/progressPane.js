@@ -160,17 +160,22 @@ export function relabelProgressPane(paneEl, text) {
  *  让「离线 / 取不到 / 凭据判定拒绝 / 类型不支持 / 超时」在占位里各不相同 ——
  *  修前只有一句 `Failed to open (HTTP 403)`，离线与凭据拒绝同貌。
  *
- *  判定只读既有读数（error.name / error.status / error.nfReason），不新增探测：
+ *  判定只读既有读数（error.name / error.status / error.nfReason / error.nfStream），
+ *  不新增探测：
  *   · `AbortError` + reason='timeout' → 超时；reason='user'（关页签）→ 取消；
- *   · `TypeError`（fetch 网络层抛）→ 离线/网络不可达；
  *   · 401/403 → 凭据判定拒绝（带 X-Nf-Reason 时把网关判决附上，禁回显凭据值）；
  *   · 404 → 文件不存在/已被清理；
- *   · 其余 → 通用打开失败 + HTTP 码。
+ *   · 其余带码 → 通用打开失败 + HTTP 码；
+ *   · `TypeError`（fetch 家族网络层抛，**无 status**）→ 三分（2026-12-21 手机端
+ *     deck.pptx 报障批）：**真离线**（`navigator.onLine === false`）才说「离线」；
+ *     体流中途断（nfFileCache 打 `nfStream` 标）⇒ 「传输中断」；其余（初连失败、
+ *     动态 import 分片拉取失败等）⇒ 「连接失败」并附 ≤200 字 message ——修前一律
+ *     挂「网络不可用（离线）」，在线手机上把非离线原因误报成离线。
  *  @param {unknown} err
  *  @param {''|'timeout'|'user'} abortReason
  *  @returns {string} */
 export function describeLoadFailure(err, abortReason) {
-  const e = /** @type {{ name?: string, message?: string, status?: number, nfReason?: string, relayGate?: boolean }} */ (err || {});
+  const e = /** @type {{ name?: string, message?: string, status?: number, nfReason?: string, relayGate?: boolean, nfStream?: boolean }} */ (err || {});
   if (abortReason === 'timeout') return t('canvas.loadTimeout');
   if (abortReason === 'user') return t('canvas.loadCancelled');
   if (e.name === 'AbortError') return t('canvas.loadCancelled');
@@ -184,7 +189,20 @@ export function describeLoadFailure(err, abortReason) {
     return e.nfReason ? `${t('canvas.loadDenied')} (${e.nfReason})` : t('canvas.loadDenied');
   }
   if (e.status === 429 || e.status === 503) return `${t('canvas.loadBusy')} (HTTP ${e.status})`;
-  if (e.name === 'TypeError') return t('canvas.loadOffline');
+  // 网络层 TypeError 三分（2026-12-21 手机端 deck.pptx 报障批 · 离线误判回归）：
+  // fetch 家族在**非离线**场景同样抛 TypeError——初连失败（DNS/TLS/拒连/代理）、
+  // 响应体中途断流（nfStream 标）、动态 import 分片拉取失败（「Failed to fetch
+  // dynamically imported module」）——修前一律挂「网络不可用（离线）」，4G 在线的
+  // 手机把非离线原因误报成离线。真离线判据 = navigator.onLine === false；在线的
+  // TypeError 按打标分「传输中断 / 连接失败」（重试键由 renderProgressFailure 恒挂）。
+  if (e.name === 'TypeError') {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return t('canvas.loadOffline');
+    if (e.nfStream === true) return t('canvas.loadStreamLost');
+    const hint = typeof e.message === 'string' && e.message && e.message.length <= 200
+      ? ` — ${e.message}`
+      : '';
+    return `${t('canvas.loadConnLost')}${hint}`;
+  }
   const suffix = e.status ? ` (HTTP ${e.status})` : '';
   // 跨机 Pop 批（2026-11-29）：无 HTTP 码的腿（WS 来源取件等）把网关的可读
   // 原话带上（设备解析不到 / 对端离线 / 取件超时）——诚实提示，细节各自不同，

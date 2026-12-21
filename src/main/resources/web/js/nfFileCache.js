@@ -969,6 +969,18 @@ const OVERLOAD_RETRY_DEFAULT_MS = 1000;
 const OVERLOAD_RETRY_MIN_MS = 500;
 const OVERLOAD_RETRY_MAX_MS = 5000;
 
+// ── 网络层瞬断恰一次重试（2026-12-21 手机端 deck.pptx 报障批）─────────────────
+// 手机↔中继边缘的瞬时网络错（fetch 初连失败 / 响应体中途断流）在浏览器侧统一以
+// TypeError 冒出（无 status）。修前这类失败一次即终态，恢复路径只有用户手动重试键
+// ——实测（引擎日志 2026-12-21 14:03:51）：deck.pptx（7.1 MiB）响应头 5ms 就上行了，
+// 体流在边缘断掉即整链失败。本批给取数腿补**网络层瞬断恰一次**重试（对齐 #750 过载
+// 重试的「恰一次」纪律）：仅 TypeError 家族、signal 未 abort、真离线（navigator.onLine
+// === false）不重试；退避 800ms 后整发重试（GET 幂等，票 R4 多读合法；体重取 = 无
+// Range 续传，预算内的件可接受）。二败原样抛（带 nfConnect/nfStream 打标，文案面
+// progressPane.describeLoadFailure 据此分型）。🔴 红线同 #750：重试恰一次，不成环
+// 不成闸；退避是固定短窗，不是任何 deadline/超时判据。
+const NET_BREAK_RETRY_DELAY_MS = 800;
+
 /** Retry-After 头 → 等待毫秒（只认非负整数秒；缺席/非法 = 缺省 1s；钳位见上）。 */
 function overloadRetryDelayMs(resp) {
   const raw = Number(resp.headers.get('Retry-After'));
@@ -1014,14 +1026,26 @@ export async function fetchBlobWithProgress(url, onProgress, opts) {
   const cacheMode = o.revalidate ? 'no-store' : 'default';
   const signal = o.signal ? o.signal : undefined;
   const send = () => fetch(url, { credentials: 'same-origin', cache: cacheMode, signal });
-  let resp = await send();
+  // 初连失败打标（nfConnect）：fetch 网络层抛 TypeError 无 status——文案面据此与
+  // 「体流中断」（nfStream）分型，不再一律误报「离线」。
+  const sendMarked = async () => {
+    try {
+      return await send();
+    } catch (e) {
+      if (e && e.name === 'TypeError') e.nfConnect = true;
+      throw e;
+    }
+  };
+  /** 一次完整取数（连接→头→体）；网络层瞬断由外层恰一次重试。 */
+  const attempt = async () => {
+  let resp = await sendMarked();
   // #750：过载腿（429/503）退避后恰一次重试。失败 body 先 cancel 归还连接，
   // 再按 Retry-After 等一拍——等待时长是服务端建议，不是本端测时。
   if (!resp.ok && OVERLOAD_RETRY_STATUSES.has(resp.status)) {
     const delayMs = overloadRetryDelayMs(resp);
     try { if (resp.body) await resp.body.cancel(); } catch { /* 已断的 body 不必收拾 */ }
     await new Promise((r) => setTimeout(r, delayMs));
-    resp = await send();
+    resp = await sendMarked();
   }
   if (!resp.ok) {
     const err = /** @type {Error & {status?: number, nfReason?: string, relayGate?: boolean}} */ (new Error('HTTP ' + resp.status));
@@ -1060,11 +1084,18 @@ export async function fetchBlobWithProgress(url, onProgress, opts) {
     /** @type {Uint8Array[]} */
     const chunks = [];
     let loaded = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value && value.length) { chunks.push(value); loaded += value.length; }
-      if (onProgress) onProgress(loaded, total);
+    // 体流中断打标（nfStream）：响应头已到手（引擎/中继都健康）、体传输中途断
+    // ——4G/中继边缘瞬断的常见形状。文案面据此说「传输中断」，不再误报「离线」。
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.length) { chunks.push(value); loaded += value.length; }
+        if (onProgress) onProgress(loaded, total);
+      }
+    } catch (e) {
+      if (e && e.name === 'TypeError') e.nfStream = true;
+      throw e;
     }
     blob = new Blob(/** @type {BlobPart[]} */ (chunks), mimeType ? { type: mimeType } : undefined);
   } else {
@@ -1073,4 +1104,17 @@ export async function fetchBlobWithProgress(url, onProgress, opts) {
   }
   const finalTotal = total || blob.size;
   return { blob, total: finalTotal, lastModified, version: finalTotal + ':' + lmMs, etag };
+  };
+  // 网络层瞬断恰一次重试（见上方 NET_BREAK_RETRY_DELAY_MS 块注）：仅 TypeError
+  // 家族（无 status ⇒ 非服务端判决面），signal 已 abort / 真离线不重试；退避后
+  // 整发重试，二败原样抛（打标随错误走，文案面分型）。
+  try {
+    return await attempt();
+  } catch (e) {
+    if (!e || e.name !== 'TypeError' || (signal && signal.aborted)) throw e;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) throw e;
+    await new Promise((r) => setTimeout(r, NET_BREAK_RETRY_DELAY_MS));
+    if (signal && signal.aborted) throw e;
+    return await attempt();
+  }
 }
