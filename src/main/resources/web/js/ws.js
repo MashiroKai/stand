@@ -1033,15 +1033,19 @@ function showTicketEntry() {
   if (ticketEntryShown) return;
   ticketEntryShown = true;
   // WS 握手 403 且静默重座失败 ⇒ 浏览器缺少有效会话 cookie（即使宿主守护进程
-  // `st.loggedIn === true`，也不应弹出「个人资料」浮层遮挡界面，而应直接走
-  // 官网个人主页入口重铸一次性票据；隔离实例由 officialSite 隔离闸拦截）。
-  // 自动腿只走 officialSite 的隔离闸判据（#5156 手机端「会话卡死后退到官网」：
-  // 旧形态调 openOfficialProfile() = explicit:true 绕过隔离闸、无条件 location.assign，
-  // 于是任何瞬态握手失败（中继 portal_cycle_timeout / host 重启窗口）都把用户直跳官网。
-  // 现在只有数据根明确非隔离（enrollIsolated === false）时才跳官网重铸票据；
-  // 隔离实例 / status 不可达 ⇒ 留在控制台（通知横幅 + 既有重连梯子继续）。
+  // `st.loggedIn === true`，也不应弹出「个人资料」浮层遮挡界面，而应直接走官网
+  // 登录页重铸一次性票据；隔离实例由 officialSite 隔离闸拦截）。
+  // 手机登录入口批（作者 2026-12-21 23:09 令）：自动出口的落地标从官网个人主页
+  // 换成**官网登录页**（`/login?next=%2Fportal`）——进入即登录页，登录后官网落
+  // /portal（控制台进入路由）自动为账号已绑定设备铸票并导航回控制台，链路零手
+  // 填引擎地址。自动腿只走 officialSite 的隔离闸判据（#5156 手机端「会话卡死后
+  // 退到官网」：旧形态调 openOfficialProfile() = explicit:true 绕过隔离闸、无条件
+  // location.assign，于是任何瞬态握手失败（中继 portal_cycle_timeout / host 重启
+  // 窗口）都把用户直跳官网。现在只有数据根明确非隔离（enrollIsolated === false）
+  // 时才跳官网登录页；隔离实例 / status 不可达 ⇒ 留在控制台（通知横幅 + 既有
+  // 重连梯子继续）。
   import('./officialSite.js')
-    .then((m) => (m && typeof m.exitToOfficialProfile === 'function' ? m.exitToOfficialProfile() : false))
+    .then((m) => (m && typeof m.exitToOfficialLogin === 'function' ? m.exitToOfficialLogin() : false))
     .catch(() => {});
 }
 

@@ -244,11 +244,12 @@ try {
   await sleep(1500);
   ok('⑤ 403 拍拉自愈 reload 腿', (await page.evaluate(() => window.__reloads)) === 1);
 
-  // ⑥ C4 双支（登录架构落地批 A，2026-12-02）：重座失败 ⇒ 先试「跳官网个人主页」
-  //    （officialSite.exitToOfficialProfile 动态单点）——允许（显式 enrollIsolated=false
-  //    且未登录）⇒ 跳成即止：零横幅零 reload；不允许（隔离实例 / 旧形状 / 不可达）
-  //    ⇒ 落既有横幅 + reload。测试缝 = officialSite 的 assign/fetchImpl 注入
-  //    （生产零注入 = 真 location / 真 fetch）。
+  // ⑥ C4 双支（登录架构落地批 A 2026-12-02；手机登录入口批 2026-12-21 改落地标）：
+  //    重座失败 ⇒ 先试「跳官网登录页」（officialSite.exitToOfficialLogin 动态单点，
+  //    `/login?next=%2Fportal`：登录后官网落 /portal 自动铸票回控制台）——允许
+  //    （显式 enrollIsolated=false 且未登录）⇒ 跳成即止：零横幅零 reload；不允许
+  //    （隔离实例 / 旧形状 / 不可达）⇒ 落既有横幅 + reload。测试缝 = officialSite
+  //    的 assign/fetchImpl 注入（生产零注入 = 真 location / 真 fetch）。
   await page.reload(); // 模块态/单飞归零
   await page.evaluate(() => {
     Object.keys(sessionStorage).filter((k) => k.includes('auth_gate_at')).forEach((k) => sessionStorage.removeItem(k));
@@ -268,9 +269,11 @@ try {
   await sleep(300);
   ok('⑥a C4 跳转腿：允许 ⇒ 零横幅', await page.locator('[data-session-gate="1"]').count() === 0);
   ok('⑥a C4 跳转腿：允许 ⇒ 零 reload（跳成即止）', (await page.evaluate(() => window.__reloads)) === 0);
-  ok('⑥a C4 跳转腿：assign 恰一次且落官网个人主页',
-    (await page.evaluate(() => window.__assigns.length)) === 1
-    && String((await page.evaluate(() => window.__assigns[0]))).includes('mystand.space'));
+  const c4Assigns = await page.evaluate(() => window.__assigns.map(String));
+  let c4UrlOk = false;
+  try { const u = new URL(c4Assigns[0] || ''); c4UrlOk = u.host === 'mystand.space' && u.pathname === '/login' && u.searchParams.get('next') === '/portal'; } catch { /* no assign */ }
+  ok('⑥a C4 跳转腿：assign 恰一次且落官网登录页（next=%2Fportal）',
+    c4Assigns.length === 1 && c4UrlOk, JSON.stringify(c4Assigns));
   // ⑥b 不允许（隔离实例读数）⇒ 回落既有横幅 + reload。
   await page.evaluate(() => {
     window.__site._officialSiteTestHooks.fetchImpl = async () =>

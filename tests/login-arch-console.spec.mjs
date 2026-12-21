@@ -9,8 +9,10 @@
 //     ⇒ 跳官网个人主页（officialSite 单点，assign 恰一次，URL 带 from=client）；
 //     旧网关形状（缺 enrollIsolated 键）⇒ 不跳（版本偏斜安全）。
 //   C4 sessionGate 重座失败出口 —— noteAuthRejected（重座不可用）⇒ 先试
-//     exitToOfficialProfile：允许则跳成即止（零横幅零 reload）；status 不可达
-//     则落既有横幅 + reload（双支全覆盖详见 tests/session-gate.spec.mjs ⑥）。
+//     exitToOfficialLogin（手机登录入口批 2026-12-21：落地标 = 官网登录页
+//     `/login?next=%2Fportal`，登录后经 /portal 铸票回控制台）：允许则跳成即止
+//     （零横幅零 reload）；status 不可达则落既有横幅 + reload（双支全覆盖详见
+//     tests/session-gate.spec.mjs ⑥）。
 //   C5 external-open 401/403 —— submit 遇 401/403 ⇒ sessionGate 统一收口
 //     （data-source=external-open），`credential-required` 文案键退役零残留。
 //   C7 设备清单只读化 —— 原钉 `profileDevices.buildDeviceList()` 零 <button> /
@@ -171,6 +173,10 @@ await sleep(300);
 {
   const t = await page.evaluate(() => ({ assigns: window.__assigns.length, banners: document.querySelectorAll('[data-session-gate="1"]').length, reloads: window.__reloads }));
   ok('C4 重座失败+允许 ⇒ 跳官网（恰一次）', t.assigns === 1, `assigns=${t.assigns}`);
+  const c4Urls = await page.evaluate(() => window.__assigns.map(String));
+  let c4LoginOk = false;
+  try { const u = new URL(c4Urls[0] || ''); c4LoginOk = u.host === 'mystand.space' && u.pathname === '/login' && u.searchParams.get('next') === '/portal'; } catch { /* no assign */ }
+  ok('C4 落地标 = 官网登录页（next=%2Fportal；手机登录入口批 2026-12-21）', c4LoginOk, JSON.stringify(c4Urls));
   ok('C4 跳成即止 ⇒ 零横幅零 reload', t.banners === 0 && t.reloads === 0, `banners=${t.banners} reloads=${t.reloads}`);
 }
 
