@@ -32,7 +32,15 @@ class DesktopRecordSpec extends CatsEffectSuite:
   override def munitIOTimeout: scala.concurrent.duration.Duration =
     scala.concurrent.duration.Duration(1, "min")
 
-  private val ctx = ToolContext(projectRoot = "/tmp", sessionId = Some("cu-record-probe"))
+  // B2 两层注入（协议批 #5320/#5767）：本 spec 钉录制租约/审计内部状态流——夹具显式带
+  // 0 级有聊天面层级（BotChat），BotAuth 调用点前检放行，既有断言零变化；
+  // 层检本身（Executor/None 拒）归 EngineVerbInteractivityGateSpec（列车 20261222a
+  // 合入适配，与 DesktopWriteGateSpec 同款夹具收口）。
+  private val ctx = ToolContext(
+    projectRoot = "/tmp",
+    sessionId = Some("cu-record-probe"),
+    sessionLayer = Some(nebflow.core.plugin.BotAuth.Layer.BotChat)
+  )
   private val sid = "cu-record-probe"
   private val auditRows = mutable.ArrayBuffer[JsonObject]()
 
