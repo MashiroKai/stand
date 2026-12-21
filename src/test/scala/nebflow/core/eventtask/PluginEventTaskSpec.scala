@@ -247,7 +247,9 @@ class PluginEventTaskSpec extends CatsEffectSuite:
 
   // ── E5c preset idempotent / no rebuild ──────────────────────────────────
 
-  test("E5c preset: idempotent per (name, kind, bot), preserves watermark/pause, never rebuilds unless plugin list changes again"):
+  test(
+    "E5c preset: idempotent per (name, kind, bot), preserves watermark/pause, never rebuilds unless plugin list changes again"
+  ):
     val pluginDir = tempRoot / "plugins" / "preset-fixture"
     writeManifest(pluginDir, "preset-fixture", Json.arr(mailEvent("mail-arrival", minIntervalSec = Some(45))))
     val now = 1_765_000_000_000L
@@ -322,7 +324,9 @@ class PluginEventTaskSpec extends CatsEffectSuite:
 
   // ── E5b watermark state machine at runtime unit level ────────────────────
 
-  test("E5b runtime: first-run baseline, empty result advances watermark, new uid fires hit, uidvalidity reset skips round"):
+  test(
+    "E5b runtime: first-run baseline, empty result advances watermark, new uid fires hit, uidvalidity reset skips round"
+  ):
     val now = 1_765_000_000_000L
     val plugin = pluginDef()
     val bot = botA()
@@ -388,7 +392,9 @@ class PluginEventTaskSpec extends CatsEffectSuite:
       _ = assertEquals(o5.nextState, None)
     yield ()
 
-  test("E5b runtime: interactive tool send_email is refused before any call; pending card and error results fail and are discarded"):
+  test(
+    "E5b runtime: interactive tool send_email is refused before any call; pending card and error results fail and are discarded"
+  ):
     val now = 1_765_000_000_000L
     val bot = botA()
     var callCount = 0
@@ -428,7 +434,9 @@ class PluginEventTaskSpec extends CatsEffectSuite:
 
   // ── E5b scheduler: fixed text, no duplicate, backoff, one-line warning, 24h pause ─
 
-  test("E5b scheduler: new mail injects the fixed single line once per watermark, same tick never duplicates, task stays running"):
+  test(
+    "E5b scheduler: new mail injects the fixed single line once per watermark, same tick never duplicates, task stays running"
+  ):
     var nowMs = 1_765_000_000_000L
     val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
     val rows = ListBuffer.empty[UiMessage]
@@ -551,7 +559,9 @@ class PluginEventTaskSpec extends CatsEffectSuite:
       _ = assertEquals(r7._2, 1_800_000L, "cap stays at 30 minutes")
     yield ()
 
-  test("E5b scheduler: 24h unrecovered failure auto-pauses and notifies once; healthy unmet watcher keeps running past 24h"):
+  test(
+    "E5b scheduler: 24h unrecovered failure auto-pauses and notifies once; healthy unmet watcher keeps running past 24h"
+  ):
     val base = 1_765_000_000_000L
     var nowMs = base
     val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
@@ -614,7 +624,9 @@ class PluginEventTaskSpec extends CatsEffectSuite:
 
   // ── E5b/E5d real stdio MCP fixture end-to-end ────────────────────────────
 
-  test("E5b/E5d real stdio MCP fixture: ensure acquire + check_new_emails contract, watermark persisted across restart, no shell, send_email never called, pending card discarded"):
+  test(
+    "E5b/E5d real stdio MCP fixture: ensure acquire + check_new_emails contract, watermark persisted across restart, no shell, send_email never called, pending card discarded"
+  ):
     val pluginName = "email-e2e"
     val pluginDir = tempRoot / "plugins" / pluginName
     val serverScript =
@@ -723,7 +735,10 @@ class PluginEventTaskSpec extends CatsEffectSuite:
       created <- store.listAll()
       task = created.head
       _ = assertEquals(task.name, Some(s"plugin-event:$pluginName:mail-arrival"))
-      _ = assertEquals(task.triggerSpec.asInstanceOf[EventTriggerSpec.Conditional].probeParam, s"plugin-event:$pluginName:mail-arrival")
+      _ = assertEquals(
+        task.triggerSpec.asInstanceOf[EventTriggerSpec.Conditional].probeParam,
+        s"plugin-event:$pluginName:mail-arrival"
+      )
       pluginMcp <- PluginMcpManager.create
       runtime = PluginEventRuntime.production(Some(pluginMcp))
       svc = new EventTaskService(
@@ -740,7 +755,9 @@ class PluginEventTaskSpec extends CatsEffectSuite:
       )
       // Tick 1: historical uids -> baseline only, no reminder
       _ = nowMs = task.nextTriggerAt.get
-      _ <- setResponse(Json.obj("result" -> io.circe.parser.parse(detectionJson(List(1L, 2L, 3L), 3L, 101L)).toOption.get))
+      _ <- setResponse(
+        Json.obj("result" -> io.circe.parser.parse(detectionJson(List(1L, 2L, 3L), 3L, 101L)).toOption.get)
+      )
       _ <- svc.fireDueTasks()
       baseline <- store.findById(task.id).map(_.get)
       _ = assertEquals(routed.size, 0, "first run only builds baseline (no reminder for historical mail)")
@@ -798,7 +815,10 @@ class PluginEventTaskSpec extends CatsEffectSuite:
       _ = assert(!tools.contains("send_email"), "send_email must never participate in event detection")
       sinceArgs = calls.flatMap(c => c.hcursor.downField("args").downField("since_uid").as[Long].toOption)
       _ = assert(sinceArgs.contains(0L), s"first call must pass since_uid=0, got $sinceArgs")
-      _ = assert(sinceArgs.contains(3L) && sinceArgs.contains(5L), s"watermark must be passed as since_uid, got $sinceArgs")
+      _ = assert(
+        sinceArgs.contains(3L) && sinceArgs.contains(5L),
+        s"watermark must be passed as since_uid, got $sinceArgs"
+      )
       // Pending user-action card -> treated as probe failure and discarded (no injection, no card)
       _ = routed.clear()
       _ = nowMs = afterSix.nextTriggerAt.get
