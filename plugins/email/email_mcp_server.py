@@ -7,17 +7,17 @@ notifications/initialized / tools/list / tools/call / mcp/card_action），
 不依赖第三方 mcp 包，要求 Python >= 3.10。
 
 工具面（五件）：
-  - list_emails / search_emails / read_email：非交互，直接回文本、不出卡。
-  - send_email：交互性——先返回 stand.mcp.card/v1 的 structured_confirm 确认卡
+  - ListEmails / SearchEmails / ReadEmail：非交互，直接回文本、不出卡。
+  - SendEmail：交互性——先返回 stand.mcp.card/v1 的 structured_confirm 确认卡
     （status=pending_user_action）；只有引擎以 mcp/card_action 回带
     decision=confirm 与权威 finalValues 后才连接 SMTP 发一次；cancel / timeout
     一律回未发送；SMTP 失败回明确错误且不自动重试。
-  - check_new_emails：留给「来信提醒」的非交互检测工具（入参 since_uid，首次为空或 0；
+  - CheckNewEmails：留给「来信提醒」的非交互检测工具（入参 since_uid，首次为空或 0；
     返回 {uids, max_uid, uidvalidity}，不取头部与正文）——宿主按插件清单的 events 声明
     预置事件触发型自动任务并按最小间隔调用；插件不存水位、不定时、不注册任何后台
     定时器、不轮询、不跑 IDLE。
 
-取信机制：每次读信工具调用时即时连 IMAP；list_emails / search_emails 带进程内
+取信机制：每次读信工具调用时即时连 IMAP；ListEmails / SearchEmails 带进程内
 60 秒结果缓存（命中标 cached: true），这只是调用侧刷新判断，不是后台定时器。
 
 凭据：只从环境变量 EMAIL_ADDRESS / EMAIL_AUTH_CODE 读（引擎按 mcp.json 的
@@ -1426,7 +1426,7 @@ class EmailService:
 
 TOOLS = [
     {
-        "name": "list_emails",
+        "name": "ListEmails",
         "description": (
             "列出邮箱某文件夹的邮件摘要（每封一行：uid、发件人、主题、时间、未读标记、有无附件、大小）。"
             "非交互工具，不出确认卡。调用时即时连接 IMAP 取数；同一会话 60 秒内重复调用命中缓存（cached: true）。"
@@ -1443,7 +1443,7 @@ TOOLS = [
         },
     },
     {
-        "name": "search_emails",
+        "name": "SearchEmails",
         "description": (
             "按关键词搜索邮件（主题 / 发件人 / 正文）。非交互工具，不出确认卡。"
             "优先服务端 IMAP 搜索（mode=server，CHARSET UTF-8）；服务器不接受中文关键词或拒绝时回落到本地过滤"
@@ -1461,7 +1461,7 @@ TOOLS = [
         },
     },
     {
-        "name": "read_email",
+        "name": "ReadEmail",
         "description": (
             "读取单封邮件：头部（发件 / 收件 / 抄送 / 主题 / 时间）加纯文本正文；附件只列文件名与大小，不下载。"
             "非交互工具，不出确认卡。max_chars 为正文截断上限（默认 4000）。"
@@ -1476,7 +1476,7 @@ TOOLS = [
         },
     },
     {
-        "name": "send_email",
+        "name": "SendEmail",
         "description": (
             "发送邮件（交互性工具）：必出 stand.mcp.card/v1 的 structured_confirm 确认卡，"
             "收件人 / 抄送 / 主题 / 正文 / 附件逐项可见可改；作者点「确认发送」后才会连接 SMTP 发一次，"
@@ -1502,7 +1502,7 @@ TOOLS = [
         },
     },
     {
-        "name": "check_new_emails",
+        "name": "CheckNewEmails",
         "description": (
             "来信提醒的检测工具（非交互、不出确认卡）：入参 since_uid（首次为空或 0），"
             "返回 {uids, max_uid, uidvalidity}——uids 是比水位新的 uid 列表、max_uid 是当前最大 uid、"
@@ -1549,19 +1549,19 @@ def _handle_tools_call(req_id, params: dict, service: EmailService):
     if name not in TOOL_NAMES:
         return _error(req_id, -32602, f"Unknown tool: {name}")
     try:
-        if name == "list_emails":
+        if name == "ListEmails":
             text = service.list_emails(args)
             return _ok(req_id, {"content": [{"type": "text", "text": text}]})
-        if name == "search_emails":
+        if name == "SearchEmails":
             text = service.search_emails(args)
             return _ok(req_id, {"content": [{"type": "text", "text": text}]})
-        if name == "read_email":
+        if name == "ReadEmail":
             text = service.read_email(args)
             return _ok(req_id, {"content": [{"type": "text", "text": text}]})
-        if name == "check_new_emails":
+        if name == "CheckNewEmails":
             text = service.check_new_emails(args)
             return _ok(req_id, {"content": [{"type": "text", "text": text}]})
-        if name == "send_email":
+        if name == "SendEmail":
             result = service.send_email(args)
             return _ok(req_id, result)
         return _error(req_id, -32602, f"Unknown tool: {name}")

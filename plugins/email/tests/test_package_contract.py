@@ -76,7 +76,7 @@ class PackageContractTests(unittest.TestCase):
         self.assertEqual(len(events), 1)
         event = events[0]
         self.assertEqual(event["id"], "mail-arrival")
-        self.assertEqual(event["detector"]["tool"], "check_new_emails")
+        self.assertEqual(event["detector"]["tool"], "CheckNewEmails")
         self.assertEqual(event["detector"]["args"], {"since_uid": "${watermark}"})
         self.assertEqual(event["result"], {"list": "uids", "max": "max_uid", "resetKey": "uidvalidity"})
         self.assertEqual(event["minIntervalSec"], 60)
@@ -86,12 +86,12 @@ class PackageContractTests(unittest.TestCase):
         self.assertIsInstance(template["content"], str)
         self.assertTrue(template["content"].strip())
         self.assertIsNone(template["quietHours"])
-        # detector.tool 必须是 tools/list 里出现的非交互工具名，且不是 send_email
+        # detector.tool 必须是 tools/list 里出现的非交互工具名，且不是 SendEmail
         tool_names = {tool["name"] for tool in srv.TOOLS}
         self.assertIn(event["detector"]["tool"], tool_names)
         self.assertIn(event["detector"]["tool"], srv.TOOL_NAMES)
-        self.assertNotEqual(event["detector"]["tool"], "send_email")
-        # result 映射的字段必须与 check_new_emails 实际返回键一致
+        self.assertNotEqual(event["detector"]["tool"], "SendEmail")
+        # result 映射的字段必须与 CheckNewEmails 实际返回键一致
         self.assertEqual(set(event["result"].values()), {"uids", "max_uid", "uidvalidity"})
 
     def test_mcp_entry_uses_secret_pointers_and_python3(self):
@@ -124,24 +124,24 @@ class PackageContractTests(unittest.TestCase):
     def test_server_file_has_five_tools_and_four_non_interactive(self):
         self.assertEqual(
             srv.TOOL_NAMES,
-            {"list_emails", "search_emails", "read_email", "send_email", "check_new_emails"},
+            {"ListEmails", "SearchEmails", "ReadEmail", "SendEmail", "CheckNewEmails"},
         )
         tools = {tool["name"]: tool for tool in srv.TOOLS}
-        self.assertIn("structured_confirm", tools["send_email"]["description"])
-        check_tool = tools["check_new_emails"]
+        self.assertIn("structured_confirm", tools["SendEmail"]["description"])
+        check_tool = tools["CheckNewEmails"]
         self.assertIn("将来由宿主的自动任务", check_tool["description"])
         for token in ("since_uid", "uids", "max_uid", "uidvalidity"):
             self.assertIn(token, check_tool["description"])
         check_schema = check_tool["inputSchema"]
         self.assertIn("since_uid", check_schema["properties"])
         self.assertNotIn("required", check_schema)
-        for name in ("list_emails", "search_emails", "read_email", "check_new_emails"):
+        for name in ("ListEmails", "SearchEmails", "ReadEmail", "CheckNewEmails"):
             self.assertIn("非交互", tools[name]["description"])
 
     def test_plugin_md_covers_required_sections(self):
         md = self.plugin_md
         for token in (
-            "list_emails", "search_emails", "read_email", "send_email", "check_new_emails",
+            "ListEmails", "SearchEmails", "ReadEmail", "SendEmail", "CheckNewEmails",
             "确认卡", "structured_confirm", "stand.mcp.card/v1",
             "协议升级后补声明", "docs/protocol-declaration-draft.json",
             "将来由宿主的自动任务", "不注册任何后台定时器", "EMAIL_ADDRESS", "EMAIL_AUTH_CODE",
@@ -166,7 +166,7 @@ class PackageContractTests(unittest.TestCase):
         self.assertRegex(front, r"(?m)^name:\s*mail-usage\s*$")
         self.assertRegex(front, r"(?m)^description:\s*\S")
         for token in (
-            "list_emails", "search_emails", "read_email", "send_email", "check_new_emails",
+            "ListEmails", "SearchEmails", "ReadEmail", "SendEmail", "CheckNewEmails",
             "不自动重试", "uidvalidity", "插件不存水位、不定时",
             "smtp.ustc.edu.cn", "该邮箱域没有预设，请在插件配置里填 IMAP / SMTP 服务器",
             "EMAIL_IMAP_IMPLICIT_TLS", "EMAIL_SMTP_IMPLICIT_TLS",
@@ -183,10 +183,10 @@ class PackageContractTests(unittest.TestCase):
         self.assertTrue(bot_section["prompt"].strip())
         self.assertIsInstance(bot_section["capabilities"], list)
         self.assertEqual(bot_section["mcp"]["servers"], ["email"])
-        self.assertEqual(bot_section["mcp"]["interactiveTools"], ["send_email"])
+        self.assertEqual(bot_section["mcp"]["interactiveTools"], ["SendEmail"])
         self.assertEqual(
             set(bot_section["mcp"]["nonInteractiveTools"]),
-            {"list_emails", "search_emails", "read_email", "check_new_emails"},
+            {"ListEmails", "SearchEmails", "ReadEmail", "CheckNewEmails"},
         )
         # E5a：草案 for bot 段也带 events 声明，detector.tool 与 tools/list 名字一致
         events = bot_section["events"]
@@ -194,21 +194,21 @@ class PackageContractTests(unittest.TestCase):
         self.assertEqual(len(events), 1)
         detector_tool = events[0]["detector"]["tool"]
         self.assertIn(detector_tool, srv.TOOL_NAMES)
-        self.assertEqual(detector_tool, "check_new_emails")
+        self.assertEqual(detector_tool, "CheckNewEmails")
         self.assertEqual(events[0]["result"], {"list": "uids", "max": "max_uid", "resetKey": "uidvalidity"})
         self.assertEqual(events[0]["minIntervalSec"], 60)
         self.assertEqual(
-            draft["tools"]["check_new_emails"]["resultShape"],
+            draft["tools"]["CheckNewEmails"]["resultShape"],
             {"uids": "list<int>", "max_uid": "int", "uidvalidity": "int"},
         )
         # 本包只给 Bot：不提供 for delegate 段
         self.assertIsNone(draft["for delegate"])
         tools = draft["tools"]
-        self.assertTrue(tools["send_email"]["interactive"])
-        self.assertEqual(tools["send_email"]["interaction"]["protocol"], "stand.mcp.card/v1")
-        self.assertEqual(tools["send_email"]["interaction"]["cardType"], "structured_confirm")
-        self.assertEqual(tools["send_email"]["interaction"]["timeoutSec"], 600)
-        for name in ("list_emails", "search_emails", "read_email", "check_new_emails"):
+        self.assertTrue(tools["SendEmail"]["interactive"])
+        self.assertEqual(tools["SendEmail"]["interaction"]["protocol"], "stand.mcp.card/v1")
+        self.assertEqual(tools["SendEmail"]["interaction"]["cardType"], "structured_confirm")
+        self.assertEqual(tools["SendEmail"]["interaction"]["timeoutSec"], 600)
+        for name in ("ListEmails", "SearchEmails", "ReadEmail", "CheckNewEmails"):
             self.assertFalse(tools[name]["interactive"])
         self.assertEqual(draft["backgroundBehavior"], {"timers": False, "polling": False, "idle": False})
 

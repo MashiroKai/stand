@@ -1498,7 +1498,7 @@
 .bg-daemon-dot.running { background: var(--status-success-icon); opacity: 1; }
 .bg-daemon-dot.starting { background: var(--status-warn-icon); opacity: 1; }
 .bg-daemon-dot.crashed { background: var(--status-error-icon); opacity: 1; }
-.bg-daemon-pill {
+.bg-daemon-badge {
   font-size: var(--ds-fs-meta);
   line-height: 1.4;
   padding: 0 var(--ds-space-1);
@@ -1507,8 +1507,8 @@
   color: var(--ds-text-muted);
   white-space: nowrap;
 }
-.bg-daemon-pill.is-running { color: var(--status-success-icon); }
-.bg-daemon-pill.is-crashed { color: var(--status-error-icon); }
+.bg-daemon-badge.is-running { color: var(--status-success-icon); }
+.bg-daemon-badge.is-crashed { color: var(--status-error-icon); }
 .bg-daemon-port,
 .bg-daemon-cmd {
   font-size: var(--ds-fs-meta);
@@ -7085,7 +7085,7 @@ object.search-media-thumb { object-fit: initial; }
   cursor: pointer;
 }
 .search-media-locate:hover { background: rgba(9, 105, 218, 0.95); }
-.search-media-locate:focus-visible { outline: 2px solid rgba(127, 176, 245, 0.8); outline-offset: 1px; }
+.search-media-locate:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
 /* ── 消息右键引用（微信式）一期（quote-message 批 2026-10-09，spec §5/§7.6）────
    零新色值对照（逐值来源）：
