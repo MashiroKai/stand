@@ -3867,6 +3867,11 @@ function renderChatModal(conv) {
   if (conv.kind === 'device') modal.appendChild(deviceDescRow);
 
   const flow = el('div', 'fm-flow');
+  // 群聊作用域标记（panel-horizontal-bound 批 2026-12-21 · 作者令「群聊设计对话
+  // 也要让消息铺满」）：消息行铺满只对群窗生效——好友/设备窗维持
+  // --ds-bubble-max-w（80%）上限不改观感。CSS 挂点 =
+  // `.fm-flow[data-conv-kind="group"]`（css/friends.css「群聊消息行铺满」块）。
+  flow.dataset.convKind = conv.kind || 'direct';
   modal.appendChild(flow);
 
   // 会话页头同构批：身份头**不接滚动显示/隐藏**（身份头常显批，作者 2026-11-04
