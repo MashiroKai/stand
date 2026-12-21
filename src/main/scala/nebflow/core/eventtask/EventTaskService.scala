@@ -422,6 +422,9 @@ class EventTaskService(
         s"探针 · 模板 $template"
       case ConditionalProbeKind.ShellProbe => "探针 · sh"
       case ConditionalProbeKind.TaskTerminal => "探针 · task-terminal"
+      case ConditionalProbeKind.PluginEvent =>
+        val target = c.probeParam.stripPrefix(ConditionalProbeKind.PluginEventPrefix)
+        s"插件事件 · $target"
 
   private def buildEvidence(
     task: EventTask,
