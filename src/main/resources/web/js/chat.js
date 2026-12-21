@@ -684,54 +684,86 @@ export function renderUserBubble(text, attachments, timestamp, opts) {
 
   // Timestamp + copy button (unified v1.2 footer pill)
   const ts = timestamp || Date.now();
-  // 行装配 = js/chat/messageRow.js **单点**（批3 2026-12-12）：行壳 / 引用块 / 气泡 /
-  // ref 卡附加内容 / 附件区 / footer 归属与叠卡分态监听。本处只给数据。
-  const row = messageRow({
-    variant: 'bot',
-    side: 'user',
-    id: msgId,
-    ts,
-    quote: quoteBoxes,
-    text: textNode ? { node: textNode } : null,
-    extra: refBubbles,
-    // footer = 主会话 A 档（时间 + 复制）；装配基座仍 chatItem.messageFooter。
-    footer: { copyText: text },
-    dataset: midTurn ? { nfMidTurn: '1' } : null,
-  });
-  const rowBubble = bubbleOfRow(row);
-  tagRowMid(row, { type: 'user', timestamp: ts, text });
-  // 入场动画类（motionEnabled 时）——动画态不是结构，装配后按既有权重补类。
-  if (rowBubble && activeView.motionEnabled()) rowBubble.classList.add('nf-pop');
-  // f1-send-queue：待送达小标前置（badge 为 inline-flex gap:6px，前置即有自然间距，
-  // 不动 time/copy 与分隔符的既有序）。排队呈现回退批：busy 排队腿裸上屏无小标
-  // （离线腿 pending:true 是唯一带标形态）。
-  const badge = row.querySelector(':scope > .duration-badge');
-  if (badge && opts && opts.pending === true) badge.prepend(createPendingSendMark());
-  // quote-message 一期（spec §2.1）：用户文本行右键 = 复制 + 引用（好友窗 msgmenu
-  // 同壳 showPopupMenu；引用走 msgQuote.startQuote 替换语义）。
-  attachQuoteMenu(row, {
-    kind: 'text', text,
-    sessionId: activeView.sessionId, messageId: row.dataset.msgId,
-    senderRole: 'user', senderName: t('chat.quoteSenderMe'), ts,
-  });
-
-  appendChatRow(chat, row);
-  // The independent media/file card row (same .row.pop-artifact family the Pop
-  // faces use) — time order = message order: user row, then its cards, then
-  // whatever the conversation appends next (AC-S4's DOM shape).
+  // 媒体行**先建**（image-only-bubble 批 2026-12-22 · 作者令 00:42「单发图片的时候会有
+  // 一个小气泡我觉得需要去掉」）：纯图/纯文件发送（无正文、无引用块、无 ref 卡）⇒ 文本行
+  // 整行不上屏。修前形态：messageRow(bot) 对空正文照挂空 `.bubble.user`（VOCAB.bot
+  // dropEmptyBubble:false，messageRow.js），媒体卡是行**外**的独立媒体行 ⇒ 纯媒体消息
+  // 在媒体卡上方多出一枚空绿小泡；历史重放腿（persistence.js buildHistoryRowInner
+  // 「有文本才建泡」）与好友三面（媒体独占 ⇒ 泡根本不渲染）均无此形态 ⇒ 本腿独有漂移。
+  // 修后：纯媒体消息 = 媒体行自身即消息行（msgId / data-mid / 回合内插话标 / 待送达
+  // 小标随行承载）；带文字+图片、纯文字、引用/ref 行为逐字不变。媒体行缺席（附件全
+  // 不可显示的兜底）⇒ 回退旧行装配，零行为变化。
   const mediaRow = buildUserMediaRow(mediaAtts, { ts });
-  if (mediaRow) {
-    // f1-send-queue：媒体卡随行挂同一 msgId —— 离线乐观气泡被撤回/移除/溢出丢弃时
-    // 「消息行 + 媒体卡」两排一起收（input.js removeOfflineBubble 的寻址面）。
-    mediaRow.dataset.msgId = row.dataset.msgId;
-    // 用户附件点击统一批（2026-10-08）：live 发送时行先于后端落盘渲染，item 无
-    // path —— 媒体整面点击只能落到 pathless 灯箱、文件卡点击是死的。把行登记进
-    // popArtifacts 的待补表，`attachmentsSaved` 帧（后端 ui.json 落盘后回传）到达
-    // 后用同一套 builders 原位重渲：item 带 path ⇒ 点击 = openPopArtifact 单点
-    // （与 Pop 三修 ② 整面点击开 Canvas、与历史恢复腿三者同构）。ts 同传——补丁
-    // 腿重渲的 footer 信息条时间档与 live 腿同值（手机端长按退役批 2026-10-31）。
+  const mediaOnlyRow = !!mediaRow && !textNode && !quoteBoxes.length && !refBubbles.length;
+  if (mediaOnlyRow) {
+    // f1-send-queue：媒体行挂文本行同款 msgId —— 离线乐观腿撤回/移除/溢出丢弃
+    // （removeOfflineBubble）与补发翻标（flipOfflineMark 的 `.row.user[data-msg-id]`
+    // 同命中 `.row.pop-artifact.user.user-media`）寻址不断。
+    mediaRow.dataset.msgId = msgId;
+    // 消息身份（data-mid）：媒体行即消息行，打标腿与文本行同源（messageIdentity 单点）。
+    tagRowMid(mediaRow, { type: 'user', timestamp: ts, text: '' });
+    // 回合内插话标：原挂文本行（data-nf-mid-turn），整行跳过后由媒体行承载
+    // （turnGroup 段边界判据同读行级 dataset）。
+    if (midTurn) mediaRow.dataset.nfMidTurn = '1';
+    // 离线乐观腿：待送达小标落媒体行整组 footer（stackGroupFooter 根
+    // = `.duration-badge.pop-stack-group-footer`，chatItem.js 单点）。
+    if (opts && opts.pending === true) {
+      const badge = mediaRow.querySelector(':scope > .duration-badge');
+      if (badge) badge.prepend(createPendingSendMark());
+    }
+    // 用户附件点击统一批（2026-10-08）：登记 popArtifacts 待补表，attachmentsSaved
+    // 帧到达原位重渲（与下方 else 分支同键同腿）。
     registerUserMediaRow(activeView.sessionId, mediaRow, mediaAtts, ts);
     appendChatRow(chat, mediaRow);
+  } else {
+    // 行装配 = js/chat/messageRow.js **单点**（批3 2026-12-12）：行壳 / 引用块 / 气泡 /
+    // ref 卡附加内容 / 附件区 / footer 归属与叠卡分态监听。本处只给数据。
+    const row = messageRow({
+      variant: 'bot',
+      side: 'user',
+      id: msgId,
+      ts,
+      quote: quoteBoxes,
+      text: textNode ? { node: textNode } : null,
+      extra: refBubbles,
+      // footer = 主会话 A 档（时间 + 复制）；装配基座仍 chatItem.messageFooter。
+      footer: { copyText: text },
+      dataset: midTurn ? { nfMidTurn: '1' } : null,
+    });
+    const rowBubble = bubbleOfRow(row);
+    tagRowMid(row, { type: 'user', timestamp: ts, text });
+    // 入场动画类（motionEnabled 时）——动画态不是结构，装配后按既有权重补类。
+    if (rowBubble && activeView.motionEnabled()) rowBubble.classList.add('nf-pop');
+    // f1-send-queue：待送达小标前置（badge 为 inline-flex gap:6px，前置即有自然间距，
+    // 不动 time/copy 与分隔符的既有序）。排队呈现回退批：busy 排队腿裸上屏无小标
+    // （离线腿 pending:true 是唯一带标形态）。
+    const badge = row.querySelector(':scope > .duration-badge');
+    if (badge && opts && opts.pending === true) badge.prepend(createPendingSendMark());
+    // quote-message 一期（spec §2.1）：用户文本行右键 = 复制 + 引用（好友窗 msgmenu
+    // 同壳 showPopupMenu；引用走 msgQuote.startQuote 替换语义）。
+    attachQuoteMenu(row, {
+      kind: 'text', text,
+      sessionId: activeView.sessionId, messageId: row.dataset.msgId,
+      senderRole: 'user', senderName: t('chat.quoteSenderMe'), ts,
+    });
+
+    appendChatRow(chat, row);
+    // The independent media/file card row (same .row.pop-artifact family the Pop
+    // faces use) — time order = message order: user row, then its cards, then
+    // whatever the conversation appends next (AC-S4's DOM shape).
+    if (mediaRow) {
+      // f1-send-queue：媒体卡随行挂同一 msgId —— 离线乐观气泡被撤回/移除/溢出丢弃时
+      // 「消息行 + 媒体卡」两排一起收（input.js removeOfflineBubble 的寻址面）。
+      mediaRow.dataset.msgId = row.dataset.msgId;
+      // 用户附件点击统一批（2026-10-08）：live 发送时行先于后端落盘渲染，item 无
+      // path —— 媒体整面点击只能落到 pathless 灯箱、文件卡点击是死的。把行登记进
+      // popArtifacts 的待补表，`attachmentsSaved` 帧（后端 ui.json 落盘后回传）到达
+      // 后用同一套 builders 原位重渲：item 带 path ⇒ 点击 = openPopArtifact 单点
+      // （与 Pop 三修 ② 整面点击开 Canvas、与历史恢复腿三者同构）。ts 同传——补丁
+      // 腿重渲的 footer 信息条时间档与 live 腿同值（手机端长按退役批 2026-10-31）。
+      registerUserMediaRow(activeView.sessionId, mediaRow, mediaAtts, ts);
+      appendChatRow(chat, mediaRow);
+    }
   }
   // quote-message 一期：可点性收敛（引用块挂载时目标行可能尚未渲染 ⇒ 追加后
   // 统一重判 data-quote-jump；未命中 ⇒ 降级注记，无死指针）。

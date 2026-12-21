@@ -779,24 +779,39 @@ export function restoreFromStorage(opts = {}) {
           renderUserTextNode(userTextNode, userUnified.text || '');
         }
       }
-      // 行装配 = messageRow（与 live 腿同一份实现）：Ask ANSWER marker / 回合内插话标
-      // 走 dataset 数据位；footer = A 档（时间 + 复制）。
-      const row = messageRow({
-        variant: 'bot',
-        side: 'user',
-        ts: m.timestamp || undefined,
-        text: userTextNode ? { node: userTextNode } : null,
-        footer: ((m.timestamp && m.timestamp > 0) || m.text) ? { copyText: userUnified.text } : null,
-        dataset: {
-          ...(m.answerOf ? { nfAskAnswer: m.answerOf } : null),
-          ...(m.midTurn === true ? { nfMidTurn: '1' } : null),
-        },
-      });
-      const storageMediaRow = buildUserAttachmentRows(row, userUnified.atts, m.timestamp);
-      chat.appendChild(row);
-      // #491 主题三 (AC-S4): the independent media card row follows the user
-      // row — same shape and order the live path builds.
-      if (storageMediaRow) chat.appendChild(storageMediaRow);
+      // 纯媒体缓存行（image-only-bubble 批 2026-12-22）：无正文、无 ref 卡、有媒体附件
+      // ⇒ 与 live 腿同判（chat.js renderUserBubble mediaOnlyRow），文本行整行不上屏，
+      // 媒体行自身即消息行（回合内插话标随行承载）。askAnswer 行保行（nfAskAnswer
+      // 标记的语义宿主是用户文本行）；媒体行缺席（附件全不可显示兜底）⇒ 回退旧行装配。
+      const hasRefAtt = (userUnified.atts || []).some(a => a && (a.type === 'ref' || a.type === 'taskRef'));
+      const mediaOnlyCacheRow = !userTextNode && !m.answerOf && !hasRefAtt
+        && Array.isArray(userUnified.atts) && userUnified.atts.length > 0;
+      const storageMediaRow = mediaOnlyCacheRow
+        ? buildUserAttachmentRows(null, userUnified.atts, m.timestamp)
+        : null;
+      if (mediaOnlyCacheRow && storageMediaRow) {
+        if (m.midTurn === true) storageMediaRow.dataset.nfMidTurn = '1';
+        chat.appendChild(storageMediaRow);
+      } else {
+        // 行装配 = messageRow（与 live 腿同一份实现）：Ask ANSWER marker / 回合内插话标
+        // 走 dataset 数据位；footer = A 档（时间 + 复制）。
+        const row = messageRow({
+          variant: 'bot',
+          side: 'user',
+          ts: m.timestamp || undefined,
+          text: userTextNode ? { node: userTextNode } : null,
+          footer: ((m.timestamp && m.timestamp > 0) || m.text) ? { copyText: userUnified.text } : null,
+          dataset: {
+            ...(m.answerOf ? { nfAskAnswer: m.answerOf } : null),
+            ...(m.midTurn === true ? { nfMidTurn: '1' } : null),
+          },
+        });
+        const attachedMediaRow = buildUserAttachmentRows(row, userUnified.atts, m.timestamp);
+        chat.appendChild(row);
+        // #491 主题三 (AC-S4): the independent media card row follows the user
+        // row — same shape and order the live path builds.
+        if (attachedMediaRow) chat.appendChild(attachedMediaRow);
+      }
     } else if (m.type === 'ai') {
       // Thinking bubble (if present)
       if (m.thinking) {
