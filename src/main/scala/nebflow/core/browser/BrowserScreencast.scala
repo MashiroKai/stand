@@ -44,12 +44,17 @@ private[nebflow] final class BrowserScreencast(
       send("Page.startScreencast", screencastParams(n))
       currentEveryNth = n
 
+  /**
+   * bu-local-native-fidelity（2026-12-21 作者令）：捕获预算**原生档**——不设
+   * maxWidth/maxHeight（CDP 按会话窗口原生尺寸出帧），JPEG q90（近无损观感）。
+   * 降采样只属于远端 NebLink 腿：路由层逐连接缩档
+   * （[[nebflow.core.browser.BrowserStreamTier]]，720/q45），泵侧单一预算不分腿——
+   * 本机/LAN 直连直收原生原帧，远端腿隧道流量口径不变（降档发生在入隧道前）。
+   */
   private def screencastParams(everyNth: Int): Json =
     Json.obj(
       "format" -> "jpeg".asJson,
-      "quality" -> 60.asJson,
-      "maxWidth" -> 1280.asJson,
-      "maxHeight" -> 1280.asJson,
+      "quality" -> 90.asJson,
       "everyNthFrame" -> math.max(1, everyNth).asJson
     )
 

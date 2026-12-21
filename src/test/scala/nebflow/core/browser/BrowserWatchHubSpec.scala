@@ -218,4 +218,28 @@ class BrowserWatchHubSpec extends CatsEffectSuite:
     await(w.methods.contains("Page.stopScreencast")).unsafeRunSync()
   }
 
+  // bu-local-native-fidelity（2026-12-21 作者令）：本机/直连腿订户同样锁 everyNth=1
+  // （原生帧率）；散场回 2 只为纯远端围观（cu-align-1 降流量口径只保远端）。
+  test("采样档协商：本机围观订户进场 → 泵换 everyNth=1（原生帧率）；散场回 2（纯远端围观）") {
+    val hub = new BrowserWatchHub
+    val w = newWire()
+    val sr = hub.subscribe("sess-nth-local", None, w.wire) // 纯远端围观先订：泵以 2 建
+    assertEquals(nthSeq(w), List(2))
+    val sl = hub.subscribe("sess-nth-local", None, w.wire, local = true) // 本机围观进场：重发 1
+    assertEquals(nthSeq(w), List(2, 1))
+    sl.close() // 本机散场（远端围观仍在）：回 2
+    assertEquals(nthSeq(w), List(2, 1, 2))
+    sr.close()
+    await(w.methods.contains("Page.stopScreencast")).unsafeRunSync()
+  }
+
+  test("采样档协商：首订即本机围观 → 泵直接以 everyNth=1 建（无二次 startScreencast）") {
+    val hub = new BrowserWatchHub
+    val w = newWire()
+    val st = hub.subscribe("sess-nth-local-first", Some("tab-1"), w.wire, local = true)
+    assertEquals(nthSeq(w), List(1))
+    st.close()
+    await(w.methods.contains("Page.stopScreencast")).unsafeRunSync()
+  }
+
 end BrowserWatchHubSpec
