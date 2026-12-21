@@ -82,6 +82,36 @@ export function decodeImgRef(raw) {
   try { return decodeURIComponent(raw); } catch (e) { return raw; }
 }
 
+/** `file://` 前缀剥离（markdown-image-path-robustness 批 2026-12-21）：正文写
+ *  `file:///D:/a/b.png` / `file:///home/u/a.png` 时剥成普通路径档进票据管线
+ *  （浏览器对 http 页面的 file: src 本来就不取数，票据端点是唯一可走路径）。
+ *  `file://` 三斜杠的第三条是空 host 分隔，盘符形态折叠掉；非 file:// 原样返回。 */
+export function stripFileScheme(ref) {
+  const s = String(ref == null ? '' : ref);
+  if (!/^file:\/\//i.test(s)) return s;
+  let out = s.replace(/^file:\/\//i, '');
+  if (/^\/[A-Za-z]:/.test(out)) out = out.slice(1); // file:///D:/x → D:/x
+  return out;
+}
+
+/** 绝对路径候选链（markdown-image-path-robustness 批 2026-12-21）：同一目标文件
+ *  的等价拼写依次入表，全部都交给既有铸票/白名单端点逐一判（判据在端点一侧，
+ *  这里零放宽）——①原文 ②percent-decode（前端保护批写入的 %5C/%20/%28/%29/
+ *  %23/%3F 解回原字符）③④反斜杠归一正斜杠（Windows 两侧都收，顺带把解出的
+ *  反斜杠变成本库 normalizeSeparators 的形状）。去重保序；非法转义原文兜底。 */
+function absPathCandidateList(src) {
+  /** @type {string[]} */
+  const out = [];
+  const push = (p) => { if (p && !out.includes(p)) out.push(p); };
+  push(src);
+  let d = src;
+  try { d = decodeURIComponent(src); } catch (e) { /* 非法转义 → 原文 */ }
+  push(d);
+  push(d.replace(/\\/g, '/'));
+  push(src.replace(/\\/g, '/'));
+  return out;
+}
+
 /** 一张图 src 的**候选绝对路径**表（按作者令的优先级排，去重后交给级联）。
  *
  *  ①`文档自身所在目录 + ref`
@@ -90,7 +120,10 @@ export function decodeImgRef(raw) {
  *    作者第二份复现样本就是这一条：正文写的是裸文件名 `![[x.png]]`，图却在
  *    `docs/attachments/x.png`（既不在文档同目录、也不在 vault 根），只按 ①② 解析
  *    必然 404 —— 这正是「截图在里面但不渲染」的那条离线路径。
- *  ④绝对路径 / `~`（`~` 由 /api/nf-file 端点展开成 user.home）= 单候选
+ *  ④绝对路径 / `~`（`~` 由 /api/nf-file 端点展开成 user.home）= 候选链（absPathCandidateList：
+ *    原文 → percent-decode → 斜杠归一；markdown-image-path-robustness 批——
+ *    Windows 反斜杠/`file://`/编码形态的同一文件按等价拼写再试，全部被端点拒绝
+ *    才落失败占位。遍历（`..`）与 NUL 仍一律拒，铸票端点的凭据/白名单判据原样）
  *  ⑤此表之外的字节出口 = 既有内容寻址出口 `/api/nf-obj/<cid>/<name>[?w=]`
  *    （有 cid 且非流式件优先）或既有 `/api/nf-file?path&ticket`（无 cid / 流式件 /
  *    >64MiB / 失败回落）；不新增端点、凭据不进 URL、直连文件系统一律不经前端。
@@ -100,19 +133,25 @@ export function decodeImgRef(raw) {
  *  @returns {string[]|{device: string, path: string}[]} 空数组 = 远端 / data: / 已代理 URL（原样留给浏览器） */
 /** @param {string} ref @param {string} docDir @param {string} vaultRoot @param {{device: string, path: string}|null} [remotePointer] */
 export function imageCandidates(ref, docDir, vaultRoot, remotePointer = null) {
-  const src = String(ref == null ? '' : ref).trim();
-  if (!src) return [];
-  if (MD_IMG_BROWSER_RE.test(src)) return [];
-  // Relative references are confined to the source document tree; reject traversal,
-  // encoded traversal, absolute paths, backslash paths and NUL before any fallback.
+  const src0 = String(ref == null ? '' : ref).trim();
+  if (!src0) return [];
+  if (MD_IMG_BROWSER_RE.test(src0)) return [];
+  // file:// 形态剥前缀成普通路径档（候选链从剥后形态出发；原文仍由调用方的
+  // 失败占位展示，不经此处）。
+  const src = stripFileScheme(src0);
   const rawPath = src.split(/[?#]/, 1)[0];
-  if (rawPath.includes('\\\\') || rawPath.includes('\\0') || /%(?:2f|5c|00)/i.test(rawPath)) return [];
-  const decoded = (() => { try { return decodeURIComponent(rawPath.replace(/\\+/g, '%2B')); } catch { return rawPath; } })();
-  const decodedPath = decoded.replace(/\\/g, '/');
-  if (src.includes('\0') || /%00/i.test(src) || decodedPath.split('/').includes('..')) return [];
-  const isAbsolute = decodedPath.startsWith('/') || decodedPath.startsWith('~') || /^[A-Za-z]:/.test(decodedPath);
-  if (isAbsolute) return remotePointer ? [] : [src];
-  const rel = decodedPath.replace(/^\.\//, '');
+  if (rawPath.includes('\\\\') || rawPath.includes('\\0') || /%00/i.test(rawPath)) return [];
+  // 分类解码（decodeImgRef 同口径）：前端保护批写入的 %5C 系解回原字符后再判
+  // 绝对性/遍历；非法转义保持原文。
+  const classDecoded = (() => { try { return decodeURIComponent(rawPath); } catch (e) { return rawPath; } })();
+  const classPath = classDecoded.replace(/\\/g, '/');
+  if (src.includes('\0') || /%00/i.test(src) || classPath.split('/').includes('..')) return [];
+  const isAbsolute = classPath.startsWith('/') || classPath.startsWith('~') || /^[A-Za-z]:/.test(classPath);
+  if (isAbsolute) return remotePointer ? [] : absPathCandidateList(src);
+  // Relative references are confined to the source document tree; reject traversal,
+  // encoded traversal, backslash paths and NUL before any fallback.
+  if (/%(?:2f|5c)/i.test(rawPath)) return [];
+  const rel = classPath.replace(/^\.\//, '');
   /** @type {(string|{device: string, path: string})[]} */
   const out = [];
   const push = (p) => { if (p && !out.includes(p)) out.push(p); };
@@ -672,7 +711,9 @@ export async function resolveRelativeImages(scope, opts = {}) {
     const ref = decodeImgRef(raw);
     if (!ref) continue;
     if (MD_IMG_BROWSER_RE.test(String(ref).trim())) continue; // 浏览器的事
-    const absolute = ref.startsWith('/') || ref.startsWith('~') || /^[A-Za-z]:[\\/]/.test(ref);
+    // file:// 形态也算「有绝对指向」（markdown-image-path-robustness 批）：
+    // 剥前缀后的本地路径照走候选链 + 铸票端点（凭据/白名单判据原样）。
+    const absolute = ref.startsWith('/') || ref.startsWith('~') || /^[A-Za-z]:[\\/]/.test(ref) || /^file:\/\//i.test(ref);
     // 无文档上下文 + 相对引用 ⇒ 明确占位，零网络（不发明页面相对 404）。
     // 链接形式图片（[说明](x.png)）无文档上下文 ⇒ 退回普通链接。
     if (!docDir && !vaultRoot && !absolute) {
