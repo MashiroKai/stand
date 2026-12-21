@@ -9,7 +9,9 @@ import { openHubPage } from './_mobile-dock-nav.mjs';
 //   面板三面（已装 / 可用 / 市场）+ 市场搜索 / 能力筛选 / 详情展开 / 安装 / 更新
 //   + 四态（加载中 / 空 / 失败可重试 / 正常）；1440 / 390 × 亮 / 暗截图。
 const WEB_ROOT = path.resolve(import.meta.dirname, '../src/main/resources/web');
-const EVIDENCE_DIR = 'D:\\stand\\stand\\.stand\\tmp\\plugin-hub-m2-20261219\\evidence';
+// 截图/证据目录：PLUGIN_HUB_EVIDENCE_DIR 可覆写（默认仓内 test-results/，git 忽略）。
+const EVIDENCE_DIR = process.env.PLUGIN_HUB_EVIDENCE_DIR
+  || path.resolve(import.meta.dirname, '../test-results/plugin-hub-market');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
