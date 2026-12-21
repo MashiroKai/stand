@@ -545,9 +545,20 @@ final class NeblinkRelayTunnel(
    * (precedent: `RestApiRoutes.neblinkServerUrl` / `relayTunnelOpt`). Never a
    * constructor-time snapshot: the tunnel object is installed once at boot and
    * may be re-pointed by enrollment without being rebuilt.
+   *
+   * 双地址主备（feat/kai-accel-hybrid-20261221）：配置了非空且异于主址的
+   * `fallbackUrl` 时，本拍拨哪个地址由 [[NeblinkServerFailover.pick]] 决定
+   * （主址优先；主址拨号失败切备址；备址驻留期按固定拍距回探主址）。单地址
+   * 配置下 pick 恒返回主址，行为与改前逐字节一致。本拍所选地址的成败经由
+   * `reportFailure` / `reportSuccess` 回填同一份状态（REST 面的
+   * `NeblinkClient.serverOrigin` 由此跟随，隧道与 REST 恒见同一实例）。
    */
   private def currentServerUrl: IO[Option[String]] =
-    neblinkService.neblinkConfig.map(_.neblinkServer.map(_.url))
+    neblinkService.neblinkConfig.map { c =>
+      c.neblinkServer.map { s =>
+        neblinkService.serverFailover.pick(s.url, s.fallbackUrl.getOrElse(""))
+      }
+    }
 
   /**
    * @param skipBackoffOnce 假连接快速重试（neblink-client-tuning）：本拍跳过退避
@@ -784,6 +795,10 @@ final class NeblinkRelayTunnel(
                                                 // 阶段 1 收编：恒层内回执（恢复行由层内打）——
                                                 // 旧 OutboundHttpClients 状态机出口已随该 object 退役。
                                                 plan.recordSuccess()
+                                                // 双地址主备（feat/kai-accel-hybrid-20261221）：稳定建连
+                                                // ⇒ 回填选路状态（REST 面的 serverOrigin 跟随本地址）。
+                                                // 包成 IO：保持 then 分支类型 IO[Unit]（restoreLog *> 依赖）。
+                                                IO(neblinkService.serverFailover.reportSuccess(url))
                                               else
                                                 shortLivedStreak.incrementAndGet()
                                                 IO.unit
@@ -803,6 +818,9 @@ final class NeblinkRelayTunnel(
                                     // when wrapped in ExecutionException. describe() extracts the
                                     // HTTP status (+ a redacted body snippet) instead.
                                     val failure = RelayTunnelDiagnostics.describe(e)
+                                    // 双地址主备（feat/kai-accel-hybrid-20261221）：本拍 url 拨不上
+                                    // ⇒ 回填选路状态，下一拍按策略换址（REST 面同步跟随）。
+                                    neblinkService.serverFailover.reportFailure(url)
                                     // conn-event retry/abort-auth：失败类 + 下一拍退避。
                                     {
                                       val code = lastCloseCode.getAndSet(0)
