@@ -2309,6 +2309,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         if state.execution.deviceZoneFallbackAllowed then
           new nebflow.core.eventtask.DeviceZoneReports(nebflow.shared.PathUtil.dataRoot).latest
         else IO.pure(None)
+      // B1 两层注入结构闸（协议批 #5320/#5767）：用户可见 Bot 面判定提为绑定，
+      // 执行身份与结构闸（sessionLayer）两处共用同一判定（零第二份）。
+      userFacingBotFlag = isUserFacingStandaloneBot(effectiveDef, depth, delegateSession, askSession, askGitViz)
       toolCtx = ToolContext(
         projectRoot = effectiveProjectRoot,
         deviceZone = state.execution.deviceZone,
@@ -2380,17 +2383,28 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           isTempSession,
           botRecordOpt.isDefined,
           state.isDispatcher,
-          isUserFacingStandaloneBot(
-            effectiveDef,
-            depth,
-            delegateSession,
-            askSession,
-            askGitViz
-          ),
+          userFacingBotFlag,
           askSession,
           askGitViz,
           delegateSession
         ).map(role => nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, role)),
+        // B1 两层注入结构闸（协议批 #5320/#5767）：会话层级判定与执行身份同一批判据
+        // （`BotAuth.layerOf`——0 级 Bot/temp 有聊天面，1 / 2 级执行侧无）。消费单点 =
+        // 交互卡 MCP 调用闸（McpClient 包装点 awaitCard 前 + McpCardStore.awaitCard
+        // 记录/广播卡片帧前，共用 `BotAuth.interactiveMcpRefusal`）。
+        sessionLayer = Some(
+          nebflow.core.plugin.BotAuth.layerOf(
+            effectiveDef.name,
+            depth,
+            isTempSession,
+            botRecordOpt.isDefined,
+            state.isDispatcher,
+            userFacingBotFlag,
+            askSession,
+            askGitViz,
+            delegateSession
+          )
+        ),
         sandbox = sandboxPolicy,
         parentAllowedTools = Some(allowedTools),
         botId = botRecordOpt.map(_.id),

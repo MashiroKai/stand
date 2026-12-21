@@ -193,10 +193,16 @@ def createMcpToolWrapper(serverId: String, tool: McpTool, client: McpClient): To
             //    插件声明的 fallbackText 是其合法降级面，旧宿主同样按文本展示）。
             IO.pure(Right(text))
           case McpCardProtocol.McpCallOutcome.PendingCard(card, _) =>
-            ctx.mcpCardCoordinator match
-              case Some(coord) => coord.awaitCard(serverId, tool.name, input, card, client, ctx)
+            // B1 两层注入结构闸（检点一·awaitCard 前，协议批 #5320/#5767）：
+            // 1 / 2 级（与判不出）永不触发交互卡——不挂起、不建卡、不广播；
+            // 拒因给模型可读文本。0 级有聊天面照旧走下方 coordinator 腿。
+            nebflow.core.plugin.BotAuth.interactiveMcpRefusal(ctx.sessionLayer, serverId, tool.name) match
+              case Some(refusal) => IO.pure(Left(nebflow.core.tools.ToolError(refusal)))
               case None =>
-                IO.pure(Right(card.fallbackText.getOrElse(s"[Card Pending] ${card.title} (cardId=${card.cardId})")))
+                ctx.mcpCardCoordinator match
+                  case Some(coord) => coord.awaitCard(serverId, tool.name, input, card, client, ctx)
+                  case None =>
+                    IO.pure(Right(card.fallbackText.getOrElse(s"[Card Pending] ${card.title} (cardId=${card.cardId})")))
         }
         .handleError { e =>
           Left(nebflow.core.tools.ToolError(s"Error: ${e.getMessage}"))

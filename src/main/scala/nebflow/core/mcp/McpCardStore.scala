@@ -269,41 +269,48 @@ class McpCardStore private (
     client: McpClient,
     ctx: ToolContext
   ): IO[Either[ToolError, String]] =
-    val now = System.currentTimeMillis()
-    val requestId = s"mcpc-${card.cardId}-${UUID.randomUUID().toString.take(8)}"
-    val sessionId = ctx.sessionId.getOrElse("default")
-    val rootSessionId = ctx.rootSessionId.getOrElse(sessionId)
-    val expiresAtMs = now + card.timeoutSec * 1000L
-    val rec = McpCardRecord(
-      requestId = requestId,
-      sessionId = sessionId,
-      rootSessionId = rootSessionId,
-      serverId = serverId,
-      toolName = toolName,
-      originalArguments = originalArguments,
-      card = card,
-      status = "pending",
-      createdAtMs = now,
-      expiresAtMs = expiresAtMs
-    )
-    val effectiveStore = ctx.sessionStore.orElse(sessionStoreOpt)
-    for
-      deferred <- Deferred[IO, Either[ToolError, String]]
-      _ <- waitersRef.update(_ + (requestId -> deferred))
-      _ <- recordsRef.update(_ + (requestId -> rec))
-      _ <- persistRecord(rec)
-      _ <- effectiveStore.traverse_ { store =>
-        store.appendUiMessages(sessionId, List(toUiMessage(rec))) *> store.flushPendingUiWrites
-      }
-      liveFrame = buildCardFrame("mcpCard", rec)
-      _ <- ctx.wsSend match
-        case Some(send) => send(liveFrame).handleErrorWith(_ => IO.unit)
-        case None => eventSinkOpt.traverse_(_.broadcast(liveFrame).handleErrorWith(_ => IO.unit))
-      outcome <- deferred.get
-        .timeoutTo(card.timeoutSec.seconds, expireCard(requestId, Some(client), effectiveStore))
-        .onCancel(waitersRef.update(_ - requestId))
-      _ <- waitersRef.update(_ - requestId)
-    yield outcome
+    // B1 两层注入结构闸（检点二·记录/持久化/广播卡片帧前，协议批 #5320/#5767）：
+    // 1 / 2 级（与判不出）永不建卡——在一切副作用之前拒（不进 recordsRef、不落盘、
+    // 不 appendUiMessages、不广播 liveFrame）。检点一在 McpClient 包装点（awaitCard
+    // 前）；两处共用 BotAuth.interactiveMcpRefusal 同一判定。
+    nebflow.core.plugin.BotAuth.interactiveMcpRefusal(ctx.sessionLayer, serverId, toolName) match
+      case Some(refusal) => IO.pure(Left(ToolError(refusal)))
+      case None =>
+        val now = System.currentTimeMillis()
+        val requestId = s"mcpc-${card.cardId}-${UUID.randomUUID().toString.take(8)}"
+        val sessionId = ctx.sessionId.getOrElse("default")
+        val rootSessionId = ctx.rootSessionId.getOrElse(sessionId)
+        val expiresAtMs = now + card.timeoutSec * 1000L
+        val rec = McpCardRecord(
+          requestId = requestId,
+          sessionId = sessionId,
+          rootSessionId = rootSessionId,
+          serverId = serverId,
+          toolName = toolName,
+          originalArguments = originalArguments,
+          card = card,
+          status = "pending",
+          createdAtMs = now,
+          expiresAtMs = expiresAtMs
+        )
+        val effectiveStore = ctx.sessionStore.orElse(sessionStoreOpt)
+        for
+          deferred <- Deferred[IO, Either[ToolError, String]]
+          _ <- waitersRef.update(_ + (requestId -> deferred))
+          _ <- recordsRef.update(_ + (requestId -> rec))
+          _ <- persistRecord(rec)
+          _ <- effectiveStore.traverse_ { store =>
+            store.appendUiMessages(sessionId, List(toUiMessage(rec))) *> store.flushPendingUiWrites
+          }
+          liveFrame = buildCardFrame("mcpCard", rec)
+          _ <- ctx.wsSend match
+            case Some(send) => send(liveFrame).handleErrorWith(_ => IO.unit)
+            case None => eventSinkOpt.traverse_(_.broadcast(liveFrame).handleErrorWith(_ => IO.unit))
+          outcome <- deferred.get
+            .timeoutTo(card.timeoutSec.seconds, expireCard(requestId, Some(client), effectiveStore))
+            .onCancel(waitersRef.update(_ - requestId))
+          _ <- waitersRef.update(_ - requestId)
+        yield outcome
 
   private def expireCard(
     requestId: String,

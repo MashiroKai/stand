@@ -84,6 +84,15 @@ case class ToolContext(
   mailboxAddress: Option[String] = None,
   sharedResources: Option[AgentRuntimePort] = None,
   mcpCardCoordinator: Option[nebflow.core.mcp.McpCardCoordinator] = None,
+  /**
+   * 两层注入结构闸的会话层级（协议批 B1，#5320/#5767）：Some(layer) = 引擎侧判定
+   * 的会话层级（`BotAuth.layerOf`——0 级 Bot/temp 有聊天面；1 / 2 级执行侧无）。
+   * 消费单点 = 交互卡 MCP 调用闸（McpClient 包装点 awaitCard 前 + McpCardStore.
+   * awaitCard 记录/广播卡片帧前，共用 `BotAuth.interactiveMcpRefusal`）。
+   * None = 构造点未接线（REST 直调 / spec 夹具）——闸按 **fail-closed** 处理
+   * （判不出 = 无聊天面，交互卡一律拒；与 executionIdentity 的 None 纪律同款）。
+   */
+  sessionLayer: Option[nebflow.core.plugin.BotAuth.Layer] = None,
   actorSystem: Option[ActorSystem] = None,
   messages: List[Message] = Nil,
   toolCallId: String = "",
