@@ -307,7 +307,9 @@ final class LinkUnfurlServiceSpec extends munit.FunSuite:
       assertEquals(hits.get(), 3) // 1 for /html, 1 for /huge.png (Content-Length fast reject), 1 for /404.png
     }
 
-  test("LinkImgProxyService: explicit retry (bypassCache=true) re-fetches past the negative cache and re-caches the verdict"):
+  test(
+    "LinkImgProxyService: explicit retry (bypassCache=true) re-fetches past the negative cache and re-caches the verdict"
+  ):
     val hits = new AtomicInteger(0)
     withLocalServer { ex =>
       hits.incrementAndGet()

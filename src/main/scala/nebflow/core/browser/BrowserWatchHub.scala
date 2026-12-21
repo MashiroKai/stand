@@ -48,8 +48,10 @@ private[nebflow] final class BrowserWatchHub:
     private var seq = 0
     private var takeoverSubs = 0
 
-    /** 新订户入册（调用方持 hub 锁）。泵已失败时新订户立即继承失败标记。
-     *  `takeover` = 该订户是接管腿（凑齐采样档换判据，见 [[renegotiateTakeover]]）。 */
+    /**
+     * 新订户入册（调用方持 hub 锁）。泵已失败时新订户立即继承失败标记。
+     *  `takeover` = 该订户是接管腿（凑齐采样档换判据，见 [[renegotiateTakeover]]）。
+     */
     def attach(takeover: Boolean): Sub = synchronized {
       val sub = new Sub(nextId(), this, takeover)
       subs += (sub.id -> sub)
@@ -124,8 +126,10 @@ private[nebflow] final class BrowserWatchHub:
         val snapshot = synchronized(subs.values.toList)
         snapshot.foreach(_.markFailed())
 
-  /** 订户句柄：围观连接与接管连接各持一个；也即 `TakeoverSettler.Active._3`。
-   *  `takeover` = 接管腿订户（泵采样档随其进出换档，见 `Pump.renegotiateTakeover`）。 */
+  /**
+   * 订户句柄：围观连接与接管连接各持一个；也即 `TakeoverSettler.Active._3`。
+   *  `takeover` = 接管腿订户（泵采样档随其进出换档，见 `Pump.renegotiateTakeover`）。
+   */
   final class Sub private[BrowserWatchHub] (
     val id: Int,
     private[BrowserWatchHub] val pump: Pump,
@@ -170,8 +174,10 @@ private[nebflow] final class BrowserWatchHub:
   def subscribe(session: String, tabId: Option[String], wire: PumpWire): Sub =
     subscribe(session, tabId, wire, takeover = false)
 
-  /** `takeover = true`：接管腿订户——泵采样档换 everyNth=1（低延迟优先）。
-   *  首订即接管时泵直接以 1 建（无二次 startScreencast）；纯围观泵仍以 2 建。 */
+  /**
+   * `takeover = true`：接管腿订户——泵采样档换 everyNth=1（低延迟优先）。
+   *  首订即接管时泵直接以 1 建（无二次 startScreencast）；纯围观泵仍以 2 建。
+   */
   def subscribe(session: String, tabId: Option[String], wire: PumpWire, takeover: Boolean): Sub = synchronized {
     val tid = tabId.map(_.trim).filter(_.nonEmpty).getOrElse("")
     val key = (session, tid)

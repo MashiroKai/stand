@@ -140,7 +140,7 @@ object BrowserSessions:
       Try(Files.readString(f, Utf8)).toOption
         .flatMap(parser.parse(_).toOption)
         .map(_.hcursor)
-          .flatMap { h =>
+        .flatMap { h =>
           h.get[Int]("port").toOption.map { port =>
             BrowserRecord(
               name = name,

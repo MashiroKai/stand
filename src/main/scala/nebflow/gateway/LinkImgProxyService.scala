@@ -82,10 +82,10 @@ object LinkImgProxyService:
         else
           Option(cache.get(normalized)) match
             case Some(entry) if entry.expiresAt > ts => Some(entry.result)
-            case _                                   => None
+            case _ => None
       cached match
         case Some(res) => IO.pure(res)
-        case None      =>
+        case None =>
           cache.remove(normalized)
           Deferred[IO, ImageResult].flatMap { fresh =>
             val existing = inFlight.putIfAbsent(normalized, fresh)
