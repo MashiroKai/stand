@@ -6891,6 +6891,104 @@ html.nf-hide-chat-search [data-chrome="search"] {
   min-height: 36px;
 }
 
+/* PPT 保真腿（office-viewer-fidelity 批 2026-12-21）：PDF 按页 canvas / staging 产物帧 */
+.ppt-mode-banner {
+  width: 100%;
+  max-width: 780px;
+  border: 1px solid rgba(180, 130, 30, 0.35);
+  background: rgba(200, 150, 40, 0.12);
+  color: var(--color-text);
+  border-radius: var(--ds-radius-input);
+  padding: 7px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.ppt-slide-frame.is-fidelity {
+  aspect-ratio: auto;
+  /* 保真腿占满 stage-col 高度：is-fidelity 砍掉 16/9 aspect-ratio 后，frame-stage 的
+     flex:1 在内容驱动高度里解析为 0（2026-12-21 出证：主舞台塌缩成白块）——高度必须
+     由 flex 链给足，contain 盒才有可测的 clientWidth/Height。 */
+  flex: 1;
+  min-height: 0;
+  padding: 10px;
+  gap: 10px;
+}
+.ppt-frame-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  /* 默认关（大纲腿）：作者 display:flex 会压过 UA 的 [hidden]{display:none}，模板
+     hidden 撑不住——空舞台在大纲 16:9 卡里吃空间、把页脚挤出 overflow:hidden
+     （2026-12-21 出证：大纲卡页脚被裁）。显隐完全走 is-fidelity 类驱动。 */
+  display: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.ppt-slide-frame.is-fidelity .ppt-frame-stage {
+  display: flex;
+}
+.ppt-slide-frame.is-fidelity .ppt-slide-body {
+  /* 保真腿只留标题头 + 舞台：.ppt-slide-body 自带 display:flex，会压过 UA [hidden]
+     （同 frame-stage 陷阱）——大纲正文显隐必须走 is-fidelity 类驱动。 */
+  display: none;
+}
+.ppt-frame-box {
+  position: relative;
+  background: #ffffff;
+  border-radius: 2px;
+  overflow: hidden;
+  box-shadow: 0 1px 6px rgba(15, 23, 42, 0.12);
+  flex-shrink: 0;
+}
+.ppt-frame-box iframe,
+.ppt-frame-product {
+  border: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #ffffff;
+}
+.ppt-frame-pending {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  text-align: center;
+  padding: 0 24px;
+}
+.ppt-pdf-canvas {
+  display: block;
+  background: #ffffff;
+  border-radius: 2px;
+  box-shadow: 0 1px 6px rgba(15, 23, 42, 0.12);
+  flex-shrink: 0;
+}
+.ppt-thumb-shot {
+  width: 100%;
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--ds-radius-badge);
+  background: var(--color-bg);
+}
+.ppt-thumb-shot iframe {
+  border: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  background: #ffffff;
+}
+.ppt-thumb-shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 /* Excel (.xlsx) */
 .excel-workspace {
   position: relative;

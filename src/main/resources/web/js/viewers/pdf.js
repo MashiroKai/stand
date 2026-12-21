@@ -20,7 +20,7 @@ import { enableViewerZoom } from './zoom.js';
 /** @type {Promise<any>|null} */
 let _pdfjsReady = null;
 /** @returns {Promise<any>} window.pdfjsLib (UMD global injected by the vendored script) */
-function loadPdfJs() {
+export function loadPdfJs() {
   if (_pdfjsReady) return _pdfjsReady;
   _pdfjsReady = new Promise((resolve, reject) => {
     const w = /** @type {any} */ (window);
