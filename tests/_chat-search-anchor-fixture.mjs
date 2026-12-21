@@ -47,12 +47,19 @@ function matchByMid(dataset, wantMid, parseMid, midOfRow) {
 /** 旧 textPrefix 腿：先要求时间戳也相同，再放宽（与批0 夹具一致）。
  *  **取最后一条命中**——Scala `SessionStore.locateUiMessageIndex` 用的是 `lastIndexWhere`
  *  （`SessionStore.scala:3245-3253`），取首条会把命中带到更早的同文案行。
- *  `textMatcher` 可覆盖正文比对（批0 需要保留 `B0_BACKEND=prefix` 的「压平形态」对照腿）。 */
+ *  `textMatcher` 可覆盖正文比对（批0 需要保留 `B0_BACKEND=prefix` 的「压平形态」对照腿）。
+ *
+ *  历史消息检索图片修复批（2026-12-21）夹具保真修正：真后端 `locateUiMessageIndex`
+ *  的匹配谓词是 `roleOk && tsOk && textOk`，`textOk = normPrefix.forall(…) ⇒ **空前缀恒
+ *  真**——即「只带 ts+role、不带 textPrefix」的定位（媒体卡「查看消息」腿正是这个
+ *  形状）在真后端按 ts+role 落点。旧夹具 `if (!prefix) return -1` 比真后端更严，会把
+ *  这条腿错判成 not-found；改为与前缀为空、ts 在场时按 ts+role 匹配（空 textMatcher
+ *  默认 `includes('')` 恒真，与 Scala 同口径）。带前缀的既有用例不受影响。 */
 function matchByPrefix(dataset, msg, textMatcher) {
   const prefix = String(msg.textPrefix || '');
-  if (!prefix) return -1;
-  const sameText = textMatcher || ((m) => norm(m.text).includes(norm(prefix)));
   const ts = Number(msg.ts) || 0;
+  if (!prefix && ts <= 0) return -1;
+  const sameText = textMatcher || ((m) => norm(m.text).includes(norm(prefix)));
   // `lastIndexWhere` 语义：扫到底、留最后一条命中。
   const lastAt = (requireTs) => dataset.reduce((acc, m, i) => {
     if (!roleOk(m, msg.role)) return acc;

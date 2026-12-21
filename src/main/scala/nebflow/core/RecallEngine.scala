@@ -464,9 +464,17 @@ object RecallEngine:
                 atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
               )
             else
-              atts ++= attachmentsOfText(t, ts, "user")
+              val realAtts = attachmentsOfText(t, ts, "user")
+              atts ++= realAtts
               atts ++= linksOfText(t, ts, "user")
-              imageBlocks(content).foreach(mt =>
+              // 历史消息检索图片修复批（2026-12-21 作者报障「图片都是碎片」）：
+              // 同一条消息里 `[用户附加图片: <路径>]` 文本已被 attachmentsOfText
+              // 登记为**带真实字节路径**的 image 行；图片块再写一份 `<inline …>`
+              // 占位行 = 同一张图双登记（网格里真图卡 + 无字节黑占位卡并存，即
+              // 「碎片」）。占位行只为**没有**真实路径登记的图片块兜底（转录里
+              // 独存的图，如无附件落盘的渠道入站图），有真实登记的按数量对销。
+              val realImages = realAtts.count(_.kind == "image")
+              imageBlocks(content).drop(realImages).foreach(mt =>
                 atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
               )
               rows += MessageRow("user", ts, t)
@@ -2066,6 +2074,19 @@ object RecallEngine:
       val where = new StringBuilder(s"s.kind IN $ChatSearchKindsSql AND a.kind IN ($kindPlaceholders)")
       val params = List.newBuilder[Any]
       dbKinds.foreach(params += _)
+      // 历史消息检索图片修复批（2026-12-21 作者报障「图片都是碎片」）：存量库里
+      // `image-inline` 占位行与真实字节行（同会话、同消息时间戳 ±2s 的 image/video
+      // 行）并存 = 同一张图的**重复登记**（写侧历史双记；写侧已停增量，存量行随
+      // 各会话下次重建收敛）。查询侧对掉占位行 ⇒ 真图卡（uploads 路径缩略链）独自
+      // 上屏、黑占位碎片消失。只动查询谓词，不改写任何索引数据；COUNT 与取数共用
+      // 同一 where，total 口径一致。
+      if dbKinds.contains("image-inline") then
+        where.append(
+          " AND (a.kind <> 'image-inline' OR NOT EXISTS (" +
+            "SELECT 1 FROM attachments b WHERE b.session_id = a.session_id" +
+            " AND b.kind IN ('image','video')" +
+            " AND b.ts BETWEEN a.ts - 2000 AND a.ts + 2000))"
+        )
       sid.filter(_.nonEmpty).foreach { s =>
         where.append(" AND a.session_id=?"); params += s
       }

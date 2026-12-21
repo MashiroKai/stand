@@ -6935,6 +6935,22 @@ object.search-media-thumb { object-fit: initial; }
   background: rgba(0, 0, 0, 0.55); color: rgba(255, 255, 255, 0.92);
   pointer-events: none;
 }
+/* 「查看消息」定位 chip（历史消息检索图片修复批 2026-12-21，作者报障「没有完整
+   的能够查看全部的消息」）：用户来源媒体卡常驻入口，跳进源会话并定位该条消息。
+   左下角浮层与 .search-media-dur（右下角）对位；**可点**——显式开启 pointer
+   events（source/time 角标是 none），触屏可命中（min-height 28px）。 */
+.search-media-locate {
+  position: absolute; left: 6px; bottom: 30px;
+  display: inline-flex; align-items: center;
+  min-height: 28px;
+  padding: var(--ds-space-half) var(--ds-space-2); border-radius: var(--ds-radius-chip);
+  border: 1px solid rgba(127, 176, 245, 0.45);
+  background: rgba(9, 105, 218, 0.78); color: #fff;
+  font-size: var(--ds-fs-meta); line-height: 16px;
+  cursor: pointer;
+}
+.search-media-locate:hover { background: rgba(9, 105, 218, 0.95); }
+.search-media-locate:focus-visible { outline: 2px solid rgba(127, 176, 245, 0.8); outline-offset: 1px; }
 
 /* ── 消息右键引用（微信式）一期（quote-message 批 2026-10-09，spec §5/§7.6）────
    零新色值对照（逐值来源）：
