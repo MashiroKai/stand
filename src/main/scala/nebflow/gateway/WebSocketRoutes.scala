@@ -1424,13 +1424,15 @@ class WebSocketRoutes(
               !BrowserTakeoverAuth.validRequestOrigin(req)
             then Forbidden("接管未授权")
             else
-              // bu-canvas-only-smooth 批（2026-12-21 作者令）：隧道腿 = 远端 NebLink 连接
-              // ——帧泵降档（200ms 轮询 + 逐帧降采样 720/q45，[[nebflow.core.browser.BrowserStreamTier]]）；
-              // 本机/LAN 直连全量（50ms 轮询 + 原帧直发，≤20fps，静态页 CDP 无新帧即零发送）。
+              // bu-canvas-only-smooth 批（2026-12-21 作者令）+ bu-local-native-fidelity
+              // （同日作者令）：远端 NebLink 隧道腿 = 200ms 轮询 + 逐帧降采样 720/q45
+              // （[[nebflow.core.browser.BrowserStreamTier]]）保流量；本机/LAN 直连 =
+              // 原生分辨率 + 原生帧率（16ms 轮询 ≈ 帧到即发，不设 fps 上限；静态页
+              // CDP 无新帧即零发送；捕获预算原生档见 BrowserScreencast.screencastParams）。
               // 判据 = TunnelOriginMark（PortalTunnelBridge 注入的进程自签 mark，不可伪造；
               // 本机直连不带 mark）——与 BrowserTakeoverAuth.validRequestOrigin 同一读数。
               val remoteLeg = nebflow.shared.TunnelOriginMark.isMarked(req)
-              val frameInterval = if remoteLeg then 200.millis else 50.millis
+              val frameInterval = if remoteLeg then 200.millis else 16.millis
               for
                 outbound <- Queue.bounded[IO, WebSocketFrame](16)
                 started <- Ref.of[IO, Boolean](false)
@@ -1569,7 +1571,10 @@ class WebSocketRoutes(
                                               ),
                                               // bu-canvas-only-smooth（2026-12-21）：接管腿订户——
                                               // 泵采样档换 everyNth=1（低延迟优先）。
-                                              takeover = true
+                                              // bu-local-native-fidelity（同日作者令）：本机腿
+                                              // 订户同样锁 everyNth=1（原生帧率）。
+                                              takeover = true,
+                                              local = !remoteLeg
                                             )
                                             sub.setFailHandler(() => settler.markFailed(sub))
                                             val stream: nebflow.core.browser.BrowserFrameSource = sub
@@ -1826,10 +1831,13 @@ class WebSocketRoutes(
               !BrowserTakeoverAuth.validRequestOrigin(req)
             then Forbidden("围观未授权")
             else
-              // bu-canvas-only-smooth 批（2026-12-21 作者令）：隧道腿（远端 NebLink）逐帧
-              // 降档 720/q45（[[nebflow.core.browser.BrowserStreamTier]]）；轮询维持 200ms
-              // （围观既有降流量口径不动）。本机直连原帧直发。判据同接管路由。
+              // bu-canvas-only-smooth 批（2026-12-21 作者令）+ bu-local-native-fidelity
+              // （同日作者令）：隧道腿（远端 NebLink）逐帧降档 720/q45
+              // （[[nebflow.core.browser.BrowserStreamTier]]）+ 轮询 200ms（围观既有降
+              // 流量口径只在远端保留）。本机直连 = 原生分辨率 + 原生帧率（16ms 轮询 +
+              // 原帧直发 + 泵 everyNth=1）。判据同接管路由（TunnelOriginMark）。
               val remoteLeg = nebflow.shared.TunnelOriginMark.isMarked(req)
+              val frameInterval = if remoteLeg then 200.millis else 16.millis
               for
                 outbound <- Queue.bounded[IO, WebSocketFrame](16)
                 started <- Ref.of[IO, Boolean](false)
@@ -1868,7 +1876,10 @@ class WebSocketRoutes(
                                               ()
                                             ,
                                             callback => page.subscribe("Page.screencastFrame")(callback)
-                                          )
+                                          ),
+                                          // bu-local-native-fidelity（2026-12-21 作者令）：本机
+                                          // 腿订户锁 everyNth=1（原生帧率）；纯远端围观泵仍 2。
+                                          local = !remoteLeg
                                         )
                                       }.attempt
                                         .flatMap {
@@ -1896,11 +1907,11 @@ class WebSocketRoutes(
                       case Some(sub) => IO(sub.close()).attempt.void
                       case None => IO.unit
                     })
-                // 帧泵：200ms 取走本订户最新帧（订户间互不消费）。失败信令走订户
-                // `isFailed` 读数（泵失败是终态）——终态帧由本 fiber 发送，CDP 线程
-                // 零 IO（与接管 settler 的 tick 结算同款线程纪律）。
+                // 帧泵：腿感知轮询取走本订户最新帧（远端 200ms；本机 16ms ≈ 帧到即发）。
+                // 失败信令走订户 `isFailed` 读数（泵失败是终态）——终态帧由本 fiber 发送，
+                // CDP 线程零 IO（与接管 settler 的 tick 结算同款线程纪律）。
                 frames = fs2.Stream
-                  .awakeEvery[IO](200.millis)
+                  .awakeEvery[IO](frameInterval)
                   .evalMap { _ =>
                     subRef.get.flatMap {
                       case Some(sub) =>
