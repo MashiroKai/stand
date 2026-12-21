@@ -211,25 +211,61 @@ class PluginMcpManager private (
                 List((sid, entry, why))
           }
           stale.traverse { case (sid, entry, why) =>
-            for
-              _ <- mcp
-                .stopServer(sid)
-                .handleError(e => logger.warn(s"trust revalidation stopServer '$sid' failed: ${e.getMessage}"))
-              _ <- serverRefs.update(m => m - sid)
-              holders <- sessionRefs.get.map(_.filter { case (_, set) => set(sid) }.keySet)
-              _ <- holders.toList.traverse_ { s =>
-                notify(
-                  s,
-                  s"[plugin-block] Plugin '${entry.pluginName}' $why — " +
-                    "its MCP server has been stopped. " +
-                    s"Unblock it if intended (Plugin panel, REST POST /api/plugins/${entry.pluginName}/unblock, " +
-                    s"or CLI 'stand plugin unblock ${entry.pluginName}'); this session's tool calls to it will now fail."
-                )
-              }
-              _ <- logger.warn(s"Plugin '${entry.pluginName}' MCP '$sid' stopped by content-face revalidation: $why")
-            yield entry.pluginName
+            stopServerFor(sid, entry, why, source = "content-face revalidation", notify)
           }
         }
+    }
+
+  /**
+   * 单 server 停机腿（revalidate 与封禁立即停共用的**同一条停机路径**）：stopServer
+   * （子进程 kill ＋ 工具注销）→ serverRefs 摘除 → 持有会话系统提醒 → WARN 落日志。
+   * 返回受影响 plugin 名。
+   */
+  private def stopServerFor(
+    sid: String,
+    entry: PluginMcpManager.ServerEntry,
+    why: String,
+    source: String,
+    notify: (String, String) => IO[Unit]
+  ): IO[String] =
+    for
+      _ <- mcp
+        .stopServer(sid)
+        .handleError(e => logger.warn(s"trust stopServer '$sid' failed: ${e.getMessage}"))
+      _ <- serverRefs.update(m => m - sid)
+      holders <- sessionRefs.get.map(_.filter { case (_, set) => set(sid) }.keySet)
+      _ <- holders.toList.traverse_ { s =>
+        notify(
+          s,
+          s"[plugin-block] Plugin '${entry.pluginName}' $why — " +
+            "its MCP server has been stopped. " +
+            s"Unblock it if intended (Plugin panel, REST POST /api/plugins/${entry.pluginName}/unblock, " +
+            s"or CLI 'stand plugin unblock ${entry.pluginName}'); this session's tool calls to it will now fail."
+        )
+      }
+      _ <- logger.warn(s"Plugin '${entry.pluginName}' MCP '$sid' stopped ($source): $why")
+    yield entry.pluginName
+
+  /**
+   * 封禁**立即停**腿（三修批③ 2026-12-21，canary 观察③）：点名插件 → 立即停掉其
+   * 名下全部在飞 MCP server（与 [[revalidate]] 同一条停机路径），由封禁写面调用方
+   * （revoke 路由）在封禁落盘后**直接调用**——不再等下一个信任重验 tick（该 tick 已
+   * 随 #5195 节点引擎退役删除，原「≤30s 重验停」承诺实际永不触发）。幂等：无运行中
+   * server ⇒ Nil。返回停掉的 **serverId** 列表（与 revalidate 的「受影响插件名」
+   * 返回约定相区分——回执要能点名到具体 server）。
+   */
+  def stopForPlugin(pluginName: String, notify: (String, String) => IO[Unit]): IO[List[String]] =
+    serverRefs.get.flatMap { running =>
+      val mine = running.toList.collect { case (sid, entry) if entry.pluginName == pluginName => (sid, entry) }
+      mine.traverse { case (sid, entry) =>
+        stopServerFor(
+          sid,
+          entry,
+          why = "plugin is blocked (deny-list)",
+          source = "blocked-plugin immediate stop",
+          notify
+        ).as(sid)
+      }
     }
 
   /** 运行中 server 快照（spec 断言用）：serverId → 持有会话数。 */

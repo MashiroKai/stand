@@ -638,7 +638,7 @@ object PluginCommand extends CliCommand:
     def name = "revoke"
 
     def description =
-      "Block a plugin (deny-list): leaves the catalog, refused at dispatch/load, in-flight MCP stopped within 30s"
+      "Block a plugin (deny-list): leaves the catalog, refused at dispatch/load, in-flight MCP stopped immediately on block"
     def params = List(CliParam("name", None, "Plugin name", required = true))
 
     def run(ctx: CliContext): IO[CliResult] =

@@ -117,22 +117,25 @@ class SessionPluginMountsSpec extends FunSuite:
 
   test("guard: 开关关 ⇒ 拒（全关=逐字节回现行）"):
     val p = pdef("alpha")
-    SessionPluginMounts.guard(Right(p), agentLoadOn = false) match
+    SessionPluginMounts.guard(Right(p), agentLoadOn = false, sessionIsBot = false) match
       case Left(err) => assert(err.contains("disabled"), s"拒绝原因应点名开关：$err")
       case Right(_) => fail("开关关必须拒绝")
 
   test("guard: 未安装（resolve Left）⇒ 拒；未受信 ⇒ 拒（在位即信任的反面=封禁面）"):
     withTempDataRoot {
       val p = pdef("alpha")
-      SessionPluginMounts.guard(Left("not installed"), agentLoadOn = true) match
+      SessionPluginMounts.guard(Left("not installed"), agentLoadOn = true, sessionIsBot = false) match
         case Left(_) => () // 原样透传（消息来自 resolve 面）
         case Right(_) => fail("未安装必须拒绝")
       val blockedP = pdef("alpha", trust = blocked)
-      SessionPluginMounts.guard(Right(blockedP), agentLoadOn = true) match
+      SessionPluginMounts.guard(Right(blockedP), agentLoadOn = true, sessionIsBot = false) match
         case Left(err) => assert(err.contains("not trusted"), s"拒绝原因应点名信任面：$err")
         case Right(_) => fail("未受信必须拒绝")
       // 对照：受信 + 无 dispatch 表（默认许可）⇒ 放行
-      assert(SessionPluginMounts.guard(Right(p), agentLoadOn = true).isRight, "受信且派发许可内 ⇒ 放行")
+      assert(
+        SessionPluginMounts.guard(Right(p), agentLoadOn = true, sessionIsBot = false).isRight,
+        "受信且派发许可内 ⇒ 放行"
+      )
     }
 
   test("guard: 派发许可外（plugins.dispatch authorEnabled=false）⇒ 拒——agent 挂载不放宽项目侧许可"):
@@ -143,13 +146,51 @@ class SessionPluginMountsSpec extends FunSuite:
         """{"plugins":{"dispatch":{"spec-nodispatch":{"authorEnabled":false}}}}"""
       )
       val p = pdef("spec-nodispatch")
-      SessionPluginMounts.guard(Right(p), agentLoadOn = true) match
+      SessionPluginMounts.guard(Right(p), agentLoadOn = true, sessionIsBot = false) match
         case Left(err) =>
           assert(err.contains("dispatchable"), s"拒绝原因应点名派发许可面：$err")
         case Right(_) => fail("派发许可外的插件必须拒绝挂载（不自行放宽）")
       // 同一根下：恢复许可（删键即缺省 true）⇒ 放行——判据只吃既有口径
       os.write.over(cfgPath, """{"plugins":{"dispatch":{}}}""")
-      assert(SessionPluginMounts.guard(Right(p), agentLoadOn = true).isRight, "许可恢复 ⇒ 放行")
+      assert(
+        SessionPluginMounts.guard(Right(p), agentLoadOn = true, sessionIsBot = false).isRight,
+        "许可恢复 ⇒ 放行"
+      )
+    }
+
+  // ── B1 两层注入结构闸（三修批② 2026-12-21：插件类型 × 会话层级，显式拒绝）──
+
+  test("guard: bot 型插件 ⇒ 恒拒（delegate/执行器面不注入 bot 型交互插件；挂载腿=Bot 配置专属）"):
+    withTempDataRoot {
+      val botP = pdef("spec-bot-pack", pluginType = PluginRegistry.PluginType.Bot)
+      // 非 bot 会话（standard/temp/delegate 层）
+      SessionPluginMounts.guard(Right(botP), agentLoadOn = true, sessionIsBot = false) match
+        case Left(err) =>
+          assert(err.contains("bot-type plugin"), s"拒绝原因应点名 bot 型：$err")
+          assert(err.contains("configuration"), s"拒绝原因应指向 Bot 配置腿：$err")
+        case Right(_) => fail("bot 型插件不得经 agent 自选挂载注入（斜杠过滤只是前端面，直连 API 由本闸拦）")
+      // Bot 会话上的 layer2 挂载同样拒——bot 型插件的挂载腿是 Bot 配置（botSessionLoad），
+      // 走到 guard 即说明配置腿没接住（legacy 兜底），结构闸兜底拒绝
+      SessionPluginMounts.guard(Right(botP), agentLoadOn = true, sessionIsBot = true) match
+        case Left(err) => assert(err.contains("bot-type plugin"), s"Bot 会话的 layer2 挂载同样拒：$err")
+        case Right(_) => fail("Bot 会话上的 layer2 挂载也不注入 bot 型插件")
+    }
+
+  test("guard: 非 bot 型插件 × Bot 会话 ⇒ 拒（Bot 会话只经配置腿携带 bot 型插件；正向对照保持既有语义）"):
+    withTempDataRoot {
+      val p = pdef("spec-plain-pack")
+      SessionPluginMounts.guard(Right(p), agentLoadOn = true, sessionIsBot = true) match
+        case Left(err) =>
+          assert(
+            err.contains("non-bot plugins cannot be mounted on a Bot session"),
+            s"拒绝原因应点名 Bot 会话：$err"
+          )
+        case Right(_) => fail("非 bot 型插件不得挂 Bot 会话")
+      // 正向对照：同一插件 × 非 bot 会话 ⇒ 放行（既有语义不变）
+      assert(
+        SessionPluginMounts.guard(Right(p), agentLoadOn = true, sessionIsBot = false).isRight,
+        "非 bot 型 × 非 bot 会话 ⇒ 放行（既有语义保持）"
+      )
     }
 
   // ── 覆盖判据与查询面（改令第 1 条：查询命令列「已安装+项目允许+未挂载」）──

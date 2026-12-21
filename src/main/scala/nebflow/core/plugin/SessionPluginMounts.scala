@@ -119,15 +119,26 @@ object SessionPluginMounts:
    *   2. 插件已安装（resolve Right）且内容面受信（trust.trusted——在位即信任 ∧
    *      未封禁）；
    *   3. 派发许可内（`PluginDispatchPolicy.effective`——既有项目侧口径，**不放宽**）；
-   *   4. 未挂载（幂等命中在调用点判——本函数只守「能不能」，重复挂载由 [[record]]
+   *   4. **B1 两层注入结构闸（三修批② 2026-12-21）——「插件类型 × 会话层级」判据**：
+   *      本守门只服务第二层（agent 自选挂载 = delegate/执行器面），因此
+   *      - **bot 型插件恒拒**：bot 型交互插件只能经 Bot 配置腿挂到 Bot 自己的会话
+   *        （PUT /api/bots/:id 的 plugins、bot 会话上的 `/` 加载——`botSessionLoad`），
+   *        delegate/执行器面**永不注入**（斜杠候选过滤只是前端面，直连 API 不受它拦）；
+   *      - **非 bot 型插件 × Bot 会话拒**：Bot 会话只经配置腿携带 bot 型插件
+   *        （保持既有语义——`validateBotPlugins` / `botSessionLoad` 同文）。
+   *      违反一律返回明确错误（不静默丢弃）。
+   *   5. 未挂载（幂等命中在调用点判——本函数只守「能不能」，重复挂载由 [[record]]
    *      幂等吸收）。
    *
    * @param resolved  resolve 结果（Left = 未安装/拒载原因）
    * @param agentLoadOn 第二层开关读数
+   * @param sessionIsBot 目标会话是 Bot 会话（meta `sessionKind=bot`——调用方从
+   *   会话元数据现读；查不到元数据按非 bot 处理）
    */
   def guard(
     resolved: Either[String, PluginRegistry.PluginDef],
-    agentLoadOn: Boolean
+    agentLoadOn: Boolean,
+    sessionIsBot: Boolean
   ): Either[String, PluginRegistry.PluginDef] =
     if !agentLoadOn then
       Left(
@@ -140,6 +151,17 @@ object SessionPluginMounts:
           Left(
             s"plugin '${p.name}' is not dispatchable in this instance (plugins.dispatch disabled) — " +
               "an agent-initiated mount cannot widen the project-side grant"
+          )
+        else if p.pluginType == PluginRegistry.PluginType.Bot then
+          Left(
+            s"plugin '${p.name}' is a bot-type plugin — bot plugins attach only to their Bot's own session via the " +
+              "Bot plugin configuration (PUT /api/bots/:id, or '/' load on the bot session); agent-initiated session " +
+              "mounts (delegate/executor layer) never inject bot-type interactive plugins"
+          )
+        else if sessionIsBot then
+          Left(
+            s"plugin '${p.name}' has type '${p.pluginType.wireName}' — non-bot plugins cannot be mounted on a Bot " +
+              "session (Bot sessions carry bot-type plugins through their configuration only)"
           )
         else Right(p)
       }
