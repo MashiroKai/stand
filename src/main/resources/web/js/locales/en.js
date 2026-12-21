@@ -810,6 +810,10 @@ export default {
   'input.queueAttachLost': 'Attachment file was lost (not saved before the page refreshed) — auto-send stopped. Recall it, re-add the file, then send',
   'input.queueAttachLostShort': 'Attachment lost · cannot auto-send',
   'input.pasteTooLarge': 'Pasted content too large (>300KB) - inserted as plain text instead',
+  // copied-image-message batch (2026-12-21): copied conversation image recovery
+  // hints (success banner / failure toast — images are never dropped silently).
+  'input.pasteImagesAttached': 'Extracted {n} image(s) from the clipboard',
+  'input.pasteImagesFailed': '{n} clipboard image(s) could not be extracted and were skipped — right-click the image, "Copy image", then paste again',
   'input.removeQueued': 'Remove',
   // fwdguard-impl (2026-09-17): gate hint for an empty-text + ref-only (forwarded)
   // frame — the gateway drops that shape silently (4055), so the composer blocks

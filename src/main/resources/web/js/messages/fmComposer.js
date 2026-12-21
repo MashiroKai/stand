@@ -44,6 +44,9 @@ import { getMicOrb } from '../micOrb.js';
 // 换行（textarea），本文件只留 `onSend` 接线；autosize 同走 `growComposerInput`。
 import { bindComposerKeys, growComposerInput, setComposerText, composerPlaceholder } from '../input/composer.js';
 import { bindComposerPaste } from '../input/pasteDrop.js';
+// copied-image-message 批（2026-12-21）：复制会话带图消息 → 剪贴板无 Files 项的
+// 图片恢复腿（与主会话同一实现，见 input/clipboardImages.js）。
+import { attachClipboardImageSources } from '../input/clipboardImages.js';
 import { isImeComposing } from '../imeGuard.js';
 // 预发送附件条（社交同标准批 2026-11-30）：chip 面与主会话附件条**同一组件**
 // （js/chat/attachmentFace.js 单源 `.att-thumb`/`.att-file`/`.att-remove`）。
@@ -449,6 +452,17 @@ export function buildFmComposer(opts) {
     stopPropagation: true,
     isEnabled: () => !input.disabled,
     onFiles: (files) => opts.onFiles(files),
+    // copied-image-message 批：复制带图会话消息 → 无 Files 项的恢复腿；
+    // 逐件走宿主 opts.onFiles（= queueFmFiles 单点，闸位照旧），失败可见 toast。
+    onImageSources: (e, sources, pastedText) => {
+      void attachClipboardImageSources({
+        sources,
+        text: pastedText,
+        input,
+        onFiles: (file) => opts.onFiles([file]),
+        onError: (msg) => window.__showToast?.(msg, 'error'),
+      });
+    },
   });
 
   // 关窗收敛：光球面注销（渲染器 pause、contextlost 监听解绑）+ 附件队列字节回收

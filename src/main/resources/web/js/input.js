@@ -43,6 +43,9 @@ import {
 // and rebuilds the attachments when the history keys recall an entry.
 import { recordSentInput, entryHasAttachments, restoreEntryAttachments } from './input/historyStore.js';
 import { bindComposerPaste, pasteLandingElement, isAskUserAnswerPaste } from './input/pasteDrop.js';
+// copied-image-message 批（2026-12-21）：复制会话带图消息 → 剪贴板无 Files 项的
+// 图片恢复腿（取字节 + 票据自愈 + 入附件管线，失败可见不静默）。
+import { attachClipboardImageSources } from './input/clipboardImages.js';
 // device-provenance 批（2026-10-23 作者令）：来源设备声明随用户消息帧上行
 // （`device` 键；网关对照 NebLink 花名册出已登记/未登记标记，只进模型面）。
 import { deviceStamp } from './deviceIdentity.js';
@@ -1908,6 +1911,27 @@ export function initInput(view) {
     onFiles: (files) => {
       setActiveView(view);
       files.forEach(file => addFileAttachment(file));
+    },
+    // copied-image-message 批（2026-12-21）：复制会话带图消息（Ctrl+C / 手机长按
+    // 复制）= 剪贴板 text/html + text/plain、无 Files 项 ⇒ 图片此前被静默丢弃。
+    // 这里恢复：拦下默认粘贴 → 逐张取字节入既有附件管线（带票过期走 reMint 自愈）
+    // → 正文照常插回输入框 → 成功横幅 / 失败 toast，绝不静默丢图。
+    onImageSources: (e, sources, pastedText) => {
+      setActiveView(view);
+      const target = {
+        attPreviewEl: view.dom.attPreview,
+        attachments: view.pendingAttachments,
+        sessionId: view.sessionId,
+      };
+      void attachClipboardImageSources({
+        sources,
+        text: pastedText,
+        input,
+        target,
+        onFiles: (file) => addFileAttachment(file, null, target),
+        onNotice: showAttachmentBanner,
+        onError: (msg) => showAttError(msg, target),
+      });
     },
     onTextPaste: (e, pastedText) => {
       setActiveView(view);
