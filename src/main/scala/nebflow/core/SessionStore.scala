@@ -4897,6 +4897,109 @@ class SessionStore(
     val lostBefore = if lostUnknown then None else Some(math.max(0L, ctx.manifest.lostCount).toInt)
     SessionStore.HistoryMeta(total, archived, lostBefore, lostUnknown, ctx.manifest.windowBaseOrdinal, degraded)
 
+  /**
+   * 一行 UI 消息是否有可见渲染载体（恢复会话空历史批 2026-12-21）：system 帧的
+   * 渲染面在「compaction 生命周期 → zero-trace 批（2026-10-28）」后对
+   * compacting/compacted/compactFailed 一律 null（数据留账、界面零渲染），通用
+   * 通告行也只是灰字通知 —— 不能当「历史读得到」的证据。其余帧（user/ai/
+   * tool/agent/ask 族、askPermission、mcpCard）都有可见载体。
+   */
+  private def isRenderableUi(m: UiMessage): Boolean = m match
+    case _: UiMessage.System => false
+    case u: UiMessage.User => u.text.trim.nonEmpty || u.attachments.nonEmpty
+    case a: UiMessage.Ai => a.text.trim.nonEmpty || a.thinking.exists(_.trim.nonEmpty)
+    case _ => true
+
+  /**
+   * 整史（归档段 ∪ 活动窗）是否零渲染帧。只在分页窗已经零渲染帧时才被调用
+   * （[[getHistoryPageWithMeta]]），健康会话从不进入此路径。
+   */
+  private def fullHistoryStarving(sessionId: String, ctx: HistoryReadContext): IO[Boolean] =
+    for
+      archived <- archiveRead(sessionId, ctx.manifest, 0, ctx.manifest.archivedCount)
+      window <- windowSlice(ctx.access, 0, ctx.access.len)
+    yield !(archived ++ window).exists(isRenderableUi)
+
+  /**
+   * 主转录 → 回放行（恢复会话空历史批 2026-12-21）。与 external 腿的转换
+   * （[[loadHistoryMessagesInternal]]）同形，另有两处增补：
+   *   - `<system-reminder>` 注入块剥除（[[SystemReminderBlock]]，lastTranscriptPreview
+   *     同口径）——转录是 LLM 侧真源，用户气泡里不该出现时钟/通道注入行；
+   *   - 空文本行丢弃——tool_use/tool_result 段不成 Text 块 ⇒ textContent 为空 ⇒
+   *     跳过（工具卡不从转录重建，回放面呈现对话正文）。
+   * 上限 takeRight([[SessionStore.MaxStoredUiMessages]])——与回放档裁剪语义一致。
+   */
+  private def transcriptRenderRows(msgs: List[Message]): List[UiMessage] =
+    msgs
+      .flatMap { message =>
+        message.role match
+          case MessageRole.User =>
+            val text = SystemReminderBlock.replaceAllIn(message.textContent, " ").trim
+            if text.nonEmpty then
+              Some(
+                UiMessage.User(
+                  text,
+                  injected = message.source.isDefined,
+                  timestamp = message.timestamp,
+                  source = message.source
+                )
+              )
+            else None
+          case MessageRole.Assistant =>
+            val text = SystemReminderBlock.replaceAllIn(message.textContent, " ").trim
+            if text.nonEmpty then Some(UiMessage.Ai(text, timestamp = message.timestamp))
+            else None
+          case MessageRole.System => None
+      }
+      .takeRight(SessionStore.MaxStoredUiMessages)
+
+  /**
+   * 回放面整史零渲染帧时，正文分页回落主转录（恢复会话空历史批 2026-12-21，
+   * 作者报障「这种恢复了的对话点进去还是看不到对话历史」）。
+   *
+   * 病灶链（本机 ba3dbc96 实测）：compaction 循环往 `<id>.ui.json` 刷了 1600 条
+   * 生命周期 system 行（恰好顶满 [[MaxStoredUiMessages]]）→
+   * trim-on-append 把真实 user/ai 行整批挤出回放面 → 换包恢复把这批 `.ui.json`
+   * 原样带回 → `getHistoryPageWithMeta` 只剩零渲染帧 → 前端 compaction 零渲染批
+   * 整页挂不出行 ⇒ 消息区空白。列表预览在 #5161 已有转录回落
+   * （[[lastTranscriptPreview]]），本腿补齐正文分页（WS historyPage + REST
+   * history 同源）的同一兜底。
+   *
+   * 转录也不可读（缺档/空/全 system）⇒ 原页照发（与改前逐字一致）。只读合成、
+   * 不写盘不回填 `.ui.json`——落盘重建留给作者裁定。
+   */
+  private def transcriptFallbackResult(
+    sessionId: String,
+    safeLimit: Int,
+    beforeIndex: Option[Int],
+    maxBytes: Option[Int],
+    base: SessionStore.HistoryPageResult
+  ): IO[SessionStore.HistoryPageResult] =
+    loadMessagesForSession(sessionId).map { msgs =>
+      val synthesized = transcriptRenderRows(msgs)
+      if synthesized.isEmpty then base
+      else
+        val total = synthesized.size
+        val (rawFrom, rawTo) = beforeIndex match
+          case None => (math.max(0, total - safeLimit), total)
+          case Some(before) =>
+            val clamped = math.max(0, math.min(before, total))
+            (math.max(0, clamped - safeLimit), clamped)
+        val (trimmed, _, finalOffset, finalHasMore) =
+          trimHistoryPageByBytes(synthesized.slice(rawFrom, rawTo), rawFrom, total, rawFrom > 0, maxBytes)
+        SessionStore.HistoryPageResult(
+          trimmed,
+          total,
+          finalOffset,
+          finalHasMore,
+          archivedCount = 0,
+          lostBefore = Some(0),
+          lostBeforeUnknown = false,
+          windowBaseOrdinal = 0,
+          archiveDegraded = false
+        )
+    }
+
   def getHistoryPageWithMeta(
     sessionId: String,
     limit: Int,
@@ -4948,17 +5051,29 @@ class SessionStore(
             combined = archivePart ++ windowPart
             (trimmed, _, finalOffset, finalHasMore) =
               trimHistoryPageByBytes(combined, rawFrom, total, rawHasMore, maxBytes)
-          yield SessionStore.HistoryPageResult(
-            trimmed,
-            total,
-            finalOffset,
-            finalHasMore,
-            archivedCount,
-            meta.lostBefore,
-            meta.lostBeforeUnknown,
-            meta.windowBaseOrdinal,
-            degraded
-          )).flatTap { r =>
+            base = SessionStore.HistoryPageResult(
+              trimmed,
+              total,
+              finalOffset,
+              finalHasMore,
+              archivedCount,
+              meta.lostBefore,
+              meta.lostBeforeUnknown,
+              meta.windowBaseOrdinal,
+              degraded
+            )
+            page <-
+              if combined.exists(isRenderableUi) then IO.pure(base)
+              else
+                // 分页窗零渲染帧 ≠ 整史病了（健康的压缩状态尾 + 有内容的归档段
+                // 都长这样）：整史（归档段 ∪ 活动窗）确认一次；任一段有渲染帧
+                // ⇒ 原页照发；整史零渲染帧 ⇒ 转录回落（转录也不可读时仍发原页，
+                // 行为与改前逐字一致）。
+                fullHistoryStarving(sessionId, ctx).flatMap {
+                  case true => transcriptFallbackResult(sessionId, safeLimit, beforeIndex, maxBytes, base)
+                  case false => IO.pure(base)
+                }
+          yield page).flatTap { r =>
             if beforeIndex.isEmpty && r.total > 0 then uiCacheState.update(_.ensureRevision(sessionId))
             else IO.unit
           }
