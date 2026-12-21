@@ -1757,6 +1757,27 @@ object PluginRegistry:
       if forBot.isEmpty && forDelegate.isEmpty && interactiveTools.isEmpty then None
       else Some(InjectionDecl(forBot = forBot, forDelegate = forDelegate, interactiveTools = interactiveTools))
 
+  // ── B6：绑定校验接新声明块（协议批 #5320/#5767）────────────────────────
+
+  /**
+   * Bot 绑定面声明校验（B6；验收 spec《绑定校验 spec：旧 / 新清单通过校验》）：
+   * 插件带 forBot 段 ⇒ 校验其 `tools` 白名单的工具名越界——引擎动词不属本包
+   * engineTools / builtin 不在本包 `org.nebflow/tools` 授予内 ⇒ 绑定错误（可读
+   * 原因）。与 B3 装载层告警同判据，但绑定是**配置动作**：显式拒（400），不是
+   * 装载告警。MCP 工具名握手后才可验 ⇒ 不校验；forDelegate 段工具越界校验按
+   * B1–B3 回报遗留项留 B5 渲染面。无声明（旧清单）⇒ Nil（通过）。
+   */
+  def forBotBindingErrors(p: PluginDef): List[String] =
+    p.injection.toList.flatMap(_.forBot.toList).flatMap { seg =>
+      seg.tools.collect {
+        case t if EngineToolWhitelist.contains(t) && !p.engineTools.contains(t) =>
+          s"forBot.tools names engine verb '$t' not declared by plugin '${p.name}' — out-of-scope (binding refused)"
+        case t if BuiltinToolWhitelist.contains(t) && !p.toolsExtension.contains(t) =>
+          s"forBot.tools names builtin tool '$t' not granted by plugin '${p.name}' (org.nebflow/tools) — " +
+            "out-of-scope (binding refused)"
+      }
+    }
+
   /** Parse `extensions["org.nebflow/bot"].events[]`; malformed entries are skipped with a warning (never reject load). */
   private def parseBotEvents(
     eventsCursor: io.circe.ACursor,
