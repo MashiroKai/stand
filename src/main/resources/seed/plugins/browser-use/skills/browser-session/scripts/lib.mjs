@@ -225,6 +225,10 @@ export async function launchSession(opts = {}) {
   fs.mkdirSync(profileDir, {recursive: true});
 
   const port = await freePort(opts.port || 9222);
+  // bu-canvas-only-smooth 批（2026-12-21 作者令）：本机会话缺省 `--headless=new`——BU 画面
+  // 只进 Canvas 画面流，桌面不再同步弹真实浏览器窗口；NEBFLOW_BROWSER_HEADED=1（或
+  // opts.headed）显式要回有头（人在环登录旧路径）。已在跑的会话不重启。
+  const headed = opts.headed === true || process.env.NEBFLOW_BROWSER_HEADED === '1';
   const args = [
     `--user-data-dir=${profileDir}`,
     `--remote-debugging-port=${port}`,
@@ -234,6 +238,7 @@ export async function launchSession(opts = {}) {
     '--disable-session-crashed-bubble',
     `--window-size=${opts.width || 1400},${opts.height || 900}`,
   ];
+  if (!headed) args.push('--headless=new');
   if (opts.url) args.push(opts.url);
 
   const child = spawn(chromePath, args, {detached: true, stdio: 'ignore'});
@@ -250,6 +255,7 @@ export async function launchSession(opts = {}) {
     chromePath,
     userDataDir: profileDir,
     startedAt: new Date().toISOString(),
+    headless: !headed,
   };
   saveSession(session);
   return {session, reused: false};
