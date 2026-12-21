@@ -312,7 +312,9 @@ class TempSessionPluginMountSpec extends CatsEffectSuite:
     assertEquals(denyStatus, Status.BadRequest)
     assertEquals(SessionPluginMounts.mounted(tempSid), Nil)
 
-  test("bot-type plugin can be mounted into temp session but org.nebflow/bot prompt is NOT injected (G2 boundary)"):
+  test(
+    "bot-type plugin mount on temp session is refused by the B1 layer-2 guard; bot prompt never reaches temp session (G2 boundary)"
+  ):
     val tempSid = createTempSession()
     val secretMarker = "BOT_PERSONA_SECRET_MARKER_DO_NOT_INJECT"
     writePlugin(
@@ -323,49 +325,29 @@ class TempSessionPluginMountSpec extends CatsEffectSuite:
       botExt = Some(Json.obj("prompt" -> secretMarker.asJson, "capabilities" -> List("triage").asJson))
     )
 
-    val (mountStatus, mountBody) = withHub(Some(tempSid)) { (hub, _) =>
+    // B1 两层注入结构闸（#5725 三修批②）：bot 型插件在 layer2（agent 自选挂载面）
+    // 恒拒——只许经 Bot 配置腿挂到 Bot 自己的会话。守门在审批卡之前 ⇒ 无卡、
+    // 立即 400 明确错误、账本零变更。
+    val (mountStatus, mountBody) =
       val app = routes
       val req = authed(
         Request[IO](Method.POST, Uri.unsafeFromString("/api/plugins/mount"))
           .withEntity(Json.obj("session" -> tempSid.asJson, "plugin" -> "bot-persona-pkg".asJson))
       )
-      for
-        fiber <- app.run(req).start
-        _ <- approvePendingCard(hub, tempSid)
-        resp <- fiber.joinWithNever
-        body <- resp.as[Json]
-      yield (resp.status, body)
-    }.unsafeRunSync()
+      val resp = app.run(req).unsafeRunSync()
+      (resp.status, resp.as[Json].unsafeRunSync())
 
-    assertEquals(mountStatus, Status.Ok)
-    assertEquals(mountBody.hcursor.downField("status").as[String], Right("mounted"))
+    assertEquals(mountStatus, Status.BadRequest)
+    assert(
+      mountBody.hcursor.downField("error").as[String].getOrElse("").contains("is a bot-type plugin"),
+      "guard refusal must name the bot-type structural reason"
+    )
+    assertEquals(SessionPluginMounts.mounted(tempSid), Nil)
 
-    // G2 boundary: tailContextFor and PromptSections for temp session must NOT inject org.nebflow/bot prompt
+    // G2 boundary: nothing mounted ⇒ bot prompt cannot leak into temp-session surfaces.
     val tail = SessionPluginMounts.tailContextFor(Some(tempSid))
     val tailText = tail.flatMap(_.content.left.toOption).mkString("\n")
     assert(!tailText.contains(secretMarker), "bot prompt must not leak into tailContextFor")
-    assert(tailText.contains("bot-persona-pkg/main"), "skill entry from mounted bot plugin is still listed")
-
-    val tempDef = mkDef(BotIdentityResolver.TempSessionAgentName)
-    val allowed = TempSessionProbe.allowed(tempDef, tempSession = true, sessionId = Some(tempSid))
-    assert(allowed.contains("Curl"), "mounted tool from bot-type plugin is still granted")
-    val rendered = PromptSections.buildConditionalBlocks(
-      PromptSections.PromptContext(
-        availableTools = allowed,
-        agentName = BotIdentityResolver.TempSessionAgentName,
-        isMainBot = false,
-        isTempSession = true
-      )
-    )
-    assert(!rendered.contains(secretMarker), "bot prompt must not leak into temp session prompt sections")
-    assert(
-      !ContextRefresher.shouldInjectMemory(
-        BotIdentityResolver.TempSessionAgentName,
-        headless = false,
-        isBot = false,
-        isTempSession = true
-      )
-    )
 
   test(
     "guard denials (uninstalled, dispatch-disabled, agentLoad=false), idempotent already-mounted, and closeSession reset"
