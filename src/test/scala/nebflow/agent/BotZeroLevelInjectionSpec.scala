@@ -73,11 +73,13 @@ class BotZeroLevelInjectionSpec extends CatsEffectSuite:
 
   // bot-legacy：旧包形态（org.nebflow/bot 有 prompt/capabilities，无 injection 声明）
   private val botLegacy = pluginDir("bot-legacy")
+
   writeManifest(
     botLegacy,
     "bot-legacy",
     "legacy bot fixture plugin",
-    extra = ""","extensions":{"org.nebflow/bot":{"prompt":"legacy bot prompt","capabilities":["mail-read","mail-send"]}}"""
+    extra =
+      ""","extensions":{"org.nebflow/bot":{"prompt":"legacy bot prompt","capabilities":["mail-read","mail-send"]}}"""
   )
   writeSkill(botLegacy, "usage")
   writePluginMd(botLegacy, "bot-legacy")
@@ -85,22 +87,23 @@ class BotZeroLevelInjectionSpec extends CatsEffectSuite:
   // bot-decl：新声明形态（forBot + forDelegate + 工具级交互性标记；org.nebflow/bot 旧字段并存——
   // 声明存在 ⇒ forBot 段权威，旧字段不上 0 级段）
   private val botDecl = pluginDir("bot-decl")
+
   writeManifest(
     botDecl,
     "bot-decl",
     "two-layer bot fixture plugin",
-    extra =
-      ""","extensions":{"org.nebflow/bot":{"prompt":"legacy bot prompt","capabilities":["legacy-cap"]},""" +
-        """"org.nebflow/injection":{"forBot":{"prompt":"for-bot 沟通要求","capabilities":["cap-x"],""" +
-        """"knowledge":"0 级知识段","tools":["WebSearch","send_email"]},""" +
-        """"forDelegate":{"prompt":"delegate 沟通要求","tools":["WebFetch"]},""" +
-        """"tools":{"send_email":true}}}"""
+    extra = ""","extensions":{"org.nebflow/bot":{"prompt":"legacy bot prompt","capabilities":["legacy-cap"]},""" +
+      """"org.nebflow/injection":{"forBot":{"prompt":"for-bot 沟通要求","capabilities":["cap-x"],""" +
+      """"knowledge":"0 级知识段","tools":["WebSearch","send_email"]},""" +
+      """"forDelegate":{"prompt":"delegate 沟通要求","tools":["WebFetch"]},""" +
+      """"tools":{"send_email":true}}}"""
   )
   writeSkill(botDecl, "usage")
   writePluginMd(botDecl, "bot-decl")
 
   // project-plain：非 bot 型对照臂（1 级 Plugin.md 照旧；带 skill 满足装载面内容判据）
   private val projectPlain = pluginDir("project-plain")
+
   os.write.over(
     projectPlain / "plugin.json",
     s"""{"$$schema":"${PluginRegistry.CanonicalSchema}","name":"project-plain","version":"1.0.0","description":"plain project fixture plugin"}"""
@@ -110,8 +113,8 @@ class BotZeroLevelInjectionSpec extends CatsEffectSuite:
 
   private def resolveDef(name: String): IO[PluginRegistry.PluginDef] =
     PluginRegistry.resolve(name).map {
-      case Left(err)      => fail(s"'$name' 应装载成功: $err")
-      case Right(defn)    => defn
+      case Left(err) => fail(s"'$name' 应装载成功: $err")
+      case Right(defn) => defn
     }
 
   // ── 1. 有 forBot 声明 ⇒ 按 for bot 取值渲染 ──────────────────────────
