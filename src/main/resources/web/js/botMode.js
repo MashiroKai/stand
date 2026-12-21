@@ -1508,14 +1508,19 @@ export function openBotProfileModal(bot) {
   pixelToggleBtn.className = 'profile-hero-action-btn bot-profile-pixel-toggle';
   pixelToggleBtn.textContent = '编辑像素头像';
   pixelToggleBtn.setAttribute('aria-expanded', 'false');
-  // 创建动态头像（作者令 2026-12-21）：起/进绑定该 Bot 的 temp 会话，专做动态头像
-  // （boundTarget type:"bot" + pet-creator 意图草稿；见 openBotAvatarDesignSession）。
+  // 创建动态头像（作者令 2026-12-21；10:51 澄清「不是要文字说明，而是创建入口」）：
+  // 资料卡上的**一等按钮**（主强调 is-primary + 行首位），一键起/进绑定该 Bot 的
+  // 宠物 temp 会话专做动态头像（boundTarget type:"bot" + pet-creator 意图草稿；见
+  // openBotAvatarDesignSession）——已有绑定会话复用进入，没有即新建；与是否已有
+  // 动态头像无关，恒可见可点。桌面/手机同一 pane 渲染，两端同钮。
+  // （train 侧 #5691 的 avatarSourceHint 纯文字提示行与本令相抵，合入时按作者澄清
+  // 丢弃文字行、保留本按钮——见 tmp 证据 verification-and-facts §⑦。）
   const avatarTempBtn = document.createElement('button');
   avatarTempBtn.type = 'button';
-  avatarTempBtn.className = 'profile-hero-action-btn bot-profile-avatar-temp-btn';
+  avatarTempBtn.className = 'profile-hero-action-btn is-primary bot-profile-avatar-temp-btn';
   avatarTempBtn.textContent = '创建动态头像';
   avatarTempBtn.addEventListener('click', () => openBotAvatarDesignSession(currentBot, close));
-  heroActions.append(changeAvatarBtn, pixelToggleBtn, avatarTempBtn);
+  heroActions.append(avatarTempBtn, changeAvatarBtn, pixelToggleBtn);
 
   const pixelPanel = document.createElement('div');
   pixelPanel.className = 'bot-profile-pixel-panel';
