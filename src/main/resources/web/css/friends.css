@@ -2064,7 +2064,7 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
   position: absolute;
   left: 0;
   top: 0;
-  width: 28px;
+  width: var(--bot-avatar-msg); /* 档位单点 = design-system.css；JS 镜像 = botAvatar.AVATAR_SIZE_MESSAGE_ROW */
   aspect-ratio: 1;
   border-radius: 50%;
   background: var(--avatar-bg);

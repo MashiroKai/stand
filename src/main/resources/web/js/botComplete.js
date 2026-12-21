@@ -7,7 +7,7 @@
 //     （2026-12-19 动态头像统一：Bot 头像改走 `resolveBotAvatar`，失败回落 Bot 身份标识。）
 
 import { ensureBotsLoaded, getCachedBots, openBotProfileModal } from './botMode.js';
-import { resolveBotAvatar } from './botAvatar.js';
+import { resolveBotAvatar, AVATAR_SIZE_INLINE } from './botAvatar.js';
 import { createAvatarElement } from './avatarRender.js';
 import { getDeviceRoster, getDeviceRosterSnapshot } from './deviceRoster.js';
 import { getFriends as fetchFriendsApi, getGroups as fetchGroupsApi, friendStateSnapshot } from './friendsApi.js';
@@ -206,7 +206,7 @@ export function onBotsArrival(cb) {
  * @param {number} [size]
  * @returns {HTMLElement}
  */
-export function createBotMentionAvatarElement(bot, size = 18) {
+export function createBotMentionAvatarElement(bot, size = AVATAR_SIZE_INLINE) {
   const node = resolveBotAvatar(bot || {}, { mode: 'static', size, surface: 'mention-complete' });
   if (node instanceof HTMLImageElement) {
     node.classList.add('bot-mention-avatar-img');
@@ -223,7 +223,7 @@ export function createBotMentionAvatarElement(bot, size = 18) {
  * @param {number} [size]
  * @returns {HTMLElement}
  */
-export function createFriendMentionAvatarElement(friend, size = 18) {
+export function createFriendMentionAvatarElement(friend, size = AVATAR_SIZE_INLINE) {
   const el = createAvatarElement(friend, size);
   el.classList.add('friend-mention-avatar');
   el.style.width = `${size}px`;
@@ -238,7 +238,7 @@ export function createFriendMentionAvatarElement(friend, size = 18) {
  * @param {number} [size]
  * @returns {HTMLElement}
  */
-export function createGroupMentionAvatarElement(group, size = 18) {
+export function createGroupMentionAvatarElement(group, size = AVATAR_SIZE_INLINE) {
   const title = String(group?.title || group?.groupId || 'G').trim() || 'G';
   const el = createAvatarElement({ name: title, avatarUrl: group?.avatarUrl || '' }, size);
   el.classList.add('group-mention-avatar');
@@ -272,7 +272,7 @@ export function resolveDeviceIconType(platform, name) {
  * @param {number} [size]
  * @returns {HTMLSpanElement}
  */
-export function createDeviceMentionIconElement(device, size = 18) {
+export function createDeviceMentionIconElement(device, size = AVATAR_SIZE_INLINE) {
   const wrap = document.createElement('span');
   const online = device?.isSelf ? true : device?.online !== false;
   wrap.className = 'device-mention-icon' + (online ? '' : ' is-offline');
@@ -342,7 +342,7 @@ async function loadMentionCandidates() {
       subtitle,
       detail: [intro, ...projects].filter(Boolean).join(' '),
       createdAt: Number.isFinite(b.updatedAt) ? Number(b.updatedAt) : (Number.isFinite(b.createdAt) ? Number(b.createdAt) : 0),
-      renderAvatar: () => createBotMentionAvatarElement(b, 20),
+      renderAvatar: () => createBotMentionAvatarElement(b, AVATAR_SIZE_INLINE),
       ref: b,
     };
   });
@@ -365,7 +365,7 @@ async function loadMentionCandidates() {
         subtitle: subParts.join(' · '),
         detail: [remark, displayName, username, email].filter(Boolean).join(' '),
         createdAt: Number.isFinite(f.updatedAt) ? Number(f.updatedAt) : 0,
-        renderAvatar: () => createFriendMentionAvatarElement(f, 20),
+        renderAvatar: () => createFriendMentionAvatarElement(f, AVATAR_SIZE_INLINE),
         ref: f,
       };
     });
@@ -389,7 +389,7 @@ async function loadMentionCandidates() {
         subtitle,
         detail: [title, groupId].filter(Boolean).join(' '),
         createdAt: Number.isFinite(g.updatedAt) ? Number(g.updatedAt) : 0,
-        renderAvatar: () => createGroupMentionAvatarElement(g, 20),
+        renderAvatar: () => createGroupMentionAvatarElement(g, AVATAR_SIZE_INLINE),
         ref: g,
       };
     });
@@ -407,7 +407,7 @@ async function loadMentionCandidates() {
       subtitle,
       detail: [d.name, d.id, d.platform, d.userDescription].filter(Boolean).join(' '),
       createdAt: d.isSelf ? 2 : (d.online ? 1 : 0),
-      renderAvatar: () => createDeviceMentionIconElement(d, 20),
+      renderAvatar: () => createDeviceMentionIconElement(d, AVATAR_SIZE_INLINE),
       ref: d,
     };
   });
@@ -431,7 +431,7 @@ document.addEventListener('error', (e) => {
   const target = e.target;
   if (!(target instanceof HTMLImageElement)) return;
   if (!target.classList.contains('bot-mention-avatar-img')) return;
-  const size = target.width || parseInt(target.style.width || '18', 10) || 18;
+  const size = target.width || parseInt(target.style.width || '16', 10) || 16;
   const fallback = resolveBotAvatar({}, { mode: 'static', size, surface: 'mention-complete' });
   fallback.classList.add('bot-mention-avatar-svg');
   target.replaceWith(fallback);

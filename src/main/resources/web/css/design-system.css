@@ -194,6 +194,14 @@
   --ds-row-pad-tight: 8px 10px;
   /* ── 会话列表行统一令牌（Bot / 临时会话 / 好友 / 群聊 / 设备唯一真源） ── */
   --conv-row-avatar-size: 40px;
+  /* ── Bot 头像尺寸档（2026-12-21 报障统一批：会话内头像尺寸唯一落点） ──
+     JS 侧唯一落点 = js/botAvatar.js `AVATAR_SIZE_MESSAGE_ROW` / `AVATAR_SIZE_INLINE`，
+     两侧同值互为镜像，改档必须两边一起改。档位语义：
+     · msg 28 = 会话内消息行头像槽（群入站行 / 群作者槽，friends.css `.fm-msg-avatar`）；
+     · pill 16 = 行内头像档（@ 提及芯片 / 代发 footer 胶囊 / 输入 chips / @ 补全下拉，
+       四类 bot/friend/group/device 同档，混排行内禁按 kind 分叉）。 */
+  --bot-avatar-msg: 28px;
+  --bot-avatar-pill: 16px;
   --conv-row-pad-y: var(--ds-space-2);
   --conv-row-pad-x: var(--ds-space-inline-x);
   --conv-row-pad-left: var(--ds-space-half);

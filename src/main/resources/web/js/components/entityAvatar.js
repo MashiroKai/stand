@@ -116,7 +116,7 @@ export function renderBotEntityPill(bot, opts = {}) {
     fallbackName: o.fallbackName ?? b.name ?? '',
     fallbackAvatar: o.fallbackAvatar ?? b.avatar ?? null,
     fallbackAvatarUrl: o.fallbackAvatarUrl ?? b.avatarUrl ?? '',
-    size: o.size ?? 14,
+    size: o.size ?? 16, // 行内统一档（botAvatar.AVATAR_SIZE_INLINE；2026-12-21 报障统一批，原 14）
     variant: o.variant || 'compact',
     className: o.className || '',
     titlePrefix: o.titlePrefix || '',
