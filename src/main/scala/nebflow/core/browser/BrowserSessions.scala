@@ -25,6 +25,10 @@ import scala.util.Try
  * 本文件仍在——重启后唯一的可信归属来源就是它。种子脚本按已知键读取，未知键忽略。
  * `None` = 本改动前写下的旧记录 / 无 creator 的开会话路径（此时维持「无主」口径，
  * 不猜、不认领）。
+ *
+ * `headless`（bu-canvas-only-smooth 批，2026-12-21 作者令）同为**加性字段**：true =
+ * 本会话以 `--headless=new` 启动（画面只进 Canvas BU 流）。login 指引等文案按它分岔；
+ * 旧记录/种子旧脚本缺席该键 = false（有头旧口径）。仅在 true 时落盘，读侧缺省 false。
  */
 final case class BrowserRecord(
   name: String,
@@ -33,7 +37,8 @@ final case class BrowserRecord(
   chromePath: String,
   userDataDir: String,
   startedAt: String,
-  owner: Option[String] = None
+  owner: Option[String] = None,
+  headless: Boolean = false
 ):
 
   def toJson: Json =
@@ -45,17 +50,23 @@ final case class BrowserRecord(
       "userDataDir" -> userDataDir.asJson,
       "startedAt" -> startedAt.asJson
     )
-    owner.filter(_.nonEmpty) match
+    val owned = owner.filter(_.nonEmpty) match
       case Some(o) => base.mapObject(_.add("owner", o.asJson))
       case None => base
+    if headless then owned.mapObject(_.add("headless", true.asJson)) else owned
 
 /**
  * 守护进程侧常驻浏览器会话管理器（P0 一等工具面的运行期核心）。
  *
- * 机制复用种子 browser-session：有头本机 Chrome + 专用 profile（登录态留存于 profile）+
+ * 机制复用种子 browser-session：本机 Chrome + 专用 profile（登录态留存于 profile）+
  * `--remote-debugging-port` CDP 接管 + sessions/<name>.json 注册表。区别在于：CDP 直接由
  * 本 JVM 经 [[CdpConnection]] 驱动，不再每次起 node 子进程。页内定位只认最近一次快照的
  * ref（快照即真相）；ref 失效即显式报错，绝不凭旧引用盲点。
+ *
+ * bu-canvas-only-smooth 批（2026-12-21 作者令）：新开会话**缺省 `--headless=new`**——
+ * 本机 BU 可视化只走 Canvas 画面流，桌面不再弹真实浏览器窗口；`NEBFLOW_BROWSER_HEADED=1`
+ * 显式要回有头（人在环登录旧路径）。已在跑的会话不重启、不受影响（在线即复用）。
+ * 无头下人工登录走 Canvas 接管面的点选/键入通道（login 指引文案按档分岔）。
  *
  * 目录约定不变：`$NEBFLOW_BROWSER_USE_HOME`，缺省 `~/.nebflow/browser-use`。
  * 同名会话的生命周期操作（open/close/句柄获取）串行；动作本身在句柄上并发安全。
@@ -129,7 +140,7 @@ object BrowserSessions:
       Try(Files.readString(f, Utf8)).toOption
         .flatMap(parser.parse(_).toOption)
         .map(_.hcursor)
-        .flatMap { h =>
+          .flatMap { h =>
           h.get[Int]("port").toOption.map { port =>
             BrowserRecord(
               name = name,
@@ -138,7 +149,8 @@ object BrowserSessions:
               chromePath = h.get[String]("chromePath").getOrElse(""),
               userDataDir = h.get[String]("userDataDir").getOrElse(""),
               startedAt = h.get[String]("startedAt").getOrElse(""),
-              owner = h.get[String]("owner").toOption.map(_.trim).filter(_.nonEmpty)
+              owner = h.get[String]("owner").toOption.map(_.trim).filter(_.nonEmpty),
+              headless = h.get[Boolean]("headless").getOrElse(false)
             )
           }
         }
@@ -186,7 +198,12 @@ object BrowserSessions:
       .chromeCandidates(k => sys.env.get(k).filter(_.nonEmpty), System.getProperty("os.name"))
       .find(p => Files.isExecutable(Paths.get(p)))
 
-  /** 启动有头 Chrome（专用 profile，远程调试端口随机）。30 秒内 CDP 不就绪即失败。 */
+  /**
+   * 启动 Chrome（专用 profile，远程调试端口随机）。30 秒内 CDP 不就绪即失败。
+   * bu-canvas-only-smooth 批（2026-12-21 作者令）：缺省 `--headless=new`——本机 BU
+   * 可视化只走 Canvas 画面流，桌面不再同步弹出真实浏览器窗口；`NEBFLOW_BROWSER_HEADED=1`
+   * 显式要回有头（人在环登录旧路径）。已在跑的会话不受影响（在线即复用，不重启）。
+   */
   private def launch(name: String, home: Path): BrowserRecord =
     val chrome = findChrome().getOrElse(
       throw new IllegalStateException(
@@ -196,6 +213,7 @@ object BrowserSessions:
     val profile = home.resolve("profiles").resolve(name)
     Files.createDirectories(profile)
     val port = CdpConnection.freePort()
+    val headed = sys.env.get("NEBFLOW_BROWSER_HEADED").exists(_.trim == "1")
     val cmd = List(
       chrome,
       s"--user-data-dir=${profile.toString}",
@@ -205,7 +223,7 @@ object BrowserSessions:
       "--hide-crash-restore-bubble",
       "--disable-session-crashed-bubble",
       "--window-size=1400,900"
-    )
+    ) ++ (if headed then Nil else List("--headless=new"))
     val pb = new ProcessBuilder(cmd.asJava)
       .redirectOutput(ProcessBuilder.Redirect.DISCARD)
       .redirectError(ProcessBuilder.Redirect.DISCARD)
@@ -214,8 +232,13 @@ object BrowserSessions:
     if !waitUntil(30000L)(CdpConnection.cdpAlive(port)) then
       nebflow.core.util.ProcessTree.killProcessTreeNow(proc)
       throw new IllegalStateException(s"Chrome 已启动但 CDP 端口 $port 30 秒内未就绪（pid=${proc.pid()}）。")
-    logger.infoSync("browser session launched", "session" -> name, "port" -> port.toString)
-    BrowserRecord(name, port, Some(proc.pid()), chrome, profile.toString, Instant.now.toString)
+    logger.infoSync(
+      "browser session launched",
+      "session" -> name,
+      "port" -> port.toString,
+      "headless" -> (!headed).toString
+    )
+    BrowserRecord(name, port, Some(proc.pid()), chrome, profile.toString, Instant.now.toString, headless = !headed)
 
   /** 附着页面目标（末个页面；无则新开）。附着即 enable 所需域，之后动作直接可用。 */
   private def attach(rec: BrowserRecord): Handle =
@@ -932,8 +955,13 @@ object BrowserSessions:
       probe = loginProbe(h, criteria.successSelector)
       metNow = BrowserLoginRules.met(criteria, probe)
     val phase = if metNow then "LOGIN_OK" else "LOGIN_ASSISTANCE_NEEDED"
+    // bu-canvas-only-smooth 批（2026-12-21 作者令）：无头会话没有「可见 Chrome 窗口」
+    // ——人环指引改指 Canvas 接管面（画面流内点选/键入，CDP 输入通道无头可用）；
+    // NEBFLOW_BROWSER_HEADED=1 重开是要回真实窗口的口子。
     val how =
       if metNow then "登录判据已满足（登录回执）：任务放行。"
+      else if h.record.headless then
+        "登录/验证码需人工完成：请在 Canvas 浏览器接管面板（本会话的画面流）内人工点选/键入完成，然后再次调用本动词（可带 wait_ms 轮询）直至 phase=LOGIN_OK；如需真实窗口，以 NEBFLOW_BROWSER_HEADED=1 重开会话后再试。"
       else "登录/验证码需人工完成：请人在可见 Chrome 窗口操作，然后再次调用本动词（可带 wait_ms 轮询）直至 phase=LOGIN_OK。"
     Json
       .obj(

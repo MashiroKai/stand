@@ -26,16 +26,31 @@ private[nebflow] final class BrowserScreencast(
   private val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
   private val failure = new AtomicBoolean(false)
 
+  /** 当前生效的采样档（[[setEveryNth]] 重发后同步更新；初值 = 构造参数）。 */
+  var currentEveryNth: Int = math.max(1, everyNthFrame)
+
   def start(): Unit =
-    send(
-      "Page.startScreencast",
-      Json.obj(
-        "format" -> "jpeg".asJson,
-        "quality" -> 60.asJson,
-        "maxWidth" -> 1280.asJson,
-        "maxHeight" -> 1280.asJson,
-        "everyNthFrame" -> math.max(1, everyNthFrame).asJson
-      )
+    send("Page.startScreencast", screencastParams(currentEveryNth))
+
+  /**
+   * bu-canvas-only-smooth 批（2026-12-21 作者令）：泵采样档再协商——重发
+   * `Page.startScreencast` 换 `everyNthFrame`（单泵多订核在接管订户进场/散场时换档：
+   * 接管在场 ⇒ 1（低延迟），纯围观 ⇒ 2（cu-align-1 降 CDP→引擎流量））。
+   * 已停泵（close 后）no-op。低频路径，调用方经 hub 锁串行（[[BrowserWatchHub]]）。
+   */
+  def setEveryNth(everyNth: Int): Unit =
+    val n = math.max(1, everyNth)
+    if !stopped.get then
+      send("Page.startScreencast", screencastParams(n))
+      currentEveryNth = n
+
+  private def screencastParams(everyNth: Int): Json =
+    Json.obj(
+      "format" -> "jpeg".asJson,
+      "quality" -> 60.asJson,
+      "maxWidth" -> 1280.asJson,
+      "maxHeight" -> 1280.asJson,
+      "everyNthFrame" -> math.max(1, everyNth).asJson
     )
 
   def input(params: Json): Unit =

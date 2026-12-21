@@ -72,6 +72,39 @@ class BrowserOwnershipRestoreSpec extends FunSuite:
     assert(rewritten.contains("\"port\":9334"))
   }
 
+  test("headless 加性字段（bu-canvas-only-smooth 2026-12-21）：true 落盘可读回；旧格式（无该键）读 false；有头记录不写键") {
+    val home = tempHome()
+    // 无头会话：写盘含 headless 键且读回 true
+    BrowserSessions.writeRecord(
+      home,
+      BrowserRecord(
+        name = "headless-rec",
+        port = TestPort.free(),
+        pid = Some(4242L),
+        chromePath = "/chrome",
+        userDataDir = home.resolve("profiles").resolve("headless-rec").toString,
+        startedAt = "2026-12-21T00:00:00Z",
+        owner = None,
+        headless = true
+      )
+    )
+    assertEquals(BrowserSessions.readRecord(home, "headless-rec").map(_.headless), Some(true))
+    val raw = Files.readString(home.resolve("sessions").resolve("headless-rec.json"))
+    // spaces2 序列化（键值冒号带空格）——按解析读数断言，不绑字面排版。
+    assertEquals(
+      io.circe.parser.parse(raw).toOption.flatMap(_.hcursor.get[Boolean]("headless").toOption),
+      Some(true)
+    )
+    // 旧格式（无该键）：读 false（有头旧口径），写回不引入键（形状零漂移，seed 旧脚本兼容）
+    Files.writeString(
+      home.resolve("sessions").resolve("legacy-h.json"),
+      """{"name":"legacy-h","port":9335,"pid":4244,"chromePath":"/chrome","userDataDir":"/tmp/p","startedAt":"2026-11-22T00:00:00Z"}"""
+    )
+    assertEquals(BrowserSessions.readRecord(home, "legacy-h").map(_.headless), Some(false))
+    val rewritten = BrowserSessions.readRecord(home, "legacy-h").get.toJson.noSpaces
+    assert(!rewritten.contains("headless"), s"有头记录不应写 headless 键: $rewritten")
+  }
+
   test("读侧自愈：按记录复原后，直连闸（beginDirect）与围观闸（isOwned）同时转正") {
     val home = tempHome()
     withSession("bu-restore") {

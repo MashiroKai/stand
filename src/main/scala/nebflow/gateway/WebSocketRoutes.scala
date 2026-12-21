@@ -1424,6 +1424,13 @@ class WebSocketRoutes(
               !BrowserTakeoverAuth.validRequestOrigin(req)
             then Forbidden("接管未授权")
             else
+              // bu-canvas-only-smooth 批（2026-12-21 作者令）：隧道腿 = 远端 NebLink 连接
+              // ——帧泵降档（200ms 轮询 + 逐帧降采样 720/q45，[[nebflow.core.browser.BrowserStreamTier]]）；
+              // 本机/LAN 直连全量（50ms 轮询 + 原帧直发，≤20fps，静态页 CDP 无新帧即零发送）。
+              // 判据 = TunnelOriginMark（PortalTunnelBridge 注入的进程自签 mark，不可伪造；
+              // 本机直连不带 mark）——与 BrowserTakeoverAuth.validRequestOrigin 同一读数。
+              val remoteLeg = nebflow.shared.TunnelOriginMark.isMarked(req)
+              val frameInterval = if remoteLeg then 200.millis else 50.millis
               for
                 outbound <- Queue.bounded[IO, WebSocketFrame](16)
                 started <- Ref.of[IO, Boolean](false)
@@ -1559,7 +1566,10 @@ class WebSocketRoutes(
                                                   ()
                                                 ,
                                                 callback => page.subscribe("Page.screencastFrame")(callback)
-                                              )
+                                              ),
+                                              // bu-canvas-only-smooth（2026-12-21）：接管腿订户——
+                                              // 泵采样档换 everyNth=1（低延迟优先）。
+                                              takeover = true
                                             )
                                             sub.setFailHandler(() => settler.markFailed(sub))
                                             val stream: nebflow.core.browser.BrowserFrameSource = sub
@@ -1770,12 +1780,27 @@ class WebSocketRoutes(
                     }
                     .onFinalize(settler.finalizer)
                 frames = TakeoverSettler
-                  .framePump(settler, 200.millis) { case (_, _, stream, _) =>
+                  .framePump(settler, frameInterval) { case (_, _, stream, _) =>
                     IO(Option(navUrlRef.getAndSet(None))).flatMap {
                       case Some(u) => send(Json.obj("type" -> "url".asJson, "url" -> u.asJson))
                       case None => IO.unit
                     } *> IO(stream.take())
                   }
+                  .evalMap(data =>
+                    // 远端腿逐帧降档；本机直连零变换直发。变换在 blocking 池（不占 FS2
+                    // 计算池）；失败原样直发——降采样绝不能变成丢帧源。
+                    if remoteLeg then
+                      IO.blocking(
+                        nebflow.core.browser.BrowserStreamTier
+                          .downsample(
+                            data,
+                            nebflow.core.browser.BrowserStreamTier.RemoteMaxDim,
+                            nebflow.core.browser.BrowserStreamTier.RemoteQuality
+                          )
+                          .getOrElse(data)
+                      )
+                    else IO.pure(data)
+                  )
                   .map(data =>
                     WebSocketFrame.Text(
                       Json
@@ -1801,6 +1826,10 @@ class WebSocketRoutes(
               !BrowserTakeoverAuth.validRequestOrigin(req)
             then Forbidden("围观未授权")
             else
+              // bu-canvas-only-smooth 批（2026-12-21 作者令）：隧道腿（远端 NebLink）逐帧
+              // 降档 720/q45（[[nebflow.core.browser.BrowserStreamTier]]）；轮询维持 200ms
+              // （围观既有降流量口径不动）。本机直连原帧直发。判据同接管路由。
+              val remoteLeg = nebflow.shared.TunnelOriginMark.isMarked(req)
               for
                 outbound <- Queue.bounded[IO, WebSocketFrame](16)
                 started <- Ref.of[IO, Boolean](false)
@@ -1879,19 +1908,35 @@ class WebSocketRoutes(
                           send(Json.obj("type" -> "status".asJson, "error" -> "画面流故障，围观已停止".asJson)) *>
                             IO(sub.close()).attempt.void *> subRef.set(None).as(None)
                         else
-                          IO(sub.take()).map {
+                          IO(sub.take()).flatMap {
                             case Some(data) =>
-                              Some(
-                                WebSocketFrame.Text(
-                                  Json
-                                    .obj(
-                                      "type" -> "frame".asJson,
-                                      "frame" -> io.circe.parser.parse(data).getOrElse(Json.obj())
-                                    )
-                                    .noSpaces
+                              // 隧道腿逐帧降档（blocking 池；失败原样直发，绝不丢帧）；
+                              // 本机直连零变换。
+                              val shaped =
+                                if remoteLeg then
+                                  IO.blocking(
+                                    nebflow.core.browser.BrowserStreamTier
+                                      .downsample(
+                                        data,
+                                        nebflow.core.browser.BrowserStreamTier.RemoteMaxDim,
+                                        nebflow.core.browser.BrowserStreamTier.RemoteQuality
+                                      )
+                                      .getOrElse(data)
+                                  )
+                                else IO.pure(data)
+                              shaped.map { shapedData =>
+                                Some(
+                                  WebSocketFrame.Text(
+                                    Json
+                                      .obj(
+                                        "type" -> "frame".asJson,
+                                        "frame" -> io.circe.parser.parse(shapedData).getOrElse(Json.obj())
+                                      )
+                                      .noSpaces
+                                  )
                                 )
-                              )
-                            case None => None
+                              }
+                            case None => IO.pure(None)
                           }
                       case None => IO.pure(None)
                     }

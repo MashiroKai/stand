@@ -29,25 +29,31 @@ import scala.jdk.CollectionConverters.*
 private[nebflow] final class BrowserWatchHub:
   private val pumps = new ConcurrentHashMap[(String, String), Pump]()
 
-  private final class Pump(val session: String, val tabId: String, wire: PumpWire):
+  private final class Pump(val session: String, val tabId: String, wire: PumpWire, initialEveryNth: Int = 2):
 
     val stream: BrowserScreencast = new BrowserScreencast(
       (method, params) => wire.send(method, params),
       () => failAll(),
       (data, metadata) => fanOut(data, metadata),
       // cu-align-1（2026-12-14）：围观泵隔帧抽取（everyNthFrame=2，降 CDP→引擎流量）。
-      everyNthFrame = 2
+      // bu-canvas-only-smooth（2026-12-21 作者令）：该档只属「纯围观」——接管订户进场即
+      // 换 everyNth=1（低延迟），末个接管订户散场回 2（[[renegotiateTakeover]]）；
+      // 首订即接管时泵直接以 1 建（[[BrowserWatchHub.subscribe]]）。
+      everyNthFrame = initialEveryNth
     )
     @volatile var pageUnsub: () => Unit = () => ()
     @volatile var dead: Boolean = false
     private val failed = new AtomicBoolean(false)
     private val subs = scala.collection.mutable.LinkedHashMap.empty[Int, Sub]
     private var seq = 0
+    private var takeoverSubs = 0
 
-    /** 新订户入册（调用方持 hub 锁）。泵已失败时新订户立即继承失败标记。 */
-    def attach(): Sub = synchronized {
-      val sub = new Sub(nextId(), this)
+    /** 新订户入册（调用方持 hub 锁）。泵已失败时新订户立即继承失败标记。
+     *  `takeover` = 该订户是接管腿（凑齐采样档换判据，见 [[renegotiateTakeover]]）。 */
+    def attach(takeover: Boolean): Sub = synchronized {
+      val sub = new Sub(nextId(), this, takeover)
       subs += (sub.id -> sub)
+      if takeover then renegotiateTakeover(+1)
       if failed.get then sub.markFailed()
       sub
     }
@@ -55,8 +61,25 @@ private[nebflow] final class BrowserWatchHub:
     /** 摘订户；尾订时停泵并出册（调用方持 hub 锁）。幂等。 */
     def detach(sub: Sub): Unit = synchronized {
       subs -= sub.id
+      if sub.takeover then renegotiateTakeover(-1)
       if subs.isEmpty then shutdown()
     }
+
+    /**
+     * bu-canvas-only-smooth（2026-12-21 作者令）：接管订户在场 ⇔ 采样档 everyNth=1
+     * （人工操作低延迟优先）；纯围观 ⇔ 2（cu-align-1 既有裁定不变）。计数翻转时经
+     * `BrowserScreencast.setEveryNth` 重发 `Page.startScreencast` 换档。调用方持 pump
+     * 锁（attach/detach 均经 hub 锁串行到达）——与 close/shutdown 同一锁序，无竞争。
+     * 泵已失败（终态，CDP 线可能已死）不换档：订户本就继承失败标记，send 不再外发。
+     */
+    private def renegotiateTakeover(delta: Int): Unit =
+      if failed.get then ()
+      else
+        val before = takeoverSubs
+        takeoverSubs = math.max(0, takeoverSubs + delta)
+        if before != takeoverSubs then
+          val target = if takeoverSubs > 0 then 1 else 2
+          if stream.currentEveryNth != target then stream.setEveryNth(target)
 
     /** 停泵（调用方持 pump 锁，经 detach 到达）：Page.stopScreencast + 页面退订 + 出册。 */
     private def shutdown(): Unit =
@@ -101,9 +124,13 @@ private[nebflow] final class BrowserWatchHub:
         val snapshot = synchronized(subs.values.toList)
         snapshot.foreach(_.markFailed())
 
-  /** 订户句柄：围观连接与接管连接各持一个；也即 `TakeoverSettler.Active._3`。 */
-  final class Sub private[BrowserWatchHub] (val id: Int, private[BrowserWatchHub] val pump: Pump)
-      extends BrowserFrameSource:
+  /** 订户句柄：围观连接与接管连接各持一个；也即 `TakeoverSettler.Active._3`。
+   *  `takeover` = 接管腿订户（泵采样档随其进出换档，见 `Pump.renegotiateTakeover`）。 */
+  final class Sub private[BrowserWatchHub] (
+    val id: Int,
+    private[BrowserWatchHub] val pump: Pump,
+    val takeover: Boolean = false
+  ) extends BrowserFrameSource:
     private val latest = new AtomicReference[Option[String]](None)
     @volatile private var failedFlag: Boolean = false
     @volatile private var onFail: () => Unit = () => ()
@@ -140,17 +167,22 @@ private[nebflow] final class BrowserWatchHub:
   def subscribe(session: String, wire: PumpWire): Sub =
     subscribe(session, None, wire)
 
-  def subscribe(session: String, tabId: Option[String], wire: PumpWire): Sub = synchronized {
+  def subscribe(session: String, tabId: Option[String], wire: PumpWire): Sub =
+    subscribe(session, tabId, wire, takeover = false)
+
+  /** `takeover = true`：接管腿订户——泵采样档换 everyNth=1（低延迟优先）。
+   *  首订即接管时泵直接以 1 建（无二次 startScreencast）；纯围观泵仍以 2 建。 */
+  def subscribe(session: String, tabId: Option[String], wire: PumpWire, takeover: Boolean): Sub = synchronized {
     val tid = tabId.map(_.trim).filter(_.nonEmpty).getOrElse("")
     val key = (session, tid)
     val existing = pumps.get(key)
     val pump =
       if existing == null || existing.dead then
-        val fresh = newPump(session, tid, wire)
+        val fresh = newPump(session, tid, wire, if takeover then 1 else 2)
         pumps.put(key, fresh)
         fresh
       else existing
-    pump.attach()
+    pump.attach(takeover)
   }
 
   /** 退订本订户；尾订停泵。幂等（重复 close / 死泵上的 close 均无害）。 */
@@ -158,8 +190,8 @@ private[nebflow] final class BrowserWatchHub:
     if !sub.pump.dead then sub.pump.detach(sub)
   }
 
-  private def newPump(session: String, tabId: String, wire: PumpWire): Pump =
-    val pump = new Pump(session, tabId, wire)
+  private def newPump(session: String, tabId: String, wire: PumpWire, initialEveryNth: Int): Pump =
+    val pump = new Pump(session, tabId, wire, initialEveryNth)
     val unsub = wire.subscribeFrame(pump.stream.frame)
     pump.pageUnsub = unsub
     try pump.stream.start()

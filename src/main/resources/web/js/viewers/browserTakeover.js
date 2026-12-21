@@ -378,6 +378,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   const image = document.createElement('img');
   image.tabIndex = 0;
   image.className = 'takeover-image';
+  image.decoding = 'async';
   const viewportBox = document.createElement('div');
   viewportBox.dataset.nfContentGesture = '';
   viewportBox.className = 'takeover-viewport canvas-safe-top';
@@ -637,6 +638,23 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   let engineError = false;
   let restartGap = false;
   const send = data => { if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data)); };
+  // bu-canvas-only-smooth 批（2026-12-21 作者令）：解码门闩绘制——同屏最多一张 JPEG 在解码；
+  // 到帧时上一帧未解完只记「最新待绘」（latest-wins，中间帧丢弃），解完即补绘。
+  // data-URL src 契约不变（坐标换算/元素叠层/缩放逻辑与既有测试全兼容），只消解码堆积抖动。
+  let painting = false;
+  let pendingFrame = null;
+  const paintFrame = data => {
+    if (painting) { pendingFrame = data; return; }
+    painting = true;
+    image.src = `data:image/jpeg;base64,${data}`;
+    const done = () => {
+      painting = false;
+      if (closed) { pendingFrame = null; return; }
+      if (pendingFrame) { const next = pendingFrame; pendingFrame = null; paintFrame(next); }
+    };
+    if (typeof image.decode === 'function') image.decode().then(done, done);
+    else done();
+  };
   const connectStream = initialTicket => {
     if (socket) {
       try { socket.close(1000); } catch {}
@@ -654,7 +672,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
       const msg = JSON.parse(event.data);
       if (msg.type === 'frame') {
         viewport = msg.frame.metadata;
-        image.src = `data:image/jpeg;base64,${msg.frame.data}`;
+        paintFrame(msg.frame.data);
         if (!readyNotified) {
           readyNotified = true;
           if (onReady) onReady();

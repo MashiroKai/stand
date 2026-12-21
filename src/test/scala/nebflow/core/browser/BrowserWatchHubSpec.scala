@@ -186,4 +186,36 @@ class BrowserWatchHubSpec extends CatsEffectSuite:
     await(w2.methods.contains("Page.stopScreencast")).unsafeRunSync()
   }
 
+  /** bu-canvas-only-smooth（2026-12-21）：泵 startScreencast 的 everyNthFrame 采样档序列。 */
+  private def nthSeq(w: Wire): List[Int] =
+    w.sendLog.asScala.collect { case ("Page.startScreencast", p) =>
+      p.hcursor.get[Int]("everyNthFrame").toOption.get
+    }.toList
+
+  test("采样档协商：纯围观泵 2 → 接管进场重发 1 → 末个接管散场回 2；多接管不抖") {
+    val hub = new BrowserWatchHub
+    val w = newWire()
+    val sw = hub.subscribe("sess-nth", w.wire) // 围观先订：泵以 2 建
+    assertEquals(nthSeq(w), List(2))
+    val st1 = hub.subscribe("sess-nth", None, w.wire, takeover = true) // 接管进场：重发 1
+    assertEquals(nthSeq(w), List(2, 1))
+    val st2 = hub.subscribe("sess-nth", None, w.wire, takeover = true) // 第二接管：档不变不重发
+    assertEquals(nthSeq(w), List(2, 1))
+    st1.close() // 还有接管订户在场：不回 2
+    assertEquals(nthSeq(w), List(2, 1))
+    st2.close() // 末个接管散场（围观订户仍在）：回 2
+    assertEquals(nthSeq(w), List(2, 1, 2))
+    sw.close()
+    await(w.methods.contains("Page.stopScreencast")).unsafeRunSync()
+  }
+
+  test("采样档协商：接管先订 → 泵直接以 everyNth=1 建（无二次 startScreencast）") {
+    val hub = new BrowserWatchHub
+    val w = newWire()
+    val st = hub.subscribe("sess-nth-first", Some("tab-1"), w.wire, takeover = true)
+    assertEquals(nthSeq(w), List(1))
+    st.close()
+    await(w.methods.contains("Page.stopScreencast")).unsafeRunSync()
+  }
+
 end BrowserWatchHubSpec
