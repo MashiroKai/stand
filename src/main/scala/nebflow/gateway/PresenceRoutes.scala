@@ -408,10 +408,10 @@ private[gateway] object PresenceRoutes:
           case Right(pok) => IO.pure(pok)
         }
         _ <- nebflow.core.plugin.SessionPluginMounts.guard(
-              Right(p),
-              agentLoadOn = cfg.agentLoad,
-              sessionIsBot = sessionIsBot
-            ) match
+          Right(p),
+          agentLoadOn = cfg.agentLoad,
+          sessionIsBot = sessionIsBot
+        ) match
           case Left(err) => IO.raiseError[Unit](new IllegalArgumentException(err))
           case Right(_) => IO.unit
         // 幂等面（R1/R2）：账本已挂 or spawn 静态授予已覆盖 ⇒ no-op 回执（不重复
