@@ -170,8 +170,9 @@ fn startup_swap(
     log_line(
         &cfg.home,
         &format!(
-            "swap: installed {} (previous backed up to {})",
+            "swap: installed {} sha256={} (previous backed up to {})",
             out.installed.display(),
+            out.digest,
             out.backup
                 .as_ref()
                 .map(|b| b.display().to_string())
@@ -318,8 +319,9 @@ fn run_swap_in_shell(
     log_line(
         &st.cfg.home,
         &format!(
-            "swap: installed {} (previous backed up to {})",
+            "swap: installed {} sha256={} (previous backed up to {})",
             out.installed.display(),
+            out.digest,
             out.backup
                 .as_ref()
                 .map(|b| b.display().to_string())

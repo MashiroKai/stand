@@ -6,13 +6,13 @@
 #
 # Usage:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File swap-engine-jar.ps1 `
-#     -JarPath <stand-assembly-*.jar> -Home <dataRoot> -Port <port> [-ExpectSha256 <hex>]
+#     -JarPath <stand-assembly-*.jar> -HomePath <dataRoot> -Port <port> [-ExpectSha256 <hex>]
 #
 # Rollback: run this script again with the newest jar from engine\backup
 # (see rollback-engine-jar.ps1). ASCII only.
 param(
   [Parameter(Mandatory = $true)][string]$JarPath,
-  [Parameter(Mandatory = $true)][string]$Home,
+  [Parameter(Mandatory = $true)][string]$HomePath,
   [Parameter(Mandatory = $true)][int]$Port,
   [string]$ExpectSha256 = "",
   [string]$InstallDir = "$env:LOCALAPPDATA\Stand Desktop"
@@ -40,10 +40,10 @@ if ($mine) {
 }
 
 # 3) relaunch the app with the swap request
-$args = "--home `"$Home`" --port $Port --swap-jar `"$JarPath`""
-if ($ExpectSha256 -ne "") { $args += " --expect-sha256 $ExpectSha256" }
-Write-Output ("launching: stand-desktop.exe " + $args)
-Start-Process -FilePath $exe -ArgumentList $args | Out-Null
+$swapArgs = "--home `"$HomePath`" --port $Port --swap-jar `"$JarPath`""
+if ($ExpectSha256 -ne "") { $swapArgs += " --expect-sha256 $ExpectSha256" }
+Write-Output ("launching: stand-desktop.exe " + $swapArgs)
+Start-Process -FilePath $exe -ArgumentList $swapArgs | Out-Null
 
 # 4) wait for /api/health and report the engine version
 $deadline = (Get-Date).AddSeconds(150)
@@ -61,4 +61,4 @@ if ($version -eq "") {
 }
 Write-Output ("engine version now: " + $version)
 Write-Output ("backup dir: " + (Join-Path $InstallDir "engine\backup"))
-Write-Output ("shell log: " + (Join-Path $Home "logs\desktop-shell.log"))
+Write-Output ("shell log: " + (Join-Path $HomePath "logs\desktop-shell.log"))

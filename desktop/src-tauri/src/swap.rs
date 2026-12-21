@@ -49,7 +49,9 @@ pub fn sha256_hex(path: &Path) -> Result<String, String> {
     let mut f = std::fs::File::open(path)
         .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
     let mut h = Sha256::new();
-    let mut buf = [0u8; 1 << 20];
+    // 1 MiB on the stack overflows the default 1 MiB main-thread stack on
+    // Windows — keep the streaming buffer on the heap.
+    let mut buf = vec![0u8; 1 << 20];
     loop {
         let n = f
             .read(&mut buf)
@@ -137,8 +139,13 @@ pub fn installed_name_for(selected: &Path) -> String {
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
     let raw = raw.trim();
-    if raw.starts_with(JAR_PREFIX) && raw.ends_with(".jar") {
-        return raw.to_string();
+    if raw.starts_with(JAR_PREFIX) {
+        // Backup names look like `<original>.prev-<label>` where original
+        // already starts with the jar prefix and ends with `.jar` — recover
+        // that original name so a restored backup lands under its real name.
+        if let Some(end) = raw.find(".jar") {
+            return raw[..end + 4].to_string();
+        }
     }
     let stem = raw.strip_suffix(".jar").unwrap_or(raw);
     let clean: String = stem
@@ -182,6 +189,16 @@ fn remove_locked(path: &Path) -> bool {
         std::thread::sleep(LOCK_RELEASE_SLEEP);
     }
     std::fs::remove_file(path).is_ok()
+}
+
+/// Remove the active jar together with its `.sha256` sidecar so the engine
+/// dir never keeps a stale sidecar for a jar that was swapped away.
+fn remove_active_with_sidecar(active: &Path) -> bool {
+    if let Some(name) = active.file_name().and_then(|n| n.to_str()) {
+        let sidecar = active.with_file_name(format!("{name}.sha256"));
+        let _ = std::fs::remove_file(&sidecar);
+    }
+    remove_locked(active)
 }
 
 fn is_backup(p: &Path) -> bool {
@@ -271,7 +288,7 @@ pub fn install_jar(
     }
 
     if let Some(a) = &active {
-        if !remove_locked(a) {
+        if !remove_active_with_sidecar(a) {
             let _ = std::fs::remove_file(&staged);
             return Err(format!(
                 "active jar {} is locked (engine still running?)",
@@ -317,7 +334,7 @@ pub fn restore_latest_backup(engine_dir: &Path) -> Result<PathBuf, String> {
         .to_string();
     let target = engine_dir.join(&name);
     if let Some(a) = engine::pick_newest_jar(engine_dir) {
-        if !remove_locked(&a) {
+        if !remove_active_with_sidecar(&a) {
             return Err(format!(
                 "active jar {} is locked; cannot roll back",
                 a.display()
@@ -444,6 +461,12 @@ mod tests {
             installed_name_for(Path::new("my engine (1).jar")),
             "stand-assembly-my-engine--1.jar"
         );
+        assert_eq!(
+            installed_name_for(Path::new(
+                "stand-assembly-2026.12.18-beta.4.jar.prev-20261221-153316"
+            )),
+            "stand-assembly-2026.12.18-beta.4.jar"
+        );
     }
 
     #[test]
@@ -455,6 +478,7 @@ mod tests {
         let selected = dir.join("stand-assembly-b.jar");
         write(&active, b"old-engine-bytes");
         write(&selected, b"new-engine-bytes");
+        write(&ed.join("stand-assembly-a.jar.sha256"), b"deadbeef\n");
         let sel_digest = sha256_hex(&selected).unwrap();
         let active_digest = sha256_hex(&active).unwrap();
 
@@ -463,6 +487,7 @@ mod tests {
         assert_eq!(sha256_hex(&out.installed).unwrap(), sel_digest);
         assert_eq!(engine::pick_newest_jar(&ed).unwrap(), out.installed);
         assert!(!active.exists());
+        assert!(!ed.join("stand-assembly-a.jar.sha256").exists());
         let backup = out.backup.unwrap();
         assert!(backup.file_name().unwrap().to_string_lossy().ends_with(".prev-T0"));
         assert_eq!(sha256_hex(&backup).unwrap(), active_digest);

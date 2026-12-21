@@ -27,7 +27,7 @@
 - 换入位置：`<安装目录>\engine\stand-assembly-*.jar`（非该命名模式的 jar 会按 `stand-assembly-<原名>.jar` 包装修入）。
 - 备份：`<安装目录>\engine\backup\<旧包名>.prev-<时间戳>` + 同名 `.sha256`；最多保留 3 份，超出自动删最旧。
 - **回退命令**（任选其一）：
-  - 脚本：`powershell -NoProfile -ExecutionPolicy Bypass -File desktop\packaging\rollback-engine-jar.ps1 -Home <数据根> -Port <端口> [-InstallDir "<安装目录>"]`（取最新备份按其 sidecar 校验后原路换回）。
+  - 脚本：`powershell -NoProfile -ExecutionPolicy Bypass -File desktop\packaging\rollback-engine-jar.ps1 -HomePath <数据根> -Port <端口> [-InstallDir "<安装目录>"]`（取**最新**一份备份按其 sidecar 校验后原路换回；有多份备份且要指定某一份时，改用 `swap-engine-jar.ps1 -JarPath <安装目录>\engine\backup\<包>.prev-<时间戳> …`，备份名会自动恢复成原名换回）。
   - 手工：退出壳（托盘 Quit）→ 把 `engine\backup\<包>.prev-*` 复制回 `engine\` 覆盖 → 重新启动壳。
 
 ## 拒装/失败行为
@@ -49,7 +49,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File desktop\packaging\build-desk
 
 # ③ 换包（已安装的桌面应用原地升级引擎）
 powershell -NoProfile -ExecutionPolicy Bypass -File desktop\packaging\swap-engine-jar.ps1 \
-  -JarPath <stand-assembly-新.jar> -Home <数据根> -Port <端口>
+  -JarPath <stand-assembly-新.jar> -HomePath <数据根> -Port <端口>
 #    → 输出 engine version now: <新版本>
 
 # ④ 验收
@@ -57,7 +57,7 @@ curl -s http://127.0.0.1:<端口>/api/health     # version 应为新 jar 的版�
 
 # ⑤ 回退
 powershell -NoProfile -ExecutionPolicy Bypass -File desktop\packaging\rollback-engine-jar.ps1 \
-  -Home <数据根> -Port <端口>
+  -HomePath <数据根> -Port <端口>
 ```
 
 注意：`swap-engine-jar.ps1` 会先停掉本安装目录的壳（引擎进程保留），再由带 `--swap-jar` 的新壳实例接管——托盘菜单路径则全程不重启壳。两者都要求「本壳拥有引擎」（附着模式不换包）。
