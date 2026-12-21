@@ -44,6 +44,13 @@ import scala.util.Try
  * answer-landing 批的「askerAlive 只读不杀、零超时纪律不破」——本面不引入任何
  * 运行时超时。前端镜像另有 24h 寿限兜底（askPending.js，同一批）。
  *
+ * 2026-12-21（作者 10:10 裁定，撤销 C/R5 的 boot 期 staleSession 探针）：非 delegate
+ * 来源的挂起提问跨重启**保留并重挂回 hub**（仍可作答）——boot 期 agentRegistry 是
+ * 惰性空表，「查无」≠「已死」（实证 asknb-c73e88adf5dc48c2 挂起 13.4h 被误判过期）。
+ * 只有 fix3618 判据（delegate 任务行终态/查无）才过期关闭，且回执行不再声称
+ * 「回答通道失效」；唤醒不了的来源由 LateAskUserReply 落 SessionMailbox 持久邮箱
+ * （会话唤醒即排水），答案不因重启丢失。
+ *
  * 并发口径：hub 侧调用已被 hub actor 的 turn 串行化；bootReconcile 在 listen
  * 之前的 boot 链上跑。文件读写统一走 `synchronized` 读-改-写 + 原子 tmp+rename
  * （AskUserSecretSink.atomicWriteJson 先例），频率 = 提问量级（低），不做缓存。
@@ -246,14 +253,9 @@ class PendingAskLedger(
     retireAskTodo: String => IO[Unit] = _ => IO.unit,
     requesterGone: String => IO[Option[String]] = _ => IO.pure(None),
     /**
-     * C/R5（作者 2026-12-19 裁定）：来源回合 / 会话已不在的历史 pending 提问不再重放。
-     * `staleSession(sourceSession)` = `Some(reason)` ⇒ 该来源会话已不在（典型 = 上一进程的
-     * temp/一次回合会话）；`None` ⇒ 判据外/存活（保守保留）。缺省恒 None = 既有行为零变化。
-     */
-    staleSession: String => IO[Option[String]] = _ => IO.pure(None),
-    /**
      * C/R5 误清护栏：`isPendingLive(requestId)` = true ⇒ 该请求**正在被等待**（hub 有活槽位
      * / 等待方仍活）——不得清理、不得重放。判定面异常一律按「正在等待」保守保留。
+     * （原 C/R5 的 staleSession 探针已随作者 2026-12-21 裁定撤销——见类文档。）
      */
     isPendingLive: String => IO[Boolean] = _ => IO.pure(false)
   ): IO[Report] =
@@ -268,7 +270,6 @@ class PendingAskLedger(
         retireAskTodo,
         requesterGone,
         entriesById,
-        staleSession,
         isPendingLive
       )
       now = System.currentTimeMillis()
@@ -281,18 +282,14 @@ class PendingAskLedger(
           case Right(true) => IO.pure(e -> None) // 正在被等待：不清理不重放（保留）
           case Left(_) => IO.pure(e -> None) // 判不准 ⇒ 保守保留
           case Right(false) =>
-            requesterGone(e.sourceSession).attempt.flatMap {
-              case Right(Some(v)) => IO.pure(e -> Some(v))
-              case Right(None) =>
-                staleSession(e.sourceSession).attempt.map {
-                  case Right(v) => e -> v
-                  case Left(err) =>
-                    logger.warn(s"staleSession probe failed for ${e.requestId}: ${err.getMessage} — retained")
-                    e -> None
-                }
+            // 作者 2026-12-21 裁定：非 delegate 来源一律保守保留（原 C/R5 staleSession
+            // 探针已撤销——boot 期注册表惰性空表，查无 ≠ 已死）；死亡判定只剩 fix3618
+            // 的 requesterGone（delegate 任务行终态/查无）。
+            requesterGone(e.sourceSession).attempt.map {
+              case Right(v) => e -> v
               case Left(err) =>
                 logger.warn(s"requesterGone probe failed for ${e.requestId}: ${err.getMessage} — retained")
-                IO.pure(e -> None)
+                e -> None
             }
         }
       }
@@ -323,12 +320,15 @@ class PendingAskLedger(
           )
         ) *>
           // ② 持久回执行：历史重载的 pending 判据结构性失效（askUser 行不再是
-          // 「最后一条真实消息」）。best-effort——落盘失败不拦广播与清账。
+          // 「最后一条真实消息」）。文案（作者 2026-12-21 裁定）：不再声称「回答通道
+          // 失效」——本臂只对 fix3618 判据（delegate 任务行终态/查无）触发，写明
+          // 真因与继续路径。best-effort——落盘失败不拦广播与清账。
           appendReceipt(
             e.rootSessionId,
             UiMessage.System(
-              s"问题已过期关闭（引擎重启孤儿对账）：提问方已随上次引擎重启结束，回答通道失效 — " +
-                s"requestId=${e.requestId}，来源 ${e.sourceAgent}/${e.sourceSession}，挂起 ${ageH}h",
+              s"问题已关闭（引擎启动对账）：提问方会话已终态或已不存在（${goneDetail.getOrElse("detail 不可判")}），" +
+                s"问题不再等待作答 — requestId=${e.requestId}，来源 ${e.sourceAgent}/${e.sourceSession}，挂起 ${ageH}h。" +
+                s"如需继续，请在原会话重新提出",
               None,
               Some(Json.obj("requestId" -> e.requestId.asJson, "expiredKind" -> "restart-orphan".asJson))
             )
@@ -442,7 +442,6 @@ class PendingAskLedger(
     retireAskTodo: String => IO[Unit],
     requesterGone: String => IO[Option[String]],
     entriesById: Map[String, Entry],
-    staleSession: String => IO[Option[String]] = _ => IO.pure(None),
     isPendingLive: String => IO[Boolean] = _ => IO.pure(false)
   ): IO[DbBootPlan] =
     dbHandle match
@@ -480,8 +479,9 @@ class PendingAskLedger(
                   appendReceipt(
                     row.rootSessionId,
                     UiMessage.System(
-                      s"问题已过期关闭（引擎重启孤儿对账）：提问方已随上次引擎重启结束，回答通道失效 — " +
-                        s"requestId=${row.requestId}，来源 ${row.sourceAgent}/${row.sourceSession}，挂起 ${ageH}h",
+                      s"问题已关闭（引擎启动对账）：提问方会话已终态或已不存在（$detail），" +
+                        s"问题不再等待作答 — requestId=${row.requestId}，来源 ${row.sourceAgent}/${row.sourceSession}，挂起 ${ageH}h。" +
+                        s"如需继续，请在原会话重新提出",
                       None,
                       Some(Json.obj("requestId" -> row.requestId.asJson, "expiredKind" -> "restart-orphan".asJson))
                     )
@@ -525,62 +525,57 @@ class PendingAskLedger(
                         .as(retainedRow())
                     case Right(Some(detail)) => closeStale(detail)
                     case Right(None) =>
-                      staleSession(row.sourceSession).attempt.flatMap {
-                        case Left(err) =>
-                          logger
-                            .warn(s"staleSession probe failed requestId=${row.requestId}: ${err.getMessage} — retained")
-                            .as(retainedRow())
-                        case Right(Some(detail)) => closeStale(detail)
-                        case Right(None) =>
-                          // 请求方存活/判据外 ⇒ 重新挂起（mayReinstallAsOrdinaryCard 同闸；
-                          // hub sink 缺席 = 单留库不丢，同 permission 腿语义）。
-                          if !PendingAskLedger.mayReinstallAsOrdinaryCard(row) then
+                      // 请求方存活/判据外 ⇒ 重新挂起（mayReinstallAsOrdinaryCard 同闸；
+                      // hub sink 缺席 = 单留库不丢，同 permission 腿语义）。
+                      // 作者 2026-12-21 裁定：原 C/R5 staleSession 探针已撤销——非 delegate
+                      // 来源（bot/temp/root）一律走本臂（保留 + 重挂），唤醒不了的来源由
+                      // LateAskUserReply 落 SessionMailbox 持久邮箱兜底。
+                      if !PendingAskLedger.mayReinstallAsOrdinaryCard(row) then
+                        logger
+                          .warn(
+                            s"mount approval recovery unavailable; retained without card requestId=${row.requestId}"
+                          )
+                          .as(DbAskOutcome(row.requestId, "kept", Option.empty[Entry]))
+                      else
+                        val entryOpt = entriesById.get(row.requestId)
+                        val req = rebuiltRequest(row, entryOpt)
+                        val retainedEntry = entryOpt.getOrElse(
+                          Entry(
+                            requestId = row.requestId,
+                            kind = row.kind,
+                            rootSessionId = row.rootSessionId,
+                            sourceSession = row.sourceSession,
+                            sourceAgent = row.sourceAgent,
+                            firstQuestion = row.firstQuestion,
+                            createdAt = row.createdAt,
+                            payload = req.payload
+                          )
+                        )
+                        reinstallSink match
+                          case Some(sink) =>
+                            audit
+                              .info(
+                                s"event=ask-rehung requestId=${row.requestId} kind=${row.kind} " +
+                                  s"rootSessionId=${row.rootSessionId} sourceSession=${row.sourceSession} " +
+                                  s"sourceAgent=${row.sourceAgent} ageHours=$ageH reason=requester-alive source=db-pending"
+                              )
+                              .handleErrorWith(_ => IO.unit) *>
+                              (sink ! InteractionHubCommand.Request(req)).void
+                                .as(DbAskOutcome(row.requestId, "rehung", Some(retainedEntry)))
+                                .handleErrorWith(err =>
+                                  logger
+                                    .warn(
+                                      s"db pending ask rehang tell failed requestId=${row.requestId}: ${err.getMessage}"
+                                    )
+                                    .as(DbAskOutcome(row.requestId, "rehung", Some(retainedEntry)))
+                                )
+                          case None =>
                             logger
                               .warn(
-                                s"mount approval recovery unavailable; retained without card requestId=${row.requestId}"
+                                s"db pending ask rehang skipped (hub sink 未注册——InteractionHub 未装配): 单留库不丢 " +
+                                  s"requestId=${row.requestId}"
                               )
-                              .as(DbAskOutcome(row.requestId, "kept", Option.empty[Entry]))
-                          else
-                            val entryOpt = entriesById.get(row.requestId)
-                            val req = rebuiltRequest(row, entryOpt)
-                            val retainedEntry = entryOpt.getOrElse(
-                              Entry(
-                                requestId = row.requestId,
-                                kind = row.kind,
-                                rootSessionId = row.rootSessionId,
-                                sourceSession = row.sourceSession,
-                                sourceAgent = row.sourceAgent,
-                                firstQuestion = row.firstQuestion,
-                                createdAt = row.createdAt,
-                                payload = req.payload
-                              )
-                            )
-                            reinstallSink match
-                              case Some(sink) =>
-                                audit
-                                  .info(
-                                    s"event=ask-rehung requestId=${row.requestId} kind=${row.kind} " +
-                                      s"rootSessionId=${row.rootSessionId} sourceSession=${row.sourceSession} " +
-                                      s"sourceAgent=${row.sourceAgent} ageHours=$ageH reason=requester-alive source=db-pending"
-                                  )
-                                  .handleErrorWith(_ => IO.unit) *>
-                                  (sink ! InteractionHubCommand.Request(req)).void
-                                    .as(DbAskOutcome(row.requestId, "rehung", Some(retainedEntry)))
-                                    .handleErrorWith(err =>
-                                      logger
-                                        .warn(
-                                          s"db pending ask rehang tell failed requestId=${row.requestId}: ${err.getMessage}"
-                                        )
-                                        .as(DbAskOutcome(row.requestId, "rehung", Some(retainedEntry)))
-                                    )
-                              case None =>
-                                logger
-                                  .warn(
-                                    s"db pending ask rehang skipped (hub sink 未注册——InteractionHub 未装配): 单留库不丢 " +
-                                      s"requestId=${row.requestId}"
-                                  )
-                                  .as(DbAskOutcome(row.requestId, "rehung", Some(retainedEntry)))
-                      }
+                              .as(DbAskOutcome(row.requestId, "rehung", Some(retainedEntry)))
                   }
               }
             }
