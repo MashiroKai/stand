@@ -219,6 +219,34 @@ private[gateway] object BotRoutes:
           }
       }
 
+  /**
+   * Bot 插件「运行时挂载 + 事件任务预置」共用腿（三修批① 2026-12-21）：PUT
+   * 「插件列表变化」与 POST /api/bots 创建即带插件两个入口走**同一实现**——创建即
+   * 勾选 = 立即运行时挂载（`syncBotPluginsRuntime`：账本 retain ＋ 缺失补挂 acquire）
+   * ＋ 立即预置 Bot 作用域事件任务（`PluginEventTaskPreset.syncForBot`，幂等键
+   * `plugin-event:<plugin>:<eventId>`），不再要求二次保存才出现任务/挂载。两条腿都
+   * best-effort（失败 warn 不阻断回执，与 PUT 侧原语义一致）。
+   */
+  private def syncBotPluginsAndPresetEvents(ctx: RestApiCtx, bot: BotRecord, presetEvents: Boolean): IO[Unit] =
+    import ctx.*
+    val presetLeg =
+      if !presetEvents then IO.unit
+      else
+        nebflow.core.eventtask.PluginEventTaskPreset
+          .syncForBot(bot, sharedResources.eventTaskStore, bots = List(bot))
+          .flatMap { _ =>
+            sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
+              (if wsHub == null then IO.unit
+               else
+                 wsHub.broadcast(
+                   Json.obj("type" -> "eventTasksUpdated".asJson, "timestamp" -> System.currentTimeMillis().asJson)
+                 ))
+          }
+          .handleErrorWith(e =>
+            ctx.logger.warn(s"plugin event task preset failed for bot '${bot.id}': ${e.getMessage}")
+          )
+    BotIdentityResolver.syncBotPluginsRuntime(bot.sessionId, bot.plugins, sharedResources.pluginMcp) *> presetLeg
+
   private def syncBotRuntimeAfterUpdate(
     ctx: RestApiCtx,
     bot: BotRecord,
@@ -272,23 +300,7 @@ private[gateway] object BotRoutes:
         val pluginListChanged = previousPlugins match
           case Some(prev) => prev.map(_.trim).filter(_.nonEmpty).distinct != cleanNow
           case None => true
-        val presetEvents =
-          if !pluginListChanged then IO.unit
-          else
-            nebflow.core.eventtask.PluginEventTaskPreset
-              .syncForBot(bot, sharedResources.eventTaskStore, bots = List(bot))
-              .flatMap { _ =>
-                sharedResources.eventTaskService.traverse_(_.notifyTaskChange()) *>
-                  (if wsHub == null then IO.unit
-                   else
-                     wsHub.broadcast(
-                       Json.obj("type" -> "eventTasksUpdated".asJson, "timestamp" -> System.currentTimeMillis().asJson)
-                     ))
-              }
-              .handleErrorWith(e =>
-                ctx.logger.warn(s"plugin event task preset failed for bot '${bot.id}': ${e.getMessage}")
-              )
-        BotIdentityResolver.syncBotPluginsRuntime(bot.sessionId, bot.plugins, sharedResources.pluginMcp) *> presetEvents
+        syncBotPluginsAndPresetEvents(ctx, bot, presetEvents = pluginListChanged)
     val broadcastBotUpdated =
       if wsHub == null then IO.unit
       else
@@ -604,13 +616,20 @@ private[gateway] object BotRoutes:
                                   case None => IO.unit
                                 }
                               case None => IO.unit
+                            // 三修批①（canary 观察①）：创建即带插件 = 立即走与 PUT 列表变化
+                            // 等同的「挂载 + 预置事件任务」腿（共用 syncBotPluginsAndPresetEvents）
+                            // ——不再要求二次保存才出现任务/挂载。
+                            val syncPlugins =
+                              if savedBot.plugins.isEmpty then IO.unit
+                              else syncBotPluginsAndPresetEvents(ctx, savedBot, presetEvents = true)
                             (sessionStore.getOrCreateSession(
                               savedBot.sessionId,
                               savedBot.name,
                               sessionKind = Some("bot")
                             ) *>
                               sessionStore.promoteToBotSession(savedBot.sessionId, savedBot.id, Some(savedBot.name)) *>
-                              syncModel).attempt *>
+                              syncModel *>
+                              syncPlugins).attempt *>
                               Ok(Json.obj("bot" -> savedBot.asJson))
                           }
                         case Left(err) => BadRequest(Json.obj("error" -> err.asJson))

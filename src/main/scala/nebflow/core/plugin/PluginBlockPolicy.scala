@@ -94,7 +94,8 @@ object PluginBlockPolicy:
             IO(
               logger.infoSync(
                 s"Plugin '$name' blocked by $by${if reason.nonEmpty then s" ($reason)" else ""} — " +
-                  "removed from the catalog, refused at dispatch/load gates, in-flight MCP servers stopped at the next trust revalidation"
+                  "removed from the catalog, refused at dispatch/load gates; in-flight MCP servers are stopped " +
+                  "immediately by the block entrypoint (PluginMcpManager.stopForPlugin, no revalidation wait)"
               )
             )
         case Left(e) => IO(logger.warnSync(s"Plugin '$name' block refused: $e"))

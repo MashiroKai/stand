@@ -379,6 +379,15 @@ private[gateway] object PresenceRoutes:
         if recordOpt.isDefined || sharedResources.sessionStore == null then IO.pure(false)
         else nebflow.agent.BotIdentityResolver.isTempSession(Some(session), sharedResources.sessionStore)
       sessionLive = recordOpt.isDefined || isTemp
+      // B1 结构闸（三修批② 2026-12-21）：会话层级判据现读——bot 会话（meta
+      // `sessionKind=bot`）在 layer2 面只许拒绝（bot 型插件只能走 Bot 配置腿；
+      // 非 bot 型插件不得挂 Bot 会话）。元数据查不到按非 bot 处理。
+      sessionIsBot <-
+        if sharedResources.sessionStore == null then IO.pure(false)
+        else
+          sharedResources.sessionStore
+            .getSessionMeta(session)
+            .map(nebflow.agent.BotIdentityResolver.isBotSession)
       // 卡面与答复按 root 桶路由（sendPermissionRequest 同款回退：root 缺省 = 会话自身）。
       rootSessionId = recordOpt
         .map(_.rootSessionId)
@@ -398,7 +407,11 @@ private[gateway] object PresenceRoutes:
             IO.raiseError[nebflow.core.plugin.PluginRegistry.PluginDef](new IllegalArgumentException(err))
           case Right(pok) => IO.pure(pok)
         }
-        _ <- nebflow.core.plugin.SessionPluginMounts.guard(Right(p), agentLoadOn = cfg.agentLoad) match
+        _ <- nebflow.core.plugin.SessionPluginMounts.guard(
+              Right(p),
+              agentLoadOn = cfg.agentLoad,
+              sessionIsBot = sessionIsBot
+            ) match
           case Left(err) => IO.raiseError[Unit](new IllegalArgumentException(err))
           case Right(_) => IO.unit
         // 幂等面（R1/R2）：账本已挂 or spawn 静态授予已覆盖 ⇒ no-op 回执（不重复
@@ -3303,9 +3316,11 @@ private[gateway] object PresenceRoutes:
 
       // POST /plugins/:name/revoke — **封禁**（deny-list；2026-09-13 无审批批语义变更）：
       // 写 `plugins.revoked.<name> = {at, by, reason}`（**独立命名空间**，不被任何 approve
-      // 抹掉）⇒ ① 不进分发器目录 ② 闸 A/B/C/E 拒（resolve Left）③ 在飞 MCP 下个 30s
-      // 重验 tick 停掉。路径名保留（零迁移），语义从「撤回审批」翻转为「点名封禁」。
-      // body（可选）：{"reason": "…"}。**解封**走下方 /unblock。
+      // 抹掉）⇒ ① 不进分发器目录 ② 闸 A/B/C/E 拒（resolve Left）③ 在飞 MCP **立即停**
+      // （三修批③ 2026-12-21：封禁落盘后马上调 PluginMcpManager.stopForPlugin——复用
+      // 既有停机路径＋持有会话提醒；原「≤30s 重验 tick 停」的 tick 已随 #5195 节点引擎
+      // 退役删除、等待＝永不，canary 实测 30s+ 子进程未停）。路径名保留（零迁移），语义
+      // 从「撤回审批」翻转为「点名封禁」。body（可选）：{"reason": "…"}。**解封**走下方 /unblock。
       case req @ POST -> Root / "plugins" / name / "revoke" =>
         withAuth(req) {
           if !isValidAgentName(name) then BadRequest(Json.obj("error" -> "Invalid plugin name".asJson))
@@ -3314,13 +3329,43 @@ private[gateway] object PresenceRoutes:
               val reason = body.hcursor.downField("reason").as[String].toOption.getOrElse("")
               nebflow.core.plugin.PluginBlockPolicy.block(name, reason, "panel/rest").flatMap {
                 case Right(_) =>
-                  Ok(
-                    ApiJson.okMessage(
-                      s"Plugin '$name' is now BLOCKED (deny-list) — it leaves the catalog, is refused on " +
-                        "new dispatches and at node start, and its in-flight MCP servers are stopped within 30s. " +
-                        s"Unblock with POST /api/plugins/$name/unblock or CLI 'stand plugin unblock $name'."
-                    )
-                  )
+                  // 三修批③：封禁即**立即停**该插件名下全部在飞 MCP（不等任何重验 tick）。
+                  // 提醒走 agent 注册表现读 → ImmediateInput（turn 边界注入，不打断进行中
+                  // turn）；注册表无记录的持有会话 = best-effort no-op。停机失败不翻转封禁
+                  // 结果（记 WARN——封禁本身已生效，闸面拒绝是主判据）。
+                  val notifySession: (String, String) => IO[Unit] = (sid, text) =>
+                    sharedResources.agentRegistry.get.flatMap { reg =>
+                      reg.get(sid).map(_.ref) match
+                        case None => IO.unit
+                        case Some(ref) =>
+                          ref ! nebflow.actor.AgentCommand.ImmediateInput(
+                            text = text,
+                            source = Some("plugin-block"),
+                            eventType = Some("plugin-mcp-stopped"),
+                            fromUser = false
+                          )
+                    }
+                  sharedResources.pluginMcp
+                    .stopForPlugin(name, notifySession)
+                    .handleErrorWith { e =>
+                      IO(
+                        nebflow.shared.NebflowLogger
+                          .forName("stand.gateway.plugins")
+                          .warnSync(s"post-block immediate MCP stop failed for '$name': ${e.getMessage}")
+                      ).as(Nil)
+                    }
+                    .flatMap { stopped =>
+                      val stoppedNote =
+                        if stopped.isEmpty then "no in-flight MCP servers were running"
+                        else s"in-flight MCP server(s) stopped immediately: ${stopped.mkString(", ")}"
+                      Ok(
+                        ApiJson.okMessage(
+                          s"Plugin '$name' is now BLOCKED (deny-list) — it leaves the catalog, is refused on " +
+                            s"new dispatches and at node start, and $stoppedNote. " +
+                            s"Unblock with POST /api/plugins/$name/unblock or CLI 'stand plugin unblock $name'."
+                        )
+                      )
+                    }
                 case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
               }
             }

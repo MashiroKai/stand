@@ -5,6 +5,7 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
+import nebflow.actor.{AgentCommand, AgentKind, AgentRecord, ActorRef}
 import nebflow.agent.{BotIdentityResolver, SharedResources}
 import nebflow.core.{BotStore, SessionStore}
 import nebflow.core.plugin.{PluginRegistry, SessionPluginMounts}
@@ -45,6 +46,9 @@ class BotSessionPluginLoadSpec extends CatsEffectSuite:
   private val token = "bot-session-plugin-load-test-token"
   private val trackedSessions = scala.collection.mutable.ListBuffer.empty[String]
   private val trackedBots = scala.collection.mutable.ListBuffer.empty[String]
+
+  /** 无需真 actor：stub 记录只为过 layer2 的 sessionLive 判据（结构闸拒绝腿不发 actor 通知）。 */
+  private val stubRef = null.asInstanceOf[ActorRef[AgentCommand]]
 
   override def beforeEach(context: BeforeEach): Unit =
     root = os.temp.dir(prefix = "bot-plugin-load-")
@@ -279,3 +283,48 @@ class BotSessionPluginLoadSpec extends CatsEffectSuite:
     val err = resp.as[Json].unsafeRunSync().hcursor.downField("error").as[String].getOrElse("")
     assert(err.contains("unknown session"), s"fallthrough 进 layer2（非 bot 腿报错文）：$err")
     assertEquals(SessionPluginMounts.mounted(meta.id), Nil, "账本零写入")
+
+  // ── B1 两层注入结构闸（三修批② 2026-12-21）：类型 × 层级判据落进后端 guard ──
+
+  test("B1 结构闸：非 bot 会话 + bot 型插件 ⇒ 400（agent 自选挂载面永不注入 bot 型交互插件，不再只靠前端过滤）"):
+    // 标准会话（meta 无 kind）+ 注册 stub AgentRecord（过 sessionLive 判据，直抵 guard）
+    val meta = sessionStore.createSession("Std Session").unsafeRunSync()
+    trackedSessions += meta.id
+    writePlugin("spec-bot-pack", pluginType = Some("bot"), tools = List("WebSearch"))
+    currentResources.agentRegistry
+      .update(_ + (meta.id -> AgentRecord(meta.id, stubRef, AgentKind.Root, rootSessionId = meta.id)))
+      .unsafeRunSync()
+
+    val resp = routes.run(mountReq(meta.id, "spec-bot-pack")).unsafeRunSync()
+    assertEquals(resp.status, Status.BadRequest)
+    val err = resp.as[Json].unsafeRunSync().hcursor.downField("error").as[String].getOrElse("")
+    assert(err.contains("bot-type plugin"), s"拒绝原因点名 bot 型：$err")
+    assert(err.contains("configuration"), s"拒绝原因指向 Bot 配置腿（挂载腿专属）：$err")
+    assertEquals(SessionPluginMounts.mounted(meta.id), Nil, "账本零写入")
+    val botCheck = BotStore.default.findBySessionId(meta.id).unsafeRunSync()
+    assertEquals(botCheck, None, "非 bot 会话不产生 Bot 配置写入")
+
+  test("B1 结构闸：bot 会话 legacy 兜底腿（meta=bot、无 BotRecord、已 spawn）——bot 型与非 bot 型都拒、错误可读"):
+    val meta = sessionStore.createSession("Legacy Spawned Bot", sessionKind = Some("bot")).unsafeRunSync()
+    trackedSessions += meta.id
+    writePlugin("spec-bot-pack", pluginType = Some("bot"), tools = List("WebSearch"))
+    writePlugin("spec-plain-pack", tools = List("Curl"))
+    currentResources.agentRegistry
+      .update(_ + (meta.id -> AgentRecord(meta.id, stubRef, AgentKind.Root, rootSessionId = meta.id)))
+      .unsafeRunSync()
+
+    // 非 bot 型 × Bot 会话 ⇒ 结构闸拒（原本会经 legacy 兜底静默挂上——现在显式拒绝）
+    val rPlain = routes.run(mountReq(meta.id, "spec-plain-pack")).unsafeRunSync()
+    assertEquals(rPlain.status, Status.BadRequest)
+    val errPlain = rPlain.as[Json].unsafeRunSync().hcursor.downField("error").as[String].getOrElse("")
+    assert(
+      errPlain.contains("non-bot plugins cannot be mounted on a Bot session"),
+      s"拒绝原因点名 Bot 会话：$errPlain"
+    )
+    // bot 型 × layer2 面同样拒（挂载腿 = Bot 配置专属，不因 legacy 兜底放行）
+    val rBot = routes.run(mountReq(meta.id, "spec-bot-pack")).unsafeRunSync()
+    assertEquals(rBot.status, Status.BadRequest)
+    val errBot = rBot.as[Json].unsafeRunSync().hcursor.downField("error").as[String].getOrElse("")
+    assert(errBot.contains("bot-type plugin"), s"拒绝原因点名 bot 型（配置腿专属）：$errBot")
+
+    assertEquals(SessionPluginMounts.mounted(meta.id), Nil, "两笔拒绝都账本零写入")

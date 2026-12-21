@@ -328,6 +328,44 @@ class PluginMcpManagerSpec extends CatsEffectSuite:
     end for
   }
 
+  test("三修批③ 封禁立即停: stopForPlugin 点名插件 ⇒ 全部在飞 server 立即停 + 持有会话提醒（零等待、幂等、不误伤）") {
+    val (reminded, setReminded) =
+      val ref = new java.util.concurrent.ConcurrentLinkedQueue[String]()
+      (ref, (sid: String, text: String) => IO(ref.add(s"$sid|$text")).void)
+    for
+      mgr <- PluginMcpManager.create
+      _ <- mgr.acquire("sess-immediate-1", List(goodPlugin)).void
+      _ <- mgr.acquire("sess-immediate-2", List(goodPlugin)).void
+      before <- mgr.runningServers
+      stopped <- mgr.stopForPlugin("echo-plugin", setReminded)
+      after <- mgr.runningServers
+      tools <- IO
+        .blocking(ToolRegistry.ALL_TOOLS.map(_.name))
+        .map(_.exists(_.startsWith("mcp__plugin_echo-plugin_srv__")))
+      // 幂等腿：server 已停 ⇒ 重复点名 Nil
+      stoppedAgain <- mgr.stopForPlugin("echo-plugin", setReminded)
+      // 不误伤腿：他插件点名不影响其运行中 server
+      _ <- mgr.acquire("sess-other", List(goodPlugin.copy(name = "other-plugin"))).void
+      otherStopped <- mgr.stopForPlugin("echo-plugin", setReminded)
+      otherRunning <- mgr.runningServers
+      _ <- mgr.release("sess-other")
+    yield
+      assertEquals(before.get("plugin_echo-plugin_srv"), Some(2), "前置：server 在飞（refcount=2）")
+      assertEquals(stopped, List("plugin_echo-plugin_srv"), "点名插件 ⇒ 其 server 立即停（复用同一停机路径）")
+      assert(!after.contains("plugin_echo-plugin_srv"), "立即停腿后 server 必须已停（不再等重验 tick）")
+      assert(!tools, "立即停 ⇒ 工具同步注销")
+      val msgs = reminded.toArray.map(_.toString).toList
+      assert(
+        msgs.exists(m => m.startsWith("sess-immediate-1|") && m.contains("[plugin-block]")),
+        s"持有会话 1 收到 block 提醒：$msgs"
+      )
+      assert(msgs.exists(_.startsWith("sess-immediate-2|")), s"持有会话 2 同样收到提醒：$msgs")
+      assertEquals(stoppedAgain, Nil, "幂等：无运行 server ⇒ Nil")
+      assertEquals(otherStopped, Nil, "点名他插件 ⇒ 不误伤")
+      assertEquals(otherRunning.get("plugin_other-plugin_srv"), Some(1), "他插件的 server 不受影响")
+    end for
+  }
+
   test("闸 D: 包从注册表消失（目录被删）→ 停用（既有行为保留）") {
     val (reminded, setReminded) =
       val ref = new java.util.concurrent.ConcurrentLinkedQueue[String]()
