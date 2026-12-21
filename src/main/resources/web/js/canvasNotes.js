@@ -35,6 +35,10 @@ let currentPane = null;
 let activeFilter = 'all';
 let pendingSel = null;
 let editingNoteId = null;
+// 笔记模式钉位：点既有高亮唤出的工具条没有选区依托（点击即塌缩选区），
+// 选区同步循环（canvasSelectionAsk mouseup→scheduleSync(0)）会在 click 的
+// show 之后紧跟一次 hide——不钉住就会「显示不足一帧即被藏」，表现为一闪一闪。
+let notePinned = false;
 
 /** DOM elements */
 let toolbarEl = null;
@@ -360,6 +364,7 @@ function positionFixedNearRect(el, rect, bounds, preferBelow = false) {
 function showToolbar(sel, bounds, editId = null) {
   pendingSel = sel;
   editingNoteId = editId;
+  notePinned = !!editId; // 笔记模式（点既有高亮）钉住；选区模式不钉
   const bar = ensureToolbar();
   removeBtnEl.hidden = !editId;
 
@@ -372,6 +377,7 @@ function showToolbar(sel, bounds, editId = null) {
 }
 
 function hideToolbar() {
+  notePinned = false;
   if (toolbarEl) toolbarEl.hidden = true;
 }
 
@@ -807,7 +813,10 @@ export function initCanvasNotes() {
 
   setSelectionToolbarHandler({
     show: (sel, bounds) => showToolbar(sel, bounds, null),
-    hide: () => hideToolbar(),
+    // 选区同步的自动藏匿（mouseup/touchend/selectionchange → scheduleSync）只管
+    // 选区模式；笔记模式（点既有高亮，无选区依托）不在此收起 —— 收起仍由
+    // light dismiss（点外部）/Esc/工具条按钮/换页签负责（见下各 hideToolbar 调用点）。
+    hide: () => { if (!notePinned) hideToolbar(); },
   });
 
   // Click on existing highlight in Markdown or PDF
