@@ -84,6 +84,9 @@ class NeblinkService private (
   def setRelayTunnel(tunnel: NeblinkRelayTunnel): Unit = _relayTunnel = Some(tunnel)
   def relayTunnelOpt: Option[NeblinkRelayTunnel] = _relayTunnel
 
+  /** 双地址主备选路状态（feat/kai-accel-hybrid-20261221）：relay 隧道（写侧唯一）与 REST 客户端（读侧）共读同一份。 */
+  val serverFailover: NeblinkServerFailover = new NeblinkServerFailover
+
   // ===== 踢下线停摆位（2026-09-14 踢旧批 r2，作者 17:07 裁定 C+B·客户端一刀）=====
   //
   // 为什么放在**服务**上而不是隧道里（r2 唯一失败点的返工面 1/2）：被踢端要停的不止

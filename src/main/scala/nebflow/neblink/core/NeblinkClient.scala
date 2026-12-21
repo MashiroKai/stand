@@ -30,7 +30,12 @@ case class NeblinkServerConfig(
    * the client authenticates via `/api/device/session` instead of the legacy
    * shared-secret `/api/device/login`.
    */
-  deviceToken: Option[String] = None
+  deviceToken: Option[String] = None,
+  /**
+   * 双地址主备（feat/kai-accel-hybrid-20261221）：可选备址（如阿里云兜底地址）。
+   * 缺省/空串 = 单地址模式，全部行为与改前一致。decoder 兼容：字段缺省即 None。
+   */
+  fallbackUrl: Option[String] = None
 )
 
 object NeblinkServerConfig:
@@ -45,7 +50,10 @@ object NeblinkServerConfig:
       networkId <- c.downField("networkId").as[String]
       secret <- c.downField("secret").as[Option[String]].map(_.getOrElse(""))
       deviceToken <- c.downField("deviceToken").as[Option[String]]
-    yield NeblinkServerConfig(url, networkId, secret, deviceToken)
+      // 双地址主备（feat/kai-accel-hybrid-20261221）：可选备址（如阿里云兜底地址）。
+      // 缺省 = 单地址模式，行为与改前一致。
+      fallbackUrl <- c.downField("fallbackUrl").as[Option[String]]
+    yield NeblinkServerConfig(url, networkId, secret, deviceToken, fallbackUrl)
   }
 
 // ===== Internal types (matching NebLink Server's JSON response format) =====
@@ -304,7 +312,12 @@ class NeblinkClient(
    * 用服务端自持的 `NEBFLOW_JWT_SECRET` 铸 HS256 用户 JWT 直灌此缝，其余传输面
    * （真 HTTP、真 E1/E2）不受影响。
    */
-  sessionTokenOverride: Option[String] = None
+  sessionTokenOverride: Option[String] = None,
+  /**
+   * 双地址主备（feat/kai-accel-hybrid-20261221）：与 relay 隧道共读的选路状态。
+   * None（既有装配点/测试缺省）= 恒用 `config.url`，行为与改前一致。
+   */
+  serverFailover: Option[NeblinkServerFailover] = None
 ) extends NeblinkClientPort
     with CloudSyncTransport:
   private val logger = NebflowLogger.forName("stand.neblink.client")
@@ -371,8 +384,15 @@ class NeblinkClient(
   /** E1 幂等能力是否已被本进程（或构造注入）证实。 */
   def e1IdempotencyCapabilityKnown: Boolean = e1IdempotencyAdvertised
 
-  /** 本端点的服务端 origin（账本按 origin 记能力证据；[[config]] 对外只读这一个字段）。 */
-  def serverOrigin: String = config.url
+  /**
+   * 本端点的服务端 origin（账本按 origin 记能力证据；[[config]] 对外只读这一个字段）。
+   *
+   * 双地址主备（feat/kai-accel-hybrid-20261221）：装配了选路状态时返回「现役地址」
+   * （最近稳定建连过的地址，否则当前偏好地址）——REST/附件/mail 与 relay 隧道
+   * 恒指向同一实例。未装配（缺省）= `config.url`，行为与改前一致。
+   */
+  def serverOrigin: String =
+    serverFailover.fold(config.url)(_.currentOrigin(config.url, config.fallbackUrl))
 
   /** C1: own `/24` prefixes from the last [[detectLocalEndpoints]] run (see [[localPrefixes]]). */
   @volatile private var cachedLocalPrefixes: Set[String] = Set.empty
@@ -585,7 +605,7 @@ class NeblinkClient(
               )
               .noSpaces
           )
-      result <- sendRequest("POST", s"${config.url}$path", body, None).flatMap {
+      result <- sendRequest("POST", s"${serverOrigin}$path", body, None).flatMap {
         case Right(respBody) =>
           decode[LoginResponse](respBody) match
             case Right(login) =>
@@ -696,7 +716,7 @@ class NeblinkClient(
               "uiPort" -> serverPort.asJson
             )
             .noSpaces
-          sendRequest("POST", s"${config.url}/api/device/heartbeat", body, Some(token)).flatMap {
+          sendRequest("POST", s"${serverOrigin}/api/device/heartbeat", body, Some(token)).flatMap {
             case Right(respBody) =>
               decode[HeartbeatResponse](respBody) match
                 case Right(hb) =>
@@ -789,7 +809,7 @@ class NeblinkClient(
       case Some(token) =>
         // sendRequest 的失败契约 = **内层** Left（传输异常不抛，走 Left(err)）⇒
         // 判送达必须拆两层；attempt 只兜 sendRequest 自己都不抛的意外。
-        sendRequest("DELETE", s"${config.url}/api/device/logout", "", Some(token)).attempt
+        sendRequest("DELETE", s"${serverOrigin}/api/device/logout", "", Some(token)).attempt
           .flatMap {
             case Right(Right(_)) => IO.pure(true)
             case other =>
@@ -811,7 +831,7 @@ class NeblinkClient(
   /** 查号：精确匹配 neblink_id（默认=邮箱），大小写不敏感。 */
   def lookupUser(q: String): IO[Either[String, Json]] =
     withSession { token =>
-      sendRequest("GET", s"${config.url}/api/users/lookup?q=${java.net.URLEncoder.encode(q, "UTF-8")}", "", Some(token))
+      sendRequest("GET", s"${serverOrigin}/api/users/lookup?q=${java.net.URLEncoder.encode(q, "UTF-8")}", "", Some(token))
         .map(_.flatMap(body => decode[Json](body).left.map(_.getMessage)))
     }
 
@@ -824,7 +844,7 @@ class NeblinkClient(
    */
   def searchUser(q: String): IO[Either[String, Json]] =
     withSession { token =>
-      sendRequest("GET", s"${config.url}/api/users/search?q=${java.net.URLEncoder.encode(q, "UTF-8")}", "", Some(token))
+      sendRequest("GET", s"${serverOrigin}/api/users/search?q=${java.net.URLEncoder.encode(q, "UTF-8")}", "", Some(token))
         .map(_.flatMap(body => decode[Json](body).left.map(_.getMessage)))
     }
 
@@ -836,7 +856,7 @@ class NeblinkClient(
     withSession { token =>
       sendRequest(
         "PUT",
-        s"${config.url}/api/users/me/neblink-id",
+        s"${serverOrigin}/api/users/me/neblink-id",
         Json.obj("neblinkId" -> neblinkId.asJson).noSpaces,
         Some(token)
       )
@@ -851,7 +871,7 @@ class NeblinkClient(
     withSession { token =>
       sendRequest(
         "GET",
-        s"${config.url}/api/users/me/neblink-id/available?q=${java.net.URLEncoder.encode(q, "UTF-8")}",
+        s"${serverOrigin}/api/users/me/neblink-id/available?q=${java.net.URLEncoder.encode(q, "UTF-8")}",
         "",
         Some(token)
       )
@@ -866,7 +886,7 @@ class NeblinkClient(
   def sendFriendRequest(query: String, note: Option[String] = None): IO[Either[String, Json]] =
     withSession { token =>
       val body = Json.obj("query" -> query.asJson, "note" -> note.asJson).noSpaces
-      sendRequest("POST", s"${config.url}/api/friends/requests", body, Some(token))
+      sendRequest("POST", s"${serverOrigin}/api/friends/requests", body, Some(token))
         .map(_.flatMap(resp => decode[Json](resp).left.map(_.getMessage)))
     }
 
@@ -894,7 +914,7 @@ class NeblinkClient(
     withSession { token =>
       sendRequestJsonWithStatus(
         "PUT",
-        s"${config.url}/api/friends/${enc(friendUserId)}/remark",
+        s"${serverOrigin}/api/friends/${enc(friendUserId)}/remark",
         body,
         Some(token)
       ).map {
@@ -1011,7 +1031,7 @@ class NeblinkClient(
       token =>
         sendRequestJsonWithStatus(
           "POST",
-          s"${config.url}/api/groups/${enc(conversationId)}/bots/${enc(ownerUserId)}/${enc(botId)}/activate",
+          s"${serverOrigin}/api/groups/${enc(conversationId)}/bots/${enc(ownerUserId)}/${enc(botId)}/activate",
           body,
           Some(token)
         ),
@@ -1076,7 +1096,7 @@ class NeblinkClient(
       ).flatten
       sendRequest(
         "POST",
-        s"${config.url}/api/friends/$friendUserId/messages",
+        s"${serverOrigin}/api/friends/$friendUserId/messages",
         Json.fromFields(fields).noSpaces,
         Some(token)
       )
@@ -1131,7 +1151,7 @@ class NeblinkClient(
       ).flatten
       sendRequestJsonWithStatus(
         "POST",
-        s"${config.url}/api/friends/$friendUserId/messages",
+        s"${serverOrigin}/api/friends/$friendUserId/messages",
         Json.fromFields(fields).noSpaces,
         Some(token)
       )
@@ -1194,7 +1214,7 @@ class NeblinkClient(
       ).flatten
       sendRequestJsonWithStatus(
         "POST",
-        s"${config.url}/api/groups/${enc(groupId)}/messages",
+        s"${serverOrigin}/api/groups/${enc(groupId)}/messages",
         Json.fromFields(fields).noSpaces,
         Some(token)
       )
@@ -1215,7 +1235,7 @@ class NeblinkClient(
    */
   def probeAttachmentCapability(friendUserId: String): IO[AttachmentCapability] =
     val path = AttachmentCapability.probePath(friendUserId)
-    withSession(token => sendRequest("POST", s"${config.url}$path", AttachmentCapability.ProbeBody, Some(token)))
+    withSession(token => sendRequest("POST", s"${serverOrigin}$path", AttachmentCapability.ProbeBody, Some(token)))
       .map(AttachmentCapability.judge)
 
   /**
@@ -1267,7 +1287,7 @@ class NeblinkClient(
       case Left(err) => IO.pure(Left(err))
       case Right(payload) =>
         withSession { token =>
-          sendRequest("POST", s"${config.url}/api/friends/${enc(friendUserId)}/attachments", payload, Some(token))
+          sendRequest("POST", s"${serverOrigin}/api/friends/${enc(friendUserId)}/attachments", payload, Some(token))
         }.map(_.flatMap(json(_)))
 
   /**
@@ -1299,7 +1319,7 @@ class NeblinkClient(
         withSession { token =>
           sendRequestWithHeaders(
             "POST",
-            s"${config.url}/api/friends/${enc(friendUserId)}/attachments",
+            s"${serverOrigin}/api/friends/${enc(friendUserId)}/attachments",
             payload,
             Some(token),
             // 统一传输幂等续传 §3.3: the operation key rides its OWN header —
@@ -1374,7 +1394,7 @@ class NeblinkClient(
     chunkSha256: String
   ): IO[Either[String, Json]] =
     withSession { token =>
-      val url = s"${config.url}/api/attachments/${enc(attachmentId)}/chunks?offset=$offset"
+      val url = s"${serverOrigin}/api/attachments/${enc(attachmentId)}/chunks?offset=$offset"
       sendRequestBytes("POST", url, bytes, Some(token), Map("X-Chunk-Sha256" -> chunkSha256))
         .map(_.flatMap(json(_)))
     }
@@ -1387,7 +1407,7 @@ class NeblinkClient(
    * 非 2xx **不抛**：调用方按状态码分派可判读态（410 已过期 / 404 不存在 / 403 非好友）。
    */
   def downloadAttachment(attachmentId: String): IO[Either[String, AttachmentFetch]] =
-    withSession(token => sendRequestBinary("GET", s"${config.url}/api/attachments/${enc(attachmentId)}", Some(token)))
+    withSession(token => sendRequestBinary("GET", s"${serverOrigin}/api/attachments/${enc(attachmentId)}", Some(token)))
 
   /**
    * E4 接收完毕回执（补件批 4b1 · §B.1 / §F.1b ②）：`POST /api/attachments/{id}/received`，
@@ -1411,7 +1431,7 @@ class NeblinkClient(
     withSession(token =>
       sendRequestJsonWithStatus(
         "POST",
-        s"${config.url}/api/attachments/${enc(attachmentId)}/received",
+        s"${serverOrigin}/api/attachments/${enc(attachmentId)}/received",
         Json.obj("wholeSha256" -> wholeSha256.asJson).noSpaces,
         Some(token)
       )
@@ -1562,7 +1582,7 @@ class NeblinkClient(
     withSession(token =>
       sendRequestJsonWithStatus(
         "GET",
-        s"${config.url}/api/conversations/${enc(conversationId)}/receipts",
+        s"${serverOrigin}/api/conversations/${enc(conversationId)}/receipts",
         "",
         Some(token)
       )
@@ -1596,7 +1616,7 @@ class NeblinkClient(
    * 由 session token 自行解身份，客户端不得自报身份）。
    */
   def proxyWithStatus(method: String, path: String, body: String): IO[Either[String, (Int, String)]] =
-    withSession(token => sendRequestJsonWithStatus(method, s"${config.url}$path", body, Some(token)))
+    withSession(token => sendRequestJsonWithStatus(method, s"${serverOrigin}$path", body, Some(token)))
 
   // ---- helpers ----
 
@@ -1779,7 +1799,7 @@ class NeblinkClient(
     body: String,
     allowSelfHeal: Boolean = true
   ): IO[Either[String, String]] =
-    withSession(token => sendRequest(method, s"${config.url}$path", body, Some(token)), allowSelfHeal)
+    withSession(token => sendRequest(method, s"${serverOrigin}$path", body, Some(token)), allowSelfHeal)
 
   private def withSessionJson[A](method: String, path: String, body: String, allowSelfHeal: Boolean = true)(using
     d: io.circe.Decoder[A]
@@ -1817,7 +1837,7 @@ class NeblinkClient(
     // `error` field is a remote-tool error, not an auth signal, and must never
     // feed the trigger.
     withSession(token =>
-      dispatchRequest("POST", s"${config.url}/api/relay/$targetDeviceId/exec", body, Some(token), timeout)
+      dispatchRequest("POST", s"${serverOrigin}/api/relay/$targetDeviceId/exec", body, Some(token), timeout)
     ).flatMap {
       case Right(respBody) =>
         // P6 诊断探针（delegate 断点追查，腿3 定案后）③A 侧 relay 响应 body 不再丢弃：
@@ -1955,7 +1975,7 @@ class NeblinkClient(
    * 纯函数 ⇒ spec 可直接断言形态（禁查询串、禁 body 内带 target、禁第二端点）。
    */
   def mailUrl(targetDeviceId: String): String =
-    s"${config.url}/api/relay/$targetDeviceId/mail"
+    s"${serverOrigin}/api/relay/$targetDeviceId/mail"
 
   def relayAgentMail(
     targetDeviceId: String,
@@ -2218,7 +2238,7 @@ class NeblinkClient(
     withSession { token =>
       sendRequestJsonWithStatus(
         "POST",
-        s"${config.url}${NeblinkClient.LogoutNotifyEndpoint}",
+        s"${serverOrigin}${NeblinkClient.LogoutNotifyEndpoint}",
         payload,
         Some(token)
       ).flatMap {
@@ -2291,7 +2311,7 @@ class NeblinkClient(
       ).flatten
       val qs = "?" + qp.mkString("&")
       val headers = ifNoneMatch.filter(_.nonEmpty).map(e => "If-None-Match" -> e).toList
-      sendSyncHttp("GET", s"${config.url}${CloudSyncCodec.SyncEndpointPath}$qs", "", Some(token), headers).map {
+      sendSyncHttp("GET", s"${serverOrigin}${CloudSyncCodec.SyncEndpointPath}$qs", "", Some(token), headers).map {
         case Left(err) => Left(err)
         case Right((304, _, etag)) =>
           Right(
@@ -2315,7 +2335,7 @@ class NeblinkClient(
     else
       withSession { token =>
         val payload = CloudSyncCodec.encodePushRequest(items)
-        sendSyncHttp("PUT", s"${config.url}${CloudSyncCodec.SyncEndpointPath}", payload, Some(token)).map {
+        sendSyncHttp("PUT", s"${serverOrigin}${CloudSyncCodec.SyncEndpointPath}", payload, Some(token)).map {
           case Left(err) => Left(err)
           case Right((status, body, etag)) if status >= 200 && status < 300 =>
             CloudSyncCodec.decodePushResult(body, etag, items.size)

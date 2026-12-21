@@ -2451,6 +2451,9 @@ object GatewayMain extends IOApp:
                                                             new nebflow.neblink.core.NeblinkClient(
                                                               nc.neblinkServer.get,
                                                               cfg.port.value,
+                                                              // 双地址主备（feat/kai-accel-hybrid-20261221）：
+                                                              // 与 relay 隧道共读同一份选路状态。
+                                                              serverFailover = Some(neblinkService.serverFailover),
                                                               onDeviceTokenRejected = Some(
                                                                 nebflow.neblink.logto.LogtoSilentRelogin.make(
                                                                   neblinkService,

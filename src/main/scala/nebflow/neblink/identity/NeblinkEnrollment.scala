@@ -382,6 +382,8 @@ object NeblinkEnrollment:
         val fresh = new NeblinkClient(
           newConfig,
           gatewayPort,
+          // 双地址主备（feat/kai-accel-hybrid-20261221）：热换客户端同样挂共享选路状态。
+          serverFailover = Some(ms.serverFailover),
           onDeviceTokenRejected = reloginHook,
           identity = Some(ms.identity),
           // 2026-09-14（踢旧批 r2）：自动登录的停摆门。被服务端 kick 后本客户端
