@@ -3342,6 +3342,7 @@ export default {
   'usage.card.total': 'Total',
   'usage.card.net': 'Net',
   'usage.card.hitLine': 'Cache hit {tokens} ({pct}%)',
+  'usage.card.cacheHitShort': 'Cache',
   'usage.card.formula': 'Total = input + output (input includes cache read/write, output includes reasoning) · Net = max(0, input − cache read) + output',
   'usage.totalFormula': 'Total = input + output; input includes cache read/write, output includes reasoning',
   'usage.cacheHit': 'Cache hit',

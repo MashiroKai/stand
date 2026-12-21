@@ -3269,6 +3269,7 @@ export default {
   'usage.card.total': '合计',
   'usage.card.net': '净消耗',
   'usage.card.hitLine': '缓存命中 {tokens}（占 {pct}%）',
+  'usage.card.cacheHitShort': '缓存',
   'usage.card.formula': '合计 = 输入 + 输出（输入含缓存读/写，输出含推理）· 净消耗 = max(0, 输入 − 缓存读) + 输出',
   'usage.totalFormula': '合计 = 输入 + 输出；输入含缓存读/写，输出含推理',
   'usage.cacheHit': '缓存命中',

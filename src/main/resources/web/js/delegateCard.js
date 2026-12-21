@@ -512,7 +512,7 @@ function syncElapsedTimer() {
   elapsedTicker.resume();
 }
 
-/** @type {WeakMap<HTMLElement, { sig: string, addText: string, addNum: number, delText: string, delNum: number, tokText: string, tokNum: number }>} */
+/** @type {WeakMap<HTMLElement, { sig: string, addText: string, addNum: number, delText: string, delNum: number, tokText: string, tokNum: number, cacheText: string, cacheNum: number }>} */
 const prevMetaState = new WeakMap();
 
 export function renderFlipText(targetEl, nextText, prevText, dir) {
@@ -579,36 +579,41 @@ export function renderFlipText(targetEl, nextText, prevText, dir) {
   targetEl.appendChild(frag);
 }
 
+/** 缓存命中率文本（一位小数、去尾 .0，如 62.6 / 100）；无输入量时 null（无从算占比）。 */
+function formatCachePct(usage) {
+  if (!usage || !(usage.inputTokens > 0)) return null;
+  const pct = (usage.cacheReadTokens / usage.inputTokens) * 100;
+  if (!Number.isFinite(pct)) return null;
+  return (Math.round(pct * 10) / 10).toFixed(1).replace(/\.0$/, '');
+}
+
 function renderMetaRow(el, st) {
   const modelName = formatModelName(st.model);
   const diff = normalizeDiffStats(st.diffStats);
   const usage = normalizeTokenUsage(st.tokenUsage);
 
+  // 固定三行结构（作者裁定 2026-12-21「横幅要保持固定长度」）：meta 行常驻，
+  // 空态靠 CSS min-height 预留行高——数据到达/消失只改行内内容，不改卡片行数，
+  // 会话内容不因卡片高度跳动而上下位移。
   const existing = /** @type {HTMLElement|null} */ (el.querySelector('.nf-dc-meta'));
-  if (!modelName && !diff && !usage) {
-    if (existing) existing.remove();
-    el.querySelector('.nf-dc-usage-sub')?.remove();
-    prevMetaState.delete(el);
-    return;
-  }
-
   const addText = diff && diff.additions > 0 ? `+${diff.additions}` : '';
   const delText = diff && diff.deletions > 0 ? `-${diff.deletions}` : '';
   const tokText = usage ? `${formatCompactTokens(usage.displayTokens)} tok` : '';
-  const hitPct = usage && usage.inputTokens > 0 ? (usage.cacheReadTokens / usage.inputTokens) * 100 : null;
-  const usageSubText = usage
+  const cachePct = formatCachePct(usage);
+  const cacheText = cachePct != null ? `${cachePct}%` : '';
+  // 行内只留三个紧凑读数（缓存命中占比 / diff / 总 token）；精确命中量等明细进 title。
+  const cacheTitle = usage
     ? [
         t('usage.card.window'),
-        hitPct != null
+        cachePct != null
           ? t('usage.card.hitLine', {
               tokens: usage.cacheReadTokens.toLocaleString('en-US'),
-              pct: (Math.round(hitPct * 10) / 10).toFixed(1),
+              pct: cachePct,
             })
           : null,
-        `${t('usage.card.net')} ${usage.netTokens.toLocaleString('en-US')}`,
       ].filter(Boolean).join(' · ')
     : '';
-  const sig = `${modelName}|${addText}|${delText}|${tokText}|${usageSubText}|${diff ? diff.files : 0}`;
+  const sig = `${modelName}|${addText}|${delText}|${tokText}|${cacheText}|${diff ? diff.files : 0}`;
   const prev = prevMetaState.get(el);
   if (prev && prev.sig === sig && existing) {
     return;
@@ -644,12 +649,44 @@ function renderMetaRow(el, st) {
       metaEl.appendChild(rightEl);
     }
 
+    // 指标一：缓存命中占比（精确命中量在 title）。行序固定 缓存 → diff → token。
+    let cacheEl = /** @type {HTMLElement|null} */ (rightEl.querySelector('.nf-dc-cache'));
+    if (usage) {
+      if (!cacheEl) {
+        cacheEl = document.createElement('span');
+        cacheEl.className = 'nf-dc-cache';
+        rightEl.insertBefore(cacheEl, rightEl.firstChild);
+      }
+      let cacheLabelEl = /** @type {HTMLElement|null} */ (cacheEl.querySelector('.nf-dc-metric-label'));
+      if (!cacheLabelEl) {
+        cacheLabelEl = document.createElement('span');
+        cacheLabelEl.className = 'nf-dc-metric-label';
+        cacheEl.appendChild(cacheLabelEl);
+      }
+      setTextIfChanged(cacheLabelEl, t('usage.card.cacheHitShort'));
+      let cacheNumEl = /** @type {HTMLElement|null} */ (cacheEl.querySelector('.nf-dc-metric-num'));
+      if (!cacheNumEl) {
+        cacheNumEl = document.createElement('span');
+        cacheNumEl.className = 'nf-dc-metric-num';
+        cacheEl.appendChild(cacheNumEl);
+      }
+      if (!prev || prev.cacheText !== cacheText) {
+        const cacheNum = cachePct != null ? Number(cachePct) : 0;
+        const dir = prev && cacheNum < prev.cacheNum ? 'down' : 'up';
+        renderFlipText(cacheNumEl, cacheText, prev ? prev.cacheText : '', dir);
+      }
+      if (cacheEl.title !== cacheTitle) cacheEl.title = cacheTitle;
+    } else if (cacheEl) {
+      cacheEl.remove();
+    }
+
     let diffEl = /** @type {HTMLElement|null} */ (rightEl.querySelector('.nf-dc-diff'));
     if (diff) {
       if (!diffEl) {
         diffEl = document.createElement('span');
         diffEl.className = 'nf-dc-diff';
-        rightEl.insertBefore(diffEl, rightEl.firstChild);
+        const tokAnchor = rightEl.querySelector('.nf-dc-tokens');
+        rightEl.insertBefore(diffEl, tokAnchor);
       }
       const filesPart = diff.files > 0 ? `变更 ${diff.files} 个文件 · ` : '';
       const diffTitle = `${filesPart}+${diff.additions} / -${diff.deletions}`;
@@ -723,22 +760,8 @@ function renderMetaRow(el, st) {
     rightEl.remove();
   }
 
-  // Visible usage subline (author ruling A): 「整个会话 · 缓存命中 X（占 Y%）· 净消耗 Z」
-  let usgSubEl = /** @type {HTMLElement|null} */ (el.querySelector('.nf-dc-usage-sub'));
-  if (usageSubText) {
-    if (!usgSubEl) {
-      usgSubEl = document.createElement('div');
-      usgSubEl.className = 'nf-dc-usage-sub';
-      el.appendChild(usgSubEl);
-    }
-    setTextIfChanged(usgSubEl, usageSubText);
-    const formulaTitle = usage
-      ? `${usageSubText} · ${t('usage.card.formula')}`
-      : usageSubText;
-    if (usgSubEl.title !== formulaTitle) usgSubEl.title = formulaTitle;
-  } else if (usgSubEl) {
-    usgSubEl.remove();
-  }
+  // 旧「整个会话 · 缓存命中 X（占 Y%）· 净消耗 Z」副行已按作者裁定 2026-12-21 移除：
+  // 三个可见指标（缓存 % / diff / 总 token）并入 meta 行，净消耗/公式保留在 token title。
 
   prevMetaState.set(el, {
     sig,
@@ -748,6 +771,8 @@ function renderMetaRow(el, st) {
     delNum: diff ? diff.deletions : 0,
     tokText,
     tokNum: usage ? usage.displayTokens : 0,
+    cacheText,
+    cacheNum: cachePct != null ? Number(cachePct) : 0,
   });
 }
 
@@ -1140,9 +1165,12 @@ function ensureWsSubscribed() {
       } else if (msg.inputTokens != null || msg.outputTokens != null) {
         // 主会话 delegate 的 usageUpdate 帧逐轮给 inputTokens/outputTokens（本轮量）：
         // 只作为增量叠加在服务端会话累计基线上（横栏/卡片显示累计，本轮只作次要信息）。
+        // 缓存读/写随帧透传（三指标批 2026-12-21）：缓存命中 % 才能运行中实时更新。
         if (applyRoundUsageToState(st, {
           inputTokens: msg.inputTokens,
           outputTokens: msg.outputTokens,
+          cacheReadTokens: msg.cacheReadTokens,
+          cacheWriteTokens: msg.cacheWriteTokens,
         })) {
           changed = true;
         }
