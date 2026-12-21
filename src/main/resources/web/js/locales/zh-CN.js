@@ -1149,6 +1149,18 @@ export default {
   // 来源识别由 deviceIdentity.js 按花名册自动判定，无需设置项。
   'settings.autostartFailed': '开机自启设置失败',
   'slash.model': '/model — 查看/修改模型配置',
+  // 斜杠插件加载（slash-plugin-load 批 2026-12-21）：/ 候选里列出当前会话有资格
+  // 加载的插件（bot 会话只列 bot 型；temp/标准会话非 bot 且非 canvas）。
+  'slash.pluginGroup': '加载插件',
+  'slash.pluginBadge': '插件',
+  'slash.pluginLoadedBadge': '已加载',
+  'slash.pluginNoSession': '请先进入一个会话再加载插件',
+  'slash.pluginLoading': '正在加载 {name}…（如出现确认卡请在会话中放行）',
+  'slash.pluginMountedToast': '{name} 已加载，下一轮生效',
+  'slash.pluginBotMountedToast': '{name} 已加入 Bot 插件，下一轮生效',
+  'slash.pluginMountedBubble': '已通过 / 命令加载插件「{name}」，其工具与技能从下一轮起在本会话生效。',
+  'slash.pluginAlreadyToast': '{name} 已加载，无需重复',
+  'slash.pluginFailedToast': '加载 {name} 失败：{reason}',
   'settings.save': '保存',
   'settings.saveFailed': '保存失败',
   // cfgwrite ③（2026-12-01，#3581 原因面）：保存失败分轨——超时（服务端零应答）
