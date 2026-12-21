@@ -697,7 +697,11 @@ test('displays model, diffStats (+N -M), tokenUsage, calm bg-task waiting, throt
   await expect(metaCard.locator('.nf-dc-diff-add')).toHaveText('+128');
   await expect(metaCard.locator('.nf-dc-diff-del')).toHaveText('-34');
   await expect(metaCard.locator('.nf-dc-tokens')).toHaveText('18.4k tok');
-  await expect(metaCard.locator('.nf-dc-tokens')).toHaveAttribute('title', /12,100.*6,300.*18,400/);
+  // 2026-12-19 口径（b13edb9a4）：title 语序 = 整个会话 · 合计 · 输入 · 输出 · 净消耗 · 缓存命中 · 公式
+  await expect(metaCard.locator('.nf-dc-tokens')).toHaveAttribute(
+    'title',
+    /整个会话 · 合计 18,400 tokens · 输入 12,100 · 输出 6,300/
+  );
 
   // 2) Read-only card: has model + tokenUsage, NO +0 -0 diff noise
   const roCard = page.locator('.nf-delegate-card[data-delegate-id="delegate-readonly-1"]');
@@ -706,10 +710,12 @@ test('displays model, diffStats (+N -M), tokenUsage, calm bg-task waiting, throt
   await expect(roCard.locator('.nf-dc-tokens')).toHaveText('4k tok');
   await expect(roCard.locator('.nf-dc-diff')).toHaveCount(0);
 
-  // 3) Legacy card: no model/diff/token -> graceful 2-line fallback (no .nf-dc-meta)
+  // 3) Legacy card: no model/diff/token -> fixed 3-row structure with reserved
+  //    empty meta row (height never jumps when stats arrive later, 2026-12-21 ruling)
   const legacyCard = page.locator('.nf-delegate-card[data-delegate-id="delegate-legacy-1"]');
   await expect(legacyCard).toHaveAttribute('data-status', 'completed');
-  await expect(legacyCard.locator('.nf-dc-meta')).toHaveCount(0);
+  await expect(legacyCard.locator('.nf-dc-meta')).toHaveCount(1);
+  await expect(legacyCard.locator('.nf-dc-meta')).toHaveText('');
 
   // 4) Waiting on background task: shows 等待后台 (NEVER 待恢复), neutral pill (not amber/red)
   const waitCard = page.locator('.nf-delegate-card[data-delegate-id="delegate-waiting-1"]');
@@ -885,8 +891,9 @@ test('live delegateStatsUpdate pushes real-time diff/netTokens with rolling flip
   await expect(card).toHaveAttribute('data-status', 'running');
   await expect(card.locator('.nf-dc-diff-add')).toHaveText('+14');
   await expect(card.locator('.nf-dc-diff-del')).toHaveText('-3');
-  // Displays netTokens (8.8k) instead of cache-inflated totalTokens (43.8k)
-  await expect(card.locator('.nf-dc-tokens')).toHaveText('8.8k tok');
+  // 2026-12-19 口径（作者裁定）：主数字 = 会话累计合计（input+output）；
+  // 净消耗 8.8k 只出现在 tooltip（旧 12-11 期望「净消耗做主数字」已过期）。
+  await expect(card.locator('.nf-dc-tokens')).toHaveText('43.8k tok');
 
   // Push real-time delegateStatsUpdate over WS
   sendWs({
@@ -907,7 +914,7 @@ test('live delegateStatsUpdate pushes real-time diff/netTokens with rolling flip
   // Wait for throttled refresh + check rolling flip counter DOM & tabular-nums
   await expect(card.locator('.nf-dc-diff-add')).toHaveText('+42');
   await expect(card.locator('.nf-dc-diff-del')).toHaveText('-9');
-  await expect(card.locator('.nf-dc-tokens')).toHaveText('15.2k tok');
+  await expect(card.locator('.nf-dc-tokens')).toHaveText('123k tok');
 
   const flipCheck = await card.evaluate((el) => {
     const flipping = el.querySelectorAll('.nf-dc-flip-char.is-flipping-up');
