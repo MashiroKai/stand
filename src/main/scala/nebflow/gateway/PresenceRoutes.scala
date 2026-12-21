@@ -349,72 +349,216 @@ private[gateway] object PresenceRoutes:
     if !cfg.agentLoad then
       BadRequest(Json.obj("error" -> "dynamic plugin loading is disabled (dynload.agentLoad.enabled=false)".asJson))
     else
-      (for
-        reg <- sharedResources.agentRegistry.get
-        recordOpt = reg.get(session)
-        isTemp <-
-          if recordOpt.isDefined || sharedResources.sessionStore == null then IO.pure(false)
-          else nebflow.agent.BotIdentityResolver.isTempSession(Some(session), sharedResources.sessionStore)
-        sessionLive = recordOpt.isDefined || isTemp
-        // 卡面与答复按 root 桶路由（sendPermissionRequest 同款回退：root 缺省 = 会话自身）。
-        rootSessionId = recordOpt
-          .map(_.rootSessionId)
-          .filter(_.nonEmpty)
-          .getOrElse(session)
-        layer2Names = nebflow.core.plugin.SessionPluginMounts.mountedPluginNames(session)
-        spawnIds = nebflow.core.plugin.DynLoadObservation.lastObservedServerIds(session)
-        resolved =
-          if !sessionLive then
+      // 斜杠命令 bot 会话腿（slash-plugin-load 批 2026-12-21）：bot 会话 ⇒ Bot 插件
+      // 配置编辑（BotRecord.plugins 追加 + 运行时同步）；其余 ⇒ 原第二层账本挂载
+      // （流程原样，行为逐字节不变）。
+      botSessionLoadOrLayer2(session, plugin, sharedResources)
+
+  /** bot 会话腿分发：[[botSessionLoad]] 接住 bot 会话，None 落回第二层账本挂载。 */
+  private def botSessionLoadOrLayer2(
+    session: String,
+    plugin: String,
+    sharedResources: nebflow.agent.SharedResources
+  ): IO[Response[IO]] =
+    botSessionLoad(session, plugin, sharedResources).flatMap {
+      case Some(resp) => IO.pure(resp)
+      case None => layer2SessionMount(session, plugin, sharedResources)
+    }
+
+  /** 第二层账本挂载（原 `mountPluginIntoSession` 主体原样搬移，行为不变）。 */
+  private def layer2SessionMount(
+    session: String,
+    plugin: String,
+    sharedResources: nebflow.agent.SharedResources
+  ): IO[Response[IO]] =
+    val cfg = nebflow.core.DynamicToolLoadConfig.snapshot()
+    (for
+      reg <- sharedResources.agentRegistry.get
+      recordOpt = reg.get(session)
+      isTemp <-
+        if recordOpt.isDefined || sharedResources.sessionStore == null then IO.pure(false)
+        else nebflow.agent.BotIdentityResolver.isTempSession(Some(session), sharedResources.sessionStore)
+      sessionLive = recordOpt.isDefined || isTemp
+      // 卡面与答复按 root 桶路由（sendPermissionRequest 同款回退：root 缺省 = 会话自身）。
+      rootSessionId = recordOpt
+        .map(_.rootSessionId)
+        .filter(_.nonEmpty)
+        .getOrElse(session)
+      layer2Names = nebflow.core.plugin.SessionPluginMounts.mountedPluginNames(session)
+      spawnIds = nebflow.core.plugin.DynLoadObservation.lastObservedServerIds(session)
+      resolved =
+        if !sessionLive then
+          IO.pure(
+            Left(s"unknown session '$session' — mount requires a live session (cross-session refusals are by design)")
+          )
+        else nebflow.core.plugin.PluginRegistry.resolve(plugin)
+      res <- (for
+        p <- resolved.flatMap {
+          case Left(err) =>
+            IO.raiseError[nebflow.core.plugin.PluginRegistry.PluginDef](new IllegalArgumentException(err))
+          case Right(pok) => IO.pure(pok)
+        }
+        _ <- nebflow.core.plugin.SessionPluginMounts.guard(Right(p), agentLoadOn = cfg.agentLoad) match
+          case Left(err) => IO.raiseError[Unit](new IllegalArgumentException(err))
+          case Right(_) => IO.unit
+        // 幂等面（R1/R2）：账本已挂 or spawn 静态授予已覆盖 ⇒ no-op 回执（不重复
+        // acquire、不重复出卡、账本零变更）。
+        pre <- IO(
+          layer2Names.contains(p.name) || nebflow.core.plugin.SessionPluginMounts.isPluginCoveredBy(p, spawnIds)
+        )
+        _ <- IO(
+          nebflow.core.plugin.SessionPluginMounts.audit(
+            nebflow.core.plugin.DynLoadObservation.MountRequest,
+            session,
+            p.name,
+            Map("source" -> "cli/rest")
+          )
+        )
+        outcome <-
+          if pre then
             IO.pure(
-              Left(s"unknown session '$session' — mount requires a live session (cross-session refusals are by design)")
-            )
-          else nebflow.core.plugin.PluginRegistry.resolve(plugin)
-        res <- (for
-          p <- resolved.flatMap {
-            case Left(err) =>
-              IO.raiseError[nebflow.core.plugin.PluginRegistry.PluginDef](new IllegalArgumentException(err))
-            case Right(pok) => IO.pure(pok)
-          }
-          _ <- nebflow.core.plugin.SessionPluginMounts.guard(Right(p), agentLoadOn = cfg.agentLoad) match
-            case Left(err) => IO.raiseError[Unit](new IllegalArgumentException(err))
-            case Right(_) => IO.unit
-          // 幂等面（R1/R2）：账本已挂 or spawn 静态授予已覆盖 ⇒ no-op 回执（不重复
-          // acquire、不重复出卡、账本零变更）。
-          pre <- IO(
-            layer2Names.contains(p.name) || nebflow.core.plugin.SessionPluginMounts.isPluginCoveredBy(p, spawnIds)
-          )
-          _ <- IO(
-            nebflow.core.plugin.SessionPluginMounts.audit(
-              nebflow.core.plugin.DynLoadObservation.MountRequest,
-              session,
-              p.name,
-              Map("source" -> "cli/rest")
-            )
-          )
-          outcome <-
-            if pre then
-              IO.pure(
-                Right(
-                  Json.obj(
-                    "status" -> "already-mounted".asJson,
-                    "plugin" -> p.name.asJson,
-                    "detail" -> "this plugin is already mounted for the session (idempotent no-op, ledger unchanged)".asJson
-                  )
+              Right(
+                Json.obj(
+                  "status" -> "already-mounted".asJson,
+                  "scope" -> "session".asJson,
+                  "plugin" -> p.name.asJson,
+                  "detail" -> "this plugin is already mounted for the session (idempotent no-op, ledger unchanged)".asJson
                 )
               )
-            else mountAfterCard(session, rootSessionId, p, recordOpt.map(_.ref), sharedResources)
-        yield outcome)
-          .flatMap {
-            case Right(json) => Ok(json)
-            case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-          }
-          .handleErrorWith { e =>
-            // 守门腿的显式拒绝（guard Left / 未知会话）以 raiseError 走错误通道——
-            // 收敛成可读 400 回执（CLI 的 Error 显示面同文），不外溢成 500。
-            BadRequest(Json.obj("error" -> (if e.getMessage == null then "mount refused" else e.getMessage).asJson))
-          }
-      yield res
-    )
+            )
+          else mountAfterCard(session, rootSessionId, p, recordOpt.map(_.ref), sharedResources)
+      yield outcome)
+        .flatMap {
+          case Right(json) => Ok(json)
+          case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+        }
+        .handleErrorWith { e =>
+          // 守门腿的显式拒绝（guard Left / 未知会话）以 raiseError 走错误通道——
+          // 收敛成可读 400 回执（CLI 的 Error 显示面同文），不外溢成 500。
+          BadRequest(Json.obj("error" -> (if e.getMessage == null then "mount refused" else e.getMessage).asJson))
+        }
+    yield res)
+
+  /**
+   * 斜杠命令 **bot 会话加载腿**（slash-plugin-load 批 2026-12-21，作者令「`/` 给 bot
+   * 加载 bot 插件、temp 加载非 bot 插件」）：目标会话是 bot 会话（meta
+   * `sessionKind=bot`）且能解析出 BotRecord ⇒ 加载 = **Bot 插件配置编辑**——
+   * `BotRecord.plugins` 追加（判据与 `BotRoutes.validateBotPlugins` 同文：已安装、
+   * 受信、仅收 bot 型）＋ 运行时同步
+   * [[nebflow.agent.BotIdentityResolver.syncBotPluginsRuntime]]（retain ＋ 缺失补挂：
+   * acquire MCP ＋ 账本记账——与 Bot 设置更新路由同一落点），工具/技能下一轮生效。
+   *
+   * 为什么不走确认卡：这是用户在 UI 显式点名的**配置动作**（与 Bot 设置编辑同一
+   * 权限语义），不是 agent 自选挂载；该腿也不需要 interaction hub 在场。
+   *
+   * 非 bot 会话、或 bot meta 解析不到 BotRecord（legacy 兜底腿）⇒ `None`——调用方
+   * 落回第二层账本挂载（行为逐字节不变）。
+   *
+   * @return `None` = 非 bot 会话（fallthrough）；`Some(resp)` = bot 腿回执（含 400）。
+   */
+  private def botSessionLoad(
+    session: String,
+    plugin: String,
+    sharedResources: nebflow.agent.SharedResources
+  ): IO[Option[Response[IO]]] =
+    if sharedResources.sessionStore == null then IO.pure(None)
+    else
+      sharedResources.sessionStore.getSessionMeta(session).flatMap { metaOpt =>
+        if !nebflow.agent.BotIdentityResolver.isBotSession(metaOpt) then IO.pure(None)
+        else
+          nebflow.agent.BotIdentityResolver
+            .resolveForSession(Some(session), sharedResources.sessionStore)
+            .flatMap {
+              case None => IO.pure(None)
+              case Some(bot) =>
+                val work = for
+                  p <- nebflow.core.plugin.PluginRegistry.resolve(plugin).flatMap {
+                    case Left(err) =>
+                      IO.raiseError[nebflow.core.plugin.PluginRegistry.PluginDef](
+                        new IllegalArgumentException(s"Unknown or invalid bot plugin '$plugin': $err")
+                      )
+                    case Right(pok) => IO.pure(pok)
+                  }
+                  _ <-
+                    if !p.trust.trusted then
+                      IO.raiseError[Unit](
+                        new IllegalArgumentException(s"Plugin '${p.name}' is blocked and cannot be assigned to a Bot")
+                      )
+                    else IO.unit
+                  _ <-
+                    if p.pluginType != nebflow.core.plugin.PluginRegistry.PluginType.Bot then
+                      IO.raiseError[Unit](
+                        new IllegalArgumentException(
+                          s"Plugin '${p.name}' has type '${p.pluginType.wireName}'; " +
+                            "only 'bot' type plugins can be assigned to a Bot"
+                        )
+                      )
+                    else IO.unit
+                  already = bot.plugins.contains(p.name)
+                  _ <- IO(
+                    nebflow.core.plugin.SessionPluginMounts.audit(
+                      nebflow.core.plugin.DynLoadObservation.MountRequest,
+                      session,
+                      p.name,
+                      Map("source" -> "slash/ui", "scope" -> "bot")
+                    )
+                  )
+                  _ <-
+                    if already then
+                      // 幂等：Bot 已带该插件 ⇒ 不重写 BotStore，只补齐运行时（引擎重启
+                      // 账本清空后重复点名 = 自愈腿；syncBotPluginsRuntime 幂等补挂）。
+                      nebflow.agent.BotIdentityResolver.syncBotPluginsRuntime(
+                        session,
+                        bot.plugins,
+                        sharedResources.pluginMcp
+                      )
+                    else
+                      nebflow.core.BotStore.default
+                        .update(bot.id, plugins = Some(bot.plugins :+ p.name))
+                        .flatMap {
+                          case Left(err) => IO.raiseError[Unit](new IllegalStateException(err))
+                          case Right(updated) =>
+                            IO(
+                              nebflow.core.plugin.SessionPluginMounts.audit(
+                                nebflow.core.plugin.DynLoadObservation.MountApproved,
+                                session,
+                                p.name,
+                                Map("approval" -> "bot-config（UI 斜杠命令）", "scope" -> "bot")
+                              )
+                            ) *> nebflow.agent.BotIdentityResolver.syncBotPluginsRuntime(
+                              session,
+                              updated.plugins,
+                              sharedResources.pluginMcp
+                            )
+                        }
+                yield (p, already)
+                work
+                  .flatMap { case (p, already) =>
+                    Ok(
+                      Json.obj(
+                        "status" -> (if already then "already-loaded" else "mounted").asJson,
+                        "scope" -> "bot".asJson,
+                        "plugin" -> p.name.asJson,
+                        "botId" -> bot.id.asJson,
+                        "detail" -> (if already then
+                                       "the Bot already carries this plugin (idempotent; runtime re-synced)"
+                                     else
+                                       "plugin added to the Bot's authorized plugin set; " +
+                                         "tools join the tools array on the session's next turn"
+                        ).asJson
+                      )
+                    )
+                  }
+                  .handleErrorWith { e =>
+                    BadRequest(
+                      Json.obj(
+                        "error" -> (if e.getMessage == null then "bot plugin load refused" else e.getMessage).asJson
+                      )
+                    )
+                  }
+                  .map((r: Response[IO]) => Some(r): Option[Response[IO]])
+            }
+      }
 
   /**
    * 挂载的**审批腿**（标准权限卡机制的唯一接线处）：档位判定 ⇒ （全部放行档）直接
@@ -602,6 +746,7 @@ private[gateway] object PresenceRoutes:
                 Right(
                   Json.obj(
                     "status" -> "mounted".asJson,
+                    "scope" -> "session".asJson,
                     "plugin" -> p.name.asJson,
                     "serverIds" -> grant.serverIds.asJson,
                     "tools" -> rec.toolNames.asJson,
@@ -616,6 +761,7 @@ private[gateway] object PresenceRoutes:
               Right(
                 Json.obj(
                   "status" -> "already-mounted".asJson,
+                  "scope" -> "session".asJson,
                   "plugin" -> p.name.asJson,
                   "detail" -> "concurrent mount already recorded (idempotent, ledger unchanged)".asJson
                 )
@@ -2888,7 +3034,18 @@ private[gateway] object PresenceRoutes:
               isTemp <-
                 if sharedResources.sessionStore == null then IO.pure(false)
                 else nebflow.agent.BotIdentityResolver.isTempSession(sessionOpt, sharedResources.sessionStore)
-              sessionKnown = sessionOpt.exists(reg.contains) || isTemp
+              // bot 会话也算已知（slash-plugin-load 批 2026-12-21）：未 spawn 的 bot 会话
+              // （fresh bot 聊天）在斜杠候选里也要如实反映账本挂载态（mounted 标记）。
+              isBot <-
+                if sharedResources.sessionStore == null then IO.pure(false)
+                else
+                  sessionOpt match
+                    case None => IO.pure(false)
+                    case Some(sid) =>
+                      sharedResources.sessionStore
+                        .getSessionMeta(sid)
+                        .map(nebflow.agent.BotIdentityResolver.isBotSession)
+              sessionKnown = sessionOpt.exists(reg.contains) || isTemp || isBot
               knownSessionOpt = sessionOpt.filter(_ => sessionKnown)
               spawnIds = knownSessionOpt
                 .map(sid => nebflow.core.plugin.DynLoadObservation.lastObservedServerIds(sid))

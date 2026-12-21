@@ -1624,6 +1624,14 @@ html[data-theme="dark"] #mention-dropdown {
   background: rgba(128,128,128,0.12);
   margin-left: auto;
 }
+/* 斜杠插件加载（slash-plugin-load 批 2026-12-21）：插件行徽标——与技能徽标同形，
+ * 蓝灰区分；「已加载」徽标复用 .slash-badge.skill 灰面。 */
+.slash-badge.plugin {
+  color: var(--ds-color-info, #4a7dbd);
+  background: rgba(74,125,189,0.12);
+  margin-left: var(--ds-space-1h);
+}
+.slash-badge.plugin + .slash-badge.skill { margin-left: var(--ds-space-half); }
 .slash-delete {
   position: absolute;
   right: 10px;
