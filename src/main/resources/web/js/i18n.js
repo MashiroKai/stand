@@ -117,7 +117,6 @@ export function applyLocaleToHtml() {
     'canvas-close-btn': ['title', 'modal.close'],
     'settings-modal-close': ['title', 'modal.close'],
     'search-modal-close': ['title', 'modal.close'],
-    'daemon-close-btn': ['title', 'modal.close'],
   };
 
   // Static elements with IDs

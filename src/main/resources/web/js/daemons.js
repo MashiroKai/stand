@@ -194,7 +194,7 @@ function daemonRowHtml(d) {
         <div class="bg-task-line bg-daemon-line1">
           <span class="bg-daemon-dot ${st}"></span>
           <span class="bg-task-name" title="${esc(d.name || d.id)}">${esc(d.name || d.id)}</span>
-          <span class="bg-daemon-pill is-${esc(st)}">${esc(pillLabel(d))}</span>
+          <span class="bg-daemon-badge is-${esc(st)}">${esc(pillLabel(d))}</span>
           ${portHtml}
           <span class="bg-daemon-uptime">${lastLine}</span>
         </div>
@@ -234,7 +234,7 @@ function renderLogModal() {
           <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab ui-close-btn" data-daemon-act="close-log" title="${esc(t('bg.daemon.logClose'))}" aria-label="${esc(t('bg.daemon.logClose'))}">${ICON_CLOSE}</button>
           <div class="bg-daemon-log-title-wrap">
             <span class="bg-daemon-log-title">${esc(d.name || d.id)}</span>
-            <span class="bg-daemon-pill is-${esc(normalizeStatus(d.status))}">${esc(pillLabel(d))}</span>
+            <span class="bg-daemon-badge is-${esc(normalizeStatus(d.status))}">${esc(pillLabel(d))}</span>
           </div>
         </div>
         ${d.command ? `<div class="bg-daemon-log-cmd"><code class="bg-daemon-cmd">${esc(d.command)}</code></div>` : ''}

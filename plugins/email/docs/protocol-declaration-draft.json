@@ -1,18 +1,18 @@
 {
   "_draft": true,
   "_status": "DRAFT — 草案，引擎不读取本文件；等协议批 B3（清单字段）落地后由 Spider 通知再迁入 plugin.json 的 extensions 声明块",
-  "_note": "本包只给 Bot（0 级、有聊天面）使用，因此只声明 for bot 段、不提供 for delegate 段（1 / 2 级永不拿到本包任何工具）。send_email 为交互性工具，其余四件为非交互工具。for bot / for delegate 与工具级 interactive 标记的字段形态以 B3 落地后的清单 schema 为准，本文件是预写草案。",
+  "_note": "本包只给 Bot（0 级、有聊天面）使用，因此只声明 for bot 段、不提供 for delegate 段（1 / 2 级永不拿到本包任何工具）。SendEmail 为交互性工具，其余四件为非交互工具。for bot / for delegate 与工具级 interactive 标记的字段形态以 B3 落地后的清单 schema 为准，本文件是预写草案。",
   "name": "email",
   "version": "1.0.0",
   "type": "bot",
   "for bot": {
-    "prompt": "邮件插件只绑定给有聊天面的 Bot 会话使用（0 级）。读信三件（list_emails / search_emails / read_email）非交互，直接调用即可；发信（send_email）是交互性工具，每次都会弹出确认卡，必须等作者在卡片上点「确认发送」后才会真的发信——不要替作者假定已确认，也不要在收到「未发送」后自行重试。check_new_emails 只留给将来的宿主自动任务（事件触发型任务 + 模板 Bot）作来信提醒接口，Bot 自己不要反复轮询它。凭据由引擎经 secrets 指针注入，任何回复里都不要索要或复述邮箱授权码。",
+    "prompt": "邮件插件只绑定给有聊天面的 Bot 会话使用（0 级）。读信三件（ListEmails / SearchEmails / ReadEmail）非交互，直接调用即可；发信（SendEmail）是交互性工具，每次都会弹出确认卡，必须等作者在卡片上点「确认发送」后才会真的发信——不要替作者假定已确认，也不要在收到「未发送」后自行重试。CheckNewEmails 只留给将来的宿主自动任务（事件触发型任务 + 模板 Bot）作来信提醒接口，Bot 自己不要反复轮询它。凭据由引擎经 secrets 指针注入，任何回复里都不要索要或复述邮箱授权码。",
     "capabilities": [
       "列出邮箱文件夹的邮件摘要（uid / 发件人 / 主题 / 时间 / 未读 / 附件标记 / 大小）",
       "按关键词搜索邮件（服务端 IMAP 搜索，失败时回落本地过滤最近 200 封、20 秒预算）",
       "读取单封邮件头部与纯文本正文，附件只列文件名与大小",
       "在用户确认卡片后经 SMTP 发送邮件（取消 / 超时一律不发送，失败不自动重试）",
-      "check_new_emails 新信 uid 检查接口（留给将来由宿主自动任务调用）"
+      "CheckNewEmails 新信 uid 检查接口（留给将来由宿主自动任务调用）"
     ],
     "knowledge": {
       "skills": ["mail-usage"],
@@ -20,21 +20,21 @@
     },
     "mcp": {
       "servers": ["email"],
-      "interactiveTools": ["send_email"],
-      "nonInteractiveTools": ["list_emails", "search_emails", "read_email", "check_new_emails"]
+      "interactiveTools": ["SendEmail"],
+      "nonInteractiveTools": ["ListEmails", "SearchEmails", "ReadEmail", "CheckNewEmails"]
     },
     "events": [
       {
         "id": "mail-arrival",
         "detector": {
-          "tool": "check_new_emails",
+          "tool": "CheckNewEmails",
           "args": { "since_uid": "${watermark}" }
         },
         "result": { "list": "uids", "max": "max_uid", "resetKey": "uidvalidity" },
         "minIntervalSec": 60,
         "taskTemplate": {
           "title": "邮件来信提醒",
-          "content": "有新邮件到了，用 list_emails / read_email 看具体内容并回复作者。",
+          "content": "有新邮件到了，用 ListEmails / ReadEmail 看具体内容并回复作者。",
           "quietHours": null
         }
       }
@@ -42,19 +42,19 @@
   },
   "for delegate": null,
   "tools": {
-    "list_emails": {
+    "ListEmails": {
       "interactive": false,
       "tier": "for bot"
     },
-    "search_emails": {
+    "SearchEmails": {
       "interactive": false,
       "tier": "for bot"
     },
-    "read_email": {
+    "ReadEmail": {
       "interactive": false,
       "tier": "for bot"
     },
-    "send_email": {
+    "SendEmail": {
       "interactive": true,
       "tier": "for bot",
       "interaction": {
@@ -64,7 +64,7 @@
         "requiresChatSurface": true
       }
     },
-    "check_new_emails": {
+    "CheckNewEmails": {
       "interactive": false,
       "tier": "for bot",
       "reservedFor": "宿主按 events 声明预置的事件触发型自动任务（来信提醒）；插件不存水位、不定时",

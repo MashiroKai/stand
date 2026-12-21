@@ -38,7 +38,10 @@ export function parseCompilerResult(result) {
       // `'T' could be instantiated with an arbitrary type which could be unrelated to
       // 'boolean'` 是 TS 对泛型实参判定的**续行**（随 5.5.x 输出形态），不是独立诊断；
       // 本闸此前没有这一族前缀 ⇒ 合法输出被当成环境失败（整闸 exit 2）。
-      if (total > 0 && /^\s+(?:Type |Types of property |Property |The types of |Index signature for type |Target signature provides too few arguments|'[^']*' could be )/.test(line) && !/error TS\d+/.test(line)) continue;
+      // 2026-12-21 静态债批补：TS2769/TS2345 可指派性错误族的三种续行前缀
+      // （`Overload 1 of 2, '…'` / `Argument of type '…'` / `The types returned by '…'`），
+      // 实证见本仓 tsc 对 input/slashCommands.js 的输出；仍保持枚举白名单口径不放宽。
+      if (total > 0 && /^\s+(?:Type |Types of property |Property |The types of |Index signature for type |Target signature provides too few arguments|Overload \d+ of \d+,|Argument of type |The types returned by |'[^']*' could be )/.test(line) && !/error TS\d+/.test(line)) continue;
       throw new Error(`Unrecognized TypeScript output: ${line}`);
     }
     const [, file, code, number] = match;

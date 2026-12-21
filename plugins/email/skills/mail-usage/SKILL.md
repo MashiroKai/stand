@@ -6,25 +6,25 @@ description: 邮件插件用法纪律——读信三件（列表 / 搜索 / 单�
 # 邮件插件用法（mail-usage）
 
 本插件只绑定给有聊天面的 Bot 会话（0 级）。工具都带 `mcp__email__*` 前缀，共五件：
-三件读信非交互、一件发信出确认卡、一件 `check_new_emails` 留给宿主自动任务。
+三件读信非交互、一件发信出确认卡、一件 `CheckNewEmails` 留给宿主自动任务。
 
 ## 读信三件（非交互，不出卡）
 
 - **先列表再读信**：
-  - `list_emails`：`folder`（默认 `INBOX`）、`limit`（默认 20，上限 50）、`unread_only`、
+  - `ListEmails`：`folder`（默认 `INBOX`）、`limit`（默认 20，上限 50）、`unread_only`、
     `before`（uid 游标分页）。返回每封一行：`uid`、发件人、主题、时间、未读、有无附件、大小；
     首行有 `cached`（60 秒内重复调用为 `true`）与 `next_before`（还有更早邮件时传它取下一页）。
   - `limit` 超过 50 会被拒绝：用 `before` 游标分批翻页，不要一次要大页。
-- **搜索**：`search_emails(query, limit)`。优先服务端搜索（`mode=server`）；服务器不接受中文关键词
+- **搜索**：`SearchEmails(query, limit)`。优先服务端搜索（`mode=server`）；服务器不接受中文关键词
   或拒绝 `CHARSET UTF-8` 时回落本地过滤最近最多 200 封、20 秒预算（`mode=local`），
   到限会带 `note=已扫最近 M 封、耗时到上限…`，汇报时说明覆盖面有限。
-- **读单封**：`read_email(uid, max_chars)`。返回头部（发件 / 收件 / 抄送 / 主题 / 时间）加正文纯文本；
+- **读单封**：`ReadEmail(uid, max_chars)`。返回头部（发件 / 收件 / 抄送 / 主题 / 时间）加正文纯文本；
   附件只列文件名与大小、不下载。正文超 `max_chars` 会截断并标注。
 - 三件都不出确认卡、不返回 `pending_user_action`。
 
 ## 发信（交互性，必出确认卡）
 
-- 调 `send_email(to, cc, subject, body, attachments)` 只会**弹出确认卡**，不会立刻发信；
+- 调 `SendEmail(to, cc, subject, body, attachments)` 只会**弹出确认卡**，不会立刻发信；
   作者在卡片上点「确认发送」后才会连接 SMTP。
 - 调用前逐项核对：
   - `to` 必填、最多 20 项；`cc` 可选、最多 20 项；
@@ -39,7 +39,7 @@ description: 邮件插件用法纪律——读信三件（列表 / 搜索 / 单�
     把错误原样告诉作者，由作者决定是否重提。
 - 作者在卡片上改过的字段以引擎回传的权威值为准；不要在对话里假设“已经发了”。
 
-## check_new_emails（来信提醒的检测工具）
+## CheckNewEmails（来信提醒的检测工具）
 
 - 入参 `since_uid`（首次为空或 0），返回 `{"uids", "max_uid", "uidvalidity"}`：
   `uids` = 比水位新的 uid 列表、`max_uid` = 当前最大 uid、`uidvalidity` = 文件夹版本标识；

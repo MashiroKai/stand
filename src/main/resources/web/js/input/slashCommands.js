@@ -156,7 +156,9 @@ export function updateSlashDropdown() {
   // slashPluginFilter.js）。数据未就绪时先出命令组，落地后按原查询补渲插件组。
   const pluginMatches = slashPluginItems(query);
   if (pluginMatches.length === 0 && !slashPluginDataReady()) kickSlashPluginRefresh(query);
-  activeView.slashMatches = cmdMatches.concat(pluginMatches);
+  // 命令项与插件项是两种形态（cmd/… vs name/mounted/…）并存的联合数组：
+  // Array#concat 的 ConcatArray 重载要求单一元素类型（checkJs TS2769），展开按联合收敛。
+  activeView.slashMatches = [...cmdMatches, ...pluginMatches];
   if (activeView.slashMatches.length === 0) {
     closeSlashDropdown();
     return;

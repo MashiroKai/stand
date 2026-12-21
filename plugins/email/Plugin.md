@@ -8,10 +8,10 @@ email 是**邮件 Bot 插件首版（E0–E3）**：一个 `type: "bot"` 插件�
 `email_mcp_server.py`（纯 Python 标准库，≥3.10，手写 JSON-RPC 2.0 / MCP 2025-06-18 子集）。
 它给 Bot 会话（0 级、有聊天面）提供五件工具：
 
-- **读信三件（非交互，不出卡）**：`list_emails`、`search_emails`、`read_email`；
-- **发信一件（交互性，必出确认卡）**：`send_email`——先返回 `stand.mcp.card/v1` 的
+- **读信三件（非交互，不出卡）**：`ListEmails`、`SearchEmails`、`ReadEmail`；
+- **发信一件（交互性，必出确认卡）**：`SendEmail`——先返回 `stand.mcp.card/v1` 的
   `structured_confirm` 卡，作者点「确认发送」后才连接 SMTP，取消或超时一律不发送，失败不自动重试；
-- **来信提醒检测工具**：`check_new_emails`（非交互，入参 `since_uid` 首次为空或 0，返回
+- **来信提醒检测工具**：`CheckNewEmails`（非交互，入参 `since_uid` 首次为空或 0，返回
   `{uids, max_uid, uidvalidity}`；将来由宿主按清单 `events` 声明预置的事件触发型自动任务调用，
   插件不存水位、不定时）。
 
@@ -54,19 +54,19 @@ email 是**邮件 Bot 插件首版（E0–E3）**：一个 `type: "bot"` 插件�
 
 | 工具 | 交互性 | 入参 | 返回 | 出卡 |
 |---|---|---|---|---|
-| `list_emails` | 非交互 | `folder`（默认 INBOX）、`limit`（默认 20，上限 50）、`unread_only`、`before`（uid 游标分页） | 每封一行：`uid`、发件人、主题、时间、未读标记、有无附件、大小；带 `cached` / `next_before` | 否 |
-| `search_emails` | 非交互 | `query`（主题 / 发件人 / 正文关键词）、`limit`（默认 20，上限 50）、`max_chars` | 同列表摘要行，另标 `mode=server` 或 `mode=local`；本地回落标 `scanned` 与截断说明 | 否 |
-| `read_email` | 非交互 | `uid`、`max_chars`（正文截断上限，默认 4000） | 头部（发件 / 收件 / 抄送 / 主题 / 时间）加正文纯文本；附件只列文件名与大小 | 否 |
-| `send_email` | **交互性** | `to`（≤20 项）、`cc`（≤20 项）、`subject`（≤200 字）、`body`（≤16384 字）、`attachments`（可选，`${PLUGIN_DATA}/attachments` 内相对路径） | 确认后回 `messageId`；取消 / 超时回「未发送」 | **必出** |
-| `check_new_emails` | 非交互 | `since_uid`（首次为空或 0） | JSON：`{uids, max_uid, uidvalidity}`（只回这三项，不取头部与正文） | 否 |
+| `ListEmails` | 非交互 | `folder`（默认 INBOX）、`limit`（默认 20，上限 50）、`unread_only`、`before`（uid 游标分页） | 每封一行：`uid`、发件人、主题、时间、未读标记、有无附件、大小；带 `cached` / `next_before` | 否 |
+| `SearchEmails` | 非交互 | `query`（主题 / 发件人 / 正文关键词）、`limit`（默认 20，上限 50）、`max_chars` | 同列表摘要行，另标 `mode=server` 或 `mode=local`；本地回落标 `scanned` 与截断说明 | 否 |
+| `ReadEmail` | 非交互 | `uid`、`max_chars`（正文截断上限，默认 4000） | 头部（发件 / 收件 / 抄送 / 主题 / 时间）加正文纯文本；附件只列文件名与大小 | 否 |
+| `SendEmail` | **交互性** | `to`（≤20 项）、`cc`（≤20 项）、`subject`（≤200 字）、`body`（≤16384 字）、`attachments`（可选，`${PLUGIN_DATA}/attachments` 内相对路径） | 确认后回 `messageId`；取消 / 超时回「未发送」 | **必出** |
+| `CheckNewEmails` | 非交互 | `since_uid`（首次为空或 0） | JSON：`{uids, max_uid, uidvalidity}`（只回这三项，不取头部与正文） | 否 |
 
 取信与搜索口径：
 
-- 每次读信工具调用即时连 IMAP；`list_emails` 与 `search_emails` 带进程内 60 秒结果缓存，命中回
+- 每次读信工具调用即时连 IMAP；`ListEmails` 与 `SearchEmails` 带进程内 60 秒结果缓存，命中回
   `cached: true`（调用侧刷新判断，不是后台定时器）。
-- `search_emails` 优先服务端 `UID SEARCH CHARSET UTF-8`（SUBJECT / FROM / BODY）；服务器回 `NO` / `BAD`
+- `SearchEmails` 优先服务端 `UID SEARCH CHARSET UTF-8`（SUBJECT / FROM / BODY）；服务器回 `NO` / `BAD`
   或不接受中文关键词时回落本地过滤最近最多 200 封、单次总耗时上限 20 秒，到限即截断并写明说明。
-- `read_email` 只取正文纯文本部件；附件按 BODYSTRUCTURE 列文件名与大小，不下载附件数据。
+- `ReadEmail` 只取正文纯文本部件；附件按 BODYSTRUCTURE 列文件名与大小，不下载附件数据。
 
 ## 发信确认卡
 
@@ -93,20 +93,20 @@ email 是**邮件 Bot 插件首版（E0–E3）**：一个 `type: "bot"` 插件�
 
 ## 来信提醒 = 宿主按 events 声明预置的事件任务；插件不存水位、不定时
 
-- 插件侧只做两件事：① 非交互检测工具 `check_new_emails`；② 在 `plugin.json` 的
+- 插件侧只做两件事：① 非交互检测工具 `CheckNewEmails`；② 在 `plugin.json` 的
   `extensions["org.nebflow/bot"]` 下声明 `events` 数组（`id: "mail-arrival"`、
-  `detector.tool: "check_new_emails"`、`detector.args: {"since_uid": "${watermark}"}`、
+  `detector.tool: "CheckNewEmails"`、`detector.args: {"since_uid": "${watermark}"}`、
   `result: {"list": "uids", "max": "max_uid", "resetKey": "uidvalidity"}`、
   `minIntervalSec: 60`、`taskTemplate`：标题「邮件来信提醒」、正文与 `quietHours: null`）。
-- `check_new_emails` 口径：入参 `since_uid`（首次为空或 0；`${watermark}` 由宿主替换为当前水位），
+- `CheckNewEmails` 口径：入参 `since_uid`（首次为空或 0；`${watermark}` 由宿主替换为当前水位），
   返回 `{uids, max_uid, uidvalidity}`——`uids` 是比水位新的 uid 列表，`max_uid` 是当前最大 uid，
   `uidvalidity` 是文件夹版本标识（变化即 uid 重新编号、水位要重置）；只回这三项，
   不取头部与正文、不缓存、不出卡。
 - **将来由宿主的自动任务调用**：宿主按 `events` 声明在 Bot 绑定插件时预置一条事件触发型任务，
-  到点经 MCP 调 `check_new_emails`，自己保存水位、判断首次基线与 `uidvalidity` 重置、
+  到点经 MCP 调 `CheckNewEmails`，自己保存水位、判断首次基线与 `uidvalidity` 重置、
   有新 `uid` 才注入 Bot 会话（注入文本不带发件人 / 主题 / 正文）；失败退避与告警也在宿主侧。
 - **插件不存水位、不定时**：服务端不注册任何后台定时器、不轮询、不跑 IDLE，只在被调用时连邮箱；
-  `send_email` 永不参与事件检测。事件任务引擎与面板由引擎侧另一批实现，本包只提供声明与检测工具。
+  `SendEmail` 永不参与事件检测。事件任务引擎与面板由引擎侧另一批实现，本包只提供声明与检测工具。
 
 ## 协议升级后补声明
 
@@ -114,7 +114,7 @@ email 是**邮件 Bot 插件首版（E0–E3）**：一个 `type: "bot"` 插件�
   的 `prompt` / `capabilities`；引擎只读这些。
 - 新协议要的声明（`for bot` 段 + 工具级交互性标记）已预先写成草案放在包内
   `docs/protocol-declaration-draft.json`（**引擎不读取**；`for delegate` 为 `null`，本包只给 Bot 用，
-  1 / 2 级拿不到任何一件工具；`send_email` 标 `interactive: true`，其余四件 `interactive: false`）。
+  1 / 2 级拿不到任何一件工具；`SendEmail` 标 `interactive: true`，其余四件 `interactive: false`）。
 - B3 落地后按 Spider 通知把草案里的声明迁进 `plugin.json` 的 `extensions` 声明块，并删换本段说明；
   字段形态以 B3 的清单 schema 为准。
 

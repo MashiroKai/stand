@@ -151,9 +151,9 @@ async function runLeg(browser, spec, state) {
     const rows = await session.page.locator('.bg-section-daemons .bg-daemon-row').count();
     check(`${tag} R2 每条夹具一行`, rows === legState.list.length, `rows=${rows} fixtures=${legState.list.length}`);
 
-    const crashedPill = (await session.page.locator('.bg-daemon-row[data-daemon-id="dm-api"] .bg-daemon-pill').textContent().catch(() => '')) || '';
+    const crashedPill = (await session.page.locator('.bg-daemon-row[data-daemon-id="dm-api"] .bg-daemon-badge').textContent().catch(() => '')) || '';
     check(`${tag} R3 失败可见（异常退出+退出码）`, /异常退出\s*\(1\)/.test(crashedPill.trim()), `pill="${crashedPill.trim()}"`);
-    const runningPill = (await session.page.locator('.bg-daemon-row[data-daemon-id="dm-vite"] .bg-daemon-pill').textContent().catch(() => '')) || '';
+    const runningPill = (await session.page.locator('.bg-daemon-row[data-daemon-id="dm-vite"] .bg-daemon-badge').textContent().catch(() => '')) || '';
     check(`${tag} R3b 运行中状态词`, runningPill.trim() === '运行中', `pill="${runningPill.trim()}"`);
     const portLink = await session.page.locator('.bg-daemon-row[data-daemon-id="dm-vite"] .bg-daemon-port').count();
     check(`${tag} R2b 端口链在场`, portLink === 1, `portLink ×${portLink}`);
@@ -164,7 +164,7 @@ async function runLeg(browser, spec, state) {
       await settle(session.page, 600);
       const stopHit = hits.some((h) => h === 'POST /api/daemons/dm-vite/stop');
       check(`${tag} R4 停止键打到后端端点`, stopHit, `hits=${hits.filter((h) => h.includes('dm-vite')).join(' ; ') || '∅'}`);
-      const stoppedPill = (await session.page.locator('.bg-daemon-row[data-daemon-id="dm-vite"] .bg-daemon-pill').textContent().catch(() => '')) || '';
+      const stoppedPill = (await session.page.locator('.bg-daemon-row[data-daemon-id="dm-vite"] .bg-daemon-badge').textContent().catch(() => '')) || '';
       check(`${tag} R4b 停止后状态回读`, stoppedPill.trim() === '已停止', `pill="${stoppedPill.trim()}"`);
     }
   } finally {

@@ -8,9 +8,9 @@
 - JSON-RPC 2.0 握手、tools/list、tools/call、通知帧、错误码；
 - 读信三件：入参上限、uid 游标分页、60 秒缓存（cached: true）、unread_only、
   search 的 server / local 回落、200 封扫描上限、20 秒耗时上限、正文截断、
-  read_email 头部加纯文本、附件只列名与大小且不下载正文；
-- check_new_emails 只回 {uids, max_uid, uidvalidity}、不取头部与正文；
-- send_email：出卡字段与上限（超限在出卡前拒）、confirm / cancel / timeout 三分支、
+  ReadEmail 头部加纯文本、附件只列名与大小且不下载正文；
+- CheckNewEmails 只回 {uids, max_uid, uidvalidity}、不取头部与正文；
+- SendEmail：出卡字段与上限（超限在出卡前拒）、confirm / cancel / timeout 三分支、
   权威 diff 生效、可注入超时、SMTP 失败不重发、重复确认不重发、缺凭据 fail-closed；
 - 日志与错误文本搜不到授权码与完整邮箱地址；只用 TLS（默认连接器校验证书）；
 - 没有任何后台定时器 / 轮询 / IDLE。
@@ -80,7 +80,7 @@ def confirm_payload(card_result, final_values=None, decision="confirm"):
     return {
         "protocolVersion": "1.0",
         "cardId": card["cardId"],
-        "toolName": "send_email",
+        "toolName": "SendEmail",
         "decision": decision,
         "finalValues": values,
         "diff": {"changedCount": 0, "fields": {}},
@@ -179,18 +179,18 @@ class ProtocolTests(MailTestCase):
         resp = rpc(service, "tools/list")
         tools = {tool["name"]: tool for tool in resp["result"]["tools"]}
         self.assertEqual(
-            set(tools), {"list_emails", "search_emails", "read_email", "send_email", "check_new_emails"}
+            set(tools), {"ListEmails", "SearchEmails", "ReadEmail", "SendEmail", "CheckNewEmails"}
         )
-        # 非交互读信三件描述里不承诺出卡；send_email 明说出 structured_confirm 确认卡
-        self.assertIn("structured_confirm", tools["send_email"]["description"])
-        self.assertIn("确认卡", tools["send_email"]["description"])
-        for name in ("list_emails", "search_emails", "read_email"):
+        # 非交互读信三件描述里不承诺出卡；SendEmail 明说出 structured_confirm 确认卡
+        self.assertIn("structured_confirm", tools["SendEmail"]["description"])
+        self.assertIn("确认卡", tools["SendEmail"]["description"])
+        for name in ("ListEmails", "SearchEmails", "ReadEmail"):
             self.assertIn("非交互", tools[name]["description"])
             self.assertNotIn("pending_user_action", tools[name]["description"])
-        # check_new_emails 是留给宿主自动任务的接口
-        self.assertIn("将来由宿主的自动任务", tools["check_new_emails"]["description"])
-        self.assertIn("uidvalidity", tools["check_new_emails"]["description"])
-        check_schema = tools["check_new_emails"]["inputSchema"]
+        # CheckNewEmails 是留给宿主自动任务的接口
+        self.assertIn("将来由宿主的自动任务", tools["CheckNewEmails"]["description"])
+        self.assertIn("uidvalidity", tools["CheckNewEmails"]["description"])
+        check_schema = tools["CheckNewEmails"]["inputSchema"]
         self.assertIn("since_uid", check_schema["properties"])
         self.assertNotIn("required", check_schema)  # since_uid 首次为空或 0，可选
         self.assertEqual(check_schema["properties"]["since_uid"]["type"], "integer")
@@ -198,17 +198,17 @@ class ProtocolTests(MailTestCase):
     def test_tools_list_schemas_encode_limits(self):
         service = self.build_service()
         tools = {tool["name"]: tool for tool in rpc(service, "tools/list")["result"]["tools"]}
-        list_schema = tools["list_emails"]["inputSchema"]["properties"]
+        list_schema = tools["ListEmails"]["inputSchema"]["properties"]
         self.assertEqual(list_schema["limit"]["maximum"], 50)
         self.assertEqual(list_schema["limit"]["minimum"], 1)
         self.assertIn("before", list_schema)
-        search_schema = tools["search_emails"]["inputSchema"]
+        search_schema = tools["SearchEmails"]["inputSchema"]
         self.assertEqual(search_schema["required"], ["query"])
         self.assertEqual(search_schema["properties"]["limit"]["maximum"], 50)
-        read_schema = tools["read_email"]["inputSchema"]
+        read_schema = tools["ReadEmail"]["inputSchema"]
         self.assertEqual(read_schema["required"], ["uid"])
         self.assertIn("max_chars", read_schema["properties"])
-        send_schema = tools["send_email"]["inputSchema"]
+        send_schema = tools["SendEmail"]["inputSchema"]
         self.assertEqual(send_schema["required"], ["to", "subject", "body"])
         self.assertEqual(send_schema["properties"]["to"]["maxItems"], 20)
         self.assertEqual(send_schema["properties"]["cc"]["maxItems"], 20)
@@ -257,7 +257,7 @@ class ListEmailsTests(MailTestCase):
     def test_list_default_format_and_no_card(self):
         imap_state, imap_server = self.start_imap(make_messages(3))
         service = self.build_service(imap_server)
-        result = call_tool(service, "list_emails", {})
+        result = call_tool(service, "ListEmails", {})
         self.assertFalse(is_error(result))
         self.assertNotIn("structuredContent", result)
         text = result_text(result)
@@ -276,7 +276,7 @@ class ListEmailsTests(MailTestCase):
             args = {"limit": 10}
             if cursor is not None:
                 args["before"] = cursor
-            text = result_text(call_tool(service, "list_emails", args))
+            text = result_text(call_tool(service, "ListEmails", args))
             uids = [int(m) for m in re.findall(r"^uid=(\d+)", text, re.MULTILINE)]
             seen.extend(uids)
             self.assertTrue(all(u == int(u) for u in uids))
@@ -290,7 +290,7 @@ class ListEmailsTests(MailTestCase):
     def test_list_limit_over_max_rejected(self):
         imap_state, imap_server = self.start_imap(make_messages(2))
         service = self.build_service(imap_server)
-        result = call_tool(service, "list_emails", {"limit": 51})
+        result = call_tool(service, "ListEmails", {"limit": 51})
         self.assertTrue(is_error(result))
         self.assertIn("50", result_text(result))
         self.assertEqual(imap_state.connections, 0)
@@ -298,7 +298,7 @@ class ListEmailsTests(MailTestCase):
     def test_list_invalid_limit_rejected(self):
         service = self.build_service(imap_connector=lambda host, port: self.fail("should not connect"))
         for bad in (0, -3, "abc", True):
-            result = call_tool(service, "list_emails", {"limit": bad})
+            result = call_tool(service, "ListEmails", {"limit": bad})
             self.assertTrue(is_error(result), f"limit={bad!r} 应被拒")
             self.assertNotIn("structuredContent", result)
 
@@ -308,7 +308,7 @@ class ListEmailsTests(MailTestCase):
         messages[2].flags.add("\\Seen")
         imap_state, imap_server = self.start_imap(messages)
         service = self.build_service(imap_server)
-        text = result_text(call_tool(service, "list_emails", {"unread_only": True}))
+        text = result_text(call_tool(service, "ListEmails", {"unread_only": True}))
         uids = [int(m) for m in re.findall(r"^uid=(\d+)", text, re.MULTILINE)]
         self.assertEqual(sorted(uids), [2, 4])
 
@@ -320,7 +320,7 @@ class ListEmailsTests(MailTestCase):
         ]
         imap_state, imap_server = self.start_imap(messages)
         service = self.build_service(imap_server)
-        text = result_text(call_tool(service, "list_emails", {}))
+        text = result_text(call_tool(service, "ListEmails", {}))
         self.assertRegex(text, r"uid=1 \| unread=yes \| attach=no")
         self.assertRegex(text, r"uid=2 \| unread=yes \| attach=yes")
 
@@ -329,25 +329,25 @@ class ListEmailsTests(MailTestCase):
         clock = lambda: clock_state["value"]
         imap_state, imap_server = self.start_imap(make_messages(3))
         service = self.build_service(imap_server, clock=clock)
-        first = result_text(call_tool(service, "list_emails", {}))
+        first = result_text(call_tool(service, "ListEmails", {}))
         self.assertIn("cached=false", first)
         connections_after_first = imap_state.connections
         search_after_first = imap_state.search_count
         clock_state["value"] = 150.0  # 60 秒内
-        second = result_text(call_tool(service, "list_emails", {}))
+        second = result_text(call_tool(service, "ListEmails", {}))
         self.assertIn("cached=true", second)
         self.assertEqual(imap_state.connections, connections_after_first)
         self.assertEqual(imap_state.search_count, search_after_first)
         self.assertEqual(first.replace("cached=false", "cached=X"), second.replace("cached=true", "cached=X"))
         clock_state["value"] = 161.0  # 超过 60 秒
-        third = result_text(call_tool(service, "list_emails", {}))
+        third = result_text(call_tool(service, "ListEmails", {}))
         self.assertIn("cached=false", third)
         self.assertEqual(imap_state.connections, connections_after_first + 1)
 
     def test_list_folder_argument_forwarded(self):
         imap_state, imap_server = self.start_imap(make_messages(1))
         service = self.build_service(imap_server)
-        text = result_text(call_tool(service, "list_emails", {"folder": "Work"}))
+        text = result_text(call_tool(service, "ListEmails", {"folder": "Work"}))
         self.assertIn("folder=Work", text)
         self.assertIn("Work", imap_state.selected_folders)
 
@@ -356,7 +356,7 @@ class ListEmailsTests(MailTestCase):
         service = self.build_service(imap_server)
         buf = io.StringIO()
         with contextlib.redirect_stderr(buf):
-            result = call_tool(service, "list_emails", {})
+            result = call_tool(service, "ListEmails", {})
         self.assertTrue(is_error(result))
         text = result_text(result)
         self.assertIn("登录被拒", text)
@@ -371,7 +371,7 @@ class ListEmailsTests(MailTestCase):
         def broken_connector(host, port):
             raise OSError("connection refused")
         service = self.build_service(imap_connector=broken_connector)
-        result = call_tool(service, "list_emails", {})
+        result = call_tool(service, "ListEmails", {})
         self.assertTrue(is_error(result))
         self.assertIn("无法连接 IMAP 服务器", result_text(result))
 
@@ -388,7 +388,7 @@ class SearchEmailsTests(MailTestCase):
     def test_search_server_mode_hits_subject_from_body(self):
         imap_state, imap_server = self.start_imap(self._search_messages())
         service = self.build_service(imap_server)
-        text = result_text(call_tool(service, "search_emails", {"query": "budget"}))
+        text = result_text(call_tool(service, "SearchEmails", {"query": "budget"}))
         self.assertIn("mode=server", text)
         self.assertIn("cached=false", text)
         uids = sorted(int(m) for m in re.findall(r"^uid=(\d+)", text, re.MULTILINE))
@@ -403,7 +403,7 @@ class SearchEmailsTests(MailTestCase):
         ]
         imap_state, imap_server = self.start_imap(messages)
         service = self.build_service(imap_server)
-        text = result_text(call_tool(service, "search_emails", {"query": "账单"}))
+        text = result_text(call_tool(service, "SearchEmails", {"query": "账单"}))
         self.assertIn("mode=server", text)
         uids = sorted(int(m) for m in re.findall(r"^uid=(\d+)", text, re.MULTILINE))
         self.assertEqual(uids, [1, 2])
@@ -411,7 +411,7 @@ class SearchEmailsTests(MailTestCase):
     def test_search_local_fallback_when_charset_rejected(self):
         imap_state, imap_server = self.start_imap(self._search_messages(), utf8_supported=False)
         service = self.build_service(imap_server)
-        text = result_text(call_tool(service, "search_emails", {"query": "budget"}))
+        text = result_text(call_tool(service, "SearchEmails", {"query": "budget"}))
         self.assertIn("mode=local", text)
         self.assertIn("scanned=4", text)
         uids = sorted(int(m) for m in re.findall(r"^uid=(\d+)", text, re.MULTILINE))
@@ -425,7 +425,7 @@ class SearchEmailsTests(MailTestCase):
             messages.append(FakeMessage(uid=uid, subject=subject, sender="s@example.test", body_text="filler"))
         imap_state, imap_server = self.start_imap(messages, utf8_supported=False)
         service = self.build_service(imap_server)
-        text = result_text(call_tool(service, "search_emails", {"query": "needle"}))
+        text = result_text(call_tool(service, "SearchEmails", {"query": "needle"}))
         self.assertIn("mode=local", text)
         self.assertIn("scanned=200", text)
         uids = [int(m) for m in re.findall(r"^uid=(\d+)", text, re.MULTILINE)]
@@ -446,7 +446,7 @@ class SearchEmailsTests(MailTestCase):
         ]
         imap_state, imap_server = self.start_imap(messages, utf8_supported=False)
         service = self.build_service(imap_server, clock=clock)
-        text = result_text(call_tool(service, "search_emails", {"query": "never-present"}))
+        text = result_text(call_tool(service, "SearchEmails", {"query": "never-present"}))
         self.assertIn("mode=local", text)
         self.assertIn("耗时到上限", text)
         scanned = int(re.search(r"scanned=(\d+)", text).group(1))
@@ -458,9 +458,9 @@ class SearchEmailsTests(MailTestCase):
         messages = [FakeMessage(uid=1, subject="No hit", sender="s@example.test", body_text=body)]
         imap_state, imap_server = self.start_imap(messages, utf8_supported=False)
         service = self.build_service(imap_server)
-        short = result_text(call_tool(service, "search_emails", {"query": "needle", "max_chars": 50}))
+        short = result_text(call_tool(service, "SearchEmails", {"query": "needle", "max_chars": 50}))
         self.assertIn("count=0", short)
-        long = result_text(call_tool(service, "search_emails", {"query": "needle", "max_chars": 500}))
+        long = result_text(call_tool(service, "SearchEmails", {"query": "needle", "max_chars": 500}))
         self.assertIn("count=1", long)
         self.assertIn("uid=1", long)
 
@@ -469,42 +469,42 @@ class SearchEmailsTests(MailTestCase):
         clock = lambda: clock_state["value"]
         imap_state, imap_server = self.start_imap(self._search_messages())
         service = self.build_service(imap_server, clock=clock)
-        first = result_text(call_tool(service, "search_emails", {"query": "budget"}))
+        first = result_text(call_tool(service, "SearchEmails", {"query": "budget"}))
         self.assertIn("cached=false", first)
         connections = imap_state.connections
         clock_state["value"] = 30.0
-        second = result_text(call_tool(service, "search_emails", {"query": "budget"}))
+        second = result_text(call_tool(service, "SearchEmails", {"query": "budget"}))
         self.assertIn("cached=true", second)
         self.assertEqual(imap_state.connections, connections)
         clock_state["value"] = 200.0
-        third = result_text(call_tool(service, "search_emails", {"query": "budget"}))
+        third = result_text(call_tool(service, "SearchEmails", {"query": "budget"}))
         self.assertIn("cached=false", third)
         self.assertEqual(imap_state.connections, connections + 1)
 
     def test_search_requires_query(self):
         service = self.build_service()
-        result = call_tool(service, "search_emails", {})
+        result = call_tool(service, "SearchEmails", {})
         self.assertTrue(is_error(result))
         self.assertIn("query", result_text(result))
 
     def test_search_limit_over_max_rejected(self):
         imap_state, imap_server = self.start_imap(self._search_messages())
         service = self.build_service(imap_server)
-        result = call_tool(service, "search_emails", {"query": "budget", "limit": 99})
+        result = call_tool(service, "SearchEmails", {"query": "budget", "limit": 99})
         self.assertTrue(is_error(result))
         self.assertIn("50", result_text(result))
         self.assertEqual(imap_state.connections, 0)
 
 
 class ReadEmailTests(MailTestCase):
-    def test_read_email_headers_and_plain_text(self):
+    def test_ReadEmail_headers_and_plain_text(self):
         messages = [FakeMessage(
             uid=7, subject="Weekly report", sender="boss@example.test", to=TEST_ADDRESS,
             cc="team@example.test", body_text="Line one\nLine two",
         )]
         imap_state, imap_server = self.start_imap(messages)
         service = self.build_service(imap_server)
-        result = call_tool(service, "read_email", {"uid": 7})
+        result = call_tool(service, "ReadEmail", {"uid": 7})
         self.assertFalse(is_error(result))
         self.assertNotIn("structuredContent", result)
         self.assertNotIn("pending_user_action", result_text(result))
@@ -518,7 +518,7 @@ class ReadEmailTests(MailTestCase):
         self.assertIn("attachments: none", text)
         self.assertIn("body:\nLine one\nLine two", text)
 
-    def test_read_email_attachments_name_and_size_only_no_download(self):
+    def test_ReadEmail_attachments_name_and_size_only_no_download(self):
         marker = "SECRET-ATTACHMENT-CONTENT-DO-NOT-DOWNLOAD"
         payload = (marker * 10).encode("utf-8")
         messages = [FakeMessage(
@@ -527,7 +527,7 @@ class ReadEmailTests(MailTestCase):
         )]
         imap_state, imap_server = self.start_imap(messages)
         service = self.build_service(imap_server)
-        text = result_text(call_tool(service, "read_email", {"uid": 9}))
+        text = result_text(call_tool(service, "ReadEmail", {"uid": 9}))
         self.assertIn("attachments:", text)
         # BODYSTRUCTURE 给出的是传输编码后的字节数（base64 约 4/3），只要求列出文件名与大小
         self.assertRegex(text, r"- report\.pdf \(\d+ bytes\)")
@@ -540,49 +540,49 @@ class ReadEmailTests(MailTestCase):
         )
         self.assertIn("See attachment.", text)
 
-    def test_read_email_max_chars_truncation(self):
+    def test_ReadEmail_max_chars_truncation(self):
         messages = [FakeMessage(uid=3, subject="Long", sender="x@example.test", body_text="A" * 100)]
         imap_state, imap_server = self.start_imap(messages)
         service = self.build_service(imap_server)
-        text = result_text(call_tool(service, "read_email", {"uid": 3, "max_chars": 20}))
+        text = result_text(call_tool(service, "ReadEmail", {"uid": 3, "max_chars": 20}))
         self.assertIn("A" * 20, text)
         self.assertNotIn("A" * 21, text)
         self.assertIn("正文已截断", text)
         self.assertIn("共 100 字符", text)
 
-    def test_read_email_html_only_becomes_plain_text(self):
+    def test_ReadEmail_html_only_becomes_plain_text(self):
         messages = [FakeMessage(
             uid=4, subject="HTML", sender="x@example.test",
             body_html="<html><body><p>Hello <b>World</b></p><script>bad()</script></body></html>",
         )]
         imap_state, imap_server = self.start_imap(messages)
         service = self.build_service(imap_server)
-        text = result_text(call_tool(service, "read_email", {"uid": 4}))
+        text = result_text(call_tool(service, "ReadEmail", {"uid": 4}))
         self.assertIn("Hello World", text)
         self.assertNotIn("<b>", text)
         self.assertNotIn("bad()", text)
 
-    def test_read_email_missing_uid(self):
+    def test_ReadEmail_missing_uid(self):
         imap_state, imap_server = self.start_imap(make_messages(1))
         service = self.build_service(imap_server)
-        result = call_tool(service, "read_email", {"uid": 999})
+        result = call_tool(service, "ReadEmail", {"uid": 999})
         self.assertTrue(is_error(result))
         self.assertIn("未找到", result_text(result))
 
-    def test_read_email_invalid_uid(self):
+    def test_ReadEmail_invalid_uid(self):
         service = self.build_service()
         for bad in ({"uid": 0}, {"uid": -1}, {"uid": "x"}, {}):
-            result = call_tool(service, "read_email", bad)
+            result = call_tool(service, "ReadEmail", bad)
             self.assertTrue(is_error(result), f"uid args={bad!r} 应被拒")
 
 
 class CheckNewEmailsTests(MailTestCase):
-    def test_check_new_emails_first_baseline(self):
+    def test_CheckNewEmails_first_baseline(self):
         """首次基线：since_uid 为空或 0 时返回全部 uid 与当前最大 uid、uidvalidity。"""
         imap_state, imap_server = self.start_imap(make_messages(5), uidvalidity=7)
         service = self.build_service(imap_server)
         for args in ({}, {"since_uid": None}, {"since_uid": 0}, {"since_uid": ""}):
-            result = call_tool(service, "check_new_emails", args)
+            result = call_tool(service, "CheckNewEmails", args)
             self.assertFalse(is_error(result), f"args={args!r} 应作为首次基线成功")
             self.assertNotIn("structuredContent", result)
             payload = json.loads(result_text(result))
@@ -593,15 +593,15 @@ class CheckNewEmailsTests(MailTestCase):
             self.assertIsInstance(payload["uidvalidity"], int)
             self.assertFalse(
                 any("BODY.PEEK" in cmd for cmd in imap_state.body_fetch_commands),
-                f"check_new_emails 不应下载正文: {imap_state.body_fetch_commands}",
+                f"CheckNewEmails 不应下载正文: {imap_state.body_fetch_commands}",
             )
         # 每次只做一次 UID SEARCH ALL，不取头部/正文
         self.assertEqual(imap_state.search_count, 4)
 
-    def test_check_new_emails_has_new(self):
+    def test_CheckNewEmails_has_new(self):
         imap_state, imap_server = self.start_imap(make_messages(25), uidvalidity=3)
         service = self.build_service(imap_server)
-        result = call_tool(service, "check_new_emails", {"since_uid": 10})
+        result = call_tool(service, "CheckNewEmails", {"since_uid": 10})
         self.assertFalse(is_error(result))
         payload = json.loads(result_text(result))
         self.assertEqual(set(payload), {"uids", "max_uid", "uidvalidity"})
@@ -611,31 +611,31 @@ class CheckNewEmailsTests(MailTestCase):
         self.assertFalse(any("BODY.PEEK" in cmd for cmd in imap_state.body_fetch_commands))
         self.assertEqual(imap_state.search_count, 1)
 
-    def test_check_new_emails_no_new_and_empty_mailbox(self):
+    def test_CheckNewEmails_no_new_and_empty_mailbox(self):
         imap_state, imap_server = self.start_imap(make_messages(3), uidvalidity=9)
         service = self.build_service(imap_server)
-        payload = json.loads(result_text(call_tool(service, "check_new_emails", {"since_uid": 3})))
+        payload = json.loads(result_text(call_tool(service, "CheckNewEmails", {"since_uid": 3})))
         self.assertEqual(payload, {"uids": [], "max_uid": 3, "uidvalidity": 9})
 
         empty_state, empty_server = self.start_imap([], uidvalidity=11)
         empty_service = self.build_service(empty_server)
-        payload = json.loads(result_text(call_tool(empty_service, "check_new_emails", {"since_uid": 0})))
+        payload = json.loads(result_text(call_tool(empty_service, "CheckNewEmails", {"since_uid": 0})))
         self.assertEqual(payload, {"uids": [], "max_uid": 0, "uidvalidity": 11})
 
-    def test_check_new_emails_uidvalidity_change_is_reported(self):
+    def test_CheckNewEmails_uidvalidity_change_is_reported(self):
         state, server = self.start_imap(make_messages(2), uidvalidity=1)
         service = self.build_service(server)
-        first = json.loads(result_text(call_tool(service, "check_new_emails", {"since_uid": 0})))
+        first = json.loads(result_text(call_tool(service, "CheckNewEmails", {"since_uid": 0})))
         self.assertEqual(first["uidvalidity"], 1)
         state.uidvalidity = 42  # 服务器重新编号
-        second = json.loads(result_text(call_tool(service, "check_new_emails", {"since_uid": 2})))
+        second = json.loads(result_text(call_tool(service, "CheckNewEmails", {"since_uid": 2})))
         self.assertEqual(second["uidvalidity"], 42)
         self.assertEqual(set(second), {"uids", "max_uid", "uidvalidity"})
 
-    def test_check_new_emails_invalid_since_uid_rejected(self):
+    def test_CheckNewEmails_invalid_since_uid_rejected(self):
         service = self.build_service()
         for bad in ({"since_uid": -1}, {"since_uid": "x"}):
-            result = call_tool(service, "check_new_emails", bad)
+            result = call_tool(service, "CheckNewEmails", bad)
             self.assertTrue(is_error(result), f"since_uid args={bad!r} 应被拒")
 
 
@@ -651,10 +651,10 @@ class SendEmailCardTests(MailTestCase):
     def service(self, **kwargs):
         return self.build_service(self.imap_server, self.smtp_server, **kwargs)
 
-    def test_send_email_returns_structured_confirm_card(self):
+    def test_SendEmail_returns_structured_confirm_card(self):
         self.write_attachment("report.pdf", b"PDFDATA")
         service = self.service()
-        result = call_tool(service, "send_email", {
+        result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"],
             "cc": ["carol@example.test"],
             "subject": "Hello",
@@ -694,9 +694,9 @@ class SendEmailCardTests(MailTestCase):
         self.assertNotIn(TEST_AUTH, json.dumps(card, ensure_ascii=False))
         self.assertIn(card["cardId"], result_text(result))
 
-    def test_send_email_timeout_injectable_via_config_and_env(self):
+    def test_SendEmail_timeout_injectable_via_config_and_env(self):
         service = self.service(card_timeout=2)
-        result = call_tool(service, "send_email", {
+        result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "S", "body": "B",
         })
         self.assertEqual(result["structuredContent"]["timeoutSec"], 2)
@@ -719,7 +719,7 @@ class SendEmailCardTests(MailTestCase):
         env.pop("EMAIL_CARD_TIMEOUT_SEC")
         self.assertEqual(srv.EmailConfig.from_env(env).card_timeout_sec, 600)
 
-    def test_send_email_missing_required_fields_rejected_before_card(self):
+    def test_SendEmail_missing_required_fields_rejected_before_card(self):
         service = self.service()
         cases = [
             {"subject": "S", "body": "B"},
@@ -729,50 +729,50 @@ class SendEmailCardTests(MailTestCase):
             {"to": ["not-an-email"], "subject": "S", "body": "B"},
         ]
         for args in cases:
-            result = call_tool(service, "send_email", args)
+            result = call_tool(service, "SendEmail", args)
             self.assertTrue(is_error(result), f"args={args!r} 应在出卡前被拒")
             self.assertNotIn("structuredContent", result)
         self.assertEqual(self.smtp_state.connections, 0)
         self.assertEqual(len(service._pending_cards), 0)
 
-    def test_send_email_recipient_count_limit(self):
+    def test_SendEmail_recipient_count_limit(self):
         service = self.service()
         too_many = [f"user{i}@example.test" for i in range(21)]
         for args in (
             {"to": too_many, "subject": "S", "body": "B"},
             {"to": ["bob@example.test"], "cc": too_many, "subject": "S", "body": "B"},
         ):
-            result = call_tool(service, "send_email", args)
+            result = call_tool(service, "SendEmail", args)
             self.assertTrue(is_error(result))
             self.assertIn("20", result_text(result))
             self.assertNotIn("structuredContent", result)
         # 正好 20 项可以通过
-        ok = call_tool(service, "send_email", {"to": too_many[:20], "subject": "S", "body": "B"})
+        ok = call_tool(service, "SendEmail", {"to": too_many[:20], "subject": "S", "body": "B"})
         self.assertIn("structuredContent", ok)
 
-    def test_send_email_subject_and_body_limits(self):
+    def test_SendEmail_subject_and_body_limits(self):
         service = self.service()
-        over_subject = call_tool(service, "send_email", {
+        over_subject = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "s" * 201, "body": "B",
         })
         self.assertTrue(is_error(over_subject))
         self.assertNotIn("structuredContent", over_subject)
-        over_body = call_tool(service, "send_email", {
+        over_body = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "S", "body": "b" * 16385,
         })
         self.assertTrue(is_error(over_body))
         self.assertNotIn("structuredContent", over_body)
-        boundary = call_tool(service, "send_email", {
+        boundary = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "s" * 200, "body": "b" * 16384,
         })
         self.assertIn("structuredContent", boundary)
 
-    def test_send_email_attachment_limits_and_path_guards(self):
+    def test_SendEmail_attachment_limits_and_path_guards(self):
         service = self.service()
         too_big = self.attach_dir / "big.bin"
         with open(too_big, "wb") as fh:
             fh.truncate(srv.MAX_ATTACHMENT_BYTES + 1)
-        result = call_tool(service, "send_email", {
+        result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "S", "body": "B", "attachments": ["big.bin"],
         })
         self.assertTrue(is_error(result))
@@ -782,7 +782,7 @@ class SendEmailCardTests(MailTestCase):
         for name in ("chunk1.bin", "chunk2.bin", "chunk3.bin"):
             with open(self.attach_dir / name, "wb") as fh:
                 fh.truncate(4 * 1024 * 1024)
-        result = call_tool(service, "send_email", {
+        result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "S", "body": "B",
             "attachments": ["chunk1.bin", "chunk2.bin", "chunk3.bin"],
         })
@@ -792,7 +792,7 @@ class SendEmailCardTests(MailTestCase):
         outside = Path(self._tmpdir.name) / "outside.txt"
         outside.write_text("x", encoding="utf-8")
         for rel in ("../outside.txt", str(outside), "/etc/passwd", "missing.txt"):
-            result = call_tool(service, "send_email", {
+            result = call_tool(service, "SendEmail", {
                 "to": ["bob@example.test"], "subject": "S", "body": "B", "attachments": [rel],
             })
             self.assertTrue(is_error(result), f"attachments={rel!r} 应被拒")
@@ -801,7 +801,7 @@ class SendEmailCardTests(MailTestCase):
 
     def test_confirm_sends_once_with_authoritative_diff(self):
         service = self.service()
-        card_result = call_tool(service, "send_email", {
+        card_result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "Original subject", "body": "Original body",
         })
         self.assertEqual(self.smtp_state.connections, 0)
@@ -829,7 +829,7 @@ class SendEmailCardTests(MailTestCase):
         payload = b"attachment-payload-bytes"
         self.write_attachment("report.pdf", payload)
         service = self.service()
-        card_result = call_tool(service, "send_email", {
+        card_result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "With file", "body": "Body",
             "attachments": ["report.pdf"],
         })
@@ -845,7 +845,7 @@ class SendEmailCardTests(MailTestCase):
     def test_confirm_can_remove_attachments_via_final_values(self):
         self.write_attachment("report.pdf", b"data")
         service = self.service()
-        card_result = call_tool(service, "send_email", {
+        card_result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "S", "body": "B", "attachments": ["report.pdf"],
         })
         resp = rpc(service, "mcp/card_action", confirm_payload(card_result, {"attachments": ""}))
@@ -855,7 +855,7 @@ class SendEmailCardTests(MailTestCase):
 
     def test_cancel_does_not_send_and_closes_card(self):
         service = self.service()
-        card_result = call_tool(service, "send_email", {
+        card_result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "S", "body": "B",
         })
         resp = rpc(service, "mcp/card_action", confirm_payload(card_result, decision="cancel"))
@@ -872,7 +872,7 @@ class SendEmailCardTests(MailTestCase):
 
     def test_timeout_does_not_send(self):
         service = self.service()
-        card_result = call_tool(service, "send_email", {
+        card_result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "S", "body": "B",
         })
         resp = rpc(service, "mcp/card_action", confirm_payload(card_result, decision="timeout"))
@@ -885,7 +885,7 @@ class SendEmailCardTests(MailTestCase):
 
     def test_duplicate_confirm_does_not_resend(self):
         service = self.service()
-        card_result = call_tool(service, "send_email", {
+        card_result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "S", "body": "B",
         })
         first = rpc(service, "mcp/card_action", confirm_payload(card_result))
@@ -898,7 +898,7 @@ class SendEmailCardTests(MailTestCase):
     def test_confirm_unknown_card_no_send(self):
         service = self.service()
         resp = rpc(service, "mcp/card_action", {
-            "protocolVersion": "1.0", "cardId": "email-deadbeef", "toolName": "send_email",
+            "protocolVersion": "1.0", "cardId": "email-deadbeef", "toolName": "SendEmail",
             "decision": "confirm", "finalValues": {},
             "diff": {"changedCount": 0, "fields": {}}, "originalArguments": {},
         })
@@ -908,7 +908,7 @@ class SendEmailCardTests(MailTestCase):
 
     def test_confirm_invalid_final_values_no_send(self):
         service = self.service()
-        card_result = call_tool(service, "send_email", {
+        card_result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "S", "body": "B",
         })
         resp = rpc(service, "mcp/card_action", confirm_payload(card_result, {"to": ["invalid"]}))
@@ -918,7 +918,7 @@ class SendEmailCardTests(MailTestCase):
 
     def test_unknown_decision_returns_32602(self):
         service = self.service()
-        card_result = call_tool(service, "send_email", {
+        card_result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "S", "body": "B",
         })
         resp = rpc(service, "mcp/card_action", confirm_payload(card_result, decision="maybe"))
@@ -927,7 +927,7 @@ class SendEmailCardTests(MailTestCase):
     def test_smtp_auth_failure_reports_clear_error_without_retry(self):
         self.smtp_state.fail_auth = True
         service = self.service()
-        card_result = call_tool(service, "send_email", {
+        card_result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "S", "body": "B",
         })
         buf = io.StringIO()
@@ -948,7 +948,7 @@ class SendEmailCardTests(MailTestCase):
     def test_smtp_recipient_refused_reports_clear_error_without_retry(self):
         self.smtp_state.fail_recipients = True
         service = self.service()
-        card_result = call_tool(service, "send_email", {
+        card_result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "S", "body": "B",
         })
         resp = rpc(service, "mcp/card_action", confirm_payload(card_result))
@@ -969,7 +969,7 @@ class SendEmailCardTests(MailTestCase):
             raise OSError("connect refused")
 
         service = self.build_service(self.imap_server, self.smtp_server, smtp_connector=broken_smtp)
-        card_result = call_tool(service, "send_email", {
+        card_result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "S", "body": "B",
         })
         resp = rpc(service, "mcp/card_action", confirm_payload(card_result))
@@ -1004,7 +1004,7 @@ class SendEmailCardTests(MailTestCase):
             smtp_implicit_tls=False,
             smtp_connector=lambda host, port, implicit: FakeSmtp(),
         )
-        card_result = call_tool(service, "send_email", {
+        card_result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "S", "body": "B",
         })
         resp = rpc(service, "mcp/card_action", confirm_payload(card_result))
@@ -1167,11 +1167,11 @@ class CredentialAndTransportTests(MailTestCase):
 
         service = srv.EmailService(config, imap_connector=imap_connector, smtp_connector=smtp_connector)
         cases = (
-            ("list_emails", {}),
-            ("search_emails", {"query": "hello"}),
-            ("read_email", {"uid": 1}),
-            ("check_new_emails", {"since_uid": 0}),
-            ("send_email", {"to": ["bob@example.test"], "subject": "S", "body": "B"}),
+            ("ListEmails", {}),
+            ("SearchEmails", {"query": "hello"}),
+            ("ReadEmail", {"uid": 1}),
+            ("CheckNewEmails", {"since_uid": 0}),
+            ("SendEmail", {"to": ["bob@example.test"], "subject": "S", "body": "B"}),
         )
         for tool_name, args in cases:
             result = call_tool(service, tool_name, args)
@@ -1269,9 +1269,9 @@ class CredentialAndTransportTests(MailTestCase):
         service = self.build_service(imap_server, smtp_server)
         buf = io.StringIO()
         with contextlib.redirect_stderr(buf):
-            call_tool(service, "list_emails", {})
-            call_tool(service, "read_email", {"uid": 1})
-            card_result = call_tool(service, "send_email", {
+            call_tool(service, "ListEmails", {})
+            call_tool(service, "ReadEmail", {"uid": 1})
+            card_result = call_tool(service, "SendEmail", {
                 "to": ["bob@example.test"], "cc": ["carol@example.test"],
                 "subject": "S", "body": "B",
             })
@@ -1292,11 +1292,11 @@ class CredentialAndTransportTests(MailTestCase):
         smtp_state, smtp_server = self.start_smtp()
         service = self.build_service(imap_server, smtp_server)
         outputs = [
-            result_text(call_tool(service, "list_emails", {})),
-            result_text(call_tool(service, "read_email", {"uid": 1})),
-            result_text(call_tool(service, "check_new_emails", {"since_uid": 0})),
+            result_text(call_tool(service, "ListEmails", {})),
+            result_text(call_tool(service, "ReadEmail", {"uid": 1})),
+            result_text(call_tool(service, "CheckNewEmails", {"since_uid": 0})),
         ]
-        card_result = call_tool(service, "send_email", {
+        card_result = call_tool(service, "SendEmail", {
             "to": ["bob@example.test"], "subject": "S", "body": "B",
         })
         outputs.append(json.dumps(card_result, ensure_ascii=False))

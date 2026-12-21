@@ -159,8 +159,10 @@ if (headerRightMatch) {
 }
 
 // 4d. 电脑端窗口/弹窗关闭钮统一审计（禁止头部残留 .ds-close-btn / .panel-btn 关闭钮）
+// 2026-12-21 静态债批：daemon-close-btn 已随常驻进程统一批（158436ef5）从 index.html
+// 退役（仅余 css/i18n 死引用，同批清掉），清点名册按现存钮计数 10 → 9。
 const DESKTOP_WINDOW_CLOSE_TARGETS = [
-  ['src/main/resources/web/index.html', /<button[^>]*id="(settings-modal-close|social-modal-close|secrets-modal-close|daemon-close-btn|vmo-exit|modal-close|delete-close|conflict-close|memory-modal-close|rules-modal-close)"[^>]*>/g, 10],
+  ['src/main/resources/web/index.html', /<button[^>]*id="(settings-modal-close|social-modal-close|secrets-modal-close|vmo-exit|modal-close|delete-close|conflict-close|memory-modal-close|rules-modal-close)"[^>]*>/g, 9],
 ];
 for (const [rel, re, expected] of DESKTOP_WINDOW_CLOSE_TARGETS) {
   const src = read(rel);

@@ -3097,7 +3097,6 @@ body.mobile-layer #usage-overlay.closing {
 body.mobile-layer #settings-modal-close,
 body.mobile-layer #usage-close,
 body.mobile-layer #search-modal-close,
-body.mobile-layer #daemon-close-btn,
 body.mobile-layer #mobile-pages .fm-modal-close,
 body.mobile-layer #mobile-pages .mh-tpanel .tp-x {
   display: none !important;
