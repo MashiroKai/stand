@@ -84,10 +84,10 @@ async function loadUtils({ mdip, mdli, mdliRewritten }, { chatImagesOn = true } 
   ].join('\n'));
   const source = await readFile(new URL('../../src/main/resources/web/js/utils.js', import.meta.url), 'utf8');
   let utilsSrc = source
-    .replace("import { classifyImageLink, renderImageLinkMarkup } from './mdLinkImages.js';",
-      `import { classifyImageLink, renderImageLinkMarkup } from '${modUrl(mdliRewritten)}';`)
-    .replace("import { installMdLinkImageFallback } from './mdImagePass.js';",
-      `import { installMdLinkImageFallback } from '${JS_URL('mdImagePass.js')}';`);
+    .replace("import { classifyImageLink, renderImageLinkMarkup, renderImageTokenMarkup } from './mdLinkImages.js';",
+      `import { classifyImageLink, renderImageLinkMarkup, renderImageTokenMarkup } from '${modUrl(mdliRewritten)}';`)
+    .replace("import { installMdLinkImageFallback, installRemoteMdImageFallback } from './mdImagePass.js';",
+      `import { installMdLinkImageFallback, installRemoteMdImageFallback } from '${JS_URL('mdImagePass.js')}';`);
   utilsSrc = utilsSrc.replace(/from '\.\/[^']*'/g, `from '${stubModule}'`);
   return import(modUrl(utilsSrc));
 }
