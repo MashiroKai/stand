@@ -10,6 +10,45 @@ use std::path::{Path, PathBuf};
 pub const BRAND_PRODUCT: &str = "stand";
 pub const DEFAULT_PORT: u16 = 6138;
 
+/// `--swap-jar <path>` + optional `--expect-sha256 <hex>`: the scripted form of
+/// the in-app「更换引擎包（本地 jar）」entry. Parsed like `--home`/`--port`
+/// (both space and `=` forms); unknown args are still ignored.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SwapArgs {
+    pub jar: Option<PathBuf>,
+    pub expect_sha256: Option<String>,
+}
+
+pub fn resolve_swap_args(args: &[String]) -> SwapArgs {
+    let mut out = SwapArgs::default();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if (a == "--swap-jar" || a == "--swap-engine-jar") && i + 1 < args.len() {
+            out.jar = Some(PathBuf::from(args[i + 1].trim()));
+            i += 2;
+            continue;
+        }
+        if let Some(v) = a.strip_prefix("--swap-jar=") {
+            out.jar = Some(PathBuf::from(v.trim()));
+            i += 1;
+            continue;
+        }
+        if a == "--expect-sha256" && i + 1 < args.len() {
+            out.expect_sha256 = Some(args[i + 1].trim().to_ascii_lowercase());
+            i += 2;
+            continue;
+        }
+        if let Some(v) = a.strip_prefix("--expect-sha256=") {
+            out.expect_sha256 = Some(v.trim().to_ascii_lowercase());
+            i += 1;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellConfig {
     pub home: PathBuf,
@@ -165,5 +204,34 @@ mod tests {
         let cfg = ShellConfig::resolve(&args(&["--home=F:/h", "--port=6199"]), &e);
         assert_eq!(cfg.home, PathBuf::from("F:/h"));
         assert_eq!(cfg.port, 6199);
+    }
+
+    #[test]
+    fn swap_args_are_parsed_in_both_forms() {
+        let a = resolve_swap_args(&args(&[
+            "--home",
+            "E:/iso",
+            "--swap-jar",
+            "D:/pkg/stand-assembly-2026.12.21-beta.2.jar",
+            "--port",
+            "6184",
+        ]));
+        assert_eq!(
+            a.jar,
+            Some(PathBuf::from("D:/pkg/stand-assembly-2026.12.21-beta.2.jar"))
+        );
+        assert_eq!(a.expect_sha256, None);
+
+        let b = resolve_swap_args(&args(&[
+            "--swap-jar=C:/x/stand-assembly-n.jar",
+            "--expect-sha256",
+            "ABCD0123",
+        ]));
+        assert_eq!(b.jar, Some(PathBuf::from("C:/x/stand-assembly-n.jar")));
+        assert_eq!(b.expect_sha256.as_deref(), Some("abcd0123"));
+
+        assert_eq!(resolve_swap_args(&args(&[])), SwapArgs::default());
+        // a dangling --swap-jar without a value is ignored
+        assert_eq!(resolve_swap_args(&args(&["--swap-jar"])), SwapArgs::default());
     }
 }
