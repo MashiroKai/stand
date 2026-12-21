@@ -1198,6 +1198,12 @@ class PromptSectionsSpec extends munit.FunSuite:
     assert(sec.contains("chart 9–20 labels / 4–6 series"), sec)
     assert(sec.contains(">20 labels / >6 series"), sec)
     assert(sec.contains("the whole block stays as a code block"), sec)
+    // 2026-12-21 作者令：flow >6 步不再降级列表——7–15 步自动竖排出卡，上限 15；
+    // 旧的「flow 7–15 步降级」表述必须从提示词里消失。
+    assert(sec.contains("7–15 steps auto-render vertical"), sec)
+    assert(sec.contains("max 15 steps"), sec)
+    assert(!sec.contains("flow 7–15 steps"), sec)
+    assert(!sec.contains("(max 6 steps)"), sec)
 
   test("#5210 presentation section covers all eleven scenarios (2026-12-20 media-delivery order adds 2)"):
     val sec = PromptSections.uiCardSelectionSection

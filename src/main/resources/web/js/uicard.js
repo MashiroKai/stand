@@ -1,12 +1,15 @@
 // Catalog v0 uicard renderer & fallbackMarkdown generator (2026-12-08)
-// Degrade ladder (2026-12-21, #5672): a fence whose payload is shape-valid but
-// over a display cap (flow >6 steps, compare >4 points, chart >8 labels /
-// >3 series) no longer silently stays a code block — it renders as a readable
-// degraded list/table with an explicit degrade note. Entry-level noise (empty
-// placeholder objects, untitled entries, scalar entries) is tolerated instead
-// of failing the whole card. Only unparseable JSON / unknown type / broken
-// shape keeps the code-block fallback. Mirrored in UiCardFallback.scala (text
-// channels) and PromptSections.uiCardSelectionSection (schema text).
+// Flow auto-vertical (2026-12-21, author order): a flow of 7–15 steps is NOT a
+// degrade case — it renders as a real card in the existing flow-v (vertical)
+// form; only >15 steps keeps the code-block fallback. flow-h stays horizontal
+// for ≤6 steps. The degrade ladder (#5672) now covers compare (5–12 points per
+// column) and chart (9–20 labels / 4–6 series) only: a shape-valid payload over
+// those display caps renders as a readable degraded table with an explicit
+// degrade note. Entry-level noise (empty placeholder objects, untitled entries,
+// scalar entries) is tolerated instead of failing the whole card. Only
+// unparseable JSON / unknown type / broken shape / beyond-cap flow keeps the
+// code-block fallback. Mirrored in UiCardFallback.scala (text channels) and
+// PromptSections.uiCardSelectionSection (schema text).
 
 export const UICARD_ICON_WHITELIST = Object.freeze([
   'chip',
@@ -24,16 +27,22 @@ export const UICARD_ICON_WHITELIST = Object.freeze([
   'arrow-right',
 ]);
 
-const MAX_FLOW_STEPS = 6;
+// flow-h horizontal layout cap; a flow over this renders in the flow-v form.
+const FLOW_H_MAX_STEPS = 6;
 const MAX_COMPARE_POINTS = 4;
 const MAX_CHART_POINTS = 8;
 const MAX_CHART_SERIES = 3;
 
+// Flow card cap: a flow renders as a real card up to 15 steps (7–15 in the
+// auto-vertical flow-v form); beyond that it is not "slightly over" — it is a
+// wrong-shape payload and keeps the code-block fallback. Kept in sync with
+// PromptSections.scala.
+const MAX_FLOW_STEPS = 15;
+
 // Degrade ladder bounds (#5672): how far past the display cap a shape-valid
-// payload still downgrades to a readable list/table instead of a code block.
-// Beyond these it is not "slightly over" — it is a wrong-shape payload and
-// keeps the code-block fallback. Kept in sync with PromptSections.scala.
-const DEGRADE_MAX_FLOW_STEPS = 15;
+// compare/chart payload still downgrades to a readable table instead of a code
+// block. Beyond these it keeps the code-block fallback. Kept in sync with
+// PromptSections.scala.
 const DEGRADE_MAX_COMPARE_POINTS = 12;
 const DEGRADE_MAX_CHART_POINTS = 20;
 const DEGRADE_MAX_CHART_SERIES = 6;
@@ -187,14 +196,14 @@ function _validateAndNormalize(spec, lenient = false) {
 
   if (type === 'flow-h' || type === 'flow-v') {
     if (!Array.isArray(spec.steps)) return null;
-    const maxSteps = lenient ? DEGRADE_MAX_FLOW_STEPS : MAX_FLOW_STEPS;
     const steps = [];
     for (const st of spec.steps) {
       const e = _entryTexts(st);
       if (!e) continue; // empty placeholder / garbage entry → dropped, not fatal
       steps.push({ t: e.t, s: e.s, icon: _nonEmptyStr(st.icon) });
     }
-    if (steps.length === 0 || steps.length > maxSteps) return null;
+    // strict and lenient agree: 7–15 steps are a supported card (auto-vertical)
+    if (steps.length === 0 || steps.length > MAX_FLOW_STEPS) return null;
     return { type, title, cap, steps };
   }
 
@@ -505,10 +514,14 @@ export function renderUiCard(rawJson) {
   }
 
   let inner = '';
-  if (n.type === 'flow-h') {
+  if (n.type === 'flow-h' || n.type === 'flow-v') {
+    // Flow auto-vertical (author order 2026-12-21): a flow-h payload over the
+    // horizontal cap renders in the existing flow-v vertical form — same steps,
+    // same styles, no degrade ladder involved. data-uicard-type keeps the spec type.
+    const vertical = n.type === 'flow-v' || n.steps.length > FLOW_H_MAX_STEPS;
     const parts = [];
     n.steps.forEach((st, idx) => {
-      if (idx > 0) parts.push(`<div class="nf-uicard-arrow" aria-hidden="true">${_arrowSvg(false)}</div>`);
+      if (idx > 0) parts.push(`<div class="nf-uicard-arrow" aria-hidden="true">${_arrowSvg(vertical)}</div>`);
       parts.push(
         `<div class="nf-uicard-step">` +
           `${_renderIcon(st.icon)}` +
@@ -519,22 +532,7 @@ export function renderUiCard(rawJson) {
         `</div>`
       );
     });
-    inner = `<div class="nf-uicard-flow-h">${parts.join('')}</div>`;
-  } else if (n.type === 'flow-v') {
-    const parts = [];
-    n.steps.forEach((st, idx) => {
-      if (idx > 0) parts.push(`<div class="nf-uicard-arrow" aria-hidden="true">${_arrowSvg(true)}</div>`);
-      parts.push(
-        `<div class="nf-uicard-step">` +
-          `${_renderIcon(st.icon)}` +
-          `<div class="nf-uicard-step-body">` +
-            `<div class="nf-uicard-t">${_esc(st.t)}</div>` +
-            (st.s ? `<div class="nf-uicard-s">${_esc(st.s)}</div>` : '') +
-          `</div>` +
-        `</div>`
-      );
-    });
-    inner = `<div class="nf-uicard-flow-v">${parts.join('')}</div>`;
+    inner = `<div class="nf-uicard-${vertical ? 'flow-v' : 'flow-h'}">${parts.join('')}</div>`;
   } else if (n.type === 'tree') {
     const rootHtml =
       `<div class="nf-uicard-tree-root">` +
@@ -594,21 +592,18 @@ export function renderUiCard(rawJson) {
   return { html, type: n.type, fallbackMarkdown };
 }
 
-// ── Degrade ladder (#5672) ────────────────────────────────────────────────
-// Shape-valid payload over a display cap → readable list/table inside the same
-// card chrome + an explicit degrade note (明确的降级信号), instead of the silent
-// raw-JSON code block the author saw on 2026-12-21 (7-day flow + trailing empty
-// placeholder step). Only flow / compare / chart carry display caps (tree and
-// kv are uncapped, so they can never enter this ladder); charts degrade to the
-// same table shape the text channels show, flows to an ordered list.
+// ── Degrade ladder (#5672; flow left the ladder 2026-12-21) ───────────────
+// Shape-valid compare/chart payload over a display cap → readable table inside
+// the same card chrome + an explicit degrade note (明确的降级信号), instead of
+// the silent raw-JSON code block. Flow no longer degrades: 7–15 steps render a
+// real vertical card and >15 steps keeps the code block. Only compare / chart
+// carry display caps (tree and kv are uncapped, so they can never enter this
+// ladder); charts degrade to the same table shape the text channels show.
 
 function _degradeNote(n) {
   const parts = [];
   let tail;
-  if (n.type === 'flow-h' || n.type === 'flow-v') {
-    parts.push(`流程 ${n.steps.length} 步 > ${MAX_FLOW_STEPS} 步上限`);
-    tail = '已改为列表';
-  } else if (n.type === 'compare') {
+  if (n.type === 'compare') {
     const over = Math.max(n.left.points.length, n.right.points.length);
     parts.push(`对比每列 ${over} 点 > ${MAX_COMPARE_POINTS} 点上限`);
     tail = '已改为表格';
@@ -630,20 +625,7 @@ function _degradedTable(head, rows) {
 
 function _renderDegraded(n) {
   let body = '';
-  if (n.type === 'flow-h' || n.type === 'flow-v') {
-    body =
-      `<ol class="nf-uicard-degraded-list">` +
-      n.steps
-        .map(
-          (st) =>
-            `<li>` +
-              `<span class="nf-uicard-t">${_esc(st.t)}</span>` +
-              (st.s ? `<span class="nf-uicard-s">${_esc(st.s)}</span>` : '') +
-            `</li>`
-        )
-        .join('') +
-      `</ol>`;
-  } else if (n.type === 'compare') {
+  if (n.type === 'compare') {
     const rows = Math.max(n.left.points.length, n.right.points.length);
     const table = [];
     for (let i = 0; i < rows; i++) {

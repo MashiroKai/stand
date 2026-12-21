@@ -171,12 +171,14 @@ final class UiCardFallbackSpec extends munit.FunSuite:
         |```""".stripMargin
     assertEquals(UiCardFallback.downgrade(neitherForm), neitherForm)
 
-  // ── Degrade ladder (#5672, 2026-12-21) ────────────────────────────────
+  // ── Flow auto-vertical (2026-12-21 author order) + ladder narrowing ───
   // Production regression: the 2026-12-21 01:50 PsCube weekly-digest reply sent
   // a 7-day flow-h with a trailing empty placeholder step; the whole block
-  // stayed a raw code block. Now it downgrades to a readable list + note.
+  // stayed a raw code block. Flow left the degrade ladder: 7–15 steps are a
+  // supported card (auto-vertical on web) → the text form is the plain ordered
+  // list with no degrade note; only >15 steps preserves the code block.
 
-  test("degrade ladder: 7-step flow with trailing empty placeholder downgrades to list + note"):
+  test("7-step flow with trailing empty placeholder downgrades to the plain list (no degrade note)"):
     val md =
       """```uicard
         |{"type":"flow-h","title":"这一周的主线","steps":[{"t":"12-14 剂量优化四项","s":"找误差大头","icon":"search"},{"t":"12-15 修链·重导账本","s":"参考链定基准","icon":"shield"},{"t":"12-16 按硬件事实重跑","s":"参考链 v2","icon":"chip"},{"t":"12-17 归因·参数·几何","s":"盲区/衰减长度/条几何","icon":"cpu"},{"t":"12-18 源谱修复·转向","s":"n/γ 判别为主矛盾","icon":"database"},{"t":"12-19 工程样机选型","s":"28×28 领先","icon":"box"},{"t":"12-20 选型闭合收口","s":"nz17_m17 定工作几何","icon":"check"},{"t":"","s":"","icon":""}]}
@@ -185,7 +187,7 @@ final class UiCardFallbackSpec extends munit.FunSuite:
     assert(!out.contains("```uicard"), "no longer preserved as raw code block")
     assert(out.contains("1. **12-14 剂量优化四项** — 找误差大头"))
     assert(out.contains("7. **12-20 选型闭合收口**"))
-    assert(out.contains("卡片降级显示：流程 7 步 > 6 步上限，已改为列表"))
+    assert(!out.contains("卡片降级显示"), "7–15 steps are supported, not a degrade case")
 
   test("degrade ladder: entry noise tolerated (scalar steps, untitled promotion, empty items dropped)"):
     val scalarSteps =
@@ -206,14 +208,15 @@ final class UiCardFallbackSpec extends munit.FunSuite:
     assert(!kvOut.contains("ghost"))
     assert(!kvOut.contains("| b |"))
 
-  test("degrade ladder boundaries: flow 15 steps degrades, 16 preserves code block; compare 12/13; chart 9/21 labels"):
+  test("flow boundaries: 15 steps list plainly, 16 preserves code block; compare 12/13; chart 9/21 labels"):
     val steps15 = (1 to 15).map(i => s"""{"t":"s$i"}""").mkString(",")
     val flow15 =
       s"""```uicard
          |{"type":"flow-h","steps":[$steps15]}
          |```""".stripMargin
     val flow15Out = UiCardFallback.downgrade(flow15)
-    assert(flow15Out.contains("卡片降级显示：流程 15 步 > 6 步上限，已改为列表"))
+    assert(flow15Out.contains("15. **s15**"))
+    assert(!flow15Out.contains("卡片降级显示"), "15 steps are inside the card cap, not a degrade case")
 
     val steps16 = (1 to 16).map(i => s"""{"t":"s$i"}""").mkString(",")
     val flow16 =

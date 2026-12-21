@@ -7,32 +7,36 @@ import io.circe.{Json, JsonObject, parser}
  *
  * Used by text-only / non-Console channels (Mail, OutboundText for Feishu/Weixin, etc.)
  * to downgrade valid ```` ```uicard ```` blocks into readable Markdown:
- *   - `flow-h` / `flow-v` (<= 6 steps) -> ordered list
+ *   - `flow-h` / `flow-v` (<= 15 steps) -> ordered list (7–15 steps auto-render
+ *     vertical on web; the text form is this same ordered list at every length)
  *   - `tree` (2 levels)                 -> indented list
  *   - `compare` (<= 4 points/col)       -> two-column table
  *   - `kv`                              -> two-column table
  *   - `chart` (bar/line, <=8 labels, <=3 series) -> category x series table
  *   - Unknown type / parse failure -> original fenced code block preserved verbatim.
  *
- * Degrade ladder (#5672, 2026-12-21; mirrors web/js/uicard.js and
- * PromptSections.uiCardSelectionSection):
+ * Degrade ladder (#5672, 2026-12-21; flow left the ladder 2026-12-21 author
+ * order; mirrors web/js/uicard.js and PromptSections.uiCardSelectionSection):
  *   - Entry-level noise is tolerated instead of failing the whole card: scalar
  *     entries coerce to the title, untitled entries promote their body to the
  *     title, fully-empty placeholder entries (e.g. `{"t":"","s":"","icon":""}`)
  *     are dropped. chart stays strict (labels/values are position-aligned).
- *   - A shape-valid payload slightly over a display cap downgrades to the same
- *     readable Markdown with an explicit degrade-note blockquote instead of
- *     staying a raw code block: flow 7–15 steps, compare 5–12 points/col,
- *     chart 9–20 labels / 4–6 series. Beyond those bounds (or values length
- *     mismatch) the original fenced code block is preserved verbatim.
+ *   - A shape-valid compare/chart payload slightly over a display cap downgrades
+ *     to the same readable Markdown with an explicit degrade-note blockquote
+ *     instead of staying a raw code block: compare 5–12 points/col, chart 9–20
+ *     labels / 4–6 series. Flow no longer degrades: <=15 steps downgrade to the
+ *     plain ordered list (the text form of the auto-vertical card); >15 steps
+ *     (or values length mismatch) the original fenced code block is preserved
+ *     verbatim.
  */
 object UiCardFallback:
 
-  private val MaxFlowSteps = 6
+  // Flow card cap: web renders 7–15 steps as the auto-vertical card; the text
+  // form is the same ordered list at every length. >15 steps → code block.
+  private val MaxFlowSteps = 15
   private val MaxComparePoints = 4
   private val MaxChartPoints = 8
   private val MaxChartSeries = 3
-  private val DegradeMaxFlowSteps = 15
   private val DegradeMaxComparePoints = 12
   private val DegradeMaxChartPoints = 20
   private val DegradeMaxChartSeries = 6
@@ -128,7 +132,7 @@ object UiCardFallback:
     val title = nonEmptyStr(obj, "title")
     val cap = nonEmptyStr(obj, "cap")
     val bodyOpt: Option[(String, Option[String])] = cardType.flatMap {
-      case "flow-h" | "flow-v" => renderFlow(obj, lenient)
+      case "flow-h" | "flow-v" => renderFlow(obj).map(b => (b, None))
       case "tree" => renderTree(obj).map(b => (b, None))
       case "compare" => renderCompare(obj, lenient)
       case "kv" => renderKv(obj).map(b => (b, None))
@@ -144,24 +148,23 @@ object UiCardFallback:
       sb.toString
     }
 
-  private def renderFlow(obj: JsonObject, lenient: Boolean): Option[(String, Option[String])] =
+  // Flow left the degrade ladder (2026-12-21): <=15 steps → the plain ordered
+  // list (the text form of the auto-vertical card); >15 steps → None so the
+  // raw code block is preserved, matching web/js/uicard.js.
+  private def renderFlow(obj: JsonObject): Option[String] =
     obj("steps").flatMap(_.asArray).flatMap { steps =>
       val cleaned = steps.toList.flatMap(entryParts(_).toList)
-      val cap = if lenient then DegradeMaxFlowSteps else MaxFlowSteps
-      if cleaned.isEmpty || cleaned.size > cap then None
+      if cleaned.isEmpty || cleaned.size > MaxFlowSteps then None
       else
-        val body = cleaned.zipWithIndex
-          .map { case ((t, sOpt, _), idx) =>
-            sOpt match
-              case Some(s) => s"${idx + 1}. **$t** — $s"
-              case None => s"${idx + 1}. **$t**"
-          }
-          .mkString("\n")
-        val note =
-          if lenient && cleaned.size > MaxFlowSteps then
-            Some(s"卡片降级显示：流程 ${cleaned.size} 步 > $MaxFlowSteps 步上限，已改为列表")
-          else None
-        Some((body, note))
+        Some(
+          cleaned.zipWithIndex
+            .map { case ((t, sOpt, _), idx) =>
+              sOpt match
+                case Some(s) => s"${idx + 1}. **$t** — $s"
+                case None => s"${idx + 1}. **$t**"
+            }
+            .mkString("\n")
+        )
     }
 
   private def renderTree(obj: JsonObject): Option[String] =

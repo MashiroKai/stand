@@ -1,11 +1,11 @@
 // #5672 (2026-12-21): uicard degrade ladder + entry-level tolerance.
-// Production regression: a 7-day `flow-h` (12-14 → 12-20, day-by-day digest in
-// the PsCube weekly review) carried a trailing empty placeholder step
-// `{"t":"","s":"","icon":""}` and exceeded the 6-step display cap — the whole
-// block silently stayed a raw JSON code block. Now: empty entries are dropped,
-// over-cap-but-shape-valid payloads degrade to a readable list/table with an
-// explicit note; only unparseable JSON / unknown type / broken shape keeps the
-// code-block fallback. Mirrors UiCardFallback.scala (text channels).
+// Flow auto-vertical (2026-12-21 author order): a 7-step `flow-h` is NOT a
+// degrade case anymore — 7–15 steps render a real card in the flow-v vertical
+// form; only >15 steps keeps the raw-JSON code block. Production regression:
+// the PsCube weekly digest carried a trailing empty placeholder step
+// `{"t":"","s":"","icon":""}` — empty entries are dropped, not fatal. compare
+// (5–12 points/col) and chart (9–20 labels / 4–6 series) keep the #5672
+// degrade ladder (readable table + explicit note). Mirrors UiCardFallback.scala.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderUiCard, uicardToFallbackMarkdown } from '../../src/main/resources/web/js/uicard.js';
@@ -24,34 +24,55 @@ const PRODUCTION_PAYLOAD =
   '{"t":"","s":"","icon":""}]}';
 
 const flowWith = (steps) => JSON.stringify({ type: 'flow-h', title: 't', steps });
+const flowVWith = (steps) => JSON.stringify({ type: 'flow-v', title: 't', steps });
 
-test('production payload (7 steps + trailing empty placeholder) degrades to a readable list, not raw JSON', () => {
+test('production payload (7 steps + trailing empty placeholder) renders a real vertical card, not raw JSON', () => {
   const res = renderUiCard(PRODUCTION_PAYLOAD);
   assert.ok(res, 'payload must not fall back to the raw code block anymore');
-  assert.equal(res.degraded, true);
+  assert.ok(!res.degraded, '7–15 steps are a supported card, not a degrade case');
   assert.equal(res.type, 'flow-h');
-  assert.match(res.html, /class="nf-uicard nf-uicard-degraded" data-uicard-type="flow-h"/);
-  assert.ok(!res.html.includes('nf-uicard-flow-h'), 'no horizontal flow card for over-cap payload');
+  assert.match(res.html, /class="nf-uicard" data-uicard-type="flow-h"/);
+  assert.ok(res.html.includes('nf-uicard-flow-v'), '>6-step flow-h renders in the flow-v vertical form');
+  assert.ok(!res.html.includes('nf-uicard-flow-h'), 'no horizontal layout for an over-cap flow');
+  assert.ok(!res.html.includes('nf-uicard-degraded'), 'no degrade chrome on a supported card');
+  assert.ok(!res.html.includes('卡片降级显示'), 'no degrade note on a supported card');
   // all 7 real entries survive, in order; the empty placeholder is gone
   for (const day of ['12-14 剂量优化四项', '12-15 修链·重导账本', '12-16 按硬件事实重跑', '12-17 归因·参数·几何', '12-18 源谱修复·转向', '12-19 工程样机选型', '12-20 选型闭合收口']) {
     assert.ok(res.html.includes(day), `step ${day} present`);
   }
-  assert.equal((res.html.match(/<li>/g) || []).length, 7);
-  assert.ok(!res.html.includes('找误差大头</span><span class="nf-uicard-s">'), 'subtitle is body text in the degraded list');
-  // explicit degrade signal
-  assert.match(res.html, /卡片降级显示：流程 7 步 &gt; 6 步上限，已改为列表/);
-  // markdown fallback carries the same content
+  assert.equal((res.html.match(/class="nf-uicard-step"/g) || []).length, 7);
+  assert.equal((res.html.match(/<li>/g) || []).length, 0, 'steps render as card steps, not a list');
+  // text-channel form carries the same content as an ordered list
   assert.match(res.fallbackMarkdown, /1\. \*\*12-14 剂量优化四项\*\* — 找误差大头/);
   assert.match(res.fallbackMarkdown, /7\. \*\*12-20 选型闭合收口\*\*/);
 });
 
-test('7 clean steps also degrade; 6 steps still render the real flow card', () => {
+test('7 steps render the auto-vertical card (flow-h and flow-v alike); 6 steps keep the horizontal flow', () => {
   const seven = renderUiCard(flowWith([{ t: 'a' }, { t: 'b' }, { t: 'c' }, { t: 'd' }, { t: 'e' }, { t: 'f' }, { t: 'g' }]));
-  assert.ok(seven && seven.degraded);
+  assert.ok(seven && !seven.degraded);
+  assert.ok(seven.html.includes('nf-uicard-flow-v'));
+  assert.ok(!seven.html.includes('nf-uicard-flow-h'));
+  const sevenV = renderUiCard(flowVWith([{ t: 'a' }, { t: 'b' }, { t: 'c' }, { t: 'd' }, { t: 'e' }, { t: 'f' }, { t: 'g' }]));
+  assert.ok(sevenV && !sevenV.degraded, 'a flow-v spec over the old 6 cap is valid now');
+  assert.ok(sevenV.html.includes('nf-uicard-flow-v'));
   const six = renderUiCard(flowWith([{ t: 'a' }, { t: 'b' }, { t: 'c' }, { t: 'd' }, { t: 'e' }, { t: 'f' }]));
   assert.ok(six && !six.degraded, '6 steps render the real flow-h card');
   assert.match(six.html, /class="nf-uicard" data-uicard-type="flow-h"/);
   assert.ok(six.html.includes('nf-uicard-flow-h'));
+  assert.ok(!six.html.includes('nf-uicard-flow-v'));
+});
+
+test('flow card cap: 15 steps render the vertical card, 16 stays a code block; text-channel API agrees', () => {
+  const mk = (n) => Array.from({ length: n }, (_, i) => ({ t: `s${i + 1}` }));
+  const fifteen = renderUiCard(flowWith(mk(15)));
+  assert.ok(fifteen && !fifteen.degraded, '15 steps are inside the card cap');
+  assert.ok(fifteen.html.includes('nf-uicard-flow-v'));
+  assert.equal((fifteen.html.match(/class="nf-uicard-t">/g) || []).length, 15);
+  assert.ok(renderUiCard(flowWith(mk(16))) === null, '>15 steps keeps the code-block fallback');
+  // strict public text-channel API agrees with the card cap: 7–15 valid, >15 null
+  assert.match(uicardToFallbackMarkdown(flowWith(mk(7))), /1\. \*\*s1\*\*/);
+  assert.match(uicardToFallbackMarkdown(flowWith(mk(15))), /15\. \*\*s15\*\*/);
+  assert.equal(uicardToFallbackMarkdown(flowWith(mk(16))), null);
 });
 
 test('fence noise salvage: prose around the JSON inside the fence still renders', () => {
@@ -124,17 +145,18 @@ test('tree keeps its hard structure fail (nested children) but tolerates entry n
   assert.ok(renderUiCard(JSON.stringify({ type: 'tree', root: { t: 'R' }, children: [{ t: 'a', children: [] }] })) === null, '>2 levels still hard-fails');
 });
 
-test('hard failures unchanged: bad JSON, unknown type keep the code block; strict public fallback API unchanged', () => {
+test('hard failures unchanged: bad JSON, unknown type keep the code block; public fallback API follows the new flow cap', () => {
   assert.ok(renderUiCard('{not json}') === null);
   assert.ok(renderUiCard('{"type":"mindmap","root":{}}') === null);
-  // public text-channel downgrade stays strict: over-limit flow → null there
-  assert.equal(uicardToFallbackMarkdown(PRODUCTION_PAYLOAD), null);
+  // 7 steps are a supported card now → the strict public API returns the list
+  assert.match(uicardToFallbackMarkdown(PRODUCTION_PAYLOAD), /1\. \*\*12-14 剂量优化四项\*\*/);
   assert.match(uicardToFallbackMarkdown('{"type":"kv","items":[{"k":"a","v":"1"}]}'), /\| a \| 1 \|/);
 });
 
-test('degraded output stays XSS-safe (model-controlled strings escaped)', () => {
+test('vertical flow output stays XSS-safe (model-controlled strings escaped)', () => {
   const res = renderUiCard(flowWith(Array.from({ length: 7 }, (_, i) => ({ t: i === 0 ? '<img src=x onerror=alert(1)>' : `s${i}` }))));
-  assert.ok(res && res.degraded);
+  assert.ok(res && !res.degraded);
+  assert.ok(res.html.includes('nf-uicard-flow-v'));
   assert.ok(!res.html.includes('<img src=x'));
   assert.ok(res.html.includes('&lt;img src=x'));
 });
