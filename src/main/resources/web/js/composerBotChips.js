@@ -14,6 +14,7 @@ import {
   createGroupMentionAvatarElement,
   getMentionTargetsSnapshot,
 } from './botComplete.js';
+import { AVATAR_SIZE_INLINE } from './botAvatar.js';
 
 const BOT_BOUNDARY_RE = /[\s,，。；;：:！!？?、)）\]】}'"]/;
 
@@ -172,12 +173,12 @@ export function syncComposerBotChips(input, bots = getMentionTargetsSnapshot()) 
     chip.setAttribute('data-bot-name', bot.name);
 
     const avatar = kind === 'friend'
-      ? createFriendMentionAvatarElement(bot.raw || bot, 18)
+      ? createFriendMentionAvatarElement(bot.raw || bot, AVATAR_SIZE_INLINE)
       : kind === 'group'
-        ? createGroupMentionAvatarElement(bot.raw || bot, 18)
+        ? createGroupMentionAvatarElement(bot.raw || bot, AVATAR_SIZE_INLINE)
         : kind === 'device'
-          ? createDeviceMentionIconElement(bot.raw || bot, 18)
-          : createBotMentionAvatarElement(bot.raw || bot, 18);
+          ? createDeviceMentionIconElement(bot.raw || bot, AVATAR_SIZE_INLINE)
+          : createBotMentionAvatarElement(bot.raw || bot, AVATAR_SIZE_INLINE);
     chip.appendChild(avatar);
 
     const label = document.createElement('span');

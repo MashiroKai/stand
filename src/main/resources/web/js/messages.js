@@ -18,7 +18,7 @@ import { quoteEntryIconNode } from './quoteLogo.js';
 import { FORWARD_ICON } from './forwardIcon.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, deleteConversationSession, isPendingTempSessionId } from './botMode.js';
-import { resolveBotAvatar } from './botAvatar.js';
+import { resolveBotAvatar, AVATAR_SIZE_MESSAGE_ROW, AVATAR_SIZE_INLINE } from './botAvatar.js';
 import { resolveBotIdentity, createBotIdentityPill } from './components/botIdentityPill.js';
 // 动态头像（作者 2026-12-16 / 2026-12-19 改名统一）：头像面之一 =「消息列表头像」（Bot 会话行头像），经 resolveBotAvatar。
 import { renderEntityAvatarNode, renderBotEntityPill } from './components/entityAvatar.js';
@@ -1886,6 +1886,49 @@ function botStatusPresentation(sid) {
  * whether the row can open the session, and the action callbacks handed to
  * `enhanceConvRowSwipe` (mode is the matching three-state value).
  */
+/**
+ * Bot 会话行头像签名（2026-12-21 报障修复）：与 convRow 的 `convAvatarSignature` 同律 ——
+ * 行内头像节点只在签名变化时重建。此前 `updateBotSessionRowInPlace` 就地更新行时从不重建
+ * 头像节点：Bot 换形象后列表行停在旧 `?v=<updatedAt>` 旧图，而会话头经
+ * `setCachedBots → syncMainSessionChrome` 已换新图（「消息列表 vs 会话里头像对不上」根因①）；
+ * 行首建时 bots 缓存未就绪落下的身份标识像素 SVG 回落同样永不修复（根因②）。
+ * 签名成员：bot 有无（undefined ⇒ 解析器走身份标识回落）、bot id、`updatedAt`
+ * （pet 资源 URL 的版本键）、上传图有无（解析器首帧形态）。
+ */
+function botRowAvatarSignature(botMatch) {
+  if (!botMatch) return 'none';
+  const url = typeof botMatch.avatarUrl === 'string' ? botMatch.avatarUrl.trim() : '';
+  return `bot:${botMatch.id || ''}:${botMatch.updatedAt || 0}:${url ? 1 : 0}`;
+}
+
+/** 会话行头像节点（唯一构建面；sessionRow 首建与 updateBotSessionRowInPlace 就地重建共用，
+ *  禁第二份参数链）。 */
+function buildBotSessionRowAvatarNode(s, botMatch) {
+  return resolveBotAvatar(botMatch, {
+    mode: 'auto',
+    size: 40,
+    surface: 'session-list-row',
+    getStateKey: () => petStateKeyForSession(s.id),
+  });
+}
+
+/** 行头像可点态（点 = Bot 资料卡）。onclick 属性赋值（重建腿重挂不累积监听）；
+ *  bot 缺席 / 已删除行 ⇒ 不可点（与首建口径一致）。 */
+function wireBotSessionRowAvatarClick(av, botMatch, isDeleted) {
+  const clickable = !!botMatch && !isDeleted;
+  av.classList.toggle('bot-avatar-clickable', clickable);
+  if (!clickable) {
+    av.removeAttribute('title');
+    av.onclick = null;
+    return;
+  }
+  av.title = '查看 / 编辑 Bot 资料与 Soul';
+  av.onclick = (e) => {
+    e.stopPropagation();
+    openBotProfileModal(botMatch);
+  };
+}
+
 function sessionRow(s, opts = {}) {
   const category = opts.category || (opts.archived ? 'archived' : 'conversation');
   const archived = category === 'archived';
@@ -1913,20 +1956,10 @@ function sessionRow(s, opts = {}) {
   const av = el('div', 'fm-avatar fm-avatar-40 bot-avatar-wrap');
   if (s.sessionKind === 'bot' || botMatch) {
     // 动态头像（作者 2026-12-19）：本行 Bot 头像走唯一解析器 `resolveBotAvatar`。
-    av.appendChild(resolveBotAvatar(botMatch, {
-      mode: 'auto',
-      size: 40,
-      surface: 'session-list-row',
-      getStateKey: () => petStateKeyForSession(s.id),
-    }));
-    if (botMatch && !isDeleted) {
-      av.classList.add('bot-avatar-clickable');
-      av.title = '查看 / 编辑 Bot 资料与 Soul';
-      av.addEventListener('click', (e) => {
-        e.stopPropagation();
-        openBotProfileModal(botMatch);
-      });
-    }
+    // 签名落点（2026-12-21 报障修复）：updateBotSessionRowInPlace 据此判定就地重建。
+    av.dataset.botAvatarSig = botRowAvatarSignature(botMatch);
+    av.appendChild(buildBotSessionRowAvatarNode(s, botMatch));
+    wireBotSessionRowAvatarClick(av, botMatch, isDeleted);
   } else {
     av.classList.add('bot-avatar-temp');
     setHtmlTree(av, '<i data-lucide="message-square"></i>');
@@ -2172,6 +2205,34 @@ function updateBotSessionRowInPlace(row, s) {
   const bots = getCachedBots();
   const botMatch = bots.find((b) => (s.botId && b.id === s.botId) || (b.sessionId || `bot-sess-${b.id}`) === s.id);
   const st = botStatusPresentation(s.id);
+
+  // 头像同步腿（2026-12-21 报障修复）：此前就地更新从不重建头像节点 —— Bot 换形象后
+  // 列表行停在旧 `?v=` 旧图、会话头已是新图（「消息列表 vs 会话里头像对不上」根因①）；
+  // 首建时 bots 缓存未就绪落下的身份标识像素 SVG 回落同样永不修复（根因②）。
+  // 判据 = 头像签名（botRowAvatarSignature，与 convRow.convAvatarSignature 同律），
+  // 变化 ⇒ 就地重建：解析器节点带 `data-bot-avatar-surface`，replaceWith 原位换新；
+  // 状态角标 `.bot-conv-status` 不是签名产物，原位保留；可点态经
+  // wireBotSessionRowAvatarClick 重挂（onclick 属性赋值，不累积监听）。
+  const rowAv = row.querySelector('.bot-avatar-wrap');
+  if (rowAv && (s.sessionKind === 'bot' || botMatch)) {
+    const sig = botRowAvatarSignature(botMatch);
+    if (rowAv.dataset.botAvatarSig !== sig) {
+      rowAv.dataset.botAvatarSig = sig;
+      if (rowAv.classList.contains('bot-avatar-temp')) {
+        // 行首建时按临时会话渲染（bots 未就绪 / temp 判定），现在命中 bot：清回落图标。
+        rowAv.classList.remove('bot-avatar-temp');
+        setHtmlTree(rowAv, '');
+      }
+      // 旧头像节点选择器不依赖盘点标签：升级后的动画面 span 可能不带
+      // data-bot-avatar-surface（历史节点），取「非状态角标的第一个子元素」。
+      const prevAvatar = [...rowAv.children].find((n) => !n.classList.contains('bot-conv-status')) || null;
+      const nextAvatar = buildBotSessionRowAvatarNode(s, botMatch);
+      if (prevAvatar) prevAvatar.replaceWith(nextAvatar);
+      else rowAv.insertBefore(nextAvatar, rowAv.firstChild);
+      wireBotSessionRowAvatarClick(rowAv, botMatch, row.dataset.category === 'deleted');
+    }
+  }
+
   row.dataset.statusState = st.snap.state;
   applyBotStatusCorner(row.querySelector('.bot-conv-status'), st);
   syncBotStateWord(row.querySelector('.bot-conv-sub-row'), st);
@@ -6281,7 +6342,7 @@ function buildInboundMessageAvatar(m, conv) {
   const bots = getCachedBots();
   const bot = bots.find((b) => b && (String(b.id) === sid || `bot:${b.id}` === sid));
   if (bot) {
-    avWrap.appendChild(resolveBotAvatar(bot, { mode: 'auto', size: 28, surface: 'group-message-row' }));
+    avWrap.appendChild(resolveBotAvatar(bot, { mode: 'auto', size: AVATAR_SIZE_MESSAGE_ROW, surface: 'group-message-row' }));
     bindClickableAvatar(avWrap, `${bot.name || 'Bot'} ${t('contacts.botProfileCard')}`, () => openBotProfileModal(bot));
     return avWrap;
   }
@@ -6353,7 +6414,7 @@ function fmAuthorSpec(m, conv, out) {
 function groupBotAuthorSpec(m, conv, bot) {
   const resolved = resolveBotIdentity(bot.id, { name: bot.name || 'Bot' });
   const avWrap = el('span', 'fm-msg-avatar');
-  avWrap.appendChild(resolveBotAvatar(resolved, { mode: 'auto', size: 28, surface: 'group-sender-row' }));
+  avWrap.appendChild(resolveBotAvatar(resolved, { mode: 'auto', size: AVATAR_SIZE_MESSAGE_ROW, surface: 'group-sender-row' }));
   const line = el('div', 'fm-msg-sender fm-msg-sender-bot');
   line.appendChild(el('span', 'fm-msg-bot-name', resolved.displayName));
   line.appendChild(el('span', 'fm-msg-bot-tag', t('messages.groupBotBadge')));
@@ -6443,7 +6504,9 @@ function fmFooterSpec(m, conv, timeMs, actions, bot) {
       // 代发 Bot 身份件：经本批唯一 Bot 身份出口（renderBotEntityAvatar/renderBotEntityPill
       // 同属 components/entityAvatar.js；待换统一解析器（静态模式））。
       node: renderBotEntityPill({ id: bot.id, name: bot.name }, {
-        size: 14,
+        // 行内统一档 16（2026-12-21 报障统一批）：与正文 @ 芯片 / @ 补全下拉同档，
+        // 历史里不再出现 14/16/20 多档并存；常量单点 = botAvatar.AVATAR_SIZE_INLINE。
+        size: AVATAR_SIZE_INLINE,
         variant: 'compact',
         className: 'fm-msg-agent-bot',
       }),
@@ -8423,8 +8486,8 @@ function groupMentionCompleteItemsOf(conv) {
       detail: tgt.name,
       createdAt: 0,
       renderAvatar: () => (tgt.fromRoster
-        ? renderBotAvatar(tgt.id, 20, { name: tgt.name })
-        : createBotMentionAvatarElement(raw, 20)),
+        ? renderBotAvatar(tgt.id, AVATAR_SIZE_INLINE, { name: tgt.name })
+        : createBotMentionAvatarElement(raw, AVATAR_SIZE_INLINE)),
       ref: tgt,
     };
   });

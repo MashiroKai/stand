@@ -1,5 +1,5 @@
 import { setHtmlTree, refreshHScroll } from './dom.js';
-import { resolveBotAvatar } from './botAvatar.js';
+import { resolveBotAvatar, AVATAR_SIZE_INLINE } from './botAvatar.js';
 import { sanitizeMarkdownHtml, markTrustedMath } from './mdSanitize.js';
 import { renderUiCard } from './uicard.js';
 import { transformLinksAndPaths } from './linkLayer.js';
@@ -447,7 +447,7 @@ function isMentionWordStart(text, at) {
 // 本文件不再自建图片地址 / 第二套像素 SVG / 首字兜底。
 function buildBotAvatarHtml(bot) {
   if (bot && bot.kind === 'device') return buildDeviceMentionIconHtml(bot);
-  const node = resolveBotAvatar(bot || {}, { mode: 'static', size: 16, surface: 'mention-chip' });
+  const node = resolveBotAvatar(bot || {}, { mode: 'static', size: AVATAR_SIZE_INLINE, surface: 'mention-chip' });
   if (node instanceof HTMLImageElement) {
     node.classList.add('bot-mention-avatar-img');
     node.alt = '';
@@ -519,7 +519,7 @@ function buildDeviceMentionIconDom(bot) {
 
 function buildBotAvatarDom(bot) {
   if (bot && bot.kind === 'device') return buildDeviceMentionIconDom(bot);
-  const node = resolveBotAvatar(bot || {}, { mode: 'static', size: 16, surface: 'mention-chip' });
+  const node = resolveBotAvatar(bot || {}, { mode: 'static', size: AVATAR_SIZE_INLINE, surface: 'mention-chip' });
   if (node instanceof HTMLImageElement) {
     node.classList.add('bot-mention-avatar-img');
     node.alt = '';

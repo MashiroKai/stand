@@ -39,6 +39,14 @@ status: active
 
 ## 2. 展示面清单与适用模式（动态 / 静态）
 
+> **尺寸档位（2026-12-21 报障统一批）**：会话内 Bot 头像尺寸唯一落点 = CSS 令牌
+> `--bot-avatar-msg: 28px`（消息行槽）/ `--bot-avatar-pill: 16px`（行内统一档，
+> bot/friend/group/device 四类同档，混排行内禁按 kind 分叉），design-system.css 定义；
+> JS 镜像 = `js/botAvatar.js` `AVATAR_SIZE_MESSAGE_ROW` / `AVATAR_SIZE_INLINE`，改档两边一起改。
+> 列表行 40（`--conv-row-avatar-size`）、资料卡 72、转发/联系人等槽位档沿用既有令牌/常量；
+> **SVG 腿（身份标识）不吃 JS inline 尺寸**（chat.css `.bot-mention-avatar-*` 钳宽生效），
+> CSS 档必须与 JS 档同值，否则同一面里按形象有无分裂出两种大小。
+
 | # | 展示面 | 落点（file:line 以本批为准） | 模式 | 无形象时 |
 |---|---|---|---|---|
 | 1 | 会话窗头（桌面 + 手机同节点 `#bot-header-avatar`） | `js/botMode.js` `syncMainSessionChrome` | `auto`（size 38/46 → 动态；reduce-motion → 静态） | 上传图 → 身份标识 |
@@ -47,10 +55,10 @@ status: active
 | 4 | Bot 资料卡（桌面弹窗与手机资料页同一函数） | `js/botMode.js` `openBotProfileModal` | `static`（size 72；#5465 H1 头像环契约：静态形态 + 落地柔影环，`onSettled` 落定后补环样式） | 上传图 → 身份标识 |
 | 5 | 联系人面 Bot 列表行 | `js/contacts.js` `botContactRow` | `auto`（size 36 → 动态） | 上传图 → 身份标识 |
 | 6 | Bot 身份胶囊（项目面板 / 后台智能体行 / 文档词条卡 / `#` 补全 / 群 Bot 名册 / 引导卡 / 回执卡 / 转交选择 / 代发 footer） | `js/components/botIdentityPill.js` → `resolveBotAvatar` | `static` | 上传图 → 身份标识 |
-| 7 | @ 提及芯片（正文 / 补全下拉 / 输入框 @ 芯片） | `js/utils.js`、`js/botComplete.js`、`js/composerBotChips.js` | `static`（size 16–20） | 上传图 → 身份标识 |
+| 7 | @ 提及芯片（正文 / 补全下拉 / 输入框 @ 芯片） | `js/utils.js`、`js/botComplete.js`、`js/composerBotChips.js` | `static`（size 16，行内统一档；bot/friend/group/device 四类同档） | 上传图 → 身份标识 |
 | 8 | 转发入口 / 转发下拉目标选择 / 转发确认卡头像 | `js/forwardPicker.js` `renderTargetAvatar` / `avatarColForItem` | `static` | 上传图 → 身份标识 |
 | 9 | 转交回执卡（Bot 档）与转交目标选择卡 | `js/handoffCards.js`（经 `createBotIdentityPill`） | `static` | 上传图 → 身份标识 |
-| 10 | 代发消息 footer（`Agent 代发` 胶囊） | `js/messages.js` → `createBotIdentityPill` | `static` | 上传图 → 身份标识 |
+| 10 | 代发消息 footer（`Agent 代发` 胶囊） | `js/messages.js` → `createBotIdentityPill` | `static`（size 16，行内统一档；2026-12-21 报障统一批，原 14） | 上传图 → 身份标识 |
 | 11 | 用量面板「按 Bot 拆分」 | `js/usageDashboard.js` `botAvatarNode` | `static` | 上传图 → 身份标识 |
 | 12 | 新建 Bot 卡 / 像素编辑器预览 | `js/botMode.js` 新建卡与预览 | `static`（草稿 dataURL 走上传图分支） | 身份标识 |
 

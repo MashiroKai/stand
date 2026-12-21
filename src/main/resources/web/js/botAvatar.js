@@ -55,8 +55,22 @@ import { appendDeviceRouteQuery } from './deviceScope.js';
  * @property {string} [alt]                 图片 alt（缺省取 bot.name）
  */
 
-/** `auto` 模式允许动画的最小槽位边长：行内小头像（@提及/胶囊 14–20px）用静态形象。 */
+/** `auto` 模式允许动画的最小槽位边长：行内小头像（@提及/胶囊 16px）用静态形象。 */
 export const AUTO_ANIMATE_MIN_SIZE = 24;
+
+/** 会话内消息行头像档（群入站行 / 群作者槽；2026-12-21 尺寸统一批）。
+ *  CSS 槽单点 = friends.css `.fm-msg-avatar` 的 `--bot-avatar-msg`，两侧同值互为镜像，
+ *  改档必须两边一起改（design-system.css 令牌族注释同律）。 */
+export const AVATAR_SIZE_MESSAGE_ROW = 28;
+
+/** 行内 Bot 头像档（@ 提及芯片 / 代发 footer 胶囊 / 输入 chips / @ 补全下拉；
+ *  2026-12-21 报障统一批：原 14/16/18/20 四档收敛为一档，bot/friend/group/device
+ *  四类同档 —— 混排行内不允许按 kind 分叉）。
+ *  CSS 侧单点 = chat.css `.bot-mention-avatar-*` 的 `--bot-avatar-pill`。**SVG 腿
+ *  （身份标识）不吃 JS inline 尺寸（只有 width 属性，CSS 类钳宽会赢）**，故 CSS 值
+ *  必须与本档同值，否则同一面里「有上传图/静态形象的 bot」与「只有身份标识的 bot」
+ *  头像大小不一（报障「历史里好几种头像大小」的机械根源之一）。 */
+export const AVATAR_SIZE_INLINE = 16;
 
 /** @type {MediaQueryList} */
 const REDUCED = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -403,6 +417,16 @@ function shouldAnimate(mode, size) {
   return size >= AUTO_ANIMATE_MIN_SIZE;
 }
 
+/** 盘点标签随替身走（2026-12-21 一致性批）：首帧节点上的 `data-bot-avatar-surface`
+ *  在就地升级/回退的每一次 replaceWith 后必须还在场 —— img-error 回退腿原本就带，
+ *  升级三腿（动画面 / 静态形象 / 旧 Bot 精灵表首帧）此前漏带，盘点面会丢失该节点
+ *  的展示面归属。 @param {HTMLElement} prev @param {HTMLElement} next */
+function carrySurface(prev, next) {
+  if (prev && prev.dataset && prev.dataset.botAvatarSurface && next && next.dataset) {
+    next.dataset.botAvatarSurface = prev.dataset.botAvatarSurface;
+  }
+}
+
 /**
  * 解析并就地升级为动态头像 / 静态形象（异步；失败保持原节点不动）。
  * @param {{ node: HTMLElement }} holder 已挂载的同步首帧节点（上传图或身份标识；上传图失败时由内部更新）
@@ -446,6 +470,7 @@ async function upgrade(holder, bot, id, size, mode, opts) {
       fh: Math.floor(size),
     };
     paint(anim);
+    carrySurface(node, el);
     node.replaceWith(el);
     holder.node = el;
     active.add(anim);
@@ -464,9 +489,11 @@ async function upgrade(holder, bot, id, size, mode, opts) {
       img.addEventListener('error', () => {
         if (!img.isConnected) return;
         const fb = buildFallbackEl(bot, size, alt);
+        carrySurface(img, fb);
         img.replaceWith(fb);
         holder.node = fb;
       }, { once: true });
+      carrySurface(node, img);
       node.replaceWith(img);
       holder.node = img;
       return;
@@ -481,6 +508,7 @@ async function upgrade(holder, bot, id, size, mode, opts) {
   // 报障修复：删掉「保留上传图」img-兜底支，资料卡环的 img 圆角契约改由 onSettled
   // 落定回调 + markPetProfileRing 在最终节点上补齐）。
   const frameEl = buildStaticFrameEl(entry.pet, sheetUrl, idle, size);
+  carrySurface(node2, frameEl);
   node2.replaceWith(frameEl);
   holder.node = frameEl;
 }
