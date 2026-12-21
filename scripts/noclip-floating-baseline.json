@@ -4113,6 +4113,16 @@
       "reason": "防复活钉（H4 右缘渐隐 mask 不得回到任何行文本宿主，作者 2026-11-04 13:03/11-05 09:28）的兜底省略号再断言；行固定长度设计恢复 = 作者令 2026-12-21（报障 16:46 实拍）",
       "owner": "fix/mobile-chat-list-fixed-height-20261221 (作者令 2026-12-21)",
       "severity": "exempt"
+    },
+    {
+      "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-group-card-title",
+      "file": "src/main/resources/web/css/friends.css",
+      "line": 3083,
+      "rule": "text-truncation",
+      "selector": ".fm-group-card-title",
+      "severity": "P2",
+      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
+      "owner": "#5768 group-bot-batch2（列车 20261222a 台账登记）"
     }
   ],
   "runtime": [

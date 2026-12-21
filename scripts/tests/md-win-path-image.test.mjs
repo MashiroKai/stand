@@ -67,6 +67,8 @@ async function loadUtils({ mdip, mdli, mdliRewritten }, { chatImagesOn = true } 
   const stubModule = modUrl([
     "export const setHtmlTree = () => {}; export const refreshHScroll = () => {};",
     "export const resolveBotAvatar = () => null;",
+    // #5743 头像档收敛后 messages.js 从 botAvatar.js 额外导入行内档常量（列车 20261222a 适配）
+    "export const AVATAR_SIZE_INLINE = 16;",
     "export const sanitizeMarkdownHtml = (h) => h; export const markTrustedMath = (x) => x;",
     "export const renderUiCard = () => '';",
     "export const transformLinksAndPaths = (h) => h;",
