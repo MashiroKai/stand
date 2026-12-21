@@ -77,6 +77,32 @@ async function viewPdf(pane, { absPath, fileName, anchor, objectUrl }) {
   wrap.appendChild(pages);
   pane.appendChild(wrap);
 
+  // ── 阅读位记账（会话进度批 2026-12-21「切换canvas标签页，保留阅读进度」）──
+  // 此前 PDF pane 没有任何滚动记账键：canvas.js setActiveTab 的
+  // canvas-tab-activated 派发判据永远不满足（切签恢复缺失），attachReadingPosition
+  // 的滚动盒选择器也扫不到 .pdf-pages（canvas_scroll* 跨刷新记录缺失）——切签 /
+  // 刷新一律回顶。此处补 md/txt/epub 同款记账形态（markdown.js:1698 /
+  // textReader.js:67）：scroll 监听记账（切走后的 display 翻转 artifact 由
+  // active 类判据跳过）、canvas-tab-activated 还位、重渲按记账还位。
+  const paneAny = /** @type {any} */ (pane);
+  const keepScroll = typeof paneAny._pdfScrollPos === 'number' ? paneAny._pdfScrollPos : 0;
+  paneAny._pdfScrollPos = keepScroll;
+  pages.addEventListener('scroll', () => {
+    if (!pane.classList.contains('active')) return; // 切走后的 reset artifact（#5433 同判据）
+    paneAny._pdfScrollPos = pages.scrollTop;
+  }, { passive: true });
+  if (!paneAny._nfPdfActivateBound) {
+    paneAny._nfPdfActivateBound = true;
+    pane.addEventListener('canvas-tab-activated', () => {
+      const keep = /** @type {any} */ (pane)._pdfScrollPos;
+      const live = pane.querySelector('.pdf-pages');
+      if (live && typeof keep === 'number' && keep > 0 && Math.abs(live.scrollTop - keep) > 1) {
+        // display 翻转后布局同帧未必就绪，等一帧再还位（textReader.js:75 同款）。
+        requestAnimationFrame(() => { if (live.isConnected) live.scrollTop = keep; });
+      }
+    });
+  }
+
   let doc;
   // 文本层批：pdfjsLib 提到 try 外（renderTextLayerFor 也要用它调官方
   // renderTextLayer；原作用域只在 try 块内）。
@@ -225,6 +251,11 @@ async function viewPdf(pane, { absPath, fileName, anchor, objectUrl }) {
   }
   applyLayout();
   loading.remove();
+  // 重渲（文件变更刷新等）按记账还位：锚跳转/页尺寸预占之后，滚动盒布局已在位
+  // （textReader.js:72 同款「等布局再写」语义；clamp 由 scrollTop setter 自理）。
+  if (keepScroll > 0 && !pendingScrollPage && !(anchor && Number.isFinite(anchor.pageStart))) {
+    pages.scrollTop = keepScroll;
+  }
   if (pendingScrollPage) {
     const t = pendingScrollPage;
     pendingScrollPage = 0;

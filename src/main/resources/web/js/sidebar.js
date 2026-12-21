@@ -71,6 +71,13 @@ import { applyHistoryMeta, pickHistoryMeta } from './chat/historyArchive.js';
 import { getCachedSessionHistory, getCachedSessionHistoryAsync, evictSessionHistoryCache, getLocalBotHistoryPage } from './chat/sessionHistoryCache.js';
 import { isSessionOpenInstantEnabled, planSessionOpen, renderInstantPlaceholder } from './chat/sessionOpenInstant.js';
 import { settleBottom, cancelSettleBottom } from './chat/settleBottom.js';
+import { cancelSettleAnchor } from './chat/settleAnchor.js';
+// 会话阅读进度批（作者 2026-12-21 10:50「切换会话，保留会话阅读进度」）：离开的
+// 会话落盘视口锚、进入的会话武装回位窗 + 补页驱动（chat/readingPosition.js）。
+import {
+  flushChatReadingPositionSave, armReadingRestore, driveReadingRestore,
+  cancelReadingRestore, getSessionReadingPosition, clearSessionReadingPosition,
+} from './chat/readingPosition.js';
 import { hideHistoryLoader, showInitialHistoryLoadingIn } from './main/historyIndicators.js';
 import { pauseSessionPrefetch } from './chat/sessionPrefetch.js';
 import { t, getLocale, setLocale, getAvailableLocales } from './i18n.js';
@@ -250,6 +257,9 @@ export function switchToSession(sessionId) {
       // Re-selecting the active session is an explicit "open at latest" gesture:
       // resume follow intent (a reader who had scrolled up stays followed) and
       // arm the settle window for late layout growth.
+      // 会话阅读进度批（2026-12-21）：这一手势同时是「回到最新」的显式表达 ⇒
+      // 已存阅读锚一并清账（否则切走再回来会回到一个用户刚刚明确离开的位置）。
+      clearSessionReadingPosition(sessionId);
       resumeScrollFollow(pv);
       chat.scrollTop = chat.scrollHeight;
       settleBottom(chat);
@@ -2302,6 +2312,21 @@ onDeviceSwitch(() => { resetConsoleForDeviceSwitch(); });
 export function resetChatForActiveSession() {
   const pv = chatViews.primary;
   if (!pv) return;
+  // ── 会话阅读进度批（作者 2026-12-21 10:50「切换会话，保留会话阅读进度」）──
+  // 离开的会话先把视口锚同步落盘（贴底离开 = 「在最新」⇒ 清记录，2026-12-16
+  // 裁定对这一常态不变）。判据 = pv.sessionId（旧）≠ state.activeSessionId（新）
+  // 才是真切换；pv.sessionId 为空 = 冷启动（刷新恢复当前会话），落点与「开窗」
+  // 同口径 —— 有已存锚点就回位，没有就落底。同会话重渲（列表更新等）既不采
+  // 也不恢复，行为与改前一致。必须在 pv.sessionId 重指**之前**采集：此刻 chat
+  // DOM 与 sessionId 同属离开中的会话。
+  const prevSid = pv.sessionId;
+  const incomingSid = state.activeSessionId;
+  const isSwitch = !!prevSid && prevSid !== incomingSid;
+  const isBoot = !prevSid;
+  if (isSwitch) flushChatReadingPositionSave(pv);
+  const savedReadingPos = (isSwitch || isBoot) ? getSessionReadingPosition(incomingSid) : null;
+  if (savedReadingPos) armReadingRestore(pv, incomingSid, savedReadingPos);
+  else cancelReadingRestore(pv);
   // CRITICAL: sync the view's sessionId so findViewBySessionId can route
   // historyPage and streaming events to this view after session switch.
   pv.sessionId = state.activeSessionId;
@@ -2311,9 +2336,20 @@ export function resetChatForActiveSession() {
   // session we are leaving (a reader who had scrolled up sets userPausedFollow=true)
   // must not leak into the newly opened session, and any still-armed settle window
   // from the previous session belongs to that session only.
+  // 会话阅读进度批（2026-12-21）：有已存锚点 = 读者停在中段 ⇒ 跟随意图按「上滑
+  // 读者」同态挂起（userPausedFollow=true / scrollSnapped=false）—— pinChatToBottom、
+  // 重放腿 rAF 钉底、smartScroll 等全部落空（shouldFollowBottom 假），落位交给
+  // driveReadingRestore 的锚点武装窗；无锚点 = 既有裁定原样落底。
   cancelSettleBottom(pv.dom.chat);
-  pv.stream.userPausedFollow = false;
-  pv.stream.scrollSnapped = true;
+  // 上一会话遗留的落位窗不得越界追进新会话（锚点窗按容器记账，先拆）。
+  cancelSettleAnchor(pv.dom.chat);
+  if (savedReadingPos) {
+    pv.stream.userPausedFollow = true;
+    pv.stream.scrollSnapped = false;
+  } else {
+    pv.stream.userPausedFollow = false;
+    pv.stream.scrollSnapped = true;
+  }
   pv.stream.aiText = '';
   pv.stream.currentAiBubble = null;
   pv.stream.currentThinkingBubble = null;
@@ -2556,6 +2592,11 @@ export function resetChatForActiveSession() {
       else ensureWorklineDots(pv, startedAt);
     }
   }
+
+  // ── 会话阅读进度批（2026-12-21）：点火回位驱动（幂等）────────────────────
+  // 初载/对账帧落定后锚点在窗口内 ⇒ 武装窗落位；不在 ⇒ 沿补页链拉到锚点页。
+  // 驱动自带会话身份/分页对象守卫，中途再切自动作废。
+  if (savedReadingPos) driveReadingRestore(pv);
 
   const isBusy = isStreaming;
   pv.dom.sendBtn.style.display = isBusy ? 'none' : 'flex';

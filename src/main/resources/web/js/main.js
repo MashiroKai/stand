@@ -295,6 +295,9 @@ import { handleFlowAgentHistory, handleFlowAgentHistoryError, openStepPopup as o
 import { handleBgAgentHistory, handleBgAgentHistoryError, openStepPopup as openBgAgentPopup, cleanupBgAgentView } from './bgAgentPopup.js';
 import { matchHistoryResponse, scheduleHistoryRetry, releaseInFlightPagination } from './chat/historyPagination.js';
 import { fetchPrimaryHistory, showPrimaryHistoryFailure } from './chat/primaryHistoryFetch.js';
+// 会话阅读进度批（作者 2026-12-21 10:50「切换会话，保留会话阅读进度」）：滚动闸上
+// 节流落盘视口锚；切换/冷启动回位在 sidebar.js resetChatForActiveSession 一处收口。
+import { scheduleChatReadingPositionSave } from './chat/readingPosition.js';
 import { openBgTaskOutput } from './bgTaskOutputPopup.js';
 import { fmtUptime, isFailedSnapshotStatus } from './managePanel.js';
 import { initNeblink } from './neblink.js';
@@ -6978,6 +6981,9 @@ const _primChat = chatViews.primary.dom.chat;
 const HISTORY_PREFETCH_PX = 400;
 const _primScrollGate = () => {
   const pv = chatViews.primary;
+  // 会话阅读进度批（作者 2026-12-21 10:50）：滚动中节流落盘视口锚（贴底 = 清记录
+  // ⇒ 下次进入落底）；恢复驱动进行中静默（不拿中间态覆盖已存锚点）。
+  scheduleChatReadingPositionSave(pv);
   // Scroll-to-top: load older messages (wait for initial/reconcile tail load to settle
   // so sendOlderHistoryRequest never overwrites activeRequestId mid-reconcile).
   if (_primChat.scrollTop < HISTORY_PREFETCH_PX && pv?.pagination?.hasMore &&

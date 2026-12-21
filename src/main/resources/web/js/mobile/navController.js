@@ -1116,7 +1116,7 @@ function releaseDocPane(stale, home) {
  *  #5433（作者 2026-12-19 01:54「切换标签页要记住上次阅读位置」）：在 pane 上记一份
  *  滚动读数（捕获阶段收后代滚动盒），换签重新 append 后写回；同时重派
  *  canvas-tab-activated 让 md/txt/epub 各自的阅读位记账恢复。 */
-const PANE_READING_SCROLL_SELECTOR = '.canvas-md-scroll, .canvas-txt-scroll, .nf-reader-scroll, .epub-reader-viewport, .pdf-pages';
+const PANE_READING_SCROLL_SELECTOR = '.canvas-md-scroll, .canvas-txt-scroll, .nf-reader-scroll, .epub-reader-viewport, .pdf-pages, .lt-scroll';
 function bindPaneReadingMemory(pane) {
   if (!pane) return;
   const anyPane = /** @type {any} */ (pane);

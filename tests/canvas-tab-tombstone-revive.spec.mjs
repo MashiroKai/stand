@@ -74,6 +74,11 @@ test.afterAll(async () => { await new Promise((r) => server.close(r)); });
 async function bootPage(browser, { serverArchive, getDelayMs = 0, files = {}, lsSeed = null, instrumentResize = false, viewport = { width: 1440, height: 960 }, readDelayMs = 0, controlledPath = null, flightTimeoutMs = null } = {}) {
   const ctx = await browser.newContext({ viewport });
   await ctx.addInitScript(({ seed }) => {
+    // 设备作用域批对齐（reading-position 修复批 2026-12-21）：canvas_scroll* 键自
+    // 多设备隔离批起带设备段（branding.deviceScopePrefix 设备未知时返回 '' = 永不
+    // 落盘）。mobile-canvas-reading-position.spec.mjs 同款播种 —— 本套件此前没种
+    // 设备身份，全部阅读位腿因此断言空键（2026-12-01 起红，与本批无关的夹具漂移）。
+    window.__NF_DEVICE_ID__ = 'spec-dev';
     localStorage.setItem('nebflow_token', 't'); localStorage.setItem('neblink_token', 't');
     localStorage.setItem('nebflow_locale', 'zh-CN'); localStorage.setItem('neblink_locale', 'zh-CN');
     if (!sessionStorage.getItem('test-seeded')) {
@@ -200,7 +205,7 @@ test('rapid switch retains each document position and ignores late response', as
   const a = page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`);
   await expect(a).toBeVisible();
   await a.evaluate(el => { el.dispatchEvent(new WheelEvent('wheel')); el.scrollTop = 600; el.dispatchEvent(new Event('scroll')); });
-  await expect.poll(() => page.evaluate(id => JSON.parse(localStorage.getItem(`canvas_scroll:${location.origin}:${id}`) || 'null')?.top, KEEPER_ID)).toBe(600);
+  await expect.poll(() => page.evaluate(id => JSON.parse(localStorage.getItem(`canvas_scroll:${location.origin}:spec-dev:${id}`) || 'null')?.top, KEEPER_ID)).toBe(600);
   await page.evaluate(async id => (await import('/js/canvas.js')).setActiveTab(id), CLOSED_ID);
   await expect.poll(() => releases.length).toBe(1);
   await page.evaluate(async id => (await import('/js/canvas.js')).setActiveTab(id), KEEPER_ID);
@@ -226,7 +231,7 @@ test('closing and reopening the same file restores its reading position', async 
   await expect(scroll).toBeVisible();
   await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(600);
   await scroll.evaluate(el => { el.dispatchEvent(new WheelEvent('wheel')); el.scrollTop = 600; el.dispatchEvent(new Event('scroll')); });
-  await expect.poll(() => page.evaluate(id => JSON.parse(localStorage.getItem(`canvas_scroll:${location.origin}:${id}`) || 'null')?.top, KEEPER_ID)).toBe(600);
+  await expect.poll(() => page.evaluate(id => JSON.parse(localStorage.getItem(`canvas_scroll:${location.origin}:spec-dev:${id}`) || 'null')?.top, KEEPER_ID)).toBe(600);
   await page.evaluate(async ({ id, path }) => {
     const canvas = await import('/js/canvas.js');
     canvas.closeTab(id);
@@ -251,7 +256,7 @@ test('closing immediately flushes the reading position by file path', async ({ b
     el.dispatchEvent(new Event('scroll'));
     (await import('/js/canvas.js')).closeTab(id);
   }, { id: KEEPER_ID });
-  expect(await page.evaluate(path => JSON.parse(localStorage.getItem(`canvas_scroll_path:${location.origin}:${path}`) || 'null')?.top, KEEPER)).toBe(600);
+  expect(await page.evaluate(path => JSON.parse(localStorage.getItem(`canvas_scroll_path:${location.origin}:spec-dev:${path}`) || 'null')?.top, KEEPER)).toBe(600);
   await ctx.close();
 });
 
@@ -468,7 +473,7 @@ test('closed lazy shell and explorer reopen use distinct flights', async ({ brow
   await expect.poll(() => releases.length).toBe(1);
   await page.evaluate(async ({id, path}) => {
     (await import('/js/canvas.js')).closeTab(id);
-    localStorage.setItem(`canvas_scroll_path:${location.origin}:${path}`, JSON.stringify({top: 600}));
+    localStorage.setItem(`canvas_scroll_path:${location.origin}:spec-dev:${path}`, JSON.stringify({top: 600}));
     (await import('/js/explorer.js')).openExplorerAt('/tmp/tomb');
   }, {id: CLOSED_ID, path: CLOSED});
   const row = page.locator(`.explorer-file[data-path="${CLOSED}"]`);
@@ -498,7 +503,7 @@ test('controlled in-flight close reopen joins single request', async ({ browser 
   await expect.poll(() => releases.length).toBe(1);
   await page.evaluate(async id => (await import('/js/canvas.js')).closeTab(id), CLOSED_ID);
   await page.evaluate(async ({ id, path }) => {
-    localStorage.setItem(`canvas_scroll_path:${location.origin}:${path}`, JSON.stringify({ top: 600 }));
+    localStorage.setItem(`canvas_scroll_path:${location.origin}:spec-dev:${path}`, JSON.stringify({ top: 600 }));
     const canvas = await import('/js/canvas.js');
     canvas.openTab(id, 'reopened', { type: 'markdown', pinned: true, absPath: path });
   }, { id: CLOSED_ID, path: CLOSED });
@@ -618,7 +623,7 @@ test('text reading position restores after reload', async ({ browser }) => {
   const scroller = page.locator(`${paneSel(id)} .canvas-txt-scroll`);
   await expect(scroller).toBeVisible({ timeout: 15000 });
   await scroller.evaluate(el => { el.scrollTop = 600; el.dispatchEvent(new Event('scroll')); });
-  await expect.poll(() => page.evaluate(id => JSON.parse(localStorage.getItem(`canvas_scroll:${location.origin}:${id}`) || 'null')?.top, id)).toBe(600);
+  await expect.poll(() => page.evaluate(id => JSON.parse(localStorage.getItem(`canvas_scroll:${location.origin}:spec-dev:${id}`) || 'null')?.top, id)).toBe(600);
   await page.reload();
   await expect(scroller).toBeVisible({ timeout: 15000 });
   await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(500);
@@ -628,7 +633,7 @@ test('text reading position restores after reload', async ({ browser }) => {
 test('hidden restored tab receives its position upon activation', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER), tabOf(CLOSED_ID, CLOSED)], activeTabId: CLOSED_ID };
   const { ctx, page, wsFrames } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, files: { [KEEPER]: { content: MD(400) }, [CLOSED]: { content: MD(400) } } });
-  await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:${id}`, JSON.stringify({ top: 600 })), KEEPER_ID);
+  await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:spec-dev:${id}`, JSON.stringify({ top: 600 })), KEEPER_ID);
   await page.reload();
   await expect(page.locator(paneSel(CLOSED_ID))).toHaveClass(/\bactive\b/, { timeout: 15000 });
   await expect(page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`)).toHaveCount(0);
@@ -643,7 +648,7 @@ test('hidden restored tab receives its position upon activation', async ({ brows
 test('user scroll intent cancels pending layout restore', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
   const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, instrumentResize: true, files: { [KEEPER]: { content: MD(400) } } });
-  await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:${id}`, JSON.stringify({ top: 600 })), KEEPER_ID);
+  await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:spec-dev:${id}`, JSON.stringify({ top: 600 })), KEEPER_ID);
   await page.reload();
   const scroller = page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`);
   await expect(scroller).toBeVisible({ timeout: 15000 });
@@ -662,7 +667,7 @@ for (const input of ['keyboard', 'touch']) {
   test(`${input} input cancels reading restore`, async ({ browser }) => {
     const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
     const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, instrumentResize: true, files: { [KEEPER]: { content: MD(400) } } });
-    await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:${id}`, JSON.stringify({ top: 600 })), KEEPER_ID);
+    await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:spec-dev:${id}`, JSON.stringify({ top: 600 })), KEEPER_ID);
     await page.reload();
     const scroller = page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`);
     await expect(scroller).toBeVisible({ timeout: 15000 });
@@ -679,7 +684,7 @@ for (const input of ['keyboard', 'touch']) {
 test('reading-position observer disconnects after timeout', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
   const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, instrumentResize: true, files: { [KEEPER]: { content: MD(400) } } });
-  await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:${id}`, JSON.stringify({ top: 600 })), KEEPER_ID);
+  await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:spec-dev:${id}`, JSON.stringify({ top: 600 })), KEEPER_ID);
   await page.reload();
   const scroller = page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`);
   await expect(scroller).toBeVisible({ timeout: 15000 });
@@ -696,10 +701,10 @@ test('different origins isolate reading position stores', async ({ browser }) =>
   const scroll = page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`);
   await expect(scroll).toBeVisible({ timeout: 15000 });
   await scroll.evaluate(el => { el.scrollTop = 600; el.dispatchEvent(new Event('scroll')); });
-  await expect.poll(() => page.evaluate(id => localStorage.getItem(`canvas_scroll:${location.origin}:${id}`), KEEPER_ID)).not.toBeNull();
+  await expect.poll(() => page.evaluate(id => localStorage.getItem(`canvas_scroll:${location.origin}:spec-dev:${id}`), KEEPER_ID)).not.toBeNull();
   const other = await ctx.newPage();
   await other.goto(`http://localhost:${PORT}/index.html`);
-  expect(await other.evaluate(id => localStorage.getItem(`canvas_scroll:${location.origin}:${id}`), KEEPER_ID)).toBeNull();
+  expect(await other.evaluate(id => localStorage.getItem(`canvas_scroll:${location.origin}:spec-dev:${id}`), KEEPER_ID)).toBeNull();
   await ctx.close();
 });
 
@@ -708,7 +713,7 @@ test('oversized reading position clamps to end', async ({ browser }) => {
   const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, files: { [KEEPER]: { content: MD(100) } } });
   const scroller = page.locator(`${paneSel(KEEPER_ID)} .canvas-md-scroll`);
   await expect(scroller).toBeVisible({ timeout: 15000 });
-  await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:${id}`, JSON.stringify({ top: 999999 })), KEEPER_ID);
+  await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:spec-dev:${id}`, JSON.stringify({ top: 999999 })), KEEPER_ID);
   await page.reload();
   await expect(scroller).toBeVisible({ timeout: 15000 });
   await expect.poll(() => scroller.evaluate(el => Math.abs(el.scrollTop - (el.scrollHeight - el.clientHeight)) < 2)).toBe(true);
@@ -718,9 +723,9 @@ test('oversized reading position clamps to end', async ({ browser }) => {
 test('closed tab reading position is removed', async ({ browser }) => {
   const archive = { v: 2, tabs: [tabOf(KEEPER_ID, KEEPER)], activeTabId: KEEPER_ID };
   const { ctx, page } = await bootPage(browser, { serverArchive: archive, lsSeed: archive, files: { [KEEPER]: { content: MD(5) } } });
-  await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:${id}`, JSON.stringify({ top: 20 })), CLOSED_ID);
+  await page.evaluate(id => localStorage.setItem(`canvas_scroll:${location.origin}:spec-dev:${id}`, JSON.stringify({ top: 20 })), CLOSED_ID);
   await page.reload();
-  await expect.poll(() => page.evaluate(id => localStorage.getItem(`canvas_scroll:${location.origin}:${id}`), CLOSED_ID)).toBeNull();
+  await expect.poll(() => page.evaluate(id => localStorage.getItem(`canvas_scroll:${location.origin}:spec-dev:${id}`), CLOSED_ID)).toBeNull();
   await ctx.close();
 });
 
