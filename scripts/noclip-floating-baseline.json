@@ -4053,6 +4053,56 @@
       "reason": "20261220c 列车成员批带入，台账记 owner 待修（#5484 录音列表手势 A 批：swipe-open 行标题/注记单行省略属手势态版式；stand-fab--bc 直录主钮净空伪元素 cap；row-more 行内 more 盒 cap）",
       "owner": "#5484 recording-gesture-a (作者排期)",
       "severity": "P3"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::float-overflow-hidden::.nf-delegate-card",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 1917,
+      "rule": "float-overflow-hidden",
+      "selector": ".nf-delegate-card",
+      "reason": "20261221b 列车成员批带入（#5685 delegate 卡片定高三行+三指标：宽卡拉伸修复的卡片 overflow-hidden 定高封口属该卡设计版式）",
+      "owner": "#5685 delegate-banner-stable-metrics",
+      "severity": "exempt"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-dc-name",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 2014,
+      "rule": "text-truncation",
+      "selector": ".nf-dc-name",
+      "reason": "20261221b 列车成员批带入（#5685 delegate 卡片定高三行：名称行单行省略属该卡设计版式）",
+      "owner": "#5685 delegate-banner-stable-metrics",
+      "severity": "exempt"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-dc-proj",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 2026,
+      "rule": "text-truncation",
+      "selector": ".nf-dc-proj",
+      "reason": "20261221b 列车成员批带入（#5685 delegate 卡片三指标：项目行单行省略属该卡设计版式）",
+      "owner": "#5685 delegate-banner-stable-metrics",
+      "severity": "exempt"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-dc-phase",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 2126,
+      "rule": "text-truncation",
+      "selector": ".nf-dc-phase",
+      "reason": "20261221b 列车成员批带入（#5685 delegate 卡片三指标：phase 行单行省略属该卡设计版式）",
+      "owner": "#5685 delegate-banner-stable-metrics",
+      "severity": "exempt"
+    },
+    {
+      "key": "src/main/resources/web/css/botMode.css::text-truncation::.nf-dc-model",
+      "file": "src/main/resources/web/css/botMode.css",
+      "line": 2157,
+      "rule": "text-truncation",
+      "selector": ".nf-dc-model",
+      "reason": "20261221b 列车成员批带入（#5685 delegate 卡片三指标：模型行单行省略属该卡设计版式）",
+      "owner": "#5685 delegate-banner-stable-metrics",
+      "severity": "exempt"
     }
   ],
   "runtime": [
