@@ -89,24 +89,37 @@ object BotAuth:
     else Layer.Unresolved
 
   /**
+   * 闸共用核心（fail-closed）：1 / 2 级（与判不出）→ Some(拒因，模型可读)；
+   * 0 级有聊天面 → None（放行）。sessionLayer = None（构造点未接线）fail-closed 拒。
+   */
+  private def gateRefusal(sessionLayer: Option[Layer], kind: String, ident: String): Option[String] =
+    val noChatFace = sessionLayer.fold(true)(l => !hasChatFace(l))
+    if noChatFace then
+      Some(
+        s"$kind refused by BotAuth structure gate: session has no chat face " +
+          s"(delegate/executor layers never receive interactive MCP or user-facing tools; $ident)"
+      )
+    else None
+
+  /**
    * 交互卡 MCP 调用闸（每次调用过闸——B1 第三闸点，两个检点共用同一判定）：
    * 1 / 2 级（与判不出）调用带卡协议（`stand.mcp.card/v1`）的 MCP 工具 →
-   * Some(拒因，模型可读)；0 级有聊天面 → None（放行）。检点一 = McpClient 包装点
-   * （awaitCard 前），检点二 = McpCardStore.awaitCard（记录/持久化/广播卡片帧前）。
-   * sessionLayer = None（构造点未接线）fail-closed 拒。
+   * Some(拒因)；0 级有聊天面 → None。检点一 = McpClient 包装点（awaitCard 前），
+   * 检点二 = McpCardStore.awaitCard（记录/持久化/广播卡片帧前）。
    */
   def interactiveMcpRefusal(
     sessionLayer: Option[Layer],
     serverId: String,
     toolName: String
   ): Option[String] =
-    val noChatFace = sessionLayer.fold(true)(l => !hasChatFace(l))
-    if noChatFace then
-      Some(
-        s"interactive MCP card refused by BotAuth structure gate: session has no chat face " +
-          s"(delegate/executor layers never receive interactive MCP or user-facing tools; " +
-          s"serverId=$serverId tool=$toolName)"
-      )
-    else None
+    gateRefusal(sessionLayer, "interactive MCP card", s"serverId=$serverId tool=$toolName")
+
+  /**
+   * 交互性引擎动词调用闸（B2：1 / 2 级调用点前检——裁定③「引擎按行为复核」腿）：
+   * 写类动词（computer-use 写类五动词，执行前有写类门确认卡）对无聊天面会话
+   * 一律拒；装配面零授予之外的第二道闸。判定与 [[interactiveMcpRefusal]] 同核心。
+   */
+  def interactiveEngineRefusal(sessionLayer: Option[Layer], toolName: String): Option[String] =
+    gateRefusal(sessionLayer, "interactive engine tool", s"tool=$toolName")
 
 end BotAuth

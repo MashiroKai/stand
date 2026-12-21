@@ -50,8 +50,17 @@ class BotAuthStructureGateSpec extends CatsEffectSuite:
   test("layerOf: depth-0 temp 会话 → TempChat（0 级有聊天面）"):
     assertEquals(
       BotAuth
-        .layerOf("temp", 0, tempSession = true, botRecordPresent = false, dispatcher = false,
-          userFacingBot = false, askSession = false, askGitViz = false, delegateSession = false),
+        .layerOf(
+          "temp",
+          0,
+          tempSession = true,
+          botRecordPresent = false,
+          dispatcher = false,
+          userFacingBot = false,
+          askSession = false,
+          askGitViz = false,
+          delegateSession = false
+        ),
       BotAuth.Layer.TempChat
     )
     // temp 判据双腿：sessionKind 缺失但 agent 名命中 temp 会话名（单点常量）→ TempChat
@@ -72,35 +81,107 @@ class BotAuthStructureGateSpec extends CatsEffectSuite:
 
   test("layerOf: depth-0 Bot 会话 / Nebula 主身份 / 分发器 / ask → BotChat"):
     val botLegs = List(
-      BotAuth.layerOf("Nebula", 0, tempSession = false, botRecordPresent = false, dispatcher = false,
-        userFacingBot = false, askSession = false, askGitViz = false, delegateSession = false),
-      BotAuth.layerOf("generic", 0, tempSession = false, botRecordPresent = true, dispatcher = false,
-        userFacingBot = false, askSession = false, askGitViz = false, delegateSession = false),
-      BotAuth.layerOf("generic", 0, tempSession = false, botRecordPresent = false, dispatcher = true,
-        userFacingBot = false, askSession = false, askGitViz = false, delegateSession = false),
-      BotAuth.layerOf("generic", 0, tempSession = false, botRecordPresent = false, dispatcher = false,
-        userFacingBot = true, askSession = false, askGitViz = false, delegateSession = false),
-      BotAuth.layerOf("generic", 0, tempSession = false, botRecordPresent = false, dispatcher = false,
-        userFacingBot = false, askSession = true, askGitViz = false, delegateSession = false)
+      BotAuth.layerOf(
+        "Nebula",
+        0,
+        tempSession = false,
+        botRecordPresent = false,
+        dispatcher = false,
+        userFacingBot = false,
+        askSession = false,
+        askGitViz = false,
+        delegateSession = false
+      ),
+      BotAuth.layerOf(
+        "generic",
+        0,
+        tempSession = false,
+        botRecordPresent = true,
+        dispatcher = false,
+        userFacingBot = false,
+        askSession = false,
+        askGitViz = false,
+        delegateSession = false
+      ),
+      BotAuth.layerOf(
+        "generic",
+        0,
+        tempSession = false,
+        botRecordPresent = false,
+        dispatcher = true,
+        userFacingBot = false,
+        askSession = false,
+        askGitViz = false,
+        delegateSession = false
+      ),
+      BotAuth.layerOf(
+        "generic",
+        0,
+        tempSession = false,
+        botRecordPresent = false,
+        dispatcher = false,
+        userFacingBot = true,
+        askSession = false,
+        askGitViz = false,
+        delegateSession = false
+      ),
+      BotAuth.layerOf(
+        "generic",
+        0,
+        tempSession = false,
+        botRecordPresent = false,
+        dispatcher = false,
+        userFacingBot = false,
+        askSession = true,
+        askGitViz = false,
+        delegateSession = false
+      )
     )
     botLegs.foreach(l => assertEquals(l, BotAuth.Layer.BotChat, s"leg $l"))
 
   test("layerOf: depth>0 delegate/subagent → Executor（1/2 级同判——无聊天面）"):
     assertEquals(
-      BotAuth.layerOf("delegate-x", 1, tempSession = false, botRecordPresent = false, dispatcher = false,
-        userFacingBot = false, askSession = false, askGitViz = false, delegateSession = true),
+      BotAuth.layerOf(
+        "delegate-x",
+        1,
+        tempSession = false,
+        botRecordPresent = false,
+        dispatcher = false,
+        userFacingBot = false,
+        askSession = false,
+        askGitViz = false,
+        delegateSession = true
+      ),
       BotAuth.Layer.Executor
     )
     assertEquals(
-      BotAuth.layerOf("subtask-y", 2, tempSession = false, botRecordPresent = false, dispatcher = false,
-        userFacingBot = false, askSession = false, askGitViz = false, delegateSession = false),
+      BotAuth.layerOf(
+        "subtask-y",
+        2,
+        tempSession = false,
+        botRecordPresent = false,
+        dispatcher = false,
+        userFacingBot = false,
+        askSession = false,
+        askGitViz = false,
+        delegateSession = false
+      ),
       BotAuth.Layer.Executor
     )
 
   test("layerOf: 全未命中 → Unresolved（fail-closed）"):
     assertEquals(
-      BotAuth.layerOf("unknown-agent", 0, tempSession = false, botRecordPresent = false, dispatcher = false,
-        userFacingBot = false, askSession = false, askGitViz = false, delegateSession = false),
+      BotAuth.layerOf(
+        "unknown-agent",
+        0,
+        tempSession = false,
+        botRecordPresent = false,
+        dispatcher = false,
+        userFacingBot = false,
+        askSession = false,
+        askGitViz = false,
+        delegateSession = false
+      ),
       BotAuth.Layer.Unresolved
     )
 

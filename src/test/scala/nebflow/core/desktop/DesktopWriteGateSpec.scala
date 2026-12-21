@@ -38,7 +38,14 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
   override def munitIOTimeout: scala.concurrent.duration.Duration =
     scala.concurrent.duration.Duration(1, "min")
 
-  private val ctx = ToolContext(projectRoot = "/tmp", sessionId = Some("cu-write-gate-probe"))
+  // B2 两层注入（协议批 #5320/#5767）：本 spec 钉写类门控内部状态流——夹具显式带
+  // 0 级有聊天面层级（BotChat），BotAuth 调用点前检放行，既有断言零变化；
+  // 层检本身（Executor/None 拒）归 EngineVerbInteractivityGateSpec。
+  private val ctx = ToolContext(
+    projectRoot = "/tmp",
+    sessionId = Some("cu-write-gate-probe"),
+    sessionLayer = Some(nebflow.core.plugin.BotAuth.Layer.BotChat)
+  )
   private val sid = "cu-write-gate-probe"
 
   // 每测前：租约/时钟/执行器/审计缝全复位（零跨测残留；测试不依赖本机数据根配置）。

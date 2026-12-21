@@ -142,6 +142,46 @@ object PluginRegistry:
       .flatten
       .toSet
 
+  // ── B2 两层注入·交互性标注（协议批 #5320/#5767）──────────────────────────
+  //
+  // 「交互性」= 会触发用户交互（弹卡片、确认卡、等用户点选）——只有 0 级有聊天面
+  // 的会话可装载/调用（判定单点 BotAuth）；1 / 2 级装配过滤（零授予）+ 调用点前检
+  // （裁定③：工具级声明为主 + 引擎按行为复核——清单声明面归 B3，本批先落引擎侧
+  // 行为判定：写类动词属之，其执行前必有写类门确认卡）。
+
+  /**
+   * 交互性 builtin 工具（B2 属性面）：现行白名单三件（WebSearch / WebFetch / Curl）
+   * 皆非交互——搜索/抓取/下载不打扰用户，集合为空；后续若有交互性 builtin 进
+   * 白名单必须同时在此登记（属性与名单双单点，防「装得进调不动」或反向越权）。
+   */
+  val InteractiveBuiltinTools: Set[String] = Set.empty[String]
+
+  /**
+   * 交互性引擎动词（B2 属性面）：computer-use 写类五动词（DesktopWriteVerbNames，
+   * 执行前有写类门确认卡）+ 录制动词（DesktopRecordVerbNames——写类同门：
+   * 同租约 + 确认卡 + 审计，DesktopWriteGate.Verbs 判据族）。browser-use 九动词
+   * 与 desktop 观测六动词皆非交互（无卡面，不打扰用户）。
+   */
+  val InteractiveEngineTools: Set[String] =
+    (nebflow.core.tools.DesktopWriteVerbNames.All ++ nebflow.core.tools.DesktopRecordVerbNames.All).toSet
+
+  /** builtin 工具交互性判定（B2 属性面单点）。 */
+  def builtinToolInteractive(name: String): Boolean = InteractiveBuiltinTools.contains(name)
+
+  /** 引擎动词交互性判定（B2 属性面单点）。 */
+  def engineToolInteractive(name: String): Boolean = InteractiveEngineTools.contains(name)
+
+  /**
+   * 挂载态授权判据（层级感知变体，B2）：无聊天面会话（1 / 2 级——判据单点
+   * `BotAuth.hasChatFace`）过滤交互性动词 ⇒ **写类动词对 1 / 2 级零授予**；
+   * 有聊天面（0 级 Bot/temp）照旧全量。调用点 = AgentSessionExecution 装配腿
+   * （按会话层级传入）；Bot 腿（BotIdentityResolver.buildBotAllowedToolSet）走
+   * 本函数的全量形态（Bot 会话恒有聊天面）。
+   */
+  def engineGrantFor(pluginServerIds: List[String], chatFace: Boolean): Set[String] =
+    val full = engineGrantFor(pluginServerIds)
+    if chatFace then full else full.filterNot(InteractiveEngineTools)
+
   /**
    * §5.2 canonical manifest $schema（Agent Plugins 1.0.0）。缺失/非 canonical
    * → 拒载（required + 客户端只识别 canonical 值，§5.2/§5.3）。

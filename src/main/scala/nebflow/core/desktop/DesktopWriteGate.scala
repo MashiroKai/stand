@@ -60,6 +60,9 @@ object DesktopWriteGate:
   val CodePassword: String = "PASSWORD-FIELD"
   val CodeAllowAll: String = "ALLOW-ALL"
 
+  /** B2 两层注入（协议批 #5320/#5767）：无聊天面会话（1/2 级）调交互性引擎动词——BotAuth 结构闸拒。 */
+  val CodeLayerRefused: String = "LAYER-REFUSED"
+
   // ── 禁区清单（不变）────────────────────────────────────────────────────
   /** 系统管理面：进程/应用名**精确等值**（大小写不敏感）——不用子串，防误伤 ControlCenter 类普通应用。 */
   val AdminFaceNames: Vector[String] = Vector("systemsettings", "control", "taskmgr", "regedit", "mmc")
