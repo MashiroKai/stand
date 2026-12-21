@@ -1174,7 +1174,7 @@ object DeviceXferService:
    */
   object XferRate:
 
-    /** 无任何实测读数时的起点 = 契约的保守假设速率（24 KiB/s，取方案卡底座下沿）。 */
+    /** 无任何实测读数时的起点 = 契约的保守假设速率（提速批 2026-12-21 上调至 48 KiB/s；原 24 KiB/s 取穿过协议慢化路径的底座下沿，见 `AttachContract` doc）。 */
     val InitialRateBytesPerSec: Long = AttachContract.AssumedMinRateBytesPerSec
 
     /** 一次成功块的采样（实际搬运字节数 + 本端观测耗时）。 */

@@ -464,27 +464,44 @@ private[neblink] final class PortalTunnelBridge(
         .compile
         .drain
 
-  /** 既有原样流面（enc 缺省；非资格周期与超帽回落的共同路径，字节逐字 v1.3）。 */
+  /**
+   * 本连接生效的 body 切片（提速批 2026-12-21）：env 覆写优先（[[PortalTunnelBridge
+   * .BodyChunkBytes]] 已含解析）；未覆写时分片面已协商（frag 子协议回选）用 256 KiB，
+   * 未协商用驱逐窗安全的 128 KiB（常量 doc 有全部分析）。
+   */
+  private def bodyChunkBytes: Int =
+    if sender.isFragmentEnabled then PortalTunnelBridge.BodyChunkBytesFragmented
+    else PortalTunnelBridge.BodyChunkBytes
+
+  /**
+   * 既有原样流面（enc 缺省；非资格周期与超帽回落的共同路径，字节逐字 v1.3）。
+   *
+   * 提速批 2026-12-21：中间帧走 [[RelayFrameSender.sendPipelined]]（有界在途窗口，
+   * 入队即返回——生产者的本地读块/JSON 编码被藏进前驱帧的线面写完之后，帧间不再
+   * 空转）；终结帧（more=false）走 [[RelayFrameSender.sendPipelinedAwait]] 等**本帧
+   * 真实写完** ⇒ 尾帧写失败仍立即判周期失败（与修前逐帧等完成的失败语义一致，绝不
+   * 退化成「等服务端 body idle 超时才知道」）。seq 单调与 FIFO 保序不变（在途窗口是
+   * FIFO，见 [[RelayFrameSender.sendPipelined]] 的语义边界）。
+   */
   private def streamRawBody(requestId: String, body: Stream[IO, Byte]): IO[Unit] =
     for
       seq <- cats.effect.Ref.of[IO, Int](0)
       _ <- body
-        .chunkLimit(BodyChunkBytes)
+        .chunkLimit(bodyChunkBytes)
         .zipWithNext
         .evalMap { (chunk, next) =>
           seq.getAndUpdate(_ + 1).flatMap { n =>
-            sender.send(
-              PortalWireCodec.encode(
-                PortalWireCodec.BodyFrame(requestId, n, more = next.isDefined, enc = None, chunk.toArray)
-              )
+            val frame = PortalWireCodec.encode(
+              PortalWireCodec.BodyFrame(requestId, n, more = next.isDefined, enc = None, chunk.toArray)
             )
+            if next.isDefined then sender.sendPipelined(frame) else sender.sendPipelinedAwait(frame)
           }
         }
         .compile
         .drain
       sent <- seq.get
       _ <- IO.whenA(sent == 0)(
-        sender.send(
+        sender.sendPipelinedAwait(
           PortalWireCodec.encode(
             PortalWireCodec.BodyFrame(requestId, 0, more = false, enc = None, Array.emptyByteArray)
           )
@@ -498,17 +515,19 @@ private[neblink] final class PortalTunnelBridge(
    * raw 面逐字一致。
    */
   private def streamSlicedBody(requestId: String, enc: Option[String], payload: Array[Byte]): IO[Unit] =
-    val n = math.max(1, (payload.length + BodyChunkBytes - 1) / BodyChunkBytes)
+    val chunkBytes = bodyChunkBytes
+    val n = math.max(1, (payload.length + chunkBytes - 1) / chunkBytes)
     Vector
       .tabulate(n) { i =>
-        val from = i * BodyChunkBytes
-        val to = math.min(from + BodyChunkBytes, payload.length)
+        val from = i * chunkBytes
+        val to = math.min(from + chunkBytes, payload.length)
         (i, java.util.Arrays.copyOfRange(payload, from, to))
       }
       .traverse_ { (i, slice) =>
-        sender.send(
-          PortalWireCodec.encode(PortalWireCodec.BodyFrame(requestId, i, more = i < n - 1, enc, slice))
-        )
+        // 提速批 2026-12-21：中间片走在途窗口（入队即返回）；末片（more=false 终结）
+        // 等本片真实写完——尾帧失败语义与 [[streamRawBody]] 同注。
+        val frame = PortalWireCodec.encode(PortalWireCodec.BodyFrame(requestId, i, more = i < n - 1, enc, slice))
+        if i < n - 1 then sender.sendPipelined(frame) else sender.sendPipelinedAwait(frame)
       }
 
   private def registerBodyChannel(requestId: String): BodyChannel =
@@ -1655,16 +1674,140 @@ private[neblink] final class RelayFrameSender(
     sendWithLane(text, isTunnelControl = true)
 
   /**
-   * Send one complete business text frame. The lock serializes ALL portal uplink
-   * frames on this socket: `java.net.http.WebSocket.sendText` fails while the
-   * previous text send has not completed, so concurrent fibers (mailbox
-   * consumer + per-cycle streamers) must not race the position.
+   * Send one complete business text frame. The JDK single-send position serializes
+   * ALL portal uplink frames on this socket: `java.net.http.WebSocket.sendText`
+   * fails while the previous text send has not completed, so concurrent fibers
+   * (mailbox consumer + per-cycle streamers) must not race the position. This call
+   * returns only after ITS OWN frame finished the wire write. Bulk body streams that
+   * need throughput rather than per-frame completion use [[sendPipelined]] instead:
+   * identical wire discipline, producer decoupled from the write-completion wait.
    */
   def send(text: String): IO[Unit] =
     sendWithLane(text, isTunnelControl = false)
 
   private def sendWithLane(text: String, isTunnelControl: Boolean): IO[Unit] =
     IO.blocking(sendWithLaneBlocking(text, isTunnelControl))
+
+  // ── 提速批（2026-12-21）：bulk 业务帧有界在途窗口 ──────────────────────────
+
+  private val pipelineQueue =
+    new java.util.concurrent.ArrayBlockingQueue[RelayFrameSender.PipelineJob](RelayFrameSender.PipelineDepth)
+  private val pipelineSignal = new java.util.concurrent.Semaphore(0)
+  private val bulkWriterStarted = new java.util.concurrent.atomic.AtomicBoolean(false)
+
+  /** 本 sender 的终态写失败（粘滞）：置位后一切 admit 如实抛出；null = 在役。 */
+  @volatile private var pipelineFailure: Throwable = null
+
+  /** 分片面是否在本连接协商成功（`neblink.relay.frag.v1` 回选；body 切片档位据此选择）。 */
+  private[neblink] def isFragmentEnabled: Boolean = fragmentEnabled
+
+  /**
+   * bulk 业务帧**有界在途窗口**（提速批 2026-12-21）——入队即返回，不等线面写完。
+   *
+   * JDK 单发位契约决定了线面永远一帧在写，窗口不在 JDK 位上，而在**生产者与线面
+   * 之间**：修前 [[send]] 逐帧「写完才返回」，body 流的生产者（读响应块 + JSON 编码）
+   * 与单发位等待严格串行，线面在「帧写完 → 下一帧入队」之间必然空转；修后本方法只
+   * 等**入队**（队列满 = 有界背压，深度 [[RelayFrameSender.PipelineDepth]]），由专用
+   * 写出线程逐帧取队头、走与 [[send]] 完全同一份车道体（[[sendSingleLane]]：控制让
+   * 位、控制节拍窗、排空、单发位纪律原样），前驱写完的同一拍立即取下一帧——线面
+   * 帧间空转只剩锁交接开销。
+   *
+   * 语义边界（刻意保持）：
+   *   - **顺序**：窗口是 FIFO ⇒ 同流帧序不变（body seq 单调构造不变）；跨流重排权
+   *     与既有车道让位语义同权（类注「车道决策只影响不同流之间的排队序」）。
+   *   - **失败**：写出失败 = 本 sender 终态（[[pipelineFailure]] 粘滞）——后续 admit
+   *     如实抛出，队列内未写出作业全部以同一失败回填（绝无半截周期无声悬挂）；
+   *     body 流的终结帧用 [[sendPipelinedAwait]] 保留「尾帧失败立即判周期」语义。
+   *   - **背压**：队列满则 admit 阻塞（IO.blocking 线程），内存上界 = 深度 × 帧字符。
+   *   - **控制让位**：写出线程逐帧过公平锁，pong/ping 在帧界照常插队（tunnel-control
+   *     车道纪律不变）；控制帧最多排在一个在途帧 + ≤(深度-1) 个已入队帧之后，每个
+   *     帧界都是一次让位机会——不饿死 pong 的结构保证（另有 P5 spec 钉）。
+   */
+  def sendPipelined(text: String): IO[Unit] =
+    IO.blocking(admitPipelined(text, promise = null))
+
+  /** 同 [[sendPipelined]]，但等到**本帧**真实写完（或失败）才返回——body 终结帧专用。 */
+  def sendPipelinedAwait(text: String): IO[Unit] =
+    IO.blocking {
+      val promise = new java.util.concurrent.CompletableFuture[Unit]()
+      admitPipelined(text, promise)
+      try
+        promise.get(RelayFrameSender.PipelineAwaitBudgetMs, TimeUnit.MILLISECONDS)
+        ()
+      catch
+        case e: java.util.concurrent.ExecutionException =>
+          throw (if e.getCause ne null then e.getCause else e)
+        case _: java.util.concurrent.TimeoutException =>
+          throw new TimeoutException(
+            s"relay pipelined frame did not complete within ${RelayFrameSender.PipelineAwaitBudgetMs}ms — " +
+              "bulk writer still draining (slow WAN / path stall?); connection left intact"
+          )
+    }
+
+  private def admitPipelined(text: String, promise: java.util.concurrent.CompletableFuture[Unit]): Unit =
+    val failure = pipelineFailure
+    if failure ne null then throw failure
+    startBulkWriter()
+    val job = new RelayFrameSender.PipelineJob(text, promise)
+    pipelineQueue.put(job) // 满则阻塞 = 有界背压
+    pipelineSignal.release()
+    // 退场竞态收口：写出线程可能恰在本作业入队前后已退场（标志已清）——拉起新写者
+    // （CAS 失败 = 已有写者在跑，无需动作）。
+    if !bulkWriterStarted.get() then startBulkWriter()
+    val failureAfter = pipelineFailure
+    if failureAfter ne null then
+      // 粘滞失败竞态收口：按身份取回 ⇒ 本线程如实失败；取不回 ⇒ 仍有写者/退场扫尾
+      // 会处理并回填 promise，不重复回填。
+      if pipelineQueue.removeIf((j: RelayFrameSender.PipelineJob) => j eq job) then
+        if promise ne null then promise.completeExceptionally(failureAfter)
+        throw failureAfter
+  end admitPipelined
+
+  private def startBulkWriter(): Unit =
+    if bulkWriterStarted.compareAndSet(false, true) then
+      val t = new Thread(() => bulkWriterLoop(), "neblink-relay-bulk-writer")
+      t.setDaemon(true)
+      t.start()
+
+  /** 一次出队作业：false = 本 sender 终态（粘滞失败已置、队列已清毒、线程退场）。 */
+  private def runPipelineJob(job: RelayFrameSender.PipelineJob): Boolean =
+    try
+      sendWithLaneBlocking(job.text, isTunnelControl = false)
+      if job.promise ne null then job.promise.complete(())
+      true
+    catch
+      case e: Throwable =>
+        pipelineFailure = e
+        if job.promise ne null then job.promise.completeExceptionally(e)
+        // 队列清毒：后续作业再无线面可写，与其悬挂不如同一失败回填（admit 顶部的
+        // 粘滞检查会让一切后续入队如实抛出）。
+        var leftover = pipelineQueue.poll()
+        while leftover ne null do
+          if leftover.promise ne null then leftover.promise.completeExceptionally(e)
+          leftover = pipelineQueue.poll()
+        false
+  end runPipelineJob
+
+  /**
+   * bulk 写出线程：逐帧取队头、过既有车道体（[[sendSingleLane]]）。空闲
+   * [[RelayFrameSender.PipelineIdleSec]] 退场——每连接一个 sender，连接更替即换
+   * sender，不退场会积线程。退场权先经 `bulkWriterStarted` CAS 交出，再最后扫一次
+   * 队列兜底；其后的入队由 [[admitPipelined]] 的退场收口自行拉起新写者。
+   */
+  private def bulkWriterLoop(): Unit =
+    var running = true
+    while running do
+      if pipelineSignal.tryAcquire(RelayFrameSender.PipelineIdleSec, TimeUnit.SECONDS) then
+        val job = pipelineQueue.poll()
+        if job ne null then running = runPipelineJob(job)
+      else if bulkWriterStarted.compareAndSet(true, false) then
+        pipelineSignal.drainPermits()
+        var leftover = pipelineQueue.poll()
+        while running && (leftover ne null) do
+          running = runPipelineJob(leftover)
+          leftover = pipelineQueue.poll()
+    end while
+  end bulkWriterLoop
 
   /**
    * 隧道控制帧专用优先线程（假死座位批 2026-12-03 ④）的阻塞直写面：不经 CE
@@ -2006,6 +2149,32 @@ object RelayFrameSender:
    */
   val ControlGrantCap: Int = 16
 
+  // ── 提速批（2026-12-21）：bulk 在途窗口参数（非契约实现常量）────────────────
+
+  /**
+   * 在途窗口深度 = 已编码待写 + 在写作业数上限。作用是把「本地读块 + JSON 编码」
+   * 藏进前驱帧的线面写完之后（生产者恒比线面快 ≤4 帧）；**不改变** JDK 单发位的
+   * 一帧在写纪律。内存上界 ≈ 深度 × 帧字符（128 KiB body 帧 ≈ 171K 字符 ≈ 342KB
+   * /帧，4 帧 ≈ 1.4 MB，按连接计）。
+   */
+  val PipelineDepth: Int = 4
+
+  /** 写出线程空闲退场拍（秒）：空闲此久自动退场，下次 admit 再拉起（防连接更替积线程）。 */
+  val PipelineIdleSec: Long = 30L
+
+  /**
+   * sendPipelinedAwait 的兜底预算：作业可能排在深度-1 个前驱之后、各带自身写预算
+   * 与控制窗让位 ⇒ 上界 ≈ 深度 × (写预算 + 余量)。正常失败面由粘滞失败/毒化回填
+   * 覆盖；本预算只在「写者已死而 promise 未回填」的未知异常面兜底。
+   */
+  val PipelineAwaitBudgetMs: Long = (SendTimeoutSec + 5L) * 1000L * PipelineDepth
+
+  /**
+   * 在途窗口作业。**身份语义**（禁 case class）：admit 的粘滞竞态收口按 `eq` 从队列
+   * 取回本作业（removeIf），同文重复帧（body 空块等）在结构相等下会误删他作业。
+   */
+  final class PipelineJob(val text: String, val promise: java.util.concurrent.CompletableFuture[Unit])
+
   /**
    * 业务大帧分片阈值（假死座位批 2026-12-03 ④，非契约实现常量）：与控制车道
    * 阈值同值——超本长度的业务帧必须分片，让 pong/ping 在片界可插队。口径：
@@ -2151,8 +2320,53 @@ end RelayPongWriter
 
 private[neblink] object PortalTunnelBridge:
 
-  /** Non-contract implementation constants (contract section 4 values are placeholders pending T-1). */
-  val BodyChunkBytes: Int = 44 * 1024
+  /**
+   * 上行 body_frame 切片（提速批 2026-12-21，44 KiB → 128 KiB）。放大动机：同量字节
+   * 少付 3× 的「单发位获取 + JSON/base64 信封 + 写完等待往返」。
+   *
+   * 128 而非 256 的原因是**驱逐窗约束**（提速诊断对 link-server 的核对，2026-12-21）：
+   * 服务端 liveness = ping 3s 一拍 × 3 拍无应答即驱逐（`relay.rs:2003-2034`），而
+   * missed-pong 的 reset 只认**完整入向帧或 pong**（`reader.next_frame()` 语义，
+   * `relay.rs:1847-1849`——TCP 部分字节不算）⇒ 整帧的线面写完时长必须 < ~9s，否则
+   * 在途大帧期间 pong 出不去、帧也完不成 ⇒ 隧道被误判死链驱逐（越忙越死）。
+   * 128 KiB raw → ~171 KB UTF-8：在实测底座下沿 24.6 KB/s 写完 ≈ 6.9s < 8s（控制
+   * 预算 `ControlWaitBudgetMs`）< 9s（驱逐窗）✔；256 KiB 在 <~39 KB/s 的链路上整帧
+   * 写完 >9s ⇒ 必驱逐（提速诊断锚点 3 的 1-2s/64KiB 读数外推）。
+   *
+   * 面核对（提速诊断 2026-12-21，逐项）：
+   *   - 服务端 WS 消息帽 64 MiB / 帧帽 16 MiB（axum 配置，`portal_ingress_test.rs`
+   *     :2730-2731）——171 KB 帧余量三个数量级；
+   *   - 服务端 body_frame 入向仅按「每方向每周期 seq 严格 +1」校验（乱序丢整个周期，
+   *     T-2）——本端单 producer 顺序发 + 在途窗口 FIFO 保序 ⇒ seq 单调构造不变；
+   *   - `relay_fragment` 分片面与现役服务端**不共存**（main / fix-portal-ws-reassembly
+   *     / perf 三分支均不回选 `neblink.relay.frag.v1`，routes.rs:5039-5047 只选
+   *     portal.v2/relay.v2）⇒ 整帧出线 ⇒ 尺寸受本约束；分片面回选后每片线面写完
+   *     ≤~2s ⇒ 尺寸约束解除，见 [[BodyChunkBytesFragmented]]；
+   *   - portal v2 重组面（`NEBLINK_PORTAL_V2_ENABLED`，服务端 `.env.example` 标
+   *     「重组批落地前勿开」）**未依赖**——本改动是纯 v1 body_frame 文本面。
+   *
+   * env `NEBLINK_BODY_CHUNK_BYTES` 可覆写（镜像 `NEBLINK_WS_SHARD_BYTES` 先例），
+   * 钳位 [4 KiB, 4 MiB]：作者核实链路真实上行 ≥~39 KB/s（操作清单 C4）后可置
+   * `262144` 直取 256 KiB。
+   */
+  val BodyChunkBytes: Int = resolveBodyChunkBytes(sys.env.get("NEBLINK_BODY_CHUNK_BYTES"))
+
+  private[neblink] def resolveBodyChunkBytes(rawEnv: Option[String]): Int =
+    val raw = rawEnv.map(_.trim).filter(_.nonEmpty).flatMap(_.toIntOption)
+    val picked = raw.getOrElse(128 * 1024)
+    // 上限 4 MiB 字面量：与 MaxWsMessageBytes 同值（它声明在本 val 之后，初始化序
+    // 不能前向引用，见 resolveShardBytes 的声明序安排）。
+    math.max(4 * 1024, math.min(picked, 4 * 1024 * 1024))
+
+  /**
+   * 分片面可用（本连接握手回选了 `neblink.relay.frag.v1`）时的 body 切片 = 256 KiB，
+   * 对齐 relay ingress 既有口径（`PORTAL_BODY_CHUNK_BYTES` 默认 256 KiB，即服务端
+   * 下行本就按 256 KiB 切）。分片把每片线面写完钳在 ≤48 KiB raw（≈64 KiB 字符，
+   * 慢链路 ~2.6s）⇒ 片界让位 pong 的纪律在任意链速下成立，整帧大小不再受驱逐窗
+   * 约束（[[BodyChunkBytes]] 的 doc 有全部分析）。
+   */
+  val BodyChunkBytesFragmented: Int = 256 * 1024
+
   val BodyQueueSlots: Int = 64
   val LocalConnectTimeoutSec: Int = 10
   val LocalSendTimeoutSec: Int = 5

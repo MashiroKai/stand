@@ -212,11 +212,43 @@ class XferbChunkParamsSpec extends CatsEffectSuite:
     assertEquals(AttachContract.normalizeRate(0L), AttachContract.AssumedMinRateBytesPerSec)
     assertEquals(AttachContract.normalizeRate(-5L), AttachContract.AssumedMinRateBytesPerSec)
     assertEquals(AttachContract.normalizeRate(1L), AttachContract.MinRateBytesPerSec, "低于下界的读数被夹取")
-    // 假设值本身必须**慢于**实测底座下沿（否则首传仍按过快的假设推进）
-    assert(
-      AttachContract.AssumedMinRateBytesPerSec <= 25 * 1024L,
-      s"假设速率 ${AttachContract.AssumedMinRateBytesPerSec} 不得高于实测底座下沿 25 KB/s"
+    // 提速批 2026-12-21：假设速率上调至 48 KiB/s——原「≤25 KB/s」上限钉是穿过客户端
+    // 协议慢化路径（portal 上行单发锁全串行 ≈30 KB/s）的读数下沿，把协议瓶颈误读成
+    // 了链路能力。新的保守方向不变量 = 「真实速率 ≥ 假设一半 ⇒ 首块不超死线」，见 A4b。
+    assertEquals(AttachContract.AssumedMinRateBytesPerSec, 48 * 1024L)
+  }
+
+  test("A4b：初始假设速率 48 KiB/s 的首块参数与安全系数不变量（提速批 2026-12-21）") {
+    val first = AttachContract.adaptiveChunkSize(AttachContract.AssumedMinRateBytesPerSec)
+    assertEquals(first, 1024 * 1024, "首块 = quantize(45s × 48KiB/s ÷ 2.0) = 1024 KiB（较原 512 KiB 停等往返减半）")
+    val deadline = AttachContract.chunkDeadline(
+      first.toLong,
+      AttachContract.AssumedMinRateBytesPerSec,
+      AttachContract.RelayDeadlineFloor,
+      AttachContract.RelayDeadlineCeiling
     )
+    assert(deadline <= AttachContract.RelayDeadlineCeiling, "首块死线不得越窗")
+    // 安全系数 2.0 的覆盖面（可判红）：真实速率 ≥ 假设一半 ⇒ 首块实测时间 ≤ 死线。
+    // 底座下沿 24.6 KB/s ≥ 24 KiB/s ⇒ 41.6s ≤ 42.7s 仍成立。
+    val half = AttachContract.AssumedMinRateBytesPerSec / 2
+    val timeAtHalfSec = first.toDouble / half
+    val deadlineSec = deadline.toUnit(java.util.concurrent.TimeUnit.SECONDS)
+    assert(
+      timeAtHalfSec <= deadlineSec + 0.01,
+      f"半速链路首块实测 $timeAtHalfSec%.1fs 须 ≤ 死线 $deadlineSec%.1fs（假设偏快一个安全系数以内）"
+    )
+  }
+
+  test("A4c：降速门 shouldDegradeRateOn——摘要/容量类降速；纯超时/不可达/会话/参数类不降") {
+    def err(code: String) = AttachContract.AttachError(code, "x", phase = "transfer")
+    assert(AttachContract.shouldDegradeRateOn(err(AttachContract.Codes.ChunkDigestMismatch)), "块摘要不符 = 当前块长不可信")
+    assert(AttachContract.shouldDegradeRateOn(err(AttachContract.Codes.WholeDigestMismatch)), "整件摘要不符 = 当前块长不可信")
+    assert(AttachContract.shouldDegradeRateOn(err(AttachContract.Codes.QueueFull)), "relay 出向队列满 = 路径吃不下当前块长")
+    assert(AttachContract.shouldDegradeRateOn(err(AttachContract.Codes.InsufficientDisk)), "接收端容量类降速")
+    assert(!AttachContract.shouldDegradeRateOn(err(AttachContract.Codes.TransferTimeout)), "纯超时不降（协议慢化 ≠ 链路慢；提速批 2026-12-21）")
+    assert(!AttachContract.shouldDegradeRateOn(err(AttachContract.Codes.PeerUnreachable)), "对端不可达不降")
+    assert(!AttachContract.shouldDegradeRateOn(err(AttachContract.Codes.SessionNotFound)), "会话类不降")
+    assert(!AttachContract.shouldDegradeRateOn(err(AttachContract.Codes.InvalidArgument)), "参数类不降")
   }
 
   // ===== B. 续传对齐（P0-2）=====

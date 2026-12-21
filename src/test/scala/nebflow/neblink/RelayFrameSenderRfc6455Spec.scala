@@ -273,11 +273,29 @@ class RelayFrameSenderRfc6455Spec extends CatsEffectSuite:
         }
     }
 
-  test("PortalTunnelBridge 应用层分片与控制车道阈值对齐：44KiB body_frame/ws_data_frame 落 bulk 且单帧 <64KiB"):
+  test("PortalTunnelBridge 应用层分片与控制车道阈值对齐：body_frame/ws_data_frame 落 bulk 且整帧写完不出驱逐窗"):
     IO {
-      assert(PortalTunnelBridge.BodyChunkBytes <= 48 * 1024, "BodyChunkBytes 应保持 <=48KiB 以让 pong 在帧边界插队")
-      assert(PortalTunnelBridge.WsShardBytes <= 48 * 1024, "WsShardBytes 默认应 <=48KiB 以让 pong 在帧边界插队")
+      // 提速批 2026-12-21：body 切片的约束不再是「单帧 <64KiB 字符」，而是**整帧
+      // 线面写完 < 8s 控制预算 < ~9s 驱逐窗**（服务端 liveness 只认完整入向帧/pong，
+      // relay.rs:1847-1849/:2003-2034）。默认 128 KiB 在实测底座下沿 24.6 KB/s 写完
+      // ≈6.9s ✔；分片面（frag 回选）协商成功后用 256 KiB（片界让位，任意链速安全）。
+      assert(
+        PortalTunnelBridge.BodyChunkBytes == 128 * 1024,
+        s"body 切片默认档 = 128 KiB（驱逐窗安全分析见常量 doc），实得 ${PortalTunnelBridge.BodyChunkBytes}"
+      )
+      assert(
+        PortalTunnelBridge.BodyChunkBytesFragmented == 256 * 1024,
+        "分片面 body 切片 = 256 KiB（对齐 ingress 既有口径）"
+      )
+      // 驱逐窗安全不变量（可判红）：默认切片的整帧写完（base64 膨胀 4/3 + 信封）在
+      // 实测底座下沿 24.6 KB/s 上必须 < 8s 控制预算。
       val sampleBodyChars = (PortalTunnelBridge.BodyChunkBytes * 4) / 3 + 150
+      val worstWriteSec = sampleBodyChars.toDouble / (24.6 * 1024)
+      assert(
+        worstWriteSec < 8.0,
+        f"body 整帧在 24.6KB/s 底座写完 $worstWriteSec%.1fs 必须 <8s（控制预算）/<9s（驱逐窗）——加大切片前先核对链路（操作清单 C4）"
+      )
+      assert(PortalTunnelBridge.WsShardBytes <= 48 * 1024, "WsShardBytes 默认应 <=48KiB 以让 pong 在帧边界插队")
       assert(
         !RelayFrameSender.isControlSized("x" * sampleBodyChars),
         s"body_frame (~$sampleBodyChars chars) 必须落 bulk 车道 (> ControlLaneMaxChars=${RelayFrameSender.ControlLaneMaxChars})"

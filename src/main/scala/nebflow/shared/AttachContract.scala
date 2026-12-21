@@ -82,12 +82,18 @@ object AttachContract:
   val ChunkSizeQuantum: Int = 64 * 1024
 
   /**
-   * 无实测读数时的速率假设 = 24 KiB/s（取方案卡实测底座 24.6–30.3 KB/s 的**下沿**）。
+   * 无实测读数时的速率假设 = 48 KiB/s（提速批 2026-12-21 上调；原 24 KiB/s 取方案卡
+   * 实测底座 24.6–30.3 KB/s 的**下沿**——那批读数穿过客户端协议慢化路径（portal 上行
+   * 单发锁全串行 ≈30 KB/s，NebLink 提速诊断 2026-12-21），把协议瓶颈误读成了链路
+   * 能力 ⇒ 首传块被砍半（512 KiB）、严格停等的往返数翻倍）。
    *
-   * 🔴 方向 = **保守**（假设慢）：假设偏慢 ⇒ 块偏小、死线偏宽 ⇒ 首传不会因「假设过快」而失败；
-   * 稳态靠实测速率纠正（每传一次收敛一次，见 `DropboxService.peerRateRef`）。
+   * 🔴 方向纪律不变 = **保守**（假设慢）：安全系数 2.0 的覆盖面 = 真实速率 ≥ 假设的
+   * 一半（`块/真实速率 ≤ 块/假设速率 × 2 = 死线`）。48 KiB/s 假设 ⇒ 首块
+   * `adaptiveChunkSize` = 1024 KiB、死线 42.7 s ≤ 上限 45 s；对 ≥24 KiB/s 的链路
+   * （实测底座下沿 24.6 KB/s ⇒ 首块实测 ≈41.6 s）仍不超死线。稳态仍靠实测速率收敛
+   * （`ChunkedSendLoop.onRate` → `DropboxService.peerRateRef`，EMA α=0.5）。
    */
-  val AssumedMinRateBytesPerSec: Long = 24 * 1024
+  val AssumedMinRateBytesPerSec: Long = 48 * 1024
 
   /** 实测速率的夹取下界 = 4 KiB/s：一次抖动不得把块大小/死线推到无意义区。 */
   val MinRateBytesPerSec: Long = 4 * 1024
@@ -119,6 +125,23 @@ object AttachContract:
   def normalizeRate(rateBytesPerSec: Long): Long =
     if rateBytesPerSec <= 0L then AssumedMinRateBytesPerSec
     else math.max(MinRateBytesPerSec, rateBytesPerSec)
+
+  /**
+   * 失败后是否下调速率假设（提速批 2026-12-21 **降速门**）。
+   *
+   * 只对**摘要/容量类**失败降速：块摘要对不上（`CHUNK/WHOLE_DIGEST_MISMATCH`）与
+   * 路径容量拒绝（`QUEUE_FULL` = relay 出向队列满）、接收端容量（`INSUFFICIENT_DISK`）
+   * ——「当前块长在该链路上不可信 / 吃不下」的信号，更小的块是对的响应。
+   *
+   * **纯超时/对端不可达不降**（`TRANSFER_TIMEOUT` / `PEER_UNREACHABLE` / 会话与参数类）：
+   * 修前 `DropboxService.degradeRate` 对一切失败无差别减半，把协议慢化（portal 上行
+   * 单发锁全串行 ≈30 KB/s，NebLink 提速诊断 2026-12-21）误读成链路慢 ⇒ 下次会话块
+   * 更小 ⇒ 严格停等往返更多 ⇒ 更慢更易超时——「失败恒 ≈367s」的放大器。超时的正确
+   * 响应是实测速率收敛（`ChunkedSendLoop.onRate`，成功块的数据时间），不是砍假设。
+   */
+  def shouldDegradeRateOn(err: AttachError): Boolean =
+    Set(Codes.ChunkDigestMismatch, Codes.WholeDigestMismatch, Codes.QueueFull, Codes.InsufficientDisk)
+      .contains(err.code)
 
   /**
    * 由速率反解块大小：`floor(预算 × 速率 ÷ 安全系数)`，量化到 [[ChunkSizeQuantum]]，

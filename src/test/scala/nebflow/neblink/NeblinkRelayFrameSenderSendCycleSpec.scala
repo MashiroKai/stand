@@ -476,4 +476,165 @@ class NeblinkRelayFrameSenderSendCycleSpec extends CatsEffectSuite:
     }
   }
 
+  // ───────────────────── 提速批（2026-12-21）：bulk 有界在途窗口 ─────────────────────
+  //
+  // 窗口的可钉语义：① 多帧入队即返回（生产者与线面写完解耦，窗口=已编码待写+在写）；
+  // ② 线面仍一帧在写（JDK 单发位纪律不变）且 FIFO 保序；③ 窗口满 = 有界背压；
+  // ④ 写失败 = sender 终态（粘滞）+ 队列毒化（等待者/后续 admit 如实失败，无半截周期）；
+  // ⑤ 尾帧（body 终结）等本帧真实写完；⑥ 控制帧让位纪律不因窗口而变（不饿死 pong）。
+
+  // P1 窗口多帧。
+  test("P1 在途窗口：bulk 帧入队即返回，前驱写完后按 FIFO 逐帧出线（帧间无生产者往返）") {
+    val fake = new GateFakeWebSocket()
+    val sender = new RelayFrameSender(fake, sendTimeoutSec = 5, pendingRetryMillis = 5)
+    val f1 = new CompletableFuture[WebSocket]()
+    val calls = new AtomicInteger(0)
+    fake.behavior = () =>
+      if calls.incrementAndGet() == 1 then f1
+      else CompletableFuture.completedFuture(fake)
+    for
+      _ <- sender.sendPipelined("B1")
+      _ <- sender.sendPipelined("B2")
+      _ <- sender.sendPipelined("B3")
+      _ <- IO.sleep(150.millis)
+      _ <- IO(assertEquals(fake.callCount, 1, "线面一帧在写（JDK 单发位纪律不变）"))
+      _ <- IO(f1.complete(fake))
+      _ <- IO.sleep(200.millis)
+      _ <- IO(assertEquals(fake.callCount, 3, "前驱写完后其余帧立即出线（写完同一拍取下一帧）"))
+      _ <- IO(assertEquals(fake.sent.toArray.map(_.toString).toSeq, Seq("B1", "B2", "B3"), "FIFO 保序"))
+    yield ()
+  }
+
+  // P2 背压：窗口 = 在写 1 + 队列 4（PipelineDepth）——5 帧入队后第 6 发阻塞，
+  // 前驱写完腾位后继续（有界背压，绝不无界积压）。
+  test("P2 背压：窗口打满后 admit 阻塞，前驱写完腾位后继续") {
+    val fake = new GateFakeWebSocket()
+    val sender = new RelayFrameSender(fake, sendTimeoutSec = 5, pendingRetryMillis = 5)
+    val gated = (1 to 5).map(_ => new CompletableFuture[WebSocket]())
+    val calls = new AtomicInteger(0)
+    fake.behavior = () => gated(math.min(calls.incrementAndGet(), 5) - 1)
+    for
+      _ <- sender.sendPipelined("B1") // 出线（gated 在飞）
+      _ <- sender.sendPipelined("B2") // 入队
+      _ <- sender.sendPipelined("B3") // 入队
+      _ <- sender.sendPipelined("B4") // 入队
+      _ <- sender.sendPipelined("B5") // 入队（队列满：B2..B5 占满 4 槽）
+      _ <- IO.sleep(120.millis)
+      fib6 <- sender.sendPipelined("B6").start
+      raced <- IO.race(fib6.join, IO.sleep(200.millis).as("blocked"))
+      _ <- raced match
+        case Right("blocked") => IO.unit
+        case Right(_)         => IO.raiseError(new AssertionError("队列满时第 6 发竟返回（背压失守）"))
+        case Left(_)          => IO.raiseError(new AssertionError("gated 前提失效：第 6 发竟已入队返回？夹具失效"))
+      _ <- IO(gated(0).complete(fake)) // B1 写完 ⇒ 写者取 B2 ⇒ 队列腾一槽 ⇒ B6 入队
+      _ <- awaitFiber(fib6)
+      _ <- IO(assertEquals(fake.sent.toArray.map(_.toString).toSeq, Seq("B1", "B2"), "腾位后写者按 FIFO 取 B2；B6 已入队待写"))
+      _ <- IO(gated.foreach(_.complete(fake)))
+    yield ()
+  }
+
+  // P3 尾帧等待。
+  test("P3 尾帧等待：sendPipelinedAwait 到本帧真实写完才返回（终结帧失败可观察性）") {
+    val fake = new GateFakeWebSocket()
+    val sender = new RelayFrameSender(fake, sendTimeoutSec = 5, pendingRetryMillis = 5)
+    val f1 = new CompletableFuture[WebSocket]()
+    fake.behavior = () => f1
+    for
+      fib <- sender.sendPipelinedAwait("tail").start
+      raced <- IO.race(fib.join, IO.sleep(150.millis).as("pending"))
+      _ <- raced match
+        case Right("pending") => IO.unit
+        case Right(_)         => IO.raiseError(new AssertionError("尾帧竟在写完前返回"))
+        case Left(_)          => IO.raiseError(new AssertionError("gated 前提失效：尾帧竟已写完"))
+      _ <- IO(f1.complete(fake))
+      _ <- awaitFiber(fib)
+      _ <- IO(assertEquals(fake.sent.toArray.map(_.toString).toSeq, Seq("tail")))
+    yield ()
+  }
+
+  // P4 写失败粘滞 + 毒化。
+  test("P4 写失败：在途帧失败 ⇒ 队列作业/等待者/后续 admit 全部如实失败（粘滞，无半截周期）") {
+    val fake = new GateFakeWebSocket()
+    val sender = new RelayFrameSender(fake, sendTimeoutSec = 2, pendingRetryMillis = 5)
+    val f1 = new CompletableFuture[WebSocket]()
+    val calls = new AtomicInteger(0)
+    fake.behavior = () =>
+      if calls.incrementAndGet() == 1 then f1
+      else CompletableFuture.completedFuture(fake)
+    for
+      _ <- sender.sendPipelined("B1")                 // 出线，gated 在飞
+      _ <- sender.sendPipelined("B2")                 // 入队
+      waiter <- sender.sendPipelinedAwait("B3").start // 入队 + 等待本帧写完
+      _ <- IO.sleep(120.millis)
+      _ <- IO(f1.completeExceptionally(new IOException("Output closed")))
+      outcome <- waiter.join
+      _ <- outcome match
+        case Outcome.Errored(e: IOException) => IO(assertEquals(e.getMessage, "Output closed"))
+        case Outcome.Errored(other)          => failWith(other, "IOException")
+        case Outcome.Succeeded(_)            => IO.raiseError(new AssertionError("在途写失败竟未传播到等待者"))
+        case Outcome.Canceled()              => IO.raiseError(new AssertionError("等待者竟被取消"))
+      _ <- sender.sendPipelined("B4").attempt.flatMap {
+        case Left(e: IOException) => IO(assertEquals(e.getMessage, "Output closed", "粘滞失败如实传播"))
+        case Left(other)          => failWith(other, "IOException（粘滞）")
+        case Right(_)             => IO.raiseError(new AssertionError("写失败后 admit 竟成功（粘滞失守）"))
+      }
+      _ <- IO(assertEquals(fake.callCount, 1, "失败后无线面再入（绝无半截周期）"))
+    yield ()
+  }
+
+  // P5 控制不饿死。
+  test("P5 饱和在途窗口下控制帧仍及时出线（不饿死 pong——让位纪律不因窗口而变）") {
+    val fake = new GateFakeWebSocket()
+    val sender = new RelayFrameSender(fake, sendTimeoutSec = 5, pendingRetryMillis = 5)
+    // 每帧 20ms 写完：写出线程在 6 帧上活跃 ~120ms，控制帧与它竞争公平锁 ⇒
+    // tunnel-control 车道必须在帧界先行。
+    fake.behavior = () =>
+      CompletableFuture[WebSocket]().completeOnTimeout(fake, 20, TimeUnit.MILLISECONDS)
+    for
+      _ <- (1 to 6).toList.traverse_(i => sender.sendPipelined(s"B$i"))
+      timed <- sender.sendControl("""{"type":"pong"}""").timed
+      _ <- IO {
+        val (d, _) = timed
+        assert(d.toMillis < 5000L, s"控制帧在饱和窗口下必须及时出线，实耗 ${d.toMillis}ms")
+        assert(fake.sent.contains("""{"type":"pong"}"""), "控制帧必须真的出线")
+      }
+    yield ()
+  }
+
+  // P6 提速读数（量化）：同型假 socket（每帧 50ms 写完）上，前 4 帧的 admit 总耗时
+  // ——串行 send 逐帧等写完（≈ 4×50ms + 首拍控制窗让位）vs 窗口入队即返回（≈0）。
+  // 写入总时长不变（JDK 单发位纪律）；窗口消掉的是生产者在「帧写完 → 下一帧起跑」
+  // 之间的空转与逐帧往返。
+  test("P6 提速读数：前 4 帧 admit 耗时——串行逐帧等写完 vs 窗口入队即返回") {
+    def throttledFake(): (GateFakeWebSocket, RelayFrameSender) =
+      val fake = new GateFakeWebSocket()
+      val sender = new RelayFrameSender(fake, sendTimeoutSec = 5, pendingRetryMillis = 5)
+      fake.behavior = () =>
+        CompletableFuture[WebSocket]().completeOnTimeout(fake, 50, TimeUnit.MILLISECONDS)
+      (fake, sender)
+    val (fakeS, senderS) = throttledFake()
+    val (fakeP, senderP) = throttledFake()
+    for
+      serialMs <- (1 to 4).toList.traverse_(i => senderS.send(s"S$i")).timed.map(_._1.toMillis)
+      pipeMs <- (1 to 4).toList.traverse_(i => senderP.sendPipelined(s"P$i")).timed.map(_._1.toMillis)
+      _ <- IO {
+        assert(serialMs >= 150L, s"串行面前提失效：4×50ms 帧的逐帧 admit 实耗 ${serialMs}ms（应 ≥150ms）")
+        assert(
+          pipeMs < serialMs / 3,
+          s"窗口面前 4 帧 admit ${pipeMs}ms 必须远小于串行 ${serialMs}ms（生产者与线面写完解耦）"
+        )
+        assertEquals(fakeS.sent.size(), 4)
+        // 提速读数落盘（REPORT 引用）：串行 = 逐帧等写完；窗口 = 入队即返回。
+        println(s"[P6-READING] serialAdmit4Ms=$serialMs pipelinedAdmit4Ms=$pipeMs (4 frames × 50ms writes)")
+      }
+      // 窗口面 admit 即返回 ⇒ 线面由写者线程异步补齐：有界等待排空后再钉字节数。
+      _ <- IO.blocking {
+        val deadline = System.currentTimeMillis() + 5000L
+        while fakeP.sent.size() < 4 && System.currentTimeMillis() < deadline do Thread.sleep(10)
+        ()
+      }
+      _ <- IO(assertEquals(fakeP.sent.size(), 4, "窗口面的写出由写者线程异步补齐（FIFO 全数出线）"))
+    yield ()
+  }
+
 end NeblinkRelayFrameSenderSendCycleSpec

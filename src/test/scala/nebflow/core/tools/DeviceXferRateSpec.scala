@@ -219,7 +219,7 @@ class DeviceXferRateSpec extends CatsEffectSuite:
       .unsafeRunSync()
     assert(out.isRight, s"expected receipt, got ${out.swap.getOrElse("").take(200)}")
     val expected = AttachContract.adaptiveChunkSize(DeviceXferService.XferRate.InitialRateBytesPerSec)
-    assertEquals(expected, 512 * 1024, "the assumed 24 KiB/s rate resolves to a 512 KiB chunk")
+    assertEquals(expected, 1024 * 1024, "the assumed 48 KiB/s rate (raised 2026-12-21) resolves to a 1024 KiB chunk")
     assertEquals(ledgerChunkSize(svc, tid), expected, "the ledger row records the effective adaptive chunk size")
     // 桩看到的每块请求都携带同一生效块长 + 首块死线速率 = 初始假设速率。
     val seen = transport.puts.asScala.toList
@@ -262,7 +262,7 @@ class DeviceXferRateSpec extends CatsEffectSuite:
     assert(second.isRight, s"second transfer failed: ${second.swap.getOrElse("").take(200)}")
     val seen = transport.puts.asScala.toList
     assertEquals(seen.size, 2)
-    assertEquals(seen.head.chunkSize, 512 * 1024, "first transfer starts at the assumed-rate chunk")
+    assertEquals(seen.head.chunkSize, 1024 * 1024, "first transfer starts at the assumed-rate chunk (raised 2026-12-21)")
     assertEquals(seen.last.chunkSize, AttachContract.MaxChunkSize, "a fast sample converges the chunk to the 4 MiB cap")
     assert(
       seen.last.rateBytesPerSec > DeviceXferService.XferRate.InitialRateBytesPerSec,
