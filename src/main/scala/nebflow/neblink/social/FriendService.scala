@@ -2346,6 +2346,82 @@ final class FriendService(
           }
 
   /**
+   * 群聊 Bot 批2（台账 #5768，2026-12-22）：Card 工具富产物出群腿 —— 卡片 HTML 文件
+   * （`persist.path`，Card 工具已持久化到 `<dataRoot>/cards/`）上传为群附件，再以
+   * `kind='card'` + `body=title` 发**一条**卡行（前端在群消息流内沙箱渲染、可交互、
+   * 可打开）。调用面 = [[nebflow.social.GroupBotReplyBridge]] 的 `done` Card 富腿
+   * （`group_card_sent` / `group_card_send_failed` 日志在那边）。
+   *
+   * 门序与 [[sendGroupBridgeAttachments]] 逐条同律：`off` 档直拒（总闸优先于预授权）
+   * → `guard.trySend` **一次占一个令牌** → 本地闸 fail-fast（空件 / 单件超
+   * `AttachContract.MaxFileBytes`；stat 失败 = 无物可传）→ **能力探测 fail-closed
+   * 先于任何上传** → 上传 E1（对群会话 id 暂存，E-A 同判据）→ 单条 `kind='card'`
+   * 群消息（单卡单文件，不拆条——服务端单条附件上限 9 恒容纳 1）。任一步失败 ⇒
+   * 显式 `Left`（调用方落日志），绝不静默降级成纯文本发送；文本回复腿独立不受影响。
+   */
+  def sendGroupBridgeCard(
+    groupId: String,
+    cardFile: os.Path,
+    title: String,
+    senderBot: Option[SenderBotIdentity] = None
+  ): IO[Either[String, Unit]] =
+    config.mode match
+      case "off" => IO.pure(Left("User has disabled agent messaging"))
+      case _ =>
+        guard.trySend(groupId, System.currentTimeMillis()).flatMap {
+          case Left(reason) =>
+            logger.warn(s"group_bridge_card_rate_limited group=$groupId reason=$reason")
+            IO.pure(Left(s"rate limited: $reason"))
+          case Right(()) =>
+            val gateE: Either[String, Unit] =
+              scala.util
+                .Try(os.stat(cardFile).size)
+                .toEither
+                .left
+                .map(e => s"cannot stat card file: ${Option(e.getMessage).getOrElse(e.toString)}")
+                .flatMap { sz =>
+                  if sz <= 0L then
+                    Left(
+                      "Attachment gate rejected: empty file (0 bytes) — the server rejects size <= 0. Nothing was uploaded and no message was sent."
+                    )
+                  else
+                    nebflow.shared.AttachContract
+                      .checkFileSize(sz)
+                      .left
+                      .map(bad => s"Attachment gate rejected: ${bad.render}")
+                }
+            gateE match
+              case Left(msg) => IO.pure(Left(msg))
+              case Right(_) =>
+                withClient { cli =>
+                  cli.probeAttachmentCapability(groupId).flatMap {
+                    case AttachmentCapability.Supported(ev) =>
+                      logger.info(s"attachment capability probe: supported ($ev)")
+                      uploadAll(cli, groupId, List(cardFile)).flatMap {
+                        case Left(err) => IO.pure(Left(err))
+                        case Right(ids) =>
+                          ids.headOption match
+                            case None => IO.pure(Left("card upload returned no attachment id"))
+                            case Some(id) =>
+                              doSendGroup(
+                                groupId,
+                                // 卡行正文 = 卡标题（服务端 4000 上限内截断保序）；前端
+                                // 卡脸以附件 HTML 渲染，正文只是标题与降级读数。
+                                body = title.take(GroupBotBridge.ReplySegmentCap),
+                                senderBot,
+                                clientMsgId = Some(s"card-${java.util.UUID.randomUUID()}"),
+                                kind = Some("card"),
+                                attachments = List(id)
+                              ).map(_.map(_ => ()))
+                      }
+                    case other =>
+                      logger.warn(s"attachment capability probe: ${other.getClass.getSimpleName} — NOT sent")
+                      IO.pure(Left(AttachmentCapability.refusal(other)))
+                  }
+                }
+        }
+
+  /**
    * 确认链（**群支镜像** of [[confirmOrSend]]）：三条 fail-closed 语义逐条同源
    * （无确认实现 ⇒ 显式失败；拒绝 ⇒ 不投递；确认链抛错 ⇒ **既不投递也不伪装成
    * 用户拒绝**），只有「打到哪」的日志标签不同（群会话 id）。

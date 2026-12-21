@@ -332,6 +332,19 @@ async function newPage(browser, viewport = { width: 1280, height: 800 }, extraCo
       const rows = (MESSAGES[cid] || []).filter((x) => Number.isFinite(Number(x.id)) && Number(x.id) > after);
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) });
     }
+    // 附件字节（批2 #5768 卡脸）：应用内鉴权取字节路由的桩（真面 = /api/friends/attachments/{id}）。
+    m = p.match(/^\/api\/friends\/attachments\/([^/]+)$/);
+    if (m) {
+      const aid = decodeURIComponent(m[1]);
+      if (aid === 'att-card-1') {
+        return route.fulfill({ status: 200, contentType: 'text/html', body:
+          '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>' +
+          '<h1 style="color:#e07b39;font-family:sans-serif">发布会数据看板</h1>' +
+          '<p style="font-family:sans-serif">沙箱 iframe 渲染的卡片正文（批2 #5768 夹具）。</p>' +
+          '</body></html>' });
+      }
+      return route.fulfill({ status: 404, body: 'no attachment' });
+    }
     if (p.startsWith('/api/')) return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
     if (p === '/agents/sess-1/agent.json' || /^\/agents\/[^/]+\/agent\.json$/.test(p)) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ name: 'Nebula', displayName: 'Nebula' }) });
@@ -349,7 +362,13 @@ async function newPage(browser, viewport = { width: 1280, height: 800 }, extraCo
     const send = (o) => ws.send(JSON.stringify(o));
     push = send;
     const sendConfig = () => send({ type: 'configData', config: '{"features":{"friends":true}}', configured: true, onboarding: 'done', models: [], defaults: {} });
-    const sendSessions = () => send({ type: 'sessionList', sessions: [{ id: 'sess-1', name: '主会话', agentName: 'Nebula' }], folders: [], activeId: 'sess-1' });
+    // 批2 #5768：绑定 Bot 会话随 sessionList 下发（bridges = 群绑定面，
+    // GroupBotReconciler 唯一写；群 → Bot 跳转判据 groupBoundBotSessionsOf 的数据源）。
+    const sendSessions = () => send({ type: 'sessionList', sessions: [
+      { id: 'sess-1', name: '主会话', agentName: 'Nebula' },
+      { id: 'bot-sess-bot-1', name: '小红薯', sessionKind: 'bot', botId: 'bot-1',
+        bridges: { 'neblink-group': { conversationId: 'g-1', title: '产品设计评审组' } } },
+    ], folders: [], activeId: 'sess-1' });
     sendConfig(); sendSessions();
     ws.onMessage((raw) => {
       let msg; try { msg = JSON.parse(raw); } catch { return; }
@@ -470,10 +489,14 @@ try {
       pillText: pill ? (pill.textContent || '').trim() : null,
     };
   });
-  check('P1c 出群（自己 Bot）行：无作者槽 + footer 身份牌（P7 既有契约不变）',
-    !!r105 && r105.noAuthorSlot && r105.footerPill && (r105.pillText || '').includes('速记助手'), JSON.stringify(r105));
-  check('P2b 方向按 owner 判：owner=viewer ⇒ out',
-    !!r105 && r105.dir === 'out', JSON.stringify(r105));
+  // 2026-12-20 作者令（IMG_2761，「回复应该是对方视角的白色气泡」）：senderBot 行
+  // **恒为对方视角**（in/左白 + 作者槽在场），不再按 owner 判 out —— 本机 Bot 代发
+  // 回群时服务端落库的 sender_id = 本人，旧判据把回复画成我方绿气泡。批2 #5768 顺手
+  // 对齐这组**既有 spec 债**（pristine HEAD 实测同两断言红，非本批回归）。
+  check('P1c 自己 Bot 行（2026-12-20 作者令：senderBot 行恒对方视角）：作者槽在场 + footer 身份牌',
+    !!r105 && !r105.noAuthorSlot && r105.footerPill && (r105.pillText || '').includes('速记助手') && r105.dir === 'in', JSON.stringify(r105));
+  check('P2b 方向（2026-12-20 作者令）：senderBot 行恒 in（对方视角白气泡，不再按 owner 判 out）',
+    !!r105 && r105.dir === 'in', JSON.stringify(r105));
 
   const r101 = await page.evaluate(() => {
     const row = document.querySelector('.fm-msg[data-message-id="101"]');
@@ -1263,6 +1286,135 @@ try {
         else realErrors2.push(e);
       }
       check('P5f 页零 console error / 零 pageerror（白名单噪声之外）',
+        realErrors2.length === 0, realErrors2.join(' | ') || `noise=${noiseSeen2.length}`);
+    } finally {
+      await ctx2.close();
+    }
+  }
+
+  // ── 批2（台账 #5768，2026-12-22）：对象选项卡 / 卡脸 / uicard+mermaid 围栏 /
+  //    群→Bot 原会话跳转 ──────────────────────────────────────────────────────
+  {
+    // newPage 助手 = 真 web 树 + route 桩 + init 脚本 + 启动等待（P5f 同款二页范式）。
+    const { page: p2, context: ctx2 } = await newPage(browser);
+    try {
+      // 批2 语料（开群前推入 ⇒ 冷路径拉全量）：对象选项 ask + 卡行 + uicard/mermaid 围栏文本。
+      MESSAGES['g-1'].push(
+        { id: 120, senderId: 'u-kai', kind: 'ask', createdAt: iso(T0 - 120e3), attachments: [], senderBot: BOT_HONGSHU,
+          body: JSON.stringify({
+            requestId: 'ask-5',
+            questions: [
+              { id: 'q1', question: '主视觉走哪个方向？', multiple: false, options: [
+                { label: '活力橙', description: '高饱和暖色，突出「一键部署」', preview: { type: 'swatch', colors: ['#e07b39', '#f0a868'] } },
+                { label: '科技蓝', description: '冷色稳重，突出「团队协作」', preview: { type: 'swatch', colors: ['#4a90d9', '#9ec5ee'] } },
+              ] },
+            ],
+          }) },
+        { id: 121, senderId: 'u-kai', kind: 'card', body: '发布会数据看板', createdAt: iso(T0 - 100e3),
+          attachments: [{ id: 'att-card-1', name: 'board.html', state: 'ready' }], senderBot: BOT_HONGSHU },
+        { id: 122, senderId: 'u-kai', kind: 'text', createdAt: iso(T0 - 80e3), attachments: [],
+          body: '流程也放一份：\n\n```uicard\n{"type":"flow-v","steps":[{"t":"需求评审"},{"t":"视觉设计"}]}\n```\n\n```mermaid\ngraph TD; A-->B;\n```' },
+      );
+      await p2.click('#messages-btn');
+      await p2.waitForSelector('.fm-conv-row[data-conversation-id="g-1"]', { timeout: 10000 });
+      await p2.click('.fm-conv-row[data-conversation-id="g-1"]');
+      await p2.waitForSelector('.fm-msg[data-message-id="120"] .option-box[data-request-id="ask-5"]', { timeout: 10000 });
+
+      // B1 对象选项卡（批2 #5768）：description + swatch 预览 + radio 语义。
+      const b1 = await p2.evaluate(() => {
+        const q = document.querySelector('.fm-msg[data-message-id="120"] [data-question-id="q1"]');
+        if (!q) return { ok: false };
+        const btns = [...q.querySelectorAll('.option-btn')];
+        const first = btns[0];
+        return {
+          ok: true,
+          desc: first ? ((first.querySelector('.option-desc') || {}).textContent || null) : null,
+          swatch: !!(first && first.querySelector('.option-preview .preview-swatch')),
+          previewCount: q.querySelectorAll('.option-preview').length,
+          role: first ? first.getAttribute('role') : null,
+          aria0: first ? first.getAttribute('aria-checked') : null,
+        };
+      });
+      check('B1 对象选项卡还原 askuser 体验：description 渲染 + swatch 预览 + radio 语义（批2 #5768）',
+        b1.ok && (b1.desc || '').includes('高饱和暖色') && b1.swatch && b1.previewCount === 2 && b1.role === 'radio' && b1.aria0 === 'false',
+        JSON.stringify(b1));
+
+      // B2 卡脸（批2 #5768）：标题行 + 沙箱 iframe + is-ready；files 槽零重复文件卡。
+      await p2.waitForSelector('.fm-msg[data-message-id="121"] .fm-group-card.is-ready iframe[data-nf-card-id]', { timeout: 15000 }).catch(() => {});
+      const b2 = await p2.evaluate(() => {
+        const row = document.querySelector('.fm-msg[data-message-id="121"]');
+        const card = row && row.querySelector('.fm-group-card');
+        return {
+          card: !!card,
+          title: card ? ((card.querySelector('.fm-group-card-title') || {}).textContent || null) : null,
+          iframe: !!(card && card.querySelector('iframe[data-nf-card-id]')),
+          ready: !!(card && card.classList.contains('is-ready')),
+          fileCardDup: !!(row && row.querySelector('.fm-att')),
+        };
+      });
+      check('B2 Card 富产物出群行：卡脸标题 + 沙箱 iframe 渲染 + is-ready；files 槽零重复（批2 #5768）',
+        b2.card && b2.title === '发布会数据看板' && b2.iframe && b2.ready && !b2.fileCardDup, JSON.stringify(b2));
+
+      // B3 uicard / mermaid 围栏在群消息行内渲染（fmTextNode markdown 安全档即含两闸；
+      // uicard 节点类族 = nf-uicard-*（uicard.js 渲染单点），flow 步进格 = .nf-uicard-step）。
+      const b3 = await p2.evaluate(() => {
+        const row = document.querySelector('.fm-msg[data-message-id="122"]');
+        return { uicard: !!(row && row.querySelector('.nf-uicard-step')), mermaid: !!(row && row.querySelector('.nf-mermaid')) };
+      });
+      check('B3 uicard / mermaid 围栏在群消息行内渲染（卡节点 + 图占位）', b3.uicard && b3.mermaid, JSON.stringify(b3));
+
+      // B4 群 → Bot 原会话跳转钮：绑定群可见（title 带会话名）。窗头在主窗形态挂
+      // #header（.fm-main-head）、弹窗形态挂 .fm-modal-header ⇒ 判据用按钮自身类。
+      await p2.waitForSelector('.fm-bot-jump:not([hidden])', { timeout: 10000 }).catch(() => {});
+      const b4 = await p2.evaluate(() => {
+        const btn = document.querySelector('.fm-bot-jump');
+        return { present: !!btn, hidden: btn ? btn.hidden : null, title: btn ? btn.title : null };
+      });
+      check('B4 群→Bot 跳转钮：绑定群可见（title 带会话名）',
+        b4.present && b4.hidden === false && (b4.title || '').includes('小红薯'), JSON.stringify(b4));
+
+      // B5 点击跳转 ⇒ 主会话切到 bot-sess-bot-1（#main session-kind=bot）。
+      // JS 派发 click：消息流卡 iframe 与窗头钮存在命中点重叠的几何（Playwright 物理
+      // click 会落进 iframe），本断言面 = onclick 语义（openSessionInMainWindow）。
+      await p2.evaluate(() => { const b = document.querySelector('.fm-bot-jump'); if (b) b.click(); });
+      await p2.waitForFunction(async () => {
+        const s = (await import('/js/state.js')).default;
+        return s.activeSessionId === 'bot-sess-bot-1';
+      }, undefined, { timeout: 10000 }).catch(() => {});
+      const b5 = await p2.evaluate(async () => {
+        const s = (await import('/js/state.js')).default;
+        return { active: s.activeSessionId, kind: (document.getElementById('main') || {}).dataset ? document.getElementById('main').dataset.sessionKind || null : null };
+      });
+      check('B5 点击跳转 ⇒ 主会话切到 bot-sess-bot-1（#main session-kind=bot）',
+        b5.active === 'bot-sess-bot-1' && b5.kind === 'bot', JSON.stringify(b5));
+
+      // B6 未绑定群（g-2）⇒ 跳转钮隐藏（判据单点零假入口）。先关窗再开 g-2（P9' 同款关窗腿）。
+      await p2.evaluate(() => { const b = document.querySelector('#header .fm-modal-close'); if (b) b.click(); });
+      await p2.waitForFunction(() => !document.getElementById('fm-chat-overlay'), undefined, { timeout: 8000 });
+      await p2.click('.fm-conv-row[data-conversation-id="g-2"]');
+      await p2.waitForSelector('#fm-chat-overlay .fm-modal .fm-flow', { timeout: 10000 });
+      await p2.waitForTimeout(400);
+      const b6 = await p2.evaluate(() => {
+        const btn = document.querySelector('.fm-bot-jump');
+        return { present: !!btn, hidden: btn ? btn.hidden : null };
+      });
+      check('B6 未绑定群（g-2）⇒ 跳转钮隐藏（判据单点零假入口）', !b6.present || b6.hidden === true, JSON.stringify(b6));
+
+      const noise2 = [
+        { re: /Failed to load resource.*409/, why: 'intentional already_answered 409' },
+        { re: /Failed to load resource.*404/, why: 'intentional roster 404' },
+        { re: /Failed to load resource.*403/, why: 'intentional auto-approve 403 not_group_admin' },
+        { re: /resource load failed: <img> blob:/, why: 'avatar pool blob revocation (pre-existing)' },
+        { re: /favicon/, why: 'favicon 桩缺席' },
+      ];
+      const realErrors2 = [];
+      const noiseSeen2 = [];
+      for (const e of consoleErrors) {
+        const hit = noise2.find((n) => n.re.test(e));
+        if (hit) noiseSeen2.push(hit.why);
+        else realErrors2.push(e);
+      }
+      check('B7 批2 页零 console error / 零 pageerror（白名单噪声之外）',
         realErrors2.length === 0, realErrors2.join(' | ') || `noise=${noiseSeen2.length}`);
     } finally {
       await ctx2.close();

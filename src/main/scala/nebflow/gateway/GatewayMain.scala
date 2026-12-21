@@ -2846,7 +2846,8 @@ object GatewayMain extends IOApp:
                                                     // 直发（限速桶沿用 FriendMessagingGuard，20/h·60/h 数值不动）。
                                                     // group-pop-card 批：富产物腿接 sendGroupBridgeAttachments
                                                     // （Pop 文件/图片出群 —— toolEnd 分类、done 富腿先行，
-                                                    // 飞书/微信桥同律）。
+                                                    // 飞书/微信桥同律）。批2 #5768：Card 富腿接
+                                                    // sendGroupBridgeCard（卡文件上传 + kind='card' 卡行）。
                                                     val groupBotReplyBridge = new nebflow.social.GroupBotReplyBridge(
                                                       nebflow.core.BotStore.default,
                                                       groupBotLocalDeviceId,
@@ -2856,6 +2857,10 @@ object GatewayMain extends IOApp:
                                                       richReply = Some((groupId, files, senderBot) =>
                                                         friendService
                                                           .sendGroupBridgeAttachments(groupId, files, senderBot)
+                                                      ),
+                                                      cardReply = Some((groupId, cardFile, title, senderBot) =>
+                                                        friendService
+                                                          .sendGroupBridgeCard(groupId, cardFile, title, senderBot)
                                                       )
                                                     )
                                                     // relay tunnel 装配（2026-09-11 常驻）：不再由 boot 期

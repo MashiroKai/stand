@@ -26,9 +26,13 @@ import { t } from '../i18n.js';
 import { createAvatarElement } from '../avatarRender.js';
 import { renderMarkdownWithMath } from '../utils.js';
 import { setHtmlTree } from '../dom.js';
+import { buildAskPreviewNode } from '../askMediaPreview.js';
 
 /** kind='ask' 行 body 解析（唯一入口）。畸形 / 缺 requestId / 无有效题 ⇒ null
- *  （调用方退回普通文本行 —— 降级不丢行）。 */
+ *  （调用方退回普通文本行 —— 降级不丢行）。
+ *  批2（台账 #5768，2026-12-22）：选项兼容两种形态——旧 `["甲","乙"]` 串与批2 起的
+ *  对象 `{label, description?, preview?}`（引擎 GroupAskBridge.planFromItems 出卡），
+ *  还原原会话 askuser 选项卡的说明与预览体验。 */
 export function parseGroupAskBody(m) {
   if (!m || m.kind !== 'ask' || typeof m.body !== 'string' || !m.body) return null;
   let p;
@@ -46,8 +50,28 @@ export function parseGroupAskBody(m) {
     questions.push({
       id,
       question: typeof q.question === 'string' ? q.question : '',
+      // 批2：串形态（旧卡体）⇒ label-only；对象形态 ⇒ label + 可选 description/preview。
+      // 畸形成员整条跳过（与题面跳过同纪律）；description 空白归缺席；preview 非空对象逐字透传。
       options: Array.isArray(q.options)
-        ? q.options.filter((o) => typeof o === 'string' && o.trim()).map((o) => o.trim())
+        ? q.options.map((o) => {
+            if (typeof o === 'string') {
+              const label = o.trim();
+              return label ? { label } : null;
+            }
+            if (o && typeof o === 'object' && !Array.isArray(o)) {
+              const label = typeof o.label === 'string' ? o.label.trim() : '';
+              if (!label) return null;
+              const out = { label };
+              if (typeof o.description === 'string' && o.description.trim()) {
+                out.description = o.description.trim();
+              }
+              if (o.preview && typeof o.preview === 'object' && !Array.isArray(o.preview)) {
+                out.preview = o.preview;
+              }
+              return out;
+            }
+            return null;
+          }).filter(Boolean)
         : [],
       multiple: q.multiple === true,
     });
@@ -164,6 +188,31 @@ function spanEl(cls, text) {
   return n;
 }
 
+/** 选项文字内容（label + 可选 description）——与 chat.js `fillOptionText` 同构的群卡
+ *  版本（批2 #5768）。`wrapInSpan`：true ⇒ 文字包一层 `.option-text`（带预览的选项
+ *  行，原会话同款）；false ⇒ 文字直接落在宿主按钮上。description = 模型生成的
+ *  markdown ⇒ 共享渲染腿（`.option-desc md-body`），与提问正文同源。 */
+function fillGroupOptionText(host, label, desc, wrapInSpan) {
+  const target = wrapInSpan ? document.createElement('span') : host;
+  if (wrapInSpan) target.className = 'option-text';
+  target.appendChild(document.createTextNode(label));
+  if (desc) {
+    const d = document.createElement('div');
+    d.className = 'option-desc md-body';
+    setHtmlTree(d, renderMarkdownWithMath(desc, true));
+    target.appendChild(d);
+  }
+  if (wrapInSpan) host.appendChild(target);
+  return host;
+}
+
+/** 群卡选项的 aria-checked 就地同步（多选腿；与 chat.js `syncOptionAriaChecked` 同义）。 */
+function syncGroupOptionAria(root) {
+  root.querySelectorAll('.option-btn[aria-checked]').forEach((el) => {
+    el.setAttribute('aria-checked', el.classList.contains('picked') ? 'true' : 'false');
+  });
+}
+
 /** 作答文本显示归一：多选序列化为 JSON 数组串（与 bot 会话 answers 同款约定）⇒
  *  显示时解包按 locale 连接；其余原样。 */
 function formatAnswerText(answer) {
@@ -237,20 +286,37 @@ function buildGroupAskQuestion(q, answered, identityOf, onAnswer, opts = {}) {
   if (q.options.length) {
     const opts = document.createElement('div');
     opts.className = 'option-opts' + (q.multiple ? ' multi' : '');
-    for (const label of q.options) {
+    for (const opt of q.options) {
+      const label = opt.label;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'option-btn';
       btn.dataset.label = label;
-      btn.textContent = label;
+      // 批2（台账 #5768）：与原会话 askuser 选项卡同构 —— 预览节点（askMediaPreview
+      // 单点；swatch/图/视频/媒体组，媒体组自带 stopPropagation + 画廊打开，不触发
+      // 选项）先行，文字后置；多选带 `.option-check`；radio/checkbox 语义随形态。
+      btn.setAttribute('role', q.multiple ? 'checkbox' : 'radio');
+      btn.setAttribute('aria-checked', 'false');
+      if (q.multiple) btn.appendChild(spanEl('option-check', ''));
+      const pvNode = opt.preview ? buildAskPreviewNode(opt.preview) : null;
+      if (pvNode) {
+        btn.classList.add('has-preview');
+        btn.appendChild(pvNode);
+      }
+      fillGroupOptionText(btn, label, opt.description || '', !!pvNode);
       btn.addEventListener('click', () => {
         if (q.multiple) {
           btn.classList.toggle('picked');
+          syncGroupOptionAria(opts);
           if (btn.classList.contains('picked')) picked.add(label); else picked.delete(label);
           submitBtn.disabled = picked.size === 0;
         } else {
-          opts.querySelectorAll('.option-btn.picked').forEach((b) => b.classList.remove('picked'));
+          opts.querySelectorAll('.option-btn.picked').forEach((b) => {
+            b.classList.remove('picked');
+            b.setAttribute('aria-checked', 'false');
+          });
           btn.classList.add('picked');
+          btn.setAttribute('aria-checked', 'true');
           picked.clear();
           picked.add(label);
           submitBtn.disabled = false;

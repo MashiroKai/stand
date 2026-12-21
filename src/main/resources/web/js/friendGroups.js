@@ -896,7 +896,7 @@ export function openGroupSettings(conv, hooks = {}) {
         cell.dataset.ownerUserId = String(b.ownerUserId || '');
         cell.title = String(b.displayName || '');
         const avWrap = el('span', 'fm-gs-mem-avwrap');
-        avWrap.appendChild(renderBotAvatar(b.botId, 40, { name: b.displayName }));
+        avWrap.appendChild(renderBotAvatar(b.botId, 40, { name: b.displayName }, { mode: 'auto' }));
         avWrap.appendChild(el('span', 'fm-role-tag fm-gs-bot-flag', t('messages.groupBotBadge')));
         cell.appendChild(avWrap);
         cell.appendChild(el('span', 'fm-member-name', String(b.displayName || '')));
@@ -1434,7 +1434,7 @@ export function openGroupSettings(conv, hooks = {}) {
     row.dataset.ownerUserId = String(b.ownerUserId || '');
     row.dataset.botState = pendingApproval ? 'pending' : st;
     const av = el('span', 'fm-gs-bot-av');
-    av.appendChild(renderBotAvatar(b.botId, 40, { name: b.displayName }));
+    av.appendChild(renderBotAvatar(b.botId, 40, { name: b.displayName }, { mode: 'auto' }));
     row.appendChild(av);
     const main = el('div', 'fm-gs-bot-main');
     const nameline = el('div', 'fm-gs-bot-nameline');
@@ -1693,7 +1693,7 @@ export function openGroupSettings(conv, hooks = {}) {
           btn.dataset.fmGsBotId = String(b.id);
           btn.setAttribute('aria-pressed', 'false');
           const av = el('span', 'fm-gs-bot-av');
-          av.appendChild(renderBotAvatar(b.id, 28, { name: b.name || '' }));
+          av.appendChild(renderBotAvatar(b.id, 28, { name: b.name || '' }, { mode: 'auto' }));
           btn.appendChild(av);
           btn.appendChild(el('span', 'set-nav-label', String(b.name || b.title || b.id)));
           const tick = el('span', 'fm-gs-pick-tick');

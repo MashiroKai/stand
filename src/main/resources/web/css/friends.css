@@ -2469,6 +2469,27 @@ body.mobile-layer .fm-msg-check::after {
 .fm-gs-open:hover { color: var(--color-text); }
 .fm-gs-open svg { width: 16px; height: 16px; }
 
+/* 群聊 Bot 批2（台账 #5768，2026-12-22）：群 → Bot 原会话跳转钮。窗头位 = 设置钮
+   （.fm-gs-open）右侧空带，同几何同色系（零新视觉家族）；本群无绑定 Bot 会话 ⇒
+   hidden（判据单点 = messages.groupBoundBotSessionsOf）。 */
+.fm-bot-jump {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  background: transparent;
+  border-radius: var(--ds-radius-chip);
+  color: var(--color-text-muted, #888);
+  cursor: pointer;
+  margin-left: var(--ds-space-half);
+}
+.fm-bot-jump[hidden] { display: none; }
+.fm-bot-jump:hover { color: var(--color-text); }
+.fm-bot-jump svg { width: 16px; height: 16px; }
+
 /* 群聊配置面板（2026-12-18 · #4810 阶段 2）：`.fm-group-settings` 不再是窗头下方
    的抽屉布局，而是面板作用域标记 —— 桌面主窗 / 子页面板与手机滚动面 / 子页同挂，
    用来限定面板内按键圆角与 `[hidden]` 守卫；壳 / 间距 / 字号全部消费 Bot 资料卡与
@@ -3053,6 +3074,21 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
 .fm-group-ask-early { display: flex; justify-content: flex-end; }
 .fm-group-ask-early-send { font-size: var(--ds-fs-hint); padding: var(--ds-space-1h) var(--ds-space-3); }
 .fm-group-ask-early-send:disabled { opacity: 0.5; cursor: default; }
+
+/* 群聊 Bot 批2（台账 #5768，2026-12-22）：Card 工具富产物出群行（kind='card'）的
+   卡脸 —— 群消息流内沙箱渲染（渲染单点 = cardRegistry.renderWithRegistry，与主会话
+   卡行同脸同高同步）；此处只有标题行 + 容器几何，零第二套卡样式。 */
+.fm-group-card { display: flex; flex-direction: column; gap: var(--ds-space-1h); min-width: 0; }
+.fm-group-card-head { display: flex; align-items: center; gap: var(--ds-space-half); min-width: 0; }
+.fm-group-card-title {
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text-muted, #888);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fm-group-card-body { min-width: 0; }
+.fm-group-card-body.is-failed { font-size: var(--ds-fs-meta); color: var(--color-text-muted, #888); }
 
 /* ══════════════════════════════════════════════════════════════════════════
    设备会话统一批 MVP-1（2026-09-15）：联系人面板设备段 + 设备会话行 + 设备文件卡

@@ -15,7 +15,14 @@ import nebflow.neblink.core.{
   SenderBotIdentity
 }
 import nebflow.shared.PathUtil
-import nebflow.social.{GroupAskAnswer, GroupAskBridge, GroupAskQuestion, GroupBotReplyBridge, PendingGroupAsk}
+import nebflow.social.{
+  GroupAskAnswer,
+  GroupAskBridge,
+  GroupAskOption,
+  GroupAskQuestion,
+  GroupBotReplyBridge,
+  PendingGroupAsk
+}
 
 import java.sql.DriverManager
 import scala.concurrent.duration.*
@@ -137,15 +144,29 @@ class GroupAskBridgeSpec extends FunSuite:
     assertEquals(plan.originalSize, 3)
     assertEquals(plan.questions.map(_.qid), List("pick", "q3"), "无 id 题按原槽位 q<slot+1> 命名")
     assertEquals(plan.questions.map(_.slot), List(0, 2), "丢弃第 2 题但保留原槽位")
-    assertEquals(plan.questions.head.options, List("甲", "乙"))
+    assertEquals(plan.questions.head.options.map(_.label), List("甲", "乙"))
     val body = plan.cardBody.hcursor
     assertEquals(body.downField("requestId").as[String].toOption, Some("req-1"))
     val qs = body.downField("questions").as[List[Json]].getOrElse(Nil)
     assertEquals(qs.size, 2)
     assertEquals(qs.head.hcursor.downField("id").as[String].toOption, Some("pick"))
+    // 批2（台账 #5768）：卡体选项 = 对象 `{label,…}`；无 description/preview ⇒ 键缺席
+    // （无值即无键纪律）。
     assertEquals(
-      qs.head.hcursor.downField("options").as[List[String]].toOption,
-      Some(List("甲", "乙"))
+      qs.head.hcursor
+        .downField("options")
+        .as[List[Json]]
+        .toOption
+        .map(_.map(_.hcursor.downField("label").as[String].toOption)),
+      Some(List(Some("甲"), Some("乙")))
+    )
+    assertEquals(
+      qs.head.hcursor
+        .downField("options")
+        .as[List[Json]]
+        .toOption
+        .exists(_.exists(o => o.asObject.exists(obj => !obj.contains("description") && !obj.contains("preview")))),
+      true
     )
     assertEquals(qs.head.hcursor.downField("multiple").as[Boolean].toOption, Some(false))
 
@@ -168,6 +189,56 @@ class GroupAskBridgeSpec extends FunSuite:
     assertEquals(dup.questions.map(_.qid), List("q1", "q1-2"))
   }
 
+  test("GBP-SCN-020i（批2 #5768）：选项 description/preview 逐字出卡；无值键缺席；纯 label 题不受影响") {
+    val preview = Json.obj("type" -> "swatch".asJson, "colors" -> Json.arr("#ff0000".asJson, "#00ff00".asJson))
+    val items = List(
+      Json.obj(
+        "id" -> "rich".asJson,
+        "question" -> "带细节的题".asJson,
+        "options" -> Json.fromValues(
+          List(
+            Json.obj("label" -> "红".asJson, "description" -> "暖色调".asJson, "preview" -> preview),
+            Json.obj("label" -> "绿".asJson, "description" -> "  ".asJson, "preview" -> Json.Null),
+            Json.obj("label" -> "素".asJson)
+          )
+        ),
+        "multiple" -> false.asJson
+      ),
+      question("plain", "纯 label 题", List("甲"))
+    )
+    val plan = GroupAskBridge.planFromItems("req-2", items).getOrElse(fail("应产出卡计划"))
+    assertEquals(plan.questions.map(_.qid), List("rich", "plain"))
+
+    val qs = plan.cardBody.hcursor.downField("questions").as[List[Json]].getOrElse(Nil)
+    val opts = qs.head.hcursor.downField("options").as[List[Json]].toOption.getOrElse(Nil)
+    assertEquals(opts.size, 3)
+
+    val o0 = opts.head.hcursor
+    assertEquals(o0.downField("label").as[String].toOption, Some("红"))
+    assertEquals(o0.downField("description").as[String].toOption, Some("暖色调"))
+    assertEquals(o0.downField("preview").as[Json].toOption, Some(preview), "preview 原始 JSON 逐字透传")
+
+    val o1 = opts(1).hcursor
+    assertEquals(o1.downField("label").as[String].toOption, Some("绿"))
+    assertEquals(o1.downField("description").as[Json].toOption, None, "空白 description ⇒ 键缺席")
+    assertEquals(o1.downField("preview").as[Json].toOption, None, "null preview ⇒ 键缺席")
+
+    val o2 = opts(2).hcursor
+    assertEquals(o2.downField("label").as[String].toOption, Some("素"))
+    assertEquals(o2.value.asObject.exists(obj => obj.contains("description") || obj.contains("preview")), false)
+
+    // 纯 label 题回退对齐：label-only 对象，键缺席
+    val pOpts = qs(1).hcursor.downField("options").as[List[Json]].toOption.getOrElse(Nil)
+    assertEquals(pOpts.map(_.hcursor.downField("label").as[String].toOption), List(Some("甲")))
+    assertEquals(pOpts.head.asObject.exists(obj => obj.contains("preview")), false)
+
+    // 引擎侧行模型同样携带（前端解析源）
+    assertEquals(plan.questions.head.options.map(_.label), List("红", "绿", "素"))
+    assertEquals(plan.questions.head.options.head.description, Some("暖色调"))
+    assertEquals(plan.questions.head.options(1).description, None)
+    assertEquals(plan.questions.head.options.head.preview, Some(preview))
+  }
+
   test("GBP-SCN-020b：parseAnswerBody 容忍字符串/数字 id，缺字段或畸形 ⇒ None") {
     assertEquals(
       GroupAskBridge.parseAnswerBody("""{"requestId":"req-1","questionId":"q1","answer":"甲"}"""),
@@ -184,8 +255,8 @@ class GroupAskBridgeSpec extends FunSuite:
 
   test("GBP-SCN-020c：answerPayload 定长槽位 + 逐题带答者 + answeredBy + source=group；多选以 、 连接") {
     val qs = List(
-      GroupAskQuestion("q1", 0, "一", List("甲", "乙"), multiple = false),
-      GroupAskQuestion("q2", 2, "二", List("A", "B"), multiple = true)
+      GroupAskQuestion("q1", 0, "一", List(GroupAskOption("甲"), GroupAskOption("乙")), multiple = false),
+      GroupAskQuestion("q2", 2, "二", List(GroupAskOption("A"), GroupAskOption("B")), multiple = true)
     )
     val entry = PendingGroupAsk(
       requestId = "req-1",

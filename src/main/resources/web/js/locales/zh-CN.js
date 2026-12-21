@@ -411,6 +411,10 @@ export default {
   'messages.groupAskEarlySendFailed': '提前送回失败，请重试',
   'messages.groupAskClosedSent': '已送回',
   'messages.groupAskClosedExpired': '已失效',
+  // ── 群聊 Bot 批2（台账 #5768，2026-12-22）新增键 ─────────────────────────
+  'messages.groupJumpBotSession': '打开 Bot 会话',
+  'messages.groupCardUntitled': '未命名卡片',
+  'messages.groupCardLoadFailed': '卡片内容加载失败',
   'messages.forwardToAgent': '转发给 agent',
   'messages.forwarded': '已转发给 agent',
   'messages.forwardToast': '已加入输入框，可附言后发送',
