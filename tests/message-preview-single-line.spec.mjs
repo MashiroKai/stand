@@ -126,6 +126,7 @@ async function measurePreviewRows(page) {
         clientWidth: preview ? preview.clientWidth : 0,
         nameWhiteSpace: ns?.whiteSpace || '',
         nameTextOverflow: ns?.textOverflow || '',
+        rowHeight: Math.round(rRect.height * 100) / 100,
         rowScrollWidth: row.scrollWidth,
         rowClientWidth: row.clientWidth,
         rowWidth: Math.round(rRect.width * 100) / 100,
@@ -173,6 +174,16 @@ function assertMeasurements(label, data) {
       `nameWhiteSpace=${item.nameWhiteSpace} nameTextOverflow=${item.nameTextOverflow}`,
     );
   }
+  // 行固定长度（作者报障 2026-12-21 16:46「行高固定设计回归」）：同列表内所有
+  // 会话行等高 —— 单行标题 + 单行截断预览 ⇒ 行高不随内容行数撑高（≤2px 取整容差）。
+  const rowHeights = data.items.map((it) => it.rowHeight || 0);
+  const hMin = Math.min(...rowHeights);
+  const hMax = Math.max(...rowHeights);
+  ok(
+    `${label}: row heights uniform (fixed row length)`,
+    rowHeights.length > 0 && hMax - hMin <= 2,
+    `min=${hMin} max=${hMax} heights=[${rowHeights.join(', ')}]`,
+  );
 }
 
 const loaded = loadPlaywright();
