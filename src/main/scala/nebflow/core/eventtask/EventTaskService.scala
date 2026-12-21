@@ -230,12 +230,21 @@ class EventTaskService(
       case ConditionalProbeKind.GitTip | ConditionalProbeKind.TaskLedger | ConditionalProbeKind.DeviceOnline => true
       case _ => false
 
-  /** Watches JSON files in `<dataRoot>/event-tasks/event-spool/` (e.g. `stand-wt.py land` pokes). */
+  /**
+   * Watches JSON files in `<dataRoot>/event-tasks/event-spool/` (e.g. `stand-wt.py land` pokes).
+   *
+   * NOTE: recursion leg must be lazy (`IO.defer`) — `*>` evaluates its right operand
+   * strictly, so a bare `*> loop` self-reference recurses infinitely while BUILDING the
+   * IO description: deterministic StackOverflowError at the boot-mandatory start()
+   * assembly (#5679, regression of #5527; same bug class as PerceptionService.sweepLoop/
+   * spoolLoop, ProjectActor.ttlScanner, TaskStuckWatcher.run — PerceptionCoreSpec pin).
+   * Semantics unchanged: sleep 1s → scanSpool → repeat.
+   */
   private def spoolLoop: IO[Unit] =
     def loop: IO[Unit] =
       (IO.sleep(SpoolPollMs.millis) *> scanSpool().handleErrorWith(e =>
         logger.warn(s"Event spool scan failed: ${e.getMessage}")
-      )) *> loop
+      )) *> IO.defer(loop)
     loop
 
   private[eventtask] def scanSpool(): IO[Unit] =
