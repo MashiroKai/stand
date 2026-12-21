@@ -11,8 +11,9 @@
 //       取消（关页签 ⇒ 在飞取件**真 abort**，AbortError 打点）。
 //   站3 二次打开：关掉重开同一件 ⇒ nf-file Δ=0 零取数即时显示（账本命中）。
 //   站4 环形态：Content-Length 可得 ⇒ determinate + data-nf-pct；不可得 ⇒ indeterminate。
-//   站5 失败分型：凭据拒绝（403 + X-Nf-Reason）/ 不存在（404）/ 离线（网络层抛）/
-//       类型不支持（note）/ 超时（timeoutMs 到点）—— 五种各有可读原因，**无空白页**。
+//   站5 失败分型：凭据拒绝（403 + X-Nf-Reason）/ 不存在（404）/ 真离线（onLine=false
+//       + 网络层抛）vs 在线网络错（连接失败/传输中断三分，2026-12-21 deck.pptx 报障批
+//       离线误判回归）/ 类型不支持（note）/ 超时（timeoutMs 到点）——各有可读原因，**无空白页**。
 //   站6 文本 / HTML 交付件：.md 走 content；.html 不被排除面挡（Pop 交付件常是 HTML）。
 //   站7 手机形态：375×812 真全屏页（mobile-layer 激活；占位页盒 ≈ 视口，无弹窗/内嵌面板）。
 //   harness 纪律：/sw.js 静态 404（「引擎未重启」形态）—— SW 活体化会绕过 page.route。
@@ -389,17 +390,29 @@ for (const [label, engine] of [['chromium', chromium], ['webkit(Safari引擎族)
       // 类型不支持（.zip + 二进制内容 ⇒ 无 viewer 认领 + 非文本）
       const rZip = await ap.previewWithProgress({ id: 'po:zip', title: 'archive.zip', fileName: 'archive.zip', allowExcluded: true, load: realLoad('/tmp/pop-optimistic/archive.zip') });
       const sZip = read(); c.closeTab('po:zip'); await wait(340);
-      // 离线（fetch 网络层抛 TypeError）
+      // 真离线（navigator.onLine=false + 网络层抛 TypeError）⇒ 才允许「离线」文案
+      // （2026-12-21 手机端 deck.pptx 报障批回归：修前在线 + TypeError 也挂离线文案）
+      const setOnLine = (v) => Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => v });
+      setOnLine(false);
       const rOff = await ap.previewWithProgress({ id: 'po:off', title: 'off.png', fileName: 'off.png', allowExcluded: true, load: async () => { throw Object.assign(new TypeError('Failed to fetch'), {}); } });
       const sOff = read(); c.closeTab('po:off'); await wait(340);
+      setOnLine(true);
+      // 在线 + 网络层 TypeError（初连失败/分片导入失败）⇒ 「连接失败」分型，**禁**「离线」文案
+      const rConn = await ap.previewWithProgress({ id: 'po:conn', title: 'conn.png', fileName: 'conn.png', allowExcluded: true, load: async () => { throw new TypeError('Failed to fetch'); } });
+      const sConn = read(); c.closeTab('po:conn'); await wait(340);
+      // 在线 + 体流中断（nfStream 标，响应头已到手）⇒ 「传输中断」分型，**禁**「离线」文案
+      const rStream = await ap.previewWithProgress({ id: 'po:stream', title: 'stream.png', fileName: 'stream.png', allowExcluded: true, load: async () => { throw Object.assign(new TypeError('network error'), { nfStream: true }); } });
+      const sStream = read(); c.closeTab('po:stream'); await wait(340);
       // 超时（load 永不应答）
       const rTo = await ap.previewWithProgress({ id: 'po:to', title: 'slow.png', fileName: 'slow.png', allowExcluded: true, timeoutMs: 250, load: () => new Promise(() => {}) });
       const sTo = read(); c.closeTab('po:to'); await wait(340);
-      return { r404, s404, rZip, sZip, rOff, sOff, rTo, sTo };
+      return { r404, s404, rZip, sZip, rOff, sOff, rConn, sConn, rStream, sStream, rTo, sTo };
     });
     t('5a 404 ⇒ 可读「文件不存在/已被清理」+ 重试', out.r404 === 'failed' && /不存在|清理/.test(out.s404.err || '') && out.s404.retry, JSON.stringify(out.s404));
     t('5b 类型不支持 ⇒ 可见 note + 重试（非空白/非死文案）', out.rZip === 'unsupported' && !!out.sZip.note && out.sZip.retry, JSON.stringify(out.sZip));
-    t('5c 离线 ⇒ 可读「网络不可用（离线）」', out.rOff === 'failed' && /离线|网络不可用/.test(out.sOff.err || ''), JSON.stringify(out.sOff));
+    t('5c 真离线（onLine=false + 网络层抛）⇒ 可读「网络不可用（离线）」', out.rOff === 'failed' && /离线|网络不可用/.test(out.sOff.err || '') && !/连接失败|传输中断/.test(out.sOff.err || ''), JSON.stringify(out.sOff));
+    t('5c2 在线 + 网络层 TypeError ⇒ 出「连接失败」且**不出**「离线」文案（离线误判回归）', out.rConn === 'failed' && /连接失败/.test(out.sConn.err || '') && !/离线/.test(out.sConn.err || ''), JSON.stringify(out.sConn));
+    t('5c3 在线 + 体流中断（nfStream）⇒ 出「传输中断」且**不出**「离线」文案', out.rStream === 'failed' && /传输中断/.test(out.sStream.err || '') && !/离线/.test(out.sStream.err || ''), JSON.stringify(out.sStream));
     t('5d 超时 ⇒ 可读「取数超时」+ 重试（不永远转圈）', out.rTo === 'failed' && /超时/.test(out.sTo.err || '') && out.sTo.retry, JSON.stringify(out.sTo));
     t('5e 页面零 JS 异常', errors.length === 0, errors.join(' | '));
     await browser.close();

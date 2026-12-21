@@ -2760,6 +2760,11 @@ export default {
   // reason must be readable AND typed — offline / not found / credential-denied /
   // unsupported / timeout are no longer the same sentence, and never a blank page.
   'canvas.loadOffline': 'Network unavailable (offline) — cannot fetch the file.',
+  // 2026-12-21 mobile deck.pptx batch (offline-mislabel regression): fetch TypeError
+  // three-way split — only a truly offline browser says "offline"; mid-stream break
+  // (nfStream marker) and connect failures get their own honest copy.
+  'canvas.loadStreamLost': 'Transfer interrupted (connection dropped mid-transfer) — please retry.',
+  'canvas.loadConnLost': 'Connection failed (could not reach the server) — please retry.',
   'canvas.loadDenied': 'Not allowed to read this file (credential denied).',
   // canvas-relay-recover batch 2026-12-02: wait label while the relay-gate silent
   // reseat umbrella is in flight — relay-plane failures must not read as credential denials.
