@@ -2586,7 +2586,10 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
 .plugins-card-meta {
   font: 400 var(--ds-fs-meta) -apple-system, sans-serif;
   color: var(--color-frame-text-dim);
-  white-space: nowrap;
+  /* 横向空间边界（panel-spec §5.2）：版本·作者行折行（作者名可为长路径，如
+     「UniUni2000/slideblocks-skill」；nowrap 长串在窄卡画出盒外）。 */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 /* 右上状态区（补充令④：badge/chevron 自裁右上，不与文字争位）。
    🔴 单 toggle 定版（2026-10-29 作者令）：本区原「收起态行尾派发开关」
@@ -2627,6 +2630,13 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
 }
 .plugins-item-detail[hidden] { display: none; }
 .plugins-item-detail .plugins-card-desc { -webkit-line-clamp: unset; }
+/* 横向空间边界兜底（panel-spec §5.2 · panel-horizontal-bound 批 2026-12-21）：
+   详情区直子件一律 min-width:0 + max-width:100%——长 URL/长 token 的行不许把
+   卡片撑出边界（逐件折行/截断策略见各自规则；此处是结构性兜底，不是豁免）。 */
+.plugins-item-detail > * {
+  min-width: 0;
+  max-width: 100%;
+}
 /* 启停操作钮行（既有派发开关收进展开态，2026-10-07 条目式批只动层级）：
    右对齐呼应原「卡片右上」的肌肉记忆。卸载批（2026-10-29）：行内加「卸载」钮——
    开关居左、卸载居右（危险动作离手边最远位）。
@@ -2764,8 +2774,16 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
   color: rgb(var(--sapphire));
   background: color-mix(in srgb, var(--ds-accent, rgb(var(--sapphire))) 10%, transparent);
   border-color: color-mix(in srgb, var(--ds-accent, rgb(var(--sapphire))) 24%, transparent);
-  /* 浮层不截断（铁律 9）：类型胶囊宽上限仍在，文字改折行而不省略号截断。 */
-  max-width: 240px;
+  /* 横向空间边界（panel-spec §5.2 · panel-horizontal-bound 批 2026-12-21）：
+     项目清单药丸**必须折行**。改前 `max-width: 240px` 与共享规则的
+     `white-space: nowrap` 同体——nowrap 压死 overflow-wrap:anywhere ⇒ 长项目串
+     （「项目: neblink-server, stand, stand-kai, …」≈480px）画出 240px 药丸盒
+     131px，与右侧 kind 药丸重叠、冲出卡片右缘（手机 390 实测，真渲染腿
+     tests/panel-horizontal-bound.spec.mjs 钉死）。折行 + 上限 100% 后文字在
+     药丸盒内自折行，卡片零溢出。 */
+  white-space: normal;
+  min-width: 0;
+  max-width: 100%;
   overflow-wrap: anywhere;
 }
 .plugins-type-pill.general {
@@ -2837,6 +2855,35 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
   justify-content: flex-end;
   gap: var(--ds-space-2);
 }
+/* ── 源行（源化插件 2026-11-01 的 sourceRowHtml）──────────────────────────
+   此前**零样式**（DOM 直接裸奔）：「来源: github.com/… · v1.10.0（远端不可达…）」
+   与不可达 detail 的长 URL token 无折行策略。横向空间边界（panel-spec §5.2）
+   补齐：flex-wrap + 逐段 min-width:0 + overflow-wrap:anywhere——长 token 折行，
+   detail 独占整行（flex-basis:100%），与截图实况（detail 在源行下方一行）一致。 */
+.plugins-source-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ds-space-1) var(--ds-space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+.plugins-source-text {
+  min-width: 0;
+  max-width: 100%;
+  font: 400 var(--ds-fs-meta) -apple-system, sans-serif;
+  color: var(--color-frame-text-muted);
+  overflow-wrap: anywhere;
+}
+.plugins-source-detail {
+  min-width: 0;
+  max-width: 100%;
+  flex-basis: 100%;
+  font: 400 var(--ds-fs-meta) ui-monospace, SFMono-Regular, monospace;
+  color: var(--color-frame-text-dim);
+  overflow-wrap: anywhere;
+}
+.plugins-source-detail[hidden] { display: none; }
 .plugins-card-desc {
   font: 400 var(--ds-fs-meta) -apple-system, sans-serif;
   color: var(--color-frame-text-muted);

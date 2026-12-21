@@ -28,6 +28,12 @@
 //     的选择器在 JS/CSS 语料里根本不存在（陈旧例外）⇒ 红。
 //  P4 令牌在场：登记表引用的每一个 --* 令牌必须在某个 css 文件里声明（§⑲ 槽
 //     或既有刻度槽）——规范引用了不存在的令牌 = 规范本身失效。
+//  P5 面板横向空间边界（§5.2，panel-horizontal-bound 批 2026-12-21 作者令裁定）：
+//     规范 §5.2 条文在位（缺节 = 红，同 check-canvas-viewer-floating F5 先例）+
+//     §5.2.1「截断策略登记表」逐行——登记选择器必须在 CSS 里存在（陈旧登记 = 红）；
+//     wrap 档 = 命中规则必须声明折行策略（white-space:normal / overflow-wrap /
+//     word-break 任一）且禁 white-space:nowrap；nowrap 档 = 命中规则某一块必须
+//     同块 white-space:nowrap + overflow:hidden + text-overflow:ellipsis。
 //
 // 判据与术语的**规范侧**（人读条文、登记表、例外登记）在仓内
 //   design-language/references/frontend/panel-spec.md
@@ -156,7 +162,7 @@ const selRe = (sel) => new RegExp(`${escRe(sel)}(?![\\w-])`);
 
 const violations = [];
 const add = (v) => violations.push(v);
-const inventory = { p1: [], p2: [], exceptions: [], unsanctioned: [] };
+const inventory = { p1: [], p2: [], exceptions: [], p5: [], unsanctioned: [] };
 
 if (!SPEC) {
   console.error(`✗ panel-unify gate 不可跑 —— ${specMissingMessage('references/frontend/panel-spec.md')}`);
@@ -171,9 +177,15 @@ const p1Table = tables.find((t) => t.header.some((h) => /选择器/.test(h)) && 
 const p2Table = tables.find((t) => t.header.some((h) => /关闭键锚/.test(h)) && t.header.some((h) => /判定档/.test(h)));
 // 例外表：表头含「选择器」+「理由」
 const excTable = tables.find((t) => t.header.some((h) => /^理由$/.test(h)) && t.header.some((h) => /选择器/.test(h)));
+// P5 表（§5.2.1 截断策略登记表）：表头含「选择器」+「截断档」
+const p5Table = tables.find((t) => t.header.some((h) => /选择器/.test(h)) && t.header.some((h) => /截断档/.test(h)));
 
 if (!p1Table) add({ rule: 'P1', file: SPEC, line: 0, selector: '-', detail: '缺少「面板标题登记表」表', why: '没有登记表 = 面板标题无约束；先改规范再加面' });
 if (!p2Table) add({ rule: 'P2', file: SPEC, line: 0, selector: '-', detail: '缺少「按钮去重登记表」表', why: '没有登记表 = 返回键/X 去重无约束；先改规范再加面' });
+// P5 规范条文在位（F5 先例：标准与判据同生共死，改判据先改规范）
+if (!/###\s*5\.2\s*面板横向空间边界/.test(specSrc)) {
+  add({ rule: 'P5', file: SPEC, line: 0, selector: '-', detail: '缺 §5.2「面板横向空间边界」标准条文', why: '横向有界是面板设计约束（作者令 2026-12-21）；条文与机检同生共死' });
+}
 
 // ── 样式语料（CSS 走规则块；JS 内嵌 POPUP_CSS 走选择器切片）────────────────
 const cssFiles = readdirSync(CSS_DIR).filter((x) => x.endsWith('.css')).sort()
@@ -339,6 +351,68 @@ if (excTable) {
   add({ rule: 'P3', file: SPEC, line: 0, selector: '-', detail: '缺少「例外清单」表', why: '例外必须有具名登记处；没有表 = 豁免无账本' });
 }
 
+// ── P5 §5.2.1 截断策略登记表（面板横向空间边界 · R2 机检面）──────────────────
+const p5Rules = cssFiles.map((f) => ({ file: rel(f.file), rules: [...walkRules(f.src)] }));
+/** 命中登记选择器的规则块清单（CSS 全量；登记族是 CSS 类，JS 内嵌样式不在此档）。 */
+function matchedRules(sel) {
+  const re = selRe(sel);
+  const hits = [];
+  for (const { file, rules } of p5Rules) {
+    for (const r of rules) if (re.test(r.selector)) hits.push({ file, ...r });
+  }
+  return hits;
+}
+
+if (p5Table) {
+  for (const row of p5Table.rows) {
+    const [selCell, face, modeCell] = row.map(clean);
+    const mode = (modeCell || '').toLowerCase();
+    if (!selCell || !selCell.startsWith('.') || !['wrap', 'nowrap'].includes(mode)) continue; // 表头/空行
+    const entry = { selector: selCell, face, mode, ok: true, detail: '', decls: [] };
+    const rules = matchedRules(selCell);
+    entry.decls = rules.map((r) => `${r.file}:${r.line} ${r.selector}`);
+    if (!rules.length) {
+      entry.ok = false;
+      entry.detail = '登记选择器在 CSS 里找不到（陈旧登记？）';
+    } else {
+      const declsOf = (r) => r.decls;
+      if (mode === 'wrap') {
+        // 折行档：命中规则必须声明折行策略，且禁 nowrap（级联变体行须保持变体块内压过声明）。
+        const hasStrategy = rules.some((r) => declsOf(r).some((d) =>
+          (d.prop === 'white-space' && d.value === 'normal')
+          || d.prop === 'overflow-wrap' || d.prop === 'word-break'));
+        if (!hasStrategy) {
+          entry.ok = false;
+          entry.detail += 'wrap 档缺折行策略声明（white-space:normal / overflow-wrap / word-break 任一）；';
+        }
+        const nowrap = rules.filter((r) => declsOf(r).some((d) => d.prop === 'white-space' && d.value === 'nowrap'));
+        if (nowrap.length) {
+          entry.ok = false;
+          entry.detail += `wrap 档命中规则声明了 white-space:nowrap（${nowrap.map((r) => `${r.file}:${r.line}`).join(', ')}）；`;
+        }
+      } else {
+        // nowrap 档：命中规则某一块必须同块三件套（nowrap + overflow hidden + ellipsis）。
+        const okBlock = rules.find((r) => {
+          const has = (prop, re) => declsOf(r).some((d) => d.prop === prop && re.test(d.value));
+          return has('white-space', /^nowrap$/)
+            && (has('overflow', /^hidden$/) || has('overflow-x', /^hidden$/))
+            && has('text-overflow', /^ellipsis$/);
+        });
+        if (!okBlock) {
+          entry.ok = false;
+          entry.detail += 'nowrap 档缺同块三件套（white-space:nowrap + overflow:hidden + text-overflow:ellipsis）；';
+        }
+      }
+    }
+    inventory.p5.push(entry);
+    if (!entry.ok) {
+      add({ rule: 'P5', file: SPEC, line: 0, selector: selCell, detail: entry.detail, why: `截断策略登记「${face}」漂移：长内容逐件有折行/截断策略（§5.2 R2，作者令 2026-12-21 横向空间约束）` });
+    }
+  }
+} else {
+  add({ rule: 'P5', file: SPEC, line: 0, selector: '-', detail: '缺 §5.2.1「截断策略登记表」表', why: '长内容逐件登记截断档；没有表 = 横向边界无账本' });
+}
+
 // ── 未收编清查（盘点面，不判红）：调 mobileSheetBack 且建 close 键、既无守卫也未登记 ──
 for (const { file, src } of jsFiles) {
   const text = stripJsComments(src);
@@ -366,6 +440,7 @@ if (argv.has('--json')) {
     p1: inventory.p1,
     p2: inventory.p2,
     exceptions: inventory.exceptions,
+    p5: inventory.p5,
     unsanctionedBackPlusClose: inventory.unsanctioned,
     violations,
   }, null, 2));
@@ -387,6 +462,11 @@ if (argv.has('--inventory')) {
   for (const r of inventory.exceptions) {
     console.log(`  ${r.ok ? '✓' : '✗'} ${r.selector} — ${r.reason.slice(0, 46)}${r.ok ? '' : `  ← ${r.detail}`}`);
   }
+  console.log(`\n── P5 截断策略登记（§5.2.1 · ${inventory.p5.length} 行，红 ${inventory.p5.filter((r) => !r.ok).length}）──`);
+  for (const r of inventory.p5) {
+    console.log(`  ${r.ok ? '✓' : '✗'} [${r.mode}] ${r.selector}${r.ok ? '' : `  ← ${r.detail}`}`);
+    if (r.ok) for (const d of r.decls) console.log(`      ${d}`);
+  }
   console.log(`\n── 未收编清查（调 mobileSheetBack 且建 close 键、无守卫未登记：${inventory.unsanctioned.length} 处，盘点不判红）──`);
   for (const r of inventory.unsanctioned) console.log(`  ${r.file}:${r.line}  ${r.text}`);
   process.exit(violations.length ? 1 : 0);
@@ -400,7 +480,7 @@ if (violations.length) {
     console.error(`      ${v.why}`);
   }
   console.error('\n处置：改规范先 —— 面板标题登记表（§1.1）/ 按钮去重登记表（§7.1）/ 例外清单（§8）');
-  console.error(`        都在 ${SPEC}；登记令牌 = design-system.css §⑲ --ds-panel-*；`);
+  console.error(`        / 截断策略登记表（§5.2.1）都在 ${SPEC}；登记令牌 = design-system.css §⑲ --ds-panel-*；`);
   console.error('        守卫单源 = js/mobile/popSheet.js isMobileLayer()。');
   process.exit(1);
 }
@@ -409,6 +489,7 @@ console.log(
   `✓ panel-unify gate passed — 面板标题登记 ${inventory.p1.length} 槽全取规定令牌、` +
   `按钮去重登记 ${inventory.p2.length} 面（dom-guard ${inventory.p2.filter((r) => r.mode === 'dom-guard').length} / ` +
   `css-hide ${inventory.p2.filter((r) => r.mode === 'css-hide').length} / record ${inventory.p2.filter((r) => r.mode === 'record').length}）、` +
-  `例外 ${inventory.exceptions.length} 条、未收编清查 ${inventory.unsanctioned.length} 处（盘点项）`,
+  `例外 ${inventory.exceptions.length} 条、截断策略登记 ${inventory.p5.length} 行（wrap ${inventory.p5.filter((r) => r.mode === 'wrap').length} / nowrap ${inventory.p5.filter((r) => r.mode === 'nowrap').length}）、` +
+  `未收编清查 ${inventory.unsanctioned.length} 处（盘点项）`,
 );
 process.exit(0);
