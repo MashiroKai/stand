@@ -81,10 +81,20 @@ class GroupPopCardSpec extends munit.FunSuite:
     val richGroups: Ref[IO, List[(String, List[os.Path], Option[SenderBotIdentity])]] =
       Ref.unsafe[IO, List[(String, List[os.Path], Option[SenderBotIdentity])]](Nil)
 
+    // 群聊 Bot 批2（台账 #5768）：Card 富腿记录（conv, 卡文件, 卡标题, senderBot）。
+    val cardCalls: Ref[IO, List[(String, os.Path, String, Option[SenderBotIdentity])]] =
+      Ref.unsafe[IO, List[(String, os.Path, String, Option[SenderBotIdentity])]](Nil)
+
     def logRich(conv: String, files: List[os.Path], sb: Option[SenderBotIdentity]): IO[Unit] =
       seq.updateAndGet(_ + 1).flatMap { n =>
         calls.update(_ :+ s"$n:rich:${files.map(_.toString).mkString("|")}") *>
           richGroups.update(_ :+ ((conv, files, sb)))
+      }
+
+    def logCard(conv: String, file: os.Path, title: String, sb: Option[SenderBotIdentity]): IO[Unit] =
+      seq.updateAndGet(_ + 1).flatMap { n =>
+        calls.update(_ :+ s"$n:card:$conv:$title:${file.toString}") *>
+          cardCalls.update(_ :+ ((conv, file, title, sb)))
       }
 
     def logText(conv: String, body: String): IO[Unit] =
@@ -92,9 +102,11 @@ class GroupPopCardSpec extends munit.FunSuite:
     def read: IO[List[String]] = calls.get
     def textCount: IO[Int] = calls.get.map(_.count(_.contains(":text:")))
     def richLog: IO[List[(String, List[os.Path], Option[SenderBotIdentity])]] = richGroups.get
+    def cardLog: IO[List[(String, os.Path, String, Option[SenderBotIdentity])]] = cardCalls.get
 
   private def newBridge(root: os.Path, legs: Legs)(
-    rich: (String, List[os.Path], Option[SenderBotIdentity]) => IO[Either[String, Unit]]
+    rich: (String, List[os.Path], Option[SenderBotIdentity]) => IO[Either[String, Unit]],
+    card: Option[(String, os.Path, String, Option[SenderBotIdentity]) => IO[Either[String, Unit]]] = None
   ): (GroupBotReplyBridge, String) =
     val bots = new BotStore(root / "bots" / "bots.json")
     val created = bots.create("群Bot", sessionId = Some("sid-1")).unsafeRunSync().getOrElse(fail("create failed"))
@@ -105,9 +117,21 @@ class GroupPopCardSpec extends munit.FunSuite:
       botStore = bots,
       localDeviceId = Some("dev-A"),
       sendReply = (conv, body, _) => legs.logText(conv, body) *> IO.pure(Right(())),
-      richReply = Some(rich)
+      richReply = Some(rich),
+      cardReply = card
     )
     (bridge, created.id)
+
+  /** Card 工具结果形态（CardTool 哨兵 JSON：rendered/title/persist{ok,path}/html）。 */
+  private def cardPayload(title: String, path: String, rendered: Boolean = true, ok: Boolean = true): String =
+    "___CARD_HTML___" + Json
+      .obj(
+        "rendered" -> rendered.asJson,
+        "title" -> title.asJson,
+        "persist" -> Json.obj("ok" -> ok.asJson, "path" -> path.asJson, "draft" -> false.asJson),
+        "html" -> "<div>card</div>".asJson
+      )
+      .noSpaces
 
   test("Pop 载荷 toolEnd ⇒ done 富腿先行（图片+文件全量、payload 序、senderBot 身份）、正文殿后") {
     withTempRoot { root =>
@@ -189,6 +213,103 @@ class GroupPopCardSpec extends munit.FunSuite:
       bridge.onAgentEvent("sid-1", doneEvent).unsafeRunSync()
       assertEquals(legs.richLog.unsafeRunSync(), Nil, "无可携带件（url）不出富腿")
       assertEquals(legs.textCount.unsafeRunSync(), 1)
+    }
+  }
+
+  test("Card 结果 toolEnd ⇒ done 卡腿（persist.path + title + senderBot 身份）、正文殿后（批2 #5768）") {
+    withTempRoot { root =>
+      val legs = Legs()
+      val (bridge, botId) = newBridge(root, legs)(
+        (c, f, s) => legs.logRich(c, f, s) *> IO.pure(Right(())),
+        Some((c, file, title, s) => legs.logCard(c, file, title, s) *> IO.pure(Right(())))
+      )
+      bridge
+        .onAgentEvent("sid-1", toolEndEvent(cardPayload("Demo 卡", "/cards/demo.html"), label = "Card"))
+        .unsafeRunSync()
+      bridge.onAgentEvent("sid-1", textDeltaEvent("正文")).unsafeRunSync()
+      bridge.onAgentEvent("sid-1", doneEvent).unsafeRunSync()
+      val log = legs.read.unsafeRunSync()
+      assertEquals(log.size, 2, s"一次卡投递 + 一次文本：$log")
+      assert(log.head.startsWith("1:card:"), s"卡腿先行（富腿同位）：$log")
+      assert(log(1).startsWith("2:text:"), s"正文殿后：$log")
+      val cards = legs.cardLog.unsafeRunSync()
+      assertEquals(cards.map(_._1), List("conv-1"))
+      assertEquals(cards.head._2, os.Path("/cards/demo.html"), "persist.path 同构构造")
+      assertEquals(cards.head._3, "Demo 卡")
+      assertEquals(cards.head._4.map(_.id), Some(botId), "senderBot 身份必须随行")
+    }
+  }
+
+  test("Card rendered:false / persist.ok:false / 畸形 JSON ⇒ 不出卡，文本照旧（批2 #5768）") {
+    withTempRoot { root =>
+      val legs = Legs()
+      val (bridge, _) = newBridge(root, legs)(
+        (c, f, s) => legs.logRich(c, f, s) *> IO.pure(Right(())),
+        Some((c, file, title, s) => legs.logCard(c, file, title, s) *> IO.pure(Right(())))
+      )
+      bridge
+        .onAgentEvent("sid-1", toolEndEvent(cardPayload("A", "/cards/a.html", rendered = false), label = "Card"))
+        .unsafeRunSync()
+      bridge
+        .onAgentEvent("sid-1", toolEndEvent(cardPayload("B", "/cards/b.html", ok = false), label = "Card"))
+        .unsafeRunSync()
+      bridge.onAgentEvent("sid-1", toolEndEvent("___CARD_HTML___{not-json", label = "Card")).unsafeRunSync()
+      bridge.onAgentEvent("sid-1", textDeltaEvent("正文")).unsafeRunSync()
+      bridge.onAgentEvent("sid-1", doneEvent).unsafeRunSync()
+      assertEquals(legs.cardLog.unsafeRunSync(), Nil, "没落盘的卡没有可上传物，绝不出卡")
+      assertEquals(legs.textCount.unsafeRunSync(), 1, "文本腿照旧")
+    }
+  }
+
+  test("errored Card toolEnd ⇒ 不出卡（错误串不是产物），文本照旧") {
+    withTempRoot { root =>
+      val legs = Legs()
+      val (bridge, _) = newBridge(root, legs)(
+        (c, f, s) => legs.logRich(c, f, s) *> IO.pure(Right(())),
+        Some((c, file, title, s) => legs.logCard(c, file, title, s) *> IO.pure(Right(())))
+      )
+      bridge
+        .onAgentEvent("sid-1", toolEndEvent(cardPayload("X", "/cards/x.html"), isError = true, label = "Card"))
+        .unsafeRunSync()
+      bridge.onAgentEvent("sid-1", textDeltaEvent("正文")).unsafeRunSync()
+      bridge.onAgentEvent("sid-1", doneEvent).unsafeRunSync()
+      assertEquals(legs.cardLog.unsafeRunSync(), Nil, "errored 工具结果永不是 artifact")
+      assertEquals(legs.textCount.unsafeRunSync(), 1)
+    }
+  }
+
+  test("Card + Pop 同轮全投递（组序 = toolEnd 序），正文殿后（批2 #5768）") {
+    withTempRoot { root =>
+      val legs = Legs()
+      val (bridge, _) = newBridge(root, legs)(
+        (c, f, s) => legs.logRich(c, f, s) *> IO.pure(Right(())),
+        Some((c, file, title, s) => legs.logCard(c, file, title, s) *> IO.pure(Right(())))
+      )
+      bridge.onAgentEvent("sid-1", toolEndEvent(popPayload(popItem("image", "a.png", "/x/a.png")))).unsafeRunSync()
+      bridge
+        .onAgentEvent("sid-1", toolEndEvent(cardPayload("Demo 卡", "/cards/demo.html"), label = "Card"))
+        .unsafeRunSync()
+      bridge.onAgentEvent("sid-1", textDeltaEvent("正文")).unsafeRunSync()
+      bridge.onAgentEvent("sid-1", doneEvent).unsafeRunSync()
+      val log = legs.read.unsafeRunSync()
+      assertEquals(log.size, 3, s"rich → card → text：$log")
+      assert(log.head.startsWith("1:rich:"), s"Pop 组卡按 toolEnd 序先行：$log")
+      assert(log(1).startsWith("2:card:"), s"Card 组卡随序：$log")
+      assert(log(2).startsWith("3:text:"), s"正文殿后：$log")
+    }
+  }
+
+  test("cardReply=None（旧装配缺省）⇒ Card 结果零出群不抛，文本照旧（兼容钉）") {
+    withTempRoot { root =>
+      val legs = Legs()
+      val (bridge, _) = newBridge(root, legs)((c, f, s) => legs.logRich(c, f, s) *> IO.pure(Right(())))
+      bridge
+        .onAgentEvent("sid-1", toolEndEvent(cardPayload("Demo 卡", "/cards/demo.html"), label = "Card"))
+        .unsafeRunSync()
+      bridge.onAgentEvent("sid-1", textDeltaEvent("正文")).unsafeRunSync()
+      bridge.onAgentEvent("sid-1", doneEvent).unsafeRunSync()
+      assertEquals(legs.cardLog.unsafeRunSync(), Nil, "旧装配无卡腿")
+      assertEquals(legs.textCount.unsafeRunSync(), 1, "文本腿不受影响")
     }
   }
 

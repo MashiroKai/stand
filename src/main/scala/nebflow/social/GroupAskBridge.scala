@@ -36,11 +36,25 @@ import scala.util.Try
  *     hub/agent 消费的唯一槽位面（逐题带答者满足 GBP-SCN-022「答案文本逐题带答者」），
  *     `answeredBy` 为「每题携带 answeredBy」的结构化面。
  */
+/**
+ * 群聊 Bot 批2（台账 #5768，2026-12-22）：单选项的群卡视图。批4 的卡体只带
+ * `label` 串——群成员看不到原会话选项卡的说明与预览；本批起卡体选项升级为对象
+ * `{label, description?, preview?}`（缺省键即无键，与 `message_new_payload` 条件键
+ * 同纪律），前端消费方（群问题卡 `chat/groupAskCard.js`）据此还原 askuser 的选项/预览
+ * 体验。`preview` 是**原始 JSON 逐字透传**（swatch/image/video/
+ * media 四形态，判据在前端 `askMediaPreview.js`），引擎不解释、不裁剪。
+ */
+final case class GroupAskOption(
+  label: String,
+  description: Option[String] = None,
+  preview: Option[Json] = None
+)
+
 final case class GroupAskQuestion(
   qid: String,
   slot: Int,
   question: String,
-  options: List[String],
+  options: List[GroupAskOption],
   multiple: Boolean
 )
 
@@ -77,6 +91,11 @@ object GroupAskBridge:
   /**
    * `askUser` 帧的 `items` → 群卡计划（纯函数）。`None` = 不出群卡：
    * 无有效题 / 任题为 `secret`（整卡退回所有者会话，GBP-SCN-021）/ 全部题不可达。
+   *
+   * 批2（台账 #5768）：选项带 `description` / `preview` 出卡（原会话 askuser 体验
+   * 还原）。细节取自**原始 item 的 options 数组**（与 `AskPromptCodec.viewsFromItemsJson`
+   * 同一「label 空白跳过」过滤 ⇒ 按 index 1:1 对齐；`preview` 为原始 JSON 逐字透传）。
+   * 对不上（长度/label 不一致 = 理论不可达的防御腿）⇒ 该题回退纯 label，不阻断出卡。
    */
   def planFromItems(requestId: String, items: List[Json]): Option[AskPlan] =
     val views = AskPromptCodec.viewsFromItemsJson(items)
@@ -94,11 +113,19 @@ object GroupAskBridge:
             qid = s"$base-$n"
             n += 1
           used += qid
+          val details: List[GroupAskOption] =
+            items
+              .lift(slot)
+              .map(optionDetailsOf)
+              .getOrElse(Nil)
+          val opts: List[GroupAskOption] =
+            if details.length == v.options.length && details.map(_.label) == v.options.map(_.label) then details
+            else v.options.map(o => GroupAskOption(o.label))
           GroupAskQuestion(
             qid = qid,
             slot = slot,
             question = v.question,
-            options = v.options.map(_.label),
+            options = opts,
             multiple = v.multiple
           )
         }
@@ -108,7 +135,14 @@ object GroupAskBridge:
             Json.obj(
               "id" -> q.qid.asJson,
               "question" -> q.question.asJson,
-              "options" -> q.options.asJson,
+              // 批2：选项 = 对象（label 必带；description/preview 有值才带键）。
+              "options" -> Json.fromValues(q.options.map { o =>
+                val fields = scala.collection.mutable.ListBuffer.empty[(String, Json)]
+                fields += ("label" -> o.label.asJson)
+                o.description.foreach(d => fields += ("description" -> d.asJson))
+                o.preview.foreach(pv => fields += ("preview" -> pv))
+                Json.obj(fields.toList*)
+              }),
               "multiple" -> q.multiple.asJson
             )
           })
@@ -116,6 +150,23 @@ object GroupAskBridge:
         Some(AskPlan(requestId, flat.originalSize, qs, cardBody))
       end if
   end planFromItems
+
+  /**
+   * 原始 item 的 options 数组 → 群卡选项（批2）。过滤与 [[AskPromptCodec.viewsFromItemsJson]]
+   * 逐字同款：`label` 空白跳过；`description` 空白归 `None`；`preview` 非空 JSON 逐字透传
+   * （引擎不解释形态，判据单点在前端 `askMediaPreview.js`）。secret 题在本计划外层已整卡退回，
+   * 不会走到这（GBP-SCN-021）。
+   */
+  private def optionDetailsOf(item: Json): List[GroupAskOption] =
+    item.hcursor.downField("options").as[List[Json]].toOption.getOrElse(Nil).flatMap { o =>
+      o.hcursor.downField("label").as[String].toOption.map(_.trim).filter(_.nonEmpty).map { label =>
+        GroupAskOption(
+          label = label,
+          description = o.hcursor.downField("description").as[String].toOption.map(_.trim).filter(_.nonEmpty),
+          preview = o.hcursor.downField("preview").focus.filter(j => !j.isNull)
+        )
+      }
+    }
 
   /** `kind='ask_answer'` 行 body 解析（容忍数字型 id；畸形 ⇒ None）。 */
   def parseAnswerBody(body: String): Option[(String, String, String)] =

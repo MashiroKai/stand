@@ -127,23 +127,26 @@ export function resolveBotDisplayName(botId, fallbackName = '') {
  * @param {Record<string, any>} [fallback]
  * @returns {HTMLElement|SVGElement}
  */
-export function renderBotAvatar(botIdOrObj, size = 36, fallback = {}) {
+export function renderBotAvatar(botIdOrObj, size = 36, fallback = {}, opts = {}) {
   // 胶囊/行内身份面 = 静态场景（动态头像取静态形象；无形象走上传图 → 身份标识）。
+  // 批2 #5768（2026-12-22）：群 Bot 展示面（成员面板 Bot 行 / 成员格 / 添加列表）
+  // 传 `opts.mode='auto'` 覆盖 —— 尺寸 ≥24 的面回主线动态头像口径
+  // （botAvatar.js `resolveBotAvatar`：auto 且非 reduce-motion 时播 idle 动画）。
   /** @type {import('../botAvatar.js').BotAvatarOptions} */
-  const opts = { mode: 'static', size, surface: 'bot-identity-pill' };
+  const avOpts = { mode: 'static', size, surface: 'bot-identity-pill', ...opts };
   if (typeof botIdOrObj === 'string') {
     const resolved = resolveBotIdentity(botIdOrObj, fallback);
-    return resolveBotAvatar(resolved, opts);
+    return resolveBotAvatar(resolved, avOpts);
   }
   if (botIdOrObj && typeof botIdOrObj === 'object') {
     const id = botIdOrObj.id || botIdOrObj.botId || '';
     if (id) {
       const resolved = resolveBotIdentity(id, { ...botIdOrObj, ...fallback });
-      return resolveBotAvatar(resolved, opts);
+      return resolveBotAvatar(resolved, avOpts);
     }
-    return resolveBotAvatar(botIdOrObj, opts);
+    return resolveBotAvatar(botIdOrObj, avOpts);
   }
-  return resolveBotAvatar(fallback || null, opts);
+  return resolveBotAvatar(fallback || null, avOpts);
 }
 
 function applyPillState(el) {

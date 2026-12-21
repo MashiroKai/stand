@@ -3,12 +3,13 @@ package nebflow.social
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
+import io.circe.parser.parse
 import io.circe.syntax.*
 import nebflow.bridge.BridgePlugin
 import nebflow.core.{BotRecord, BotStore}
 import nebflow.neblink.core.SenderBotIdentity
 import nebflow.shared.NebflowLogger
-import nebflow.social.outbound.RichProduct
+import nebflow.social.outbound.{RichKind, RichProduct}
 
 /**
  * 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6）：出群回复桥 —— Bot turn
@@ -70,7 +71,14 @@ final class GroupBotReplyBridge(
    * （[[FeishuOutboundAdapter.defaultTable]]，`NfFilePolicy.NfFileAllowedExt` 焊接钉），
    * 禁第二份表。
    */
-  documentExtensions: Set[String] = FeishuBridgePlugin.defaultDocumentExtensions
+  documentExtensions: Set[String] = FeishuBridgePlugin.defaultDocumentExtensions,
+  /**
+   * 群聊 Bot 批2（台账 #5768，2026-12-22）：Card 工具富产物出群缝（生产 =
+   * `FriendService.sendGroupBridgeCard`：卡片 HTML 上传为群附件 + `kind='card'` 卡行，
+   * 前端在群消息流内沙箱渲染）。缺省 `None` = 旧装配逐字现状（Card 结果不出群 ——
+   * 修前行为，测试与旧装配兼容面）。
+   */
+  cardReply: Option[(String, os.Path, String, Option[SenderBotIdentity]) => IO[Either[String, Unit]]] = None
 ) extends BridgePlugin:
 
   private val logger = NebflowLogger.forName("stand.group-bot")
@@ -87,9 +95,37 @@ final class GroupBotReplyBridge(
 
   private val pendingRef: Ref[IO, Map[String, String]] = Ref.unsafe[IO, Map[String, String]](Map.empty)
 
+  /**
+   * 富产物记忆的单元素（批2 #5768）：媒体组卡 = Pop/文档产物（`RichProduct`）；
+   *  Card 组卡 = Card 工具的持久化卡片文件（`persist.path` 指向 `<dataRoot>/cards/`），
+   *  出群 = 卡文件上传为群附件 + `kind='card'` 卡行（群消息流内沙箱渲染）。
+   */
+  private sealed trait RichTurn extends Product with Serializable
+
+  private object RichTurn:
+    final case class Media(rich: RichProduct) extends RichTurn
+    final case class Card(title: String, path: String) extends RichTurn
+  end RichTurn
+
   /** 富产物记忆（飞书桥 richRef 同律）：session → 本轮 toolEnd 顺序的组卡列表。 */
-  private val richRef: Ref[IO, Map[String, List[RichProduct]]] =
-    Ref.unsafe[IO, Map[String, List[RichProduct]]](Map.empty)
+  private val richRef: Ref[IO, Map[String, List[RichTurn]]] =
+    Ref.unsafe[IO, Map[String, List[RichTurn]]](Map.empty)
+
+  /**
+   * Card 工具结果 → 群卡组卡（批2 #5768，纯函数）。哨兵 [[RichKind.CardSentinel]]
+   * 后的 JSON 里取 `title` 与 `persist`：`rendered=true` 且 `persist.ok=true` 且
+   * `persist.path` 非空才出卡（卡片没落盘 = 没有可上传物，跳过 —— 与飞书桥
+   * 「无可投递物 ⇒ 文本腿带轮」同向，绝不静默造空卡）。畸形 JSON ⇒ `None`。
+   */
+  private def cardTurnOf(content: String): Option[RichTurn.Card] =
+    parse(content.stripPrefix(RichKind.CardSentinel)).toOption.flatMap(_.asObject).flatMap { o =>
+      val rendered = o("rendered").flatMap(_.asBoolean).getOrElse(false)
+      val persist = o("persist").flatMap(_.asObject)
+      val ok = persist.flatMap(_("ok")).flatMap(_.asBoolean).getOrElse(false)
+      val path = persist.flatMap(_("path")).flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+      val title = o("title").flatMap(_.asString).map(_.trim).filter(_.nonEmpty).getOrElse("Card")
+      if rendered && ok then path.map(RichTurn.Card(title, _)) else None
+    }
 
   /** 群绑定路由：session → 绑定中的 Bot（现读，无缓存副本；非本机托管的绑定不停路 —— 会话本就不在本机）。 */
   private def routeFor(sessionId: String): IO[Option[BotRecord]] =
@@ -111,17 +147,27 @@ final class GroupBotReplyBridge(
             // 富产物——errored 工具的 content 是错误串，永远不是 artifact。
             if c.downField("isError").as[Boolean].getOrElse(false) then IO.unit
             else
-              RichProduct.of(
-                content = c.downField("content").as[String].getOrElse(""),
-                input = c.downField("input").focus,
-                label = c.downField("label").as[String].getOrElse(""),
-                documentExtensions = documentExtensions
-              ) match
-                case None => IO.unit
-                // pop multi-group fix 同律：APPEND —— 一轮多张 Pop 组卡全投递，组序 = toolEnd 序。
-                case Some(rich) if rich.media.nonEmpty =>
-                  richRef.update(m => m.updated(sessionId, m.getOrElse(sessionId, Nil) :+ rich))
-                case Some(_) => IO.unit // 无可携带件（如纯 URL/视频载荷）——文本腿照旧
+              val content = c.downField("content").as[String].getOrElse("")
+              // 批2 #5768：Card 结果（___CARD_HTML___ 哨兵）优先于通用分类 —— 它不是
+              // 媒体产物，是「已持久化的卡片文件 + 卡行」；分类器对它的旧结论是
+              // media=Nil ⇒ 修前在 `case Some(_) => IO.unit` 被静默丢弃。
+              if RichKind.isCardContent(content) then
+                cardTurnOf(content) match
+                  case Some(card) =>
+                    richRef.update(m => m.updated(sessionId, m.getOrElse(sessionId, Nil) :+ card))
+                  case None => IO.unit // rendered:false / 未落盘 / 畸形 —— 文本腿照旧
+              else
+                RichProduct.of(
+                  content = content,
+                  input = c.downField("input").focus,
+                  label = c.downField("label").as[String].getOrElse(""),
+                  documentExtensions = documentExtensions
+                ) match
+                  case None => IO.unit
+                  // pop multi-group fix 同律：APPEND —— 一轮多张 Pop 组卡全投递，组序 = toolEnd 序。
+                  case Some(rich) if rich.media.nonEmpty =>
+                    richRef.update(m => m.updated(sessionId, m.getOrElse(sessionId, Nil) :+ RichTurn.Media(rich)))
+                  case Some(_) => IO.unit // 无可携带件（如纯 URL/视频载荷）——文本腿照旧
           case "done" =>
             // retire-report-block PR B（design §5/§8）：群机器人轮尾文字原文直通。
             // group-pop-card 批：富腿先行（媒体先行、正文殿后，飞书 pacer 同序）——
@@ -130,21 +176,45 @@ final class GroupBotReplyBridge(
               pendingRef.modify(m => (m - sessionId, m.getOrElse(sessionId, ""))),
               richRef.modify(m => (m - sessionId, m.getOrElse(sessionId, Nil)))
             ).tupled.flatMap { case (text, richs) =>
-              val richLeg = richs.traverse_ { rich =>
-                richReply
-                  .fold(IO.unit)(send =>
-                    send(bot.group.get.conversationId, rich.media, Some(SenderBotIdentity(bot.id, Some(bot.name))))
-                      .flatMap {
-                        case Right(()) =>
-                          logger.info(
-                            s"group_pop_sent bot=${bot.id} group=${bot.group.get.conversationId} items=${rich.media.size}"
-                          )
-                        case Left(reason) =>
+              val senderIdentity = Some(SenderBotIdentity(bot.id, Some(bot.name)))
+              val richLeg = richs.traverse_ {
+                case RichTurn.Media(rich) =>
+                  richReply
+                    .fold(IO.unit)(send =>
+                      send(bot.group.get.conversationId, rich.media, senderIdentity)
+                        .flatMap {
+                          case Right(()) =>
+                            logger.info(
+                              s"group_pop_sent bot=${bot.id} group=${bot.group.get.conversationId} items=${rich.media.size}"
+                            )
+                          case Left(reason) =>
+                            logger.warn(
+                              s"group_pop_send_failed bot=${bot.id} group=${bot.group.get.conversationId} reason=$reason"
+                            )
+                        }
+                    )
+                case RichTurn.Card(title, path) =>
+                  // 批2 #5768：Card 富腿 —— 卡文件上传为群附件 + `kind='card'` 卡行。
+                  // 缺省无缝 = 旧装配（Card 不出群）；失败只落日志，绝不抑制文本回复。
+                  cardReply
+                    .fold(IO.unit)(send =>
+                      scala.util.Try(os.Path(path, os.pwd)).toOption match
+                        case None =>
                           logger.warn(
-                            s"group_pop_send_failed bot=${bot.id} group=${bot.group.get.conversationId} reason=$reason"
+                            s"group_card_send_failed bot=${bot.id} group=${bot.group.get.conversationId} reason=bad persist path: $path"
                           )
-                      }
-                  )
+                        case Some(file) =>
+                          send(bot.group.get.conversationId, file, title, senderIdentity).flatMap {
+                            case Right(()) =>
+                              logger.info(
+                                s"group_card_sent bot=${bot.id} group=${bot.group.get.conversationId} title=$title"
+                              )
+                            case Left(reason) =>
+                              logger.warn(
+                                s"group_card_send_failed bot=${bot.id} group=${bot.group.get.conversationId} reason=$reason"
+                              )
+                          }
+                    )
               }
               val textLeg =
                 if text.trim.isEmpty then IO.unit

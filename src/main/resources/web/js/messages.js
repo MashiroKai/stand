@@ -34,6 +34,7 @@ import { mergeGroupMentionTargets } from './messages/groupMentionTargets.js';
 // messages.js 只做「行 → 卡视图」的数据面交接（friendRowSpec / keyedDiff /
 // appendMessage / sendGroupAskAnswer），禁复制卡内逻辑。
 import { parseGroupAskBody, collectGroupAskAnswers, groupAskSig, buildGroupAskCard } from './chat/groupAskCard.js';
+import { renderWithRegistry } from './cardRegistry.js';
 import { authHeaders } from './flowHelpers.js';
 import { getBotSessionUnreadCount, totalBotUnreadCount, isBotOrTempSessionId, isBotSessionFocused, clearBotUnread, syncBotUnreadFromSessions, applyServerSessionUnread, markSessionUnread, unmarkSessionUnread } from './botUnread.js';
 import {
@@ -3254,6 +3255,22 @@ function clearGroupBoundBotUnread(conv) {
   }
 }
 
+/** 群聊 Bot 批2（台账 #5768，2026-12-22）：本群绑定的 Bot 会话（群 → Bot 原会话
+ *  跳转判据，**单点**）。判据与 `clearGroupBoundBotUnread` 同源 = `state.sessions`
+ *  里 `bridges["neblink-group"].conversationId` 命中本群（对账器 `GroupBotReconciler`
+ *  是唯一写者，bot-sess-* 的唯一绑定面）；返回序 = sessions 序，首元素 = 跳转目标。 */
+function groupBoundBotSessionsOf(conv) {
+  if (!conv || conv.kind !== 'group' || !conv.conversationId) return [];
+  const convId = String(conv.conversationId);
+  const sessions = Array.isArray(state.sessions) ? state.sessions : [];
+  return sessions.filter((s) => {
+    if (!s || !s.id) return false;
+    const bind = s.bridges && s.bridges['neblink-group'];
+    const boundConv = bind && typeof bind === 'object' ? bind.conversationId : null;
+    return !!boundConv && String(boundConv) === convId;
+  });
+}
+
 /** ⑨ 把当前已加载窗口写进本地层（水位 = 已见到过的最大数值 id）。
  *  sessperf Phase B：写路径收口到 `localStore`（IndexedDB）；本地层不可用（L1）
  *  ⇒ 回落 legacy L2（`fmMessageCache.saveConversation`）—— 两者**不双写**
@@ -3793,6 +3810,7 @@ function renderChatModal(conv) {
           renderList();
           updateModalTitle(conv);
           refreshGroupHeaderAvatar();
+          syncJumpBtn?.();
         },
       });
     };
@@ -3800,6 +3818,27 @@ function renderChatModal(conv) {
     const refreshGroupHeaderAvatar = () => refreshOpenGroupHeaderAvatar();
     settingsBtn.addEventListener('click', () => { openSettingsPanel?.(); });
     header.appendChild(settingsBtn);
+    // 群聊 Bot 批2（台账 #5768，2026-12-22）：群 → Bot 原会话跳转入口。最小侵入位
+    // = 窗头设置钮右侧空带；作者令「不要改变原 bot 会话输入框的结构，只是在中间加
+    // 跳转」——Bot 会话侧的既有只读跳转条（chat/botGroupReadonly.js，#input-bar
+    // 中部）**不动**，本按钮是群侧的反向入口。判据单点 = groupBoundBotSessionsOf
+    // （本群无绑定 Bot 会话 ⇒ 按钮隐藏）；点击 = openSessionInMainWindow
+    // （handoffCards 回执卡同款跨窗入口，messages.js 已静态导入）。
+    const jumpBtn = el('button', 'fm-bot-jump');
+    jumpBtn.type = 'button';
+    setHtmlTree(jumpBtn, '<i data-lucide="bot"></i>');
+    const syncJumpBtn = () => {
+      const target = groupBoundBotSessionsOf(conv)[0];
+      jumpBtn.hidden = !target;
+      const label = target
+        ? `${t('messages.groupJumpBotSession')} · ${target.name || target.id}`
+        : t('messages.groupJumpBotSession');
+      jumpBtn.title = label;
+      jumpBtn.setAttribute('aria-label', label);
+      jumpBtn.onclick = target ? () => openSessionInMainWindow(target) : null;
+    };
+    syncJumpBtn();
+    header.appendChild(jumpBtn);
     // 窗头群名处入口（H）：**点击/键盘热区 = 群名本身**（作者 2026-09-17 令：
     // 「让 header 可点击展开的范围只是群名和按钮」）—— 类/role/tabindex/tooltip/
     // handler 一律挂在 `.fm-modal-name` 上；成员数副行（上方 `if (conv.kind === 'group')`
@@ -6535,7 +6574,9 @@ function friendRowSpec(m, conv, getWrap) {
   const atts = Array.isArray(m.attachments) ? m.attachments : [];
   const timeMs = toEpochMs(m.createdAt);
   const parts = fmBodyParts(m, conv, atts);
-  const plan = attachmentCards(atts, conv);
+  // 批2 #5768：kind='card' 行的附件 = 卡片 HTML 本体，唯一呈现 = 卡脸（text 槽）；
+  // 不再进 files 槽（否则同一份卡渲染两遍：卡脸 + 文件卡）。attSig 数据面照旧。
+  const plan = attachmentCards(m.kind === 'card' ? [] : atts, conv);
   const bot = senderBotOf(m);
   const actions = fmRowActions(getWrap, conv, m);
   // 文件下载键 = 行 footer 的一部分（作者令批2：下载统一进 footer，多件走整组键）：
@@ -6545,6 +6586,9 @@ function friendRowSpec(m, conv, getWrap) {
   // 聚合的问题卡（text 槽换卡节点；解析失败 ⇒ null = 退回普通文本行降级不丢行）。
   // askSig 进 dataset（keyedDiff 复用腿的就地重组判据，答者行到达时卡同步翻面）。
   const ask = conv.kind === 'group' ? groupAskViewOf(m, conv) : null;
+  // 批2 #5768：kind='card' 行（Card 工具富产物出群）的卡脸 —— 附件缺席 ⇒ null =
+  // 退回普通文本行（正文 = 卡标题，降级不丢行）。
+  const cardFace = conv.kind === 'group' && m.kind === 'card' ? groupCardViewOf(m, conv) : null;
   return {
     variant: 'friend',
     id: m.id,
@@ -6554,7 +6598,9 @@ function friendRowSpec(m, conv, getWrap) {
     // 代发身份（数据面）：装配器据此落 `agent-row` 标记；身份的**呈现**在 footer 徽章里。
     senderBot: bot,
     quote: parts.quoteNodes,
-    text: ask ? { node: ask.node } : (parts.textNode ? { node: parts.textNode } : null),
+    text: cardFace
+      ? { node: cardFace.node }
+      : (ask ? { node: ask.node } : (parts.textNode ? { node: parts.textNode } : null)),
     files: plan.cards,
     footer: fmFooterSpec(m, conv, timeMs, actions, bot),
     dataset: {
@@ -6573,6 +6619,8 @@ function friendRowSpec(m, conv, getWrap) {
       // 断言面（机械定位降级行；渲染路径零分叉）。
       ...(isUnknownSocialKind(m) ? { unknownKind: String(m.kind) } : null),
       ...(ask ? { askSig: ask.sig } : null),
+      // 批2 #5768：卡行签名（keyedDiff 复用腿的就地重组判据；HTML 异步填充不进签名）。
+      ...(cardFace ? { cardSig: cardFace.sig } : null),
     },
   };
 }
@@ -6811,6 +6859,50 @@ function groupAskViewOf(m, conv) {
   return { node, sig: groupAskSig(parsed, answers, st) };
 }
 
+/** 群聊 Bot 批2（台账 #5768，2026-12-22）：Card 工具富产物出群行（`kind='card'`）
+ *  的卡脸视图。数据面 = 附件里的卡片 HTML（引擎 `FriendService.sendGroupBridgeCard`
+ *  上传 `persist.path` 指向的卡文件，恒单附件）+ 正文 = 卡标题；渲染 =
+ *  `cardRegistry.renderWithRegistry` 单点（沙箱 iframe + postMessage 高度同步 +
+ *  主题透传，与主会话卡行同脸；其高度/触摸消息监听是模块级单例，导入即生效）。
+ *  附件缺席 ⇒ null（调用方退回普通文本行 = 卡标题，降级不丢行）；拉取失败 ⇒
+ *  标题行保留 + 容器落降级读数，行不炸。签名 = 附件 id + 标题（keyedDiff 复用腿
+ *  的就地重组判据；HTML 内容异步填充，不参与签名）。 */
+function groupCardViewOf(m, conv) {
+  if (!m || m.kind !== 'card' || !conv || conv.kind !== 'group') return null;
+  const atts = Array.isArray(m.attachments) ? m.attachments : [];
+  const att = atts.find((a) => a && a.id);
+  const title = String((m && m.body) || '').trim() || t('messages.groupCardUntitled');
+  if (!att || !att.id) return null;
+  const node = document.createElement('div');
+  node.className = 'fm-group-card';
+  const head = document.createElement('div');
+  head.className = 'fm-group-card-head';
+  const headTitle = document.createElement('span');
+  headTitle.className = 'fm-group-card-title';
+  headTitle.textContent = title;
+  head.appendChild(headTitle);
+  node.appendChild(head);
+  const body = document.createElement('div');
+  body.className = 'fm-group-card-body';
+  node.appendChild(body);
+  const sig = `card:${att.id}:${title}`;
+  // 卡 HTML 取字节 = 应用内鉴权路由单点（api.downloadAttachment ⇒
+  // `/api/friends/attachments/{id}`），前端不拼任何静态/公开 URL。
+  void (async () => {
+    try {
+      const res = await api.downloadAttachment(att.id);
+      const html = res && res.blob ? await res.blob.text() : '';
+      if (!html) throw new Error('empty card html');
+      renderWithRegistry(body, { html, title });
+      node.classList.add('is-ready');
+    } catch (err) {
+      body.classList.add('is-failed');
+      body.textContent = t('messages.groupCardLoadFailed');
+    }
+  })();
+  return { node, sig };
+}
+
 /** 群内问题卡的**唯一**就地重组腿（`ask_answer` 到达 / 我方乐观翻面共用）：找到同
  *  requestId 的 ask 行节点（窗口内）→ recomposeRow（首帧同一份 spec，keyedDiff 复用
  *  腿同形）。卡行不在窗（历史窗口外 / 窗已关）⇒ 静默结束 —— 聚合视图以卡为唯一
@@ -6979,8 +7071,11 @@ function groupAskIdentityOf(conv, senderId) {
 
 /** 批3（GBP-SCN-022 降级面）：已知 kind 闭集；集合外的 kind **照常按文本渲染**
  *  （fmBodyParts 纯文本路径 = 「老客户端不丢行」的降级实现），仅落 QA 断言面
- *  （isUnknownSocialKind → dataset.unknownKind；渲染路径零分叉）。 */
-const KNOWN_SOCIAL_KINDS = new Set(['text', 'image', 'file', 'agent', 'system', 'ask', 'ask_answer']);
+ *  （isUnknownSocialKind → dataset.unknownKind；渲染路径零分叉）。
+ *  批2 #5768 加 `'card'`：Card 工具富产物出群行（引擎 GroupBotReplyBridge Card
+ *  富腿 + `FriendService.sendGroupBridgeCard`：卡文件附件 + `kind='card'`）——
+ *  旧客户端集合外 ⇒ 降级为正文文本行（= 卡标题），不丢行。 */
+const KNOWN_SOCIAL_KINDS = new Set(['text', 'image', 'file', 'agent', 'system', 'ask', 'ask_answer', 'card']);
 function isUnknownSocialKind(m) {
   const k = m && m.kind;
   return typeof k === 'string' && k !== '' && !KNOWN_SOCIAL_KINDS.has(k);

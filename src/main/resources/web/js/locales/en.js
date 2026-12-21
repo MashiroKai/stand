@@ -391,6 +391,10 @@ export default {
   'messages.groupAskEarlySendFailed': 'Could not send early — please retry',
   'messages.groupAskClosedSent': 'Sent',
   'messages.groupAskClosedExpired': 'Expired',
+  // ── group bot batch 2 (ledger #5768, 2026-12-22) — new keys ───────────────
+  'messages.groupJumpBotSession': 'Open bot session',
+  'messages.groupCardUntitled': 'Untitled card',
+  'messages.groupCardLoadFailed': 'Could not load card content',
   'messages.forwardToAgent': 'Forward to agent',
   'messages.forwarded': 'Forwarded to agent',
   'messages.forwardToast': 'Added to input — add a note and send',
