@@ -355,8 +355,11 @@ body #header.bot-frameless-header #bot-header-avatar:has(> .bot-avatar-pet),
 }
 
 /* 资料卡头部头像图：同一 H1 无边框 + 轻浮起 + 贴身两层影（inline 的圆角/cover 由
-   js/botMode.js 给宠物环加标记时清掉，不留两套并存）。 */
-.bot-profile-avatar-ring.bot-profile-avatar-ring--pet > img {
+   js/botMode.js 给宠物环加标记时清掉，不留两套并存）。2026-12-21 统一口径修复：
+   环内最终头像节点也可能是旧 Bot 的精灵表 idle 首帧 span（.bot-avatar-pet，无
+   static.png 时的正当形态，非上传图）——同一 H1 参数对 span 同样生效。 */
+.bot-profile-avatar-ring.bot-profile-avatar-ring--pet > img,
+.bot-profile-avatar-ring.bot-profile-avatar-ring--pet > .bot-avatar-pet {
   position: relative;
   z-index: 2;
   border: 0;
@@ -369,6 +372,16 @@ body #header.bot-frameless-header #bot-header-avatar:has(> .bot-avatar-pet),
   filter:
     drop-shadow(0 1px 0.6px var(--pet-avatar-contact))
     drop-shadow(0 2.2px 1.8px var(--pet-avatar-soft));
+}
+
+/* 形象来源提示行（2026-12-21 报障修复）：有动态头像时说明「更换头像 / 编辑像素头像」
+   与动态头像的关系（它们设置的是未启用动态头像时的形象）。默认 hidden，由
+   js/botMode.js paintPetSourceHint 按 fetchBotPet 结果开关。 */
+.bot-profile-avatar-source-hint {
+  margin-top: var(--ds-space-1);
+  text-align: center;
+  font-size: var(--ds-fs-hint);
+  color: var(--ds-text-secondary);
 }
 
 .bot-avatar-wrap {

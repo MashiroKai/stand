@@ -263,14 +263,24 @@ async function probeProfile(page) {
     const ring = document.querySelector('.bot-profile-avatar-ring');
     if (!ring) return null;
     const img = ring.querySelector('img');
+    const pet = ring.querySelector('.bot-avatar-pet');
+    const node = pet || img;
     const pick = (s, props) => Object.fromEntries(props.map((p) => [p, s[p]]));
     const after = getComputedStyle(ring, '::after');
     return {
       marked: ring.classList.contains('bot-profile-avatar-ring--pet'),
       name: document.querySelector('.bot-profile-hero-name')?.textContent?.trim() || null,
+      // 2026-12-21 统一口径：环内最终节点 = 静态形象 img（static.png 可取）或旧 Bot
+      // 的精灵表 idle 首帧 span；上传图 img 不得在场。
+      nodeKind: pet ? 'pet' : (img ? 'img' : null),
+      imgSrc: img ? (img.getAttribute('src') || '') : null,
+      petBg: pet
+        ? [pet.getAttribute('style') || '',
+          ...[...pet.querySelectorAll('.bot-avatar-pet-shadow, .bot-avatar-pet-frame')].map((n) => n.getAttribute('style') || '')].join('|')
+        : null,
       ringCS: pick(getComputedStyle(ring), ['borderTopWidth', 'borderRadius', 'backgroundColor', 'boxShadow', 'overflow']),
-      imgCS: img ? pick(getComputedStyle(img), ['borderTopWidth', 'borderRadius', 'backgroundColor', 'boxShadow', 'objectFit', 'transform', 'filter']) : null,
-      imgInline: img ? { borderRadius: img.style.borderRadius, objectFit: img.style.objectFit } : null,
+      nodeCS: node ? pick(getComputedStyle(node), ['borderTopWidth', 'borderRadius', 'backgroundColor', 'boxShadow', 'objectFit', 'transform', 'filter']) : null,
+      nodeInline: node ? { borderRadius: node.style.borderRadius, objectFit: node.style.objectFit } : null,
       after: pick(after, ['content', 'backgroundImage', 'filter', 'zIndex']),
     };
   });
@@ -387,27 +397,29 @@ async function runCase(browser, { label, width, height, theme, mobile, animated 
         hp.shadowCS && hp.shadowCS.backgroundPosition === '0px 0px', hp.shadowCS && hp.shadowCS.backgroundPosition);
 
       // ── H2 资料卡头部（有宠物 Bot）：点顶栏头像打开 ─────────────────────
+      // 2026-12-21 统一口径修复（作者报障「资料页显示上传图、列表/群聊显示动态头像」）：
+      // 资料卡与全站同源同图——有形象 ⇒ 形象赢（本夹具无 static.png ⇒ 精灵表 idle
+      // 首帧 span），绝不再「保 <img> 契约」回落上传图（keepImgFallback 已删）。
       await s.page.evaluate(() => document.getElementById('bot-header-avatar')?.click());
       const petRingOk = await s.page.waitForFunction(() => {
         const ring = document.querySelector('.bot-profile-avatar-ring--pet');
-        return !!(ring && ring.querySelector('img'));
+        return !!(ring && (ring.querySelector('img') || ring.querySelector('.bot-avatar-pet')));
       }, null, { timeout: 10000 }).then(() => true).catch(() => false);
       ok(`${label}: 宠物 Bot 资料卡头部环带 --pet 标记`, petRingOk);
       if (petRingOk) {
         const pp = await probeProfile(s.page);
+        ok(`${label}: 资料卡展示的是动态头像（精灵表 idle 首帧），上传图不在场（统一口径回归）`,
+          pp.nodeKind === 'pet' && /sheet\.png\?v=1000/.test(pp.petBg || ''),
+          JSON.stringify({ kind: pp.nodeKind, src: pp.imgSrc, bg: (pp.petBg || '').slice(0, 220) }));
         ok(`${label}: 资料卡环无边框（透明底 / radius 0 / overflow visible）`,
           pp.ringCS.borderTopWidth === '0px' && pp.ringCS.borderRadius === '0px'
             && pp.ringCS.backgroundColor === 'rgba(0, 0, 0, 0)' && pp.ringCS.overflow === 'visible',
           JSON.stringify(pp.ringCS));
-        ok(`${label}: 资料卡头像图无边框 + contain`,
-          pp.imgCS.borderTopWidth === '0px' && pp.imgCS.borderRadius === '0px'
-            && pp.imgCS.backgroundColor === 'rgba(0, 0, 0, 0)' && pp.imgCS.boxShadow === 'none'
-            && pp.imgCS.objectFit === 'contain',
-          JSON.stringify(pp.imgCS));
-        ok(`${label}: 资料卡头像图 inline 圆角/cover 已清（不留两套并存）`,
-          pp.imgInline.borderRadius === '0px' && pp.imgInline.objectFit === 'contain',
-          JSON.stringify(pp.imgInline));
-        checkPetLook(`${label}: 资料卡头像图`, pp.imgCS, theme, { overflow: false });
+        ok(`${label}: 资料卡头像节点无边框（border 0 / radius 0 / 透明底 / 零 box-shadow）`,
+          pp.nodeCS.borderTopWidth === '0px' && pp.nodeCS.borderRadius === '0px'
+            && pp.nodeCS.backgroundColor === 'rgba(0, 0, 0, 0)' && pp.nodeCS.boxShadow === 'none',
+          JSON.stringify(pp.nodeCS));
+        checkPetLook(`${label}: 资料卡头像节点`, pp.nodeCS, theme, { overflow: false });
         checkAfter(`${label}: 资料卡`, pp.after);
       }
       await closeProfile(s.page, mobile);
@@ -469,9 +481,9 @@ async function runCase(browser, { label, width, height, theme, mobile, animated 
         await sleep(250); // 等 fetchBotPet(null) 落定：不得加 --pet
         const lp = await probeProfile(s.page);
         ok(`${label}: Lean 资料卡环不带 --pet 标记`, lp && lp.marked === false, JSON.stringify(lp && { marked: lp.marked, name: lp.name }));
-        ok(`${label}: Lean 资料卡头像图保持圆框（border 1px / radius 50% / cover）`,
-          lp.imgCS.borderTopWidth === '1px' && lp.imgCS.borderRadius === '50%' && lp.imgCS.objectFit === 'cover',
-          JSON.stringify(lp.imgCS));
+        ok(`${label}: Lean 资料卡头像保持上传图圆框（border 1px / radius 50% / cover）`,
+          lp.nodeKind === 'img' && lp.nodeCS.borderTopWidth === '1px' && lp.nodeCS.borderRadius === '50%' && lp.nodeCS.objectFit === 'cover',
+          JSON.stringify(lp && { kind: lp.nodeKind, nodeCS: lp.nodeCS }));
         ok(`${label}: Lean 资料卡无 H1 柔影伪元素`,
           !lp.after.content || lp.after.content === 'none', JSON.stringify(lp.after));
       }

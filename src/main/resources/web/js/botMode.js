@@ -1297,9 +1297,12 @@ export async function cropSquareAvatarDataUrl(file) {
 /**
  * #5465 H1「落地柔影」：Bot 资料卡头部头像环的宠物标记。
  * 判据与 js/botAvatar.js 同一条（GET /api/bots/:id 的 pet 过 normalizePet 且能解析
- * idle），且头像为图片（img）时给环加 `bot-profile-avatar-ring--pet` 并清掉 inline
- * 圆角/cover，让 CSS 走无边框 + 落地柔影；无形象 / 像素头像（svg）/ 网络失败一律不动
- * （保持原圆框）。普通头像与无形象 Bot 零命中。
+ * idle）。有形象 ⇒ 给环加 `bot-profile-avatar-ring--pet`（无边框 + 落地柔影）；环内
+ * 此刻的最终头像节点可能是静态形象 img（static.png 可取）也可能是精灵表 idle 首帧
+ * span（旧 Bot 无 static.png，2026-12-21 统一口径修复后的正当形态）——img 在场才需要
+ * 清 inline 圆角/cover（span 本就无圆角）；不再要求环内必有 img（旧早退判据把「无
+ * 上传图的宠物 Bot」的环标记漏掉了）。无形象 / 网络失败一律不动（保持原圆框）。
+ * 调用时机 = 解析器 onSettled 落定回调（botAvatar.js），天然不与就地替换竞态。
  * @param {HTMLElement} ring
  * @param {any} bot
  */
@@ -1308,17 +1311,44 @@ function markPetProfileRing(ring, bot) {
   if (typeof rawId !== 'string' && typeof rawId !== 'number') return;
   const id = String(rawId).trim();
   if (!id) return;
-  const img = ring.querySelector('img');
-  if (!img) return;
   const ver = Number(bot.updatedAt) || 0;
   fetchBotPet(id, ver > 0 ? { version: ver } : undefined)
     .then((entry) => {
       if (!entry || !entry.pet) return;
       if (!resolvePetAction(entry.pet, 'idle')) return;
-      if (!ring.isConnected || !img.isConnected) return;
+      if (!ring.isConnected) return;
       ring.classList.add('bot-profile-avatar-ring--pet');
-      img.style.borderRadius = '0';
-      img.style.objectFit = 'contain';
+      const img = ring.querySelector('img');
+      if (img && img.isConnected) {
+        img.style.borderRadius = '0';
+        img.style.objectFit = 'contain';
+      }
+    })
+    .catch(() => {});
+}
+
+/**
+ * 资料卡形象来源提示（2026-12-21 报障修复）：Bot 启用动态头像后**全站统一展示动态
+ * 头像**，「更换头像 / 编辑像素头像」两按钮设置的是**未启用动态头像时**的形象（上传
+ * 图 / 像素标识，同一兜底形象的两个编辑入口）。有形象 ⇒ 显示提示行；无形象 / 未定 ⇒
+ * 隐藏。声明经 fetchBotPet（单飞缓存，零额外请求），与 markPetProfileRing 同批落定。
+ * @param {HTMLElement} hintEl
+ * @param {any} bot
+ */
+function paintPetSourceHint(hintEl, bot) {
+  if (!hintEl) return;
+  const rawId = bot && bot.id;
+  if (typeof rawId !== 'string' && typeof rawId !== 'number') { hintEl.hidden = true; return; }
+  const id = String(rawId).trim();
+  if (!id) { hintEl.hidden = true; return; }
+  const ver = Number(bot.updatedAt) || 0;
+  fetchBotPet(id, ver > 0 ? { version: ver } : undefined)
+    .then((entry) => {
+      const hasPet = !!(entry && entry.pet && resolvePetAction(entry.pet, 'idle'));
+      hintEl.hidden = !hasPet;
+      if (hasPet) {
+        hintEl.textContent = '已启用动态头像：全站各处统一展示动态头像；「更换头像 / 编辑像素头像」设置的是未启用动态头像时的形象。';
+      }
     })
     .catch(() => {});
 }
@@ -1396,17 +1426,33 @@ export function openBotProfileModal(bot) {
   avatarBtn.className = 'ap-avatar-box bot-profile-avatar-box';
   avatarBtn.title = '点击更换头像';
   avatarBtn.setAttribute('aria-label', '点击更换头像');
+  // 形象来源提示行（2026-12-21 报障修复）：Bot 启用动态头像时说明「更换头像 /
+  // 编辑像素头像」两按钮与动态头像的关系（它们设置的是未启用动态头像时的形象）。
+  const avatarSourceHint = document.createElement('div');
+  avatarSourceHint.className = 'set-row-hint bot-profile-avatar-source-hint';
+  avatarSourceHint.hidden = true;
+
   const renderAvatar = () => {
     const ring = document.createElement('span');
     ring.className = 'bot-profile-avatar-ring';
-    ring.appendChild(resolveBotAvatar(currentBot, { mode: 'static', size: 72, surface: 'bot-profile-card', keepImgFallback: true }));
+    ring.appendChild(resolveBotAvatar(currentBot, {
+      mode: 'static',
+      size: 72,
+      surface: 'bot-profile-card',
+      // 升级落定后再补环样式 / 形象提示：拿到的是最终节点（静态形象 img 或旧 Bot 的
+      // 精灵表 idle 首帧 span），与解析器的就地替换零竞态（2026-12-21 报障修复：
+      // 资料卡与全站同源同图，绝不再为 <img> 契约回落上传图）。
+      onSettled: () => {
+        markPetProfileRing(ring, currentBot);
+        paintPetSourceHint(avatarSourceHint, currentBot);
+      },
+    }));
     const badge = document.createElement('span');
     badge.className = 'bot-profile-avatar-badge';
     badge.setAttribute('aria-hidden', 'true');
     setHtmlTree(badge, CAMERA_BADGE_SVG);
     ring.appendChild(badge);
     avatarBtn.replaceChildren(ring);
-    markPetProfileRing(ring, currentBot);
   };
   renderAvatar();
   avatarWrap.appendChild(avatarBtn);
@@ -1499,7 +1545,7 @@ export function openBotProfileModal(bot) {
   });
 
   pixelPanel.append(pixelEditor.el, usePixelBtn);
-  pane.append(avatarWrap, fileInput, heroNameRow, heroSubEl, heroActions, pixelPanel);
+  pane.append(avatarWrap, fileInput, heroNameRow, heroSubEl, heroActions, avatarSourceHint, pixelPanel);
   modalBody.appendChild(pane);
 
   // Settings-style grouped config cards

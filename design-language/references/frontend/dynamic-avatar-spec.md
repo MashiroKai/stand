@@ -30,6 +30,10 @@ status: active
       旧 Bot 没有 `static.png` 时静态场景回落精灵表 `idle` 首帧（同一 `?v=` 版本、不播）。
    2. 没有动态头像 → 上传头像 `bot.avatarUrl`（`/api/bots/...` 补 `?v=<updatedAt>` + 设备路由）。
    3. 都没有 → **Bot 身份标识像素 SVG**（`renderBotAvatarSvg(bot.avatar)`）；**不回落首字母**。
+   - **资料卡同律（2026-12-21 作者报障裁定）**：优先级对 Bot 资料卡**一视同仁**——有形象 ⇒
+     形象赢，绝不允许某个面为保住 `<img>` 契约而回退上传图（曾因此出现「资料页显示上传
+     图、列表/群聊显示动态头像」的不统一；`keepImgFallback` 已删，资料卡环的 img 圆角
+     契约改走解析器 `onSettled` 落定回调 + `markPetProfileRing` 在最终节点上补齐）。
 4. **版本与缓存**：`updatedAt` 是唯一版本键。声明缓存按版本自愈（#5424：`null` 答案同样带版本，
    Bot 写回形象后版本变 ⇒ 强制重取）；资源 URL 一律带 `?v=<updatedAt>`。
 
@@ -40,7 +44,7 @@ status: active
 | 1 | 会话窗头（桌面 + 手机同节点 `#bot-header-avatar`） | `js/botMode.js` `syncMainSessionChrome` | `auto`（size 38/46 → 动态；reduce-motion → 静态） | 上传图 → 身份标识 |
 | 2 | 会话列表 Bot 行（主列表 / 归档 / 删除共用 `sessionRow`） | `js/messages.js` `sessionRow` | `auto`（size 40 → 动态） | 上传图 → 身份标识 |
 | 3 | 群聊入站 Bot 消息行 / 群窗 senderBot 作者槽 | `js/messages.js` `buildInboundMessageAvatar` / `groupBotAuthorSpec` | `auto`（size 28 → 动态） | 上传图 → 身份标识 |
-| 4 | Bot 资料卡（桌面弹窗与手机资料页同一函数） | `js/botMode.js` `openBotProfileModal` | `auto`（size 72 → 动态） | 上传图 → 身份标识 |
+| 4 | Bot 资料卡（桌面弹窗与手机资料页同一函数） | `js/botMode.js` `openBotProfileModal` | `static`（size 72；#5465 H1 头像环契约：静态形态 + 落地柔影环，`onSettled` 落定后补环样式） | 上传图 → 身份标识 |
 | 5 | 联系人面 Bot 列表行 | `js/contacts.js` `botContactRow` | `auto`（size 36 → 动态） | 上传图 → 身份标识 |
 | 6 | Bot 身份胶囊（项目面板 / 后台智能体行 / 文档词条卡 / `#` 补全 / 群 Bot 名册 / 引导卡 / 回执卡 / 转交选择 / 代发 footer） | `js/components/botIdentityPill.js` → `resolveBotAvatar` | `static` | 上传图 → 身份标识 |
 | 7 | @ 提及芯片（正文 / 补全下拉 / 输入框 @ 芯片） | `js/utils.js`、`js/botComplete.js`、`js/composerBotChips.js` | `static`（size 16–20） | 上传图 → 身份标识 |

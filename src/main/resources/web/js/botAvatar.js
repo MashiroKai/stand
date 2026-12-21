@@ -47,9 +47,11 @@ import { appendDeviceRouteQuery } from './deviceScope.js';
  * @property {number} [tierSize]            分档输入（#5512）= 挂载槽位外径；缺省用 size 回落
  * @property {() => string} [getStateKey]   动态面九态键来源（缺省恒 'idle'）
  * @property {string} [surface]             展示面标识（写入 data-bot-avatar-surface，供盘点/门禁）
- * @property {boolean} [keepImgFallback]    静态腿精灵回退时**保留既有 <img> 兜底**（资料卡头像环
- *                                          等以 img 为契约的面：#5465 H1 标记走 img 清圆角；
- *                                          缺省 false = 换成精灵表 idle 首帧 span）
+ * @property {(node: HTMLElement) => void} [onSettled] 异步升级落定后回调一次（入参 = 最终在位
+ *                                          节点；成功/失败都调）。资料卡头像环等需要「按
+ *                                          最终节点补样式」的面用它，天然不与就地替换竞态
+ *                                          （2026-12-21 报障修复：取代旧的「静态腿保留
+ *                                          上传图」img-兜底旗标）。
  * @property {string} [alt]                 图片 alt（缺省取 bot.name）
  */
 
@@ -474,9 +476,10 @@ async function upgrade(holder, bot, id, size, mode, opts) {
   const okSheet = await probePetSheetShared(sheetUrl);
   const node2 = holder.node;
   if (!okSheet || !node2.isConnected) return;
-  // keepImgFallback（资料卡头像环等 img 契约面）：既有 <img>（上传头像）本身就是合格
-  // 的静态形象——不换成精灵表 span，保住 #5465 H1「img 清圆角 + 环 --pet 标记」契约。
-  if (opts.keepImgFallback && node2.tagName === 'IMG') return;
+  // 旧 Bot 无 static.png：静态场景**一律**回落精灵表 idle 首帧（动态头像统一口径：
+  // 有形象 ⇒ 形象赢，绝不为保住某个面的 <img> 契约而回退到上传图——2026-12-21 作者
+  // 报障修复：删掉「保留上传图」img-兜底支，资料卡环的 img 圆角契约改由 onSettled
+  // 落定回调 + markPetProfileRing 在最终节点上补齐）。
   const frameEl = buildStaticFrameEl(entry.pet, sheetUrl, idle, size);
   node2.replaceWith(frameEl);
   holder.node = frameEl;
@@ -502,9 +505,17 @@ export function resolveBotAvatar(bot, opts = {}) {
 
   const id = botIdOf(bot);
   if (id) {
-    void upgrade(holder, bot, id, size, mode, { ...opts, alt }).catch(() => {
-      // 任何异常都只意味着「保持首帧节点」，绝不向调用方抛（头像渲染不允许破图）。
-    });
+    void upgrade(holder, bot, id, size, mode, { ...opts, alt })
+      .catch(() => {
+        // 任何异常都只意味着「保持首帧节点」，绝不向调用方抛（头像渲染不允许破图）。
+      })
+      .then(() => {
+        // 升级落定（成功/失败都算）后回调一次：需要「按最终节点补样式」的面（资料卡
+        // 头像环等）在这里拿到最终节点，不再与就地替换竞态（旧的「保留上传图」兜底支已删）。
+        if (typeof opts.onSettled === 'function') {
+          try { opts.onSettled(holder.node); } catch { /* 样式回调不允许破头像面 */ }
+        }
+      });
   }
   return holder.node;
 }
