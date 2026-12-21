@@ -209,7 +209,7 @@ export function insertPlainTextIntoInput(input, text) {
  * }} opts
  */
 export async function attachClipboardImageSources(opts) {
-  const o = opts || {};
+  const o = /** @type {NonNullable<typeof opts>} */ (opts || {});
   const sources = Array.isArray(o.sources) ? o.sources : [];
   if (!sources.length) return { files: [], failures: [] };
   const { files, failures } = await fetchImageSourceFiles(sources, o.fetchEnv || {});

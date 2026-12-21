@@ -91,9 +91,9 @@ let dSec = null;
 export function syncBgMergedChrome() {
   const carrier = document.getElementById('bg-dropdown');
   if (!carrier) return;
-  const tSec = carrier.querySelector('.bg-section-tasks');
-  const aSec = carrier.querySelector('.bg-section-agents');
-  const dSecNow = carrier.querySelector('.bg-section-daemons');
+  const tSec = /** @type {HTMLElement|null} */ (carrier.querySelector('.bg-section-tasks'));
+  const aSec = /** @type {HTMLElement|null} */ (carrier.querySelector('.bg-section-agents'));
+  const dSecNow = /** @type {HTMLElement|null} */ (carrier.querySelector('.bg-section-daemons'));
   const tList = tSec ? tSec.querySelector('.bg-dropdown-list') : null;
   const aList = aSec ? aSec.querySelector('.bg-dropdown-list') : null;
   const dList = dSecNow ? dSecNow.querySelector('.bg-daemon-list') : null;

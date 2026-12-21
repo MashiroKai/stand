@@ -256,11 +256,11 @@ class LargeTextView {
       // 的 display 翻转 artifact 由 active 类判据跳过；canvas-tab-activated 还位
       // 见下（canvas.js setActiveTab 判据收 `_ltScrollPos`）。
       if (!pane.classList.contains('active')) return;
-      pane._ltScrollPos = scroller.scrollTop;
+      (/** @type {any} */ (pane))._ltScrollPos = scroller.scrollTop;
     });
     // 切回本页签时还位：滚动盒在 display 翻转中被重置，主动写回（重渲不叠监听）。
-    if (!pane._ltActivateBound) {
-      pane._ltActivateBound = true;
+    if (!(/** @type {any} */ (pane))._ltActivateBound) {
+      (/** @type {any} */ (pane))._ltActivateBound = true;
       pane.addEventListener('canvas-tab-activated', () => {
         const keep = /** @type {any} */ (pane)._ltScrollPos;
         const live = pane.querySelector('.lt-scroll');

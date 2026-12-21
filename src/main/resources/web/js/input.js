@@ -1930,7 +1930,6 @@ export function initInput(view) {
         sources,
         text: pastedText,
         input,
-        target,
         onFiles: (file) => addFileAttachment(file, null, target),
         onNotice: showAttachmentBanner,
         onError: (msg) => showAttError(msg, target),
