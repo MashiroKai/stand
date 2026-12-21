@@ -57,7 +57,7 @@ import { pushLayer, popLayer } from './focusTrap.js';
 import { escapeHtml, statusIcon } from './utils.js';
 import { nfIconHtml } from './iconButtons.js';
 import { popArtifactFromInput, openPopArtifact } from './chat.js';
-import { indexMedia, entryMatchesTab, entryMatchesKeyword, groupEntriesByTime, mediaKindOf } from './popMediaIndex.js';
+import { indexMedia, entryMatchesTab, entryMatchesKeyword, groupEntriesByTime, mediaKindOf, isInlinePlaceholderName } from './popMediaIndex.js';
 import { openMediaLightbox } from './popArtifacts.js';
 // 媒体点击统一批（P16 · 2026-11-11 作者令「电脑端的媒体统一都是canvas打开，手机端
 // 的媒体统一都是直接打开」）：媒体命中项点击的分流单点——手机 = 系统直开；桌面带
@@ -3241,6 +3241,12 @@ function mediaEntryCard(e) {
   card.dataset.source = e.source;
   card.dataset.ts = String(e.ts || 0);
   card.dataset.entryId = e.id;
+  // 历史消息检索图片修复批（2026-12-21 作者报障「图片都是碎片」）：`<inline …>`
+  // 历史占位名不是给人读的文件名——按媒体种类落本地化中性名，字面占位文本永不
+  // 出口（alt / aria-label / 名称行消费同一份 displayName）。
+  const displayName = isInlinePlaceholderName(e.name)
+    ? t(e.type === 'video' ? 'search.mediaPlaceholderVideo' : 'search.mediaPlaceholderImage')
+    : e.name;
   // 媒体直开批: the card JOINS the panel's roving enumeration — same option
   // face the result rows carry (resultElement), so setActive/moveActive/Enter
   // drive cards through the exact machinery text rows use. key = the entry id.
@@ -3255,12 +3261,12 @@ function mediaEntryCard(e) {
     // 正是作者 2026-12-05 报障里「整块纯黑」的那几张。
     const markNoThumb = () => {
       card.classList.add('search-media-nothumb');
-      card.setAttribute('aria-label', e.name);
+      card.setAttribute('aria-label', displayName);
     };
     if (e.type === 'image') {
       const img = document.createElement('img');
       img.className = 'search-media-thumb';
-      img.alt = e.name;
+      img.alt = displayName;
       img.loading = 'lazy';
       img.draggable = false;
       resolveEntryImageThumb(e).then(url => {
@@ -3307,8 +3313,8 @@ function mediaEntryCard(e) {
     }
     const name = document.createElement('div');
     name.className = 'search-media-name';
-    name.textContent = e.name;
-    name.title = e.name;
+    name.textContent = displayName;
+    name.title = displayName;
     card.appendChild(name);
   } else if (e.type === 'link') {
     const icon = document.createElement('div');
@@ -3359,6 +3365,22 @@ function mediaEntryCard(e) {
     }
     activateMediaEntry(e);
   });
+  // 历史消息检索图片修复批（2026-12-21 作者报障「没有完整的能够查看全部的消息」）：
+  // 用户来源的媒体卡常驻「查看消息」chip——跳进该段会话并定位到那条消息（上下文
+  // 整段可见）。Pop 载荷/工件（source=agent）保持直开语义，不挂此 chip；chip 自己
+  // stopPropagation，不与卡片裸点的直开/多选语义抢占。
+  if (e.source !== 'agent' && e.sessionId) {
+    const locate = document.createElement('button');
+    locate.type = 'button';
+    locate.className = 'search-media-locate';
+    locate.textContent = t('search.locateMessage');
+    locate.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      jumpToMediaSource(e);
+    });
+    card.appendChild(locate);
+  }
   return card;
 }
 
@@ -3387,6 +3409,10 @@ function routeSelectedFile(file) {
  *  手机腿），当前结果集内的全部图片为组（左右滑切图）。 */
 function activateMediaEntry(e) {
   if (e.type === 'image' || e.type === 'video') {
+    // 历史消息检索图片修复批（2026-12-21）：无字节条目（`<inline …>` 历史占位等
+    // ——索引里既无内联数据也无路径）没有可预览的字节，唯一有意义的动作 = 跳进
+    // 会话看源消息（与卡上「查看消息」chip 同腿）；占位 ref 不是路径，禁铸票。
+    if (!e.thumbRef && !looksLikePath(e.ref)) { jumpToMediaSource(e); return; }
     // 🔴 预览是**浮层/系统页**（gallery 灯箱 z 400 > 搜索面 z 300；视频走系统直开），
     // 不是替身面 ⇒ 搜索面必须留在下面（2026-12-05 作者报障②「我退出图片预览应该
     // 还是在搜索这个界面而不是回到主会话界面」）。改前这里先 closeSearchModal()
@@ -3424,6 +3450,39 @@ function activateMediaEntry(e) {
   } else if (e.type === 'link') {
     window.open(e.ref, '_blank', 'noopener');
   }
+}
+
+/**
+ * 媒体卡「查看消息」腿（历史消息检索图片修复批 2026-12-21 作者报障「没有完整的
+ * 能够查看全部的消息」）：媒体条目 → 源消息定位 = 跳进该段会话并定位到那条消息
+ * （上下文整段可见，会话气泡即完整消息：全文 + 全部图片）。唯一跳转腿 =
+ * `revealLocator`（与文本行 jumpToResult 同一条）；定位符只带 (sessionId, ts,
+ * role)——附件索引行的 msgOrd 是附件表行号**不是**消息序号，禁用作定位锚；服务端
+ * `locateHistoryAnchor` 无 mid ⇒ 走 ts+role 文本兜底腿（SessionStore.
+ * locateUiMessageIndex，真实回放列表上落点）。成功 = 关面板看定位后的会话；
+ * 失败 = 可见 toast，绝不静默。跳转回位胶囊与文本行同源（captureReturnAnchor，
+ * 跨会话跳转其内部主动清锚）。
+ * @param {any} e 媒体条目（applyIndexResults / filteredEntries 形状）
+ */
+function jumpToMediaSource(e) {
+  const sid = String(e.sessionId || '');
+  if (!sid) return;
+  captureReturnAnchor({ sessionId: sid });
+  const locator = {
+    kind: 'bot',
+    conversationId: sid,
+    messageId: '',
+    ts: Number(e.ts) || 0,
+    role: e.source === 'agent' ? 'assistant' : 'user',
+    textPrefix: '',
+    fullText: '',
+  };
+  revealLocator(locator)
+    .then((outcome) => {
+      if (outcome && outcome.ok) { closeSearchModal(); return; }
+      window.__showToast?.(t('search.jumpFailed'), 'error');
+    })
+    .catch(() => window.__showToast?.(t('search.jumpFailed'), 'error'));
 }
 
 /** Fresh grid render: time groups → headers → card grids. */

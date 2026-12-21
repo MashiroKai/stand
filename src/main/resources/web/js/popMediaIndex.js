@@ -43,6 +43,17 @@ const VIDEO_TOKENS = /(video|movie|影片|视频)/i;
 const INLINE_PLACEHOLDER = /^<\s*(?:inline\s+)?([a-z][a-z0-9.+-]*\/[a-z0-9.+-]+)\s*>$/i;
 
 /**
+ * 历史消息检索图片修复批（2026-12-21 作者报障「图片都是碎片」）导出的占位名判定：
+ * `<inline image/jpeg>` 是索引里的历史占位文本（真名丢了），检索结果卡的显示层
+ * 用同一判据把它换成按媒体种类的本地化中性名——字面占位文本永不出口。
+ * @param {string} name 条目名（可能是占位文本）
+ * @returns {boolean}
+ */
+export function isInlinePlaceholderName(name) {
+  return INLINE_PLACEHOLDER.test(String(name || '').trim());
+}
+
+/**
  * 媒体种类判定 —— 全前端**唯一**判据（2026-12-05 作者报障「聊天记录搜索里 图片和
  * 视频的区分是不是有问题」）。
  *
