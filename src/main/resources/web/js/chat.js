@@ -24,7 +24,7 @@ import { voiceEnabled } from './featureFlags.js';
 // 今天仍为纯时钟（formatHm），更早按本地日历日加日期层（昨天/星期X/M月D日/跨年）。
 import { formatHm, formatFooterTime, toggleTimeFormat, bindTimeToggle } from './timeFormat.js';
 import { activeView, setActiveView, findViewBySessionId, chatViews } from './chatView.js';
-import { renderMarkdownWithMath, markdownRenderEnvKey, escapeHtml, reportFaceText, appendTextWithMentions, appendTextWithRefs, hydrateRefsInElement, renderUserTextNode, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
+import { renderMarkdownWithMath, markdownRenderEnvKey, escapeHtml, reportFaceText, appendTextWithMentions, appendTextWithRefs, hydrateRefsInElement, renderUserTextNode, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
 import { splitStreamBlocks, STREAM_TAIL_BLOCKS } from './chat/streamBlocks.js';
 import { renderWithRegistry } from './cardRegistry.js';
 // schedule-created-card 批（2026-11-05）：Schedule 工具创建/编辑成功后落卡片行。
@@ -448,19 +448,12 @@ export function getAgentColor(agentId) {
   return state.agentColors[agentId];
 }
 
-// ---------- Status bar ----------
-export function setStatus(text) {
-  const { statusText, statusWrap } = activeView.dom;
-  if (statusText) statusText.textContent = text || '';
-  if (statusWrap) statusWrap.classList.add('on');
-  playSpinner();
-}
-
-export function clearStatus() {
-  const { statusWrap } = activeView.dom;
-  if (statusWrap) statusWrap.classList.remove('on');
-  stopSpinner();
-}
+// ---------- Turn state text ----------
+// 输入框状态文字及时批（2026-12-21）：本文件旧有的 setStatus/clearStatus「状态条」
+// 已随胶囊批判退役删除——它们写入的 activeView.dom.statusText/statusWrap 键自胶囊批
+// （2026-12-06）起就不存在于任何视图 dom，整条链是空转死面（含 utils.js 的
+// playSpinner 挂点）。回合计时/思考词由 chat/durationBadges.js 承担，回合运行态
+// 文字唯一呈现面 = 输入条状态胶囊（composerCapsules.js sessionStatusSnapshot 单源）。
 
 // ---------- Freeze visuals (work schedule, freeze-schedule spec §3.2) ------
 // 2026-08-24 ruling: the standalone .frozen-status bar is RETIRED — the input
@@ -518,12 +511,16 @@ export function setBusy(sessionId) {
   }
 }
 
-export function clearBusy(sessionId) {
+export function clearBusy(sessionId, opts = {}) {
   state.busySessionIds.delete(sessionId);
+  // 输入框状态文字及时批（2026-12-21）：终态/收口路径撤「停止中」在册——input.js
+  // 停止腿的提前收口带 keepStopping（引擎未停稳，中间态保留到终态帧到场），其余
+  // 全部调用方（clearBusyFor 终态帧族 / sessionBusy{busy:false} / 看门真死）都撤。
+  if (opts.keepStopping !== true && state.stoppingSessionIds) state.stoppingSessionIds.delete(sessionId);
   // freezetimeout B2: 终态（done/error/interrupted/timeout/…）或真死收口时，把「仍在
   // 处理」呈现行一并收掉——本函数是全部终态路径的必经点，所以挂在这里而不是各调用点。
   removeStillProcessingNotice(sessionId);
-  window.dispatchEvent(new CustomEvent(EVENTS.SESSION_BUSY, { detail: { sessionId, busy: false } }));
+  window.dispatchEvent(new CustomEvent(EVENTS.SESSION_BUSY, { detail: { sessionId, busy: false, keepStopping: opts.keepStopping === true } }));
   if (activeView && activeView.sessionId === sessionId) {
     const { input } = activeView.dom;
     // 输入行为包批：按钮 chrome 互换收进包实现（搬位律同 setBusy）。
@@ -2170,7 +2167,7 @@ export function onBusyWatchdogDeadline(sid, deadlineAt) {
     //    慢速分支呈现（`chat.stillProcessing`）与后端 timeout 帧路径**零变动**。
     const deadReason = !wsAlive ? 'ws-closed' : 'no-inbound';
     const v = findViewBySessionId(sid);
-    if (v) { setActiveView(v); renderConnectionLostNotice(sid, deadReason); clearStatus(); }
+    if (v) { setActiveView(v); renderConnectionLostNotice(sid, deadReason); }
     state.cancelTurnConfirm?.(sid);
     clearWatchdogTimer(sid);
     _watchdogRung.delete(sid);

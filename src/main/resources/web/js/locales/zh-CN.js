@@ -2032,6 +2032,8 @@ export default {
   'composer.status.title': '当前会话状态（来源：引擎运行态镜像）',
   'composer.status.idle': '空闲',
   'composer.status.working': '工作中',
+  'composer.status.stopping': '停止中',
+  'composer.status.queued': '排队中',
   'composer.status.waiting': '等待确认',
   'composer.status.compacting': '整理中',
   'composer.status.offline': '离线',

@@ -149,6 +149,13 @@ const state = {
 
   // Chat streaming (per-session status sets - view-level state lives on ChatView)
   busySessionIds: new Set(),
+  // 输入框状态文字及时批（2026-12-21）：「停止中」中间态在册表 sid → 在册时刻
+  // （epoch ms）。写点 = composer.js requestTurnInterrupt（唯一中断帧出口；闸 =
+  // busySessionIds 有档，空闲会话不出假态）；撤点 = chat.js clearBusy（终态/收口
+  // 家族；input.js 停止腿的提前收口带 keepStopping 豁免）与 main.js clearBusyFor 的
+  // busy-已清分支（终态帧必撤）。读点 = composerCapsules sessionStatusSnapshot
+  // （20s TTL 兜底撤册）。跨面共享所以住 state，不藏模块私袋。
+  stoppingSessionIds: new Map(),
   sessionBusyTimeouts: {},
   // freezetimeout B2 (2026-09-20, chain-n-36a3f13d 施工图 §4.2②③): 入站通道活性水位。
   // ws.js 每收到一帧 WS 消息就推进它 —— 这是「判定模型缺独立活性信号」缺口下**前端

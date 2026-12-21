@@ -56,7 +56,7 @@ function showBatchDeleteModalLazy() {
 import { renderMarkdownWithMath, reportFaceText, smartScroll, stopSpinner, createIconsIn, statusIcon, syncScrollPill, resumeScrollFollow, pinChatToBottom } from './utils.js';
 import { syncNotificationsForSession } from './notificationBanner.js';
 import { syncAskPlacement } from './askPending.js';
-import { finishAgent, setStatus, renderToolPending, cancelThinkingRAF, bindCollapsibleToggle } from './chat.js';
+import { finishAgent, renderToolPending, cancelThinkingRAF, bindCollapsibleToggle } from './chat.js';
 // 切窗单行流式恢复（stream-visible-restore 批 2026-12-14）：工作线是流式期唯一
 // 可见过程面，切会话重放不会自动重建它——恢复腿只补「线上什么都没在跑」的那一档
 // （判据与补件实现都在 workline.js，本文件不另写一套）。

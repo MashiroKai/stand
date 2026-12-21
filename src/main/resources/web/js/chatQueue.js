@@ -5,6 +5,17 @@ import { setHtmlTree } from './dom.js';
 import state from './state.js';
 import { findViewBySessionId } from './chatView.js';
 import { t } from './i18n.js';
+import { EVENTS, emit } from './events.js';
+
+/**
+ * 排队内容变了（入队/派发移除/撤回/移除/立即发送全部经 renderQueueBar 收口）。
+ * 状态胶囊的「排队中」中间态据此**即时**复算（输入框状态文字及时批 2026-12-21），
+ * 不再等 1s 对账节拍——旧文案残留窗（回合收口后胶囊闪「空闲」）由此闭死。
+ * @param {string} sessionId
+ */
+function emitQueueChanged(sessionId) {
+  emit(window, EVENTS.QUEUE_CHANGED, { sessionId });
+}
 
 /**
  * Re-render the queue bar for a given session.
@@ -24,6 +35,7 @@ export function renderQueueBar(sessionId, handlers = {}) {
   if (items.length === 0) {
     bar.classList.remove('visible');
     setHtmlTree(bar, '');
+    emitQueueChanged(sessionId);
     return;
   }
 
@@ -219,4 +231,5 @@ export function renderQueueBar(sessionId, handlers = {}) {
     row.appendChild(actions);
     bar.appendChild(row);
   });
+  emitQueueChanged(sessionId);
 }

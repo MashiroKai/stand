@@ -135,11 +135,9 @@ export function initSpinner() {
   }
 }
 
-export function playSpinner() {
-  const id = state.getActiveView?.()?.dom?.lottieSpinnerEl?.id;
-  if (id && _spinners[id]) _spinners[id].play();
-}
-
+// playSpinner 已删（输入框状态文字及时批 2026-12-21）：唯一调用方 chat.js#setStatus
+// 随死状态条一并退役；#lottie-spinner 宿主元素自胶囊批起就不存在，stopSpinner 的
+// 残存调用方（sidebar.js）实际也是空转，仅保留函数体不扩大本批删除面。
 export function stopSpinner() {
   const id = state.getActiveView?.()?.dom?.lottieSpinnerEl?.id;
   if (id && _spinners[id]) _spinners[id].stop();
