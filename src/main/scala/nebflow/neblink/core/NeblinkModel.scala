@@ -967,6 +967,57 @@ object EndpointPreference:
     urls.filter(_.nonEmpty).distinct.sortBy(u => rank(u, localPrefixes))
 end EndpointPreference
 
+// ===== KAI 分流双平面（台账 #5760 P3）— 权威下发与设备上行线格式 =====
+
+/**
+ * 下发节点表里的一行（KAI 双平面 P1 服务端 `relay_node.rs::RelayDownlinkNode`
+ * 的逐字对齐面）。`url` = 数据平面基址（引擎在其上拼 `/api/device/relay-ws`
+ * 与 `/api/relay/…`）；`kinds` = 该节点承载的面（`tunnel`/`exec`/`transfer`/
+ * `ingress`，可裁剪——回退面不在其中）。
+ */
+final case class RelayNodeInfo(
+  name: String,
+  url: String,
+  kinds: List[String] = Nil
+):
+  /** 该节点是否声明承载某面（kinds 空 = 全面，宽容支）。 */
+  def serves(kind: String): Boolean = kinds.isEmpty || kinds.contains(kind)
+
+/**
+ * 权威（登录/心跳响应）下发的 relay 节点面（KAI 双平面，设计稿 §4a 槽位 1/2）。
+ * 未配置节点时服务端**整体省略**该键（`skip_serializing_if`）⇒ 引擎解码为 None
+ * = 单平面现状。字段名与 link-server P1 `relay_node.rs` 逐字对齐（camelCase
+ * `ticketPath` / `ticketTtlSec` / `refreshHintSec`，防漂移）。
+ *
+ * 取票节奏：引擎在 `refreshHintSec`（< `ticketTtlSec`）续票滚动重连（设计稿 §4b
+ * 「续票 = 零中断滚动」）；`issuer` 供校验侧比对（引擎 v1 只透传，不做校验）。
+ */
+final case class RelayDownlink(
+  v: Int,
+  issuer: String,
+  nodes: List[RelayNodeInfo],
+  ticketPath: String,
+  ticketTtlSec: Long,
+  refreshHintSec: Long
+)
+
+/**
+ * 心跳**上行**的数据面在场回报（设计稿 §4a 槽位 3）：`{"node": name, "state": …}`。
+ * `state ∈ connected | fallback | off`——权威存内存 presence，作消费面 307 的
+ * 在场判据（比「签过票」更接近真值）。仅在下发存在时携带（服务端 serde 宽容
+ * 未知字段，新旧互兼容）。
+ */
+final case class RelayPlaneUplink(
+  node: String,
+  state: String
+)
+
+object RelayPlaneUplink:
+  /** 三个合法 state 字面（与服务端 presence 判读逐字对齐）。 */
+  val StateConnected = "connected"
+  val StateFallback = "fallback"
+  val StateOff = "off"
+
 // ===== Neblink Config =====
 
 case class NeblinkConfig(

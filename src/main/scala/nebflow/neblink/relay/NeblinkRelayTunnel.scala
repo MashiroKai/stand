@@ -32,6 +32,10 @@ import java.util.concurrent.atomic.*
 
 import scala.concurrent.duration.*
 
+/** KAI 分流双平面（台账 #5760 P3）：隧道承载面。Control = 权威控制隧道（既有），Data = KAI 数据隧道。 */
+enum RelayPlane:
+  case Control, Data
+
 /**
  * WebSocket relay tunnel to the NebLink Server.
  *
@@ -131,7 +135,28 @@ final class NeblinkRelayTunnel(
    * （旧编排器路径逐字节不动）。None = 未装配（spec / 降级形态），带 action 的
    * 请求显式报错，不回退旧路径。
    */
-  updateCoordinator: Option[UpdateCoordinator] = None
+  updateCoordinator: Option[UpdateCoordinator] = None,
+  /**
+   * KAI 分流双平面（台账 #5760 P3，设计稿 E4）：本隧道承载的面。Control（默认）
+   * = 权威控制隧道，行为与改前逐字节一致；Data = KAI 数据隧道（票 Bearer +
+   * per-plane 选址 + 票自愈，绝不触碰会话自愈）。
+   */
+  plane: RelayPlane = RelayPlane.Control,
+  /**
+   * KAI 双平面（设计稿 E5）：auth 拒收的自愈变体。Control 缺省 None = 既有
+   * `healSession`（会话单飞闸）；Data 装配点传**重取票**变体——数据面 401 只
+   * 重取票重连，**绝不** `ensureFreshSession`（重登 = 踢控制隧道 = 401 弹跳
+   * 根源，双平面下必须分流处置，设计稿 §4c）。
+   */
+  authHealOverride: Option[IO[Boolean]] = None,
+  /**
+   * KAI 双平面（设计稿 E6）：共享**控制隧道**的 portal 依赖（同一
+   * `PortalTunnelDeps`：同一 ConsoleTicketStore + 同一 binding state machine +
+   * 同一 faces 绑定——票据/吊销/绑定终态在两平面单一真值）。None（Control 默认）
+   * = 由 portalHost 自建（既有装配点逐字节不变）。portalSource 在场 ⇒ origin-mark
+   * 臂装与 faces 绑定全部跳过（控制隧道构造时已做）。
+   */
+  portalSource: Option[NeblinkRelayTunnel] = None
 )(dispatcher: Dispatcher[IO])
     extends RelayTunnelPort: // 严格DAG第⑥步第二批裁定(2026-09-27,R3):原地混入 core 窄视图(isAlive,RemoteExecutor 选路读数)
   import NeblinkRelayTunnel.{AckOutcome, TunnelAuthStatus, shouldHealAuthFailure}
@@ -199,6 +224,17 @@ final class NeblinkRelayTunnel(
   @volatile private var lastHost: String = "-" // 对端 host（peer 字段）
   @volatile private var lastLinkId: String = "-" // 链路 id（deviceId 前 8 位）
 
+  /**
+   * KAI 双平面（#5760 P3）：最近一次拨号地址——**粘性**读数（presence 信标面而非
+   * 存活断言：短暂重连间隙不撕，stop()（登出）才清零；断连撕读数会把权威 307 门
+   * 在重连窗口里打灭）。读数口 = [[currentConnectionUrl]]，是心跳上行 state 推导
+   * （[[NeblinkRelayTunnel.planeStateOf]]）的唯一地址源。
+   */
+  @volatile private var currentDialUrl: Option[String] = None
+
+  /** 最近拨号地址（粘性信标语义，见字段注释；heartbeat 上行 presence 的地址源）。 */
+  def currentConnectionUrl: Option[String] = currentDialUrl
+
   /** 测试读数缝（neblink-client-tuning）：当前建连用的梯子步（假连接判死不归零的行为级证据）。 */
   private[neblink] def pendingAttemptForTest: Int = pendingAttempt.get()
 
@@ -229,36 +265,45 @@ final class NeblinkRelayTunnel(
    * withHttpWebSocketApp late-binding segment) would let the binding-dead
    * signals observe `None` and silently skip half the revocation.
    */
-  private[neblink] val portalDeps: Option[PortalTunnelDeps] = portalHost.map { faces =>
-    // Stage C: arm the tunnel-origin mark BEFORE any bridge can serve — this
-    // assembly segment runs at construction (before connect() and before any
-    // PortalTunnelBridge exists), so the bridge always injects a live value
-    // and GatewayAuth's origin gate never sees the unarmed state in prod.
-    nebflow.shared.TunnelOriginMark.arm()
-    val deps = new PortalTunnelDeps(
-      faces = faces,
-      consoleTickets = ConsoleTicketStore.unsafeCreate(),
-      bindingState = PortalBindingState.unsafeCreate(),
-      identity = neblinkService.identity,
-      revokeNfTickets = nfTicketRevocation.getOrElse(IO.pure(0))
-    )
-    faces.bindConsoleTicketFace(
-      PortalHostFaces.ConsoleTicketFace(
-        isUnbound = deps.bindingState.isUnbound,
-        verifyAndConsume = token => deps.consoleTickets.verifyAndConsume(token),
-        // Break-glass mint: origin=local-ticket, binding gate EXEMPT (the
-        // escape face works in the revoked state), shared budget enforced.
-        mintLocalTicket = deps.mintConsoleTicket(
-          ConsoleTicketStore.LocalAccountSub,
-          ConsoleTicketStore.OriginLocalTicket,
-          enforceBindingGate = false
+  private[neblink] val portalDeps: Option[PortalTunnelDeps] =
+    // KAI 双平面（#5760 P3，设计稿 E6）：数据隧道经 `portalSource` **共享**控制
+    // 隧道的 PortalTunnelDeps——同一 ConsoleTicketStore、同一 binding state、同一
+    // faces 绑定。若数据隧道自建第二套，绑定终态与吊销面就有了双真值（portal
+    // 的 binding 标记落在控制面实例、数据面的 bindingTerminal 读另一实例）。
+    // portalSource 在场 ⇒ 下方自建块（origin-mark 臂装 + faces 绑定）整体跳过
+    // ——控制隧道构造时已做，重复绑定幂等但无意义。
+    portalSource
+      .flatMap(_.portalDeps)
+      .orElse(portalHost.map { faces =>
+        // Stage C: arm the tunnel-origin mark BEFORE any bridge can serve — this
+        // assembly segment runs at construction (before connect() and before any
+        // PortalTunnelBridge exists), so the bridge always injects a live value
+        // and GatewayAuth's origin gate never sees the unarmed state in prod.
+        nebflow.shared.TunnelOriginMark.arm()
+        val deps = new PortalTunnelDeps(
+          faces = faces,
+          consoleTickets = ConsoleTicketStore.unsafeCreate(),
+          bindingState = PortalBindingState.unsafeCreate(),
+          identity = neblinkService.identity,
+          revokeNfTickets = nfTicketRevocation.getOrElse(IO.pure(0))
         )
-      )
-    )
-    faces.bindSessionRevocation(sessionRevocation.getOrElse(IO.pure(0)))
-    faces.bindNfTicketRevocation(nfTicketRevocation.getOrElse(IO.pure(0)))
-    deps
-  }
+        faces.bindConsoleTicketFace(
+          PortalHostFaces.ConsoleTicketFace(
+            isUnbound = deps.bindingState.isUnbound,
+            verifyAndConsume = token => deps.consoleTickets.verifyAndConsume(token),
+            // Break-glass mint: origin=local-ticket, binding gate EXEMPT (the
+            // escape face works in the revoked state), shared budget enforced.
+            mintLocalTicket = deps.mintConsoleTicket(
+              ConsoleTicketStore.LocalAccountSub,
+              ConsoleTicketStore.OriginLocalTicket,
+              enforceBindingGate = false
+            )
+          )
+        )
+        faces.bindSessionRevocation(sessionRevocation.getOrElse(IO.pure(0)))
+        faces.bindNfTicketRevocation(nfTicketRevocation.getOrElse(IO.pure(0)))
+        deps
+      })
 
   /** Judgment-table rows 1/2: the host binding is in the terminal (revoked) state. */
   private def bindingTerminal: IO[Boolean] =
@@ -528,6 +573,8 @@ final class NeblinkRelayTunnel(
       signalWake() *> IO.blocking {
         running.set(false)
         alive.set(false)
+        // KAI 双平面：登出拆除 ⇒ presence 信标归零（下一拍上行 state=off）。
+        currentDialUrl = None
         heartbeat.foreach { hb =>
           try hb.shutdownNow()
           catch case _: Exception => ()
@@ -554,11 +601,41 @@ final class NeblinkRelayTunnel(
    * `NeblinkClient.serverOrigin` 由此跟随，隧道与 REST 恒见同一实例）。
    */
   private def currentServerUrl: IO[Option[String]] =
-    neblinkService.neblinkConfig.map { c =>
-      c.neblinkServer.map { s =>
-        neblinkService.serverFailover.pick(s.url, s.fallbackUrl.getOrElse(""))
-      }
-    }
+    plane match
+      case RelayPlane.Control =>
+        neblinkService.neblinkConfig.map { c =>
+          c.neblinkServer.map { s =>
+            neblinkService.serverFailover.pick(s.url, s.fallbackUrl.getOrElse(""))
+          }
+        }
+      case RelayPlane.Data =>
+        // KAI 双平面（#5760 P3，设计稿 E4/R1）：数据平面选址 = [下发节点] →
+        // [权威 origin]，per-plane pick（写侧拍：拨号失败 reportFailure 切权威，
+        // 备址驻留期每 10 拍回探节点）。无下发且无 relayUrl ⇒ None = 安静空转
+        // （等价现状——老权威单平面兼容矩阵第 2/3 行）。
+        neblinkService.relayPlaneDialUrl
+
+  /**
+   * KAI 双平面（#5760 P3，E4）：本平面的选路状态实例——Control = 服务级
+   * `serverFailover`（隧道与 REST 恒见同一实例，既有语义）；Data = per-plane
+   * `relayPlaneFailover`（数据面独立的粘性/回探状态，REST 读数同源）。
+   */
+  private def planeFailover: NeblinkServerFailover =
+    plane match
+      case RelayPlane.Control => neblinkService.serverFailover
+      case RelayPlane.Data => neblinkService.relayPlaneFailover
+
+  /** 日志平面标记（V3 判据：数据隧道行带 `plane=data`，双隧道日志可 grep 区分）。 */
+  private def planeLogMark: String =
+    plane match
+      case RelayPlane.Control => ""
+      case RelayPlane.Data => " plane=data"
+
+  /** auth 拒收自愈的日志名词（Data = 重取票；Control = 会话重登——语义分流在措辞上可判读）。 */
+  private def healNoun: String =
+    plane match
+      case RelayPlane.Control => "session self-heal (re-login)"
+      case RelayPlane.Data => "ticket self-heal (re-mint)"
 
   /**
    * @param skipBackoffOnce 假连接快速重试（neblink-client-tuning）：本拍跳过退避
@@ -728,7 +805,12 @@ final class NeblinkRelayTunnel(
                                 // trace. INFO keeps the retry loop observable (≤2 lines/min).
                                 // N3: this state is STEADY after logout (the server URL is
                                 // kept), so only the FIRST occurrence is INFO.
-                                val line = s"Relay tunnel: no session token yet, retrying in ${wait.toSeconds}s..."
+                                // KAI 双平面：Data 面的同族空转 = 无票（无下发/签发未成），
+                                // 措辞区分（grep `no relay ticket` 可判读）。
+                                val line =
+                                  if plane == RelayPlane.Data then
+                                    s"Relay tunnel$planeLogMark: no relay ticket yet (no downlink or mint pending/failed), retrying in ${wait.toSeconds}s..."
+                                  else s"Relay tunnel: no session token yet, retrying in ${wait.toSeconds}s..."
                                 val voice =
                                   if noTokenInfoLogged.compareAndSet(false, true) then logger.info(line)
                                   else logger.debug(line)
@@ -795,16 +877,18 @@ final class NeblinkRelayTunnel(
                                                 // 阶段 1 收编：恒层内回执（恢复行由层内打）——
                                                 // 旧 OutboundHttpClients 状态机出口已随该 object 退役。
                                                 plan.recordSuccess()
-                                                // 双地址主备（feat/kai-accel-hybrid-20261221）：稳定建连
-                                                // ⇒ 回填选路状态（REST 面的 serverOrigin 跟随本地址）。
+                                                // 双地址主备（feat/kai-accel-hybrid-20261221）+ KAI 双平面
+                                                // （#5760 P3 E4）：稳定建连 ⇒ 回填**本平面**选路状态
+                                                // （Control = 服务级；Data = per-plane——REST 的
+                                                // relayPlaneOrigin 跟随本地址）。
                                                 // 包成 IO：保持 then 分支类型 IO[Unit]（restoreLog *> 依赖）。
-                                                IO(neblinkService.serverFailover.reportSuccess(url))
+                                                IO(planeFailover.reportSuccess(url))
                                               else
                                                 shortLivedStreak.incrementAndGet()
                                                 IO.unit
                                             restoreLog *> logger
                                               .info(
-                                                s"Relay tunnel disconnected after ${heldMs / 1000}s, reconnecting (step $next, short-lived streak $streakBefore${
+                                                s"Relay tunnel disconnected$planeLogMark after ${heldMs / 1000}s, reconnecting (step $next, short-lived streak $streakBefore${
                                                     if fakeKill then ", fake-connection fast-retry" else ""
                                                   }) [${PortalRelayMetrics.snapshotSummary()}]..."
                                               )
@@ -818,9 +902,10 @@ final class NeblinkRelayTunnel(
                                     // when wrapped in ExecutionException. describe() extracts the
                                     // HTTP status (+ a redacted body snippet) instead.
                                     val failure = RelayTunnelDiagnostics.describe(e)
-                                    // 双地址主备（feat/kai-accel-hybrid-20261221）：本拍 url 拨不上
-                                    // ⇒ 回填选路状态，下一拍按策略换址（REST 面同步跟随）。
-                                    neblinkService.serverFailover.reportFailure(url)
+                                    // 双地址主备（feat/kai-accel-hybrid-20261221）+ KAI 双平面
+                                    // （#5760 P3 E4/R1）：本拍 url 拨不上 ⇒ 回填**本平面**选路状态，
+                                    // 下一拍按策略换址（Data 面：切权威 origin，R1 回退）。
+                                    planeFailover.reportFailure(url)
                                     // conn-event retry/abort-auth：失败类 + 下一拍退避。
                                     {
                                       val code = lastCloseCode.getAndSet(0)
@@ -857,7 +942,7 @@ final class NeblinkRelayTunnel(
                                       // （NetLayerSpec 钉死）。
                                       plan
                                         .recordFailure(e) *> logger
-                                        .warn(s"Relay tunnel error: ${failure.summary}")
+                                        .warn(s"Relay tunnel error$planeLogMark: ${failure.summary}")
                                         .flatMap { _ =>
                                           if running.get() then connectLoop(attempt + 1) else IO.unit
                                         }
@@ -885,7 +970,7 @@ final class NeblinkRelayTunnel(
   private def handleAuthRejection(failure: RelayTunnelDiagnostics.UpgradeFailure, attempt: Int): IO[Unit] =
     val streak = authFailStreak.incrementAndGet()
     val nowMs = System.currentTimeMillis()
-    val head = s"Relay tunnel upgrade rejected (auth): ${failure.summary}"
+    val head = s"Relay tunnel$planeLogMark upgrade rejected (auth): ${failure.summary}"
     if isTerminalBindingRejection(failure) then
       // Judgment-table row 2 (design §3.5, authoritative signal): 401 with the
       // binding-gate terminal body — the BINDING is dead, not the session, so
@@ -939,12 +1024,15 @@ final class NeblinkRelayTunnel(
         (if running.get() then connectLoop(attempt + 1) else IO.unit)
     else
       for
-        _ <- logger.warn(s"$head — attempting session self-heal (re-login)")
+        _ <- logger.warn(s"$head — attempting $healNoun")
         _ <- IO { lastHealAtMs = nowMs }
-        healed <- healSession()
+        // KAI 双平面（#5760 P3，E5）：Data 面的 auth 拒收 = **重取票重连**，绝不
+        // ensureFreshSession（重登 = 踢控制隧道 = 401 弹跳根源，设计稿 §4c）；
+        // Control 面走既有 healSession（会话单飞闸）逐字节不变。
+        healed <- authHealOverride.getOrElse(healSession())
         _ <- logger.warn(
-          if healed then "Relay tunnel session self-heal: re-login OK — retrying with the refreshed token"
-          else "Relay tunnel session self-heal: re-login FAILED — continuing with backoff"
+          if healed then s"Relay tunnel $healNoun: OK — retrying with the refreshed credential"
+          else s"Relay tunnel $healNoun: FAILED — continuing with backoff"
         )
         _ <- IO {
           lastAuthRejection = Some(
@@ -1037,6 +1125,8 @@ final class NeblinkRelayTunnel(
       // conn-event 读数：链路 id = 设备 id 前 8 位（跨重连稳定）；对端 host 随每次拨号刷新。
       lastLinkId = id.deviceId.take(8)
       lastHost = hostOfWs(url)
+      // KAI 双平面：拨号地址入粘性读数（presence 信标面，见字段注释）。
+      currentDialUrl = Some(url)
       // One portal face per connection — created BEFORE the socket so the
       // listener can carry it from the very first frame it delivers.
       val portalConn = new PortalConnection(dispatcher)
@@ -1192,7 +1282,9 @@ final class NeblinkRelayTunnel(
               }
             )
           }
-          logger.infoSync(s"Relay tunnel connected: $wsUri portalV2=$portalV2 relayFrag=$relayFrag")
+          logger.infoSync(
+            s"Relay tunnel connected$planeLogMark: $wsUri portalV2=$portalV2 relayFrag=$relayFrag"
+          )
           // conn-event up：链路接通（attempt=本次建连用的梯子步，backoffMs=建连前退避基值）。
           emitConn(
             nebflow.shared.ConnectionEvent(
@@ -2158,6 +2250,31 @@ object NeblinkRelayTunnel:
   /** 出中继相位映射（单点；`None` = 不在表内 ⇒ 发 null，由服务端按缺相位处理）。 */
   private[neblink] def contractPhaseOf(phaseWire: String): Option[String] =
     ContractPhases.get(phaseWire)
+
+  /**
+   * KAI 双平面（#5760 P3）：数据面 presence state 的**纯推导**（心跳上行
+   * `{node,state}` 的 state 值；`NeblinkService.relayPlaneUplink` 的读数面，拆
+   * 纯便于 spec 直测）。语义（设计稿 §4a 槽位 3，`state ∈ connected|fallback|off`）：
+   *   - 隧道停跑（登出/未装配）⇒ `off`；
+   *   - 最近拨号 = 节点 url ⇒ `connected`；
+   *   - 最近拨号 = 权威 origin（或任一非节点地址，防御支）⇒ `fallback`（R1 回落态）；
+   *   - 从未拨号 ⇒ `off`。
+   * `dialUrl` 是**粘性信标**（断连不撕，stop() 清零——重连间隙不打灭权威 307 门；
+   * 存活面另有 isAlive/9s 僵尸判据，presence 刻意不与之耦合）。
+   */
+  def planeStateOf(
+    running: Boolean,
+    dialUrl: Option[String],
+    nodeUrl: String,
+    authorityOrigin: Option[String]
+  ): String =
+    if !running then RelayPlaneUplink.StateOff
+    else
+      dialUrl match
+        case Some(u) if u == nodeUrl => RelayPlaneUplink.StateConnected
+        case Some(u) if authorityOrigin.contains(u) => RelayPlaneUplink.StateFallback
+        case Some(_) => RelayPlaneUplink.StateFallback
+        case None => RelayPlaneUplink.StateOff
 
   /**
    * 远端更新状态回执帧（设备 → 中继 → 官网/发起端）：把 [[UpdateOrchestrator]] 的

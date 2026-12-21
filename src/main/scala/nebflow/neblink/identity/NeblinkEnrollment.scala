@@ -397,7 +397,11 @@ object NeblinkEnrollment:
           onSessionMinted = Some(ms.ensureRelayTunnel *> IO(ms.noteLocalSessionMinted())),
           // 2026-11-26 批 ③ 真机往返补丁：凭据族拒收 ⇒ 上报服务层跑吊销证据判定
           // （真机吊销只给 403、不给 disconnect 帧，这是唯一接缝）。
-          onCredentialRejected = Some(ms.reportCredentialRejected())
+          onCredentialRejected = Some(ms.reportCredentialRejected()),
+          // KAI 分流双平面（台账 #5760 P3）：热换客户端同样挂心跳上行 presence 与
+          // transfer 数据面 origin 读数（与 boot 客户端同源——service 上同一份状态）。
+          relayUplink = Some(ms.relayPlaneUplink),
+          relayPlaneOrigin = Some(ms.relayPlaneOrigin)
         )
         d -> fresh
       })

@@ -2503,7 +2503,12 @@ object GatewayMain extends IOApp:
                                                               // disconnect 帧）⇒ 上报服务层跑吊销证据判定：
                                                               // 仍能换 ⇒ 只停摆；换不动 ⇒ 清 device.json + 停摆。
                                                               onCredentialRejected =
-                                                                Some(neblinkService.reportCredentialRejected())
+                                                                Some(neblinkService.reportCredentialRejected()),
+                                                              // KAI 分流双平面（台账 #5760 P3）：心跳上行 presence
+                                                              // 与 transfer 数据面 origin 读数——与数据隧道共读
+                                                              // service 上同一份状态（单一真值）。
+                                                              relayUplink = Some(neblinkService.relayPlaneUplink),
+                                                              relayPlaneOrigin = Some(neblinkService.relayPlaneOrigin)
                                                             )
                                                           )
                                                         case nc if nc.neblinkServer.isDefined =>
@@ -2913,6 +2918,36 @@ object GatewayMain extends IOApp:
                                                       updateCoordinator = Some(updateCoordinator)
                                                     )(dispatcher)
                                                     neblinkService.setRelayTunnel(relayTunnel)
+                                                    // KAI 分流双平面（台账 #5760 P3，设计稿 E6）：第二条**数据
+                                                    // 隧道**（role=Data，KAI 节点）。无下发且无 relayUrl ⇒
+                                                    // 安静空转（等价现状，逐拍 live 读——下发到达后无需重建即
+                                                    // 点亮，同控制隧道 2026-09-11 生命周期语义）。要点：
+                                                    //   · Bearer = 设备中继票（透传，无 JWT 依赖——KAI 独自验签）；
+                                                    //   · auth 拒收 = 重取票重连（E5）——绝不 ensureFreshSession
+                                                    //     （重登会踢控制隧道，401 弹跳根源，设计稿 §4c）；
+                                                    //   · portal 依赖共享控制隧道（同一 ConsoleTicketStore /
+                                                    //     binding state / faces 绑定——吊销与终态单一真值）；
+                                                    //   · friend_event 分派只挂控制实例（数据实例收不到，无害）；
+                                                    //     outboxDrain / update* 不挂（回报与远端更新走控制面）。
+                                                    val dataTunnel = new nebflow.neblink.relay.NeblinkRelayTunnel(
+                                                      neblinkService,
+                                                      () =>
+                                                        tsDiscovery.currentClient.flatMap {
+                                                          case Some(c) => c.currentRelayTicketBearer
+                                                          case None => IO.pure(None)
+                                                        },
+                                                      friendService = None,
+                                                      portalSource = Some(relayTunnel),
+                                                      netLayer = Some(nebflow.net.NetLayer.production),
+                                                      plane = nebflow.neblink.relay.RelayPlane.Data,
+                                                      authHealOverride = Some(
+                                                        tsDiscovery.currentClient.flatMap {
+                                                          case Some(c) => c.refreshRelayTicket.map(_.isDefined)
+                                                          case None => IO.pure(false)
+                                                        }
+                                                      )
+                                                    )(dispatcher)
+                                                    neblinkService.setDataTunnel(dataTunnel)
                                                     // 阶段 0b 观测收口：一次诊断查询落日志（设计稿 §4.3「启动时打印
                                                     // 生效网络策略表」+ 任务书第 3 项）——生效腿表 + P2P 负缓存条目 +
                                                     // 最近回退事件，三类行同一观测流，扩既有 conn 面、不另起诊断入口。
@@ -2990,6 +3025,10 @@ object GatewayMain extends IOApp:
                                                         logger.warn(s"[neblink] $r — boot client not created")
                                                       ) *>
                                                       neblinkService.setRelayTunnelStarter(relayTunnel.ensure()) *>
+                                                      // KAI 双平面（#5760 P3）：数据隧道同样走 ensure 信号
+                                                      // （会话铸造 ⇒ 两隧道一起被 ensure；ensureRelayTunnel
+                                                      // 内部串行拉起两个 starter）。
+                                                      neblinkService.setDataTunnelStarter(dataTunnel.ensure()) *>
                                                       // Discovery service — uses NebLink Server for discovery
                                                       neblinkService.setDiscoveryHook(
                                                         tsDiscovery.discoverCycle
@@ -3760,6 +3799,11 @@ object GatewayMain extends IOApp:
                                                                               "gateway warmup complete (phase=ready)"
                                                                             )
                                                                             _ <- relayTunnel.connect()
+                                                                            // KAI 双平面（#5760 P3）：数据隧道
+                                                                            // boot 即装（无下发 ⇒ 安静空转，可被
+                                                                            // ensure/下发收账随时点亮——与控制隧道
+                                                                            // 2026-09-11「无条件装配」同律）。
+                                                                            _ <- dataTunnel.connect()
                                                                             // W1 (mobile-quickwins 2026-10-20): announce
                                                                             // which static tree the "/" face resolves to —
                                                                             // bundled jar dist / fresh disk dist / dev tree.

@@ -35,7 +35,13 @@ case class NeblinkServerConfig(
    * 双地址主备（feat/kai-accel-hybrid-20261221）：可选备址（如阿里云兜底地址）。
    * 缺省/空串 = 单地址模式，全部行为与改前一致。decoder 兼容：字段缺省即 None。
    */
-  fallbackUrl: Option[String] = None
+  fallbackUrl: Option[String] = None,
+  /**
+   * KAI 分流双平面（台账 #5760 P3，设计稿 §4d）：数据平面节点地址的**调试覆盖**。
+   * 优先级 = 权威下发（登录/心跳响应的 `relay` 块）> `relayUrl` > 无——客户端
+   * 不写死回潮（下发永远赢）。缺省 None = 无覆盖，行为与改前一致。
+   */
+  relayUrl: Option[String] = None
 )
 
 object NeblinkServerConfig:
@@ -53,7 +59,9 @@ object NeblinkServerConfig:
       // 双地址主备（feat/kai-accel-hybrid-20261221）：可选备址（如阿里云兜底地址）。
       // 缺省 = 单地址模式，行为与改前一致。
       fallbackUrl <- c.downField("fallbackUrl").as[Option[String]]
-    yield NeblinkServerConfig(url, networkId, secret, deviceToken, fallbackUrl)
+      // KAI 分流双平面：数据平面节点地址的调试覆盖（缺省 None，宽容解码）。
+      relayUrl <- c.downField("relayUrl").as[Option[String]]
+    yield NeblinkServerConfig(url, networkId, secret, deviceToken, fallbackUrl, relayUrl)
   }
 
 // ===== Internal types (matching NebLink Server's JSON response format) =====
@@ -76,7 +84,9 @@ private[neblink] case class LoginResponse(
   deviceId: String,
   peers: List[NeblinkPeerInfo],
   /** #5540: optional registered-client snapshot next to `peers`; absent ⇒ Nil. */
-  clients: List[nebflow.shared.ClientDeviceInfo] = Nil
+  clients: List[nebflow.shared.ClientDeviceInfo] = Nil,
+  /** KAI 双平面（#5760 P3）：权威下发的 relay 节点面；未配置 ⇒ 键缺席 ⇒ None。 */
+  relay: Option[RelayDownlink] = None
 )
 
 // private[neblink]（M3 ③）：线解码对齐 spec 直接消费该 wire 类型（防字段漂移的
@@ -85,7 +95,9 @@ private[neblink] case class HeartbeatResponse(
   peers: List[NeblinkPeerInfo],
   update: Option[NeblinkUpdateTarget],
   /** #5540: optional registered-client snapshot next to `peers`; absent ⇒ Nil. */
-  clients: List[nebflow.shared.ClientDeviceInfo] = Nil
+  clients: List[nebflow.shared.ClientDeviceInfo] = Nil,
+  /** KAI 双平面（#5760 P3）：节点/TTL 变更可滚动下发的周期槽位；缺席 ⇒ None。 */
+  relay: Option[RelayDownlink] = None
 )
 
 /**
@@ -109,7 +121,9 @@ final case class HeartbeatOutcome(
   peers: List[NeblinkPeerInfo],
   updateTarget: Option[NeblinkUpdateTarget],
   /** #5540: optional registered-client snapshot next to `peers`; absent ⇒ Nil. */
-  clients: List[nebflow.shared.ClientDeviceInfo] = Nil
+  clients: List[nebflow.shared.ClientDeviceInfo] = Nil,
+  /** KAI 双平面（#5760 P3）：心跳下发的 relay 节点面；缺席 = 维持现状（粘性）。 */
+  relay: Option[RelayDownlink] = None
 )
 
 // ===== Circe Decoders =====
@@ -143,7 +157,10 @@ object NeblinkCodecs:
       deviceId <- c.downField("deviceId").as[String]
       peers <- c.downField("peers").as[Option[List[NeblinkPeerInfo]]].map(_.getOrElse(Nil))
       clients = nebflow.shared.ClientDeviceInfo.decodeSnapshot(c)
-    yield LoginResponse(token, networkId, deviceId, peers, clients)
+      // KAI 双平面（#5760 P3）：additive 下发槽位——键缺席/畸形 ⇒ None，绝不拖垮
+      // 整条登录（与 update.target 同款宽容纪律）。
+      relay = decodeRelayDownlink(c)
+    yield LoginResponse(token, networkId, deviceId, peers, clients, relay)
   }
 
   given Decoder[NeblinkUpdateTarget] = Decoder.instance { c =>
@@ -164,8 +181,40 @@ object NeblinkCodecs:
       val update = c.downField("update").downField("target").as[NeblinkUpdateTarget].toOption
       // #5540: `clients` 快照与 peers 并列，全可选——缺键/畸形 ⇒ Nil，绝不失败。
       val clients = nebflow.shared.ClientDeviceInfo.decodeSnapshot(c)
-      HeartbeatResponse(peers, update, clients)
+      // KAI 双平面（#5760 P3）：`relay` 下发块，键缺席/畸形 ⇒ None，绝不拖垮心跳。
+      val relay = decodeRelayDownlink(c)
+      HeartbeatResponse(peers, update, clients, relay)
     }
+  }
+
+  /**
+   * KAI 双平面（#5760 P3）：`relay` 下发块的**唯一宽容解码点**。
+   *
+   * 键缺席 ⇒ None（未配置节点 = 单平面现状，兼容矩阵第 2/3 行）；畸形（如
+   * nodes 缺失 / v 缺失）⇒ 折 None——下发收账失败 ≠ 登录/心跳失败，绝不拖垮
+   * 主业务（与 update.target / clients 同款纪律）。半畸形尽量不救：缺任一必需
+   * 键整块作 None，不做字段级拼凑（防「半张节点表」这种更难判读的状态）。
+   */
+  private def decodeRelayDownlink(c: HCursor): Option[RelayDownlink] =
+    c.downField("relay").as[RelayDownlink](Decoder[RelayDownlink]).toOption
+
+  given Decoder[RelayNodeInfo] = Decoder.instance { c =>
+    for
+      name <- c.downField("name").as[String]
+      url <- c.downField("url").as[String]
+      kinds <- c.downField("kinds").as[Option[List[String]]].map(_.getOrElse(Nil))
+    yield RelayNodeInfo(name, url, kinds)
+  }
+
+  given Decoder[RelayDownlink] = Decoder.instance { c =>
+    for
+      v <- c.downField("v").as[Int]
+      issuer <- c.downField("issuer").as[String]
+      nodes <- c.downField("nodes").as[List[RelayNodeInfo]]
+      ticketPath <- c.downField("ticketPath").as[String]
+      ticketTtlSec <- c.downField("ticketTtlSec").as[Long]
+      refreshHintSec <- c.downField("refreshHintSec").as[Long]
+    yield RelayDownlink(v, issuer, nodes, ticketPath, ticketTtlSec, refreshHintSec)
   }
 end NeblinkCodecs
 
@@ -280,6 +329,27 @@ final case class AttachmentCreateErr(
 // nebflow.shared(承载件 shared/PeerModels.scala);本包内与 core 侧引用改经
 // import nebflow.shared.RelayMailResult(逐字)。
 
+/**
+ * KAI 分流双平面（台账 #5760 P3，设计稿 §4b/E3）：一张已签发的**设备中继票**。
+ *
+ * 票由引擎**原样透传**（Bearer 值，无 JWT 解析依赖——KAI 独自验签）。四个读数
+ * 字段只服务续票节奏与观测：`mintedAtMs` = 本端签发成功时刻；`refreshAfterMs`
+ * = `mintedAtMs + refreshHintSec×1000`（**在 hint 时刻续票，不等过期**——滚动
+ * 重连零中断）；`expiresAt` = 服务端 RFC3339 UTC-Z 原文字符串（P1 实现批 §3-2
+ * 偏离：UTC-Z 非 +08:00；引擎只透传不解析，无解析依赖）。票**不落盘**——重启
+ * 自然重取（设计稿 E8 同律）。
+ */
+final case class RelayTicket(
+  ticket: String,
+  nodeName: String,
+  url: String,
+  expiresAt: Option[String],
+  mintedAtMs: Long,
+  refreshAfterMs: Long
+):
+  /** 是否到了续票时刻（`refreshHintSec` 节奏，非 exp 判定）。 */
+  def needsRefresh(nowMs: Long): Boolean = nowMs >= refreshAfterMs
+
 class NeblinkClient(
   config: NeblinkServerConfig,
   serverPort: Int,
@@ -317,7 +387,25 @@ class NeblinkClient(
    * 双地址主备（feat/kai-accel-hybrid-20261221）：与 relay 隧道共读的选路状态。
    * None（既有装配点/测试缺省）= 恒用 `config.url`，行为与改前一致。
    */
-  serverFailover: Option[NeblinkServerFailover] = None
+  serverFailover: Option[NeblinkServerFailover] = None,
+  /**
+   * KAI 分流双平面（台账 #5760 P3）：心跳上行的数据面在场回报读数
+   * （`{node,state}`，见 [[RelayPlaneUplink]]）。生产装配点传
+   * `NeblinkService.relayPlaneUplink`；None（缺省）= 心跳不带 `relay` 键，
+   * 行为与改前逐字节一致（老权威 serde 宽容，双兼容）。
+   */
+  relayUplink: Option[IO[Option[RelayPlaneUplink]]] = None,
+  /**
+   * KAI 分流双平面（台账 #5760 P3，设计稿 E7/R2）：大流量 REST 腿（transfer 系）
+   * 的数据平面 origin 读数。`Some(io)` 时 transfer 系先读它：
+   *   - `None`（无下发且无 relayUrl 覆盖）⇒ 走既有 `relayExec`（serverOrigin +
+   *     会话 Bearer + withSession 自愈）= 老权威单平面现状逐字节；
+   *   - `Some(origin)` 且 origin == serverOrigin（数据面已回落权威）⇒ 同上；
+   *   - `Some(nodeOrigin)` ⇒ 走节点腿（票 Bearer；401 重取票一次；404
+   *     `relay_target_absent` 立即回落权威重放）。
+   * 生产装配点传 `NeblinkService.relayPlaneOrigin`；None（缺省）= 恒 serverOrigin。
+   */
+  relayPlaneOrigin: Option[IO[Option[String]]] = None
 ) extends NeblinkClientPort
     with CloudSyncTransport:
   private val logger = NebflowLogger.forName("stand.neblink.client")
@@ -383,6 +471,54 @@ class NeblinkClient(
 
   /** E1 幂等能力是否已被本进程（或构造注入）证实。 */
   def e1IdempotencyCapabilityKnown: Boolean = e1IdempotencyAdvertised
+
+  // ===== KAI 分流双平面（台账 #5760 P3）—— 下发账本 + 票据账本 =====
+
+  /**
+   * 最近一次下发收账的 `relay` 块（登录腿=替换语义；心跳腿=粘性语义，见两腿
+   * 调用点）。**纯内存**（设计稿 E8：不进 updateConfig 落盘，重启自然重取）。
+   * None = 无下发且无 relayUrl 覆盖 ⇒ 单平面现状。
+   */
+  @volatile private var relayDownlinkCache: Option[RelayDownlink] = None
+
+  /** 下发读数（数据面选址/取票的判据面；spec 注入缝同名）。 */
+  def relayDownlinkNow: Option[RelayDownlink] = relayDownlinkCache
+
+  /**
+   * 生效的节点面：下发优先，其次 `relayUrl` 调试覆盖（合成一张单节点下发——
+   * 票面 nodeName 取 URL host，权威节点表不认识它时签票 404 ⇒ R1/R2 自然回落）。
+   */
+  private def effectiveDownlink: Option[RelayDownlink] =
+    relayDownlinkCache.orElse {
+      config.relayUrl.filter(_.trim.nonEmpty).map { u =>
+        val host =
+          try Option(new URI(u).getHost).getOrElse("kai")
+          catch case _: Exception => "kai"
+        RelayDownlink(
+          v = 1,
+          issuer = "",
+          nodes = List(RelayNodeInfo(name = host, url = u, kinds = List("tunnel", "exec", "transfer"))),
+          ticketPath = "/api/device/relay-ticket",
+          ticketTtlSec = 300L,
+          refreshHintSec = 240L
+        )
+      }
+    }
+
+  /** spec 注入缝（测试直灌下发，不经真登录——同 ageLastOutboundFailureForSpec 形态）。 */
+  private[neblink] def setRelayDownlinkForSpec(dl: Option[RelayDownlink]): Unit =
+    relayDownlinkCache = dl
+
+  /** 最近一次签票失败时刻（60s 负缓存：防旧权威上每块 transfer 一次注定 404 的签票打点）。 */
+  @volatile private var relayTicketFailAtMs: Long = 0L
+  private val RelayTicketFailCooldownMs = 60_000L
+
+  /** 最近签发的票（None = 从未签成或已放弃；不落盘，重启自然重取）。 */
+  @volatile private var relayTicketCache: Option[RelayTicket] = None
+
+  /** 签票单飞闸键（与 session 闸同维：`(url, networkId)`，命名空间隔离防自等）。 */
+  private val relayTicketGateKey: String =
+    NeblinkSingleFlight.key("relay-ticket", config.url, config.networkId)
 
   /**
    * 本端点的服务端 origin（账本按 origin 记能力证据；[[config]] 对外只读这一个字段）。
@@ -612,6 +748,9 @@ class NeblinkClient(
               IO {
                 sessionToken = Some(login.token)
                 lastClientsSnapshot = login.clients
+                // KAI 双平面（#5760 P3）：登录腿 = 下发的**权威收账点**（替换语义）
+                // ——重登到一台未配置节点的权威 ⇒ 下发清空 ⇒ 数据面随 R1/R2 退场。
+                relayDownlinkCache = login.relay
               } *>
                 logger.info(s"Logged into NebLink Server: ${login.peers.size} peer(s)") *>
                 // 🔴 relay-honest 批（2026-10-20）A 修 —— 会话铸造后的**唯一收口点**：
@@ -697,35 +836,53 @@ class NeblinkClient(
       case None => IO.pure(Left("Not logged in"))
       case Some(token) =>
         detectLocalEndpoints.flatMap { endpoints =>
-          val body = Json
-            .obj(
-              "endpoints" -> endpoints.map { e =>
-                Json.obj("address" -> e.address.asJson, "port" -> e.port.asJson, "kind" -> e.kind.asJson)
-              }.asJson,
-              "version" -> nebflow.Version.string.asJson,
-              // 统一更新系统 M3 ①（DESIGN §9 M2 引擎半边）：心跳带构建身份 build
-              // （git short sha，BUILD_SHA 资源）与通道 channel（install-manifest.json
-              // 记录 → 版本串启发）。字段名与 link-server M2 收侧 HeartbeatRequest
-              // 逐字对齐（`build` / `channel`，serde camelCase 单词不变形，防漂移）。
-              // server 旧版 serde 宽容忽略未知字段，新旧互兼容。
-              "build" -> nebflow.Version.build.asJson,
-              "channel" -> nebflow.Version.channel.asJson,
-              // 门户 MVP E5（2026-10-10）：心跳带网关端口（方案 §7 契约冻结键
-              // `uiPort`，number）——门户用它拼本机控制台地址（不带凭据）。
-              // server 旧版 serde 宽容忽略未知字段，新旧互兼容。
-              "uiPort" -> serverPort.asJson
-            )
-            .noSpaces
-          sendRequest("POST", s"${serverOrigin}/api/device/heartbeat", body, Some(token)).flatMap {
-            case Right(respBody) =>
-              decode[HeartbeatResponse](respBody) match
-                case Right(hb) =>
-                  IO {
-                    lastClientsSnapshot = hb.clients
-                  }.as(Right(HeartbeatOutcome(hb.peers, hb.update, hb.clients)))
-                case Left(err) => IO.pure(Left(s"Decode error: ${err.getMessage}"))
-            case Left(err) => IO.pure(Left(err))
-          }
+          // KAI 双平面（#5760 P3，设计稿 §4a 槽位 3）：数据面在场回报——**仅在下发
+          // 存在时**才带 `relay{node,state}` 键（老权威 serde 宽容未知字段，但键缺
+          // 席才是「本端无数据面」的准确表述；presence 是 307 门的判据，宁缺勿假）。
+          relayUplink
+            .fold(IO.pure(Option.empty[RelayPlaneUplink]))(_.handleError(_ => Option.empty[RelayPlaneUplink]))
+            .flatMap { uplink =>
+              val base = Json
+                .obj(
+                  "endpoints" -> endpoints.map { e =>
+                    Json.obj("address" -> e.address.asJson, "port" -> e.port.asJson, "kind" -> e.kind.asJson)
+                  }.asJson,
+                  "version" -> nebflow.Version.string.asJson,
+                  // 统一更新系统 M3 ①（DESIGN §9 M2 引擎半边）：心跳带构建身份 build
+                  // （git short sha，BUILD_SHA 资源）与通道 channel（install-manifest.json
+                  // 记录 → 版本串启发）。字段名与 link-server M2 收侧 HeartbeatRequest
+                  // 逐字对齐（`build` / `channel`，serde camelCase 单词不变形，防漂移）。
+                  // server 旧版 serde 宽容忽略未知字段，新旧互兼容。
+                  "build" -> nebflow.Version.build.asJson,
+                  "channel" -> nebflow.Version.channel.asJson,
+                  // 门户 MVP E5（2026-10-10）：心跳带网关端口（方案 §7 契约冻结键
+                  // `uiPort`，number）——门户用它拼本机控制台地址（不带凭据）。
+                  // server 旧版 serde 宽容忽略未知字段，新旧互兼容。
+                  "uiPort" -> serverPort.asJson
+                )
+              // relay 键只在 uplink 存在时并入（键整体缺席 = 本端无数据面上报）。
+              val body = uplink
+                .fold(base)(u =>
+                  base.deepMerge(
+                    Json.obj("relay" -> Json.obj("node" -> u.node.asJson, "state" -> u.state.asJson))
+                  )
+                )
+                .noSpaces
+              sendRequest("POST", s"${serverOrigin}/api/device/heartbeat", body, Some(token)).flatMap {
+                case Right(respBody) =>
+                  decode[HeartbeatResponse](respBody) match
+                    case Right(hb) =>
+                      IO {
+                        lastClientsSnapshot = hb.clients
+                        // KAI 双平面：心跳腿下发收账 = **粘性语义**——Some 才替换
+                        // （节点/TTL 变更滚动下发）；键缺席（如权威重启后的未配置
+                        // 瞬间）不撕已有面，撕面只发生在登录腿（替换语义）。
+                        hb.relay.foreach(dl => relayDownlinkCache = Some(dl))
+                      }.as(Right(HeartbeatOutcome(hb.peers, hb.update, hb.clients, hb.relay)))
+                    case Left(err) => IO.pure(Left(s"Decode error: ${err.getMessage}"))
+                case Left(err) => IO.pure(Left(err))
+              }
+            }
         }
 
   /**
@@ -1736,6 +1893,107 @@ class NeblinkClient(
           .handleErrorWith(e => logger.warn(s"NebLink silent re-login did not complete: ${e.getMessage}").as(false))
     }
 
+  // ===== KAI 分流双平面（台账 #5760 P3，设计稿 E3）—— 设备中继票签发/续期 =====
+
+  /**
+   * 取一张**当下可用**的设备中继票：缓存未到续票点（`refreshHintSec`）直接返回；
+   * 到点/从未签过 ⇒ 单飞签发。签发失败但旧票在手 ⇒ 旧票兜底（exp 判定在 KAI，
+   * 本地不猜死线——票有 60s leeway，hint 点离 exp 还有余量）。无下发 ⇒ None（零网络）。
+   */
+  def currentRelayTicket: IO[Option[RelayTicket]] =
+    IO(System.currentTimeMillis()).flatMap { now =>
+      relayTicketCache match
+        case Some(t) if !t.needsRefresh(now) => IO.pure(Some(t))
+        case existing =>
+          refreshRelayTicket.map {
+            case fresh @ Some(_) => fresh
+            case None => existing
+          }
+    }
+
+  /** 数据面 Bearer 读数（数据隧道握手 + transfer 节点腿共用）：票值的透传面。 */
+  def currentRelayTicketBearer: IO[Option[String]] =
+    currentRelayTicket.map(_.map(_.ticket))
+
+  /**
+   * 强制签发/续期一张票（单飞：N 个并发消费者合一发）。失败面（设计稿 E3 + §4c）：
+   *   - 会话拒收（401 / 403+token）⇒ `ensureFreshSession`（复用会话单飞闸）后
+   *     **重取一次**；再失败如实报 None——绝不无限重试；
+   *   - `binding_revoked` 终态 ⇒ 放弃（重登无解；终态的恢复权在 portal 重绑腿）；
+   *   - 其余失败（404 未配置 / 503 钥匙缺失 / 传输失败）⇒ 60s 负缓存内不再打权威
+   *     （防旧权威上每块 transfer 一次注定失败的签票打点）。
+   * 缓存非空时（哪怕已到续票点）不做负缓存闸——续票要流动，闸只护「无票冷启动」。
+   */
+  def refreshRelayTicket: IO[Option[RelayTicket]] =
+    IO(System.currentTimeMillis()).flatMap { now =>
+      val dl = effectiveDownlink
+      val coldBlocked = relayTicketCache.isEmpty && now - relayTicketFailAtMs < RelayTicketFailCooldownMs
+      if dl.isEmpty || coldBlocked then IO.pure(None)
+      else
+        NeblinkSingleFlight
+          .serialize(relayTicketGateKey)(mintRelayTicketOnce(dl.get))
+          .handleErrorWith(e => logger.warn(s"Relay ticket mint did not complete: ${e.getMessage}").as(None))
+    }
+
+  private def mintRelayTicketOnce(dl: RelayDownlink): IO[Option[RelayTicket]] =
+    def giveUp(err: String): IO[Option[RelayTicket]] =
+      IO { relayTicketFailAtMs = System.currentTimeMillis() } *>
+        logger.warn(s"Relay ticket mint failed: ${err.take(160)}").as(None)
+    def settle(resp: Either[String, String]): IO[Option[RelayTicket]] = resp match
+      case Right(respBody) =>
+        decode[Json](respBody) match
+          case Right(json) =>
+            val ticket = json.hcursor.downField("ticket").as[String].getOrElse("")
+            if ticket.isEmpty then giveUp(s"malformed ticket body: ${respBody.take(120)}")
+            else
+              val nodeName = json.hcursor.downField("nodeName").as[String].getOrElse("")
+              val url = json.hcursor.downField("url").as[String].getOrElse("")
+              val expiresAt = json.hcursor.downField("expiresAt").as[String].toOption
+              IO(System.currentTimeMillis()).map { now =>
+                val t = RelayTicket(ticket, nodeName, url, expiresAt, now, now + dl.refreshHintSec * 1000L)
+                relayTicketCache = Some(t)
+                Some(t)
+              }
+          case Left(err) => giveUp(s"decode: ${err.getMessage}")
+      case Left(err) => giveUp(err)
+    sessionToken match
+      case None => IO.pure(None)
+      case Some(token) =>
+        // v1 单节点面：下发节点表取首行（多节点选路属 P4；kinds 裁剪由服务端
+        // 签票时 clamp——engine 不猜）。
+        val node = dl.nodes.headOption.getOrElse(RelayNodeInfo("kai", serverOrigin, Nil))
+        val body =
+          Json
+            .obj(
+              "nodeName" -> node.name.asJson,
+              // 全设备面请求（tunnel/exec/transfer）——服务端 clamp 到节点 kinds
+              // （P1 §3-9：transfer progress/cancel 同轨）。一张票两处用（隧道 + REST）。
+              "scopes" -> List("tunnel", "exec", "transfer").asJson
+            )
+            .noSpaces
+        def post(bearer: String): IO[Either[String, String]] =
+          sendRequest("POST", s"$serverOrigin${dl.ticketPath}", body, Some(bearer))
+        post(token).flatMap {
+          // 会话拒收（票面在权威签发，鉴权 = 设备会话 Bearer）⇒ 一次自愈 + 重取一次。
+          // binding_revoked 是**终态**（重登无解），必须在会话判据之前短路。
+          case Left(err) if NeblinkClient.relayTicketBindingRevoked(err) =>
+            logger
+              .warn(
+                "Relay ticket mint refused: host binding revoked (terminal) — data plane stays off until re-bind"
+              )
+              .as(None)
+          case Left(err) if NeblinkClient.sessionRecoverable(err) =>
+            logger.warn(s"Relay ticket mint rejected (session auth) — one self-heal + retry") *>
+              ensureFreshSession("relay-ticket-auth-reject").flatMap {
+                case false => giveUp(err)
+                case true =>
+                  sessionToken match
+                    case None => giveUp(err)
+                    case Some(fresh) => post(fresh).flatMap(settle)
+              }
+          case other => settle(other)
+        }
+
   /**
    * **证明性会话交换**（一次，无重登腿）—— 唯一调用面 =
    * `NeblinkEnrollment.persistImpl` 的「停摆门证据式解除」步骤。
@@ -1849,35 +2107,127 @@ class NeblinkClient(
     withSession(token =>
       dispatchRequest("POST", s"${serverOrigin}/api/relay/$targetDeviceId/exec", body, Some(token), timeout)
     ).flatMap {
-      case Right(respBody) =>
-        // P6 诊断探针（delegate 断点追查，腿3 定案后）③A 侧 relay 响应 body 不再丢弃：
-        // 200 回包的原始 body（{output,error}）是服务端 D3 盲区（服务端不记 body）在
-        // 客户端的唯一读数——下次复现直接读出 B 回了 output 还是 error。relayNotify
-        // 响应 body 同经本路径（relayNotify → relayExec），无需第二桩。DEBUG 级 +
-        // 512B 截断防刷屏；下方 decode/output/error 提取语义零改动。
-        // ⚠ 冲突面：本桩位于作者 WIP 文件（NeblinkClient.scala），合并时将与其 WIP 冲突。
-        // P6 步2 修复（2026-10-14）：原 `logger.debug` 返回 IO[Unit]，在语句位置被
-        // 丢弃 ⇒ 探针从未输出（步2 复现实证）。改用 debugSync 真打。
-        logger.debugSync(
-          s"P6 probe: relay exec response http=OK target=$targetDeviceId action=$action " +
-            s"body=${respBody.take(512)}"
-        )
-        decode[Json](respBody) match
-          case Right(json) =>
-            val output = json.hcursor.downField("output").as[String].getOrElse("")
-            val error = json.hcursor.downField("error").as[String].getOrElse("")
-            if error.nonEmpty then IO.pure(Left(error))
-            else
-              // B3（契约 2.16）：标记形态 ⇒ 严格解码；任何解码失败＝协议错，整请求
-              // 报错（绝不投半截数据）。无标记 ⇒ 原样通过（旧应答端/未压缩合法面）。
-              RelayRespGzip.decode(output) match
-                case Right(text) => IO.pure(Right(text))
-                case Left(reason) => IO.pure(Left(s"relay_response output decode failed: $reason"))
-          case Left(err) => IO.pure(Left(s"Decode error: ${err.getMessage}"))
+      case Right(respBody) => parseRelayExecResponse(respBody, targetDeviceId, action)
       case Left(err) => IO.pure(Left(err))
     }
 
   end relayExec
+
+  /**
+   * relay 响应解析（relayExec 权威腿与 KAI 节点腿**共用**，E7 拆出）：P6 诊断探针 +
+   * output/error 提取 + B3 压缩标记严格解码。语义与拆分前逐字节一致。
+   */
+  private def parseRelayExecResponse(
+    respBody: String,
+    targetDeviceId: String,
+    action: String
+  ): IO[Either[String, String]] =
+    // P6 诊断探针（delegate 断点追查，腿3 定案后）③A 侧 relay 响应 body 不再丢弃：
+    // 200 回包的原始 body（{output,error}）是服务端 D3 盲区（服务端不记 body）在
+    // 客户端的唯一读数——下次复现直接读出 B 回了 output 还是 error。relayNotify
+    // 响应 body 同经本路径（relayNotify → relayExec），无需第二桩。DEBUG 级 +
+    // 512B 截断防刷屏；下方 decode/output/error 提取语义零改动。
+    // ⚠ 冲突面：本桩位于作者 WIP 文件（NeblinkClient.scala），合并时将与其 WIP 冲突。
+    // P6 步2 修复（2026-10-14）：原 `logger.debug` 返回 IO[Unit]，在语句位置被
+    // 丢弃 ⇒ 探针从未输出（步2 复现实证）。改用 debugSync 真打。
+    logger.debugSync(
+      s"P6 probe: relay exec response http=OK target=$targetDeviceId action=$action " +
+        s"body=${respBody.take(512)}"
+    )
+    decode[Json](respBody) match
+      case Right(json) =>
+        val output = json.hcursor.downField("output").as[String].getOrElse("")
+        val error = json.hcursor.downField("error").as[String].getOrElse("")
+        if error.nonEmpty then IO.pure(Left(error))
+        else
+          // B3（契约 2.16）：标记形态 ⇒ 严格解码；任何解码失败＝协议错，整请求
+          // 报错（绝不投半截数据）。无标记 ⇒ 原样通过（旧应答端/未压缩合法面）。
+          RelayRespGzip.decode(output) match
+            case Right(text) => IO.pure(Right(text))
+            case Left(reason) => IO.pure(Left(s"relay_response output decode failed: $reason"))
+      case Left(err) => IO.pure(Left(s"Decode error: ${err.getMessage}"))
+
+  // ===== KAI 分流双平面（台账 #5760 P3，设计稿 E7/R2）—— transfer 大流量切面 =====
+
+  /**
+   * transfer 系（relayTransferGet/Put/PutChunk/Probe）的统一分派入口：
+   *   - 未装配数据面（构造参 `relayPlaneOrigin` = None / 读数 None）⇒ 既有
+   *     `relayExec`（权威 serverOrigin + 会话 Bearer + withSession 自愈）——
+   *     老权威单平面现状逐字节（兼容矩阵第 2/3 行的回归钉）；
+   *   - 读数 == serverOrigin（数据面已 R1 回落权威）⇒ 同上（票 Bearer 打权威
+   *     会落历史 403——resolve_relay_caller 的 authority 分支只认会话）；
+   *   - 读数 = 节点 origin ⇒ 节点腿（[[relayExecOnNode]]，票 Bearer）。
+   * `relayExec` 本体、`relayMail` / `relayNotify` / `relayUpdate` 等小流量面
+   * **不经此处**（控制面恒 serverOrigin，设计稿 E7 原文）。
+   */
+  private def relayExecForTransfer(
+    targetDeviceId: String,
+    action: String,
+    params: JsonObject,
+    timeout: scala.concurrent.duration.FiniteDuration
+  ): IO[Either[String, String]] =
+    relayPlaneOrigin match
+      case None => relayExec(targetDeviceId, action, params, timeout)
+      case Some(originRead) =>
+        originRead.flatMap {
+          case None => relayExec(targetDeviceId, action, params, timeout)
+          case Some(nodeOrigin) =>
+            if nodeOrigin == serverOrigin then relayExec(targetDeviceId, action, params, timeout)
+            else relayExecOnNode(nodeOrigin, targetDeviceId, action, params, timeout)
+        }
+
+  /**
+   * 节点腿：POST `{nodeOrigin}/api/relay/{target}/exec`，Bearer = **票**（透传，
+   * 无 JWT 依赖——KAI 独自验签；票 Bearer 打到权威会落历史 403，会话 Bearer 打到
+   * 节点落 401 `relay_ticket_*`——P1 `resolve_relay_caller` 双轨）。失败面（设计稿
+   * R2 + §4c「票失效 ≠ 会话失效」）：
+   *   - 404 `relay_target_absent`（目标数据隧道不在该节点）⇒ 本请求**立即回落
+   *     权威重放**（relayExec，会话腿 + 既有自愈）——单请求级回退，不断面；
+   *   - 401（票过期/aud 失配）⇒ 强制重取票**一次**后重试节点；重取失败 ⇒ 回落权威。
+   *     🔴 数据面 401 **绝不**触发 ensureFreshSession 直呼——那是重登、会踢控制
+   *     隧道（401 弹跳根源）；会话自愈只可能发生在「重取票」内部的权威腿（那里
+   *     本来就是权威会话面，由 mint 的自愈分支承担）；
+   *   - 其余错误原样透出（传输类失败由 R1 隧道面的退避梯处理，REST 不重试）。
+   */
+  private def relayExecOnNode(
+    nodeOrigin: String,
+    targetDeviceId: String,
+    action: String,
+    params: JsonObject,
+    timeout: scala.concurrent.duration.FiniteDuration
+  ): IO[Either[String, String]] =
+    val wireParams = RelayRespGzip.addDeclaration(params)
+    val body = Json
+      .obj(
+        "action" -> action.asJson,
+        "params" -> wireParams.asJson,
+        "projectRoot" -> System.getProperty("user.dir", ".").asJson
+      )
+      .noSpaces
+    def nodeCall(bearer: String): IO[Either[String, String]] =
+      dispatchRequest("POST", s"$nodeOrigin/api/relay/$targetDeviceId/exec", body, Some(bearer), timeout)
+    def replayAuthority: IO[Either[String, String]] =
+      relayExec(targetDeviceId, action, params, timeout)
+    currentRelayTicket.flatMap {
+      case None => replayAuthority // 无票（签发失败 / 冷却期 / 无下发）⇒ 权威腿兜底
+      case Some(t) =>
+        nodeCall(t.ticket).flatMap {
+          case Right(respBody) => parseRelayExecResponse(respBody, targetDeviceId, action)
+          case Left(err) if NeblinkClient.isRelayTargetAbsent(err) => replayAuthority
+          case Left(err) if NeblinkClient.isUnauthorized(err) && !NeblinkClient.relayTicketBindingRevoked(err) =>
+            logger.warn(s"Relay data-plane exec rejected (ticket) — re-minting once: ${err.take(120)}") *>
+              refreshRelayTicket.flatMap {
+                case Some(fresh) =>
+                  nodeCall(fresh.ticket).flatMap {
+                    case Right(respBody) => parseRelayExecResponse(respBody, targetDeviceId, action)
+                    case Left(err2) if NeblinkClient.isRelayTargetAbsent(err2) => replayAuthority
+                    case Left(err2) => IO.pure(Left(err2))
+                  }
+                case None => replayAuthority
+              }
+          case Left(err) => IO.pure(Left(err))
+        }
+    }
 
   /**
    * 唯一出口：**默认超时**走可覆写的 `sendRequest`（既有测试桩零改动），
@@ -2037,7 +2387,7 @@ class NeblinkClient(
   /** Pull a file from a remote device via relay. Returns (base64 content, size). */
   def relayTransferGet(targetDeviceId: String, path: String): IO[Either[String, (String, Long)]] =
     val params = JsonObject("direction" -> "get".asJson, "path" -> path.asJson)
-    relayExec(targetDeviceId, "FileTransfer", params).flatMap {
+    relayExecForTransfer(targetDeviceId, "FileTransfer", params, nebflow.shared.DefaultRelayTimeout).flatMap {
       case Right(output) =>
         decode[Json](output) match
           case Right(json) =>
@@ -2062,7 +2412,7 @@ class NeblinkClient(
       "content" -> contentB64.asJson,
       "overwrite" -> overwrite.asJson
     )
-    relayExec(targetDeviceId, "FileTransfer", params).flatMap {
+    relayExecForTransfer(targetDeviceId, "FileTransfer", params, nebflow.shared.DefaultRelayTimeout).flatMap {
       case Right(output) =>
         decode[Json](output) match
           case Right(json) =>
@@ -2119,7 +2469,7 @@ class NeblinkClient(
       "wholeSha256" -> wholeSha256.asJson
     )
     val params = transferId.map(t => baseParams.add("transferId", t.asJson)).getOrElse(baseParams)
-    relayExec(targetDeviceId, "FileTransfer", params, timeout).flatMap {
+    relayExecForTransfer(targetDeviceId, "FileTransfer", params, timeout).flatMap {
       case Right(output) =>
         decode[Json](output) match
           case Right(json) => IO.pure(Right(json))
@@ -2139,7 +2489,7 @@ class NeblinkClient(
       "direction" -> "probe".asJson,
       "path" -> path.asJson
     )
-    relayExec(targetDeviceId, "FileTransfer", params, timeout).flatMap {
+    relayExecForTransfer(targetDeviceId, "FileTransfer", params, timeout).flatMap {
       case Right(output) =>
         decode[Json](output) match
           case Right(json) => IO.pure(Right(json))
@@ -2591,6 +2941,22 @@ object NeblinkClient:
   /** HTTP 401 marker from sendRequest's `HTTP <code>: <body>` error shape. */
   private[neblink] def isUnauthorized(err: String): Boolean =
     err.startsWith("HTTP 401")
+
+  /**
+   * KAI 双平面（#5760 P3，R2 回落判据）：节点 404 `relay_target_absent`——目标
+   * 设备的数据隧道不在该节点。P1 实现批 §3-3：`error` 与 `reason` 双写同一字面
+   * ⇒ 两种匹配形状都命中（contains 判据对两种形状均成立）。
+   */
+  private[neblink] def isRelayTargetAbsent(err: String): Boolean =
+    err.contains("relay_target_absent")
+
+  /**
+   * KAI 双平面：票面**终态**拒收（`binding_revoked`，P1 签票时 binding 判定，
+   * 401 `{"error":"binding_revoked","terminal":true}`）。重登无解 ⇒ 必须先于
+   * sessionRecoverable 短路（防无效自愈 + 防重登风暴）。
+   */
+  private[neblink] def relayTicketBindingRevoked(err: String): Boolean =
+    err.contains("binding_revoked")
 
   /**
    * Self-heal trigger for withSession requests (2026-09-10 friend-search

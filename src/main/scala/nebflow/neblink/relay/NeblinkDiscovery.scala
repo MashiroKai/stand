@@ -129,6 +129,8 @@ final class NeblinkDiscovery(
             presenceService.syncPeers(neblinkPeers) *>
               // #5540: 同一条心跳消息并列下发的 clients 快照落服务（status 透出）。
               neblinkService.setClients(outcome.clients) *>
+              // KAI 双平面（#5760 P3）：心跳腿下发转发——**粘性语义**（键缺席不撕面）。
+              neblinkService.refreshRelayDownlink(outcome.relay) *>
               neblinkService.updateTrustedIps(peerIps) *>
               neblinkService.sendSync(nebflow.neblink.core.SyncCommand.PeerDiscovered) *>
               resetFailCount
@@ -155,6 +157,9 @@ final class NeblinkDiscovery(
             _ <- neblinkPeers.traverse_(p => neblinkService.upsertPeer(p))
             // #5540: discover = login 或心跳；两者都把 clients 快照记进 client，转落服务。
             _ <- neblinkService.setClients(client.clientsSnapshot)
+            // KAI 双平面（#5760 P3）：discover 腿的登录响应 = 下发的**权威收账点**
+            // （替换语义——client 在登录解码时已按替换语义落缓存，这里整体转发）。
+            _ <- neblinkService.setRelayDownlink(client.relayDownlinkNow)
             _ <- neblinkService.updateTrustedIps(peerIps)
             _ <- presenceService.syncPeers(neblinkPeers)
             _ <- logger.debug(s"NebLink Server discovery: ${neblinkPeers.size} peer(s)")
