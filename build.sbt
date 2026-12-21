@@ -285,4 +285,58 @@ lazy val root = (project in file("."))
     },
     assembly / mainClass := Some("nebflow.Main")
   )
+  .settings(
+    // ── scalafmt 检查防假绿（2026-12-21，台账 #4778「立项根治」）────────────────────
+    // 根因（sbt-scalafmt 2.5.2；上游 master 2.6.2 同码未修，升版本不可解）：
+    //   org/scalafmt/sbt/ScalafmtPlugin.scala 的 FormatSession：
+    //   · :344-369 `trackSourcesAndConfig` 用 `Tracked.diffOutputs(..., FileInfo.lastModified)`
+    //     按 **mtime** 记账（sbt 1.10.10 util-tracking Tracked.scala：`Difference.outputs =
+    //     constructor(true, true)`，存的是任务**跑完后**的 mtime）；缓存目录取
+    //     `(scalafmt / streams)`（:480），且注释自证（:343）"The tracking is shared
+    //     between scalafmt and scalafmtCheck"——format 与 check 共用同一份持久记账
+    //     （`target/streams/**/scalafmt/{last,config,output-diff}`，跨 sbt 会话存活）。
+    //   · :293-317 `checkTrackedSources` 只重查「记账后 mtime 变过的文件」
+    //     （`filesToCheck = outDiff.modified & outDiff.checked`）；:263-277
+    //     `formatTrackedSources` 跑完无条件返回 `ScalafmtAnalysis(Set.empty)`，
+    //     把 prev.failedScalafmtCheck 清零。
+    //   ⇒ 同会话 `scalafmtAll` 紧跟 `scalafmtCheckAll`：记账刚被 format 的
+    //     post-write 快照刷新 ⇒ check 的 modified=∅、prevFailed=∅ ⇒ **一个文件都
+    //     不查、零 `Checking N` 输出、约 1s exit 0**（本仓实测 2026-12-21，见
+    //     .stand/tmp/scalafmt-false-green-20261221/）。任何一次绿 check 之后，下一
+    //     次 check 同样是零查 no-op；内容被改而 mtime 未动（cp -p / touch -r /
+    //     同毫秒改写）的文件在任何会话都永不复查（touch 后立转红，实测）——
+    //     检查的「不可假绿」承诺从机理上不成立。
+    // 修法（build 层拆掉 check 对记账的信任；覆盖面与原 scalafmtCheckAll 同构——
+    //   插件只把 scalafmtCheck 装进 Compile/Test/IntegrationTest，本构建无 IT 配置）：
+    //   `scalafmtCheckAll` 先清掉共享记账（target/streams 下 scalafmt 任务的
+    //   last / output-diff 两份 store），再按 Compile→Test 原样跑 check。记账为空
+    //   ⇒ 全部源文件视为新增 ⇒ modified=全体 ⇒ **每次全量真查**，任意调用顺序
+    //   都不可假绿。config store 保留（不放大 scalafmtAll 的重扫成本）；
+    //   scalafmtAll 自身保留增量记账——fmt 可能漏修 mtime 冻结文件，但紧随的
+    //   check 必红，假绿出口已封死。门禁调用点（Makefile×3 / 两个 CI /
+    //   scripts/isolated-sbt.py 白名单）零改动。
+    scalafmtCheckAll := Def.sequential(
+      Def.task {
+        val streamsRoot = target.value / "streams"
+        // 共享记账的真身（实测 2026-12-21，sbt 1.10.10）：
+        //   target/streams/<config>/scalafmt/_global/streams/{last,output-diff,out}
+        // last/output-diff 是平铺文件（非目录）；out 是 reporter 二进制日志，
+        // 句柄常开，Windows 上删它会炸 —— 只删前两者，config 保留。
+        val trustStores = (streamsRoot ** "*").get.filter { f =>
+          f.exists && (f.getName == "last" || f.getName == "output-diff") && {
+            var dir = f.getParentFile
+            var under = false
+            while (dir != null && !under) {
+              if (dir.getName == "scalafmt") under = true
+              dir = dir.getParentFile
+            }
+            under
+          }
+        }
+        trustStores.foreach(IO.delete)
+      },
+      (Compile / scalafmtCheck),
+      (Test / scalafmtCheck)
+    ).value
+  )
   .enablePlugins(AssemblyPlugin)
