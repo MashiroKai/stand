@@ -4103,6 +4103,26 @@
       "reason": "20261221b 列车成员批带入（#5685 delegate 卡片三指标：模型行单行省略属该卡设计版式）",
       "owner": "#5685 delegate-banner-stable-metrics",
       "severity": "exempt"
+    },
+    {
+      "key": "src/main/resources/web/css/chat.css::text-truncation::.bg-daemon-uptime",
+      "file": "src/main/resources/web/css/chat.css",
+      "line": 1525,
+      "rule": "text-truncation",
+      "selector": ".bg-daemon-uptime",
+      "reason": "20261221b 列车成员批带入（#5693 常驻进程统一：后台面板常驻分节 uptime 单行不折行属分节行版式）",
+      "owner": "#5693 resident-process-unify",
+      "severity": "exempt"
+    },
+    {
+      "key": "src/main/resources/web/css/mobileLayer.css::float-overflow-hidden::body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal, body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard, body.mobile-layer #mobile-pages .mobile-page-body > #search-modal, body.mobile-layer #mobile-pages .mobile-page-body > #reminder-panel, body.mobile-layer #mobile-pages .mobile-page-body > #bg-dropdown, body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal, body.mobile-layer #mobile-pages .mobile-page-body > #mobile-task-panel, body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal",
+      "file": "src/main/resources/web/css/mobileLayer.css",
+      "line": 1196,
+      "rule": "float-overflow-hidden",
+      "selector": "body.mobile-layer #mobile-pages .mobile-page-body > #settings-modal, body.mobile-layer #mobile-pages .mobile-page-body > #usage-dashboard, body.mobile-layer #mobile-pages .mobile-page-body > #search-modal, body.mobile-layer #mobile-pages .mobile-page-body > #reminder-panel, body.mobile-layer #mobile-pages .mobile-page-body > #bg-dropdown, body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal, body.mobile-layer #mobile-pages .mobile-page-body > #mobile-task-panel, body.mobile-layer #mobile-pages .mobile-page-body > .fm-modal",
+      "reason": "20261221b 列车成员批带入（#5693 常驻进程统一：移动页体模态组 overflow-hidden 定高封口属移动层版式）",
+      "owner": "#5693 resident-process-unify",
+      "severity": "exempt"
     }
   ],
   "runtime": [
