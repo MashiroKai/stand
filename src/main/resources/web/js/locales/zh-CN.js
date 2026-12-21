@@ -787,6 +787,10 @@ export default {
   'input.queueAttachLost': '附件文件已丢失（页面刷新时未能保存），此条已停止自动补发——撤回后重新添加附件再发送',
   'input.queueAttachLostShort': '附件已丢失 · 无法自动补发',
   'input.pasteTooLarge': '粘贴内容过大（>300KB），已改为直接插入文本',
+  // copied-image-message 批（2026-12-21）：复制会话带图消息 → 剪贴板无 Files 项的
+  // 图片恢复腿提示（成功横幅 / 失败 toast，绝不静默丢图）。
+  'input.pasteImagesAttached': '已从剪贴板提取 {n} 张图片',
+  'input.pasteImagesFailed': '{n} 张剪贴板图片提取失败，已跳过——可右键图片「复制图片」后重贴',
   'input.removeQueued': '移除',
   // fwdguard-impl (2026-09-17)：空文本 + 纯引用（转发）帧的闸提示 —— 该形态会被
   // 网关 4055 判空静默丢弃 ⇒ 前端禁用发送并显示本句（作者逐字口径）。
