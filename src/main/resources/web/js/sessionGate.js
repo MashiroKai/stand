@@ -179,16 +179,17 @@ export function noteAuthRejected(source) {
       showBanner(source, 'transient');
       return false;
     }
-    // C4（登录架构批 2026-12-02）：重座失败 = 本机会话真死了 —— 作者口径
-    // 「检测到未登录一律跳官网个人主页（未登录即 bug）」。动态 import
-    // officialSite.exitToOfficialProfile（依赖纪律：本模块零静态 import，运行期
-    // 后向边同 ws.js 先例；判据/单飞在 officialSite 单点）：跳官网个人主页成功
-    // 即止（横幅与 reload 都不发生）；不允许（隔离实例 / 旧网关形状 / status
-    // 不可达 / 已登录）⇒ 落既有横幅 + reload（本地源 reload 落未登录卡，行为不变）。
+    // C4（登录架构批 2026-12-02；手机登录入口批 2026-12-21 改落地标）：重座失败 =
+    // 本机会话真死了 —— 自动出口跳**官网登录页**（`/login?next=%2Fportal`，作者
+    // 2026-12-21 23:09 令「进入即登录页，登录后直接进控制台」）。动态 import
+    // officialSite.exitToOfficialLogin（依赖纪律：本模块零静态 import，运行期
+    // 后向边同 ws.js 先例；判据/单飞在 officialSite 单点）：跳转成功即止（横幅与
+    // reload 都不发生）；不允许（隔离实例 / 旧网关形状 / status 不可达 / 已登录）
+    // ⇒ 落既有横幅 + reload（本地源 reload 落未登录卡，行为不变）。
     // （canvas-relay-recover 批合取：跳转接管 ⇒ 回执 false——非重座、但自愈已接管。）
     try {
       const site = await import('./officialSite.js');
-      if (await site.exitToOfficialProfile()) return false;
+      if (await site.exitToOfficialLogin()) return false;
     } catch (e) { /* 跳转腿不可用：照旧落可见面 */ }
     showBanner(source);
     setTimeout(() => { try { reloadImpl(); } catch (e) { /* 测试缝缺席等 */ } }, RELOAD_DELAY_MS);
