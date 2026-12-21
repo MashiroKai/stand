@@ -223,7 +223,8 @@ object PluginInjection:
                 blocks.collectFirst { case Left(e) => e } match
                   case Some(err) => Left(err)
                   case None =>
-                    val inner = blocks.collect { case Right(b) => b }
+                    // B4：Bot 型插件在 1 级零注入面（无 forDelegate 段）⇒ 空块被过滤。
+                    val inner = blocks.collect { case Right(b) => b }.filter(_.trim.nonEmpty)
                     Right(
                       PluginPreparation(
                         injectedBlock =
@@ -251,29 +252,55 @@ object PluginInjection:
    * 缺失/不可读 → Left（节点级失败，显式列路径——与旧 SKILL.md 不可读同款
    * no-silent-degradation；Plugin.md 自本批起是插件必要文件，存量包已随本批
    * 全部补齐）。
+   *
+   * B4 两层注入（协议批 #5320/#5767）：**Bot 型插件在 1 级只取 for delegate 段**
+   * ——bot 型的 Plugin.md 是其 0 级沟通面（交互材料），永不整文进执行侧；有
+   * `forDelegate` 段 ⇒ 渲染该段（prompt/capabilities/knowledge/tools，非交互面），
+   * 无段 ⇒ 空块（调用方过滤——该插件在 1 级零注入面）。非 bot 型照旧 Plugin.md
+   * 全文（B5 再落 for delegate 段下发通道；B7 老包迁移映射不涉本腿——bot 型旧包
+   * 无 forDelegate 段即零注入，与「今日已装 0 个 bot 型包」零漂移）。
    */
   private def injectedPluginBlock(defn: PluginRegistry.PluginDef): IO[Either[String, String]] =
-    val root = os.Path(defn.dir)
-    val readPrimary = IO.blocking(os.read(root / "Plugin.md"))
-    val readLowercase = IO.blocking(os.read(root / "plugin.md"))
-    readPrimary
-      .orElse(readLowercase)
-      .attempt
-      .flatMap {
-        case Right(text) =>
-          IO.pure(
-            Right(s"""<plugin name="${defn.name}">\n${PathUtil.substituteDataRoot(text)}\n</plugin>""")
-          )
-        case Left(_) =>
-          IO.pure(
-            Left(
-              s"Plugin '${defn.name}' required file Plugin.md missing/unreadable at ${root / "Plugin.md"} — " +
-                "allocation refused (no silent degradation)"
+    if defn.pluginType == PluginRegistry.PluginType.Bot then
+      IO.pure(
+        Right(defn.injection.flatMap(_.forDelegate).map(seg => forDelegateSegmentBlock(defn, seg)).getOrElse(""))
+      )
+    else
+      val root = os.Path(defn.dir)
+      val readPrimary = IO.blocking(os.read(root / "Plugin.md"))
+      val readLowercase = IO.blocking(os.read(root / "plugin.md"))
+      readPrimary
+        .orElse(readLowercase)
+        .attempt
+        .flatMap {
+          case Right(text) =>
+            IO.pure(
+              Right(s"""<plugin name="${defn.name}">\n${PathUtil.substituteDataRoot(text)}\n</plugin>""")
             )
-          )
-      }
+          case Left(_) =>
+            IO.pure(
+              Left(
+                s"Plugin '${defn.name}' required file Plugin.md missing/unreadable at ${root / "Plugin.md"} — " +
+                  "allocation refused (no silent degradation)"
+              )
+            )
+        }
 
   end injectedPluginBlock
+
+  /**
+   * B4：Bot 型插件的 1 级块 = forDelegate 段渲染（`<plugin>` 包裹；段全空 ⇒ 空串
+   * ——调用方过滤空块）。knowledge 同 Plugin.md 腿走 `{{data_root}}` 替换。
+   */
+  private def forDelegateSegmentBlock(defn: PluginRegistry.PluginDef, seg: PluginRegistry.InjectionSegment): String =
+    val lines = List(
+      seg.prompt.map(_.trim).filter(_.nonEmpty).map(pr => s"Communication: $pr"),
+      Option.when(seg.capabilities.nonEmpty)(s"Capabilities: ${seg.capabilities.mkString(", ")}"),
+      seg.knowledge.map(_.trim).filter(_.nonEmpty).map(PathUtil.substituteDataRoot),
+      Option.when(seg.tools.nonEmpty)(s"Tools: ${seg.tools.mkString(", ")}")
+    ).flatten
+    if lines.isEmpty then ""
+    else s"""<plugin name="${defn.name}">\n${lines.mkString("\n")}\n</plugin>"""
 
   /**
    * duty 记账（INFO 单行；判定 = [[JevDeclarationDuty.evaluate]] 单点）：分配动作

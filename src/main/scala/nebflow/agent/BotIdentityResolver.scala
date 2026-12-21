@@ -220,30 +220,64 @@ object BotIdentityResolver:
         }
         .map(_.flatten)
 
+  /**
+   * Bot 0 级「## Bot Plugins」段（B4 两层注入·Bot 0 级装配，协议批 #5320/#5767；
+   * 依赖 B3 清单字段）：插件带 `extensions["org.nebflow/injection"]` 的 forBot 段
+   * ⇒ **按 for bot 取值渲染**——沟通要求（prompt）、能力（capabilities）、知识段
+   * （knowledge）、skills 清单、非交互工具与交互面（交互性标记声明为主，未声明
+   * 引擎按行为复核——裁定③，[[PluginRegistry.toolInteractiveForRender]]）、MCP 面
+   * （交互性 MCP 装载即 0 级，BotAuth 结构闸把守——B1）。
+   *
+   * 无声明（B7 迁移面）⇒ 旧渲染**逐字节不变**：bot 型旧包按今日行为映射 for bot
+   * 全量（[[PluginRegistry.legacyInjectionOf]] 的渲染等效分支）。
+   */
   def buildBotPluginContextSection(pluginDefs: List[PluginRegistry.PluginDef]): String =
-    if pluginDefs.isEmpty then ""
-    else
-      val entries = pluginDefs.map { p =>
-        val header = s"- ${p.name} (type: ${p.pluginType.wireName})${
-            if p.description.trim.nonEmpty then s": ${p.description.trim}" else ""
-          }"
+    if pluginDefs.isEmpty then "" else ("## Bot Plugins" :: pluginDefs.map(botPluginEntry)).mkString("\n")
+
+  /** 单插件条目：有 forBot 声明 ⇒ 按 for bot 取值；无声明 ⇒ 旧渲染（逐字节）。 */
+  private def botPluginEntry(p: PluginRegistry.PluginDef): String =
+    val header = s"- ${p.name} (type: ${p.pluginType.wireName})${
+        if p.description.trim.nonEmpty then s": ${p.description.trim}" else ""
+      }"
+    val useWhenLine = p.useWhen.map(_.trim).filter(_.nonEmpty).map(u => s"  - Use when: $u")
+    val skillsLine = Option.when(p.skills.nonEmpty)(
+      s"  - Skills: ${p.skills
+          .map(s => if s.description.trim.nonEmpty then s"${s.id} (${s.description.trim})" else s.id)
+          .mkString("; ")}"
+    )
+    val mcpLine =
+      Option.when(p.mcpServers.nonEmpty)(s"  - MCP servers: ${p.mcpServers.keys.toList.sorted.mkString(", ")}")
+    p.injection.flatMap(_.forBot) match
+      case None =>
+        // 旧渲染（B7 迁移面：bot 型旧包 = for bot 全量映射的渲染等效，逐字节）。
         val details = List(
-          p.useWhen.map(_.trim).filter(_.nonEmpty).map(u => s"  - Use when: $u"),
+          useWhenLine,
           Option.when(p.botCapabilities.nonEmpty)(s"  - Capabilities: ${p.botCapabilities.mkString(", ")}"),
           p.botPrompt.map(_.trim).filter(_.nonEmpty).map(pr => s"  - Instructions: $pr"),
-          Option.when(p.skills.nonEmpty)(
-            s"  - Skills: ${p.skills
-                .map(s => if s.description.trim.nonEmpty then s"${s.id} (${s.description.trim})" else s.id)
-                .mkString("; ")}"
-          ),
+          skillsLine,
           Option.when(p.toolsExtension.nonEmpty || p.engineTools.nonEmpty)(
             s"  - Tools: ${(p.toolsExtension ++ p.engineTools).distinct.mkString(", ")}"
           ),
-          Option.when(p.mcpServers.nonEmpty)(s"  - MCP servers: ${p.mcpServers.keys.toList.sorted.mkString(", ")}")
+          mcpLine
         ).flatten
         (header :: details).mkString("\n")
-      }
-      ("## Bot Plugins" :: entries).mkString("\n")
+      case Some(seg) =>
+        // B4：0 级按 for bot 渲染。
+        val interactiveNames = seg.tools.filter(t => PluginRegistry.toolInteractiveForRender(p, t))
+        val plainNames = seg.tools.filterNot(t => PluginRegistry.toolInteractiveForRender(p, t))
+        val details = List(
+          useWhenLine,
+          Option.when(seg.capabilities.nonEmpty)(s"  - Capabilities: ${seg.capabilities.mkString(", ")}"),
+          seg.prompt.map(_.trim).filter(_.nonEmpty).map(pr => s"  - Instructions: $pr"),
+          seg.knowledge.map(_.trim).filter(_.nonEmpty).map(k => s"  - Knowledge: $k"),
+          skillsLine,
+          Option.when(plainNames.nonEmpty)(s"  - Tools: ${plainNames.mkString(", ")}"),
+          Option.when(interactiveNames.nonEmpty)(
+            s"  - Interactive tools (chat face: confirmation cards / user asks): ${interactiveNames.mkString(", ")}"
+          ),
+          mcpLine
+        ).flatten
+        (header :: details).mkString("\n")
 
   def buildBotIdentityWithPlugins(bot: BotRecord): IO[String] =
     val self = buildBotIdentitySection(bot)

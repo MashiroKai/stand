@@ -172,6 +172,18 @@ object PluginRegistry:
   def engineToolInteractive(name: String): Boolean = InteractiveEngineTools.contains(name)
 
   /**
+   * 渲染面交互性判定（B4 消费 B3 声明；裁定③「清单工具级声明为主 + 引擎按行为
+   * 复核」）：包声明 `interactiveTools` 里有显式标记 ⇒ 按声明；未声明 ⇒ 引擎行为
+   * 面判定（[[builtinToolInteractive]] / [[engineToolInteractive]]——B2 属性面）。
+   * **只服务渲染/装配提示面**：行为闸（B1 卡闸 / B2 写类零授予与调用点前检）不因
+   * 声明而放宽，未声明且行为交互照旧按交互处理。
+   */
+  def toolInteractiveForRender(p: PluginDef, tool: String): Boolean =
+    p.injection.flatMap(_.interactiveTools.get(tool)) match
+      case Some(flag) => flag
+      case None => builtinToolInteractive(tool) || engineToolInteractive(tool)
+
+  /**
    * 挂载态授权判据（层级感知变体，B2）：无聊天面会话（1 / 2 级——判据单点
    * `BotAuth.hasChatFace`）过滤交互性动词 ⇒ **写类动词对 1 / 2 级零授予**；
    * 有聊天面（0 级 Bot/temp）照旧全量。调用点 = AgentSessionExecution 装配腿
