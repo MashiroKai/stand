@@ -279,14 +279,25 @@ object OrphanProcessReaper:
       }
     }
 
-  /** Startup + periodic loop (caller starts it as a background fiber). */
+  /**
+   * Startup + periodic loop (caller starts it as a background fiber).
+   *
+   * NOTE: recursion leg must be lazy (`IO.defer`) — `*>` evaluates its right operand
+   * strictly, so a bare `*> next` self-reference recurses infinitely while BUILDING the
+   * IO description: the boot wiring (GatewayMain background leg, after warmup) died with
+   * StackOverflowError ~2s after phase=ready and took the JVM down (exit 1) — #5679,
+   * same bug class as EventTaskService.spoolLoop / PerceptionService.sweepLoop/spoolLoop
+   * (introduced 53afe2828, new since the in-service build; found by real empty-home boot
+   * after the spoolLoop fix unblocked the earlier crash). Semantics unchanged:
+   * runOnce → sleep interval → repeat.
+   */
   def loop(
     roots: EngineRoots = defaultRoots,
     interval: FiniteDuration = 10.minutes,
     minAgeMs: Long = 5 * 60 * 1000L
   ): IO[Unit] =
     def next: IO[Unit] =
-      runOnce(roots, minAgeMs).attempt.void *> IO.sleep(interval) *> next
+      runOnce(roots, minAgeMs).attempt.void *> IO.sleep(interval) *> IO.defer(next)
     next
 
 end OrphanProcessReaper

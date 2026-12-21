@@ -118,4 +118,16 @@ class OrphanProcessReaperSpec extends FunSuite:
     assertEquals(out.size, 3)
     assertEquals(out.map(_.startedAtMs), out.map(_.startedAtMs).sorted)
   }
+
+  // ── 回归钉（#5679）：loop 递归腿裸 `*> next` 自引用 = 构造期 StackOverflowError ──
+  //
+  // `*>` 右操作数是急切的方法调用，`def next = ... *> next` 构造一个迭代需同步递归
+  // 构造全部未来迭代；boot 必经点 = GatewayMain 后台腿（warmup 后 ~2s）实测 JVM
+  // exit 1。修法 = 递归腿 `IO.defer` 包住（EventTaskService.spoolLoop /
+  // PerceptionService.sweepLoop 同案，#5679 批）。只钉「求值（构造）不炸栈」——
+  // 不 .start：loop 一旦运行会真杀引擎树孤儿进程（测试机禁杀）。
+  test("regression: loop 求值（构造）不炸栈——boot 后台腿必经点") {
+    val _ = OrphanProcessReaper
+      .loop(roots, interval = scala.concurrent.duration.FiniteDuration(10, "minutes"), minAgeMs = minAge)
+  }
 end OrphanProcessReaperSpec

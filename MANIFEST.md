@@ -1,3 +1,29 @@
+# Worktree Manifest — 紧急修复列车 20261221a（1 支）
+
+## 批次记录（叙述式）
+- **Branch**: `merge/train-20261221-a`（CAS 目标：feat/base 6026c837d → 新 tip）
+- **Task**: 调度方批次 20261221a——紧急修复：6026c837d 新包 boot 即 StackOverflowError，换包被 canary 预检闸拦下（在役 2026.12.20-beta.1 未受影响）
+- **成员与结论**（1/1）:
+  - **#5679** `bug/eventtask-spoolloop-so-20261221` (`004571e57`, 基 `6026c837d` 直接子提交) — **零冲突合入**（合并提交 `bfe3cb24d`，双亲 6026c837d × 004571e57）。内容（4 文件 +128/−4）：
+    - `EventTaskService.scala:234-243` spoolLoop 递归腿改 `IO.defer(loop)`——#5527 原写法 `*> loop` 的 productR 右操作数 by-value，构造 IO 描述时无限递归 → start() 装配期确定性 SOE；
+    - `OrphanProcessReaper.scala:297-312` loop/next 同型炸弹（53afe2828 引入）→ 同改 `IO.defer`；
+    - 新钉 `EventTaskServiceStartSpec.scala`（真调 start() 装配，+92）+ `OrphanProcessReaperSpec.scala`（构造期钉，+12）。
+- **定向验证**（本席复跑）:
+  - `sbt 'testOnly nebflow.core.eventtask.* nebflow.core.util.OrphanProcessReaperSpec'` — **70/70 绿**（evidence/eventtask-reaper-targeted.log）
+  - 调度方独立证据：nebflow.core.eventtask.* 57/57；含 reaper/PerceptionCoreSpec 122/122；终验 14/14；真启动空 home 6198 phase=ready、reaper 首轮 sweep 正常、零 SOE（.stand/tmp/eventtask-spoolloop-fix-20261221/）
+- **静态门（13 闸）**: 12 PASS + check-design-spec-sync 唯一 `--ds-bubble-pad` 漂移 = 20261220e 起先在，零新增 — evidence/static-gates.log
+- **scalafmtCheck**: 45 文件欠账——与基 6026c837d 的欠账列表**逐文件 diff 完全一致（RED-SET-IDENTICAL）**，本批零新增（EventTaskService/OrphanProcessReaper 在基即欠账）— evidence/scalafmt-check.log + scalafmt-red-{candidate,base}.txt
+- **script-tests**: 691 tests / **683 过 / 7 红** — 先在红集合完全一致（button-row×2、stale-guards prompt 计数、floating-discovery allowlist、message-item-css-audit G6、sidebar-top 删除基线、check-dupe-fetch mdImagePass），零新增 — evidence/script-tests.log
+- **全量门**: detached sbt test（evidence/fullgate-sbt-test.log，exit 读数 evidence/fullgate-exit.txt）；判读口径 = 先在红集合比对 + 宿主/环境类点名重跑
+- **evidence/**: npm-ci.log、eventtask-reaper-targeted.log、static-gates.log、scalafmt-check.log、scalafmt-red-candidate.txt、scalafmt-red-base.txt、script-tests.log、fullgate-sbt-test.log、fullgate-exit.txt
+
+## 红线遵守
+未 push、未打 tag、未动 VERSION、未碰 :6138 / sidecar；主检出只读。
+
+---
+
+---
+
 # Worktree Manifest — 合入列车 20261220g（最后小列车，1 支）
 
 ## 批次记录（叙述式）
