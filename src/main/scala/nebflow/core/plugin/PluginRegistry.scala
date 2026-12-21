@@ -1599,7 +1599,9 @@ object PluginRegistry:
       def fieldOr(name: String, default: String): String =
         result.downField(name).as[String].toOption.map(_.trim).filter(_.nonEmpty).getOrElse(default)
       val minIntervalSec =
-        c.downField("minIntervalSec").as[Long].toOption
+        c.downField("minIntervalSec")
+          .as[Long]
+          .toOption
           .orElse(c.downField("minIntervalSec").as[Int].toOption.map(_.toLong))
           .filter(_ > 0L)
           .getOrElse(PluginEventDefaultMinIntervalSec)

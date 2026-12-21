@@ -26,6 +26,7 @@ import scala.util.control.NonFatal
  * - 检测走 MCP tools/call，不碰 shell（Windows #4908）。
  */
 trait PluginEventRuntime:
+
   def evaluate(
     task: EventTask,
     bot: Option[BotRecord],
@@ -141,7 +142,9 @@ object PluginEventRuntime:
       .callToolOutcome(tool, args)
       .timeoutTo(
         DetectorCallTimeout,
-        IO.raiseError(new java.util.concurrent.TimeoutException(s"detector tool '$tool' timed out after $DetectorCallTimeout"))
+        IO.raiseError(
+          new java.util.concurrent.TimeoutException(s"detector tool '$tool' timed out after $DetectorCallTimeout")
+        )
       )
 
   private def lookupPluginClient(plugin: PluginRegistry.PluginDef, tool: String): Option[McpClient] =
@@ -185,7 +188,8 @@ final class DefaultPluginEventRuntime(
 
   private val logger = NebflowLogger.forName("stand.eventtask.plugin-event")
 
-  private def fail(reason: String): IO[ConditionOutcome] = IO.pure(ConditionOutcome(ConditionVerdict.Failed(reason), None))
+  private def fail(reason: String): IO[ConditionOutcome] =
+    IO.pure(ConditionOutcome(ConditionVerdict.Failed(reason), None))
 
   override def evaluate(
     task: EventTask,
@@ -202,8 +206,7 @@ final class DefaultPluginEventRuntime(
             fail(s"Plugin event '$pluginName/$eventId' has no owner bot")
           case Some(bot) =>
             val assigned = bot.plugins.map(_.trim).filter(_.nonEmpty).distinct
-            if !assigned.contains(pluginName) then
-              fail(s"Plugin '$pluginName' is not assigned to bot '${bot.id}'")
+            if !assigned.contains(pluginName) then fail(s"Plugin '$pluginName' is not assigned to bot '${bot.id}'")
             else
               resolvePlugin(pluginName).flatMap {
                 case Left(err) => fail(err)
@@ -239,7 +242,9 @@ final class DefaultPluginEventRuntime(
                                     callTool(client, tool, args).attempt.flatMap {
                                       case Left(err) =>
                                         val reason =
-                                          Option(err.getMessage).filter(_.trim.nonEmpty).getOrElse(err.getClass.getSimpleName)
+                                          Option(err.getMessage)
+                                            .filter(_.trim.nonEmpty)
+                                            .getOrElse(err.getClass.getSimpleName)
                                         fail(s"detector tool '$tool' call failed: $reason")
                                       case Right(McpCardProtocol.McpCallOutcome.Normal(text, false)) =>
                                         parseDetectionResult(text, decl) match
@@ -281,12 +286,10 @@ final class DefaultPluginEventRuntime(
                                                     ConditionOutcome(
                                                       ConditionVerdict.Met,
                                                       Some(nextState),
-                                                      pluginEventHit =
-                                                        Some(PluginEventHit(fresh.size, result.maxUid))
+                                                      pluginEventHit = Some(PluginEventHit(fresh.size, result.maxUid))
                                                     )
                                                   )
-                                                else
-                                                  IO.pure(ConditionOutcome(ConditionVerdict.Unmet, Some(nextState)))
+                                                else IO.pure(ConditionOutcome(ConditionVerdict.Unmet, Some(nextState)))
                                       case Right(McpCardProtocol.McpCallOutcome.Normal(text, true)) =>
                                         fail(s"detector tool '$tool' returned error: ${text.take(200)}")
                                       case Right(McpCardProtocol.McpCallOutcome.PendingCard(_, _)) =>
@@ -296,7 +299,9 @@ final class DefaultPluginEventRuntime(
                                       case Right(McpCardProtocol.McpCallOutcome.MalformedCard(err)) =>
                                         fail(s"detector tool '$tool' returned a malformed card — discarded: $err")
                                       case Right(McpCardProtocol.McpCallOutcome.UnsupportedCard(cardType, _)) =>
-                                        fail(s"detector tool '$tool' returned an unsupported card '$cardType' — discarded")
+                                        fail(
+                                          s"detector tool '$tool' returned an unsupported card '$cardType' — discarded"
+                                        )
                                     }
                         }
               }

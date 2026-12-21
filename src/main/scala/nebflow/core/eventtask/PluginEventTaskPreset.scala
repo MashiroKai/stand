@@ -3,7 +3,7 @@ package nebflow.core.eventtask
 import cats.effect.IO
 import cats.syntax.all.*
 import nebflow.core.{BotRecord, BotTaskIsolation}
-import nebflow.core.plugin.{PluginRegistry}
+import nebflow.core.plugin.PluginRegistry
 import nebflow.shared.NebflowLogger
 
 /**
