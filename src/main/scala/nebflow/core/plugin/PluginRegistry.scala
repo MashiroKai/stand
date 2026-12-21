@@ -364,6 +364,39 @@ object PluginRegistry:
   /** 交互性工具永不参与事件检测（协议批 B1–B3 落地前的宿主侧硬闸；`send_email` 是唯一交互性工具）。 */
   val PluginEventInteractiveTools: Set[String] = Set("send_email")
 
+  // ── B3 两层注入·清单字段（协议批 #5320/#5767）────────────────────────────
+
+  /** extensions 两段注入声明键（缺键 = 旧行为逐字节不变——增量键容忍读法，永不拒载）。 */
+  val InjectionExtensionKey: String = "org.nebflow/injection"
+
+  /**
+   * 两段注入声明的一段（forBot / forDelegate 共形）。字段全可选；缺段 = 该段按
+   * 旧协议映射（迁移面归 B7）；渲染与注入面归 B4（0 级）/ B5（1 级下发）——
+   * 本批（B3）只做**声明解析 + schema 校验 + 越界告警**，不改任何注入行为。
+   */
+  final case class InjectionSegment(
+    /** 沟通 prompt（forBot = 0 级会话沟通要求；forDelegate = 派发沟通要求）。 */
+    prompt: Option[String] = None,
+    /** 能力清单。 */
+    capabilities: List[String] = Nil,
+    /** 知识段（markdown 文本）。 */
+    knowledge: Option[String] = None,
+    /** 工具白名单（该段可用的工具名）。 */
+    tools: List[String] = Nil
+  )
+
+  /**
+   * 两段注入 + 工具级交互性声明（`extensions["org.nebflow/injection"]`）。
+   * `interactiveTools`：工具名 → 是否交互（裁定③「清单工具级声明为主」）——
+   * 声明只作**数据面**（B4/B5 渲染消费）；引擎按行为复核（B1 卡闸 / B2 写类
+   * 零授予）不因声明而放宽，未声明且行为交互照旧按交互处理。
+   */
+  final case class InjectionDecl(
+    forBot: Option[InjectionSegment] = None,
+    forDelegate: Option[InjectionSegment] = None,
+    interactiveTools: Map[String, Boolean] = Map.empty
+  )
+
   /**
    * 注册表条目（§B.3 产出结构）。author 为渲染字符串（§5.4 author object 的
    * name/email/url 摘要）；homepage/repository/license/keywords 为 §5.4 元数据
@@ -439,6 +472,11 @@ object PluginRegistry:
     botCapabilities: List[String] = Nil,
     /** Bot 型插件事件声明（`extensions["org.nebflow/bot"].events`；E5b 来信提醒）。 */
     botEvents: List[BotEventDecl] = Nil,
+    /**
+     * B3 两段注入声明（`extensions["org.nebflow/injection"]`）：forBot / forDelegate
+     * 段 + 工具级交互性标记。缺键 = None（旧行为逐字节不变——增量键容忍读法）。
+     */
+    injection: Option[InjectionDecl] = None,
     /** manifest `plugin.json` 中声明的默认归属项目列表（缺省 Nil = 通用插件）。 */
     manifestProjects: List[String] = Nil,
     /**
@@ -1564,6 +1602,15 @@ object PluginRegistry:
       trust = PluginBlockPolicy.entryFor(pname) match
         case Some(b) => TrustStatus.Blocked(at = b.at, by = b.by, reason = b.reason)
         case None => TrustStatus.Trusted(approvedAt = trustRec.map(_.approvedAt).getOrElse(0L), digest = digest)
+      // B3：两段注入声明解析——必须在 warnings 定格（下方 warnings.toList）之前，
+      // 解析新增的越界/类型告警才进得进 PluginDef.warnings。
+      injectionDecl = parseInjectionDecl(
+        c.downField("extensions").downField(InjectionExtensionKey),
+        pname,
+        toolsExtension,
+        engineTools,
+        warnings
+      )
     yield PluginDef(
       name = pname,
       version = version,
@@ -1593,11 +1640,110 @@ object PluginRegistry:
       botPrompt = botPrompt,
       botCapabilities = botCapabilities,
       botEvents = botEvents,
+      injection = injectionDecl,
       manifestProjects = manifestProjects,
       projects = effectiveProjects
     )
     end for
   end loadPlugin
+
+  // ── B3：两段注入声明解析（容忍读法——增量键永不拒载）────────────────────
+
+  /** 两段注入声明的合法键（越界告警面）。 */
+  private val InjectionTopKeys: Set[String] = Set("forBot", "forDelegate", "tools")
+  private val InjectionSegmentKeys: Set[String] = Set("prompt", "capabilities", "knowledge", "tools")
+
+  private def injectionStringField(
+    seg: io.circe.ACursor,
+    key: String,
+    where: String,
+    warnings: mutable.ListBuffer[String]
+  ): Option[String] =
+    seg.downField(key).as[Option[String]] match
+      case Right(v) => v.map(_.trim).filter(_.nonEmpty)
+      case Left(_) =>
+        warnings += s"$where.$key must be a string — ignored"
+        None
+
+  private def injectionStringListField(
+    seg: io.circe.ACursor,
+    key: String,
+    where: String,
+    warnings: mutable.ListBuffer[String]
+  ): List[String] =
+    seg.downField(key).as[Option[List[String]]] match
+      case Right(v) => v.getOrElse(Nil).map(_.trim).filter(_.nonEmpty).distinct
+      case Left(_) =>
+        warnings += s"$where.$key must be an array of strings — ignored"
+        Nil
+
+  /**
+   * 解析 `extensions["org.nebflow/injection"]`（B3，协议批 #5320/#5767）。
+   * 容忍读法：缺键 = None；类型错 / 越界键 = 告警 + 忽略该值（装载不受扰——
+   * 增量键永不变成拒载面，useWhen 同款纪律）。工具名越界判据（装载层可验面）：
+   * 引擎动词不属本插件 / builtin 不在本包 `org.nebflow/tools` 授予内 ⇒ 告警
+   * （授予面仍由 B1/B2 行为判定把守，声明不扩权）；MCP 工具名握手后才可验，
+   * 装载层不猜（不告警、如实记录声明）。
+   */
+  private def parseInjectionDecl(
+    extCursor: io.circe.ACursor,
+    pname: String,
+    toolsExtension: List[String],
+    engineTools: List[String],
+    warnings: mutable.ListBuffer[String]
+  ): Option[InjectionDecl] =
+    if !extCursor.succeeded then None
+    else
+      val prefix = s"extensions[$InjectionExtensionKey]"
+      extCursor.keys.foreach { keys =>
+        val out = keys.filterNot(InjectionTopKeys)
+        if out.nonEmpty then
+          warnings += s"$prefix has unknown field(s) ${out.mkString(", ")} — ignored " +
+            "(two-layer injection declaration accepts only forBot/forDelegate/tools)"
+      }
+
+      def segment(name: String): Option[InjectionSegment] =
+        val seg = extCursor.downField(name)
+        if !seg.succeeded then None
+        else
+          seg.keys.foreach { keys =>
+            val out = keys.filterNot(InjectionSegmentKeys)
+            if out.nonEmpty then
+              warnings += s"$prefix.$name has unknown field(s) ${out.mkString(", ")} — ignored " +
+                "(segment accepts only prompt/capabilities/knowledge/tools)"
+          }
+          Some(
+            InjectionSegment(
+              prompt = injectionStringField(seg, "prompt", s"$prefix.$name", warnings),
+              capabilities = injectionStringListField(seg, "capabilities", s"$prefix.$name", warnings),
+              knowledge = injectionStringField(seg, "knowledge", s"$prefix.$name", warnings),
+              tools = injectionStringListField(seg, "tools", s"$prefix.$name", warnings)
+            )
+          )
+
+      val forBot = segment("forBot")
+      val forDelegate = segment("forDelegate")
+      val interactiveTools: Map[String, Boolean] =
+        val t = extCursor.downField("tools")
+        if !t.succeeded then Map.empty
+        else
+          t.keys.toList.flatten.flatMap { toolName =>
+            t.downField(toolName).as[Boolean] match
+              case Right(flag) => Some(toolName -> flag)
+              case Left(_) =>
+                warnings += s"$prefix.tools[$toolName] must be a boolean — entry ignored"
+                None
+          }.toMap
+      interactiveTools.keys.foreach { toolName =>
+        if EngineToolWhitelist.contains(toolName) && !engineTools.contains(toolName) then
+          warnings += s"$prefix.tools[$toolName] names an engine verb not declared by plugin '$pname' " +
+            "— out-of-scope (grants stay governed by engine behavior gates)"
+        else if BuiltinToolWhitelist.contains(toolName) && !toolsExtension.contains(toolName) then
+          warnings += s"$prefix.tools[$toolName] names a builtin tool not granted by plugin '$pname' " +
+            "(org.nebflow/tools) — out-of-scope"
+      }
+      if forBot.isEmpty && forDelegate.isEmpty && interactiveTools.isEmpty then None
+      else Some(InjectionDecl(forBot = forBot, forDelegate = forDelegate, interactiveTools = interactiveTools))
 
   /** Parse `extensions["org.nebflow/bot"].events[]`; malformed entries are skipped with a warning (never reject load). */
   private def parseBotEvents(

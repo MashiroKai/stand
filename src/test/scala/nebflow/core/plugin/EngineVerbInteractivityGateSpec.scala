@@ -46,8 +46,7 @@ class EngineVerbInteractivityGateSpec extends CatsEffectSuite:
     // 非交互动词：观测与浏览器动词
     val nonInteractive = (BrowserVerbNames.All.toSet ++ DesktopVerbNames.All.toSet) -- interactiveAll
     assert(nonInteractive.nonEmpty, "观测/浏览器动词应存在")
-    nonInteractive.foreach(v =>
-      assertEquals(PluginRegistry.engineToolInteractive(v), false, s"$v 不应标交互性"))
+    nonInteractive.foreach(v => assertEquals(PluginRegistry.engineToolInteractive(v), false, s"$v 不应标交互性"))
 
   test("InteractiveBuiltinTools：与 builtin 白名单不相交（现三件皆非交互——属性面先行）"):
     assertEquals(
@@ -55,7 +54,8 @@ class EngineVerbInteractivityGateSpec extends CatsEffectSuite:
       Set.empty[String]
     )
     PluginRegistry.BuiltinToolWhitelist.foreach(v =>
-      assertEquals(PluginRegistry.builtinToolInteractive(v), false, s"$v 不应标交互性"))
+      assertEquals(PluginRegistry.builtinToolInteractive(v), false, s"$v 不应标交互性")
+    )
 
   // ── 2. 装配面：写类动词对 1 / 2 级零授予 ─────────────────────────────
 
@@ -112,7 +112,13 @@ class EngineVerbInteractivityGateSpec extends CatsEffectSuite:
     nebflow.core.desktop.DesktopWrite.install(new nebflow.core.desktop.DesktopWrite.Executor:
       def focus(t: nebflow.core.desktop.DesktopWrite.TargetSpec) =
         IO { executed += 1; Right(nebflow.core.desktop.DesktopWrite.ExecOutcome("uia", "")) }
-      def click(t: nebflow.core.desktop.DesktopWrite.TargetSpec, x: Option[Int], y: Option[Int], c: Option[String], b: String) =
+      def click(
+        t: nebflow.core.desktop.DesktopWrite.TargetSpec,
+        x: Option[Int],
+        y: Option[Int],
+        c: Option[String],
+        b: String
+      ) =
         IO.pure(Left("unreachable"))
       def typeText(t: nebflow.core.desktop.DesktopWrite.TargetSpec, r: String) = IO.pure(Left("unreachable"))
       def keySequence(s: String) = IO.pure(Left("unreachable"))
