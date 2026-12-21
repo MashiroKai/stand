@@ -87,6 +87,97 @@ class NeblinkService private (
   /** 双地址主备选路状态（feat/kai-accel-hybrid-20261221）：relay 隧道（写侧唯一）与 REST 客户端（读侧）共读同一份。 */
   val serverFailover: NeblinkServerFailover = new NeblinkServerFailover
 
+  // ===== KAI 分流双平面（台账 #5760 P3）—— 数据面状态（纯内存，不落盘）=====
+
+  /**
+   * 最近收账的权威下发 `relay` 块（转发点 = `NeblinkDiscovery` 两腿；替换/粘性
+   * 语义由两腿调用点定）。纯内存（设计稿 E8：不进 updateConfig 落盘，重启自然
+   * 重取）。None = 无下发且无 relayUrl 覆盖 ⇒ 单平面现状。
+   */
+  private val relayDownlinkRef: Ref[IO, Option[RelayDownlink]] = Ref.unsafe[IO, Option[RelayDownlink]](None)
+
+  /**
+   * 数据平面选路状态（设计稿 R1：per-plane 复用 `NeblinkServerFailover` 语义）。
+   * 写侧唯一 = 数据隧道重连循环（每拍 `pick`，拨号失败 `reportFailure`，稳定建连
+   * `reportSuccess`）；读侧 = REST（`relayPlaneOrigin`）与心跳 presence 计算。
+   */
+  val relayPlaneFailover: NeblinkServerFailover = new NeblinkServerFailover
+
+  @volatile private var _dataTunnel: Option[NeblinkRelayTunnel] = None
+
+  /** 数据隧道注册（GatewayMain 装配点）。不进 `relayTunnelOpt`——那是控制面状态脸。 */
+  def setDataTunnel(tunnel: NeblinkRelayTunnel): Unit = _dataTunnel = Some(tunnel)
+  def dataTunnelOpt: Option[NeblinkRelayTunnel] = _dataTunnel
+
+  /** 数据隧道 ensure 登记面（与 setRelayTunnelStarter 同形态；ensureRelayTunnel 一并拉起）。 */
+  private val dataTunnelStarter: Ref[IO, Option[IO[Unit]]] = Ref.unsafe[IO, Option[IO[Unit]]](None)
+  def setDataTunnelStarter(starter: IO[Unit]): IO[Unit] = dataTunnelStarter.set(Some(starter))
+
+  /** 下发收账（登录/会话腿 = **替换语义**：重登到未配置节点的权威 ⇒ 面随 R1/R2 退场）。 */
+  def setRelayDownlink(dl: Option[RelayDownlink]): IO[Unit] =
+    relayDownlinkRef.set(dl) *> wakeDataTunnel
+
+  /** 下发收账（心跳腿 = **粘性语义**：键缺席不撕已有面——撕面只发生在登录腿）。 */
+  def refreshRelayDownlink(dl: Option[RelayDownlink]): IO[Unit] =
+    dl match
+      case Some(_) => relayDownlinkRef.set(dl) *> wakeDataTunnel
+      case None => IO.unit
+
+  private def wakeDataTunnel: IO[Unit] = _dataTunnel.fold(IO.unit)(_.ensure())
+
+  def relayDownlink: IO[Option[RelayDownlink]] = relayDownlinkRef.get
+
+  /**
+   * 控制面现役权威 origin（与 `NeblinkClient.serverOrigin` 同一读数——同一份
+   * `serverFailover` 状态，字符串恒相等，R2 的 `== serverOrigin` 分派判据靠它）。
+   */
+  def authorityOriginNow: IO[Option[String]] =
+    configRef.get.map(_.neblinkServer.map(s => serverFailover.currentOrigin(s.url, s.fallbackUrl)))
+
+  /** 生效节点地址：下发首行 > relayUrl 调试覆盖（优先级 = 下发 > relayUrl > 无）。 */
+  private def effectiveNodeUrl(cfg: NeblinkConfig, dl: Option[RelayDownlink]): Option[String] =
+    dl.flatMap(_.nodes.headOption).map(_.url).orElse(cfg.neblinkServer.flatMap(_.relayUrl))
+
+  /**
+   * 数据隧道本拍拨号地址（写侧拍，设计稿 R1）：[下发节点] → [权威 origin]，
+   * per-plane pick（主址拨号失败切备；备址驻留期每 10 拍回探节点）。不可解析 ⇒
+   * None（数据隧道安静空转 = 等价现状）。
+   */
+  def relayPlaneDialUrl: IO[Option[String]] =
+    for
+      dl <- relayDownlinkRef.get
+      cfg <- configRef.get
+      auth <- authorityOriginNow
+    yield effectiveNodeUrl(cfg, dl).map(n => relayPlaneFailover.pick(n, auth.getOrElse("")))
+
+  /**
+   * 数据平面 REST origin（设计稿 R2）：节点 url（数据面健康：lastGood / 偏好面），
+   * 否则权威 origin。不可解析 ⇒ None（调用方走既有 relayExec = serverOrigin，
+   * 老权威单平面现状逐字节）。
+   */
+  def relayPlaneOrigin: IO[Option[String]] =
+    for
+      dl <- relayDownlinkRef.get
+      cfg <- configRef.get
+      auth <- authorityOriginNow
+    yield effectiveNodeUrl(cfg, dl).map(n => relayPlaneFailover.currentOrigin(n, auth))
+
+  /**
+   * 心跳上行的数据面在场回报（设计稿 §4a 槽位 3）。None = 无下发 ⇒ 心跳不带
+   * `relay` 键（宁缺勿假——presence 是权威 307 门的判据）。state 推导见
+   * [[NeblinkRelayTunnel.planeStateOf]]。
+   */
+  def relayPlaneUplink: IO[Option[RelayPlaneUplink]] =
+    for
+      dl <- relayDownlinkRef.get
+      cfg <- configRef.get
+      auth <- authorityOriginNow
+    yield dl.flatMap(_.nodes.headOption).map { node =>
+      val dial = _dataTunnel.flatMap(_.currentConnectionUrl)
+      val running = _dataTunnel.fold(false)(_.isRunning)
+      RelayPlaneUplink(node.name, NeblinkRelayTunnel.planeStateOf(running, dial, node.url, auth))
+    }
+
   // ===== 踢下线停摆位（2026-09-14 踢旧批 r2，作者 17:07 裁定 C+B·客户端一刀）=====
   //
   // 为什么放在**服务**上而不是隧道里（r2 唯一失败点的返工面 1/2）：被踢端要停的不止
@@ -371,6 +462,12 @@ class NeblinkService private (
       relayTunnelStarter.get.flatMap {
         case Some(starter) => starter *> drainLogoutOutbox.start.void
         case None => drainLogoutOutbox.start.void
+      } *> dataTunnelStarter.get.flatMap {
+        // KAI 双平面（#5760 P3）：会话铸造 ⇒ 数据隧道同样 ensure——下发可能在
+        // 本次会话的登录/心跳响应里刚到，唤醒它即刻拨号（幂等：running 时 =
+        // signalWake；未启动时 = 拉起 loop）。
+        case Some(starter) => starter
+        case None => IO.unit
       }
     }
 
