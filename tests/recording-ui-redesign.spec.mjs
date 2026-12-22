@@ -574,6 +574,12 @@ async function desktopPass(browser, colorScheme, tag) {
   const s = await createSession(browser, { width: 1440, height: 900, colorScheme, apiStubs: API });
   await s.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
   await settle(s.page, 700);
+  // #5794（作者裁定）：录音入口不再挂数字角标——按钮里不允许有 .activity-badge 槽。
+  const badgeProbe = await s.page.evaluate(() => {
+    const btn = document.getElementById('recording-btn');
+    return { hasBtn: !!btn, hasBadge: btn ? !!btn.querySelector('.activity-badge') : null };
+  });
+  ok(`desktop/${tag} 录音入口无角标`, badgeProbe.hasBtn && badgeProbe.hasBadge === false, JSON.stringify(badgeProbe));
   await s.page.locator('#recording-btn').click();
   await settle(s.page, 700);
 
@@ -606,8 +612,10 @@ async function desktopPass(browser, colorScheme, tag) {
   ]), `desktop/${tag} 侧栏`);
   await shot(s.page, `10-desktop-sidebar-${tag}`);
 
-  // hover 显示 ⋯ 圆钮（28×28）
+  // hover 显示 ⋯ 圆钮（28×28）；#5794（作者裁定）：hover 不得引起文字排版变化——
+  // padding-right 在悬停前后必须相等（旧口径 itemPadR >= 30 已随 hover 排版位移一起废除）。
   const rowD2 = s.page.locator('.recording-row[data-rec-row="rec-2"]');
+  const restPadR = await rowD2.evaluate((r) => parseFloat(getComputedStyle(r.querySelector('.recording-item')).paddingRight) || 0);
   await rowD2.hover();
   await settle(s.page, 350);
   const hover = await s.page.evaluate(`(() => {
@@ -616,10 +624,10 @@ async function desktopPass(browser, colorScheme, tag) {
     const more = r.querySelector('.row-more');
     return { cls: r.className, display: getComputedStyle(more).display, more: rect(more), itemPadR: parseFloat(getComputedStyle(r.querySelector('.recording-item')).paddingRight) || 0 };
   })()`);
-  ok(`desktop/${tag} 悬停显示 ⋯ 圆钮（28×28）`,
+  ok(`desktop/${tag} 悬停显示 ⋯ 圆钮（28×28）且不改文字排版`,
     /is-hover/.test(hover.cls) && /flex$/.test(hover.display) && hover.more
-      && Math.abs(hover.more.w - 28) <= 1 && Math.abs(hover.more.h - 28) <= 1 && hover.itemPadR >= 30,
-    JSON.stringify(hover));
+      && Math.abs(hover.more.w - 28) <= 1 && Math.abs(hover.more.h - 28) <= 1 && hover.itemPadR === restPadR,
+    JSON.stringify({ ...hover, restPadR }));
   await shot(s.page, `10b-desktop-hover-${tag}`);
 
   // ── 11 右键菜单（4 项：重命名 / 交给智能体 / 导出 Markdown / 删除红字） ──
@@ -814,6 +822,57 @@ async function ghostPass(browser) {
   await s.close();
 }
 
+// #5794：幽灵删除优雅降级——DELETE 打 404（RECORDING_NOT_FOUND，复刻旧后端/孤儿行
+// 残留下的幽灵条目）⇒ 列表滑删不打红字报死：行就地移除。单独 session（不破既有
+// pass 的行数断言），只走 light 一轮；harness 的桩匹配不分 method，故用 page.route
+// 后注册（优先命中）做 method 感知桩，非 DELETE 回落 harness 桩。
+async function ghostDeletePass(browser) {
+  const DEL_GHOST = {
+    ...DONE1, id: 'rec-del-ghost', title: '幽灵删除 · 后端已清行', status: 'failed',
+    error: { code: 'INTERRUPTED', message: 'transcription was interrupted by an engine restart; retry to continue' },
+    createdAtMs: NOW - 300_000,
+  };
+  const DEL_API = {
+    ...API,
+    '/api/recordings': { body: { ok: true, recordings: [RUNNING, DONE1, DONE2, DEL_GHOST] } },
+  };
+  const s = await createSession(browser, { width: 390, height: 844, isMobile: true, hasTouch: true, colorScheme: 'light', apiStubs: DEL_API });
+  await s.page.route('**/api/recordings/rec-del-ghost', (route) => {
+    if (route.request().method() === 'DELETE') {
+      return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ ok: false, code: 'RECORDING_NOT_FOUND', error: 'unknown recording rec-del-ghost' }) });
+    }
+    return route.fallback();
+  });
+  await s.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
+  await settle(s.page, 700);
+  await s.page.locator('#mobile-dock .dock-key[data-dock="workbench"]').click();
+  await settle(s.page, 400);
+  await s.page.locator('.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="recordings"]').click();
+  await settle(s.page, 800);
+  const before = await s.page.evaluate(() => [...document.querySelectorAll('.rm-row')].map((r) => r.getAttribute('data-rm-row')));
+  ok(`ghostDelete 列表含幽灵行（4 行）`, JSON.stringify(before) === JSON.stringify(['rec-running', 'rec-8eff4aea', 'rec-2', 'rec-del-ghost']), JSON.stringify(before));
+  // 滑删 → 行内确认 → 确认删除（与 03 同一路径）。
+  await dragRow(s.page, '.rm-row[data-rm-row="rec-del-ghost"]', -240);
+  await s.page.locator('.rm-row[data-rm-row="rec-del-ghost"] [data-swipe-action="delete"]').click();
+  await settle(s.page, 400);
+  await s.page.locator('.rm-row[data-rm-row="rec-del-ghost"] [data-swipe-action="confirm"]').click();
+  await settle(s.page, 900);
+  const after = await s.page.evaluate(() => {
+    const rows = [...document.querySelectorAll('.rm-row')].map((r) => r.getAttribute('data-rm-row'));
+    const note = document.querySelector('.mobile-page[data-page="recordings"] .rm-note');
+    return {
+      rows,
+      noteText: note?.textContent?.trim() || '',
+      noteErr: !!note?.classList.contains('rm-note--err'),
+    };
+  });
+  ok(`ghostDelete 幽灵行就地移除（回到 3 行）`,
+    JSON.stringify(after.rows) === JSON.stringify(['rec-running', 'rec-8eff4aea', 'rec-2']), JSON.stringify(after.rows));
+  ok(`ghostDelete 无红字报死`, !after.noteErr, JSON.stringify(after));
+  ok(`ghostDelete 零页面异常`, s.errors.length === 0, JSON.stringify(s.errors));
+  await s.close();
+}
+
 const pw = loadPlaywright();
 const { browser } = await launchBrowser(pw.mod);
 try {
@@ -822,6 +881,7 @@ try {
   await desktopPass(browser, 'light', 'light');
   await desktopPass(browser, 'dark', 'dark');
   await ghostPass(browser);
+  await ghostDeletePass(browser);
   console.log(`\nrecording-ui-redesign: ${checks} PASS`);
 } finally {
   await browser.close();

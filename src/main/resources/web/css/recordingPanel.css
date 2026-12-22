@@ -1619,10 +1619,9 @@ body.mobile-layer .rm-sheet-row--field { grid-template-columns: minmax(0, 1fr); 
 .recording-row:hover .row-more,
 .recording-row.is-hover .row-more,
 .recording-row:focus-within .row-more { display: inline-flex; }
-.recording-row:hover .recording-item-thumb,
-.recording-row.is-hover .recording-item-thumb { visibility: hidden; }
-.recording-row:hover .recording-item,
-.recording-row.is-hover .recording-item { padding-right: 34px; }
+/* #5794（作者裁定）：hover 不得引起文字排版变化——已去掉 hover 态的
+   padding-right: 34px 与缩略图 visibility 切换（两者都会让行内文字位移/重排）；
+   row-more 按钮本就绝对定位，悬停浮出不改布局。 */
 
 /* 运行中行附加说明：「进行中，完成后可删除」 */
 .recording-item-note {

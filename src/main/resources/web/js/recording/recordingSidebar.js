@@ -43,8 +43,6 @@ const ENGINE_HOST_ID = 'recording-engine-host';
 const PROJECT_HOST_ID = 'recording-project-host';
 const CAPTURE_HOST_ID = 'recording-capture-host';
 const SEARCH_INPUT_ID = 'recording-search-input';
-/** 已看过的录音 id（「已完成还没看过」= 不在本表里的 completed 条数）。 */
-const SEEN_KEY = 'nebflow_recording_seen_v1';
 /** 导入时关联的项目名（项目术语表来源；可选，空 = 不关联）。 */
 const PROJECT_KEY = 'nebflow_recording_project_v1';
 /** 引擎在线探测节流（真实 /test 探测，每引擎 60 秒最多一次）。 */
@@ -130,47 +128,6 @@ const capture = {
 
 function listHost() {
   return document.getElementById(LIST_ID);
-}
-
-// ── 未读数字丸（活动栏图标）───────────────────────────────────────────────
-
-function seenSet() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(SEEN_KEY) || '[]');
-    return new Set(Array.isArray(raw) ? raw.map(String) : []);
-  } catch { return new Set(); }
-}
-
-function saveSeen(set) {
-  try { localStorage.setItem(SEEN_KEY, JSON.stringify([...set].slice(-500))); } catch { /* 存不了只影响下次 */ }
-}
-
-function unreadCount() {
-  const seen = seenSet();
-  return state.items.filter((r) => String(r?.status || '') === 'completed'
-    && !seen.has(String(r?.id || ''))).length;
-}
-
-function paintBadge() {
-  const btn = document.getElementById('recording-btn');
-  if (!btn) return;
-  // 角标槽在 index.html 的按钮里（.activity-badge = 全站统一绿色计数丸，零新样式）。
-  const badge = btn.querySelector('.activity-badge');
-  if (!(badge instanceof HTMLElement)) return;
-  const n = unreadCount();
-  badge.textContent = n > 99 ? '99+' : String(n);
-  badge.hidden = n <= 0;
-}
-
-/** 打开过一份录音的文稿（转写完成）= 记入 seen ⇒ 数字丸减一。 */
-export function markRecordingSeen(id) {
-  const recId = String(id || '');
-  if (!recId) return;
-  const seen = seenSet();
-  if (seen.has(recId)) return;
-  seen.add(recId);
-  saveSeen(seen);
-  paintBadge();
 }
 
 // ── 列表 ──────────────────────────────────────────────────────────────────
@@ -455,7 +412,6 @@ function confirmDeleteFromRow(summary) {
         state.actionError = null;
         state.items = state.items.filter((r) => String(r?.id || '') !== id);
         paintList();
-        paintBadge();
         void import('./recordingTranscriptTab.js')
           .then((m) => { if (typeof m.closeRecordingTab === 'function') m.closeRecordingTab(id); })
           .catch(() => {});
@@ -484,7 +440,6 @@ export async function reloadRecordingList() {
     state.loading = false;
     paintList();
     paintImportBtn();
-    paintBadge();
   }
 }
 
@@ -497,7 +452,6 @@ function applyFrame(rec) {
   if (idx >= 0) state.items[idx] = { ...state.items[idx], ...summary, segments: state.items[idx].segments };
   else state.items = [summary, ...state.items];
   paintList();
-  paintBadge();
   broadcastRecordingFrame(summary);
 }
 
@@ -1412,7 +1366,6 @@ export function mountRecordingSidebar() {
   }
   if (!state.loaded) void reloadRecordingList();
   if (!engineState.loaded && !engineState.loading) void reloadEngines();
-  paintBadge();
 }
 
 /** 侧栏面板每次被激活时调（activityBar 的按钮点击路径）——首帧已读过则不重复取。 */

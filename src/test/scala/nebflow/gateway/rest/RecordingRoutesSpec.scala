@@ -1068,6 +1068,147 @@ class RecordingRoutesSpec extends CatsEffectSuite:
       RecordingPanel.reset().unsafeRunSync()
   }
 
+  test("#5794 幽灵删除：归属行缺失（孤儿）⇒ 200 删成（记录+音频清场），不再 404 unknown recording") {
+    val tmp = os.temp.dir(prefix = "rec-del-ghost-")
+    val original = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    try
+      (for
+        (api, sessions, _) <- makeApi(tmp)
+        acc <- sessions.create("acc-ghost", GatewaySessionStore.OriginRelayMint, "test")
+        audioDir = tmp.toNIO.resolve("uploads").resolve("recordings")
+        _ = Files.createDirectories(audioDir)
+        _ = Files.write(audioDir.resolve("ghost.wav"), "RIFF-ghost".getBytes(StandardCharsets.UTF_8))
+        rec = RecordingRecord
+          .fresh(
+            title = "孤儿录音",
+            audioPath = Some("recordings/ghost.wav"),
+            sourceUrl = None,
+            mimeType = None,
+            sizeBytes = Some(11L),
+            hotwords = Nil,
+            projectId = None,
+            nowMs = System.currentTimeMillis()
+          )
+          .copy(status = RecordingStatus.Failed)
+        saved <- RecordingStore.save(rec)
+        // 夹具前置：不写 owner 行（boot adoption 也未跑）——复刻 rec-37119826 的盘上形态。
+        rowBefore <- OwnerStore.forDataRoot(tmp.toNIO).resolveResource("recording", saved.id)
+        _ = assert(rowBefore.isEmpty, "fixture precondition: owner row must be missing")
+        resp <- api(
+          Request[IO](Method.DELETE, Uri.unsafeFromString(s"/recordings/${saved.id}"))
+            .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+        ).value
+        _ = assertEquals(resp.map(_.status), Some(Status.Ok), "missing owner row must not 404 the delete")
+        body <- resp.get.as[Json]
+        _ = assertEquals(body.hcursor.downField("ok").as[Boolean], Right(true))
+        gone <- RecordingStore.read(saved.id)
+        _ = assert(gone.isEmpty, "ghost record must be deleted")
+        _ = assert(!Files.exists(audioDir.resolve("ghost.wav")), "audio artifact must be deleted")
+      yield ()).unsafeRunSync()
+    finally
+      PathUtil.setDataRoot(original)
+      os.remove.all(tmp)
+      RecordingPanel.reset().unsafeRunSync()
+  }
+
+  test("#5794 双幽灵：行与记录都缺 ⇒ 200 幂等清场；他人行仍 404（隔离不放宽）") {
+    val tmp = os.temp.dir(prefix = "rec-del-ghost2-")
+    val original = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    try
+      (for
+        (api, sessions, _) <- makeApi(tmp)
+        acc <- sessions.create("acc-ghost2", GatewaySessionStore.OriginRelayMint, "test")
+        other <- sessions.create("acc-other2", GatewaySessionStore.OriginRelayMint, "test")
+        // 双幽灵：id 无行无记录 ⇒ 幂等 200。
+        resp <- api(
+          Request[IO](Method.DELETE, Uri.unsafeFromString("/recordings/rec-nothing"))
+            .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+        ).value
+        _ = assertEquals(resp.map(_.status), Some(Status.Ok), "double-ghost delete must be idempotent 200")
+        // 他人行：记录与行都属 other ⇒ 对 acc 仍 404，记录原样保留。
+        foreign = RecordingRecord
+          .fresh(
+            title = "他人录音",
+            audioPath = None,
+            sourceUrl = None,
+            mimeType = None,
+            sizeBytes = None,
+            hotwords = Nil,
+            projectId = None,
+            nowMs = System.currentTimeMillis()
+          )
+          .copy(status = RecordingStatus.Completed)
+        savedForeign <- RecordingStore.save(foreign)
+        _ <- OwnerStore
+          .forDataRoot(tmp.toNIO)
+          .createResource("recording", savedForeign.id, Credential.ViaSession(other))
+        respF <- api(
+          Request[IO](Method.DELETE, Uri.unsafeFromString(s"/recordings/${savedForeign.id}"))
+            .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+        ).value
+        _ = assertEquals(respF.map(_.status), Some(Status.NotFound), "foreign row must stay 404")
+        bodyF <- respF.get.as[Json]
+        _ = assertEquals(bodyF.hcursor.downField("code").as[String], Right("RECORDING_NOT_FOUND"))
+        still <- RecordingStore.read(savedForeign.id)
+        _ = assert(still.isDefined, "foreign record must survive the denied delete")
+      yield ()).unsafeRunSync()
+    finally
+      PathUtil.setDataRoot(original)
+      os.remove.all(tmp)
+      RecordingPanel.reset().unsafeRunSync()
+  }
+
+  test("#5794 重试幽灵：归属行缺失 ⇒ 不再 404（无引擎 503 ENGINE_NOT_CONFIGURED），行就地补上") {
+    val tmp = os.temp.dir(prefix = "rec-retry-ghost-")
+    val original = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    try
+      (for
+        (api, sessions, _) <- makeApi(tmp)
+        acc <- sessions.create("acc-ghost3", GatewaySessionStore.OriginRelayMint, "test")
+        rec = RecordingRecord
+          .fresh(
+            title = "孤儿重试",
+            audioPath = None,
+            sourceUrl = None,
+            mimeType = None,
+            sizeBytes = None,
+            hotwords = Nil,
+            projectId = None,
+            nowMs = System.currentTimeMillis()
+          )
+          .copy(status = RecordingStatus.Failed)
+        saved <- RecordingStore.save(rec)
+        resp <- api(
+          Request[IO](Method.POST, Uri.unsafeFromString(s"/recordings/${saved.id}/retry"))
+            .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+        ).value
+        // 归属闸已过（否则 404）；走到引擎解析才发现无默认引擎 ⇒ 503。
+        _ = assertEquals(resp.map(_.status), Some(Status.ServiceUnavailable), "missing row must not 404 the retry")
+        body <- resp.get.as[Json]
+        _ = assertEquals(body.hcursor.downField("code").as[String], Right("ENGINE_NOT_CONFIGURED"))
+        rowAfter <- OwnerStore.forDataRoot(tmp.toNIO).resolveResource("recording", saved.id)
+        _ = assert(rowAfter.isDefined, "retry must adopt the missing owner row in place")
+        // 他人行：重试仍 404，行不被补/覆盖。
+        other <- sessions.create("acc-other3", GatewaySessionStore.OriginRelayMint, "test")
+        saved2 <- RecordingStore.save(rec.copy(id = RecordingRecord.newId()))
+        _ <- OwnerStore
+          .forDataRoot(tmp.toNIO)
+          .createResource("recording", saved2.id, Credential.ViaSession(acc))
+        respO <- api(
+          Request[IO](Method.POST, Uri.unsafeFromString(s"/recordings/${saved2.id}/retry"))
+            .addCookie(GatewaySessionStore.CookieName, other.sessionId)
+        ).value
+        _ = assertEquals(respO.map(_.status), Some(Status.NotFound), "foreign row must stay 404 on retry")
+      yield ()).unsafeRunSync()
+    finally
+      PathUtil.setDataRoot(original)
+      os.remove.all(tmp)
+      RecordingPanel.reset().unsafeRunSync()
+  }
+
   test("PATCH 改名：trim 生效并刷新 updatedAtMs；空/超长/缺失/非字符串/越权按口径拒绝") {
     val tmp = os.temp.dir(prefix = "rec-rename-")
     val original = PathUtil.dataRoot
