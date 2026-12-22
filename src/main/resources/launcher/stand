@@ -2,6 +2,16 @@
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+# Native Rust thin CLI first (#5796 startup batch): sub-ms version/status/
+# health plus AppCDS-warm JVM passthrough for every other command, so the
+# installed Rust binary is no longer shadowed by this wrapper. Direct exec
+# (no cmd.exe hop); falls back to the JVM launcher below when absent.
+RUST_CLI="$SCRIPT_DIR/stand.exe"
+if [ -f "$RUST_CLI" ]; then
+  exec "$RUST_CLI" "$@"
+fi
+
 CMD_LAUNCHER="$SCRIPT_DIR/stand.cmd"
 
 if [ ! -f "$CMD_LAUNCHER" ]; then

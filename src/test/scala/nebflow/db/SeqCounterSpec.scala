@@ -102,4 +102,43 @@ class SeqCounterSpec extends FunSuite:
       val s4 = h2.appendEvent(Json.obj("m" -> 4.asJson), None).unsafeRunSync()
       assertEquals(s4, maxSeq + 1L)
     finally h2.close()
+
+  test("tailSeqOfShard: torn tail and trailing bad line never win; torn-only shard falls back to full scan"):
+    val dataRoot = newRoot
+    val h = Db.open(DbConfig(dataRoot, seqInterval = 8)).unsafeRunSync()
+    try
+      val eventsFile = dataRoot.resolve("db").resolve("events").resolve("events.1.jsonl")
+      val s1 = h.appendEvent(Json.obj("m" -> 1.asJson), None).unsafeRunSync()
+      // 撕裂尾（崩溃残段：无换行）——不得算入尾 seq（与 scanShard 同规）。
+      Files.writeString(eventsFile, "TORN-TAIL-NO-NEWLINE", java.nio.file.StandardOpenOption.APPEND)
+      assertEquals(h.tailSeqOfShard(eventsFile), Some(s1))
+      // 最后一条**完整**行坏 ⇒ 跳过它取前一条（尾窗回退语义）。
+      Files.writeString(eventsFile, "\nNOT-JSON\n", java.nio.file.StandardOpenOption.APPEND)
+      assertEquals(h.tailSeqOfShard(eventsFile), Some(s1))
+      // 整片无完整行 ⇒ None（调用方回退全扫；空片/纯撕裂同此）。
+      val tornOnly = dataRoot.resolve("db").resolve("events").resolve("events.9.jsonl")
+      Files.writeString(tornOnly, "only-torn-no-newline")
+      assertEquals(h.tailSeqOfShard(tornOnly), None)
+    finally h.close()
+
+  test("counter lagging a grown-shard tail reconciles at reopen via stale-idx→tail legs (以大者为准)"):
+    val dataRoot = newRoot
+    val h1 = Db.open(DbConfig(dataRoot, seqInterval = 8)).unsafeRunSync()
+    val sA = h1.appendEvent(Json.obj("m" -> "a".asJson), None).unsafeRunSync()
+    h1.close()
+    // open#2 期间 events.idx 以 A 时点尺寸重建（快路基准）；再追加 B ⇒ idx 过期（尺寸失配）。
+    val h2 = Db.open(DbConfig(dataRoot, seqInterval = 8)).unsafeRunSync()
+    val sB = h2.appendEvent(Json.obj("m" -> "b".asJson), None).unsafeRunSync()
+    h2.close()
+    assert(sB > sA)
+    // 模拟崩溃回写滞后：counter.json 回拨到 next=1，重开必须经尾扫腿对账到流尾之上。
+    val counterFile = dataRoot.resolve("db").resolve("seq").resolve("counter.json")
+    Files.writeString(counterFile, "{\"version\":1,\"next\":1}")
+    val h3 = Db.open(DbConfig(dataRoot, seqInterval = 8)).unsafeRunSync()
+    try
+      Db.inspectSeqCounter(dataRoot) match
+        case SeqCounterStatus.Healthy(_, next) =>
+          assert(next > sB, s"counter must reconcile past grown tail (sB=$sB), got next=$next")
+        case other => fail(s"expected Healthy, got $other")
+    finally h3.close()
 end SeqCounterSpec

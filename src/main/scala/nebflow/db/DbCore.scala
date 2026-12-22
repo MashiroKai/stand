@@ -40,10 +40,13 @@ object Db:
       case Right(l) => l
       case Left(e) => throw e
     try
+      val t0 = System.nanoTime()
       // V1 补课：启动清扫 orphan tmp（进程崩溃残留 *.tmp-*）。
       val swept = WriteFace.sweepOrphanTmp(dbRoot)
+      val sweepMs = (System.nanoTime() - t0) / 1000000L
       if swept.nonEmpty then DbCore.log.warn("orphan tmp swept at open: {} file(s) — {}", swept.size, swept)
       // §3.11 步 2：计数器（缺+树有数据 / 坏 ⇒ 拒启——不得从 0 重号）。
+      val t1 = System.nanoTime()
       val counter = SeqCounter.open(
         dbRoot.resolve("seq").resolve("counter.json"),
         treeHasDataUnder(dbRoot),
@@ -51,12 +54,27 @@ object Db:
       ) match
         case Right(c) => c
         case Left(e) => throw e
+      val counterMs = (System.nanoTime() - t1) / 1000000L
       val handle = new DbHandle(cfg, dbRoot, lock, counter, swept.size)
-      // §3.11 步 4：events.idx 校验/重建（派生面③：坏 ⇒ 删了重建）。
-      handle.checkEventIndexAtOpen()
+      // §3.11 步 4：events.idx 校验/重建（派生面③：坏 ⇒ 删了重建）；校验过的 idx 行
+      // 直接喂交叉校验（#5796 启动批：reconcile 免去分片全量重解码）。
+      val t2 = System.nanoTime()
+      val idxRows = handle.checkEventIndexAtOpen()
+      val idxMs = (System.nanoTime() - t2) / 1000000L
       // §3.11 步 2 附：计数器 × 各流尾 seq 交叉校验（以大者为准 + WARN）。
-      handle.reconcileCounterAtOpen()
+      val t3 = System.nanoTime()
+      handle.reconcileCounterAtOpen(idxRows)
+      val reconcileMs = (System.nanoTime() - t3) / 1000000L
       // 步 3/5/6（pending 重放、guard 恢复、会话 lazy 水合）为显式恢复腿/惰性读——不预读。
+      // #5796 启动批：open 各步计时落日志（此前大库启动此处 10s+ 零日志，取证无据）。
+      DbCore.log.info(
+        "db open timing: sweep={}ms({} file(s)) seq-counter={}ms events.idx={}ms reconcile={}ms",
+        sweepMs,
+        swept.size,
+        counterMs,
+        idxMs,
+        reconcileMs
+      )
       handle
     catch
       case e: Throwable =>
@@ -1080,11 +1098,12 @@ final class DbHandle private[db] (
       rows
     }
 
-  private[db] def checkEventIndexAtOpen(): Unit =
+  private[db] def checkEventIndexAtOpen(): List[Shards.IdxRow] =
     Shards.readIdx(eventsDir) match
       case Right(rows) =>
         val actual = Shards.listShardNos(eventsDir, "events")
-        if rows.map(_.shard).distinct != actual then rebuildEventIndexSync()
+        if rows.map(_.shard).distinct == actual then rows
+        else rebuildEventIndexSync()
       case Left(why) =>
         log.warn("events.idx corrupt ({}) — derived face: deleted and rebuilt (三标签③)", why)
         val idx = eventsDir.resolve(Shards.IdxFileName)
@@ -1092,15 +1111,73 @@ final class DbHandle private[db] (
         catch case _: Exception => ()
         rebuildEventIndexSync()
 
-  private[db] def reconcileCounterAtOpen(): Unit =
+  /** 尾窗大小：交叉校验尾扫只读分片末窗（事件行通常 <4KB，64KB 覆盖尾部多行）。 */
+  private val TailScanWindowBytes = 64 * 1024
+
+  /**
+   * 尾扫：分片最后**完整行**的 seq（只读末 64KB 窗，不解析整片；#5796 启动批）。
+   * 撕裂尾与 scanShard 同规：末尾不完整行（崩溃残段）不算；窗起点落在行中间时丢掉
+   * 首段残行（其完整原文在窗外）。窗内无可解码完整行 ⇒ None（调用方回退全扫）。
+   * 复用 decodeEventLine ⇒ checksum 校验语义与全扫一致。
+   */
+  private[db] def tailSeqOfShard(f: Path): Option[Long] =
+    if !Files.exists(f) then None
+    else
+      val size = Files.size(f)
+      if size == 0L then None
+      else
+        val start = math.max(0L, size - TailScanWindowBytes)
+        val buf = java.nio.ByteBuffer.allocate((size - start).toInt)
+        val ch = java.nio.channels.FileChannel.open(f, java.nio.file.StandardOpenOption.READ)
+        val bytes: Array[Byte] =
+          try
+            var pos = start
+            var done = false
+            while !done && buf.hasRemaining do
+              val r = ch.read(buf, pos)
+              if r < 0 then done = true else pos += r
+            java.util.Arrays.copyOf(buf.array, buf.position())
+          finally ch.close()
+        var lastNl = -1
+        var i = 0
+        while i < bytes.length do
+          if bytes(i) == '\n'.toByte then lastNl = i
+          i += 1
+        if lastNl < 0 then None // 窗内无完整行（整片就是一行且未落盘完）→ 全扫兜底
+        else
+          val text = new String(bytes, 0, lastNl, "UTF-8")
+          val lines = text.split("\n", -1).toList
+          val body = if start > 0 && lines.nonEmpty then lines.drop(1) else lines
+          body.reverse.iterator.flatMap(l => decodeEventLine(l).toOption).map(_.seq).nextOption()
+
+  private[db] def reconcileCounterAtOpen(validIdx: List[Shards.IdxRow]): Unit =
     // 交叉校验面（§3.6）：事件分片尾 seq + 待审单/调度行 seq（会话流 lazy——全量在 verify()）。
+    // #5796 启动批：分片尾 seq 三档取法——① idx 行且分片自 idx 重建以来零增长（size 相等）
+    // ⇒ 直接用 idx 尾（零解码）；② 增长过 ⇒ 64KB 尾窗取最后完整行（读 64KB，不解析整片；
+    //   崩溃撕裂尾不算）；③ 尾窗无可解码完整行（含窗内坏行）⇒ 旧全扫兜底（任一坏行 ⇒
+    //   整片跳过的旧语义原样保留）。坏片判定仍归读面/verify，交叉校验不猜。
     var maxSeen = 0L
+    var legFast = 0
+    var legTail = 0
+    var legFull = 0
+    val idxByShard = validIdx.map(r => r.shard -> r).toMap
     Shards.listShardNos(eventsDir, "events").foreach { n =>
-      Shards.scanShard(Shards.shardPath(eventsDir, "events", n)).foreach { fr =>
-        decodeLines(fr.records, decodeEventLine) match
-          case Right(envs) => envs.lastOption.foreach(e => maxSeen = math.max(maxSeen, e.seq))
-          case Left(_) => () // 坏片由读面报 Corrupt；交叉校验不猜
-      }
+      val f = Shards.shardPath(eventsDir, "events", n)
+      val fast = idxByShard.get(n).collect { case row if Files.exists(f) && Files.size(f) == row.bytes => row.lastSeq }
+      val seq: Option[Long] = fast match
+        case Some(s) => legFast += 1; Some(s)
+        case None =>
+          tailSeqOfShard(f) match
+            case Some(s) => legTail += 1; Some(s)
+            case None =>
+              legFull += 1
+              Shards.scanShard(f).foreach { fr =>
+                decodeLines(fr.records, decodeEventLine) match
+                  case Right(envs) => envs.lastOption.foreach(e => maxSeen = math.max(maxSeen, e.seq))
+                  case Left(_) => () // 坏片由读面报 Corrupt；交叉校验不猜
+              }
+              None
+      seq.foreach(s => maxSeen = math.max(maxSeen, s))
     }
     List(PendingStream.Permission, PendingStream.Ask).foreach { s =>
       Shards.scanShard(pendingFile(s)).foreach { fr =>
@@ -1116,6 +1193,13 @@ final class DbHandle private[db] (
           case Left(_) => ()
       }
     }
+    log.info(
+      "events tail reconcile: legs fast(idx)={} tail-scan={} full-scan={} maxSeen={}",
+      legFast,
+      legTail,
+      legFull,
+      maxSeen
+    )
     if counter.reconcileWith(maxSeen) then
       log.warn("seq counter reconciled to >= {} (counter lagged streams — 交叉校验以大者为准)", maxSeen + 1L)
 
