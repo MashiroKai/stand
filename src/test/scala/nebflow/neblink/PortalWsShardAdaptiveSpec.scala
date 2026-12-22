@@ -73,6 +73,16 @@ class PortalWsShardAdaptiveSpec extends CatsEffectSuite:
     assert(WsShardAdaptive.GrowCalmWindows >= 2, "增长必须要求连续多个安静窗口")
     assert(WsShardAdaptive.MinWindowBatches >= 1, "窗口样本下限")
 
+  test("#5848 批 2 开关转正：缺省开；0/false/off（大小写不敏感）可关；其余非空值开"):
+    // 注入显式输入（None = 未设 env）而不是读宿主环境。
+    assertEquals(WsShardAdaptive.parseFlag(None), true, "缺省（未设 env）= 开（转正）")
+    List("0", "false", "off", "FALSE", "Off", " 0 ").foreach { v =>
+      assertEquals(WsShardAdaptive.parseFlag(Some(v)), false, s"回退值 [$v] 必须能关闭（开关可关是转正前提）")
+    }
+    List("1", "true", "on", "TRUE", "yes").foreach { v =>
+      assertEquals(WsShardAdaptive.parseFlag(Some(v)), true, s"开启值 [$v]")
+    }
+
   test("压力分：四信号单调、按饱和参考量归一、clamp 在 [0,1]，单信号可各自触顶"):
     val calm = WsShardAdaptive.pressureScore(0L, 0L, 0, 64, 0L)
     assertEquals(calm, 0.0)

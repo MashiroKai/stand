@@ -129,7 +129,8 @@ private[neblink] final class PortalTunnelBridge(
 
   /**
    * 阶段 3（中继通路分离 C 批，2026-12-05）——上行 WS 切片尺寸**自适应**控制器
-   * （灰度，默认关；算法与常量表见 [[WsShardAdaptive]]）。
+   * （#5848 批 2，2026-12-22 转正为**默认开**；算法与常量表见 [[WsShardAdaptive]]，
+   * 回退开关 = env `NEBLINK_WS_SHARD_ADAPTIVE=0/false/off`）。
    *
    * 装配纪律：`None`（缺省）＝本连接**不**建控制器、不读任何计数、不取时间戳，
    * 切片尺寸恒为 [[PortalTunnelBridge.WsShardBytes]]（44 KiB 及
