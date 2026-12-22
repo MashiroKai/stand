@@ -29,11 +29,11 @@ cd "$ROOT"
 step() { printf '\n==> %s\n' "$*"; }
 fail() { printf '\n[FAIL] %s\n' "$*" >&2; exit 2; }
 
-step "0/8 目录: $ROOT"
+step "0/9 目录: $ROOT"
 [ -f package.json ] || fail "不在 mobile/ 工程里（应看到 package.json）"
 [ -f www/index.html ] || fail "www/index.html 缺失——传输包不完整，请重新打传输包"
 
-step "1/8 检查 Node（>=20）"
+step "1/9 检查 Node（>=20）"
 if ! command -v node >/dev/null 2>&1; then
   fail "未找到 node。用户目录级安装（不需要管理员）二选一：
   a) nvm:    curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash ; exec zsh ; nvm install 22
@@ -44,7 +44,7 @@ NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
 [ "$NODE_MAJOR" -ge 20 ] || fail "node 版本过低（$(node --version)），需要 >=20"
 echo "node $(node --version) OK"
 
-step "2/8 检查 CocoaPods"
+step "2/9 检查 CocoaPods"
 if ! command -v pod >/dev/null 2>&1; then
   fail "未找到 pod（CocoaPods）。用户目录级安装（不需要管理员）:
   gem install cocoapods --user-install
@@ -54,7 +54,7 @@ if ! command -v pod >/dev/null 2>&1; then
 fi
 echo "pod $(pod --version) OK"
 
-step "3/8 npm ci（按 package-lock.json 锁定依赖）"
+step "3/9 npm ci（按 package-lock.json 锁定依赖）"
 if [ -f package-lock.json ]; then
   npm ci --no-audit --no-fund
 else
@@ -62,14 +62,14 @@ else
   npm install --no-audit --no-fund
 fi
 
-step "4/8 iOS 平台目录"
+step "4/9 iOS 平台目录"
 if [ ! -d ios/App ]; then
   npx cap add ios
 else
   echo "ios/App 已存在，跳过 cap add"
 fi
 
-step "5/8 接入 ShellBridge 本地 Pod（宿主桥：info/probe/checkUpdate）"
+step "5/9 接入 ShellBridge 本地 Pod（宿主桥：info/probe/checkUpdate）"
 rm -rf ios/ShellBridge
 cp -R ios-plugin/ShellBridge ios/ShellBridge
 python3 - <<'PY'
@@ -92,11 +92,29 @@ else:
     print("Podfile: ShellBridge 已在")
 PY
 
-step "6/8 cap sync ios + pod install"
+step "6/9 cap sync ios + 插件注册表回填 + pod install"
 npx cap sync ios
+# Capacitor 只按 App 包内 capacitor.config.json 的 packageClassList 注册插件
+# （CapacitorBridge.registerPlugins → NSClassFromString）。cap sync 只收集 npm 插件，
+# 本地 Pod 壳桥不在名单里 ⇒ 每次装机都「浏览器开发模式」。这里幂等回填。
+CC=ios/App/App/capacitor.config.json
+[ -f "$CC" ] || fail "cap sync 未生成 $CC"
+python3 - <<'PY'
+from pathlib import Path
+import json
+p = Path("ios/App/App/capacitor.config.json")
+cfg = json.loads(p.read_text())
+lst = cfg.get("packageClassList") or []
+if "ShellBridgePlugin" not in lst:
+    cfg["packageClassList"] = lst + ["ShellBridgePlugin"]
+    p.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+    print("capacitor.config.json: packageClassList 回填 ShellBridgePlugin")
+else:
+    print("capacitor.config.json: ShellBridgePlugin 已在 packageClassList")
+PY
 ( cd ios/App && pod install )
 
-step "7/8 局域网 HTTP 放行（ATS）与本地网络说明（幂等）"
+step "7/9 局域网 HTTP 放行（ATS）与本地网络说明（幂等）"
 PLIST="ios/App/App/Info.plist"
 PB=/usr/libexec/PlistBuddy
 [ -f "$PLIST" ] || fail "Info.plist 不存在: $PLIST"
@@ -105,7 +123,7 @@ PB=/usr/libexec/PlistBuddy
 "$PB" -c "Add :NSLocalNetworkUsageDescription string 'Stand 需要连接局域网内你自己的 Stand 引擎。'" "$PLIST" 2>/dev/null || true
 echo "ATS/本地网络说明已就绪"
 
-step "8/8 构建并安装（Debug → 已连接的 iPhone）"
+step "8/9 构建（Debug）"
 TEAM="${TEAM:-${DEVELOPMENT_TEAM:-}}"
 if [ -z "$TEAM" ]; then
   TEAM="$(security find-identity -v -p codesigning 2>/dev/null | grep -oE '\(([A-Z0-9]{10})\)' | head -1 | tr -d '()' || true)"
@@ -141,6 +159,28 @@ xcodebuild \
 APP="$(find ios/App/build/Build/Products/Debug-iphoneos -maxdepth 1 -name '*.app' 2>/dev/null | head -1 || true)"
 [ -n "$APP" ] || fail "构建完成但没找到 .app 产物"
 echo "[OK] 构建产物: $APP"
+
+step "9/9 产物自检（壳桥编入 + ATS 放行）→ 安装"
+# 壳桥必须编进宿主主二进制，否则启动退回「浏览器开发模式」：原生检测失效，
+# 跨源 fetch 又被引擎 CORS 拦 ⇒ 首屏「连不上」（2026-12-22 上午装机事故的根因）。
+BRIDGE_FOUND=0
+for bin in "$APP/App" "$APP"/*.dylib; do
+  [ -f "$bin" ] || continue
+  if nm -gU "$bin" 2>/dev/null | grep -q "ShellBridgePlugin" || strings -a "$bin" 2>/dev/null | grep -q "ShellBridgePlugin"; then
+    BRIDGE_FOUND=1
+    break
+  fi
+done
+[ "$BRIDGE_FOUND" = 1 ] || fail "构建产物里找不到 ShellBridgePlugin——宿主桥没编进主二进制，启动会退回『浏览器开发模式』（原生检测失效 + 引擎 CORS 拦 fetch ⇒ 首屏连不上）。修复：确认 ios-plugin/ShellBridge/ShellBridge.podspec 带 s.static_framework = true，重跑本脚本。"
+echo "[OK] 壳桥已编入主二进制"
+
+"$PB" -c "Print :NSAppTransportSecurity:NSAllowsArbitraryLoads" "$APP/Info.plist" >/dev/null 2>&1 \
+  || fail "构建产物 Info.plist 缺 ATS 明文放行（NSAppTransportSecurity/NSAllowsArbitraryLoads）——重跑本脚本（step 7 幂等补写）。"
+echo "[OK] ATS 明文放行在位"
+
+grep -q "ShellBridgePlugin" "$APP/capacitor.config.json" 2>/dev/null \
+  || fail "App 包内 capacitor.config.json 的 packageClassList 缺 ShellBridgePlugin——插件不会被注册（启动即『浏览器开发模式』）。重跑本脚本（step 6 幂等回填）。"
+echo "[OK] 插件注册表 packageClassList 已含 ShellBridgePlugin"
 
 if [ -n "${IPHONE_UDID:-}" ]; then
   xcrun devicectl device install app --device "$IPHONE_UDID" "$APP"

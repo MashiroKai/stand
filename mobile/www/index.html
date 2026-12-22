@@ -21,29 +21,38 @@
       </div>
     </header>
 
-    <section class="card">
-      <label class="field-label" for="server">引擎地址（本机或局域网）</label>
-      <div class="field-row">
-        <input id="server" type="url" inputmode="url" autocomplete="off" spellcheck="false"
-               placeholder="例如 192.168.1.10:6138" />
-        <button id="btn-probe" class="btn" type="button">检测</button>
-      </div>
-      <p class="hint">填引擎所在机器的局域网地址；检测通过后进入控制台。默认端口 6138，端口优先级与桌面端一致：显式指定 &gt; NEBFLOW_GATEWAY_PORT &gt; 6138。</p>
+    <!-- 主路径（作者 2026-12-22 13:13 令：手机端不出现「填引擎地址」硬核连接界面）：
+         登录（Stand 账号）→ 官网个人主页 → 设备列表选择控制台 → 进入控制台。
+         与 mystand.space 官网同一条体验，控制台与数据仍全部来自引擎。 -->
+    <section class="card login-card">
+      <p class="lead">登录你的 Stand 账号，进入个人主页选择控制台。</p>
+      <button id="btn-login" class="btn primary btn-big" type="button">登录 Stand 账号</button>
+      <p class="alt-row">已登录？<a id="link-home" href="#">直接打开个人主页</a></p>
     </section>
 
-    <section id="health" class="card state hidden" aria-live="polite">
-      <p id="health-title" class="state-title">—</p>
-      <p id="health-detail" class="state-detail"></p>
-      <dl id="health-rows" class="kv"></dl>
-      <button id="btn-connect" class="btn primary hidden" type="button">进入控制台</button>
-    </section>
+    <!-- 高级：服务器选择（不在主路径上）。登录路线连不上时才用：
+         同一 Wi-Fi 直填局域网地址；异地需 Tailscale。检测走原生桥（绕开 CORS）。 -->
+    <details class="adv" id="advanced">
+      <summary>服务器选择（高级）</summary>
+      <section class="card">
+        <label class="field-label" for="server">直连服务器地址（引擎）</label>
+        <div class="field-row">
+          <input id="server" type="url" inputmode="url" autocomplete="off" spellcheck="false"
+                 placeholder="例如 192.168.1.10:6138" />
+          <button id="btn-probe" class="btn" type="button">检测</button>
+        </div>
+        <p class="hint">同一 Wi-Fi：填引擎所在机器的局域网地址，默认端口 6138（显式指定 &gt; NEBFLOW_GATEWAY_PORT &gt; 6138）。异地直连：手机需登录同一 Tailscale 网络。平时用上面的登录路线即可，免地址、免组网。</p>
+      </section>
 
-    <section class="card">
-      <div class="field-row">
-        <button id="btn-check" class="btn" type="button">检查更新</button>
-        <span id="check-result" class="check-result"></span>
-      </div>
-    </section>
+      <section id="health" class="card state hidden" aria-live="polite">
+        <p id="health-title" class="state-title">—</p>
+        <p id="health-detail" class="state-detail"></p>
+        <dl id="health-rows" class="kv"></dl>
+        <button id="btn-connect" class="btn primary hidden" type="button">进入控制台</button>
+      </section>
+
+      <p id="bridge-note" class="bridge-note hidden">桥未接（浏览器开发模式）：此刻检测走浏览器 fetch，会被引擎 CORS 拦下；原生构建不受影响。</p>
+    </details>
 
     <footer class="shell-foot">
       <p id="foot-version">Stand mobile shell</p>

@@ -17,6 +17,16 @@
 
   var EXPECTED_PRODUCT = "stand";
 
+  /*
+   * Official site entry points for the login-first main path (作者 2026-12-22
+   * 13:13 令：手机端首屏走登录，不出现引擎地址界面；服务器直连收进高级「服务器
+   * 选择」). mystand.space /login 登录后默认落 /settings（个人主页），设备列表
+   * 「进入控制台」经 /portal?device= 铸一次性票回控制台。
+   */
+  var OFFICIAL_ORIGIN = "https://mystand.space";
+  var OFFICIAL_LOGIN_URL = OFFICIAL_ORIGIN + "/login";
+  var OFFICIAL_SETTINGS_URL = OFFICIAL_ORIGIN + "/settings";
+
   function parseHealth(json) {
     if (!json || typeof json !== "object") return null;
     function s(k) { return typeof json[k] === "string" ? json[k] : null; }
@@ -111,6 +121,9 @@
 
   return {
     EXPECTED_PRODUCT: EXPECTED_PRODUCT,
+    OFFICIAL_ORIGIN: OFFICIAL_ORIGIN,
+    OFFICIAL_LOGIN_URL: OFFICIAL_LOGIN_URL,
+    OFFICIAL_SETTINGS_URL: OFFICIAL_SETTINGS_URL,
     parseHealth: parseHealth,
     isReady: isReady,
     decideConnection: decideConnection,
