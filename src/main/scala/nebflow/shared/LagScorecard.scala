@@ -232,7 +232,7 @@ final class LagScorecard(
     val it = uplinkDepths.values().iterator()
     while it.hasNext do
       val s = it.next()
-      if now - s.atMs <= DepthFreshMs && s.depth > max then max = s.depth
+      if now - s.atMs <= LagScorecard.DepthFreshMs && s.depth > max then max = s.depth
     max
 
   def downlinkQueueCapacity: Int = downlinkCapacityRef.get()
@@ -244,7 +244,7 @@ final class LagScorecard(
     val it = downlinkDepths.values().iterator()
     while it.hasNext do
       val s = it.next()
-      if now - s.atMs <= DepthFreshMs && s.depth > max then max = s.depth
+      if now - s.atMs <= LagScorecard.DepthFreshMs && s.depth > max then max = s.depth
     max
 
   def writeStallCount: Long = writeStallEvents.get()
