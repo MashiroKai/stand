@@ -170,6 +170,7 @@ object WriteFace:
     if !Files.exists(root) then Nil
     else
       val out = List.newBuilder[Path]
+      val t0 = System.nanoTime()
       val walk = Files.walk(root)
       try
         walk.iterator().asScala.foreach { p =>
@@ -182,7 +183,10 @@ object WriteFace:
                 log.warn("orphan tmp sweep failed at {}: {}", p, e.getMessage)
         }
       finally walk.close()
-      out.result()
+      val swept = out.result()
+      // #5796 启动批：清扫耗时落日志（大库全树枚举此前零读数，启动空窗取证无据）。
+      log.info("orphan tmp sweep: swept {} file(s) in {}ms", swept.size, (System.nanoTime() - t0) / 1000000L)
+      swept
   end sweepOrphanTmp
 
   // ── 追加前置检：撕裂尾修复 + 尾帧校验（V1「无半行入库」/ V3 的机械位）────────
