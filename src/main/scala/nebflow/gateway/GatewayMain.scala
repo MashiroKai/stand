@@ -2179,8 +2179,10 @@ object GatewayMain extends IOApp:
                                               // 统一更新协调器（B1）：三条入口共用一段实现。待装区落在
                                               // 安装目录（`InstallPointer.defaultInstallDir()` = 启动器读的
                                               // 同一真值来源；本机是扁平布局、发布机是 versions/<ver>/，
-                                              // 由 UpdateReadyStore 现判）。重启腿 = 现有热重启入口的
-                                              // RestartNow 档（等任务结束模型已被作者 22:06 撤销）。
+                                              // 由 UpdateReadyStore 现判）。重启腿经统一门
+                                              // `GracefulRestart`（#5856 第一批：协调器接缝从窄入口
+                                              // 改道统一门，park 窗口覆盖换包重启——delegate 回合
+                                              // 在工具边界让出后才切换）。
                                               val updateCoordinator =
                                                 new nebflow.core.hotupdate.UpdateCoordinator(
                                                   orchestrator = Some(updateOrchestrator),

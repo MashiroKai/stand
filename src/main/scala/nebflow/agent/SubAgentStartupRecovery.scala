@@ -85,6 +85,12 @@ import scala.concurrent.duration.*
  *    `>>` 递归，FreezeScheduler/TaskStuckWatcher 同款纪律）。
  */
 object SubAgentStartupRecovery:
+
+  // #5856 第一批：本对象的复活/续跑腿全部是 **boot 时段** 腿——后继 boot（热重启成功
+  // 交接，SuccessorContext 在场）上的 delegate 复活不吃复活预算（重启是引擎侧事件，
+  // 同日多次换包重启不再耗尽预算）；冷启动 boot（崩溃恢复）照旧吃预算（崩溃环保护）。
+  // 极性注记：chargeBudget=false = 豁免（不查闸、不涨计数），故本值 = **非**后继 boot。
+  private def bootRevivalChargesBudget: Boolean = !nebflow.core.hotrestart.SuccessorContext.get.isDefined
   private val logger = NebflowLogger.forName("stand.agent.startup-recovery")
 
   /** 重启打断指纹（[[recoverOne]] 终态化写下的 lastError 前缀；回溯标记腿的判据）。 */
@@ -375,14 +381,15 @@ object SubAgentStartupRecovery:
               frozenRows
                 .traverse(t =>
                   DelegateRevival
-                    .eligibility(sessionStore, t)
+                    .eligibility(sessionStore, t, chargeBudget = bootRevivalChargesBudget)
                     .flatMap {
                       case Some(_) => IO.pure(None)
                       case None =>
                         DelegateRevival
                           .revive(
                             DelegateRevival.Deps(revival.get.resources, revival.get.system, revival.get.wsSend),
-                            t
+                            t,
+                            chargeBudget = bootRevivalChargesBudget
                           )
                           .map {
                             case Right(()) => Some(t.taskId)
@@ -529,7 +536,9 @@ object SubAgentStartupRecovery:
                       // 过闸投影：闸唯一的轨判定是 `source == "delegate"`；盘上任务行仍保持
                       // source=subagent（只有喂给闸的候选形态投影，闸本身不改一字）。
                       val gateInput = if isBlockingSubagentRow(t) then t.copy(source = "delegate") else t
-                      DelegateRevival.eligibility(sessionStore, gateInput).map(reason => (t, reason))
+                      DelegateRevival
+                        .eligibility(sessionStore, gateInput, chargeBudget = bootRevivalChargesBudget)
+                        .map(reason => (t, reason))
                     }
                     eligible = judged.collect { case (t, None) => t }.sortBy(-_.spawnedAt) // 新者优先（设计 §2.2 #8）
                     cap = math.max(0, Defaults.DelegateRevivalBootCap)
@@ -560,6 +569,7 @@ object SubAgentStartupRecovery:
                         DelegateRevival.reviveAll(
                           DelegateRevival.Deps(deps.resources, deps.system, deps.wsSend),
                           reviveSet,
+                          chargeBudget = bootRevivalChargesBudget,
                           salvage = t =>
                             if isBlockingSubagentRow(t) then
                               logger.warn(
@@ -1370,7 +1380,11 @@ object SubAgentStartupRecovery:
                         .executionProtection(t.taskId)
                         .flatMap {
                           case nebflow.shared.ExecutionProtection.Unprotected =>
-                            DelegateRevival.eligibility(sessionStore, gateInput)
+                            DelegateRevival.eligibility(
+                              sessionStore,
+                              gateInput,
+                              chargeBudget = bootRevivalChargesBudget
+                            )
                           case _ =>
                             IO.pure(
                               Some(
@@ -1394,6 +1408,7 @@ object SubAgentStartupRecovery:
                       .reviveAll(
                         DelegateRevival.Deps(resources, resources.actorSystem, wsSend),
                         batch,
+                        chargeBudget = bootRevivalChargesBudget,
                         salvage = t =>
                           logger
                             .warn(

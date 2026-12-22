@@ -193,7 +193,15 @@ object DelegateRevival:
    * 「没交过 finish 报告」信号）→ 归档 → 座位 → 父会话 → 预算 → 年龄 → **纯待命**
    * （standby 分型见 [[standbyTriage]]：带在飞旁证者在本闸放行）。
    */
-  def eligibility(sessionStore: SessionStore, task: SubAgentTask): IO[Option[String]] =
+  def eligibility(
+    sessionStore: SessionStore,
+    task: SubAgentTask,
+    // #5856 第一批（作者裁定 2026-12-22 16:45「delegate 能做到 checkpoint 续跑我就满足了」）：
+    // 重启后继 boot（SuccessorContext 在场）上的复活**不吃**复活预算——同日多次换包重启
+    // 不再把 delegate 逼进「revival budget exhausted」拒门（重启是引擎侧事件，不是
+    // delegate 自身故障；崩溃环保护仍由冷启动/手动/运行期腿的预算承担，其余闸零改动）。
+    chargeBudget: Boolean = true
+  ): IO[Option[String]] =
     if !Defaults.DelegateRevivalEnabled then IO.pure(Some("kill-switch off (nebflow.delegate.revival.enabled=false)"))
     else if task.source != "delegate" then
       IO.pure(Some(s"source=${task.source} (only delegate tasks revive; subtasks are cheap to re-dispatch)"))
@@ -205,7 +213,8 @@ object DelegateRevival:
           // 归档旗；见 [[nebflow.core.delegate.DelegateVisibility]]）。收口身份 = 无未完
           // 业务 ⇒ 不复活（不诈尸）；判据单点，四条行为腿同源。
           val settled = nebflow.core.delegate.DelegateVisibility.settledOf(rec)
-          val budgetLeft = task.revivalCount.getOrElse(0) < Defaults.DelegateRevivalMaxPerTask
+          val budgetLeft = !chargeBudget || task.revivalCount
+            .getOrElse(0) < Defaults.DelegateRevivalMaxPerTask
           val ageOk = java.lang.System.currentTimeMillis() - task.spawnedAt <= Defaults.DelegateRevivalMaxAgeMs
           // 错误冻结批（2026-11-01）：冻结记录 = **异常冻结待唤醒**——与 standby
           // （自愿待命、不复活）相反，冻结**正是**要复活的对象（同 id 续原上下文；
@@ -287,8 +296,8 @@ object DelegateRevival:
    * 复活一条孤儿（资格已由调用方判过）。返回 Left(reason) = spawn 链失败
    * （调用方落收殓链）；Right(()) = 已复活（行已翻 running、活体已注册、nudge 已注入）。
    */
-  def revive(deps: Deps, task: SubAgentTask): IO[Either[String, Unit]] =
-    reviveImpl(deps, task)
+  def revive(deps: Deps, task: SubAgentTask, chargeBudget: Boolean = true): IO[Either[String, Unit]] =
+    reviveImpl(deps, task, chargeBudget = chargeBudget)
       .handleErrorWith(e =>
         logger
           .warn(s"[delegate-revival] revival errored for ${task.taskId}: ${e.getMessage}")
@@ -345,7 +354,12 @@ object DelegateRevival:
    * @param instruction 唤醒者指令（运行期唤醒腿传入；boot 复活腿恒空）——拼在唤醒
    *                    横幅之后成为本窗口的首条指令；空 = 纯「从冻结点继续」。
    */
-  private def reviveImpl(deps: Deps, task: SubAgentTask, instruction: String = ""): IO[Either[String, Unit]] =
+  private def reviveImpl(
+    deps: Deps,
+    task: SubAgentTask,
+    instruction: String = "",
+    chargeBudget: Boolean = true
+  ): IO[Either[String, Unit]] =
     deps.resources.executionProtection(task.taskId).flatMap {
       case nebflow.shared.ExecutionProtection.Unprotected =>
         nebflow.core.delegate.SessionStartLease
@@ -363,7 +377,7 @@ object DelegateRevival:
                             "Saved context or a tool outcome is unknown; review before retrying (RECOVERY_UNVERIFIED)"
                           )
                         )
-                      else reviveAdmitted(deps, task, instruction)
+                      else reviveAdmitted(deps, task, instruction, chargeBudget = chargeBudget)
                     }
                   }
               }
@@ -374,12 +388,20 @@ object DelegateRevival:
         IO.pure(Left("Protected or unknown execution requires exact-ref recovery; legacy revival is unavailable"))
     }
 
-  private def reviveAdmitted(deps: Deps, task: SubAgentTask, instruction: String): IO[Either[String, Unit]] =
+  private def reviveAdmitted(
+    deps: Deps,
+    task: SubAgentTask,
+    instruction: String,
+    chargeBudget: Boolean = true
+  ): IO[Either[String, Unit]] =
     IO.blocking(DelegateRegistry.find(task.taskId)).flatMap {
       case None => IO.pure(Left("no DelegateRegistry record — cannot rebuild the seat"))
       case Some(record) =>
         val now = java.lang.System.currentTimeMillis()
-        val nextCount = task.revivalCount.getOrElse(0) + 1
+        // #5856 第一批：重启后继 boot（chargeBudget=false）的复活**不涨**预算——计数原样
+        // 带过（行读数/断点台账不膨胀）；崩溃环保护不受影响（冷启动/手动/运行期腿照旧 +1）。
+        val nextCount =
+          if chargeBudget then task.revivalCount.getOrElse(0) + 1 else task.revivalCount.getOrElse(0)
         val parentSid = task.parentSessionId
         // 错误冻结批（2026-11-01）：本腿同时是**冻结唤醒腿**（冻结记录在 boot 后
         // 不 live ⇒ 同 id 续原上下文）。两形态共用 spawn 链，只有三处随 frozen 分叉：
@@ -682,14 +704,19 @@ object DelegateRevival:
    * 如实」）。spawn 链失败的单条经 `salvage` 落既有收殓链（诚实终态化 + 父通知——
    * 绝不静默悬挂）。
    */
-  def reviveAll(deps: Deps, tasks: List[SubAgentTask], salvage: SubAgentTask => IO[Unit]): IO[Ref[IO, List[String]]] =
+  def reviveAll(
+    deps: Deps,
+    tasks: List[SubAgentTask],
+    salvage: SubAgentTask => IO[Unit],
+    chargeBudget: Boolean = true
+  ): IO[Ref[IO, List[String]]] =
     Ref.of[IO, List[String]](Nil).flatMap { revivedRef =>
       Semaphore[IO](math.max(1, Defaults.DelegateRevivalConcurrency)).flatMap { sem =>
         tasks
           .traverse { t =>
             (sem.permit
               .use(_ =>
-                revive(deps, t).flatMap {
+                revive(deps, t, chargeBudget = chargeBudget).flatMap {
                   case Right(()) => revivedRef.update(_ :+ t.taskId)
                   case Left(reason) =>
                     logger.warn(

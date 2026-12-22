@@ -96,7 +96,7 @@ class UpdateCoordinatorSpec extends FunSuite:
         manifest = manifestFn,
         stage = stage,
         installStaged = install,
-        restart = () => restarts.update(_ + 1) *> restartFn(),
+        restart = (_: String, _: Option[String]) => restarts.update(_ + 1) *> restartFn(),
         isMsi = () => false,
         now = () => 1_700_000_000_000L
       )

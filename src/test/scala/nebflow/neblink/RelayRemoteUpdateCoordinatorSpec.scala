@@ -111,7 +111,8 @@ class RelayRemoteUpdateCoordinatorSpec extends FunSuite:
             manifest = _ => IO.pure(Some(manifest())),
             stage = stage,
             installStaged = install,
-            restart = () => restarts.update(_ + 1).as(UpdateCoordinator.RestartOutcome.HandedOver),
+            restart =
+              (_: String, _: Option[String]) => restarts.update(_ + 1).as(UpdateCoordinator.RestartOutcome.HandedOver),
             isMsi = () => false,
             now = () => fixedNow
           )
