@@ -1,4 +1,10 @@
 node_modules/
 src-tauri/target/
 src-tauri/gen/
-src-tauri/bundle/
+src-tauri/bundle/**
+!src-tauri/bundle/engine
+!src-tauri/bundle/runtime
+src-tauri/bundle/engine/**
+!src-tauri/bundle/engine/.gitkeep
+src-tauri/bundle/runtime/**
+!src-tauri/bundle/runtime/.gitkeep

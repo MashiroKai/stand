@@ -5,6 +5,7 @@ mod config;
 mod engine;
 mod http;
 mod swap;
+mod update;
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -374,6 +375,205 @@ fn run_swap_in_shell(
     }
 }
 
+/// Tray「检查更新（官网清单）…」(B3-① manifest-source leg): fetch the unified
+/// release manifest, compare with the running engine version; on a newer
+/// manifest version offer download + swap — reusing the local-jar swap path,
+/// so backup / atomic switch / health-check rollback all apply. Read-only
+/// until the user confirms. Swap-leg refusals mirror the local-jar entry:
+/// attach mode (engine owned by another shell instance) and the
+/// STAND_DESKTOP_JAR dev override never swap.
+fn run_check_update_menu(app: &AppHandle, st: &Arc<ShellState>, exe_dir: &Path) {
+    let home = st.cfg.home.clone();
+    if st
+        .swapping
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        log_line(&home, "update-check: a swap/update is already in progress");
+        return;
+    }
+    let app = app.clone();
+    let st = st.clone();
+    let exe_dir = exe_dir.to_path_buf();
+    std::thread::spawn(move || {
+        let result = run_manifest_update_in_shell(&app, &st, &exe_dir);
+        st.swapping.store(false, Ordering::SeqCst);
+        if let Err(e) = result {
+            if !e.contains("cancelled") {
+                rfd::MessageDialog::new()
+                    .set_title("检查更新")
+                    .set_level(rfd::MessageLevel::Warning)
+                    .set_description(format!(
+                        "{e}\n\n当前引擎未受影响，详见 logs/desktop-shell.log。"
+                    ))
+                    .show();
+            }
+        }
+    });
+}
+
+/// Yes/No confirm dialog; true only on explicit consent.
+fn update_confirm(title: &str, desc: String) -> bool {
+    matches!(
+        rfd::MessageDialog::new()
+            .set_title(title)
+            .set_level(rfd::MessageLevel::Info)
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .set_description(desc)
+            .show(),
+        rfd::MessageDialogResult::Yes | rfd::MessageDialogResult::Ok
+    )
+}
+
+/// One-button informational dialog.
+fn update_note(title: &str, desc: String) {
+    rfd::MessageDialog::new()
+        .set_title(title)
+        .set_level(rfd::MessageLevel::Info)
+        .set_description(desc)
+        .show();
+}
+
+/// Worker: check → confirm → download → verify → swap. `Ok(())` on any
+/// handled outcome; `Err` surfaces a warning dialog to the user.
+fn run_manifest_update_in_shell(
+    app: &AppHandle,
+    st: &Arc<ShellState>,
+    exe_dir: &Path,
+) -> Result<(), String> {
+    let env = |k: &str| std::env::var(k).ok();
+    let current = engine::probe_health(st.cfg.port).and_then(|h| h.version);
+    log_line(
+        &st.cfg.home,
+        &format!("update-check: current engine version={current:?}"),
+    );
+    let outcome = update::check(current.as_deref(), &env);
+    log_line(
+        &st.cfg.home,
+        &format!(
+            "update-check: channel={} url={} manifest_version={:?} verdict={}",
+            outcome.channel,
+            outcome.manifest_url,
+            outcome.manifest_version,
+            outcome.verdict.name()
+        ),
+    );
+    match outcome.verdict {
+        update::CheckVerdict::ManifestUnavailable(e) => {
+            update_note(
+                "检查更新",
+                format!("清单暂不可达：{e}\n\n当前引擎 {} 不受影响。", current.as_deref().unwrap_or("?")),
+            );
+            Ok(())
+        }
+        update::CheckVerdict::ManifestIncomplete(e) => {
+            update_note("检查更新", format!("清单不完整：{e}\n\n当前引擎不受影响。"));
+            Ok(())
+        }
+        update::CheckVerdict::UnknownCurrent => {
+            update_note(
+                "检查更新",
+                "引擎版本未知（/api/health 无版本号），无法判定是否需要更新；不猜。".to_string(),
+            );
+            Ok(())
+        }
+        update::CheckVerdict::UpToDate => {
+            update_note(
+                "检查更新",
+                format!(
+                    "已是最新：引擎 {}，官网清单 {}（{} 通道）。",
+                    current.as_deref().unwrap_or("?"),
+                    outcome.manifest_version.as_deref().unwrap_or("?"),
+                    outcome.channel
+                ),
+            );
+            Ok(())
+        }
+        update::CheckVerdict::NoDowngrade { manifest_version } => {
+            update_note(
+                "检查更新",
+                format!(
+                    "官网清单版本 {manifest_version} 低于当前引擎 {}，不降级。",
+                    current.as_deref().unwrap_or("?")
+                ),
+            );
+            Ok(())
+        }
+        update::CheckVerdict::UpdateAvailable { version, jar } => {
+            let dev_override = std::env::var("STAND_DESKTOP_JAR")
+                .map(|v| !v.trim().is_empty())
+                .unwrap_or(false);
+            if st.attached.load(Ordering::SeqCst) {
+                update_note(
+                    "检查更新",
+                    format!(
+                        "发现新版本 {version}（当前 {}），但引擎归另一壳实例（附着模式），不能在这里更换。",
+                        current.as_deref().unwrap_or("?")
+                    ),
+                );
+                return Ok(());
+            }
+            if dev_override {
+                update_note(
+                    "检查更新",
+                    "STAND_DESKTOP_JAR 开发覆盖生效，不在开发目录换包。".to_string(),
+                );
+                return Ok(());
+            }
+            let size_line = jar
+                .size_bytes
+                .map(|b| format!("约 {} MB，", b / (1024 * 1024)))
+                .unwrap_or_default();
+            let confirmed = update_confirm(
+                "检查更新",
+                format!(
+                    "发现新版本 {version}（当前 {}）。\n\n{size_line}下载后按清单 sha256 校验，校验不过或新包起不来都会自动回滚到当前版本。\n\n现在下载并更换引擎包？",
+                    current.as_deref().unwrap_or("?")
+                ),
+            );
+            if !confirmed {
+                log_line(&st.cfg.home, "update-check: user declined the update");
+                return Err("cancelled by user".to_string());
+            }
+            let name = update::jar_name_for(&jar.url, &version);
+            let tmp_dir = std::env::temp_dir()
+                .join(format!("stand-desktop-update-{}", swap::now_label()));
+            log_line(
+                &st.cfg.home,
+                &format!("update-check: downloading {name} from {}", jar.url),
+            );
+            let (path, digest) = update::download_jar(&jar.url, jar.size_bytes, &tmp_dir, &name)?;
+            let expected = jar.sha256.clone().unwrap_or_default();
+            if digest != expected {
+                let _ = std::fs::remove_dir_all(&tmp_dir);
+                log_line(
+                    &st.cfg.home,
+                    &format!("update-check: sha256 mismatch (manifest {expected}, file {digest})"),
+                );
+                return Err(format!(
+                    "sha256 与清单不符（清单 {expected}，下载件 {digest}）——已拒装"
+                ));
+            }
+            log_line(
+                &st.cfg.home,
+                &format!(
+                    "update-check: downloaded and verified {} sha256={digest}",
+                    path.display()
+                ),
+            );
+            let swap_result = run_swap_in_shell(app, st, exe_dir, &path, &digest);
+            let _ = std::fs::remove_dir_all(&tmp_dir);
+            match swap_result {
+                Ok(v) => {
+                    update_note("检查更新", format!("已更换引擎包并重启：当前版本 {v}。"));
+                    Ok(())
+                }
+                Err(e) => Err(format!("换包未完成：{e}\n\n有备份时已自动回滚到上一版")),
+            }
+        }
+    }
+}
+
 /// Update the shell's engine jar and spawn + wait for readiness.
 fn spawn_ready(st: &Arc<ShellState>, jar: &Path) -> Result<(Child, engine::Health), String> {
     {
@@ -711,6 +911,11 @@ fn main() {
             let swap_ok = !st.attached.load(Ordering::SeqCst)
                 && st.bin.lock().unwrap().is_some()
                 && swap::installed_layout(&exe_dir_setup, dev_override);
+            // 检查更新（官网清单）: read-only check is always available; the
+            // swap leg inside re-checks attach/dev-override before touching
+            // anything.
+            let check_update_item =
+                MenuItem::with_id(app, "check-update", "检查更新（官网清单）…", true, None::<&str>)?;
             let swap_item = MenuItem::with_id(
                 app,
                 "swap-jar",
@@ -722,7 +927,7 @@ fn main() {
             let quit_item = MenuItem::with_id(app, "quit", "Quit Stand", true, None::<&str>)?;
             let menu = Menu::with_items(
                 app,
-                &[&show_item, &hide_item, &data_item, &logs_item, &swap_item, &sep, &quit_item],
+                &[&show_item, &hide_item, &data_item, &logs_item, &check_update_item, &swap_item, &sep, &quit_item],
             )?;
 
             let mut tray = TrayIconBuilder::with_id("main-tray")
@@ -739,6 +944,7 @@ fn main() {
                         }
                         "open-data" => open_path(&st.cfg.home),
                         "open-logs" => open_path(&st.cfg.home.join("logs")),
+                        "check-update" => run_check_update_menu(app, &st, &exe_dir_setup),
                         "swap-jar" => run_swap_menu(app, &st, &exe_dir_setup),
                         "quit" => do_quit(app, &st),
                         _ => {}

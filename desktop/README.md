@@ -1,6 +1,6 @@
 # Stand Desktop（Tauri 2 桌面宿主）
 
-把 Stand 引擎（JVM / `stand-assembly-*.jar`）收进一个桌面壳里：壳启动时决定「附着到已在跑的引擎」还是「自己拉起引擎子进程」，用一次性的 ticket URL 打开控制台，并常驻系统托盘。B1 做了宿主壳本身；B2 补上 NSIS 安装包（自带 jlink runtime + 引擎 jar）、本机静默安装/卸载验收与 60s 退出宽限；B2b 把全部桌面图标换成方案 A「官网原版书法 S」墨牌并重打安装包。整包更新（壳 + runtime + jar 一起更新）仍未做（等段 1 版本同步合入后再接）。
+把 Stand 引擎（JVM / `stand-assembly-*.jar`）收进一个桌面壳里：壳启动时决定「附着到已在跑的引擎」还是「自己拉起引擎子进程」，用一次性的 ticket URL 打开控制台，并常驻系统托盘。B1 做了宿主壳本身；B2 补上 NSIS 安装包（自带 jlink runtime + 引擎 jar）、本机静默安装/卸载验收与 60s 退出宽限；B2b 把全部桌面图标换成方案 A「官网原版书法 S」墨牌并重打安装包；B2-补 交付「更换引擎包（本地 jar）」；B3-① 交付「检查更新（官网清单）」清单来源引擎换包。整包更新（壳 + runtime + jar 一起更新）仍未做（等官网清单桌面槽位上生产后再接）。
 
 ## 目录
 
@@ -20,6 +20,7 @@ desktop/
       config.rs             # 数据根与端口解析 + --swap-jar/--expect-sha256 解析（含单测）
       engine.rs             # 健康探测 / Attach·Launch·Refuse 判定 / 子进程拉起与停止 / STOP_GRACE / 残留 .pid 清理（含单测）
       swap.rs               # 更换引擎包（本地 jar）：sha256 校验→暂存→备份→原子切换→回滚（含单测）
+      update.rs             # 检查更新（官网清单）：清单拉取/解析/版本序/下载校验/verdict（含单测）
       http.rs               # loopback HTTP（GET/POST，ureq）
       auth.rs               # ticket URL 获取与重试、URL 脱敏（含单测）
     bundle/                 # 打包暂存（不入库，见 .gitignore）：bundle/engine/stand-assembly-*.jar + bundle/runtime/（jlink 产物）
@@ -58,6 +59,8 @@ STAND_DESKTOP_JAR="D:/stand/stand/target/scala-3.5.2/stand-assembly-2026.12.15-b
 ## 打包（NSIS，B2）
 
 产出一个自带运行时的 NSIS 安装包（`installMode=currentUser`，不需要管理员权限）：
+
+> **fresh checkout 注意（B3-① 起）**：`src-tauri/bundle/{engine,runtime}` 已以 `.gitkeep` 占位入库（`.gitignore` 只放行占位文件），否则 tauri-build 校验 `resource path bundle\engine doesn't exist` 会让 fresh worktree 的 `cargo build` 直接失败（B2 加 resources 后引入的回归，本批修复）。打包时按下面步骤暂存真实 jar/runtime，占位文件一并入库无副作用。
 
 ```bash
 # 1) 暂存运行时（jlink，JDK 21；模块表见下）
@@ -102,6 +105,16 @@ cd desktop && TAURI_BUNDLER_TOOLS_GITHUB_MIRROR="https://gh-proxy.com" npm run t
 - **脚本化** `--swap-jar <jar>`（可加 `--expect-sha256 <hex>`）：摘要必须有（sidecar 或 `--expect-sha256` 二选一，缺则拒装）。壳启动时先校验（校验不过引擎分毫不动），再停自有引擎、换包，然后正常拉起新 jar。对应脚本 `packaging/swap-engine-jar.ps1`（自动停壳→带参重启→health 校验）与 `packaging/rollback-engine-jar.ps1`（取最新备份按 sidecar 校验后原路换回）。
 
 拒装/失败行为：sha256 不符 → `swap: rejected` 落日志、旧版继续服务；新 jar 起不来（`wait_ready` 120s）→ 自动回滚最新备份并重启，旧版继续服务；附着模式（引擎归别的壳管）、`STAND_DESKTOP_JAR` 开发覆盖、exe 旁无安装布局 `engine\`、端口被别的数据根占用 → 拒绝换包。换包只写安装目录（`engine\`、`engine\backup\`），数据根零接触。完整链路与命令见 `packaging/README.md`；隔离验收证据见本批 evidence 目录。
+
+## 检查更新（官网清单，B3-①）
+
+托盘「检查更新（官网清单）…」：读统一发布清单（stable = `https://mystand.space/updates/manifest.json`，beta 同构 `manifest-beta.json`），比 `artifacts.jar.version` 与运行中引擎版本；有新版时确认后下载（强制清单 `sha256` + `sizeBytes` 校验，下载件落系统临时目录用后即删），再走与「更换引擎包」同一套链路（停自有引擎 → 备份 → 原子换入 → 重启 → `/api/health` 验版本，失败自动回滚上一版）。verdict 六种：`up-to-date` / `update-available` / `no-downgrade`（清单版本低于当前引擎不降级）/ `manifest-unavailable`（只报一行，引擎不动）/ `manifest-incomplete`（缺 version 或 artifacts.jar.url/sha256）/ `unknown-current`（引擎版本未知不猜）。
+
+- **通道**：环境变量 `STAND_DESKTOP_CHANNEL=stable|beta` 显式指定；否则当前引擎版本带 `-beta` 后缀 → beta 清单，否则 stable。
+- **清单地址覆盖**（镜像引擎 `VersionCheck.manifestUrl` 的解析顺序）：`STAND_DESKTOP_MANIFEST_BETA_URL`（beta 专用）> `STAND_DESKTOP_MANIFEST_URL`（专用）> `STAND_DESKTOP_MANIFEST_BASE_URL`（前缀 + `/manifest[-beta].json`）> 默认 `https://mystand.space/updates/…`。
+- **版本序**：与引擎 `VersionCheck.compareVersions` 逐条同构（点分数字、缺段补 0、pre-release 排在裸发布之前、两个 pre 按字典序）。已知冻结语义形态：同日 beta.N ≥ 10 会排得比 beta.9 旧（字典序），次日日期段自然解决；壳侧不另造排序（禁第二套）。
+- **安全性质**：确认弹窗前全程只读；附着模式（引擎归另一壳实例）与 `STAND_DESKTOP_JAR` 开发覆盖下发现新版也不换；换包只写安装目录，数据根零接触。
+- **测试**：`update.rs` 单测 10 组（版本序对拍、URL 解析、清单容错、六种 verdict 的 mock HTTP 服务器、下载 size-mismatch / 空 body / sha 复验）；`cargo test` 33/33 绿。
 
 ## 图标（B2b，方案 A 墨牌书法 S）
 
