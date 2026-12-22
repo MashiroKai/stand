@@ -325,7 +325,10 @@ class NeblinkPortalLanesSpec extends CatsEffectSuite:
     assertEquals(deltaStreamKeyOf("""{"type":"agentThinking"}""".getBytes(UTF_8)), None, "键缺失 = None")
     assertEquals(deltaStreamKeyOf(new Array[Byte](PortalTunnelBridge.UplinkSmallFrameBytes + 1)), None, "超小件阈值 = None")
 
-    assertEquals(mergeDeltaFrames(a, a2).map(b => new String(b, UTF_8)), Some("""{"type":"agentThinking","agentId":"w1","delta":"abcd"}"""))
+    assertEquals(
+      mergeDeltaFrames(a, a2).map(b => new String(b, UTF_8)),
+      Some("""{"type":"agentThinking","agentId":"w1","delta":"abcd"}""")
+    )
     assertEquals(mergeDeltaFrames(a, otherAgent), None, "不同 agent 不并")
     assertEquals(mergeDeltaFrames(a, otherShape), None, "字段集不同（不同 thinking 块）不并")
     assertEquals(mergeDeltaFrames(a, notString), None, "delta 非字符串不并")
