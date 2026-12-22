@@ -7,7 +7,7 @@ import { key } from './branding.js';
 import { deviceScopedKey } from './deviceScope.js';
 import { activeView, setActiveView, chatViews, findViewBySessionId, viewForUserAction } from './chatView.js';
 import { sendWs, onReconnect, onMessage } from './ws.js';
-import { renderUserBubble, renderSystemBubble, setBusy, renderAttachmentPreview, renderSkillBubble, cancelToolStreamRAF, refreshSendButtonState, clearAttachmentStripAnimated } from './chat.js';
+import { renderUserBubble, renderSystemBubble, setBusy, renderAttachmentPreview, renderSkillBubble, cancelToolStreamRAF, refreshSendButtonState, clearAttachmentStripAnimated, createPendingSendMark } from './chat.js';
 import { selectionAskPending } from './selectionAsk.js';
 import { renderMarkdownWithMath, escapeHtml, smartScroll } from './utils.js';
 import { saveMsg } from './persistence.js';
@@ -607,6 +607,9 @@ export function send(resendId, targetView) {
   v.historyIndex = -1;
   v.historyDraft = '';
   v.historyRecalledAtts = [];
+  // 瞬断补登记腿的附件快照（体验铁律② 2026-12-22）：catch 分支与 ①-2 guard
+  // 都在 clearComposer 前后执行，引用必须在此钉住（guard 在清空之后）。
+  const sendAtts = (v.pendingAttachments || []).map(a => ({ ...a }));
   try {
     // v2 §5.2/§6.1 + B (2026-08-20): taskRefs carry taskId/sessionId/subject —
     // 描述/产出不重复进载荷（agent 凭 taskId 定位任务，记忆里有上下文）；
@@ -638,6 +641,10 @@ export function send(resendId, targetView) {
     });
   } catch (e) {
     console.error('WebSocket send failed:', e);
+    // 瞬断补登记（体验铁律② 2026-12-22）：写出异常 ≠ 消息丢失——气泡已上屏、
+    // 历史已落盘，帧补进持久离线队列（同 clientMessageId 幂等轨），补挂待送
+    // 达标；WS 仍开 ⇒ 立即补发，断线 ⇒ 重连 flushOfflineQueue 自动补发。
+    armOfflineRecovery(v, frameText, clientMessageId, sendAtts);
   }
   // 清空输入框（文本 + 行高 + @ 胶囊 + @/# 补全浮层 + 斜杠浮层 + 草稿落盘）：
   // 唯一入口见 clearComposer —— 发送族每一步都走它，不允许再手写三连。
@@ -662,6 +669,11 @@ export function send(resendId, targetView) {
     state.armTurnConfirm?.(v.sessionId);
   } else {
     console.warn('[send] frame not dispatched (ws closed) — busy not armed (①-2 guard)');
+    // 瞬断补登记（体验铁律② 2026-12-22）：帧未写出（验 OPEN 后 WS 恰断）——
+    // 乐观气泡已上屏但无待送达标、帧只进 ws.js pendingSends 内存轨（刷新即丢）。
+    // 补进持久离线队列 + 补挂小标，重连 flushOfflineQueue 自动补发（同 id 幂等
+    // 轨防双发；catch 已登记时本腿幂等早退）。
+    armOfflineRecovery(v, frameText, clientMessageId, sendAtts);
   }
   // Start turn timer
   state.turnStartTimes[v.sessionId] = Date.now();
@@ -1039,6 +1051,46 @@ function flipOfflineMark(sid, msgId) {
   return true;
 }
 
+/** 补挂待送达小标（瞬断补登记腿 2026-12-22；flipOfflineMark 的对称面）：
+ *  正常腿乐观气泡已上屏但未带小标（renderUserBubble 未传 pending:true），
+ *  而帧实际未送达（WS 恰在验 OPEN 后断开 / 写出异常）⇒ 给已在屏的行补挂
+ *  同一时钟标，呈现翻回「待送达」。锚点与 chat.js 渲染腿单点对齐
+ *  （`:scope > .duration-badge`）；行缺席（已被 historyPage 整替）= no-op
+ *  （补发后的 materializeOfflineBubbles 兜底落实终态）。 */
+function markOfflinePending(sid, msgId) {
+  if (!msgId) return false;
+  const view = (sid && findViewBySessionId(sid)) || activeView;
+  const row = view?.dom?.chat?.querySelector(`.row.user[data-msg-id="${msgId}"]`);
+  if (!row) return false;
+  if (!row.querySelector('.msg-pending-mark')) {
+    const badge = row.querySelector(':scope > .duration-badge');
+    if (badge) badge.prepend(createPendingSendMark());
+  }
+  return true;
+}
+
+/** 瞬断补登记腿（体验铁律②「本地发出的东西立即可见」2026-12-22）：
+ *  send() 正常腿在验 OPEN（:566）之后、帧写出之前后的窗口里 WS 恰断（或
+ *  dispatchUserMessageFrames 同步抛出）——乐观气泡已上屏（:595）、本地历史已
+ *  落盘（saveMsg），但帧只落在 ws.js pendingSends **内存轨**（刷新即丢，气泡
+ *  永不送达且无任何呈现）。本腿把同一条消息补进持久离线队列（同 clientMessageId
+ *  ——#569 幂等轨：内存轨先补发成功 ⇒ 持久轨补发被服务端判重丢弃，恰一次
+ *  无双发），气泡补挂待送达小标；WS 仍开（异常分支）⇒ 立即补发，断线 ⇒ 留队
+ *  等重连 flushOfflineQueue。savedLocally 标记让派发点跳过重复落盘/输入历史
+ *  （正常腿已各做过一次）。同 id 已在队 = 幂等早退（catch 与 ①-2 guard 双触发
+ *  防重入）。 */
+function armOfflineRecovery(v, text, clientMessageId, attachments) {
+  const sid = v.sessionId;
+  const queue = (sid && state.messageQueue[sid]) || [];
+  if (queue.some(it => it && it.clientMessageId === clientMessageId)) return;
+  queueMessage(v, text, attachments || [], null, null,
+    { offline: true, rendered: true, clientMessageId, savedLocally: true });
+  markOfflinePending(sid, clientMessageId);
+  // conn-liveness（对话层活性批 2026-10-22）：滞留计数变化 ⇒ 顶栏横幅立即重读。
+  state.updateConnBanner?.();
+  if (state.ws && state.ws.readyState === WebSocket.OPEN) flushOfflineQueue();
+}
+
 /** 收掉离线乐观气泡（撤回/移除/溢出丢弃时——消息不在场，UI 不得谎称待送达）。
  *  选择器不带 .user 前缀：renderUserBubble 的随行媒体卡挂同一 msgId，一起收。 */
 function removeOfflineBubble(sid, msgId) {
@@ -1141,13 +1193,17 @@ function dispatchOfflineItem(sid, item) {
   // offlineDeliveredPendingUI 由 materializeOfflineBubbles 兜底最终态（S6 整替窗口）。
   flipOfflineMark(sid, clientMessageId);
   registerOfflineDelivered(sid, item, clientMessageId);
-  // 落盘 + 入历史（恰好一次 = 派发点；入队点刻意不做）
-  saveMsg({ type: 'user', text: item.text, attachments: (item.attachments || []).map(a => a.type === 'taskRef'
-    ? { type: a.type, name: a.subject, taskId: a.taskId, sessionId: a.sessionId, subject: a.subject }
-    : a.type === 'ref'
-      ? { type: 'ref', refType: a.refType, id: a.id, source: a.source, anchor: a.anchor, meta: a.meta, display: a.display }
-      : { type: a.type, name: a.name, preview: a.preview }) }, sid);
-  recordSentInput(item.text, item.attachments);
+  // 落盘 + 入历史（恰好一次 = 派发点；入队点刻意不做）。瞬断补登记腿
+  // （体验铁律② 2026-12-22）的项在正常腿已各落过一次（savedLocally 标记）
+  // ⇒ 派发点跳过，防双份历史/输入记录。
+  if (!item.savedLocally) {
+    saveMsg({ type: 'user', text: item.text, attachments: (item.attachments || []).map(a => a.type === 'taskRef'
+      ? { type: a.type, name: a.subject, taskId: a.taskId, sessionId: a.sessionId, subject: a.subject }
+      : a.type === 'ref'
+        ? { type: 'ref', refType: a.refType, id: a.id, source: a.source, anchor: a.anchor, meta: a.meta, display: a.display }
+        : { type: a.type, name: a.name, preview: a.preview }) }, sid);
+    recordSentInput(item.text, item.attachments);
+  }
   // turn 簿记（同 send()/drainMessageQueue：本次派发 = 新 turn 起点 ⇒ 取代上一 turn
   // 终止戳、武装看门；服务端 busy 中 ⇒ 帧由服务端排队受理，busy 登记本就恒真）。
   if (sid) {

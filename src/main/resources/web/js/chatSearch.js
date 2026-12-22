@@ -104,7 +104,9 @@ const DEBOUNCE_MS = 300;
 const SEARCH_TIMEOUT_MS = 15000;
 const PAGE_JUMP = 5;
 
-// 单次打开会话内的会话列表与分页命中缓存（关窗即清；避免同查询/切 tab 重复拉取）
+// 会话列表与分页命中缓存（跨开窗保留：加载过的东西不重复加载——体验铁律①
+// 2026-12-22；失效仍走精确钩子：列表 TTL 30s + 会话切换 nebflow-session-change
+// 清缓存 + 查询腿 ETag 服务端精确失效，关窗不再整组丢弃）
 let cachedSessionList = null;
 let cachedSessionListAt = 0;
 const SESSION_LIST_TTL_MS = 30000;
@@ -694,10 +696,9 @@ export function closeSearchModal() {
   searchAbort?.abort();
   searchAbort = null;
   clearTimeout(debounceTimer);
-  cachedSessionList = null;
-  cachedSessionListAt = 0;
-  searchPageMemCache.clear();
-  searchEtagCache.clear();
+  // 缓存跨开窗保留（体验铁律① 2026-12-22）：同查询二次发起走 ETag 304
+  // 零重发、会话列表走 30s TTL；失效只走精确钩子（nebflow-session-change），
+  // 关窗不再整组清空——切走再切回不重拉全套。
   syncIsolatedScopeAttr(false);
   if (calOpen) closeCalendar(false);
   sentinelObserver?.disconnect();

@@ -569,7 +569,10 @@ export function openUsageDashboard() {
   const btn = document.getElementById('usage-btn');
   btn?.classList.add('active');
   refreshLocale();
-  reloadAll();
+  // 体验铁律①：新鲜窗内且筛选未变 ⇒ 复用上次渲染，不重拉（见 reloadAll 上方注）。
+  if (!(lastLoadAt && Date.now() - lastLoadAt < OPEN_REUSE_TTL_MS && lastLoadKey === currentLoadKey())) {
+    reloadAll();
+  }
   // focus first focusable
   setTimeout(() => { document.getElementById('usage-close')?.focus(); }, 30);
 }
@@ -650,6 +653,19 @@ function clearCaches() {
   dimDayCache.clear();
 }
 
+// 体验铁律①（作者令 2026-12-22）「加载过的东西不再重复加载」：记录最近一次
+// 全量加载完成的时间与筛选键。看板关闭只藏 DOM（overlay 建一次、数据留在
+// 页面上），短窗内重开直接复用上次渲染——改前每次 openUsageDashboard() 都
+// clearCaches() 三层缓存全清 + 聚合腿（summary 9 路 fetchAgg + heatmap）全量
+// 重拉。新鲜窗 60s；窗口外/筛选变了/首次打开仍按原全量加载，filter 变化与
+// 手动刷新（refreshUsageDashboard）行为不变。
+let lastLoadAt = 0;
+let lastLoadKey = '';
+const OPEN_REUSE_TTL_MS = 60000;
+function currentLoadKey() {
+  return JSON.stringify(statWindow()) + '|' + JSON.stringify(filterParams());
+}
+
 /** Full reload: open / filter change. Heatmap + summary cards (+ curve if open). */
 async function reloadAll() {
   if (!overlay) return;
@@ -663,6 +679,8 @@ async function reloadAll() {
   }
   if (curveDate) await loadCurve(curveDate);
   if (drillOpen && curveDate) loadDrill(curveDate);
+  lastLoadAt = Date.now();
+  lastLoadKey = currentLoadKey();
 }
 
 /** Summary cards only (ruling ④ — stats range switch lands here alone). */
