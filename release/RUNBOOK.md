@@ -1,6 +1,7 @@
 # Release RUNBOOK — OSS 制品上传与回读校验闸
 
 - 管辖面：本仓 release 制品（`stand-assembly-<V>.jar`、`latest-beta-version.txt` / `latest-version.txt` 指针）发布到 OSS 的**操作步骤与校验闸**。发布流程（何时发、走哪条线、向谁报备）的权威正文在 stand-dev 插件规范面（`CONTRIBUTING.zh-CN.md` §发布流转），两者冲突以规范面为准；本文只管「字节怎么安全落桶」。
+- 三端（CLI / 桌面 / 手机）一次同号发布的整体流程、卡点与回退矩阵见同目录 `TRI-PLATFORM-RELEASE.md`（台账 #5804）；本文与它冲突时，OSS 落桶判据以本文为准。
 - 依据：2026-12-03 `oss-artifact-verify` 核验批。beta.2 的 OSS 对象经三路下载 + ETag 对账证实完好，但当晚发布批只留了 `PUT 200 / HEAD 200 + content-length + etag` 元数据，RUNBOOK §7 写明的判据「公读 HEAD 200＋sha256/cmp 与本地一致」**没有以实际回读下载的方式执行过**。本 RUNBOOK 把这一步变成不可跳过的闸。
 - 教训案例：deps/ 前缀曾因上传到了不存在的桶而静默烂掉 18 天（见 `scripts/upload-deps.sh` 头注）；deps 上传从第一天起就带 GET 回读校验。release 制品自此同权。
 
