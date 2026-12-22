@@ -15,13 +15,23 @@ package nebflow.neblink.portal
  * 所以尺寸应随链路实况走：链路紧张（控制帧被拖、写停顿、上行堆积、死信上涨）
  * 就缩到 8 KiB 级，链路安静就逐步放回 60 KiB 级。
  *
- * ==为什么默认关、怎么灰度==
- * 关闭态（缺省）**逐字**走今天的 `PortalTunnelBridge.WsShardBytes`（44 KiB 及
- * `NEBLINK_WS_SHARD_BYTES` 覆写），本对象的所有信号读取、控制器实例、时间戳
- * 采集全部不发生（`shardAdaptive = None`，见 [[PortalTunnelBridge]] 的装配点）；
- * 打开（`NEBLINK_WS_SHARD_ADAPTIVE=1`）也只作用于 **v2 分片路径**
- * （`ws_data_frame` 的 `encodeWsUplink` 切片与死信重放的重切判定）；v1 整帧面
- * （`ws_frame`/`http_*`/`body_frame`）一个字节都不受影响——v1 面根本不读本值。
+ * ==为什么转正为默认开（#5848 批 2，2026-12-22）==
+ * 2026-12-05 落地时默认关（灰度）；#5848 评估转正。判据——
+ *  (a) 信号全部是连接内**既有**只读累计量（控制欠帧/丢弃、写停顿、死信、队列
+ *      深度），打开后无新增 IO、无新增线程、无墙钟节拍（决策在既有 2s 窗口内
+ *      常数开销）；
+ *  (b) 产出尺寸恒在 [8 KiB, 60 KiB]，严格低于控制车道 64 KiB 字符阈值（构造期
+ *      不变式，spec 钉死）；契约 2.14「任意正切片尺寸均合规」⇒ 对端无需协商；
+ *  (c) 只作用于 v2 分片路径，v1 整帧面（`ws_frame`/`http_*`/`body_frame`）一个
+ *      字节都不受影响——v1 面根本不读本值；
+ *  (d) #5845 诊断现场的拥塞因是大页 bulk 长时间占发送位——自适应收缩让片界更
+ *      密、控制帧与小帧的插队机会更多，方向与根治批 1/4 一致。
+ * **回退开关**：env `NEBLINK_WS_SHARD_ADAPTIVE=0/false/off`（大小写不敏感）
+ * 随时可关、无需改码；关闭态逐字走今天的 `PortalTunnelBridge.WsShardBytes`
+ * （44 KiB 及 `NEBLINK_WS_SHARD_BYTES` 覆写），本对象的所有信号读取、控制器
+ * 实例、时间戳采集全部不发生（`shardAdaptive = None`，见 [[PortalTunnelBridge]]
+ * 的装配点）。开启也只作用于 **v2 分片路径**（`ws_data_frame` 的
+ * `encodeWsUplink` 切片与死信重放的重切判定）。
  *
  * ==信号与聚合（4 个输入，权重见常量表）==
  *  1. **控制帧欠帧/丢弃事件**（`RelayFrameSender.controlDeferredCount` /
@@ -64,16 +74,27 @@ package nebflow.neblink.portal
  */
 private[neblink] object WsShardAdaptive:
 
-  /** 灰度开关 env：`1`/`true`/`on` 打开；缺省/其它值 = 关（关闭态逐字旧行为）。 */
+  /**
+   * 开关 env（**回退面**）：`0`/`false`/`off`（大小写不敏感）= 关；其余非空值
+   * （含 `1`/`true`/`on`）= 开；**未设 = 开**（#5848 批 2 转正缺省）。
+   */
   val EnabledEnvVar: String = "NEBLINK_WS_SHARD_ADAPTIVE"
 
-  private def envOn(name: String): Boolean =
-    sys.env.get(name).map(_.trim).filter(_.nonEmpty).exists { v =>
-      v == "1" || v.equalsIgnoreCase("true") || v.equalsIgnoreCase("on")
-    }
+  /**
+   * 开关判定单点（spec 直测：显式注入 env 读数，不读宿主环境）。判据面见类注
+   * 「为什么转正为默认开」。
+   */
+  private[neblink] def parseFlag(raw: Option[String]): Boolean = raw match
+    case None => true // 缺省开（#5848 批 2 转正；回退 = 显式置 0/false/off）
+    case Some(v) =>
+      val t = v.trim.toLowerCase(java.util.Locale.ROOT)
+      !(t == "0" || t == "false" || t == "off")
 
-  /** def 而非 val：测试与运维在同一进程内可翻面（与 `portalV2OfferEnabled` 同口径）。 */
-  def enabled: Boolean = envOn(EnabledEnvVar)
+  /**
+   * def 而非 val：测试与运维在同一进程内可翻面（env 置 0/false/off = 回退关闭，
+   * 与 `portalV2OfferEnabled` 同口径）。
+   */
+  def enabled: Boolean = parseFlag(sys.env.get(EnabledEnvVar).map(_.trim).filter(_.nonEmpty))
 
   /** 下界（8 KiB）：仍能让控制帧在片界插队，又不把帧数放大到信封开销吃满收益。 */
   val LowerBoundBytes: Int = 8 * 1024

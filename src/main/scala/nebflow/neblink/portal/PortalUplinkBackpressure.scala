@@ -595,6 +595,10 @@ private[neblink] object PortalRelayMetrics:
   private val uplinkBackpressureEvents = new AtomicLong(0L)
   private val uplinkWaitTimeouts = new AtomicLong(0L)
   private val uplinkCoalescedFrames = new AtomicLong(0L)
+  // #5848 批 1（2026-12-22）：小件越过 bulk 队头插队的件数（诊断读数面）
+  private val uplinkInterleavedFrames = new AtomicLong(0L)
+  // #5848 批 4（2026-12-22）：被「丢旧留新 / 不落死信」路径直接丢弃的流式增量件数
+  private val uplinkDeltaDropped = new AtomicLong(0L)
   private val shortDisconnects = new AtomicLong(0L)
   private val lastTunnelLifetimeMs = new AtomicLong(0L)
   // P1-5（2026-12-16 大数据断链批）：分片/溢出/控制丢弃/重组超时计数
@@ -698,6 +702,19 @@ private[neblink] object PortalRelayMetrics:
     uplinkCoalescedFrames.incrementAndGet()
     ()
 
+  /** 一次小件插队（#5848 批 1）：小数据件越过 bulk 队头先行。 */
+  def recordUplinkInterleaved(): Unit =
+    uplinkInterleavedFrames.incrementAndGet()
+    ()
+
+  /** n 件流式增量被直接丢弃（#5848 批 4：丢旧留新 / 等待超预算不落死信）。 */
+  def recordUplinkDeltaDropped(n: Long): Unit =
+    uplinkDeltaDropped.addAndGet(math.max(0L, n))
+    ()
+
+  def uplinkInterleavedCount: Long = uplinkInterleavedFrames.get()
+  def uplinkDeltaDroppedCount: Long = uplinkDeltaDropped.get()
+
   def recordTunnelDisconnect(lifetimeMs: Long): Unit =
     lastTunnelLifetimeMs.set(lifetimeMs)
     if lifetimeMs <= 30000L then shortDisconnects.incrementAndGet()
@@ -723,7 +740,8 @@ private[neblink] object PortalRelayMetrics:
       s"writeStalls=${writeStallEvents.get()} shortDisc=${shortDisconnects.get()} " +
       s"lastLifeMs=${lastTunnelLifetimeMs.get()} bp=${uplinkBackpressureEvents.get()} " +
       s"waitTimeouts=${uplinkWaitTimeouts.get()} " +
-      s"coalesced=${uplinkCoalescedFrames.get()} " +
+      s"coalesced=${uplinkCoalescedFrames.get()} interleaved=${uplinkInterleavedFrames.get()} " +
+      s"deltaDropped=${uplinkDeltaDropped.get()} " +
       s"fragments=${fragmentsSent.get()}/${fragmentShards.get()} " +
       s"controlDropped=${controlDroppedEvents.get()} pongQueueDropped=${pongQueueDroppedEvents.get()} " +
       s"downlinkOverflow=${downlinkOverflowEvents.get()} reasmTimeouts=${reasmTimeoutEvents.get()} " +
@@ -747,6 +765,8 @@ private[neblink] object PortalRelayMetrics:
       "uplinkBackpressure" -> uplinkBackpressureEvents.get().asJson,
       "uplinkWaitTimeouts" -> uplinkWaitTimeouts.get().asJson,
       "uplinkCoalesced" -> uplinkCoalescedFrames.get().asJson,
+      "uplinkInterleaved" -> uplinkInterleavedFrames.get().asJson,
+      "uplinkDeltaDropped" -> uplinkDeltaDropped.get().asJson,
       "writeStalls" -> writeStallEvents.get().asJson,
       "lastWriteStallAt" -> lastWriteStallAtMs.get().asJson,
       "shortDisconnects" -> shortDisconnects.get().asJson,
