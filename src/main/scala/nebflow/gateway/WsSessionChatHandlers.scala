@@ -2426,6 +2426,13 @@ private[gateway] object WsSessionChatHandlers:
         val recordLag = IO {
           val elapsedMs = math.max(0L, (System.nanoTime() - startedNanos) / 1000000L)
           nebflow.shared.LagScorecard.current.recordHistoryPage(elapsedMs, frameBytes)
+          // #5848 批 5（2026-12-22）：单页 INFO 留痕——sessionId + bytes 是「哪条
+          // 会话的一页占了隧道发送位多久」的归因读数（诊断端点只有 p95/max 聚合，
+          // 事故时无法定位到会话）。成功/失败页都留（失败页的 bytes 同样有诊断价值）。
+          logger.infoSync(
+            s"getHistory page: sessionId=$sessionId bytes=$frameBytes limit=$limit " +
+              s"beforeIndex=${beforeIndex.getOrElse(-1)} elapsedMs=$elapsedMs"
+          )
         }
         wsSend(frame) *> (
           if beforeIndex.isEmpty && isSuccessPage then replayPendingAsks(sessionId, wsSend)
