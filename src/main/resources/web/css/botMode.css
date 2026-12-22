@@ -58,11 +58,12 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mh-search-
   display: none;
 }
 
-body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-page-body > #fm-conversations {
-  padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
-  scroll-padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
-}
-
+/* 🔴 让位整条退役（delegate 5910 批 2026-12-22）：归档态搜索带已 display:none
+   （上一条规则）⇒ 这条 --mchrome-clear + safe 让位无让位对象；且壳
+   .mobile-page-nohead 与页体（delegate 5910 修正后 = --mtitle-lead 12）已管
+   安全区与首行呼吸 —— 原值让真机归档列表首行落到 safe(59)+12+72+safe(59)
+   ≈ 202px 的三计空白。退役后归档列表首行 = 页体 12 呼吸缝起排，与档案
+   视图无顶部浮件的形态一致。 */
 #panel-messages.is-archive-view > #fm-conversations {
   padding-top: calc(var(--fab-size, 40px) + var(--ds-space-3, 12px) * 2);
   scroll-padding-top: calc(var(--fab-size, 40px) + var(--ds-space-3, 12px) * 2);
