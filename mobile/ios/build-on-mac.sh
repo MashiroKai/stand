@@ -4,7 +4,9 @@
 #
 # 用法（在 Mac 上，mobile/ 目录里）:
 #   export IPHONE_UDID=00008101-XXXXXXXXXXXXXXXX        # iPhone UDID（Xcode → Devices 里可查）
-#   export DEVELOPMENT_TEAM=XXXXXXXXXX                  # 可选；不设则自动从钥匙串探测
+#   export TEAM=XXXXXXXXXX                              # 可选；显式指定签名团队 ID（钥匙串探测误判时必用，
+#                                                       # 如: TEAM=2Z93P9J26F ./ios/build-on-mac.sh）
+#   export DEVELOPMENT_TEAM=XXXXXXXXXX                  # 同上（旧变量名，兼容保留）；都不设则自动从钥匙串探测
 #   ./ios/build-on-mac.sh
 #
 # 产物: Debug .app，构建后自动 xcrun devicectl 装到 IPHONE_UDID 对应的 iPhone。
@@ -104,7 +106,7 @@ PB=/usr/libexec/PlistBuddy
 echo "ATS/本地网络说明已就绪"
 
 step "8/8 构建并安装（Debug → 已连接的 iPhone）"
-TEAM="${DEVELOPMENT_TEAM:-}"
+TEAM="${TEAM:-${DEVELOPMENT_TEAM:-}}"
 if [ -z "$TEAM" ]; then
   TEAM="$(security find-identity -v -p codesigning 2>/dev/null | grep -oE '\(([A-Z0-9]{10})\)' | head -1 | tr -d '()' || true)"
 fi
@@ -112,7 +114,9 @@ if [ -z "$TEAM" ]; then
   fail "没有可用的签名身份（免费个人团队）。
 请先做一次人工前置步骤（见脚本头部注释 / README）:
   Xcode → Settings… → Accounts → + → 登录 Apple ID
-  然后重跑本脚本，或显式 export DEVELOPMENT_TEAM=XXXXXXXXXX"
+然后重跑本脚本；若钥匙串探测误判或拿不到团队（钥匙串证书与 Xcode 登录团队
+不一致时常会发生），显式指定团队 ID 重跑:
+  TEAM=XXXXXXXXXX ./ios/build-on-mac.sh"
 fi
 echo "签名团队: $TEAM"
 
