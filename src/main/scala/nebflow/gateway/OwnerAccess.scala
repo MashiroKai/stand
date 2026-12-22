@@ -1,6 +1,7 @@
 package nebflow.gateway
 
 import cats.effect.IO
+import nebflow.neblink.portal.ConsoleTicketStore
 import org.http4s.Request
 
 /**
@@ -17,6 +18,41 @@ final class OwnerAccess private (private val credential: Credential, private val
   /** Resolve an owner only from the server-side registry, then compare it to this caller. */
   def ownsResource(kind: String, resourceId: String): IO[Boolean] =
     store.resolveResource(kind, resourceId).map(GatewayOwnership.ownsResource(credential, _))
+
+  /**
+   * 幽灵容忍的管理判定（#5794）：归属行**缺失**（或行值不可信）的资源视为本机孤儿
+   * ——已认证账号会话可管理（与 boot adoption 授予机器本地哨兵行的信任级一致，只是
+   * 不落行）；他人真实账号行仍 fail-closed 拒绝；Bearer/Unknown 依旧一无所有。
+   * 背景：作者实拍 rec-37119826「列表可见、删除/重试 404 unknown recording」——
+   * boot adoption 只在进程启动跑一次且 persist 静默吞错，孤儿行可能在役上滞留。
+   */
+  def canManageResource(kind: String, resourceId: String): IO[Boolean] =
+    store.resourceRow(kind, resourceId).map {
+      case Some(owner) if GatewayOwnership.isKnownOwner(owner) =>
+        GatewayOwnership.ownsResource(credential, Some(owner))
+      case _ => principal != GatewayOwnership.Unknown
+    }
+
+  /**
+   * 管理判定 + 就地补行（#5794）：行缺失且已认证账号 ⇒ 补一行机器本地哨兵归属
+   * （幂等，不覆盖），再按常规归属判定——重试/详情等**后续**操作不再依赖下次重启。
+   * 他人行：不覆盖（补缺不覆盖纪律），判定仍拒绝。
+   */
+  def ensureManageableResource(kind: String, resourceId: String): IO[Boolean] =
+    canManageResource(kind, resourceId).flatMap {
+      case true => IO.pure(true)
+      case false =>
+        principal match
+          case GatewayOwnership.Unknown => IO.pure(false)
+          case GatewayOwnership.Account(_) =>
+            store
+              .adoptMissingResources(kind, Seq(resourceId), ConsoleTicketStore.LocalAccountSub)
+              .flatMap(_ => canManageResource(kind, resourceId))
+    }
+
+  /** 删除成功后的归属行清理（#5794）：孤儿行不再滞留登记表；失败不碍删除主流程。 */
+  def forgetResource(kind: String, resourceId: String): IO[Unit] =
+    store.removeResource(kind, resourceId).void
 
   /** Create an owner row for this authenticated account; unknown owners fail closed. */
   def createResource(kind: String, resourceId: String): IO[Boolean] =

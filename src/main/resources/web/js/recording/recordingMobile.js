@@ -529,7 +529,13 @@ async function deleteFromList(id) {
     list.menuId = '';
     paintList();
   } catch (err) {
-    list.actionError = errInfo(err);
+    // #5794：删除打到幽灵行（后端已清行/记录已缺）⇒ 行就地移除，不红字报死。
+    if (isGhostNotFound(err)) {
+      dropGhostRow(recId);
+      list.menuId = '';
+    } else {
+      list.actionError = errInfo(err);
+    }
     paintList();
   } finally {
     list.busyId = '';
@@ -2230,6 +2236,13 @@ async function runDelete() {
     await reloadList();
   } catch (err) {
     detail.busy = '';
+    // #5794：删除打到幽灵行（后端已清行/记录已缺）⇒ 就地移除 + 退回列表，不红字报死。
+    if (isGhostNotFound(err)) {
+      dropGhostRow(id);
+      if (typeof nav.pop === 'function') nav.pop();
+      paintList();
+      return;
+    }
     detail.actionError = errInfo(err);
     if (err instanceof RecordingApiError) paintDetail();
   }

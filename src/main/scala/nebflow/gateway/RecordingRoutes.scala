@@ -388,11 +388,16 @@ private[gateway] object RecordingRoutes:
         authenticate(ctx, req).flatMap {
           case Left(resp) => IO.pure(resp)
           case Right(access) =>
-            access.ownsResource("recording", id).flatMap {
+            // #5794：幽灵容忍——归属行缺失（孤儿）/行值不可信 ⇒ 本机已认证账号可删；
+            // 他人真实账号行仍 404（fail-closed 隔离不变）。记录已缺 ⇒ 清行即删成（幂等），
+            // 不再卡「列表可见、删除 404 unknown recording」（作者实拍 rec-37119826）。
+            access.canManageResource("recording", id).flatMap {
               case false => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
               case true =>
                 RecordingStore.read(id).flatMap {
-                  case None => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
+                  case None =>
+                    access.forgetResource("recording", id) *>
+                      Ok(Json.obj("ok" -> true.asJson, "id" -> id.asJson))
                   case Some(rec) if !rec.status.isTerminal =>
                     // 硬线（作者 2026-12-19 13:18 裁定）：运行中/排队中一律禁删，不再先 cancel 再硬删。
                     errJson(
@@ -403,6 +408,7 @@ private[gateway] object RecordingRoutes:
                   case Some(rec) =>
                     deleteArtifacts(access, rec) *>
                       RecordingStore.delete(id) *>
+                      access.forgetResource("recording", id) *>
                       Ok(Json.obj("ok" -> true.asJson, "id" -> id.asJson))
                 }
             }
@@ -412,7 +418,8 @@ private[gateway] object RecordingRoutes:
         authenticate(ctx, req).flatMap {
           case Left(resp) => IO.pure(resp)
           case Right(access) =>
-            access.ownsResource("recording", id).flatMap {
+            // #5794：幽灵容忍 + 就地补行——重试不再依赖 boot adoption 是否恰好跑过。
+            access.ensureManageableResource("recording", id).flatMap {
               case false => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
               case true =>
                 req.attemptAs[Json].value.flatMap { bodyOpt =>

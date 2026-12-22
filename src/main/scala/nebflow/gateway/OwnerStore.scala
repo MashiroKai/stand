@@ -105,6 +105,30 @@ final class OwnerStore private (file: Path):
         catch case NonFatal(_) => 0
     })
 
+  /**
+   * 原始归属行读数（#5794）：不做 isKnownOwner 过滤——「无行」与「有行但值不可信」
+   * 都原样交给上层裁决（幽灵容忍判定需要区分行态，而不是一律视作 Unknown）。
+   * 登记表读不出来（损坏/IO 错）⇒ None（与 [[resolve]] 同一口径：读不出 = 不冒认）。
+   */
+  def resourceRow(kind: String, resourceId: String): IO[Option[String]] =
+    IO.blocking(synchronized {
+      try read().get(resourceKey(kind, resourceId))
+      catch case NonFatal(_) => None
+    })
+
+  /** 删行（#5794）：记录删除成功后的行清理，孤儿行不再滞留登记表；幂等，失败只影响返回值。 */
+  def removeResource(kind: String, resourceId: String): IO[Boolean] =
+    IO.blocking(synchronized {
+      try
+        val key = resourceKey(kind, resourceId)
+        if !isValidKey(key) then false
+        else
+          val rows = read()
+          if !rows.contains(key) then false
+          else persist(rows - key); true
+      catch case NonFatal(_) => false
+    })
+
   def copyResource(kind: String, sourceId: String, targetId: String, credential: Credential): IO[Boolean] =
     copyOwned(resourceKey(kind, sourceId), resourceKey(kind, targetId), credential)
 

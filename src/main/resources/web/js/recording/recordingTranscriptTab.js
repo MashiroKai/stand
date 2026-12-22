@@ -593,7 +593,6 @@ async function loadDetail(id) {
   try {
     const [detail] = await Promise.all([getRecording(id), ensureVpNames()]);
     st.detail = detail || null;
-    if (st.detail && String(st.detail.status || '') === 'completed') markSeen(id);
   } catch (err) {
     const e = /** @type {any} */ (err);
     st.loadError = { code: String(e?.code || ''), message: String(e?.detail || e?.message || '') };
@@ -602,13 +601,6 @@ async function loadDetail(id) {
     paint(id);
     ensureAudio(id);
   }
-}
-
-/** 打开过（转写完成）= 已看过：活动栏数字丸减一（侧栏模块动态 import，避免循环边）。 */
-function markSeen(id) {
-  void import('./recordingSidebar.js')
-    .then((m) => { if (typeof m.markRecordingSeen === 'function') m.markRecordingSeen(id); })
-    .catch(() => {});
 }
 
 /**
