@@ -3092,6 +3092,9 @@ function renderUrlPane(pane, url) {
     reloadBtn.disabled = true;
 
     const needReopen = REOPEN_CODES.has(String(code || ''));
+    // #5885：stale-chunk = 旧壳握着已被换代删除的 hash chunk。重试改走绕缓存整页
+    // 刷新（?nfsw= 绕开 sw.js 的 SWR index 缓存），不再重跑必败的同一 import。
+    const staleChunk = String(code || '') === 'stale-chunk';
 
     const card = document.createElement('div');
     card.className = 'canvas-url-fallback';
@@ -3132,9 +3135,13 @@ function renderUrlPane(pane, url) {
       const retryBtn = document.createElement('button');
       retryBtn.type = 'button';
       retryBtn.className = 'canvas-url-fallback-retry';
-      retryBtn.textContent = '重试';
+      retryBtn.textContent = staleChunk ? '重试（绕缓存刷新）' : '重试';
       retryBtn.addEventListener('click', () => {
-        if (!disposed) startStream();
+        if (disposed) return;
+        // stale-chunk（#5885）：先试防环绕缓存刷新（闸窗通常已过）；闸仍扣着
+        // （20s 内刚刷过）⇒ 退回原重试链路。
+        if (staleChunk && staleShellBypassReload()) return;
+        startStream();
       });
       actions.append(extBtn, retryBtn);
     }
@@ -3172,12 +3179,24 @@ function renderUrlPane(pane, url) {
       body.replaceChildren(streamHost);
 
       // BEGIN BROWSER TAKEOVER VIEWER GLUE
-      const { mountCanvasBrowserStream } = await import('./viewers/browserTakeover.js');
+      const btView = await importBrowserTakeoverViewer();
       // END BROWSER TAKEOVER VIEWER GLUE
       if (disposed) {
         closeServerTab();
         return;
       }
+      if (btView === 'reloading') {
+        // 旧壳换代自愈重载已发起（#5885）：收掉服务端页签，页面即将卸载，不再渲染。
+        closeServerTab();
+        return;
+      }
+      if (!btView) {
+        // 防环闸扣住（20s 内刚刷过仍失败）：落 stale-chunk 错误卡 ——「重试」在该档
+        // 改走绕缓存整页刷新（见 showFallback），不再重跑必败链路。
+        showFallback('内置浏览器组件加载失败（页面版本落后于引擎，旧分片已被换代删除；点「重试」绕缓存整页刷新）', 'stale-chunk');
+        return;
+      }
+      const { mountCanvasBrowserStream } = btView;
       reloadBtn.disabled = false;
 
       streamHandle = mountCanvasBrowserStream(streamHost, {
@@ -3287,6 +3306,61 @@ async function importFileViewers() {
     }
   }
 }
+
+// BEGIN BROWSER TAKEOVER VIEWER GLUE
+/** 接管壳换代自愈（#5885 报障 2026-12-22 20:25 实拍）：引擎换装/重建后旧壳握着的
+ *  esbuild hash chunk 已被物理删除（browserTakeover-OCJ4SUK4.js → 404，daemon.out
+ *  20:24:27-20:25:21 七连 404），而 sw.js 对 `/` 的 SWR 缓存优先（navigateResponse）
+ *  会把普通 location.reload() 再送回旧壳 —— 旧壳 reload 后拿的还是缓存里的旧 index。
+ *  所以这里的整页重载必须走 sw.js 的既有逃生门 `?nfsw=`（带该参数的请求 SW 零接管，
+ *  导航直连网络；index 本就 no-cache ⇒ 必得新字节新壳）。防环闸与 importFileViewers
+ *  同键同窗（`<brand>_chunk_reload_at`，20s 冷却）：两条懒 chunk 自愈腿共享「每 20s
+ *  至多一次整页重载」的预算，绝不互打进 reload 循环。
+ *  @returns {boolean} true = 已发起绕缓存整页重载（页面即将卸载）；false = 防环闸
+ *  扣住（20s 内刚刷过），调用方落可读错误卡。 */
+function staleShellBypassReload() {
+  try {
+    const lower = (/** @type {Window & { __BRAND__?: { lowerName?: string } }} */ (window).__BRAND__?.lowerName) || 'stand';
+    const key = lower + '_chunk_reload_at';
+    const last = Number(sessionStorage.getItem(key) || '0');
+    if (last && Date.now() - last < 20_000) return false;
+    sessionStorage.setItem(key, String(Date.now()));
+    const u = new URL(location.href);
+    u.searchParams.delete('ticket'); // 一次性票已随 303 兑换烧掉，留着必撞 403「Ticket rejected」（#5177 口径）
+    u.searchParams.set('nfsw', String(Date.now()));
+    location.replace(u);
+    return true;
+  } catch {
+    try { location.reload(); return true; } catch { return false; } // 无导航面（纯 node 测试环境）
+  }
+}
+// END BROWSER TAKEOVER VIEWER GLUE
+
+// BEGIN BROWSER TAKEOVER VIEWER GLUE
+/** 接管 viewer 懒分片的失败终态（#5885）：live bundle 里本模块是**点击时懒取**的
+ *  独立 hash chunk（app-*.js 动态 import 实测；boot 瀑布全天零取记录）⇒ 旧壳点击
+ *  必 404。与 importFileViewers 不同处：**不设 `?nfretry=1` 字面量重试腿** —— 那条
+ *  腿的先例（fileViewers ~1KB re-export 表）按复制代价可忽略批的，本模块 41KB，
+ *  每构建复制一份进 web-dist 是死重；且对「chunk 已被换代物理删除」这一唯一现实
+ *  失败形态，同壳重试必然再败（chunk 名里烙着旧 hash），治愈面只有换壳一条 ——
+ *  直接走 staleShellBypassReload。
+ *  @returns {Promise<typeof import('./viewers/browserTakeover.js')|'reloading'|null>}
+ *    模块对象 = 成功；'reloading' = 自愈重载已发起（调用方收尾静退，页面即将卸载）；
+ *    null = 防环闸扣住（调用方落可读错误卡，重试按钮改走绕缓存刷新）。 */
+async function importBrowserTakeoverViewer() {
+  try {
+    return await import('./viewers/browserTakeover.js');
+  } catch (e1) {
+    console.warn('[canvas] browserTakeover chunk load failed (stale shell?):', (e1 && e1.message) || e1);
+    return staleShellBypassReload() ? 'reloading' : null;
+  }
+}
+// END BROWSER TAKEOVER VIEWER GLUE
+
+// BEGIN BROWSER TAKEOVER VIEWER GLUE
+/** 测试缝（swReg._swRegTestHooks 同族出口纪律）：#5885 接管壳换代自愈判路面。 */
+export const _canvasTakeoverSelfHealTestHooks = { staleShellBypassReload, importBrowserTakeoverViewer };
+// END BROWSER TAKEOVER VIEWER GLUE
 
 /** 乐观打开腿的取数超时（pop-optimistic-canvas 批）：到期即 abort + 「超时」可读
  *  原因 + 重试键（占位不再永远转圈）。 */
@@ -3565,7 +3639,27 @@ export async function openWorkspaceItem(item) {
 
   // BEGIN BROWSER TAKEOVER VIEWER GLUE
   if (itemType === 'browser-takeover' || itemType === 'browser-watch') {
-    const { openBrowserWorkspaceTab } = await import('./viewers/browserTakeover.js');
+    const btView = await importBrowserTakeoverViewer();
+    if (btView === 'reloading') return; // 旧壳换代自愈重载已发起（#5885）：页面即将卸载
+    if (!btView) {
+      // 防环闸扣住（20s 内刚刷过仍失败）：落可读错误签 + 重试，绝不静默吞掉点击；
+      // 重试先试绕缓存整页刷新，闸仍扣着退回原重开链路。
+      const errEntry = openTab(id, title || '内置浏览器', { pinned: !!pinned, project: item.project || null });
+      if (errEntry) {
+        renderCanvasError(errEntry.paneEl, {
+          kind: 'load-error',
+          tone: 'error',
+          title: '内置浏览器组件加载失败',
+          detail: '页面版本落后于引擎（旧分片已被换代删除）。点「重试」绕缓存整页刷新拿新壳。',
+          actions: [{
+            label: '重试',
+            onClick: () => { if (!staleShellBypassReload()) void openWorkspaceItem(item); },
+          }],
+        });
+      }
+      return;
+    }
+    const { openBrowserWorkspaceTab } = btView;
     await openBrowserWorkspaceTab(id, item, {
       tabs, openTab, setActiveTab, disposeTabEditor, renderCanvasHeader, importFileViewers, renderFilePlaceholder,
       getActiveTabId: () => activeTabId,

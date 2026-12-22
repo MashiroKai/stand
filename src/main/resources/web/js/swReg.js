@@ -151,6 +151,15 @@ export function handleSwMessage(data, deps = {}) {
   if (blockers.length > 0) {
     const notify = deps.notify || ((msg) => showToast(msg, 'info'));
     notify(t('sw.indexUpdatedPending'));
+    // #5885 追补：阻塞 ≠ 丢弃。sw.js 对 `/` 的 SWR 缓存优先把旧壳送回屏时，
+    // INDEX_UPDATED / buildUpgrade 恰在旧壳 boot 窗口到达（`boot-in-progress` 恒在
+    // 场）——改前只弹 toast：阻塞条件几秒后就清了，但 SW 对同一个 hash 不二次广播
+    // （远端 index 未再变）、hotStamp 的基线又取自**当前引擎**（SW 直出旧壳时逐拍
+    // 判「same」）⇒ 这次刷新被永久吞掉，旧壳整段会话无人治（作者 20:24-20:25 实拍
+    // 现场：接管 import 七连 404）。现在阻塞即挂起：每 2s 重查判据，清了补刷新
+    // （台账去重照旧，同一 hash 60s 只兑现一次，不构成循环）；30 拍（60s）到限放弃，
+    // 回「手动刷新」语义。
+    armDeferredUpgradeReload(hash, deps);
     return 'notified';
   }
   const reload = deps.reload || (() => location.reload());
@@ -158,8 +167,46 @@ export function handleSwMessage(data, deps = {}) {
   return 'reloaded';
 }
 
+// ── 被阻塞升级的重试腿（#5885 追补）────────────────────────────────────────
+const DEFERRED_UPGRADE_STEP_MS = 2000;
+const DEFERRED_UPGRADE_MAX_TRIES = 30;
+/** @type {{ hash: string, timer: ReturnType<typeof setInterval> } | null} */
+let deferredUpgrade = null;
+
+function armDeferredUpgradeReload(hash, deps) {
+  if (!hash) return;
+  if (deferredUpgrade) {
+    if (deferredUpgrade.hash === hash) return;
+    clearInterval(deferredUpgrade.timer);
+  }
+  let tries = 0;
+  const timer = setInterval(() => {
+    tries += 1;
+    let pending = true;
+    try {
+      pending = ((deps.getBlockers || getIndexUpdateBlockers)()).length > 0;
+    } catch { pending = true; } // 判路面意外 = 继续等下一拍（绝不带病刷新）
+    if (!pending) {
+      clearInterval(timer);
+      deferredUpgrade = null;
+      const reload = deps.reload || (() => location.reload());
+      reload();
+      return;
+    }
+    if (tries >= DEFERRED_UPGRADE_MAX_TRIES) {
+      clearInterval(timer);
+      deferredUpgrade = null;
+    }
+  }, DEFERRED_UPGRADE_STEP_MS);
+  deferredUpgrade = { hash, timer };
+}
+
 export function resetIndexUpdateStateForTest() {
   lastHandledIndexHash = '';
+  if (deferredUpgrade) {
+    clearInterval(deferredUpgrade.timer);
+    deferredUpgrade = null;
+  }
 }
 
 // ── 旧页识别腿：前端构建指纹（同 VERSION 热更 / 构建指纹变化也要认得出旧页）──

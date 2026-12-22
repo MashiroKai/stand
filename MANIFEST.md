@@ -1,4 +1,21 @@
-# Worktree Manifest — 合入列车 20261221b（15 支，8 次追加扩编）
+# Worktree Manifest — #5885 内置浏览器打不开页面：动态导入 chunk 失效（fix/browser-takeover-stale-chunk-20261222）
+
+## 批次记录（叙述式）
+- **Branch**: `fix/browser-takeover-stale-chunk-20261222`（自 feat/base @ `a8f641281` 切出；waiting-merge，不 push）
+- **Task**: #5885（作者 2026-12-22 20:25 实拍报障）——内置浏览器（browser takeover 面）打开页面报「无法通过内置浏览器打开该页面 / Failed to fetch dynamically imported module: …/browserTakeover-OCJ4SUK4.js」。
+- **根因（证据链，全部实测）**: 引擎 16:05-16:07 换装 `2026.12.22-beta.2` jar（apply-restart.log）⇒ web-dist 全量换代（活体验证：`browserTakeover-OCJ4SUK4.js` 在役 404，现行 bundle `app-J7XD44IL.js` 引用的 `browserTakeover-NXDR7GJA.js` 200）。20:24:20 shell 重连（desktop-shell.log attach + daemon.out `POST /api/auth/console-ticket`→303→`GET /` 4ms 缓存直出）：`?ticket=` 导航按 #5177 绕 SW，303 落地的 `/` 又被 sw.js `navigateResponse`（首页 SWR 缓存优先）接管，直出 INDEX_CACHE 里的 beta.1 陈旧 index（全天历次开页都走 ticket 导航绕 SW，SW 的 index 缓存自换代前从未刷新）⇒ 页面执行 beta.1 旧壳（其 hash 资产由 SW APP_CACHE 供给，服务端日志不可见）。自愈全灭：SW reval 广播的 INDEX_UPDATED 在旧壳 boot 窗口到达被 `boot-in-progress` 阻塞只弹 toast、台账先行写入且 SW 对同一 hash 不二次广播 ⇒ 刷新被永久吞掉；hotStamp 基线取自**当前引擎**（SW 直出旧壳时逐拍判 same）⇒ 永不触发。作者点击接管 → `canvas.js` 动态 import（live bundle 实测为点击时懒取 chunk）→ beta.1 hash chunk 404（daemon.out 20:24:27-20:25:21 七连）→ 死卡，「重试」重跑必败链路。服务端缓存头现状合规：index `no-cache` ✓、hash 资产 immutable ✓（实测 6138 + AssetsRoutesSpec 钉）——服务端零改动。
+- **改动**:
+  - `src/main/resources/web/js/canvas.js`：`staleShellBypassReload()`（防环闸与 importFileViewers 同键同窗 20s；`?nfsw=` 走 sw.js 既有逃生门绕 SW 直连网络；一次性 ticket 剥除防 403）+ `importBrowserTakeoverViewer()`（懒分片失败 → 绕缓存换壳；**不设** `?nfretry=1` 复制腿：模块 41KB，每构建复制一份是死重，且同壳重试对「chunk 已换代删除」必然再败）+ 两个 import 点（startStream / openWorkspaceItem）接入（'reloading' 静退收服务端页签；null 落可读错误卡）+ showFallback `stale-chunk` 档（「重试（绕缓存刷新）」改走绕缓存整页刷新）+ 测试缝 `_canvasTakeoverSelfHealTestHooks`。
+  - `src/main/resources/web/js/swReg.js`：被阻塞升级的重试腿——INDEX_UPDATED/buildUpgrade 在 boot 窗口被阻塞时挂起（每 2s 重查阻塞判据、清零补刷、30 拍上限放弃；台账去重照旧不构成循环；`resetIndexUpdateStateForTest` 同步撤销挂起）。
+  - `tests/canvas-takeover-stale-chunk-selfheal.spec.mjs`（新增）。
+- **验证**:
+  - `node scripts/build-web.mjs` 严格闸通过（新 bundle `app-ZPBZFS4X.js`，382 懒 chunk，orphans 0，unregistered 0；`browserTakeover-UOYY2ZXX.js` 照常产出且被新 bundle 动态引用）。
+  - 新 spec `node tests/canvas-takeover-stale-chunk-selfheal.spec.mjs` **16/16 PASS**（成功腿；防环闸两向 + 不导航；`?nfsw=` 重载 URL 语义 + ticket 剥除 + query 保留；重载后立即防循环；swReg 阻塞→notified→清零恰刷一次→同 hash 去重→reset 撤销）。
+  - 相邻回归：`sw-ticket-navigation.spec.mjs` 6/6 绿（sw.js 零改动）；`hot-stamp-reload.spec.mjs`（正确跑法 `npx playwright test`）4/4 绿。
+  - 基线同签名核对：`browser-takeover-ux.spec.mjs` stash 后复跑同红（其自带 server 的 `startsWith(root+'/')` Windows 路径闸恒假，POSIX-only spec——与本次改动无关）；`hot-stamp-reload` 初跑红为调用方式错误（正确跑法见其文件头注）。
+- **残留面（如实登记）**: ① SW 直出旧壳后同 hash 二次投递被 60s 台账去重、② reval 网络失败时 reload 仍拿旧壳（双陈旧窗口）——两类边缘未在本批扩闸（扩闸有「控制台一直跳和刷新」回归风险，2026-12-05 批台账可查）；③ DevTree 静态闭包经 activityBar→sidebar→chat.js 静态到达 browserTakeover（BFS 实测），文件级 sabotage 无法在 DevTree 单独模拟动态 import 失败——拒绝→reloading/null 接线由成功腿 + 构建闸覆盖（打包图实测点击时懒取，报障形态成立）。
+
+
 
 ## 批次记录（叙述式）
 - **Branch**: `merge/train-20261221-b`（CAS 目标：feat/base **b266b142a** → 新 tip；批内基 2cb96d678，#5706 插队后按调度方更正改以 b266b142a 为 CAS 旧值，见下）
