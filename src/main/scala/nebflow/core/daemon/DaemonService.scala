@@ -252,7 +252,7 @@ final class DaemonService(
    */
   private def doStart(config: DaemonConfig, restartCount: Int): IO[DaemonState] =
     config.port match
-      case Some(port) if probePort(port) =>
+      case Some(port) if probePort(port, config.probeHost) =>
         val entry = DaemonEntry(config = config, status = DaemonStatus.Stopped)
         logger.info(
           s"[daemon] '${config.name}' port $port already open — skipping start (externally running); will take over when port frees"
@@ -275,7 +275,7 @@ final class DaemonService(
       IO.sleep(MaxBackoffDelay) *> entries.get.flatMap(_.get(id) match
         case Some(e) if e.status == DaemonStatus.Stopped && !e.stopRequested =>
           e.config.port match
-            case Some(p) if !probePort(p) =>
+            case Some(p) if !probePort(p, e.config.probeHost) =>
               // Re-check before starting: another takeover fiber (or the user)
               // may have won the race and started the daemon already.
               entries.get.map(_.get(id)).flatMap {
@@ -583,7 +583,7 @@ final class DaemonService(
             case Some(entry)
                 if entry.status == DaemonStatus.Running &&
                   entry.process.exists(_ eq process) && !entry.stopRequested =>
-              IO.blocking(probePort(port)).flatMap { open =>
+              IO.blocking(probePort(port, config.probeHost)).flatMap { open =>
                 if open then loop(0)
                 else
                   val next = failures + 1
@@ -618,7 +618,7 @@ final class DaemonService(
   private def toStateIO(id: String, entry: DaemonEntry): IO[DaemonState] =
     entry.config.port match
       case Some(port) =>
-        IO.blocking(probePort(port)).map(open => toState(id, entry).copy(portOpen = Some(open)))
+        IO.blocking(probePort(port, entry.config.probeHost)).map(open => toState(id, entry).copy(portOpen = Some(open)))
       case None => IO.pure(toState(id, entry))
 
   /**
@@ -638,12 +638,17 @@ final class DaemonService(
    * (2026-08-24, root-caused via instrumented probe + standalone repro).
    * SocketChannel performs a real handshake: refused stays refused.
    */
-  private def probePort(port: Int): Boolean =
+  private def probePort(port: Int, host: Option[String] = None): Boolean =
     // 统一出站网络层（阶段 3/4 收编）：`SocketChannel.open()` 经 `SocketFaces.channelConnect`
     // （open→connect(500ms)→close、异常读 false；SocketChannel 真握手保留＝phantom-::1）。
     // 阶段 4 清旧：移除 600f1a6a8 遗留的冗余首行探测（原首行值被丢弃，现单次探测返回）。
-    def tryConnect(host: String): Boolean = nebflow.net.SocketFaces.channelConnect(host, port, 500)
-    tryConnect("127.0.0.1") || tryConnect("::1")
+    // #5813：声明 probeHost（如号池只绑 100.94.94.15、不监听环回）⇒ 只探该主机；
+    // 缺省 None ⇒ 既有路径逐字（127.0.0.1 → ::1 兜底）。
+    host match
+      case Some(h) => nebflow.net.SocketFaces.channelConnect(h, port, 500)
+      case None =>
+        def tryConnect(h: String): Boolean = nebflow.net.SocketFaces.channelConnect(h, port, 500)
+        tryConnect("127.0.0.1") || tryConnect("::1")
 
   private def getPid(process: Process): Option[Long] =
     try Some(process.pid())

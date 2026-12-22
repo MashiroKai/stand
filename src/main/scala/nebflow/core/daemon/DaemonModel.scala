@@ -41,21 +41,30 @@ case class DaemonConfig(
    *      daemons.json) means "no config panel" and is the zero-migration
    *      backward-compatible default for every pre-existing config.
    */
-  configPanel: Option[Json] = None
+  configPanel: Option[Json] = None,
+  /**
+   * TCP 探测主机（#5813 USTC 号池批，2026-12-22）。缺省 None ⇒ 既有行为逐字不变
+   *      （先 127.0.0.1 后 ::1 兜底）。号池只绑 tailscale IP（100.94.94.15:8791，
+   *      不监听 127.0.0.1）⇒ 必须声明 probeHost，预检/健康检查/接管探针才看得见它。
+   */
+  probeHost: Option[String] = None
 )
 
 object DaemonConfig:
 
   /**
-   * Derived encoder, with the `configPanel` key DROPPED when it is None:
-   *      a panel-less config must re-serialize byte-for-byte as it always did
-   *      (legacy daemons.json is never rewritten with a `"configPanel": null`
-   *      key — zero migration).
+   * Derived encoder, with the `configPanel` / `probeHost` keys DROPPED when
+   *      None: a panel-less / default-probe config must re-serialize
+   *      byte-for-byte as it always did (legacy daemons.json is never
+   *      rewritten with default-valued keys — zero migration).
    */
   given Encoder[DaemonConfig] = deriveEncoder[DaemonConfig].mapJson { json =>
     json.asObject match
-      case Some(obj) if obj("configPanel").exists(_.isNull) =>
-        Json.fromJsonObject(obj.remove("configPanel"))
+      case Some(obj) =>
+        val withoutPanel = if obj("configPanel").exists(_.isNull) then obj.remove("configPanel") else obj
+        val withoutProbe =
+          if withoutPanel("probeHost").exists(_.isNull) then withoutPanel.remove("probeHost") else withoutPanel
+        Json.fromJsonObject(withoutProbe)
       case _ => json
   }
 
@@ -79,6 +88,8 @@ object DaemonConfig:
       // Raw declaration JSON; DaemonPanelSchema is its only validator. An
       // explicit JSON null is normalized to None (same as an absent key).
       configPanel <- c.downField("configPanel").as[Option[Json]]
+      // #5813: explicit JSON null (same as absent) normalizes to None.
+      probeHost <- c.downField("probeHost").as[Option[String]]
     yield DaemonConfig(
       id,
       name,
@@ -92,7 +103,8 @@ object DaemonConfig:
       restartMaxAttempts.getOrElse(5),
       restartStableWindowSec.getOrElse(60),
       healthCheckSec.getOrElse(15),
-      configPanel.filterNot(_.isNull)
+      configPanel.filterNot(_.isNull),
+      probeHost
     )
   }
 
