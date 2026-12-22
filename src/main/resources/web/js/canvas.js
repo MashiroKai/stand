@@ -3298,6 +3298,7 @@ async function importFileViewers() {
   }
 }
 
+// BEGIN BROWSER TAKEOVER VIEWER GLUE
 /** 接管壳换代自愈（#5885 报障 2026-12-22 20:25 实拍）：引擎换装/重建后旧壳握着的
  *  esbuild hash chunk 已被物理删除（browserTakeover-OCJ4SUK4.js → 404，daemon.out
  *  20:24:27-20:25:21 七连 404），而 sw.js 对 `/` 的 SWR 缓存优先（navigateResponse）
@@ -3324,7 +3325,9 @@ function staleShellBypassReload() {
     try { location.reload(); return true; } catch { return false; } // 无导航面（纯 node 测试环境）
   }
 }
+// END BROWSER TAKEOVER VIEWER GLUE
 
+// BEGIN BROWSER TAKEOVER VIEWER GLUE
 /** 接管 viewer 懒分片的失败终态（#5885）：live bundle 里本模块是**点击时懒取**的
  *  独立 hash chunk（app-*.js 动态 import 实测；boot 瀑布全天零取记录）⇒ 旧壳点击
  *  必 404。与 importFileViewers 不同处：**不设 `?nfretry=1` 字面量重试腿** —— 那条
@@ -3343,9 +3346,12 @@ async function importBrowserTakeoverViewer() {
     return staleShellBypassReload() ? 'reloading' : null;
   }
 }
+// END BROWSER TAKEOVER VIEWER GLUE
 
+// BEGIN BROWSER TAKEOVER VIEWER GLUE
 /** 测试缝（swReg._swRegTestHooks 同族出口纪律）：#5885 接管壳换代自愈判路面。 */
 export const _canvasTakeoverSelfHealTestHooks = { staleShellBypassReload, importBrowserTakeoverViewer };
+// END BROWSER TAKEOVER VIEWER GLUE
 
 /** 乐观打开腿的取数超时（pop-optimistic-canvas 批）：到期即 abort + 「超时」可读
  *  原因 + 重试键（占位不再永远转圈）。 */
