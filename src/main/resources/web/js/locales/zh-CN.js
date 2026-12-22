@@ -3486,6 +3486,7 @@ export default {
   'plugins.marketCount': '共 {n} 个插件',
   'plugins.marketEmpty': '没有找到匹配的插件',
   'plugins.marketFailed': '市场暂时连不上，请稍后再试',
+  'plugins.marketUnreachableHint': '市场目录未发布（404）或网络不可达；若持续出现，请检查市场地址配置或稍后重试',
   'plugins.marketDetailLoading': '加载详情…',
   'plugins.marketDetailFailed': '详情暂时打不开，请稍后再试',
   'plugins.marketInstalled': '已安装',

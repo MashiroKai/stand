@@ -1114,7 +1114,7 @@ async function fetchMarket() {
     const resp = await api(path);
     const body = await resp.json().catch(() => ({}));
     if (!resp.ok || (body && body.error && !Array.isArray(body.plugins))) {
-      throw new Error(String(body?.error || `HTTP ${resp.status}`));
+      throw hubError(body, resp.status);
     }
     marketCache = body;
     marketErrorText = '';
@@ -1132,9 +1132,17 @@ async function fetchMarketDetail(id, refresh = false) {
   if (!refresh && marketDetailCache.has(id)) return marketDetailCache.get(id);
   const resp = await api(`/api/plugins/hub/${encodeURIComponent(id)}${refresh ? '?refresh=1' : ''}`);
   const body = await resp.json().catch(() => ({}));
-  if (!resp.ok || body?.error) throw new Error(String(body?.error || `HTTP ${resp.status}`));
+  if (!resp.ok || body?.error) throw hubError(body, resp.status);
   marketDetailCache.set(id, body);
   return body;
+}
+
+// 市场错误统一形态：message 带服务端原文（含 HUB_UNREACHABLE 等 code 令牌），
+// code 单独挂 err.code 供错误态分型（目录未发布 vs 其它失败）。
+function hubError(body, status) {
+  const e = new Error(String(body?.error || `HTTP ${status}`));
+  e.code = String(body?.code || '');
+  return e;
 }
 
 function marketToolsHtml() {
@@ -1156,8 +1164,14 @@ function marketStateHtml(state, errMsg) {
       <span class="plugins-none" data-cv-hint="empty">${esc(t('plugins.marketEmpty'))}</span>
     </div>`;
   }
+  // 错误态：通用提示 + 分型提示（HUB_UNREACHABLE = 目录未发布/网络不可达）+ 服务端原文
+  // （修前 errMsg 被吞掉，作者只能看到「连不上」看不到 404/URL 判据）+ 重试。
+  const msg = String(errMsg || '');
+  const unreachable = msg.includes('HUB_UNREACHABLE') || msg.includes('HUB_');
   return `<div class="plugins-section plugins-market-error" data-market-state="error">
       <div class="plugins-card-hint blocked" role="alert">${esc(t('plugins.marketFailed'))}</div>
+      ${unreachable ? `<div class="plugins-card-hint">${esc(t('plugins.marketUnreachableHint'))}</div>` : ''}
+      ${msg ? `<div class="plugins-card-hint" data-market-error-detail>${esc(msg)}</div>` : ''}
       <button type="button" class="cfg-btn plugins-market-retry" data-market-retry>${esc(t('plugins.retry'))}</button>
     </div>`;
 }

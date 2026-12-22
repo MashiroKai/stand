@@ -3573,6 +3573,7 @@ export default {
   'plugins.marketCount': '{n} plugin(s)',
   'plugins.marketEmpty': 'No matching plugins',
   'plugins.marketFailed': "The market can't be reached right now. Please try again later.",
+  'plugins.marketUnreachableHint': "The market catalog isn't published (404) or the network is unreachable; if this persists, check the market URL or try again later.",
   'plugins.marketDetailLoading': 'Loading details…',
   'plugins.marketDetailFailed': "Couldn't open the details. Please try again.",
   'plugins.marketInstalled': 'Installed',

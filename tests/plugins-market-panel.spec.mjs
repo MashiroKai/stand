@@ -412,6 +412,8 @@ test.describe('Plugin panel three faces + market (M2 T3 #5282)', () => {
     await page.locator('#plugins-market-face [data-value="canvas"]').click();
     await expect(page.locator('[data-market-state="error"]')).toBeVisible({ timeout: 5000 });
     await expect(page.locator('[data-market-retry]')).toBeVisible();
+    // 服务端原文透出（修前被吞）+ HUB_UNREACHABLE 分型提示
+    await expect(page.locator('[data-market-error-detail]')).toContainText('HUB_UNREACHABLE');
     await snap(page, contentSel, 'market-error-1440-light.png');
     state.hubMode = 'normal';
     await page.locator('[data-market-retry]').click();
@@ -468,6 +470,7 @@ test.describe('Plugin panel three faces + market (M2 T3 #5282)', () => {
       await page.locator('#plugins-market-face [data-value="canvas"]').click();
       await expect(page.locator('[data-market-state="error"]')).toBeVisible({ timeout: 5000 });
       await expect(page.locator('[data-market-retry]')).toBeVisible();
+      await expect(page.locator('[data-market-error-detail]')).toContainText('HUB_UNREACHABLE');
       await snap(page, contentSel, `market-error-${combo.name}.png`);
       state.hubMode = 'normal';
       await page.locator('[data-market-retry]').click();
