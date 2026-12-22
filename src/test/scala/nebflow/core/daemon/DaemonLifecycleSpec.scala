@@ -391,4 +391,67 @@ class DaemonLifecycleSpec extends FunSuite:
     assertEquals(survivors.map(_.pid), Nil, s"descendants still alive: ${survivors.map(_.pid).mkString(", ")}")
   }
 
+  // ── probeHost（#5813 USTC 号池：服务只绑非环回地址，2026-12-22）────
+
+  test("daemon start with probeHost: listener on the probed host → Stopped+portOpen (no duplicate spawn)") {
+    withDispatcher { disp =>
+      val dir = tmpDir("probe-host-hit")
+      val svc = new DaemonService(disp, dir / "daemon-pids.json")
+      val ss = new java.net.ServerSocket()
+      ss.bind(new java.net.InetSocketAddress("127.0.0.1", 0))
+      val port = ss.getLocalPort
+      try
+        val state = svc
+          .start(DaemonConfig("pool", "Pool", sleeperArgv(30), port = Some(port), probeHost = Some("127.0.0.1")))
+          .unsafeRunSync()
+        assertEquals(
+          state.status,
+          DaemonStatus.Stopped,
+          s"probed host holds port $port — must not spawn (got $state)"
+        )
+        assertEquals(state.portOpen, Some(true))
+      finally ss.close()
+      svc.stopAll().unsafeRunSync()
+    }
+  }
+
+  test("daemon start with probeHost: probed host misses the listener → spawns (host is really consulted)") {
+    withDispatcher { disp =>
+      val dir = tmpDir("probe-host-miss")
+      val svc = new DaemonService(disp, dir / "daemon-pids.json")
+      val ss = new java.net.ServerSocket()
+      ss.bind(new java.net.InetSocketAddress("127.0.0.1", 0))
+      val port = ss.getLocalPort
+      try
+        // Listener lives on 127.0.0.1 but the config probes ::1 — the pre-flight
+        // must MISS (a custom probeHost is not silently widened to loopback) and
+        // spawn the daemon.
+        val state = svc
+          .start(DaemonConfig("pool", "Pool", sleeperArgv(30), port = Some(port), probeHost = Some("::1")))
+          .unsafeRunSync()
+        assertEquals(state.status, DaemonStatus.Running, "probed host sees no listener — daemon must spawn")
+      finally ss.close()
+      svc.stopAll().unsafeRunSync()
+    }
+  }
+
+  test("DaemonConfig codec: probeHost absent → dropped on re-encode (zero drift); present → round-trips") {
+    // 旧格式（无 probeHost）⇒ 解码取缺省 None，重编码不含该键（缺省键不落盘纪律）。
+    val legacy =
+      """{"id":"a","name":"A","command":["ping","-n","2","127.0.0.1"],"cwd":null,"env":{},"autoStart":false,"restartOnExit":false,"port":null,"restartBackoffSec":2,"restartMaxAttempts":5,"restartStableWindowSec":60,"healthCheckSec":15}"""
+    decode[DaemonConfig](legacy) match
+      case Left(err) => fail(s"legacy decode failed: $err")
+      case Right(cfg) =>
+        assertEquals(cfg.probeHost, None)
+        assertEquals(cfg.asJson.noSpaces, legacy)
+    // 新格式（probeHost 在场）⇒ 解码读出、编码保留。
+    val full =
+      """{"id":"a","name":"A","command":["x"],"cwd":null,"env":{},"autoStart":false,"restartOnExit":false,"port":null,"restartBackoffSec":2,"restartMaxAttempts":5,"restartStableWindowSec":60,"healthCheckSec":15,"probeHost":"100.94.94.15"}"""
+    decode[DaemonConfig](full) match
+      case Left(err) => fail(s"full decode failed: $err")
+      case Right(cfg) =>
+        assertEquals(cfg.probeHost, Some("100.94.94.15"))
+        assertEquals(cfg.asJson.noSpaces, full)
+  }
+
 end DaemonLifecycleSpec

@@ -4463,6 +4463,8 @@ private[gateway] object PresenceRoutes:
                 val autoStart = body.hcursor.downField("autoStart").as[Boolean].getOrElse(false)
                 val restartOnExit = body.hcursor.downField("restartOnExit").as[Boolean].getOrElse(false)
                 val port = body.hcursor.downField("port").as[Option[Int]].toOption.flatten
+                // #5813：服务只绑非环回地址（如 tailscale IP）时声明的探测主机。
+                val probeHost = body.hcursor.downField("probeHost").as[Option[String]].toOption.flatten
 
                 if id.isEmpty || name.isEmpty || command.isEmpty then
                   BadRequest(Json.obj("error" -> "Missing required fields: id, name, command".asJson))
@@ -4475,7 +4477,8 @@ private[gateway] object PresenceRoutes:
                     env = env,
                     autoStart = autoStart,
                     restartOnExit = restartOnExit,
-                    port = port
+                    port = port,
+                    probeHost = probeHost
                   )
                   val store = new DaemonStore()
                   store.add(config).flatMap { updated =>
