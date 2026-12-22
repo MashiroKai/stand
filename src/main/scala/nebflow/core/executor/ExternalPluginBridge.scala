@@ -372,18 +372,25 @@ object ExternalPluginBridge:
         else block
       var truncated = false
       val PluginChunk: Regex = """(?s)<plugin name="([^"]+)">(.*?)</plugin>""".r
+      // #5909 修复：Scala 函数式 replaceAllIn 的 replacer 返回串**不加引号**直送
+      // Matcher.appendReplacement（运行时字节码实证：Regex$Replacement.replace →
+      // appendReplacement，全程零 quoteReplacement）——插件正文里的 `$`（如
+      // `"$schema":`）被当组引用解释 ⇒ "Illegal group reference"（#5901/#5903 两例
+      // qoder-cn 派发失败），`\` 会被吞、尾 `\` 直接抛异常。替换结果必须按字面并入。
       val cappedInner = PluginChunk.replaceAllIn(
         inner,
         m =>
           val name = m.group(1)
           val body = m.group(2)
           val full = s"""<plugin name="$name">$body</plugin>"""
-          if utf8Len(full) <= SinglePluginCapBytes then full
-          else
-            truncated = true
-            notes += s"<plugin $name> truncated to $SinglePluginCapBytes bytes"
-            val (kept, _) = truncateKeepingHeadings(full, SinglePluginCapBytes, s"plugin '$name'")
-            kept
+          val kept =
+            if utf8Len(full) <= SinglePluginCapBytes then full
+            else
+              truncated = true
+              notes += s"<plugin $name> truncated to $SinglePluginCapBytes bytes"
+              val (k, _) = truncateKeepingHeadings(full, SinglePluginCapBytes, s"plugin '$name'")
+              k
+          java.util.regex.Matcher.quoteReplacement(kept)
       )
       val overhead = openTag.length + closeTag.length + 2
       val innerCap = InjectedPluginsCapBytes - overhead

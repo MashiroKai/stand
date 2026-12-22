@@ -376,6 +376,41 @@ class ExternalPluginBridgeSpec extends CatsEffectSuite:
     assert(!headerOnly.contains("truncated"))
   }
 
+  test("blocks: `$`/backslash plugin bodies survive capInjectedPlugins literally (#5909 illegal group reference)") {
+    // 回归锚（#5909）：函数式 replaceAllIn 的 replacer 返回串不加引号直送
+    // Matcher.appendReplacement——`"$schema"` 的 `$` 曾使派发直接抛
+    // "Illegal group reference"（stand-plugin-creator 全文 <8 KB 走 full 路径）。
+    val dollarBody =
+      """<injected-plugins>
+        |<plugin name="spc">
+        |Hard rules:
+        |- `plugin.json` must carry `"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"`
+        |- env expansion `$1` and `$` and `$HOME` stay literal
+        |- windows path `C:\Users\admin\.stand` and tail backslash `\`
+        |</plugin>
+        |</injected-plugins>""".stripMargin
+    val (keptDollar, cutDollar) =
+      ExternalPluginBridge.capInjectedPlugins(dollarBody, scala.collection.mutable.ListBuffer.empty)
+    assert(!cutDollar)
+    assertEquals(keptDollar, dollarBody) // 字节保持：`$`、`\`、尾 `\` 全部原样
+
+    // 截断路径同样保真：标题行带 `$`，截断后保留的 heading 不得被组引用解释或吞字符
+    val body = (1 to 800).map(i => s"padding line $i $$ \\").mkString("\n")
+    val hugeDollar =
+      s"""<injected-plugins>
+         |<plugin name="bigd">
+         |# Big $$Plugin
+         |## $$schema section
+         |$body
+         |</plugin>
+         |</injected-plugins>""".stripMargin
+    val (keptBig, cutBig) =
+      ExternalPluginBridge.capInjectedPlugins(hugeDollar, scala.collection.mutable.ListBuffer.empty)
+    assert(cutBig)
+    assert(keptBig.contains("## $schema section"), keptBig.take(300))
+    assert(keptBig.contains("# Big $Plugin"), keptBig.take(300))
+  }
+
   test("mcp-config rendering: only read-only stdio servers; empty plan yields no config and no allowed tools") {
     val ro = ExternalPluginBridge.McpServerPlan(
       serverKey = "plugin_ro_srv",
