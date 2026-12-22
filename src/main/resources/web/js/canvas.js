@@ -1246,6 +1246,13 @@ export function openCanvas(title = '') {
   const canvasTarget = computeOpenWidth();
   document.documentElement.style.setProperty('--canvas-width', canvasTarget + 'px');
   document.body.classList.add('canvas-open');
+  // 落位门复位（#5797「× 与堆叠胶囊乱跑」批）：canvas-open 让两枚 body 级
+  // fixed 浮钮 display:inline-flex 即刻生效，但坐标首次写入要等开板动画收尾
+  // （transitionend / 下方 380ms 尾补）——复位门 + 置脏，保证 deferred 的
+  // syncDeckBox 一定重读当前面板盒并重新落位；落位前浮钮不可见（修前整段
+  // 开板动画里浮钮钉在 CSS 缺省位 = 视口左上，悬在消息面板行上方）。
+  document.body.classList.remove('canvas-floats-placed');
+  deckBoxDirty = true;
   applyCanvasLayoutMode();
   syncCanvasPanelButtons();
   // 左移批兜底：见 initDeck transitionend 注 —— 无过渡/reduced-motion 路径
@@ -4933,6 +4940,14 @@ function syncDeckBox(force) {
   const r = deckPanelRect();
   if (!r || !r.width) return;
   deckBoxDirty = false;
+  // 落位门开启（#5797）：读到当前面板盒 ⇒ 两枚浮钮允许可见。本条必须独立于
+  // 下方 `same` 短路 —— 盒未变时样式写被跳过，但复位后的门仍要在这里重新
+  // 打开；两枚浮钮任一缺席（尚未装配）不加，宁不可见、不可钉在缺省位。
+  // 详见 split.css「body.canvas-floats-placed」块。
+  if (document.getElementById('canvas-head-close')
+    && document.getElementById('canvas-tr-pill')) {
+    document.body.classList.add('canvas-floats-placed');
+  }
   deck.areaH = r.height;               // ④②：透视 y 补偿的层高基准（deckProjectYComp）
   const same = deckBoxLast && deckBoxLast.l === r.left && deckBoxLast.t === r.top &&
     deckBoxLast.w === r.width && deckBoxLast.h === r.height;
