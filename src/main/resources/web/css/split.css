@@ -2286,6 +2286,9 @@ body.canvas-deck-narrow .canvas-title { max-width: none; }
   bottom: auto;
   z-index: 250;
   display: none;
+  /* 落位门（#5797）：可见性由 body.canvas-floats-placed 单点开启 —— JS
+     syncDeckBox 读到当前面板盒并写过坐标后才加类（见本文件下方块）。 */
+  visibility: hidden;
 }
 body.canvas-open:not(.mobile-layer) #canvas-tr-pill { display: inline-flex; }
 #canvas-tr-pill #deck-fab {
@@ -2382,8 +2385,26 @@ body.canvas-open:not(.mobile-layer) #canvas-tr-pill { display: inline-flex; }
   left: 12px;                      /* JS 逐帧覆写（面板左 +12） */
   z-index: 250;
   display: none;
+  /* 落位门（#5797）：缺省位 (10,12) = 视口左上，正是消息面板/侧栏行所在 ——
+     可见性必须等 JS 真落笔，缺省位永不可见。 */
+  visibility: hidden;
 }
 body.canvas-open:not(.mobile-layer) #canvas-head-close { display: inline-flex; }
+/* 落位门开启（#5797 ·「× 与堆叠胶囊乱跑」批）：两枚 body 级 fixed 画布浮钮
+   （左缘关签钮 #canvas-head-close / 右上堆叠胶囊组 #canvas-tr-pill）的坐标
+   唯一写点 = syncDeckBox（canvas.js），而首次写入要等开板动画收尾
+   （transitionend / 380ms 尾补）。修前 body.canvas-open 一落类它们就
+   display:inline-flex，整个开板动画期间钉在 CSS 缺省位 (top10/left12,
+   right12) = 视口左上 = 消息面板/侧栏行上方（z-250 盖过面板内容），动画
+   结束才跳到面板角 —— 作者实拍「有时候会出现这个叉号乱跑的现象」；重开
+   且面板盒未变时 syncDeckBox 缓存全等 early-return 同样永不落笔。
+   修法 = 显隐守卫（与本文件上方「body 级 canvas 浮件」铁律同族）：JS 侧
+   条件同步永不能替代显隐守卫 —— openCanvas 摘类复位 + 置脏，syncDeckBox
+   读到当前盒并写过坐标后才加类；两枚浮钮任一缺席不加（宁不可见，不可
+   钉错位）。display 档（canvas-open / mobile-layer / card-window 各守卫）
+   不变，可见性档单点由本类承担。 */
+body.canvas-floats-placed #canvas-head-close,
+body.canvas-floats-placed #canvas-tr-pill { visibility: visible; }
 #canvas-head-close svg { width: 18px; height: 18px; pointer-events: none; }
 
 /* ── 背后卡组层（v4②/v5①）：body 层固定元素、面板之前（DOM 序 ⇒ docked 态画在
