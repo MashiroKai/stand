@@ -1521,96 +1521,75 @@ body.mobile-layer .input-recovery-btn {
    the #slash-dropdown glass recipe verbatim — one dropdown pattern, two hosts. */
 /* 换装批（作者令 2026-10-31「@ 与 / 候选浮层对齐现行设计语言」）：材质换代
    为悬浮件玻璃单源。统一按钮玻璃批 2026-11-01：面板材质迁 css/glass.css 面
-   级浮件档（--glass-bg + blur24 sat1.15 双写 + --cv-shadow；原 --g2-fab-*
-   F1 档随族退役，设计稿 §4 遗产处置表），本块只留几何。行内缩圆角行（r10）。
-   选中/hover 高亮换代（作者令 2026-11-01 20:03「选中项的高亮从现在的黑色
-   改成浅灰色」）：原选中行墨族 --btn-ink-* 墨面黑块退役，改浅灰 wash 三态
-   （本块 --dd-row-* 双变量，随面板主题解析）——选中 = 浅灰 wash（亮档墨灰
-   低透明 / 暗档白低透明 wash 等价映射，避免刺眼白块），字色保持本档不翻转
-   （亮档深字 / 暗档浅字对比度不变）；hover 同语言淡一档；键盘 active 与鼠标
-   hover 同一视觉语言。@ 项目浮层与 / 命令浮层共用同一套。 */
+   级浮件档（实底 --ds-surface + backdrop-filter:none + --cv-shadow，与
+   .stand-select-menu / .composer-model-menu 同块注册），本块只留几何。
+   #5895 统一面板批（作者令 2026-12-22「主要是这个上拉面板 我们不是有统一
+   设计吗，怎么群聊自己又设计了一个」）：几何换装**站内统一弹层家族档** ——
+   圆角/内距/最大高/行距取 .stand-select-menu（ui-kit 统一下拉，
+   css/standSelect.css）与 .nf-anchor-menu（mobileLayer.css 统一锚定浮层）
+   的同值同源：radius --ds-radius-card-md + padding 6px + 行距 2px +
+   max-height min(320px,60vh)（手机层 min(360px,65vh)）；行格阵整行换装
+   .fm-row 行家族（几何/hover/选中态单源 css/friends.css，选中态走 §10
+   aria-selected → --ds-row-active），旧 --dd-row-* 自造 wash 变量整块退役
+   （字面量零残留），@ 项目浮层与 / 命令浮层共用同一套。 */
 #slash-dropdown,
 #mention-dropdown {
   position: absolute;
   bottom: 100%;
   left: 12px;
   right: 12px;
-  border-radius: var(--ds-radius-card-lg);
+  border-radius: var(--ds-radius-card-md);
   margin-bottom: var(--ds-space-2);
-  max-height: 240px;
+  max-height: min(320px, 60vh);
   overflow-y: auto;
   display: none;
   z-index: 50;
   pointer-events: auto;
-  padding: var(--ds-space-1h) 0;
-  /* 行态 wash 双变量（亮档默认；暗档双写见下方两组选择器） */
-  --dd-row-active: rgba(17, 24, 39, 0.08);
-  --dd-row-hover: rgba(17, 24, 39, 0.04);
-}
-/* 行态 wash 三态解析（结构同 stand-tokens.css --btn-ink-* 族：面板强制暗
-   优先，无 data-theme 回退 prefers-color-scheme） */
-html[data-theme="dark"] #slash-dropdown,
-html[data-theme="dark"] #mention-dropdown {
-  --dd-row-active: rgba(255, 255, 255, 0.12);
-  --dd-row-hover: rgba(255, 255, 255, 0.06);
-}
-@media (prefers-color-scheme: dark) {
-  html:not([data-theme="light"]):not([data-theme="dark"]) #slash-dropdown,
-  html:not([data-theme="light"]):not([data-theme="dark"]) #mention-dropdown {
-    --dd-row-active: rgba(255, 255, 255, 0.12);
-    --dd-row-hover: rgba(255, 255, 255, 0.06);
-  }
+  padding: 6px;
 }
 #slash-dropdown.on,
-#mention-dropdown.on { display: block; }
+#mention-dropdown.on {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+body.mobile-layer #slash-dropdown,
+body.mobile-layer #mention-dropdown {
+  max-height: min(360px, 65vh);
+}
 /* 分组标题（换装批）：两浮层顶部的类别签，纯呈现（aria-hidden，非 listbox
-   option，键盘导航/行序零影响）；字号取元信息档 11px/500。 */
+   option，键盘导航/行序零影响）。#5895：侧垫对齐统一行家族文字起点（弹层
+   6px + 行 inline-x ≈ 16px，与 .fm-row-name 同列起笔）；字阶保持 meta 档
+   （类别签非面板标题，面板标题三令牌不适用）；单行钳防窄宿主换行（R2：
+   nowrap + hidden + ellipsis 同块）。 */
 .dd-group-title {
-  padding: var(--ds-space-1) var(--ds-space-4) var(--ds-space-1h);
+  padding: var(--ds-space-1) var(--ds-space-inline-x) var(--ds-space-1h);
   font-size: var(--ds-fs-meta);
   font-weight: 500;
   letter-spacing: 0.04em;
   color: var(--color-text-muted);
   user-select: none;
-}
-.slash-item {
-  padding: var(--ds-space-2) var(--ds-space-3);
-  margin: 0 var(--ds-space-1h);
-  border-radius: var(--ds-radius-button);
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: var(--ds-space-half);
-  position: relative;
-  transition: background-color 0.15s ease;
-}
-.slash-item + .slash-item { margin-top: var(--ds-space-half); }
-.slash-item:hover { background: var(--dd-row-hover); }
-.slash-item.active {
-  background: var(--dd-row-active);
-}
-.slash-cmd {
-  font-size: var(--ds-fs-bubble);
-  font-weight: 500;
-  line-height: 1.5;
-  color: var(--color-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* #5883（作者令 2026-12-22「/命令 要有可见说明限制 最多一行」）：说明**单行钳** ——
-   单行、超出省略号截断、不换行，/email 插件那种多行长说明不再撑高列表项；
-   完整说明由行渲染侧挂在 title（悬浮/长按可读）。与 .slash-cmd 同法收口，
-   标题行 + 说明行整体恒两行高。 */
-.slash-desc {
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text-muted);
-  display: block;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* #5895：行几何/悬停归 .fm-row 行家族（css/friends.css 单源）；本块留删除钮
+   （.slash-delete）的绝对定位锚。选中态例外：幽灵行基线 `:is(.fm-row, …)`
+   （sapphire.css R12′，0,2,0，后载）与 friends.css §10
+   `.fm-row[aria-selected="true"]`（0,2,0，先载）同参 ⇒ 基线后到者胜，选中
+   洗选被压成透明（修前实测 rgba(0,0,0,0)，修前照选中行无灰带）。比照
+   sapphire.css `#fm-conversations .fm-conv-row[aria-selected="true"]` 的同款
+   ID 级补救，浮层两宿主（@ 与 /）在此恢复 §10 单一口径 —— 键盘导航高亮
+   （slashCommands aria-selected 双写）不失效。 */
+.slash-item { position: relative; }
+#slash-dropdown .fm-row[aria-selected="true"],
+#mention-dropdown .fm-row[aria-selected="true"] {
+  background: var(--ds-row-active);
 }
+/* #5883（作者令 2026-12-22「/命令 要有可见说明限制 最多一行」）的单行钳自
+   #5895 起由统一行家族摘要槽 `.fm-conv-summary` 自带（flex:1 + min-width:0 +
+   nowrap + ellipsis，字阶/行高亦随家族亮暗双档），`.slash-desc` 自造块整块
+   退役；完整说明仍由行渲染侧挂 title（悬浮/长按可读）。 */
 .slash-when {
   font-size: var(--ds-fs-meta);
   color: var(--color-text-muted);
@@ -1670,43 +1649,13 @@ html[data-theme="dark"] #mention-dropdown {
 }
 
 /* ── @-mention project popup (mention-routing batch) ────────────────────
-   Item rows mirror the .slash-item family (same paddings, same hover/active
-   treatment) so the two dropdowns read as one pattern. */
-.mention-item {
-  padding: var(--ds-space-2) var(--ds-space-3);
-  margin: 0 var(--ds-space-1h);
-  border-radius: var(--ds-radius-button);
-  cursor: pointer;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px var(--ds-space-2);
-  min-width: 0;
-  transition: background-color 0.15s ease;
-}
-.mention-item + .mention-item { margin-top: var(--ds-space-half); }
-.mention-item:hover { background: var(--dd-row-hover); }
-.mention-item.active {
-  background: var(--dd-row-active);
-}
-.mention-avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  overflow: hidden;
-  flex-shrink: 0;
-  background: var(--color-surface-subtle, rgba(128, 128, 128, 0.12));
-}
-.mention-name {
-  font-size: var(--ds-fs-bubble);
-  font-weight: 500;
-  line-height: 1.5;
-  color: var(--color-text);
-  min-width: 0;
-}
+   #5895：行几何/hover/选中态整行换装统一行家族 `.fm-row`（css/friends.css
+   单源，选中态 = §10 aria-selected → --ds-row-active），自造行块
+   （.mention-item 几何 / .mention-avatar / .mention-name / .mention-path）
+   整批退役 —— 行 DOM = `.mention-item.fm-row` > 头像（fm-avatar-40 槽，
+   createAvatarElement 单源）+ `.fm-row-meta` > `.fm-conv-top`(.fm-row-name +
+   徽标) + `.fm-conv-bottom`(.fm-conv-summary 副行)；`.mention-item` 类名只作
+   键盘索引/测试标记零样式。 */
 .mention-badges {
   display: inline-flex;
   align-items: center;
@@ -1795,16 +1744,9 @@ html[data-theme="dark"] .device-mention-icon {
   background: linear-gradient(135deg, #f59e0b, #d97706);
   color: #fff;
 }
-.mention-path {
-  flex-basis: 100%;
-  min-width: 0;
-  font-size: var(--ds-fs-hint);
-  line-height: 1.5;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+/* `.mention-path` 自造副行块已随 #5895 退役 —— 副行 = 统一行家族摘要槽
+   `.fm-conv-bottom` > `.fm-conv-summary`（字阶/单行钳/亮暗双档全在
+   css/friends.css 家族块，与消息列表/转发选择器同构）。 */
 
 /* ── Composer @bot inline chips (#composer-bot-chips) ─────────────────── */
 .composer-bot-chips {

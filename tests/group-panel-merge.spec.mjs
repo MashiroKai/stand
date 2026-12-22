@@ -543,9 +543,9 @@ try {
       return {
         anchoredInWrap: !!ddEl,
         title: ddEl?.querySelector('.dd-group-title')?.textContent || '',
-        names: items.map((n) => n.querySelector('.mention-name')?.textContent),
+        names: items.map((n) => n.querySelector('.fm-row-name')?.textContent),
         kinds: items.map((n) => n.dataset.mentionKind || ''),
-        avatars: items.map((n) => !!n.querySelector('.mention-avatar')),
+        avatars: items.map((n) => !!n.querySelector('.bot-avatar-svg, .bot-mention-avatar-img, .bot-mention-avatar-svg, .bot-mention-avatar-fallback, .fm-avatar-40')),
       };
     });
     check('B1a: 弹层锚在本窗 .fm-input-wrap（非主会话 #input-area）', dd.anchoredInWrap);

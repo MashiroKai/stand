@@ -101,7 +101,7 @@ try {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 80));
     const dd = document.querySelector('#mention-dropdown');
-    const names = Array.from(document.querySelectorAll('#mention-dropdown .mention-name')).map((el) => el.textContent);
+    const names = Array.from(document.querySelectorAll('#mention-dropdown .fm-row-name')).map((el) => el.textContent);
     return {
       composing: input.dataset.imeComposing,
       ddOn: !!dd?.classList.contains('on'),
@@ -122,7 +122,7 @@ try {
       results[key] = ev.defaultPrevented;
     }
     const dd = document.querySelector('#mention-dropdown');
-    const active = document.querySelector('#mention-dropdown .mention-item.active .mention-name')?.textContent;
+    const active = document.querySelector('#mention-dropdown .mention-item.active .fm-row-name')?.textContent;
     return { results, ddOn: !!dd?.classList.contains('on'), active, value: input.value };
   });
   ok('Keyboard redline: ArrowDown/Enter/Escape during composition not prevented & dropdown unchanged',
@@ -195,7 +195,7 @@ try {
     input.setSelectionRange(1, 3);
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 80));
-    const beforeNames = Array.from(document.querySelectorAll('#mention-dropdown .mention-name')).map((el) => el.textContent);
+    const beforeNames = Array.from(document.querySelectorAll('#mention-dropdown .fm-row-name')).map((el) => el.textContent);
     // 模拟空格提交成无匹配中文
     input.value = '@斯坦';
     input.setSelectionRange(3, 3);

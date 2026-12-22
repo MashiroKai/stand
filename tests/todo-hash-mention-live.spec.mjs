@@ -173,7 +173,7 @@ const dropdown = (page) => page.evaluate(() => {
     present: true,
     on: el.classList.contains('on'),
     title: (el.querySelector('.dd-group-title') || {}).textContent || '',
-    names: [...el.querySelectorAll('.mention-name')].map((n) => n.textContent),
+    names: [...el.querySelectorAll('.fm-row-name')].map((n) => n.textContent),
     empty: (el.querySelector('.mention-empty') || {}).textContent || '',
     activeIndex: [...el.querySelectorAll('.mention-item')].findIndex((n) => n.classList.contains('active')),
   };

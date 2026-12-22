@@ -248,7 +248,7 @@ test('B: # 项目补全拾取（已划分 / 只读，鼠标与键盘）之后可
   await resetComposer(page, '');
   await page.keyboard.type('#');
   await expect(dropdown(page)).toHaveClass(/on/, { timeout: 8000 });
-  const names = await dropdown(page).locator('.mention-item .mention-name').allTextContents();
+  const names = await dropdown(page).locator('.mention-item .fm-row-name').allTextContents();
   expect(names).toContain('proj-alpha');
   await dropdown(page).locator('.mention-item', { hasText: 'proj-alpha' }).first().dispatchEvent('mousedown');
   await expect(input(page)).toHaveValue('#proj-alpha ');

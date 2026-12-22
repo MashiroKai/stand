@@ -201,7 +201,7 @@ test('desktop: @project scope, # seal, and term-style project popover', async ({
   await input.click();
   await input.fill('@');
   await expect(dropdown).toHaveClass(/on/);
-  const alphaItems = await dropdown.locator('.mention-item .mention-name').allTextContents();
+  const alphaItems = await dropdown.locator('.mention-item .fm-row-name').allTextContents();
   expect(alphaItems).toEqual(['proj-alpha']);
   await page.screenshot({ path: join(evidenceDir, '01-resident-bot-at-list.png') });
 
@@ -221,7 +221,7 @@ test('desktop: @project scope, # seal, and term-style project popover', async ({
   await input.fill('');
   await input.fill('@');
   await expect(dropdown).toHaveClass(/on/);
-  const tempItems = await dropdown.locator('.mention-item .mention-name').allTextContents();
+  const tempItems = await dropdown.locator('.mention-item .fm-row-name').allTextContents();
   expect(tempItems.sort()).toEqual(['proj-alpha', 'proj-beta', 'proj-gamma']);
   await page.screenshot({ path: join(evidenceDir, '02-temp-session-at-list.png') });
 

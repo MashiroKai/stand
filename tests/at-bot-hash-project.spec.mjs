@@ -247,9 +247,9 @@ try {
         const items = Array.from(dd?.querySelectorAll('.mention-item') || []);
         return {
           on: !!dd?.classList.contains('on'),
-          names: items.map((i) => i.querySelector('.mention-name')?.textContent),
-          avatars: items.filter((i) => i.querySelector('.mention-avatar svg, .mention-avatar img, .mention-avatar .bot-mention-avatar-fallback')).length,
-          paths: items.map((i) => i.querySelector('.mention-path')?.textContent),
+          names: items.map((i) => i.querySelector('.fm-row-name')?.textContent),
+          avatars: items.filter((i) => i.querySelector('.bot-avatar-svg, .bot-mention-avatar-img, .bot-mention-avatar-svg, .bot-mention-avatar-fallback, .fm-avatar-40')).length,
+          paths: items.map((i) => i.querySelector('.fm-conv-summary')?.textContent),
         };
       });
       ok(`${prefix}: @ opens Bot dropdown with avatars & intro`,
@@ -273,10 +273,10 @@ try {
         const items = Array.from(dd?.querySelectorAll('.mention-item') || []);
         return {
           on: !!dd?.classList.contains('on'),
-          names: items.map((i) => i.querySelector('.mention-name')?.textContent),
+          names: items.map((i) => i.querySelector('.fm-row-name')?.textContent),
           botPills: items.map((i) => i.querySelector('.mention-badges .bot-identity-pill .bot-identity-pill-name')?.textContent || ''),
           hasBotAvatar: items.filter((i) => i.querySelector('.mention-badges .bot-identity-pill-av svg, .mention-badges .bot-identity-pill-av img')).length,
-          paths: items.map((i) => i.querySelector('.mention-path')?.textContent || ''),
+          paths: items.map((i) => i.querySelector('.fm-conv-summary')?.textContent || ''),
         };
       });
       ok(`${prefix}: # opens Project dropdown with intro/bot pill & blocks #692/#fff`,

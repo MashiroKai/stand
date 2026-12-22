@@ -101,7 +101,7 @@ async function typeAndEnter(page, text) {
 
 const dropItems = (page) => page.evaluate(() => ({
   on: document.getElementById('slash-dropdown').classList.contains('on'),
-  names: Array.from(document.querySelectorAll('#slash-dropdown .slash-item .slash-cmd')).map((e) => e.textContent),
+  names: Array.from(document.querySelectorAll('#slash-dropdown .slash-item .fm-row-name')).map((e) => e.textContent),
 }));
 
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);

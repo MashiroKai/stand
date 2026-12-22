@@ -185,13 +185,19 @@ export function updateSlashDropdown() {
       slashDropdown.appendChild(pgTitle);
     }
     const div = document.createElement('div');
-    div.className = 'slash-item' + (i === 0 ? ' active' : '');
+    // #5895（作者令 2026-12-22「主要是这个上拉面板 我们不是有统一设计吗」）：行格阵
+    // 退役自造版，与 @ 候选弹层同换**站内统一行家族** `.fm-row`（几何/hover/选中态
+    // 单源 css/friends.css；选中态走 §10 `aria-selected` → `--ds-row-active`）。
+    // `.slash-item` 保留为行为/测试标记（键盘索引、删除钮锚），仅留 position:relative
+    // 供 .slash-delete 绝对定位，其余样式整块退役。
+    div.className = 'slash-item fm-row' + (i === 0 ? ' active' : '');
+    if (i === 0) div.setAttribute('aria-selected', 'true');
     if (item.isPlugin) {
       const badge = '<span class="slash-badge plugin">' + escapeHtml(t('slash.pluginBadge')) + '</span>';
       const loadedBadge = item.mounted
         ? '<span class="slash-badge skill">' + escapeHtml(t('slash.pluginLoadedBadge')) + '</span>'
         : '';
-      setHtmlTree(div, '<div style="display:flex;align-items:center"><span class="slash-cmd">/' + escapeHtml(item.name) + '</span>' + badge + loadedBadge + '</div><span class="slash-desc" title="' + escapeHtml(item.desc) + '">' + escapeHtml(item.desc) + '</span>');
+      setHtmlTree(div, '<div class="fm-row-meta"><div class="fm-conv-top"><span class="fm-row-name">/' + escapeHtml(item.name) + '</span>' + badge + loadedBadge + '</div><div class="fm-conv-bottom"><span class="fm-conv-summary" title="' + escapeHtml(item.desc) + '">' + escapeHtml(item.desc) + '</span></div></div>');
       div.onclick = () => { pickSlashCommand(i); };
       div.onmouseenter = () => { setSlashHighlight(i); };
       slashDropdown.appendChild(div);
@@ -199,14 +205,15 @@ export function updateSlashDropdown() {
     }
     const badge = item.isSkill ? '<span class="slash-badge skill">' + escapeHtml(t('slash.skillBadge')) + '</span>' : '';
     // #5883（作者令 2026-12-22「/命令 要有可见说明限制 最多一行」）：说明可见面 =
-    // 一行（截断在 .slash-desc/.slash-when 的 CSS 单行钳）；完整说明走 title 悬浮
-    // （手机长按同面临时读），不撑高列表项。
+    // 一行 —— 单行钳由统一行家族摘要槽 `.fm-conv-summary` 自带（flex:1+min-width:0
+    // +nowrap+ellipsis，css/friends.css 单源），完整说明走 title 悬浮（手机长按
+    // 同面临时读），不撑高列表项。
     const deleteHtml = (item.isSkill && item.source === 'user')
       ? '<span class="slash-delete" title="' + escapeHtml(t('slash.deleteSkill')) + '" data-skill="' + escapeHtml(item.skillName) + '"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></span>'
       : '';
     const descTitle = ' title="' + escapeHtml(item.desc) + '"';
     const whenTitle = item.whenToUse ? ' title="' + escapeHtml(item.whenToUse) + '"' : '';
-    setHtmlTree(div, '<div style="display:flex;align-items:center"><span class="slash-cmd">' + escapeHtml(item.cmd) + '</span>' + badge + '</div><span class="slash-desc"' + descTitle + '>' + escapeHtml(item.desc) + '</span>' + (item.whenToUse ? '<span class="slash-when"' + whenTitle + '>' + escapeHtml(item.whenToUse) + '</span>' : '') + deleteHtml);
+    setHtmlTree(div, '<div class="fm-row-meta"><div class="fm-conv-top"><span class="fm-row-name">' + escapeHtml(item.cmd) + '</span>' + badge + '</div><div class="fm-conv-bottom"><span class="fm-conv-summary"' + descTitle + '>' + escapeHtml(item.desc) + '</span></div>' + (item.whenToUse ? '<span class="slash-when"' + whenTitle + '>' + escapeHtml(item.whenToUse) + '</span>' : '') + '</div>' + deleteHtml);
     div.onclick = () => { pickSlashCommand(i); };
     div.onmouseenter = () => { setSlashHighlight(i); };
     if (deleteHtml) {
@@ -234,7 +241,12 @@ export function closeSlashDropdown() {
 export function setSlashHighlight(index) {
   activeView.slashSelectedIndex = index;
   const items = activeView.dom.slashDropdown.querySelectorAll('.slash-item');
-  items.forEach((el, i) => { el.classList.toggle('active', i === index); });
+  // 选中态双写：.active = 行为标记（键盘索引），aria-selected = 统一行家族
+  // `.fm-row[aria-selected="true"]` → `--ds-row-active`（panel-spec §10）的样式钩子。
+  items.forEach((el, i) => {
+    el.classList.toggle('active', i === index);
+    el.setAttribute('aria-selected', String(i === index));
+  });
 
   const active = items[index];
   if (!active) return;

@@ -342,7 +342,7 @@ async function loadMentionCandidates() {
       subtitle,
       detail: [intro, ...projects].filter(Boolean).join(' '),
       createdAt: Number.isFinite(b.updatedAt) ? Number(b.updatedAt) : (Number.isFinite(b.createdAt) ? Number(b.createdAt) : 0),
-      renderAvatar: () => createBotMentionAvatarElement(b, AVATAR_SIZE_INLINE),
+      renderAvatar: (size) => createBotMentionAvatarElement(b, size),
       ref: b,
     };
   });
@@ -365,7 +365,7 @@ async function loadMentionCandidates() {
         subtitle: subParts.join(' · '),
         detail: [remark, displayName, username, email].filter(Boolean).join(' '),
         createdAt: Number.isFinite(f.updatedAt) ? Number(f.updatedAt) : 0,
-        renderAvatar: () => createFriendMentionAvatarElement(f, AVATAR_SIZE_INLINE),
+        renderAvatar: (size) => createFriendMentionAvatarElement(f, size),
         ref: f,
       };
     });
@@ -389,7 +389,7 @@ async function loadMentionCandidates() {
         subtitle,
         detail: [title, groupId].filter(Boolean).join(' '),
         createdAt: Number.isFinite(g.updatedAt) ? Number(g.updatedAt) : 0,
-        renderAvatar: () => createGroupMentionAvatarElement(g, AVATAR_SIZE_INLINE),
+        renderAvatar: (size) => createGroupMentionAvatarElement(g, size),
         ref: g,
       };
     });
@@ -407,7 +407,7 @@ async function loadMentionCandidates() {
       subtitle,
       detail: [d.name, d.id, d.platform, d.userDescription].filter(Boolean).join(' '),
       createdAt: d.isSelf ? 2 : (d.online ? 1 : 0),
-      renderAvatar: () => createDeviceMentionIconElement(d, AVATAR_SIZE_INLINE),
+      renderAvatar: (size) => createDeviceMentionIconElement(d, size),
       ref: d,
     };
   });

@@ -221,7 +221,7 @@ async function assertDropdownGeometryClean(page) {
         clippedItems.push(item.textContent || '');
       }
       const badge = item.querySelector('.mention-badge');
-      const name = item.querySelector('.mention-name');
+      const name = item.querySelector('.fm-row-name');
       if (badge && name) {
         const br = badge.getBoundingClientRect();
         const nr = name.getBoundingClientRect();
