@@ -23,6 +23,25 @@ import nebflow.neblink.social.*
  */
 class FriendMessageOriginSpec extends FunSuite:
 
+  // ── #5803 根隔离（防线）：FriendService.historyStore 的写路径惰性跟随进程级
+  // `PathUtil.dataRoot`，不钉临时根 = 夹具直接写进生产 `~/.stand/social-db`
+  // （台账 #5803：2026-12-20 / 2026-12-22 两波「测试消息进生产消息面板」根因）。
+  // 每测试前置临时根、afterEach 恢复——与 FriendRemarkStoreSpec 同款收口。
+  private var rootGuardTmp: java.nio.file.Path = null
+  private var rootGuardSaved: os.Path = scala.compiletime.uninitialized
+
+  override def beforeEach(context: munit.BeforeEach): Unit =
+    super.beforeEach(context)
+    rootGuardSaved = nebflow.shared.PathUtil.dataRoot
+    rootGuardTmp = java.nio.file.Files.createTempDirectory("nebflow-spec-root")
+    nebflow.shared.PathUtil.setDataRoot(os.Path(rootGuardTmp, os.pwd))
+
+  override def afterEach(context: munit.AfterEach): Unit =
+    nebflow.shared.PathUtil.setDataRoot(rootGuardSaved)
+    if rootGuardTmp != null then os.remove.all(os.Path(rootGuardTmp, os.pwd))
+    super.afterEach(context)
+
+
   private val cfg = NeblinkServerConfig(url = "http://127.0.0.1:1", networkId = "net", secret = "s")
 
   private val LoginReply = """{"token":"test-session-token","networkId":"net","deviceId":"dev","peers":[]}"""
