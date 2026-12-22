@@ -41,9 +41,10 @@
 - **Verification**：复现 spec 修复前 1 failed（disabled 实锤）→ 修复后 2 passed；
   既有面 image-quote-and-dismiss 2 + mobile-quote-image 3 +
   media-viewer-index-p5-p6 3 + assistant-stack-image-quote 9 = 17 用例全绿；
-  `node --check` 三文件过；全量 `check:frontend` 见 delivery 证据
-  （heavy-quota 排队 `train22c-sbt-test` 之后执行，读数入
-  `.stand/tmp/task-5835-image-quote/evidence/`）。
+  `node --check` 三文件过；全量 `check:frontend` **135/154**（heavy-quota 排队，
+  `train22c-sbt-test` 释放后入场执行）；失败红集合与基线 a8f641281 逐项对账
+  （基一次性 worktree 逐套件原命令重跑）**18/18 BASE-RED = 零新增红**；读数入
+  `.stand/tmp/task-5835-image-quote/evidence/{check-frontend-full.md,base-red-compare.log}`。
 - **证据**：`.stand/tmp/task-5835-image-quote/{evidence,delivery}/`
   （7 天 TTL，见该目录 MANIFEST.md）。
 
