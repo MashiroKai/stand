@@ -172,6 +172,18 @@ object PluginRegistry:
   def engineToolInteractive(name: String): Boolean = InteractiveEngineTools.contains(name)
 
   /**
+   * 渲染面交互性判定（B4 消费 B3 声明；裁定③「清单工具级声明为主 + 引擎按行为
+   * 复核」）：包声明 `interactiveTools` 里有显式标记 ⇒ 按声明；未声明 ⇒ 引擎行为
+   * 面判定（[[builtinToolInteractive]] / [[engineToolInteractive]]——B2 属性面）。
+   * **只服务渲染/装配提示面**：行为闸（B1 卡闸 / B2 写类零授予与调用点前检）不因
+   * 声明而放宽，未声明且行为交互照旧按交互处理。
+   */
+  def toolInteractiveForRender(p: PluginDef, tool: String): Boolean =
+    p.injection.flatMap(_.interactiveTools.get(tool)) match
+      case Some(flag) => flag
+      case None => builtinToolInteractive(tool) || engineToolInteractive(tool)
+
+  /**
    * 挂载态授权判据（层级感知变体，B2）：无聊天面会话（1 / 2 级——判据单点
    * `BotAuth.hasChatFace`）过滤交互性动词 ⇒ **写类动词对 1 / 2 级零授予**；
    * 有聊天面（0 级 Bot/temp）照旧全量。调用点 = AgentSessionExecution 装配腿
@@ -1744,6 +1756,67 @@ object PluginRegistry:
       }
       if forBot.isEmpty && forDelegate.isEmpty && interactiveTools.isEmpty then None
       else Some(InjectionDecl(forBot = forBot, forDelegate = forDelegate, interactiveTools = interactiveTools))
+
+  // ── B6：绑定校验接新声明块（协议批 #5320/#5767）────────────────────────
+
+  /**
+   * Bot 绑定面声明校验（B6；验收 spec《绑定校验 spec：旧 / 新清单通过校验》）：
+   * 插件带 forBot 段 ⇒ 校验其 `tools` 白名单的工具名越界——引擎动词不属本包
+   * engineTools / builtin 不在本包 `org.nebflow/tools` 授予内 ⇒ 绑定错误（可读
+   * 原因）。与 B3 装载层告警同判据，但绑定是**配置动作**：显式拒（400），不是
+   * 装载告警。MCP 工具名握手后才可验 ⇒ 不校验；forDelegate 段工具越界校验按
+   * B1–B3 回报遗留项留 B5 渲染面。无声明（旧清单）⇒ Nil（通过）。
+   */
+  def forBotBindingErrors(p: PluginDef): List[String] =
+    p.injection.toList.flatMap(_.forBot.toList).flatMap { seg =>
+      seg.tools.collect {
+        case t if EngineToolWhitelist.contains(t) && !p.engineTools.contains(t) =>
+          s"forBot.tools names engine verb '$t' not declared by plugin '${p.name}' — out-of-scope (binding refused)"
+        case t if BuiltinToolWhitelist.contains(t) && !p.toolsExtension.contains(t) =>
+          s"forBot.tools names builtin tool '$t' not granted by plugin '${p.name}' (org.nebflow/tools) — " +
+            "out-of-scope (binding refused)"
+      }
+    }
+
+  // ── B7：老插件迁移兼容（缺新键 ⇒ 按今日行为映射两段声明）────────────────
+
+  /**
+   * 老插件迁移映射（B7；验收《24 个已装包 dry-run 0 误伤》）：无
+   * `extensions["org.nebflow/injection"]` 声明的包，按**今日行为**合成等效两段
+   * 声明，供渲染/下发面统一消费（B4 0 级 / B5 1 级下发通道）：
+   *   - bot 型 → **for bot 全量**（prompt=botPrompt、capabilities=botCapabilities、
+   *     tools=builtin 授予＋引擎动词；生产数据根当前 0 个 bot 型包——映射零活效应）；
+   *   - 项目型 → **for delegate 全量，带交互性引擎动词的项目型先收紧**：交互性
+   *     动词（[[InteractiveEngineTools]]——写类五动词＋录制两动词）不进 1 / 2 级段
+   *     （今日已装项目中仅 computer-use 命中——B2 装配面已零授予，本映射把收紧
+   *     同步到声明面，两级一致）。
+   * 有显式声明 ⇒ None（声明权威，无映射）。knowledge 不映射：项目型 1 级知识面
+   * 今日 = Plugin.md 全文（injectedPluginBlock 腿原样，不进数据面）；退役节点引擎
+   * 读侧字面量不动（裁定⑤）。
+   */
+  def legacyInjectionOf(p: PluginDef): Option[InjectionDecl] =
+    if p.injection.isDefined then None
+    else
+      val tools = (p.toolsExtension ++ p.engineTools).distinct
+      val decl =
+        if p.pluginType == PluginType.Bot then
+          InjectionDecl(
+            forBot = Some(
+              InjectionSegment(prompt = p.botPrompt, capabilities = p.botCapabilities, knowledge = None, tools = tools)
+            )
+          )
+        else
+          InjectionDecl(
+            forDelegate = Some(
+              InjectionSegment(
+                prompt = None,
+                capabilities = Nil,
+                knowledge = None,
+                tools = tools.filterNot(t => engineToolInteractive(t) || builtinToolInteractive(t))
+              )
+            )
+          )
+      Some(decl)
 
   /** Parse `extensions["org.nebflow/bot"].events[]`; malformed entries are skipped with a warning (never reject load). */
   private def parseBotEvents(

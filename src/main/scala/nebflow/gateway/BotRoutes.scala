@@ -144,7 +144,11 @@ private[gateway] object BotRoutes:
                 s"Plugin '${p.name}' has type '${p.pluginType.wireName}'; only 'bot' type plugins can be assigned to a Bot"
               )
             case Right(p) =>
-              Right(p.name)
+              // B6 绑定校验接新声明块：forBot 段工具名越界 ⇒ 绑定拒（配置动作显式
+              // 拒，与 B3 装载层告警同判据；旧清单无声明 ⇒ Nil 通过）。
+              PluginRegistry.forBotBindingErrors(p) match
+                case Nil => Right(p.name)
+                case errors => Left(errors.mkString("; "))
           }
         }
         .map(_.sequence)
