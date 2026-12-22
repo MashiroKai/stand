@@ -17,14 +17,18 @@
 # Usage:
 #   python3 scripts/publish-update.py --jar <path>/stand-assembly-<ver>.jar \
 #       --channel beta|stable --build <7-40 hex> [--published-at <ISO-8601>] \
-#       [--min-compatible-engine <ver>] [--manifest-out <file>] \
-#       [--skip-upload] [--secrets-file <path>]
+#       [--min-compatible-engine <ver>] [--release-notes-url <url>] \
+#       [--manifest-out <file>] [--skip-upload] [--secrets-file <path>]
 #
 # Output: the manifest snippet (JSON) is printed and, with --manifest-out,
 # written to <file>. The snippet carries only the entry fields for the release
-# (schema/channel/version/build/publishedAt/artifacts.jar[/minCompatibleEngine]);
-# installer/mirror/notes fields stay owned by the website repo and are merged
-# by scripts/release/merge-manifest-snippet.mjs there.
+# (schema/channel/version/build/publishedAt/artifacts.jar[/minCompatibleEngine]).
+# releaseNotesUrl is NOT emitted by default (author 2026-12-22 ruling ② pair):
+# the notes face belongs to the website repo, which now serves per-version
+# pages at /en/docs/releases/<version> — a hardcoded homepage URL here would
+# clobber the site's pointer on every release. Pass --release-notes-url to
+# emit it explicitly. installer/mirror fields stay owned by the website repo
+# and are merged by scripts/release/merge-manifest-snippet.mjs there.
 #
 # Exit codes: 0 ok; 1 verification/validation failure; 2 usage/credential/upload error.
 import datetime
@@ -55,7 +59,7 @@ def parse_args(argv):
             opts['skip-upload'] = True
             i += 1
         elif a in ('--jar', '--channel', '--build', '--published-at', '--min-compatible-engine',
-                   '--manifest-out', '--secrets-file'):
+                   '--release-notes-url', '--manifest-out', '--secrets-file'):
             if i + 1 >= len(argv):
                 die(f'{a} requires a value', 2)
             opts[a[2:]] = argv[i + 1]
@@ -80,6 +84,37 @@ def sha256_and_size(path):
 
 def utc_now_iso():
     return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def build_snippet(version, channel, build, published_at, jar_basename, sha, size,
+                  release_notes_url=None, min_compatible_engine=None):
+    """schema=1 manifest snippet (the merge input for the website repo).
+
+    releaseNotesUrl is omitted by default: the notes face belongs to the
+    website repo, which now serves per-version pages at
+    /en/docs/releases/<version> (author ruling 2026-12-22); a value here would
+    overwrite the site's pointer on every release. Pass release_notes_url to
+    emit it explicitly (per-version page URL of the release being published).
+    """
+    snippet = {
+        'schema': 1,
+        'channel': channel,
+        'version': version,
+        'build': build,
+        'publishedAt': published_at,
+        'artifacts': {
+            'jar': {
+                'url': f'https://{BUCKET}.{ENDPOINT}/{jar_basename}',
+                'sha256': sha,
+                'sizeBytes': size,
+            },
+        },
+    }
+    if release_notes_url:
+        snippet['releaseNotesUrl'] = release_notes_url
+    if min_compatible_engine:
+        snippet['minCompatibleEngine'] = min_compatible_engine
+    return snippet
 
 
 def main():
@@ -124,23 +159,9 @@ def main():
         if rc != 0:
             die(f'release-oss-verify.py put failed (exit {rc}) — manifest snippet NOT emitted', 2)
 
-    snippet = {
-        'schema': 1,
-        'channel': channel,
-        'version': version,
-        'build': build,
-        'publishedAt': published_at,
-        'releaseNotesUrl': 'https://mystand.space/',
-        'artifacts': {
-            'jar': {
-                'url': f'https://{BUCKET}.{ENDPOINT}/{base}',
-                'sha256': sha,
-                'sizeBytes': size,
-            },
-        },
-    }
-    if opts.get('min-compatible-engine'):
-        snippet['minCompatibleEngine'] = opts['min-compatible-engine']
+    snippet = build_snippet(version, channel, build, published_at, base, sha, size,
+                            release_notes_url=opts.get('release-notes-url'),
+                            min_compatible_engine=opts.get('min-compatible-engine'))
 
     text = json.dumps(snippet, indent=2, ensure_ascii=False) + '\n'
     if opts.get('manifest-out'):
@@ -157,6 +178,8 @@ def main():
     print('    1. website repo: node scripts/release/merge-manifest-snippet.mjs --snippet <file> --write')
     print('    2. website repo: node scripts/release/publish-updates.mjs --check-artifacts')
     print('    3. commit + deploy website (manifest is the announcement switch)')
+    print('       + per-version release page (en+zh /en|zh/docs/releases/<version>,')
+    print('       author 2026-12-22 ruling) + nav subitem + repoint releaseNotesUrl')
     print('    4. with OSS_ACCESS_KEY_ID/SECRET in env: node scripts/release/publish-updates.mjs --upload')
     print('       (uploads + read-back-verifies the OSS pointer txt mirror)')
     print('    5. device: stand update --device <name>  (trigger only: prepare, no restart)')
