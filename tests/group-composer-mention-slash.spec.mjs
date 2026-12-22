@@ -12,10 +12,11 @@
 //   ④ 「不要有#误触发」—— fm 群窗 view 级触发符白名单只放行 `@`，输入 `#` 不弹层
 //      （tokenComplete.__test.activeSpec 行为断言）；
 //   ⑤ 「/命令 要有可见说明限制 最多一行」—— 说明单行钳（#5895 起由统一行家族
-//      `.fm-row-sub` 自带）+ 完整说明 title 悬浮。
+//      摘要槽 `.fm-conv-summary` 自带）+ 完整说明 title 悬浮。
 //
 // #5895 统一面板（行家族换装）：`.mention-item.fm-row` / `.slash-item.fm-row`
-// 行格阵 = css/friends.css `.fm-row` 单源；头像槽 = fm-avatar-40 会话行档；
+// 行格阵 = css/friends.css `.fm-row` 单源；头像槽 = fm-avatar-18 图标位小档；
+// 行节奏 = 单行（名字 + 说明同线 + 行内 chip，popup 作用域覆写 input.css）；
 // 弹层壳几何 = .stand-select-menu 家族档（radius card-md + padding 6px）；
 // 自造行块（.mention-path/.slash-desc/--dd-row-*）零残留。
 //
@@ -154,13 +155,43 @@ test('#5895 ① 行家族换装：两浮层行都挂 .fm-row（几何/hover/选�
   assert.match(sc, /setAttribute\('aria-selected'/, '/ 行选中态走 §10 aria-selected（--ds-row-active 家族钩子）');
 });
 
-test('#5895 ② 头像槽 = 会话行档：buildItem 向渲染器传 fm-avatar-40 档尺寸', () => {
+test('#5895 ② 头像槽 = 图标位小档：buildItem 向渲染器传 fm-avatar-18 档尺寸', () => {
   const tk = read('js/tokenComplete.js');
-  assert.match(tk, /MENTION_ROW_AVATAR_PX = 40/, '候选行头像 = 40px 会话行档（fm-avatar-40 家族槽）');
+  assert.match(tk, /MENTION_ROW_AVATAR_PX = 18/, '候选行头像 = 18px 图标位档（与 / 面板行内 chip 同高，不撑行）');
   assert.match(tk, /item\.renderAvatar\(MENTION_ROW_AVATAR_PX\)/, '尺寸经 renderAvatar(size) 透传给各单源渲染器');
   const sc = read('js/input/slashCommands.js');
   assert.match(sc, /class="fm-row-name"/, '/ 命令名走 .fm-row-name 家族字阶');
   assert.match(sc, /class="fm-row-meta"/, '/ 行主体走 .fm-row-meta 家族槽');
+});
+
+test('#5895 ②′ 行节奏统一（验收令 22:39「像斜杆命令那样」）：两浮层行 = 单行（名字+说明同线+行内 chip）', () => {
+  const css = read('css/input.css');
+  // popup 作用域单行覆写块：meta 成一条 flex 线，家族包装层 display:contents 退位。
+  const metaAt = css.indexOf('#slash-dropdown .fm-row-meta,\n#mention-dropdown .fm-row-meta {');
+  assert.ok(metaAt > 0, '两浮层 .fm-row-meta 单行覆写共块在场');
+  const metaBlock = css.slice(metaAt, css.indexOf('}', metaAt));
+  assert.match(metaBlock, /display:\s*flex/, '行主体 = flex 线（名字→badges→说明同行）');
+  assert.match(metaBlock, /align-items:\s*center/, '行内垂直居中（图标位小头像不撑行）');
+  const contentsAt = css.indexOf('#slash-dropdown .fm-conv-top,\n#mention-dropdown .fm-conv-top,');
+  assert.ok(contentsAt > metaAt, '家族包装层退位块紧随其后');
+  const contentsBlock = css.slice(contentsAt, css.indexOf('}', contentsAt));
+  assert.match(contentsBlock, /display:\s*contents/, '.fm-conv-top/-bottom 在浮层行内退位（单行节奏）');
+  // 名字正常字重（作者令「名字正常字重」）——仅浮层作用域，会话行 500 不动。
+  const nameAt = css.indexOf('#slash-dropdown .fm-row-name,\n#mention-dropdown .fm-row-name {');
+  const nameBlock = css.slice(nameAt, css.indexOf('}', nameAt));
+  assert.match(nameBlock, /font-weight:\s*400/, '浮层行名字 = 正常字重 400（作者令）');
+  // 说明槽钳 = 家族单源（friends.css .fm-conv-summary），浮层零第二真相源。
+  assert.doesNotMatch(css.slice(metaAt, nameAt + 200), /\.fm-conv-summary\s*\{/, '浮层块不给摘要槽重写钳（家族单源）');
+});
+
+test('#5895 ②″ @ 弹层锚 = 输入条本体（宽面，与 / 面板同语义）：fmComposer 锚 .fm-input-bar', () => {
+  const fc = read('js/messages/fmComposer.js');
+  assert.match(fc, /dropdownHost:\s*\(\)\s*=>\s*input\.closest\('\.fm-input-bar'\)/,
+    'fm 群窗弹层锚 = .fm-input-bar（跨 composer 宽面；.fm-input-wrap 窄包退役）');
+  const fr = read('css/friends.css');
+  const barAt = fr.indexOf('.fm-input-bar {');
+  const barBlock = fr.slice(barAt, fr.indexOf('}', barAt));
+  assert.match(barBlock, /position:\s*relative/, '.fm-input-bar = absolute 宿主（弹层锚定语义单点）');
 });
 
 test('#5895 ③ 弹层壳 = 统一下拉家族档：radius card-md + padding 6px + 行距 2px', () => {

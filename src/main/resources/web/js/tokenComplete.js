@@ -210,9 +210,10 @@ let items = [];
 let selected = 0;
 let fetchSeq = 0;
 let lastRenderKey = '';
-// #5895 统一行家族头像档：会话行槽 `fm-avatar-40`（`createAvatarElement` 默认档，
-// 与消息列表/转发选择器同尺寸）——候选行头像不再是 16px 内联小圆。
-const MENTION_ROW_AVATAR_PX = 40;
+// #5895 统一面板批（作者验收令 2026-12-22 22:39「站内统一的不是应该像斜杆命令
+// 那样的吗」）：头像走 / 面板同款**图标位**小档（18px，与行内 chip 同高）——
+// 40px 会话行大圆档把行高撑到 ~64px，是「两张脸」的直接成因之一。
+const MENTION_ROW_AVATAR_PX = 18;
 
 function ensureDropdownEl(host) {
   // 群资料单面板批（2026-12-20，FIX-1）：支持 view 级锚点重定位 —— fm 群窗的弹层
@@ -265,13 +266,14 @@ function syncActiveRow() {
 /**
  * 单行候选 DOM：名称 + 可选副标题。所有动态文本走 textContent。
  * #5895（作者令 2026-12-22「主要是这个上拉面板 我们不是有统一设计吗，怎么群聊
- * 自己又设计了一个」）：行格阵退役自造版，整行换装**站内统一行家族** ——
- * `.fm-row`（几何/hover/选中态全在 css/friends.css 单源；选中态走 §10
- * `aria-selected` → `--ds-row-active`）+ `.fm-row-name`/`.fm-conv-summary`
- * （字阶单行钳家族自带，`#5883` 的说明单行钳由此继承，零第二真相源）+ 头像走
- * `createAvatarElement(x, 40)` 会话行档（`fm-avatar-40`，与消息列表/转发选择器
- * 同尺寸同源）。`.mention-item`/`.slash-item` 类名保留为行为/测试标记（键盘
- * 导航索引、spec 断言锚），不再承载任何样式。
+ * 自己又设计了一个」；验收令同日 22:39「站内统一的不是应该像斜杆命令那样的吗」）：
+ * 行格阵退役自造版，整行换装**站内统一行家族** —— `.fm-row`（几何/hover/选中态
+ * 全在 css/friends.css 单源；选中态走 §10 `aria-selected` → `--ds-row-active`）+
+ * `.fm-row-name`/`.fm-conv-summary`（字阶单行钳家族自带，`#5883` 的说明单行钳
+ * 由此继承，零第二真相源）+ 头像走 18px 图标位小档（`MENTION_ROW_AVATAR_PX`，
+ * 与 / 面板行内 chip 同高；行节奏 = 单行，名字 + 说明同线 —— popup 作用域
+ * CSS 见 input.css「行节奏统一」块）。`.mention-item`/`.slash-item` 类名保留为
+ * 行为/测试标记（键盘导航索引、spec 断言锚），不再承载任何样式。
  * @param {CompleteItem} item
  * @param {number} index
  * @returns {HTMLElement}
@@ -285,7 +287,7 @@ function buildItem(item, index) {
   if (item.kind) el.dataset.mentionKind = String(item.kind);
   if (typeof item.renderAvatar === 'function') {
     try {
-      // 会话行档头像（fm-avatar-40 槽；候选渲染器自管尺寸/形态，见各 provider）。
+      // 图标位头像（fm-avatar-18 槽；候选渲染器自管尺寸/形态，见各 provider）。
       const node = item.renderAvatar(MENTION_ROW_AVATAR_PX);
       if (node) el.appendChild(node);
     } catch (_) { /* avatar render failure never blocks item */ }

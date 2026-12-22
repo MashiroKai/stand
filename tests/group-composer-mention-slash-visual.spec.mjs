@@ -16,9 +16,13 @@
 //      （超长 /email 说明截成一行省略号，完整说明挂 title）。
 //
 // #5895 统一面板换装验收：弹层行 = `.fm-row` 行家族（与消息列表/转发选择器同源），
-//   头像 = fm-avatar-40 会话行档，壳 = .stand-select-menu 家族几何（radius card-md
-//   + padding 6px）；**同类对照证明** = 弹层行 `.fm-row-name` 计算字号 ≡ 消息列表
-//   会话行 `.fm-row-name` 计算字号（同一令牌同读数，机器判等）。
+//   头像 = fm-avatar-18 图标位小档（验收令 2026-12-22 22:39「站内统一的不是应该像
+//   斜杆命令那样的吗」——40px 会话行大圆档把行高撑到 ~64px，是「两张脸」成因），
+//   行节奏 = 单行（名字正常字重 + 说明次要色单行钳同一条视觉线，popup 作用域覆写
+//   input.css），弹层锚 = .fm-input-bar 宽面（与 / 面板 #input-area 同语义），壳 =
+//   .stand-select-menu 家族几何（radius card-md + padding 6px）；**同类对照证明** =
+//   弹层行 `.fm-row-name` 计算字号 ≡ 消息列表会话行 `.fm-row-name` 计算字号（同一
+//   令牌同读数，机器判等）。
 //
 // 截图 = 手机 390 宽、暗/亮双主题（修后 by SHOT_PREFIX=after；基线修前照 =
 // WEB_ROOT 指 #5883 交付态 web 树 + SHOT_PREFIX=before + CAPTURE_ONLY=1，断言只记不拦）。
@@ -258,6 +262,24 @@ try {
   check('⑤ 完整说明在 title（悬浮/长按可读，不撑高列表项）',
     !!slash && slash.titleLen > 200 && slash.itemHeight < 96,
     JSON.stringify(slash && { titleLen: slash.titleLen, itemHeight: slash.itemHeight }));
+  // #5895 行节奏统一：/ 面板行同赴单行档（名字 + 行内 chip + 说明同一条视觉线），
+  // 与 @ 弹层同一行节奏 —— 两浮层「一张脸」的机器判据。
+  const slashRhythm = await page.evaluate(() => {
+    const dd = document.getElementById('slash-dropdown');
+    const row = [...dd.querySelectorAll('.slash-item')].find((r) => r.querySelector('.fm-conv-summary'));
+    if (!row) return null;
+    const name = row.querySelector('.fm-row-name');
+    const summary = row.querySelector('.fm-conv-summary');
+    return {
+      rowH: Math.round(row.getBoundingClientRect().height),
+      nameWeight: getComputedStyle(name).fontWeight,
+      sameLine: !!(name && summary) &&
+        Math.abs(summary.getBoundingClientRect().top - name.getBoundingClientRect().top) < 4,
+    };
+  });
+  check('#5895 ②′ / 面板行同赴单行档（名字+chip+说明同线，与 @ 弹层同一行节奏）',
+    !!slashRhythm && slashRhythm.rowH < 48 && slashRhythm.nameWeight === '400' && slashRhythm.sameLine,
+    JSON.stringify(slashRhythm));
   await setTheme('dark');
   await shot('slash-panel-dark');
   await setTheme('light');
@@ -318,10 +340,10 @@ try {
 
   const composer = '.fm-modal textarea.fm-input';
   await page.fill(composer, '@');
-  await page.waitForSelector('.fm-input-wrap #mention-dropdown.on', { timeout: 10000 });
+  await page.waitForSelector('.fm-input-bar #mention-dropdown.on', { timeout: 10000 });
   await page.waitForTimeout(400);
   const popup = await page.evaluate(() => {
-    const dd = document.querySelector('.fm-input-wrap #mention-dropdown.on');
+    const dd = document.querySelector('.fm-input-bar #mention-dropdown.on');
     if (!dd) return null;
     const firstRow = dd.querySelector('.mention-item');
     const ddCs = getComputedStyle(dd);
@@ -334,7 +356,7 @@ try {
       shellPadTop: ddCs.paddingTop,
       firstRowIsFamily: !!firstRow && firstRow.classList.contains('fm-row'),
       avatarSlot: (() => {
-        const av = dd.querySelector('.mention-item .fm-avatar-40');
+        const av = dd.querySelector('.mention-item .fm-avatar-18');
         return av ? { w: av.getBoundingClientRect().width, cls: av.className } : null;
       })(),
       firstNameSize: firstRow ? getComputedStyle(firstRow.querySelector('.fm-row-name') || firstRow).fontSize : null,
@@ -358,15 +380,38 @@ try {
   check('#5895 ② 行 = .fm-row 统一家族（几何/hover/选中态单源 css/friends.css）',
     !!popup && popup.firstRowIsFamily,
     JSON.stringify(popup && { firstRowIsFamily: popup.firstRowIsFamily }));
-  check('#5895 ③ 头像 = fm-avatar-40 会话行档（createAvatarElement 单源）',
-    !!popup && popup.avatarSlot && Math.round(popup.avatarSlot.w) === 40,
+  // #5895 行节奏统一（验收令 22:39「站内统一的不是应该像斜杆命令那样的吗」）：
+  // 带说明行 = 单行 —— 名字 + 说明同一条视觉线（同 top ±4px），行高不再叠两行档，
+  // 说明走家族钳（ellipsis），名字正常字重 400。
+  const rhythm = await page.evaluate(() => {
+    const dd = document.querySelector('.fm-input-bar #mention-dropdown.on');
+    if (!dd) return null;
+    const row = [...dd.querySelectorAll('.mention-item')].find((r) => r.querySelector('.fm-conv-summary'));
+    if (!row) return null;
+    const name = row.querySelector('.fm-row-name');
+    const summary = row.querySelector('.fm-conv-summary');
+    const meta = row.querySelector('.fm-row-meta');
+    return {
+      rowH: Math.round(row.getBoundingClientRect().height),
+      nameWeight: getComputedStyle(name).fontWeight,
+      metaDisplay: getComputedStyle(meta).display,
+      sameLine: !!(name && summary) &&
+        Math.abs(summary.getBoundingClientRect().top - name.getBoundingClientRect().top) < 4,
+      clamped: getComputedStyle(summary).textOverflow === 'ellipsis',
+    };
+  });
+  check('#5895 ②′ 行节奏 = 单行（名字+说明同线）+ 名字正常字重（验收令 22:39「像斜杆命令那样」）',
+    !!rhythm && rhythm.rowH < 52 && rhythm.nameWeight === '400' && rhythm.metaDisplay === 'flex' && rhythm.sameLine && rhythm.clamped,
+    JSON.stringify(rhythm));
+  check('#5895 ③ 头像 = fm-avatar-18 图标位小档（与 / 面板行内 chip 同高，createAvatarElement 单源）',
+    !!popup && popup.avatarSlot && Math.round(popup.avatarSlot.w) === 18,
     JSON.stringify(popup && popup.avatarSlot));
   check('#5895 ④ 键盘选中态 = §10 aria-selected（--ds-row-active 家族钩子）',
     !!popup && popup.firstRowSelected === 'true',
     JSON.stringify(popup && { firstRowSelected: popup.firstRowSelected }));
   // 同类对照机器证明：弹层行名与消息列表会话行名取同一令牌档（字号计值相等）。
   const familyEq = await page.evaluate(() => {
-    const popupName = document.querySelector('.fm-input-wrap #mention-dropdown.on .mention-item .fm-row-name');
+    const popupName = document.querySelector('.fm-input-bar #mention-dropdown.on .mention-item .fm-row-name');
     const convName = document.querySelector('#fm-conversations .fm-conv-row .fm-row-name');
     if (!popupName || !convName) return null;
     return {
@@ -385,7 +430,7 @@ try {
 
   // ② 拾取成员 Mashiro → 插入 @Mashino␣ + 无边框芯片
   const pick = await page.evaluate(() => {
-    const dd = document.querySelector('.fm-input-wrap #mention-dropdown.on');
+    const dd = document.querySelector('.fm-input-bar #mention-dropdown.on');
     if (!dd) return null;
     const rows = [...dd.querySelectorAll('.mention-item')];
     const row = rows.find((r) => (r.querySelector('.fm-row-name') || {}).textContent?.trim() === 'Mashiro');
@@ -418,7 +463,7 @@ try {
   await page.fill(composer, '#');
   await page.waitForTimeout(500);
   const hashState = await page.evaluate(() => {
-    const dd = document.querySelector('.fm-input-wrap #mention-dropdown');
+    const dd = document.querySelector('.fm-input-bar #mention-dropdown');
     return { open: !!dd && dd.classList.contains('on'), rows: dd ? dd.querySelectorAll('.mention-item').length : 0 };
   });
   check('④ 群窗输入 # 不弹任何候选浮层', hashState.open === false, JSON.stringify(hashState));

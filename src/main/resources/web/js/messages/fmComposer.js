@@ -130,7 +130,12 @@ export function buildFmComposer(opts) {
         id: 'fm-group',
         dom: {
           input,
-          dropdownHost: () => input.closest('.fm-input-wrap'),
+          // #5895 验收令（2026-12-22 22:39「站内统一的不是应该像斜杆命令那样的
+          // 吗」）：弹层锚**输入条本体** `.fm-input-bar`（left/right 12px → 跨
+          // composer 的宽面，与主会话 / 面板锚 #input-area 同语义）。原锚
+          // `.fm-input-wrap` 只是输入件窄包，弹层被夹成竖窄卡 —— 「两张脸」
+          // 的宽度成因。条体 relative 声明见 friends.css .fm-input-bar 块。
+          dropdownHost: () => input.closest('.fm-input-bar'),
           tokenLoad: opts.mentionLoader,
           titleKey: 'messages.groupMentionTitle',
           triggers: ['@'],

@@ -1586,6 +1586,29 @@ body.mobile-layer #mention-dropdown {
 #mention-dropdown .fm-row[aria-selected="true"] {
   background: var(--ds-row-active);
 }
+/* #5895 行节奏统一（作者验收令 2026-12-22 22:39「站内统一的不是应该像斜杆命令
+   那样的吗」）：两浮层行收敛为**同一条线性行节奏** —— 图标位小头像（18px）+
+   名字（正常字重 400）+ 说明（次要色 + 家族单行钳）同一条视觉线 + 行内 chip。
+   覆写只作用两浮层（ID 作用域）：消息列表会话行的 meta 堆叠 2 行档不受影响；
+   display:contents 让 .fm-conv-top / .fm-conv-bottom 两个家族包装层在浮层行内
+   退位，行主体直接成为一条 flex 线（name → badges → summary），说明 flex:1
+   （家族块自带）吃余宽、家族钳（min-width:0 + nowrap + ellipsis）收尾。 */
+#slash-dropdown .fm-row-meta,
+#mention-dropdown .fm-row-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1h);
+}
+#slash-dropdown .fm-conv-top,
+#mention-dropdown .fm-conv-top,
+#slash-dropdown .fm-conv-bottom,
+#mention-dropdown .fm-conv-bottom {
+  display: contents;
+}
+#slash-dropdown .fm-row-name,
+#mention-dropdown .fm-row-name {
+  font-weight: 400;
+}
 /* #5883（作者令 2026-12-22「/命令 要有可见说明限制 最多一行」）的单行钳自
    #5895 起由统一行家族摘要槽 `.fm-conv-summary` 自带（flex:1 + min-width:0 +
    nowrap + ellipsis，字阶/行高亦随家族亮暗双档），`.slash-desc` 自造块整块
