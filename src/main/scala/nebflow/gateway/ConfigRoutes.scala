@@ -374,29 +374,9 @@ private[gateway] object ConfigRoutes:
               Json.obj(
                 "model" -> nebflow.core.executor.ExecutorRegistry.configuredModel(id).asJson,
                 "supported" -> supported.asJson,
-                // 建议值 = datalist 提示（非校验白名单）。qoder-cn 清单 =
-                // `qoderclicn --list-models` 实测（bundle 1.1.114，2026-12-22）；
-                // CLI 升级会漂移，仅作输入提示。
                 "suggestions" -> (if id == "claude-code" then List("sonnet", "opus")
                                   else if id == "codex" then List("o3")
-                                  else if id == "qoder-cn" then
-                                    List(
-                                      "Auto",
-                                      "Fast",
-                                      "Qwen4-Max",
-                                      "Qwen3.8-Max",
-                                      "Qwen3.8-Flash",
-                                      "MiniMax-M4",
-                                      "Step-5",
-                                      "DeepSeek-V4-Pro",
-                                      "DeepSeek-Flash",
-                                      "GLM-5.4",
-                                      "GLM-5.3",
-                                      "GLM-5.3-Flash",
-                                      "Kimi-K3.1-Pro",
-                                      "MiniMax-M3.1-Flash",
-                                      "MiMo-V2.6-Pro"
-                                    )
+                                  else if id == "qoder-cn" then List("auto")
                                   else Nil) .asJson
               )
             )
@@ -411,38 +391,6 @@ private[gateway] object ConfigRoutes:
                 ConfigService.setExecutorModel(id, model).flatMap {
                   case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                   case Right(_) => Ok(Json.obj("updated" -> true.asJson, "model" -> model.trim.asJson))
-                }
-          }
-        }
-
-      // ── 外置执行器思考强度（外置执行器可调批 #5811，2026-12-22）──────────
-      // GET /api/executors/<id>/effort —— 配置读面：{effort, supported, options}。
-      // supported = effortSupportedIds（codex / qoder-cn）；claude-code / zcode
-      // 无已验证的 headless 档位旗标 ⇒ supported=false（前端该维度置灰说明）。
-      case req @ GET -> Root / "executors" / id / "effort" =>
-        withAuth(req) {
-          val supported = nebflow.core.executor.ExecutorRegistry.effortSupportedIds.contains(id)
-          if !nebflow.core.executor.ExecutorRegistry.defs.exists(d => d.id == id && d.external) then
-            NotFound(Json.obj("error" -> "unknown executor".asJson))
-          else
-            Ok(
-              Json.obj(
-                "effort" -> nebflow.core.executor.ExecutorRegistry.configuredEffort(id).map(_.wireName).asJson,
-                "supported" -> supported.asJson,
-                "options" -> nebflow.core.executor.ExecutorRegistry.effortOptions.asJson
-              )
-            )
-        }
-
-      case req @ PUT -> Root / "executors" / id / "effort" =>
-        withAuth(req) {
-          req.as[Json].flatMap { body =>
-            body.hcursor.get[String]("effort") match
-              case Left(_) => BadRequest(Json.obj("error" -> "effort must be a string".asJson))
-              case Right(effort) =>
-                ConfigService.setExecutorEffort(id, effort).flatMap {
-                  case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-                  case Right(_) => Ok(Json.obj("updated" -> true.asJson, "effort" -> effort.trim.asJson))
                 }
           }
         }

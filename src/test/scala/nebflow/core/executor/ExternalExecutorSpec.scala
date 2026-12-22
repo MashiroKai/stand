@@ -185,58 +185,6 @@ printf '%s\\n' '{"id":2,"result":{"data":[$catalogList],"nextCursor":null}}'
     }
   }
 
-  test("executor reasoning efforts are hot read, allowlisted and independently updated") {
-    withTempDataRoot { _ =>
-      val config = nebflow.service.ConfigService
-      // 写面：封闭档位集（minimal|low|medium|high|max）＋ id 白名单（codex / qoder-cn）。
-      assertEquals(config.setExecutorEffort("qoder-cn", "high").unsafeRunSync(), Right(()))
-      assertEquals(config.setExecutorEffort("codex", "medium").unsafeRunSync(), Right(()))
-      assertEquals(ExecutorRegistry.configuredEffort("qoder-cn"), Some(nebflow.shared.ThinkingEffort.High))
-      assertEquals(ExecutorRegistry.configuredEffort("codex"), Some(nebflow.shared.ThinkingEffort.Medium))
-      // 维度不支持的 id：读恒 None、写拒绝（claude-code / zcode 配置面置灰说明）。
-      assertEquals(ExecutorRegistry.configuredEffort("claude-code"), None)
-      assertEquals(ExecutorRegistry.configuredEffort("zcode"), None)
-      assert(config.setExecutorEffort("claude-code", "high").unsafeRunSync().isLeft)
-      assert(config.setExecutorEffort("zcode", "low").unsafeRunSync().isLeft)
-      // 越界档位拒写；空值 = 清键（回 CLI 默认），另一执行器互不扰。
-      assert(config.setExecutorEffort("qoder-cn", "ultra").unsafeRunSync().isLeft)
-      assertEquals(config.setExecutorEffort("qoder-cn", "").unsafeRunSync(), Right(()))
-      assertEquals(ExecutorRegistry.configuredEffort("qoder-cn"), None)
-      assertEquals(ExecutorRegistry.configuredEffort("codex"), Some(nebflow.shared.ThinkingEffort.Medium))
-      // 读侧宽容（写侧校验被绕过时）：坏档位值 ⇒ None，绝不抛（派发不楔死）。
-      os.write.over(
-        PathUtil.configJsonWritePath(PathUtil.dataRoot),
-        """{"executor":{"efforts":{"codex":"ultra","qoder-cn":"high"}}}"""
-      )
-      assertEquals(ExecutorRegistry.configuredEffort("codex"), None)
-      assertEquals(ExecutorRegistry.configuredEffort("qoder-cn"), Some(nebflow.shared.ThinkingEffort.High))
-    }
-  }
-
-  test("qoder-cn effort pin maps product tiers to CLI face, argv and trace") {
-    // 面映射（qoderclicn 1.1.114 bundle 取证：无 minimal 面）⇒ minimal→low，其余直通。
-    assertEquals(ExternalReasoning.qoderLevel(nebflow.shared.ThinkingEffort.Minimal), "low")
-    assertEquals(ExternalReasoning.qoderLevel(nebflow.shared.ThinkingEffort.Low), "low")
-    assertEquals(ExternalReasoning.qoderLevel(nebflow.shared.ThinkingEffort.Medium), "medium")
-    assertEquals(ExternalReasoning.qoderLevel(nebflow.shared.ThinkingEffort.High), "high")
-    assertEquals(ExternalReasoning.qoderLevel(nebflow.shared.ThinkingEffort.Max), "max")
-    assertEquals(ExternalReasoning.qoderArgs(nebflow.shared.ThinkingEffort.Minimal), List("--reasoning-effort", "low"))
-    assertEquals(ExecutorRegistry.effortOptions, List("minimal", "low", "medium", "high", "max"))
-    // trace 面与 codex 同形（raw 日志单点）。
-    assert(
-      ExternalReasoning
-        .pinnedDecision(nebflow.shared.ThinkingEffort.Minimal, "low")
-        .trace
-        .contains("requested=minimal actual=low direction=up source=executor-config")
-    )
-    assert(
-      ExternalReasoning
-        .pinnedDecision(nebflow.shared.ThinkingEffort.High, "high")
-        .trace
-        .contains("direction=exact")
-    )
-  }
-
   test("external model selection round trips through delegate records") {
     val record = nebflow.core.delegate.DelegateRegistry.Record(
       "external-codex-x",

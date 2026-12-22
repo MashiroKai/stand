@@ -163,9 +163,7 @@
 body.mobile-layer .mobile-page[data-page="tasks"] .ta-newlist-input,
 body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-title-input,
 body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-notes,
-.bgagent-model-switch,
-/* 外置执行器思考强度下拉（#5811，2026-12-22）：裸件登记同 .bgagent-model-switch。 */
-.bgagent-external-effort-select {
+.bgagent-model-switch {
   background: var(--nf-field-bare-bg);
   border: none;
   /* 裸件零圆角 —— 输入面圆角/响应统一批（2026-12-12，作者实拍报障逐字：
@@ -207,8 +205,7 @@ body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-notes,
 .ud-select,
 .cfg-select,
 .mp-add-select,
-.bgagent-model-switch,
-.bgagent-external-effort-select {
+.bgagent-model-switch {
   appearance: none;
   -webkit-appearance: none;
   color: var(--color-text, var(--text));
@@ -224,8 +221,7 @@ body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-notes,
   background-color: var(--color-modal-bg, var(--surface));
   color: var(--color-text, var(--text));
 }
-.bgagent-model-switch,
-.bgagent-external-effort-select {
+.bgagent-model-switch {
   border-radius: var(--ds-radius-input);
   box-shadow: var(--btn-shadow);
 }

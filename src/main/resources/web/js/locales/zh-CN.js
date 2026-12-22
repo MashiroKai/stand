@@ -2521,10 +2521,6 @@ export default {
   'delegate.externalModelDefault': '留空使用 CLI 默认',
   'delegate.externalModelSaved': '已保存',
   'delegate.externalModelError': '模型设置读取或保存失败',
-  'delegate.externalEffortFuture': '思考强度（后续新派发生效）',
-  'delegate.externalEffortDefault': '留空跟随 CLI 默认',
-  'delegate.externalEffortUnsupported': '该 CLI 暂不支持 headless 思考强度参数',
-  'delegate.externalEffortError': '思考强度设置读取或保存失败',
   // === 链视图（链视图紧凑 v2 批 2026-10-01 · 前端面 §16 草案键表）===
   // 徽标五态（§二.1.3）+ 悬停三条 + 取消确认框一条 + 未分组一条。
   // 🔴 定稿由复核位抽取呈作者（本位只按 mockup 措辞起草）。
