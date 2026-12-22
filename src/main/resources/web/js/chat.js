@@ -4340,11 +4340,13 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
   const bubble = document.createElement('div');
   bubble.className = mainBubbleClass('ai', 'ob-ghost-seat');
 
-  // Danger level decorations
-  const level = dangerLevel || 0;
-
   // 统一处理实时和历史权限卡的命令、危险原因及作用域。
   const detailInfo = permDetailFrom({ toolName, input: inputJson, permDetail });
+  // Danger level decorations —— 档位回落（kill-gate 转人工卡批 #5819）：引擎
+  // AskPermission 历史编解码（protocol.scala UiMessage.AskPermission）不落 dangerLevel
+  // 键 ⇒ 重放/刷新恢复的卡横幅会消失；permDetail.reason.level 与 dangerLevel 同源
+  // （PermissionCardDetail.build 同一 levelOf 投影），缺席时从它读回——重放卡与活帧同面。
+  const level = dangerLevel || (detailInfo.reason && detailInfo.reason.level) || 0;
   const isDangerous = level >= 2;
 
   // Danger icons (shared SVG shapes, no text — text comes from i18n).

@@ -253,6 +253,12 @@ export function callBodyOf(toolName, input, detail) {
     if (raw.trim()) return { text: raw, note: '', diff: null };
     return { text: '', note: '', diff: null, writeFallback: writeFallbackOf(name, obj) };
   }
+  // 引擎投影正文兜底（kill-gate 转人工卡批 #5819）：请求载荷**没有参数可投影**（无 input
+  // 或空参数——宿主合成卡如 kill-gate 转人工卡没有工具入参）时，`detail.command` 是引擎
+  // 算好的**全部**正文（会话/检出读数/判官判词/批准后果），直接上卡（`.perm-cmd` 既有
+  // 渲染，长文可折叠展开）。带参数的工具卡不受影响：正文仍按下面各分支从参数投影
+  //（Bash/Curl 的引擎投影优先是既有契约，不走这里）。
+  if ((!obj || Object.keys(obj).length === 0) && raw.trim()) return { text: raw, note: '', diff: null };
   if (name === 'Bash' || name === 'Curl') {
     const cmd = obj && typeof obj.command === 'string' && obj.command ? obj.command : raw;
     return { text: raw || cmd, note: '', diff: null };
