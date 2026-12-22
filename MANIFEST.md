@@ -625,3 +625,27 @@ Sublime / Notepad++ / JetBrains 的安装器默认**不写 PATH**（VS Code 用�
 - **验证**: Test/compile 全绿；定向 12 spec 122/122 绿；SendCycleSpec 含新增 P1–P6 17/17 绿（P6 读数 serialAdmit4Ms=355 / pipelinedAdmit4Ms=0）；T9（既有 sleep 型测试）在列车 e 全量门并行时抖过一次，单独复跑两轮均绿。
 - **Evidence**: `D:\stand\stand\.stand\tmp\neblink-client-throughput-20261221\`（REPORT.md + testlog2/3/4/5/final.txt + figs/）。
 - 全量门：未跑（列车 e 正在全量门，避让 sbt；定向全绿后回报「待全量门」）。
+
+---
+
+## 群聊输入框 @ 候选域收窄 + @群友 + # 不误触发 + / 说明单行钳批（fix/group-composer-mention-slash-20261222，2026-12-22）
+
+- **Branch**: `fix/group-composer-mention-slash-20261222`（基 feat/base `a8f641281`；worktree `.stand/worktrees/5883-group-composer-mention-slash`；未 push、未合入；完成后分支置 waiting-merge）。
+- **Task**: #5883，作者原话：「就是这个群聊 bot 的@ 怎么用了专门的样式 而且没有限定在群内有的 bot 的范围 而且也要能@群友 同时不要有#误触发 然后/命令 要有可见说明限制 最多一行」。
+- **根因/范围**: ① 群 @ 候选走全局 Bot 快照腿（`getMentionTargetsSnapshot` 兜底）而非本群名册+成员缓存；② 成员无提及腿；③ `fmComposer` 未向 tokenComplete 传触发符白名单（# 在群窗误触发令牌浮层）；④ slash 命令说明无单行钳（/email 长说明撑爆面板）；⑤ @ 项带「智能体」蓝徽专属样式。
+- **Modified / Added Files**:
+  - `src/main/resources/web/js/messages/groupMentionTargets.js`：重写 `mergeGroupMentionTargets` = 名册 Bot 腿 + 成员腿（kind:'friend', id=userId），**全局 Bot 快照腿整腿删除**，kind+id 去重。
+  - `src/main/resources/web/js/messages.js`：删快照/徽标 import；新增 `cachedGroupMemberCellsOf`（localStore `'groupMembers:'+convId`，hydrateGroupSenderNames 同源）与 `fetchGroupMemberCellsOnce` 兜底拉取；`groupMentionCompleteItemsOf` 改 async、**零 badges**、成员项 `createFriendMentionAvatarElement`。
+  - `src/main/resources/web/js/messages/fmComposer.js`：`mentionView.dom` 增 `triggers: ['@']`。
+  - `src/main/resources/web/js/tokenComplete.js`：`activeSpec(input, composing, allowTriggers)` 白名单参数；`__test` 导出。
+  - `src/main/resources/web/js/input/slashCommands.js`：插件行/命令行 `.slash-desc`、`.slash-when` 挂 title（完整说明，悬浮/长按可读）。
+  - `src/main/resources/web/css/input.css`：`.slash-desc`/`.slash-when` 单行钳（nowrap+hidden+ellipsis）；`.composer-bot-chip` 亮暗两档 `border:none`。
+  - `src/main/resources/web/js/locales/zh-CN.js` + `en.js`：`messages.groupMentionTitle` 词条（「本群可 @ 的成员与 Bot」）。
+  - `tests/group-mention-targets.test.mjs`：重写 7 测（新语义 + 全局 Bot 零兜底红测）。
+  - `tests/group-composer-mention-slash.spec.mjs`（新增 9 测：activeSpec 白名单、wiring/CSS/locale 断言）。
+  - `tests/group-composer-mention-slash-visual.spec.mjs`（新增：真 Chromium + route 桩零后端，13 项验收断言 + 手机 390 宽暗/亮截图，WEB_ROOT/SHOT_PREFIX/CAPTURE_ONLY 可切修前照）。
+- **协议限制（如实披露）**: 群发 mentions wire = `[{ownerUserId, botId}]` 仅 Bot（`sendPayload` fail-closed，服务端裁决点在外仓）——**成员提及协议不支持**；@群友 = 正文原样保留、请求体无 `mentions` 键（逐字节同形），spec 断言在案。
+- **#5858 重叠判定**: `fix/mobile-groupchat-polish-20261222` @ `473a3c7a5` 改 friendGroups.js / messages.js（resolveOut 群 Bot 方向 ~6331 行）/ css/botMode.css / css/friends.css / css/mobileLayer.css / MANIFEST.md / tests/mobile-panel-polish-5858.spec.mjs —— 与本批**同文件不同区域**（本批 messages.js 改 ~8520–8660；css 仅 input.css），零同行冲突，留合入列车裁决。
+- **验证**: `node --test tests/group-mention-targets.test.mjs tests/group-composer-mention-slash.spec.mjs` → **16/16 绿**；视觉 spec → **13/13 绿**（真 Chromium，含 ①候选域/②@群友拾取与发送/③零徽标无边框/④#不触发/⑤单行钳+title）；`checkJs` 门 52 错（基线 343，本批触及文件零诊断；3 条 FAIL 为 recording/Mobile/PanelCore/Sidebar `interrupted` 族，在纯 a8f641281 基线同样复现、基线 json 无其条目，非本批引入）。
+- **Evidence**: `D:\stand\stand\.stand\tmp\5883-group-composer-mention-slash\evidence\`（before/after 的 mention-popup 与 slash-panel 暗亮 ×8 png）。
+- 全量门：未跑（定向+模块门绿后回报；全量门留合入列车）。

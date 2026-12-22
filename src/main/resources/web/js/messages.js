@@ -25,8 +25,7 @@ import { renderEntityAvatarNode, renderBotEntityPill } from './components/entity
 // 批3（群聊 Bot）：@ 候选解析（边界 + 最长匹配）与候选类别徽标文案的既有单点 ——
 // 群发 `mentions` 组装与群 Bot 行作者槽徽标共用，禁第二份解析/文案。
 import { extractBotMentions } from './composerBotChips.js';
-import { getMentionTargetsSnapshot, createBotMentionAvatarElement } from './botComplete.js';
-import { mentionKindLabel } from './mentionKindLabels.js';
+import { createBotMentionAvatarElement, createFriendMentionAvatarElement } from './botComplete.js';
 import { renderBotAvatar } from './components/botIdentityPill.js';
 // 群资料单面板批（2026-12-20，FIX-1）：群 @ 候选合并纯函数单点（名册优先去重）。
 import { mergeGroupMentionTargets } from './messages/groupMentionTargets.js';
@@ -8546,27 +8545,86 @@ function groupMentionRefsOf(conv, body) {
   return refs.length ? refs : undefined;
 }
 
-/** 群 @ 候选集（发送组装腿专用；**禁**改全局 `getMentionTargetsSnapshot` 的既有形状）：
- *  · 名册腿 = `{kind:'bot', id:botId, name:displayName, ownerUserId}`（服务端权威）；
- *  · 既有快照腿 = 本机 Bot（ownerUserId 由组装函数按 viewer 身份补 —— 此处不造）。
- *  群资料单面板批（2026-12-20，FIX-1）：合并/去重收口到 `messages/groupMentionTargets.js`
- *  纯函数（名册优先、按 botId 去重），发送腿与 @ 弹层同源。 */
+/** 群成员 cells 同步读（#5883 @ 候选域批 2026-12-22）：本群成员名册的**缓存快照**。
+ *  数据源 = `hydrateGroupSenderNames` 开窗装载/刷新的同一份 localStore 名册
+ *  （键 `groupMembers:{convId}`，10 min TTL；发送路径禁 await ⇒ 只读缓存腿）。
+ *  返回有效 cells（`{userId, name, avatarUrl}`；缺 id/缺名的行不进候选）。 */
+function cachedGroupMemberCellsOf(convId) {
+  const entry = readRoster('groupMembers:' + String(convId || ''));
+  const rows = entry && Array.isArray(entry.payload) ? entry.payload : [];
+  /** @type {Array<{userId: string, name: string, avatarUrl?: string}>} */
+  const out = [];
+  for (const m of rows) {
+    const uid = m && m.userId != null ? String(m.userId).trim() : '';
+    const name = m && typeof m.name === 'string' ? m.name.trim() : '';
+    if (!uid || !name) continue;
+    out.push({ userId: uid, name, avatarUrl: typeof m.avatarUrl === 'string' && m.avatarUrl ? m.avatarUrl : undefined });
+  }
+  return out;
+}
+
+/** 群 @ 候选集（发送组装 / chips / 弹层三腿同源；**禁**改全局 `getMentionTargetsSnapshot`
+ *  的既有形状）。#5883 作者令 2026-12-22：候选域 = **只**来自当前群真实名册 ——
+ *  ① 群 Bot 名册（`cachedGroupBotRoster`，服务端权威 owner/bot 对）；
+ *  ② 群成员（`cachedGroupMemberCellsOf`，开窗装载的成员快照）。
+ *  改前的全局 Bot 快照兜底腿整腿删除（作者实拍：小红书/Auto/Bob/Lean 等非本群
+ *  Bot 混进弹层 = 正是该兜底腿）。合并/去重收口 `messages/groupMentionTargets.js`
+ *  纯函数（名册优先、按 kind+id 去重），发送腿与 @ 弹层同源。 */
 function groupMentionTargetsOf(conv) {
   return mergeGroupMentionTargets(
     cachedGroupBotRoster(conv && conv.conversationId),
-    getMentionTargetsSnapshot()
+    cachedGroupMemberCellsOf(conv && conv.conversationId)
   );
 }
 
-// ── 群 @ 弹层与未命中解释卡（群资料单面板批 2026-12-20，FIX-1/S3）──────────────
-/** 群窗 @ 弹层候选（tokenComplete `CompleteItem` 形状）：**只含本群** Bot（S1——
- *  修掉全局候选混入好友/群/设备行的问题）。头像两条腿各走既有单点：
- *  · 名册腿 = `renderBotAvatar`（botId 实时解析，与群资料面板 Bot 格同一渲染器）；
- *  · 本机 Bot 腿 = `createBotMentionAvatarElement`（与主会话 @ 选择器同一渲染器）。 */
-function groupMentionCompleteItemsOf(conv) {
+// ── 群 @ 弹层与未命中解释卡（群资料单面板批 2026-12-20，FIX-1/S3；#5883 候选域批）──
+/** 群成员 cells 一次性兜底拉取（弹层腿专用；缓存缺席时才发请求，禁每次按键打网关）。
+ *  成功不写回 localStore（那份快照的写权仍在 hydrateGroupSenderNames 单点），
+ *  只返回本次行；失败 ⇒ []（降级为只列群 Bot，fail-quiet 与名册同纪律）。 */
+async function fetchGroupMemberCellsOnce(convId) {
+  try {
+    const members = await api.getGroupMembers(String(convId || ''));
+    /** @type {Array<{userId: string, name: string, avatarUrl?: string}>} */
+    const out = [];
+    for (const m of members || []) {
+      const uid = m && m.userId != null ? String(m.userId).trim() : '';
+      const name = m && typeof m.name === 'string' ? m.name.trim() : '';
+      if (!uid || !name) continue;
+      out.push({ userId: uid, name, avatarUrl: typeof m.avatarUrl === 'string' && m.avatarUrl ? m.avatarUrl : undefined });
+    }
+    return out;
+  } catch { return []; }
+}
+
+/** 群窗 @ 弹层候选（tokenComplete `CompleteItem` 形状）。#5883 作者令 2026-12-22：
+ *  候选 = 本群 Bot + **本群成员**（群友），零全局兜底；行内**零徽标**（「智能体」
+ *  蓝徽这类专门样式整件退役 —— 弹层行 = 头像 + 名字 + 说明，与站内面板标准弹层
+ *  同形）。头像两条腿各走既有单点：
+ *  · 名册 Bot 腿 = `renderBotAvatar`（botId 实时解析，与群资料面板 Bot 格同一渲染器）；
+ *  · 成员腿 = `createFriendMentionAvatarElement`（与通讯录/主会话 @ 选择器同一渲染器）；
+ *  · 本机 Bot 腿（名册缺席时）= `createBotMentionAvatarElement`（同上单点）。 */
+async function groupMentionCompleteItemsOf(conv) {
   if (!conv || conv.kind !== 'group') return [];
-  return groupMentionTargetsOf(conv).map((tgt) => {
+  const convId = String(conv.conversationId || '');
+  const memberCells = cachedGroupMemberCellsOf(convId);
+  const targets = mergeGroupMentionTargets(
+    cachedGroupBotRoster(convId),
+    memberCells.length ? memberCells : await fetchGroupMemberCellsOnce(convId),
+  );
+  return targets.map((tgt) => {
     const raw = tgt.raw || {};
+    if (tgt.kind === 'friend') {
+      return {
+        kind: 'friend',
+        name: tgt.name,
+        subtitle: '',
+        detail: tgt.name,
+        createdAt: 0,
+        renderAvatar: () => createFriendMentionAvatarElement(
+          { name: tgt.name, avatarUrl: tgt.avatarUrl }, AVATAR_SIZE_INLINE),
+        ref: tgt,
+      };
+    }
     const intro = typeof raw.intro === 'string' ? raw.intro.trim() : '';
     const subParts = [];
     if (intro) subParts.push(intro);
@@ -8576,7 +8634,6 @@ function groupMentionCompleteItemsOf(conv) {
     return {
       kind: 'bot',
       name: tgt.name,
-      badges: [{ text: mentionKindLabel('bot'), kind: 'bot' }],
       subtitle: subParts.join(' · '),
       detail: tgt.name,
       createdAt: 0,

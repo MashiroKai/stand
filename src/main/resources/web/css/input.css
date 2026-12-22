@@ -1594,18 +1594,34 @@ html[data-theme="dark"] #mention-dropdown {
   font-weight: 500;
   line-height: 1.5;
   color: var(--color-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+/* #5883（作者令 2026-12-22「/命令 要有可见说明限制 最多一行」）：说明**单行钳** ——
+   单行、超出省略号截断、不换行，/email 插件那种多行长说明不再撑高列表项；
+   完整说明由行渲染侧挂在 title（悬浮/长按可读）。与 .slash-cmd 同法收口，
+   标题行 + 说明行整体恒两行高。 */
 .slash-desc {
   font-size: var(--ds-fs-hint);
   color: var(--color-text-muted);
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .slash-when {
   font-size: var(--ds-fs-meta);
   color: var(--color-text-muted);
   opacity: 0.7;
   display: block;
+  min-width: 0;
   margin-top: var(--ds-space-half);
   font-style: italic;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .slash-badge {
   display: inline-block;
@@ -1813,14 +1829,15 @@ html[data-theme="dark"] .device-mention-icon {
   padding: 2px 6px 2px 4px;
   border-radius: var(--ds-radius-pill);
   background: rgba(37, 99, 235, 0.1);
-  border: 1px solid rgb(var(--sapphire) / 0.22);
+  /* #5883（作者令 2026-12-22）：已插入的 @ 提及标注**无边框**（与 BOT/群主身份标注
+     同一既往令：专色描边属「专门样式」，一律以面 wash 承载），暗档同法。 */
+  border: none;
   color: var(--color-text);
   font-size: var(--ds-fs-hint, 12px);
   line-height: 1.2;
 }
 html[data-theme="dark"] .composer-bot-chip {
   background: rgba(59, 130, 246, 0.18);
-  border-color: rgb(var(--sapphire-glow) / 0.3);
 }
 .composer-bot-chip-name {
   font-weight: 500;
