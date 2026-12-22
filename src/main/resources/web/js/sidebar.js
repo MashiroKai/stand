@@ -69,7 +69,7 @@ import { cleanupCardIframes, resetCardAccumulator } from './cardRegistry.js';
 import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
 import { applyHistoryMeta, pickHistoryMeta } from './chat/historyArchive.js';
 import { getCachedSessionHistory, getCachedSessionHistoryAsync, evictSessionHistoryCache, getLocalBotHistoryPage } from './chat/sessionHistoryCache.js';
-import { isSessionOpenInstantEnabled, planSessionOpen, renderInstantPlaceholder } from './chat/sessionOpenInstant.js';
+import { isSessionOpenInstantEnabled, planSessionOpen, renderInstantPlaceholder, pickLocalHistoryHit } from './chat/sessionOpenInstant.js';
 import { settleBottom, cancelSettleBottom } from './chat/settleBottom.js';
 import { cancelSettleAnchor } from './chat/settleAnchor.js';
 // 会话阅读进度批（作者 2026-12-21 10:50「切换会话，保留会话阅读进度」）：离开的
@@ -2440,59 +2440,47 @@ export function resetChatForActiveSession() {
       pv.pagination.hasMore = false;
       hideHistoryLoader();
     } else if (sid) {
-      if (typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled) {
-        const paginationAtStart = pv.pagination;
-        void getLocalBotHistoryPage(sid, 'tail').then((bHit) => {
-          if (bHit && Array.isArray(bHit.messages) && pv.sessionId === sid && pv.pagination === paginationAtStart && pv.pagination.pendingInitialLoad) {
-            pv.pagination.pendingInitialLoad = false;
-            pv.pagination.pendingReconcile = true;
-            replayHistoryPageInitialLoad({
-              type: 'historyPage',
-              sessionId: sid,
-              messages: bHit.messages,
-              total: bHit.total,
-              offset: bHit.offset,
-              hasMore: bHit.hasMore,
-              pageFingerprint: bHit.pageFingerprint,
-              ...pickHistoryMeta(bHit),
-              _fromCache: true,
-            }, pv);
-            showInitialHistoryLoadingIn(pv.dom.chat);
-            pinChatToBottom(pv, pv.dom.chat);
-            fetchPrimaryHistory(pv, sid, {
-              limit: 20,
-              maxBytes: 512 * 1024,
-              ...(bHit.pageFingerprint ? { knownFingerprint: bHit.pageFingerprint } : {}),
-            });
-          } else {
-            fetchPrimaryHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 });
-          }
-        }).catch(() => {
+      // 5840 批 1（2026-12-22）：未命中同步层 ⇒ 浏览器本地层优先——IDB 异步读
+      // （手机/桌面同源、零网络），引擎回环页（lpc，桌面跨实例缝）并行兜底；
+      // 任一命中即重放并带 knownFingerprint 对账（引擎回 unchanged/appendDelta，
+      // 不再整页重拉）。旧实现在 messageCacheEnabled（默认开）时只查 lpc——手机
+      // 视口被 localPrivateCache 的移动端闸关死 ⇒ 恒走无指纹整页重拉（台账 #5840
+      // 手机端痛点），IDB 层从不被查询；grant 被拒的桌面端同样塌到整页重拉。
+      const paginationAtStart = pv.pagination;
+      const cdcFlag = typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled;
+      void Promise.all([
+        getCachedSessionHistoryAsync(sid),
+        cdcFlag ? getLocalBotHistoryPage(sid, 'tail').catch(() => null) : Promise.resolve(null),
+      ]).then(([idbHit, lpcHit]) => {
+        // 视图已切换/已重置/初载标志已被别处清掉 ⇒ 本轮取数作废（新一轮打开流程
+        // 自会发起自己的取数），绝不双拉。
+        if (pv.sessionId !== sid || pv.pagination !== paginationAtStart || !pv.pagination.pendingInitialLoad) return;
+        const hit = pickLocalHistoryHit({ idbHit, lpcEnabled: cdcFlag, lpcHit });
+        if (!hit) {
           fetchPrimaryHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 });
+          return;
+        }
+        pv.pagination.pendingInitialLoad = false;
+        pv.pagination.pendingReconcile = true;
+        replayHistoryPageInitialLoad({
+          type: 'historyPage',
+          sessionId: sid,
+          messages: hit.messages,
+          total: hit.total,
+          offset: hit.offset,
+          hasMore: hit.hasMore,
+          pageFingerprint: hit.pageFingerprint,
+          ...pickHistoryMeta(hit),
+          _fromCache: true,
+        }, pv);
+        showInitialHistoryLoadingIn(pv.dom.chat);
+        pinChatToBottom(pv, pv.dom.chat);
+        fetchPrimaryHistory(pv, sid, {
+          limit: 20,
+          maxBytes: 512 * 1024,
+          ...(hit.pageFingerprint ? { knownFingerprint: hit.pageFingerprint } : {}),
         });
-      } else {
-        fetchPrimaryHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 });
-        const paginationAtStart = pv.pagination;
-        getCachedSessionHistoryAsync(sid).then((idbHit) => {
-          if (!idbHit || !Array.isArray(idbHit.messages)) return;
-          if (pv.sessionId !== sid || pv.pagination !== paginationAtStart || !pv.pagination.pendingInitialLoad) return;
-          pv.pagination.pendingInitialLoad = false;
-          pv.pagination.pendingReconcile = true;
-          replayHistoryPageInitialLoad({
-            type: 'historyPage',
-            sessionId: sid,
-            messages: idbHit.messages,
-            total: idbHit.total,
-            offset: idbHit.offset,
-            hasMore: idbHit.hasMore,
-            pageFingerprint: idbHit.pageFingerprint,
-            ...pickHistoryMeta(idbHit),
-            _fromCache: true,
-          }, pv);
-          showInitialHistoryLoadingIn(pv.dom.chat);
-          pinChatToBottom(pv, pv.dom.chat);
-        });
-      }
+      });
     }
 
     // Restore buffered thinking + text
