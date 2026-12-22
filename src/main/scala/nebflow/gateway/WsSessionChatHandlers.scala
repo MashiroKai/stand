@@ -56,8 +56,13 @@ private[gateway] object WsSessionChatHandlers:
 
   /**
    * Portal / 中继 WS 单帧上限保护（NebLink 大数据断链审查 P1-1，2026-12-16 下调）：
-   * 1) `DefaultHistoryMaxBytes`：未传或超限的 `maxBytes` 夹在 **512 KiB**（原 2 MiB）——
-   *    手机弱网隧道上一页 2 MiB 的 WS 文本帧仍会堵住单发位/超时重试；
+   * 1) `DefaultHistoryMaxBytes`：未传或超限的 `maxBytes` 夹在 **128 KiB**（原 2 MiB →
+   *    512 KiB → #5848 再下调）——#5845 诊断（2026-12-22）：实测单页 p95 247 KiB /
+   *    max 404 KiB，一页在 NebLink 单发送位上按 44 KiB 分片连发要占发送位 6–10s，
+   *    正是流式增量灌满 64 槽上行队列、把 5s 容量等待预算顶爆的机械因；前端本就按
+   *    fingerprint/limit 增量翻页，128 KiB 页（约一屏 + 翻页余量）不减能力、只减
+   *    单帧占位时长；#5840 本地历史缓存（feat/local-history-cache-20261222）合入后
+   *    由本地缓存补足首屏，两侧协同（本批不动该分支）。
    * 2) `MaxHistorySingleMessageBytes`：单条消息 JSON 超过 **256 KiB**（原 1 MiB）时仅对 WS
    *    投影裁剪重字段（先剥离 `fileChanges.files[].diff/patch/content/before/after/hunks`，
    *    仍超则截断超长文本字段），磁盘 `.ui.json` 保持完整；
@@ -65,7 +70,7 @@ private[gateway] object WsSessionChatHandlers:
    *    （原 3 MiB），确保经过 `PortalWsMessageAssembler`（4 MiB 硬墙）与 relay 应用层
    *    分片阈值时远低于上限，不触发 `1009 message-too-large` 断连。
    */
-  private[gateway] val DefaultHistoryMaxBytes: Int = 512 * 1024
+  private[gateway] val DefaultHistoryMaxBytes: Int = 128 * 1024
   private[gateway] val MaxHistorySingleMessageBytes: Int = 256 * 1024
   private[gateway] val MaxHistoryPageFrameBytes: Int = 1024 * 1024
 

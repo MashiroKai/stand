@@ -67,11 +67,13 @@ final case class LagThresholds(
    */
   historyP95Ms: Long = 2000L,
   /**
-   * `getHistory` 单页响应字节上限。服务端硬钳（`WsSessionChatHandlers`，2026-12-16
-   * 大数据断链 P1-1 下调）：DefaultHistoryMaxBytes = 512 KiB，整帧兜底
-   * MaxHistoryPageFrameBytes = 1 MiB。取 640 KiB 为回归线：超过说明响应钳制被绕过或失效。
+   * `getHistory` 单页响应字节上限。服务端硬钳（`WsSessionChatHandlers`）：
+   * 2026-12-16 P1-1 下调 DefaultHistoryMaxBytes = 512 KiB；#5848 上行拥塞根治批
+   * （2026-12-22）再下调 **128 KiB**（NebLink 单发送位占位时长根治，诊断读数：
+   * 修前单页 p95 247 KiB / max 404 KiB）。取 160 KiB（钳制 + 帧封装/指纹元数据
+   * 余量）为回归线：超过说明响应钳制被绕过或失效。
    */
-  historyMaxBytes: Long = 640L * 1024L
+  historyMaxBytes: Long = 160L * 1024L
 )
 
 /**

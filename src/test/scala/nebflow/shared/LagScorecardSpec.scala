@@ -86,10 +86,10 @@ class LagScorecardSpec extends FunSuite:
     List(10L, 20L, 30L, 40L, 5000L).foreach(ms => slow.recordHistoryPage(ms, 1024L))
     assertEquals(slow.reasons, List("historyP95Ms=5000>2000"))
 
-    // 响应字节超 640 KiB 回归线（P1-1 下调：服务端 512 KiB 页上限）⇒ 降级
+    // 响应字节超 160 KiB 回归线（#5848：服务端 128 KiB 页上限 + 封装余量）⇒ 降级
     val (big, _) = mk()
     big.recordHistoryPage(5L, 3L * 1024L * 1024L)
-    assertEquals(big.reasons, List("historyMaxBytes=3145728>655360"))
+    assertEquals(big.reasons, List("historyMaxBytes=3145728>163840"))
 
   test("emitSweep：INFO 恒出；越阈 WARN 固定前缀并走 LogRateLimiter 限频（欠账 suppressed）"):
     val (sc, clock) = mk()
