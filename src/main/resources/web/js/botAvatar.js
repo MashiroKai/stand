@@ -262,11 +262,28 @@ function uploadedAvatarUrl(bot) {
   return src;
 }
 
-/** @param {any} bot @param {number} size @param {string} [alt] @param {(n: HTMLElement) => void} [onFallback] @returns {HTMLElement} */
+/**
+ * 上传图头像节点（手机面板头像一致性批 2026-12-22 重写自愈语义）。
+ *
+ * 背景（作者报障 2026-12-22 22:13「后台智能体头像一半有一半无」）：换包重启 / 网络抖动
+ * 窗口内发起的头像请求会一次性失败；旧实现 error once ⇒ 就地永久回落像素身份标识——
+ * 行集稳定期无重渲、bot 数据无变化也无 BOT_CACHE_UPDATED ⇒ 失败行永久停在回落态，
+ * 与后渲染成功的行**同列表两副面孔**。
+ *
+ * 语义（零视觉回归）：
+ *   · 失败**立即**回落身份标识（不破图——与旧行为一致）；
+ *   · 回落同时安排**有界退避重试**把 img 换回：2s（原 URL，命中缓存可即愈）→ 6s
+ *     （cache-bust）→ 15s（cache-bust），三拍封顶；
+ *   · 重试成功（load）= img 留在 DOM，不再回落；再失败 = 再回落并进入下一拍；
+ *   · 节点/占位已脱离 DOM（行重渲 patch 摘除、面板关闭）⇒ 重试链放弃——重建节点
+ *     自带全新重试链，无定时器泄漏；三拍耗尽维持回落态，等下一次全量重挂自愈。
+ * @param {any} bot @param {number} size @param {string} [alt] @param {(n: HTMLElement) => void} [onFallback] @returns {HTMLElement}
+ */
 function buildUploadedAvatarEl(bot, size, alt, onFallback) {
+  const base = uploadedAvatarUrl(bot);
   const img = document.createElement('img');
   img.className = 'bot-avatar-img';
-  img.src = uploadedAvatarUrl(bot);
+  img.src = base;
   img.alt = alt || ((bot && bot.name) ? String(bot.name) : 'Bot');
   img.width = size;
   img.height = size;
@@ -278,14 +295,40 @@ function buildUploadedAvatarEl(bot, size, alt, onFallback) {
   img.style.display = 'block';
   img.style.flexShrink = '0';
   img.draggable = false;
-  // 上传图加载失败 ⇒ 身份标识（**不回落首字母**；动态/静态形象解析成功后也会就地替换）。
-  img.addEventListener('error', () => {
-    if (!img.isConnected) return;
+  if (!base) return img; // 无 URL 不应走到本构造器（buildFallbackEl 已分流）；防御空转
+
+  const RETRY_DELAYS = [2000, 6000, 15000];
+  let attempt = 0; // 已发起的重试拍数
+  let settled = false; // 成功加载后不再回落
+  /** @type {HTMLElement|null} 当前回落占位（身份标识）。 */
+  let placeholder = null;
+
+  /** 回落：img → 身份标识（保持 surface 数据集），并按拍安排重试。 */
+  const fallbackNow = () => {
+    if (settled || !img.isConnected) return;
     const mark = buildIdentityMarkEl(bot, size, alt);
     if (img.dataset.botAvatarSurface) mark.dataset.botAvatarSurface = img.dataset.botAvatarSurface;
     img.replaceWith(mark);
+    placeholder = mark;
     if (onFallback) onFallback(mark);
-  }, { once: true });
+    if (attempt >= RETRY_DELAYS.length) return; // 三拍耗尽：维持回落态
+    const delay = RETRY_DELAYS[attempt];
+    const bust = attempt >= 1; // 第 2 拍起 cache-bust（首拍先信浏览器缓存）
+    attempt += 1;
+    setTimeout(() => {
+      if (settled) return;
+      if (!placeholder || !placeholder.isConnected) return; // 行重渲/摘除 ⇒ 放弃
+      img.src = bust ? base + (base.includes('?') ? '&' : '?') + '_r=' + Date.now() : base;
+      placeholder.replaceWith(img);
+      placeholder = null;
+      // error 态 img 插回 DOM 且 src 未变时浏览器不会自动重载——显式 load() 强制
+      // 重新请求（同 URL 可命中 HTTP 缓存；网络已恢复 ⇒ 200 → onload → settled）。
+      try { img.load(); } catch { /* 老内核无 load() ⇒ 维持现状，等下一拍 bust */ }
+    }, delay);
+  };
+
+  img.addEventListener('load', () => { settled = true; }, { once: true });
+  img.addEventListener('error', fallbackNow);
   return img;
 }
 

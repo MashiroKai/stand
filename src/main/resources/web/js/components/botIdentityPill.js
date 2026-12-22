@@ -199,7 +199,11 @@ export function hydrateBotIdentityPills(root = document) {
   const scope = root && typeof root.querySelectorAll === 'function' ? root : document;
   const list = scope.querySelectorAll(`[${ATTR_PILL}="1"]`);
   for (const el of list) {
-    applyPillState(el);
+    // 单点容错（手机面板头像一致性批 2026-12-22）：一颗胶囊解析失败不得阻断本页
+    // 其余胶囊挂载——面板「部分行头像两副面孔」的次生放大器就是这里无 try/catch。
+    try {
+      applyPillState(el);
+    } catch { /* 单点失败静默，保持该胶囊现状 */ }
   }
   if (list.length > 0 && getCachedBots().length === 0) {
     ensureBotsLoaded().catch(() => {});

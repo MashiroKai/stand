@@ -57,6 +57,9 @@ import { canUseChatSearch } from '../deviceTier.js';
 import state, { uiBridge } from '../state.js';
 // 合并面板单一化批（2026-12-12）：后台任务计数单点（与桌面徽章/面板行集同源）。
 import { countLiveBgTasks } from '../bgMergedPanel.js';
+// 手机面板头像一致性批（2026-12-22）：智能体侧徽章数字与桌面 updateBgAgentIndicator
+// 逐字同缝（收敛模型 activeCount + countLiveBgTasks 单点），不再自数 live 帧。
+import { bgPanelBadgeCount } from '../main/bgAgents.js';
 
 /** @type {HTMLButtonElement|null} */
 let taskBtn = null;
@@ -314,20 +317,14 @@ export function activateChatChrome() {
     // 合并面板单一化批（2026-12-12）：手机 pill 与桌面同一枚面板入口，徽章口径
     // 逐字同源（智能体活跃行 + 后台任务行；任务侧走 countLiveBgTasks 单点）——
     // 原两段各自拼的过滤表达式（含 3s finishedAt 子句）随之删除。
+    // 手机面板头像一致性批（2026-12-22）：智能体侧**不再自数 live 帧**（state.sessionBgAgents
+    // 的 processing/running/active 属性过滤与面板收敛模型两套口径，开面板瞬间打架：
+    // 徽标 1→0 先亮后灭）——改读 bgPanelBadgeCount 单点，与桌面 updateBgAgentIndicator
+    // 的数字逐字同缝（§3 badge == rows 不变式的手机端补齐）。
     const taskCount = countLiveBgTasks(state.activeSessionId);
     const badge = botMobilePill.querySelector('[data-bot-action="bg-agents"] .bot-pill-badge');
     if (badge) {
-      const sid = state.activeSessionId;
-      const agents = (sid && state.sessionBgAgents && state.sessionBgAgents[sid]) || null;
-      let count = taskCount;
-      if (agents) {
-        for (const aid of Object.keys(agents)) {
-          const a = agents[aid];
-          if (!a || a.done || a.ended) continue;
-          const st = String(a.status || '').toLowerCase();
-          if (st === 'processing' || st === 'running' || a.active === true) count += 1;
-        }
-      }
+      const count = bgPanelBadgeCount(state.activeSessionId);
       badge.textContent = count > 99 ? '99+' : String(count);
       /** @type {HTMLElement} */ (badge).hidden = count <= 0;
     }
