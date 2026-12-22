@@ -1676,10 +1676,13 @@ function tempSessionHasMessages(s) {
 }
 
 /** 临时会话是否出列表行（草稿即显示；清空草稿且无正式标题、无消息 ⇒ 隐藏回「未创建」观感）。
- *  绑定临时会话（BTS-SCN-007 / bound-temp-session-spec §5）始终不入主列表。 */
+ *  绑定临时会话分两类：doc 绑定（文档内嵌问档，BTS-SCN-007 / bound-temp-session-spec §5）
+ *  始终不入主列表；bot 绑定（Bot 资料页「创建动态头像」入口的产物）按作者 2026-12-22
+ *  17:54 裁定「不是绑定会话——资料页那个只是创建按钮，可以创建多个，显示跟正常 temp
+ *  一样」，与普通临时会话同一条可见性判据出列表（修可见性 #5868）。 */
 function isTempSessionListVisible(s) {
   if (!s) return false;
-  if (s.boundTarget) return false;
+  if (s.boundTarget && s.boundTarget.type === 'doc') return false;
   if (s._pending) return sessionHasDraft(s.id);
   if (tempSessionHasOfficialTitle(s)) return true;
   if (tempSessionHasMessages(s)) return true;
