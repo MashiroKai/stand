@@ -348,7 +348,9 @@ private[agent] object AgentFinishTurn:
             )
           else
             remind(
-              "Call `Finish` now — status (`done` or `waiting`), the deliverable in `summary`, and `artifacts` / " +
+              "If the task is NOT yet complete, do NOT call Finish — continue working with your tools right now " +
+                "instead (this reminder only asks you to close the turn properly). Call `Finish` only when the " +
+                "deliverable is final — status (`done` or `waiting`), the deliverable in `summary`, and `artifacts` / " +
                 "`verification` / `issues` where they apply. The call is the result and it ends the turn. " +
                 s"(reminder $attempt/${FinishPolicy.MaxFinishReminders})",
               state.withFinishReminders(attempt),
