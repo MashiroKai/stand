@@ -1,3 +1,54 @@
+# Worktree Manifest — task-5835 图片查看器「引用」腿（台账 #5835）
+
+- **Branch**: `fix/image-viewer-quote-20261222`（基 a8f641281 = 本地 `feat/base`；
+  worktree `.stand/worktrees/task-5835-image-quote`；未 push、未动 VERSION、未重启 `:6138`）
+- **Task**: 台账 #5835（作者 2026-12-22 13:13 报障「现在还是会出现 点击打开图片后
+  点引用 但是无效的问题」）——图片查看器（灯箱画廊）里点「引用」无反应。
+- **根因**（代码行号，HEAD a8f641281 坐标）：
+  1. `lightbox.js:2878-2885` 聊天入口 `routeElGroup` 调 `routeMediaClick` **不传第 7 参
+     opts** ⇒ `mediaOpenRoute.js:338-339` 的 `o.onQuoteMessage` 永不设置 ⇒
+     `lightbox.js:2295` `galQuoteMessageHandler = null`（主聊天画廊**从未接**「按消息
+     引用」腿；好友窗 messages.js:4843 早接了，#5591 只修了 fm 面）。
+  2. 媒体统一索引批之后聊天画廊必带 mediaCursor（`mediaScopeContext()` 对活跃
+     bot/temp 会话恒出 scope/id ⇒ `mediaOpenRoute.js:341-343`），游标合并把**上滑
+     加载的更早媒体**（API-only 行，`mediaCursor.js:116` 未匹配 API 行原样入列）
+     带进 `galItems` —— 这些项没有行级 `onQuote`。
+  3. `lightbox.js:489-496` `quoteLegOf` 三腿全空 ⇒ 返回 null；`lightbox.js:498-518`
+     `quoteQuoteSync` 画廊态把引用钮渲染成**可见但 disabled**（置灰 +
+     title「该消息不在当前窗口，暂不能引用」）。disabled 按钮不派发 click 事件
+     ⇒ 用户点击零反应（Playwright 实测 14 次轮询均为 disabled，见证据）。
+  4. 次要缺陷：`lightbox.js:491-492` 按消息腿的 mid 取 `msgKey.split(':').pop()`
+     （尾段）—— 对聊天 mid 形状键 `<ts>:<role>:<fp>` 会截成指纹（非完整 mid），
+     聊天侧拿它解析不了消息身份（fm 的 `<conv>:<msgId>` 键才吃尾段）。
+- **修复**（三处联动，一处接线 + 一处单点 + 一处传参）：
+  - `mediaOpenRoute.js` routeMediaClick：`fromSessionDom && scope ∈ {bot,temp}` 时接
+    `o.onQuoteMessage = (mid, item) => msgQuote.quoteMessageById(mid, item, ctx.id)`；
+  - `msgQuote.js` 新增导出 `quoteMessageById(mid, item, sessionId)`（主聊天按消息
+    引用腿单点）：① 行在窗口（`.row[data-mid]` 命中）⇒ `quoteRow`（行级身份单点
+    照旧）；② 行不在 + mid 形状可解析 ⇒ 描述符直引（快照态 = 引用降级矩阵 §3.4
+    「行缺席 ⇒ 快照」既有口径）；③ 身份不可解析（纯图消息后端 msgKey
+    `ts:<ts>:user:<idx>` 非 mid 形状）⇒ 明示 toast，不空转不静默。身份解析序
+    messageId/msgId → 完整 mid 形状 msgKey（isMid）→ 尾段兜底；
+  - `lightbox.js` 引用钮 click：按消息腿改传 `(mid, item)` —— item 供聊天侧解析
+    完整身份；好友窗腿只读第一参，零影响。
+- **Modified / Added**：
+  - `src/main/resources/web/js/msgQuote.js`（+55：import isMid/parseMid +
+    `quoteMessageById` + JSDoc）
+  - `src/main/resources/web/js/lightbox.js`（+4/−2：click 传参 + 注释）
+  - `src/main/resources/web/js/mediaOpenRoute.js`（+9：接线 + 注释）
+  - `tests/lightbox-quote-cursor-leg.spec.mjs`（新增，189 行：复现钉 + 回归钉）
+  - `MANIFEST.md`（本段）
+- **Verification**：复现 spec 修复前 1 failed（disabled 实锤）→ 修复后 2 passed；
+  既有面 image-quote-and-dismiss 2 + mobile-quote-image 3 +
+  media-viewer-index-p5-p6 3 + assistant-stack-image-quote 9 = 17 用例全绿；
+  `node --check` 三文件过；全量 `check:frontend` 见 delivery 证据
+  （heavy-quota 排队 `train22c-sbt-test` 之后执行，读数入
+  `.stand/tmp/task-5835-image-quote/evidence/`）。
+- **证据**：`.stand/tmp/task-5835-image-quote/{evidence,delivery}/`
+  （7 天 TTL，见该目录 MANIFEST.md）。
+
+---
+
 # Worktree Manifest — 合入列车 20261221b（15 支，8 次追加扩编）
 
 ## 批次记录（叙述式）

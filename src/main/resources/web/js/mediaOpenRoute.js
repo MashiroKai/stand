@@ -338,6 +338,15 @@ export function routeMediaClick(item, openCanvas, fallback, group, index, anchor
     if (opts && typeof opts.onQuote === 'function') o.onQuote = opts.onQuote;
     if (opts && typeof opts.onQuoteMessage === 'function') o.onQuoteMessage = opts.onQuoteMessage;
     if (onLocate) o.onLocate = onLocate;
+    // 台账 #5835（2026-12-22）：主聊天画廊的「按消息引用」腿 —— 好友窗早有
+    // （messages.js openFmMediaGallery，#5591），聊天 scope 一直缺 ⇒ 游标项（上滑
+    // 加载的更早媒体 / API-only 行，mediaCursor.mergeItems 原样入列、无行级
+    // onQuote）在 quoteLegOf 查不到任何腿 ⇒ 引用钮置灰 disabled：disabled 按钮不
+    // 派发 click，作者报的「点图片 → 点引用没反应」。接线 msgQuote.quoteMessageById
+    // （行在场 quoteRow，行缺席按 mid 描述符直引，身份不可解析明示 toast）。
+    if (fromSessionDom && ctx && (ctx.scope === 'bot' || ctx.scope === 'temp')) {
+      o.onQuoteMessage = (mid, item) => import('./msgQuote.js').then((m) => m.quoteMessageById(mid, item, ctx.id));
+    }
     if (fromSessionDom && ctx && ctx.scope && ctx.id) {
       o.cursor = mc.createMediaCursor({ scope: ctx.scope, id: ctx.id, domItems: list, index: i });
     }

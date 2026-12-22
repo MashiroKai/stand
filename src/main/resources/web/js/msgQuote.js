@@ -46,6 +46,7 @@ import { enterPrimaryMultiSelect } from './messageSelect.js';
 import { FORWARD_ICON } from './forwardIcon.js';
 import { MAX_PENDING_QUOTES, SELECTION_CONTEXT_CHARS } from './quoteConstants.js';
 import { copyToClipboard } from './clipboard.js';
+import { isMid, parseMid } from './messageIdentity.js';
 import {
   captureSelectionForMenu, clearSelectionForMenu, hideSelectionAskForMenu,
   restoreSelectionAskAfterMenu, selectionCoversRow,
@@ -289,6 +290,57 @@ export function quoteRow(rowEl, itemDesc = null) {
   const base = /** @type {any} */ (rowEl).__nfQuoteDesc;
   if (!base && !(rowEl.dataset && rowEl.dataset.msgId)) return false;
   return startQuote(resolveQuoteDesc(rowEl, base || {}), rowEl);
+}
+
+/** 主聊天「按消息引用」腿（台账 #5835，2026-12-22）：媒体统一索引批之后，聊天媒体
+ *  画廊的**游标项**（上滑加载的更早媒体 / API-only 行）没有行级 onQuote —— 改前
+ *  主聊天画廊从不接 opts.onQuoteMessage（好友窗 messages.js openFmMediaGallery 同腿
+ *  早有，#5591）⇒ lightbox quoteLegOf 返回 null ⇒ 引用钮置灰 disabled：disabled
+ *  按钮不派发 click，作者报的「点引用没反应」。本函数是该腿的聊天侧单点
+ *  （mediaOpenRoute.routeMediaClick 按 bot/temp scope 接线；好友窗腿不动）：
+ *    ① 行在当前窗口（`.row[data-mid]` 命中）⇒ quoteRow —— 行级身份/描述符单点照旧；
+ *    ② 行不在 + 消息身份可解析（mid 形状）⇒ 描述符直引（快照态 = 引用降级矩阵
+ *       §3.4「行缺席 ⇒ 快照」既有口径，跳转腿按缺席降级，不伪造在场）；
+ *    ③ 身份不可解析（如纯图消息的后端 msgKey `ts:<ts>:user:<idx>` 非 mid 形状）⇒
+ *       明示 toast（lightbox.quoteUnavailable），不空转不静默。
+ * @param {string|number} [mid] quoteLegOf 传来的 msgKey 尾段（兼容参数；身份优先取 item）
+ * @param {any} [item] 画廊项（messageId/msgId/msgKey/ts/name/path/kind）
+ * @param {string} [sessionId] 画廊 scope id（bot/temp = 会话 sid）
+ * @returns {Promise<boolean>} 是否完成引用装配
+ */
+export async function quoteMessageById(mid, item, sessionId) {
+  const it = item && typeof item === 'object' ? item : {};
+  const rawKey = typeof it.msgKey === 'string' ? it.msgKey : '';
+  // 身份解析序：项自带 messageId/msgId → 完整 mid 形状的 msgKey（mediaCursor 合并项
+  // 的 msgKey 对聊天消息 = mid 本体；quoteLegOf 的尾段参数对 `<ts>:<role>:<fp>` 键
+  // 会截成指纹，故只作最末兜底）→ quoteLegOf 尾段。
+  const id = String(
+    it.messageId || it.msgId || (rawKey && isMid(rawKey) ? rawKey : '') || mid || '',
+  );
+  const view = quoteView({ sessionId: String(sessionId || '') }, null);
+  const host = view && view.dom && view.dom.chat ? view.dom.chat : null;
+  const row = host && id ? host.querySelector(`.row[data-mid="${CSS.escape(id)}"]`) : null;
+  if (row) return quoteRow(row);
+  if (!id || !isMid(id)) {
+    window.__showToast?.(t('lightbox.quoteUnavailable'), 'info');
+    return false;
+  }
+  const parsed = parseMid(id) || {};
+  const media = it.kind === 'video' ? 'video' : it.kind === 'audio' ? 'audio' : 'image';
+  const name = String(it.name || '').slice(0, 200);
+  const path = String(it.path || '');
+  return !!startQuote({
+    kind: media === 'image' ? 'image' : 'file',
+    fileName: name,
+    path,
+    attachments: (name || path)
+      ? [{ type: media === 'image' ? 'image' : media === 'video' ? 'video' : 'file', name, path }]
+      : [],
+    messageId: id,
+    sessionId: String(sessionId || (view && view.sessionId) || ''),
+    senderRole: parsed.role || 'user',
+    ts: Number(it.ts) || parsed.ts || 0,
+  }, null);
 }
 
 /** 徽章收敛：把行内**可见的叠卡操作条**补一枚引用按钮（复制钮右侧同族；徽章级幂等）。
