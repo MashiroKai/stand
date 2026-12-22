@@ -32,7 +32,6 @@ class SendLatencyOptimizationSpec extends munit.FunSuite:
     if rootGuardTmp != null then os.remove.all(os.Path(rootGuardTmp, os.pwd))
     super.afterEach(context)
 
-
   private def withTempRoot(test: os.Path => Unit): Unit =
     val tmp = os.temp.dir(prefix = "send-opt-spec-")
     try test(tmp)

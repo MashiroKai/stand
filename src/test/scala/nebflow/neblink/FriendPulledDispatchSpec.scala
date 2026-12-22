@@ -70,7 +70,6 @@ class FriendPulledDispatchSpec extends FunSuite:
     if rootGuardTmp != null then os.remove.all(os.Path(rootGuardTmp, os.pwd))
     super.afterEach(context)
 
-
   // ── 构造夹具 ──────────────────────────────────────────────
 
   private def envelope(eventId: String, event: Json): Json =

@@ -70,7 +70,6 @@ class FriendUnreadCursorRebuildSpec extends FunSuite:
     if rootGuardTmp != null then os.remove.all(os.Path(rootGuardTmp, os.pwd))
     super.afterEach(context)
 
-
   private def conv(id: String, unread: Int): ConversationSummary =
     ConversationSummary(id, FriendSummary("u-peer", "peer", "Peer"), None, unread)
 

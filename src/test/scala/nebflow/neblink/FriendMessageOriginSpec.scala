@@ -41,7 +41,6 @@ class FriendMessageOriginSpec extends FunSuite:
     if rootGuardTmp != null then os.remove.all(os.Path(rootGuardTmp, os.pwd))
     super.afterEach(context)
 
-
   private val cfg = NeblinkServerConfig(url = "http://127.0.0.1:1", networkId = "net", secret = "s")
 
   private val LoginReply = """{"token":"test-session-token","networkId":"net","deviceId":"dev","peers":[]}"""

@@ -65,7 +65,6 @@ class GroupApiRoutesSpec extends CatsEffectSuite:
     if rootGuardTmp != null then os.remove.all(os.Path(rootGuardTmp, os.pwd))
     super.afterEach(context)
 
-
   private val TestToken = "test-token-123"
 
   // ── 上游观测点（mock 侧记录「网关到底发了什么」）─────────────

@@ -47,7 +47,6 @@ class FriendServiceClientRefSpec extends FunSuite:
     if rootGuardTmp != null then os.remove.all(os.Path(rootGuardTmp, os.pwd))
     super.afterEach(context)
 
-
   private val deadReply: Either[String, FriendListResponse] =
     Left("HTTP 403: {\"error\":\"Missing or invalid token\"}")
   private val friendsOk = FriendListResponse(Nil)

@@ -48,7 +48,6 @@ class FriendEventSeamSpec extends FunSuite:
     if rootGuardTmp != null then os.remove.all(os.Path(rootGuardTmp, os.pwd))
     super.afterEach(context)
 
-
   private def envelope(eventId: String, event: Json): Json =
     Json.obj("type" -> Json.fromString("friend_event"), "eventId" -> Json.fromString(eventId), "event" -> event)
 

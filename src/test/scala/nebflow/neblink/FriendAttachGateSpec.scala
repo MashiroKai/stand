@@ -53,7 +53,6 @@ class FriendAttachGateSpec extends FunSuite:
     if rootGuardTmp != null then os.remove.all(os.Path(rootGuardTmp, os.pwd))
     super.afterEach(context)
 
-
   // Registration self-sufficiency (111.8): the A-5 1b tool-face example goes through
   // FriendMessageTool -> FriendRosterPort / SendConfirmPort. Both registrars are
   // installed only on the production boot path (NeblinkWiring.scala:31 /

@@ -57,7 +57,6 @@ class FriendMessageToolSpec extends CatsEffectSuite:
     if rootGuardTmp != null then os.remove.all(os.Path(rootGuardTmp, os.pwd))
     super.afterEach(context)
 
-
   // friendseal flag injection (2026-09-25): this suite pins the FRIEND-LEG behavior
   // face (send/receipt/α-fallback/description+schema wording), which the seal closes
   // by default. Lift the latch for the whole suite with the ref-counted kit

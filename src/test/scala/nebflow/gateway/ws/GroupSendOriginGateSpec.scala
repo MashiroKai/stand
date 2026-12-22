@@ -60,7 +60,6 @@ class GroupSendOriginGateSpec extends CatsEffectSuite:
     if rootGuardTmp != null then os.remove.all(os.Path(rootGuardTmp, os.pwd))
     super.afterEach(context)
 
-
   private val TestToken = "test-token-123"
 
   private val seen = new ConcurrentLinkedQueue[String]()

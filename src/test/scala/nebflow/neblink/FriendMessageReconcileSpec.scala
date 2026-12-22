@@ -61,7 +61,6 @@ class FriendMessageReconcileSpec extends FunSuite:
     if rootGuardTmp != null then os.remove.all(os.Path(rootGuardTmp, os.pwd))
     super.afterEach(context)
 
-
   // ── 构造夹具（与批 A spec 同形，独立复制：spec 文件之间不共享夹具）─────
 
   private def msg(id: Long, senderId: String = "u-peer"): MessageSummary =

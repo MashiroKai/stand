@@ -49,7 +49,6 @@ class FriendAttachAckSpec extends FunSuite:
     if rootGuardTmp != null then os.remove.all(os.Path(rootGuardTmp, os.pwd))
     super.afterEach(context)
 
-
   // 夹具：16 B；sha256 由 `printf 'friendattach-4b\n' | shasum -a 256` **独立**算得
   private val FixtureBody = "friendattach-4b\n"
   private val FixtureSha = "8db0362fc0a30b7b224dbc9306016d57bea5c5a0e4eb882c38d337dccde454e3"
