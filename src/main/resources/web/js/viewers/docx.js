@@ -35,6 +35,13 @@ function loadMammothInSandbox() {
   return mammothFramePromise;
 }
 
+/** 沙箱预热（file-open-deadline 批 2026-12-22）：打开意图阶段与 WS/取数往返
+ *  **并行**加载 mammoth 沙箱 iframe + 642KB 解析器（单飞 memo 幂等；失败静默，
+ *  viewDocx 真调时按既有失败面走）。冷首开少等一拍（批回执实测分段）。 */
+export function preloadDocxSandbox() {
+  void loadMammothInSandbox().catch(() => {});
+}
+
 function serializePaperToBlocks(paperEl) {
   const blocks = [];
 

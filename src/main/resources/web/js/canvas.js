@@ -15,7 +15,7 @@ import { setHtmlTree } from './dom.js';
 // JS sets a CSS custom property (--canvas-width) and toggles body.canvas-open;
 // CSS handles all transitions via flex-basis.
 
-import { requestFile, closeFileReadTab, hasPopFileRead, isManagedKey } from './fileReadFlight.js';
+import { requestFile, closeFileReadTab, hasPopFileRead, isManagedKey, cancelFileRead } from './fileReadFlight.js';
 import { nfIconHtml } from './iconButtons.js';
 import { createIconsIn } from './utils.js';
 // 画布钉宽查询（panel-width-reset 批 2026-12-01）：窗口 resize 守卫改问 colResizer
@@ -2761,7 +2761,9 @@ export function setActiveTab(id) {
     // 不再裸文本「加载中…」；真容渲染腿已有 dismissProgressPane 单点撤除。
     void import('./progressPane.js').then(({ renderProgressPane }) => {
       const live = tabs.get(id);
-      if (live === activated && activated._lazyState === 'loading') renderProgressPane(activated.paneEl, t('canvas.loadingFile'));
+      // file-open-deadline 批（2026-12-22）：同 15s 有界 + 重试（unloaded 激活腿
+      // 的等待与显式打开同貌，同一批实测可无限转圈）。
+      if (live === activated && activated._lazyState === 'loading') renderProgressPane(activated.paneEl, t('canvas.loadingFile'), openProgressDeadline(id, activated, activated.title || ''));
     }).catch(() => { activated.paneEl.textContent = '加载中…'; });
     sendFileRestoreRequests([activated]);
   }
@@ -3492,6 +3494,32 @@ export function failWatchTab(id, message, onRetry) {
   });
 }
 
+/** 打开等待的 deadline 参数（file-open-deadline 批 2026-12-22）：progressPane
+ *  占位 15s 仍在场（WS 断连/重连梯/中继卡滞窗口内打开的无限转圈，批回执实测
+ *  45s+）⇒ 失败面 + 重试键。重试 = sendFileRestoreRequests 既有恢复腿（与读取
+ *  失败骨架的重试键同一条腿）；entry 已不在场/已换体 ⇒ no-op。注意：deadline
+ *  的场景恰是「本轮 readFile 无应答」——取件账（requestedFilePaths）还挂着，
+ *  恢复腿 8447 的防重闸会把重试整条吞掉 ⇒ 重试先清账再走腿（新一轮意图）。 */
+function openProgressDeadline(id, entry, subject) {
+  return {
+    deadlineMs: 15000,
+    subject: subject || '',
+    onRetry: () => {
+      const live = tabs.get(id);
+      if (live !== entry || !entry.paneEl || !entry.paneEl.isConnected) return;
+      try {
+        // 旧 flight 让位（在飞合并腿会把无账清的重试静默并进旧 flight），
+        // 再清取件账（恢复腿 8447 防重闸）——重试由此成为真正的新一轮取件。
+        cancelFileRead('pop.readFile', {}, entry.absPath || '');
+        const rKey = canonicalFileKey(entry.absPath || '', entry.device || '') || entry.absPath || '';
+        if (rKey) requestedFilePaths.delete(rKey);
+        if (entry.absPath) requestedFilePaths.delete(entry.absPath);
+      } catch { /* 账缺席 = 照走恢复腿 */ }
+      sendFileRestoreRequests([entry]);
+    },
+  };
+}
+
 /** Open a file or workspace item in a Canvas tab.
  *  Uses the file viewer registry for rendering all file types.
  *  Text files open in Monaco editor (editable). Binary files are read-only.
@@ -3925,6 +3953,16 @@ export async function openWorkspaceItem(item) {
     // F5 返回原文档：来源页签 id 与锚同法熬过 readFile 往返（fileContent 应答
     // 再派发的 item 不带 refSourceTab——explorer.js 载荷里没有这个字段）。
     if (refSourceTab && refSourceTab !== id) pendingRefSources.set(absPath, refSourceTab);
+    // file-open-deadline 批（2026-12-22）：打开意图成立即**并行**预取 viewer 模块
+    // 链与 docx mammoth 沙箱（动态 import 幂等，:4026 的 await 直接命中模块缓存，
+    // 沙箱 loadMammothInSandbox 单飞 memo 同理）——改前这条链串行在 WS 应答之后，
+    // 冷页面首开要多等 1.5–2.7s 的模块加载（perf/file-open-rust-20261222 批实测）。
+    void importFileViewers().catch(() => {});
+    if (absPath && /\.docx$/i.test(absPath)) {
+      void import('./viewers/docx.js')
+        .then((m) => { if (m && typeof m.preloadDocxSandbox === 'function') m.preloadDocxSandbox(); })
+        .catch(() => {});
+    }
     Promise.all([
       import('./ws.js'),
       import('./state.js')
@@ -3996,11 +4034,14 @@ export async function openWorkspaceItem(item) {
   // spinner 复用批（2026-12-01）：pop.readFile 应答腿开的**新签**在 renderFile
   // 落地前同样用 Pop 乐观打开的进度占位（单源 progressPane.js；MutationObserver
   // 在真容挂载时自撤，markdown 等不清 pane 的 viewer 也盖得住）。
+  // file-open-deadline 批（2026-12-22）：这条等待腿从此**有界**——占位 15s 仍在场
+  // （WS 断连/重连梯/中继卡滞窗口内打开，实测可转圈 45s+）⇒ 失败面 + 重试键
+  // （重试走 sendFileRestoreRequests 既有恢复腿），不再无限「正在打开…」。
   if (!content && !stream && !entry.objectUrl && !item.objectUrl) {
     try {
       const { renderProgressPane } = await import('./progressPane.js');
       const live = tabs.get(id);
-      if (live === entry) renderProgressPane(entry.paneEl, t('canvas.loadingFile'));
+      if (live === entry) renderProgressPane(entry.paneEl, t('canvas.loadingFile'), openProgressDeadline(id, entry, title || absPath));
     } catch { /* 占位缺席 = 维持既有空白首帧，不阻塞渲染 */ }
   }
   // F5 返回原文档（词条引用批 batch 2）：仅「经引用跳转打开」的页签记账来源；

@@ -9,6 +9,7 @@
 | JDK | 本地开发使用 23 | GitHub 构建/测试使用 Temurin 23；运行时最低 21，产物字节码目标 17 |
 | sbt | 1.10.10 | 钉在 `project/build.properties` |
 | Node.js | 20 | 仅 web bundle 构建、前端测试与前端检查需要 |
+| Rust | stable + `x86_64-unknown-linux-musl` | 可选——仅 Scala + Rust 混合架构线需要（见下），常规构建不依赖 |
 
 仓库不使用 `.jvmopts` / `.sdkmanrc`；工具链版本以 `project/build.properties` 与 CI workflow 为准。
 
@@ -44,6 +45,16 @@ node scripts/build-web.mjs    # esbuild bundle -> build/web-dist
    - ① `GET http://127.0.0.1:6138/api/health` 返回的 `version` 与目标版本一致；
    - ② 终端执行 `stand version` 输出与目标版本一致。
    任一不符即回滚或失败关闭，严禁遗留分裂状态。`ops/stand-restart.sh` 已内置 `sync_cli_install_dir` 与 `verify_dual_version_gate` 自动执行上述门禁。
+
+## Scala + Rust 混合架构规范
+
+Rust 是面向**实测过**的 CPU 密集热点的事后加速线（opt-in），不是默认组件。引入 Rust 代码的批次必须随附测量依据（该腿 ms 级 before/after），且纯 Scala/JS 路径始终保留为回退。
+
+1. **适用 / 不适用。** 适用：CPU 密集、成批处理——大件哈希/摘要、文档/图片/缩略图转换、解析。先例：`cli-rs/`（Rust `stand` CLI crate，经 `ops/ci-runner` 以 musl 构建）。不适用：IO 等待、业务编排、WS/会话逻辑——这些场景进程边界只会增加延迟而非速度（实测例：file-open 批 2026-12-22，打开慢的瓶颈是无界 WS 等待＋串行模块加载，JS 侧已修；Rust 帮不上）。
+2. **接口与进程边界。** Rust 以独立**进程**交付，由 Scala 宿主驱动：spawn＋CLI 参数、stdout 出结构化结果（JSON）、stderr 出错误与退出码。不用 JNI/进程内原生库。也绝不做 PTC 插件运行时——`contracts/ptc/v1` 的 `runtime.kind` 维持 `python | typescript | javascript`（Rust 是跑这些 runner 的引擎/宿主侧）。
+3. **构建、分发与版本对齐。** `cargo build --release`；Linux 产物目标 `x86_64-unknown-linux-musl` 零依赖分发（同 `ops/ci-runner`）；二进制随 release/安装包走，其 `--version` 必须与 release VERSION 对齐——启动时探测缺失/不匹配即走回退。
+4. **回退路径（必需）。** 每条 Rust 加速腿必须有纯 Scala/JS 路径，在二进制缺失/不兼容/崩溃时启用；降级要有日志/诊断可见——绝不静默、绝不坏态。
+5. **测试验收。** `cargo test` 与 sbt 测试同入 CI；用同一夹具的 parity spec 钉死 Rust 与回退路径输出一致（回退是证明过的，不是假设的）。
 
 ## 测试
 
