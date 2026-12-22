@@ -967,9 +967,14 @@ export function buildRecordingListFace(body, ctx) {
   }
 
   // 底部居中悬浮「开始录音」主 FAB（作者 2026-12-19 14:13「居中悬浮吧」）。
+  // 台账 5777（作者 2026-12-22 07:41「录音面板下面那个开始录音的按钮 也要优化」）：
+  // 旧档只挂 .rm-fab-primary.stand-fab--bc 落位、无材质/几何单源（UA 默认钮壳，
+  // svg display:block 把图标和文字竖叠）；几何/材质/主色/六态改挂共享
+  // .g2-fab.ui-fab-primary 单源（glass.css + ui-kit.css：--band-d 48 高 pill、
+  // sapphire 实底白字、--btn-shadow、hover/按压弹簧/禁用/焦点环），零私有样式。
   const fabBtn = document.createElement('button');
   fabBtn.type = 'button';
-  fabBtn.className = 'rm-fab-primary stand-fab--bc';
+  fabBtn.className = 'rm-fab-primary stand-fab--bc g2-fab ui-fab-primary';
   fabBtn.dataset.rmAct = 'record';
   fabBtn.setAttribute('aria-pressed', 'false');
   fabBtn.title = t('recording.record.startBtn');
