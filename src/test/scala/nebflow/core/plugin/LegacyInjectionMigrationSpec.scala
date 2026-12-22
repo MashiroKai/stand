@@ -79,6 +79,7 @@ class LegacyInjectionMigrationSpec extends CatsEffectSuite:
 
   // bot-legacy：bot 型旧包（type=bot + org.nebflow/bot 有 prompt/capabilities + tools 授予，无 injection 键）
   private val botLegacy = pluginDir("bot-legacy")
+
   writeManifest(
     botLegacy,
     "bot-legacy",
@@ -92,6 +93,7 @@ class LegacyInjectionMigrationSpec extends CatsEffectSuite:
   // 「今日已装项目中仅 computer-use 命中」的对位夹具；写类交互动词 + 观测非交互动词
   // 各一 + builtin 授予）
   private val projEngine = pluginDir("computer-use")
+
   writeManifest(
     projEngine,
     "computer-use",
@@ -102,6 +104,7 @@ class LegacyInjectionMigrationSpec extends CatsEffectSuite:
 
   // proj-decl：项目型带显式声明（映射让位）
   private val projDecl = pluginDir("proj-decl")
+
   writeManifest(
     projDecl,
     "proj-decl",
@@ -111,7 +114,7 @@ class LegacyInjectionMigrationSpec extends CatsEffectSuite:
 
   private def resolveDef(name: String): IO[PluginRegistry.PluginDef] =
     PluginRegistry.resolve(name).map {
-      case Left(err)   => fail(s"'$name' 应装载成功: $err")
+      case Left(err) => fail(s"'$name' 应装载成功: $err")
       case Right(defn) => defn
     }
 
@@ -233,7 +236,7 @@ class LegacyInjectionMigrationSpec extends CatsEffectSuite:
     loadResults.flatMap { _ =>
       // email 是 repo 六包中唯一 type=bot（B3 报告核对）——映射面按 bot 型收口。
       PluginRegistry.resolve("email").map {
-        case Left(err)   => fail(s"email 应装载: $err")
+        case Left(err) => fail(s"email 应装载: $err")
         case Right(defn) => assertEquals(defn.pluginType, PluginRegistry.PluginType.Bot, "repo email 包 = bot 型")
       }
     }

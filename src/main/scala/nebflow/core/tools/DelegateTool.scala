@@ -1457,16 +1457,58 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
         )
         .handleErrorWith(e => logger.warn(s"mode-decision chain line failed: ${e.getMessage}").void)
 
+    // ── B5 通道：父 Bot 的 forDelegate 段随派发下发（两层注入协议 #5320/#5767）──
+    // 来源 = 父会话所属 Bot 的 `BotRecord.plugins`（绑定面只收 bot 型）；预滤单点
+    // `PluginInjection.botDelegateInheritance` 只留 bot 型（陈旧绑定 WARN+skip，
+    // 与 Bot 会话挂载面同判据）。归属解析失败降级 Nil——通道不因归属解析失败堵
+    // 派发（与注册面 ownerBotId 解析同参；spawn 前后各一次，互不依赖）。
+    val inheritedBotLeg: IO[List[String]] =
+      resources.agentRegistry.get
+        .flatMap { reg =>
+          BotIdentityResolver
+            .resolveBotIdForHierarchy(
+              sessionId = subagentId,
+              parentSessionId = parentSessionId.getOrElse(""),
+              rootSessionId = resolvedRoot,
+              registry = reg,
+              sessionStore = resources.sessionStore
+            )
+            .flatMap {
+              case None => IO.pure(Nil)
+              case Some(botId) =>
+                nebflow.core.BotStore.default.get(botId).flatMap {
+                  case None => IO.pure(Nil)
+                  case Some(bot) => PluginInjection.botDelegateInheritance(bot.plugins)
+                }
+            }
+        }
+        .handleErrorWith(e => logger.warn(s"bot forDelegate inheritance leg failed: ${e.getMessage}").as(Nil))
+
     // ── 插件腿（双模式分叉 · 设计 §4.3/§5.1）────────────────────────────
-    // kernel/未判定：spawn 时对整 brief 一次分配（现状逐字）；
-    // dispatcher：本体零插件——跳过 allocatePreparation，审计行记
-    // allocation=dispatcher-off（Inert 族新词：模式性豁免，非故障）。
+    // kernel/未判定：spawn 时对整 brief 一次分配（现状逐字），B5 继承段随派发合并；
+    // dispatcher：本体零分配照旧（审计词 dispatcher-off 不动），B5 继承段照常下发
+    // （层级面非模式面——dispatcher 也是 Bot 的 1 级执行侧）。
     val pluginLeg: IO[Either[String, (PluginInjection.PluginPreparation, PluginInjection.AllocatedSet)]] =
       if isDispatcher then
-        modeAudit.as(
-          Right(PluginInjection.PluginPreparation.empty -> PluginInjection.AllocatedSet(Nil, "dispatcher-off"))
-        )
-      else modeAudit *> PluginInjection.allocatePreparation(subject = subagentId, taskText = task, project = project)
+        modeAudit *> inheritedBotLeg.flatMap {
+          case Nil =>
+            IO.pure(
+              Right(PluginInjection.PluginPreparation.empty -> PluginInjection.AllocatedSet(Nil, "dispatcher-off"))
+            )
+          case inherited =>
+            PluginInjection
+              .resolvePreparation(inherited)
+              .map(_.map(prep => (prep, PluginInjection.AllocatedSet(Nil, "dispatcher-off"))))
+        }
+      else
+        modeAudit *> inheritedBotLeg.flatMap { inherited =>
+          PluginInjection.allocatePreparation(
+            subject = subagentId,
+            taskText = task,
+            project = project,
+            inheritedBotPlugins = inherited
+          )
+        }
 
     pluginLeg.flatMap {
       case Left(err) =>

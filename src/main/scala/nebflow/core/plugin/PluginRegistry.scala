@@ -1764,16 +1764,34 @@ object PluginRegistry:
    * 插件带 forBot 段 ⇒ 校验其 `tools` 白名单的工具名越界——引擎动词不属本包
    * engineTools / builtin 不在本包 `org.nebflow/tools` 授予内 ⇒ 绑定错误（可读
    * 原因）。与 B3 装载层告警同判据，但绑定是**配置动作**：显式拒（400），不是
-   * 装载告警。MCP 工具名握手后才可验 ⇒ 不校验；forDelegate 段工具越界校验按
-   * B1–B3 回报遗留项留 B5 渲染面。无声明（旧清单）⇒ Nil（通过）。
+   * 装载告警。MCP 工具名握手后才可验 ⇒ 不校验。无声明（旧清单）⇒ Nil（通过）。
+   * forDelegate 段同判据校验 = [[forDelegateBindingErrors]]（B5 补齐 B1–B3 回报
+   * 遗留项——两段声明在绑定面同闸）。
    */
   def forBotBindingErrors(p: PluginDef): List[String] =
-    p.injection.toList.flatMap(_.forBot.toList).flatMap { seg =>
+    segmentBindingErrors(p)(_.forBot, "forBot")
+
+  /**
+   * forDelegate 段工具名越界绑定校验（B5 两层注入·forDelegate 下发通道配套，协议批
+   * #5320/#5767）：判据与 [[forBotBindingErrors]] 完全同形（B6 移交点——`forBot`
+   * 形态平移，段名换 `forDelegate`）——引擎动词不属本包 engineTools / builtin 不在
+   * 本包 `org.nebflow/tools` 授予内 ⇒ 绑定错误；MCP 工具名握手后才可验 ⇒ 不校验；
+   * 无 forDelegate 段 ⇒ Nil（通过）。消费点与 forBot 同两路：`BotRoutes.
+   * validateBotPlugins` 与 `PresenceRoutes.botSessionLoad`（斜杠腿）。
+   */
+  def forDelegateBindingErrors(p: PluginDef): List[String] =
+    segmentBindingErrors(p)(_.forDelegate, "forDelegate")
+
+  /** 两段声明共用的绑定校验骨架（段选择器 + 段名进错误文案）。 */
+  private def segmentBindingErrors(
+    p: PluginDef
+  )(segOf: InjectionDecl => Option[InjectionSegment], segName: String): List[String] =
+    p.injection.toList.flatMap(segOf(_).toList).flatMap { seg =>
       seg.tools.collect {
         case t if EngineToolWhitelist.contains(t) && !p.engineTools.contains(t) =>
-          s"forBot.tools names engine verb '$t' not declared by plugin '${p.name}' — out-of-scope (binding refused)"
+          s"$segName.tools names engine verb '$t' not declared by plugin '${p.name}' — out-of-scope (binding refused)"
         case t if BuiltinToolWhitelist.contains(t) && !p.toolsExtension.contains(t) =>
-          s"forBot.tools names builtin tool '$t' not granted by plugin '${p.name}' (org.nebflow/tools) — " +
+          s"$segName.tools names builtin tool '$t' not granted by plugin '${p.name}' (org.nebflow/tools) — " +
             "out-of-scope (binding refused)"
       }
     }
