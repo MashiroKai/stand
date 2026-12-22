@@ -31,6 +31,7 @@ import org.http4s.headers.Authorization
  *   3. 越界 builtin（未在包 org.nebflow/tools 授予内）⇒ 绑定 400，错误点名
  *      out-of-scope；
  *   4. 越界引擎动词（不属本包 engineTools）⇒ 绑定 400；
+ *   4b. B5 扩段：forDelegate 段同闸（越界 builtin / 引擎动词 ⇒ 400；合法通过）；
  *   5. PUT 更新路径同闸（validateBotPlugins 单点两路复用）；
  *   6. Bot 型插件不许配 projects 保留（PUT /api/plugins/:name/projects ⇒ 400，
  *      既有实现补路由级覆盖钉住）。
@@ -186,6 +187,46 @@ class BotPluginBindingSpec extends CatsEffectSuite:
     assertEquals(status, Status.BadRequest)
     val err = body.hcursor.downField("error").as[String].toOption.getOrElse("")
     assert(err.contains("desktop_click"), s"错误应点名越界引擎动词，得: $err")
+
+  // ── 4b. B5 扩段：forDelegate 段越界同闸（validateBotPlugins 两段合并）──
+
+  test("B5 forDelegate 越界 builtin（未授予 Curl）⇒ 绑定 400，错误点名 forDelegate.tools"):
+    writeBotPlugin(
+      "bad-delegate-builtin",
+      injection = Some(Json.obj("forDelegate" -> Json.obj("tools" -> List("Curl").asJson)))
+    )
+    val (status, body) = createBotWith("bad-delegate-builtin")
+    assertEquals(status, Status.BadRequest)
+    val err = body.hcursor.downField("error").as[String].toOption.getOrElse("")
+    assert(err.contains("forDelegate.tools"), s"错误应点名 forDelegate 段，得: $err")
+    assert(err.contains("Curl"), s"错误应点名越界工具，得: $err")
+    assert(err.contains("out-of-scope"), s"错误应点名越界判据，得: $err")
+
+  test("B5 forDelegate 越界引擎动词（desktop_click 不属本包）⇒ 绑定 400"):
+    writeBotPlugin(
+      "bad-delegate-engine",
+      injection = Some(Json.obj("forDelegate" -> Json.obj("tools" -> List("desktop_click").asJson)))
+    )
+    val (status, body) = createBotWith("bad-delegate-engine")
+    assertEquals(status, Status.BadRequest)
+    val err = body.hcursor.downField("error").as[String].toOption.getOrElse("")
+    assert(err.contains("desktop_click"), s"错误应点名越界引擎动词，得: $err")
+
+  test("B5 forDelegate 合法（tools = 已授予 builtin + MCP 名）⇒ 绑定通过"):
+    writeBotPlugin(
+      "good-delegate",
+      toolsGrant = List("WebSearch"),
+      injection = Some(
+        Json.obj(
+          "forDelegate" -> Json.obj(
+            "prompt" -> "delegate 沟通要求".asJson,
+            "tools" -> List("WebSearch", "send_email").asJson
+          )
+        )
+      )
+    )
+    val (status, _) = createBotWith("good-delegate")
+    assertEquals(status, Status.Ok)
 
   // ── 5. PUT 更新路径同闸 ──────────────────────────────────────────────
 

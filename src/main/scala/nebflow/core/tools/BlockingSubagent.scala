@@ -10,6 +10,7 @@ import nebflow.agent.*
 import nebflow.core.AgentRuntimePort
 import nebflow.core.delegate.DelegateRegistry
 import nebflow.core.node.NodeRunner
+import nebflow.core.project.PluginInjection
 import nebflow.shared.{Defaults, NebflowLogger, SubAgentTask}
 
 import java.nio.file.{Files, Path, Paths}
@@ -142,10 +143,52 @@ object BlockingSubagent:
     val childDepth = ctx.depth + 1
     val startMs = System.currentTimeMillis()
 
+    // ── B5 通道（2 级同享·定案①）：父链所属 Bot 的 forDelegate 非交互段 ──
+    // 与注册面 ownerBotId 解析同参（spawn 前独立求值，注册面那次互不依赖）；
+    // 预滤单点 PluginInjection.botDelegateInheritance 对常规陈旧绑定 WARN+skip，
+    // 预滤后竞态窗口的解析失败 fail-closed = 子会话拒起（可读错误，与 1 级派发
+    // 腿同判据）。无 Bot / 无绑定段 = 空块（旧形态逐字节）。
+    val inheritedBlockLeg: IO[Either[ToolError, String]] =
+      (for
+        reg <- resources.agentRegistry.get
+        botIdOpt <- BotIdentityResolver.resolveBotIdForHierarchy(
+          sessionId = childId,
+          parentSessionId = parentSid.getOrElse(""),
+          rootSessionId = rootOf(ctx),
+          registry = reg,
+          sessionStore = resources.sessionStore
+        )
+        block <- botIdOpt match
+          case None => IO.pure("")
+          case Some(botId) =>
+            nebflow.core.BotStore.default.get(botId).flatMap {
+              case None => IO.pure("")
+              case Some(bot) =>
+                PluginInjection.botDelegateInheritance(bot.plugins).flatMap {
+                  case Nil => IO.pure("")
+                  case inherited =>
+                    PluginInjection.resolvePreparation(inherited).flatMap {
+                      case Right(prep) => IO.pure(prep.injectedBlock)
+                      case Left(err) =>
+                        IO.raiseError(new IllegalStateException(s"bot forDelegate segment refused: $err"))
+                    }
+                }
+            }
+      yield block).attempt.map {
+        case Right(block) => Right(block)
+        case Left(e) =>
+          Left(
+            ToolError(
+              s"Subagent: bot forDelegate segment refused — ${Option(e.getMessage).getOrElse(String.valueOf(e))}"
+            )
+          )
+      }
+
     def spawnAndAwait(
       effectiveProjectRoot: String,
       effectiveCwd: String,
-      worktreeSetup: Option[(String, String)] // (branchName, baseSha)
+      worktreeSetup: Option[(String, String)], // (branchName, baseSha)
+      inheritedBlock: String
     ): IO[Either[ToolError, String]] =
       for
         resolvedPrompt <- resources.msgTokens.resolveForAgent(prompt)
@@ -239,9 +282,14 @@ object BlockingSubagent:
           )
           .handleErrorWith(e => logger.warn(s"subagent seat record write failed for $childId: ${e.getMessage}"))
         includeResetHazard = mode == SubagentMode.Worker && isolation == SubagentIsolation.Workspace
-        firstMessage =
+        baseMessage =
           if includeResetHazard then promptWithWorkerRule(resolvedPrompt)
           else promptWithRule(resolvedPrompt)
+        // B5 通道（2 级同享）：forDelegate 非交互段追加在首条消息尾（与 delegate
+        // brief 同位形——正文后 "\n\n" + `<injected-plugins>` 块）；空块 = 旧形态
+        // 逐字节。交互面不进执行侧（定案①）——共享段只有非交互内容。
+        firstMessage =
+          if inheritedBlock.isEmpty then baseMessage else s"$baseMessage\n\n$inheritedBlock"
         _ <- ref ! AgentCommand.UserInput(firstMessage, None)
         result <- SubagentPrimitives.awaitResult(
           started = started,
@@ -299,14 +347,22 @@ object BlockingSubagent:
       yield finalResult
 
     if mode == SubagentMode.Worker && isolation == SubagentIsolation.Worktree then
-      prepareWorktree(ctx.projectRoot, childId).flatMap {
+      inheritedBlockLeg.flatMap {
         case Left(err) => IO.pure(Left(err))
-        case Right((worktreePath, branchName, baseSha)) =>
-          spawnAndAwait(worktreePath, worktreePath, Some((branchName, baseSha)))
+        case Right(inheritedBlock) =>
+          prepareWorktree(ctx.projectRoot, childId).flatMap {
+            case Left(err) => IO.pure(Left(err))
+            case Right((worktreePath, branchName, baseSha)) =>
+              spawnAndAwait(worktreePath, worktreePath, Some((branchName, baseSha)), inheritedBlock)
+          }
       }
     else
-      val cwd = ctx.sessionCwd.getOrElse(ctx.projectRoot)
-      spawnAndAwait(ctx.projectRoot, cwd, None)
+      inheritedBlockLeg.flatMap {
+        case Left(err) => IO.pure(Left(err))
+        case Right(inheritedBlock) =>
+          val cwd = ctx.sessionCwd.getOrElse(ctx.projectRoot)
+          spawnAndAwait(ctx.projectRoot, cwd, None, inheritedBlock)
+      }
 
   private def prepareWorktree(
     repoRoot: String,

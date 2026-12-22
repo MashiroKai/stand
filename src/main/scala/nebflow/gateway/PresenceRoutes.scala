@@ -507,11 +507,15 @@ private[gateway] object PresenceRoutes:
                         )
                       )
                     else IO.unit
-                  // B6 绑定校验接新声明块（与 BotRoutes.validateBotPlugins 同判据同文）：
-                  // forBot 段工具名越界 ⇒ 400 绑定拒。
-                  _ <- nebflow.core.plugin.PluginRegistry.forBotBindingErrors(p) match
-                    case Nil => IO.unit
-                    case errors => IO.raiseError[Unit](new IllegalArgumentException(errors.mkString("; ")))
+                  // B6 绑定校验接新声明块 + B5 扩段（与 BotRoutes.validateBotPlugins
+                  // 同判据同文）：forBot / forDelegate 两段工具名越界 ⇒ 400 绑定拒。
+                  _ <-
+                    val bindingErrors =
+                      nebflow.core.plugin.PluginRegistry.forBotBindingErrors(p) ++
+                        nebflow.core.plugin.PluginRegistry.forDelegateBindingErrors(p)
+                    bindingErrors match
+                      case Nil => IO.unit
+                      case errors => IO.raiseError[Unit](new IllegalArgumentException(errors.mkString("; ")))
                   already = bot.plugins.contains(p.name)
                   _ <- IO(
                     nebflow.core.plugin.SessionPluginMounts.audit(

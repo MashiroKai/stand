@@ -96,25 +96,40 @@ object PluginInjection:
   def allocatePreparation(
     subject: String,
     taskText: String,
-    project: Option[String] = None
+    project: Option[String] = None,
+    /**
+     * B5 通道：父 Bot 绑定的 bot 型插件名（[[botDelegateInheritance]] 预滤后）
+     * ——其 forDelegate 段随派发下发（与分配集合并解析；`AllocatedSet` 审计面只
+     * 记分配集，继承段不是分配产出）。空 = 旧行为逐字节。
+     */
+    inheritedBotPlugins: List[String] = Nil
   ): IO[Either[String, (PluginPreparation, AllocatedSet)]] =
     PluginsConfig.enabled.flatMap {
       case false => IO.pure(Right(PluginPreparation.empty -> AllocatedSet(Nil, "disabled")))
       case true =>
         PluginsConfig.autoAllocate.flatMap {
           case false =>
-            logger
-              .info(s"plugin allocation '$subject': skipped (plugins.autoAllocate=false)")
-              .as(Right(PluginPreparation.empty -> AllocatedSet(Nil, "auto-off")))
+            // B5 通道：auto-off = 分配面不问模型；Bot 绑定的 forDelegate 段是显式
+            // 配置面（与「声明集路径不受影响」同口径）⇒ 照常下发。空继承 ⇒ 旧行为逐字。
+            val skipped = logger.info(s"plugin allocation '$subject': skipped (plugins.autoAllocate=false)")
+            if inheritedBotPlugins.isEmpty then
+              skipped.as(Right(PluginPreparation.empty -> AllocatedSet(Nil, "auto-off")))
+            else
+              skipped *> resolvePreparation(inheritedBotPlugins).map(
+                _.map(prep => (prep, AllocatedSet(Nil, "auto-off")))
+              )
           case true =>
             PluginCatalog.entriesFor(project).flatMap { catalog =>
               if catalog.isEmpty then
                 // 空目录 = 合法「无能力面安装」态（JevAllocator 同款短路口）：零模型调用，
                 // 空集分配成功（duty = Allocated(empty)）。recordSuccess 落一条 allocated 行。
-                JevFallback
-                  .recordSuccess(subject, Nil)
-                  .as(
-                    Right(PluginPreparation.empty -> AllocatedSet(Nil, "empty-catalog"))
+                // B5 通道：分配集为空 ≠ 无 Bot 绑定段——继承段照常下发。
+                val recorded = JevFallback.recordSuccess(subject, Nil)
+                if inheritedBotPlugins.isEmpty then
+                  recorded.as(Right(PluginPreparation.empty -> AllocatedSet(Nil, "empty-catalog")))
+                else
+                  recorded *> resolvePreparation(inheritedBotPlugins).map(
+                    _.map(prep => (prep, AllocatedSet(Nil, "empty-catalog")))
                   )
               else
                 // model-fallback-card 批（2026-11-18 作者裁定 14:37）：「小模型槽模型
@@ -163,6 +178,8 @@ object PluginInjection:
                       case JevAllocation.FellBack(_, _) => ("fail-open", Nil)
                     logDuty(subject, result)
                     if InertModes.contains(mode) then
+                      // off = 分配端口未注册（未装配环境）——机制关，继承段同闸不下发
+                      // （disabled 已在 enabled=false 早退，auto-off 已在 autoAllocate=false 早退）。
                       IO.pure(Right(PluginPreparation.empty -> AllocatedSet(Nil, mode)))
                     else if FailureModes.contains(mode) then
                       // 缺陷①（2026-11-02）：分配失败**不再**静默成 plugins=[]。
@@ -190,9 +207,16 @@ object PluginInjection:
                             )
                           )
                       }
-                    else if names.isEmpty then
-                      IO.pure(Right(PluginPreparation.empty -> AllocatedSet(Nil, mode)))
-                    else resolvePreparation(names).map(_.map(prep => (prep, AllocatedSet(names, mode))))
+                    else
+                      // B5 通道：分配集 + 继承段合并解析（一个 `<injected-plugins>`
+                      // 包裹、一份授予面；`AllocatedSet` 审计面只记分配集——继承段不
+                      // 是分配产出）。解析失败 fail-closed 整腿拒（no-silent-degradation
+                      // 同频；常规陈旧绑定已在 [[botDelegateInheritance]] WARN+skip，
+                      // 此处 Left 只剩预滤后的竞态窗口）。
+                      val allNames = names ++ inheritedBotPlugins
+                      if allNames.isEmpty then
+                        IO.pure(Right(PluginPreparation.empty -> AllocatedSet(Nil, mode)))
+                      else resolvePreparation(allNames).map(_.map(prep => (prep, AllocatedSet(names, mode))))
                     end if
                   }
             }
@@ -238,6 +262,35 @@ object PluginInjection:
             end if
           }
     }
+
+  /**
+   * B5 通道预滤单点（两层注入协议·forDelegate 下发通道，#5320/#5767）：父 Bot 的
+   * `BotRecord.plugins` 绑定名 → 可下发子集。逐名解析，只保留 **bot 型** 包名
+   * （resolve 对未安装/被封禁/未受信本就 Left）；不满足者 WARN + 跳过，**不整腿
+   * 拒**——与 Bot 会话挂载面（`BotIdentityResolver.ensureBotPluginsMounted`）同
+   * 判据：绑定后包被卸载/换型的陈旧绑定名不堵派发。分配目录排除 bot 型
+   * （`PluginCatalog`）保证本名单与分配集无交叠；过滤后名单交
+   * [[resolvePreparation]] 渲染（bot 型 ⇒ 只取 forDelegate 段，B4 腿）或经
+   * [[allocatePreparation]] 的 `inheritedBotPlugins` 参数随派发合并。
+   */
+  def botDelegateInheritance(botPlugins: List[String]): IO[List[String]] =
+    val clean = botPlugins.map(_.trim).filter(_.nonEmpty).distinct
+    if clean.isEmpty then IO.pure(Nil)
+    else
+      clean.traverse { name =>
+        PluginRegistry.resolve(name).map {
+          case Right(p) if p.pluginType == PluginRegistry.PluginType.Bot => Some(p.name)
+          case Right(p) =>
+            logger.warn(
+              s"bot plugin inheritance skipped '$name': type '${p.pluginType.wireName}' is not bot — " +
+                "only bot-type plugins flow to the delegate tier (stale binding?)"
+            )
+            None
+          case Left(reason) =>
+            logger.warn(s"bot plugin inheritance skipped '$name': $reason")
+            None
+        }
+      }.map(_.flatten)
 
   /**
    * 插件必要文件注入（作者令 2026-10-21「plugin.md = 插件必要文件机制」）：分配

@@ -31,7 +31,10 @@ import org.http4s.headers.Authorization
  *      authorizedPlugins 交集腿可消费（buildBotAllowedToolSet / tailContextFor）；
  *   3. 幂等：重复点名 = already-loaded，BotStore 零重复；
  *   4. 类型不符（project 型）/ 未安装 ⇒ 400 可读原因，BotRecord 与账本零写入；
- *   5. bot meta 无 BotRecord（legacy）⇒ 落回第二层账本挂载（未 spawn ⇒ unknown session）。
+ *   5. bot meta 无 BotRecord（legacy）⇒ 落回第二层账本挂载（未 spawn ⇒ unknown session）；
+ *   6. B5 扩段（B6 遗留③补钉）：forDelegate 段 tools 越界（builtin 未授予 /
+ *      引擎动词不属本包）⇒ 斜杠腿同闸 400（与 validateBotPlugins 同判据单点
+ *      forDelegateBindingErrors），BotRecord 与账本零写入；合法 forDelegate 照常挂载。
  *
  * 隔离口径：数据根逐用例 temp；BotStore.default 是进程内单例（val 捕获首次触达时的
  * dataRoot）——本 spec 全程经 BotStore.default 读写同一实例，与其捕获根无关地自洽；
@@ -126,13 +129,15 @@ class BotSessionPluginLoadSpec extends CatsEffectSuite:
     tools: List[String] = Nil,
     withSkill: Boolean = true,
     withViewer: Boolean = false,
-    botExt: Option[Json] = None
+    botExt: Option[Json] = None,
+    injection: Option[Json] = None
   ): os.Path =
     val dir = dataDir / "plugins" / name
     os.makeDir.all(dir)
     val exts = scala.collection.mutable.ListBuffer.empty[(String, Json)]
     if withViewer then exts += ("org.nebflow/viewers" -> "viewers.json".asJson)
     botExt.foreach(b => exts += ("org.nebflow/bot" -> b))
+    injection.foreach(i => exts += ("org.nebflow/injection" -> i))
 
     val base = scala.collection.mutable.ListBuffer[(String, Json)](
       "$schema" -> PluginRegistry.CanonicalSchema.asJson,
@@ -336,3 +341,58 @@ class BotSessionPluginLoadSpec extends CatsEffectSuite:
     assert(errBot.contains("bot-type plugin"), s"拒绝原因点名 bot 型（配置腿专属）：$errBot")
 
     assertEquals(SessionPluginMounts.mounted(meta.id), Nil, "两笔拒绝都账本零写入")
+
+  // ── B5 两层注入·forDelegate 段越界绑定校验（B6 遗留③补钉：斜杠腿同闸）──
+
+  test("B5 forDelegate 越界：斜杠腿加载 forDelegate.tools 越界的 bot 型插件 ⇒ 400（BotRecord 与账本零写入）"):
+    val (sid, bot) = createBotSession()
+    writePlugin(
+      "spec-bot-pack",
+      pluginType = Some("bot"),
+      tools = List("WebSearch"),
+      injection = Some(
+        Json.obj("forDelegate" -> Json.obj("prompt" -> "delegate 段".asJson, "tools" -> List("Curl").asJson))
+      )
+    )
+
+    val resp = routes.run(mountReq(sid, "spec-bot-pack")).unsafeRunSync()
+    assertEquals(resp.status, Status.BadRequest)
+    val err = resp.as[Json].unsafeRunSync().hcursor.downField("error").as[String].getOrElse("")
+    assert(err.contains("forDelegate.tools"), s"错误点名 forDelegate 段：$err")
+    assert(err.contains("Curl"), s"错误点名越界工具：$err")
+    assert(err.contains("out-of-scope"), s"错误点名越界判据：$err")
+    assertEquals(BotStore.default.get(bot.id).unsafeRunSync().get.plugins, Nil, "BotRecord 零写入")
+    assertEquals(SessionPluginMounts.mounted(sid), Nil, "账本零写入")
+
+  test("B5 forDelegate 越界：越界引擎动词（desktop_click 不属本包）⇒ 斜杠腿 400"):
+    val (sid, bot) = createBotSession()
+    writePlugin(
+      "spec-bot-pack",
+      pluginType = Some("bot"),
+      tools = List("WebSearch"),
+      injection = Some(Json.obj("forDelegate" -> Json.obj("tools" -> List("desktop_click").asJson)))
+    )
+
+    val resp = routes.run(mountReq(sid, "spec-bot-pack")).unsafeRunSync()
+    assertEquals(resp.status, Status.BadRequest)
+    val err = resp.as[Json].unsafeRunSync().hcursor.downField("error").as[String].getOrElse("")
+    assert(err.contains("desktop_click"), s"错误点名越界引擎动词：$err")
+    assertEquals(BotStore.default.get(bot.id).unsafeRunSync().get.plugins, Nil, "BotRecord 零写入")
+    assertEquals(SessionPluginMounts.mounted(sid), Nil, "账本零写入")
+
+  test("B5 forDelegate 合法：forDelegate.tools = 已授予 builtin ⇒ 斜杠腿照常挂载"):
+    val (sid, bot) = createBotSession()
+    writePlugin(
+      "spec-bot-pack",
+      pluginType = Some("bot"),
+      tools = List("WebSearch"),
+      injection = Some(
+        Json.obj(
+          "forDelegate" -> Json.obj("prompt" -> "delegate 沟通要求".asJson, "tools" -> List("WebSearch").asJson)
+        )
+      )
+    )
+
+    val resp = routes.run(mountReq(sid, "spec-bot-pack")).unsafeRunSync()
+    assertEquals(resp.status, Status.Ok)
+    assertEquals(BotStore.default.get(bot.id).unsafeRunSync().get.plugins, List("spec-bot-pack"), "BotRecord 已追加")
