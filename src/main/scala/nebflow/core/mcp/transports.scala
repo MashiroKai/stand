@@ -232,6 +232,21 @@ object StdioTransport:
         .redirectError(ProcessBuilder.Redirect.PIPE)
       cwd.foreach(d => processBuilder.directory(new java.io.File(d.toString)))
       env.foreach { case (k, v) => processBuilder.environment().put(k, v) }
+      // MCP stdio JSON-RPC is UTF-8 by protocol: this host writes and reads UTF-8
+      // (below), so the child MUST speak UTF-8 too. A Python child without UTF-8
+      // mode encodes stdio in the Windows ANSI code page (GBK on Chinese Windows):
+      // plugin-side string constants (card title / field labels / actions /
+      // result text) then arrive as GBK bytes and decode into U+FFFD mojibake,
+      // while values echoed back from stdin survive via a lossless GBK
+      // decode→encode byte round-trip — which is why only the plugin's own copy
+      // looked broken (email structured_confirm card mojibake, author report
+      // 2026-12-22). Same medicine as shell.scala runProcess / HookRunner /
+      // ToolForwarder; forced AFTER the plugin env so a stray PYTHONIOENCODING
+      // from mcp.json cannot re-break the protocol (node children ignore both
+      // vars, so this is unconditional and harmless).
+      val childEnv = processBuilder.environment()
+      childEnv.put("PYTHONUTF8", "1")
+      childEnv.put("PYTHONIOENCODING", "utf-8")
       val proc = processBuilder.start()
       // MCP JSON-RPC uses UTF-8. Explicit charset prevents garbled text on Windows
       // where the default charset is GBK/CP936.
