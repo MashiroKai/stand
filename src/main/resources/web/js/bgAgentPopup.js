@@ -949,9 +949,13 @@ function applyDurableTaskMeta(entry, row) {
   entry.meta.executionStatus = row.executionStatus;
   entry.meta.terminalReason = row.terminalReason;
   entry.meta.incomplete = row.incomplete === true;
+  // 外置执行器显示批（2026-12-22，#5894）：durable 取消行映射 stopped——与实时取消腿
+  // （onCancelResult）同词「已取消」同灰点；此前 cancelled(+incomplete) 被折成「失败」红点，
+  // 与「实时输出」条的已取消（ExternalOutputStore status=row.status）当场互相打架。
   entry.meta.status = execution.state === 'pending-recovery' ? 'pending-recovery'
-    : execution.state === 'error' ? 'failed'
-      : execution.state === 'done' ? 'done' : 'running';
+    : execution.state === 'cancelled' ? 'stopped'
+      : execution.state === 'error' ? 'failed'
+        : execution.state === 'done' ? 'done' : 'running';
 }
 
 onDurableTasksChanged((rows) => {

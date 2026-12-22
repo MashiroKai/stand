@@ -106,7 +106,9 @@ const EXPECT = {
   'delegate-stale-8bbd5826': 'pending-recovery',
   'delegate-stale-2b17c0a4': 'pending-recovery',
   'delegate-done-0003': 'done',
-  'delegate-cancel-0004': 'done',
+  // #5894（取消即取消批 2026-12-22）：cancelled 是独立终态档——面板照抄引擎档位，
+  // 取消行不再折进 done（页脚既不读「失败」也不读「完成」）。
+  'delegate-cancel-0004': 'cancelled',
   'delegate-failed-0005': 'error',
 };
 for (const row of storeRows) {

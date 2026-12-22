@@ -575,7 +575,9 @@ function bgCollapseSet(key, collapsed) {
  *  父默认展开；活链延续组头的默认展开在 bgRowCollapseDefault 里另行前置。 */
 function bgHeadDefaultCollapsed(info) {
   const st = bgRowState(info);
-  return st === 'done' || st === 'error';
+  // 外置执行器显示批（2026-12-22，#5894）：cancelled 行也是终态——默认收起与 done/error 同档
+  // （判词单点改出 'cancelled' 独立档后，这里不补就会从「收起」退成「展开」）。
+  return st === 'done' || st === 'error' || st === 'cancelled';
 }
 
 /** 行默认折叠态（层级缩进批 2026-11-05 腿②）：任一有子行的行共用同一套默认规——
@@ -876,10 +878,10 @@ function bgDelegateScopeChainRows(delegateSid) {
   return out;
 }
 
-/** 行是否终态（done/error）——链活性判据（bgRowState 单点派生）。 */
+/** 行是否终态（done/error/cancelled）——链活性判据（bgRowState 单点派生）。 */
 function bgRowTerminal(info) {
   const st = bgRowState(info);
-  return st === 'done' || st === 'error';
+  return st === 'done' || st === 'error' || st === 'cancelled';
 }
 
 // ── 节点子智能体可见性批（2026-11-07 · 作者报障「dispatcher 的 agentflow 也就是 node
@@ -3906,7 +3908,7 @@ export function renderBgAgentDropdown() {
     const rowOpts = { depth, childCount, collapsed, railHtml: bgTreeRailHtml(row, tree), bucketSid: sid };
     if (row.level === 'head') {
       const g = row.group;
-      const continued = !!(g.chainLive && (bgRowState(g.info) === 'done' || bgRowState(g.info) === 'error'));
+      const continued = !!(g.chainLive && (bgRowState(g.info) === 'done' || bgRowState(g.info) === 'error' || bgRowState(g.info) === 'cancelled'));
       htmlParts.push(bgTaskRowHtml(g.id, g.info, {
         headLevel: true,
         bucketSid: sid,

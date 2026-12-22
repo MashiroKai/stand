@@ -147,3 +147,30 @@ test('⑪ 手机胶囊：pending-recovery 走等待态词「重启中断 · 待�
   const chrome = read('bgAgentMobileChrome.js');
   assert.match(chrome, /if \(status === 'pending-recovery'\) return \{ tone: 'waiting', word: t\('delegate\.pendingRecovery'\) \}/);
 });
+
+// 外置执行器显示批（2026-12-22，#5894）：取消即取消。实证行 subagent-tasks/bot-sess-*.json
+// executionStatus=cancelled + incomplete=true（AgentControl cancel → killRun 流中截断，协议
+// 终态帧结构性缺席）——「实时输出」条读 ExternalOutputStore 的已取消，弹窗页脚却把
+// cancelled(+incomplete) 折成 error=「失败」红点，两处当场互相打架。
+test('⑫ 取消即取消：cancelled(+incomplete) 出独立 cancelled 档（不折 error/done），页脚词同实时取消腿', () => {
+  const cancelled = taskExecutionPresentation({
+    executionStatus: 'cancelled', status: 'cancelled', terminalReason: 'Cancelled', incomplete: true,
+  });
+  assert.equal(cancelled.state, 'cancelled');
+  assert.equal(cancelled.label, 'Cancelled');
+  assert.equal(cancelled.reason, 'Cancelled');
+  const clean = taskExecutionPresentation({ executionStatus: 'cancelled', status: 'cancelled', incomplete: false });
+  assert.equal(clean.state, 'cancelled');
+  // 非取消相位的既有判词不回退：incomplete 仍折 error，finished/partial 干净行仍 done。
+  assert.equal(taskExecutionPresentation({ executionStatus: 'failed', incomplete: true }).state, 'error');
+  assert.equal(taskExecutionPresentation({ executionStatus: 'finished', incomplete: true }).state, 'error');
+  assert.equal(taskExecutionPresentation({ executionStatus: 'finished', incomplete: false }).state, 'done');
+  assert.equal(taskExecutionPresentation({ executionStatus: 'partial', incomplete: false }).state, 'done');
+  // 弹窗页脚：durable cancelled 行 → stopped（与实时取消腿 onCancelResult 同词「已取消」）。
+  const popup = read('bgAgentPopup.js');
+  assert.match(popup, /execution\.state === 'cancelled' \? 'stopped'/);
+  // 面板终态折叠/活链判据把 cancelled 计入终态档（组头默认收起 / 行终态 / chainLive 延续）。
+  const bg = read('main/bgAgents.js');
+  assert.match(bg, /st === 'done' \|\| st === 'error' \|\| st === 'cancelled'/);
+  assert.match(bg, /bgRowState\(g\.info\) === 'cancelled'/);
+});
