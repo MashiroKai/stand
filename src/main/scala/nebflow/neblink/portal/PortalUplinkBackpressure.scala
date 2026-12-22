@@ -741,7 +741,7 @@ private[neblink] object PortalRelayMetrics:
       s"lastLifeMs=${lastTunnelLifetimeMs.get()} bp=${uplinkBackpressureEvents.get()} " +
       s"waitTimeouts=${uplinkWaitTimeouts.get()} " +
       s"coalesced=${uplinkCoalescedFrames.get()} interleaved=${uplinkInterleavedFrames.get()} " +
-        s"deltaDropped=${uplinkDeltaDropped.get()} " +
+      s"deltaDropped=${uplinkDeltaDropped.get()} " +
       s"fragments=${fragmentsSent.get()}/${fragmentShards.get()} " +
       s"controlDropped=${controlDroppedEvents.get()} pongQueueDropped=${pongQueueDroppedEvents.get()} " +
       s"downlinkOverflow=${downlinkOverflowEvents.get()} reasmTimeouts=${reasmTimeoutEvents.get()} " +

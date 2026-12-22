@@ -3052,14 +3052,18 @@ private[neblink] object PortalTunnelBridge:
 
     // ── #5848 批 4（2026-12-22）：流式增量的流键与合并单点（纯函数，spec 直测） ──
 
-    /** 小帧 JSON 解析（≤ [[PortalTunnelBridge.UplinkSmallFrameBytes]] 的调用方门在
-      * 外面）；解析失败 / 异常 = None（非增量帧，静默回退）。 */
+    /**
+     * 小帧 JSON 解析（≤ [[PortalTunnelBridge.UplinkSmallFrameBytes]] 的调用方门在
+     * 外面）；解析失败 / 异常 = None（非增量帧，静默回退）。
+     */
     private def parseSmallJson(bytes: Array[Byte]): Option[Json] =
       try parse(new String(bytes, UTF_8)).toOption
       catch case _: Throwable => None
 
-    /** 流键判定（[[deltaStreamKeyOf]] 的 JSON 面）：`agentThinking` → `agentId`、
-      * `thinkingDelta` → `sessionId`；其余 = None。 */
+    /**
+     * 流键判定（[[deltaStreamKeyOf]] 的 JSON 面）：`agentThinking` → `agentId`、
+     * `thinkingDelta` → `sessionId`；其余 = None。
+     */
     private def deltaKeyOfJson(json: Json): Option[String] =
       val c = json.hcursor
       c.downField("type").as[String].toOption match

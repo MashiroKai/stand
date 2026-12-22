@@ -74,8 +74,10 @@ package nebflow.neblink.portal
  */
 private[neblink] object WsShardAdaptive:
 
-  /** 开关 env（**回退面**）：`0`/`false`/`off`（大小写不敏感）= 关；其余非空值
-    * （含 `1`/`true`/`on`）= 开；**未设 = 开**（#5848 批 2 转正缺省）。 */
+  /**
+   * 开关 env（**回退面**）：`0`/`false`/`off`（大小写不敏感）= 关；其余非空值
+   * （含 `1`/`true`/`on`）= 开；**未设 = 开**（#5848 批 2 转正缺省）。
+   */
   val EnabledEnvVar: String = "NEBLINK_WS_SHARD_ADAPTIVE"
 
   /**
@@ -88,8 +90,10 @@ private[neblink] object WsShardAdaptive:
       val t = v.trim.toLowerCase(java.util.Locale.ROOT)
       !(t == "0" || t == "false" || t == "off")
 
-  /** def 而非 val：测试与运维在同一进程内可翻面（env 置 0/false/off = 回退关闭，
-    * 与 `portalV2OfferEnabled` 同口径）。 */
+  /**
+   * def 而非 val：测试与运维在同一进程内可翻面（env 置 0/false/off = 回退关闭，
+   * 与 `portalV2OfferEnabled` 同口径）。
+   */
   def enabled: Boolean = parseFlag(sys.env.get(EnabledEnvVar).map(_.trim).filter(_.nonEmpty))
 
   /** 下界（8 KiB）：仍能让控制帧在片界插队，又不把帧数放大到信封开销吃满收益。 */
