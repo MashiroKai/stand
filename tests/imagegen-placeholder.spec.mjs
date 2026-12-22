@@ -180,6 +180,19 @@ for (const combo of COMBOS) {
     expect(p1.rect.height).toBeGreaterThan(150);
     expect(p1.rect.height).toBeLessThanOrEqual(221);
     expect(p1.inViewport).toBe(true);
+    // #5827 亮色令：占位卡面亮档白底（--surface 令牌）+ 细描边分界；
+    // 暗档维持媒体留黑底原值（--ds-media-letterbox 暗档 #101318）与原无描边。
+    const face = await page.evaluate(() => {
+      const cs = getComputedStyle(document.querySelector('.nf-igph'));
+      return { bg: cs.backgroundColor, border: `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}` };
+    });
+    if (combo.theme === 'light') {
+      expect(face.bg).toBe('rgb(255, 255, 255)');
+      expect(face.border).toBe('1px solid rgb(221, 221, 221)');
+    } else {
+      expect(face.bg).toBe('rgb(16, 19, 24)');
+      expect(face.border).toBe('1px solid rgba(0, 0, 0, 0)');
+    }
     // 点阵在呼吸：采样点在 220ms 后至少有一个样式变化
     await page.waitForTimeout(240);
     const p1b = await page.evaluate(() => window.__igProbePlaceholder());
