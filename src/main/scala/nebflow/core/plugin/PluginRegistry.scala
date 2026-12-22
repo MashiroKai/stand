@@ -1778,6 +1778,46 @@ object PluginRegistry:
       }
     }
 
+  // ── B7：老插件迁移兼容（缺新键 ⇒ 按今日行为映射两段声明）────────────────
+
+  /**
+   * 老插件迁移映射（B7；验收《24 个已装包 dry-run 0 误伤》）：无
+   * `extensions["org.nebflow/injection"]` 声明的包，按**今日行为**合成等效两段
+   * 声明，供渲染/下发面统一消费（B4 0 级 / B5 1 级下发通道）：
+   *   - bot 型 → **for bot 全量**（prompt=botPrompt、capabilities=botCapabilities、
+   *     tools=builtin 授予＋引擎动词；生产数据根当前 0 个 bot 型包——映射零活效应）；
+   *   - 项目型 → **for delegate 全量，带交互性引擎动词的项目型先收紧**：交互性
+   *     动词（[[InteractiveEngineTools]]——写类五动词＋录制两动词）不进 1 / 2 级段
+   *     （今日已装项目中仅 computer-use 命中——B2 装配面已零授予，本映射把收紧
+   *     同步到声明面，两级一致）。
+   * 有显式声明 ⇒ None（声明权威，无映射）。knowledge 不映射：项目型 1 级知识面
+   * 今日 = Plugin.md 全文（injectedPluginBlock 腿原样，不进数据面）；退役节点引擎
+   * 读侧字面量不动（裁定⑤）。
+   */
+  def legacyInjectionOf(p: PluginDef): Option[InjectionDecl] =
+    if p.injection.isDefined then None
+    else
+      val tools = (p.toolsExtension ++ p.engineTools).distinct
+      val decl =
+        if p.pluginType == PluginType.Bot then
+          InjectionDecl(
+            forBot = Some(
+              InjectionSegment(prompt = p.botPrompt, capabilities = p.botCapabilities, knowledge = None, tools = tools)
+            )
+          )
+        else
+          InjectionDecl(
+            forDelegate = Some(
+              InjectionSegment(
+                prompt = None,
+                capabilities = Nil,
+                knowledge = None,
+                tools = tools.filterNot(t => engineToolInteractive(t) || builtinToolInteractive(t))
+              )
+            )
+          )
+      Some(decl)
+
   /** Parse `extensions["org.nebflow/bot"].events[]`; malformed entries are skipped with a warning (never reject load). */
   private def parseBotEvents(
     eventsCursor: io.circe.ACursor,

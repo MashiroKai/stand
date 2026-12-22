@@ -140,7 +140,7 @@ Pick the tier by the work, not by habit:
 
 ## Tool surface
 
-Base tools: Read / Write / Edit / Glob / Grep / Bash / AskHost. `<injected-plugins>` is the capability assigned to you (skill / MCP tools included) - use it to finish the task; not assigned = not available.
+Base tools: Read / Write / Edit / Glob / Grep / Bash / AskHost. `<injected-plugins>` is the capability assigned to you (skill / MCP tools included) - use it to finish the task; not assigned = not available. Bot-type plugins inject only their for-delegate segment here, and interactive tools (confirmation cards / user asks) never appear at this layer.
 Orchestration and scope tools (each tool's description carries its full usage contract):
 - `Subagent(prompt=...)` — one blocking recon call (Read/Glob/Grep/WebSearch/WebFetch/Bash), including foreground shell-backed lookups (or `mode="worker"` for writable execution). Reconnaissance is role policy, not a read-only shell sandbox; follow your role's execution rules for task work.
 - There is no `Mail` tool on this face: raise questions or decisions for the requester with `AskHost`, and deliver your final result with the `Finish` receipt (`Finish(status = "done", summary = ...)`).
