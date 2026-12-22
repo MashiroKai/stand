@@ -5,6 +5,8 @@ import cats.effect.std.{Dispatcher, Queue}
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import fs2.{Chunk, Pull, Stream}
+import io.circe.Json
+import io.circe.parser.parse
 import nebflow.neblink.relay.*
 import nebflow.shared.{LagScorecard, NebflowLogger, TunnelOriginMark}
 import org.http4s.{Header, Headers, HttpApp, Method, Request, Response, Uri}
@@ -129,7 +131,8 @@ private[neblink] final class PortalTunnelBridge(
 
   /**
    * 阶段 3（中继通路分离 C 批，2026-12-05）——上行 WS 切片尺寸**自适应**控制器
-   * （灰度，默认关；算法与常量表见 [[WsShardAdaptive]]）。
+   * （#5848 批 2，2026-12-22 转正为**默认开**；算法与常量表见 [[WsShardAdaptive]]，
+   * 回退开关 = env `NEBLINK_WS_SHARD_ADAPTIVE=0/false/off`）。
    *
    * 装配纪律：`None`（缺省）＝本连接**不**建控制器、不读任何计数、不取时间戳，
    * 切片尺寸恒为 [[PortalTunnelBridge.WsShardBytes]]（44 KiB 及
@@ -1220,13 +1223,50 @@ private[neblink] final class PortalTunnelBridge(
     else
       val startedNanos = nowNanos()
       val deadlineNanos = startedNanos + math.max(0L, waitBudgetMs) * 1000000L
-      var accepted = cycle.uplink.offer(item)
+      // #5848 批 4（2026-12-22）：流式增量（`agentThinking` / `thinkingDelta`）的
+      // 「宁丢勿塞」面。#5845 诊断现场：多 delegate 的 99–387B 增量把 64 槽上行
+      // 队列灌满 ⇒ 背压 ⇒ 5s 容量预算超限 ⇒ 7 件死信全是增量——而**陈旧增量的
+      // 死信重放只会制造乱序内容**（重连后按入队序补投旧 token），比丢弃更糟。
+      // ① 队列 >50% ⇒ 丢旧留新（同流键陈旧增量摘除，新件直进）；② 未过压 ⇒
+      // 队尾同流增量合并（除 delta 外同形才并，零语义损失）；③ 等待超预算 /
+      // 周期死亡时增量**直接丢弃、不落死信**。
+      val deltaKey =
+        if cycle.uplink.isEmpty then None
+        else cycle.itemPayload(item).flatMap(WsCycle.deltaStreamKeyOf)
+      val effective: WsCycle.UplinkItem =
+        deltaKey match
+          case Some(key) if cycle.uplink.size() * 2 > PortalTunnelBridge.WsQueueSlots =>
+            val droppedOld = cycle.dropQueuedDeltaFrames(key)
+            if droppedOld > 0 then
+              PortalRelayMetrics.recordUplinkDeltaDropped(droppedOld.toLong)
+              logger.infoSync(
+                s"portal uplink delta drop-old: requestId=${cycle.requestId} stream=$key droppedOld=$droppedOld " +
+                  s"depth=${cycle.uplink.size()}/${PortalTunnelBridge.WsQueueSlots} " +
+                  "(latest delta wins; stale token deltas are not worth queue slots — ledger #5848)"
+              )
+            item // 旧件已摘：新件沿正常路径入队
+          case Some(key) =>
+            // 未过压：尝试队尾合并（coalesced 机制的增量扩展——同流键 + 除 delta 外
+            // 全同形才并，任何结构差异保守回退正常入队）。
+            cycle.mergeTailDeltaFrame(item) match
+              case Some(replacement) =>
+                PortalRelayMetrics.recordUplinkCoalesced()
+                LagScorecard.current.recordUplinkCoalesced()
+                logger.debugSync(
+                  s"portal uplink delta merged into tail: requestId=${cycle.requestId} stream=$key " +
+                    s"kind=${cycle.itemKind(item)} " +
+                    "(consecutive same-stream deltas concatenated — one slot, one send-position turn)"
+                )
+                replacement
+              case None => item
+          case None => item
+      var accepted = cycle.uplink.offer(effective)
       // 去重/合并（D 面 2026-12-16）：队列已满且**队尾同周期同内容件**（连续重复
       // 的同帧重投）⇒ 不重复入队、不等容量、不落死信；返回即「件已收下」。只合并
       // 紧邻队尾的连续同件：不同内容、以及队列中段已有同内容件（可能是发两次的
       // 同文消息）一律保留原等容量/超时明确失败路径——既有
       // PortalUplinkBackpressureSpec 的「逐件不丢」断言不破。
-      var coalesced = !accepted && cycle.tailEquivalentUplink(item)
+      var coalesced = !accepted && cycle.tailEquivalentUplink(effective)
       LagScorecard.current.updateUplinkDepth(cycle.requestId, cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots)
       var waited = false
       var timedOut = false
@@ -1241,20 +1281,20 @@ private[neblink] final class PortalTunnelBridge(
           PortalRelayMetrics.recordUplinkBackpressure()
           LagScorecard.current.updateUplinkDepth(cycle.requestId, cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots)
           cycle.alarm
-            .strike(cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots, cycle.itemBytes(item))
+            .strike(cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots, cycle.itemBytes(effective))
             .foreach(logger.warnSync)
           // 拍退避：轮次 = 本回合已历满态事件数；若 sender 正处于写停顿态，额外加速退避减少无效自旋。
           val baseRound = cycle.alarm.strikeCount.toInt.max(1)
           val round = if sender.isWriteStalled then baseRound + 2 else baseRound
           UplinkBackoff.park(round = round)
-          accepted = cycle.uplink.offer(item)
-          if !accepted && cycle.tailEquivalentUplink(item) then coalesced = true
+          accepted = cycle.uplink.offer(effective)
+          if !accepted && cycle.tailEquivalentUplink(effective) then coalesced = true
       if coalesced then
         PortalRelayMetrics.recordUplinkCoalesced()
         LagScorecard.current.recordUplinkCoalesced()
         logger.debugSync(
-          s"portal uplink coalesced duplicate frame: requestId=${cycle.requestId} kind=${cycle.itemKind(item)} " +
-            s"bytes=${cycle.itemBytes(item)} depth=${cycle.uplink.size()}/${PortalTunnelBridge.WsQueueSlots} " +
+          s"portal uplink coalesced duplicate frame: requestId=${cycle.requestId} kind=${cycle.itemKind(effective)} " +
+            s"bytes=${cycle.itemBytes(effective)} depth=${cycle.uplink.size()}/${PortalTunnelBridge.WsQueueSlots} " +
             "(equivalent payload already queued; not re-enqueued)"
         )
       else if accepted then
@@ -1262,33 +1302,55 @@ private[neblink] final class PortalTunnelBridge(
         LagScorecard.current.updateUplinkDepth(cycle.requestId, cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots)
         if waited then cycle.alarm.recovered().foreach(logger.infoSync)
       else if timedOut then
-        // 明确失败（作者 2026-12-14 20:15 令）：不再无限等。件不丢——落死信区
-        // 等下一连接按入队序补投；读数一行说清「等了多久、预算多少、卡在哪」。
-        val waitedMs = math.max(0L, (nowNanos() - startedNanos) / 1000000L)
-        PortalRelayMetrics.recordUplinkWaitTimeout()
-        logger.warnSync(
-          s"portal uplink capacity wait exceeded: requestId=${cycle.requestId} waitedMs=$waitedMs " +
-            s"budgetMs=$waitBudgetMs depth=${cycle.uplink.size()}/${PortalTunnelBridge.WsQueueSlots} " +
-            s"kind=${cycle.itemKind(item)} bytes=${cycle.itemBytes(item)} — failing explicitly " +
-            "(item preserved in the dead-letter ledger for in-order replay)"
-        )
-        PortalUplinkDeadLetter.enqueueSync(
-          cycle.requestId,
-          PortalUplinkDeadLetter.SourceWaitTimeout,
-          cycle.itemKind(item),
-          PortalWireCodec.encode(cycle.itemFrame(item)),
-          cycle.itemBytes(item),
-          s"uplink inbox still full after ${waitedMs}ms (budget ${waitBudgetMs}ms) — explicit failure, replay later",
-          cycle.uid
+        if deltaKey.isDefined then
+          // ③ token 增量不落死信（#5848 批 4）：陈旧增量重放 = 乱序内容，宁丢勿重；
+          //   队列仍满说明同流的更新增量在持续到达（丢旧留新一直在腾位），丢这一
+          //   件不丢流。INFO 一行留痕（等待时长/预算/深度/件型）。
+          val waitedMs = math.max(0L, (nowNanos() - startedNanos) / 1000000L)
+          PortalRelayMetrics.recordUplinkDeltaDropped(1L)
+          logger.infoSync(
+            s"portal uplink delta dropped (no dead-letter): requestId=${cycle.requestId} waitedMs=$waitedMs " +
+              s"budgetMs=$waitBudgetMs depth=${cycle.uplink.size()}/${PortalTunnelBridge.WsQueueSlots} " +
+              s"kind=${cycle.itemKind(effective)} bytes=${cycle.itemBytes(effective)} " +
+              "(stale delta replay after reconnect would be worse than a gap — ledger #5848)"
+          )
+        else
+          // 明确失败（作者 2026-12-14 20:15 令）：不再无限等。件不丢——落死信区
+          // 等下一连接按入队序补投；读数一行说清「等了多久、预算多少、卡在哪」。
+          val waitedMs = math.max(0L, (nowNanos() - startedNanos) / 1000000L)
+          PortalRelayMetrics.recordUplinkWaitTimeout()
+          logger.warnSync(
+            s"portal uplink capacity wait exceeded: requestId=${cycle.requestId} waitedMs=$waitedMs " +
+              s"budgetMs=$waitBudgetMs depth=${cycle.uplink.size()}/${PortalTunnelBridge.WsQueueSlots} " +
+              s"kind=${cycle.itemKind(effective)} bytes=${cycle.itemBytes(effective)} — failing explicitly " +
+              "(item preserved in the dead-letter ledger for in-order replay)"
+          )
+          PortalUplinkDeadLetter.enqueueSync(
+            cycle.requestId,
+            PortalUplinkDeadLetter.SourceWaitTimeout,
+            cycle.itemKind(effective),
+            PortalWireCodec.encode(cycle.itemFrame(effective)),
+            cycle.itemBytes(effective),
+            s"uplink inbox still full after ${waitedMs}ms (budget ${waitBudgetMs}ms) — explicit failure, replay later",
+            cycle.uid
+          )
+      else if deltaKey.isDefined then
+        // ③（周期死亡腿）：死周期上排队/在途的 token 增量重放毫无价值（新周期里
+        // 它只会是乱序旧文）——直接丢弃，不进死信区。
+        PortalRelayMetrics.recordUplinkDeltaDropped(1L)
+        logger.infoSync(
+          s"portal uplink delta dropped on cycle death (no dead-letter): requestId=${cycle.requestId} " +
+            s"kind=${cycle.itemKind(effective)} bytes=${cycle.itemBytes(effective)} " +
+            "(a dead cycle's token deltas are worthless on replay — ledger #5848)"
         )
       else
         // 周期已死而件未走（pump 死亡/周期被摘）：死信落盘，状态变化即报。
         PortalUplinkDeadLetter.enqueueSync(
           cycle.requestId,
           PortalUplinkDeadLetter.SourceWaitCycleDeath,
-          cycle.itemKind(item),
-          PortalWireCodec.encode(cycle.itemFrame(item)),
-          cycle.itemBytes(item),
+          cycle.itemKind(effective),
+          PortalWireCodec.encode(cycle.itemFrame(effective)),
+          cycle.itemBytes(effective),
           "cycle left the registry while the uplink inbox was full (pump dead / cycle dropped)",
           cycle.uid
         )
@@ -2380,6 +2442,24 @@ private[neblink] object PortalTunnelBridge:
    */
   val WsQueueSlots: Int = 64
 
+  /**
+   * 上行小件插队阈值与额度（#5848 上行拥塞根治批 1，2026-12-22）：数据队列头的
+   * **bulk 件**（> [[UplinkSmallFrameBytes]]——一条 getHistory 大页 / 大文件载荷，
+   * 在单发送位上按 44 KiB 分片连发要占发送位 6–10s）不再挡住身后已就绪的
+   * sub-4KiB 小件（流式增量 `agentThinking` / `thinkingDelta` 等 99–387B 帧）。
+   * pump 取件遇 bulk 队头时允许至多 [[UplinkSmallInterleaveCap]] 件小件越过它
+   * 先行，每个 bulk 件**实际放行**时额度重置——防饿死的有界性与
+   * [[RelayFrameSender.ControlGrantCap]] 同族口径（8 的取法：8 件小帧的线面时间
+   * 亚秒级，bulk 至多多等这亚秒；小帧洪峰下每 8 件必放行一个 bulk）。
+   *
+   * 只重排「小 vs bulk」的相对序：小件之间、bulk 之间各自保序。线面安全性：
+   * v1 `ws_frame` 无 seq；v2 `ws_data_frame` 的 seq 由 `encodeWsUplink` 在 pump
+   * 取件时按**整消息**生成且分片单拍连续出线 ⇒ 队列重排发生在**消息粒度**，
+   * 契约 2.14 与重组槽（`WsReasmBuffer`）均不受影响。
+   */
+  val UplinkSmallFrameBytes: Int = 4 * 1024
+  val UplinkSmallInterleaveCap: Int = 8
+
   /** P0-2（2026-12-16）：下行 inbox 满时有界等待预算（ms），超时仍满才丢环。 */
   val DownlinkOfferBudgetMs: Long = 300L
 
@@ -2716,16 +2796,77 @@ private[neblink] object PortalTunnelBridge:
      * 本周期数据队列非空时必须先走数据。理由：关闭帧越过未发数据帧，远端会先关后
      * 收，尾部整段丢帧；而本地 peer 一旦 onClose/onError，listener 即置 failed 并
      * 停止入队，所以「数据排空 → close」是有限步、且不引入任何计时器。
+     *
+     * #5848 批 1（2026-12-22）小件插队：数据队头是 **bulk 件**（>
+     * [[PortalTunnelBridge.UplinkSmallFrameBytes]]）时，允许至多
+     * [[PortalTunnelBridge.UplinkSmallInterleaveCap]] 件已就绪的小件越过它先行
+     * （额度在每个 bulk 件**实际放行**时重置，bulk 至多多等 8 件小帧的线面时间，
+     * 绝不饿死）。仅重排「小 vs bulk」相对序，两类各自内部保序（线面安全性论证见
+     * 常量注）。
      */
     private[neblink] def nextUplinkForPump(): WsCycle.UplinkItem =
       val head = uplinkControl.peek()
       val dataPending = !uplink.isEmpty
       if head != null && (!dataPending || !head.isInstanceOf[WsCycle.UplinkItem.RelayClose]) then uplinkControl.poll()
       else
-        val data = uplink.poll()
-        if data != null then data
-        else if head != null then uplinkControl.poll() // 判定与取件之间数据被排空
-        else null
+        // peek（非 poll）：bulk 队头在插队发生时必须**留在队头**——poll 会把 bulk
+        // 摘走而 pump 本次返回的是小件，bulk 就此丢失。单消费者（upPumpLoop）保证
+        // peek→poll 之间无竞态。
+        val data = uplink.peek()
+        if data == null then (if head != null then uplinkControl.poll() else null)
+        else if isBulkUplinkItem(data) then
+          if smallInterleaveCredit < PortalTunnelBridge.UplinkSmallInterleaveCap then
+            val small = pluckFirstSmallDataItem()
+            if small == null then
+              smallInterleaveCredit = 0 // 队列里没有小件：bulk 放行
+              uplink.poll()
+              data
+            else
+              smallInterleaveCredit += 1 // 小件越过 bulk 队头先行（bulk 留在队头）
+              PortalRelayMetrics.recordUplinkInterleaved()
+              small
+          else
+            smallInterleaveCredit = 0 // 插队额度用尽：bulk 放行（防饿死），额度重置
+            uplink.poll()
+            data
+        else
+          uplink.poll() // 小件本身就是队头：直出，不消耗插队额度
+          data
+
+    /**
+     * #5848 批 1：小件插队额度（仅上行 pump 单纤维读写——`nextUplinkForPump` 的
+     * 唯一调用点在 upPumpLoop）。bulk 件实际放行时归零，小件每越过 bulk 队头一次
+     * +1，到 [[PortalTunnelBridge.UplinkSmallInterleaveCap]] 即停（bulk 优先）。
+     */
+    private var smallInterleaveCredit: Int = 0
+
+    /** bulk 件判定（#5848 批 1）：数据件且 raw 载荷超小件阈值 ⇒ 在发送位上占秒级。 */
+    private def isBulkUplinkItem(item: WsCycle.UplinkItem): Boolean = item match
+      case WsCycle.UplinkItem.Frame(_) | WsCycle.UplinkItem.Sharded(_, _) =>
+        itemBytes(item) > PortalTunnelBridge.UplinkSmallFrameBytes
+      case _ => false
+
+    /**
+     * 从数据队列中摘出**第一件**小数据件（弱一致扫描 + 身份摘除；仅上行 pump 单
+     * 消费者线程调用——producer 只入队、永不摘除，故 `eq` 摘除恰中一件，队列其余
+     * 件位置不动）。找不到小件返回 null（bulk 直出）。O(队列深度) ≤ 64，只在 bulk
+     * 队头时触发。
+     */
+    private def pluckFirstSmallDataItem(): WsCycle.UplinkItem =
+      val it = uplink.iterator()
+      var found: WsCycle.UplinkItem = null
+      while it.hasNext && found == null do
+        val x = it.next()
+        if isSmallDataUplinkItem(x) then found = x
+      if found == null then null
+      else if uplink.removeIf((y: WsCycle.UplinkItem) => y eq found) then found
+      else null
+
+    /** 小数据件判定（#5848 批 1）：Frame / Sharded 且 raw 载荷 ≤ 小件阈值。 */
+    private def isSmallDataUplinkItem(item: WsCycle.UplinkItem): Boolean = item match
+      case WsCycle.UplinkItem.Frame(_) | WsCycle.UplinkItem.Sharded(_, _) =>
+        itemBytes(item) <= PortalTunnelBridge.UplinkSmallFrameBytes
+      case _ => false
 
     /**
      * v1.3（契约 2.14）下行重组槽：cap 与 loopback 消息 cap 取等（MaxWsMessageBytes）。
@@ -2806,6 +2947,62 @@ private[neblink] object PortalTunnelBridge:
       var last: WsCycle.UplinkItem = null
       while it.hasNext do last = it.next()
       last != null && sameUplinkContent(last, item)
+
+    // ── #5848 批 4（2026-12-22）：增量丢旧留新 / 队尾合并（listener 单生产者线程） ──
+
+    /** 数据件的 raw 载荷（控制件 = None）。 */
+    private[neblink] def itemPayload(item: WsCycle.UplinkItem): Option[Array[Byte]] = item match
+      case WsCycle.UplinkItem.Frame(f) => Some(f.data)
+      case WsCycle.UplinkItem.Sharded(_, data) => Some(data)
+      case _ => None
+
+    /**
+     * 队尾同流增量合并（#5848 批 4）：`item` 是小增量帧、数据队列**队尾**是同流键
+     * 的增量帧、且两帧除 `delta` 外同形（[[WsCycle.mergeDeltaFrames]] 判定）⇒ 摘除
+     * 队尾并返回拼接后的替身件（调用方把替身件沿正常路径入队）。任一条件不满足 =
+     * None（零改动）。仅本地 listener 单生产者线程调用（与 `tailEquivalentUplink`
+     * 同线程纪律）；替身件继承队尾的包装（Frame/Sharded）与 kind。
+     */
+    private[neblink] def mergeTailDeltaFrame(item: WsCycle.UplinkItem): Option[WsCycle.UplinkItem] =
+      val data = itemPayload(item).orNull
+      if data == null then None
+      else
+        val key = WsCycle.deltaStreamKeyOf(data).orNull
+        if key == null then None
+        else
+          val it = uplink.iterator()
+          var last: WsCycle.UplinkItem = null
+          while it.hasNext do last = it.next()
+          val tailData = if last == null then null else itemPayload(last).orNull
+          if tailData == null || WsCycle.deltaStreamKeyOf(tailData) != Some(key) then None
+          else
+            WsCycle.mergeDeltaFrames(tailData, data).flatMap { merged =>
+              val replacement = last match
+                case WsCycle.UplinkItem.Frame(f) => Some(WsCycle.UplinkItem.Frame(f.copy(data = merged)))
+                case WsCycle.UplinkItem.Sharded(kind, _) => Some(WsCycle.UplinkItem.Sharded(kind, merged))
+                case _ => None
+              replacement.filter(_ => uplink.removeIf((y: WsCycle.UplinkItem) => y eq last))
+            }
+
+    /**
+     * 丢旧留新（#5848 批 4）：摘除数据队列中**同流键**的陈旧增量（新件在途，旧的
+     * 只会制造乱序内容）。返回摘除件数。仅本地 listener 单生产者线程调用；
+     * O(队列深度) ≤ 64，只在队列 >50% 的调用点触发。
+     */
+    private[neblink] def dropQueuedDeltaFrames(key: String): Int =
+      val victims = new java.util.ArrayList[WsCycle.UplinkItem]()
+      val it = uplink.iterator()
+      while it.hasNext do
+        val y = it.next()
+        if itemPayload(y).exists(d => WsCycle.deltaStreamKeyOf(d).contains(key)) then victims.add(y)
+        ()
+      if victims.isEmpty then 0
+      else
+        val identity = java.util.Collections.newSetFromMap(
+          new java.util.IdentityHashMap[WsCycle.UplinkItem, java.lang.Boolean]()
+        )
+        identity.addAll(victims)
+        if uplink.removeIf((y: WsCycle.UplinkItem) => identity.contains(y)) then victims.size() else 0
   end WsCycle
 
   object WsCycle:
@@ -2852,6 +3049,59 @@ private[neblink] object PortalTunnelBridge:
       case _: WsCycle.UplinkItem.RelayClose => true
       case WsCycle.UplinkItem.Stop => true
       case _ => false
+
+    // ── #5848 批 4（2026-12-22）：流式增量的流键与合并单点（纯函数，spec 直测） ──
+
+    /** 小帧 JSON 解析（≤ [[PortalTunnelBridge.UplinkSmallFrameBytes]] 的调用方门在
+      * 外面）；解析失败 / 异常 = None（非增量帧，静默回退）。 */
+    private def parseSmallJson(bytes: Array[Byte]): Option[Json] =
+      try parse(new String(bytes, UTF_8)).toOption
+      catch case _: Throwable => None
+
+    /** 流键判定（[[deltaStreamKeyOf]] 的 JSON 面）：`agentThinking` → `agentId`、
+      * `thinkingDelta` → `sessionId`；其余 = None。 */
+    private def deltaKeyOfJson(json: Json): Option[String] =
+      val c = json.hcursor
+      c.downField("type").as[String].toOption match
+        case Some("agentThinking") =>
+          c.downField("agentId").as[String].toOption.filter(_.nonEmpty).map("agentThinking:" + _)
+        case Some("thinkingDelta") =>
+          c.downField("sessionId").as[String].toOption.filter(_.nonEmpty).map("thinkingDelta:" + _)
+        case _ => None
+
+    /**
+     * 增量流键单点（#5848 批 4）：`agentThinking` → `agentId`、`thinkingDelta` →
+     * `sessionId`（两类帧都是「同流最新值钱、陈旧增量可丢」的流式推进件，子代理
+     * 流式管线的形状见 `AgentStreamPipelines`）；空载荷 / 超小件阈值 / 解析失败 /
+     * 键缺失 = None（非增量帧，走正常入队路径）。
+     */
+    private[neblink] def deltaStreamKeyOf(bytes: Array[Byte]): Option[String] =
+      if bytes == null || bytes.length == 0 || bytes.length > PortalTunnelBridge.UplinkSmallFrameBytes then None
+      else parseSmallJson(bytes).flatMap(deltaKeyOfJson)
+
+    /**
+     * 连续同流增量合并单点（#5848 批 4）：两帧 **除 `delta` 字段外逐字段相等**且
+     * delta 均为字符串 ⇒ Some(拼接 delta 后的新帧字节)。对端渲染按序追加 delta
+     * 文本 ⇒ 一帧 "ab" 与两帧 "a"+"b" 等价，合并零语义损失；任何结构差异（不同
+     * thinking 块 / 不同 agent / 字段集不同 / delta 非字符串）⇒ None（保守不合并，
+     * 走正常入队）。
+     */
+    private[neblink] def mergeDeltaFrames(older: Array[Byte], newer: Array[Byte]): Option[Array[Byte]] =
+      for
+        a <- parseSmallJson(older)
+        b <- parseSmallJson(newer)
+        keyA = deltaKeyOfJson(a)
+        _ <- Option.when(keyA.isDefined && keyA == deltaKeyOfJson(b))(())
+        aFields = a.asObject.map(_.toMap).getOrElse(Map.empty[String, Json])
+        bFields = b.asObject.map(_.toMap).getOrElse(Map.empty[String, Json])
+        _ <- Option.when(
+          aFields.keySet == bFields.keySet &&
+            aFields.filterNot((k, _) => k == "delta") == bFields.filterNot((k, _) => k == "delta")
+        )(())
+        aDelta <- a.hcursor.downField("delta").as[String].toOption
+        bDelta <- b.hcursor.downField("delta").as[String].toOption
+        merged <- b.asObject.map(_.add("delta", Json.fromString(aDelta + bDelta)))
+      yield Json.fromJsonObject(merged).noSpaces.getBytes(UTF_8)
   end WsCycle
 
   private[neblink] def truncateUtf8(s: String, maxBytes: Int): String =

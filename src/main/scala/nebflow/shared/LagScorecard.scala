@@ -67,11 +67,13 @@ final case class LagThresholds(
    */
   historyP95Ms: Long = 2000L,
   /**
-   * `getHistory` 单页响应字节上限。服务端硬钳（`WsSessionChatHandlers`，2026-12-16
-   * 大数据断链 P1-1 下调）：DefaultHistoryMaxBytes = 512 KiB，整帧兜底
-   * MaxHistoryPageFrameBytes = 1 MiB。取 640 KiB 为回归线：超过说明响应钳制被绕过或失效。
+   * `getHistory` 单页响应字节上限。服务端硬钳（`WsSessionChatHandlers`）：
+   * 2026-12-16 P1-1 下调 DefaultHistoryMaxBytes = 512 KiB；#5848 上行拥塞根治批
+   * （2026-12-22）再下调 **128 KiB**（NebLink 单发送位占位时长根治，诊断读数：
+   * 修前单页 p95 247 KiB / max 404 KiB）。取 160 KiB（钳制 + 帧封装/指纹元数据
+   * 余量）为回归线：超过说明响应钳制被绕过或失效。
    */
-  historyMaxBytes: Long = 640L * 1024L
+  historyMaxBytes: Long = 160L * 1024L
 )
 
 /**
@@ -119,9 +121,12 @@ final class LagScorecard(
   private val deviceOfflineCounter = new TimedCounter
   private val uplinkCoalescedCounter = new AtomicLong(0L)
 
-  private val uplinkDepths = new ConcurrentHashMap[String, Integer]()
+  /** 每周期最近一次上报的队列深度 + 上报时刻（#5848 批 5：陈旧高水位根治的载体）。 */
+  private final class DepthStamp(val depth: Int, val atMs: Long)
+
+  private val uplinkDepths = new ConcurrentHashMap[String, DepthStamp]()
   private val uplinkCapacityRef = new AtomicInteger(LagScorecard.DefaultUplinkCapacity)
-  private val downlinkDepths = new ConcurrentHashMap[String, Integer]()
+  private val downlinkDepths = new ConcurrentHashMap[String, DepthStamp]()
   private val downlinkCapacityRef = new AtomicInteger(LagScorecard.DefaultDownlinkCapacity)
 
   // ── P1-5 健康面（2026-12-16 大数据断链批）：写停顿 / 协议 / pong / 降级原因 ──
@@ -164,7 +169,7 @@ final class LagScorecard(
   /** 上行队列深度读数（每周期一条，cycleId 通常 = requestId）。 */
   def updateUplinkDepth(cycleId: String, depth: Int, capacity: Int): Unit =
     if capacity > 0 then uplinkCapacityRef.set(capacity)
-    uplinkDepths.put(cycleId, Integer.valueOf(math.max(0, depth)))
+    uplinkDepths.put(cycleId, new DepthStamp(math.max(0, depth), nowMs()))
     ()
 
   def removeUplinkCycle(cycleId: String): Unit =
@@ -175,7 +180,7 @@ final class LagScorecard(
   /** 下行队列深度读数（每周期一条，cycleId 通常 = requestId）。 */
   def updateDownlinkDepth(cycleId: String, depth: Int, capacity: Int): Unit =
     if capacity > 0 then downlinkCapacityRef.set(capacity)
-    downlinkDepths.put(cycleId, Integer.valueOf(math.max(0, depth)))
+    downlinkDepths.put(cycleId, new DepthStamp(math.max(0, depth), nowMs()))
     ()
 
   def removeDownlinkCycle(cycleId: String): Unit =
@@ -212,22 +217,34 @@ final class LagScorecard(
 
   def uplinkQueueCapacity: Int = uplinkCapacityRef.get()
 
+  /**
+   * 上行队列深度读数（活跃周期的最大值）。
+   *
+   * #5848 批 5（2026-12-22）陈旧高水位根治：修前取全表 max——一个周期曾经打满
+   * 64/64 后即使早已排空/停摆，其最后上报值永留表内，`/api/neblink/status` 与
+   * lag 告警长期显示陈旧满队列。现在按 **lastActivity 衰减**：超过
+   * [[LagScorecard.DepthFreshMs]] 未刷新的周期深度不再计入（活跃周期每拍
+   * take/offer 都会刷新——容量等待循环里 ≤400ms 一刷——真实满队列绝不误消）。
+   */
   def uplinkQueueDepth: Int =
+    val now = nowMs()
     var max = 0
     val it = uplinkDepths.values().iterator()
     while it.hasNext do
-      val v = it.next().intValue()
-      if v > max then max = v
+      val s = it.next()
+      if now - s.atMs <= LagScorecard.DepthFreshMs && s.depth > max then max = s.depth
     max
 
   def downlinkQueueCapacity: Int = downlinkCapacityRef.get()
 
+  /** 下行队列深度读数（活跃周期的最大值；陈旧衰减口径同 [[uplinkQueueDepth]]）。 */
   def downlinkQueueDepth: Int =
+    val now = nowMs()
     var max = 0
     val it = downlinkDepths.values().iterator()
     while it.hasNext do
-      val v = it.next().intValue()
-      if v > max then max = v
+      val s = it.next()
+      if now - s.atMs <= LagScorecard.DepthFreshMs && s.depth > max then max = s.depth
     max
 
   def writeStallCount: Long = writeStallEvents.get()
@@ -438,6 +455,15 @@ object LagScorecard:
   val DefaultWindowMs: Long = 300_000L
   val DefaultUplinkCapacity: Int = 64
   val DefaultDownlinkCapacity: Int = 64
+
+  /**
+   * 队列深度读数新鲜窗（ms；#5848 批 5，2026-12-22）：超过该窗未刷新的周期深度
+   * 视为陈旧，不再计入 max。取 15s = 与 RelayFrameSender 的写停顿判死窗
+   * （SendTimeoutSec=15）同族——活跃周期每拍 take/offer 都会刷新（容量等待循环里
+   * ≤400ms 一刷），真实满队列绝不误消；只有已停摆/已摘除而未清理的周期条目才会
+   * 过窗。
+   */
+  val DepthFreshMs: Long = 15_000L
 
   val SweepIntervalSec: Int =
     sys.props.getOrElse("nebflow.lag.sweepIntervalSec", "60").toInt.max(10)

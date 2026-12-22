@@ -11,6 +11,7 @@ import nebflow.shared.PathUtil
 import org.http4s.HttpApp
 
 import java.net.http.WebSocket
+import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.{CompletableFuture, ConcurrentLinkedQueue}
@@ -236,6 +237,156 @@ class NeblinkPortalLanesSpec extends CatsEffectSuite:
     )
     val only = cycle.uplink.peek()
     assertEquals(cycle.nextUplinkForPump(), only)
+
+  // ── #5848 批 1（2026-12-22）：bulk 队头不挡小件（分片间穿插） ────────────
+
+  /** bulk 件（raw 载荷 > UplinkSmallFrameBytes，生产同构：一条大页 / 大文件载荷）。 */
+  private def bulkItem(rid: String = UuidLanes): PortalTunnelBridge.WsCycle.UplinkItem.Frame =
+    PortalTunnelBridge.WsCycle.UplinkItem.Frame(
+      WsFrame(rid, "text", new Array[Byte](PortalTunnelBridge.UplinkSmallFrameBytes + 1), fin = true)
+    )
+
+  private def kindOf(item: PortalTunnelBridge.WsCycle.UplinkItem): String = item match
+    case null => "empty"
+    case f: PortalTunnelBridge.WsCycle.UplinkItem.Frame =>
+      if f.frame.data.length > PortalTunnelBridge.UplinkSmallFrameBytes then "bulk" else s"small(${f.frame.data(0)})"
+    case _: PortalTunnelBridge.WsCycle.UplinkItem.RelayClose => "close"
+    case other => s"other(${other.getClass.getSimpleName})"
+
+  test("#5848 L7 bulk 队头不挡小件：sub-4KiB 增量穿插先行，插队额度（8）用尽即放行 bulk"):
+    val cycle = new PortalTunnelBridge.WsCycle(UuidLanes)
+    cycle.uplink.offer(bulkItem())
+    (1 to 20).foreach(i => cycle.uplink.offer(frame(i))) // 20 件 1B 小件排在 bulk 之后
+    val kinds = List.fill(30)(cycle.nextUplinkForPump()).map(kindOf)
+    assertEquals(kinds.take(8).map(_.take(5)), List.fill(8)("small"), "前 8 件：小件全部越过 bulk 队头先行")
+    assertEquals(kinds.take(8), (1 to 8).map(i => s"small($i)").toList, "越队小件彼此保序")
+    assertEquals(kinds(8), "bulk", "第 9 件：插队额度（8）用尽 ⇒ bulk 放行（防饿死，ControlGrantCap 同族口径）")
+    assertEquals(kinds.slice(9, 21), (9 to 20).map(i => s"small($i)").toList, "bulk 放行后剩余小件按序出线")
+    assertEquals(kinds.drop(21), List.fill(9)("empty"), "21 件全部出线后取件返回 null")
+    assertEquals(cycle.uplink.size(), 0, "数据队列必须排空")
+
+  test("#5848 L7b 无小件时 bulk 直出：零重排，bulk 之间保序"):
+    val cycle = new PortalTunnelBridge.WsCycle(UuidLanes)
+    val b1 = bulkItem()
+    val b2 = bulkItem()
+    cycle.uplink.offer(b1)
+    cycle.uplink.offer(b2)
+    assertEquals(cycle.nextUplinkForPump(), b1, "队列里没有小件 ⇒ 队头 bulk 原样直出")
+    assertEquals(cycle.nextUplinkForPump(), b2, "bulk 之间保序")
+    assertEquals(cycle.nextUplinkForPump(), null)
+
+  test("#5848 L7c 插队不越 relay_close：数据排空前关闭帧仍不出线"):
+    val cycle = new PortalTunnelBridge.WsCycle(UuidLanes)
+    cycle.uplink.offer(bulkItem())
+    (1 to 10).foreach(i => cycle.uplink.offer(frame(i)))
+    cycle.offerControl(PortalTunnelBridge.WsCycle.UplinkItem.RelayClose(1000, "bye"))
+    val kinds = List.fill(12)(cycle.nextUplinkForPump()).map(kindOf)
+    assertEquals(
+      kinds,
+      (1 to 8).map(i => s"small($i)").toList ++ List("bulk") ++
+        (9 to 10).map(i => s"small($i)").toList ++ List("close"),
+      "小件穿插之后数据仍必须先于 relay_close 排空（L4 纪律在插队下不变）"
+    )
+
+  // ── #5848 批 4（2026-12-22）：增量合并 / 丢旧留新 / token 增量不落死信 ────
+
+  /** 生产同构的 agentThinking 增量件（AgentStreamPipelines 形状：type/agentId/delta）。 */
+  private def deltaItem(
+    agentId: String,
+    delta: String,
+    rid: String = UuidLanes
+  ): PortalTunnelBridge.WsCycle.UplinkItem.Frame =
+    PortalTunnelBridge.WsCycle.UplinkItem.Frame(
+      WsFrame(
+        rid,
+        "text",
+        s"""{"type":"agentThinking","agentId":"$agentId","delta":"$delta"}""".getBytes(UTF_8),
+        fin = true
+      )
+    )
+
+  private def payloadOf(item: PortalTunnelBridge.WsCycle.UplinkItem): String = item match
+    case f: PortalTunnelBridge.WsCycle.UplinkItem.Frame => new String(f.frame.data, UTF_8)
+    case other => s"<${other.getClass.getSimpleName}>"
+
+  test("#5848 D0 增量流键与合并纯函数：agentThinking→agentId；不同流/不同形/非字符串 delta 不并"):
+    import PortalTunnelBridge.WsCycle.{deltaStreamKeyOf, mergeDeltaFrames}
+    val a = """{"type":"agentThinking","agentId":"w1","delta":"ab"}""".getBytes(UTF_8)
+    val a2 = """{"type":"agentThinking","agentId":"w1","delta":"cd"}""".getBytes(UTF_8)
+    val otherAgent = """{"type":"agentThinking","agentId":"w2","delta":"cd"}""".getBytes(UTF_8)
+    val otherShape = """{"type":"agentThinking","agentId":"w1","block":2,"delta":"cd"}""".getBytes(UTF_8)
+    val notString = """{"type":"agentThinking","agentId":"w1","delta":3}""".getBytes(UTF_8)
+    val thinking = """{"type":"thinkingDelta","sessionId":"s1","delta":"xy"}""".getBytes(UTF_8)
+    val plain = """{"type":"injected","text":"hi"}""".getBytes(UTF_8)
+
+    assertEquals(deltaStreamKeyOf(a), Some("agentThinking:w1"))
+    assertEquals(deltaStreamKeyOf(thinking), Some("thinkingDelta:s1"))
+    assertEquals(deltaStreamKeyOf(plain), None, "非增量帧 = None")
+    assertEquals(deltaStreamKeyOf("""{"type":"agentThinking"}""".getBytes(UTF_8)), None, "键缺失 = None")
+    assertEquals(deltaStreamKeyOf(new Array[Byte](PortalTunnelBridge.UplinkSmallFrameBytes + 1)), None, "超小件阈值 = None")
+
+    assertEquals(mergeDeltaFrames(a, a2).map(b => new String(b, UTF_8)), Some("""{"type":"agentThinking","agentId":"w1","delta":"abcd"}"""))
+    assertEquals(mergeDeltaFrames(a, otherAgent), None, "不同 agent 不并")
+    assertEquals(mergeDeltaFrames(a, otherShape), None, "字段集不同（不同 thinking 块）不并")
+    assertEquals(mergeDeltaFrames(a, notString), None, "delta 非字符串不并")
+
+  test("#5848 D1 队尾同流增量合并：连续同 agent 增量并成一帧（队列不增，零语义损失）"):
+    val bridge = mkBridge(new FakeWebSocket)
+    val cycle = new PortalTunnelBridge.WsCycle(UuidLanes)
+    bridge.offerUplinkAwaitCapacity(cycle, deltaItem("w1", "ab"))
+    bridge.offerUplinkAwaitCapacity(cycle, deltaItem("w1", "cd"))
+    assertEquals(cycle.uplink.size(), 1, "合并后队列不增")
+    val head = cycle.nextUplinkForPump()
+    assert(payloadOf(head).contains(""""delta":"abcd""""), s"两段 delta 必须拼接进一帧：${payloadOf(head)}")
+
+  test("#5848 D2 不同 agent 的增量不合并（保守回退正常入队）"):
+    val bridge = mkBridge(new FakeWebSocket)
+    val cycle = new PortalTunnelBridge.WsCycle(UuidLanes)
+    bridge.offerUplinkAwaitCapacity(cycle, deltaItem("w1", "ab"))
+    bridge.offerUplinkAwaitCapacity(cycle, deltaItem("w2", "cd"))
+    assertEquals(cycle.uplink.size(), 2, "不同流键 = 不合并，两件都保")
+
+  test("#5848 D3 队列 >50% 丢旧留新：同流键陈旧增量被摘除，最新一件直进"):
+    val bridge = mkBridge(new FakeWebSocket)
+    val cycle = new PortalTunnelBridge.WsCycle(UuidLanes)
+    (1 to 33).foreach(i => cycle.uplink.offer(deltaItem("w1", s"old$i"))) // 33/64 = >50%
+    bridge.offerUplinkAwaitCapacity(cycle, deltaItem("w1", "NEW"))
+    assertEquals(cycle.uplink.size(), 1, "33 件陈旧增量全部被摘除，只留最新")
+    assert(payloadOf(cycle.uplink.peek()).contains(""""delta":"NEW""""), s"留下的必须是新件：${payloadOf(cycle.uplink.peek())}")
+
+  test("#5848 D4 队列恰在 50% 不丢旧：走队尾合并（零损失），丢旧只在严格 >50% 触发"):
+    val bridge = mkBridge(new FakeWebSocket)
+    val cycle = new PortalTunnelBridge.WsCycle(UuidLanes)
+    (1 to 32).foreach(i => cycle.uplink.offer(deltaItem("w1", s"old$i"))) // 32/64 = 恰 50%
+    bridge.offerUplinkAwaitCapacity(cycle, deltaItem("w1", "NEW"))
+    assertEquals(cycle.uplink.size(), 32, "未过压 ⇒ 不丢旧（一件不少）")
+    val drained = List.fill(32)(cycle.nextUplinkForPump()).map(payloadOf)
+    assert(
+      drained.last.contains(""""delta":"old32NEW""""),
+      s"新增量与队尾合并（coalesced 机制，零损失）：${drained.last}"
+    )
+
+  test("#5848 D5 满队列上等待超预算的增量：直接丢弃、不落死信（token 增量不该死信）"):
+    val bridge = mkBridge(new FakeWebSocket)
+    val cycle = new PortalTunnelBridge.WsCycle(UuidLanes)
+    bridge.wsCycles.put(UuidLanes, cycle) // 注册 = 活周期
+    (0 until Slots).foreach(_ => cycle.uplink.offer(frame(0x11))) // 非增量填满 64 槽
+    val before = PortalRelayMetrics.uplinkDeltaDroppedCount
+    bridge.offerUplinkAwaitCapacity(cycle, deltaItem("w1", "X"), waitBudgetMs = 50, nowNanos = () => System.nanoTime())
+    assertEquals(cycle.uplink.size(), Slots, "满队列保持原样")
+    assert(
+      PortalRelayMetrics.uplinkDeltaDroppedCount > before,
+      "超预算增量必须计入 deltaDropped 读数"
+    )
+    PortalUplinkDeadLetter.pending.map(entries => assert(entries.isEmpty, s"token 增量绝不落死信：$entries"))
+
+  test("#5848 D6 死周期上的增量：直接丢弃、不落死信"):
+    val bridge = mkBridge(new FakeWebSocket)
+    val cycle = new PortalTunnelBridge.WsCycle(UuidLanes) // 不注册 = 周期已死
+    (0 until Slots).foreach(_ => cycle.uplink.offer(frame(0x11)))
+    bridge.offerUplinkAwaitCapacity(cycle, deltaItem("w1", "X"), waitBudgetMs = 50, nowNanos = () => System.nanoTime())
+    assertEquals(cycle.uplink.size(), Slots)
+    PortalUplinkDeadLetter.pending.map(entries => assert(entries.isEmpty, s"死周期的增量重放毫无价值：$entries"))
 
   // ── L6：周期已死也不把控制件挤进死信 ────────────────────────────────────
 

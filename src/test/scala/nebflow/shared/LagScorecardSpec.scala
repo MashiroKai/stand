@@ -69,6 +69,19 @@ class LagScorecardSpec extends FunSuite:
     assertEquals(sc.uplinkQueueDepth, 57)
     assert(!sc.degraded)
 
+  test("上行深度按 lastActivity 衰减：超新鲜窗未刷新的陈旧满队列不再压住读数（#5848 批 5）"):
+    val (sc, clock) = mk()
+    sc.updateUplinkDepth("stale", 64, 64)
+    assertEquals(sc.uplinkQueueDepth, 64)
+    clock.advance(LagScorecard.DepthFreshMs + 1L)
+    assertEquals(
+      sc.uplinkQueueDepth,
+      0,
+      "陈旧满队列不得永久压住水位（修前全表取 max，一个曾经打满的周期让 /api/neblink/status 永远显示 64/64）"
+    )
+    sc.updateUplinkDepth("fresh", 10, 64)
+    assertEquals(sc.uplinkQueueDepth, 10, "活跃周期照常计入")
+
   test("历史分页：p50/p95 与最大字节越阈；阈值内不降级"):
     val (sc, _) = mk()
     // 阈值内：[10,20,30,40,50] ms，字节 ≤ 2.5 MiB
@@ -86,10 +99,10 @@ class LagScorecardSpec extends FunSuite:
     List(10L, 20L, 30L, 40L, 5000L).foreach(ms => slow.recordHistoryPage(ms, 1024L))
     assertEquals(slow.reasons, List("historyP95Ms=5000>2000"))
 
-    // 响应字节超 640 KiB 回归线（P1-1 下调：服务端 512 KiB 页上限）⇒ 降级
+    // 响应字节超 160 KiB 回归线（#5848：服务端 128 KiB 页上限 + 封装余量）⇒ 降级
     val (big, _) = mk()
     big.recordHistoryPage(5L, 3L * 1024L * 1024L)
-    assertEquals(big.reasons, List("historyMaxBytes=3145728>655360"))
+    assertEquals(big.reasons, List("historyMaxBytes=3145728>163840"))
 
   test("emitSweep：INFO 恒出；越阈 WARN 固定前缀并走 LogRateLimiter 限频（欠账 suppressed）"):
     val (sc, clock) = mk()
