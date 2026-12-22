@@ -84,10 +84,18 @@ body.mobile-layer .mh-search-dock {
    非查询态：带**脱离文档流**贴页顶 —— 收编滚区拿回页体全高，内容自带的让位内距
    随滚动滚走 ⇒ 内容从带内连续穿过。带本体零底色/零毛玻璃/手势穿透，
    只有条本体（长条或圆钮）接事件。
-   查询态（.has-query）恢复流内形态：那时带要吃满余量装结果流，与列表互斥。 */
+   查询态（.has-query）恢复流内形态：那时带要吃满余量装结果流，与列表互斥。
+   🔴 顶距修正（delegate 5910 批 2026-12-22，作者实拍 IMG_2865/IMG_2866）：
+   absolute 子件的 top 基准 = .mobile-page 的 padding box **顶缘** —— 壳
+   .mobile-page-nohead 的 padding-top 推不动它（旧注「安全区由壳垫、零重复」
+   论断不成立）。真机上带 top:0 = 条/圆钮钻进状态栏（实拍搜索框与 10:03 同行、
+   收起圆钮与电量同高）。修正 = 带自带 env(safe-area-inset-top)（与壳同值、
+   各自承担自己的定位系），带内条/圆钮恒在安全区之下 --mchrome-top 档 ——
+   与聊天根顶带圆钮（top: calc(16px + safe)，mobileLayer.css 聊天根悬浮
+   圆钮块）严格同带对齐。 */
 body.mobile-layer .mh-search-dock:not(.has-query) {
   position: absolute;
-  top: 0;
+  top: env(safe-area-inset-top, 0px);
   left: 0;
   right: 0;
   height: var(--mhsc-band);

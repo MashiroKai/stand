@@ -494,12 +494,18 @@ body.mobile-layer {
      起该高度 = 胶囊本体高；safe-area 净空与左右/底边距外置成三枚新 token：
      · --dock-inset-x  胶囊左右屏幕边距（悬浮形态的留白源）；
      · --dock-inset-b  胶囊底缘距 safe-area（home indicator）上缘的净空 ——
-                       胶囊整体悬在 home 区之上，避让语义保留；
+                       胶囊整体悬在 home 区之上，避让语义保留
+                       （delegate 5910 批 2026-12-22 作者令逐字「包括我们 dock
+                       栏都可以再往底部靠靠」：8 → 4px —— 真机底距 = safe 34
+                       + 8 = 42px 过空，收半档贴向底部安全区下沿，D-1 结构
+                       判据（bottom = safe + inset-b 单源）不变；下游
+                       --mobile-dock-top/-clearance、--fab-corner-bottom 全部
+                       派生跟随，零第二处改值）；
      · --dock-gap      胶囊上缘与上方输入卡底缘的呼吸间隙（收形批曾归零的
                        缝，本批按令恢复为常量缝）。 */
   --dock-h: 54px;
   --dock-inset-x: 12px;
-  --dock-inset-b: 8px;
+  --dock-inset-b: 4px;
   --dock-gap: 10px;
   /* 社交对话悬浮输入条足迹（浮层三件批 2026-11-18；末条被输入条遮挡批 2026-12-05
      改为**测量值**供给）：滚域末端净空 = 输入条层 + --mobile-dock-clearance。
@@ -1131,9 +1137,16 @@ body.mobile-layer .mobile-page[data-page^="settings-"] .mobile-page-body {
    与页面标题重叠（"acto"/"通知"被压在按钮下）」「消息记录搜索按钮压在消息上」
    ——根页（消息记录 / 画布 / 联系人 / 看板 / 工作台）正是 nohead 页，顶归零
    让首行直接落到 48px 悬浮钮命中区里。现改为与详情页同档让位（--mtitle-lead
-   + safe-area），浮钮仍在内容之上，但静止态首行不再钻到钮下。 */
+   + safe-area），浮钮仍在内容之上，但静止态首行不再钻到钮下。
+   🔴🔴 nohead 安全区双计修正（delegate 5910 批 2026-12-22，作者实拍 IMG_2866/
+   IMG_2867）：壳 .mobile-page-nohead 已垫 env(safe-area-inset-top)（上方
+   壳块），本条页体再吃一次同值 ⇒ 真机（safe≈59）每个 nohead 根页顶部多出
+   整条 safe 空白（消息/联系人/看板首行 top≈130、工作台头像卡 top≈150）。
+   修正 = 页体只留 --mtitle-lead 12 呼吸缝，安全区由壳**单点**承担——
+   absolute 浮件（搜索带 mobileSearchFlat.css / 收编面自垫让位）本条不推，
+   各自的 env() 责任见各自块。 */
 body.mobile-layer .mobile-page-nohead .mobile-page-body {
-  padding-top: calc(var(--mtitle-lead) + env(safe-area-inset-top, 0px));
+  padding-top: var(--mtitle-lead);
 }
 /* 滚动面末端净空（滚域内容级 reserve 单源，见文件上方 --mobile-scroll-end 注）：
    写在**滚动内容**上（页体自身滚动时即页体 padding-bottom；页体只是外壳时
