@@ -15,9 +15,11 @@
 //   C. S3 未命中就地解释卡：@ 了本群不存在的 Bot 名字 ⇒ 消息**照发**（请求体无
 //      mentions 键），发送确认后右对齐说明卡（「没有叫「X」的群 Bot · 消息已发送，
 //      但不会触发任何 Bot · 本群可 @：…」）。
-//   D. 方案 A 只读跳转条：Bot 入群（bot.group 服务端绑定）后原 1:1 Bot 会话输入框
-//      只读（input.disabled）+ 跳转条（「{Bot名} 在「{群名}」待命」/「此会话已只读 ·
-//      点按前往群里 @ 它」/ 28px 绿圆箭头）+ 上方系统卡；点按跳对应群；出群
+//   D. 方案 B 只读封条（作者令 2026-12-22 22:25 覆写方案 A 换卡渲染）：Bot 入群
+//      （bot.group 服务端绑定）后原 1:1 Bot 会话输入行**原样保留可见**、只封交互
+//      （控件 pointer-events:none + input.disabled 双保险），#input-wrap 内叠封条、
+//      中间浮跳转胶囊（「{Bot名} 在「{群名}」待命」/「此会话已只读 · 点按前往群里
+//      @ 它」/ 绿圆箭头）；点按跳对应群并预填「@{Bot名} 」草稿；出群
 //      （FM_GROUPS_CHANGED → 重取 /api/bots 无绑定）⇒ 只读整体卸载恢复输入。
 //
 // 🔴 驱动面：真 web 树（真 index.html / 真模块图 / 真 CSS）+ route 桩（REST/WS 零后端）
@@ -35,7 +37,9 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = join(HERE, '..', 'src', 'main', 'resources', 'web');
-const EVIDENCE_DIR = 'D:\\stand\\stand\\.stand\\tmp\\group-panel-merge-20261220\\evidence';
+// 证据目录：默认沿用本批 20261220 目录；跨批复跑（如 readonly-input-overlay-20261222
+// 的改前/改后对读）用 GPM_EVIDENCE_DIR 覆盖 —— 禁覆写他批证据。
+const EVIDENCE_DIR = process.env.GPM_EVIDENCE_DIR || 'D:\\stand\\stand\\.stand\\tmp\\group-panel-merge-20261220\\evidence';
 mkdirSync(EVIDENCE_DIR, { recursive: true });
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2' };
 
@@ -121,6 +125,8 @@ const OWN_BOTS = [
     group: { conversationId: 'g-1', title: '产品设计评审组', displayName: '速记助手', joinedAt: T0 - 1800e3, hostDeviceId: 'self-1' },
   },
 ];
+/** 群绑定夹具原值（D3 出群腿置空后由本值归还 —— 桩数组是进程级单件）。 */
+const GROUP_BINDING = OWN_BOTS[0].group;
 
 /** Node 侧捕获的群发请求（POST /api/groups/{id}/messages）。 */
 const SENT = [];
@@ -625,7 +631,9 @@ try {
     await page.context().close();
   }
 
-  // ══ D. 方案 A 只读跳转条（桌面 1440）══
+  // ══ D. 方案 B 只读封条（桌面 1440；作者令 2026-12-22 22:25 覆写方案 A 换卡渲染，
+  //    23:35「这好像有点重叠」⇒ 文字输入封住不可见；03:32「两边的按钮怎么没了…
+  //    终止是肯定可以点的」⇒ 按钮照常显示、终止/跳过不封可点）══
   {
     const { page } = await newPage(browser);
     // 等 Bot 缓存到手（bot:true ⇒ boot 拍 ensureBotsLoaded；只读条判据源）
@@ -634,7 +642,7 @@ try {
       return b.getCachedBots().some((x) => x && x.sessionId === 'bot-sess-a');
     }, undefined, { timeout: 10000 });
 
-    // 切到 Bot 会话（bot.group 已绑定）⇒ 输入族关闸 + 只读跳转条 + 系统卡
+    // 切到 Bot 会话（bot.group 已绑定）⇒ 按钮照常显示、仅文字输入封住 + 封条中间独占浮跳转胶囊
     await page.evaluate(async () => {
       const sb = await import('/js/sidebar.js');
       sb.switchToSession('bot-sess-a');
@@ -643,58 +651,92 @@ try {
     const ro = await page.evaluate(() => {
       const bar = document.getElementById('input-bar');
       const input = /** @type {HTMLTextAreaElement} */ (document.getElementById('input'));
-      const stack = bar?.querySelector('.bot-group-readonly-stack');
-      const card = bar?.querySelector('.bot-group-readonly-card');
-      const btn = /** @type {HTMLButtonElement|null} */ (bar?.querySelector('.bot-group-readonly-bar'));
-      const inputWrap = bar?.querySelector('#input-wrap');
+      const wrap = bar?.querySelector('#input-wrap');
+      const seal = bar?.querySelector('.bot-group-readonly-seal');
+      const btn = /** @type {HTMLButtonElement|null} */ (seal?.querySelector('.bot-group-readonly-bar'));
+      const sendBtn = bar?.querySelector('#send-btn');
+      const orb = document.getElementById('mic-orb-wrap');
+      const attach = document.getElementById('attach-btn');
       return {
         readonlyClass: bar?.classList.contains('is-bot-group-readonly') || false,
         inputDisabled: !!input && input.disabled,
-        cardText: card?.textContent || '',
+        sealInWrap: !!seal && !!wrap?.contains(seal),
         t1: btn?.querySelector('.bgr-t1')?.textContent || '',
         t2: btn?.querySelector('.bgr-t2')?.textContent || '',
         goIcon: !!btn?.querySelector('.bgr-go [data-lucide="arrow-right"], .bgr-go svg'),
         usersIcon: !!btn?.querySelector('.bgr-ic [data-lucide="users"], .bgr-ic svg'),
-        inputWrapHidden: inputWrap ? getComputedStyle(inputWrap).display === 'none' : null,
-        stackIsButton: btn?.tagName === 'BUTTON',
+        wrapBoxIntact: !!wrap && wrap.getBoundingClientRect().width > 0 && wrap.getBoundingClientRect().height > 0,
+        inputHidden: !!input && getComputedStyle(input).visibility === 'hidden',
+        orbVisible: !!orb && getComputedStyle(orb).visibility !== 'hidden',
+        attachVisible: !!attach && getComputedStyle(attach).visibility !== 'hidden',
+        sendVisible: !!sendBtn && getComputedStyle(sendBtn).visibility !== 'hidden',
+        sendPointerNone: sendBtn ? getComputedStyle(sendBtn).pointerEvents === 'none' : null,
+        sealPointerAuto: seal ? getComputedStyle(seal).pointerEvents !== 'none' : null,
+        pillIsButton: btn?.tagName === 'BUTTON',
       };
     });
     check('D1a: #input-bar 挂 is-bot-group-readonly', ro.readonlyClass);
     check('D1b: 主输入框 disabled（直接输入关闸）', ro.inputDisabled);
-    check('D1c: 系统卡 = 「速记助手 已加入群聊，此会话转为只读」',
-      ro.cardText === '速记助手 已加入群聊，此会话转为只读', JSON.stringify(ro.cardText));
-    check('D1d: 跳转条文案 = 「速记助手 在「产品设计评审组」待命」+ 只读提示',
+    check('D1c: 封条叠在 #input-wrap 内（按钮照常显示，仅文字输入封住不可见）',
+      ro.sealInWrap && ro.wrapBoxIntact && ro.inputHidden && ro.orbVisible && ro.attachVisible && ro.sendVisible,
+      JSON.stringify({ sealInWrap: ro.sealInWrap, wrapBoxIntact: ro.wrapBoxIntact, inputHidden: ro.inputHidden, orbVisible: ro.orbVisible, attachVisible: ro.attachVisible, sendVisible: ro.sendVisible }));
+    check('D1d: 跳转胶囊文案 = 「速记助手 在「产品设计评审组」待命」+ 只读提示',
       ro.t1 === '速记助手 在「产品设计评审组」待命' && ro.t2 === '此会话已只读 · 点按前往群里 @ 它',
       JSON.stringify({ t1: ro.t1, t2: ro.t2 }));
-    check('D1e: 跳转条 = 整条 button + Users 圆 + 28px 绿圆箭头（图标在位）',
-      ro.stackIsButton && ro.usersIcon && ro.goIcon);
-    check('D1f: 输入族 CSS 隐藏（#input-wrap display:none）', ro.inputWrapHidden === true);
+    check('D1e: 跳转胶囊 = button + Users 圆 + 绿圆箭头（图标在位）',
+      ro.pillIsButton && ro.usersIcon && ro.goIcon);
+    check('D1f: 交互封死：发送键 pointer-events:none + 封条自身吃指针',
+      ro.sendPointerNone === true && ro.sealPointerAuto === true,
+      JSON.stringify({ sendPointerNone: ro.sendPointerNone, sealPointerAuto: ro.sealPointerAuto }));
+    // 作者 03:32 令「终止是肯定可以点的」：中断腿（#stop-btn）不得被只读 CSS 封——
+    // display:none 是生成期默认态（app 自管），这里只断言级联值未被我方规则改写
+    // （pointer-events 保持 auto、visibility 保持 visible；display:none 下
+    // getComputedStyle 照常返回级联值，无需强改内联样式）。
+    const stopProbe = await page.evaluate(() => {
+      const stop = document.getElementById('stop-btn');
+      if (!stop) return null;
+      const cs = getComputedStyle(stop);
+      return { pointerOk: cs.pointerEvents !== 'none', visibilityOk: cs.visibility !== 'hidden' };
+    });
+    check('D1g: 终止按钮不被只读 CSS 封（可点可用，作者 03:32 令）',
+      !!stopProbe && stopProbe.pointerOk && stopProbe.visibilityOk, JSON.stringify(stopProbe));
     await page.screenshot({ path: join(EVIDENCE_DIR, 'impl-readonly-jump-desktop-light.png') });
 
-    // ── D2 点按跳群：fm 群窗打开 ──
+    // ── D2 点按跳群：fm 群窗打开 + 草稿预填 @ 该 Bot ──
     await page.click('.bot-group-readonly-bar');
     await page.waitForSelector('#fm-chat-overlay .fm-modal .fm-flow', { timeout: 8000 });
     await page.waitForSelector('.fm-main-head .fm-gs-open', { timeout: 8000 });
     check('D2: 点按只读条跳到对应群（fm 群窗打开，身份头 = 群名）',
       (await rowText(page, '.fm-main-head .fm-modal-name')) === '产品设计评审组');
+    const prefill = await page.evaluate(() => {
+      const el = /** @type {HTMLTextAreaElement|null} */ (document.querySelector('.fm-modal textarea.fm-input'));
+      return el ? el.value : '';
+    });
+    check('D2b: 跳转带上 @（群窗草稿预填「@速记助手 」）', prefill.startsWith('@速记助手 '), JSON.stringify(prefill));
     await page.keyboard.press('Escape');
     await page.waitForTimeout(300);
 
-    // ── D3 出群卸载：服务端解除 bot.group + FM_GROUPS_CHANGED ⇒ 只读条摘除、输入恢复 ──
+    // ── D3 出群卸载：服务端解除 bot.group + FM_GROUPS_CHANGED ⇒ 只读封条摘除、输入恢复 ──
     OWN_BOTS[0].group = undefined;
     await page.evaluate(() => { window.dispatchEvent(new CustomEvent('fm-groups-changed')); });
     await page.waitForFunction(() => !document.getElementById('input-bar')?.classList.contains('is-bot-group-readonly'), undefined, { timeout: 8000 });
     const after = await page.evaluate(() => {
       const bar = document.getElementById('input-bar');
       const input = /** @type {HTMLTextAreaElement} */ (document.getElementById('input'));
+      const sendBtn = document.getElementById('send-btn');
       return {
         readonlyGone: !bar?.classList.contains('is-bot-group-readonly'),
-        stackGone: !bar?.querySelector('.bot-group-readonly-stack'),
+        sealGone: !bar?.querySelector('.bot-group-readonly-seal'),
         inputEnabled: !!input && !input.disabled,
+        inputVisibleBack: !!input && getComputedStyle(input).visibility !== 'hidden',
+        sendVisibleBack: !!sendBtn && getComputedStyle(sendBtn).visibility !== 'hidden',
       };
     });
     check('D3: 出群后只读 chrome 整体卸载 + 输入恢复（GBP-SCN-016）',
-      after.readonlyGone && after.stackGone && after.inputEnabled, JSON.stringify(after));
+      after.readonlyGone && after.sealGone && after.inputEnabled && after.inputVisibleBack && after.sendVisibleBack, JSON.stringify(after));
+    // 夹具归还：D3 的置空是**进程级**变异（/api/bots 桩读同一数组），不归还 ⇒
+    // 后续段（G 视觉矩阵的新页面 boot）取到无绑定 Bot，只读态永不闭合。
+    OWN_BOTS[0].group = GROUP_BINDING;
     await page.context().close();
   }
 
@@ -747,6 +789,41 @@ try {
     await page.screenshot({ path: join(EVIDENCE_DIR, `impl-panel-desktop-${scheme}.png`) });
     await closePanel(page);
     await page.context().close();
+  }
+
+  // ══ G. 只读封条视觉矩阵（作者令 2026-12-22 22:25：{桌面 1440, 手机 390} × {亮, 暗}
+  //    四帧 —— 方案 A「整块换卡」→ 方案 B「原输入行原样 + 中间封条」改前/改后对读
+  //    证据；跨批复跑用 GPM_EVIDENCE_DIR 分目录，禁覆写他批帧）══
+  for (const vp of [
+    { tag: 'desktop', width: 1440, height: 900, mobile: false },
+    { tag: 'mobile', width: 390, height: 844, mobile: true },
+  ]) {
+    for (const scheme of ['light', 'dark']) {
+      const { page } = await newPage(browser, { width: vp.width, height: vp.height },
+        { colorScheme: scheme, isMobile: vp.mobile, hasTouch: vp.mobile, deviceScaleFactor: 2 });
+      await page.waitForFunction(async () => {
+        const b = await import('/js/botMode.js');
+        return b.getCachedBots().some((x) => x && x.sessionId === 'bot-sess-a');
+      }, undefined, { timeout: 10000 });
+      await page.evaluate(async () => {
+        const sb = await import('/js/sidebar.js');
+        sb.switchToSession('bot-sess-a');
+      });
+      await page.waitForSelector('#input-bar.is-bot-group-readonly', { timeout: 8000 });
+      // 手机层：会话视图 = 页册 'chat' 根（navController 栈模型 stack[0] ∈ 'chat' ∪
+      // 五栏根）；switchToSession 只切主窗会话态，手机页册仍停在 'messages' ⇒
+      // 须 pushPage('chat')（内部转 openMobileChat）把会话根顶到栈顶再拍。
+      if (vp.mobile) {
+        await page.evaluate(async () => {
+          const nav = await import('/js/mobile/navController.js');
+          nav.pushPage('chat');
+        });
+        await page.waitForFunction(() => !document.body.classList.contains('mf-page-open'), undefined, { timeout: 8000 });
+      }
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: join(EVIDENCE_DIR, `readonly-overlay-${vp.tag}-${scheme}.png`) });
+      await page.context().close();
+    }
   }
 } catch (err) {
   failed++;

@@ -602,7 +602,6 @@ export default {
   // 1:1 会话的只读跳转条 + 流内系统卡文案。
   'messages.botGroupStandingBy': '{bot} 在「{group}」待命',
   'messages.botGroupReadonlyHint': '此会话已只读 · 点按前往群里 @ 它',
-  'messages.botGroupReadonlyCard': '{bot} 已加入群聊，此会话转为只读',
   // 群资料单面板批（2026-12-20，方案①）：`messages.groupSettings` 死键已删——
   'messages.groupChatName': '群聊名称',
   'messages.groupAnnouncement': '群公告',

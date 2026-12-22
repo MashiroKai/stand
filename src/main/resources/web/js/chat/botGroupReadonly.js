@@ -1,17 +1,26 @@
-// botGroupReadonly.js — Bot 入群后原 1:1 会话的只读跳转条（方案 A，2026-12-20 追加范围）。
+// botGroupReadonly.js — Bot 入群后原 1:1 会话的只读封条（方案 B，作者令 2026-12-22 改法）。
 //
 // 规范依据 = GBP-REQ-006「原会话只读与消息流桥」：Bot 在群里 active 后，其原会话
 // （BotRecord.sessionId）**只关所有者直接输入**，入口与历史保持可见只读；本模块
 // 是该只读态的**呈现面**（数据判据 = `bot.group`，服务端 GroupBotReconciler 唯一写）。
 //
-// 结构（方案 A 样稿 option-a-readonly-jump.html）：
-//   · #input-bar 加 `is-bot-group-readonly` 类 ⇒ CSS 隐藏输入族（光球 / #input-wrap /
-//     skip / 附件 / 发送 / 停止），chips 行与既有胶囊（顶栏 pill 等）零改动；
-//   · 条内挂只读跳转条 `.bot-group-readonly-bar`：Users 图标圆 +
-//     「{Bot名} 在「{群名}」待命」+「此会话已只读 · 点按前往群里 @ 它」+ 28px 绿圆箭头，
-//     整条可点 ⇒ 动态 import messages.openConversation 跳到对应群（与 handoffCards
-//     同一动态缝，禁静态环）；
-//   · 条上方系统卡 `.bot-group-readonly-card`：「{Bot名} 已加入群聊，此会话转为只读」。
+// 结构（作者令 2026-12-22 22:25「不要改变原有的输入框结构 就是在中间加东西跳转
+// 就行 可以把原有的样式封住不让交互」—— 覆写方案 A 的「输入族隐藏 + 整块换卡」）：
+//   · #input-bar 加 `is-bot-group-readonly` 类 ⇒ 输入族**结构原样、按钮照常显示**
+//     （作者 2026-12-23 03:32 令「两边的按钮怎么没了 语音气泡发送按钮这些 终止是
+//     肯定可以点的」覆写 23:35 全隐方案）：合成腿（光球 / 附件 / 发送）原样显示、
+//     仅 pointer-events:none 封死；中断腿（终止 #stop-btn / 跳过 #skip-freeze-btn）
+//     **不封、可点**；只把 textarea（含占位文字）visibility:hidden —— 23:35
+//     「这好像有点重叠」：文字留在封条下会透出与胶囊相叠；chips / 附件预览等其余
+//     子件不藏，交互由封条吃指针封死；textarea `disabled` 双保险（disabled 元素
+//     不收键盘事件，Enter/粘贴/组字全链路到不了发送判定）；类摘除即整体恢复
+//     （卸载腿）。
+//   · #input-wrap 内叠一枚绝对定位封条 `.bot-group-readonly-seal`（inset:0）：
+//     拦下输入框区全部指针，中间浮一枚可点跳转胶囊 `.bot-group-readonly-bar`
+//     （Users 图标圆 + 「{Bot名} 在「{群名}」待命」+「此会话已只读 · 点按前往群里
+//     @ 它」+ 绿圆箭头）；点按 ⇒ 预填群窗草稿「@{Bot名} 」后动态 import
+//     messages.openConversation 跳到对应群（与 handoffCards 同一动态缝，禁静态环；
+//     @ 结构化组装仍由发送腿 groupMentionRefsOf 解析正文，这里只写正文不造第二套）。
 //
 // 同步契约：`syncBotGroupReadonlyChrome(botMatch|null)` 幂等，由 botMode
 // `syncMainSessionChrome` 每拍调用（会话切换 / Bot 缓存刷新都会经过）；
@@ -19,21 +28,22 @@
 
 import { t } from '../i18n.js';
 import { createIconsIn } from '../utils.js';
+import { getDraft, setDraft, draftKeyForConv } from '../input/draftStore.js';
 
-/** @type {HTMLElement|null} 只读栈（系统卡 + 跳转条，挂 #input-bar 尾部）。 */
-let stackEl = null;
-/** @type {HTMLElement|null} 只读跳转条（栈内）。 */
-/** @type {HTMLButtonElement | null} */
+/** @type {HTMLElement|null} 只读封条（#input-wrap 内绝对定位覆盖层）。 */
+let sealEl = null;
+/** @type {HTMLButtonElement | null} 封条内的跳转胶囊。 */
 let barEl = null;
-/** @type {HTMLElement|null} 只读系统卡（栈内，跳转条上方）。 */
-let cardEl = null;
+/** @type {{conversationId: string, title: string, botName: string}|null}
+ *  当前跳转目标（每次 sync 刷新；点击腿读它，禁用建条时的陈旧闭包值）。 */
+let currentBridge = null;
 /** @type {boolean} #input.disabled 的属主标记（卸载时恢复 false；他腿写 true 不背锅）。 */
 let ownsInputDisabled = false;
 
 /** 只读关闸是否在场（main/freeze.js 解冻腿的让位判据：解冻**不得**把只读禁用的
  *  输入件重新放开——同族先例 = 冻结对 clientReadOnly 的让位，本文件同一条纪律）。 */
 export function isBotGroupReadonlyEngaged() {
-  return !!(stackEl && stackEl.isConnected);
+  return !!(sealEl && sealEl.isConnected);
 }
 
 /** Bot 的群绑定（`bot.group`：服务端 BotGroupInfo 归一）；无绑定 ⇒ null。 */
@@ -54,70 +64,66 @@ function buildIcon(name, cls) {
   return i;
 }
 
-/** 卸载（幂等）：摘栈、恢复输入族可见、归还 #input.disabled。 */
+/** 卸载（幂等）：摘封条、恢复输入族指针（类摘除即恢复）、归还 #input.disabled。 */
 export function unmountBotGroupReadonly() {
-  if (stackEl) { stackEl.remove(); stackEl = null; }
+  if (sealEl) { sealEl.remove(); sealEl = null; }
   barEl = null;
-  cardEl = null;
+  currentBridge = null;
   const bar = document.getElementById('input-bar');
   if (bar) bar.classList.remove('is-bot-group-readonly');
   if (ownsInputDisabled) {
-    const input = /** @type {HTMLInputElement} */ (document.getElementById('input'));
+    const input = /** @type {HTMLTextAreaElement} */ (document.getElementById('input'));
     if (input) input.disabled = false;
     ownsInputDisabled = false;
   }
 }
 
 /**
- * 同步只读跳转条 chrome（幂等；botMatch=null = 卸载）。
+ * 同步只读封条 chrome（幂等；botMatch=null = 卸载）。
  * @param {any} botMatch 当前主窗活跃会话的 Bot 档案（syncMainSessionChrome 判定）
  */
 export function syncBotGroupReadonlyChrome(botMatch) {
-  const host = document.getElementById('input-bar');
-  if (!host) return;
+  const bar = document.getElementById('input-bar');
+  if (!bar) return;
   const bridge = botMatch ? bridgeOf(botMatch) : null;
   if (!bridge) {
-    if (barEl || cardEl || host.classList.contains('is-bot-group-readonly')) unmountBotGroupReadonly();
+    if (sealEl || barEl || bar.classList.contains('is-bot-group-readonly')) unmountBotGroupReadonly();
     return;
   }
+  const wrap = bar.querySelector('#input-wrap');
+  if (!wrap) return;
 
-  // 输入族关闸（GBP-SCN-014「直接输入被禁用」）：CSS 隐藏 + input.disabled 双保险
-  // ——disabled 元素不收键盘事件，Enter/粘贴/组字全链路到不了发送判定。
+  // 输入族关闸（GBP-SCN-014「直接输入被禁用」）：控件指针封死（CSS，样式零改动）
+  // + input.disabled 双保险——disabled 元素不收键盘事件，Enter/粘贴/组字全链路
+  // 到不了发送判定。
   // 🔴 强制认领（ownsInputDisabled 恒 true）：冻结引擎（main/freeze.js）解冻腿会清
   // #input.disabled——认领后由 freeze 让位（isBotGroupReadonlyEngaged 判据）+ 本属主
   // 标记卸载时归还，两条所有权路径各自闭合，禁竞态抹闸。
-  const input = /** @type {HTMLInputElement} */ (document.getElementById('input'));
+  const input = /** @type {HTMLTextAreaElement} */ (document.getElementById('input'));
   if (input && !input.disabled) { input.disabled = true; }
   ownsInputDisabled = true;
-  host.classList.add('is-bot-group-readonly');
+  bar.classList.add('is-bot-group-readonly');
+  currentBridge = bridge;
 
-  if (!stackEl || !stackEl.isConnected) {
-    stackEl = document.createElement('div');
-    stackEl.className = 'bot-group-readonly-stack';
-    host.appendChild(stackEl);
-  }
+  if (!sealEl || !sealEl.isConnected) {
+    sealEl = document.createElement('div');
+    sealEl.className = 'bot-group-readonly-seal';
 
-  // 系统卡（跳转条上方；本地呈现面，随卸载摘除 —— 出群即消失）。
-  const cardText = t('messages.botGroupReadonlyCard', { bot: bridge.botName });
-  if (!cardEl) {
-    cardEl = document.createElement('div');
-    cardEl.className = 'bot-group-readonly-card';
-    cardEl.setAttribute('role', 'status');
-    cardEl.appendChild(buildIcon('bot'));
-    cardEl.appendChild(document.createTextNode(cardText));
-    stackEl.appendChild(cardEl);
-  } else {
-    cardEl.replaceChildren(buildIcon('bot'), document.createTextNode(cardText));
-  }
-
-  // 只读跳转条（整条 button；点击跳群 —— 动态 import 防静态环）。
-  if (!barEl) {
+    // 跳转胶囊（封条中间唯一可点件；点按 = 预填 @ 后跳群 —— 动态 import 防静态环）。
     barEl = document.createElement('button');
     barEl.type = 'button';
     barEl.className = 'bot-group-readonly-bar';
     barEl.addEventListener('click', () => {
+      const target = currentBridge;
+      if (!target) return;
+      // 群窗草稿预填「@{Bot名} 」（作者令 2026-12-22：跳转**带上 @**）：draftStore
+      // 单点写，openConversation 开窗腿自动恢复（messages.js getDraft → setComposerText）；
+      // mentions 结构化组装仍走发送腿 groupMentionRefsOf 的正文解析 —— 这里只写正文。
+      const key = draftKeyForConv(target.conversationId);
+      const existing = (getDraft(key) || '').replace(/^\s+/, '');
+      setDraft(key, existing ? '@' + target.botName + ' ' + existing : '@' + target.botName + ' ');
       void import('../messages.js')
-        .then((m) => m.openConversation(bridge.conversationId, null))
+        .then((m) => m.openConversation(target.conversationId, null))
         .catch((err) => console.debug('[botGroupReadonly] open group failed', err && err.message));
     });
     const ic = document.createElement('span');
@@ -134,8 +140,9 @@ export function syncBotGroupReadonlyChrome(botMatch) {
     go.className = 'bgr-go';
     go.appendChild(buildIcon('arrow-right'));
     barEl.append(ic, tx, go);
-    stackEl.appendChild(barEl);
-    createIconsIn(stackEl);
+    sealEl.appendChild(barEl);
+    wrap.appendChild(sealEl);
+    createIconsIn(sealEl);
   }
   const t1 = barEl.querySelector('.bgr-t1');
   const t2 = barEl.querySelector('.bgr-t2');

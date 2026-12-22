@@ -585,7 +585,6 @@ export default {
   // the read-only jump bar + flow system card for the bot's own 1:1 chat.
   'messages.botGroupStandingBy': '{bot} stands by in "{group}"',
   'messages.botGroupReadonlyHint': 'This chat is read-only · tap to go to the group and @ it',
-  'messages.botGroupReadonlyCard': '{bot} joined a group chat; this chat is now read-only',
   // Merge batch 2026-12-20: dead key `messages.groupSettings` deleted — the group
   'messages.groupChatName': 'Group chat name',
   'messages.groupAnnouncement': 'Announcement',
