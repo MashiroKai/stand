@@ -31,6 +31,25 @@ import java.net.InetSocketAddress
  */
 class FriendAttachAckSpec extends FunSuite:
 
+  // ── #5803 根隔离（防线）：FriendService.historyStore 的写路径惰性跟随进程级
+  // `PathUtil.dataRoot`，不钉临时根 = 夹具直接写进生产 `~/.stand/social-db`
+  // （台账 #5803：2026-12-20 / 2026-12-22 两波「测试消息进生产消息面板」根因）。
+  // 每测试前置临时根、afterEach 恢复——与 FriendRemarkStoreSpec 同款收口。
+  private var rootGuardTmp: java.nio.file.Path = null
+  private var rootGuardSaved: os.Path = scala.compiletime.uninitialized
+
+  override def beforeEach(context: munit.BeforeEach): Unit =
+    super.beforeEach(context)
+    rootGuardSaved = nebflow.shared.PathUtil.dataRoot
+    rootGuardTmp = java.nio.file.Files.createTempDirectory("nebflow-spec-root")
+    nebflow.shared.PathUtil.setDataRoot(os.Path(rootGuardTmp, os.pwd))
+
+  override def afterEach(context: munit.AfterEach): Unit =
+    nebflow.shared.PathUtil.setDataRoot(rootGuardSaved)
+    if rootGuardTmp != null then os.remove.all(os.Path(rootGuardTmp, os.pwd))
+    super.afterEach(context)
+
+
   // 夹具：16 B；sha256 由 `printf 'friendattach-4b\n' | shasum -a 256` **独立**算得
   private val FixtureBody = "friendattach-4b\n"
   private val FixtureSha = "8db0362fc0a30b7b224dbc9306016d57bea5c5a0e4eb882c38d337dccde454e3"
