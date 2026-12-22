@@ -590,7 +590,8 @@ export default {
   'messages.memberCountWithBots': '{n} 名成员 · {m} 个 Bot',
   // FIX-1 / S3（群 @ 优化 2026-12-20）：@ 弹层与本面板使用提示、未命中解释卡文案。
   'messages.groupMentionHint': '输入框打 @ 可提及 Bot',
-  'messages.groupMentionTitle': '本群可 @ 的 Bot',
+  // #5883（作者令 2026-12-22）：候选域 = 本群 Bot + 本群成员 ⇒ 标题不再写死「Bot」。
+  'messages.groupMentionTitle': '本群可 @ 的成员与 Bot',
   'messages.pendingServer': '待服务端',
   'messages.groupBotPendingCount': '待批准 {n}',
   // S3 未命中就地解释卡（右对齐系统卡；消息照发后挂出，纯本地呈现不落持久层）。

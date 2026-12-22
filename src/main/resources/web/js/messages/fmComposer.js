@@ -117,10 +117,13 @@ export function buildFmComposer(opts) {
     canAttach: opts.canAttach === true,
   });
 
-  // ── 群 @ 补全视图（FIX-1，群资料单面板批 2026-12-20）────────────────────────
-  // 仅群窗（宿主传 mentionLoader）绑 tokenComplete：候选 = **本群 active Bot**
+  // ── 群 @ 补全视图（FIX-1，群资料单面板批 2026-12-20；#5883 触发域收窄 2026-12-22）──
+  // 仅群窗（宿主传 mentionLoader）绑 tokenComplete：候选 = **本群 Bot + 本群成员**
   // （tokenLoad view 级替换 provider 全局 load —— 修掉全局候选混入好友/群/设备行
   // 的问题）；弹层锚进本窗 `.fm-input-wrap`；标题用群域词条。好友/设备窗零改动。
+  // triggers = view 级触发符白名单（#5883 作者令「不要有#误触发」）：消息面没有
+  // `#` 项目/待办引用语义，弹层引擎在本 view 只认 `@` —— 输入 `#` 不再弹出
+  // 项目/待办候选浮层（主会话视图不设 triggers ⇒ 既有 `@`/`#` 面零影响）。
   const mentionTargets = typeof opts.mentionTargets === 'function' ? opts.mentionTargets : null;
   const mentionView = typeof opts.mentionLoader === 'function'
     ? {
@@ -130,6 +133,7 @@ export function buildFmComposer(opts) {
           dropdownHost: () => input.closest('.fm-input-wrap'),
           tokenLoad: opts.mentionLoader,
           titleKey: 'messages.groupMentionTitle',
+          triggers: ['@'],
         },
       }
     : null;

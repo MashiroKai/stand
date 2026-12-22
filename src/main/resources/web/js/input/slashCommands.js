@@ -191,18 +191,22 @@ export function updateSlashDropdown() {
       const loadedBadge = item.mounted
         ? '<span class="slash-badge skill">' + escapeHtml(t('slash.pluginLoadedBadge')) + '</span>'
         : '';
-      setHtmlTree(div, '<div style="display:flex;align-items:center"><span class="slash-cmd">/' + escapeHtml(item.name) + '</span>' + badge + loadedBadge + '</div><span class="slash-desc">' + escapeHtml(item.desc) + '</span>');
+      setHtmlTree(div, '<div style="display:flex;align-items:center"><span class="slash-cmd">/' + escapeHtml(item.name) + '</span>' + badge + loadedBadge + '</div><span class="slash-desc" title="' + escapeHtml(item.desc) + '">' + escapeHtml(item.desc) + '</span>');
       div.onclick = () => { pickSlashCommand(i); };
       div.onmouseenter = () => { setSlashHighlight(i); };
       slashDropdown.appendChild(div);
       return;
     }
     const badge = item.isSkill ? '<span class="slash-badge skill">' + escapeHtml(t('slash.skillBadge')) + '</span>' : '';
-    const whenToUseHtml = item.whenToUse ? '<span class="slash-when">' + escapeHtml(item.whenToUse) + '</span>' : '';
+    // #5883（作者令 2026-12-22「/命令 要有可见说明限制 最多一行」）：说明可见面 =
+    // 一行（截断在 .slash-desc/.slash-when 的 CSS 单行钳）；完整说明走 title 悬浮
+    // （手机长按同面临时读），不撑高列表项。
     const deleteHtml = (item.isSkill && item.source === 'user')
       ? '<span class="slash-delete" title="' + escapeHtml(t('slash.deleteSkill')) + '" data-skill="' + escapeHtml(item.skillName) + '"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></span>'
       : '';
-    setHtmlTree(div, '<div style="display:flex;align-items:center"><span class="slash-cmd">' + escapeHtml(item.cmd) + '</span>' + badge + '</div><span class="slash-desc">' + escapeHtml(item.desc) + '</span>' + whenToUseHtml + deleteHtml);
+    const descTitle = ' title="' + escapeHtml(item.desc) + '"';
+    const whenTitle = item.whenToUse ? ' title="' + escapeHtml(item.whenToUse) + '"' : '';
+    setHtmlTree(div, '<div style="display:flex;align-items:center"><span class="slash-cmd">' + escapeHtml(item.cmd) + '</span>' + badge + '</div><span class="slash-desc"' + descTitle + '>' + escapeHtml(item.desc) + '</span>' + (item.whenToUse ? '<span class="slash-when"' + whenTitle + '>' + escapeHtml(item.whenToUse) + '</span>' : '') + deleteHtml);
     div.onclick = () => { pickSlashCommand(i); };
     div.onmouseenter = () => { setSlashHighlight(i); };
     if (deleteHtml) {

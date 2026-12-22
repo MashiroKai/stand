@@ -1303,6 +1303,36 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
+      "key": "src/main/resources/web/css/input.css::text-truncation::.slash-cmd",
+      "file": "src/main/resources/web/css/input.css",
+      "line": 1592,
+      "rule": "text-truncation",
+      "selector": ".slash-cmd",
+      "severity": "exempt",
+      "reason": "#5883（作者令 2026-12-22「/命令 要有可见说明限制 最多一行」，a1e35d751）：/ 命令候选行标题**单行钳**（nowrap+hidden+ellipsis）——不钳则 /email 多行长说明撑高候选面板；完整说明由行渲染侧挂 title（悬浮/长按可读）。列车 20261222c 红批按作者裁定补登记（样式本体即交付面，非回归）",
+      "owner": "fix/group-composer-mention-slash-20261222 (#5883)"
+    },
+    {
+      "key": "src/main/resources/web/css/input.css::text-truncation::.slash-desc",
+      "file": "src/main/resources/web/css/input.css",
+      "line": 1605,
+      "rule": "text-truncation",
+      "selector": ".slash-desc",
+      "severity": "exempt",
+      "reason": "#5883（作者令 2026-12-22「/命令 要有可见说明限制 最多一行」，a1e35d751）：说明行**单行钳**，与 .slash-cmd 同法收口——标题行+说明行整体恒两行高；完整说明挂 title。列车 20261222c 红批按作者裁定补登记",
+      "owner": "fix/group-composer-mention-slash-20261222 (#5883)"
+    },
+    {
+      "key": "src/main/resources/web/css/input.css::text-truncation::.slash-when",
+      "file": "src/main/resources/web/css/input.css",
+      "line": 1614,
+      "rule": "text-truncation",
+      "selector": ".slash-when",
+      "severity": "exempt",
+      "reason": "#5883（作者令 2026-12-22「/命令 要有可见说明限制 最多一行」，a1e35d751）：触发时机行**单行钳**，同 .slash-cmd/.slash-desc 收口；完整文案挂 title。列车 20261222c 红批按作者裁定补登记",
+      "owner": "fix/group-composer-mention-slash-20261222 (#5883)"
+    },
+    {
       "key": "src/main/resources/web/css/input.css::text-truncation::.mention-path",
       "file": "src/main/resources/web/css/input.css",
       "line": 1769,

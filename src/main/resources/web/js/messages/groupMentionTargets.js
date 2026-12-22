@@ -1,24 +1,33 @@
-// groupMentionTargets.js — 群 @ 候选集合并纯函数（群资料单面板批 2026-12-20，FIX-1）。
+// groupMentionTargets.js — 群 @ 候选集合并纯函数（群资料单面板批 2026-12-20，FIX-1；
+// 本批 #5883 作者令 2026-12-22 重写候选域：「没有限定在群内有的 bot 的范围 而且也要
+// 能@群友」）。
 //
-// 群窗 @ 候选 = **本群** active Bot：名册腿（服务端权威 owner/bot 对）优先，本机
-// Bot 快照补位；按 `String(botId)` 去重（名册优先 ⇒ 同 id 双腿只留名册形状）。
+// 群窗 @ 候选 = **只**来自当前群的两份真实名册，全局清单零兜底：
+//   ① 群 Bot 名册腿（服务端权威 owner/bot 对，`cachedGroupBotRoster` 缓存的 bots）；
+//   ② 群成员腿（`GET /api/groups/{id}/members` 归一 cells：userId/name/avatarUrl，
+//      messages.js hydrateGroupSenderNames 开窗刷新的同一份快照）。
+// 改前本机 Bot 快照（`getMentionTargetsSnapshot()` 的 bot 腿）曾作第二兜底腿 —— 正是
+// 作者实拍里「小红书/Auto/Bob/Lean 等全局 Bot 混进群 @ 弹层」的根因，本批整腿删除。
 // 零依赖纯函数：node:test 直测 + messages.js 唯一消费，禁第二份合并逻辑。
 
 /**
- * 合并名册 Bot 与本机 Bot 快照为群 @ 候选集。
+ * 合并群 Bot 名册与群成员名单为群 @ 候选集。
  * @param {Array<any>} rosterBots 群 Bot 名册行（`{botId, displayName, ownerUserId, ...}`）。
- * @param {Array<any>} localBots 本机 mention 快照项（`{kind:'bot', id, name, ...}`）。
- * @returns {Array<{kind:'bot', id:string, name:string, ownerUserId:string, raw:any, fromRoster:boolean, avatarUrl?:any, avatar?:any}>}
+ * @param {Array<any>} memberCells 群成员 cells（`{userId, name, avatarUrl?}`）。
+ * @returns {Array<
+ *   {kind:'bot', id:string, name:string, ownerUserId:string, raw:any, fromRoster:true} |
+ *   {kind:'friend', id:string, name:string, avatarUrl?:string, raw:any, fromRoster:false}
+ * >}
  */
-export function mergeGroupMentionTargets(rosterBots, localBots) {
-  /** @type {Array<{kind:'bot', id:string, name:string, ownerUserId:string, raw:any, fromRoster:boolean, avatarUrl?:any, avatar?:any}>} */
+export function mergeGroupMentionTargets(rosterBots, memberCells) {
+  /** @type {Array<any>} */
   const out = [];
   const seen = new Set();
   for (const b of Array.isArray(rosterBots) ? rosterBots : []) {
     if (!b || !b.botId || !b.displayName) continue; // 缺名/缺 id：无法 @，跳过
     const id = String(b.botId);
-    if (seen.has(id)) continue;
-    seen.add(id);
+    if (seen.has('bot\u0000' + id)) continue;
+    seen.add('bot\u0000' + id);
     out.push({
       kind: 'bot',
       id,
@@ -28,19 +37,18 @@ export function mergeGroupMentionTargets(rosterBots, localBots) {
       fromRoster: true,
     });
   }
-  for (const tgt of Array.isArray(localBots) ? localBots : []) {
-    if (!tgt || tgt.kind !== 'bot' || !tgt.id) continue;
-    const id = String(tgt.id);
-    if (seen.has(id)) continue;
-    seen.add(id);
+  for (const m of Array.isArray(memberCells) ? memberCells : []) {
+    const uid = m && m.userId != null ? String(m.userId).trim() : '';
+    const name = m && typeof m.name === 'string' ? m.name.trim() : '';
+    if (!uid || !name) continue; // 缺 id/缺名：不进候选（@ 了也无法落名册）
+    if (seen.has('friend\u0000' + uid)) continue;
+    seen.add('friend\u0000' + uid);
     out.push({
-      kind: 'bot',
-      id,
-      name: String(tgt.name || ''),
-      ownerUserId: '',
-      raw: tgt.raw,
-      avatarUrl: tgt.avatarUrl,
-      avatar: tgt.avatar,
+      kind: 'friend',
+      id: uid,
+      name,
+      avatarUrl: typeof m.avatarUrl === 'string' && m.avatarUrl ? m.avatarUrl : undefined,
+      raw: m,
       fromRoster: false,
     });
   }

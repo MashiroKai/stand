@@ -573,7 +573,7 @@ export default {
   'messages.memberCountWithBots': '{n} members · {m} bots',
   // FIX-1 / S3 (group @ optimization 2026-12-20): panel hint, dropdown and miss card.
   'messages.groupMentionHint': 'Type @ in the composer to mention a Bot',
-  'messages.groupMentionTitle': 'Bots you can @ in this group',
+  'messages.groupMentionTitle': 'Members & bots you can @',
   'messages.pendingServer': 'Awaiting server',
   'messages.groupBotPendingCount': '{n} pending',
   // S3 miss explanation card (right-aligned local card, appended after the send

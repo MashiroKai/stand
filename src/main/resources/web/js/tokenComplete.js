@@ -416,7 +416,12 @@ function updateTokenDropdown(view) {
   const input = view.dom.input;
   if (!input) return;
   const composing = isComposingNow(input);
-  const spec = activeSpec(input, composing);
+  // #5883（作者令 2026-12-22「不要有#误触发」）：view 级触发符白名单 —— fm 群窗
+  // 只声明 `@`，输入 `#` 时 activeSpec 返回 null ⇒ 弹层收起（项目/待办的 `#`
+  // 语义属于主会话，消息面没有那份语义）。主会话视图不设 triggers ⇒ 零改动。
+  const triggers = (view.dom && Array.isArray(view.dom.triggers) && view.dom.triggers.length > 0)
+    ? view.dom.triggers : null;
+  const spec = activeSpec(input, composing, triggers);
   if (!spec) {
     closeTokenDropdown();
     return;
@@ -449,14 +454,17 @@ function updateTokenDropdown(view) {
  * 光标前最近的触发符所属 provider（无则 null）。
  * @param {{value: string, selectionStart: number | null, selectionEnd?: number | null}} input
  * @param {boolean} [composing]
+ * @param {string[] | null} [allowTriggers] view 级触发符白名单（#5883：fm 群窗只放行
+ *        `@`；null/缺省 = 全部 provider，主会话 `@`/`#` 面不受影响）。
  * @returns {ProviderSpec | null}
  */
-function activeSpec(input, composing = false) {
+function activeSpec(input, composing = false, allowTriggers = null) {
   const caret = (composing ? (input.selectionEnd ?? input.selectionStart) : input.selectionStart) ?? input.value.length;
   const before = input.value.slice(0, caret);
   let best = -1;
   let spec = null;
   for (const p of providers) {
+    if (allowTriggers && !allowTriggers.includes(p.trigger)) continue;
     const at = before.lastIndexOf(p.trigger);
     if (at > best) { best = at; spec = p; }
   }
@@ -646,5 +654,6 @@ document.addEventListener('selectionchange', () => {
 });
 
 // ── 测试缝（机器断言用）────────────────────────────────────────────────
-/** 纯函数视图（scripts/check-todo-mention.mjs 的提取锚点）。 */
-export const __test = { parseToken, isInsideCode, rankCandidates, WHITESPACE_RE, HEX_COLOR_RE };
+/** 纯函数视图（scripts/check-todo-mention.mjs 的提取锚点）。activeSpec 一并暴露
+ *  （#5883：view 级触发符白名单「fm 群窗输入 # 不弹层」的 node:test 断言锚点）。 */
+export const __test = { parseToken, isInsideCode, rankCandidates, WHITESPACE_RE, HEX_COLOR_RE, activeSpec };
