@@ -4413,14 +4413,8 @@ private[gateway] object PresenceRoutes:
                               "autoStart" -> cfg.exists(_.autoStart).asJson,
                               "restartOnExit" -> cfg.exists(_.restartOnExit).asJson
                             )
-                            // #5820: 归属 Bot **加性出键** —— 未分配（None）⇒ 省键，
-                            // 该条目响应键集与基线逐键等价；已分配才多出 ownerBotId。
-                            val withOwner: Json = cfg
-                              .flatMap(_.ownerBotId)
-                              .fold(base)(v => base.deepMerge(Json.obj("ownerBotId" -> v.asJson)))
                             val merged: Json =
-                              if hasPanel then withOwner.deepMerge(Json.obj("hasConfigPanel" -> true.asJson))
-                              else withOwner
+                              if hasPanel then base.deepMerge(Json.obj("hasConfigPanel" -> true.asJson)) else base
                             st.asJson.deepMerge(merged)
                           }
                           .asJson
@@ -4440,14 +4434,9 @@ private[gateway] object PresenceRoutes:
               req.as[Json].flatMap { body =>
                 val autoStartOpt = body.hcursor.downField("autoStart").as[Option[Boolean]].toOption.flatten
                 val restartOnExitOpt = body.hcursor.downField("restartOnExit").as[Option[Boolean]].toOption.flatten
-                // #5820: ownerBotId 三态更新 —— 键缺席 ⇒ 不动；显式 null / 空串 ⇒
-                // 清除（None）；非空串 ⇒ 设为该 Bot id（trim 收口）。
-                val ownerBotOpt = body.hcursor.downField("ownerBotId").as[Option[Option[String]]].toOption.flatten
-                if autoStartOpt.isEmpty && restartOnExitOpt.isEmpty && ownerBotOpt.isEmpty then
+                if autoStartOpt.isEmpty && restartOnExitOpt.isEmpty then
                   BadRequest(
-                    Json.obj(
-                      "error" -> "No updatable fields provided (expected autoStart, restartOnExit or ownerBotId)".asJson
-                    )
+                    Json.obj("error" -> "No updatable fields provided (expected autoStart or restartOnExit)".asJson)
                   )
                 else
                   val store = new DaemonStore()
@@ -4457,10 +4446,7 @@ private[gateway] object PresenceRoutes:
                       cfg =>
                         cfg.copy(
                           autoStart = autoStartOpt.getOrElse(cfg.autoStart),
-                          restartOnExit = restartOnExitOpt.getOrElse(cfg.restartOnExit),
-                          ownerBotId = ownerBotOpt
-                            .map(_.map(_.trim).filter(_.nonEmpty))
-                            .getOrElse(cfg.ownerBotId)
+                          restartOnExit = restartOnExitOpt.getOrElse(cfg.restartOnExit)
                         )
                     )
                     .flatMap {
@@ -4488,13 +4474,6 @@ private[gateway] object PresenceRoutes:
                 val port = body.hcursor.downField("port").as[Option[Int]].toOption.flatten
                 // #5813：服务只绑非环回地址（如 tailscale IP）时声明的探测主机。
                 val probeHost = body.hcursor.downField("probeHost").as[Option[String]].toOption.flatten
-                // #5820: 建条目即可携带归属 Bot（可省；空串归一为未分配）。
-                val ownerBotId = body.hcursor
-                  .downField("ownerBotId")
-                  .as[Option[String]]
-                  .toOption
-                  .flatten
-                  .flatMap(v => Option(v.trim).filter(_.nonEmpty))
 
                 if id.isEmpty || name.isEmpty || command.isEmpty then
                   BadRequest(Json.obj("error" -> "Missing required fields: id, name, command".asJson))
@@ -4508,7 +4487,6 @@ private[gateway] object PresenceRoutes:
                     autoStart = autoStart,
                     restartOnExit = restartOnExit,
                     port = port,
-                    ownerBotId = ownerBotId,
                     probeHost = probeHost
                   )
                   val store = new DaemonStore()

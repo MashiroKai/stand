@@ -2474,11 +2474,6 @@ export default {
   'bg.daemon.starting': 'Starting',
   'bg.daemon.stopped': 'Stopped',
   'bg.daemon.crashed': 'Crashed',
-  // #5820: exit code 0 is a clean self-exit, not a crash (red tier retired);
-  // group heads reuse the orphan-group label language, unassigned last.
-  'bg.daemon.exited': 'Exited',
-  'bg.daemon.unassigned': 'Unassigned / Global',
-  'bg.daemon.argsN': '{n} args',
   'bg.daemon.autoStart': 'Auto-start',
   'bg.daemon.autoOn': 'on',
   'bg.daemon.autoOff': 'off',
