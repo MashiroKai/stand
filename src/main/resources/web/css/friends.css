@@ -2208,6 +2208,19 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
   outline: 2px solid rgb(var(--sapphire));
   outline-offset: 2px;
 }
+/* 多选自己消息的选框可见性（作者 2026-12-22 21:58 网页控制台逐字「我们自己发的消息
+   不是绿色的吗，然后我们的多选的颜色也是绿色，就导致多选我们自己的消息的时候，完全
+   看不见，让多选我们自己的消息的时候，选框是蓝色」）：未选中勾选圆的默认边框
+   （--glass-etched-border-focus = 35% 淡蓝）贴着自己微信绿气泡（--nf-bub-ours-bg，
+   #95ec69 族）时辨识度不足 ⇒ 自己消息行（归属方词表：主会话 `.user` / 会话窗 `.out`，
+   chat.css「.row 方向档」单源）的未选中圆改用 sapphire 实边框（蓝圈，零新色值）；
+   选中态 = sapphire 实心 + 白勾（#5454 D3 产物，不回退）。对方/助手行（.in/.ai）
+   选框维持默认边框不变。:not(.fm-selected) 把本档钉在未选中态，选中规则无条件赢。 */
+.fm-msg.out:not(.fm-selected) .fm-msg-check,
+#chat > .row.out:not(.fm-selected) .fm-msg-check,
+#chat > .row.user:not(.fm-selected) .fm-msg-check {
+  border-color: rgb(var(--sapphire));
+}
 .fm-msg-check:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
 /* 手机层触控命中区（裁定 2 / 验收「勾选圆触控命中区 ≥ 44px」）：视觉仍是 22px 圆
