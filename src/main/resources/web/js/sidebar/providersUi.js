@@ -13,7 +13,7 @@ import { nfIconHtml } from '../iconButtons.js';
 import { authHeaders } from '../flowHelpers.js';
 // 探针单源（A 侧 uifix3 ② 抽共用）：POST /api/provider/models 的实现唯一属主 =
 // ../providerModels.js（onboarding 模型题与设置面同用一份，禁第二份）。
-import { fetchProviderModels } from '../providerModels.js';
+import { fetchProviderModels, fetchModelInfo, mergeModelMetadata } from '../providerModels.js';
 // 连接性测试钮（fourfix 批 ②件，2026-10-29 作者令「连接性测试按钮应放到 LLM
 // provider 配置页面里」+「保证测试通知能看得到」）：编辑弹窗每个模型行尾一枚
 // 测试钮 + 弹窗级结果块（每模型一行全量文本，永不截断）。渲染/绑定/绘制单点
@@ -191,17 +191,55 @@ export function flushConfigToServerWithAck(timeoutMs = 15_000) {
 // OpenRouter exposes context_length; OpenAI/Anthropic do not).
 let providerModelChoices = null;
 
+// 模型能力目录（B2/C）：POST /api/provider/model-info 的返回按原始 id 缓存；
+// `catalogInfoById` 是本弹窗内的目录读数（缺失 = 目录未命中，不是错误），
+// `catalogAttempted` 防止同一 id 在弹窗内被重复请求（服务端另有 TTL 节流）。
+let catalogInfoById = {};
+let catalogAttempted = new Set();
+let catalogGen = 0;
+
 // uifix3 ②: `providerAuthHeaders` / `normalizeModelEntry` / `fetchProviderModels`
 // moved verbatim to providerModels.js (the onboarding model question imports the
 // SAME probe now — 复用不另造). This module keeps only the fetched-list STATE
 // (providerModelChoices) and its readers (contextLengthFor / renderModelIdSelect).
 // 合流落位（A 侧 sidebar.js :1388-:1410 改动随簇迁入本模块）：探针实现单源 =
 // ../providerModels.js，本模块不再自持第二份。
+// provider-model-autofill 批 C：目录查询（fetchModelInfo）与逐字段合并
+// （mergeModelMetadata）同样取道 ../providerModels.js 单源。
 
 function contextLengthFor(id) {
   if (!id || !providerModelChoices) return null;
   const found = providerModelChoices.find(m => m.id === id);
   return found && found.contextLength ? found.contextLength : null;
+}
+
+/** 目录条目归一成与 live 条目同形（缺字段 null，vision 只认真 true）。 */
+function normalizeCatalogInfo(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    id: typeof raw.matchedId === 'string' ? raw.matchedId : null,
+    contextLength: Number.isFinite(raw.contextLength) ? raw.contextLength : null,
+    maxOutputTokens: Number.isFinite(raw.maxOutputTokens) ? raw.maxOutputTokens : null,
+    vision: raw.vision === true ? true : null,
+  };
+}
+
+/** 合并后的模型元数据（逐字段：live ＞ 目录 ＞ 未知），并标出每字段来源。 */
+function modelMetadataFor(id) {
+  const liveEntry = id && providerModelChoices ? providerModelChoices.find(m => m.id === id) || null : null;
+  const catalogEntry = id ? normalizeCatalogInfo(catalogInfoById[id]) : null;
+  const merged = mergeModelMetadata(liveEntry, catalogEntry);
+  const contextSource = liveEntry && Number.isFinite(liveEntry.contextLength)
+    ? 'provider'
+    : (catalogEntry && Number.isFinite(catalogEntry.contextLength) ? 'catalog' : '');
+  const visionSource = liveEntry && liveEntry.vision === true
+    ? 'provider'
+    : (catalogEntry && catalogEntry.vision === true ? 'catalog' : '');
+  return { ...merged, contextSource, visionSource };
+}
+
+function sourceLabel(source) {
+  return source === 'provider' ? t('provider.ctxSourceProvider') : t('provider.ctxSourceCatalog');
 }
 
 // --- chain-ctxbound (2026-09-21): contextWindow entrance bound check ---
@@ -257,26 +295,76 @@ export function validateContextWindow(rawValue, modelMax) {
   return { ok: true, value: n, note: '', errKey: '', errParams: {} };
 }
 
-/** Fill the row's contextWindow input with the fetched contextLength — only
- *  when the input is empty (never overwrite a user-set value).
- *
- *  B5（案② chain-llmstall-fix，2026-09-21）：**不论输入框是否已有值**，都把 provider
- *  上报的真值记为 clamp 上界（`data-model-max`，保存时写成
- *  `models[].modelMaxContext`；后端取数单点取 `min(configured, 真值)`）。
- *  旧行为：`ctxInput.value` 非空即直接 return ⇒ 真值永远落不了地——而新模型行在
- *  `showProviderModal` 里已被预填 1000000，于是 provider 上报的上限（如 200k）被
- *  完整覆盖（定谳报告 `20260921_182544` 核查 2）。
- *  🔴 显示值仍**只在空时**填：绝不覆盖用户手写值（保存路径的 1M 兜底同样保持不动）。 */
-function fillContextIfEmpty(row) {
+/** 一行是否「可被自动预填」的 pristine 状态（plan v2 §4.1）：
+ *  - 行是本次弹窗新建的（`data-pristine-default="1"`；编辑既有 provider 的行不带）；
+ *  - 用户没有手改过（`data-user-edited` 只在用户 input/change 时打）；
+ *  - 当前值仍是初始默认 1000000 / 空，或仍是本批程序预填的值（`data-auto-filled="1"`）。
+ *  手改过的值永远不被覆盖。 */
+function isContextPristine(ctxInput) {
+  if (!ctxInput || ctxInput.dataset.pristineDefault !== '1') return false;
+  if (ctxInput.dataset.userEdited === '1') return false;
+  const v = ctxInput.value.trim();
+  return v === '' || v === String(CTX_WINDOW_DEFAULT) || ctxInput.dataset.autoFilled === '1';
+}
+
+/** 行内识图徽标（只读展示，无数据不显示——作者裁定 4；绝不写回配置）。 */
+function updateVisionBadge(row, ctxInput, meta) {
+  let badge = row.querySelector('.vision-badge.cfg-model-vision');
+  if (!meta || meta.vision !== true || !meta.visionSource) {
+    if (badge) badge.remove();
+    return;
+  }
+  if (!badge) {
+    badge = document.createElement('span');
+    badge.className = 'vision-badge cfg-model-vision';
+    badge.dataset.cap = 'vision';
+    ctxInput.insertAdjacentElement('afterend', badge);
+  }
+  badge.dataset.source = meta.visionSource;
+  badge.textContent = 'Vision';
+  badge.title = t('provider.visionBadgeTitle', { source: sourceLabel(meta.visionSource) });
+}
+
+/** 自动预填单行（替换旧的 fillContextIfEmpty）：live ＞ 目录逐字段合并。
+ *  - live contextLength：**不论 pristine** 都写 `data-model-max`（B5 clamp 上界）；
+ *    pristine 时替换显示值并标来源 provider + toast；
+ *  - 仅目录 context：pristine 时替换显示值并标来源 catalog（**不写 data-model-max**）；
+ *  - 非 pristine（用户改过 / 编辑既有行）：只保留 live 的 data-model-max，显示值不动。
+ *  - vision 只更新只读徽标（来源 provider / catalog）。 */
+function applyModelAutoFill(row) {
   if (!row) return;
-  const sel = row.querySelector('.cfg-model-id');
+  const idEl = row.querySelector('.cfg-model-id');
   const ctxInput = row.querySelector('.cfg-model-ctx');
-  if (!sel || !ctxInput) return;
-  const len = contextLengthFor(sel.value);
-  if (!len) return;
-  ctxInput.dataset.modelMax = String(len);
-  if (ctxInput.value) return;
-  ctxInput.value = len;
+  if (!idEl || !ctxInput) return;
+  const id = (idEl.value || '').trim();
+  if (!id) {
+    updateVisionBadge(row, ctxInput, null);
+    return;
+  }
+  const liveEntry = providerModelChoices ? providerModelChoices.find(m => m.id === id) || null : null;
+  const liveCtx = liveEntry && Number.isFinite(liveEntry.contextLength) ? liveEntry.contextLength : null;
+  const meta = modelMetadataFor(id);
+  if (liveCtx !== null) ctxInput.dataset.modelMax = String(liveCtx);
+
+  const truth = liveCtx !== null ? liveCtx : (Number.isFinite(meta.contextLength) ? meta.contextLength : null);
+  if (truth !== null && isContextPristine(ctxInput)) {
+    const source = liveCtx !== null ? 'provider' : 'catalog';
+    const hadValue = ctxInput.value.trim();
+    ctxInput.value = String(truth);
+    ctxInput.dataset.autoFilled = '1';
+    ctxInput.dataset.ctxSource = source;
+    ctxInput.title = t('provider.ctxSourceTitle', { source: sourceLabel(source) });
+    const replaced = hadValue === '' || hadValue === String(CTX_WINDOW_DEFAULT);
+    if (replaced && ctxInput.dataset.prefillToasted !== '1') {
+      ctxInput.dataset.prefillToasted = '1';
+      window.__showToast?.(t('provider.ctxPrefilled', {
+        id,
+        source: sourceLabel(source),
+        value: truth.toLocaleString(),
+      }), 'info');
+    }
+  }
+  updateVisionBadge(row, ctxInput, meta);
 }
 
 function renderModelIdSelect(currentId) {
@@ -290,8 +378,7 @@ function renderModelIdSelect(currentId) {
 
 /** Convert manual id inputs in existing rows to dropdowns after a successful
  *  fetch. Current values are preserved (added as an extra option if absent
- *  from the fetched list); empty contextWindow inputs are auto-filled from
- *  the fetched contextLength. */
+ *  from the fetched list); every row then re-runs the live/catalog auto-fill. */
 function upgradeModelRowsToSelects(container) {
   container.querySelectorAll('.cfg-model-row').forEach(row => {
     const input = row.querySelector('input.cfg-model-id');
@@ -301,7 +388,7 @@ function upgradeModelRowsToSelects(container) {
       setHtmlTree(tmp, renderModelIdSelect(current).trim());
       input.replaceWith(tmp.content.firstChild);
     }
-    fillContextIfEmpty(row);
+    applyModelAutoFill(row);
   });
 }
 
@@ -313,12 +400,59 @@ function wireProviderModelFetch() {
   const overlay = document.querySelector('.cfg-provider-modal');
   if (!overlay) return;
   providerModelChoices = null;
+  catalogInfoById = {};
+  catalogAttempted = new Set();
+  catalogGen = 0;
   const baseInput = /** @type {HTMLInputElement|null} */ (overlay.querySelector('[data-field="baseUrl"]'));
   const keyInput = /** @type {HTMLInputElement|null} */ (overlay.querySelector('[data-field="apiKey"]'));
   const protocolInput = /** @type {HTMLSelectElement|null} */ (overlay.querySelector('[data-field="protocol"]'));
   const container = overlay.querySelector('[data-field="models"]');
   const group = container?.closest('.cfg-form-group');
   if (!baseInput || !container || !group) return;
+
+  /** live 上报已覆盖展示所需字段（contextLength + vision=true）时无需再查目录。 */
+  function needsCatalogFor(id) {
+    const live = providerModelChoices ? providerModelChoices.find(m => m.id === id) : null;
+    if (!live) return true;
+    return !Number.isFinite(live.contextLength) || live.vision !== true;
+  }
+
+  /** 为尚未查过的 id 批量查目录（POST /api/provider/model-info；8s 超时静默
+   *  降级为 {}，不 toast、不阻断）；返回后重跑所有行的自动预填与徽标。 */
+  function ensureCatalogLookup(ids) {
+    const need = [];
+    for (const raw of ids) {
+      const id = String(raw || '').trim();
+      if (!id || catalogAttempted.has(id) || !needsCatalogFor(id)) continue;
+      catalogAttempted.add(id);
+      need.push(id);
+    }
+    if (need.length === 0) return;
+    const gen = ++catalogGen;
+    fetchModelInfo(need)
+      .then((info) => {
+        if (!overlay.isConnected) return;
+        catalogInfoById = { ...catalogInfoById, ...(info || {}) };
+        if (gen <= catalogGen) {
+          container.querySelectorAll('.cfg-model-row').forEach(row => applyModelAutoFill(row));
+        }
+      })
+      .catch(() => {});
+  }
+
+  function rowIdOf(row) {
+    const el = row ? row.querySelector('.cfg-model-id') : null;
+    return el && el.value ? el.value.trim() : '';
+  }
+
+  /** 模型 id 变化（下拉选中 / 手输 debounce / 探测成功）：先按 live 预填，再按需
+   *  查目录（目录返回后再次预填并补徽标）。 */
+  function handleModelIdChange(row) {
+    if (!row) return;
+    applyModelAutoFill(row);
+    const id = rowIdOf(row);
+    if (id) ensureCatalogLookup([id]);
+  }
 
   const statusRow = document.createElement('div');
   statusRow.className = 'cfg-fetch-status-row';
@@ -352,6 +486,9 @@ function wireProviderModelFetch() {
       status.textContent = t('provider.fetchModelsLoaded', { count: res.models.length })
         + (hasKey ? ` · ${t('provider.keyValid')}` : '');
       status.className = 'cfg-fetch-status ok';
+      // 探测成功后按行补齐目录字段（live 缺 context/vision 时目录兜底；网关别名
+      // 如 UTSC/deepseek-flash 经后端 candidateKeys 前缀剥离命中规范 id）。
+      ensureCatalogLookup(Array.from(container.querySelectorAll('.cfg-model-row')).map(rowIdOf));
     } else {
       providerModelChoices = null;
       status.textContent = t('provider.fetchModelsFailed');
@@ -365,12 +502,34 @@ function wireProviderModelFetch() {
   baseInput.addEventListener('change', autoFetch);
   keyInput?.addEventListener('change', autoFetch);
   protocolInput?.addEventListener('change', autoFetch);
-  // Delegated: picking a model from the dropdown auto-fills an empty
-  // contextWindow from the fetched contextLength (never overwrites).
+
+  // 用户手改上下文窗口 → 永久 dirty（程序写入不触发 input 事件，不打标）。
+  container.addEventListener('input', (e) => {
+    const hit = /** @type {Element} */ (e.target);
+    if (hit.matches && hit.matches('.cfg-model-ctx')) {
+      /** @type {HTMLElement} */ (hit).dataset.userEdited = '1';
+    }
+  });
+  // 手输模型 id：300ms debounce 后重跑自动预填 + 目录查询。
+  let idDebounce = null;
+  container.addEventListener('input', (e) => {
+    const hit = /** @type {Element} */ (e.target);
+    if (!hit.matches || !hit.matches('input.cfg-model-id')) return;
+    clearTimeout(idDebounce);
+    const row = hit.closest('.cfg-model-row');
+    idDebounce = setTimeout(() => handleModelIdChange(row), 300);
+  });
+  // 下拉选 id / 手输 change：立即重跑自动预填 + 目录查询。
   container.addEventListener('change', (e) => {
     const hit = /** @type {Element} */ (e.target);
-    if (hit.matches('select.cfg-model-id')) fillContextIfEmpty(hit.closest('.cfg-model-row'));
+    if (hit.matches && hit.matches('select.cfg-model-id, input.cfg-model-id')) {
+      handleModelIdChange(hit.closest('.cfg-model-row'));
+    }
   });
+
+  // 编辑既有 provider：模型行不是 pristine（不预填显示值），但目录仍可补只读
+  // 识图徽标；按需查一次（未命中/失败静默）。
+  ensureCatalogLookup(Array.from(container.querySelectorAll('.cfg-model-row')).map(rowIdOf));
 }
 
 // --- Provider modal ---
@@ -393,7 +552,7 @@ function showProviderModal(existingName, existingData, onSave) {
   const p = existingData || {baseUrl: '', apiKey: '', protocol: 'anthropic', models: []};
   const initialModels = p.models.length > 0 ? p.models.map(m => ({
     ...m,
-  })) : [{id: '', contextWindow: 1000000}];
+  })) : [{id: '', contextWindow: 1000000, pristineDefault: true}];
   // Never prefetch credentials; an empty edit preserves the stored value.
   // The eye fetches just this provider only on explicit activation.
   const apiKeyFace = '';
@@ -843,6 +1002,9 @@ function renderModelRowContent(m) {
   // B5：真值上界随行渲染——编辑既有 provider 时不得把它丢掉（保存路径从行内读回；
   // 丢掉 = 该模型的 clamp 防线在下次保存后静默失效）。缺席 ⇒ 不渲染该属性。
   const maxAttr = m && Number.isFinite(m.modelMaxContext) ? ` data-model-max="${m.modelMaxContext}"` : '';
+  // provider-model-autofill 批 C：仅本次弹窗新建的行（新增 provider 初始行 /
+  // 「+ 添加模型」新行）带 pristine 标记；编辑既有行来自已保存配置，不预填不改写。
+  const pristineAttr = (!m || m.pristineDefault) ? ' data-pristine-default="1"' : '';
   const idField = providerModelChoices && providerModelChoices.length > 0
     ? renderModelIdSelect(id)
     : `<input class="cfg-input cfg-model-id" type="text" value="${escapeHtml(id)}" placeholder="${t('model.idPlaceholder')}" spellcheck="false" autocapitalize="off" autocorrect="off">`;
@@ -854,8 +1016,10 @@ function renderModelRowContent(m) {
   // 名（add 弹窗为空串），绑定面在点击时读表单 name 字段现值（getProvider）。
   // per-model 不可用时段行已删（config-single-source 批，作者裁定④ 2026-11-05）：
   // 时段只在 provider 级一份，模型行回到「id + 上下文窗口 + 测试钮 + 删除」。
+  // provider-model-autofill 批 C：目录预填/来源 title/只读 Vision 徽标都在
+  // applyModelAutoFill 里按行写入（目录值不写 data-model-max）。
   return `${idField}
-<input class="cfg-input cfg-model-ctx" type="number" value="${ctx}"${maxAttr} placeholder="${t('model.contextPlaceholder')}" spellcheck="false">
+<input class="cfg-input cfg-model-ctx" type="number" value="${ctx}"${maxAttr}${pristineAttr} placeholder="${t('model.contextPlaceholder')}" spellcheck="false">
 ${modelTestButtonHTML('', id)}
 <button class="cfg-model-remove" type="button" title="${t('provider.remove')}">&times;</button>`;
 }

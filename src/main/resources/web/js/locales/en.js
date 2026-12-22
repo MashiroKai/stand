@@ -1842,6 +1842,12 @@ export default {
   'provider.ctxExceedsCeiling': 'Model {id}: context window {value} exceeds the supported ceiling {max}',
   'provider.ctxDefaulted': 'Context window left empty for {ids}; saved with the default {def}',
   'provider.ctxClampedToMax': 'Model {id}: the default 1,000,000 exceeds the reported maximum; saved as {max}',
+  // provider-model-autofill batch C: autofill source + read-only vision badge title
+  'provider.ctxPrefilled': 'Model {id}: context window prefilled as {value} from {source}',
+  'provider.ctxSourceProvider': 'provider response',
+  'provider.ctxSourceCatalog': 'built-in catalog',
+  'provider.ctxSourceTitle': 'Context window source: {source} (editable)',
+  'provider.visionBadgeTitle': 'Vision capability (display only) · source: {source}',
   // model-schedule-unavailable batch: provider-level ONLY (config-single-source
   // batch, author ruling ④ 2026-11-05). Always-on copy = label + empty-state
   // fact ("No restriction"); the explanation lives in the `?` hover hint (⑤).

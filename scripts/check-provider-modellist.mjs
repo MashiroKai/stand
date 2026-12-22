@@ -119,6 +119,9 @@ const PROVIDERS_UI_JS = 'src/main/resources/web/js/sidebar/providersUi.js';
 const FACES = 'src/main/scala/nebflow/llm/providers/ModelListFaces.scala';
 const ANTHROPIC = 'src/main/scala/nebflow/llm/providers/AnthropicAdapter.scala';
 const OPENAI = 'src/main/scala/nebflow/llm/providers/OpenAiAdapter.scala';
+const MODEL_CATALOG_SCALA = 'src/main/scala/nebflow/llm/ModelCatalog.scala';
+const MODEL_CATALOG_REFRESH = 'src/main/scala/nebflow/llm/ModelCatalogRefresh.scala';
+const MODEL_CATALOG_RESOURCE = 'src/main/resources/model-catalog.json';
 
 function read(rel) {
   const p = join(flags.root, rel);
@@ -230,6 +233,121 @@ const STRUCTURAL = [
         .map((key) => `${PROBE}: missing metadata key ${key}`);
     },
     fix: 'keep the OpenRouter/Gemini/NewAPI metadata keys in ProviderProbe.extractModels'
+  },
+  {
+    name: 'catalog-refresh-atomic',
+    what: 'the on-demand catalog refresh writes the dataRoot cache through AtomicJson (never a bare write)',
+    run: () => {
+      const out = [];
+      const refresh = read(MODEL_CATALOG_REFRESH);
+      const catalog = read(MODEL_CATALOG_SCALA);
+      if (!/AtomicJson\.writeSync\s*\(/.test(refresh)) out.push(`${MODEL_CATALOG_REFRESH}: cache write does not go through AtomicJson.writeSync`);
+      if (!/ModelCatalog\.CacheFileName/.test(refresh)) out.push(`${MODEL_CATALOG_REFRESH}: cache path does not use ModelCatalog.CacheFileName`);
+      if (/\bFiles\.write\b|\bos\.write\b/.test(refresh)) out.push(`${MODEL_CATALOG_REFRESH}: bare file write to the cache is forbidden`);
+      if (!/CacheFileName\s*=\s*"model-catalog\.json"/.test(catalog)) out.push(`${MODEL_CATALOG_SCALA}: cache file name drifted from model-catalog.json`);
+      return out;
+    },
+    fix: 'write <dataRoot>/model-catalog.json only via AtomicJson and keep the exact file name in ModelCatalog.CacheFileName'
+  },
+  {
+    name: 'catalog-refresh-no-timer',
+    what: 'catalog refresh happens only inside the model-info request (no timers, no background polling)',
+    run: () => {
+      const refresh = read(MODEL_CATALOG_REFRESH);
+      const hits = [];
+      const banned = [/\bawakeEvery\b/, /\bIO\.sleep\b/, /\bscheduleAtFixedRate\b/, /\bscheduleWithFixedDelay\b/, /\bTimer\b/];
+      for (const re of banned) {
+        if (re.test(refresh)) hits.push(`${MODEL_CATALOG_REFRESH}: forbidden timer primitive ${re}`);
+      }
+      if (!/refreshIfAllowed\s*\(\s*\)/.test(read(PRESENCE))) hits.push(`${PRESENCE}: model-info route does not call ModelCatalogRefresh.refreshIfAllowed()`);
+      return hits;
+    },
+    fix: 'refresh only on demand inside POST /api/provider/model-info when a lookup misses; never register timers or background fibers'
+  },
+  {
+    name: 'catalog-refresh-gate',
+    what: 'the outbound refresh leg is gated by the enabled switch and ExecutorRoleGate',
+    run: () => {
+      const out = [];
+      const refresh = read(MODEL_CATALOG_REFRESH);
+      if (!/ExecutorRoleGate\.allowed/.test(refresh)) out.push(`${MODEL_CATALOG_REFRESH}: refresh does not consult ExecutorRoleGate.allowed`);
+      if (!/ExecutorRoleGate\.noteSkipped\(\s*"route\.provider\.model-info\.refresh"\s*\)/.test(refresh))
+        out.push(`${MODEL_CATALOG_REFRESH}: gate skip is not audited via noteSkipped("route.provider.model-info.refresh")`);
+      if (!/cfg\.enabled/.test(refresh)) out.push(`${MODEL_CATALOG_REFRESH}: refresh does not check the enabled switch`);
+      if (!/nebflow\.modelCatalog\.refresh\.enabled/.test(refresh)) out.push(`${MODEL_CATALOG_REFRESH}: missing nebflow.modelCatalog.refresh.enabled config key`);
+      return out;
+    },
+    fix: 'keep both gates before any outbound fetch: enabled switch + ExecutorRoleGate (with noteSkipped audit); local lookup stays ungated'
+  },
+  {
+    name: 'catalog-route',
+    what: 'the catalog route resolves via ModelCatalog, refreshes on demand, and the client degrades silently within 8s',
+    run: () => {
+      const out = [];
+      const presence = read(PRESENCE);
+      const models = read(PROVIDER_MODELS_JS);
+      if (!/Root\s*\/\s*"provider"\s*\/\s*"model-info"/.test(presence))
+        out.push(`${PRESENCE}: POST /provider/model-info route is missing`);
+      if (!/ModelCatalog\.resolve\s*\(/.test(presence))
+        out.push(`${PRESENCE}: model-info route does not resolve through ModelCatalog`);
+      if (!/ModelCatalogRefresh\.refreshIfAllowed\s*\(\s*\)/.test(presence))
+        out.push(`${PRESENCE}: model-info route does not trigger the on-demand refresh`);
+      if (!/export async function fetchModelInfo\s*\(/.test(models))
+        out.push(`${PROVIDER_MODELS_JS}: fetchModelInfo client helper is missing`);
+      if (!/\/api\/provider\/model-info/.test(models))
+        out.push(`${PROVIDER_MODELS_JS}: fetchModelInfo does not call /api/provider/model-info`);
+      if (!/AbortSignal\.timeout\(\s*8000\s*\)/.test(models))
+        out.push(`${PROVIDER_MODELS_JS}: fetchModelInfo must use AbortSignal.timeout(8000)`);
+      return out;
+    },
+    fix: 'keep the single catalog route + on-demand refresh and the silent 8s client timeout'
+  },
+  {
+    name: 'catalog-resource',
+    what: 'the packaged model-catalog.json parses, carries MIT metadata and enough normalized entries',
+    run: () => {
+      const out = [];
+      const text = read(MODEL_CATALOG_RESOURCE);
+      let doc;
+      try {
+        doc = JSON.parse(text);
+      } catch (e) {
+        return [`${MODEL_CATALOG_RESOURCE}: invalid JSON (${e.message})`];
+      }
+      if (doc.schema !== 1) out.push(`${MODEL_CATALOG_RESOURCE}: schema must be 1`);
+      if (doc.license !== 'MIT') out.push(`${MODEL_CATALOG_RESOURCE}: license must be MIT`);
+      if (!doc.sourceCopyright) out.push(`${MODEL_CATALOG_RESOURCE}: sourceCopyright missing`);
+      const ids = Object.keys((doc && doc.models) || {});
+      if (ids.length < 1500) out.push(`${MODEL_CATALOG_RESOURCE}: only ${ids.length} entries (< 1500)`);
+      const slash = ids.find((id) => id.includes('/'));
+      if (slash) out.push(`${MODEL_CATALOG_RESOURCE}: id contains '/': ${slash}`);
+      return out;
+    },
+    fix: 'regenerate src/main/resources/model-catalog.json with scripts/update-model-catalog.mjs; keep MIT metadata and >= 1500 normalized ids'
+  },
+  {
+    name: 'vision-display-only',
+    what: 'the provider form never writes a vision key; catalog vision is display-only and prefills never write modelMaxContext',
+    run: () => {
+      const out = [];
+      const ui = read(PROVIDERS_UI_JS);
+      if (!/Vision is never written from this form/.test(ui))
+        out.push(`${PROVIDERS_UI_JS}: the no-vision-write ruling marker is gone`);
+      if (!/prev\.vision !== undefined \? \{ \.\.\.m, vision: prev\.vision \} : m/.test(ui))
+        out.push(`${PROVIDERS_UI_JS}: explicit inline vision passthrough shape changed`);
+      if (/\bchecked\.vision\b/.test(ui))
+        out.push(`${PROVIDERS_UI_JS}: checked model objects must not gain a vision key`);
+      if (/dataset\.modelMax\s*=\s*String\(\s*(catalog|meta)\b/.test(ui))
+        out.push(`${PROVIDERS_UI_JS}: catalog value must never be written into data-model-max`);
+      if (!/applyModelAutoFill\s*\(/.test(ui))
+        out.push(`${PROVIDERS_UI_JS}: applyModelAutoFill is missing`);
+      if (!/data-pristine-default/.test(ui))
+        out.push(`${PROVIDERS_UI_JS}: pristine default marker is missing`);
+      if (!/provider\.ctxSourceCatalog/.test(ui) || !/provider\.ctxSourceProvider/.test(ui))
+        out.push(`${PROVIDERS_UI_JS}: source labels (provider/catalog) are missing`);
+      return out;
+    },
+    fix: 'keep vision display-only (no write to config), catalog prefills out of modelMaxContext, and the pristine/source markers intact'
   }
 ];
 

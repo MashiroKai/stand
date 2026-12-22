@@ -68,6 +68,33 @@ export function mergeModelMetadata(liveEntry, catalogEntry) {
   };
 }
 
+/** Batch lookup of model capability entries from the gateway's built-in catalog
+ *  (`POST /api/provider/model-info`). Body `{models:[id…]}`; the reply is
+ *  `{models:{<rawId>:{matchedId,contextLength?,maxOutputTokens?,vision?}}}` —
+ *  ids that miss are simply absent (never an error). Never throws and never
+ *  blocks the dialog: non-OK / timeout / malformed body all degrade to `{}`.
+ *  The 8s abort covers the backend's on-demand refresh budget (4s) plus margin.
+ *  Pure; exported for tests. */
+export async function fetchModelInfo(ids) {
+  const list = Array.isArray(ids)
+    ? [...new Set(ids.filter((id) => typeof id === 'string' && id.trim()).map((id) => id.trim()))]
+    : [];
+  if (list.length === 0) return {};
+  try {
+    const resp = await fetch('/api/provider/model-info', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...providerAuthHeaders() },
+      body: JSON.stringify({ models: list }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok) return {};
+    const data = await resp.json().catch(() => ({}));
+    return data && typeof data.models === 'object' && data.models ? data.models : {};
+  } catch (e) {
+    return {};
+  }
+}
+
 /** Ask the gateway to fetch one provider's live model list. Never throws — the
  *  {ok, models|error} shape IS the error path (settings parity: the caller
  *  degrades to manual input instead of blocking the flow). 10s abort, matching

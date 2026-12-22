@@ -4053,14 +4053,17 @@ private[gateway] object PresenceRoutes:
             }
         }
 
-      // POST /provider/model-info — 内置模型能力目录只读查询（provider-model-autofill
-      // 批 B）。Body: {"models":["id1", ...]}（上限 [[MaxModelInfoIds]]，超限截断）。
-      // 逐个经 ModelCatalog.resolve 查打包目录，返回：
+      // POST /provider/model-info — 模型能力目录查询（provider-model-autofill 批 B +
+      // B2 按需刷新）。Body: {"models":["id1", ...]}（上限 [[MaxModelInfoIds]]，超限
+      // 截断）。逐个经 ModelCatalog.resolve 查当前生效目录（dataRoot 缓存 ＞ 打包种子），
+      // 命中返回：
       //   {"models":{"<rawId>":{"matchedId":"…","contextLength":n,
       //     "maxOutputTokens":n,"vision":true?}}}
-      // 未命中 id 不出现在 map 里（不是错误，不返回 5xx）。纯本地种子查询：**零出站**、
-      // 不设 ExecutorRoleGate（该闸只针对出站探针）；目录值只作展示/预填参考，不写回
-      // 任何配置（尤其不进 modelMaxContext）。
+      // 未命中 id 不出现在 map 里（不是错误，恒 200，不新增错误面）。
+      // B2：本地查询后若存在未命中 id，才经 ModelCatalogRefresh.refreshIfAllowed 做
+      // 一次按需同步刷新（受总闸 / ExecutorRoleGate / TTL / single-flight / 短超时约束；
+      // 失败静默降级），随后二次查询返回。本地查询本身不受角色门阻挡，未命中不缓存
+      // 失败状态。目录值只作展示/预填参考，不写回任何配置（尤其不进 modelMaxContext）。
       case req @ POST -> Root / "provider" / "model-info" =>
         withAuth(req) {
           req.as[Json].attempt.map(_.getOrElse(Json.obj())).flatMap { body =>
@@ -4069,18 +4072,35 @@ private[gateway] object PresenceRoutes:
               .as[List[String]]
               .getOrElse(Nil)
               .take(MaxModelInfoIds)
-            val hits = ids.distinct.flatMap { raw =>
-              ModelCatalog.resolve(raw).map { case (matchedId, entry) =>
-                val fields = List(
-                  Some("matchedId" -> matchedId.asJson),
-                  entry.context.map(v => "contextLength" -> v.asJson),
-                  entry.maxOutput.map(v => "maxOutputTokens" -> v.asJson),
-                  Option.when(entry.vision)("vision" -> true.asJson)
-                ).flatten
-                raw -> Json.obj(fields*)
+              .distinct
+
+            def entryJson(matchedId: String, entry: CatalogEntry): Json =
+              val fields = List(
+                Some("matchedId" -> matchedId.asJson),
+                entry.context.map(v => "contextLength" -> v.asJson),
+                entry.maxOutput.map(v => "maxOutputTokens" -> v.asJson),
+                Option.when(entry.vision)("vision" -> true.asJson)
+              ).flatten
+              Json.obj(fields*)
+
+            def collect(): (List[(String, Json)], Boolean) =
+              var missing = false
+              val hits = ids.flatMap { raw =>
+                ModelCatalog.resolve(raw) match
+                  case Some((matchedId, entry)) => Some(raw -> entryJson(matchedId, entry))
+                  case None =>
+                    missing = true
+                    None
               }
-            }
-            Ok(Json.obj("models" -> Json.obj(hits*)))
+              (hits, missing)
+
+            val (localHits, hasMissing) = collect()
+            if !hasMissing then Ok(Json.obj("models" -> Json.obj(localHits*)))
+            else
+              ModelCatalogRefresh.refreshIfAllowed() *>
+                IO.delay(collect()).flatMap { case (hits, _) =>
+                  Ok(Json.obj("models" -> Json.obj(hits*)))
+                }
           }
         }
 
