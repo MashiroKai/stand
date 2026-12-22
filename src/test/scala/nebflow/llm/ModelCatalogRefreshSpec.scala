@@ -60,7 +60,13 @@ class ModelCatalogRefreshSpec extends FunSuite:
       if writeCache == null then
         ModelCatalogRefresh.installForTest(config, countingFetch, () => clock.get(), gateAllowed = gateAllowed)
       else
-        ModelCatalogRefresh.installForTest(config, countingFetch, () => clock.get(), writeCache = writeCache, gateAllowed = gateAllowed)
+        ModelCatalogRefresh.installForTest(
+          config,
+          countingFetch,
+          () => clock.get(),
+          writeCache = writeCache,
+          gateAllowed = gateAllowed
+        )
       f(root, clock, calls)
     finally
       ModelCatalogRefresh.resetForTest()
@@ -68,7 +74,13 @@ class ModelCatalogRefreshSpec extends FunSuite:
       PathUtil.setDataRoot(original)
       os.remove.all(root)
 
-  private val fastConfig = ModelCatalogRefreshConfig(enabled = true, ttlSec = 600L, timeoutMs = 4000L, sourceUrl = "https://models.dev/api.json", minEntries = 2)
+  private val fastConfig = ModelCatalogRefreshConfig(
+    enabled = true,
+    ttlSec = 600L,
+    timeoutMs = 4000L,
+    sourceUrl = "https://models.dev/api.json",
+    minEntries = 2
+  )
 
   test("default config values follow the v2 plan (enabled / 600s / 4000ms / models.dev)") {
     val cfg = ModelCatalogRefreshConfig()
@@ -86,7 +98,9 @@ class ModelCatalogRefreshSpec extends FunSuite:
     assert(!ModelCatalogRefresh.withinTtl(nowMs = 1_000_000L, lastAttemptMs = 0L, ttlSec = 600L))
   }
 
-  test("miss triggers one refresh: projection writes the cache atomically, swaps the snapshot and the second lookup hits") {
+  test(
+    "miss triggers one refresh: projection writes the cache atomically, swaps the snapshot and the second lookup hits"
+  ) {
     withEnv(fastConfig, (_, _) => Right(fetchOk(fixtureRawBody))) { (root, clock, calls) =>
       assertEquals(ModelCatalog.lookup("fixture-model-1"), None, "seed does not know the fixture model")
       ModelCatalogRefresh.refreshIfAllowed().unsafeRunSync()
@@ -140,15 +154,16 @@ class ModelCatalogRefreshSpec extends FunSuite:
   }
 
   test("fetch failure degrades silently: no throw, no cache file, snapshot unchanged, TTL still recorded") {
-    withEnv(fastConfig, (_, _) => Left(FetchError.Transport(new ConnectException("offline"), "direct"))) { (root, clock, calls) =>
-      ModelCatalogRefresh.refreshIfAllowed().unsafeRunSync()
-      assertEquals(calls.get(), 1)
-      assert(!os.exists(root / ModelCatalog.CacheFileName), "failed refresh must not write the cache")
-      assertEquals(ModelCatalog.resolve("fixture-model-1"), None, "snapshot must stay unchanged")
-      assertEquals(ModelCatalog.resolve("gpt-5.5").map(_._1), Some("gpt-5-5"), "seed still serves local hits")
-      assertEquals(ModelCatalogRefresh.lastAttemptAt, clock.get(), "failure still counts for TTL")
-      ModelCatalogRefresh.refreshIfAllowed().unsafeRunSync()
-      assertEquals(calls.get(), 1, "TTL suppresses retry after failure")
+    withEnv(fastConfig, (_, _) => Left(FetchError.Transport(new ConnectException("offline"), "direct"))) {
+      (root, clock, calls) =>
+        ModelCatalogRefresh.refreshIfAllowed().unsafeRunSync()
+        assertEquals(calls.get(), 1)
+        assert(!os.exists(root / ModelCatalog.CacheFileName), "failed refresh must not write the cache")
+        assertEquals(ModelCatalog.resolve("fixture-model-1"), None, "snapshot must stay unchanged")
+        assertEquals(ModelCatalog.resolve("gpt-5.5").map(_._1), Some("gpt-5-5"), "seed still serves local hits")
+        assertEquals(ModelCatalogRefresh.lastAttemptAt, clock.get(), "failure still counts for TTL")
+        ModelCatalogRefresh.refreshIfAllowed().unsafeRunSync()
+        assertEquals(calls.get(), 1, "TTL suppresses retry after failure")
     }
   }
 
@@ -188,9 +203,11 @@ class ModelCatalogRefreshSpec extends FunSuite:
   }
 
   test("concurrent callers share one single-flight refresh") {
-    withEnv(fastConfig, (_, _) =>
-      Thread.sleep(150)
-      Right(fetchOk(fixtureRawBody))
+    withEnv(
+      fastConfig,
+      (_, _) =>
+        Thread.sleep(150)
+        Right(fetchOk(fixtureRawBody))
     ) { (_, _, calls) =>
       val fibers = List.fill(8)(ModelCatalogRefresh.refreshIfAllowed())
       fibers.parSequence.unsafeRunSync()

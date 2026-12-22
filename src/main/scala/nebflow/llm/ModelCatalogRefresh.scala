@@ -122,8 +122,7 @@ object ModelCatalogRefresh:
       val h = hooks
       val cfg = h.config()
       if !cfg.enabled then IO.unit
-      else if !h.gateAllowed() then
-        IO.delay(ExecutorRoleGate.noteSkipped("route.provider.model-info.refresh"))
+      else if !h.gateAllowed() then IO.delay(ExecutorRoleGate.noteSkipped("route.provider.model-info.refresh"))
       else if withinTtl(h.clockMs(), lastAttemptAtMs.get(), cfg.ttlSec) then IO.unit
       else singleFlight(h, cfg, attempts = 0)
     }.handleErrorWith(e =>
@@ -209,7 +208,9 @@ object ModelCatalogRefresh:
             try h.writeCache(cachePath, doc.jsonText)
             catch
               case NonFatal(e) =>
-                logger.warnSync(s"[model-catalog] cache write failed path=${cachePath.last} exc=${e.getClass.getSimpleName}")
+                logger.warnSync(
+                  s"[model-catalog] cache write failed path=${cachePath.last} exc=${e.getClass.getSimpleName}"
+                )
           } *> IO.delay {
             ModelCatalog.installSnapshot(new ModelCatalog(doc.entries))
             logger.infoSync(

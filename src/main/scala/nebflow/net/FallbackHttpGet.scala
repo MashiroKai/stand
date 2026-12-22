@@ -23,6 +23,7 @@ sealed trait FetchError:
   def leg: String
 
 object FetchError:
+
   final case class InvalidUrl(reason: String) extends FetchError:
     def stage: String = "invalid-url"
     def leg: String = "-"
@@ -64,10 +65,10 @@ object FallbackHttpGet:
   private val logger = nebflow.shared.NebflowLogger.forName("stand.net")
 
   /** 单次响应体超限（默认传输提前中止读取）。 */
-  final class BodyTooLargeException(val limit: Long)
-      extends RuntimeException(s"response body exceeded $limit bytes")
+  final class BodyTooLargeException(val limit: Long) extends RuntimeException(s"response body exceeded $limit bytes")
 
   object DefaultTransport extends HttpTransport:
+
     def send(policy: HttpPolicy, request: HttpRequest, maxBytes: Long): RawResponse =
       val client = HttpFaces.httpClient(policy)
       val response = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
@@ -137,10 +138,13 @@ object FallbackHttpGet:
 
         def runLeg(leg: String): Either[FetchError, FetchOk] =
           val allowed = math.min(if leg == "proxy" then remainingMs else legBudgetMs, remainingMs)
-          if allowed <= 0L then Left(FetchError.Transport(new java.net.http.HttpTimeoutException("budget exhausted"), leg))
+          if allowed <= 0L then
+            Left(FetchError.Transport(new java.net.http.HttpTimeoutException("budget exhausted"), leg))
           else
             try
-              val face = if leg == "proxy" then HttpProxyFace.Explicit(usableProxy.get.host, usableProxy.get.port) else HttpProxyFace.Bypass
+              val face =
+                if leg == "proxy" then HttpProxyFace.Explicit(usableProxy.get.host, usableProxy.get.port)
+                else HttpProxyFace.Bypass
               val policy = HttpPolicy(
                 name = s"${cfg.channel}-$leg",
                 connectTimeout = allowed.millis,

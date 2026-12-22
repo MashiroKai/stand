@@ -23,6 +23,7 @@ class FallbackHttpGetSpec extends FunSuite:
 
   private final class FakeTransport(handler: (HttpPolicy, HttpRequest) => RawResponse) extends HttpTransport:
     val calls = new CopyOnWriteArrayList[HttpPolicy]()
+
     def send(policy: HttpPolicy, request: HttpRequest, maxBytes: Long): RawResponse =
       calls.add(policy)
       handler(policy, request)
