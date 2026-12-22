@@ -8050,37 +8050,38 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
 }
 
 /* ── Bot 入群只读封条（方案 B · 作者令 2026-12-22 22:25「不要改变原有的输入框结构
-   就是在中间加东西跳转就行 可以把原有的样式封住不让交互」+ 23:35 验收修正
-   「这好像有点重叠」· GBP-REQ-006）────────
-   Bot 在群里 active（bot.group 绑定在）⇒ 原输入行**结构原位保留**（语音泡 / 输入框 /
-   skip / 附件 / 发送 / 停止的盒子一件不动、不 reflow），但**内容全部
-   visibility:hidden**（占位文字 / 输入文本 / 附件预览 / 指示器 / bot chips /
-   各控件一律不露 —— 23:35 令：不能从封条里透出来跟胶囊叠在一起），交互整行封死；
-   #input-wrap 内叠一枚绝对定位封条，中间独占浮可点跳转胶囊（Users 图标圆 +
-   「{Bot} 在「{群}」待命」+ 副句 + 绿圆箭头），点按预填 @ 后跳群。判据与装配
-   单点 = js/chat/botGroupReadonly.js（syncMainSessionChrome 每拍同步）。 */
+   就是在中间加东西跳转就行 可以把原有的样式封住不让交互」+ 23:35「这好像有点重叠」
+   + 03:32「两边的按钮怎么没了 语音气泡发送按钮这些 终止是肯定可以点的」·
+   GBP-REQ-006）────────
+   Bot 在群里 active（bot.group 绑定在）⇒ 原输入行**结构原样**：两侧按钮（语音泡 /
+   附件 / 发送）照常显示、样式零改动，仅封指针；终止 / 跳过等中断腿**不封、可点**；
+   只把**文字输入**（textarea 连同占位文字）visibility:hidden —— 23:35 令：文字留在
+   封条下会透出来跟胶囊相叠。#input-wrap 内叠一枚绝对定位封条吃掉输入框区全部指针
+   （点空白零穿透；chips / 附件预览等在封条之下不可交互但照常显示），中间独占浮
+   可点跳转胶囊（Users 图标圆 + 「{Bot} 在「{群}」待命」+ 副句 + 绿圆箭头），点按
+   预填 @ 后跳群。判据与装配单点 = js/chat/botGroupReadonly.js
+   （syncMainSessionChrome 每拍同步）。 */
 
-/* ① 交互关闸 + 内容全隐（结构在、内容不露）：直接控件盒子原位保留
-   （visibility:hidden 不改占位），指针封死；键盘腿由 input.disabled
-   （模块 ownsInputDisabled 认领）双保险兜死。类摘除即整体恢复（卸载腿）。 */
+/* ① 封交互不藏按钮（03:32 令）：合成腿三件（语音泡 / 附件 / 发送）原样显示，
+   仅 pointer-events:none 封死（只读下本就无从合成：input.disabled 兜键盘腿）；
+   终止 #stop-btn / 跳过 #skip-freeze-btn **不在本清单** —— 中断腿保持可点。
+   类摘除即整体恢复（卸载腿）。 */
 #input-bar.is-bot-group-readonly > #mic-orb-wrap,
-#input-bar.is-bot-group-readonly > #skip-freeze-btn,
 #input-bar.is-bot-group-readonly > #attach-btn,
-#input-bar.is-bot-group-readonly > #send-btn,
-#input-bar.is-bot-group-readonly > #stop-btn {
-  visibility: hidden;
+#input-bar.is-bot-group-readonly > #send-btn {
   pointer-events: none;
 }
 
-/* ①b 输入框区原内容（textarea / 附件预览 / skill·compact 指示器 / bot chips）
-   一并隐去 —— 它们都在 #input-wrap 内、封条之下，留一件都会从薄纱里透出来
-   与胶囊相叠（23:35 验收退回根因）。封条本体除外；类摘除即恢复。 */
-#input-bar.is-bot-group-readonly #input-wrap > :not(.bot-group-readonly-seal) {
+/* ①b 只封文字输入（22:25+23:35 令）：textarea 连同占位文字 visibility:hidden ——
+   它在 #input-wrap 内、封条之下，留着必从薄纱透出与胶囊相叠；chips / 附件预览 /
+   指示器等其余子件**不藏**（03:32 令：按钮与原样内容照常显示），交互由封条
+   吃指针封死；类摘除即恢复。 */
+#input-bar.is-bot-group-readonly #input-wrap > #input {
   visibility: hidden;
 }
 
 /* ② 封条 = #input-wrap 内绝对定位覆盖层（inset:0）：挡下输入框区全部指针
-   （点空白也零穿透），视觉 = 一层 etched 薄纱铺在已清空的输入框面上
+   （点空白也零穿透），视觉 = 一层 etched 薄纱铺在封住的输入框面上
    （明暗同走 --glass-etched-bg 令牌），中间独占浮跳转胶囊。 */
 #input-bar.is-bot-group-readonly .bot-group-readonly-seal {
   position: absolute;

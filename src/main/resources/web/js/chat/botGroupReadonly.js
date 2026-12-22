@@ -6,13 +6,15 @@
 //
 // 结构（作者令 2026-12-22 22:25「不要改变原有的输入框结构 就是在中间加东西跳转
 // 就行 可以把原有的样式封住不让交互」—— 覆写方案 A 的「输入族隐藏 + 整块换卡」）：
-//   · #input-bar 加 `is-bot-group-readonly` 类 ⇒ 输入族**结构原位、内容全隐**
-//     （作者 2026-12-22 23:35 验收修正「这好像有点重叠」：占位/输入文本/控件若
-//     留一件就会从薄纱下透出与胶囊相叠）：直接控件（光球 / skip / 附件 / 发送 /
-//     停止）visibility:hidden + pointer-events:none（CSS），#input-wrap 内原生子件
-//     （textarea / 附件预览 / skill·compact 指示器 / bot chips）同样
-//     visibility:hidden；textarea `disabled` 双保险（disabled 元素不收键盘事件，
-//     Enter/粘贴/组字全链路到不了发送判定）；类摘除即整体恢复（卸载腿）。
+//   · #input-bar 加 `is-bot-group-readonly` 类 ⇒ 输入族**结构原样、按钮照常显示**
+//     （作者 2026-12-23 03:32 令「两边的按钮怎么没了 语音气泡发送按钮这些 终止是
+//     肯定可以点的」覆写 23:35 全隐方案）：合成腿（光球 / 附件 / 发送）原样显示、
+//     仅 pointer-events:none 封死；中断腿（终止 #stop-btn / 跳过 #skip-freeze-btn）
+//     **不封、可点**；只把 textarea（含占位文字）visibility:hidden —— 23:35
+//     「这好像有点重叠」：文字留在封条下会透出与胶囊相叠；chips / 附件预览等其余
+//     子件不藏，交互由封条吃指针封死；textarea `disabled` 双保险（disabled 元素
+//     不收键盘事件，Enter/粘贴/组字全链路到不了发送判定）；类摘除即整体恢复
+//     （卸载腿）。
 //   · #input-wrap 内叠一枚绝对定位封条 `.bot-group-readonly-seal`（inset:0）：
 //     拦下输入框区全部指针，中间浮一枚可点跳转胶囊 `.bot-group-readonly-bar`
 //     （Users 图标圆 + 「{Bot名} 在「{群名}」待命」+「此会话已只读 · 点按前往群里

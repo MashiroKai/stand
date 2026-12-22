@@ -632,7 +632,8 @@ try {
   }
 
   // ══ D. 方案 B 只读封条（桌面 1440；作者令 2026-12-22 22:25 覆写方案 A 换卡渲染，
-  //    23:35 验收修正「这好像有点重叠」⇒ 封态下原输入行内容全部 visibility:hidden）══
+  //    23:35「这好像有点重叠」⇒ 文字输入封住不可见；03:32「两边的按钮怎么没了…
+  //    终止是肯定可以点的」⇒ 按钮照常显示、终止/跳过不封可点）══
   {
     const { page } = await newPage(browser);
     // 等 Bot 缓存到手（bot:true ⇒ boot 拍 ensureBotsLoaded；只读条判据源）
@@ -641,7 +642,7 @@ try {
       return b.getCachedBots().some((x) => x && x.sessionId === 'bot-sess-a');
     }, undefined, { timeout: 10000 });
 
-    // 切到 Bot 会话（bot.group 已绑定）⇒ 输入族结构原位内容全隐 + 封条中间独占浮跳转胶囊
+    // 切到 Bot 会话（bot.group 已绑定）⇒ 按钮照常显示、仅文字输入封住 + 封条中间独占浮跳转胶囊
     await page.evaluate(async () => {
       const sb = await import('/js/sidebar.js');
       sb.switchToSession('bot-sess-a');
@@ -666,8 +667,9 @@ try {
         usersIcon: !!btn?.querySelector('.bgr-ic [data-lucide="users"], .bgr-ic svg'),
         wrapBoxIntact: !!wrap && wrap.getBoundingClientRect().width > 0 && wrap.getBoundingClientRect().height > 0,
         inputHidden: !!input && getComputedStyle(input).visibility === 'hidden',
-        orbHidden: !!orb && getComputedStyle(orb).visibility === 'hidden',
-        attachHidden: !!attach && getComputedStyle(attach).visibility === 'hidden',
+        orbVisible: !!orb && getComputedStyle(orb).visibility !== 'hidden',
+        attachVisible: !!attach && getComputedStyle(attach).visibility !== 'hidden',
+        sendVisible: !!sendBtn && getComputedStyle(sendBtn).visibility !== 'hidden',
         sendPointerNone: sendBtn ? getComputedStyle(sendBtn).pointerEvents === 'none' : null,
         sealPointerAuto: seal ? getComputedStyle(seal).pointerEvents !== 'none' : null,
         pillIsButton: btn?.tagName === 'BUTTON',
@@ -675,9 +677,9 @@ try {
     });
     check('D1a: #input-bar 挂 is-bot-group-readonly', ro.readonlyClass);
     check('D1b: 主输入框 disabled（直接输入关闸）', ro.inputDisabled);
-    check('D1c: 封条叠在 #input-wrap 内（结构在位，原输入行内容全部不可见）',
-      ro.sealInWrap && ro.wrapBoxIntact && ro.inputHidden && ro.orbHidden && ro.attachHidden,
-      JSON.stringify({ sealInWrap: ro.sealInWrap, wrapBoxIntact: ro.wrapBoxIntact, inputHidden: ro.inputHidden, orbHidden: ro.orbHidden, attachHidden: ro.attachHidden }));
+    check('D1c: 封条叠在 #input-wrap 内（按钮照常显示，仅文字输入封住不可见）',
+      ro.sealInWrap && ro.wrapBoxIntact && ro.inputHidden && ro.orbVisible && ro.attachVisible && ro.sendVisible,
+      JSON.stringify({ sealInWrap: ro.sealInWrap, wrapBoxIntact: ro.wrapBoxIntact, inputHidden: ro.inputHidden, orbVisible: ro.orbVisible, attachVisible: ro.attachVisible, sendVisible: ro.sendVisible }));
     check('D1d: 跳转胶囊文案 = 「速记助手 在「产品设计评审组」待命」+ 只读提示',
       ro.t1 === '速记助手 在「产品设计评审组」待命' && ro.t2 === '此会话已只读 · 点按前往群里 @ 它',
       JSON.stringify({ t1: ro.t1, t2: ro.t2 }));
@@ -686,6 +688,18 @@ try {
     check('D1f: 交互封死：发送键 pointer-events:none + 封条自身吃指针',
       ro.sendPointerNone === true && ro.sealPointerAuto === true,
       JSON.stringify({ sendPointerNone: ro.sendPointerNone, sealPointerAuto: ro.sealPointerAuto }));
+    // 作者 03:32 令「终止是肯定可以点的」：中断腿（#stop-btn）不得被只读 CSS 封——
+    // display:none 是生成期默认态（app 自管），这里只断言级联值未被我方规则改写
+    // （pointer-events 保持 auto、visibility 保持 visible；display:none 下
+    // getComputedStyle 照常返回级联值，无需强改内联样式）。
+    const stopProbe = await page.evaluate(() => {
+      const stop = document.getElementById('stop-btn');
+      if (!stop) return null;
+      const cs = getComputedStyle(stop);
+      return { pointerOk: cs.pointerEvents !== 'none', visibilityOk: cs.visibility !== 'hidden' };
+    });
+    check('D1g: 终止按钮不被只读 CSS 封（可点可用，作者 03:32 令）',
+      !!stopProbe && stopProbe.pointerOk && stopProbe.visibilityOk, JSON.stringify(stopProbe));
     await page.screenshot({ path: join(EVIDENCE_DIR, 'impl-readonly-jump-desktop-light.png') });
 
     // ── D2 点按跳群：fm 群窗打开 + 草稿预填 @ 该 Bot ──
