@@ -188,6 +188,22 @@ export function bgPanelRowCount(bucketSid) {
 }
 
 /**
+ * 面板徽章计数单点（手机面板头像一致性批 2026-12-22）：与 updateBgAgentIndicator
+ * 的徽章数字**逐字同缝**（model.activeCount + countLiveBgTasks）——手机顶栏胶囊
+ * 徽章读这里，不再自己数 live 帧。此前两套口径（chatChrome 数 state.sessionBgAgents
+ * 的 processing/running/active 帧属性 vs 本函数走收敛模型）会在开面板瞬间打架：
+ * 徽标先亮后灭（作者报障 2026-12-22「顶部的后台任务好像会不显示」的实测形态之一，
+ * 真机视口探针实测开面瞬间徽标 1→0）。
+ *
+ * @param {string} bucketSid 主会话桶 id（视图 sessionId）
+ * @returns {number} 徽章数字（0 = 隐藏）
+ */
+export function bgPanelBadgeCount(bucketSid) {
+  if (!bucketSid) return 0;
+  return bgPanelModel(bucketSid).activeCount + countLiveBgTasks(bucketSid);
+}
+
+/**
  * 全视图徽标重算（Flow 会话可见性批 2026-11-01）：delegate 作用域桶整桶清空（链
  * 全终态）后，桶键再无任何行可供 bgScopeRootForBucket 反查宿主——延续态组头随
  * 行集消失的同一拍，持有它的主视图徽标必须归零回收，否则「链运行中」徽标滞留
