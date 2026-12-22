@@ -19,6 +19,7 @@
     "check:canvas-buttons": "node scripts/check-canvas-buttons.mjs",
     "check:canvas-families": "node scripts/check-canvas-families.mjs",
     "check:canvas-button-geom": "node tests/canvas-button-unify-geom.spec.mjs",
+    "check:stack-edge-bounds": "node --test tests/stack-edge-bounds.test.mjs",
     "check:canvas-button-diff": "node tests/canvas-button-unify-diff.spec.mjs",
     "check:message-item-unify": "node scripts/check-message-item-unify.mjs",
     "check:mobile-band-ruler": "node tests/mobile-band-ruler.spec.mjs",

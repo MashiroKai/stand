@@ -11,11 +11,31 @@ const SNAPBACK_DURATION_MS = 180;
 const SNAPBACK_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const WHEEL_SWIPE_STEP_PX = 56;
 const WHEEL_SWIPE_QUIET_MS = 160;
+/** 到界侧拖动跟手阻尼（#5825「到底和到顶」作者令）：已到顶/到底还往那侧拖，
+ *  跟手位移打折成橡皮筋手感。与灯箱画廊边界腿同值（lightbox.js 适应态边界
+ *  拖 ×0.3）；只改手感不改判据——松手判步仍用未阻尼位移（阻尼不抬高门槛）。 */
+const EDGE_DAMP = 0.3;
 
 function prefersReducedMotion() {
   return typeof window !== 'undefined'
     && typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/**
+ * 有边界切卡目标（#5825 作者令「我觉得还是要有到底和到顶这个设计」）：
+ * `front + step` 越出 `[0, count)` 即 blocked——**不回绕**（改前
+ * `(front + step + count) % count` 的首尾循环切卡废除）。纯函数：
+ * popArtifacts.switchFront 与拖动阻尼/松手腿共用同一判定，node --test 直测
+ * （tests/stack-edge-bounds.test.mjs）。
+ * @param {number} front 当前前景索引
+ * @param {number} step 步长（+1 下一张 / -1 上一张 / Home·End 的相对 delta）
+ * @param {number} count 卡片总数
+ * @returns {{index: number, blocked: boolean}} index = 目标索引（blocked 时不得使用）
+ */
+export function stackTarget(front, step, count) {
+  const index = front + step;
+  return { index, blocked: index < 0 || index >= count };
 }
 
 /**
@@ -29,6 +49,10 @@ function prefersReducedMotion() {
  * @param {() => boolean} opts.isMotionEnabled - 宿主窗口是否允许动效
  * @param {() => boolean} [opts.isDisabled] - 是否禁用滑动（保留只读/禁滑钩子）
  * @param {(step: number) => void} opts.switchFront - 切换前景卡（+1 / -1 / delta）
+ * @param {(step: number) => boolean} [opts.isEdgeAt] - 该步是否越界（到顶/到底）：
+ *   越界侧拖动跟手改阻尼（EDGE_DAMP），松手不再切卡只回弹（#5825 有边界设计）
+ * @param {(step: number) => void} [opts.onEdgeBlocked] - 越界松手回调（宿主闪边界
+ *   状态；视觉回弹由本模块 snapBack 承担，宿主不要再叠一段 transform 动画）
  * @param {() => void} opts.onOpenCurrent - 打开当前前景卡
  * @param {{ suppressClick: boolean }} opts.state - 共享点击抑制状态
  */
@@ -43,6 +67,8 @@ export function attachStackSwipe({
   switchFront,
   onOpenCurrent,
   state,
+  isEdgeAt = null,
+  onEdgeBlocked = null,
 }) {
   if (!view) return () => {};
 
@@ -157,7 +183,10 @@ export function attachStackSwipe({
     }
     const frontLayer = getFrontLayer();
     if (frontLayer && !isSwitching()) {
-      frontLayer.style.transform = `translate3d(${dx * 0.65}px,0,0) rotate(${dx * 0.04}deg) scale(.98)`;
+      // 越界侧跟手阻尼（#5825）：已到顶/到底还往那侧拖 = 橡皮筋手感（位移打折，
+      // 旋转同源同折）；松手判步仍用未阻尼 dx（见 EDGE_DAMP 注）。
+      const fx = isEdgeAt && isEdgeAt(dx < 0 ? 1 : -1) ? dx * EDGE_DAMP : dx;
+      frontLayer.style.transform = `translate3d(${fx * 0.65}px,0,0) rotate(${fx * 0.04}deg) scale(.98)`;
     }
   };
 
@@ -184,7 +213,16 @@ export function attachStackSwipe({
       : 0;
 
     if (step) {
-      switchFront(step);
+      if (isEdgeAt && isEdgeAt(step)) {
+        // 有边界（#5825）：到顶/到底再滑**不切卡**——宿主闪边界状态，卡从阻尼位
+        // 弹回（snapBack；宿主侧不再叠动画，避免两段 transform 打架）。合成 click
+        // 照样要吞，否则越界一滑会被当成点按误开当前卡。
+        if (onEdgeBlocked) onEdgeBlocked(step);
+        snapBack(getFrontLayer());
+        armSuppressClick();
+      } else {
+        switchFront(step);
+      }
     } else if (!isSwitching() && lockedAxis === 'x') {
       snapBack(getFrontLayer());
     }

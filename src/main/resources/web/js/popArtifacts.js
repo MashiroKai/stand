@@ -114,7 +114,7 @@ import { applySmartCrop } from './smartCrop.js';
 // 叶子模块（只 import dom.js）⇒ 零环。
 import { attachVideoCover } from './videoCover.js';
 // 叠卡共用手势模块（问卡叠卡与 Pop 叠卡共用同一套手势逻辑）。
-import { attachStackSwipe } from './gesture/stackSwipe.js';
+import { attachStackSwipe, stackTarget } from './gesture/stackSwipe.js';
 
 export const POP_SENTINEL = '___POP_JSON___';
 
@@ -1285,16 +1285,46 @@ function buildMediaStack(items, opts) {
   const pendingSteps = [];
   const reduceStackMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   // Animate only the two participating cards; commit the new fan slots together.
+  // 有边界（#5825 作者令「我觉得还是要有到底和到顶这个设计」）：到顶/到底**不回绕**
+  // （改前 (front+step+n)%n 首尾循环切卡废除）。键盘/滚轮腿的边界反馈 = 栈面闪
+  // data-nf-stack-edge + 前卡沿手势反向轻弹微移（与灯箱 nf-gal-edge-* 同语；
+  // 触屏拖动腿的阻尼+回弹在 stackSwipe，经 isEdgeAt/onEdgeBlocked 接驳）。
+  const EDGE_NUDGE_PX = 14;
+  const EDGE_FLASH_MS = 900;
+  let stackEdgeTimer = 0;
+  const flashStackEdge = (step) => {
+    view.setAttribute('data-nf-stack-edge', step < 0 ? 'first' : 'last');
+    if (stackEdgeTimer) clearTimeout(stackEdgeTimer);
+    stackEdgeTimer = setTimeout(() => {
+      stackEdgeTimer = 0;
+      view.removeAttribute('data-nf-stack-edge');
+    }, EDGE_FLASH_MS);
+  };
+  const stackEdgeFeedback = (step) => {
+    flashStackEdge(step);
+    const layer = layers[front];
+    if (!layer || reduceStackMotion() || !motionEnabled() || typeof layer.animate !== 'function') return;
+    // 轻弹方向与灯箱同语：试图越出的一侧，卡被「顶回来」（step<0 在第一张往左，
+    // 卡向右弹 +14px；step>0 在最后一张往右，卡向左弹 −14px）。
+    const nx = step < 0 ? EDGE_NUDGE_PX : -EDGE_NUDGE_PX;
+    layer.animate([
+      { transform: 'translate3d(0,0,0) scale(1)' },
+      { transform: `translate3d(${nx}px,0,0) scale(.99)`, offset: 0.4 },
+      { transform: 'translate3d(0,0,0) scale(1)' },
+    ], { duration: 240, easing: 'ease-out' });
+  };
   const switchFront = (step) => {
     if (!step) return;
     if (switching) { pendingSteps.push(step); return; }
+    const target = stackTarget(front, step, layers.length);
+    if (target.blocked) { stackEdgeFeedback(step); return; }   // 到顶/到底：弹一下，不切
     const layer = layers[front];
-    const next = layers[(front + step + layers.length) % layers.length];
+    const next = layers[target.index];
     const finish = () => {
       layers.forEach(el => { el.style.visibility = ''; });
       layer.style.transform = '';
       layer.style.willChange = '';
-      front = (front + step + layers.length) % layers.length;
+      front = target.index;
       applyLayers();
       switching = false;
       view.classList.remove('is-switching');
@@ -1314,7 +1344,7 @@ function buildMediaStack(items, opts) {
     // final slot from behind the incoming face to its actual fan transform.
     const oldFront = front;
     layer.style.transform = '';
-    front = (front + step + layers.length) % layers.length;
+    front = target.index;
     applyLayers();
     front = oldFront;
     const targets = layers.map(el => getComputedStyle(el).transform);
@@ -1361,6 +1391,10 @@ function buildMediaStack(items, opts) {
     isMotionEnabled: () => motionEnabled(),
     isDisabled: () => disableSwipe,
     switchFront,
+    // 有边界接驳（#5825）：拖动腿的越界判定与切卡共用 stackTarget 单源——越界侧
+    // 拖动被阻尼、松手不切卡只回弹 + 闪边界状态（视觉回弹由 snapBack 承担）。
+    isEdgeAt: (s) => stackTarget(front, s, layers.length).blocked,
+    onEdgeBlocked: flashStackEdge,
     onOpenCurrent: () => openItem(items[front], front),
     state: stack,
   });
