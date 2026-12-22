@@ -672,6 +672,44 @@ export function sendWs(msg, opts) {
   return false;
 }
 
+// ── 工具清单跨连接复用（加速审计批 2026-12-22）────────────────────────────
+// perf-481 A4 把 ~93.5KB 的工具清单从 serverConfig 摘出后，onopen 仍每连重发一次
+// getToolsList —— 引擎重启/网络抖动的每一次重连都重下 93.5KB。现在加 60s 复用窗
+// （#5911 会话列表 30s TTL 同族）：窗内重连直接复用 state.availableTools（入场即
+// 用旧表，零帧零等待），窗外重连照旧重取；插件装/卸/启停/更新走 refreshToolsList()
+// 立即强制重取（比旧「等下次重连才刷新」更及时）。新鲜戳打在**响应落地**
+// （main.js toolsList 单一写者回调 markToolsListFresh），不打在请求发出时——
+// 半路断连的空响应不会被当成新鲜读数。
+const TOOLS_LIST_REUSE_MS = 60000;
+let lastToolsListFreshAt = 0;
+
+/** toolsList 响应落地戳（唯一调用点 = main.js 的 toolsList 处理器，单一写者契约）。 */
+export function markToolsListFresh() {
+  lastToolsListFreshAt = Date.now();
+}
+
+/** 插件集变化（装/卸/启停/更新）后的强制重取入口：无视复用窗，立即重下清单。 */
+export function refreshToolsList() {
+  sendWs({ type: 'getToolsList' });
+}
+
+/** onopen 腿：60s 复用窗内的重连跳过重取（窗判定见上注释；首连/空表必取）。 */
+function maybeRequestToolsListOnConnect() {
+  const fresh = Array.isArray(state.availableTools) && state.availableTools.length > 0 &&
+    (Date.now() - lastToolsListFreshAt) < TOOLS_LIST_REUSE_MS;
+  if (fresh) return;
+  sendWs({ type: 'getToolsList' });
+}
+
+/** 复用窗测试缝（spec 只读；不改变发送语义）。 */
+export function _toolsListReuseTestHooks() {
+  return {
+    get lastFreshAt() { return lastToolsListFreshAt; },
+    reset() { lastToolsListFreshAt = 0; },
+    reuseMs: TOOLS_LIST_REUSE_MS,
+  };
+}
+
 /** 补发队列的受控冲刷（spec 缝 2026-12-12 批 ③）：入队语义无需等真重连即可验证。 */
 export function _flushPendingSendsForTest() {
   flushPendingSends();
@@ -2016,9 +2054,11 @@ export function connect() {
     sendWs({type: 'memoryStatus'});
     sendWs({type: 'getLlmLog'});
     sendWs({type: 'getConfig'});
-    // perf-481 A4: the tool-description list (~93.5 KB) no longer rides every
-    // serverConfig frame — it is fetched once per connection instead.
-    sendWs({type: 'getToolsList'});
+    // perf-481 A4 + 加速审计批 2026-12-22: the tool-description list (~93.5 KB)
+    // is no longer re-downloaded on EVERY (re)connect — a 60s reuse window serves
+    // reconnects from state.availableTools (plugin install/uninstall/enable/
+    // update forces an immediate refresh via refreshToolsList()).
+    maybeRequestToolsListOnConnect();
     sendWs({type: 'getModelOptions', sessionId: state.activeSessionId});
     // freezetimeout B2: 新连接从零计 miss；先清残留 interval 再武装 —— forceReconnect
     // 会置空 onclose 后 close()（不触发 onclose ⇒ 走不到下面的 clearInterval），若不在

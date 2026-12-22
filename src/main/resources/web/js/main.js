@@ -103,7 +103,7 @@ import { startSecretsBanner } from './secretsBanner.js'; // 密钥缺失中文�
 // 冻结状态两套真相批（2026-11-05）：冻结面的合并/派生单点在 freezeState.js
 // （`mergeFreeze` 按后端权威块的 asOf 定序，允许「不再冻结」降级）。
 import { mergeFreeze } from './freezeState.js';
-import { connect, onMessage, sendWs, onReconnect, onDisconnect } from './ws.js';
+import { connect, onMessage, sendWs, onReconnect, onDisconnect, markToolsListFresh } from './ws.js';
 import { renderMcpCard, updateMcpCardInDom, showMcpCardActionError } from './mcpCard.js';
 import { syncFavoritesFromEngine, handleFavoritesChangedFrame } from './canvasFavorites.js';
 import {
@@ -4206,7 +4206,12 @@ onMessage('serverConfig', (msg, view) => {
 // via `getToolsList`. Same assignment as before, so `state.availableTools`
 // keeps its single writer face.
 onMessage('toolsList', (msg) => {
-  if (msg.tools) state.availableTools = msg.tools;
+  if (msg.tools) {
+    state.availableTools = msg.tools;
+    // 加速审计批 2026-12-22：新鲜戳打在**响应落地**（ws.js markToolsListFresh），
+    // 60s 复用窗据此放行重连复用（见 ws.js TOOLS_LIST_REUSE_MS）。仍是单一写者。
+    markToolsListFresh();
+  }
 });
 onMessage('configData', (msg, view) => {
   // #5156：目标设备的 configData 落地（设备帧闸只放行可信来源帧）⇒ 切换已接入目标源，

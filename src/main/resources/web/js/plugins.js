@@ -150,6 +150,9 @@ import state from './state.js';
 import { escapeHtml, statusIcon } from './utils.js';
 import { toggleHTML, setToggleState } from './toggle.js';
 import { key } from './branding.js';
+// 加速审计批 2026-12-22：插件装/卸/启停/更新成功后立即强制重取工具清单
+// （ws.js 的 60s 复用窗只服务重连腿；变更腿必须即时，见各调用点）。
+import { refreshToolsList } from './ws.js';
 // 登录失效单例闩（作者根因批 2026-10-31）：插件面板的 401/403 与好友域共用
 // friendsApi.js 的全局闩 —— 同一失效回合全站只派一次 fm-auth-required，
 // 面板不再各自为政、不各自拉登录弹窗。
@@ -1300,6 +1303,7 @@ async function installMarketPlugin(id, btn) {
     const body = await resp.json().catch(() => ({}));
     if (!resp.ok || body.error) throw new Error(String(body.error || `HTTP ${resp.status}`));
     invalidatePluginsCache({ updates: true });
+    refreshToolsList(); // 工具清单可能随装/卸/更新变化 —— 立即强制重取（不等待下次重连）
     availableCache = null;
     marketDetailCache.delete(id);
     marketCache = null;
@@ -1628,6 +1632,7 @@ async function setPluginDispatch(name, enable, card) {
     const body = await resp.json().catch(() => ({}));
     if (!resp.ok || body.error) throw new Error(body.error || `HTTP ${resp.status}`);
     invalidatePluginsCache();
+    refreshToolsList(); // 启/停改变有效工具集 —— 立即强制重取（加速审计批 2026-12-22）
     const registry = await fetchPluginRegistry().catch(() => null);
     if (registry) applyRegistryStates(registry); // re-derives both controls
     else releaseCardActions(card); // registry unreachable — keep optimistic state
@@ -1708,6 +1713,7 @@ async function uninstallPlugin(name, deleteDir) {
     const body = await resp.json().catch(() => ({}));
     if (!resp.ok || body.error) throw new Error(body.error || `HTTP ${resp.status}`);
     invalidatePluginsCache({ updates: true });
+    refreshToolsList(); // 工具清单可能随装/卸/更新变化 —— 立即强制重取（不等待下次重连）
     window.__showToast?.(body.message || t('plugins.uninstalled', { name }), 'success');
     renderPlugins(); // 出册 = 注册表不可见；重渲即消失（轮询收敛同样会摘卡）
   } catch (e) {
@@ -1736,6 +1742,7 @@ async function runPluginUpdate(name) {
     const body = await resp.json().catch(() => ({}));
     if (!resp.ok || body.error) throw new Error(body.error || `HTTP ${resp.status}`);
     invalidatePluginsCache({ updates: true });
+    refreshToolsList(); // 工具清单可能随装/卸/更新变化 —— 立即强制重取（不等待下次重连）
     window.__showToast?.(body.message || t('plugins.sourceUpdated', { name }), 'success');
     renderPlugins(); // 版本号/来源行随注册表 + 更新面刷新
   } catch (e) {
@@ -1977,6 +1984,7 @@ async function postInstallLink(link) {
   const data = await response.json();
   if (!response.ok || !data.ok) throw new Error(data.error || 'Installation failed');
   invalidatePluginsCache({ updates: true });
+  refreshToolsList(); // 安装链接腿同样改变工具集 —— 立即强制重取
 }
 function fillInstallPreview(el, data) {
   el.querySelector('[data-install-link-id]').textContent = data.id;
