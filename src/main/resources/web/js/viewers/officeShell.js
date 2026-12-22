@@ -1,5 +1,6 @@
 import { setHtmlTree } from '../dom.js';
-// officeShell.js — Stand 轻量 Office Canvas 原生外壳（复用 Canvas 顶栏、左下角组胶囊 + 打开方式 + 外部保存自动刷新）
+// officeShell.js — Stand 轻量 Office Canvas 原生外壳（复用 Canvas 顶栏、底部 Canvas 标准悬浮钮 + 打开方式 + 外部保存自动刷新）
+import { mountCornerFabs } from '../components/viewportFabs.js';
 import { openDropdownMenu } from '../dropdownMenu.js';
 import { uiBridge } from '../state.js';
 import { ensureLocalConsole } from '../localConsole.js';
@@ -118,8 +119,12 @@ async function fetchOfficeApps(fmt) {
 /**
  * 挂载轻量 Office Canvas 原生外壳：
  * - 零双顶栏：复用真实 Canvas `#canvas-header` 居中标题胶囊与 `.t-dot` 脏状态指示；
- * - 遵循 `--cv-safe-top` / `--canvas-bottom-clearance` 安全留白；
- * - 左下角 `.nf-office-fab-row` 挂载 Canvas 标准图标合胶囊（`.stand-fab-group.is-pill`）与「打开方式」玻璃双钮（`.project-open-split`）。
+ * - 悬浮钮 = Canvas 单源视角悬浮按钮（`mountCornerFabs`，panel-spec §3.2/§3.3）：
+ *   同角 1 枚可见钮自动呈标准圆形 `.g2-fab.stand-fab--bl/--br`，≥2 枚自动合成
+ *   毛玻璃组合胶囊（`groupClassName` 续锚 `.nf-office-pill-group` 既有选择器）；
+ * - 底部让位按 §3.3 Canvas 悬浮按钮口径（2026-12-18 作者令「按钮浮在内容上方、
+ *   内容从按钮下方穿过」）：`.office-main` 不垫 `canvas-viewer-safe-bottom` 静态
+ *   占位带，`--canvas-bottom-clearance` 由 word/ppt/excel 各滚域自己的滚动末垫消费。
  */
 export function createOfficeShell(pane, opts) {
   if (typeof pane._officeShellCleanup === 'function') {
@@ -177,26 +182,29 @@ export function createOfficeShell(pane, opts) {
     if (pendingExternalMtime) loadedMtimeMs = pendingExternalMtime;
   });
 
-  // ── Main Content Container (respects Canvas --cv-safe-top & --canvas-bottom-clearance) ──
+  // ── Main Content Container ──
+  // §3.3（2026-12-18 作者令）：悬浮件是浮层，内容容器全幅铺满、内容从浮钮下穿过。
+  // 顶栏初态让位仍由 `canvas-viewer-safe-top` 承担；底部净空不再在外层容器垫静态
+  // 占位带（改前 `canvas-viewer-safe-bottom` 把滚域裁短、内容截在浮钮带上方 =
+  // 「内容无法从底部穿过」），改由 word/ppt/excel 各滚域自己的滚动末垫消费实测
+  // `--canvas-bottom-clearance`（split.css office 块）。
   const mainEl = document.createElement('div');
-  mainEl.className = 'office-main canvas-viewer-safe-top canvas-viewer-safe-bottom';
+  mainEl.className = 'office-main canvas-viewer-safe-top';
 
-  // ── Bottom-Left & Bottom-Right Canvas Corner Rows ──
+  // ── Bottom-Left & Bottom-Right Canvas Corner Rows（Canvas 单源视角悬浮按钮）──
+  // 角位件由 `mountCornerFabs` 单源挂载：1 枚可见钮 = 标准圆形 `.g2-fab.stand-fab--bl/--br`，
+  // ≥2 枚 = 自动合成无缝毛玻璃组合胶囊。`groupClassName` 续锚 `.nf-office-pill-group`
+  // 既有选择器（主态/手机端几何块不换锚）。改前此处手搓两枚常驻胶囊组（slice(0,2)
+  // 上限、无单钮圆形档、无 `.stand-fab-group--bl/--br` 角位类、无手机端角位上限），
+  // 与 Canvas 悬浮按钮设计脱钩（台账 #5863）。
   const fabRow = document.createElement('div');
   fabRow.className = 'nf-office-fab-row';
-
-  const fabPillGroup = document.createElement('div');
-  fabPillGroup.className = 'stand-fab-group is-pill action-pill-group nf-office-pill-group nf-office-pill-left';
-  fabPillGroup.hidden = true;
-  fabRow.appendChild(fabPillGroup);
 
   const fabRowRight = document.createElement('div');
   fabRowRight.className = 'nf-office-fab-row-right';
 
-  const fabPillGroupRight = document.createElement('div');
-  fabPillGroupRight.className = 'stand-fab-group is-pill action-pill-group nf-office-pill-group nf-office-pill-right';
-  fabPillGroupRight.hidden = true;
-  fabRowRight.appendChild(fabPillGroupRight);
+  const fabsLeft = mountCornerFabs(fabRow, {}, { groupClassName: 'nf-office-pill-group nf-office-pill-left' });
+  const fabsRight = mountCornerFabs(fabRowRight, {}, { groupClassName: 'nf-office-pill-group nf-office-pill-right' });
 
   // ── Open-With Split Pill (.project-open-split) ──
   // 本机控制台门（作者 2026-12-16）：外部编辑器/本地应用打开只在本机控制台显示；
@@ -233,7 +241,7 @@ export function createOfficeShell(pane, opts) {
 
     split.append(primaryBtn, caretBtn);
     if (openWithSide === 'right') {
-      fabRowRight.insertBefore(split, fabPillGroupRight);
+      fabRowRight.appendChild(split);
     } else {
       fabRow.appendChild(split);
     }
@@ -375,7 +383,7 @@ export function createOfficeShell(pane, opts) {
       if (!local) {
         // 非本机控制台：整枚外部打开入口摘除（隐藏，不是置灰）；不探测也不调用本地应用。
         split.remove();
-        fabRowRight.hidden = fabPillGroupRight.hidden && !fabRowRight.querySelector('.project-open-split');
+        syncFabRowSeats();
         return;
       }
       localAppsAllowed = true;
@@ -412,31 +420,36 @@ export function createOfficeShell(pane, opts) {
     syncCanvasDirtyIndicator(dirty);
   }
 
-  function renderPillGroup(groupEl, items) {
-    setHtmlTree(groupEl, '');
-    const valid = (items || []).filter(Boolean).slice(0, 2);
-    groupEl.hidden = valid.length === 0;
-    valid.forEach((item) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'stand-fab-pill-btn canvas-button ' + (item.family === 'nf-pptx-slides-fab' ? 'nf-pptx-slides-fab' : 'nf-office-toolbox-fab') + (item.primary ? ' ui-pill-btn-primary' : '');
-      if (item.iconHtml) {
-        setHtmlTree(btn, item.iconHtml);
-      } else {
-        btn.textContent = item.label || '';
-      }
-      const label = item.title || item.label || '';
-      if (label) {
-        btn.title = label;
-        btn.setAttribute('aria-label', label);
-      }
-      if (typeof item.active === 'boolean') {
-        btn.setAttribute('aria-pressed', item.active ? 'true' : 'false');
-      }
-      if (item.disabled) btn.disabled = true;
-      btn.addEventListener('click', item.onClick);
-      groupEl.appendChild(btn);
-    });
+  /** Office 动作钮 → Canvas 标准悬浮钮件（预制元素臂，viewportFabs.js 2026-12-11 批：
+   *  自带 SVG 字形/族类的成品钮经 `item.el` 交入；形态类（圆形 `.g2-fab.stand-fab--<corner>`
+   *  / 胶囊成员 `.stand-fab-pill-btn`）仍由单源挂载器统一加，不在此预置 —— 胶囊成员
+   *  不再自带独立圆角/背景/投影（改前 `.canvas-button` 玻璃面是胶囊规范禁止的成员自带面）。 */
+  function toFabItem(item) {
+    if (!item) return null;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = (item.family === 'nf-pptx-slides-fab' ? 'nf-pptx-slides-fab' : 'nf-office-toolbox-fab')
+      + (item.primary ? ' ui-pill-btn-primary' : '');
+    if (item.iconHtml) setHtmlTree(btn, item.iconHtml);
+    else btn.textContent = item.label || '';
+    return {
+      el: btn,
+      title: item.title || item.label || '',
+      pressed: typeof item.active === 'boolean' ? item.active : undefined,
+      disabled: !!item.disabled,
+      onClick: item.onClick,
+    };
+  }
+
+  /** 行座位与在场：动作组由挂载器按需重建（每次渲染追加到行尾），这里把 split 归位到
+   *  既定座位并按实际内容收放行 —— 左行 [动作钮(组), 打开方式]、右行 [打开方式, 动作钮(组)]。 */
+  function syncFabRowSeats() {
+    const splitL = fabRow.querySelector('.project-open-split');
+    if (splitL) fabRow.appendChild(splitL);
+    const splitR = fabRowRight.querySelector('.project-open-split');
+    if (splitR) fabRowRight.insertBefore(splitR, fabRowRight.firstChild);
+    fabRow.hidden = !fabsLeft.groups.length && !splitL;
+    fabRowRight.hidden = !fabsRight.groups.length && !splitR;
   }
 
   function syncAskFabAvoidance() {
@@ -444,9 +457,9 @@ export function createOfficeShell(pane, opts) {
   }
 
   function setFabItems(leftItems, rightItems) {
-    renderPillGroup(fabPillGroup, leftItems);
-    renderPillGroup(fabPillGroupRight, rightItems);
-    fabRowRight.hidden = fabPillGroupRight.hidden && !fabRowRight.querySelector('.project-open-split');
+    fabsLeft.setCorner('bl', (Array.isArray(leftItems) ? leftItems : []).filter(Boolean).map(toFabItem).filter(Boolean));
+    fabsRight.setCorner('br', (Array.isArray(rightItems) ? rightItems : []).filter(Boolean).map(toFabItem).filter(Boolean));
+    syncFabRowSeats();
     syncAskFabAvoidance();
   }
 
@@ -491,6 +504,8 @@ export function createOfficeShell(pane, opts) {
     disposed = true;
     clearTimeout(toastTimer);
     clearInterval(pollTimer);
+    try { fabsLeft.destroy(); } catch { /* 已退场 */ }
+    try { fabsRight.destroy(); } catch { /* 已退场 */ }
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('focus', onFocus);
     if (activeMenu) {

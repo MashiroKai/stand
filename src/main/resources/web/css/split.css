@@ -6449,11 +6449,20 @@ html.nf-hide-chat-search [data-chrome="search"] {
 .office-shell .nf-office-fab-row-right > * {
   pointer-events: auto;
 }
+/* 单钮圆形档（.g2-fab.stand-fab--bl/--br）自带 pane 级角位锚（glass.css --fab-corner-*）。
+   office 行内座位由行统一承载（行自带 16px 内距与 ask 让位），锚就地下静态化 ——
+   防双重锚把圆钮抬出行外（2026-12-22 样张实测；胶囊档成员本就是行内 static）。 */
+.office-shell .nf-office-fab-row .stand-fab--bl,
+.office-shell .nf-office-fab-row-right .stand-fab--br {
+  position: static;
+}
 .office-shell .nf-office-pill-group {
   position: static;
   padding: 0 4px;
 }
-.office-shell .nf-office-pill-group > .stand-fab-pill-btn.ui-pill-btn-primary {
+/* 主态（脏存盘钮）：胶囊成员档（座次在组内）与单钮圆形档（.g2-fab 直挂行内）同色。 */
+.office-shell .nf-office-pill-group > .stand-fab-pill-btn.ui-pill-btn-primary,
+.office-shell .g2-fab.ui-pill-btn-primary {
   background: rgb(var(--sapphire, 91 127 191));
   color: #ffffff;
 }
@@ -6536,7 +6545,13 @@ html.nf-hide-chat-search [data-chrome="search"] {
   position: relative;
   flex: 1;
   overflow-y: auto;
-  padding: 12px 24px 96px;
+  /* §3.3 Canvas 悬浮按钮（2026-12-22 office-fab 批，台账 #5863）：滚域全幅铺到面板
+     底缘，滚动时纸面从底部浮钮带下穿过；滚动末垫 = 实测 --canvas-bottom-clearance
+     （手机层并入 --mobile-scroll-end 地板，桌面该变量缺省 0）。禁写死像素 —— 改前
+     96px 静态底垫 + .office-main 的 canvas-viewer-safe-bottom 把内容裁在浮钮带上方。 */
+  padding: 12px 24px;
+  padding-bottom: max(var(--ds-space-4, 16px), var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end, 0px));
+  scroll-padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end, 0px));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -6666,7 +6681,9 @@ html.nf-hide-chat-search [data-chrome="search"] {
   display: flex;
   align-items: stretch;
   overflow: hidden;
-  padding: 8px 16px 84px;
+  /* §3.3：容器零底垫（改前 84px 静态底垫把舞台裁在浮钮带上方）；滚动末垫下放到
+     本 workspace 的两个自滚区（.ppt-stage-col / .ppt-thumbs-drawer）自己的内边距。 */
+  padding: 8px 16px 0;
   gap: 14px;
 }
 .ppt-thumbs-drawer {
@@ -6674,6 +6691,8 @@ html.nf-hide-chat-search [data-chrome="search"] {
   flex-shrink: 0;
   border-radius: var(--ds-radius-card-md);
   padding: 10px 8px;
+  padding-bottom: max(var(--ds-space-4, 16px), var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end, 0px));
+  scroll-padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end, 0px));
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -6759,6 +6778,9 @@ html.nf-hide-chat-search [data-chrome="search"] {
   justify-content: center;
   gap: 12px;
   overflow-y: auto;
+  /* §3.3：滚动末垫由自滚区自持（幻灯/备注从底部浮钮带下穿过，末件停在钮带顶上）。 */
+  padding-bottom: max(var(--ds-space-4, 16px), var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end, 0px));
+  scroll-padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end, 0px));
 }
 .ppt-slide-frame {
   width: 100%;
@@ -6996,7 +7018,11 @@ html.nf-hide-chat-search [data-chrome="search"] {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 4px 16px 84px;
+  /* §3.3（§3.3.4「壳内自带流内工具条者，由各自滚动区承担」）：工作表条是壳内流内
+     chrome，留在滚域之外、坐在浮钮带顶上 —— 让位 = 实测 --canvas-bottom-clearance
+     （手机层并入 --mobile-scroll-end），不再写死 84px（改前恒留死带、钮带悬在空底上）。 */
+  padding: 4px 16px;
+  padding-bottom: max(var(--ds-space-4, 16px), var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end, 0px));
   gap: 10px;
 }
 .excel-toolbar {
@@ -7187,7 +7213,8 @@ body.mobile-layer .office-open-wrap .project-open-split {
     white-space: normal;
   }
   .word-workspace {
-    padding: 8px 10px 92px;
+    padding: 8px 10px;
+    padding-bottom: max(var(--ds-space-4, 16px), var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end, 0px));
   }
   .word-paper {
     padding: 22px 18px 32px;
@@ -7198,7 +7225,7 @@ body.mobile-layer .office-open-wrap .project-open-split {
   }
   .ppt-workspace {
     flex-direction: column;
-    padding: 6px 10px 92px;
+    padding: 6px 10px 0;
     gap: 10px;
   }
   .ppt-thumbs-drawer {
@@ -7230,7 +7257,8 @@ body.mobile-layer .office-open-wrap .project-open-split {
     margin: 4px 0 8px;
   }
   .excel-workspace {
-    padding: 4px 10px 92px;
+    padding: 4px 10px;
+    padding-bottom: max(var(--ds-space-4, 16px), var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end, 0px));
   }
 }
 
