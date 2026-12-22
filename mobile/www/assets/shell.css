@@ -1,28 +1,66 @@
-/* Stand mobile shell launcher — system font, token-ish palette, safe-area aware.
- * The console UI itself is served by the engine; this page is only the
- * shell's connection surface (Stage 2M scaffold). */
+/* Stand mobile shell launcher — 官网 auth 面 token + 面板设计标准刻度。
+ *
+ * 作者 2026-12-22 14:0x 令：这屏不符合面板设计要求（嫌丑）——重做为官网登录面
+ * 同源面容（website app/globals.css `--auth-*`：渐变底、玻璃白卡、近黑墨色
+ * 主按钮——不是蓝紫 accent），刻度对面板设计标准（design-tokens-ledger：
+ * 圆角 card-lg 16px / 输入 input 8px / 按钮胶囊 pill；字阶 meta 11 / hint 12 /
+ * body 13 / title 15 / display 20；4px 栅格间距），亮暗双主题。
+ * 控制台 UI 本体由引擎出；本页只是壳的入口面。
+ */
 
 :root {
-  --bg: #f4f6fb;
+  --page-from: #f9fafb;
+  --page-via: #ffffff;
+  --page-to: rgba(238, 242, 255, 0.55);
   --card: #ffffff;
-  --ink: #17233b;
-  --ink-soft: #5b6b85;
-  --line: #dbe2ee;
-  --accent: #2563eb;
+  --card-border: #e5e7eb;
+  --ink: #111827;
+  --ink-soft: #6b7280;
+  --ink-subtle: #9ca3af;
+  --line: #e5e7eb;
+  --field-bg: rgba(255, 255, 255, 0.7);
+  --btn-bg: #111827;
+  --btn-bg-hover: #374151;
+  --btn-fg: #ffffff;
+  --btn-quiet-bg: rgba(255, 255, 255, 0.7);
+  --btn-quiet-border: #e5e7eb;
   --ok: #15803d;
   --warn: #b45309;
-  --err: #b91c1c;
-  --radius: 14px;
+  --err: #dc2626;
+
+  /* 面板设计标准刻度（design-tokens-ledger §2） */
+  --r-card: 16px;   /* card-lg */
+  --r-input: 8px;   /* input */
+  --r-pill: 999px;  /* 按钮族现行形态 */
+  --fs-meta: 11px;
+  --fs-hint: 12px;
+  --fs-body: 13px;
+  --fs-title: 15px;
+  --fs-display: 20px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0d1320;
-    --card: #151d2e;
-    --ink: #e5ebf7;
-    --ink-soft: #93a2bd;
-    --line: #263149;
-    --accent: #5b8cff;
+    --page-from: #0b0e14;
+    --page-via: #0d1117;
+    --page-to: rgba(23, 28, 38, 0.9);
+    --card: #151a23;
+    --card-border: #262c36;
+    --ink: #e6edf3;
+    --ink-soft: #8b949e;
+    --ink-subtle: #6e7681;
+    --line: #262c36;
+    --field-bg: rgba(21, 26, 35, 0.7);
+    --btn-bg: #e6edf3;
+    --btn-bg-hover: #f0f3f6;
+    --btn-fg: #0d1117;
+    --btn-quiet-bg: rgba(21, 26, 35, 0.7);
+    --btn-quiet-border: #262c36;
     --ok: #4ade80;
     --warn: #fbbf24;
     --err: #f87171;
@@ -34,98 +72,116 @@
 html, body { margin: 0; padding: 0; }
 
 body {
-  background: var(--bg);
+  background: linear-gradient(160deg, var(--page-from) 0%, var(--page-via) 55%, var(--page-to) 100%) fixed;
   color: var(--ink);
-  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Noto Sans SC", "Microsoft YaHei", sans-serif;
   /* 安全区：刘海/手势条不遮挡（四痛点之一，壳层兜底） */
-  padding: calc(env(safe-area-inset-top, 0px) + 20px) 18px calc(env(safe-area-inset-bottom, 0px) + 18px);
+  padding: calc(env(safe-area-inset-top, 0px) + var(--sp-6)) var(--sp-5)
+    calc(env(safe-area-inset-bottom, 0px) + var(--sp-5));
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
 
-.shell { max-width: 430px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.shell { max-width: 400px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--sp-4); }
 
-.shell-head { display: flex; align-items: center; gap: 12px; padding: 2px 2px 0; }
-/* 品牌标 = 方案 A「墨牌书法 S」（作者 2026-12-20 01:22 裁定；单色墨/纸，不用蓝底字母）。 */
-.shell-logo {
-  width: 46px; height: 46px; flex: none;
-  display: block; object-fit: contain;
-}
+/* ---- 品牌英雄区（官网登录面同构：居中墨牌 + 字标 + 副题） ---- */
+
+.hero { text-align: center; padding: var(--sp-4) 0 var(--sp-2); }
+.hero-logo { width: 72px; height: 72px; display: inline-block; object-fit: contain; }
 @media (prefers-color-scheme: dark) {
   /* 深色底上墨牌与背景同色系 ⇒ 一圈细线把牌面托出来。 */
-  .shell-logo { border-radius: 12px; box-shadow: 0 0 0 1px var(--line); }
+  .hero-logo { border-radius: 16px; box-shadow: 0 0 0 1px var(--card-border); }
 }
-.shell-head h1 { margin: 0; font-size: 21px; letter-spacing: .2px; }
-.shell-sub { margin: 2px 0 0; color: var(--ink-soft); font-size: 13px; }
+.hero-title {
+  margin: var(--sp-3) 0 0; font-size: var(--fs-display);
+  font-weight: 600; letter-spacing: -0.01em;
+}
+.hero-sub { margin: var(--sp-1, 4px) 0 0; color: var(--ink-subtle); font-size: var(--fs-meta); }
+
+/* ---- 卡片（官网 auth 面：白卡 + 细边 + card-lg 圆角） ---- */
 
 .card {
   background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 14px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--r-card);
+  padding: var(--sp-6) var(--sp-5);
 }
 
-.field-label { display: block; font-size: 13px; color: var(--ink-soft); margin: 0 0 8px; }
-.field-row { display: flex; gap: 8px; align-items: center; }
-.field-row input {
-  flex: 1; min-width: 0;
-  padding: 10px 12px; font-size: 15px;
-  border: 1px solid var(--line); border-radius: 10px;
-  background: var(--bg); color: var(--ink);
-}
-.field-row input:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+.lead { margin: 0 0 var(--sp-4); font-size: var(--fs-body); color: var(--ink-soft); line-height: 1.7; text-align: center; }
+
+/* ---- 按钮（面板设计标准：胶囊族；主按钮 = 官网近黑墨色，非蓝紫） ---- */
 
 .btn {
-  padding: 10px 16px; font-size: 15px; border-radius: 10px;
-  border: 1px solid var(--line); background: var(--card); color: var(--ink);
-  cursor: pointer; flex: none;
+  padding: 10px var(--sp-4); font-size: var(--fs-body);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--btn-quiet-border);
+  background: var(--btn-quiet-bg); color: var(--ink);
+  cursor: pointer; flex: none; font-family: inherit;
+  transition: background 0.2s, border-color 0.2s;
 }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.btn.primary {
+  background: var(--btn-bg); border-color: var(--btn-bg); color: var(--btn-fg);
+  font-weight: 500;
+}
+.btn.primary:hover { background: var(--btn-bg-hover); border-color: var(--btn-bg-hover); }
 .btn:disabled { opacity: .55; }
 
-.hint { margin: 8px 0 0; font-size: 12px; color: var(--ink-soft); }
+.btn-big { width: 100%; padding: 13px var(--sp-5); font-size: var(--fs-title); }
 
-.hidden { display: none !important; }
-
-.state-title { margin: 0 0 4px; font-weight: 700; font-size: 16px; }
-.state-detail { margin: 0 0 8px; font-size: 13px; color: var(--ink-soft); }
-.state.ok .state-title { color: var(--ok); }
-.state.refuse .state-title { color: var(--err); }
-.state.busy .state-title { color: var(--ink-soft); }
-
-.kv { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13px; }
-.kv dt { color: var(--ink-soft); margin: 0; }
-.kv dd { margin: 0; word-break: break-all; }
-
-.check-result { font-size: 13px; color: var(--ink-soft); word-break: break-all; }
-.check-result.ok { color: var(--ok); }
-.check-result.warn { color: var(--warn); }
-.check-result.err { color: var(--err); }
-
-.shell-foot { text-align: center; color: var(--ink-soft); font-size: 12px; padding-top: 6px; }
-.shell-foot p { margin: 0; }
-
-/* ---- 登录先行主路径（作者 2026-12-22 13:13 令） ---- */
-
-.lead { margin: 0 0 12px; font-size: 15px; color: var(--ink-soft); }
-
-.btn-big { width: 100%; padding: 14px 16px; font-size: 16px; border-radius: 12px; }
-
-.alt-row { margin: 12px 0 0; font-size: 13px; color: var(--ink-soft); }
-.alt-row a { color: var(--accent); text-decoration: none; }
+.alt-row { margin: var(--sp-3) 0 0; font-size: var(--fs-hint); color: var(--ink-soft); text-align: center; }
+.alt-row a { color: var(--ink-soft); text-decoration: underline; text-underline-offset: 2px; }
 .alt-row a:active { opacity: .7; }
 
 /* 高级「服务器选择」：默认折叠，不在主路径上（13:13 令） */
-.adv { border: 1px solid var(--line); border-radius: var(--radius); }
+.adv {
+  border: 1px solid var(--card-border); border-radius: var(--r-card);
+  background: var(--card);
+}
 .adv > summary {
-  cursor: pointer; padding: 12px 14px; font-size: 13px; color: var(--ink-soft);
-  list-style: none; user-select: none;
+  cursor: pointer; padding: var(--sp-3) var(--sp-4); font-size: var(--fs-hint);
+  color: var(--ink-soft); list-style: none; user-select: none;
 }
 .adv > summary::-webkit-details-marker { display: none; }
 .adv > summary::before { content: "▸"; display: inline-block; margin-right: 6px; transition: transform .15s; }
 .adv[open] > summary::before { transform: rotate(90deg); }
 .adv[open] > summary { padding-bottom: 2px; }
-.adv > .card { margin: 0 8px 8px; }
-.adv > .card:first-of-type { margin-top: 0; }
+.adv > .card {
+  margin: 0 var(--sp-2) var(--sp-2);
+  border: none; border-top: 1px solid var(--card-border); border-radius: 0;
+  padding: var(--sp-4);
+}
 
-.bridge-note { margin: 4px 14px 12px; font-size: 12px; color: var(--warn); }
+.field-label { display: block; font-size: var(--fs-body); color: var(--ink-soft); margin: 0 0 var(--sp-2); }
+.field-row { display: flex; gap: var(--sp-2); align-items: center; }
+.field-row input {
+  flex: 1; min-width: 0;
+  padding: 10px var(--sp-3); font-size: var(--fs-title);
+  border: 1px solid var(--line); border-radius: var(--r-input);
+  background: var(--field-bg); color: var(--ink);
+}
+.field-row input:focus { outline: 2px solid var(--ink-subtle); outline-offset: 0; }
+
+.hint { margin: var(--sp-2) 0 0; font-size: var(--fs-hint); color: var(--ink-soft); line-height: 1.6; }
+
+.hidden { display: none !important; }
+
+.state-title { margin: 0 0 4px; font-weight: 600; font-size: var(--fs-title); }
+.state-detail { margin: 0 0 var(--sp-2); font-size: var(--fs-body); color: var(--ink-soft); }
+.state.ok .state-title { color: var(--ok); }
+.state.refuse .state-title { color: var(--err); }
+.state.busy .state-title { color: var(--ink-soft); }
+
+.kv { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px var(--sp-3); font-size: var(--fs-body); }
+.kv dt { color: var(--ink-soft); margin: 0; }
+.kv dd { margin: 0; word-break: break-all; }
+
+.check-result { font-size: var(--fs-body); color: var(--ink-soft); word-break: break-all; }
+.check-result.ok { color: var(--ok); }
+.check-result.warn { color: var(--warn); }
+.check-result.err { color: var(--err); }
+
+.shell-foot { text-align: center; color: var(--ink-subtle); font-size: var(--fs-meta); padding-top: var(--sp-1, 4px); }
+.shell-foot p { margin: 0; }
+
+.bridge-note { margin: 4px var(--sp-4) var(--sp-3); font-size: var(--fs-hint); color: var(--warn); }

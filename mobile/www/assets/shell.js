@@ -19,7 +19,7 @@
   "use strict";
 
   var Core = window.StandShellCore;
-  var SHELL_VERSION = "0.2.0"; // keep in sync with mobile/package.json
+  var SHELL_VERSION = "0.3.0"; // keep in sync with mobile/package.json
   var LS_KEY = "stand.mobile.server";
 
   function plugins() {

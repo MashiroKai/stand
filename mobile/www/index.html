@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <!-- 与网页层同一口径：锁缩放、safe-area、动态视口（见 index.html:41 的 viewport 写法） -->
+  <!-- 与网页层同一口径：锁缩放、safe-area、动态视口 -->
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="color-scheme" content="light dark" />
   <title>Stand</title>
@@ -13,17 +13,18 @@
 </head>
 <body>
   <main class="shell">
-    <header class="shell-head">
-      <img class="shell-logo" src="assets/logo-tile-ink.svg" alt="" width="46" height="46" />
-      <div>
-        <h1>Stand</h1>
-        <p id="shell-info" class="shell-sub">手机客户端 · 正在读取版本…</p>
-      </div>
+    <!-- 品牌英雄区：官网登录面同构（居中墨牌 + 字标 + 副题），不再做顶栏头像式小标 -->
+    <header class="hero">
+      <img class="hero-logo" src="assets/logo-tile-ink.svg" alt="" width="72" height="72" />
+      <h1 class="hero-title">Stand</h1>
+      <p id="shell-info" class="hero-sub">手机客户端 · 正在读取版本…</p>
     </header>
 
     <!-- 主路径（作者 2026-12-22 13:13 令：手机端不出现「填引擎地址」硬核连接界面）：
          登录（Stand 账号）→ 官网个人主页 → 设备列表选择控制台 → 进入控制台。
-         与 mystand.space 官网同一条体验，控制台与数据仍全部来自引擎。 -->
+         与 mystand.space 官网同一条体验，控制台与数据仍全部来自引擎。
+         面容 = 官网 auth 面 token（--auth-*：近黑墨色主按钮、渐变底、玻璃卡），
+         刻度对面板设计标准（圆角 card-lg 16 / 按钮胶囊；字阶 11/12/13/15/20；4px 栅格）。 -->
     <section class="card login-card">
       <p class="lead">登录你的 Stand 账号，进入个人主页选择控制台。</p>
       <button id="btn-login" class="btn primary btn-big" type="button">登录 Stand 账号</button>
