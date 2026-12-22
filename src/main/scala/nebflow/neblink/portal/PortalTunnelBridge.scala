@@ -1235,7 +1235,7 @@ private[neblink] final class PortalTunnelBridge(
         else cycle.itemPayload(item).flatMap(WsCycle.deltaStreamKeyOf)
       val effective: WsCycle.UplinkItem =
         deltaKey match
-          case Some(key) if cycle.uplink.size() * 2 >= PortalTunnelBridge.WsQueueSlots =>
+          case Some(key) if cycle.uplink.size() * 2 > PortalTunnelBridge.WsQueueSlots =>
             val droppedOld = cycle.dropQueuedDeltaFrames(key)
             if droppedOld > 0 then
               PortalRelayMetrics.recordUplinkDeltaDropped(droppedOld.toLong)

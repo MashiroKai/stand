@@ -354,12 +354,17 @@ class NeblinkPortalLanesSpec extends CatsEffectSuite:
     assertEquals(cycle.uplink.size(), 1, "33 件陈旧增量全部被摘除，只留最新")
     assert(payloadOf(cycle.uplink.peek()).contains(""""delta":"NEW""""), s"留下的必须是新件：${payloadOf(cycle.uplink.peek())}")
 
-  test("#5848 D4 队列恰在 50% 不丢旧（阈值严格 >50%）"):
+  test("#5848 D4 队列恰在 50% 不丢旧：走队尾合并（零损失），丢旧只在严格 >50% 触发"):
     val bridge = mkBridge(new FakeWebSocket)
     val cycle = new PortalTunnelBridge.WsCycle(UuidLanes)
     (1 to 32).foreach(i => cycle.uplink.offer(deltaItem("w1", s"old$i"))) // 32/64 = 恰 50%
     bridge.offerUplinkAwaitCapacity(cycle, deltaItem("w1", "NEW"))
-    assertEquals(cycle.uplink.size(), 33, "未过压 ⇒ 不丢旧（新件正常追加）")
+    assertEquals(cycle.uplink.size(), 32, "未过压 ⇒ 不丢旧（一件不少）")
+    val drained = List.fill(32)(cycle.nextUplinkForPump()).map(payloadOf)
+    assert(
+      drained.last.contains(""""delta":"old32NEW""""),
+      s"新增量与队尾合并（coalesced 机制，零损失）：${drained.last}"
+    )
 
   test("#5848 D5 满队列上等待超预算的增量：直接丢弃、不落死信（token 增量不该死信）"):
     val bridge = mkBridge(new FakeWebSocket)
