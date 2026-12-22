@@ -1538,6 +1538,21 @@
   flex-shrink: 0;
 }
 .bg-daemon-danger:hover { color: var(--status-error-icon); }
+/* #5820（常驻进程按 Bot 分组）：组头复用 .bg-orphan-group 标签面（标签不是行
+   —— 不占行集、不入「签 == 行数」计数）；头像槽 14px 圆形，节点由 botMode
+   复用池供给（renderBotAvatarNode），无 Bot 时整槽不出镜（:empty 隐藏）。 */
+.bg-daemon-group-avatar {
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.bg-daemon-group-avatar:empty { display: none; }
 
 /* 进程日志弹层（body 级：后台面板载体 overflow:hidden，弹层必须逃出包含块）。 */
 .bg-daemon-log-backdrop {
