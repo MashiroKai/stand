@@ -1330,12 +1330,13 @@ function markPetProfileRing(ring, bot) {
 }
 
 /**
- * Bot 资料页「创建动态头像」temp 会话入口（作者令 2026-12-21；bound-temp-session
- * standard §2/§3 type:"bot"）：该 Bot 已有绑定临时会话 ⇒ 直接进入；没有 ⇒ 创建
- * 「设计 · <Bot 名>」（BoundTarget.nameVerb 对 bot 类即「设计」）并预填首条草稿——
- * 目标 Bot 明确写进首条消息（pet-creator SKILL 铁律 2「目标 Bot 不许猜」），意图 =
- * 按 pet-creator 第 0–5 步做完动态头像并写回。会话带 boundTarget，主会话列表不显示
- * （messages.js isTempSessionListVisible 对 boundTarget 一律过滤）。
+ * Bot 资料页「创建动态头像」temp 会话入口（作者令 2026-12-21 建；2026-12-22 17:54
+ * 裁定收口：这个按钮**只是创建按钮**——它不是绑定会话，可以创建多个，会话显示跟
+ * 普通 temp 一样（修可见性 #5868）。故每次点击都新建一个「设计 · <Bot 名>」临时
+ * 会话并预填首条草稿——目标 Bot 明确写进首条消息（pet-creator SKILL 铁律 2「目标
+ * Bot 不许猜」），意图 = 按 pet-creator 第 0–5 步做完动态头像并写回。不再写
+ * boundTarget、不再复用旧绑定会话：新建会话从创建起就天然在主会话列表可见
+ * （messages.js isTempSessionListVisible 只藏 doc 绑定问档），多个并存互不覆盖。
  * @param {any} bot
  * @param {() => void} [closeProfile] 进聊天前收起 Bot 资料面板
  */
@@ -1344,27 +1345,10 @@ function openBotAvatarDesignSession(bot, closeProfile) {
   if (rawId === '' || rawId == null) return;
   const botIdStr = String(rawId);
   const botName = String(bot.name || 'Bot');
-  const sessions = Array.isArray(state.sessions) ? state.sessions : [];
-  const existing = sessions
-    .filter((s) => s && s.sessionKind === 'temp' && s.boundTarget && s.boundTarget.type === 'bot' &&
-      String(s.boundTarget.ref) === botIdStr && !s.deletedAt)
-    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))[0] || null;
   if (typeof closeProfile === 'function') closeProfile();
-  if (existing) {
-    openSessionInMainWindow(existing);
-    return;
-  }
   void createTempSession({
     name: `设计 · ${botName}`,
     sessionKind: 'temp',
-    boundTarget: {
-      type: 'bot',
-      ref: botIdStr,
-      device: null,
-      name: botName,
-      anchor: { field: 'pet' },
-      params: { botTask: 'pet-design' },
-    },
     initialDraft:
       `给这个 Bot 做一套动态头像（会动的形象）。目标 Bot：${botName}（id：${botIdStr}）。` +
       `请先读 pet-creator 技能说明（~/.stand/plugins/pet-creator/skills/pet-creator/SKILL.md；` +
@@ -1522,10 +1506,11 @@ export function openBotProfileModal(bot) {
   pixelToggleBtn.className = 'profile-hero-action-btn bot-profile-pixel-toggle';
   pixelToggleBtn.textContent = '编辑像素头像';
   pixelToggleBtn.setAttribute('aria-expanded', 'false');
-  // 创建动态头像（作者令 2026-12-21；10:51 澄清「不是要文字说明，而是创建入口」）：
-  // 资料卡上的**一等按钮**（主强调 is-primary + 行首位），一键起/进绑定该 Bot 的
-  // 宠物 temp 会话专做动态头像（boundTarget type:"bot" + pet-creator 意图草稿；见
-  // openBotAvatarDesignSession）——已有绑定会话复用进入，没有即新建；与是否已有
+  // 创建动态头像（作者令 2026-12-21；10:51 澄清「不是要文字说明，而是创建入口」；
+  // 2026-12-22 17:54 裁定「只是创建按钮，可以创建多个，显示跟正常 temp 一样」）：
+  // 资料卡上的**一等按钮**（主强调 is-primary + 行首位），一键新建一个做动态头像的
+  // 普通 temp 会话（「设计 · <Bot 名>」+ pet-creator 意图草稿；见
+  // openBotAvatarDesignSession）——每次点击即新建，可多个并存互不覆盖；与是否已有
   // 动态头像无关，恒可见可点。桌面/手机同一 pane 渲染，两端同钮。
   // （#5691 的 avatarSourceHint 纯文字提示行已按作者裁定在 20261221b 列车合入时
   // 删除——本按钮是形象来源的唯一入口。）
