@@ -549,8 +549,10 @@ export function clearBusy(sessionId, opts = {}) {
  *  视觉对齐 meta 行既有语言（与 .msg-copy/.msg-recall 同档 11px 灰小标），
  *  只加小标不改布局；补发送达后由 input.js flipOfflineMark 摘除。
  *  （输入消息排队回退批 2026-10-23：busy 排队腿回归零气泡呈现面——排队消息
- *  只在排队条行，本函数维持单形态：离线腿时钟标，pending:true 唯一调用形态。） */
-function createPendingSendMark() {
+ *  只在排队条行，本函数维持单形态：离线腿时钟标，pending:true 唯一调用形态。）
+ *  导出给 input.js markOfflinePending：瞬断补登记腿（体验铁律② 2026-12-22）
+ *  给已在屏气泡补挂同一小标——单点工厂，禁第二份 DOM 结构。 */
+export function createPendingSendMark() {
   const mark = document.createElement('span');
   mark.className = 'msg-pending-mark';
   mark.title = t('chat.pendingSend');

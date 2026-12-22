@@ -289,6 +289,18 @@ async function goto(page, id) {
 test.describe('desktop focus', () => {
   test.use({ viewport: { width: 1280, height: 812 }, hasTouch: false });
   test('activation refresh preserves focused friend', async ({ page }) => {
+  // 体验铁律①（fe-iron 2026-12-22 批）改了激活契约：激活腿 30s TTL 复用内存行，
+  // 不再无条件 GET /api/friends——boot 首拍已成功取数 ⇒ 旧夹具「点开面板即挂住
+  // 取数」等不到调用（确定性超时）。按新契约走**TTL 过期的激活腿**（本批保留的
+  // 正当重取入口：TTL 过期或取数失败过才重取）：page.clock.setFixedTime 把页内
+  // Date.now() 拨过 30s TTL（只钉 Date 不动定时器），离开再回到联系人面板 ⇒
+  // 激活腿发起 refresh，挂住 → 焦点就位 → 放行 ⇒ 落地拍换行时焦点必须跟住
+  // 同一好友。不变量不变：refresh 落地替换行时，焦点迁移到同 data-friend-id 的新行。
+  await page.locator('#contacts-btn').click();
+  await page.waitForFunction(() => document.querySelectorAll('#fm-contacts-body .fm-friend-row').length > 0);
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.setFixedTime(now + 60_000);
+  await page.getByRole('button', { name: '消息', exact: true }).click();
   await page.evaluate(() => { window.__holdContactsRefresh = true; });
   await page.locator('#contacts-btn').click();
   await page.waitForFunction(() => window.__contactsRefreshHeld === true);
@@ -302,8 +314,8 @@ test.describe('desktop focus', () => {
     window.__refreshReplaced = new Promise(resolve => new MutationObserver((records, observer) => {
       if (!row.isConnected) { observer.disconnect(); resolve(); }
     }).observe(document.getElementById('fm-contacts-body'), { childList: true, subtree: true }));
-    window.__releaseContactsRefresh();
   });
+  await page.evaluate(() => { window.__holdContactsRefresh = false; window.__releaseContactsRefresh(); });
   await page.evaluate(() => window.__refreshReplaced);
   await expect(page.locator('.fm-friend-row:focus')).toHaveAttribute('data-friend-id', id);
   });

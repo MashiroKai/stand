@@ -166,6 +166,14 @@ function consumeRelationStateDirty() {
   return was;
 }
 
+// 体验铁律①（作者令 2026-12-22）「加载过的东西不再重复加载」：最近一次好友
+// 全量对账落地时间。激活腿短窗内不再重复 `GET /api/friends`——首帧有本地
+// 快照 seedFriendsFromStore（零网络），事件腿（好友请求/同意/删除等）各自
+// 失效并刷新本时间戳；TTL 过期、惰性标记（取数失败过）或未登录分支照旧
+// 全量对账，语义不变。
+let lastFriendsFetchAt = 0;
+const ACTIVATION_REUSE_TTL_MS = 30000;
+
 async function refresh() {
   if (refreshInFlight) { refreshAgain = true; return refreshInFlight; }
   refreshInFlight = (async () => {
@@ -176,7 +184,7 @@ async function refresh() {
 }
 
 async function doRefresh() {
-  if (!loggedIn()) { friends = []; incoming = []; outgoing = []; groupInvites = []; listErrorKind = null; render(); return; }
+  if (!loggedIn()) { friends = []; incoming = []; outgoing = []; groupInvites = []; listErrorKind = null; lastFriendsFetchAt = 0; render(); return; }
   // sessperf Phase B（2026-09-20，卡 §4① / §5.3 `contacts.js:143-201`）：
   // 面板首帧来源 = 本地层名册快照（**同步、零网络**）；下面的网络腿降为补差。
   // 本地层不可用 / 无快照 / 已有内存行 ⇒ 无操作（回落既有网络腿，零回归）。
@@ -202,6 +210,7 @@ async function doRefresh() {
     friends = merged;
     incoming = (data.incoming || []);
     outgoing = (data.outgoing || []);
+    lastFriendsFetchAt = Date.now(); // 成功落地才记新鲜（失败不记，激活腿仍会重试）
     // F1（症状②主修复）：网关出参 OutgoingRequestSummary 无 status 字段
     // （NeblinkModel.scala:336-340 deriveEncoder），严格 === 'pending' 恒空 →
     // 「等待对方处理」一次 refresh 即被 wipe。缺省约定：status 缺失视为 pending
@@ -1530,11 +1539,16 @@ export function initContacts() {
     new MutationObserver(() => {
       if (panel.classList.contains('active')) {
         // 惰性标记清点（§3.1③）：事件期间取数失败过 ⇒ 打开即见的保证不能只靠
-        // 「上一次那拍成功」，此处强制重取一次（`refresh()` 恒走 `GET /api/friends`）。
-        if (consumeRelationStateDirty()) {
+        // 「上一次那拍成功」，此处强制重取一次。
+        const dirty = consumeRelationStateDirty();
+        if (dirty) {
           console.debug('[contacts] panel activated while relation-state refresh had failed — re-fetching');
         }
-        refresh();
+        // 体验铁律①：激活腿短窗内不再重复 GET /api/friends（内存行即最新，
+        // 事件腿各自失效并刷新时间戳）；TTL 过期或取数失败过才重取。
+        if (dirty || Date.now() - lastFriendsFetchAt > ACTIVATION_REUSE_TTL_MS) {
+          refresh();
+        }
         if (botEnabled() && botsCache.length === 0) void refreshBots();
       }
     }).observe(panel, { attributes: true, attributeFilter: ['class'] });

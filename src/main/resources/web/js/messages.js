@@ -10011,7 +10011,14 @@ export function initMessages() {
       modalEls.offline.hidden = true;
       applyBlockState(currentConv());
     }
-    refreshConversations({ friends: 'force' }); // resync after reconnect (REST is truth)
+    // 体验铁律①（作者令 2026-12-22 22:06 + 22:23 补充「重连先用本地缓存渲染，
+    // 后台再增量对账」）：内存已有会话行（短断连窗、行未清）⇒ 不再每次重连
+    // REST 全量 2 往返（改前恒 force），走默认 reuse——本地行保持在场渲染
+    // （seedConversationsFromStore + 内存态零空白零 loading），网络腿降为后台
+    // 对账；好友腿 TTL 过期/为空由 refreshConversations 内置闸自动升级 force
+    // （正确性优先，wantFriends 判定单点）。空列表（首连/未装载过）⇒ 保持
+    // force 全量装载，行为与改前逐字一致。
+    refreshConversations({ friends: conversations.length > 0 ? 'reuse' : 'force' });
   });
   onDisconnect(() => {
     if (modalEls) {
@@ -10029,11 +10036,22 @@ export function initMessages() {
     // conversation list (it would re-sync archive marks from a potentially
     // partial server snapshot and drop a just-archived row).
     let panelWasActive = panel.classList.contains('active');
+    // 体验铁律①（作者令 2026-12-22）「加载过的东西不再重复加载」：短窗内重复
+    // 开面板不再重复整套列表往返（改前每次激活 = `GET /api/conversations` 恒发
+    // 1 次往返，⑨ M1② 口径「再次开面板 = 1 次往返」由本守卫收口为 TTL 内 0 次）。
+    // 首帧有本地快照（`seedConversationsFromStore` 同步零网络）⇒ 窗内重开不空白；
+    // 会话/好友域事件与重连各自走 `friends:'force'` 失效腿（不经过本观察器），
+    // TTL 过期才重新对账。手机层收编同一面板（socialFaces 强加 .active）⇒ 两面同律。
+    let lastActivationSyncAt = 0;
+    const ACTIVATION_REUSE_TTL_MS = 30000;
     new MutationObserver(() => {
-      // ⑨ M1②：重复开面板 = 1 次往返（好友列表命中 L1 且在 TTL 内即复用；
-      // 过期/为空由 refreshConversations 自动升级为 force）。
       const isActive = panel.classList.contains('active');
-      if (isActive && !panelWasActive) refreshConversations();
+      if (isActive && !panelWasActive) {
+        if (Date.now() - lastActivationSyncAt > ACTIVATION_REUSE_TTL_MS) {
+          lastActivationSyncAt = Date.now();
+          refreshConversations();
+        }
+      }
       panelWasActive = isActive;
     }).observe(panel, { attributes: true, attributeFilter: ['class'] });
   }
