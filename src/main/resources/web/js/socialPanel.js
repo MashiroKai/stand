@@ -1203,6 +1203,25 @@ function applyStaticText() {
  *  convergence, re-renders ONLY when a card's face signature actually
  *  changed against the paint in flight (变更才更新界面 — an agreeing read
  *  rebuilds nothing, so no flicker and no scan/typing disturbance). */
+// ── 30s 收敛复用窗（加速审计批 2026-12-22）─────────────────────────────────
+// 秒显批已让首屏不等网络；剩下的重拖是**每次开面板都整链重探**（fetchConfig +
+// 全部可见渠道 probe + fetchSessions 一串 GET）。现在开面板走 30s 复用窗
+// （#5911 会话列表 30s TTL 同族）：窗内重开只画快照种子、零请求；窗外重开照旧
+// 整链校真。显式刷新腿不收口：扫描收敛后的重读（本文件另一 loadAll 调用点）
+// 直接调 loadAll，不被窗拦。窗只在**收敛读数**上续期（与快照持久化同一条纪律：
+// 退化轮不是真值，不得续窗）。
+const SOCIAL_LOAD_REUSE_MS = 30000;
+let lastConvergedLoadAt = 0;
+
+/** 复用窗测试缝（spec 只读；不改变加载语义）。 */
+export function _socialLoadReuseTestHooks() {
+  return {
+    get lastConvergedLoadAt() { return lastConvergedLoadAt; },
+    reset() { lastConvergedLoadAt = 0; },
+    reuseMs: SOCIAL_LOAD_REUSE_MS,
+  };
+}
+
 async function loadAll() {
   const beforeParts = new Map(visibleChannels().map((ch) => [ch.id, cardFaceParts(ch)]));
   try {
@@ -1253,7 +1272,12 @@ async function loadAll() {
   // DEGRADED round, not truth — persisting it would let one gateway hiccup
   // paint bound cards as not-created on the next open (and auto-begin QR
   // sessions on them). The last good snapshot stays the seed in that round.
-  if (configReady && probesClean) persistPanelCache();
+  if (configReady && probesClean) {
+    persistPanelCache();
+    // 收敛读数才续窗（加速审计批 2026-12-22）：退化轮不续窗，否则一次网关抖动
+    // 会让下一次开面板用着更旧的种子（与持久化同一条纪律）。
+    lastConvergedLoadAt = Date.now();
+  }
   setBusy(false);
   maybeBeginScan();
   // AFTER the render: the write-back's "saved" feedback lands in the live
@@ -1858,10 +1882,15 @@ export function openSocialPanel() {
   // refuse-when-unready guard.)
   seedPanelCache();
   renderAll();
-  setBusy(true); // set BEFORE the load so an observer can never read the previous round's value
+  // 30s 收敛复用窗（加速审计批 2026-12-22）：窗内重开零请求——首屏由上面的快照
+  // 种子即时绘制，卡面真值按上一次收敛读数保持；窗外重开照旧整链后台校真。
+  // busy 置位仍严格先于 load（观察者永不读上一轮的值）；跳过轮不置 busy。
+  if (Date.now() - lastConvergedLoadAt >= SOCIAL_LOAD_REUSE_MS) {
+    setBusy(true);
+    loadAll();
+  }
   const first = modal()?.querySelector('button, input, select');
   if (first && 'focus' in first) /** @type {HTMLElement} */ (first).focus();
-  loadAll();
 }
 
 export function closeSocialPanel() {
