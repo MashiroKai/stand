@@ -2702,6 +2702,9 @@ function mountExternalModelControl(overlay, sessionId) {
   host.prepend(container);
   const token = localStorage.getItem(key('token')) || '';
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  // 思考强度 strip（外置执行器可调批 #5811，2026-12-22）：与模型 strip 同位、
+  // 独立 GET/PUT，模型读取失败不影响本条挂载。
+  mountExternalEffortControl(overlay, executor, headers, container);
   const url = `/api/executors/${encodeURIComponent(executor)}/model`;
   fetch(url, { headers }).then(response => {
     if (!response.ok) throw new Error('load failed');
@@ -2740,6 +2743,59 @@ function mountExternalModelControl(overlay, sessionId) {
       } finally { input.disabled = false; }
     });
   }).catch(() => { if (overlay.isConnected) status.textContent = t('delegate.externalModelError'); });
+}
+
+// 外置执行器思考强度 strip（外置执行器可调批 #5811，2026-12-22）：GET/PUT
+// /api/executors/<id>/effort 单点；supported=false 的 CLI（claude-code / zcode
+// 无已验证 headless 档位旗标）⇒ 置灰说明文案。档位文案复用既有
+// composer.think.level.* 五档键；「已保存」复用 externalModelSaved（同词）。
+function mountExternalEffortControl(overlay, executor, headers, afterEl) {
+  const strip = document.createElement('div');
+  strip.className = 'bgagent-delegate-strip';
+  const label = document.createElement('label');
+  label.textContent = t('delegate.externalEffortFuture');
+  const status = document.createElement('span');
+  status.setAttribute('role', 'status');
+  strip.append(label, status);
+  afterEl.after(strip);
+  const url = `/api/executors/${encodeURIComponent(executor)}/effort`;
+  fetch(url, { headers }).then(response => {
+    if (!response.ok) throw new Error('load failed');
+    return response.json();
+  }).then(config => {
+    if (!overlay.isConnected) return;
+    if (!config.supported) { status.textContent = t('delegate.externalEffortUnsupported'); return; }
+    const select = document.createElement('select');
+    select.className = 'bgagent-external-effort-select';
+    select.setAttribute('aria-label', t('delegate.externalEffortFuture'));
+    const empty = document.createElement('option');
+    empty.value = '';
+    empty.textContent = t('delegate.externalEffortDefault');
+    select.appendChild(empty);
+    for (const option of config.options || []) {
+      const el = document.createElement('option');
+      el.value = option;
+      el.textContent = t(`composer.think.level.${option}`);
+      if (option === config.effort) el.selected = true;
+      select.appendChild(el);
+    }
+    label.append(select);
+    let saved = config.effort || '';
+    select.addEventListener('change', async () => {
+      select.disabled = true;
+      try {
+        const response = await fetch(url, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ effort: select.value }) });
+        if (!response.ok) throw new Error('save failed');
+        const result = await response.json();
+        saved = result.effort;
+        select.value = saved;
+        status.textContent = t('delegate.externalModelSaved');
+      } catch (_) {
+        select.value = saved;
+        status.textContent = t('delegate.externalEffortError');
+      } finally { select.disabled = false; }
+    });
+  }).catch(() => { if (overlay.isConnected) status.textContent = t('delegate.externalEffortError'); });
 }
 
 let lastModelSwitchSig = null; // value-change guard — keep DOM stable

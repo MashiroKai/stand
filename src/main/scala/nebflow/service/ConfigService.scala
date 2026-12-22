@@ -858,6 +858,43 @@ object ConfigService:
         }
       }
 
+  /**
+   * 定向写 `executor.efforts.<id>`（外置执行器可调批 #5811，2026-12-22：外置
+   * 执行器思考强度 pin）。形态与 [[setExecutorModel]] 同构：writeLocked 串行；
+   * 空值 = 清键（回 CLI 默认）。校验比模型面更严——档位是**封闭集**，值必须
+   * ∈ [[nebflow.core.executor.ExecutorRegistry.effortOptions]]
+   * （minimal|low|medium|high|max）；id 白名单 =
+   * [[nebflow.core.executor.ExecutorRegistry.effortSupportedIds]]
+   * （codex / qoder-cn；claude-code / zcode 该维度不支持 ⇒ 拒写）。
+   */
+  def setExecutorEffort(id: String, effort: String): IO[Either[String, Unit]] =
+    val value = effort.trim
+    if !nebflow.core.executor.ExecutorRegistry.effortSupportedIds.contains(id) then
+      IO.pure(Left("Executor does not support headless reasoning effort selection"))
+    else if value.nonEmpty && !nebflow.core.executor.ExecutorRegistry.effortOptions.contains(value) then
+      IO.pure(
+        Left(
+          s"Invalid reasoning effort '$value' — valid: ${nebflow.core.executor.ExecutorRegistry.effortOptions.mkString(", ")}"
+        )
+      )
+    else
+      writeLocked {
+        IO.blocking {
+          val existing = if os.exists(configPath) then os.read(configPath) else "{}"
+          parse(existing) match
+            case Left(err) => Left(s"config file unparseable — refusing executor effort update: ${err.message}")
+            case Right(parsed) =>
+              val section = parsed.hcursor.downField("executor").focus.flatMap(_.asObject).getOrElse(JsonObject.empty)
+              val efforts = section("efforts").flatMap(_.asObject).getOrElse(JsonObject.empty)
+              val updatedEfforts = if value.isEmpty then efforts.remove(id) else efforts.add(id, value.asJson)
+              val updated = parsed.mapObject(
+                _.add("executor", Json.fromJsonObject(section.add("efforts", Json.fromJsonObject(updatedEfforts))))
+              )
+              AtomicJson.writeSyncRestricted(PathUtil.configJsonWritePath(PathUtil.dataRoot), updated.spaces2)
+              Right(())
+        }
+      }
+
   /** 顶层节名（写侧单点，避免字符串散落）。 */
   private val EXECUTOR_SECTION = "executor"
 

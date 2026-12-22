@@ -2588,6 +2588,10 @@ export default {
   'delegate.externalModelDefault': 'Leave empty for CLI default',
   'delegate.externalModelSaved': 'Saved',
   'delegate.externalModelError': 'Could not load or save model setting',
+  'delegate.externalEffortFuture': 'Reasoning effort for future dispatches with this executor',
+  'delegate.externalEffortDefault': 'Leave empty for CLI default',
+  'delegate.externalEffortUnsupported': 'This CLI does not support a headless reasoning effort parameter',
+  'delegate.externalEffortError': 'Could not load or save reasoning effort setting',
 
   // === Chain view (chain-view compact v2 batch, 2026-10-01 · front-end face,
   //     §16 draft key table) ===
