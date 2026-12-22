@@ -65,9 +65,16 @@ export function hasProgressPane(paneEl) {
  * 数据读数面：`data-nf-progress` = determinate|indeterminate、`data-nf-pct` = 0..100。
  * @param {HTMLElement} paneEl
  * @param {string} label
+ * @param {{ deadlineMs?: number, subject?: string, onRetry?: () => void }} [opts]
+ *   打开等待的 deadline（file-open-deadline 批 2026-12-22）：给齐 `deadlineMs` 时，
+ *   占位若到点仍在场（真容未挂、失败面未出），就地换 `renderProgressFailure`
+ *   （abortReason='timeout' ⇒ 既有「打开超时」文案 + 重试键）——打开等待从此
+ *   **有界**，不再有无限转圈（WS 断连/重连梯/中继卡滞窗口内打开的 45s 实测见
+ *   perf/file-open-rust-20261222 批回执）。真容先到 ⇒ MutationObserver 已撤占位
+ *   ⇒ 到点 no-op；失败面/重试闭包由调用方注入（本模块仍是叶子，不 import canvas）。
  * @returns {ProgressHandle}
  */
-export function renderProgressPane(paneEl, label) {
+export function renderProgressPane(paneEl, label, opts) {
   paneEl.classList.add('scrollable');
   paneEl.replaceChildren();   // 组件契约 R5：新文件禁裸 innerHTML 赋值
   if (paneEl.classList?.contains('canvas-tab-pane')) {
@@ -109,7 +116,25 @@ export function renderProgressPane(paneEl, label) {
   // 渲染 promise 的解析时机（渲染腿卡住时占位也照撤，绝不「内容已出还转圈」）。
   /** @type {MutationObserver|null} */
   let obs = null;
-  const stopWatch = () => { if (obs) { obs.disconnect(); obs = null; } };
+  // deadline（file-open-deadline 批）：占位仍在场才动作；真容/失败面先到 = no-op。
+  /** @type {ReturnType<typeof setTimeout>|null} */
+  let deadlineTimer = null;
+  const clearDeadline = () => { if (deadlineTimer) { clearTimeout(deadlineTimer); deadlineTimer = null; } };
+  const deadlineMs = opts && Number(opts.deadlineMs) > 0 ? Number(opts.deadlineMs) : 0;
+  if (deadlineMs) {
+    deadlineTimer = setTimeout(() => {
+      deadlineTimer = null;
+      if (!wrap.isConnected) return;
+      renderProgressFailure(
+        paneEl,
+        new Error('open deadline exceeded'),
+        (opts && opts.subject) || '',
+        () => { if (typeof (opts && opts.onRetry) === 'function') opts.onRetry(); },
+        'timeout'
+      );
+    }, deadlineMs);
+  }
+  const stopWatch = () => { clearDeadline(); if (obs) { obs.disconnect(); obs = null; } };
   const reconcile = () => {
     if (!wrap.isConnected) { stopWatch(); return; }
     const realContent = Array.from(paneEl.children).some(

@@ -54,6 +54,24 @@ export function closeFileReadTab(tabId) {
   for (const entry of flights.values()) entry.tabs.delete(tabId);
 }
 
+/** 取消在飞取件（file-open-deadline 批 2026-12-22）：deadline 的重试 = 新一轮
+ *  意图，旧 flight（在等一个可能永远不会来的应答帧）必须让位 —— 清看门 timer +
+ *  摘双账（flights/byId），重试的 requestFile 才能建**新** flight 真发帧；否则
+ *  requestFile 的在飞合并腿（`entry.tabs.set`）把重试静默并进旧 flight，用户点了
+ *  重试却最多再等一整轮看门窗。仅清账不通知（旧回调随 entry 消失，无假超时）。 */
+export function cancelFileRead(kind, ident, path) {
+  const key = keyFor(kind, ident, path);
+  if (!key) return false;
+  const entry = flights.get(key);
+  if (!entry) return false;
+  if (entry.timer) clearTimeout(entry.timer);
+  for (const [requestId, mapped] of byId) {
+    if (mapped === entry) byId.delete(requestId);
+  }
+  flights.delete(key);
+  return true;
+}
+
 export function deliverFileRead(msg) {
   const entry = byId.get(msg.requestId);
   if (!entry) return false;

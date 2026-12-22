@@ -9,6 +9,7 @@ This guide is for developers preparing changes to this repository. It covers env
 | JDK | 23 for local development | GitHub build/test jobs use Temurin 23; the runtime floor remains 21 and artifact bytecode targets 17 |
 | sbt | 1.10.10 | Pinned in `project/build.properties` |
 | Node.js | 20 | Web bundle, locked tooling, script tests, and checkout-only static checks |
+| Rust | stable + `x86_64-unknown-linux-musl` | Optional — only for the Scala + Rust hybrid line (see below); not required for normal builds |
 
 No `.jvmopts` or `.sdkmanrc` is used; toolchain versions live in `project/build.properties` and the CI workflow.
 
@@ -52,6 +53,16 @@ To prevent split-brain version drift between a running `:6138` instance (e.g., l
    - `GET http://127.0.0.1:6138/api/health` returns `"version"` matching the target version, AND
    - terminal `stand version` outputs the same target version.
    If either check fails, roll back or fail closed rather than leaving a split state. `ops/stand-restart.sh` automates both steps (`sync_cli_install_dir` and `verify_dual_version_gate`).
+
+## Scala + Rust hybrid architecture
+
+Rust is an opt-in acceleration line for **measured** CPU-bound hotspots, not a default component. A batch that introduces Rust code must ship the measurement that justifies it (ms-level before/after for the specific leg), and the pure Scala/JS path always remains the fallback.
+
+1. **Applies / does not apply.** Applies: CPU-bound, batch-shaped work — digesting/hashing large blobs, document/image/thumbnail conversion, parsing. Precedent: `cli-rs/` (the Rust `stand` CLI crate, musl-built via `ops/ci-runner`). Does NOT apply: IO-bound waits, business orchestration, WebSocket/session logic — there a process boundary adds latency, not speed (measured example, file-open batch 2026-12-22: the open-latency bottleneck was unbounded WS waits plus serial module loading, fixed in JS; Rust would have helped nothing).
+2. **Interface & process boundary.** Rust ships as a separate **process** driven by the Scala host: spawn with CLI arguments, structured result (JSON) on stdout, errors and exit codes on stderr. No JNI / in-process native libraries. It is never a PTC plugin runtime — `contracts/ptc/v1` `runtime.kind` stays `python | typescript | javascript` (Rust is the engine/host side that runs those runners).
+3. **Build, distribution & version alignment.** `cargo build --release`; Linux artifacts target `x86_64-unknown-linux-musl` for zero-dependency shipping (same as `ops/ci-runner`); the binary rides the release/installer and its `--version` must match the release VERSION — detect an absent/mismatched binary at startup and route to the fallback.
+4. **Fallback path (mandatory).** Every Rust-accelerated leg has a pure Scala/JS path that activates when the binary is missing, incompatible, or crashes; the degradation is visible in logs/diagnostics — never silent, never a broken state.
+5. **Test acceptance.** `cargo test` runs in CI next to the sbt tests; a parity spec pins Rust-vs-fallback output equality on the same fixture (the fallback is proven, not assumed).
 
 ## Bot feature hidden by default
 

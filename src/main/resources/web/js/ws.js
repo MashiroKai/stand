@@ -606,6 +606,37 @@ export function forceReconnect() {
 const PENDING_SEND_CAP = 100;
 let pendingSends = [];
 
+// ── 入队即意图的**单次**早试踢（file-open-deadline 批 2026-12-22）────────────
+// 打开文件/恢复页签/发消息的帧在死连接后面排队时，退避梯（flap 30s 封顶）可能
+// 还剩十几秒，等待面却没有反馈 —— perf/file-open-rust-20261222 批实测：入队帧
+// 等 45s 才随下一次成功连接补发（「正在打开…」无限转圈的直接机制）。此处给
+// **单次**早试：入队 2.5s 后仍连不上（不在 CONNECTING 半途、非离线）⇒
+// forceReconnect 一次（人给意图清退避，同 forceReconnect 既有口径）。一次性：
+// 只有用户新入队（新意图）才重臂；踢完仍连不上 ⇒ 回到退避梯节奏，不与梯子对轰。
+const QUEUED_NUDGE_DELAY_MS = 2500;
+const QUEUED_NUDGE_MIN_GAP_MS = 5000;
+/** @type {ReturnType<typeof setTimeout>|null} */
+let queuedNudgeTimer = null;
+let queuedNudgeArmed = false;
+let queuedNudgeLastAt = 0;
+
+function armQueuedSendNudge() {
+  queuedNudgeArmed = true;
+  if (queuedNudgeTimer) return;
+  queuedNudgeTimer = setTimeout(() => {
+    queuedNudgeTimer = null;
+    if (!queuedNudgeArmed) return;
+    queuedNudgeArmed = false;
+    const ws = state.ws;
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+    if (isBrowserOffline()) return;
+    if (Date.now() - queuedNudgeLastAt < QUEUED_NUDGE_MIN_GAP_MS) return;
+    queuedNudgeLastAt = Date.now();
+    console.info('[ws] queued send waiting on dead connection - forcing one reconnect');
+    forceReconnect();
+  }, QUEUED_NUDGE_DELAY_MS);
+}
+
 /** 现读 pending 队列长度（诊断/验证读数；不改变发送语义）。 */
 export function pendingSendCount() {
   return pendingSends.length;
@@ -669,6 +700,7 @@ export function sendWs(msg, opts) {
     onSent: opts && typeof opts.onSent === 'function' ? opts.onSent : null,
   });
   while (pendingSends.length > PENDING_SEND_CAP) pendingSends.shift();
+  armQueuedSendNudge();
   return false;
 }
 
