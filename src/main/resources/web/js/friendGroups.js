@@ -897,9 +897,13 @@ export function openGroupSettings(conv, hooks = {}) {
         cell.title = String(b.displayName || '');
         const avWrap = el('span', 'fm-gs-mem-avwrap');
         avWrap.appendChild(renderBotAvatar(b.botId, 40, { name: b.displayName }, { mode: 'auto' }));
-        avWrap.appendChild(el('span', 'fm-role-tag fm-gs-bot-flag', t('messages.groupBotBadge')));
         cell.appendChild(avWrap);
         cell.appendChild(el('span', 'fm-member-name', String(b.displayName || '')));
+        // #5858（③④，作者令 2026-12-22）：「Bot」标注挪出头像容器 —— 修前它挂在
+        // `.fm-gs-mem-avwrap`（inline-flex）里，渲染在 40px 头像**右侧**，溢出网格列
+        // 叠到相邻「+」圆钮（IMG_2846 实拍）。现与群主/管理员 `.fm-role-tag` 同槽
+        // （名字之后第三子节点 = 头像下方居中 pill），槽位单点、零分叉。
+        cell.appendChild(el('span', 'fm-role-tag fm-gs-bot-flag', t('messages.groupBotBadge')));
         memberGrid.appendChild(cell);
       }
     }
@@ -971,12 +975,13 @@ export function openGroupSettings(conv, hooks = {}) {
   navCard.group.appendChild(mentionHint.frag);
   config.appendChild(navCard.sec);
 
-  // ── 聊天卡（群资料单面板批 2026-12-20，方案①：置顶 / 免打扰[待服务端] / 搜索）──
+  // ── 聊天卡（群资料单面板批 2026-12-20，方案①：置顶 / 搜索）────────────────
   // 数据与动作 = profileFace 群资料面同款单点：置顶真源 = convItemKey('conv', groupId)
   // 的本地 + 服务端双写（setConvPinnedLocal + api.setConversationPinned），变更广播
-  // FM_CONV_PINNED_CHANGED（列表排序与窗头同拍）。免打扰 = **服务端尚无群会话级
-  // 能力**（friendsApi.js 会话免打扰只挂好友腿）：本批只留 UI 空位 —— 开关禁用态 +
-  // 「待服务端」内联提示，**不发任何无效请求**（作者令，方案① 样稿同款）。
+  // FM_CONV_PINNED_CHANGED（列表排序与窗头同拍）。
+  // 🔴 #5858（作者令 2026-12-22）：原「消息免打扰」占位行（禁用 toggle +
+  // 「待服务端」提示）整行移除 —— 服务端尚无群会话级免打扰能力
+  // （friendsApi.js 会话免打扰只挂好友腿），不能接真后端的占位不留灰态（任务②）。
   const chatCard = createProfileSectionCard('fm-gs-chat-card');
   const pinnedHolder = el('span', 'pf-switch-ctl');
   const pinnedToggle = createToggle({ on: isConvPinnedLocal(convItemKey('conv', groupId)), label: t('profile.pinLabel') });
@@ -1006,20 +1011,6 @@ export function openGroupSettings(conv, hooks = {}) {
     title: t('profile.pinLabel'),
     ctrlEl: pinnedHolder,
     dataset: { fmGsField: 'pinned' },
-  }).frag);
-  // 免打扰空位行：禁用开关 + 待服务端提示（不挂假行为；批 2 服务端能力落地后再接）。
-  const muteHolder = el('span', 'fm-gs-mute-ctl');
-  muteHolder.appendChild(el('span', 'fm-gs-pending-hint', t('messages.pendingServer')));
-  const muteToggle = createToggle({ on: false, label: t('profile.muteLabel') });
-  muteToggle.disabled = true;
-  muteToggle.setAttribute('aria-disabled', 'true');
-  muteToggle.dataset.fmGsToggle = 'muted-pending';
-  muteHolder.appendChild(muteToggle);
-  chatCard.group.appendChild(createProfileSettingRow({
-    icon: 'bell-off',
-    title: t('profile.muteLabel'),
-    ctrlEl: muteHolder,
-    dataset: { fmGsField: 'muted-pending' },
   }).frag);
   if (canUseChatSearch()) {
     chatCard.group.appendChild(createProfileNavRow({

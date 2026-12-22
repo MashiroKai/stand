@@ -1560,7 +1560,9 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   font-weight: 500;
   line-height: 1.35;
   background: color-mix(in srgb, var(--ds-accent) 11%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ds-accent) 16%, transparent);
+  /* #5858（③，作者令 2026-12-22）：BOT 标注 = 无边框 pill（背景+文字色，禁
+     border/outline）。修前本单点带 1px accent 16% 描边（「有些页面还有带边框
+     圆角」的来源之一：转发选择器 / footer 身份件等全部消费面）；描边移除。 */
   color: var(--color-text);
   max-width: 100%;
   min-width: 0;

@@ -1,4 +1,46 @@
-# Worktree Manifest — 合入列车 20261221b（15 支，8 次追加扩编）
+# Worktree Manifest — 台账 #5858 手机端群聊与联系人面板五处 + BOT 无边框自动化检查（2026-12-22）
+
+- **Branch**: `fix/mobile-groupchat-polish-20261222`（基于 `feat/base` @ `a8f641281`；未 push、未合入——主检出被合并列车 20261222c 占用且任务约束禁动主检出，合入留待列车）
+- **Task**: 作者 16:34 五张 iPhone 实拍（IMG_2845..2849，link.mystand.space 手机端）报五处问题：① 联系人面板缩进/对齐统一；② 群资料占位功能清点（不能接真后端的移除）；③ BOT/群主标注无边框 pill + 全站找带边框实例 + 自动化检查；④ 标注排版（换行/被裁/叠压）修正；⑤ 气泡回归「一开始正常，再看变绿」根因修复 + 回归 spec。
+- **准入时刻**: 2026-12-22 16:58 (+08:00)
+
+## 改动（文件:行 → 根因 → 修法）
+
+| # | 根因（文件:行） | 改动 |
+|---|---|---|
+| ⑤ | `js/messages.js` `resolveOut`（~:6333）：群 Bot 代发行「恒对方白」短路只放在②腿 `oursBySenderId`（:6269），①腿 `m.ours` 显式标记优先级更高——事件腿/回显认领腿把 `ours=true` 钉在代发行对象后（self 帧缺 `senderBot` 的旧形态等），任何重渲染（`resortAndRender`→`bubbleEl`→`friendRowSpec`、keyedDiff 原地重组）把已画白的行翻回我方绿（IMG_2849 实拍「Agent 代发」两大绿气泡） | 短路**上提到 `m.ours` 检查之前**（单点）：`conv.kind==='group' && senderBotOf(m) ⇒ return false`；wire 权威键不被渲染期标记覆盖。守卫限群——直聊 Agent 代发仍我方绿（2026-11-06 口径不波及）、群内人类 self 不误伤 |
+| ② | `js/friendGroups.js` 聊天卡（~:974-1023）：「消息免打扰」= 禁用 toggle + `.fm-gs-pending-hint`「待服务端」，服务端无群会话级免打扰能力（`friendsApi.js` 只挂好友腿） | **整行删除**（任务令：不能接的移除，不留灰态占位）。保留/删除清单：置顶✓真、搜索聊天记录✓真、解散群聊✓真、群名称/公告/备注✓真；消息免打扰（待服务端）→ 删 |
+| ③ | 带边框 BOT 标注实例：footer Bot 身件 `friends.css:1509`（`border: 1px solid var(--glass-etched-border)`）与 Bot 身份 pill 单点 `botMode.css:1563`（`border: 1px solid …accent 16%`，转发选择器/footer 全消费面）；`.fm-role-tag`/`.fm-role-tag-pending`/`.fm-msg-bot-tag` 本就无边框；`.profile-member-role-pill` 为零引用死 CSS（无运行时实例）；IMG_2848「移出」红边框为按钮族非标注（不在射程） | 两处 border 移除（背景+文字色 pill 保留）；`.fm-gs-mem .fm-gs-bot-flag` 补钉 `border:none; outline:none` |
+| ④ | `js/friendGroups.js` 成员格（~:891-905）：`.fm-gs-bot-flag` 挂在 `.fm-gs-mem-avwrap`（inline-flex）内 → 渲染在 40px 头像**右侧**溢出网格列、叠到相邻「+」圆钮（IMG_2846）；`.fm-gs-mem .fm-member-name` maxWidth:56px > 40px 列宽 → 长名撑宽格致同行右移 | Bot 标注挪出 avWrap，与群主/管理员 `.fm-role-tag` 同槽（名字下方居中 pill，第三子节点单点）；`friends.css:2958` maxWidth 56→**40px**（=列宽）+ ellipsis；标注列 maxWidth 40px 防溢出 |
+| ① | `css/mobileLayer.css`：`.fm-row` 手机档 44px min-height（:5345），`.fm-nf-entry`（新的朋友/设备/Bot/发起群聊入口）仍吃桌面档竖向 padding → 行高不一致（IMG_2845）；左基准线两者本就同 token `--ds-space-inline-x`（10px，design-system.css:157/162 同值） | 新增 `body.mobile-layer .fm-nf-entry { min-height: var(--mrow); padding: 0 var(--ds-space-inline-x); }`（:5345 后）——行高收编，缩进零改动 |
+
+## 自动化检查（新 spec 钉住回归）
+
+`tests/mobile-panel-polish-5858.spec.mjs`（真页面 + 真模块图 + getComputedStyle，390 手机层，零宿主实例依赖）：
+- **F1 ⑤回归**：群 senderBot 行带 `ours:true` 污染标记 ⇒ 仍 `.theirs` 对方白（--color-bubble-ai 通道值）；群内人类 self、直聊 Agent 代发不误伤（仍绿）。
+- **F2 ③无边框注册表**：`.fm-role-tag` / `.fm-role-tag-pending` / `.fm-msg-bot-tag` / `.fm-gs-mem .fm-gs-bot-flag` / footer `.duration-badge > .fm-msg-agent-bot`（内含 `.bot-identity-pill` 单点，真组件 renderBotEntityPill/createBotIdentityPill 产出）—— computed border 四边全 0 且 outline none。
+- **F3 ④成员格几何**：名字列 maxWidth=40px；长名格 offsetWidth 恒 40（不撑宽=同行不右移）；群主/Bot pill 不越出本格（不叠 + 圆钮）。
+- **F4 ①同刻度**：`.fm-nf-entry` 与 `.fm-row` 同 min-height 44px、同横向 padding、图标列与头像列同一左基准线、小标题左缘同刻度。
+- **F5 ②静态**：friendGroups.js 零 `muted-pending`/`pendingServer`/`fm-gs-pending-hint` 残留。
+- `--shots <dir>` 追加产出 390 亮/暗样张。
+
+## Verification
+
+- `node tests/mobile-panel-polish-5858.spec.mjs` → **23 checks / 0 failures**（exit 0）— evidence/spec-run-5858.log
+- `node tests/bubble-side-color.spec.mjs` → **22 checks / 0 failures**（⑤修复回归钉，亮暗双档）
+- `node scripts/check-bubble-side.mjs` → **PASS**（R1-R5，63 css + 447 js）
+- `node --check`（ESM）messages.js / friendGroups.js 语法门通过
+- 暗样张像素取证：Bot 气泡 (100,730-790) = **27,30,38 = #1c1f27**（对方白暗档 ✓）
+
+## Evidence / 样张
+
+- 样张（390 宽亮/暗）：`D:\stand\stand\.stand\tmp\5858-mobile-groupchat-polish-20261222\delivery\5858-panel-light.png` / `5858-panel-dark.png`（联系人面板同刻度段 + 群资料成员格 + 群聊气泡三段）
+- `…\evidence\spec-run-5858.log`、`check-bubble-side.log`、`probe-dark-bubble.mjs`、`probe-dark-bubbles.png`、`sample-dark-pixels.ps1`
+
+## 红线遵守
+
+- 未 push、未合入 `feat/base`（主检出脏 index + 合并列车 20261222c 在跑，任务约束禁动主检出工作树）；VERSION、:6138 未触碰；全量门未跑（heavy-quota 归列车），只跑定向 spec 两支 + 静态门一支。
+
 
 ## 批次记录（叙述式）
 - **Branch**: `merge/train-20261221-b`（CAS 目标：feat/base **b266b142a** → 新 tip；批内基 2cb96d678，#5706 插队后按调度方更正改以 b266b142a 为 CAS 旧值，见下）

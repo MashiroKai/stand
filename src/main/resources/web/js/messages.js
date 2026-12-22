@@ -6331,6 +6331,16 @@ function hasDirectionEvidence(m, conv) {
  *  ③ 兜底档（**P5 修复 · root 裁定 2026-09-14**）：**两源皆缺席 ⇒ `in`**
  *     —— 禁静默翻成 `out`（详见函数体内注释）。 */
 function resolveOut(m, conv) {
+  // 群 Bot 代发行（作者令 2026-12-20，IMG_2761）恒为对方视角（左侧白）。
+  // 🔴 #5858（2026-12-22，IMG_2849 报障「一开始正常，再看变绿」）：本短路必须
+  // **先于** ①腿 `m.ours` 显式标记 —— 事件腿可能把 `ours=true` 钉在代发行对象上
+  // （`onFriendEvent` self 分支 `markOurs(m, !senderBotOf(m))` 在**帧缺 senderBot**
+  // 的旧形态下标 true；回显认领/缓存合并腿同理），而①腿优先级更高，此后任何一次
+  // 重渲染（`resortAndRender` → `bubbleEl` → `friendRowSpec`，或 keyedDiff 原地
+  // 重组）都会把已画白的行翻回我方绿。wire 权威键（`senderBot`，服务端盖章）
+  // 不得被渲染期标记覆盖 ⇒ 归属判据以它为最优先。守卫限定 `kind==='group'`：
+  // 直聊 Agent 代发行仍按 2026-11-06 口径算我方（绿），设备窗无 senderBot 不受影响。
+  if (conv && conv.kind === 'group' && senderBotOf(m)) return false;
   if (m && typeof m.ours === 'boolean') return m.ours;
   const byId = oursBySenderId(m, conv);
   if (byId !== null) return byId;

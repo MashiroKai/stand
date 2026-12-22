@@ -1506,7 +1506,9 @@ button.fm-req-decline:focus-visible {
   padding: 1px var(--ds-space-2) 1px 2px;
   border-radius: var(--ds-radius-pill);
   background: var(--glass-etched-bg);
-  border: 1px solid var(--glass-etched-border);
+  /* #5858（③，作者令 2026-12-22）：BOT 标注 = 无边框 pill（背景+文字色，禁
+     border/outline）。修前 footer Bot 身份件带 1px etched 描边（IMG_2849 实拍
+     「有些页面还有带边框圆角」）；描边移除，底色/圆角/字阶不动。 */
   color: var(--color-frame-text-muted, var(--color-text-muted));
   vertical-align: baseline;
 }
@@ -2955,16 +2957,27 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
   min-width: 0;
 }
 .fm-gs-mem-avwrap { position: relative; display: inline-flex; }
+/* #5858（④，2026-12-22）：名字列宽收编到网格列宽 40px —— 修前 max-width:56px
+   大于 `repeat(auto-fill, 40px)` 的列宽，nowrap 长名（如「Mashiro…」）把格撑宽，
+   同行后续格整体右移（IMG_2846 实拍「成员行右移」）。列宽单点 = 本值，与
+   grid-template-columns 的 40px 同源（都落在成员网格卡段内，改一处需同拍另一处）。 */
 .fm-gs-mem .fm-member-name {
   flex: none;
   width: 100%;
-  max-width: 56px;
+  max-width: 40px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   min-width: 0;
   font-size: var(--ds-fs-meta);
   text-align: center;
   color: var(--ds-text);
 }
-.fm-gs-mem .fm-role-tag { white-space: nowrap; }
+.fm-gs-mem .fm-role-tag { white-space: nowrap; max-width: 40px; overflow: hidden; text-overflow: ellipsis; }
+/* #5858（③，2026-12-22）：Bot 标注 = 无边框 pill（与 .fm-role-tag 同基：背景+文字
+   色，禁 border/outline）。槽位已挪到名字下方（friendGroups.js 成员格第三子节点），
+   此处只钉「永不描边」的回归面（自动化检查 tests/mobile-panel-polish-5858.spec.mjs
+   对全部 BOT/群主标注元素断言 computed border/outline 为零）。 */
+.fm-gs-mem .fm-gs-bot-flag { border: none; outline: none; }
 /* 移出模式红减号徽标：定位复用既有 `.activity-badge` 基线（position/top/right
    单源，不新增定位选择器）；本规则只覆写颜色/尺寸与隐藏态。 */
 .fm-group-settings .fm-gs-rmbadge {
