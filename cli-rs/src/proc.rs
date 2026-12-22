@@ -214,3 +214,22 @@ pub fn wait_until_exited(pid: u32, timeout: Duration) -> bool {
     }
     !is_pid_running(pid)
 }
+
+/// Console black-frame legibility (#5796 startup batch): pin the attached
+/// console to UTF-8 before any engine-facing output. Both launchers run the
+/// JVM with `-Dstdout.encoding=UTF-8`, so the console banner/log lines are
+/// UTF-8 bytes; a zh-CN default console (CP 936, confirmed ACP=936 on this
+/// machine) renders them as mojibake. Best-effort: with no console attached
+/// (pipes / DETACHED spawn / mintty) the calls fail and are ignored; no
+/// restore by default — residency rule, parity with `stand.cmd`'s
+/// `chcp 65001` (the interactive console mode benefits from it persisting).
+#[cfg(windows)]
+pub fn ensure_console_utf8() {
+    unsafe {
+        let _ = windows_sys::Win32::System::Console::SetConsoleOutputCP(65001);
+        let _ = windows_sys::Win32::System::Console::SetConsoleCP(65001);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn ensure_console_utf8() {}

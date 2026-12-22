@@ -573,6 +573,21 @@ fn main() {
                                 );
                                 child = Some(ch);
                                 watch = true;
+                                // AppCDS（#5796 启动批）：就绪后无有效归档 ⇒ 触发一次
+                                // --warmup-cds 生成（脱窗后台；下次启动生效；meta 失配
+                                // 自动判废，STAND_APPCDS=0 关闭）。
+                                if let Some(engine_dir) = b.jar.parent().map(|p| p.to_path_buf()) {
+                                    let has_valid = engine::version_from_jar_name(&b.jar)
+                                        .is_some_and(|v| {
+                                            engine::find_valid_appcds_archive(
+                                                &engine_dir, &v, &b.jar, &b.java,
+                                            )
+                                            .is_some()
+                                        });
+                                    if !has_valid {
+                                        engine::spawn_cds_warmup(b);
+                                    }
+                                }
                                 let (u, why) = auth::open_url_detailed(cfg.port, &cfg.home, 5000, 30);
                                 log_line(
                                     &cfg.home,

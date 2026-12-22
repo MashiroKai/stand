@@ -237,6 +237,9 @@ pub fn parse_cli(raw_args: &[String]) -> ParsedCli {
 }
 
 fn main() {
+    // #5796 启动批：黑框可读性——控制台在任一 java 面前先钉 UTF-8
+    // （passthrough 继承控制台跑 `gateway`/前台模式时，936 控制台渲染 UTF-8 横幅即乱码）。
+    proc::ensure_console_utf8();
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     let parsed = parse_cli(&raw_args);
 

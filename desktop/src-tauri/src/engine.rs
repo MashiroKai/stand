@@ -159,6 +159,113 @@ pub fn engine_log_path(home: &Path) -> PathBuf {
     home.join("logs").join("desktop-engine.log")
 }
 
+/// AppCDS archive + sidecar meta live beside the engine jar (desktop layout:
+/// `<exe dir>/engine/stand-assembly-<v>.jar` ⇒ `engine/stand.jsa[.meta]`).
+pub fn appcds_meta_path(jsa_path: &Path) -> PathBuf {
+    let mut os = jsa_path.as_os_str().to_os_string();
+    os.push(".meta");
+    PathBuf::from(os)
+}
+
+/// Jar version from the installed naming convention (`stand-assembly-<v>.jar`).
+pub fn version_from_jar_name(jar: &Path) -> Option<String> {
+    let name = jar.file_name()?.to_string_lossy();
+    let ver = name.strip_prefix("stand-assembly-")?.strip_suffix(".jar")?;
+    if ver.is_empty() {
+        None
+    } else {
+        Some(ver.to_string())
+    }
+}
+
+fn appcds_disabled() -> bool {
+    std::env::var("STAND_APPCDS")
+        .ok()
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
+        .unwrap_or(false)
+}
+
+pub fn write_appcds_meta(
+    jsa_path: &Path,
+    version: &str,
+    jar_path: &Path,
+    java_path: &Path,
+) -> std::io::Result<()> {
+    let jar_size = std::fs::metadata(jar_path).map(|m| m.len()).unwrap_or(0);
+    let meta = serde_json::json!({
+        "version": version,
+        "jarSize": jar_size,
+        "java": java_path.to_string_lossy(),
+    });
+    std::fs::write(appcds_meta_path(jsa_path), meta.to_string())
+}
+
+pub fn invalidate_appcds_archive(jsa_path: &Path) {
+    let _ = std::fs::remove_file(jsa_path);
+    let _ = std::fs::remove_file(appcds_meta_path(jsa_path));
+}
+
+/// Validity gate for `engine/stand.jsa` (parity with cli-rs paths.rs
+/// `find_valid_appcds_archive`, single-candidate desktop layout): the sidecar
+/// meta must match version + jar size + java path. A jar swapped underneath
+/// (swap.rs) changes the size ⇒ invalid ⇒ plain `-jar` boot, and the
+/// post-ready warmup regenerates the archive. `STAND_APPCDS=0` opts out.
+pub fn find_valid_appcds_archive(
+    engine_dir: &Path,
+    version: &str,
+    jar_path: &Path,
+    java_path: &Path,
+) -> Option<PathBuf> {
+    if appcds_disabled() {
+        return None;
+    }
+    let jsa = engine_dir.join("stand.jsa");
+    let meta_file = std::fs::metadata(&jsa).ok()?;
+    if !meta_file.is_file() || meta_file.len() == 0 {
+        return None;
+    }
+    let raw = std::fs::read_to_string(appcds_meta_path(&jsa)).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let jar_size = std::fs::metadata(jar_path).ok()?.len();
+    let ver_ok = val.get("version").and_then(|v| v.as_str()) == Some(version);
+    let size_ok = val.get("jarSize").and_then(|v| v.as_u64()) == Some(jar_size);
+    let java_ok = val
+        .get("java")
+        .and_then(|v| v.as_str())
+        .map(|j| j == java_path.to_string_lossy().as_ref())
+        .unwrap_or(true);
+    if ver_ok && size_ok && java_ok {
+        Some(jsa)
+    } else {
+        None
+    }
+}
+
+/// JVM + entrypoint arguments for the engine child. A valid AppCDS archive
+/// replaces `-jar` with the classpath form so the JVM maps the archive
+/// (parity with the native CLI passthrough, cli-rs commands.rs cmd_passthrough).
+pub fn engine_jvm_args(jar: &Path, appcds: Option<&Path>) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "-Dstdout.encoding=UTF-8".to_string(),
+        "-Dstderr.encoding=UTF-8".to_string(),
+        "--add-opens".to_string(),
+        "java.base/java.lang=ALL-UNNAMED".to_string(),
+    ];
+    match appcds {
+        Some(jsa) => {
+            args.push(format!("-XX:SharedArchiveFile={}", jsa.display()));
+            args.push("-cp".to_string());
+            args.push(jar.to_string_lossy().to_string());
+            args.push("nebflow.Main".to_string());
+        }
+        None => {
+            args.push("-jar".to_string());
+            args.push(jar.to_string_lossy().to_string());
+        }
+    }
+    args
+}
+
 pub fn spawn_engine(bin: &EngineBinary, cfg: &ShellConfig) -> Result<Child, String> {
     let log = engine_log_path(&cfg.home);
     if let Some(parent) = log.parent() {
@@ -171,14 +278,15 @@ pub fn spawn_engine(bin: &EngineBinary, cfg: &ShellConfig) -> Result<Child, Stri
         .map_err(|e| format!("cannot open engine log {}: {e}", log.display()))?;
     let err = out.try_clone().map_err(|e| format!("cannot clone log handle: {e}"))?;
 
+    let appcds = bin.jar.parent().map(PathBuf::from).and_then(|dir| {
+        version_from_jar_name(&bin.jar)
+            .and_then(|v| find_valid_appcds_archive(&dir, &v, &bin.jar, &bin.java))
+    });
     let mut cmd = Command::new(&bin.java);
-    cmd.arg("-Dstdout.encoding=UTF-8")
-        .arg("-Dstderr.encoding=UTF-8")
-        .arg("--add-opens")
-        .arg("java.base/java.lang=ALL-UNNAMED")
-        .arg("-jar")
-        .arg(&bin.jar)
-        .arg("start")
+    for arg in engine_jvm_args(&bin.jar, appcds.as_deref()) {
+        cmd.arg(arg);
+    }
+    cmd.arg("start")
         .arg("--home")
         .arg(&cfg.home)
         .arg("--port")
@@ -204,6 +312,75 @@ pub fn spawn_engine(bin: &EngineBinary, cfg: &ShellConfig) -> Result<Child, Stri
     // Keep the child on a Windows job-less path; we own it by handle.
     let _ = child.id();
     Ok(child)
+}
+
+/// Fire the AppCDS archive generation (background thread, windowless JVMs).
+/// The shipped desktop runtime is jlink-trimmed and carries NO CDS base
+/// archive, so `-XX:ArchiveClassesAtExit` (dynamic archive) is unsupported
+/// there (measured 2026-12-22: `[warning][cds] unsupported when base CDS
+/// archive is not loaded`, no output file). Use the two-step static dump
+/// instead: ① the engine's `--warmup-cds` mode (nebflow Main.scala) preloads
+/// Zone A core classes while `-XX:DumpLoadedClassList` records them;
+/// ② `-Xshare:dump` turns the class list into `engine/stand.jsa`. Meta is
+/// written only after ② succeeds, so `find_valid_appcds_archive` accepts a
+/// fully-written archive. Fired once per boot after the engine is ready when
+/// no valid archive exists; the next boot picks it up.
+pub fn spawn_cds_warmup(bin: &EngineBinary) {
+    let Some(version) = version_from_jar_name(&bin.jar) else {
+        return;
+    };
+    let Some(engine_dir) = bin.jar.parent().map(|p| p.to_path_buf()) else {
+        return;
+    };
+    let jsa = engine_dir.join("stand.jsa");
+    let classlist = engine_dir.join("stand.classlist");
+    if let Some(parent) = jsa.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    invalidate_appcds_archive(&jsa);
+    let _ = std::fs::remove_file(&classlist);
+    let java = bin.java.clone();
+    let jar = bin.jar.clone();
+    std::thread::spawn(move || {
+        let _ = std::fs::remove_file(&jsa);
+        let mut step1 = Command::new(&java);
+        let mut step2 = Command::new(&java);
+        step1.arg("-XX:TieredStopAtLevel=1")
+            .arg(format!("-XX:DumpLoadedClassList={}", classlist.display()))
+            .arg("-cp")
+            .arg(&jar)
+            .arg("nebflow.Main")
+            .arg("--warmup-cds")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        step2.arg("-Xshare:dump")
+            .arg(format!("-XX:SharedClassListFile={}", classlist.display()))
+            .arg("-cp")
+            .arg(&jar)
+            .arg(format!("-XX:SharedArchiveFile={}", jsa.display()))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            step1.creation_flags(CREATE_NO_WINDOW);
+            step2.creation_flags(CREATE_NO_WINDOW);
+        }
+        let ok = step1
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+            && step2
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+        if ok {
+            let _ = write_appcds_meta(&jsa, &version, &jar, &java);
+        }
+    });
 }
 
 pub fn wait_ready(port: u16, child: &mut Child, timeout: Duration) -> Result<Health, String> {
@@ -371,5 +548,57 @@ mod tests {
         assert_eq!(p.product.as_deref(), Some("stand"));
         assert_eq!(p.version.as_deref(), Some("2026.12.15-beta.1"));
         assert!(is_ready(&p));
+    }
+
+    #[test]
+    fn version_from_jar_name_parses_installed_names() {
+        assert_eq!(
+            version_from_jar_name(Path::new("engine/stand-assembly-2026.12.22-beta.1.jar")),
+            Some("2026.12.22-beta.1".to_string())
+        );
+        assert_eq!(version_from_jar_name(Path::new("engine/other.jar")), None);
+        assert_eq!(
+            version_from_jar_name(Path::new("engine/stand-assembly-.jar")),
+            None
+        );
+    }
+
+    #[test]
+    fn engine_jvm_args_compose_classpath_form_with_archive() {
+        let jar = Path::new("engine/stand-assembly-2026.12.22-beta.1.jar");
+        let plain = engine_jvm_args(jar, None);
+        assert!(plain
+            .windows(2)
+            .any(|w| w[0] == "-jar" && w[1] == jar.to_string_lossy()));
+        let with_cds = engine_jvm_args(jar, Some(Path::new("engine/stand.jsa")));
+        let joined = with_cds.join(" ");
+        assert!(joined.contains("-XX:SharedArchiveFile=engine/stand.jsa"));
+        assert!(joined.contains("-cp engine/stand-assembly-2026.12.22-beta.1.jar nebflow.Main"));
+        assert!(!joined.contains(" -jar"));
+    }
+
+    #[test]
+    fn appcds_archive_gate_respects_meta_sidecar() {
+        let dir = std::env::temp_dir().join(format!("stand-desktop-cds-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let jar = dir.join("stand-assembly-2026.12.22-beta.1.jar");
+        let java = dir.join("java.exe");
+        std::fs::write(&jar, b"JARBYTES").unwrap();
+        let jsa = dir.join("stand.jsa");
+        // No archive at all ⇒ None.
+        assert_eq!(find_valid_appcds_archive(&dir, "2026.12.22-beta.1", &jar, &java), None);
+        // Archive without meta ⇒ None (desktop layout demands the sidecar).
+        std::fs::write(&jsa, b"CDSDATA").unwrap();
+        assert_eq!(find_valid_appcds_archive(&dir, "2026.12.22-beta.1", &jar, &java), None);
+        // Matching meta ⇒ Some.
+        write_appcds_meta(&jsa, "2026.12.22-beta.1", &jar, &java).unwrap();
+        assert_eq!(
+            find_valid_appcds_archive(&dir, "2026.12.22-beta.1", &jar, &java),
+            Some(jsa.clone())
+        );
+        // Swapped jar (size changed) ⇒ stale ⇒ None.
+        std::fs::write(&jar, b"JARBYTES-LONGER").unwrap();
+        assert_eq!(find_valid_appcds_archive(&dir, "2026.12.22-beta.1", &jar, &java), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
