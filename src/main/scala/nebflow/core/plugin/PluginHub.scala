@@ -276,13 +276,25 @@ object PluginHub:
 
   // ── 读取面（IO；失败不缓存，供面板重试）─────────────────────────
 
+  /**
+   * 不可达信息组装：HTTP 404 追加分型判定（目录未发布 / hubBaseUrl 配置错误）——
+   * 「连不上市场」的第一眼判据（网络断 vs 目录没发布是两种处置）；其余失败原因
+   * 原样透传。code 令牌恒在句中（gateway hubFailure 靠 `err.contains(code)`
+   * 分型 + CLI/前端透传，契约禁改名）。
+   */
+  private def unreachableMsg(what: String, url: String, err: String): String =
+    val base = s"hub $what unreachable ($url): $err ($CodeUnreachable)"
+    if err.trim.equalsIgnoreCase("HTTP 404") then
+      s"$base — 404 = catalog not published at this URL (market not deployed yet, or nebflow.plugins.hubBaseUrl misconfigured)"
+    else base
+
   def fetchIndex(refresh: Boolean = false): IO[Either[String, HubIndex]] =
     val cached = indexCache.get()
     cached match
       case Some((ts, idx)) if !refresh && fresh(ts) => IO.pure(Right(idx))
       case _ =>
         PluginSourceCheck.fetchText(indexUrl).map {
-          case Left(err) => Left(s"hub index unreachable ($indexUrl): $err ($CodeUnreachable)")
+          case Left(err) => Left(unreachableMsg("index", indexUrl, err))
           case Right(raw) =>
             parseIndex(raw) match
               case Some(idx) =>
@@ -297,7 +309,7 @@ object PluginHub:
       case Some((ts, listing)) if !refresh && fresh(ts) => IO.pure(Right(listing))
       case _ =>
         PluginSourceCheck.fetchText(listingUrl(id)).map {
-          case Left(err) => Left(s"hub listing unreachable for '$id' (${listingUrl(id)}): $err ($CodeUnreachable)")
+          case Left(err) => Left(unreachableMsg(s"listing for '$id'", listingUrl(id), err))
           case Right(raw) =>
             parseListing(raw) match
               case Right(listing) =>

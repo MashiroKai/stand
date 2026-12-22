@@ -365,6 +365,28 @@ class PluginHubM2Spec extends FunSuite:
       assertEquals(fixture.requestedTimes("/hub/index.json"), 4)
     finally fixture.stop()
 
+  test("index/listing HTTP 404：不可达消息带「目录未发布」分型判定（连不上市场的第一眼判据）"):
+    val fixture = FixtureHttp().start()
+    try
+      // 不伺服任何路由 → FixtureHttp 未注册路径一律 404
+      setHubEndpoints(fixture)
+      PluginHub.invalidateCache()
+      val idx = PluginHub.fetchIndex(refresh = true).unsafeRunSync()
+      idx match
+        case Left(err) =>
+          assert(err.contains("HTTP 404"), s"404 reason must surface: $err")
+          assert(err.contains(PluginHub.CodeUnreachable), s"code token must stay: $err")
+          assert(err.contains("catalog not published"), s"404 verdict hint missing: $err")
+          assert(err.contains("hubBaseUrl"), s"config-key pointer missing: $err")
+        case Right(_) => fail("expected Left for 404 index")
+      val lst = PluginHub.fetchListing("canvas-pack", refresh = true).unsafeRunSync()
+      lst match
+        case Left(err) =>
+          assert(err.contains("HTTP 404"), s"404 reason must surface: $err")
+          assert(err.contains("catalog not published"), s"404 verdict hint missing: $err")
+        case Right(_) => fail("expected Left for 404 listing")
+    finally fixture.stop()
+
   test("TTL=0 关闭缓存：每次读都打上游"):
     val fixture = FixtureHttp().start()
     try
