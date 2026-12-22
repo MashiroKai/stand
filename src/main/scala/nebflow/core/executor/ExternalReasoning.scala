@@ -82,6 +82,34 @@ private[executor] object ExternalReasoning:
   def argv(args: List[String], decision: Decision): List[String] =
     decision.actual.fold(args)(value => args.take(1) ++ List("-c", s"model_reasoning_effort=$value") ++ args.drop(1))
 
+  // ── qoder-cn 思考强度面（外置执行器可调批 #5811，2026-12-22）──────────────
+  //
+  // 取证（qoderclicn 1.1.114 `--help` ＋ 内嵌 bundle 静态面，2026-12-22 实测）：
+  // `--reasoning-effort <level>` 是普通 commander 旗标（无 choices 校验，值直达
+  // 模型层）；模型级 reasoning 档位字面量集只有 low/medium/high(/xhigh/max) 形态，
+  // **无 minimal 面**。故产品五档里仅 minimal 需要映射（→low，方向=比请求档更重
+  // 思考的保守侧），其余直通 wire 名；具体模型若不吃某档位，CLI 显式报错
+  // （fail-closed），作者换档即可。
+
+  /** 产品档位 → qoder-cn 面档位（minimal 无对应面 ⇒ low；其余直通 wire 名）。 */
+  def qoderLevel(effort: ThinkingEffort): String =
+    if effort == ThinkingEffort.Minimal then ThinkingEffort.Low.wireName else effort.wireName
+
+  /** qoder-cn 思考强度 argv（launchArgsWithModel 之后追加；commander 旗标顺序无关）。 */
+  def qoderArgs(effort: ThinkingEffort): List[String] = List("--reasoning-effort", qoderLevel(effort))
+
+  /** pin 决策帧（raw 日志 trace 面与 codex 同形；source=executor-config）。 */
+  def pinnedDecision(effort: ThinkingEffort, face: String): Decision =
+    Decision(
+      requested = Some(effort.wireName),
+      actual = Some(face),
+      // 唯一重映射 = minimal→low（比请求档更重思考）＝ up；其余直通 = exact。
+      direction = if face == effort.wireName then "exact" else "up",
+      source = "executor-config",
+      timestamp = Instant.now().toString,
+      reason = "per-executor effort pin (executor.efforts.<id>)"
+    )
+
   def catalog(bin: String, model: String): Option[Catalog] =
     runtime(bin, model).orElse(cache(model))
 

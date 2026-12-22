@@ -512,13 +512,26 @@ You will be notified when it completes via a system message. Do NOT duplicate th
       // 外部执行器同链跟进（thinking-mode-gap 阶段 2 批，2026-12-14）：思考解析链
       // （会话手选 > Bot 面 > 槽位面 > 全局）——与内置子智能体腿同一解析面；
       // 未覆写端口（测试夹具）回落全局（`AgentRuntimePort` 缺省实现）。
-      thinking <- spec.resources.effectiveThinkingForSession(Some(sessionId))
+      chainThinking <- spec.resources.effectiveThinkingForSession(Some(sessionId))
+      // 思考强度 pin（外置执行器可调批 #5811，2026-12-22）：executor.efforts.<id>
+      // 显式配置最优先，覆盖链上 effort（enabled 一并置真——pin 即显式要思考）。
+      // codex 走既有目录映射面（pin 后同 decide/catalog）；qoder-cn 直通
+      // `--reasoning-effort`（[[ExternalReasoning.qoderArgs]]）。未配置 ⇒
+      // thinking 与现状逐字节同（链解析仅 codex 消费），默认零漂移。
+      pinned = ExecutorRegistry.configuredEffort(ex.id)
+      thinking = pinned.fold(chainThinking)(e => chainThinking.copy(enabled = true, effort = Some(e)))
       catalog <-
         if ex.id == "codex" && thinking.enabled && thinking.effort.nonEmpty && spec.model.exists(_.nonEmpty) then
           IO.blocking(ExternalReasoning.catalog(spec.binPath, spec.model.get))
         else IO.pure(None)
       decision = ExternalReasoning.decide(thinking, spec.model, catalog)
-      _ <- if ex.id == "codex" then appendRaw(sessionId, run, decision.trace) else IO.unit
+      _ <- ex.id match
+        case "codex" => appendRaw(sessionId, run, decision.trace)
+        case "qoder-cn" =>
+          pinned.fold(IO.unit)(e =>
+            appendRaw(sessionId, run, ExternalReasoning.pinnedDecision(e, ExternalReasoning.qoderLevel(e)).trace)
+          )
+        case _ => IO.unit
       // 插件桥：每次 launch 落一份单次 mcp-config（仅只读 stdio 服务端；无则 None），
       // 文件在 session 目录下、仅当前用户可读，终态/取消/失败统一清理（settle 兜底）。
       mcpConfigPath <-
@@ -534,8 +547,18 @@ You will be notified when it completes via a system message. Do NOT duplicate th
         extraAllowedTools = if mcpConfigPath.isDefined then plan.allowedTools else Nil
       )
       process <- IO.blocking {
-        val process =
-          buildProcess(ex, spec, fullPrompt, resumeSid, Option.when(ex.id == "codex")(decision), pluginLaunch).start()
+        val extraArgs = ex.id match
+          case "qoder-cn" => pinned.toList.flatMap(ExternalReasoning.qoderArgs)
+          case _ => Nil
+        val process = buildProcess(
+          ex,
+          spec,
+          fullPrompt,
+          resumeSid,
+          Option.when(ex.id == "codex")(decision),
+          pluginLaunch,
+          extraArgs
+        ).start()
         sealChildStdin(process)
         process
       }
@@ -660,16 +683,20 @@ You will be notified when it completes via a system message. Do NOT duplicate th
       .attempt
       .void
 
-  /** 构造 ProcessBuilder（cwd = 工作座位；stdout/stderr 分管）。 */
+  /**
+   * 构造 ProcessBuilder（cwd = 工作座位；stdout/stderr 分管）。extraArgs = 思考
+   * 强度 pin 旗标（#5811，qoder-cn 面在 launchArgsFor 之后追加）。
+   */
   private def buildProcess(
     ex: ExternalExecutor.ExternalExecutor,
     spec: SpawnSpec,
     prompt: String,
     resumeSid: Option[String],
     reasoning: Option[ExternalReasoning.Decision],
-    pluginLaunch: ExternalExecutor.PluginLaunchArgs
+    pluginLaunch: ExternalExecutor.PluginLaunchArgs,
+    extraArgs: List[String] = Nil
   ): java.lang.ProcessBuilder =
-    val args = ex.launchArgsFor(prompt, resumeSid, spec.model, pluginLaunch)
+    val args = ex.launchArgsFor(prompt, resumeSid, spec.model, pluginLaunch) :++ extraArgs
     configureProcessBuilder(spec.binPath, spec.workspace, reasoning.fold(args)(ExternalReasoning.argv(args, _)))
 
   /**

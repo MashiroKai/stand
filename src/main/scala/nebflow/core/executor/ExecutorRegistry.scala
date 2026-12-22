@@ -27,7 +27,9 @@ import java.io.File
  * `~/.nebflow/bin` 腿——它们不是 Stand 安装的。
  *
  * ==配置（配置文件顶层 `executor` 节）==
- *   "executor": { "default": "stand", "disabled": ["hermes"] }
+ *   "executor": { "default": "stand", "disabled": ["hermes"],
+ *                 "models": { "qoder-cn": "GLM-5.3" },
+ *                 "efforts": { "qoder-cn": "high" } }
  *
  * 热读（每次快照现读，仿 [[nebflow.core.jev.JevConfigReader]]）：只读本节
  * 标量，块级宽容解码——坏形一律降级为缺省值，绝不抛出（检测面不楔死派发）。
@@ -76,7 +78,12 @@ object ExecutorRegistry:
   object ExecutorState:
     given Encoder[ExecutorState] = deriveEncoder
 
-  final case class Settings(default: Option[String], disabled: List[String], models: Map[String, String] = Map.empty)
+  final case class Settings(
+    default: Option[String],
+    disabled: List[String],
+    models: Map[String, String] = Map.empty,
+    efforts: Map[String, String] = Map.empty
+  )
 
   def configuredModel(id: String): Option[String] =
     Option
@@ -84,6 +91,30 @@ object ExecutorRegistry:
       .flatMap(readSettings.models.get)
       .map(_.trim)
       .filter(_.nonEmpty)
+
+  /**
+   * 支持 headless 思考强度 pin（`executor.efforts.<id>`，外置执行器可调批
+   * #5811 2026-12-22）的外置执行器：codex 走既有 `-c model_reasoning_effort=`
+   * 目录映射通路（[[ExternalReasoning]]）；qoder-cn 直通 CLI 原生
+   * `--reasoning-effort`（qoderclicn 1.1.114 `--help` 在册）。claude-code /
+   * zcode 无已验证的 headless 档位旗标——不入集，配置面该维度置灰说明。
+   */
+  val effortSupportedIds: Set[String] = Set("codex", "qoder-cn")
+
+  /** 产品档位全序 wire 名（配置面 options 与写侧校验单点；声明序 = 档位升序）。 */
+  val effortOptions: List[String] = nebflow.shared.ThinkingEffort.values.map(_.wireName).toList
+
+  /**
+   * `executor.efforts.<id>` 热读（同 [[configuredModel]] 宽容口径）：id 不支持
+   * 该维度 / 键缺失 / 值坏形 ⇒ None，绝不抛出（检测面与派发不楔死）。
+   */
+  def configuredEffort(id: String): Option[nebflow.shared.ThinkingEffort] =
+    Option
+      .when(effortSupportedIds.contains(id))(id)
+      .flatMap(readSettings.efforts.get)
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .flatMap(v => io.circe.Json.fromString(v).as[nebflow.shared.ThinkingEffort].toOption)
 
   /** 内置执行器永远在册且可用（不可 disabled——它是唯一的零依赖兜底面）。 */
   val DefaultId: String = nebflow.shared.Branding.lowerName
@@ -222,7 +253,8 @@ object ExecutorRegistry:
     Settings(
       default = c.downField("default").as[String].toOption,
       disabled = c.downField("disabled").as[List[String]].toOption.getOrElse(Nil),
-      models = c.downField("models").as[Map[String, String]].toOption.getOrElse(Map.empty)
+      models = c.downField("models").as[Map[String, String]].toOption.getOrElse(Map.empty),
+      efforts = c.downField("efforts").as[Map[String, String]].toOption.getOrElse(Map.empty)
     )
 
   /**
