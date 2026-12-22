@@ -15,6 +15,12 @@ import { t } from './i18n.js';
 import { toggleHTML } from './toggle.js';
 import { key } from './branding.js';
 import { openDaemonConfig } from './daemonPanel.js';
+// #5820（常驻进程面板按 Bot 区分）：组名走 Bot 快照缓存（botMode 单源），头像走
+// botAvatarMark 生成头像（与 Bot 身份体系同一渲染源）；到达经 BOT_CACHE_UPDATED
+// 事件驱动重渲；Bot 未知名回退原始 id，未归属组殿后。
+import { EVENTS } from './events.js';
+import { ensureBotsLoaded, getCachedBots } from './botMode.js';
+import { renderBotAvatarSvg } from './botAvatarMark.js';
 
 // ── Inline icons（与自动任务面板同族的内联描边图标，无 lucide 依赖）──
 const ICON_PLAY = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>`;
@@ -61,9 +67,11 @@ function esc(s) {
   ));
 }
 
-/** Signature of the fields we display — used to skip pointless re-renders. */
+/** Signature of the fields we display — used to skip pointless re-renders.
+ *  #5820：exitCode（状态语义化的红档判据）与 ownerBotId（分组归属）都在展示面
+ *  上，变化必须触发重渲。 */
 function rowSignature(d) {
-  return `${d.id}|${normalizeStatus(d.status)}|${d.port ?? ''}|${d.autoStart ? 1 : 0}|${d.name || ''}|${d.portOpen ? 1 : 0}`;
+  return `${d.id}|${normalizeStatus(d.status)}|${d.port ?? ''}|${d.autoStart ? 1 : 0}|${d.name || ''}|${d.portOpen ? 1 : 0}|${d.exitCode ?? ''}|${String(d.ownerBotId || '')}`;
 }
 
 function daemonListSignature(list) {
@@ -157,26 +165,61 @@ export async function removeDaemon(id) {
 export { openDaemonConfig };
 
 // ── 后台面板分节渲染（唯一入口）────────────────────────────
+/** #5820 ① 状态语义化：退出码 0 = 自行正常退出（不是真异常）⇒ 面上走中性
+ *  「已退出」档（红点红字不再出现）；非零（或未知）退出码才算崩溃语义。
+ *  返回值只用于**点/徽章的 CSS 档位**；文案语义仍按原始状态分流（pillLabel）。 */
+function daemonDisplayStatus(d) {
+  const st = normalizeStatus(d.status);
+  if (st !== 'crashed') return st;
+  return typeof d.exitCode === 'number' && d.exitCode === 0 ? 'stopped' : 'crashed';
+}
+
 function pillLabel(d) {
   const st = normalizeStatus(d.status);
   if (st === 'running') return t('bg.daemon.running');
   if (st === 'starting') return t('bg.daemon.starting');
-  const exitHint = st === 'crashed' && d.exitCode != null ? ` (${d.exitCode})` : '';
-  return (st === 'crashed' ? t('bg.daemon.crashed') : t('bg.daemon.stopped')) + exitHint;
+  if (st === 'crashed') {
+    // 零值不红不占位（#5820 ①）：「异常退出 (0)」这种自相矛盾的零值档退役。
+    if (typeof d.exitCode === 'number' && d.exitCode === 0) return t('bg.daemon.exited');
+    const exitHint = d.exitCode != null ? ` (${d.exitCode})` : '';
+    return t('bg.daemon.crashed') + exitHint;
+  }
+  return t('bg.daemon.stopped');
+}
+
+/** #5820 ③：daemon command 归一（后端 List[String] → JSON 数组；旧手写配置可能
+ *  是单字符串）→ 去空分段。 */
+function daemonCommandParts(command) {
+  const raw = Array.isArray(command) ? command : String(command || '').split(/\s+/);
+  return raw.map((s) => String(s).trim()).filter(Boolean);
+}
+
+/** #5820 ③：命令行收敛显示 —— 只亮可执行名（裸路径只显示文件名），完整命令
+ *  收进 title tooltip 与日志弹层，不再整条裸奔。 */
+function daemonCommandLabel(parts) {
+  if (parts.length === 0) return '';
+  const first = parts[0];
+  const base = /[\\/]/.test(first) ? (first.split(/[\\/]/).pop() || first) : first;
+  return parts.length > 1 ? `${base} · ${t('bg.daemon.argsN', { n: parts.length - 1 })}` : base;
 }
 
 /** @param {any} d 一行常驻进程（状态点 · 名 · 状态词 · 端口链 / 命令 · 自启动开关 · 动作排）。 */
 function daemonRowHtml(d) {
-  const st = normalizeStatus(d.status);
+  const st = daemonDisplayStatus(d);
   const isRunning = st === 'running';
   const isStarting = st === 'starting';
   const portHtml = d.port && d.portOpen
     ? `<a class="bg-daemon-port" href="http://localhost:${esc(d.port)}" target="_blank" rel="noopener noreferrer">localhost:${esc(d.port)} ↗</a>`
     : '';
-  const cmdHtml = d.command ? `<code class="bg-daemon-cmd">${esc(d.command)}</code>` : '';
+  const cmdParts = daemonCommandParts(d.command);
+  const cmdFull = cmdParts.join(' ');
+  const cmdHtml = cmdFull
+    ? `<code class="bg-daemon-cmd" title="${esc(cmdFull)}">${esc(daemonCommandLabel(cmdParts))}</code>`
+    : '';
   const recent = lastOutputLine(d.recentOutput);
-  const autoText = `${esc(t('bg.daemon.autoStart'))} ${d.autoStart ? t('bg.daemon.autoOn') : t('bg.daemon.autoOff')}`;
-  const lastLine = recent ? `${autoText} · ${esc(t('bg.daemon.lastOutput'))}: ${esc(recent)}` : autoText;
+  // #5820 ①：「自启动 已开启」文字段删除 —— 右侧开关本身就是这一状态的唯一
+  // affordance，零值不再重复占一行；有最近输出才保留该段。
+  const lastLine = recent ? `${esc(t('bg.daemon.lastOutput'))}: ${esc(recent)}` : '';
 
   const primaryAction = (isRunning || isStarting)
     ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="stop" data-id="${esc(d.id)}" title="${esc(t('daemons.stop'))}" aria-label="${esc(t('daemons.stop'))}">${ICON_STOP}</button>`
@@ -196,7 +239,7 @@ function daemonRowHtml(d) {
           <span class="bg-task-name" title="${esc(d.name || d.id)}">${esc(d.name || d.id)}</span>
           <span class="bg-daemon-badge is-${esc(st)}">${esc(pillLabel(d))}</span>
           ${portHtml}
-          <span class="bg-daemon-uptime">${lastLine}</span>
+          ${lastLine ? `<span class="bg-daemon-uptime">${lastLine}</span>` : ''}
         </div>
         ${cmdHtml ? `<div class="bg-task-line bg-daemon-line2">${cmdHtml}</div>` : ''}
       </div>
@@ -234,7 +277,7 @@ function renderLogModal() {
           <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab ui-close-btn" data-daemon-act="close-log" title="${esc(t('bg.daemon.logClose'))}" aria-label="${esc(t('bg.daemon.logClose'))}">${ICON_CLOSE}</button>
           <div class="bg-daemon-log-title-wrap">
             <span class="bg-daemon-log-title">${esc(d.name || d.id)}</span>
-            <span class="bg-daemon-badge is-${esc(normalizeStatus(d.status))}">${esc(pillLabel(d))}</span>
+            <span class="bg-daemon-badge is-${esc(daemonDisplayStatus(d))}">${esc(pillLabel(d))}</span>
           </div>
         </div>
         ${d.command ? `<div class="bg-daemon-log-cmd"><code class="bg-daemon-cmd">${esc(d.command)}</code></div>` : ''}
@@ -256,6 +299,73 @@ function closeLogModal() {
   renderLogModal();
 }
 
+/**
+ * #5820：daemon 按 Bot 分组。归属字段 = `ownerBotId`（daemons.json 稀疏键，
+ * GET /api/daemons 加性出键）；组名/头像走 Bot 快照缓存（botMode 单源），Bot
+ * 未知名回退原始 id。组头复用野节点分组头语言（main/bgAgents.js bgOrphanGroup
+ * 同款：**标签不是行** —— 不占行集、不入「签 == 行数」计数）。全都没有归属时
+ * 不出组头（现状零回归）；只要有一条有归属，未归属条目归「未归属 / 全局」殿后。
+ * @param {any[]} daemons
+ * @returns {{groups: {key: string, owner: string, bot: any, rows: any[]}[], anyAssigned: boolean}}
+ */
+function daemonGroups(daemons) {
+  const botById = new Map();
+  for (const b of getCachedBots()) {
+    const id = b && b.id != null ? String(b.id) : '';
+    if (id && !botById.has(id)) botById.set(id, b);
+  }
+  /** @type {Map<string, {key: string, owner: string, bot: any, rows: any[]}>} */
+  const groups = new Map();
+  for (const d of daemons) {
+    const owner = String(d.ownerBotId || '').trim();
+    const key = owner || '__unassigned__';
+    if (!groups.has(key)) {
+      groups.set(key, { key, owner, bot: owner ? (botById.get(owner) || null) : null, rows: [] });
+    }
+    groups.get(key).rows.push(d);
+  }
+  const list = [...groups.values()];
+  const anyAssigned = list.some((g) => g.owner);
+  const ordered = anyAssigned
+    ? [...list.filter((g) => g.owner), ...list.filter((g) => !g.owner)]
+    : list;
+  return { groups: ordered, anyAssigned };
+}
+
+/** 组头（标签面）：头像槽（注水后出镜）+ 组名；计数只进 aria 语义不上屏
+ *  （与野节点组头同口径）。@param {{key: string, owner: string, bot: any, rows: any[]}} g */
+function daemonGroupHeadHtml(g) {
+  const botName = g.bot && typeof g.bot.name === 'string' ? g.bot.name.trim() : '';
+  const name = botName || g.owner || t('bg.daemon.unassigned');
+  const avatar = g.bot
+    ? `<span class="bg-daemon-group-avatar" data-daemon-bot-avatar="${esc(g.key)}"></span>`
+    : '';
+  return '<div class="bg-orphan-group bg-daemon-group" data-bg-orphan-group="1" role="presentation" aria-label="' +
+    esc(`${name} · ${g.rows.length}`) + '">' + avatar +
+    '<span class="bg-orphan-group-name">' + esc(name) + '</span>' +
+    '</div>';
+}
+
+/** #5820：Bot 组头像注水 —— 骨架由模板给出，节点走 botAvatarMark 生成头像
+ *  （renderBotAvatarSvg：与 Bot 身份体系同一渲染源，avatar 缺省走默认档）。
+ *  @param {Element|null} list */
+function hydrateDaemonGroupAvatars(list) {
+  if (!list || !list.querySelectorAll) return;
+  const slots = list.querySelectorAll('.bg-daemon-group-avatar[data-daemon-bot-avatar]');
+  if (slots.length === 0) return;
+  const bots = getCachedBots();
+  for (const slot of slots) {
+    const key = slot.getAttribute('data-daemon-bot-avatar') || '';
+    const bot = bots.find((b) => b && b.id != null && String(b.id) === key);
+    if (!bot) continue;
+    const node = renderBotAvatarSvg(bot && bot.avatar ? bot.avatar : null, 14);
+    if (node) {
+      slot.textContent = '';
+      slot.appendChild(node);
+    }
+  }
+}
+
 function renderSection() {
   const carrier = document.getElementById('bg-dropdown');
   const list = carrier?.querySelector('.bg-section-daemons .bg-daemon-list');
@@ -263,7 +373,9 @@ function renderSection() {
   const runningCount = daemons.filter((d) => normalizeStatus(d.status) === 'running').length;
   const label = carrier.querySelector('.bg-section-daemons .mh-bg-grp');
   if (label) label.textContent = `${t('bg.sectionDaemons')} · ${runningCount}`;
-  setHtmlTree(list, daemons.map(daemonRowHtml).join(''));
+  const { groups, anyAssigned } = daemonGroups(daemons);
+  setHtmlTree(list, groups.map((g) => (anyAssigned ? daemonGroupHeadHtml(g) : '') + g.rows.map(daemonRowHtml).join('')).join(''));
+  hydrateDaemonGroupAvatars(list);
   renderLogModal();
 }
 
@@ -320,6 +432,15 @@ export function initBgResidentSection() {
   // 不能等首个 5s 轮询或一次动作才见到列表（否则开面就是「· 0」空节）。
   void refreshDaemons();
   const unsub = subscribeDaemons(() => renderSection());
+
+  // #5820：Bot 快照懒加载 —— 有归属 daemon 才需要组名/头像。分节首渲可能早于
+  // Bot 快照到达（组头先回退原始 id），快照落缓存后由 BOT_CACHE_UPDATED 重渲
+  // 出组名/头像（渲染幂等）。监听**恒挂**、不套 botEnabled 闸 —— 快照缓存是
+  // 事件源（setCachedBots 无条件广播），ensureBotsLoaded 内部自带 botEnabled 闸
+  // （关档时零开销）。失败静默：组头回退原始 id / 未归属语。与分节同页面生命
+  // 周期常驻（initBgMergedPanel 同款），无需退订。
+  ensureBotsLoaded().catch(() => {});
+  window.addEventListener(EVENTS.BOT_CACHE_UPDATED, () => renderSection());
 
   // 面板开着才轮询（旧自动任务面板挂载期常开轮询的收敛）；5s 与旧面板同拍。
   // 开合真源 = 载体 .hidden 类（main.js toggle；不是 .open —— #reminder-panel 才用）。

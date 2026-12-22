@@ -2413,6 +2413,11 @@ export default {
   'bg.daemon.starting': '启动中',
   'bg.daemon.stopped': '已停止',
   'bg.daemon.crashed': '异常退出',
+  // #5820 状态语义化 + 按 Bot 分组：退出码 0 的自行退出不算异常（红档退役）；
+  // 组头复用野节点分组头语言，未归属条目殿后。
+  'bg.daemon.exited': '已退出',
+  'bg.daemon.unassigned': '未归属 / 全局',
+  'bg.daemon.argsN': '{n} 参数',
   'bg.daemon.autoStart': '自启动',
   'bg.daemon.autoOn': '已开启',
   'bg.daemon.autoOff': '关闭',

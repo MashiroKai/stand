@@ -35,6 +35,14 @@ case class DaemonConfig(
    */
   healthCheckSec: Int = 15,
   /**
+   * #5820（常驻进程面板按 Bot 分组）：可选归属 Bot（`bots.json` 的
+   * `BotRecord.id`）。稀疏键纪律与 `configPanel` 同款：None ⇒ 编码**省键**
+   * （既有 daemons.json 读入写出逐字节等价），Some ⇒ 面板按该 Bot 分组展示。
+   * 不在此处对 bots.json 做存在性校验（daemons.json 是 AGENT-WRITABLE 面，
+   * 解码必须全量）；Bot 未知名/已删时前端组头回退显示原始 id。
+   */
+  ownerBotId: Option[String] = None,
+  /**
    * Optional config-panel declaration (daemonpanel Phase A). Raw JSON — the
    *      declaration is validated by DaemonPanelSchema (closed field-type
    *      whitelist + whole-declaration fail-closed); `None` (or absent key in
@@ -50,12 +58,15 @@ object DaemonConfig:
    * Derived encoder, with the `configPanel` key DROPPED when it is None:
    *      a panel-less config must re-serialize byte-for-byte as it always did
    *      (legacy daemons.json is never rewritten with a `"configPanel": null`
-   *      key — zero migration).
+   *      key — zero migration). Same sparse-key rule for `ownerBotId` (#5820):
+   *      an unassigned daemon re-serializes without the key.
    */
   given Encoder[DaemonConfig] = deriveEncoder[DaemonConfig].mapJson { json =>
     json.asObject match
-      case Some(obj) if obj("configPanel").exists(_.isNull) =>
-        Json.fromJsonObject(obj.remove("configPanel"))
+      case Some(obj) =>
+        val dropKeys = List("configPanel", "ownerBotId").filter(k => obj(k).exists(_.isNull))
+        if dropKeys.isEmpty then json
+        else Json.fromJsonObject(dropKeys.foldLeft(obj)((o, k) => o.remove(k)))
       case _ => json
   }
 
@@ -76,6 +87,9 @@ object DaemonConfig:
       restartMaxAttempts <- c.downField("restartMaxAttempts").as[Option[Int]]
       restartStableWindowSec <- c.downField("restartStableWindowSec").as[Option[Int]]
       healthCheckSec <- c.downField("healthCheckSec").as[Option[Int]]
+      // #5820: optional owning Bot id. An explicit JSON null (or absent key, or
+      // blank string) normalizes to None — same tolerance family as the rest.
+      ownerBotId <- c.downField("ownerBotId").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty))
       // Raw declaration JSON; DaemonPanelSchema is its only validator. An
       // explicit JSON null is normalized to None (same as an absent key).
       configPanel <- c.downField("configPanel").as[Option[Json]]
@@ -92,6 +106,7 @@ object DaemonConfig:
       restartMaxAttempts.getOrElse(5),
       restartStableWindowSec.getOrElse(60),
       healthCheckSec.getOrElse(15),
+      ownerBotId,
       configPanel.filterNot(_.isNull)
     )
   }
