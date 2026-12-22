@@ -237,6 +237,56 @@ class NeblinkPortalLanesSpec extends CatsEffectSuite:
     val only = cycle.uplink.peek()
     assertEquals(cycle.nextUplinkForPump(), only)
 
+  // ── #5848 批 1（2026-12-22）：bulk 队头不挡小件（分片间穿插） ────────────
+
+  /** bulk 件（raw 载荷 > UplinkSmallFrameBytes，生产同构：一条大页 / 大文件载荷）。 */
+  private def bulkItem(rid: String = UuidLanes): PortalTunnelBridge.WsCycle.UplinkItem.Frame =
+    PortalTunnelBridge.WsCycle.UplinkItem.Frame(
+      WsFrame(rid, "text", new Array[Byte](PortalTunnelBridge.UplinkSmallFrameBytes + 1), fin = true)
+    )
+
+  private def kindOf(item: PortalTunnelBridge.WsCycle.UplinkItem): String = item match
+    case null => "empty"
+    case f: PortalTunnelBridge.WsCycle.UplinkItem.Frame =>
+      if f.frame.data.length > PortalTunnelBridge.UplinkSmallFrameBytes then "bulk" else s"small(${f.frame.data(0)})"
+    case _: PortalTunnelBridge.WsCycle.UplinkItem.RelayClose => "close"
+    case other => s"other(${other.getClass.getSimpleName})"
+
+  test("#5848 L7 bulk 队头不挡小件：sub-4KiB 增量穿插先行，插队额度（8）用尽即放行 bulk"):
+    val cycle = new PortalTunnelBridge.WsCycle(UuidLanes)
+    cycle.uplink.offer(bulkItem())
+    (1 to 20).foreach(i => cycle.uplink.offer(frame(i))) // 20 件 1B 小件排在 bulk 之后
+    val kinds = List.fill(30)(cycle.nextUplinkForPump()).map(kindOf)
+    assertEquals(kinds.take(8).map(_.take(5)), List.fill(8)("small"), "前 8 件：小件全部越过 bulk 队头先行")
+    assertEquals(kinds.take(8), (1 to 8).map(i => s"small($i)").toList, "越队小件彼此保序")
+    assertEquals(kinds(8), "bulk", "第 9 件：插队额度（8）用尽 ⇒ bulk 放行（防饿死，ControlGrantCap 同族口径）")
+    assertEquals(kinds.slice(9, 21), (9 to 20).map(i => s"small($i)").toList, "bulk 放行后剩余小件按序出线")
+    assertEquals(kinds.drop(21), List.fill(9)("empty"), "21 件全部出线后取件返回 null")
+    assertEquals(cycle.uplink.size(), 0, "数据队列必须排空")
+
+  test("#5848 L7b 无小件时 bulk 直出：零重排，bulk 之间保序"):
+    val cycle = new PortalTunnelBridge.WsCycle(UuidLanes)
+    val b1 = bulkItem()
+    val b2 = bulkItem()
+    cycle.uplink.offer(b1)
+    cycle.uplink.offer(b2)
+    assertEquals(cycle.nextUplinkForPump(), b1, "队列里没有小件 ⇒ 队头 bulk 原样直出")
+    assertEquals(cycle.nextUplinkForPump(), b2, "bulk 之间保序")
+    assertEquals(cycle.nextUplinkForPump(), null)
+
+  test("#5848 L7c 插队不越 relay_close：数据排空前关闭帧仍不出线"):
+    val cycle = new PortalTunnelBridge.WsCycle(UuidLanes)
+    cycle.uplink.offer(bulkItem())
+    (1 to 10).foreach(i => cycle.uplink.offer(frame(i)))
+    cycle.offerControl(PortalTunnelBridge.WsCycle.UplinkItem.RelayClose(1000, "bye"))
+    val kinds = List.fill(12)(cycle.nextUplinkForPump()).map(kindOf)
+    assertEquals(
+      kinds,
+      (1 to 8).map(i => s"small($i)").toList ++ List("bulk") ++
+        (9 to 10).map(i => s"small($i)").toList ++ List("close"),
+      "小件穿插之后数据仍必须先于 relay_close 排空（L4 纪律在插队下不变）"
+    )
+
   // ── L6：周期已死也不把控制件挤进死信 ────────────────────────────────────
 
   test("L6 数据队列满 + 周期已死：控制件照样入队（不入死信）"):

@@ -2380,6 +2380,24 @@ private[neblink] object PortalTunnelBridge:
    */
   val WsQueueSlots: Int = 64
 
+  /**
+   * 上行小件插队阈值与额度（#5848 上行拥塞根治批 1，2026-12-22）：数据队列头的
+   * **bulk 件**（> [[UplinkSmallFrameBytes]]——一条 getHistory 大页 / 大文件载荷，
+   * 在单发送位上按 44 KiB 分片连发要占发送位 6–10s）不再挡住身后已就绪的
+   * sub-4KiB 小件（流式增量 `agentThinking` / `thinkingDelta` 等 99–387B 帧）。
+   * pump 取件遇 bulk 队头时允许至多 [[UplinkSmallInterleaveCap]] 件小件越过它
+   * 先行，每个 bulk 件**实际放行**时额度重置——防饿死的有界性与
+   * [[RelayFrameSender.ControlGrantCap]] 同族口径（8 的取法：8 件小帧的线面时间
+   * 亚秒级，bulk 至多多等这亚秒；小帧洪峰下每 8 件必放行一个 bulk）。
+   *
+   * 只重排「小 vs bulk」的相对序：小件之间、bulk 之间各自保序。线面安全性：
+   * v1 `ws_frame` 无 seq；v2 `ws_data_frame` 的 seq 由 `encodeWsUplink` 在 pump
+   * 取件时按**整消息**生成且分片单拍连续出线 ⇒ 队列重排发生在**消息粒度**，
+   * 契约 2.14 与重组槽（`WsReasmBuffer`）均不受影响。
+   */
+  val UplinkSmallFrameBytes: Int = 4 * 1024
+  val UplinkSmallInterleaveCap: Int = 8
+
   /** P0-2（2026-12-16）：下行 inbox 满时有界等待预算（ms），超时仍满才丢环。 */
   val DownlinkOfferBudgetMs: Long = 300L
 
@@ -2716,16 +2734,77 @@ private[neblink] object PortalTunnelBridge:
      * 本周期数据队列非空时必须先走数据。理由：关闭帧越过未发数据帧，远端会先关后
      * 收，尾部整段丢帧；而本地 peer 一旦 onClose/onError，listener 即置 failed 并
      * 停止入队，所以「数据排空 → close」是有限步、且不引入任何计时器。
+     *
+     * #5848 批 1（2026-12-22）小件插队：数据队头是 **bulk 件**（>
+     * [[PortalTunnelBridge.UplinkSmallFrameBytes]]）时，允许至多
+     * [[PortalTunnelBridge.UplinkSmallInterleaveCap]] 件已就绪的小件越过它先行
+     * （额度在每个 bulk 件**实际放行**时重置，bulk 至多多等 8 件小帧的线面时间，
+     * 绝不饿死）。仅重排「小 vs bulk」相对序，两类各自内部保序（线面安全性论证见
+     * 常量注）。
      */
     private[neblink] def nextUplinkForPump(): WsCycle.UplinkItem =
       val head = uplinkControl.peek()
       val dataPending = !uplink.isEmpty
       if head != null && (!dataPending || !head.isInstanceOf[WsCycle.UplinkItem.RelayClose]) then uplinkControl.poll()
       else
-        val data = uplink.poll()
-        if data != null then data
-        else if head != null then uplinkControl.poll() // 判定与取件之间数据被排空
-        else null
+        // peek（非 poll）：bulk 队头在插队发生时必须**留在队头**——poll 会把 bulk
+        // 摘走而 pump 本次返回的是小件，bulk 就此丢失。单消费者（upPumpLoop）保证
+        // peek→poll 之间无竞态。
+        val data = uplink.peek()
+        if data == null then (if head != null then uplinkControl.poll() else null)
+        else if isBulkUplinkItem(data) then
+          if smallInterleaveCredit < PortalTunnelBridge.UplinkSmallInterleaveCap then
+            val small = pluckFirstSmallDataItem()
+            if small == null then
+              smallInterleaveCredit = 0 // 队列里没有小件：bulk 放行
+              uplink.poll()
+              data
+            else
+              smallInterleaveCredit += 1 // 小件越过 bulk 队头先行（bulk 留在队头）
+              PortalRelayMetrics.recordUplinkInterleaved()
+              small
+          else
+            smallInterleaveCredit = 0 // 插队额度用尽：bulk 放行（防饿死），额度重置
+            uplink.poll()
+            data
+        else
+          uplink.poll() // 小件本身就是队头：直出，不消耗插队额度
+          data
+
+    /**
+     * #5848 批 1：小件插队额度（仅上行 pump 单纤维读写——`nextUplinkForPump` 的
+     * 唯一调用点在 upPumpLoop）。bulk 件实际放行时归零，小件每越过 bulk 队头一次
+     * +1，到 [[PortalTunnelBridge.UplinkSmallInterleaveCap]] 即停（bulk 优先）。
+     */
+    private var smallInterleaveCredit: Int = 0
+
+    /** bulk 件判定（#5848 批 1）：数据件且 raw 载荷超小件阈值 ⇒ 在发送位上占秒级。 */
+    private def isBulkUplinkItem(item: WsCycle.UplinkItem): Boolean = item match
+      case WsCycle.UplinkItem.Frame(_) | WsCycle.UplinkItem.Sharded(_, _) =>
+        itemBytes(item) > PortalTunnelBridge.UplinkSmallFrameBytes
+      case _ => false
+
+    /**
+     * 从数据队列中摘出**第一件**小数据件（弱一致扫描 + 身份摘除；仅上行 pump 单
+     * 消费者线程调用——producer 只入队、永不摘除，故 `eq` 摘除恰中一件，队列其余
+     * 件位置不动）。找不到小件返回 null（bulk 直出）。O(队列深度) ≤ 64，只在 bulk
+     * 队头时触发。
+     */
+    private def pluckFirstSmallDataItem(): WsCycle.UplinkItem =
+      val it = uplink.iterator()
+      var found: WsCycle.UplinkItem = null
+      while it.hasNext && found == null do
+        val x = it.next()
+        if isSmallDataUplinkItem(x) then found = x
+      if found == null then null
+      else if uplink.removeIf((y: WsCycle.UplinkItem) => y eq found) then found
+      else null
+
+    /** 小数据件判定（#5848 批 1）：Frame / Sharded 且 raw 载荷 ≤ 小件阈值。 */
+    private def isSmallDataUplinkItem(item: WsCycle.UplinkItem): Boolean = item match
+      case WsCycle.UplinkItem.Frame(_) | WsCycle.UplinkItem.Sharded(_, _) =>
+        itemBytes(item) <= PortalTunnelBridge.UplinkSmallFrameBytes
+      case _ => false
 
     /**
      * v1.3（契约 2.14）下行重组槽：cap 与 loopback 消息 cap 取等（MaxWsMessageBytes）。
