@@ -215,13 +215,14 @@ import { applyLocaleToHtml } from './i18n.js';
 import { nfCacheInvalidatePath, noteHistoryFingerprint } from './nfFileCache.js';
 import {
   getCachedSessionHistory,
+  getCachedSessionHistoryAsync,
   setCachedSessionHistory,
   prependCachedSessionHistory,
   appendCachedSessionHistory,
   getLocalBotHistoryPage,
   putLocalBotHistoryPage,
 } from './chat/sessionHistoryCache.js';
-import { classifyHistoryFrameForCache } from './chat/sessionOpenInstant.js';
+import { classifyHistoryFrameForCache, pickLocalHistoryHit } from './chat/sessionOpenInstant.js';
 
 /** P2: pending B-engine older history pages awaiting A's unchanged/reconcile verdict. */
 const pendingLocalOlderPages = new Map();
@@ -6470,41 +6471,52 @@ onReconnect((isReconnect) => {
     const view = findViewBySessionId(sid);
     if (view) {
       const cached = getCachedSessionHistory(sid);
-      if (!cached && typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled) {
-        view.pagination.pendingInitialLoad = true;
-        void getLocalBotHistoryPage(sid, 'tail').then((bHit) => {
-          if (bHit && Array.isArray(bHit.messages) && view.sessionId === sid && view.pagination.pendingInitialLoad) {
-            view.pagination.pendingInitialLoad = false;
-            view.pagination.pendingReconcile = true;
-            replayHistoryPageInitialLoad({
-              type: 'historyPage',
-              sessionId: sid,
-              messages: bHit.messages,
-              total: bHit.total,
-              offset: bHit.offset,
-              hasMore: bHit.hasMore,
-              pageFingerprint: bHit.pageFingerprint,
-              ...pickHistoryMeta(bHit),
-              _fromCache: true,
-            }, view);
-            fetchPrimaryHistory(view, sid, {
-              limit: 50,
-              maxBytes: HISTORY_PAGE_MAX_BYTES,
-              ...(bHit.pageFingerprint ? { knownFingerprint: bHit.pageFingerprint } : {}),
-            });
-          } else {
-            fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: HISTORY_PAGE_MAX_BYTES });
-          }
-        }).catch(() => {
-          fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: HISTORY_PAGE_MAX_BYTES });
-        });
-      } else {
-        view.pagination.pendingInitialLoad = !cached;
-        view.pagination.pendingReconcile = !!cached;
+      if (cached) {
+        view.pagination.pendingInitialLoad = false;
+        view.pagination.pendingReconcile = true;
         fetchPrimaryHistory(view, sid, {
           limit: 50,
           maxBytes: HISTORY_PAGE_MAX_BYTES,
-          ...(cached?.pageFingerprint ? { knownFingerprint: cached.pageFingerprint } : {}),
+          ...(cached.pageFingerprint ? { knownFingerprint: cached.pageFingerprint } : {}),
+        });
+      } else {
+        // 5840 批 1（2026-12-22）：与 sidebar 打开腿同构——IDB 优先（手机/桌面
+        // 同源、零网络）+ 引擎回环页（lpc）并行兜底，任一命中即重放并带
+        // knownFingerprint 对账（引擎回 unchanged/appendDelta，不再整页重拉）。
+        // 旧实现在 messageCacheEnabled（默认开）时只查 lpc——手机视口被
+        // localPrivateCache 的移动端闸关死 ⇒ 恒走无指纹整页重拉（台账 #5840）。
+        view.pagination.pendingInitialLoad = true;
+        const paginationAtStart = view.pagination;
+        const cdcFlag = typeof window !== 'undefined' && /** @type {any} */ (window).__CROSS_DEVICE_CACHE__?.messageCacheEnabled;
+        void Promise.all([
+          getCachedSessionHistoryAsync(sid),
+          cdcFlag ? getLocalBotHistoryPage(sid, 'tail').catch(() => null) : Promise.resolve(null),
+        ]).then(([idbHit, lpcHit]) => {
+          // 视图已切换/已重置/初载标志已被别处清掉 ⇒ 本轮取数作废（不双拉）。
+          if (view.sessionId !== sid || view.pagination !== paginationAtStart || !view.pagination.pendingInitialLoad) return;
+          const hit = pickLocalHistoryHit({ idbHit, lpcEnabled: cdcFlag, lpcHit });
+          if (!hit) {
+            fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: HISTORY_PAGE_MAX_BYTES });
+            return;
+          }
+          view.pagination.pendingInitialLoad = false;
+          view.pagination.pendingReconcile = true;
+          replayHistoryPageInitialLoad({
+            type: 'historyPage',
+            sessionId: sid,
+            messages: hit.messages,
+            total: hit.total,
+            offset: hit.offset,
+            hasMore: hit.hasMore,
+            pageFingerprint: hit.pageFingerprint,
+            ...pickHistoryMeta(hit),
+            _fromCache: true,
+          }, view);
+          fetchPrimaryHistory(view, sid, {
+            limit: 50,
+            maxBytes: HISTORY_PAGE_MAX_BYTES,
+            ...(hit.pageFingerprint ? { knownFingerprint: hit.pageFingerprint } : {}),
+          });
         });
       }
     }

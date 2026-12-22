@@ -185,3 +185,24 @@ export function classifyHistoryFrameForCache(prev, frame) {
   const isTailPage = offset + frame.messages.length >= total;
   return (isTailPage || !prev) ? 'replace' : 'ignore';
 }
+
+/**
+ * 5840 批 1（2026-12-22）：会话打开/重连「本地层命中选择」（纯函数，无浏览器依赖）。
+ * 优先级：IDB（浏览器本地、零网络、手机可用）> 引擎回环页（lpc，桌面跨实例缝，
+ * 手机视口被闸死恒 null）。空消息数组不算命中（空条目无重放价值也无指纹）。
+ * 任一命中 ⇒ 调用方重放并带 `knownFingerprint` 对账（引擎回 unchanged/appendDelta，
+ * 不再整页重拉）；null ⇒ 纯拉取。
+ * @param {{ idbHit?: any, lpcEnabled?: boolean, lpcHit?: any }} [input]
+ * @returns {any} 命中的尾页载荷（messages/pageFingerprint/total/offset/hasMore…），未命中 null
+ */
+export function pickLocalHistoryHit(input) {
+  if (!input || typeof input !== 'object') return null;
+  const idb = input.idbHit && Array.isArray(input.idbHit.messages) && input.idbHit.messages.length
+    ? input.idbHit
+    : null;
+  if (idb) return idb;
+  const lpc = !!input.lpcEnabled && input.lpcHit && Array.isArray(input.lpcHit.messages) && input.lpcHit.messages.length
+    ? input.lpcHit
+    : null;
+  return lpc || null;
+}

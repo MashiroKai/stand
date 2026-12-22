@@ -20,9 +20,12 @@ const STORAGE_TAIL_MESSAGES = 50;
 const IDB_NAME = 'nfSessionHistIdbV1';
 const IDB_VERSION = 1;
 const IDB_STORE = 'sessions';
-const IDB_MAX_ENTRIES = 40;
-const IDB_TAIL_MESSAGES = 25;
-const IDB_ENTRY_MAX_BYTES = 512 * 1024;
+// 5840 批 1（2026-12-22）：持久层加深到与内存工作窗同深（200 条/条目 2MB/60 会话），
+// 重启/重开后翻旧页不再逐页重拉（台账 #5840「像微信一样保存历史记录」）。条目仍按
+// trimTailToBudget 预算裁尾、条目级原子 put；写失败/超预算静默跳过，指纹对账兜底。
+const IDB_MAX_ENTRIES = 60;
+const IDB_TAIL_MESSAGES = 200;
+const IDB_ENTRY_MAX_BYTES = 2 * 1024 * 1024;
 
 /** @type {Map<string, {
  *   sessionId: string,
@@ -481,6 +484,10 @@ export function prependCachedSessionHistory(sessionId, olderMessages, newOffset,
   }
   entry.updatedAt = Date.now();
   touchLru(sessionId, entry);
+  // 5840 批 1（2026-12-22）：上翻补页落盘（此前纯内存 ⇒ 重启即丢、重进重拉）。
+  // localStorage 快照自行裁到尾 50；IDB 层留深窗（200 条）。
+  persistCompactSnapshot(sessionId, entry);
+  persistIdbSnapshot(sessionId, entry);
 }
 
 /**
