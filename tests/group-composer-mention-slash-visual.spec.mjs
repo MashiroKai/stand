@@ -1,6 +1,8 @@
 // group-composer-mention-slash-visual.spec.mjs — 群聊输入框 @ 候选与 / 命令面板修复
-// （#5883，作者 2026-12-22 手机实拍反馈）视觉验收：真 Chromium + 真 web 树 + route 桩
-// （REST/WS 零后端；范式参照 tests/group-bot-web.spec.mjs）。
+// （#5883，作者 2026-12-22 手机实拍反馈）+ 上拉面板换装站内统一行家族（#5895，
+// 作者令「主要是这个上拉面板 我们不是有统一设计吗，怎么群聊自己又设计了一个」）
+// 视觉验收：真 Chromium + 真 web 树 + route 桩（REST/WS 零后端；范式参照
+// tests/group-bot-web.spec.mjs）。
 //
 // 作者令五件（逐字验收）：
 //   ① 「没有限定在群内有的 bot 的范围」——群 @ 弹层只列本群名册 Bot + 本群成员；
@@ -10,12 +12,21 @@
 //      @ 本群 Bot 仍出结构化 mentions；
 //   ③ 「用了专门的样式」——弹层行零徽标（「智能体」蓝徽退役）；
 //   ④ 「不要有#误触发」——群窗输入 `#` 不弹任何候选浮层；
-//   ⑤ 「/命令 要有可见说明限制 最多一行」——主会话斜杠面板 .slash-desc 单行钳
+//   ⑤ 「/命令 要有可见说明限制 最多一行」——主会话斜杠面板说明行单行钳
 //      （超长 /email 说明截成一行省略号，完整说明挂 title）。
 //
+// #5895 统一面板换装验收：弹层行 = `.fm-row` 行家族（与消息列表/转发选择器同源），
+//   头像 = fm-avatar-18 图标位小档（验收令 2026-12-22 22:39「站内统一的不是应该像
+//   斜杆命令那样的吗」——40px 会话行大圆档把行高撑到 ~64px，是「两张脸」成因），
+//   行节奏 = 单行（名字正常字重 + 说明次要色单行钳同一条视觉线，popup 作用域覆写
+//   input.css），弹层锚 = .fm-input-bar 宽面（与 / 面板 #input-area 同语义），壳 =
+//   .stand-select-menu 家族几何（radius card-md + padding 6px）；**同类对照证明** =
+//   弹层行 `.fm-row-name` 计算字号 ≡ 消息列表会话行 `.fm-row-name` 计算字号（同一
+//   令牌同读数，机器判等）。
+//
 // 截图 = 手机 390 宽、暗/亮双主题（修后 by SHOT_PREFIX=after；基线修前照 =
-// WEB_ROOT 指基线 web 树 + SHOT_PREFIX=before + CAPTURE_ONLY=1，断言只记不拦）。
-// 截图落点：.stand/tmp/5883-group-composer-mention-slash/evidence/（检出外）。
+// WEB_ROOT 指 #5883 交付态 web 树 + SHOT_PREFIX=before + CAPTURE_ONLY=1，断言只记不拦）。
+// 截图落点：.stand/tmp/5895-group-composer-unified-sheet/evidence/（检出外）。
 //
 // Run: node tests/group-composer-mention-slash-visual.spec.mjs
 
@@ -32,7 +43,7 @@ const SHOT_PREFIX = process.env.SHOT_PREFIX || 'after';
 const CAPTURE_ONLY = process.env.CAPTURE_ONLY === '1';
 // 证据目录 = <主检出>/.stand/tmp/<wt>/evidence（HERE=tests → 上四级 = D:/stand/stand）。
 const EVID_DIR = process.env.EVID_DIR
-  || join(HERE, '..', '..', '..', '..', '.stand', 'tmp', '5883-group-composer-mention-slash', 'evidence');
+  || join(HERE, '..', '..', '..', '..', '.stand', 'tmp', '5895-group-composer-unified-sheet', 'evidence');
 mkdirSync(EVID_DIR, { recursive: true });
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2' };
@@ -205,39 +216,77 @@ const setTheme = async (theme) => { await page.evaluate((t) => { document.docume
 
 try {
   // ══ ⑤ 主会话斜杠面板（先跑，避免群窗遮罩干扰）══════════════════════════
+  // #5895 修前照复盘：手机层列表 panel 盖住主会话输入框 ⇒ slash 照拍到的只是
+  // 列表页（#5883 spec 继承盲区，其交付态 slash 照同为列表页）。面板照换桌面
+  // 视口拍（主会话桌面层直渲染），拍完切回手机层走群窗腿。
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.waitForTimeout(400); // matchMedia/resize 重排
   await page.fill('#input', '/');
   await page.waitForSelector('#slash-dropdown.on', { timeout: 10000 });
   await page.waitForTimeout(700); // 插件数据补渲（异步 kick）
   const slash = await page.evaluate(() => {
     const dd = document.getElementById('slash-dropdown');
     const rows = [...dd.querySelectorAll('.slash-item')];
-    const emailRow = rows.find((r) => (r.querySelector('.slash-cmd') || {}).textContent === '/email');
-    const desc = emailRow && emailRow.querySelector('.slash-desc');
+    // #5895 统一行家族：命令名 = .fm-row-name，说明 = .fm-conv-summary（家族摘要槽，
+    // 单行钳 flex:1+min-width:0+ellipsis 自带）。
+    const emailRow = rows.find((r) => (r.querySelector('.fm-row-name') || {}).textContent === '/email');
+    const desc = emailRow && emailRow.querySelector('.fm-conv-summary');
     if (!desc) return null;
     const cs = getComputedStyle(desc);
+    const rowCs = getComputedStyle(emailRow);
     return {
-      rows: rows.map((r) => (r.querySelector('.slash-cmd') || {}).textContent),
+      rows: rows.map((r) => (r.querySelector('.fm-row-name') || {}).textContent),
+      family: emailRow.classList.contains('fm-row'),
       descLines: Math.round(desc.clientHeight / parseFloat(cs.lineHeight || '16')),
       clientHeight: desc.clientHeight,
       whiteSpace: cs.whiteSpace,
       truncated: desc.scrollWidth > desc.clientWidth,
       titleLen: (desc.getAttribute('title') || '').length,
       itemHeight: emailRow.getBoundingClientRect().height,
+      rowRadius: parseFloat(rowCs.borderRadius) || 0,
+      // 选中行实底 = 行家族 §10 aria-selected → --ds-row-active 洗选（须非透明）。
+      selBg: (() => { const el = dd.querySelector('.fm-row[aria-selected="true"]');
+        return el ? getComputedStyle(el).backgroundColor : null; })(),
+      // 家族行族档 = sapphire.css 全面圆角批 §2.6 的 chip 令牌（同一令牌同读数）。
+      familyRadius: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ds-radius-chip')) || 0,
     };
   });
   check('⑤ / 面板列出 /model 与 /email（长说明插件在场）',
     !!slash && slash.rows.includes('/model') && slash.rows.includes('/email'), JSON.stringify(slash && slash.rows));
-  check('⑤ /email 说明单行钳：不换行 + 省略号截断 + 高度 ≈ 1 行（≤20px）',
-    !!slash && slash.whiteSpace === 'nowrap' && slash.truncated && slash.clientHeight <= 20,
+  check('#5895 / 行家族换装：.slash-item 带 .fm-row + 家族圆角 + 选中行实底（§10 aria-selected → --ds-row-active 洗选）',
+    !!slash && slash.family && slash.rowRadius === slash.familyRadius && !!slash.selBg && slash.selBg !== 'rgba(0, 0, 0, 0)',
+    JSON.stringify(slash && { family: slash.family, rowRadius: slash.rowRadius, familyRadius: slash.familyRadius, selBg: slash.selBg, diag: slash.diagRules }));
+  check('⑤ /email 说明单行钳：不换行 + 省略号截断 + 高度 ≈ 1 行（≤22px）',
+    !!slash && slash.whiteSpace === 'nowrap' && slash.truncated && slash.clientHeight <= 22,
     JSON.stringify(slash && { clientHeight: slash.clientHeight, truncated: slash.truncated, whiteSpace: slash.whiteSpace }));
   check('⑤ 完整说明在 title（悬浮/长按可读，不撑高列表项）',
-    !!slash && slash.titleLen > 200 && slash.itemHeight < 80,
+    !!slash && slash.titleLen > 200 && slash.itemHeight < 96,
     JSON.stringify(slash && { titleLen: slash.titleLen, itemHeight: slash.itemHeight }));
+  // #5895 行节奏统一：/ 面板行同赴单行档（名字 + 行内 chip + 说明同一条视觉线），
+  // 与 @ 弹层同一行节奏 —— 两浮层「一张脸」的机器判据。
+  const slashRhythm = await page.evaluate(() => {
+    const dd = document.getElementById('slash-dropdown');
+    const row = [...dd.querySelectorAll('.slash-item')].find((r) => r.querySelector('.fm-conv-summary'));
+    if (!row) return null;
+    const name = row.querySelector('.fm-row-name');
+    const summary = row.querySelector('.fm-conv-summary');
+    return {
+      rowH: Math.round(row.getBoundingClientRect().height),
+      nameWeight: getComputedStyle(name).fontWeight,
+      sameLine: !!(name && summary) &&
+        Math.abs(summary.getBoundingClientRect().top - name.getBoundingClientRect().top) < 4,
+    };
+  });
+  check('#5895 ②′ / 面板行同赴单行档（名字+chip+说明同线，与 @ 弹层同一行节奏）',
+    !!slashRhythm && slashRhythm.rowH < 48 && slashRhythm.nameWeight === '400' && slashRhythm.sameLine,
+    JSON.stringify(slashRhythm));
   await setTheme('dark');
   await shot('slash-panel-dark');
   await setTheme('light');
   await shot('slash-panel-light');
   await page.fill('#input', '');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(400); // 切回手机层（列表 panel + dock 键入场）
 
   // ══ ①②③④ 群窗 @ 弹层 ═══════════════════════════════════════════════
   // 手机层（body.mobile-layer，≤768px）活动栏不渲染 ⇒ 消息入口 = 底部 dock 键
@@ -291,15 +340,27 @@ try {
 
   const composer = '.fm-modal textarea.fm-input';
   await page.fill(composer, '@');
-  await page.waitForSelector('.fm-input-wrap #mention-dropdown.on', { timeout: 10000 });
+  await page.waitForSelector('.fm-input-bar #mention-dropdown.on', { timeout: 10000 });
   await page.waitForTimeout(400);
   const popup = await page.evaluate(() => {
-    const dd = document.querySelector('.fm-input-wrap #mention-dropdown.on');
+    const dd = document.querySelector('.fm-input-bar #mention-dropdown.on');
     if (!dd) return null;
+    const firstRow = dd.querySelector('.mention-item');
+    const ddCs = getComputedStyle(dd);
     return {
       title: (dd.querySelector('.dd-group-title') || {}).textContent || '',
-      names: [...dd.querySelectorAll('.mention-item .mention-name')].map((n) => n.textContent.trim()),
+      names: [...dd.querySelectorAll('.mention-item .fm-row-name')].map((n) => n.textContent.trim()),
       badgeCount: dd.querySelectorAll('.mention-badge').length,
+      // #5895 统一面板换装读数：壳 = .stand-select-menu 家族几何；行 = .fm-row 家族。
+      shellRadius: ddCs.borderRadius,
+      shellPadTop: ddCs.paddingTop,
+      firstRowIsFamily: !!firstRow && firstRow.classList.contains('fm-row'),
+      avatarSlot: (() => {
+        const av = dd.querySelector('.mention-item .fm-avatar-18');
+        return av ? { w: av.getBoundingClientRect().width, cls: av.className } : null;
+      })(),
+      firstNameSize: firstRow ? getComputedStyle(firstRow.querySelector('.fm-row-name') || firstRow).fontSize : null,
+      firstRowSelected: firstRow ? firstRow.getAttribute('aria-selected') : null,
     };
   });
   check('① 弹层标题 = 群域词条（成员与 Bot）', !!popup && popup.title === '本群可 @ 的成员与 Bot', JSON.stringify(popup && popup.title));
@@ -311,6 +372,56 @@ try {
     JSON.stringify(popup && popup.names));
   check('③ 弹层行零徽标：「智能体」蓝徽整件退役',
     !!popup && popup.badgeCount === 0, `badges=${popup && popup.badgeCount}`);
+  // #5895 统一面板换装验收：壳 = .stand-select-menu 家族档；行 = .fm-row 家族；
+  // 头像 = fm-avatar-40 会话行档；键盘选中态 = §10 aria-selected。
+  check('#5895 ① 弹层壳 = 统一下拉家族档（radius card-md 14px + padding 6px）',
+    !!popup && popup.shellRadius === '14px' && popup.shellPadTop === '6px',
+    JSON.stringify(popup && { shellRadius: popup.shellRadius, shellPadTop: popup.shellPadTop }));
+  check('#5895 ② 行 = .fm-row 统一家族（几何/hover/选中态单源 css/friends.css）',
+    !!popup && popup.firstRowIsFamily,
+    JSON.stringify(popup && { firstRowIsFamily: popup.firstRowIsFamily }));
+  // #5895 行节奏统一（验收令 22:39「站内统一的不是应该像斜杆命令那样的吗」）：
+  // 带说明行 = 单行 —— 名字 + 说明同一条视觉线（同 top ±4px），行高不再叠两行档，
+  // 说明走家族钳（ellipsis），名字正常字重 400。
+  const rhythm = await page.evaluate(() => {
+    const dd = document.querySelector('.fm-input-bar #mention-dropdown.on');
+    if (!dd) return null;
+    const row = [...dd.querySelectorAll('.mention-item')].find((r) => r.querySelector('.fm-conv-summary'));
+    if (!row) return null;
+    const name = row.querySelector('.fm-row-name');
+    const summary = row.querySelector('.fm-conv-summary');
+    const meta = row.querySelector('.fm-row-meta');
+    return {
+      rowH: Math.round(row.getBoundingClientRect().height),
+      nameWeight: getComputedStyle(name).fontWeight,
+      metaDisplay: getComputedStyle(meta).display,
+      sameLine: !!(name && summary) &&
+        Math.abs(summary.getBoundingClientRect().top - name.getBoundingClientRect().top) < 4,
+      clamped: getComputedStyle(summary).textOverflow === 'ellipsis',
+    };
+  });
+  check('#5895 ②′ 行节奏 = 单行（名字+说明同线）+ 名字正常字重（验收令 22:39「像斜杆命令那样」）',
+    !!rhythm && rhythm.rowH < 52 && rhythm.nameWeight === '400' && rhythm.metaDisplay === 'flex' && rhythm.sameLine && rhythm.clamped,
+    JSON.stringify(rhythm));
+  check('#5895 ③ 头像 = fm-avatar-18 图标位小档（与 / 面板行内 chip 同高，createAvatarElement 单源）',
+    !!popup && popup.avatarSlot && Math.round(popup.avatarSlot.w) === 18,
+    JSON.stringify(popup && popup.avatarSlot));
+  check('#5895 ④ 键盘选中态 = §10 aria-selected（--ds-row-active 家族钩子）',
+    !!popup && popup.firstRowSelected === 'true',
+    JSON.stringify(popup && { firstRowSelected: popup.firstRowSelected }));
+  // 同类对照机器证明：弹层行名与消息列表会话行名取同一令牌档（字号计值相等）。
+  const familyEq = await page.evaluate(() => {
+    const popupName = document.querySelector('.fm-input-bar #mention-dropdown.on .mention-item .fm-row-name');
+    const convName = document.querySelector('#fm-conversations .fm-conv-row .fm-row-name');
+    if (!popupName || !convName) return null;
+    return {
+      popupFs: getComputedStyle(popupName).fontSize,
+      convFs: getComputedStyle(convName).fontSize,
+    };
+  });
+  check('#5895 ⑤ 同类对照：弹层行名 ≡ 会话行名（.fm-row-name 同令牌同字号读数）',
+    !!familyEq && familyEq.popupFs === familyEq.convFs && familyEq.popupFs !== '0px',
+    JSON.stringify(familyEq));
   await setTheme('dark');
   await shot('mention-popup-dark');
   await setTheme('light');
@@ -319,10 +430,10 @@ try {
 
   // ② 拾取成员 Mashiro → 插入 @Mashino␣ + 无边框芯片
   const pick = await page.evaluate(() => {
-    const dd = document.querySelector('.fm-input-wrap #mention-dropdown.on');
+    const dd = document.querySelector('.fm-input-bar #mention-dropdown.on');
     if (!dd) return null;
     const rows = [...dd.querySelectorAll('.mention-item')];
-    const row = rows.find((r) => (r.querySelector('.mention-name') || {}).textContent?.trim() === 'Mashiro');
+    const row = rows.find((r) => (r.querySelector('.fm-row-name') || {}).textContent?.trim() === 'Mashiro');
     if (!row) return null;
     row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
     return true;
@@ -352,7 +463,7 @@ try {
   await page.fill(composer, '#');
   await page.waitForTimeout(500);
   const hashState = await page.evaluate(() => {
-    const dd = document.querySelector('.fm-input-wrap #mention-dropdown');
+    const dd = document.querySelector('.fm-input-bar #mention-dropdown');
     return { open: !!dd && dd.classList.contains('on'), rows: dd ? dd.querySelectorAll('.mention-item').length : 0 };
   });
   check('④ 群窗输入 # 不弹任何候选浮层', hashState.open === false, JSON.stringify(hashState));

@@ -130,12 +130,12 @@ const readMention = (page) => page.evaluate(() => {
   const active = dd.querySelector('.mention-item.active');
   const title = dd.querySelector('.dd-group-title');
   const acs = active ? getComputedStyle(active) : null;
-  const ncs = active ? getComputedStyle(active.querySelector('.mention-name')) : null;
-  const pcs = active ? getComputedStyle(active.querySelector('.mention-path')) : null;
+  const ncs = active ? getComputedStyle(active.querySelector('.fm-row-name')) : null;
+  const pcs = active ? getComputedStyle(active.querySelector('.fm-conv-summary')) : null;
   const rest = rows.find((r) => !r.classList.contains('active'));
   const rcs = rest ? getComputedStyle(rest) : null;
-  const rns = rest ? getComputedStyle(rest.querySelector('.mention-name')) : null;
-  const rps = rest ? getComputedStyle(rest.querySelector('.mention-path')) : null;
+  const rns = rest ? getComputedStyle(rest.querySelector('.fm-row-name')) : null;
+  const rps = rest ? getComputedStyle(rest.querySelector('.fm-conv-summary')) : null;
   const hovered = rows.find((r) => r.matches(':hover') && !r.classList.contains('active'));
   const hcs = hovered ? getComputedStyle(hovered) : null;
   return {
@@ -156,13 +156,13 @@ const readSlash = (page) => page.evaluate(() => {
   const active = dd.querySelector('.slash-item.active');
   const title = dd.querySelector('.dd-group-title');
   const acs = active ? getComputedStyle(active) : null;
-  const ncs = active ? getComputedStyle(active.querySelector('.slash-cmd')) : null;
+  const ncs = active ? getComputedStyle(active.querySelector('.fm-row-name')) : null;
   const rest = rows.find((r) => !r.classList.contains('active'));
-  const rns = rest ? getComputedStyle(rest.querySelector('.slash-cmd')) : null;
+  const rns = rest ? getComputedStyle(rest.querySelector('.fm-row-name')) : null;
   return {
     ddBg: cs.backgroundColor, ddRadius: cs.borderRadius, ddBlur: cs.backdropFilter || cs.webkitBackdropFilter,
     titleText: title?.textContent ?? null, titleAriaHidden: title?.getAttribute('aria-hidden') ?? null,
-    rowCount: rows.length, cmds: rows.map((r) => r.querySelector('.slash-cmd')?.textContent),
+    rowCount: rows.length, cmds: rows.map((r) => r.querySelector('.fm-row-name')?.textContent),
     activeBg: acs?.backgroundColor ?? null, activeNameColor: ncs?.color ?? null,
     restNameColor: rns?.color ?? null,
   };

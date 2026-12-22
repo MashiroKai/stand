@@ -251,12 +251,12 @@ for (const face of FACES) {
             const av = pill?.querySelector('.bot-identity-pill-av');
             const nameEl = pill?.querySelector('.bot-identity-pill-name');
             const plainBotBadges = Array.from(el.querySelectorAll('.mention-badge[data-mention-kind="bot"]')).length;
-            const pathEl = el.querySelector('.mention-path');
+            const pathEl = el.querySelector('.fm-conv-summary');
             const pillRect = pill?.getBoundingClientRect();
             const avRect = av?.getBoundingClientRect();
             const nameRect = nameEl?.getBoundingClientRect();
             return {
-              projectName: el.querySelector('.mention-name')?.textContent?.trim() || '',
+              projectName: el.querySelector('.fm-row-name')?.textContent?.trim() || '',
               visibleText: el.innerText.replace(/\n/g, ' · '),
               fullText: el.textContent || '',
               subtitle: pathEl?.textContent?.trim() || '',
@@ -321,10 +321,10 @@ for (const face of FACES) {
         const dd = document.querySelector('#mention-dropdown');
         const rows = Array.from(dd?.querySelectorAll('.mention-item') || []);
         return rows.map((el) => {
-          const svg = el.querySelector('.mention-avatar svg');
+          const svg = el.querySelector('.bot-mention-avatar-svg');
           return {
             kind: el.getAttribute('data-mention-kind') || '',
-            name: el.querySelector('.mention-name')?.textContent?.trim() || '',
+            name: el.querySelector('.fm-row-name')?.textContent?.trim() || '',
             badges: Array.from(el.querySelectorAll('.mention-badge')).map((b) => (b.textContent || '').trim()),
             visibleText: el.innerText.replace(/\n/g, ' · '),
             avatarSvgClass: svg ? svg.getAttribute('class') || '' : '',

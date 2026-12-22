@@ -210,6 +210,10 @@ let items = [];
 let selected = 0;
 let fetchSeq = 0;
 let lastRenderKey = '';
+// #5895 统一面板批（作者验收令 2026-12-22 22:39「站内统一的不是应该像斜杆命令
+// 那样的吗」）：头像走 / 面板同款**图标位**小档（18px，与行内 chip 同高）——
+// 40px 会话行大圆档把行高撑到 ~64px，是「两张脸」的直接成因之一。
+const MENTION_ROW_AVATAR_PX = 18;
 
 function ensureDropdownEl(host) {
   // 群资料单面板批（2026-12-20，FIX-1）：支持 view 级锚点重定位 —— fm 群窗的弹层
@@ -261,30 +265,41 @@ function syncActiveRow() {
 
 /**
  * 单行候选 DOM：名称 + 可选副标题。所有动态文本走 textContent。
+ * #5895（作者令 2026-12-22「主要是这个上拉面板 我们不是有统一设计吗，怎么群聊
+ * 自己又设计了一个」；验收令同日 22:39「站内统一的不是应该像斜杆命令那样的吗」）：
+ * 行格阵退役自造版，整行换装**站内统一行家族** —— `.fm-row`（几何/hover/选中态
+ * 全在 css/friends.css 单源；选中态走 §10 `aria-selected` → `--ds-row-active`）+
+ * `.fm-row-name`/`.fm-conv-summary`（字阶单行钳家族自带，`#5883` 的说明单行钳
+ * 由此继承，零第二真相源）+ 头像走 18px 图标位小档（`MENTION_ROW_AVATAR_PX`，
+ * 与 / 面板行内 chip 同高；行节奏 = 单行，名字 + 说明同线 —— popup 作用域
+ * CSS 见 input.css「行节奏统一」块）。`.mention-item`/`.slash-item` 类名保留为
+ * 行为/测试标记（键盘导航索引、spec 断言锚），不再承载任何样式。
  * @param {CompleteItem} item
  * @param {number} index
  * @returns {HTMLElement}
  */
 function buildItem(item, index) {
   const el = document.createElement('div');
-  el.className = 'mention-item';
+  el.className = 'mention-item fm-row';
   el.id = 'mention-opt-' + index;
   el.setAttribute('role', 'option');
   el.setAttribute('aria-selected', 'false');
   if (item.kind) el.dataset.mentionKind = String(item.kind);
   if (typeof item.renderAvatar === 'function') {
-    const av = document.createElement('span');
-    av.className = 'mention-avatar';
     try {
-      const node = item.renderAvatar();
-      if (node) av.appendChild(node);
+      // 图标位头像（fm-avatar-18 槽；候选渲染器自管尺寸/形态，见各 provider）。
+      const node = item.renderAvatar(MENTION_ROW_AVATAR_PX);
+      if (node) el.appendChild(node);
     } catch (_) { /* avatar render failure never blocks item */ }
-    el.appendChild(av);
   }
+  const meta = document.createElement('div');
+  meta.className = 'fm-row-meta';
+  const top = document.createElement('div');
+  top.className = 'fm-conv-top';
   const name = document.createElement('span');
-  name.className = 'mention-name';
+  name.className = 'fm-row-name';
   name.textContent = item.name;
-  el.appendChild(name);
+  top.appendChild(name);
   if (Array.isArray(item.badges) && item.badges.length > 0) {
     const badgesEl = document.createElement('span');
     badgesEl.className = 'mention-badges';
@@ -312,14 +327,21 @@ function buildItem(item, index) {
       badge.textContent = String(text);
       badgesEl.appendChild(badge);
     }
-    if (badgesEl.childElementCount > 0) el.appendChild(badgesEl);
+    if (badgesEl.childElementCount > 0) top.appendChild(badgesEl);
   }
+  meta.appendChild(top);
   if (typeof item.subtitle === 'string' && item.subtitle) {
+    // 副行 = 会话行家族摘要槽（.fm-conv-bottom > .fm-conv-summary，与消息列表/
+    // 转发选择器逐字节同构；单行钳 flex:1+min-width:0+ellipsis 家族自带）。
+    const bottom = document.createElement('div');
+    bottom.className = 'fm-conv-bottom';
     const sub = document.createElement('span');
-    sub.className = 'mention-path';
+    sub.className = 'fm-conv-summary';
     sub.textContent = item.subtitle;
-    el.appendChild(sub);
+    bottom.appendChild(sub);
+    meta.appendChild(bottom);
   }
+  el.appendChild(meta);
   // mousedown（不是 click）：preventDefault 保住 composer 焦点，无 blur 往返，
   // 光标一直归我们，直到 pickToken 挪它。
   el.addEventListener('mousedown', (e) => {

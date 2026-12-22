@@ -8623,8 +8623,8 @@ async function groupMentionCompleteItemsOf(conv) {
         subtitle: '',
         detail: tgt.name,
         createdAt: 0,
-        renderAvatar: () => createFriendMentionAvatarElement(
-          { name: tgt.name, avatarUrl: tgt.avatarUrl }, AVATAR_SIZE_INLINE),
+        renderAvatar: (size) => createFriendMentionAvatarElement(
+          { name: tgt.name, avatarUrl: tgt.avatarUrl }, size),
         ref: tgt,
       };
     }
@@ -8640,9 +8640,9 @@ async function groupMentionCompleteItemsOf(conv) {
       subtitle: subParts.join(' · '),
       detail: tgt.name,
       createdAt: 0,
-      renderAvatar: () => (tgt.fromRoster
-        ? renderBotAvatar(tgt.id, AVATAR_SIZE_INLINE, { name: tgt.name })
-        : createBotMentionAvatarElement(raw, AVATAR_SIZE_INLINE)),
+      renderAvatar: (size) => (tgt.fromRoster
+        ? renderBotAvatar(tgt.id, size, { name: tgt.name })
+        : createBotMentionAvatarElement(raw, size)),
       ref: tgt,
     };
   });

@@ -239,10 +239,10 @@ try {
         const dd = document.querySelector('#mention-dropdown');
         const items = Array.from(dd?.querySelectorAll('.mention-item') || []);
         const rows = items.map((el) => {
-          const nameEl = el.querySelector('.mention-name');
+          const nameEl = el.querySelector('.fm-row-name');
           const roBadge = el.querySelector('.mention-badge[data-mention-kind="readonly"]');
           const allBadges = Array.from(el.querySelectorAll('.mention-badge')).map((b) => b.textContent?.trim());
-          const pathEl = el.querySelector('.mention-path');
+          const pathEl = el.querySelector('.fm-conv-summary');
           const nr = nameEl?.getBoundingClientRect();
           const br = roBadge?.getBoundingClientRect();
           const pr = pathEl?.getBoundingClientRect();
@@ -287,7 +287,7 @@ try {
       const filteredCheck = await page.evaluate(() => {
         const items = Array.from(document.querySelectorAll('#mention-dropdown .mention-item'));
         return items.map((el) => ({
-          name: el.querySelector('.mention-name')?.textContent?.trim(),
+          name: el.querySelector('.fm-row-name')?.textContent?.trim(),
           ro: !!el.querySelector('.mention-badge[data-mention-kind="readonly"]'),
         }));
       });

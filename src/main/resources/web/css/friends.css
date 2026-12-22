@@ -79,6 +79,10 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
 }
 
 .fm-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* 图标位小档（#5895 验收令 2026-12-22 22:39「站内统一的不是应该像斜杆命令那样的
+   吗」）：候选浮层行的头像档 = / 面板行内 chip 同高的图标位（18px）——40px 会话行
+   大圆档把弹层行高撑到 ~64px，是「两张脸」的直接成因。首字母兜底字随档收小。 */
+.fm-avatar-18 { width: 18px; height: 18px; font-size: 10px; }
 .fm-avatar-32 { width: 32px; height: 32px; font-size: var(--ds-fs-hint); }
 .fm-avatar-36 { width: 36px; height: 36px; font-size: var(--ds-fs-subtitle); }
 .fm-avatar-40 { width: 40px; height: 40px; font-size: var(--ds-fs-title); }
@@ -2286,6 +2290,11 @@ body.mobile-layer .fm-msg-check::after {
 .fm-input-bar {
   /* 落位（容器差异）：流内悬浮，左右/下各留一档间距，四边不贴窗体边。 */
   margin: 0 var(--ds-space-3) var(--ds-space-3);
+  /* #5895 验收令（2026-12-22 22:39）：@ 弹层锚 = 输入条本体（fmComposer
+     dropdownHost = .fm-input-bar）—— absolute 宿主声明，与主会话 #input-area
+     同语义。条内既有 absolute 件（.mic-orb-wrap / .fm-input-wrap）各自自带
+     position:relative，包含块判定不受本声明影响。 */
+  position: relative;
 }
 
 /* 社交同标准批（2026-11-30）：输入件移入 `.fm-input-wrap`（列向：附件条在上、
