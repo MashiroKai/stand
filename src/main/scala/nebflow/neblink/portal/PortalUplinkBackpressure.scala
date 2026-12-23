@@ -217,6 +217,12 @@ object PortalUplinkDeadLetter:
   val SourceWaitCycleDeath: String = "uplink-wait-cycle-death"
   val SourceTeardown: String = "teardown-connection-end"
 
+  /**
+   * [2026-12-23 隧道代际丢帧口批] 连接存续期内「已交 JDK 且写失败」的在飞帧
+   * （drainPrevious 前驱判死 / enqueueAndAwait 真写失败两处观察）。
+   */
+  val SourceWriteLoss: String = "uplink-write-loss"
+
   /** 等待上限到点（[[UplinkBackpressure.DefaultCapacityWaitMs]]）——「明确失败」的那一类。 */
   val SourceWaitTimeout: String = "uplink-wait-timeout"
 
@@ -225,7 +231,10 @@ object PortalUplinkDeadLetter:
     id: String,
     requestId: String,
     source: String,
-    /** open_result | ws_frame | ws_data_frame | relay_close（`PortalWireCodec` 族名）。 */
+    /**
+     * open_result | ws_frame | ws_data_frame | relay_close | body_frame（`PortalWireCodec`
+     * 族名；body_frame = 2026-12-23 丢帧口批的 teardown 在飞捕获 / 写失败死信）。
+     */
     kind: String,
     /** 整帧上行原文（`PortalWireCodec.encode` 产物）——重投直接 `send`。 */
     frameText: String,

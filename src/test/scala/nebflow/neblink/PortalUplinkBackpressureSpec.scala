@@ -402,14 +402,28 @@ class PortalUplinkBackpressureSpec extends CatsEffectSuite:
       _ = c2.uplink.offer(frame(3, UuidT2))
       _ <- bridge.teardown()
       entries <- PortalUplinkDeadLetter.pending
+      // 2026-12-23 丢帧口批：3 件残件 + 每个被拆周期恰补一条 relay_close 显式终态
+      // （两周期均无 close 族件 ⇒ 各 +1）＝ 5。
       _ = assertEquals(
         entries.size,
-        3,
-        s"all pending uplink items must be dead-lettered, got ${entries.map(e => (e.requestId, e.bytes))}"
+        5,
+        s"3 residual items + 1 relay_close terminal per torn-down cycle expected, got ${entries
+            .map(e => (e.requestId, e.kind))}"
       )
       _ = assert(entries.forall(_.source == PortalUplinkDeadLetter.SourceTeardown))
       _ = assert(entries.forall(e => e.requestId == UuidT1 || e.requestId == UuidT2))
-      // 每周期内部保序（poll 序 == 死信文件序）
+      terminals = entries.filter(_.kind == "relay_close")
+      _ = assertEquals(
+        terminals.map(_.requestId).sorted,
+        List(UuidT1, UuidT2).sorted,
+        "each torn-down cycle gets exactly one relay_close terminal"
+      )
+      _ = assert(
+        terminals.forall(e => e.bytes == 0L && e.frameText.contains("1001")),
+        "terminal = code 1001 going away"
+      )
+      // 每周期内部保序（poll 序 == 死信文件序）；relay_close 终态解码为 WsClose，
+      // 不混入下方 WsFrame 序断言
       c1Bytes = entries.filter(_.requestId == UuidT1).flatMap { e =>
         PortalWireCodec.decode(e.frameText).toOption.collect { case WsFrame(_, _, data, _) => data(0) }
       }
