@@ -15,7 +15,7 @@ import {
   cancelCapture, captureElapsedS, captureSupported, isCapturing,
   cancelPcmCapture, isPcmCapturing, openBridgeMicSession, pcm16BytesToFloat32,
   pcmFloatToPcm16, pcm16ToBytes, pcmCaptureSupported, startPcmCapture,
-  shellMicBridge, startCapture, stopCapture,
+  shellMicBridge, standShellWithoutMicBridge, startCapture, stopCapture,
 } from '../src/main/resources/web/js/recording/recordingCapture.js';
 
 const bytesToB64 = (bytes) => Buffer.from(bytes).toString('base64');
@@ -252,6 +252,27 @@ test('无桥纯浏览器不回归：无 mediaDevices ⇒ startPcmCapture 仍报 
   await assert.rejects(() => startPcmCapture({}), (err) => err.code === 'CAPTURE_UNSUPPORTED');
   installShell(null);
   await assert.rejects(() => startPcmCapture({}), (err) => err.code === 'CAPTURE_UNSUPPORTED');
+  uninstallShell();
+});
+
+test('旧版 App（壳在、桥不在）：startPcmCapture / startCapture 报 LEGACY_SHELL，让用户看到「升级 App」真因', async () => {
+  installShell({}); // 旧版 ShellBridge：只有 info/probe/checkUpdate，无 micStart
+  assert.equal(standShellWithoutMicBridge(), true);
+  await assert.rejects(() => startPcmCapture({}), (err) => err.code === 'LEGACY_SHELL');
+  await assert.rejects(() => startCapture(), (err) => err.code === 'LEGACY_SHELL');
+  assert.equal(isPcmCapturing(), false);
+  assert.equal(isCapturing(), false);
+  uninstallShell();
+  assert.equal(standShellWithoutMicBridge(), false);
+});
+
+test('LEGACY_SHELL 不误伤：无壳 / window.Capacitor 为空时 startCapture 仍报 CAPTURE_UNSUPPORTED', async () => {
+  uninstallShell();
+  assert.equal(standShellWithoutMicBridge(), false);
+  await assert.rejects(() => startCapture(), (err) => err.code === 'CAPTURE_UNSUPPORTED');
+  installShell(null); // window.Capacitor = undefined 同样不算壳
+  assert.equal(standShellWithoutMicBridge(), false);
+  await assert.rejects(() => startCapture(), (err) => err.code === 'CAPTURE_UNSUPPORTED');
   uninstallShell();
 });
 

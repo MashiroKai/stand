@@ -27,6 +27,32 @@
   - `feat/app-native-release-dmg-20261224`（c6cf1f42d 主批 + 2545d4a5f 台账）— 下一合入随附其批记录块：品牌 icns 生成链 + DMG 打包步 + INSTALL.md；发布批按新版本号重出 DMG（旧号 2026.12.15-beta.1 产物不发布）
 ---
 
+# 手机 App 录音修复批（0.4.0 (2) 旧壳根因定位 + LEGACY_SHELL 真因报错）— 批记录
+
+- 台账：作者 2026-12-24 07:19「我现在还是无法在手机 app 版录音啊」——手机壳 0.4.0 (2)（壳分支 4d4263d44，未合 feat/base）无法录音根因定位 + 仓内可修面补齐（页面层真因报错）
+- 分支：`fix/mobile-recording-20261224`（自 daabcc028 = feat/base tip 切出；worktree `.stand/worktrees/fix-mobile-recording-20261224`）
+- 提交：主批 dab0cff6a → 本批块追加
+- 日期：2026-12-24
+- 状态：实现与验证完成——node --test 录音五件 57/57（含新增 2 测）；eslint 0 违规；部署 :6138 页面桥实证在案；iOS 壳 Mac 真机构建 BUILD SUCCEEDED（d9c014534 原生层首次过编，产物自检三项全过）
+
+## 根因（file:line / 配置项；详证 .stand/tmp/fix-mobile-recording-20261224/evidence/findings.md）
+
+1. 壳 0.4.0 (2) = 4d4263d44 无 d9c014534（merge-base 判定）：页面 `shellMicBridge()` 探测 `ShellBridge.micStart` 落空（recordingCapture.js L296-302）⇒ 回退 Web 采集；壳内控制台页 http://局域网:6138 非安全上下文 ⇒ `navigator.mediaDevices` 不存在 ⇒ `pcmCaptureSupported()`/`captureSupported()`（L249-254/L728-734）恒 false ⇒ `CAPTURE_UNSUPPORTED` 红条（zh-CN.js:4147 通用文案，无真因）
+2. 修法已在 feat/base 且页面层已随 :6138 热更（部署裸伺服模块实测含 micStart 探测×10；:6138 = 2026.12.23-beta.2 = f01508fda，含 d9c014534/faf25e6e6/#5766/#5770）——**缺的只是壳出包重装**：发版批需合流官方脸 4d4263d44 + feat/base mic 桥再出壳包；mobile/package.json 版本 feat/base 0.3.0 vs 壳分支 0.4.0 需归一
+3. 本批补页面层真因报错：recordingCapture.js +`standShellWithoutMicBridge()`（壳在、桥不在 = 旧版 App）+ startPcmCapture/startCapture 旧壳场景抛 `LEGACY_SHELL`；recordingMobile.js captureErrorText / recordingSidebar.js captureErrorText+beginDirectRecording 主动门映射 `recording.record.unsupportedLegacyShell`（「手机 App 版本过旧，暂不支持应用内录音——请升级 Stand App 后再试。」zh/en 同步）；tests/recording-capture-bridge.test.mjs +2
+
+## 验证读数
+
+- node --test 录音五件 **57/57**；eslint 6 文件 0 违规；zh/en locale 动态装载读数在案；copy-budget 唯一违规为存量 pcControl.note（80>60，不在本批 diff）
+- 部署实证（:6138 只读）：/js/recording/recordingCapture.js 含 shellMicBridge 桥探测（micStart×10）；/health clientCompat latest = 2026.12.23-beta.2
+- Mac 真机构建（iOS 首次验证 d9c014534 原生层）：**BUILD SUCCEEDED**（5m31s，Xcode 27.3，node v23.9.0 + pod 1.17.0）；产物 App.app 57M；自检三项全过（壳桥编入 / ATS 放行 / packageClassList）；桥符号实锤：App.debug.dylib 含 ShellBridgePlugin×5 + micStart:/micStop: 选择器×2；产物 Info.plist 含 NSMicrophoneUsageDescription；过程三断点（PATH/repo 根传输/esbuild + pod UTF-8 locale）解法在案；不装真机（避免回退官网脸+版本降级，装机留发版批出包后：IPHONE_UDID=00008110-000E64313A20401E ./ios/build-on-mac.sh）；Mac 构建树保留 /Users/kaiyu/stand-mobile-recfix-20261224/ 供复验
+
+## 边界与移交
+
+- 合并交合入列车 delegate-stand-7abc6b1e（无 Mail 工具，回执以本块 + Finish 为准）；发版批 delegate-stand-47d6b034 出包需含本修复 + 壳分支合流
+- 引擎转写引擎未配（finalize/import 503 ENGINE_NOT_CONFIGURED）= B-11 既有独立卡点，与本批无关；Android 壳按 01:11 令冻结（mic 契约 d9c014534 已带）；voiceEngine 语音球旧壳文案未区分（桥腿 faf25e6e6 已接，新壳可用）
+- 主检出录音文件 staged 改动（7 文件，含 recordingActions.js 删除）属其他在途会话，本批未触碰
+
 # B-13 用量偏差收敛 + 发布批可做部分盘点批 — 批记录
 
 - 台账：接 B-12（基线 23e8ce823）——①用量模型筛选级联（先 provider 后 model，provider 变更清模型键，web usage 面板同数据面）②热力图点格下钻明细表（web 下钻抽屉同构）③发布批不需作者密钥部分盘点（结论：为空，卡点照实列）④hit-0 斜纹对齐 web 精确样式（可选件，做——方向/纹色订正 B-12 近似档）

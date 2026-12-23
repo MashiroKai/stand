@@ -27,7 +27,7 @@ import {
 import { errorView, engineUsable } from './recordingApiCore.js';
 import { openRecordingTab, broadcastRecordingFrame } from './recordingTranscriptTab.js';
 import { createStandSelect } from '../components/standSelect.js';
-import { pcmCaptureSupported, startPcmCapture, titleStamp } from './recordingCapture.js';
+import { pcmCaptureSupported, standShellWithoutMicBridge, startPcmCapture, titleStamp } from './recordingCapture.js';
 import { createDraftUploader, defaultChunkStore, resumePendingCaptures } from './recordingDraftQueue.js';
 import { enhanceSwipeRow, closeActiveSwipe } from '../components/swipeActions.js';
 import { showPopupMenu } from '../contextMenu.js';
@@ -663,10 +663,11 @@ function captureErrorText(err, fallbackKey) {
     || (code === 'MIC_DENIED' ? 'recording.record.micDenied'
       : code === 'MIC_UNAVAILABLE' ? 'recording.record.micUnavailable'
         : code === 'CAPTURE_UNSUPPORTED' ? 'recording.record.unsupported'
-          : code === 'STORAGE_FAILED' || code === 'SAVE_FAILED' ? 'recording.record.saveFailed'
-            : code === 'NO_CHUNKS' ? 'recording.record.noUnsentChunk'
-              : code === 'CAPTURE_FINALIZE_FAILED' || code === 'CHUNKS_INCOMPLETE' ? 'recording.record.finalizeFailed'
-                : 'recording.record.failed');
+          : code === 'LEGACY_SHELL' ? 'recording.record.unsupportedLegacyShell'
+            : code === 'STORAGE_FAILED' || code === 'SAVE_FAILED' ? 'recording.record.saveFailed'
+              : code === 'NO_CHUNKS' ? 'recording.record.noUnsentChunk'
+                : code === 'CAPTURE_FINALIZE_FAILED' || code === 'CHUNKS_INCOMPLETE' ? 'recording.record.finalizeFailed'
+                  : 'recording.record.failed');
   return { code: code || 'CAPTURE_FAILED', message: t(key) };
 }
 
@@ -905,7 +906,9 @@ async function beginDirectRecording() {
   capture.recoverError = null;
   paintCapture();
   if (!pcmCaptureSupported()) {
-    capture.error = { code: 'CAPTURE_UNSUPPORTED', message: t('recording.record.unsupported') };
+    capture.error = standShellWithoutMicBridge()
+      ? { code: 'LEGACY_SHELL', message: t('recording.record.unsupportedLegacyShell') }
+      : { code: 'CAPTURE_UNSUPPORTED', message: t('recording.record.unsupported') };
     paintCapture();
     return;
   }
