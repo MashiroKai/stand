@@ -52,6 +52,10 @@ DEVICE_PORT="${ROLLOUT_DEVICE_PORT:-8080}"
 MANIFEST_HOST="https://mystand.space/updates"
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10)
 
+# manifest parsing needs python on the controller (python3 preferred, python fallback)
+PY="$(command -v python3 2>/dev/null || command -v python 2>/dev/null || true)"
+[ -n "$PY" ] || die "python3 (or python) is required on the controller for manifest parsing"
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --verify)       MODE="verify" ;;
@@ -82,7 +86,7 @@ fi
 manifest_url() { printf '%s/manifest%s.json\n' "$MANIFEST_HOST" "$([ "$CHANNEL" = beta ] && printf -- '-beta' || printf '')"; }
 
 resolve_slot() { # <win|mac> -> stdout: url|sha256|sizeBytes|version? (tsv via lines)
-    python3 - "$1" "$CHANNEL" <<'PY'
+    "$PY" - "$1" "$CHANNEL" <<'PY'
 import json, sys
 platform, channel = sys.argv[1], sys.argv[2]
 import urllib.request

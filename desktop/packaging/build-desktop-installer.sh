@@ -66,10 +66,11 @@ printf '%s  %s\n' "$JAR_SHA" "$JAR_NAME" > "$ENGINE_DIR/$JAR_NAME.sha256"
 log "staged engine jar: $JAR_NAME sha256: $JAR_SHA"
 
 # 2) stage the jlink runtime (same frozen module list as the ps1)
-if [ ! -x "$RUNTIME_DIR/bin/java" ]; then
-  [ "$SKIP_RUNTIME" = "1" ] || die "runtime staging requested skip but no runtime at $RUNTIME_DIR" || true
+if [ -x "$RUNTIME_DIR/bin/java" ]; then
+  log "runtime already staged: $RUNTIME_DIR"
+else
   if [ "$SKIP_RUNTIME" = "1" ]; then
-    die "--skip-runtime-stage given but $RUNTIME_DIR/bin/java is missing"
+    die "--skip-runtime-stage given but no runtime present at $RUNTIME_DIR"
   fi
   JLINK=""
   if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/jlink" ]; then
@@ -85,8 +86,6 @@ if [ ! -x "$RUNTIME_DIR/bin/java" ]; then
   "$JLINK" --add-modules "$MODS" --strip-debug --no-man-pages --no-header-files \
     --compress zip-6 --output "$RUNTIME_DIR" || die "jlink failed"
   log "staged runtime: $RUNTIME_DIR"
-else
-  log "runtime already staged: $RUNTIME_DIR"
 fi
 
 # 3) build via the Tauri CLI (npm devDependency of desktop/package.json)
