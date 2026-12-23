@@ -23,9 +23,9 @@ import scala.jdk.CollectionConverters.*
  *   - R4：KillGate escalate 之后**要么有卡，要么有显式失败日志**——cardFace 未装配 /
  *     卡面返回空 / hub 无可达 root 三条路径都必须落 `kill-gate-card-missing` ERROR 行；
  *     成功挂卡落 `kill-gate-card-raised` INFO 行。
- *   - F：判定腿模型失败（空回文 / 超时 / 异常）与「判定要求转人工」是两种原因，都必须
- *     有卡：model_failure 同时出 delegate 同款 llmFailure 判定腿失败卡（帧里写清原因），
- *     judge_escalation 只出 KillGate 转人工卡、不冒充模型失败卡。
+ *   - F：判定腿模型失败（空回文 / 超时 / 异常）与「判定要求转人工」是两种原因，去向不同：
+ *     model_failure 只出 delegate 同款 llmFailure 判定腿失败卡（换判官模型提示，2026-12-23
+ *     18:43 作者令：**不出强杀卡**）；judge_escalation 只出 KillGate 转人工卡、不冒充模型失败卡。
  */
 class KillGateR4Spec extends FunSuite:
 
@@ -124,7 +124,7 @@ class KillGateR4Spec extends FunSuite:
 
   // ── R4：escalate 未挂卡 → 显式失败日志；成功挂卡 → raised 日志 ────────────
 
-  test("R4: judge failure with no card face logs an explicit kill-gate-card-missing line (never silent)") {
+  test("2026-12-23 令: judge call failure emits ONLY the switch-judge prompt — no kill card, zero action") {
     KillGate.setDecisionLegFailureSink(Some(j => IO(detailSink.updateAndGet(_ :+ j))))
     KillGate.setJudge(
       new KillGateJudge.Face:
@@ -136,16 +136,21 @@ class KillGateR4Spec extends FunSuite:
     }
     assertEquals(out, KillGate.Outcome.Escalated(""))
     assert(
-      logs.exists(l => l.contains("kill-gate-card-missing") && l.contains("cause=model_failure")),
-      s"expected explicit missing-card ERROR line, got:\n${logs.mkString("\n")}"
+      logs.exists(l => l.contains("kill-gate-judge-model-failure") && l.contains("NO kill card")),
+      s"expected the judge-model-failure line, got:\n${logs.mkString("\n")}"
     )
-    // F: model failure also emits the delegate-style llmFailure decision card
+    assert(
+      !logs.exists(l => l.contains("kill-gate-card-raised") || l.contains("kill-gate-card-missing")),
+      s"no human kill card may be raised or attempted on a judge model failure, got:\n${logs.mkString("\n")}"
+    )
+    // 换判官提示 = 判定腿失败卡（换判官模型下拉 + 重试），帧里写清原因与失败事实。
     val frames = detailSink.get()
     assertEquals(frames.size, 1, "exactly one decision-leg failure frame")
     val hc = frames.head.hcursor
     assertEquals(hc.downField("type").as[String].toOption, Some("llmFailure"))
     assertEquals(hc.downField("decisionLeg").as[String].toOption, Some("kill_gate"))
     assertEquals(hc.downField("reasonKind").as[String].toOption, Some("model_failure"))
+    assert(hc.downField("summary").as[String].toOption.exists(_.contains("换判官模型")), frames.head.noSpaces)
     assert(hc.downField("summary").as[String].toOption.exists(_.contains("HTTP 502")), frames.head.noSpaces)
     assert(hc.downField("elapsedMs").as[Long].toOption.exists(_ >= 0L))
   }
@@ -183,7 +188,7 @@ class KillGateR4Spec extends FunSuite:
   }
 
   test(
-    "R4 + F: empty judge reply (unusable verdict) escalates with model_failure card and raised log when the card face works"
+    "2026-12-23 令: empty judge reply (unusable verdict) with a working card face never raises the kill card — switch prompt only"
   ) {
     KillGate.setDecisionLegFailureSink(Some(j => IO(detailSink.updateAndGet(_ :+ j))))
     KillGate.setJudge(
@@ -191,6 +196,7 @@ class KillGateR4Spec extends FunSuite:
         def verdict(s: KillGate.Suspect, l: List[Action], timeoutMs: Long): IO[String] =
           IO.pure("")
     )
+    val killCardCalls = new java.util.concurrent.atomic.AtomicInteger(0)
     KillGate.setCard(
       new KillGate.CardFace:
         def escalate(
@@ -198,25 +204,73 @@ class KillGateR4Spec extends FunSuite:
           l: List[Action],
           reason: String,
           onApprove: (String, String) => IO[Unit]
-        ): IO[String] = IO.pure("card-77")
+        ): IO[String] =
+          IO(killCardCalls.incrementAndGet()).as("card-77")
     )
     val (out, logs) = capturedLogs {
       KillGate.request(suspect("s-r4-card", "toolName" -> "Bash", "turnStartedAt" -> "1"), ladder).unsafeRunSync()
     }
-    assertEquals(out, KillGate.Outcome.Escalated("card-77"))
+    assertEquals(out, KillGate.Outcome.Escalated(""))
+    assertEquals(killCardCalls.get(), 0, "empty reply = judge model failure ⇒ the kill card must NOT be raised")
     assert(
-      logs.exists(l =>
-        l.contains("kill-gate-card-raised") && l.contains("cardId=card-77") && l.contains("cause=model_failure")
-      ),
-      s"expected raised-card INFO line, got:\n${logs.mkString("\n")}"
+      !logs.exists(l => l.contains("kill-gate-card-raised")),
+      s"no raised-card log expected, got:\n${logs.mkString("\n")}"
     )
     val frames = detailSink.get()
     assertEquals(frames.size, 1)
     assertEquals(frames.head.hcursor.downField("reasonKind").as[String].toOption, Some("model_failure"))
     assertEquals(frames.head.hcursor.downField("decisionLeg").as[String].toOption, Some("kill_gate"))
     assert(
-      frames.head.hcursor.downField("summary").as[String].toOption.exists(_.contains("空回文")),
+      frames.head.hcursor
+        .downField("summary")
+        .as[String]
+        .toOption
+        .exists(s => s.contains("空回文") && s.contains("换判官模型")),
       frames.head.noSpaces
+    )
+    // 去重账本如实记 escalate_human（判官这一拍没有产出可用判词）⇒ 调用方据此走无卡自动出口。
+    val entry = KillGate.SegmentLedger.hit(
+      KillGate.SegmentLedger.keyOf(suspect("s-r4-card", "toolName" -> "Bash", "turnStartedAt" -> "1"))
+    )
+    assert(entry.exists(_.decision == "escalate_human"), "segment ledger records escalate_human (no usable verdict)")
+  }
+
+  test("真卡死判据不变: judge escalate_human with a working card face still raises the kill card (no failure card)") {
+    KillGate.setDecisionLegFailureSink(Some(j => IO(detailSink.updateAndGet(_ :+ j))))
+    KillGate.setJudge(
+      new KillGateJudge.Face:
+        def verdict(s: KillGate.Suspect, l: List[Action], timeoutMs: Long): IO[String] =
+          IO.pure("""{"decision":"escalate_human","reason":"waiting on a human answer"}""")
+    )
+    val causes = new java.util.concurrent.atomic.AtomicReference[List[KillGate.EscalationCause]](Nil)
+    KillGate.setCard(
+      new KillGate.CardFace:
+        def escalate(
+          s: KillGate.Suspect,
+          l: List[Action],
+          reason: String,
+          onApprove: (String, String) => IO[Unit]
+        ): IO[String] = IO.pure("")
+        override def escalateWithCause(
+          s: KillGate.Suspect,
+          l: List[Action],
+          reason: String,
+          onApprove: (String, String) => IO[Unit],
+          cause: KillGate.EscalationCause
+        ): IO[String] =
+          IO(causes.updateAndGet(_ :+ cause)).as("card-99")
+    )
+    val (out, logs) = capturedLogs {
+      KillGate
+        .request(suspect("s-r4-realstuck", "toolName" -> "Bash", "turnStartedAt" -> "1"), ladder)
+        .unsafeRunSync()
+    }
+    assertEquals(out, KillGate.Outcome.Escalated("card-99"))
+    assertEquals(causes.get().map(_.kind), List("judge_escalation"), "real stuck ⇒ judge escalation kill card")
+    assertEquals(detailSink.get(), Nil, "judge_escalation is not a model failure — no llmFailure card")
+    assert(
+      logs.exists(l => l.contains("kill-gate-card-raised") && l.contains("cause=judge_escalation")),
+      s"expected raised log for the real-stuck kill card, got:\n${logs.mkString("\n")}"
     )
   }
 

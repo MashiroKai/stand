@@ -437,3 +437,14 @@ test('剪贴板兼容：navigator.clipboard.writeText 抛错时同样走 execCom
   assert.equal(ok, true);
   assert.equal(execCalls, 1);
 });
+
+test('判定腿卡（2026-12-23 令）：按钮直说「换判官模型」；普通代理卡仍是「换模型」', () => {
+  const judge = buildLlmFailureModel({
+    layer: 'decision', decisionLeg: 'kill_gate', decisionLegLabel: '卡死判定',
+    modelRef: 'small-llm', summary: '模型回文不可用：空回文', failureClass: 'llm-transient',
+  });
+  assert.equal(judge.switchLabel, '换判官模型');
+  assert.equal(judge.title, '卡死判定：模型调用失败');
+  const agent = buildLlmFailureModel({ layer: 'root', modelRef: 'p/m', summary: 'boom', failureClass: 'llm-auth' });
+  assert.equal(agent.switchLabel, '换模型');
+});

@@ -71,7 +71,8 @@ object KillGate:
     case Allowed // 判官 pass：零动作、零人通知，只落 kill-gate-verdict 行
     case Acted(action: KillPermit.Action, permitId: String) // 门禁自己经端口执行了这一个动作
     case Authorized(action: KillPermit.Action, permit: KillPermit.Permit) // 判官 act：票交给调用方去执行
-    case Escalated(cardId: String) // 判官拿不准 / 不可用 / 越级无处降：出卡，零动作
+    case Escalated(cardId: String) // 判官拿不准 / 不可用 / 越级无处降：出卡，零动作；
+    // cardId 为空 = 没有挂出人裁决卡——判官模型失败只发判定腿失败卡（2026-12-23 令）或卡面未挂出，交无卡自动出口
     case Deduplicated(key: String, prior: String) // 同段第二拍：不调判官、不再出卡（O-8 去重）
 
   /**
@@ -100,10 +101,10 @@ object KillGate:
    */
   /**
    * 转人工原因（作者 2026-12-19 16:02 裁定 · B+F 合并）：
-   *   - `ModelFailure`   判定腿模型调用失败（空回文 / 超时 / HTTP 错误）——卡面写清是模型出错；
-   *   - `JudgeEscalate`  判官明确要求转人工（escalate_human / undecided / 判词要求人定）；
-   *   - `JudgeAbsent`    判官腿未装配（会话踢等用户可感知路径）。
-   * 两种原因都必须有卡，且卡面写明是哪一种。
+   *   - `ModelFailure`   判定腿模型调用失败（空回文 / 超时 / HTTP 错误）——**不出强杀卡**
+   *     （作者 2026-12-23 18:43 令）：只发判定腿失败卡（换判官模型提示），零动作交无卡自动出口；
+   *   - `JudgeEscalate`  判官明确要求转人工（escalate_human / undecided / 判词要求人定）——强杀转人工卡；
+   *   - `JudgeAbsent`    判官腿未装配（会话踢等用户可感知路径，R1）——强杀转人工卡。
    */
   enum EscalationCause:
     case ModelFailure(detail: String, elapsedMs: Long, modelRef: String, failureClass: String)
@@ -236,6 +237,11 @@ object KillGate:
    *  - 判官 `pass` ⇒ [[Outcome.Allowed]]（零动作、零人通知，只落审计行）；
    *  - 判官 `escalate` / 不可用 / 判词坏 ⇒ [[Outcome.Escalated]]（出卡，零动作）。
    *
+   * 判官**模型失败**（调用异常 / 空回文 / 回文不可解析）不走强杀卡（作者 2026-12-23 18:43 令）：
+   * 只发判定腿失败卡（换判官模型提示），零动作、不暂停子会话，`Escalated("")` 交调用方无卡
+   * 自动出口——「允许 取消在飞 LLM 调用?」只留给判官真的说话（escalate_human / undecided）
+   * 或判官腿缺失（R1）两种人答得了的情形。
+   *
    * `act` 的两种执行形态：调用方给了 [[Port]] ⇒ 门禁自己执行（[[Outcome.Acted]]）；没给 ⇒
    * 把票交回调用方（[[Outcome.Authorized]]），由它在**真实执行点**消费（C5）。
    *
@@ -311,12 +317,12 @@ object KillGate:
               face.verdict(suspect, normalized, KillGateJudge.WatchdogTimeoutMs).attempt.flatMap {
                 case Left(err) =>
                   val info = nebflow.llm.decision.DecisionLegInfo.infoOf(err, elapsed())
-                  val cause =
+                  val cause: EscalationCause.ModelFailure =
                     EscalationCause.ModelFailure(info.summary, info.elapsedMs, info.modelRef, info.failureClass)
                   val why = s"judge unavailable: ${err.getClass.getSimpleName} (${info.summary.take(120)})"
                   SegmentLedger.record(key, "escalate_human", None)
                   emitDecisionLegFailureCard(suspect, key, info, EscalationCause.kindOf(cause)) *>
-                    escalate(suspect, normalized, why, nowMs, port, cause)
+                    judgeModelFailureNoCard(suspect, cause, why)
                 case Right(raw) =>
                   val verdict = KillGateJudge.parseVerdict(raw, normalized)
                   val decisionName = verdict.decision match
@@ -347,14 +353,18 @@ object KillGate:
                             elapsed(),
                             "small-llm"
                           )
-                          val cause = EscalationCause.ModelFailure(
+                          val cause: EscalationCause.ModelFailure = EscalationCause.ModelFailure(
                             info.summary,
                             info.elapsedMs,
                             info.modelRef,
                             info.failureClass
                           )
                           emitDecisionLegFailureCard(suspect, key, info, EscalationCause.kindOf(cause)) *>
-                            escalate(suspect, normalized, verdict.reason, nowMs, port, cause)
+                            judgeModelFailureNoCard(
+                              suspect,
+                              cause,
+                              s"unusable judge reply: ${verdict.reason.take(120)}"
+                            )
                         else
                           escalate(
                             suspect,
@@ -429,13 +439,16 @@ object KillGate:
       .flatMap(_.asString)
       .filter(_.nonEmpty)
       .getOrElse(suspect.sessionId)
+    // 「一眼看懂」提示（作者 2026-12-23 18:43 令）：卡面第一行就说清「小模型挂了、没强杀、
+    // 点哪换」；原始失败摘要缀在后面（事实不丢，前端折叠摘要完整原文进 title）。
+    val summary = s"判官小模型调用失败，未强杀任何会话——点「换判官模型」换一个，再点「重试」重新判定。${info.summary}"
     val frame = nebflow.llm.LlmFailureCard.recordDecisionLegFailure(
       sessionId = rootSid,
       leg = nebflow.llm.decision.DecisionLegInfo.LegKillGate,
       legLabel = nebflow.llm.decision.DecisionLegInfo.LegLabelKillGate,
       roundKey = roundKey,
       modelRef = info.modelRef,
-      summary = info.summary,
+      summary = summary,
       failureClass = info.failureClass,
       elapsedMs = info.elapsedMs,
       reasonKind = reasonKind,
@@ -449,6 +462,27 @@ object KillGate:
           )
         )
       case None => IO.unit
+
+  /**
+   * 判官模型失败 ⇒ **不出强杀卡**（作者 2026-12-23 18:43 令）：小模型挂了时，「允许 取消在飞
+   * LLM 调用?」问的是一个没人答得了的问题——会话是否真卡死还没有被任何人判定过。此处零动作：
+   * 不暂停子会话、不签票、不等人；「是小模型挂了，点这里换一个」的提示由判定腿失败卡
+   * （[[emitDecisionLegFailureCard]]：换判官模型下拉 + 重试）承载。`Escalated("")` 交调用方按
+   * 既有无卡出口接管（TaskStuckWatcher #5247：受监督 delegate 预算内自动重启 / 只通知 /
+   * 超预算冻结；其余零动作）。
+   */
+  private def judgeModelFailureNoCard(
+    suspect: Suspect,
+    cause: EscalationCause.ModelFailure,
+    why: String
+  ): IO[Outcome] =
+    logger
+      .warn(
+        s"kill-gate-judge-model-failure suspect=${suspect.suspectId} model=${cause.modelRef} " +
+          s"failureClass=${cause.failureClass} — judge call failed ($why); NO kill card " +
+          "(switch-judge prompt is on the decision-leg card), zero action (no-card auto exit governs the session)"
+      )
+      .as(Outcome.Escalated(""))
 
   /** 转人工（卡面装配未装 ⇒ 仍然零动作，审计行如实标注「无卡可看」）。 */
   private def escalate(
