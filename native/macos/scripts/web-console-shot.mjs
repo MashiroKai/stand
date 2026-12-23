@@ -23,6 +23,8 @@
 //       panel ∈ messages|contacts|recordings|favorites|files|projects|plugins|usage|settings
 // 环境: EDGE_BIN（缺省 Windows Edge 路径）· ENGINE_URL（缺省 http://127.0.0.1:6138）
 //       CDP_PORT（缺省 9334）· AUTH_JSON（缺省 ~/.stand/auth.json）· SKIP_WS_GATE=1 跳过会话行闸
+//       B-13 对照旋钮（panel=usage 时）：WEB_USAGE_DRILL=1 点当日格 + 展开「展开当日明细」
+//       下钻表；WEB_USAGE_MENU=1 张开模型级联菜单（provider 分组二级）。
 // 跑位: 引擎所在机（本机 :6138）——node ≥22（内建 fetch/WebSocket）。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -177,6 +179,39 @@ try {
   console.log(`RAIL ${click ?? JSON.stringify({})}`);
   // 浮层面（usage/settings）打开动画 + REST 取数窗口；侧栏/页签同理。
   await sleep(4500);
+
+  // B-13 对照旋钮（panel=usage）：下钻腿 = 点当日格 → 「展开当日明细」；
+  // 级联菜单腿 = 张开模型二级菜单（provider 分组）。
+  if (PANEL === 'usage' && process.env.WEB_USAGE_DRILL === '1') {
+    const cell = await cdp.eval(`(() => {
+      const cells = [...document.querySelectorAll('#usage-grid .ud-cell[data-date]')];
+      const key = new Date().toLocaleDateString('sv-SE'); // 本地 YYYY-MM-DD
+      const c = cells.find((n) => n.dataset.date === key) || cells[cells.length - 1];
+      if (!c) return 'no-cell';
+      c.click();
+      return 'cell:' + c.dataset.date;
+    })()`);
+    await sleep(1500);
+    const drill = await cdp.eval(`(() => {
+      const b = document.querySelector('.ud-drill-open');
+      if (!b) return 'no-drill-btn';
+      b.click();
+      return 'drill-open';
+    })()`);
+    await sleep(1800);
+    console.log(`USAGE-DRILL ${cell} → ${drill}`);
+  }
+  if (PANEL === 'usage' && process.env.WEB_USAGE_MENU === '1') {
+    const menu = await cdp.eval(`(() => {
+      const t = document.getElementById('usage-filter-model');
+      if (!t) return 'no-trigger';
+      t.click();
+      return 'menu-open';
+    })()`);
+    await sleep(800);
+    console.log(`USAGE-MENU ${menu}`);
+  }
+
   const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
   fs.mkdirSync(path.dirname(path.resolve(OUT)), { recursive: true });
   fs.writeFileSync(OUT, Buffer.from(shot.data, 'base64'));

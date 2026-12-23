@@ -430,7 +430,9 @@ public struct UsageAggregate: Codable, Equatable, Sendable {
 }
 
 /// UsageBucket wire 镜像（UsageRecordStore.scala:79-96；dim=day key = "YYYY-MM-DD"
-/// JVM 本地时区）。
+/// JVM 本地时区）。B-13 ②：下钻表消费的补充字段（UsageRecordStore.scala:132-140
+/// 同名镜像）——cacheWriteReported=false 时缓存写列显示「未上报」而非 0，
+/// estimatedCount>0 出「估算」徽记，reasoningTokens 缺席 = 未上报。
 public struct UsageBucketDTO: Codable, Equatable, Sendable {
     public var key: String
     public var count: Int64?
@@ -439,10 +441,18 @@ public struct UsageBucketDTO: Codable, Equatable, Sendable {
     public var cacheReadTokens: Int64?
     public var cacheWriteTokens: Int64?
     public var costEquivalent: Double?
+    public var cacheWriteReported: Bool?
+    public var estimatedCount: Int64?
+    public var estimatedInputTokens: Int64?
+    public var estimatedOutputTokens: Int64?
+    public var reasoningTokens: Int64?
 
     public init(key: String, count: Int64? = nil, inputTokens: Int64? = nil,
                 outputTokens: Int64? = nil, cacheReadTokens: Int64? = nil,
-                cacheWriteTokens: Int64? = nil, costEquivalent: Double? = nil) {
+                cacheWriteTokens: Int64? = nil, costEquivalent: Double? = nil,
+                cacheWriteReported: Bool? = nil, estimatedCount: Int64? = nil,
+                estimatedInputTokens: Int64? = nil, estimatedOutputTokens: Int64? = nil,
+                reasoningTokens: Int64? = nil) {
         self.key = key
         self.count = count
         self.inputTokens = inputTokens
@@ -450,6 +460,11 @@ public struct UsageBucketDTO: Codable, Equatable, Sendable {
         self.cacheReadTokens = cacheReadTokens
         self.cacheWriteTokens = cacheWriteTokens
         self.costEquivalent = costEquivalent
+        self.cacheWriteReported = cacheWriteReported
+        self.estimatedCount = estimatedCount
+        self.estimatedInputTokens = estimatedInputTokens
+        self.estimatedOutputTokens = estimatedOutputTokens
+        self.reasoningTokens = reasoningTokens
     }
 }
 

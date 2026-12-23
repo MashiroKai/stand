@@ -1867,6 +1867,28 @@ final class UsagePanelModel {
                   "filters=\(filterProvider.isEmpty ? "-" : filterProvider)/\(filterModel.isEmpty ? "-" : filterModel)/" +
                   "\(filterAgent.isEmpty ? "-" : filterAgent) " +
                   "options=prov:\(providerOptions.count) model:\(modelOptions.count) agent:\(agentOptions.count)")
+            // E2E 脚手架（B-13 ①）：级联腿——先选 provider（rank Top-1，模型键被清），
+            // 下一轮取数落位后选该 provider 首个模型键（复合键绑定 provider+model）。
+            if e2eCascadeAuto, !providerOptions.isEmpty {
+                switch e2eCascadeStage {
+                case 0:
+                    e2eCascadeStage = 1
+                    let p = providerOptions[0]
+                    filterProvider = p
+                    NSLog("B13CASCADE step=provider provider=\(p) modelCleared=\(filterModel.isEmpty) " +
+                          "groups=\(Self.modelGroups(modelOptions).count)")
+                case 1:
+                    e2eCascadeStage = 2
+                    let groups = Self.modelGroups(modelOptions)
+                    let pick = groups.first { $0.provider == filterProvider }?.keys.first
+                        ?? groups.first?.keys.first ?? ""
+                    selectModelFilter(pick)
+                    NSLog("B13CASCADE step=model provider=\(filterProvider) model=\(filterModel) " +
+                          "groups=\(groups.count) keys=\(modelOptions.count)")
+                default:
+                    break
+                }
+            }
             // E2E 脚手架（B-12）：自动点开当日分时曲线（读数腿/截图腿；一次性）。
             if e2eCurveAuto, curveDate == nil {
                 selectCell(dayKey: Self.dayKey(Date()))
@@ -1895,18 +1917,41 @@ final class UsagePanelModel {
     /// provider 变更即清模型筛选（web :365-370：复合键绑定 provider+model，
     /// 换 provider 后旧模型键必然失效）；清空触发 filterModel.didSet 重载，
     /// 无模型键时自身重载——单次变更恰好一次取数。
+    /// B-13 ①：级联选模型（selectModelFilter）经 suppressFilterCascade 旁路
+    /// didSet，provider+model 同拍落定、恰好一次取数（web :379-391 同域）。
+    private var suppressFilterCascade = false
     var filterProvider = "" {
         didSet {
+            if suppressFilterCascade { return }
             if !filterModel.isEmpty { filterModel = "" }
             else { Task { await loadHeatmap() } }
         }
     }
     /// 模型筛选 = provider_model 复合键「provider/model」。
     var filterModel = "" {
-        didSet { Task { await loadHeatmap() } }
+        didSet {
+            if suppressFilterCascade { return }
+            Task { await loadHeatmap() }
+        }
     }
     var filterAgent = "" {
         didSet { Task { await loadHeatmap() } }
+    }
+
+    /// 级联选模型（web onChange :379-391 同域）：复合键一次绑定 provider+model
+    /// （先选 provider 再选模型；选中模型带 provider，与 web ps.value 同步同构），
+    /// 旁路 didSet 后单次取数。'' = 仅清模型键（provider 保持——web 清模型不清
+    /// provider）。
+    func selectModelFilter(_ composite: String) {
+        if composite.isEmpty {
+            filterModel = ""
+            return
+        }
+        suppressFilterCascade = true
+        filterProvider = Self.providerOf(composite) ?? "unknown"
+        filterModel = composite
+        suppressFilterCascade = false
+        Task { await loadHeatmap() }
     }
     /// 维度当前着色值（'' = total 视图；web heatDimValue :48）。
     private(set) var heatDimValue = ""
@@ -1914,6 +1959,11 @@ final class UsagePanelModel {
     private(set) var providerOptions: [String] = []
     private(set) var modelOptions: [String] = []
     private(set) var agentOptions: [String] = []
+    /// 级联分组视图（B-13 ①：modelOptions → provider 分组、保 rank 首现序；
+    /// web syncModelPicker :852-867 的 group=provider 同构——级联二级菜单面）。
+    var modelOptionsGrouped: [(provider: String, keys: [String])] {
+        Self.modelGroups(modelOptions)
+    }
 
     /// 分时曲线状态（web curveDate :70 / loadCurve :1264）：选中格日键；nil = 收起。
     var curveDate: String?
@@ -1922,14 +1972,26 @@ final class UsagePanelModel {
     /// E2E 脚手架（B-12）：STANDKIT_E2E_USAGE_CURVE=1 热力图落位后自动点开当日
     /// 分时曲线（simctl 无法注入点按；缺席 = 零开销）。
     var e2eCurveAuto = false
+    /// E2E 脚手架（B-13 ①）：STANDKIT_E2E_USAGE_CASCADE=1 选项落位后自动走级联
+    /// （先 provider 后模型；缺席 = 零开销）。阶段机见 loadHeatmap。
+    var e2eCascadeAuto = false
+    private var e2eCascadeStage = 0
+    /// E2E 脚手架（B-13 ②）：STANDKIT_E2E_USAGE_DRILL=1 分时曲线就位后自动开下钻
+    /// 并翻三维度（agent→model→provider；缺席 = 零开销）。
+    var e2eDrillAuto = false
+    private var e2eDrillStage = 0
 
-    /// 点格开关曲线（同格再点 = 收起；web 点格载入分时面同语义）。
+    /// 点格开关曲线（同格再点 = 收起；web 点格载入分时面同语义）。B-13 ②：收起
+    /// 曲线连带收起下钻（web closeCurve :1255-1257 → closeDrill）；换格且下钻在场
+    /// = 换日重载（web 保持旧数据，原生重载更诚实）。
     func selectCell(dayKey: String) {
         if curveDate == dayKey {
             curveDate = nil
             curveBuckets = []
+            closeDrill()
         } else {
             curveDate = dayKey
+            if drillOpen { Task { await loadDrill() } }
             Task { await loadCurve(dayKey) }
         }
     }
@@ -1940,29 +2002,134 @@ final class UsagePanelModel {
         guard let api, hasCredential else { return }
         guard let dayStart = Self.dayStartMs(dateKey) else { return }
         do {
-            var targetFilters: (provider: String?, model: String?, agent: String?) = (nil, nil, nil)
-            switch heatDim {
-            case .total: break
-            case .model:
-                let target = heatDimValue
-                targetFilters = (Self.providerOf(target), Self.modelNameOf(target), nil)
-            case .agent:
-                targetFilters = (nil, nil, heatDimValue.isEmpty ? nil : heatDimValue)
-            }
+            let f = effectiveFilters()
             let agg = try await api.usageAggregate(
                 dim: "hour", fromMs: dayStart, toMs: dayStart + 86_400_000,
-                provider: filterProvider.isEmpty ? targetFilters.provider : filterProvider,
-                model: filterModel.isEmpty ? targetFilters.model : Self.modelFilterOf(filterModel),
-                agent: filterAgent.isEmpty ? targetFilters.agent : filterAgent)
+                provider: f.provider, model: f.model, agent: f.agent)
             curveBuckets = agg.buckets
             curveError = nil
             if curveDate == dateKey {
                 let peak = Self.peakHour(of: agg.buckets)
                 NSLog("B12CURVE date=\(dateKey) buckets=\(agg.buckets.count) peak=\(peak.0) max=\(peak.1)")
+                // E2E 脚手架（B-13 ②）：曲线就位后自动开下钻（agent 维起步）。
+                if e2eDrillAuto, !drillOpen {
+                    e2eDrillStage = 1
+                    openDrill()
+                }
             }
         } catch {
             curveError = ContactsPanelModel.errorText(error)
             NSLog("B12CURVE date=\(dateKey) err=\(curveError!)")
+        }
+    }
+
+    // MARK: B-13 ② 点格下钻（web openDrill/closeDrill/loadDrill :1387-1464 同构）
+
+    /// 下钻维度（web drillDim 'agent'|'provider'|'model'；model 查询走
+    /// provider_model 复合键）。
+    enum DrillDim: String, CaseIterable {
+        case agent = "智能体"
+        case provider = "来源"
+        case model = "模型"
+    }
+
+    /// 下钻维度（web drillDim :72）。
+    var drillDim: DrillDim = .agent {
+        didSet { if drillOpen { Task { await loadDrill() } } }
+    }
+    /// 下钻抽屉开合（web drillOpen :71）。
+    private(set) var drillOpen = false
+    /// 下钻桶（当前 curveDate 日窗 + 同过滤面）。
+    private(set) var drillBuckets: [UsageBucketDTO] = []
+    private(set) var drillError: String?
+    /// agent 维度行内类别明细（web renderAgentKeyCell dim=category 二次聚合；
+    /// 键 = agent key，翻日/翻维即清）。
+    private(set) var drillCategories: [String: [UsageBucketDTO]] = [:]
+    private(set) var drillCategoryLoading: Set<String> = []
+
+    func openDrill() {
+        guard !drillOpen else { return }
+        drillOpen = true
+        Task { await loadDrill() }
+    }
+
+    func closeDrill() {
+        drillOpen = false
+        drillBuckets = []
+        drillError = nil
+        drillCategories = [:]
+    }
+
+    /// 全局筛选 + 维度目标的正交过滤参数（loadCurve/loadDrill/loadDrillCategory
+    /// 共用；web fp + dimFp :1404-1405 同域）。
+    private func effectiveFilters() -> (provider: String?, model: String?, agent: String?) {
+        var targetFilters: (provider: String?, model: String?, agent: String?) = (nil, nil, nil)
+        switch heatDim {
+        case .total:
+            break
+        case .model:
+            targetFilters = (Self.providerOf(heatDimValue), Self.modelNameOf(heatDimValue), nil)
+        case .agent:
+            targetFilters = (nil, nil, heatDimValue.isEmpty ? nil : heatDimValue)
+        }
+        return (
+            filterProvider.isEmpty ? targetFilters.provider : filterProvider,
+            filterModel.isEmpty ? targetFilters.model : Self.modelFilterOf(filterModel),
+            filterAgent.isEmpty ? targetFilters.agent : filterAgent)
+    }
+
+    func loadDrill() async {
+        guard let api, hasCredential, drillOpen, let dateKey = curveDate,
+              let dayStart = Self.dayStartMs(dateKey) else { return }
+        do {
+            let f = effectiveFilters()
+            let agg = try await api.usageAggregate(
+                dim: Self.drillQueryDim(drillDim), fromMs: dayStart, toMs: dayStart + 86_400_000,
+                provider: f.provider, model: f.model, agent: f.agent)
+            guard drillOpen, curveDate == dateKey else { return }
+            drillBuckets = agg.buckets
+            drillError = nil
+            drillCategories = [:]
+            // E2E 读数行（B-13 ②）：日键/维度/行数——闸门读真话。
+            NSLog("B13DRILL date=\(dateKey) dim=\(drillDim.rawValue) rows=\(agg.buckets.count)")
+            // E2E 脚手架（B-13 ②）：翻维腿 agent→model→provider（各记一行）。
+            if e2eDrillAuto {
+                switch e2eDrillStage {
+                case 1:
+                    e2eDrillStage = 2
+                    drillDim = .model
+                case 2:
+                    e2eDrillStage = 3
+                    drillDim = .provider
+                default:
+                    break
+                }
+            }
+        } catch {
+            guard drillOpen else { return }
+            drillError = ContactsPanelModel.errorText(error)
+            NSLog("B13DRILL err=\(drillError!)")
+        }
+    }
+
+    /// agent 维度行内类别明细取数（web renderAgentKeyCell :1652-1659：dim=category
+    /// + agent=<key> 覆写 agent 目标，同窗口同过滤；结果缓存，翻日/翻维清空）。
+    func loadDrillCategory(_ agentKey: String) async {
+        guard let api, hasCredential, drillOpen, let dateKey = curveDate,
+              let dayStart = Self.dayStartMs(dateKey), drillCategories[agentKey] == nil,
+              !drillCategoryLoading.contains(agentKey) else { return }
+        drillCategoryLoading.insert(agentKey)
+        defer { drillCategoryLoading.remove(agentKey) }
+        let f = effectiveFilters()
+        do {
+            let agg = try await api.usageAggregate(
+                dim: "category", fromMs: dayStart, toMs: dayStart + 86_400_000,
+                provider: f.provider, model: f.model, agent: agentKey)
+            guard drillOpen, curveDate == dateKey else { return }
+            drillCategories[agentKey] = agg.buckets
+            NSLog("B13CAT agent=\(agentKey) rows=\(agg.buckets.count)")
+        } catch {
+            NSLog("B13CAT err=\(ContactsPanelModel.errorText(error))")
         }
     }
 
@@ -2038,6 +2205,83 @@ final class UsagePanelModel {
         }
         return out
     }
+
+    // MARK: B-13 ① 级联纯函数面（测试钉住；web 同构换算）
+
+    /// 复合键按 provider 分组（web populateFilterOptions :821-831 addModel 同域：
+    /// 无「/」的裸键 provider 段为空 = 跳过；组序 = rank 首现序，组内保 rank 序）。
+    static func modelGroups(_ compositeKeys: [String]) -> [(provider: String, keys: [String])] {
+        var order: [String] = []
+        var byProvider: [String: [String]] = [:]
+        for key in compositeKeys {
+            guard let idx = key.firstIndex(of: "/") else { continue }
+            let p = String(key[..<idx])
+            guard !p.isEmpty else { continue }
+            if byProvider[p] == nil {
+                order.append(p)
+                byProvider[p] = []
+            }
+            byProvider[p]?.append(key)
+        }
+        return order.map { ($0, byProvider[$0] ?? []) }
+    }
+
+    /// 来源显示标签（web providerDisplayLabel :282-286 同构：unknown/空 = 未知来源）。
+    static func providerOptionLabel(_ provider: String) -> String {
+        let p = provider.trimmingCharacters(in: .whitespaces)
+        return p.isEmpty || p.lowercased() == "unknown" ? "未知来源" : p
+    }
+
+    // MARK: B-13 ② 下钻纯函数面（测试钉住；web 同构换算）
+
+    /// 下钻查询维度（web loadDrill :1445：model → provider_model，其余原样）。
+    static func drillQueryDim(_ dim: DrillDim) -> String {
+        dim == .model ? "provider_model" : dim.rawValue
+    }
+
+    /// 命中率（web hitRateOf :154-156 同构：input<=0 = nil）。
+    static func hitRateOf(_ b: UsageBucketDTO) -> Double? {
+        guard let input = b.inputTokens, input > 0 else { return nil }
+        return Double(b.cacheReadTokens ?? 0) / Double(input) * 100
+    }
+
+    /// 命中率排行（web renderRank :1466-1471 同构）：有命中率数据的桶按命中率
+    /// 降序；Top-5 + (行数 >5 时) 末 5 反序。
+    static func drillRankRows(_ buckets: [UsageBucketDTO])
+        -> (top: [(key: String, rate: Double)], bottom: [(key: String, rate: Double)]) {
+        let withData = buckets
+            .compactMap { b -> (key: String, rate: Double)? in
+                guard let rate = hitRateOf(b) else { return nil }
+                return (b.key, rate)
+            }
+            .sorted { $0.rate > $1.rate }
+        let top = Array(withData.prefix(5))
+        let bottom = withData.count > 5 ? Array(withData.suffix(5).reversed()) : []
+        return (top, bottom)
+    }
+
+    /// 下钻表行（web renderTable :1514 同构）：总量（输入+输出）降序 Top-10。
+    static func drillTableRows(_ buckets: [UsageBucketDTO]) -> [UsageBucketDTO] {
+        buckets
+            .sorted {
+                (($0.inputTokens ?? 0) + ($0.outputTokens ?? 0))
+                    > (($1.inputTokens ?? 0) + ($1.outputTokens ?? 0))
+            }
+            .prefix(10)
+            .map { $0 }
+    }
+
+    /// 类别名（web categoryLabel :230-236 zh 词表 :3378-3382 同构；未知键原样）。
+    static func categoryLabel(_ rawKey: String) -> String {
+        switch rawKey.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "default": return "Bot 自身会话"
+        case "subagent": return "子智能体"
+        case "small-llm": return "小 LLM"
+        case "temp": return "临时会话"
+        case "system": return "未归属"
+        default: return rawKey
+        }
+    }
 }
 
 /// 用量浮层（usage.css #usage-overlay 7-18 容器 transparent 无压暗；卡
@@ -2047,6 +2291,8 @@ final class UsagePanelModel {
 struct UsageOverlayView: View {
     let model: UsagePanelModel
     let onClose: () -> Void
+    /// B-13 ②：agent 行类别明细展开集（视图本地；翻日/翻维即清）。
+    @State private var expandedAgentKeys: Set<String> = []
 
     var body: some View {
         ZStack {
@@ -2226,6 +2472,9 @@ struct UsageOverlayView: View {
                 heatmapLegend
                 if model.curveDate != nil {
                     curveSection
+                    if model.drillOpen {
+                        drillSection
+                    }
                 }
             }
             .padding(DS.space(named: "s2"))
@@ -2242,24 +2491,61 @@ struct UsageOverlayView: View {
     }
 
     /// 维度筛选行（web .ud-filters #usage-filter-provider/model/agent :357-405 同构：
-    /// 来源/模型/智能体三选，'' = 全部；provider 变更清模型键的语义在模型层 didSet）。
+    /// 来源/模型/智能体三选，'' = 全部；B-13 ①：模型 = 级联二级菜单（provider 分组
+    /// Section + 复合键选择，选中即绑定 provider+model——web standSelect 同域），
+    /// provider 变更清模型键的语义在模型层 didSet）。
     private var usageFilterRow: some View {
         HStack(spacing: DS.space(named: "s1")) {
             usageFilterMenu(
-                label: "来源", selection: model.filterProvider, options: model.providerOptions) {
+                label: "来源", selection: model.filterProvider,
+                display: Self.providerOptionLabel, options: model.providerOptions) {
                 model.filterProvider = $0
             }
-            usageFilterMenu(
-                label: "模型", selection: model.filterModel, options: model.modelOptions,
-                display: Self.modelOptionLabel) {
-                model.filterModel = $0
-            }
+            modelCascadeMenu
             usageFilterMenu(
                 label: "智能体", selection: model.filterAgent, options: model.agentOptions) {
                 model.filterAgent = $0
             }
             Spacer(minLength: 0)
         }
+    }
+
+    /// 模型级联菜单（B-13 ①，web standSelect 级联同构：'' 全部 + provider 分组
+    /// Section，组内 = 「provider/model」复合键；选择走 selectModelFilter——
+    /// provider+model 同拍绑定，恰好一次取数）。
+    private var modelCascadeMenu: some View {
+        let groups = model.modelOptionsGrouped
+        return Menu {
+            Button("全部") { model.selectModelFilter("") }
+            ForEach(groups, id: \.provider) { group in
+                Section(group.provider) {
+                    ForEach(group.keys, id: \.self) { key in
+                        Button(Self.modelOptionLabel(key)) { model.selectModelFilter(key) }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text("模型")
+                    .font(DS.font(named: "meta"))
+                    .foregroundStyle(DS.frameTextMuted)
+                Text(model.filterModel.isEmpty ? "全部" : Self.modelOptionLabel(model.filterModel))
+                    .font(DS.font(named: "meta").weight(.medium))
+                    .foregroundStyle(DS.frameTextBright)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .medium))
+                    .foregroundStyle(DS.frameTextMuted)
+            }
+            .padding(.horizontal, DS.space(named: "s2"))
+            .frame(height: 22)
+            .background(Capsule().fill(DS.surface.opacity(0.6)))
+            .overlay(Capsule().strokeBorder(DS.glassBorder, lineWidth: 1))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("用量筛选：模型")
     }
 
     /// 复合键显示（usageDashboard.js:287 模型维度行身份同构：`provider · 模型名`）。
@@ -2314,6 +2600,20 @@ struct UsageOverlayView: View {
                     .font(DS.font(named: "hint").weight(.medium))
                     .foregroundStyle(DS.frameText)
                 Spacer(minLength: 0)
+                // B-13 ②：下钻开关（web .ud-drill-open「展开当日明细」:1277-1282 同位）。
+                Button {
+                    if model.drillOpen { model.closeDrill() } else { model.openDrill() }
+                } label: {
+                    Text(model.drillOpen ? "收起当日明细" : "展开当日明细")
+                        .font(DS.font(named: "meta"))
+                        .foregroundStyle(DS.frameTextBright)
+                        .padding(.horizontal, DS.space(named: "s2"))
+                        .frame(height: 22)
+                        .background(Capsule().fill(DS.surface.opacity(0.6)))
+                        .overlay(Capsule().strokeBorder(DS.glassBorder, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("当日明细")
                 Button {
                     if let d = model.curveDate { model.selectCell(dayKey: d) }
                 } label: {
@@ -2340,6 +2640,270 @@ struct UsageOverlayView: View {
             .strokeBorder(DS.glassBorder, lineWidth: 1))
         .accessibilityLabel("分时曲线")
     }
+
+    /// 下钻段（B-13 ②，web .ud-drill :360-433 + loadDrill/renderRank/renderTable
+    /// :1399-1601 同构：标题 + 维度切换 + 命中率排行（最高/最低 5）+ 明细表
+    /// （总量 Top-10，8 列 tabular-nums）+ agent 行类别展开（dim=category 二次聚合））。
+    @ViewBuilder
+    private var drillSection: some View {
+        VStack(alignment: .leading, spacing: DS.space(named: "s1")) {
+            HStack {
+                Text(drillTitle)
+                    .font(DS.font(named: "hint").weight(.medium))
+                    .foregroundStyle(DS.frameText)
+                Spacer(minLength: 0)
+                ForEach(UsagePanelModel.DrillDim.allCases, id: \.self) { d in
+                    Button {
+                        model.drillDim = d
+                    } label: {
+                        Text(d.rawValue)
+                            .font(DS.font(named: "meta"))
+                            .foregroundStyle(model.drillDim == d ? DS.frameTextBright : DS.frameTextMuted)
+                            .padding(.horizontal, DS.space(named: "s1"))
+                            .frame(height: 22)
+                            .background(Capsule().fill(model.drillDim == d ? DS.rowActive : Color.clear))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("下钻维度：\(d.rawValue)")
+                }
+                Button(action: { model.closeDrill() }) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(DS.frameTextMuted)
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("收起下钻明细")
+            }
+            if let err = model.drillError {
+                HStack(spacing: DS.space(named: "s2")) {
+                    Text("下钻读取失败：\(err)")
+                        .font(DS.font(named: "meta"))
+                        .foregroundStyle(DS.frameTextDim)
+                    Button("重试") { Task { await model.loadDrill() } }
+                        .font(DS.font(named: "meta"))
+                        .foregroundStyle(DS.frameTextBright)
+                        .buttonStyle(.plain)
+                }
+            } else if model.drillBuckets.isEmpty {
+                Text("当日无该维度记录")
+                    .font(DS.font(named: "meta"))
+                    .foregroundStyle(DS.frameTextDim)
+            } else {
+                drillRank
+                drillTable
+            }
+        }
+        .padding(DS.space(named: "s2"))
+        .background(RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous)
+            .fill(DS.surface.opacity(0.72)))
+        .overlay(RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous)
+            .strokeBorder(DS.glassBorder, lineWidth: 1))
+        .accessibilityLabel("当日明细")
+        // 翻日/翻维 = 行集换代，类别展开集即清（新行需重新展开再取数）。
+        .onChange(of: model.curveDate) { _, _ in expandedAgentKeys = [] }
+        .onChange(of: model.drillDim) { _, _ in expandedAgentKeys = [] }
+    }
+
+    private var drillTitle: String {
+        guard let key = model.curveDate else { return "" }
+        let parts = key.split(separator: "-").compactMap { Int($0) }
+        let day = parts.count == 3 ? "\(parts[1])月\(parts[2])日" : key
+        return "\(day) 明细"
+    }
+
+    /// 命中率排行（web renderRank :1466-1511 + .ud-rank-row 同构：键 | 条 | 值，
+    /// 最高/最低两组；无数据行不出组）。
+    @ViewBuilder
+    private var drillRank: some View {
+        let rows = UsagePanelModel.drillRankRows(model.drillBuckets)
+        if !rows.top.isEmpty {
+            VStack(alignment: .leading, spacing: DS.space(named: "hair")) {
+                drillRankGroup("命中率最高", rows.top)
+                if !rows.bottom.isEmpty { drillRankGroup("命中率最低", rows.bottom) }
+            }
+        }
+    }
+
+    private func drillRankGroup(_ title: String, _ rows: [(key: String, rate: Double)]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(DS.font(named: "meta"))
+                .foregroundStyle(DS.frameTextDim)
+            ForEach(rows.indices, id: \.self) { i in
+                let r = rows[i]
+                HStack(spacing: DS.space(named: "s2")) {
+                    Text(Self.drillKeyDisplay(r.key))
+                        .font(DS.font(named: "meta"))
+                        .foregroundStyle(DS.frameText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(minWidth: 60, maxWidth: 140, alignment: .leading)
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(DS.etchedBg)
+                            Capsule().fill(DS.usageCell3)
+                                .frame(width: geo.size.width * min(max(r.rate, 2), 100) / 100)
+                        }
+                    }
+                    .frame(height: 6)
+                    Text(String(format: "%.1f%%", r.rate))
+                        .font(DS.font(named: "meta"))
+                        .foregroundStyle(DS.frameTextDim)
+                        .monospacedDigit()
+                        .frame(width: 52, alignment: .trailing)
+                }
+            }
+        }
+    }
+
+    /// 明细表（web renderTable :1513-1601 + .ud-table 同构：总量 Top-10，8 列，
+    /// 数字列右对齐 tabular；缓存写未上报 = 「未上报」，估算桶挂「估算」徽记，
+    /// 键单元 tooltip 带推理 token（未上报如实录））。
+    private var drillTable: some View {
+        let rows = UsagePanelModel.drillTableRows(model.drillBuckets)
+        return VStack(alignment: .leading, spacing: 0) {
+            drillTableRowHeader
+            ForEach(rows.indices, id: \.self) { i in
+                drillTableRow(rows[i])
+                if model.drillDim == .agent, expandedAgentKeys.contains(rows[i].key) {
+                    drillCategoryRow(rows[i].key)
+                }
+            }
+        }
+    }
+
+    private var drillTableRowHeader: some View {
+        HStack(spacing: 0) {
+            Text("维度键").drillColKey()
+            Text("调用次数").drillColNum()
+            Text("输入").drillColNum()
+            Text("输出").drillColNum()
+            Text("缓存读").drillColNum()
+            Text("缓存写").drillColNum()
+            Text("总消耗").drillColNum()
+            Text("命中率").drillColNum(width: 52)
+        }
+        .font(DS.font(named: "meta"))
+        .foregroundStyle(DS.frameTextDim)
+        .padding(.vertical, DS.space(named: "hair"))
+        .overlay(alignment: .bottom) { Rectangle().fill(DS.glassBorder).frame(height: 1) }
+    }
+
+    private func drillTableRow(_ b: UsageBucketDTO) -> some View {
+        let total = (b.inputTokens ?? 0) + (b.outputTokens ?? 0)
+        let unreported = b.cacheWriteReported == false
+        let rate = UsagePanelModel.hitRateOf(b)
+        return HStack(spacing: 0) {
+            HStack(spacing: 4) {
+                Text(Self.drillKeyDisplay(b.key, dim: model.drillDim))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if (b.estimatedCount ?? 0) > 0 {
+                    Text("估算")
+                        .font(.system(size: 8, weight: .medium))
+                        .foregroundStyle(DS.frameTextDim)
+                        .padding(.horizontal, 4)
+                        .background(Capsule().fill(DS.etchedBg))
+                }
+                if model.drillDim == .agent {
+                    Button {
+                        if expandedAgentKeys.contains(b.key) {
+                            expandedAgentKeys.remove(b.key)
+                        } else {
+                            expandedAgentKeys.insert(b.key)
+                            Task { await model.loadDrillCategory(b.key) }
+                        }
+                    } label: {
+                        Text(expandedAgentKeys.contains(b.key) ? "收起类别" : "展开类别")
+                            .font(.system(size: 9))
+                            .foregroundStyle(DS.frameTextBright)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("类别明细：\(Self.drillKeyDisplay(b.key, dim: model.drillDim))")
+                }
+            }
+            .help(drillKeyHelp(b))
+            .drillColKey()
+            Text(String(b.count ?? 0)).drillColNum()
+            Text(Self.tokenText(b.inputTokens)).drillColNum()
+            Text(Self.tokenText(b.outputTokens)).drillColNum()
+            Text(Self.tokenText(b.cacheReadTokens)).drillColNum()
+            Text(unreported ? "未上报" : Self.tokenText(b.cacheWriteTokens))
+                .drillColNum()
+                .foregroundStyle(unreported ? DS.frameTextDim : DS.frameText)
+            Text(Self.tokenText(total)).drillColNum()
+            Text(rate.map { String(format: "%.1f%%", $0) } ?? "—").drillColNum(width: 52)
+        }
+        .font(DS.font(named: "meta"))
+        .foregroundStyle(DS.frameText)
+        .monospacedDigit()
+        .padding(.vertical, 2)
+    }
+
+    /// agent 行类别明细（web renderAgentKeyCell :1634-1681 dim=category 二次聚合
+    /// 同构：类别名 | 总量 | 次数；加载中/空态如实出）。
+    private func drillCategoryRow(_ agentKey: String) -> some View {
+        Group {
+            if let cats = model.drillCategories[agentKey] {
+                let sorted = cats.sorted {
+                    (($0.inputTokens ?? 0) + ($0.outputTokens ?? 0))
+                        > (($1.inputTokens ?? 0) + ($1.outputTokens ?? 0))
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("类别明细")
+                        .font(DS.font(named: "meta"))
+                        .foregroundStyle(DS.frameTextDim)
+                    if sorted.isEmpty {
+                        Text("—").font(DS.font(named: "meta")).foregroundStyle(DS.frameTextDim)
+                    }
+                    ForEach(sorted.indices, id: \.self) { i in
+                        let c = sorted[i]
+                        HStack(spacing: DS.space(named: "s2")) {
+                            Text(UsagePanelModel.categoryLabel(c.key))
+                                .font(DS.font(named: "meta"))
+                                .foregroundStyle(DS.frameText)
+                            Text(Self.tokenText((c.inputTokens ?? 0) + (c.outputTokens ?? 0)))
+                                .font(DS.font(named: "meta"))
+                                .foregroundStyle(DS.frameTextDim)
+                                .monospacedDigit()
+                            Text("\(c.count ?? 0)次")
+                                .font(DS.font(named: "meta"))
+                                .foregroundStyle(DS.frameTextDim)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+                .padding(.leading, DS.space(named: "s3"))
+                .padding(.vertical, 2)
+                .drillColKey()
+            } else {
+                Text("加载中…")
+                    .font(DS.font(named: "meta"))
+                    .foregroundStyle(DS.frameTextDim)
+                    .drillColKey()
+            }
+        }
+        .padding(.bottom, 2)
+    }
+
+    /// 下钻键显示（web :1487-1497/:1544-1550 同构：模型=「provider · 模型名」、
+    /// 来源=未知来源兜底、agent=原键；bot 目录/头像面原生缺——诚实近似档）。
+    private func drillKeyDisplay(_ key: String, dim: UsagePanelModel.DrillDim) -> String {
+        switch dim {
+        case .model: return Self.modelOptionLabel(key)
+        case .provider: return Self.providerOptionLabel(key)
+        case .agent: return key
+        }
+    }
+
+    /// 键单元 tooltip（web reasoningTitle :1558-1561 同构：推理 token 缺席 = 未上报）。
+    private func drillKeyHelp(_ b: UsageBucketDTO) -> String {
+        guard let r = b.reasoningTokens else { return "推理 未上报" }
+        return "推理 \(r)"
+    }
+
+    // MARK: B-13 ④ hit-0 斜纹（web usage.css:260-263 精确复刻）
 
     private var curveTitle: String {
         guard let key = model.curveDate else { return "" }
@@ -2423,8 +2987,8 @@ struct UsageOverlayView: View {
         }
     }
 
-    /// 单格（分档着色 + tooltip；hit-0 加重复斜纹近似档；点格开关分时曲线，
-    /// 选中格描环——web 点格载分时面同语义）。
+    /// 单格（分档着色 + tooltip；hit-0 加 web 精确复刻斜纹；点格开关分时曲线 +
+    /// 下钻，选中格描环——web 点格载分时面同语义）。
     private func heatCell(_ date: Date, calendar: Calendar) -> some View {
         let level = model.level(for: date, calendar: calendar)
         let bucket = model.heatmapByDate[UsagePanelModel.dayKey(date, calendar: calendar)]
@@ -2451,19 +3015,28 @@ struct UsageOverlayView: View {
             .accessibilityLabel(Self.heatTooltip(date: date, bucket: bucket, calendar: calendar))
     }
 
-    /// hit-0 重复斜纹近似档（web usage.css:262 repeating-linear-gradient(45deg,
-    /// transparent 0 2px, rgba(128,128,128,.08) 2px 4px) 逐字复刻登记为近似档；
-    /// B-12 ③ 由单线升级为三线重复条纹组，45° 间距 ≈ 格径 1/3）。
+    /// hit-0 斜纹（B-13 ④，web usage.css:260-263 精确复刻）：repeating-linear-
+    /// gradient(45deg, transparent 0 2px, rgba(128,128,128,.08) 2px 4px) 逐字换算
+    /// ——2px 透明 + 2px 灰纹（128 灰 @8%）交替，条带「\」向（CSS 45deg 渐变轴
+    /// 指向右上，色带与之垂直）；B-12 三线近似档斜向为「/」与 web 相反、纹色过重
+    /// （0.30 vs 0.08），本批一并订正。
     static func hitZeroStripes(size: CGFloat) -> some View {
-        ZStack {
-            ForEach(0..<3, id: \.self) { i in
-                Rectangle()
-                    .fill(DS.frameTextDim.opacity(0.30))
-                    .frame(width: size * 1.6, height: 1.2)
-                    .rotationEffect(.degrees(-45))
-                    .offset(y: CGFloat(i - 1) * (size / 3))
+        let span = size * 2 // 覆盖旋转对角
+        let pairs = Int(ceil(span / 4))
+        return VStack(spacing: 0) {
+            ForEach(0..<max(pairs, 1) * 2, id: \.self) { i in
+                if i.isMultiple(of: 2) {
+                    Color.clear.frame(height: 2)
+                } else {
+                    Rectangle()
+                        .fill(Color(red: 128.0 / 255.0, green: 128.0 / 255.0, blue: 128.0 / 255.0)
+                            .opacity(0.08))
+                        .frame(height: 2)
+                }
             }
         }
+        .frame(width: span, height: span)
+        .rotationEffect(.degrees(45))
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
     }
@@ -2523,7 +3096,7 @@ struct UsageOverlayView: View {
     }
 
     private var honestNote: some View {
-        Text("下钻表格未接（B-12 已接分时曲线 + 维度筛选；web drilldown 表格面缺位）")
+        Text("筛选选项源 = 实际用量（配置面缺，B-12 登记）；下钻 agent 键为原键（bot 目录/头像面缺）")
             .font(DS.font(named: "meta"))
             .foregroundStyle(DS.frameTextDim)
     }
@@ -2540,6 +3113,21 @@ struct UsageOverlayView: View {
 /// 面不外溢）。
 extension Int64 {
     var tokenCountText: String { UsageOverlayView.tokenText(self) }
+}
+
+/// B-13 ② 下钻表列宽面（web .ud-table th/td padding+nowrap 同域）：键列左对齐
+/// 可截断（min 90 / max 150），数字列定宽右对齐——值走 tokenText 缩写，整表
+/// 不出横向滚动（web width:100% 同形）。
+private extension View {
+    func drillColKey() -> some View {
+        frame(minWidth: 90, maxWidth: 150, alignment: .leading)
+            .padding(.horizontal, DS.space(named: "s2"))
+    }
+
+    func drillColNum(width: CGFloat = 60) -> some View {
+        frame(width: width, alignment: .trailing)
+            .padding(.horizontal, DS.space(named: "s2"))
+    }
 }
 
 // MARK: - 设置浮层（sidebar.js renderSettings / settingsRows.css——只读诚实面）
