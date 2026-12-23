@@ -511,6 +511,17 @@ export function setBusy(sessionId) {
   }
 }
 
+// 触屏闸（2026-12-24 手机软键盘遮挡批 · #6015/#6033/#6024）：turn 终态自动聚焦只认
+// 「桌面指针」。判据 = matchMedia('(pointer: fine)')（主指针为鼠标类；守卫风格同本
+// 文件 prefers-reduced-motion 读法）。手机壳 / Safari PWA 上终态帧到场时，作者读屏
+// 的近期点按即构成 user-activation ⇒ 编程 focus 必弹软键盘，而键盘不缩布局视口
+// （composer 无 visualViewport 键盘重排）⇒ 底部输入框被盖住。触屏（coarse）或
+// matchMedia 不可用一律不抢焦——触屏用户点输入框本就会弹键盘，代弹有害无益；
+// 桌面行为原样保留。负对照 = tests/clearbusy-touch-focus-gate.spec.mjs（触屏腿改前必红）。
+function finePointerActive() {
+  return typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches;
+}
+
 export function clearBusy(sessionId, opts = {}) {
   state.busySessionIds.delete(sessionId);
   // 输入框状态文字及时批（2026-12-21）：终态/收口路径撤「停止中」在册——input.js
@@ -535,10 +546,12 @@ export function clearBusy(sessionId, opts = {}) {
     // 可写元素）里打的字会被夺焦、续打落到主输入框。
     // 语义：只在「无进行中的输入」（焦点在 body / 非可写元素 / 本输入框）时移交焦点，
     // 既有「turn 结束聚焦主输入框」行为保持不变——不整体删除焦点管理。
+    // 触屏闸（2026-12-24 finePointerActive）：桌面指针照旧聚焦；触屏不抢焦——手机上
+    // 终态帧编程 focus 会弹软键盘并盖住 composer（见 helper 注）。
     const focused = document.activeElement;
     const isWritable = !!focused && (focused.tagName === 'TEXTAREA' || focused.tagName === 'INPUT' ||
       (focused instanceof HTMLElement && focused.isContentEditable === true));
-    if (input && !(isWritable && focused !== input)) input.focus();
+    if (input && finePointerActive() && !(isWritable && focused !== input)) input.focus();
     refreshSendButtonState();
   }
 }
