@@ -1,3 +1,22 @@
+# Worktree Manifest — 手机端联系人页「当前 Bot」行缩进不齐（fix/contacts-bot-row-indent-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `fix/contacts-bot-row-indent-20261223`（自 feat/base @ `8d853b384` 切出；waiting-merge，不 push）
+- **Task**: 作者 2026-12-23 10:16 真机截图报障——手机端联系人页 Bot 分组里，当前 Bot（Mashiro）行被单独套白色圆角卡，且名称/副行起点比其它 Bot 行右移一段；要求当前 Bot 行与其它 Bot 行左对齐、缩进一致（高亮可保留，不得改变文字起点/行高/头像位置）。
+- **根因（全部实测，Playwright 几何探针 + 样式规则归因，探针脚本落 evidence/probe/）**: 联系人页 Bot 行唯一渲染点 `contacts.js#botContactRow`（contact s.js:400-402 建 `fm-row fm-friend-row fm-bot-row`，402 给当前 Bot 打 `data-default-bot="1"`）；**滑删包装只挂非默认行**（contacts.js:461-462 `if (!bot.isDefault) enhanceConvRowSwipe(...)`）⇒ 其它 Bot 行 = `.fm-row.conv-swipe-item`（swipeActions.css:9-23 `display:block; padding:0`）+ 内层 `.conv-swipe-content` 携几何（swipeActions.css:47-53 ⇒ pad-left `--conv-row-pad-left`=`--ds-space-half`=2px、gap `--conv-row-gap`=`--ds-space-2`=8px），而当前 Bot 行保留裸 `.fm-row` 几何（手机层 mobileLayer.css:5402-5406 `padding: 0 10px`、gap 10px）⇒ 探针实测：默认行 avatar.x=18/name.x=64，普通行 avatar.x=10/name.x=54（头像 +8、名称 +10），**桌面层同偏差**（同名 token 同失配），行高 44 双方一致。「白色圆角卡」= `.fm-row:hover` 玻璃 hover 填充（手机亮档实测计算值 **rgb(255,255,255)**）——iOS 点按/返回后 hover 残留的**高亮态**，非独立样式；按作者令保留，本批只修几何。
+- **改动**（CSS-only，1 文件）:
+  - `src/main/resources/web/css/botMode.css`：新增 `.fm-bot-row[data-default-bot]`（`gap: var(--conv-row-gap)` + `padding-left: var(--conv-row-pad-left)`，桌面层即生效）+ `body.mobile-layer` 同选择器覆写 `padding-left`（压过 `body.mobile-layer .fm-row` 的 10px 横垫）。**消费与 swipe 行同一对 token**（design-system.css:207/209 单源），几何随 swipe 面同步；只动水平起点，行高/头像尺寸/垂直居中/高亮态零触碰；`data-default-bot` 属性与「默认 Bot 无滑删」契约原样保留。
+- **验证**:
+  - 几何探针四组合（桌面亮/暗 + 手机 390×844 亮/暗）before/after 截图 + computed dump：after 默认行 avatar.x=10/name.x=54/rowH=44，与普通行**逐值相等**（before 为 18/64）— `D:\stand\stand\.stand\tmp\contacts-bot-row-indent-20261223\evidence\`（before-*/after-*.png + before/after-mobile-light-rows.json + after-hover-demo-mobile-light.png 白卡态演示）。
+  - `npx playwright test tests/unify-chat-contacts-delete.spec.mjs` **2/2 绿**（钉住 `data-default-bot="1"` + 默认行无 `.conv-swipe-btn-delete` + 自定义 Bot 滑删不变）。
+  - 基线对拍：`tests/contacts-empty-bots-regression.spec.mjs` 4 红在本批 stash 后纯基 `8d853b384` 同签名复现——先在失败，与本批无关（bot-release-hide.spec.mjs 为独立 node 脚本，不在 playwright 收集面）。
+- **残留面（如实登记）**: ① 入口行（新的朋友/设备/Bot/发起群聊）同为非 swipe 行，横垫与 swipe 行的同一失配仍在——作者令范围是「当前 Bot 行 vs 其它 Bot 行」，入口行排版未动；② 真机截图里「Auto」行无头像（渲染面另一问题）未在本批范围。
+
+## 红线遵守
+未 push、未打 tag、未动 VERSION、未碰 :6138；主检出只读未动（worktree = `.stand/worktrees/contacts-bot-row-indent-20261223`）。
+
+---
+
 # Worktree Manifest — #5885 内置浏览器打不开页面：动态导入 chunk 失效（fix/browser-takeover-stale-chunk-20261222）
 
 ## 批次记录（叙述式）
