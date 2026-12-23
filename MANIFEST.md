@@ -1,3 +1,19 @@
+# Worktree Manifest — 群窗 senderBot 行头像停滞恒空白修复（fix/group-bot-avatar-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `fix/group-bot-avatar-20261223`（自 feat/base @ `8d853b384` 切出；waiting-merge，不 push）
+- **Task**: 派发 2026-12-23 10:26（作者 IMG_2875 真机实拍）——手机端群聊页 Bot 消息头（「Auto [Bot] Mashiro 的 Bot」行）无头像，footer「Auto」药丸灰空圆；要求与单聊一致显示该 Bot 头像。
+- **根因（证据链，全部实测）**: 字节请求**停滞**（relay bulk stall）时 `<img>` 不发 error 也不发 load——引擎日志 2026-12-22 22:38:40 WARN `stand.neblink.relay portal http cycle failed … error=relay pipelined frame did not complete within 80000ms — bulk writer still draining (slow WAN / path stall?) … path=/api/bots/bot-6b03c5c0/pet/sheet.png headSent=true`（evidence/relay-stall-log.txt）。群行头像链首帧=上传图 `<img>`、升级链 await `probePetSheetShared`（1.3MB sheet）：旧 buildUploadedAvatarEl 无看门狗 ⇒ 第一帧永久 pending，回落/升级链全不触发；旧 probePetSheet 无超时且共享探测缓存钉死挂起 ⇒ 头部 28px 槽（bg #eaecf0 近不可见）与药丸灰圆恒空白。其余三面全排除：**代码** = :6138 实取 served messages.js 与 HEAD 逐字节同（644700B，groupBotAuthorSpec:6458 resolveBotAvatar 在役），release a19105d48 与 HEAD 仅 JSDoc cast 一行；**线形** = BotStore.scala:300/310 bot 记录内嵌 avatarUrl+pet（与磁盘 bots.json 同构）；**数据** = 磁盘 avatar 256×256 PNG + pet/sheet.png 1.3MB 可读（idle 首帧非空白）。复现：真数据桩 Chromium/WebKit × 桌面/手机 × 浅/深 八腿全绿（不复现）；字节挂起桩即复现（t+2s/t+9.5s 均 pending img，两槽同空白——与实拍同形）。
+- **改动**:
+  - `src/main/resources/web/js/botAvatar.js`：buildUploadedAvatarEl 载入**看门狗**（8s 无 load/error 按失败回落身份标识）+ 重试拍改**脱管加载**（img 不回插，load 成功才回插——回落期间槽位恒有身份标识，消灭旧实现「img 先回插、pending 二次白圈」窗口；onFallback 兼作当前节点变更通道，恢复时同步 holder.node）；健康路径零触碰（字节秒回不进看门狗）。
+  - `src/main/resources/web/js/petAssets.js`：probePetSheet 单发超时（PROBE_TIMEOUT_MS=12s，停滞按「表不可用」false）；probePetSheetShared 落定 false 不再钉死缓存（下一轮渲染可重探——停滞自愈后免整页刷新即可升级；并发期共享不变）。
+  - `tests/group-bot-avatar-grouprow.spec.mjs`（新增 10 用例）：P1 健康升级面（群行作者槽 28px 动画面 + 药丸静态支——补旧 group-bot-web P1a 只断 childElementCount>0、像素兜底即过的盲区）；P2 双停滞（avatar+sheet 挂起）8s 看门狗回落、槽位永不恒空白；P3 仅 sheet 停滞 12s 探测超时落定、已载入头像保持在场。
+- **验证**: 新 spec 10/10 绿；既有 bot-avatar-resolve 35 PASS、bot-avatar-consistency 24 PASS、avatar-cache-instant ALL PASS、pet-avatar-h1-shadow 269 PASS、group-bot-web 66/66 绿；真数据四组合（chromium 桌面/手机 × 浅/深）改前改后 settledAs=pet / petNodesInRow=2 全同（健康零回归）；停滞桩改前两槽恒 pending img（空白）、改后 8s 回落身份标识（视觉证据 .stand/tmp/group-bot-avatar-20261223/evidence/stall-desktop-light-{before,after}-row.png）。
+- **红线遵守**: 未 push / 未打 tag / 未改 VERSION / 未重启 :6138（对 :6138 仅只读 GET 静态资产与日志 grep）；主检出零触碰（隔离 worktree `.stand/worktrees/group-bot-avatar-20261223`）；截图/过程件全落 `.stand/tmp/group-bot-avatar-20261223/`。
+
+## 红线遵守
+- 未 push、未打 tag、未改 VERSION、未重启 :6138（waiting-merge 纪律；本支仅本地提交）。
+
 # Worktree Manifest — #5885 内置浏览器打不开页面：动态导入 chunk 失效（fix/browser-takeover-stale-chunk-20261222）
 
 ## 批次记录（叙述式）
