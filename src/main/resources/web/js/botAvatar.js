@@ -262,6 +262,96 @@ function uploadedAvatarUrl(bot) {
   return src;
 }
 
+/* ── 上传像素 PNG 的内容归一（2026-12-23 作者报障 IMG_2887「像素头像一大一小」②）──
+ * 根因：botMode 像素导出 PNG 自带透明边距（网格 bake 边距 + 画布内留白），实测默认鸭
+ * 256×256 内容 bbox 仅 112×112（≈43.75% 圆径），`object-fit: cover` 原样显示 ⇒ 与身份
+ * 标识 SVG（定边距 7/11 ≈ 63.6%）同列表一大一小。
+ * 修法：解码后 canvas 量 alpha bbox —— **有真实透明边距**（像素导出形态）就 1:1 裁剪到
+ * 「bbox ± max 边/14」（与 botAvatarMark.js 的 SVG 内容 viewBox 同一目标占比 ≈7/8，像素
+ * 不重采样、不发糊）；**不透明照片**（无 alpha）与**满幅内容**（≥97%）零改动（cover 契约
+ * 不变）。结果按源 URL 会话内缓存（一次量测，跨重渲/跨面复用）；任何一步失败都回 null
+ * = 原图原样，绝不破图。 */
+/** 归一结果缓存：源 URL -> dataURL（null = 不适用/失败，保持原图）。 @type {Map<string, Promise<string|null>>} */
+const normalizedUploads = new Map();
+/** 缓存上限（FIFO；头像 URL 数远小于此，正常永不触发）。 */
+const NORMALIZED_UPLOAD_CAP = 256;
+/** 量测/裁剪只处理像素导出量级（botMode 导出 = 256px）；大图按照片对待零改动。 */
+const UPLOAD_NORM_MAX_EDGE = 512;
+
+/**
+ * 源上传图的内容归一形态（异步；null = 保持原图）。
+ * @param {string} src 上传图 URL（/api/… 或 data:）
+ * @returns {Promise<string|null>}
+ */
+function uploadedPixelNormalized(src) {
+  const key = String(src || '');
+  if (!key || /^(?:blob|mailto|tel):/i.test(key)) return Promise.resolve(null);
+  const hit = normalizedUploads.get(key);
+  if (hit) return hit;
+  const job = new Promise((resolve) => {
+    const probe = new Image();
+    const fail = () => resolve(null);
+    const timer = setTimeout(fail, 8000); // 与载入看门狗同上限：停滞不解归一
+    probe.onload = () => {
+      clearTimeout(timer);
+      try {
+        const w = probe.naturalWidth;
+        const h = probe.naturalHeight;
+        if (!w || !h || w > UPLOAD_NORM_MAX_EDGE || h > UPLOAD_NORM_MAX_EDGE) { resolve(null); return; }
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const g = c.getContext('2d', { willReadFrequently: true });
+        if (!g) { resolve(null); return; }
+        g.drawImage(probe, 0, 0);
+        const d = g.getImageData(0, 0, w, h).data; // 跨域图此处抛错 ⇒ null = 原样
+        let x0 = w, y0 = h, x1 = -1, y1 = -1, transparent = false;
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const a = d[(y * w + x) * 4 + 3];
+            if (a < 8) transparent = true;
+            else {
+              if (x < x0) x0 = x;
+              if (x > x1) x1 = x;
+              if (y < y0) y0 = y;
+              if (y > y1) y1 = y;
+            }
+          }
+        }
+        if (!transparent || x1 < 0) { resolve(null); return; } // 照片（无 alpha）：零改动
+        const bw = x1 - x0 + 1;
+        const bh = y1 - y0 + 1;
+        if (Math.max(bw, bh) >= Math.min(w, h) * 0.97) { resolve(null); return; } // 满幅内容：零改动
+        // 相对边距 = max(内容宽,高)/14 每侧 ⇒ 裁后内容占比 7/8，与 SVG 身份标识同值。
+        const pad = Math.floor(Math.max(bw, bh) / 14);
+        const sx = Math.max(0, x0 - pad);
+        const sy = Math.max(0, y0 - pad);
+        const sw = Math.min(w, x1 + 1 + pad) - sx;
+        const sh = Math.min(h, y1 + 1 + pad) - sy;
+        if (sw <= 0 || sh <= 0) { resolve(null); return; }
+        const out = document.createElement('canvas');
+        out.width = sw;
+        out.height = sh;
+        const og = out.getContext('2d');
+        if (!og) { resolve(null); return; }
+        og.imageSmoothingEnabled = false; // 1:1 裁剪不重采样，像素风保 crisp
+        og.drawImage(probe, sx, sy, sw, sh, 0, 0, sw, sh);
+        resolve(out.toDataURL('image/png'));
+      } catch {
+        resolve(null); // 受限/异常 ⇒ 原图原样，绝不破图
+      }
+    };
+    probe.onerror = () => { clearTimeout(timer); resolve(null); };
+    probe.src = key;
+  });
+  normalizedUploads.set(key, job);
+  if (normalizedUploads.size > NORMALIZED_UPLOAD_CAP) {
+    const first = normalizedUploads.keys().next();
+    if (!first.done) normalizedUploads.delete(first.value);
+  }
+  return job;
+}
+
 /**
  * 上传图头像节点（手机面板头像一致性批 2026-12-22 重写自愈语义）。
  *
@@ -299,6 +389,17 @@ function buildUploadedAvatarEl(bot, size, alt, onFallback) {
   img.style.flexShrink = '0';
   img.draggable = false;
   if (!base) return img; // 无 URL 不应走到本构造器（buildFallbackEl 已分流）；防御空转
+
+  /** 内容归一换源（像素导出 PNG 裁边距；照片/失败 = 原样）：只在 img **在场且已落定**
+   *  时换（重试拍脱管期不碰，避免与回插链竞态）；换出的 dataURL 加载不走网络、不走
+   *  看门狗（settled 已成立），error 兜底对它保持 no-op（settled ⇒ fallbackNow 直返）。 */
+  const applyNormalizedSrc = () => {
+    void uploadedPixelNormalized(base)
+      .then((u) => {
+        if (u && settled && img.isConnected && img.getAttribute('src') !== u) img.src = u;
+      })
+      .catch(() => { /* 归一失败 = 原图原样 */ });
+  };
 
   const RETRY_DELAYS = [2000, 6000, 15000];
   /** 载入看门狗：字节请求**停滞**时 <img> 不发 error 也不发 load（引擎 relay bulk
@@ -371,12 +472,15 @@ function buildUploadedAvatarEl(bot, size, alt, onFallback) {
       ph.replaceWith(img);
       if (onFallback) onFallback(img);
     }
+    // 内容归一（像素导出裁边距；量测/裁剪异步一跳，warm 缓存命中时同步换源）。
+    applyNormalizedSrc();
   }, { once: true });
   img.addEventListener('error', () => {
     if (img.isConnected) fallbackNow(); // 首帧失败 ⇒ 回落
     else scheduleRetry(); // 重试拍失败 ⇒ 下一拍（占位身份标识保持在场）
   });
   armWatchdog();
+  applyNormalizedSrc(); // 缓存已热 ⇒ 构建即换源（免首帧闪原图边距）
   return img;
 }
 
