@@ -1,6 +1,28 @@
 # Worktree Manifest — #5885 内置浏览器打不开页面：动态导入 chunk 失效（fix/browser-takeover-stale-chunk-20261222）
 
 ## 批次记录（叙述式）
+- **Branch**: `fix/restart-leg-guard-20261223`（自 feat/base `8d853b384` 切出；worktree `.stand/worktrees/fix-restart-leg-guard-20261223`；未 push、未合入；未动主检出、未重启 :6138、未执行任何真实换包/重启）。
+- **Task**: 修 2026-12-23 换包重启失败暴露的重启/看门狗脚本缺陷（事故报告 `.stand/tmp/restart-failure-20261223/report.md`），目标「下次换包/重启不再自断腿」。报告建议 ①②③（必做）+ ④⑤ 全部落地。
+- **根因→修对应**:
+  - **① in-tree 护栏静默假阴性（根因 3）**: 入口护栏三态化 + 决策日志 + fail-safe 反转——adapter 新增 `os_in_instance_tree_decision`（IN-TREE/NOT-IN-TREE/UNDETERMINED，POSIX 与 win 两侧同实现），判定输入（me/ppid/port/上行链/命中点）与结论逐行落 stage；判定不出（UNDETERMINED：lsof/netstat 不可用、winproc 快照失败、64 跳不收敛）时**宁 daemonize 不留树内**（`stand-restart.sh` 入口护栏改走三态；`NEBFLOW_RESTART_FORCE_DETACH` 语义不变）。
+  - **② PROC_WAIT_SECS 45→120（根因 2）**: 注释钉死「必须 ≥ 引擎 ShutdownWatchdog.TotalDeadline=60s」（30s HTTP 排空 + 5s zoneB + 20s 收尾，到点引擎自 Runtime.halt）；门路由下 45s 硬等=对任何满预算排水必然误发 KILL。`nebflow-watchdog.sh` 的 PAUSE_TTL 推导注记同步（最坏持旗 93→94min，2h TTL 结论不变）。
+  - **③ R5 暂停旗存活绑定（根因 4，45min 空窗放大器）**: `begin_action_mode` 旗内首行写创建者 pid；两侧 watchdog（mac `nebflow-watchdog.sh` v3.1 / win `stand-watchdog.win.ps1` v3.1）读旗判定——旗主已死 ⇒ 记「旗主已死，恢复巡检」并按非暂停路径继续（旗仍只读不删）；无 pid 旧形旗（手工 touch）按原 TTL 语义（向后兼容零变化）。
+  - **④ LEG-WINDOW 保险丝（abort_guard 覆盖不到的 SIGKILL 边界）**: restart.sh 从「开始停旧腿」到「新腿 spawn 完成」落心跳 `$NF_HOME/logs/restart-leg-window.json`（stop-old-leg 开始 / LEG_WINDOW 打开 / rollback 窗口三处写；spawn 完成 / rollback 成功 / cleanup 兜底三处清；--check 与 dry-run 不写不清）；win watchdog 保险丝判定 = 心跳过期(>`-LegWindowStaleSecs`，缺省 600s) + 端口无监听 + 无本实例引擎进程 ⇒ 不等 FailThreshold 直接按 DEAD 进 Stage1（仍受限速/冷却闸）；任一条件不满足只记一行绝不动作，心跳只读不删。mac watchdog 未加（Stage1 已覆盖无监听→重启；避免双实现漂移）。
+  - **⑤ 异常退出留痕**: `cleanup_on_exit` 对「hot 代（GEN_ID 非空）+ rc≠0 + 本轮无 `终态:` 行（stage() 记账 RUN_TERMINAL）+ state 停在非终态 phase（preflight/accept/rollback/空）」落 `state=died` + 重写 last-run 报告；SIGKILL 级硬杀 trap 不跑由 ④ 外部保险丝兜。
+- **顺带修复（e2e 实测暴露，② 的必要伴随）**: `leg_identity_ok` ① 双活判定由「裸 pid 活」改「同一 boot（pid@创建时刻）仍活」——PROC_WAIT 45→120 后 Windows pid 复用窗口变宽（ok 案实测: 旧 pid 消亡验证后 ~9s 被瞬时 winproc 助手撞号，裸 alive 误报双活把成功案打成回滚失败）；boot 身份 `capture_old_leg` 本来就采，复用者创建时刻必不同；创建时刻读不到（@unknown 对 @unknown）保持保守按双活。
+- **测试夹具修复**: `ops/test/watchdog-win-notice.test.ps1` / `watchdog-shutdown-stuck.test.ps1` 引用旧名 `nebflow-watchdog.win.ps1`（文件 2026-12-02 已更名 `stand-watchdog.win.ps1`）⇒ 基线上此两测试必然 throw；改指现名后两测试 PASS——本批 win watchdog 改动（③④）由此获得真覆盖。
+- **改动文件**: `ops/stand-restart.sh`（护栏三态+决策日志+fail-safe；PROC_WAIT_SECS=120+注释；旗写 pid；LEG_HEARTBEAT+write/clear 助手+四处接线；cleanup_on_exit ⑤+心跳清理；stage() 终态记账；leg_identity_ok boot 判定）；`ops/stand-restart-os.win.sh`、`ops/stand-restart-os.sh`（三态 decision + 布尔兼容面）；`ops/bin/nebflow-watchdog.sh`（旗主存活绑定 + TTL 注记 + 头注）；`src/main/resources/stand-watchdog.win.ps1`（旗主存活绑定 + LEG-WINDOW 保险丝 + 参数/头注）；`ops/test/watchdog-{win-notice,shutdown-stuck}.test.ps1`（路径指现名）。
+- **验证**（全沙箱零真实重启；基线 @8d853b384 先采 evidence/baseline-*.log，改后逐项对拍，零新增红）:
+  - restart-source-guard: 基线/改后同红=T4 全仓扫描 `mobile/ios/build-on-mac.sh:143`（先在、与本批无关；改后命中清单仍仅此一条 ⇒ 本批新增行零违例）；main() 因该红阻断，等价驱动补跑 syntax/path/matrix 36 探针/六负突变全拒/T3 全过。
+  - restart-lifecycle-unit: 同基线 1 红（Windows 无 signal.SIGKILL，先在）。restart-cli-sync-gate OK；stand-lifecycle 97/49 同基线；watchdog-deaf-probe 10/25 同基线；watchdog-stage2-lockout 21/0。
+  - watchdog-win-notice / watchdog-shutdown-stuck（ps1）: 基线红（旧名 throw）→ 改后 **PASS**。
+  - restart-hot-portable 5 案（ok 148.2s / bad-compile 3.4s / abort-window 142.4s / abort-window-bad 158.6s / detach 153.4s）、restart-hot-jar 5 案（bad-fingerprint 63.7s / hop1-blocked 78.4s / hop1-hardstop 317.8s / hop2-graceful 121.5s / rollback 241.2s，真 JVM 隔离、jar 为现役部署包只读副本）: **全绿**（ok 案首跑红=上述 pid 复用误报，修复后绿；hot-jar 首跑基线 5/5 绿、改后 5/5 绿）。
+  - 定向功能验证: 护栏 NOT-IN-TREE（沙箱 --check 决策行落日志）与 IN-TREE→daemonize（夹具监听者为父进程一跳命中→脱离）两路实测；win watchdog ③ 旗主死恢复巡检（旗不删、巡检续跑）/ 旗主活仍暂停 / ④ 保险丝命中→不等阈值直接 Stage1（stub launcher rc=2）三案全过。
+- **未做/边界**: 报告建议 ⑥（关机链吃满 60s 的独立调查）与 weixin 502 为单列项不属本批；restart-abort-guard 4 案平台性 NOT RUN（夹具自锁「Controller signal mediation and cancellation remain unverified」+ runner 硬编码 /usr/bin/python3 本机不存在）——基线同态非本批引入；cleanup_on_exit 对 --check 无条件删暂停旗的既有怪癖未动（超范围，登记待作者裁定）；`wait_pids_dead`/abort_guard 幂等判据同族「裸 pid」潜在撞号面未扩修（本次未触发，登记观察）。
+- **Evidence**: `D:\stand\stand\.stand\tmp\fix-restart-leg-guard-20261223\evidence\`（baseline-\*.log / after-\*.log / after2-hot-portable.log / after-hot-jar.log）。
+
+
+## 批次记录（叙述式）
 - **Branch**: `fix/browser-takeover-stale-chunk-20261222`（自 feat/base @ `a8f641281` 切出；waiting-merge，不 push）
 - **Task**: #5885（作者 2026-12-22 20:25 实拍报障）——内置浏览器（browser takeover 面）打开页面报「无法通过内置浏览器打开该页面 / Failed to fetch dynamically imported module: …/browserTakeover-OCJ4SUK4.js」。
 - **根因（证据链，全部实测）**: 引擎 16:05-16:07 换装 `2026.12.22-beta.2` jar（apply-restart.log）⇒ web-dist 全量换代（活体验证：`browserTakeover-OCJ4SUK4.js` 在役 404，现行 bundle `app-J7XD44IL.js` 引用的 `browserTakeover-NXDR7GJA.js` 200）。20:24:20 shell 重连（desktop-shell.log attach + daemon.out `POST /api/auth/console-ticket`→303→`GET /` 4ms 缓存直出）：`?ticket=` 导航按 #5177 绕 SW，303 落地的 `/` 又被 sw.js `navigateResponse`（首页 SWR 缓存优先）接管，直出 INDEX_CACHE 里的 beta.1 陈旧 index（全天历次开页都走 ticket 导航绕 SW，SW 的 index 缓存自换代前从未刷新）⇒ 页面执行 beta.1 旧壳（其 hash 资产由 SW APP_CACHE 供给，服务端日志不可见）。自愈全灭：SW reval 广播的 INDEX_UPDATED 在旧壳 boot 窗口到达被 `boot-in-progress` 阻塞只弹 toast、台账先行写入且 SW 对同一 hash 不二次广播 ⇒ 刷新被永久吞掉；hotStamp 基线取自**当前引擎**（SW 直出旧壳时逐拍判 same）⇒ 永不触发。作者点击接管 → `canvas.js` 动态 import（live bundle 实测为点击时懒取 chunk）→ beta.1 hash chunk 404（daemon.out 20:24:27-20:25:21 七连）→ 死卡，「重试」重跑必败链路。服务端缓存头现状合规：index `no-cache` ✓、hash 资产 immutable ✓（实测 6138 + AssetsRoutesSpec 钉）——服务端零改动。

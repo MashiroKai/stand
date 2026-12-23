@@ -8,6 +8,8 @@
 #   （TaskStuckWatcher + #31 Fix A）管辖，看门狗不碰（防误杀活跃系统）。
 # 维护开关: touch "$NF_HOME/logs/watchdog-paused" → 暂停（用户手动维护实例/编辑本脚本时）
 #           rm    "$NF_HOME/logs/watchdog-paused" → 恢复
+#           （v3.1 2026-12-23 事故批③: restart.sh 动作模式写的旗内首行 = 创建者 pid，本脚本
+#            据此做存活绑定——旗主已死 ⇒ 按残留旗恢复巡检；手工 touch 的无 pid 旗仍按 TTL 语义。
 #           （旗标路径跟 NF_HOME 走：缺省 ~/.nebflow，live 部署经 plist 设 NEBFLOW_WD_NF_HOME
 #            （现为 ~/.stand）——touch 固定 ~/.nebflow 位对 live 部署无效。旗标带 TTL：
 #            age > PAUSE_TTL_SECS ⇒ 视为 kill -9/OOM 残留，按非暂停路径继续，只记一行；
@@ -101,10 +103,12 @@ COMPILE_LOG="${NEBFLOW_WD_COMPILE_LOG:-/tmp/wd-compile.log}"
 #   旗标 age > TTL ⇒ 视为过期（按「非暂停」路径继续，只记一行日志；本脚本不删/不移该旗标）。
 # 默认 7200s = 2h，推导（全部取 restart.sh 实测常量，禁凭空取整）：
 #   MAX_WAIT_MIN=60 min  ← wait-idle/canary 的空闲等待上限（restart.sh:114）
-# + 动作尾段最坏 1367s ≈ 23 min ← PROC_WAIT_SECS 45 + TW_WAIT_SECS 45 + READY_IDLE_BONUS_CAP 1200
+# + 动作尾段最坏 1442s ≈ 24 min ← PROC_WAIT_SECS 120（2026-12-23 事故批②: 45→120，
+#                                必须覆盖引擎 ShutdownWatchdog.TotalDeadline=60s，否则门路由下
+#                                必然误发 KILL）+ TW_WAIT_SECS 45 + READY_IDLE_BONUS_CAP 1200
 #                                + SPAWN_GRACE 30 + kill 路径 sleep 2+5+3（restart.sh:118,119,121,123,305,320,598）
 # + 编译预检（canary/wait-idle 在持旗期内编译，restart.sh:713-724 / 761 起；无上限，观测分钟量级）
-#   ⇒ 最坏合法持旗 ≈ 93 min；实测最长连续持旗 52 min（2026-09-03 23:46:13→09-04 00:36:14，watchdog.log）
+#   ⇒ 最坏合法持旗 ≈ 94 min；实测最长连续持旗 52 min（2026-09-03 23:46:13→09-04 00:36:14，watchdog.log）
 #   ⇒ 取 ≈1.3× 余量上取整为 2h。
 # 未覆盖：watch 模式 MAX_WAIT_MIN=1440 min（restart.sh:133）——本机零使用痕迹，见交付报告「作者待决项」。
 PAUSE_TTL_SECS="${NEBFLOW_WD_PAUSE_TTL_SECS:-7200}"
@@ -177,12 +181,29 @@ trap 'rmdir "$LOCK" 2>/dev/null' EXIT
 mkdir -p "$LOG_DIR"
 
 # ---- 维护暂停（旗标 TTL：过期旗视为 kill -9 残留，按非暂停路径继续） ----
+# v3.1（2026-12-23 事故批③）存活绑定: 旗内首行 = 创建者 pid（stand-restart.sh 的
+#   begin_action_mode 写入）。旗主进程已死 ⇒ 旗是重启脚本 SIGKILL/OOM 的残留（EXIT trap
+#   全灭，没人会来删）⇒ 若继续按暂停处理就是「重启者死了、看门狗还被按着」的静默空窗
+#   ——2026-12-23 事故 45min 停机的直接放大器（旗 08:28:15 建，脚本 08:30:11 被连带硬杀，
+#   watchdog 全程「暂停中」直到作者 09:15 手动拉起）。修法: 旗主已死 ⇒ 记一行
+#   「旗主已死，恢复巡检」并按非暂停路径继续；旗仍然只读不删（创建与删除始终是
+#   restart.sh 的职责）。无 pid / pid 不可解析的旧形旗（手工 touch / 旧版 restart.sh）→
+#   不适用存活绑定，按原 TTL 语义处理（向后兼容，行为零变化）。
 if [[ -f "$PAUSE_FLAG" ]]; then
   pause_age=$(( $(date +%s) - $(stat -f %m "$PAUSE_FLAG" 2>/dev/null || echo 0) ))
   if (( pause_age <= PAUSE_TTL_SECS )); then
-    log "暂停中（watchdog-paused 存在）——健康不管，不动作"
-    echo 0 > "$FAILS_FILE"
-    exit 0
+    pause_owner=$(head -n 1 "$PAUSE_FLAG" 2>/dev/null | tr -cd '0-9')
+    if [[ -n "$pause_owner" ]] && ! ps -p "$pause_owner" >/dev/null 2>&1; then
+      log "暂停旗主 pid=${pause_owner} 已死（旗为重启脚本残留）——恢复巡检（旗只读不删）"
+    else
+      if [[ -n "$pause_owner" ]]; then
+        log "暂停中（watchdog-paused 存在，旗主 pid=${pause_owner}）——健康不管，不动作"
+      else
+        log "暂停中（watchdog-paused 存在）——健康不管，不动作"
+      fi
+      echo 0 > "$FAILS_FILE"
+      exit 0
+    fi
   fi
   log "暂停旗已过期（age=${pause_age}s > TTL=${PAUSE_TTL_SECS}s）——恢复巡检"
 fi

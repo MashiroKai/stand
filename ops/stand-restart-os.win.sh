@@ -175,19 +175,57 @@ os_daemonize_self() {
 # 已脱离判据: Windows 无 ppid==1 收养语义，用启动器注入的标记（见头注 3）。
 os_self_is_detached() { [[ "${NEBFLOW_RESTART_DETACHED:-0}" == "1" ]]; }
 
-# 本进程是否处在监听 PORT 的实例进程树内（winpid 空间逐级上行）。
-os_in_instance_tree() {
-  local port="$1" target me pp hops=0
+# 本进程是否处在监听 PORT 的实例进程树内（三态判定，2026-12-23 事故批①；三态契约与
+# 事故背景见 ops/stand-restart-os.sh 同名函数注——本件只换平台原语）:
+#   IN-TREE / NOT-IN-TREE / UNDETERMINED（winproc ppid 查询失败 ⇒ 快照不可用 ⇒ fail-safe）
+# 平台语义: winproc ppid 对「进程表里没有的 pid」回空串且 exit 0（= 链因进程消亡断链，
+# 可判 NOT-IN-TREE）；快照不可用时 python 抛错 exit 非 0（= 判定不出 ⇒ UNDETERMINED）。
+# 实测依据（evidence/12）: 工具壳 ppid 链两跳直达引擎 JVM；08:28:15 三连判假的精确子因
+# 已无法收窄，但「判定零日志 + 失败与断链同义」本身是可修缺陷——三态 + 决策日志根治。
+os_in_instance_tree_decision() {
+  local port="$1" target me pp hops=0 chain="" recheck
   target=$(os_pid_on_port "$port" 2>/dev/null)
-  [[ -z "$target" ]] && return 1
+  if [[ -z "$target" ]]; then
+    recheck=$(os_pids_on_port "$port" 2>/dev/null)
+    if [[ -n "$recheck" ]]; then
+      echo "UNDETERMINED|端口监听者查询异常（有监听行但取空）——fail-safe 宁 daemonize"
+    elif netstat -ano >/dev/null 2>&1; then
+      echo "NOT-IN-TREE|端口无监听者（netstat 正常且本端口无 LISTENING）"
+    else
+      echo "UNDETERMINED|netstat 不可用——无法确认监听者，fail-safe 宁 daemonize"
+    fi
+    return 0
+  fi
   me=$(os_self_pid)
-  while [[ -n "$me" && "$me" != "0" && $hops -lt 64 ]]; do
-    [[ "$me" == "$target" ]] && return 0
-    pp=$(os_ppid "$me" 2>/dev/null)
-    [[ -z "$pp" || "$pp" == "$me" ]] && return 1
+  while [[ -n "$me" && "$me" != "0" ]]; do
+    chain="${chain}${chain:+→}${me}"
+    if [[ "$me" == "$target" ]]; then
+      echo "IN-TREE|ppid 链 [${chain}] 命中监听者 ${target}（hops=${hops}）"
+      return 0
+    fi
+    if ! pp=$(os_ppid "$me" 2>/dev/null); then
+      echo "UNDETERMINED|pid=${me} 的 ppid 查询失败（winproc 快照不可用）——fail-safe 宁 daemonize"
+      return 0
+    fi
+    if [[ -z "$pp" || "$pp" == "$me" ]]; then
+      echo "NOT-IN-TREE|ppid 链在 pid=${me} 处断链（进程已消亡/已到根），上行不可达 ${target}（hops=${hops}）"
+      return 0
+    fi
     me="$pp"; hops=$((hops + 1))
+    if (( hops >= 64 )); then
+      echo "UNDETERMINED|ppid 链超 64 跳未收敛（异常进程环？）——fail-safe 宁 daemonize"
+      return 0
+    fi
   done
-  return 1
+  echo "NOT-IN-TREE|ppid 链到达系统根（pid=0/空），未命中 ${target}（hops=${hops}）"
+  return 0
+}
+
+# 布尔口径（v4.1 兼容面）: 判定本体在 os_in_instance_tree_decision（三态）。
+os_in_instance_tree() {
+  local dec
+  dec="$(os_in_instance_tree_decision "$1" 2>/dev/null)"
+  [[ "$dec" == IN-TREE* ]]
 }
 
 # ---- 缺省路径（Windows 面） ----

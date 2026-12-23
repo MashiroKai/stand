@@ -157,19 +157,59 @@ os_daemonize_self() {
 # 是否已脱离调用方: mac 判据是 ppid==1（launchd 收养），与 v4.5 M2 逐字一致。
 os_self_is_detached() { [[ "$(os_ppid $$)" == "1" ]]; }
 
-# 本进程是否处在监听 PORT 的实例进程树内（v4.1 缺陷 A 的判定，逐字一致）。
-os_in_instance_tree() {
-  local port="$1" port_pid me pp
+# 本进程是否处在监听 PORT 的实例进程树内（三态判定，2026-12-23 事故批①）。
+# stdout 恒输出单行 `TOKEN|理由`，恒 exit 0；TOKEN ∈:
+#   IN-TREE       上行 ppid 链命中监听者（确在树内）
+#   NOT-IN-TREE   可判「不在树内」（无监听者 / 链到 pid=1 / 链因进程消亡断链）
+#   UNDETERMINED  判定不出（lsof/ps 不可用、链超 64 跳）——调用方按 fail-safe 宁 daemonize
+# 背景（2026-12-23 事故根因 3）: 旧布尔判定把「原语失败/链断」一律当「不在树内」，且
+# 判定输入与结果零日志——08:28:15 对「脚本确在引擎树内」三连判假，脚本留在树内，引擎
+# 60s 自尽 halt 时连带硬杀脚本（没起腿、没回滚、没终态）。三态 + 决策日志 + 调用方
+# fail-safe 反转三件套是本批的根治。
+os_in_instance_tree_decision() {
+  local port="$1" port_pid me pp hops=0 chain=""
   port_pid=$(os_pid_on_port "$port" 2>/dev/null)
-  [[ -z "$port_pid" ]] && return 1
+  if [[ -z "$port_pid" ]]; then
+    if lsof -nP -tiTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
+      echo "UNDETERMINED|端口监听者查询异常（lsof 有输出但管道取空）——fail-safe 宁 daemonize"
+    elif (( $? == 1 )); then
+      echo "NOT-IN-TREE|端口无监听者（实例不在跑，不可能在其实例树内）"
+    else
+      echo "UNDETERMINED|lsof 不可用——无法确认监听者，fail-safe 宁 daemonize"
+    fi
+    return 0
+  fi
   me=$$
   while [[ -n "$me" && "$me" != "1" ]]; do
-    [[ "$me" == "$port_pid" ]] && return 0
+    chain="${chain}${chain:+→}${me}"
+    if [[ "$me" == "$port_pid" ]]; then
+      echo "IN-TREE|ppid 链 [${chain}] 命中监听者 ${port_pid}（hops=${hops}）"
+      return 0
+    fi
     pp=$(os_ppid "$me" 2>/dev/null)
-    [[ -z "$pp" || "$pp" == "$me" ]] && return 1
-    me="$pp"
+    if [[ -z "$pp" || "$pp" == "$me" ]]; then
+      if ps -p 1 >/dev/null 2>&1; then
+        echo "NOT-IN-TREE|ppid 链在 pid=${me} 处断链（进程已消亡/已到根），上行不可达 ${port_pid}（hops=${hops}）"
+      else
+        echo "UNDETERMINED|ps 系统性不可用，上行链不完整——fail-safe 宁 daemonize"
+      fi
+      return 0
+    fi
+    me="$pp"; hops=$((hops + 1))
+    if (( hops >= 64 )); then
+      echo "UNDETERMINED|ppid 链超 64 跳未收敛（异常进程环？）——fail-safe 宁 daemonize"
+      return 0
+    fi
   done
-  return 1
+  echo "NOT-IN-TREE|ppid 链到达 pid=1（launchd 收养），未命中 ${port_pid}（hops=${hops}）"
+  return 0
+}
+
+# 布尔口径（v4.1 兼容面）: 判定本体在 os_in_instance_tree_decision（三态）。
+os_in_instance_tree() {
+  local dec
+  dec="$(os_in_instance_tree_decision "$1" 2>/dev/null)"
+  [[ "$dec" == IN-TREE* ]]
 }
 
 # ---- 缺省路径 ----
