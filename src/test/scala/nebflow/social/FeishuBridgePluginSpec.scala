@@ -74,7 +74,7 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
    * in GatewayMain); the text still rides `injectMessage` so every pre-existing
    * injection assertion stays untouched.
    */
-  private final class RecordingCtx(sessions: Ref[IO, List[SessionMeta]]) extends BridgeContext:
+  private class RecordingCtx(sessions: Ref[IO, List[SessionMeta]]) extends BridgeContext:
 
     val injected: Ref[IO, List[(String, String, Option[String], Option[nebflow.bridge.BridgeOrigin])]] =
       Ref.unsafe[IO, List[(String, String, Option[String], Option[nebflow.bridge.BridgeOrigin])]](Nil)
@@ -1384,4 +1384,159 @@ class FeishuBridgePluginSpec extends CatsEffectSuite:
       _ <- p.stop
     yield ()
   }
+  // ─────────── feishu-askuser-multi-question 批（2026-12-23）：多问逐问作答 ───────────
+
+  /**
+   * Recording ask ctx: serves a fixed pending-ask snapshot and captures the
+   * hub forward — the assertion surface for「未答完不 forward、答完一次性合并
+   * 提交」. The open-ask authority stays the snapshot (the bridge never answers
+   * from its own state).
+   */
+  private final class AskCtx(sessions: Ref[IO, List[SessionMeta]], frames: List[Json]) extends RecordingCtx(sessions):
+    val forwarded: Ref[IO, List[(String, String, Json)]] = Ref.unsafe[IO, List[(String, String, Json)]](Nil)
+
+    override def listPendingAsks: IO[List[Json]] = IO.pure(frames)
+
+    override def forwardInteractionAnswer(requestId: String, rootSessionId: String, payload: Json): IO[Unit] =
+      forwarded.update(_ :+ ((requestId, rootSessionId, payload)))
+
+  end AskCtx
+
+  /** The incident shape (2026-12-23 16:55 卡)：两问卡。 */
+  private def askFrame(rid: String, sid: String): Json =
+    Json.obj(
+      "type" -> Json.fromString("askUser"),
+      "requestId" -> Json.fromString(rid),
+      "sessionId" -> Json.fromString(sid),
+      "items" -> Json.arr(
+        Json.obj(
+          "question" -> Json.fromString("要接自动告警吗？"),
+          "options" -> Json
+            .arr(Json.obj("label" -> Json.fromString("要")), Json.obj("label" -> Json.fromString("不要")))
+        ),
+        Json.obj(
+          "question" -> Json.fromString("要改成开机常驻吗？"),
+          "options" -> Json
+            .arr(Json.obj("label" -> Json.fromString("要")), Json.obj("label" -> Json.fromString("不要")))
+        )
+      )
+    )
+
+  private def click(rid: String, qi: Int, oi: Int): Json =
+    Json.obj(
+      "nf" -> Json.fromString("ask"),
+      "rid" -> Json.fromString(rid),
+      "qi" -> Json.fromInt(qi),
+      "oi" -> Json.fromInt(oi)
+    )
+
+  private def cardAction(rid: String, qi: Int, oi: Int): FeishuChannel.CardAction =
+    FeishuChannel.CardAction(openId = None, chatId = Some("oc_ask"), messageId = None, value = click(rid, qi, oi))
+
+  test("FB-ASK-M1 a two-question card answers ONE question per click and does NOT forward until complete") {
+    val rid = "asknb-multi-m1"
+    val ctx = new AskCtx(Ref.unsafe[IO, List[SessionMeta]](List(meta("s1", Some("oc_ask")))), List(askFrame(rid, "s1")))
+    val p = plugin(RecordingSend().fn)
+    for
+      r1 <- p.handleCardAction(ctx, cardAction(rid, qi = 1, oi = 0)) // Q2 → 要 (the incident's first click)
+      forwarded1 <- ctx.forwarded.get
+    yield
+      assertEquals(r1.toast, None, "a usable click is not a refusal")
+      val body1 = r1.card.getOrElse(fail("an accepted click must flip the card"))
+      assert(body1.contains("已选：要"), s"the clicked question flips to the answered line: $body1")
+      assert(body1.contains("要接自动告警吗？"), s"the unanswered question keeps its section: $body1")
+      assert(body1.contains("不要"), s"the unanswered question keeps its buttons: $body1")
+      assertEquals(forwarded1, Nil, "a partial answer never touches the hub — the ask stays open")
+  }
+
+  test("FB-ASK-M2 the last answerable click forwards ONE merged complete array (never the half-empty one)") {
+    val rid = "asknb-multi-m2"
+    val ctx = new AskCtx(Ref.unsafe[IO, List[SessionMeta]](List(meta("s1", Some("oc_ask")))), List(askFrame(rid, "s1")))
+    val p = plugin(RecordingSend().fn)
+    for
+      _ <- p.handleCardAction(ctx, cardAction(rid, qi = 1, oi = 0)) // Q2 → 要
+      r2 <- p.handleCardAction(ctx, cardAction(rid, qi = 0, oi = 1)) // Q1 → 不要 — the completing click
+      forwarded <- ctx.forwarded.get
+    yield
+      assertEquals(r2.toast, None)
+      val body2 = r2.card.getOrElse(fail("the completing click must flip the card"))
+      assert(body2.contains("已选：要"), s"the first answer stays visible: $body2")
+      assert(body2.contains("已选：不要"), s"the second answer joins it: $body2")
+      assertEquals(forwarded.map(_._1), List(rid), "exactly ONE forward, on the completing click")
+      val answers: Either[String, List[String]] = forwarded.headOption
+        .flatMap(_._3.hcursor.downField("answers").as[List[String]].toOption)
+        .toRight("no forward payload")
+      assertEquals(answers, Right(List("不要", "要")), "slot-aligned with the FULL question set, both filled")
+  }
+
+  test("FB-ASK-M3 re-clicking an answered question while the ask is open reads 已答过 (armed duplicate judge)") {
+    val rid = "asknb-multi-m3"
+    val ctx = new AskCtx(Ref.unsafe[IO, List[SessionMeta]](List(meta("s1", Some("oc_ask")))), List(askFrame(rid, "s1")))
+    val p = plugin(RecordingSend().fn)
+    for
+      _ <- p.handleCardAction(ctx, cardAction(rid, qi = 0, oi = 0)) // Q1 → 要 (partial)
+      again <- p.handleCardAction(ctx, cardAction(rid, qi = 0, oi = 1)) // Q1 again — must not re-record
+      forwarded <- ctx.forwarded.get
+    yield
+      assertEquals(again.toast, Some(FeishuAskCard.ToastAlreadyAnswered))
+      assertEquals(forwarded, Nil, "a duplicate click forwards nothing")
+  }
+
+  test("FB-ASK-M4 the card's 其他… click (no input field on the static face) is refused, never a fake answer") {
+    val rid = "asknb-multi-m4"
+    val ctx = new AskCtx(Ref.unsafe[IO, List[SessionMeta]](List(meta("s1", Some("oc_ask")))), List(askFrame(rid, "s1")))
+    val p = plugin(RecordingSend().fn)
+    for
+      r <- p.handleCardAction(ctx, cardAction(rid, qi = 0, oi = -1)) // 其他… with no input_value
+      forwarded <- ctx.forwarded.get
+    yield
+      assertEquals(r.toast, Some(FeishuAskCard.ToastCannotHandle))
+      assertEquals(r.card, None, "an unusable click never flips the card")
+      assertEquals(forwarded, Nil)
+  }
+
+  test("FB-ASK-M5 the numbered TEXT arm shares the accumulation: partial → progress line, complete → one forward") {
+    val rid = "asknb-multi-m5"
+    val ctx = new AskCtx(Ref.unsafe[IO, List[SessionMeta]](List(meta("s1", Some("oc_ask")))), List(askFrame(rid, "s1")))
+    val send = RecordingSend()
+    val p = plugin(send.fn)
+    for
+      _ <- p.rebuildRoutes(ctx) // bind the reply route (progress lines ride it)
+      consumed1 <- p.matchTextAnswer(ctx, "s1", "1.1") // Q1 → 要
+      forwarded1 <- ctx.forwarded.get
+      sends1 <- send.calls.get
+      consumed2 <- p.matchTextAnswer(ctx, "s1", "2.2") // Q2 → 不要 — completes
+      forwarded <- ctx.forwarded.get
+    yield
+      assert(consumed1, "an ask-shaped reply is consumed")
+      assertEquals(forwarded1, Nil, "partial text answer does not forward")
+      assert(
+        sends1.exists(_._2 == FeishuAskCard.PartialProgressCopy(1, 2)),
+        s"the progress receipt names the partial state: $sends1"
+      )
+      assert(consumed2)
+      assertEquals(forwarded.map(_._1), List(rid), "exactly ONE forward, on the completing reply")
+      val answers: Either[String, List[String]] = forwarded.headOption
+        .flatMap(_._3.hcursor.downField("answers").as[List[String]].toOption)
+        .toRight("no forward payload")
+      assertEquals(answers, Right(List("要", "不要")))
+  }
+
+  test("FB-ASK-M6 a text reply for an already-answered question reads 已答过 and forwards nothing") {
+    val rid = "asknb-multi-m6"
+    val ctx = new AskCtx(Ref.unsafe[IO, List[SessionMeta]](List(meta("s1", Some("oc_ask")))), List(askFrame(rid, "s1")))
+    val send = RecordingSend()
+    val p = plugin(send.fn)
+    for
+      _ <- p.rebuildRoutes(ctx)
+      _ <- p.matchTextAnswer(ctx, "s1", "1.1") // Q1 → 要 (partial)
+      consumed <- p.matchTextAnswer(ctx, "s1", "1.2") // Q1 again, other option — refused
+      sends <- send.calls.get
+      forwarded <- ctx.forwarded.get
+    yield
+      assert(consumed)
+      assert(sends.exists(_._2 == FeishuAskCard.ToastAlreadyAnswered), s"the S-8 line answers the re-reply: $sends")
+      assertEquals(forwarded, Nil)
+  }
+
 end FeishuBridgePluginSpec
