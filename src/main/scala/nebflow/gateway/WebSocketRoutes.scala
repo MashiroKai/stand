@@ -2179,6 +2179,10 @@ class WebSocketRoutes(
                 // GatewayAuth 的会话 cookie 决定，伪造 clientId 最坏只是不弹提示。
                 val takeoverClient: Option[String] =
                   req.params.get("clientId").map(_.trim).filter(id => id.nonEmpty && id.length <= 128)
+                // ws-frame-chunking 批（2026-12-23）：客户端能力申报（`?caps=frameChunk`，
+                // 与 clientId 并列携带）。申报 = 出向长帧分片 + 入向分片重组两条腿打开；
+                // 未申报（中继/移动/老前端/REST headless）⇒ 既有压缩腿逐字节不变。
+                val chunkCapable = WsFrameChunking.capsAdvertised(req.params.get("caps"))
                 // 同端判据批（2026-11-07 作者报障「手机端反复弹已被其他位置打开」）：接管的
                 // 实例身份除 clientId 外还带**端指纹素材**（握手 UA）+ 来源 IP——
                 // clientId 是 per-origin/per-profile 的随机 UUID（设备清存储、换入口、
@@ -2248,6 +2252,10 @@ class WebSocketRoutes(
                       // are never removed by an overflow. Full without a candidate
                       // closes through the existing overflow signal.
                       outbound <- WsOutboundBuffer.create(OutboundQueueCapacity)
+                      // ws-frame-chunking 批（2026-12-23）：入向分片重组器（每连接一个；
+                      // 有界四闸，见 [[WsFrameChunking.Reassembler]]）。纯内存无资源 ——
+                      // 无需 finalizer，随连接闭包消亡。
+                      chunkReassembler = new WsFrameChunking.Reassembler
                       outboundOverflowClosed <- Deferred[IO, Unit]
                       logConnId = java.util.UUID.randomUUID().toString.take(8)
                       overflowDrops = new java.util.concurrent.atomic.AtomicLong(0L)
@@ -2257,7 +2265,13 @@ class WebSocketRoutes(
                       // [[ConsolePongLane]]）。有界 16；道满回落既有 FIFO。
                       pongLane <- Queue.bounded[IO, WebSocketFrame](ConsolePongLane.Capacity)
 
-                      perConnWsSend = (text: String, isStream: Boolean) =>
+                      // ws-frame-chunking 批（2026-12-23）：原逐帧入队腿降为 raw 腿；
+                      // 申报 frameChunk 的连接在入队前按 [[WsFrameChunking]] 分片 ——
+                      // 超触发线的帧（长 historyPage 等）逐片入队，接收侧按组重组，
+                      // 字节恒等。流类分类随原帧透传（historyPage 非 stream 型 ⇒ 分片
+                      // 组同享控制帧免逐出；极端满道仍走既有 Full→断连有声语义，
+                      // 不静默丢组）。pong 旁路在上游 perConnJsonSend 分岔，不经本闸。
+                      perConnRawSend = (text: String, isStream: Boolean) =>
                         outbound.enqueue(WebSocketFrame.Text(text), isStream).flatMap {
                           case WsOutboundBuffer.Accepted => IO.unit
                           case WsOutboundBuffer.Evicted =>
@@ -2266,6 +2280,18 @@ class WebSocketRoutes(
                             IO { overflowCloses.incrementAndGet(); wsHub.noteOverflowClose() } *>
                               outboundOverflowClosed.complete(()).void
                         }
+                      perConnWsSend = (text: String, isStream: Boolean) =>
+                        if chunkCapable && WsFrameChunking.needsChunking(text) then
+                          val parts = WsFrameChunking.splitForSend(text)
+                          val n = parts.length
+                          val cid = java.util.UUID.randomUUID().toString
+                          parts.zipWithIndex.foldLeft(IO.unit) { (acc, p) =>
+                            acc *> perConnRawSend(
+                              WsFrameChunking.chunkFrameJson(cid, p._2, n, p._1).noSpaces,
+                              isStream
+                            )
+                          }
+                        else perConnRawSend(text, isStream)
                       // 在带身份声明（握手 query 不可靠批 2026-11-03）：本连接的实例
                       // 键读数——初值 = 握手腿（query 可用时已是身份键；隧道脸无 query
                       // = 会话退路键）。identify 帧到达后经 onIdentify 迁移并写回，
@@ -2964,7 +2990,41 @@ class WebSocketRoutes(
                                       "error" -> nebflow.core.livesession.TakeoverRejectReason.TakeoverDisabledM2.message.asJson
                                     )
                                   )
-                                else handleMessage(text, perConnJsonSend, watchSession, sessionIdentity, Some(cred))
+                                else if WsFrameChunking.isChunkFrameText(text) then
+                                  // ws-frame-chunking 批（2026-12-23）：入向分片腿 ——
+                                  // 快判命中才付解析代价；补齐一组 = 按序拼接派发
+                                  // （字节恒等）。半组缓存待同伴（孤组 TTL 淘汰），
+                                  // 重复片幂等，超限组整组丢弃；解析失败有声 warn ——
+                                  // 任何路径都不静默造占位符。重组帧直达消息分发：
+                                  // 接管/身份前置钩只截微帧（永不 >1MiB ⇒ 永不分片），
+                                  // 重组结果不可能是那几型。
+                                  WsFrameChunking.parseChunkFrameText(text) match
+                                    case None =>
+                                      logger.warn(
+                                        s"ws frameChunk part unparsable conn=$logConnId bytes=${text.length}"
+                                      )
+                                    case Some(part) =>
+                                      IO(chunkReassembler.ingest(part)).flatMap {
+                                        case None => IO.unit // 半组在途 / 重复片 / 超限组
+                                        case Some(full) =>
+                                          handleMessage(
+                                            full,
+                                            perConnJsonSend,
+                                            watchSession,
+                                            sessionIdentity,
+                                            Some(cred),
+                                            chunkCapable
+                                          )
+                                      }
+                                else
+                                  handleMessage(
+                                    text,
+                                    perConnJsonSend,
+                                    watchSession,
+                                    sessionIdentity,
+                                    Some(cred),
+                                    chunkCapable
+                                  )
                               handled.handleErrorWith { e =>
                                 logger.error(s"WebSocket message handler error: ${e.getMessage}", e)
                                 IO.unit
@@ -3776,7 +3836,8 @@ class WebSocketRoutes(
     wsSend: io.circe.Json => IO[Unit],
     watchSession: ExplorerWatchSession,
     sessionIdentity: Option[nebflow.bridge.SessionIdentity] = None,
-    handshakeCredential: Option[Credential] = None
+    handshakeCredential: Option[Credential] = None,
+    chunkCapable: Boolean = false
   ): IO[Unit] =
     // attach-split 批（2026-10-24）：超限帧不再只留一行服务器 warn（现场事故 =
     // 22 图整帧静默丢、文字同丢、前端乐观气泡假成功、「引擎日志零痕迹」体感）。
@@ -3815,7 +3876,8 @@ class WebSocketRoutes(
                 sessionIdentity,
                 handshakeCredential.collect { case Credential.ViaSession(record) =>
                   OwnerAccess.fromAuthenticatedSession(record, attachmentOwnerStore)
-                }
+                },
+                chunkCapable
               ),
               text,
               wsSend,
@@ -4304,7 +4366,8 @@ class WebSocketRoutes(
    */
   private def wsDispatchContext(
     sessionIdentity: Option[nebflow.bridge.SessionIdentity] = None,
-    askOwner: Option[OwnerAccess] = None
+    askOwner: Option[OwnerAccess] = None,
+    chunkCapable: Boolean = false
   ): WsDispatchCtx =
     WsDispatchCtx(
       logger = logger,
@@ -4359,6 +4422,7 @@ class WebSocketRoutes(
       // canvas ask 附图批：附图提问腿 + 已认证主体（落盘登记所有权）。
       handleAskUserTextImpl = handleAskUserText,
       askOwnerAccess = askOwner,
+      chunkCapable = chunkCapable,
       groupAskEarlySendImpl = groupAskEarlySend
     )
   end wsDispatchContext

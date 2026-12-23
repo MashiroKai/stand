@@ -174,7 +174,14 @@ final class WsDispatchCtx(
    * `groupAskEarlySend {conversationId, requestId}` 委托群 Ask 桥的 `earlySend`；
    * 缺省空操作（既有构造点零改动）。
    */
-  groupAskEarlySendImpl: (String, String) => IO[Unit] = (_, _) => IO.unit
+  groupAskEarlySendImpl: (String, String) => IO[Unit] = (_, _) => IO.unit,
+  /**
+   * ws-frame-chunking 批（2026-12-23）：本连接是否申报了握手 `?caps=frameChunk`。
+   * 申报连接的历史页走「整页组装 + 出向分帧」腿（不文内截断，见
+   * [[WsFrameChunking]]）；未申报（中继/移动/老前端/REST headless）保持既有
+   * 压缩腿逐字节不变。
+   */
+  val chunkCapable: Boolean = false
 ):
 
   def replayPendingAsks(
