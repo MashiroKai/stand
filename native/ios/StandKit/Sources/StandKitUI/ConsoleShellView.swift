@@ -515,6 +515,9 @@ public struct ConsoleShellView: View {
         recordingsModel.e2eCaptureMs = RecordingsPanelModel.parseCaptureMs(model.e2eRecCaptureMs)
         // B-12 E2E 脚手架：usage 分时曲线自动点开腿。
         usageModel.e2eCurveAuto = model.e2eUsageCurve
+        // B-13 E2E 脚手架：usage 模型级联 + 点格下钻自动腿（env → 面板模型转发）。
+        usageModel.e2eCascadeAuto = model.e2eUsageCascade
+        usageModel.e2eDrillAuto = model.e2eUsageDrill
         favoritesModel.configure(api: model.panelAPI, hasCredential: hasCred)
         filesModel.configure(wsChannel: model.wsChannel, liveEngine: model.liveEngine)
         projectsModel.configure(api: model.panelAPI, hasCredential: hasCred)
