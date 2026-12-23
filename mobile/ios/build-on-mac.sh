@@ -90,7 +90,8 @@ else:
     print("Podfile: ShellBridge 已在")
 PY
 
-step "6/8 cap sync ios + pod install"
+step "6/8 界面包构建（A-1 壳内本地原点）+ cap sync ios + pod install"
+node scripts/copy-bundle.mjs
 npx cap sync ios
 ( cd ios/App && pod install )
 

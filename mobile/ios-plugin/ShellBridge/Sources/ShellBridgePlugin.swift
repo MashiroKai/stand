@@ -16,6 +16,13 @@ import Capacitor
  *                                               native POST <server>/api/update/client-check
  *                                               body {kind:"mobile-client", version, platform}
  *                                               (stage-1 ② contract; 403 = credential-required)
+ *   getJson({url})                         -> {status, json|raw} | {status:0, error}
+ *                                               native GET（A-1：/api/static-manifest 只读面）
+ *   wsOpen({id,url}) / wsSend({id,data|b64}) / wsClose({id,code,reason})
+ *                                          -> {ok:bool}；帧与结局经单一 "wsEvent" 事件
+ *                                               {id, type: open|frame|close|error, ...}
+ *                                               （A-1：壳内本地原点的 /ws 原生腿，会话
+ *                                               cookie 随握手；见 A-1 区块注释）
  *
  * 2026-12-23 补麦克风采集（App 内录音）：控制台页在 http://<局域网IP>:6138 非安全
  * 上下文里 WKWebView 不暴露 navigator.mediaDevices，Web 采集全灭 ⇒ 原生补 16k 单声道
@@ -408,6 +415,159 @@ public class ShellBridgePlugin: CAPPlugin {
         notifyListeners("micError", data: ["error": error])
     }
 
+    // MARK: - A-1 原生通道（切片⑥ 台账 #5954）：getJson + WebSocket 桥
+    //
+    // 壳内本地原点（www/console/，copy-bundle.mjs 生成 boot.js）下的控制台把
+    // 引擎面的调用重写到引擎基址：HTTP 走 CapacitorHttp（capacitor.config.json
+    // 启用，fetch/XHR 原生层直连、免 CORS、原生 cookie 库），WebSocket 走本桥
+    // wsOpen/wsSend/wsClose + 单一 "wsEvent" 事件通道。会话 cookie 由 URLSession
+    // 自动附上（HTTPCookieStorage.shared 即本 App 原生 cookie 库）⇒ /ws 握手与
+    // 引擎 origin 页面同权（web/js/localTicketSeat.js:7 硬约束：WS 面只认会话
+    // cookie）。
+
+    private static let wsLock = NSLock()
+    private static var wsTasks: [String: URLSessionWebSocketTask] = [:]
+    private static var wsSessions: [String: URLSession] = [:]
+
+    /// 通用原生 GET（/api/static-manifest 等只读面）：{status, json|raw} | {status:0, error}。
+    @objc func getJson(_ call: CAPPluginCall) {
+        guard let urlStr = call.getString("url"), !urlStr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let url = URL(string: urlStr) else {
+            call.resolve(["status": 0, "error": "url missing or malformed"])
+            return
+        }
+        var req = URLRequest(url: url, timeoutInterval: Self.timeout)
+        req.httpMethod = "GET"
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        Self.fetch(req) { outcome in
+            DispatchQueue.main.async {
+                switch outcome {
+                case .failure(let err):
+                    call.resolve(["status": 0, "error": err])
+                case .success(let status, let body):
+                    var out: [String: Any] = ["status": status]
+                    if let data = body.data(using: .utf8),
+                       let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                        out["json"] = json
+                    } else {
+                        out["raw"] = String(body.prefix(160))
+                    }
+                    call.resolve(out)
+                }
+            }
+        }
+    }
+
+    /// 开一条原生 WebSocket：{id, url} → {ok:true}；随后帧/结局经 "wsEvent" 事件
+    /// {id, type: open|frame|close|error, ...} 回吐（文本帧 text、二进制帧 b64）。
+    @objc func wsOpen(_ call: CAPPluginCall) {
+        guard let id = call.getString("id"), !id.isEmpty else {
+            call.resolve(["ok": false, "error": "id is empty"])
+            return
+        }
+        guard let urlStr = call.getString("url"), !urlStr.isEmpty, let url = URL(string: urlStr) else {
+            call.resolve(["ok": false, "error": "url missing or malformed"])
+            return
+        }
+        Self.wsLock.lock()
+        if Self.wsTasks[id] != nil {
+            Self.wsLock.unlock()
+            call.resolve(["ok": false, "error": "id already open"])
+            return
+        }
+        let delegate = WSSessionDelegate(plugin: self, id: id)
+        let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+        let task = session.webSocketTask(with: URLRequest(url: url, timeoutInterval: 15))
+        Self.wsTasks[id] = task
+        Self.wsSessions[id] = session
+        Self.wsLock.unlock()
+        task.resume()
+        wsReceive(task, id: id)
+        call.resolve(["ok": true])
+    }
+
+    /// 收帧循环：成功帧回吐后继续挂下一发；失败走 error + close(1006)。
+    private func wsReceive(_ task: URLSessionWebSocketTask, id: String) {
+        task.receive { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .failure(let error):
+                self.wsEmit(id: id, ["type": "error", "message": error.localizedDescription])
+                self.wsEmit(id: id, ["type": "close", "code": 1006, "reason": error.localizedDescription, "wasClean": false])
+            case .success(let message):
+                switch message {
+                case .string(let text):
+                    self.wsEmit(id: id, ["type": "frame", "text": text])
+                case .data(let data):
+                    self.wsEmit(id: id, ["type": "frame", "b64": data.base64EncodedString()])
+                @unknown default:
+                    break
+                }
+                self.wsReceive(task, id: id)
+            }
+        }
+    }
+
+    /// 发帧：{id, data: string} 文本 或 {id, b64: base64} 二进制 → {ok:true} | {ok:false, error}。
+    @objc func wsSend(_ call: CAPPluginCall) {
+        let id = call.getString("id") ?? ""
+        Self.wsLock.lock()
+        let task = Self.wsTasks[id]
+        Self.wsLock.unlock()
+        guard let task = task else {
+            call.resolve(["ok": false, "error": "no such ws session"])
+            return
+        }
+        let settle: (Error?) -> Void = { error in
+            DispatchQueue.main.async {
+                if let error = error { call.resolve(["ok": false, "error": error.localizedDescription]) }
+                else { call.resolve(["ok": true]) }
+            }
+        }
+        if let text = call.getString("data") {
+            task.send(.string(text), completionHandler: settle)
+            return
+        }
+        if let b64 = call.getString("b64") {
+            guard let data = Data(base64Encoded: b64) else {
+                call.resolve(["ok": false, "error": "b64 malformed"])
+                return
+            }
+            task.send(.data(data), completionHandler: settle)
+            return
+        }
+        call.resolve(["ok": false, "error": "no data/b64"])
+    }
+
+    /// 关闭：{id, code?, reason?} → {ok:true}（重复关/已亡亦 ok，幂等）。
+    @objc func wsClose(_ call: CAPPluginCall) {
+        let id = call.getString("id") ?? ""
+        let code = call.getInt("code") ?? 1000
+        let reason = call.getString("reason") ?? ""
+        Self.wsLock.lock()
+        let task = Self.wsTasks.removeValue(forKey: id)
+        let session = Self.wsSessions.removeValue(forKey: id)
+        Self.wsLock.unlock()
+        guard let task = task else {
+            call.resolve(["ok": true]) // 已亡/重复关：幂等
+            return
+        }
+        let closeCode = URLSessionWebSocketTask.CloseCode(rawValue: UInt(code)) ?? .normalClosure
+        task.close(with: closeCode, reason: reason.data(using: .utf8))
+        // 兜底拆 session（正常路径 delegate didClose 后由本定时器兜收）
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { session?.invalidateAndCancel() }
+        call.resolve(["ok": true])
+    }
+
+    /// 单一事件出口：一律 hop 回主线程（notifyListeners 需要主线程，mic 同纪律）。
+    func wsEmit(id: String, _ payload: [String: Any]) {
+        DispatchQueue.main.async { [weak self] in
+            var out: [String: Any] = ["id": id]
+            payload.forEach { out[$0.key] = $0.value }
+            self?.notifyListeners("wsEvent", data: out)
+        }
+    }
+
     // MARK: - helpers
 
     private func dropLastSlash(_ s: String) -> Substring {
@@ -425,5 +585,35 @@ public class ShellBridgePlugin: CAPPlugin {
             completion(.success(status: status, body: body))
         }
         task.resume()
+    }
+}
+
+/// 每会话 delegate：把 open / close / complete 折进单一 "wsEvent" 通道（见 wsOpen）。
+/// plugin 弱引用——桥/页先亡时 emit 自然落空，不挽留。
+private final class WSSessionDelegate: NSObject, URLSessionWebSocketDelegate {
+    weak var plugin: ShellBridgePlugin?
+    let id: String
+
+    init(plugin: ShellBridgePlugin?, id: String) {
+        self.plugin = plugin
+        self.id = id
+        super.init()
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
+                    didOpenWithProtocol `protocol`: String?) {
+        plugin?.wsEmit(id: id, ["type": "open", "protocol": `protocol` ?? ""])
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
+                    didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        let reasonText = reason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        plugin?.wsEmit(id: id, ["type": "close", "code": closeCode.rawValue, "reason": reasonText, "wasClean": true])
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let error = error else { return } // 干净关闭已由 didCloseWith 回吐
+        plugin?.wsEmit(id: id, ["type": "error", "message": error.localizedDescription])
+        plugin?.wsEmit(id: id, ["type": "close", "code": 1006, "reason": error.localizedDescription, "wasClean": false])
     }
 }

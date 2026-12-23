@@ -1,4 +1,12 @@
-/* Stand mobile shell — launcher page glue (Stage 2M scaffold).
+/* Stand mobile shell — launcher page glue (Slice ⑥ A-1: 壳内本地原点).
+ *
+ * Slice ⑥ A-1 (台账 #5954, report 2026-12-23 §7.2 路线 A): the console no
+ * longer loads from the engine's LAN http origin by whole-page jump. The UI
+ * bundle is installed into the shell (www/console/, by scripts/copy-bundle.mjs)
+ * and served from this shell's own local origin; 「进入控制台」 now navigates
+ * to console/index.html — a local page whose engine-facing calls ride the
+ * native channel (CapacitorHttp fetch/XHR + ShellBridge ws*, patched by the
+ * generated console/assets/boot.js).
  *
  * Bridge contract (宿主桥, per design 12-18 约束10c — semantic names, plain
  * JSON in/out, natively implementable):
@@ -6,7 +14,14 @@
  *   ShellBridge.probe({url})               -> {ok, health|error}   (native GET /api/health, no CORS)
  *   ShellBridge.checkUpdate({server,version}) -> {status, json|error} (native POST /api/update/client-check,
  *                                            kind=mobile-client, platform=android|ios)
+ *   ShellBridge.getJson({url})             -> {status, json|raw|error} (native GET, for /api/static-manifest)
  * In a plain browser (dev/screenshots) the calls fall back to fetch().
+ *
+ * Offline fallback (A-1 兜底层): on boot with a saved address the shell
+ * auto-probes once — reachable ⇒ straight into the local console; unreachable
+ * ⇒ the launcher itself is the offline face (never a white screen: the bundle
+ * is local, the launcher always renders) with 重试 and a 仍要打开界面 leg that
+ * opens the bundled console anyway (it renders its own offline state).
  */
 (function () {
   "use strict";
@@ -45,6 +60,16 @@
           function () { return { status: res.status, json: null }; }
         );
       }).catch(function (e) { return { status: 0, error: String((e && e.message) || e) }; });
+    },
+    getJson: function (url) {
+      var p = plugins().ShellBridge;
+      if (p && p.getJson) return p.getJson({ url: url }).then(function (r) { return r.value || r; });
+      return fetch(url).then(function (res) {
+        return res.json().then(
+          function (json) { return { status: res.status, json: json }; },
+          function () { return { status: res.status, raw: "" }; }
+        );
+      }).catch(function (e) { return { status: 0, error: String((e && e.message) || e) }; });
     }
   };
 
@@ -73,6 +98,48 @@
 
   var shellPlatform = "android";
 
+  /* 壳内界面包读数（清单 schema=1）：版本 + 与引擎静态清单的比对。 */
+  function bundleVersionLocal() {
+    return fetch("console/assets/manifest.json").then(function (res) {
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      return res.json();
+    }).then(function (m) { return String(m && m.version) || ""; })
+      .catch(function () { return ""; });
+  }
+
+  function engineBundleVersion(base) {
+    return bridge.getJson(base + "/api/static-manifest").then(function (r) {
+      if (!r || r.status !== 200 || !r.json) return "";
+      return String((r.json && r.json.version) || "");
+    }).catch(function () { return ""; });
+  }
+
+  function describeBundlePair(localV, engineV) {
+    var Net = window.StandShellNet;
+    var verdict = Net ? Net.compareBundleVersion(localV, engineV) : "unknown";
+    if (!localV) return "壳内界面包未内置（构建时未拷贝，运行 npm run build:bundle）";
+    var line = "壳内界面包 " + localV;
+    if (!engineV) return line + "（引擎界面包版本未知）";
+    if (verdict === "match") return line + " · 与引擎一致";
+    if (verdict === "diff") return line + " · 引擎为 " + engineV + "（不一致时以更新 App 取新界面包）";
+    return line + "（引擎界面包版本未知）";
+  }
+
+  function refreshBundleLine(base) {
+    var el = $("bundle-info");
+    if (!el) return;
+    bundleVersionLocal().then(function (localV) {
+      if (!base) { el.textContent = describeBundlePair(localV, ""); return; }
+      engineBundleVersion(base).then(function (engineV) {
+        el.textContent = describeBundlePair(localV, engineV);
+      });
+    });
+  }
+
+  function enterConsole() {
+    window.location.href = "console/index.html";
+  }
+
   function init() {
     bridge.info().then(function (info) {
       shellPlatform = info && info.platform === "ios" ? "ios" : "android";
@@ -83,43 +150,62 @@
     });
     var saved = "";
     try { saved = localStorage.getItem(LS_KEY) || ""; } catch (e) {}
-    if (saved) $("server").value = saved;
+    if (saved) {
+      $("server").value = saved;
+      // A-1 兜底层：有存址先自探一次——通则直进本地控制台，不通则落离线态。
+      probe(true);
+    } else {
+      refreshBundleLine("");
+    }
   }
 
-  function probe() {
+  function probe(auto) {
     var base = Core.normalizeServerUrl($("server").value);
     if (!base) {
       setHealthState("refuse", "地址没填对", "填引擎所在机器的地址，例如 192.168.1.10:6138。");
-      $("btn-connect").classList.add("hidden");
+      $("btn-open-local").classList.add("hidden");
       return;
     }
     $("server").value = base;
     try { localStorage.setItem(LS_KEY, base); } catch (e) {}
     $("btn-probe").disabled = true;
-    $("btn-connect").classList.add("hidden");
-    setHealthState("busy", "正在检测…", base);
+    $("btn-open-local").classList.add("hidden");
+    setHealthState("busy", auto ? "正在连接…" : "正在检测…", base);
 
     bridge.probe(base).then(function (r) {
       $("btn-probe").disabled = false;
       if (!r || r.ok === false) {
         var d = Core.decideConnection(null, Core.EXPECTED_PRODUCT);
-        setHealthState(d.action === "connect" ? "ok" : "refuse", d.title, (r && r.error) ? d.detail + "（" + r.error + "）" : d.detail);
+        // 离线/连接失败态（A-1 兜底层）：壳页永不白屏，给出可读原因 + 重试 +
+        // 强制打开本地界面包的腿。
+        setHealthState("refuse", auto ? "离线：连不上引擎" : d.title,
+          (r && r.error) ? d.detail + "（" + r.error + "）" : d.detail + " 可改地址后重试，或先打开壳内界面。");
+        var open = $("btn-open-local");
+        open.classList.remove("hidden");
+        open.onclick = enterConsole;
+        refreshBundleLine(base);
         return;
       }
       var h = Core.parseHealth(r.health);
       var d = Core.decideConnection(h, Core.EXPECTED_PRODUCT);
-      setHealthState(d.action === "connect" ? "ok" : "refuse", d.title, d.detail);
+      if (d.action !== "connect") {
+        setHealthState("refuse", d.title, d.detail);
+        var open2 = $("btn-open-local");
+        open2.classList.remove("hidden");
+        open2.onclick = enterConsole;
+        refreshBundleLine(base);
+        return;
+      }
+      setHealthState("ok", "引擎就绪", "正在进入壳内控制台…");
       renderRows([
         ["引擎名", h && h.deviceName],
         ["引擎版本", h && h.version],
         ["设备 ID", h && h.deviceId],
         ["状态", h && (h.status || h.phase)]
       ]);
-      if (d.action === "connect") {
-        var btn = $("btn-connect");
-        btn.classList.remove("hidden");
-        btn.onclick = function () { window.location.href = base + "/"; };
-      }
+      refreshBundleLine(base);
+      // A-1 主路径：不再整页跳引擎 origin——本地界面包已在壳内，直接进。
+      enterConsole();
     });
   }
 
@@ -138,8 +224,8 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     init();
-    $("btn-probe").addEventListener("click", probe);
+    $("btn-probe").addEventListener("click", function () { probe(false); });
     $("btn-check").addEventListener("click", checkUpdate);
-    $("server").addEventListener("keydown", function (ev) { if (ev.key === "Enter") probe(); });
+    $("server").addEventListener("keydown", function (ev) { if (ev.key === "Enter") probe(false); });
   });
 })();

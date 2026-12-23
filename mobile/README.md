@@ -1,22 +1,32 @@
-# Stand 手机端壳（段 2M · iOS 优先）
+# Stand 手机端壳（切片⑥ A-1 · 壳内本地原点）
 
-把 Stand 引擎控制台装进手机：纯客户端壳（设备类型 `mobile-client`），用系统 WebView 加载**本机或局域网引擎自己伺服的控制台页面**（引擎是唯一界面与数据来源，壳不复制界面、不另起本地源）。作者 2026-12-20 01:11 令：**iOS 优先**（作者用 iPhone 要先用上）；Android 工程保持现状冻结（不删、暂不投入）。
+把 Stand 引擎控制台装进手机：纯客户端壳（设备类型 `mobile-client`）。**A-1（台账 #5954，报告 2026-12-23 §7.2 路线 A）**起，壳自带界面包（`www/console/`，由 `scripts/copy-bundle.mjs` 从仓库 `build/web-dist` 拷入）并从**壳内本地原点**（Android `https://localhost` / iOS `capacitor://localhost`，都是安全上下文）加载控制台——不再整页跳引擎局域网地址；引擎面的 API/WS 调用经**原生通道**（CapacitorHttp 免 CORS 直连 + ShellBridge `ws*` 原生 WebSocket 桥）重写到引擎基址。断网/引擎不可达时壳页照常渲染（本地界面包兜底，不赌 SW），给出离线态与重试。界面包带清单 schema=1（`console/assets/manifest.json`：version/webFingerprint/entry/files 逐文件 sha256）——打包期全量校验（copy-bundle.mjs）+ 启动期入口文件复校（boot.js，错则兜底错误面）。12-19 稿取消的是**桌面**壳回环源（引擎同机场景）；手机端界面包落地本地原点不推翻该裁定，手机纯客户端口径不变。
 
 ## 目录
 
 ```
 mobile/
   package.json / package-lock.json   # Capacitor 7（core/cli/android/ios，已锁定）
-  capacitor.config.json              # appId space.mystand.mobile（占位，需作者确认）/ appName Stand / webDir www
-  www/                               # 壳启动页：引擎地址、health 检测、版本信息位、检查更新
+  capacitor.config.json              # appId space.mystand.mobile / webDir www / CapacitorHttp enabled（A-1 原生通道）
+  www/                               # 壳启动页：引擎地址、health 检测、离线态、界面包版本读数、检查更新
     assets/shell-core.js             # 连接判定核心（与桌面 engine.rs 同语义；node --test 覆盖）
+    assets/shell-net-core.js         # A-1 重写规则核心（/api/ 面与 /ws 的引擎重定向；node --test 覆盖）
+    console/                         # 壳内界面包（生成物，gitignore；scripts/copy-bundle.mjs 拷入+校验）
   ios/                               # iOS 平台目录（Windows 上已生成；pod install 留给 Mac）
-    build-on-mac.sh                  # ★ Mac 一键构建脚本（见下）
-  ios-plugin/ShellBridge/            # iOS 宿主桥本地 Pod（info/probe/checkUpdate + mic* 原生直录）
-  android/                           # Android 平台目录（按 01:11 令冻结现状）
-  scripts/                           # build-android.cmd（冻结，缺 SDK 未跑通）/ gen-icons.py
+    build-on-mac.sh                  # ★ Mac 一键构建脚本（6/8 步先跑 copy-bundle.mjs）
+  ios-plugin/ShellBridge/            # iOS 宿主桥本地 Pod（info/probe/checkUpdate/getJson + mic* + ws*）
+  android/                           # Android 平台目录（按 01:11 令冻结现状；ShellBridgePlugin.java 同契约）
+  scripts/                           # build-android.cmd（4/6 步跑 copy-bundle.mjs）/ copy-bundle.mjs / gen-icons.py
+  tests/                             # shell-core / console-net / recording-capture-bridge（node --test）
   evidence/                          # 取证
 ```
+
+## A-1 壳内本地原点（切片⑥，2026-12-23）
+
+- **构建**：`npm run build:bundle`（= `node scripts/copy-bundle.mjs`）→ 跑仓库 `scripts/build-web.mjs`（与引擎 jar 同一 dist 形态）→ 拷入 `www/console/` → 生成 `console/assets/boot.js`（内嵌清单 sha256 + 内联 shell-net-core + 引擎基址重写补丁）→ 打包期全量 sha256 校验。Android/iOS 构建脚本都会先跑这一步；`cap sync` 把它带进 App。
+- **运行**：boot.js 读存址（`localStorage stand.mobile.server`）→ 注入 `__NF_ENGINE_BASE__` 与 `__NF_CLIENT_VERSION__`（= 打包时仓库 VERSION，握手兼容窗按它判，超窗时引擎回 clientCompat、控制台给升级提示）→ 补丁 fetch/XHR（`/api/` 绝对路径重写到引擎；其余不动）与 WebSocket（`wss://localhost/ws…` 重写为引擎 ws，走 ShellBridge `wsOpen/wsSend/wsClose` + `wsEvent`；无桥时退直连重写）→ 入口文件 sha256 复校（错则兜底面 + window.stop）→ 透传引擎伺服面注入的 `__NF_LOGIN_HINT__`（原样，缺键不行为）。
+- **引擎零改动**：本地原点 hostname=localhost 命中控制台自带的 `isLocalConsoleOrigin` 闸（web/js/ws.js:1557）⇒ 近路/环回整页跳腿自禁；CORS 不需要（原生层不过 CORS）；`/api/static-manifest` 既有即用（壳启动页读它和壳内界面包版本比对展示）。
+- **兜底**：有存址启动即自探一次——通则直进本地控制台，不通则离线态（原因 + 重试 + 「仍要打开界面」强开本地包）。登录走控制台自身登录腿（官网 portal 铸票回座；壳不自造登录卡，#5872 令维持）。
 
 ## Mac 上一条命令出包（iOS）
 
@@ -34,8 +44,8 @@ export IPHONE_UDID=00008101-XXXXXXXXXXXXXXXX   # Xcode → Devices 里查
 
 ## 首次启动要填什么（作者）
 
-- **引擎地址**：壳首页填引擎所在机器的局域网地址（如 `192.168.1.10:6138`）。端口规则与桌面端同源：显式指定 > `NEBFLOW_GATEWAY_PORT` > 默认 6138。
-- **检测**：壳原生探测 `GET /api/health`（绕开 CORS）。`stand` 引擎且就绪 → 绿色「进入控制台」；其它产品/未就绪/不可达 → 红字拒绝原因，不猜不硬连（桌面 `engine.rs` 同语义，手机端没有 Launch 分支——纯客户端不拉起引擎）。
+- **引擎地址**：壳首页填引擎所在机器的局域网地址（如 `192.168.1.10:6138`）。端口规则与桌面端同源：显式指定 > `NEBFLOW_GATEWAY_PORT` > 默认 6138。有存址时下次启动自动连接。
+- **检测**：壳原生探测 `GET /api/health`（绕开 CORS）。`stand` 引擎且就绪 → **自动进入壳内本地控制台**（不再整页跳引擎地址）；其它产品/未就绪/不可达 → 红字拒绝原因 + 重试 + 「仍要打开界面（壳内界面包）」，不猜不硬连（桌面 `engine.rs` 同语义，手机端没有 Launch 分支——纯客户端不拉起引擎）。
 - **登录**：进控制台后在页面里登录（壳不存凭据、不管配对）；壳的「检查更新」对接 `POST /api/update/client-check`（`kind=mobile-client`，未登录时如实显示 403 credential-required）。
 
 ## 壳内原生直录（App 内录音 + 聊天语音球；2026-12-23）
