@@ -12,7 +12,7 @@ mobile/
     assets/shell-core.js             # 连接判定核心（与桌面 engine.rs 同语义；node --test 覆盖）
   ios/                               # iOS 平台目录（Windows 上已生成；pod install 留给 Mac）
     build-on-mac.sh                  # ★ Mac 一键构建脚本（见下）
-  ios-plugin/ShellBridge/            # iOS 宿主桥本地 Pod（info/probe/checkUpdate）
+  ios-plugin/ShellBridge/            # iOS 宿主桥本地 Pod（info/probe/checkUpdate + mic* 原生直录）
   android/                           # Android 平台目录（按 01:11 令冻结现状）
   scripts/                           # build-android.cmd（冻结，缺 SDK 未跑通）/ gen-icons.py
   evidence/                          # 取证
@@ -37,6 +37,15 @@ export IPHONE_UDID=00008101-XXXXXXXXXXXXXXXX   # Xcode → Devices 里查
 - **引擎地址**：壳首页填引擎所在机器的局域网地址（如 `192.168.1.10:6138`）。端口规则与桌面端同源：显式指定 > `NEBFLOW_GATEWAY_PORT` > 默认 6138。
 - **检测**：壳原生探测 `GET /api/health`（绕开 CORS）。`stand` 引擎且就绪 → 绿色「进入控制台」；其它产品/未就绪/不可达 → 红字拒绝原因，不猜不硬连（桌面 `engine.rs` 同语义，手机端没有 Launch 分支——纯客户端不拉起引擎）。
 - **登录**：进控制台后在页面里登录（壳不存凭据、不管配对）；壳的「检查更新」对接 `POST /api/update/client-check`（`kind=mobile-client`，未登录时如实显示 403 credential-required）。
+
+## 壳内原生直录（App 内录音；2026-12-23）
+
+App 把控制台页加载在 `http://<局域网IP>:6138` —— **非安全上下文**里 WKWebView/Chromium 不暴露 `navigator.mediaDevices`（getUserMedia 仅限安全上下文），页面的 Web 采集（getUserMedia/AudioWorklet/MediaRecorder）全灭，录音页只能显示「浏览器不支持」。因此 ShellBridge 两端各补一组**原生麦克风采集**方法，页面侧在 `recordingCapture.js`（`openBridgeMicSession`，运行时特征探测，无桥/旧版 App 不生效、照旧走 Web 路径）：
+
+- 契约：`micStart({sampleRate, channels, chunkSamples})` / `micPause` / `micResume` / `micCancel` → `{ok:true}`；`micStop()` → `{ok:true, samples, durationS, chunks, lastChunk?}`（最后半块随结果回吐，顺序确定）；事件 `micChunk {seq, samples, durationMs, b64}`（16k 单声道 PCM16 小端裸字节 base64，1s 一块）、`micLevel {level}`（原始 RMS ~10Hz，JS 侧平滑）、`micError {error}`（中断等致命错误）。
+- iOS：`AVAudioEngine` + `AVAudioConverter`（硬件率→16k），`AVAudioSession` `.playAndRecord`/`.voiceChat`（回声消除），权限走系统弹窗 —— **依赖 Info.plist 的 `NSMicrophoneUsageDescription`（已加）**；模拟器/真机构建用 `ios/build-on-mac.sh`（此前流水线临时补的 ATS/本地网络键与本键互不影响）。
+- Android：`AudioRecord`（16k 单声道 PCM16）+ `AcousticEchoCanceler/NoiseSuppressor`（可用即开），权限走 Capacitor `@Permission(microphone)` 运行时弹窗 —— **依赖 AndroidManifest 的 `RECORD_AUDIO`（已加）**。Android 工程仍按 01:11 令冻结（本次仅补齐同一契约，未做构建投入）。
+- 页面侧单测：`tests/recording-capture-bridge.test.mjs`（探测/降级/块解码/暂停/停止回吐/WAV 拼装/错误码映射）。
 
 ## Android（冻结）
 
