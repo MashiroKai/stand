@@ -47,7 +47,10 @@ struct UpdateCheckerTests {
         "jar": {"url": "https://oss.example/stand-assembly-2026.12.23-beta.2.jar",
                 "sha256": "aa", "sizeBytes": 172230549},
         "desktop": {"win": {"url": "https://oss.example/stand-desktop-0.1.0-win-setup.exe",
-                            "sha256": "bb", "sizeBytes": 7, "channel": "beta"}},
+                            "sha256": "bb", "sizeBytes": 7, "channel": "beta"},
+                    "mac": {"url": "https://oss.example/stand-desktop-99.0-mac.dmg",
+                            "sha256": "dd", "sizeBytes": 555777, "version": "99.0",
+                            "channel": "e2e"}},
         "ios": {"app": {"url": "https://oss.example/stand-native-0.2.0.ipa",
                         "sha256": "cc", "sizeBytes": 12345678, "version": "0.2.0",
                         "channel": "beta"}}
@@ -139,5 +142,59 @@ struct UpdateCheckerTests {
         #expect(UpdateChecker.compareVersions("0.2.0-beta.1", "0.2.0-beta.1") == 0)
         #expect(UpdateChecker.compareVersions("0.2.0-beta.2", "0.2.0-beta.1") == 1)
         #expect(UpdateChecker.compareVersions("x.y", "0.0.0") == 0)          // 垃圾段 = 0 宽进
+    }
+
+    // MARK: - B-7 桌面槽（checkMac）
+
+    @Test("桌面槽版本更高 → available 全字段（checkMac）")
+    func macAvailable() async {
+        stub(Self.manifestFixture)
+        let outcome = await makeChecker(url: URL(string: "https://oss.example/m.json")!)
+            .checkMac(currentVersion: "0.1.0")
+        guard case let .available(offer) = outcome else {
+            Issue.record("期望 available，得到 \(outcome)")
+            return
+        }
+        #expect(offer.version == "99.0")
+        #expect(offer.url == "https://oss.example/stand-desktop-99.0-mac.dmg")
+        #expect(offer.sha256 == "dd")
+        #expect(offer.sizeBytes == 555_777)
+        #expect(offer.channel == "e2e")
+    }
+
+    @Test("桌面槽版本相同 → upToDate")
+    func macUpToDate() async {
+        stub(Self.manifestFixture)
+        let outcome = await makeChecker(url: URL(string: "https://oss.example/m.json")!)
+            .checkMac(currentVersion: "99.0")
+        #expect(outcome == .upToDate(current: "99.0", slotVersion: "99.0"))
+    }
+
+    @Test("无 desktop 键（jar-only 老清单）→ noDesktopSlot")
+    func macNoSlot() async {
+        stub("""
+        {"schema": 1, "channel": "beta", "version": "2026.12.23-beta.2",
+         "build": "3b8764266", "publishedAt": "2026-12-23T10:00:00Z",
+         "artifacts": {"jar": {"url": "https://oss.example/x.jar", "sha256": "aa", "sizeBytes": 1}}}
+        """)
+        let outcome = await makeChecker(url: URL(string: "https://oss.example/m.json")!)
+            .checkMac(currentVersion: "0.1.0")
+        #expect(outcome == .noDesktopSlot(current: "0.1.0"))
+    }
+
+    @Test("桌面槽缺 version 键（B-7 前旧形清单）→ unreachable 显式降级")
+    func macSlotMissingVersion() async {
+        stub("""
+        {"schema": 1, "channel": "beta", "version": "2026.12.23-beta.2",
+         "artifacts": {"desktop": {"mac": {"url": "https://oss.example/stand-desktop-0.1.0-mac.dmg",
+           "sha256": "dd", "sizeBytes": 1, "channel": "beta"}}}}
+        """)
+        let outcome = await makeChecker(url: URL(string: "https://oss.example/m.json")!)
+            .checkMac(currentVersion: "0.1.0")
+        guard case let .unreachable(reason) = outcome else {
+            Issue.record("期望 unreachable，得到 \(outcome)")
+            return
+        }
+        #expect(reason.contains("version"))
     }
 }

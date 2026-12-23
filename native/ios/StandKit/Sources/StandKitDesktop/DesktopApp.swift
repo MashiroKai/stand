@@ -14,7 +14,8 @@
 //   B6SYNC（refresh 收平：credential 布尔 + sessions 计数，只记计数不记内容）；
 //   B6LIVE（sessions 计数变化 = sessionList 推帧落镜旁证；MainActor 轮询读模型
 //   计数，不消费 changes 流——视图 observeListLive 保持唯一消费者）；
-//   B6SEND（E2E 发送腿 flush 完成）。
+//   B6SEND（E2E 发送腿 flush 完成）；B7UPD（B-7 桌面更新通道：desktop.mac 槽位
+//   检查结论，只记版本/结论不下载不安装）。
 // E2E 注入（环境变量，缺席 = 零开销）：STANDKIT_E2E_OPEN_DETAIL / 
 //   STANDKIT_E2E_OUTBOX_SESSION + STANDKIT_E2E_OUTBOX_TEXT（发送腿）。
 
@@ -66,6 +67,11 @@ struct StandKitDesktopApp: App {
 
             // B-2/B-3：有凭据才建 WS 通道（发件箱补发 + live 推帧共用一条连接）；
             // live 引擎常建（无通道 = 纯状态机，零网络开销）。
+            // B6LIVE 基线在 attach 前采样（B-7 修复 B-6 埋点竞态）：推帧最早到达点 =
+            // attach 之后，基线取其前的镜像计数 ⇒ 之后任何落镜（WS 初始推送/REST 刷新）
+            // 必然构成计数变化。原实现基线在轮询 Task 体启动时采样，release 构建时序下
+            // WS 初始推送可先于首读落镜（基线被吃成 13）⇒ B6LIVE 永不触发（B-7 E2E 实证）。
+            let liveBaseline = (try? mirror.sessions())?.count ?? -1
             var outbox: OutboxEngine?
             var live: LiveUpdateEngine?
             let liveEngine = LiveUpdateEngine(mirror: mirror)
@@ -98,7 +104,7 @@ struct StandKitDesktopApp: App {
             // 只在变化时打行——不消费 changes 流（视图 observeListLive 是唯一消费者）。
             if live != nil {
                 Task { @MainActor in
-                    var last = m.sessions.count
+                    var last = liveBaseline
                     while !Task.isCancelled {
                         try? await Task.sleep(nanoseconds: 1_000_000_000)
                         let n = m.sessions.count
@@ -114,6 +120,26 @@ struct StandKitDesktopApp: App {
             await m.refreshFromEngine()
             let count = (try? mirror.sessions())?.count ?? -1
             NSLog("B6SYNC refresh-done credential=\(config.hasCredential) sessions=\(count)")
+
+            // B-7 桌面更新通道读数：desktop.mac 槽位检查（清单地址 env 复用 B-5 面
+            // STANDKIT_UPDATE_MANIFEST_URL）。只记版本/结论，不下载不安装——下载安装
+            // = Sparkle 实接 / D 系列后续（native/macos/README.md §B-7）。checker 未
+            // 配置 = 零开销（生产装配面不变）。
+            if let checker = m.updateChecker {
+                let outcome = await checker.checkMac(currentVersion: m.appVersion)
+                switch outcome {
+                case .available(let offer):
+                    NSLog("B7UPD update-available version=\(offer.version) sizeBytes=\(offer.sizeBytes) channel=\(offer.channel ?? "-")")
+                case .upToDate(let current, let slot):
+                    NSLog("B7UPD up-to-date current=\(current) slot=\(slot)")
+                case .noDesktopSlot(let current):
+                    NSLog("B7UPD no-desktop-slot current=\(current)")
+                case .noIOSlot:
+                    break // checkMac 不产 ios 槽位读数（ios 面归 B-5 横幅装配）
+                case .unreachable(let reason):
+                    NSLog("B7UPD unreachable reason=\(reason)")
+                }
+            }
 
             // E2E 发送腿：env 注入 → 发件箱入队 → flush（真 WS 通道；幂等键兜底）。
             if let sid = env["STANDKIT_E2E_OUTBOX_SESSION"],

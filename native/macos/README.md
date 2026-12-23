@@ -46,13 +46,40 @@ LEG-4 发件箱真通道发送（引擎 history 复核）/ LEG-5 离线降级显
 DELETE 清理。App 读数行：`B6BOOT` / `B6SYNC` / `B6LIVE` / `B6SEND`（同 iOS 壳 B5* 纪律：
 只记计数与结论，凭据零打印）。
 
+## B-7 桌面打包形态（2026-12-23 批）
+
+xcodeproj / 签名 / dmg / 更新通道四件打包面（B-6 NOT-RUN 表中前四项的落地批）：
+
+| 件 | 落地面 |
+|---|---|
+| **xcodeproj 工程化** | `scripts/make-xcodeproj.py`（python3 stdlib，零依赖；确定性 UUID 重跑 diff 稳定）。生成 `project/StandKit.xcodeproj`：app target `StandKitDesktop`（macOS 14+，bundle `space.mystand.desktop`）直编 `Sources/StandKitDesktop/*.swift`，`XCLocalSwiftPackageReference` 包裹本地 SPM 包并链接 `StandKitCore`/`StandKitUI` 包产品（包内 executableTarget 不被引用不构建，与 @main 无冲突）。共享 scheme 随生成 |
+| **Info.plist / entitlements** | `app/Info.plist`（显示名 Stand Desktop / 版本戳由发布脚本 PlistBuddy 注入）+ `app/StandKitDesktop.entitlements`（App Sandbox 关 + network.client；沙盒裁定 = D 系列） |
+| **签名** | ad-hoc：`scripts/make-release-bundle.sh`（生成工程 → xcodebuild → 版本戳 → `codesign --sign - --options runtime` + entitlements → `codesign -v` 校验；`spctl` rejected 为无 Developer ID 的预期读数）。**Developer ID 签名 + 公证 = NOT-RUN**（需作者证书/App Store Connect API key） |
+| **dmg** | `scripts/make-dmg.sh`：staging（.app + /Applications 软链）→ `hdiutil create UDZO` → 只读挂载回验（app 在位 + 签名仍有效）。产物名 `stand-desktop-<ver>-mac.dmg` 形合 `publish-update.py --desktop-mac` 命名约定 |
+| **更新通道（等价面）** | 清单面：`artifacts.desktop.mac` 槽位（B-7 起 `publish-update.py --desktop-*` 槽位带 `version`，与 ios 槽同形）；Swift 面：`UpdateChecker.checkMac`（StandKitCore，宽进解码 + 旧形清单显式降级）；壳面：`DesktopApp` 读数行 `B7UPD`（env `STANDKIT_UPDATE_MANIFEST_URL` 复用 B-5 面；只读数不下载不安装）；E2E：`desktop-e2e.sh` LEG-6（本地清单源 fixture） |
+| **Sparkle 交换路径（骨架）** | `make-xcodeproj.py --sparkle`（挂远程包引用，前置 Mac 可达 github 或本地包缓存）+ `scripts/make-appcast.py`（Sparkle 2 形 appcast.xml，EdDSA 签名槽位占位）。**实接 = NOT-RUN**（Mac 无出网 + EdDSA 私钥面）；实接时 Info.plist 需加 `SUFeedURL` + `SUEnableAutomaticChecks` 两键 |
+
+B-7 附带：`UpdateChecker` 加桌面槽解码（`DesktopAppSlot`/`DesktopArtifacts`，version 可缺
+席——旧形清单显式降级不猜不回退）+ 4 个单测；`publish-update.py` 桌面槽补 `version`
+键（additive，`stand-desktop-rollout resolve_slot` 用 `.get()` 读关键三字段不受影响）。
+
+```bash
+# Mac 全管线（构建 → dmg → appcast 占位）：
+native/macos/scripts/make-release-bundle.sh -v 0.1.0 -b 1
+native/macos/scripts/make-dmg.sh -v 0.1.0 .build/release-app/StandKitDesktop.app
+python3 native/macos/scripts/make-appcast.py --dmg <dmg> --base-url https://…/ --version 0.1.0
+```
+
 ## 本批 NOT-RUN 登记（不静默）
 
 | 项 | 前置 | 归属 |
 |---|---|---|
 | Windows 原生壳 | B-6 后续切片（路线图口径「Windows 原生后续」） | B-6 续批 |
-| xcodeproj / 图标 / 代码签名 / 公证 / dmg | D 系列安装形态批（本切片用手工 bundle 壳 + arm64 ad-hoc） | D 系列 |
-| 桌面更新检查装配 | 发布清单桌面槽位（本批代码面已备：`STANDKIT_UPDATE_MANIFEST_URL` 传入即生效） | 发布批 |
+| xcodeproj / dmg / 桌面更新通道 | **B-7 已落地**（见上 §B-7） | — |
+| Developer ID 签名 + 公证（notarization） | 作者 Apple Developer 证书 + App Store Connect API key（notarytool 凭据）；前置腿需作者 GUI/凭据面。ad-hoc 产物本机可跑，Gatekeeper `spctl` rejected 为预期读数 | 证书面（NOT-RUN） |
+| Sparkle 实接（框架 + EdDSA 签名 feed） | Mac 无出网（github 000，实测）无法拉远程包；EdDSA 签名需 `sign_update` 工具 + 私钥。交换面已备（`make-xcodeproj.py --sparkle` + `make-appcast.py`） | Mac 出网/本地包缓存 + 私钥面（NOT-RUN） |
+| 应用图标（.icns / AssetCatalog） | 需设计源图；Info.plist 已备 CFBundleIconFile 追加位 | 设计/后续批 |
+| 桌面更新「下载+安装」动作面 | 下载/安装 = Sparkle 实接或 D 系列安装器语义（本批只读数） | Sparkle/D 系列 |
 | 本地通知 / 后台刷新 / 分享扩展 / 深链 | iOS-only 面的 macOS 对应物（UN 桌面适配 / 无 BGTask 语义 / Services 面研究） | B-6 续批 |
 | composer 人工发送腿（键鼠注入） | 无自动化注入面；E2E 发送腿走发件箱真通道（LEG-4） | 真人复核 |
 | 引擎 REST 建会话的跨连接 live 广播 | 引擎侧能力（`sendSessionList` 现为按连接发送；已核触发点） | 引擎批（登记） |

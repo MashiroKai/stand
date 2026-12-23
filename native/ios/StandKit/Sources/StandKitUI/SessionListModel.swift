@@ -191,6 +191,11 @@ public final class SessionListModel {
         case let .noIOSlot(current):
             statusText = "清单无 iOS 安装包槽位（IPA 尚未发布；本机 \(current)）"
             NSLog("B5UPDATE noIOSlot current=\(current)")
+        case let .noDesktopSlot(current):
+            // B-7 桌面槽 case：checkMac 才会产出（本函数走 ios 槽位路径，此分支
+            // 不可达，仅枚举穷尽性要求）；桌面通道读数行归 DesktopApp 的 B7UPD。
+            statusText = "清单无桌面安装包槽位（本机 \(current)）"
+            NSLog("B5UPDATE noDesktopSlot current=\(current)")
         case let .unreachable(reason):
             statusText = "检查更新失败：\(reason)"
             NSLog("B5UPDATE unreachable")
