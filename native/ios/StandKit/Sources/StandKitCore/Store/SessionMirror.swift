@@ -4,8 +4,9 @@
 
 import Foundation
 
-/// 镜像读出的会话行（UI 消费面；与 SessionSummary 字段对应）。
-public struct MirroredSession: Equatable, Sendable, Identifiable {
+/// 镜像读出的会话行（UI 消费面；与 SessionSummary 字段对应）。Hashable：E2E 脚手架
+/// 的 navigationDestination(item:) 需要（B-1）。
+public struct MirroredSession: Equatable, Hashable, Sendable, Identifiable {
     public let id: String
     public let name: String
     public let createdAtMs: Int64
@@ -135,6 +136,7 @@ public final class SessionMirror: @unchecked Sendable {
     }
 
     /// 消息页落镜像：清掉 [offset, ∞) 尾段后整页插入（与引擎 offset 语义对齐）。
+    /// 用于 latest=true 的**尾段覆盖**（新页即最新窗口）。
     public func replaceMessages(sessionId: String, offset: Int, messages: [UiMessageDTO], rawRows: [String]) throws {
         try store.inTransaction {
             try store.run("DELETE FROM messages WHERE session_id = ? AND seq >= ?",
@@ -156,7 +158,43 @@ public final class SessionMirror: @unchecked Sendable {
         }
     }
 
+    /// 消息页落镜像（**合并不删**）：只覆盖写入 [offset, offset+n)，不动其后的已镜像行。
+    /// 用于「更早」分页（正向 limit+offset 腿）：引擎历史行落定后不变，页前滚动不能
+    /// 像 replaceMessages 那样清尾段——那会把已镜像的较新行一并删掉。
+    public func mergeMessages(sessionId: String, offset: Int, messages: [UiMessageDTO], rawRows: [String]) throws {
+        try store.inTransaction {
+            for (i, m) in messages.enumerated() {
+                let raw = i < rawRows.count ? rawRows[i] : "{}"
+                try store.run("""
+                INSERT OR REPLACE INTO messages(session_id, seq, type, text, timestamp_ms, raw_json)
+                VALUES(?,?,?,?,?,?)
+                """, [
+                    .text(sessionId),
+                    .int(Int64(offset) + Int64(i)),
+                    .text(m.type),
+                    .text(m.text),
+                    .int(m.timestamp),
+                    .text(raw),
+                ])
+            }
+        }
+    }
+
     // MARK: 会话读
+
+    /// 某会话已镜像消息的最小 seq（空会话 = nil）——「更早」分页游标的原点。
+    public func minSeq(sessionId: String) throws -> Int64? {
+        let rows = try store.rows(
+            "SELECT MIN(seq) AS s FROM messages WHERE session_id = ?", [.text(sessionId)])
+        return rows.first?.int("s")
+    }
+
+    /// 某会话已镜像消息条数。
+    public func messageCount(sessionId: String) throws -> Int {
+        let rows = try store.rows(
+            "SELECT COUNT(*) AS n FROM messages WHERE session_id = ?", [.text(sessionId)])
+        return Int(rows.first?.int("n") ?? 0)
+    }
 
     /// 会话列表（updated_at_ms DESC，与引擎 listSessions 同序）。
     public func sessions() throws -> [MirroredSession] {

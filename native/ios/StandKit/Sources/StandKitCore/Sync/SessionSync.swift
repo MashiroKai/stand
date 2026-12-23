@@ -26,9 +26,10 @@ public struct SessionSyncEngine: Sendable {
     }
 
     /// 拉某会话最新一页历史 → 镜像（latest=true，引擎回填 offset）。
-    /// 返回落库消息数。raw 行无损进 raw_json 列。
+    /// 镜像语义 = 尾段覆盖：[page.offset, ∞) 清掉后整页插入（引擎「只增不减」出口）。
+    /// 返回引擎应答页（调用方取 offset/hasMore 做「更早」分页游标）。
     @discardableResult
-    public func pullLatestHistory(sessionId: String, limit: Int = 50) async throws -> Int {
+    public func pullLatestHistory(sessionId: String, limit: Int = 50) async throws -> HistoryPage {
         let page = try await api.history(sessionId: sessionId, limit: limit, offset: nil, latest: true)
         let rawRows = page.messages.map { encodeRaw($0) }
         try mirror.replaceMessages(
@@ -36,7 +37,22 @@ public struct SessionSyncEngine: Sendable {
             offset: page.offset,
             messages: page.messages,
             rawRows: rawRows)
-        return page.messages.count
+        return page
+    }
+
+    /// 拉某会话更早一页历史（正向分页腿：显式 limit+offset，latest=false）→ 镜像。
+    /// 镜像语义 = 合并不删：[offset, offset+n) 覆盖写入，不动其后的已镜像行
+    /// （引擎历史行落定后不变式；「更早」分页的游标与去重由调用方按 minSeq 推进）。
+    @discardableResult
+    public func pullHistoryPage(sessionId: String, limit: Int, offset: Int) async throws -> HistoryPage {
+        let page = try await api.history(sessionId: sessionId, limit: limit, offset: offset, latest: false)
+        let rawRows = page.messages.map { encodeRaw($0) }
+        try mirror.mergeMessages(
+            sessionId: page.sessionId.isEmpty ? sessionId : page.sessionId,
+            offset: page.offset,
+            messages: page.messages,
+            rawRows: rawRows)
+        return page
     }
 
     /// 变体键无损镜像：UiMessageDTO → 单行 JSON 对象（type/text/timestamp + 保留其余键）。

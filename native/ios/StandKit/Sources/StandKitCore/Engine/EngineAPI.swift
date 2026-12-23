@@ -33,7 +33,10 @@ public struct EngineConfig: Sendable {
 public enum EngineCredential: Sendable {
     case none
     case bearer(String)
-    // B-1: console-ticket 换取链路（`POST /api/auth/console-ticket`）。
+    // console-ticket 兑换链（POST /api/auth/console-ticket → GET /?ticket 会话 cookie）
+    // 属**环回腿**语义（GatewayAuth.localTicketOnLeg：local-ticket 会话只在真环回 socket
+    // 作数），跨机拓扑（模拟器/真机 → 另一台机器上的引擎）不可用；App 与引擎同机形态
+    // （B-6 桌面原生）再接，B-1 的跨机在线腿 = `.bearer(file-token)`。
 }
 
 /// 引擎 API 错误（可分形：B-1 的离线横幅/静默退避按 case 分流）。

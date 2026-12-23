@@ -6,6 +6,8 @@ import StandKitCore
 
 public struct SessionListView: View {
     @State private var model: SessionListModel
+    /// E2E 脚手架：model.detailToOpen 解析到后自动推详情（simctl 无法注入点按）。
+    @State private var openDetail: MirroredSession?
 
     public init(model: SessionListModel) {
         _model = State(initialValue: model)
@@ -22,7 +24,11 @@ public struct SessionListView: View {
                     )
                 } else {
                     List(model.sessions) { s in
-                        SessionRow(session: s, isActive: s.id == model.activeId)
+                        NavigationLink {
+                            SessionDetailView(model: model.makeDetailModel(session: s))
+                        } label: {
+                            SessionRow(session: s, isActive: s.id == model.activeId)
+                        }
                     }
                     .listStyle(.plain)
                 }
@@ -41,6 +47,9 @@ public struct SessionListView: View {
                 #endif
             }
             .refreshable { await model.refreshFromEngine() }
+            .navigationDestination(item: $openDetail) { s in
+                SessionDetailView(model: model.makeDetailModel(session: s))
+            }
             .overlay(alignment: .bottom) {
                 if let status = model.statusText {
                     Text(status)
@@ -53,7 +62,17 @@ public struct SessionListView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .task { model.reload() }
+            .task {
+                model.reload()
+                // E2E 脚手架：等镜像里解析出目标会话就自动推详情（最多 60s；未启用脚手架零开销）。
+                if model.autoOpenDetailId != nil {
+                    for _ in 0..<120 {
+                        if let d = model.detailToOpen { openDetail = d; break }
+                        model.reload()
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                    }
+                }
+            }
         }
     }
 
