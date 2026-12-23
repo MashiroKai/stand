@@ -170,30 +170,47 @@ function daemonRowHtml(d) {
   const st = normalizeStatus(d.status);
   const isRunning = st === 'running';
   const isStarting = st === 'starting';
+  // 手机层动作胶囊组（作者口径 2026-12-23「我说的合并是指像我们右上角的按钮一样」）：
+  // 全量动作并排进行内**同一颗玻璃胶囊容器**（.ds-btn-row--icon；材质 = glass.css
+  // .ds-btn-row 配方，底 token --nf-glass-input-bg 与顶栏右上 .bot-topbar-pill 同一份）。
+  // 手机层成员钮不再各挂 .g2-fab（透明成员 = 右上角胶囊那颗形态）——旧形态逐钮一块
+  // g2-fab 圆玻璃，容器内叠双层材质且宽度爆炸，正是这批要合并的对象。
+  // 桌面行宽充足，维持现有展开态（g2-fab 圆钮）不变。
+  const isMobileLayer = document.body.classList.contains('mobile-layer');
+  const actItemCls = isMobileLayer
+    ? 'ds-btn-row__item ds-btn-row__item--icon'
+    : 'ds-btn-row__item ds-btn-row__item--icon g2-fab';
   const portHtml = d.port && d.portOpen
     ? `<a class="bg-daemon-port" href="http://localhost:${esc(d.port)}" target="_blank" rel="noopener noreferrer">localhost:${esc(d.port)} ↗</a>`
     : '';
-  const cmdHtml = d.command ? `<code class="bg-daemon-cmd">${esc(d.command)}</code>` : '';
+  // 命令行：title 常驻全值 + 点击展开（手机无 hover，靠点击；.is-open 换回换行态）。
+  const cmdHtml = d.command ? `<code class="bg-daemon-cmd" title="${esc(d.command)}" data-daemon-act="cmd">${esc(d.command)}</code>` : '';
   const recent = lastOutputLine(d.recentOutput);
   const autoText = `${esc(t('bg.daemon.autoStart'))} ${d.autoStart ? t('bg.daemon.autoOn') : t('bg.daemon.autoOff')}`;
   const lastLine = recent ? `${autoText} · ${esc(t('bg.daemon.lastOutput'))}: ${esc(recent)}` : autoText;
 
   const primaryAction = (isRunning || isStarting)
-    ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="stop" data-id="${esc(d.id)}" title="${esc(t('daemons.stop'))}" aria-label="${esc(t('daemons.stop'))}">${ICON_STOP}</button>`
-    : `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="start" data-id="${esc(d.id)}" title="${esc(t('daemons.start'))}" aria-label="${esc(t('daemons.start'))}">${ICON_PLAY}</button>`;
+    ? `<button type="button" class="${actItemCls}" data-daemon-act="stop" data-id="${esc(d.id)}" title="${esc(t('daemons.stop'))}" aria-label="${esc(t('daemons.stop'))}">${ICON_STOP}</button>`
+    : `<button type="button" class="${actItemCls}" data-daemon-act="start" data-id="${esc(d.id)}" title="${esc(t('daemons.start'))}" aria-label="${esc(t('daemons.start'))}">${ICON_PLAY}</button>`;
   const configBtn = d.hasConfigPanel
-    ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="config" data-id="${esc(d.id)}" title="${esc(t('daemons.config'))}" aria-label="${esc(t('daemons.config'))}">${ICON_SLIDERS}</button>`
+    ? `<button type="button" class="${actItemCls}" data-daemon-act="config" data-id="${esc(d.id)}" title="${esc(t('daemons.config'))}" aria-label="${esc(t('daemons.config'))}">${ICON_SLIDERS}</button>`
     : '';
   const deleteBtn = (!isRunning && !isStarting)
-    ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab bg-daemon-danger" data-daemon-act="delete" data-id="${esc(d.id)}" title="${esc(t('daemons.delete'))}" aria-label="${esc(t('daemons.delete'))}">${ICON_TRASH}</button>`
+    ? `<button type="button" class="${actItemCls} bg-daemon-danger" data-daemon-act="delete" data-id="${esc(d.id)}" title="${esc(t('daemons.delete'))}" aria-label="${esc(t('daemons.delete'))}">${ICON_TRASH}</button>`
     : '';
+  // 状态点与名字绑成一件（.bg-daemon-id）：flex-wrap 挤行时圆点不可能孤行——
+  // 作者实拍（2026-12-23 10:23）信息列被挤窄后第一行就是那颗孤点。
+  const actionsHtml = `${primaryAction}
+        <button type="button" class="${actItemCls}" data-daemon-act="restart" data-id="${esc(d.id)}" title="${esc(t('daemons.restart'))}" aria-label="${esc(t('daemons.restart'))}">${ICON_RESTART}</button>
+        <button type="button" class="${actItemCls}" data-daemon-act="log" data-id="${esc(d.id)}" title="${esc(t('bg.daemon.log'))}" aria-label="${esc(t('bg.daemon.log'))}">${ICON_LOG}</button>
+        ${configBtn}
+        ${deleteBtn}`;
 
   return `
     <div class="bg-daemon-row" data-daemon-id="${esc(d.id)}" role="listitem">
       <div class="bg-task-info">
         <div class="bg-task-line bg-daemon-line1">
-          <span class="bg-daemon-dot ${st}"></span>
-          <span class="bg-task-name" title="${esc(d.name || d.id)}">${esc(d.name || d.id)}</span>
+          <span class="bg-daemon-id"><span class="bg-daemon-dot ${st}"></span><span class="bg-task-name" title="${esc(d.name || d.id)}">${esc(d.name || d.id)}</span></span>
           <span class="bg-daemon-badge is-${esc(st)}">${esc(pillLabel(d))}</span>
           ${portHtml}
           <span class="bg-daemon-uptime">${lastLine}</span>
@@ -202,13 +219,7 @@ function daemonRowHtml(d) {
       </div>
       <div class="bg-daemon-controls">
         ${toggleHTML({ on: !!d.autoStart, label: t('bg.daemon.autoStart'), attrs: `data-daemon-act="autostart" data-id="${esc(d.id)}"` })}
-        <div class="ds-btn-row ds-btn-row--icon">
-          ${primaryAction}
-          <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="restart" data-id="${esc(d.id)}" title="${esc(t('daemons.restart'))}" aria-label="${esc(t('daemons.restart'))}">${ICON_RESTART}</button>
-          <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="log" data-id="${esc(d.id)}" title="${esc(t('bg.daemon.log'))}" aria-label="${esc(t('bg.daemon.log'))}">${ICON_LOG}</button>
-          ${configBtn}
-          ${deleteBtn}
-        </div>
+        <div class="ds-btn-row ds-btn-row--icon">${actionsHtml}</div>
       </div>
     </div>
   `;
@@ -276,6 +287,11 @@ function onSectionClick(e) {
   if (act === 'close-log') {
     if (btn.classList.contains('bg-daemon-log-backdrop') && target !== btn) return;
     closeLogModal();
+    return;
+  }
+  if (act === 'cmd') {
+    // 命令行点击展开/收起（title 常驻全值；手机无 hover 靠点击，桌面同链路）。
+    if (btn instanceof HTMLElement) btn.classList.toggle('is-open');
     return;
   }
   const id = btn.getAttribute('data-id');

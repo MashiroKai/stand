@@ -1475,6 +1475,10 @@
   border-radius: var(--ds-radius-chip);
   border-bottom: var(--ds-border-width) solid var(--ds-border-hairline);
   transition: background var(--ds-dur-hover) var(--ds-ease-std);
+  /* 卡片布局批（fix/mobile-daemon-card-layout-20261223 · 作者实拍 2026-12-23 10:23）：
+     行放不下时控件列**整排换行**，不再把信息列挤成 ~90px 窄柱 —— 挤压重叠类
+     （开关压端口链、圆点孤行）的根因就是这条弹性缺失。手机层另有动作收拢。 */
+  flex-wrap: wrap;
 }
 #bg-dropdown .bg-daemon-row { padding-block: var(--ds-space-1h); }
 .bg-daemon-row:hover { background: var(--color-frame-hover); }
@@ -1498,6 +1502,22 @@
 .bg-daemon-dot.running { background: var(--status-success-icon); opacity: 1; }
 .bg-daemon-dot.starting { background: var(--status-warn-icon); opacity: 1; }
 .bg-daemon-dot.crashed { background: var(--status-error-icon); opacity: 1; }
+/* 状态点与名字绑成一件（卡片布局批 fix/mobile-daemon-card-layout-20261223）：
+   line1 挤行换行时圆点不可能孤行 —— 作者实拍（2026-12-23 10:23）信息列被挤窄后
+   第一行就是那颗孤点。名字在件内一行截断，全值走 title。 */
+.bg-daemon-id {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  min-width: 0;
+  max-width: 100%;
+}
+.bg-daemon-id .bg-task-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .bg-daemon-badge {
   font-size: var(--ds-fs-meta);
   line-height: 1.4;
@@ -1519,8 +1539,31 @@
   border-radius: var(--ds-radius-pill);
   padding: 1px var(--ds-space-1);
   text-decoration: none;
+}
+/* 卡片布局批（fix/mobile-daemon-card-layout-20261223）：共享块原带
+   white-space:nowrap + overflow-wrap:anywhere —— 前者压死后者（永不生效的死声明），
+   长命令路径因此横向 paint 出卡片与屏幕（作者实拍）。改为：
+   端口链 = 单行截断（不外溢）；命令行行内档 = 单行截断 + title 全值 + 点击展开；
+   日志弹层内的命令行不吃钳制，保持完整换行。 */
+.bg-daemon-port {
   white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bg-daemon-line2 .bg-daemon-cmd {
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.bg-daemon-line2 .bg-daemon-cmd.is-open {
+  white-space: normal;
   overflow-wrap: anywhere;
+  word-break: break-all;
 }
 .bg-daemon-uptime {
   font-size: var(--ds-fs-meta);
@@ -1538,6 +1581,10 @@
   flex-shrink: 0;
 }
 .bg-daemon-danger:hover { color: var(--status-error-icon); }
+/* 动作胶囊组批（fix/mobile-daemon-card-layout-20261223 返工 2026-12-23）：手机层
+   无 hover，删除钮的语义色提为基础档（同一既有 token --status-error-icon；
+   桌面维持 hover 提亮不变）。 */
+body.mobile-layer .bg-daemon-row .bg-daemon-danger { color: var(--status-error-icon); }
 
 /* 进程日志弹层（body 级：后台面板载体 overflow:hidden，弹层必须逃出包含块）。 */
 .bg-daemon-log-backdrop {
