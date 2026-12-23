@@ -6432,6 +6432,14 @@ function bindDeckInput() {
     deckStartLoop();
   });
   window.addEventListener('nebflow-col-resize', () => {
+    // 读先于写（拖拽顺滑批 2026-12-23）：refreshCanvasLayoutMode 的 gBCR 读
+    // 先做（此时布局树刚被 colResizer 的写脏过一次 ⇒ 读=一次强制布局，吃掉全部
+    // 脏状态）；随后的 syncDeckBox offset 读落在一棵**干净**布局树上（无二次
+    // 强制布局），它的盒写留到帧尾由渲染布局消化。原先布局模式监听独立注册、
+    // 读落在 syncDeckBox 的盒写之后 ⇒ 每帧 2 次全页强制布局（拖宽卡顿主源之一，
+    // 真页实测 gBCR self 48-53ms/s + deckPanelRect offset 读 74-160ms/s）。
+    // 侧栏拖拽（canvas 关）时 refreshCanvasLayoutMode 自早退，syncDeckBox 照常。
+    refreshCanvasLayoutMode();
     syncDeckBox();
     if (!deck.open) return;
     layoutDeck();
@@ -7561,7 +7569,8 @@ export function initCanvas() {
     }
   });
   moLayout.observe(document.body, { attributes: true, attributeFilter: ['class'] });
-  window.addEventListener('nebflow-col-resize', refreshCanvasLayoutMode);
+  // nebflow-col-resize 的 refreshCanvasLayoutMode 调用并入上方 deck 监听
+  // （拖拽顺滑批 2026-12-23：读先于写，见该处注释）。
 
   // The overlay form's top edge is derived from the top band's measured height,
   // and that band grows on its own (a task list with cards, a notification
