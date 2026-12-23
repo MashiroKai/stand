@@ -64,6 +64,9 @@ public struct SessionListView: View {
             }
             .task {
                 model.reload()
+                // B-3 live 会话列表：sessionList 推帧（"" 通道）→ 重读（常驻循环；
+                // 视图消失 = 任务取消 = 流迭代退出）。
+                Task { await model.observeListLive() }
                 // E2E 脚手架：等镜像里解析出目标会话就自动推详情（最多 60s；未启用脚手架零开销）。
                 if model.autoOpenDetailId != nil {
                     for _ in 0..<120 {

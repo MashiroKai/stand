@@ -160,6 +160,10 @@ final class MirrorConsistencyTests: XCTestCase {
             defer { index += 1 }
             return pages[min(index, pages.count - 1)]
         }
+        // B-3 媒体面桩（本文件测试不触媒体）。
+        func mintMediaTickets(sessionId: String, paths: [String]) async throws -> [MediaTicket] { [] }
+        func fetchMediaObject(cid: String, name: String, width: Int?) async throws -> Data { Data() }
+        func fetchMediaByTicket(path: String, ticket: String) async throws -> Data { Data() }
     }
 
     /// 直呼 history 用的空桩（不经同步序列）。
@@ -169,5 +173,9 @@ final class MirrorConsistencyTests: XCTestCase {
             HistoryPage(messages: [], total: 0, sessionId: sessionId, latestApplied: true,
                         offset: 0, limit: 0, hasMore: false, truncated: false, byteCap: 0)
         }
+        // B-3 媒体面桩（本文件测试不触媒体）。
+        func mintMediaTickets(sessionId: String, paths: [String]) async throws -> [MediaTicket] { [] }
+        func fetchMediaObject(cid: String, name: String, width: Int?) async throws -> Data { Data() }
+        func fetchMediaByTicket(path: String, ticket: String) async throws -> Data { Data() }
     }
 }

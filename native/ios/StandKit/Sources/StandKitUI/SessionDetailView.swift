@@ -1,7 +1,8 @@
-// 会话详情视图（B-1 最小消息面：渲染与输入；数据全走 SessionDetailModel）。
-// 顶部「加载更早」行接 history 正向分页腿；下拉刷新接 latest 腿。
-// B-2：底部输入条接发件箱发送（先写本地，pending 条带在途态显示）；
-// user 行长按/右键 = 撤回最后一行（镜像标占位）；recalled 行渲染「消息已撤回」占位。
+// 会话详情视图（B-3）：长列表 = ScrollView + LazyVStack（5000+ 行滚动预算腿，
+// 仅可见行进渲染）；消息行按类型渲染（MessageRowView 子集面）；live 在飞段
+// （流式 AI 气泡 + 工具卡）拼尾段；顶部「加载更早」接 history 正向分页腿 +
+// 显示窗增长；下拉刷新接 latest 腿。B-2：底部输入条接发件箱发送；user 行长按/右键
+// = 撤回最后一行；recalled 行渲染占位。
 
 import SwiftUI
 import StandKitCore
@@ -47,31 +48,97 @@ public struct SessionDetailView: View {
                 model.reload()
             }
         }
+        .task {
+            // live 流式面（B-3）：常驻消费本会话事件；视图消失 = 任务取消 = 流退出。
+            await model.observeLive()
+        }
+        .task {
+            // E2E 脚手架（B-3 长列表预算腿）：就位后跑滚动探针（读数落盘 + NSLog）。
+            if model.e2ePerfProbe {
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                #if canImport(UIKit)
+                ScrollPerfProbe.run(seconds: 8, label: "detail-\(model.sessionId)",
+                                    rows: model.messages.count)
+                #endif
+            }
+        }
     }
 
     private var messageList: some View {
         Group {
-            if model.messages.isEmpty && model.pendingSends.isEmpty {
+            if model.messages.isEmpty && model.pendingSends.isEmpty
+                && !(model.liveTurn?.hasContent ?? false) {
                 ContentUnavailableView(
                     "还没有消息",
                     systemImage: "text.bubble",
                     description: Text("连接引擎同步后显示该会话的历史消息；离线时显示上次同步的镜像。")
                 )
             } else {
-                List {
-                    if model.hasMoreOlder {
-                        loadOlderRow
-                    }
-                    ForEach(model.messages) { m in
-                        MessageRow(message: m) {
-                            Task { await model.recallLastUserMessage() }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            if model.hasMoreOlder {
+                                loadOlderRow
+                            }
+                            ForEach(model.messages) { m in
+                                MessageRowView(
+                                    message: m,
+                                    resolvedAsks: model.resolvedAsks,
+                                    attachments: model.attachmentStore) {
+                                    Task { await model.recallLastUserMessage() }
+                                }
+                                .id(m.id)
+                            }
+                            ForEach(model.pendingSends) { p in
+                                PendingSendRow(entry: p)
+                            }
+                            liveSection
+                            Color.clear.frame(height: 1).id("bottom-anchor")
                         }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
                     }
-                    ForEach(model.pendingSends) { p in
-                        PendingSendRow(entry: p)
+                    .onAppear {
+                        // 首显贴底（最新消息面；web 参照 NEAR_BOTTOM 跟随的初值面）。
+                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                    }
+                    .onChange(of: model.messages.count) { _, _ in
+                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                    }
+                    .onChange(of: model.liveTurn?.deltaText.count) { _, _ in
+                        // 流式增量跟随（B-3 简化面：始终贴底；近底判定后续批细化）。
+                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
                     }
                 }
-                .listStyle(.plain)
+            }
+        }
+    }
+
+    /// live 在飞段（流式 AI 气泡 + 工具卡 + 注入行占位）。
+    @ViewBuilder
+    private var liveSection: some View {
+        if let turn = model.liveTurn, turn.hasContent {
+            ForEach(turn.injectedRows.indices, id: \.self) { i in
+                let row = turn.injectedRows[i]
+                HStack(alignment: .top, spacing: 10) {
+                    AuthorBadge(text: "系", color: .purple)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("注入 · \(row.source ?? "system")")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.purple)
+                        Text(row.text)
+                            .font(.callout)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            ForEach(turn.toolCards) { card in
+                LiveToolCardView(card: card)
+            }
+            if !turn.deltaText.isEmpty || !turn.isFinished {
+                AiMessageView(text: turn.deltaText, model: nil, durationMs: nil,
+                              thinking: turn.thinking.isEmpty ? nil : turn.thinking,
+                              timestampMs: turn.lastEventAtMs, isStreaming: !turn.isFinished)
             }
         }
     }
@@ -158,63 +225,4 @@ struct PendingSendRow: View {
         default: return entry.attempts > 0 ? "待发送（重试第 \(entry.attempts) 次）" : "待发送"
         }
     }
-}
-
-struct MessageRow: View {
-    let message: MirroredMessage
-    /// 撤回动作（详情视图注入 → model.recallLastUserMessage；行内无模型引用）。
-    var onRecall: (() -> Void)? = nil
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            ZStack {
-                Circle().fill(Color.accentColor.opacity(0.16))
-                Text(badge)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.accentColor)
-            }
-            .frame(width: 30, height: 30)
-
-            VStack(alignment: .leading, spacing: 2) {
-                if message.recalled {
-                    // 撤回占位（镜像失效面）：引擎已删该行，本地标占位直至权威行收平。
-                    Text("消息已撤回")
-                        .font(.callout)
-                        .italic()
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text(message.text.isEmpty ? "(\(message.type))" : message.text)
-                        .font(.callout)
-                }
-                Text(Self.relative.string(for: Date(timeIntervalSince1970: TimeInterval(message.timestampMs) / 1000)) ?? "")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 2)
-        .contextMenu {
-            if message.type == "user" && !message.recalled {
-                Button {
-                    onRecall?()
-                } label: {
-                    Label("撤回最后一条消息", systemImage: "arrow.uturn.backward")
-                }
-            }
-        }
-    }
-
-    private var badge: String {
-        switch message.type {
-        case "user": return "我"
-        case "ai", "assistant": return "AI"
-        default: return String(message.type.prefix(1)).uppercased()
-        }
-    }
-
-    static let relative: RelativeDateTimeFormatter = {
-        let f = RelativeDateTimeFormatter()
-        f.unitsStyle = .abbreviated
-        return f
-    }()
 }

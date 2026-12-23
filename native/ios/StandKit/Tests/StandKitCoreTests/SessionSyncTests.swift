@@ -19,6 +19,11 @@ struct StubEngineAPI: EngineAPI {
         if let error { throw error }
         return historyPage!
     }
+
+    // B-3 媒体面桩（本文件测试不触媒体；空实现保协议一致性）。
+    func mintMediaTickets(sessionId: String, paths: [String]) async throws -> [MediaTicket] { [] }
+    func fetchMediaObject(cid: String, name: String, width: Int?) async throws -> Data { Data() }
+    func fetchMediaByTicket(path: String, ticket: String) async throws -> Data { Data() }
 }
 
 final class SessionSyncTests: XCTestCase {

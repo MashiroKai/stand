@@ -26,12 +26,68 @@ public struct URLSessionEngineAPI: EngineAPI {
     public func history(sessionId: String, limit: Int?, offset: Int?, latest: Bool) async throws -> HistoryPage {
         let req = try EngineRequestFactory.history(
             sessionId: sessionId, limit: limit, offset: offset, latest: latest, config: config)
-        return try await run(req)
+        let (data, _) = try await runReturningData(req)
+        let page: HistoryPage
+        do {
+            page = try decoder.decode(HistoryPage.self, from: data)
+        } catch {
+            throw EngineAPIError.decoding(String(describing: error))
+        }
+        // B-3 无损捕获：变体键保真的行原文随页返回（渲染面按行展开）。
+        var typed = page
+        typed.rawRows = HistoryWire.rawMessageRows(from: data)
+        return typed
+    }
+
+    public func mintMediaTickets(sessionId: String, paths: [String]) async throws -> [MediaTicket] {
+        let req = try EngineRequestFactory.mediaTickets(sessionId: sessionId, paths: paths, config: config)
+        let (_, data) = try await runReturningData(req)
+        return try Self.parseMediaTickets(from: data)
+    }
+
+    public func fetchMediaObject(cid: String, name: String, width: Int?) async throws -> Data {
+        let req = try EngineRequestFactory.mediaObject(cid: cid, name: name, width: width, config: config)
+        let (data, _) = try await runReturningData(req)
+        return data
+    }
+
+    public func fetchMediaByTicket(path: String, ticket: String) async throws -> Data {
+        let req = try EngineRequestFactory.mediaByTicket(path: path, ticket: ticket, config: config)
+        let (data, _) = try await runReturningData(req)
+        return data
     }
 
     // MARK: 内部
 
-    private func run<T: Decodable>(_ req: URLRequest) async throws -> T {
+    /// nf-ticket 应答解析：{"tickets":{<path>:{t,exp,uses,size,cid,sha256,…}},"rejected":[…]}
+    /// → [MediaTicket]（请求序保持；被拒/缺记录的路径不产出）。
+    static func parseMediaTickets(from data: Data) throws -> [MediaTicket] {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tickets = obj["tickets"] as? [String: Any]
+        else { throw EngineAPIError.decoding("nf-ticket response missing tickets object") }
+        return tickets.compactMap { (path, recAny) in
+            guard let rec = recAny as? [String: Any], let token = rec["t"] as? String else { return nil }
+            return MediaTicket(
+                path: path,
+                token: token,
+                expiresAtMs: Self.int64(rec["exp"]),
+                uses: Self.int64(rec["uses"]).map(Int.init),
+                size: Self.int64(rec["size"]),
+                cid: rec["cid"] as? String,
+                sha256: rec["sha256"] as? String)
+        }
+    }
+
+    static func int64(_ any: Any?) -> Int64? {
+        switch any {
+        case let n as Int64: return n
+        case let n as Int: return Int64(n)
+        case let d as Double: return d == d.rounded() ? Int64(d) : nil
+        default: return nil
+        }
+    }
+
+    private func runReturningData(_ req: URLRequest) async throws -> (Data, Data) {
         let data: Data
         let status: Int
         do {
@@ -44,6 +100,11 @@ public struct URLSessionEngineAPI: EngineAPI {
         guard (200..<300).contains(status) else {
             throw EngineAPIError.httpStatus(status, body: data)
         }
+        return (data, data)
+    }
+
+    private func run<T: Decodable>(_ req: URLRequest) async throws -> T {
+        let (data, _) = try await runReturningData(req)
         do {
             return try decoder.decode(T.self, from: data)
         } catch {

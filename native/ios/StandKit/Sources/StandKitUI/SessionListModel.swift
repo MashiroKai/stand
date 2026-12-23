@@ -1,6 +1,8 @@
 // 会话列表模型（A 稿 :194 契约①：状态读写不进视图）。
 // 离线先读：reload() 只读本地镜像（零网络，秒出）；refreshFromEngine() 是 B-1 的
 // 在线腿接缝——本批 api == nil 时不发请求、只更新状态行。
+// B-3：live 会话列表（sessionList 推帧 → LiveUpdateEngine upsert 镜像 → "" 通道
+// → 本模型 reload）；附件存取（AttachmentStore 共享面）随详情模型下发。
 
 import Foundation
 import StandKitCore
@@ -17,6 +19,12 @@ public final class SessionListModel {
     private var sync: SessionSyncEngine?
     /// B-2 发件箱（发送先写本地 + 重连补发）；nil = 纯离线形态（无发送面）。
     private var outbox: OutboxEngine?
+    /// B-3 live 更新引擎（sessionList 推帧 + 详情流式）；nil = 无 live 面。
+    private var live: LiveUpdateEngine?
+    /// B-3 附件解析（票签发 + 内容寻址拉取）；nil = 纯离线（只吃磁盘缓存）。
+    public let attachmentResolver: MediaAttachmentResolver?
+    /// 附件存取（共享面：详情模型间内存命中复用）。
+    public let attachmentStore: AttachmentStore
     private let mirror: SessionMirror
     /// 凭据是否已配置（App 壳按 EngineConfig.hasCredential 注入）。
     /// 未配置 = 显式降级态：不发注定 403 的请求，状态行如实说。
@@ -27,6 +35,8 @@ public final class SessionListModel {
     /// E2E 脚手架（B-2）：置位 = 自动打开的详情里自动撤回最后一行（占位可见性腿）。
     /// App 壳从 STANDKIT_E2E_RECALL 装配；经 makeDetailModel 传给详情模型。
     public var e2eAutoRecallDetail = false
+    /// E2E 脚手架（B-3）：置位 = 自动打开的详情跑滚动性能探针（读数落盘）。
+    public var e2ePerfProbe = false
     /// 解析后的待开详情（reload 时从镜像解析 autoOpenDetailId）；视图绑定 navigationDestination。
     public private(set) var detailToOpen: MirroredSession?
 
@@ -35,20 +45,31 @@ public final class SessionListModel {
         self.mirror = try SessionMirror(store: store)
         self.sync = sync
         self.credentialConfigured = credentialConfigured
+        self.attachmentResolver = nil
+        self.attachmentStore = AttachmentStore(resolver: nil)
     }
 
     /// 供 App 壳/测试/预览注入既有镜像（App 首启先建镜像后建模型时用）。
     public init(mirror: SessionMirror, sync: SessionSyncEngine? = nil, credentialConfigured: Bool = false,
-                outbox: OutboxEngine? = nil) {
+                outbox: OutboxEngine? = nil, live: LiveUpdateEngine? = nil,
+                attachmentResolver: MediaAttachmentResolver? = nil) {
         self.mirror = mirror
         self.sync = sync
         self.credentialConfigured = credentialConfigured
         self.outbox = outbox
+        self.live = live
+        self.attachmentResolver = attachmentResolver
+        self.attachmentStore = AttachmentStore(resolver: attachmentResolver)
     }
 
     /// B-2 发件箱注入（App 壳装配 WS 通道后调用；纯离线形态不注入）。
     public func attachOutbox(_ engine: OutboxEngine) {
         outbox = engine
+    }
+
+    /// B-3 live 引擎注入。
+    public func attachLive(_ engine: LiveUpdateEngine) {
+        live = engine
     }
 
     /// 本地镜像重读（离线先读腿，零网络）。
@@ -65,15 +86,27 @@ public final class SessionListModel {
         }
     }
 
+    /// live 会话列表消费（"" 通道 = sessionList 推帧已 upsert 镜像 → 重读）。
+    /// 列表 .task 常驻循环；视图消失 = 任务取消 = 流迭代退出。
+    public func observeListLive() async {
+        guard let live else { return }
+        for await sid in live.changes where sid.isEmpty {
+            reload()
+        }
+    }
+
     /// 详情模型工厂（视图只取模型，不碰镜像/同步细节）。
     public func makeDetailModel(session: MirroredSession) -> SessionDetailModel {
         let detail = SessionDetailModel(
             mirror: mirror,
             sync: sync,
             outbox: outbox,
+            live: live,
+            attachmentStore: attachmentStore,
             sessionId: session.id,
             title: session.name)
         detail.e2eAutoRecall = e2eAutoRecallDetail
+        detail.e2ePerfProbe = e2ePerfProbe
         return detail
     }
 

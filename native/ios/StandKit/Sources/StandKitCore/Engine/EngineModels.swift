@@ -149,6 +149,10 @@ public struct HistoryPage: Codable, Equatable, Sendable {
     public var hasMore: Bool
     public var truncated: Bool
     public var byteCap: Int
+    /// 每条消息行的**原文 JSON**（B-3 无损捕获：attachments / tool / ask / askUser 等
+    /// 变体键保真，渲染面按行展开）。非 wire 键——由 URLSessionEngineAPI 从应答原文
+    /// 捕获后附上；解码器不产出（缺省 []）。rawRows 与 messages 按下标配对。
+    public var rawRows: [String]
 
     public init(
         messages: [UiMessageDTO],
@@ -159,7 +163,8 @@ public struct HistoryPage: Codable, Equatable, Sendable {
         limit: Int,
         hasMore: Bool,
         truncated: Bool,
-        byteCap: Int
+        byteCap: Int,
+        rawRows: [String] = []
     ) {
         self.messages = messages
         self.total = total
@@ -170,6 +175,7 @@ public struct HistoryPage: Codable, Equatable, Sendable {
         self.hasMore = hasMore
         self.truncated = truncated
         self.byteCap = byteCap
+        self.rawRows = rawRows
     }
 
     enum CodingKeys: String, CodingKey {
@@ -188,6 +194,7 @@ public struct HistoryPage: Codable, Equatable, Sendable {
         hasMore = try c.decodeIfPresent(Bool.self, forKey: .hasMore) ?? false
         truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
         byteCap = try c.decodeIfPresent(Int.self, forKey: .byteCap) ?? 0
+        rawRows = [] // 非 wire 键：由 URLSessionEngineAPI 从应答原文捕获后附上
     }
 }
 
@@ -218,5 +225,25 @@ public struct UiMessageDTO: Codable, Equatable, Sendable {
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
         timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp) ?? 0
         messageId = try c.decodeIfPresent(String.self, forKey: .messageId)
+    }
+}
+
+// MARK: - 应答原文行捕获（B-3 渲染面）
+
+/// history 应答的无损行捕获：变体键（attachments/label/summary/content/isError/input/
+/// question/answer/items/quote/fileChanges/…）不经中间 DTO 直达镜像 raw_json。
+public enum HistoryWire {
+    /// 从 history 应答原文提取每条消息行的原始 JSON（键序规范化 sortedKeys，
+    /// 数组序 = 应答 messages 序）。应答缺 messages / 非 JSON ⇒ 空数组（调用方回退旧编码）。
+    public static func rawMessageRows(from data: Data) -> [String] {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = obj["messages"] as? [[String: Any]] else { return [] }
+        return rows.map { row in
+            guard JSONSerialization.isValidJSONObject(row),
+                  let d = try? JSONSerialization.data(
+                    withJSONObject: row, options: [.sortedKeys, .withoutEscapingSlashes]),
+                  let s = String(data: d, encoding: .utf8) else { return "{}" }
+            return s
+        }
     }
 }

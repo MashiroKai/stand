@@ -1,0 +1,250 @@
+// 流式 live 更新引擎（B-3）：消费引擎 WS 推帧（EngineEvent），维护每会话「在途轮次」
+// 的内存态——流式文本增量 / 思考流 / 工具卡生命周期 / 注入行 / 收口标记。UI 把该态
+// 拼在镜像行尾段渲染（在飞 AI 气泡 + 工具卡），收口（done/interrupted）后由调用方
+// refresh() 落权威镜像行并 clear()。
+//
+// 选择 WS 而非轮询的理由（钉注）：
+//   ① 引擎的流式增量只经 /ws 推送（AgentStreamPipelines.scala textDelta/toolEnd/done），
+//     无增量 REST 端点——轮询只能拿全量行快照，没有「流式」可言；
+//   ② B-2 已建 EngineWebSocketChannel（Bearer 握手 + 指数退避重连），事件流是零新增
+//     传输层的加法扩展；发件箱补发与 live 共用一条连接；
+//   ③ iOS 26 模拟器 WS 静默失败（Apple 层限制）不改变产品面选择——验证走 macOS 宿主
+//     单测（真帧 fixture）+ wire E2E + 模拟器腿用 E2E 种子脚手架（README 同步）。
+//
+// 状态生命周期：首事件（textDelta/toolStart/injectedUser…）开轮 → 增量累计 →
+// done/interrupted 标记 finished（快照保留供 UI 过渡）→ 调用方 refresh 落镜后
+// clear(sessionId:)。streamReset 清文本缓冲（保留工具卡）。
+//
+// sessionList 推帧旁路：直接 upsert 进镜像（会话列表 live 更新）并经 changes 流
+// 通知（sessionId == "" 表示会话列表有变）。activeId 同步写 sync_state。
+
+import Foundation
+
+/// 在飞工具卡（toolStart 开卡 running → toolEnd 收口）。
+public struct LiveToolCard: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let label: String
+    public var summary: String
+    public var content: String
+    public var isError: Bool
+    public var isRunning: Bool
+
+    public init(id: String, label: String, summary: String = "", content: String = "",
+                isError: Bool = false, isRunning: Bool = true) {
+        self.id = id
+        self.label = label
+        self.summary = summary
+        self.content = content
+        self.isError = isError
+        self.isRunning = isRunning
+    }
+}
+
+/// 在途轮次快照（UI 消费面；hasContent = 是否值得渲染）。
+public struct LiveTurnSnapshot: Equatable, Sendable {
+    public var sessionId: String
+    public var deltaText: String
+    public var thinking: String
+    public var toolCards: [LiveToolCard]
+    /// 注入行（injectedUser 广播；refresh 落镜前临时显示）。
+    public var injectedRows: [InjectedRow]
+    public var isFinished: Bool
+    public var startedAtMs: Int64
+    public var lastEventAtMs: Int64
+
+    public struct InjectedRow: Equatable, Sendable {
+        public let text: String
+        public let source: String?
+        public let header: String?
+    }
+
+    public var hasContent: Bool {
+        !deltaText.isEmpty || !thinking.isEmpty || !toolCards.isEmpty || !injectedRows.isEmpty
+    }
+
+    public static let empty = LiveTurnSnapshot(sessionId: "", deltaText: "", thinking: "",
+                                               toolCards: [], injectedRows: [], isFinished: false,
+                                               startedAtMs: 0, lastEventAtMs: 0)
+}
+
+/// live 更新引擎。可变态全部落在锁保护字典 + 流续期物 ⇒ @unchecked Sendable。
+public final class LiveUpdateEngine: @unchecked Sendable {
+    /// 会话级 live 态变更通知：yield 受影响 sessionId；"" = 会话列表有变（sessionList 帧）。
+    public let changes: AsyncStream<String>
+    private let changesCont: AsyncStream<String>.Continuation
+
+    private let mirror: SessionMirror
+    private let lock = NSRecursiveLock()
+    private var turns: [String: LiveTurnSnapshot] = [:]
+    private var consumeTask: Task<Void, Never>?
+
+    public init(mirror: SessionMirror) {
+        self.mirror = mirror
+        let (rx, rc) = AsyncStream<String>.makeStream(bufferingPolicy: .unbounded)
+        self.changes = rx
+        self.changesCont = rc
+    }
+
+    deinit {
+        consumeTask?.cancel()
+        changesCont.finish()
+    }
+
+    /// 接线：消费通道事件流（App 壳装配；重复 attach 忽略）。
+    public func attach(_ channel: EngineWebSocketChannel) {
+        lock.lock()
+        guard consumeTask == nil else {
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+        consumeTask = Task { [weak self] () -> Void in
+            for await event in channel.events {
+                guard let self else { return }
+                self.ingest(event)
+            }
+        }
+    }
+
+    /// 读某会话在途态（无在途 = nil）。
+    public func snapshot(sessionId: String) -> LiveTurnSnapshot? {
+        lock.lock()
+        defer { lock.unlock() }
+        return turns[sessionId]
+    }
+
+    /// 收口落镜后清态（UI 在飞行让位给权威镜像行）。
+    public func clear(sessionId: String) {
+        lock.lock()
+        turns.removeValue(forKey: sessionId)
+        lock.unlock()
+        changesCont.yield(sessionId)
+    }
+
+    // MARK: 事件摄入（public：测试与 E2E 种子注入同面）
+
+    public func ingest(_ event: EngineEvent) {
+        switch event {
+        case .textDelta(let sid, let delta, _, _):
+            mutate(sid) { $0.deltaText += delta }
+            changesCont.yield(sid)
+
+        case .thinkingDelta(let sid, let delta):
+            mutate(sid) { $0.thinking += delta }
+            changesCont.yield(sid)
+
+        case .askTextDelta(let sid, let delta):
+            // ask 模式流式增量同面累计（渲染按 ai 气泡同形）。
+            mutate(sid) { $0.deltaText += delta }
+            changesCont.yield(sid)
+
+        case .toolStart(let sid, let label):
+            mutate(sid) { s in
+                // 同 label 在飞卡不重复开（引擎重试腿的重复 toolStart 防御）。
+                if !s.toolCards.contains(where: { $0.label == label && $0.isRunning }) {
+                    s.toolCards.append(LiveToolCard(
+                        id: "\(label)#\(s.toolCards.count)", label: label))
+                }
+            }
+            changesCont.yield(sid)
+
+        case .toolArgDelta(let sid, let toolName, let delta):
+            mutate(sid) { s in
+                if let idx = s.toolCards.lastIndex(where: { $0.label == toolName && $0.isRunning }) {
+                    s.toolCards[idx].content += delta
+                }
+            }
+            changesCont.yield(sid)
+
+        case .toolEnd(let sid, let label, let summary, let content, let isError):
+            mutate(sid) { s in
+                if let idx = s.toolCards.lastIndex(where: { $0.label == label && $0.isRunning }) {
+                    s.toolCards[idx].summary = summary
+                    if !content.isEmpty { s.toolCards[idx].content = content }
+                    s.toolCards[idx].isError = isError
+                    s.toolCards[idx].isRunning = false
+                } else {
+                    // 无 start 的收口（重连丢帧）：直接落终卡。
+                    s.toolCards.append(LiveToolCard(
+                        id: "\(label)#\(s.toolCards.count)", label: label, summary: summary,
+                        content: content, isError: isError, isRunning: false))
+                }
+            }
+            changesCont.yield(sid)
+
+        case .done(let sid, _, _):
+            mutate(sid) { $0.isFinished = true }
+            changesCont.yield(sid)
+
+        case .interrupted(let sidOpt):
+            if let sid = sidOpt {
+                mutate(sid) { $0.isFinished = true }
+                changesCont.yield(sid)
+            } else {
+                // 无 sessionId 的中断帧 = 全局广播：所有在途轮次按收口处理。
+                for sid in activeTurnIds() {
+                    mutate(sid) { $0.isFinished = true }
+                    changesCont.yield(sid)
+                }
+            }
+
+        case .streamReset(let sidOpt, _):
+            let resetBody: (inout LiveTurnSnapshot) -> Void = { s in
+                s.deltaText = ""
+                s.thinking = ""
+            }
+            if let sid = sidOpt {
+                mutate(sid, resetBody)
+                changesCont.yield(sid)
+            } else {
+                for sid in activeTurnIds() {
+                    mutate(sid, resetBody)
+                    changesCont.yield(sid)
+                }
+            }
+
+        case .injectedUser(let sid, let text, let source, let header):
+            mutate(sid) { s in
+                s.injectedRows.append(.init(text: text, source: source, header: header))
+            }
+            changesCont.yield(sid)
+
+        case .sessionList(let sessions, let activeId):
+            // 会话列表 live 更新：upsert 镜像 + 通知列表面（sessionId == ""）。
+            if !sessions.isEmpty {
+                try? mirror.upsertSessions(sessions)
+            }
+            if let activeId {
+                try? mirror.setState("active_id", value: activeId)
+            }
+            changesCont.yield("")
+
+        case .attachmentsSaved, .unknown:
+            break // 附件落盘由 refresh 落镜收平；未知帧忽略
+        }
+    }
+
+    // MARK: 内部
+
+    /// 锁内变更某会话在途态（不存在则开轮；触碰 lastEventAtMs）。
+    private func mutate(_ sessionId: String, _ body: (inout LiveTurnSnapshot) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        var s = turns[sessionId] ?? freshTurn(sessionId)
+        s.lastEventAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+        body(&s)
+        turns[sessionId] = s
+    }
+
+    private func freshTurn(_ sessionId: String) -> LiveTurnSnapshot {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        return LiveTurnSnapshot(sessionId: sessionId, deltaText: "", thinking: "", toolCards: [],
+                                injectedRows: [], isFinished: false, startedAtMs: nowMs, lastEventAtMs: nowMs)
+    }
+
+    private func activeTurnIds() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return turns.filter { !$0.value.isFinished }.map(\.key)
+    }
+}
