@@ -9,7 +9,8 @@
   - `ops/bin/stand-desktop-rollout`（新）：清单槽位解析 → 双端 sha256 对账（控制器 + 设备 certutil/shasum）→ win NSIS `/S` 静默 / mac `hdiutil attach`+`cp -R` → 形态复验；`--verify`/`--dry-run` 零触碰预演。
   - `desktop/packaging/build-desktop-installer.sh`（新）：ASCII only（bash 3.2 怪癖沿 iOS 批纪律），jlink 模块表与 .ps1 同源，缺 runtime 才 stage，`npm run tauri build -- --bundles app dmg`。
   - `ops/stand-desktop-rollout.md`（新，一页用法）+ `ops/README.md` 脚本表一行。
-- **验证**: publish-update.py 三冒烟（jar-only 逐字节兼容 / 双桌面槽位与既定 schema 逐字段一致 / 坏文件名 exit 2 拒装）；stand-desktop-rollout `bash -n` 绿 + `--verify --device nonexistent-host --platform win` 对生产清单实测全路径（无槽位 → 政策性拒绝文案指路 publish-first，exit 0）；build-desktop-installer.sh `bash -n` 绿；Mac 实构建见后续补录。
+- **验证**: publish-update.py 三冒烟（jar-only 逐字节兼容 / 双桌面槽位与既定 schema 逐字段一致 / 坏文件名 exit 2 拒装）+ `tests/publish-update-snippet.test.py` 扩至 7 组全绿；stand-desktop-rollout `bash -n` 绿 + `--verify --device nonexistent-host --platform win|mac` 对生产清单实测全路径（无槽位 → 政策性拒绝文案指路 publish-first，exit 0）；build-desktop-installer.sh `bash -n` 绿。
+- **Mac 实构建补录**（Mashiros-MacBook-Pro，2026-12-23 16:29-16:38）: desktop/ 子树 19.8MB scp 送达 `~/stand-desktop-build/`；引擎 jar 从 beta 清单 OSS 直拉 172,230,549 字节 sha256 对账通过（`5ec08ba1…`）；`build-desktop-installer.sh` run4（nohup 分离，抗中继掉线）cargo release 1m24s（2 warnings）→ **`Stand Desktop.app` 打包成功** → dmg 腿 Finder AppleScript ssh 会话超时（-1712）→ 脚本 v3 兜底 `hdiutil create -srcfolder` 产出 **`Stand Desktop_0.1.0_aarch64.dmg` = 200,195,319 字节，sha256 `9cfbb3e9b5b8c079c5882f41edd1451a78a3f0f02e059e5eb276cde83e4d383f`**；**已装** `/Users/kaiyu/Applications/Stand Desktop.app`（cp -R 用户级，版本 0.1.0 / Mach-O arm64 实读）。途中修两处脚本 bug（runtime 段条件反转、dmg 兜底缺位），通道纪律：Nebflow 中继到 Mac 会掉线并随线杀进程，长活一律 nohup 分离跑。
 - **红线**: feat/base 未动；主检出只读（worktree 作业）；未 push、未 tag、未改 VERSION、未重启 :6138；未对任何尾网设备执行安装（作者执行面）；凭据零经手（auth.json 令牌读取全程留设备侧、不进命令行/日志）。
 
 ---
