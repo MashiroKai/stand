@@ -4163,6 +4163,16 @@
       "severity": "P2",
       "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
       "owner": "#5768 group-bot-batch2（列车 20261222a 台账登记）"
+    },
+    {
+      "key": "src/main/resources/web/css/modal.css::text-truncation::.search-bookmark-title",
+      "file": "src/main/resources/web/css/modal.css",
+      "line": 1029,
+      "rule": "text-truncation",
+      "selector": ".search-bookmark-title",
+      "severity": "P2",
+      "reason": "书签名单行省略号=结果行节奏；完整名在行内改名输入框可见，不丢信息（chat-bookmarks 批 2026-12-23）",
+      "owner": "chat-bookmarks-20261223 (作者令 2026-12-23 21:37 书签闭环)"
     }
   ],
   "runtime": [

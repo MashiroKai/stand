@@ -1022,6 +1022,53 @@ body:not(.mobile-layer) #settings-modal #settings-content {
   padding: 0 var(--ds-space-hair);
 }
 
+/* 书签页签行补件（chat-bookmarks 批 2026-12-23）：行结构复用 .search-result
+   既有档（hover/圆角/内距零第二份），只补书签名（可点行内改名）与移除钮两件；
+   颜色/字号走面板既有色族与令牌，零新令牌（check-no-hover-radius-morph 同律：
+   hover 不改几何）。 */
+.search-bookmark-title {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: none;
+  cursor: text;
+  padding: 0;
+  font-size: var(--ds-fs-hint);
+  font-weight: 600;
+  color: var(--color-frame-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-bookmark-title:hover { color: var(--color-frame-text-bright); }
+.search-bookmark-rename {
+  width: 100%;
+  font: inherit;
+  font-size: var(--ds-fs-hint);
+  color: var(--color-frame-text);
+  background: var(--color-frame-hover);
+  border: 1px solid rgba(91, 127, 191, 0.55);
+  border-radius: var(--ds-radius-button);
+  padding: var(--ds-space-hair) var(--ds-space-1h);
+  outline: none;
+}
+.search-bookmark-remove {
+  margin-left: var(--ds-space-1h);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: none;
+  color: var(--color-frame-text-muted);
+  cursor: pointer;
+  border-radius: var(--ds-radius-chip);
+  padding: var(--ds-space-hair) var(--ds-space-half);
+  flex-shrink: 0;
+}
+.search-bookmark-remove:hover { color: var(--color-frame-text-bright); }
+.search-bookmark-remove svg { width: 11px; height: 11px; }
+
 /* 归档/不可回放命中（聊天检索统一批0，2026-12-11）：这类命中在回放面
    （.ui.json）里没有原位，点击**不跳转**——行头挂「归档」标识，行体就地展开
    完整可读原文（点击已展开的行收回）。几何沿用结果行既有栅格，不新增悬浮

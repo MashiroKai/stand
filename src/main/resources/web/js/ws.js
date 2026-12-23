@@ -403,7 +403,10 @@ const GLOBAL_MSG_TYPES = new Set([
   // 连接（无 sessionId）。🔴 必须入 GLOBAL：否则会被下方视图路由当会话内事件
   // ⇒ setActiveView(primary)，任一端开/关页签都把其他端正在看的视图抢走
   // （projectCreated 同律）。消费点 = canvas.js applyLiveTabsFrame（幂等收敛）。
-  'canvasTabsChanged', 'canvasWriterChanged', 'canvasFavoritesChanged', 'userTodosChanged',
+  // 对话书签（chat-bookmarks 批 2026-12-23）：{type:'messageBookmarksChanged',
+  // version} —— 同律入 GLOBAL：书签页是全局档（任意会话可跳），版本闸幂等收敛，
+  // 消费点 = main.js handleBookmarksChangedFrame（重拉 /api/message-bookmarks）。
+  'canvasTabsChanged', 'canvasWriterChanged', 'canvasFavoritesChanged', 'messageBookmarksChanged', 'userTodosChanged',
 ]);
 const TERMINAL_MSG_TYPES = new Set([
   'done', 'error', 'interrupted', 'maxTokens', 'sessionBusy',

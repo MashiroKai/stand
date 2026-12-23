@@ -49,6 +49,9 @@ import { setHtmlTree } from './dom.js';
 //   泄漏 overflow:hidden 祖先）。手机层同一条腿：关搜索面后回聊天根再定位。
 
 import state from './state.js';
+// 书签页签（chat-bookmarks 批 2026-12-23）：书签档读口 + 写入口（串行队列 + 失败
+// 回滚在 chatBookmarks 单点）；跳转腿零新造——复用本模块 revealLocator。
+import { loadBookmarks, syncChatBookmarks, removeBookmark, renameBookmark, BOOKMARKS_CHANGE_EVENT } from './chatBookmarks.js';
 import { openDropdownMenu } from './dropdownMenu.js';
 import { createStandMenuRow, placeStandPopover } from './components/standSelect.js';
 import { key } from './branding.js';
@@ -267,8 +270,8 @@ function resetMulti() {
 // v3.2: the date tab JOINS the roving enumeration (keyboard arrows now cross
 // it naturally); it keeps its anchor semantics — clicking it opens the calendar
 // popover, it never switches the category.
-const CONTENT_TABS = ['all', 'media', 'files', 'links', 'date'];
-const TAB_I18N = { all: 'search.tabAll', media: 'search.tabMedia', files: 'search.tabFiles', links: 'search.tabLinks', date: 'search.tabDate' };
+const CONTENT_TABS = ['bookmarks', 'all', 'media', 'files', 'links', 'date'];
+const TAB_I18N = { bookmarks: 'search.tabBookmarks', all: 'search.tabAll', media: 'search.tabMedia', files: 'search.tabFiles', links: 'search.tabLinks', date: 'search.tabDate' };
 /** Tabs rendered as the unified media-entry grid (popMediaIndex entries). */
 const MEDIA_TABS = ['media', 'files', 'links'];
 
@@ -444,6 +447,17 @@ export function initChatSearch() {
   // owned). Runs before every binding below reads the nodes.
   buildTabBar();
   mountSourceChips();
+
+  // 书签页签重绘（chat-bookmarks 批 2026-12-23）：书签增删/改名/WS 收敛 ⇒ 面板
+  // 开着且停在书签页签时整表重绘（读内存视图零网络；其它页签零开销）。
+  window.addEventListener(BOOKMARKS_CHANGE_EVENT, () => {
+    if (!initialized || currentTab !== 'bookmarks') return;
+    const resultsEl = document.getElementById('search-results');
+    const statusEl = document.getElementById('search-status');
+    if (resultsEl && statusEl && searchOverlayEl?.classList.contains('on')) {
+      void renderBookmarksTab(resultsEl, statusEl);
+    }
+  });
 
   // 媒体直开批: the keyboard-selected media card's focus ring. chat.css is
   // locked this batch (parallel media batches own it), so the one-rule ring
@@ -1114,6 +1128,11 @@ function onModalKeydown(e) {
 
   const modal = document.getElementById('search-modal');
   const ae = document.activeElement;
+  // 行内改名输入框（chat-bookmarks 批 2026-12-23）：编辑面键全归输入框自身监听
+  // （Enter=提交 / Esc=取消 / 方向键与 Home/End=光标移动），模态壳键盘契约
+  // （Enter=激活结果 / Esc=三段收口 / 方向键导航）在此整体让路——改名中的用户
+  // 在编辑，不在导航。Tab 不让（焦点陷阱仍归壳）。
+  if (ae && ae.classList?.contains('search-bookmark-rename') && e.key !== 'Tab') return;
   // Native keyboard behavior wins inside selects.
   const inNativeControl = !!(ae && modal?.contains(ae) && ae.tagName === 'SELECT');
   const onTab = !!(ae instanceof Element && ae.classList?.contains('search-tab'));
@@ -1293,6 +1312,20 @@ export function scheduleSearch() {
 /** Mode dispatch: keyword non-empty → v2.1 one-shot search; keyword empty →
  *  browse/anchor stream. The date anchor never filters - it only positions. */
 function triggerSearch() {
+  // 书签页签（chat-bookmarks 批 2026-12-23）：非关键词检索面——空/非空关键词都
+  // 直达书签渲染，不进关键词检索/浏览流分派（seq/abort 档与 runSearch 同律：
+  // 切页/关面板即弃在途渲染）。
+  if (currentTab === 'bookmarks') {
+    const mySeq = ++searchSeq;
+    searchAbort?.abort();
+    const ac = new AbortController();
+    searchAbort = ac;
+    const resultsEl = document.getElementById('search-results');
+    const statusEl = document.getElementById('search-status');
+    if (!resultsEl || !statusEl) return;
+    void renderBookmarksTab(resultsEl, statusEl, mySeq, ac);
+    return;
+  }
   const kw = (inputById('search-keyword')?.value || '').trim();
   if (kw) runSearch();
   else runStream();
@@ -2650,6 +2683,13 @@ function renderStreamFresh(resultsEl, statusEl) {
   renderedCount = 0;
   activeIndex = -1;
 
+  // 书签页签（chat-bookmarks 批 2026-12-23）：书签档直渲染（locale 重绘腿 /
+  // renderStreamFresh 其它调用方进这条腿零网络，读内存视图）。
+  if (currentTab === 'bookmarks') {
+    renderBookmarksTab(resultsEl, statusEl);
+    return;
+  }
+
   // v3.2: the typed media tabs render the ENTRY GRID (thumbnails, time groups,
   // source chips) — a different view over the same fetched history, so the
   // message-stream pipeline below is untouched for all/date tabs.
@@ -3567,6 +3607,162 @@ function renderMediaGrid(resultsEl, statusEl) {
   paintNext();
 }
 
+// ── 书签页签（chat-bookmarks 批 2026-12-23）────────────────────────────────
+// 作者令 2026-12-23 21:37：搜索聊天记录面板多一个「书签」栏，点书签跳到消息、
+// 可编辑书签名。行结构复用 .search-result 既有档（零第二套结果行样式，只补书签
+// 名/移除钮两件）；跳转复用唯一跳转腿 revealLocator（跨会话先切会话、服务端
+// locateHistoryAnchor、深历史分页兜底全继承）；写入口唯一 = chatBookmarks
+// （串行队列 + 失败回滚），视图重绘统一由 BOOKMARKS_CHANGE_EVENT 收口。
+
+/** 会话显示名缓存（每次整表渲染时刷新；清单不可得 = 回落 sid）。 */
+let bookmarkSessionNames = new Map();
+
+async function refreshBookmarkSessionNames() {
+  const map = new Map();
+  try {
+    for (const s of await fetchSessionList(new AbortController().signal)) {
+      map.set(s.id, s.name || s.id);
+    }
+  } catch { /* 清单不可得：显示名回落 sid */ }
+  bookmarkSessionNames = map;
+}
+
+/**
+ * 书签页签渲染。首渲染（runSearch 腿）带 mySeq/ac：重拉真源 + 清单名后按竞态守卫
+ * 落地；重绘腿（locale 切换 / 书签变化事件 / renderStreamFresh 复入）无 ac——读
+ * 内存视图，零网络。
+ */
+async function renderBookmarksTab(resultsEl, statusEl, mySeq = 0, ac = null) {
+  searchResultsEl = resultsEl;
+  searchStatusEl = statusEl;
+  resultsEl.removeAttribute('data-loading');
+  sentinelObserver?.disconnect();
+  sentinelEl = null;
+  mediaGridObserver?.disconnect();
+  mediaGridObserver = null;
+  resetMulti();              // C5：结果面重建 ⇒ 选择态清零
+  clearResults(resultsEl);
+  renderedCount = 0;
+  activeIndex = -1;
+  try { await syncChatBookmarks(); } catch { /* 引擎不可达：读内存视图 */ }
+  if (mySeq && (ac?.signal.aborted || mySeq !== searchSeq)) return;
+  await refreshBookmarkSessionNames();
+  if (mySeq && (ac?.signal.aborted || mySeq !== searchSeq)) return;
+  const items = loadBookmarks().slice().sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+  if (!items.length) {
+    setHtmlTree(resultsEl, `<div class="search-hint">${escapeHtml(t('search.bookmarksEmpty'))}</div>`);
+    statusEl.textContent = t('search.bookmarksStatus', { n: 0 });
+    return;
+  }
+  for (const b of items) resultsEl.appendChild(bookmarkRowElement(b));
+  statusEl.textContent = t('search.bookmarksStatus', { n: items.length });
+}
+
+/** 单条书签行：会话/时间头 + 移除钮 + 书签名（点击行内改名）+ 摘要。
+ *  点击行（名字/移除钮以外）= 跳到消息并高亮。 */
+function bookmarkRowElement(b) {
+  const row = document.createElement('div');
+  row.className = 'search-result search-bookmark';
+  row.dataset.sid = b.sid;
+  row.dataset.mid = b.mid;
+
+  const head = document.createElement('div');
+  head.className = 'search-result-head';
+  const sess = document.createElement('span');
+  sess.className = 'search-result-session';
+  sess.textContent = bookmarkSessionNames.get(b.sid) || b.sid;
+  head.appendChild(sess);
+  const time = document.createElement('span');
+  time.className = 'search-result-time';
+  time.textContent = b.savedAt ? formatTime(b.savedAt) : '';
+  head.appendChild(time);
+  const rm = document.createElement('button');
+  rm.type = 'button';
+  rm.className = 'search-bookmark-remove';
+  rm.title = t('search.bookmarkRemove');
+  rm.setAttribute('aria-label', t('search.bookmarkRemove'));
+  setHtmlTree(rm, nfIconHtml('delete'));
+  rm.addEventListener('click', (e) => {
+    e.stopPropagation();
+    void removeBookmark(b.sid, b.mid);   // 重绘由 BOOKMARKS_CHANGE_EVENT 收口
+  });
+  head.appendChild(rm);
+  row.appendChild(head);
+
+  const title = document.createElement('button');
+  title.type = 'button';
+  title.className = 'search-bookmark-title';
+  title.textContent = b.title || t('search.bookmarkUntitled');
+  title.title = t('search.bookmarkRename');
+  title.addEventListener('click', (e) => {
+    e.stopPropagation();
+    startBookmarkRename(row, b, title);
+  });
+  row.appendChild(title);
+
+  if (b.excerpt) {
+    const preview = document.createElement('div');
+    preview.className = 'search-result-preview';
+    preview.textContent = b.excerpt;
+    row.appendChild(preview);
+  }
+
+  row.addEventListener('click', () => { void jumpToBookmark(b); });
+  return row;
+}
+
+/** 行内改名：名字位换成输入框，Enter/失焦提交（空名 = 还原），Esc 取消。
+ *  提交腿 = chatBookmarks.renameBookmark（串行队列 + 失败回滚）；改名生效的重绘
+ *  由 BOOKMARKS_CHANGE_EVENT 统一收口，取消/空名/同名 = 就地还原一次。 */
+function startBookmarkRename(row, b, titleEl) {
+  if (!row || row.querySelector('.search-bookmark-rename')) return;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'search-bookmark-rename';
+  input.value = b.title || '';
+  input.setAttribute('aria-label', t('search.bookmarkRename'));
+  input.maxLength = 60;
+  titleEl.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (commit) => {
+    if (done) return;
+    done = true;
+    const val = input.value.trim();
+    const changed = commit && val && val !== (b.title || '');
+    if (changed) renameBookmark(b.sid, b.mid, val);
+    else row.replaceWith(bookmarkRowElement(b));
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
+  input.addEventListener('click', (e) => e.stopPropagation());
+}
+
+/** 书签 → 消息跳转：唯一跳转腿 revealLocator；act-and-exit（与 activateResult 同
+ *  序：captureReturnAnchor 在先、跳转在后；跨会话入参被 captureReturnAnchor 的
+ *  同会话守卫自然弃掉——跨会话不设回位胶囊，与 jumpToResult 裁定同源）。
+ *  不可达 = 可读 toast，不静默。 */
+async function jumpToBookmark(b) {
+  // captureReturnAnchor 契约面 = { sessionId? }（函数体只读它判同会话）——多带字段
+  // 即 TS2353 越权（js-types 基线 2026-12-23 实测）。
+  captureReturnAnchor({ sessionId: b.sid });
+  closeSearchModal();
+  const outcome = await revealLocator({
+    kind: 'bot',
+    conversationId: b.sid,
+    messageId: b.mid,
+    ts: b.ts || 0,
+    role: b.senderRole === 'user' ? 'user' : 'assistant',
+    textPrefix: String(b.excerpt || '').trim().slice(0, 80),
+    fullText: '',
+  });
+  if (!outcome.ok) window.__showToast?.(t('search.jumpFailed'), 'error');
+}
+
 // ── Result activation ───────────────────────────────────────
 /**
  * Activate a result row (click or Enter). Pop/Card artifact messages (with a
@@ -4325,9 +4521,10 @@ window.addEventListener('locale-changed', () => {
     renderCalendar(calPopEl);
   }
   // Redraw the rendered window in the new locale (badges/times are localized).
+  // 书签页签同律（chat-bookmarks 批 2026-12-23）：行名/空态/状态行随 locale 重绘。
   const resultsEl = searchResultsEl;
   const statusEl = searchStatusEl;
-  if (resultsEl && (lastResults.length || MEDIA_TABS.includes(currentTab))) {
+  if (resultsEl && (lastResults.length || MEDIA_TABS.includes(currentTab) || currentTab === 'bookmarks')) {
     renderStreamFresh(resultsEl, /** @type {HTMLElement} */ (statusEl));
   }
 });
