@@ -62,10 +62,21 @@ class OwnerStoreSpec extends CatsEffectSuite:
     for
       record <- GatewaySessionStore.create().flatMap(_.create("unknown", GatewaySessionStore.OriginRelayMint, "test"))
       sessionOwnerCreated <- store.createOwned("x", Credential.ViaSession(record))
-      bearerOwnerCreated <- store.createOwned("x", Credential.ViaBearer(isFileToken = true))
+      // 合法键（isValidKey 要求含 `:`）——键形态与属主两条原因必须分开钉。
+      bearerOwnerCreated <- store.createOwned("file:no-owner", Credential.ViaBearer(isFileToken = true))
+      boundBearerCreated <- store.createOwned(
+        "file:res-1",
+        Credential.ViaBearer(isFileToken = true, boundAccount = Some("account-A"))
+      )
+      boundOwner <- store.resolve("file:res-1")
       missing <- store.resolve("x")
       _ = assert(!sessionOwnerCreated)
-      _ = assert(!bearerOwnerCreated)
+      _ = assert(!bearerOwnerCreated, "unbound bearer credentials still own nothing (post-B5 pinned with a valid key)")
+      _ = assert(
+        boundBearerCreated,
+        "B5: a file token whose root binding resolved owns as its bound account"
+      )
+      _ = assertEquals(boundOwner, Some("account-A"))
       _ = assertEquals(missing, None)
     yield ()
 end OwnerStoreSpec

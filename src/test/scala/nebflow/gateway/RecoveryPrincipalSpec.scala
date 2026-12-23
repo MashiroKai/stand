@@ -22,6 +22,11 @@ class RecoveryPrincipalSpec extends FunSuite:
     assertEquals(RecoveryPrincipal.fromCredential(Credential.ViaSession(record.copy(origin = ""))), None)
     assertEquals(RecoveryPrincipal.fromCredential(Credential.ViaSession(record.copy(boundNetworkId = ""))), None)
     assertEquals(RecoveryPrincipal.fromCredential(Credential.ViaBearer(true)), Some("local-file-token"))
+    assertEquals(
+      RecoveryPrincipal.fromCredential(Credential.ViaBearer(true, Some("acct-1"))),
+      Some("local-file-token"),
+      "B5: the bound file token keeps the local-file-token recovery principal"
+    )
     assertEquals(RecoveryPrincipal.fromCredential(Credential.ViaBearer(false)), None)
   }
 

@@ -105,10 +105,15 @@ class TokenCommandSpec extends FunSuite:
     os.write.over(os.Path(authJson, os.pwd), "\"old-token\"", createFolders = true)
     nebflow.gateway.Auth.writeTokenAtomic("brand-new-token").unsafeRunSync()
     val content = os.read(os.Path(authJson, os.pwd))
+    val parsed = io.circe.parser.parse(content).toOption
+    assert(parsed.isDefined, "B5: auth.json is the v2 binding object after a rotation-grade write")
+    val cursor = parsed.get.hcursor
+    assertEquals(cursor.downField("version").as[Int], Right(2), "B5: format version 2")
+    assertEquals(cursor.downField("token").as[String], Right("brand-new-token"))
     assertEquals(
-      content,
-      "\"brand-new-token\"",
-      "auth.json stays a JSON string (same shape as loadOrCreateToken reads)"
+      cursor.downField("boundRoot").as[String].map(os.Path(_, os.pwd)),
+      Right(os.Path(tmpDir, os.pwd)),
+      "the binding pins the issuing (effective) root"
     )
     assertEquals(Files.exists(tmpDir.resolve("auth.json.tmp")), false, "the tmp sibling must not survive the move")
     // POSIX 读回断言：Windows 无 posix 属性视图 ⇒ 跳过（0600 语义 Windows 臂走 ACL，另案）。
@@ -124,7 +129,8 @@ class TokenCommandSpec extends FunSuite:
     val tokenRef: Ref[IO, String] = Ref.unsafe("old-token")
     val next = nebflow.gateway.Auth.rotateToken("old-token", tokenRef).unsafeRunSync()
     assert(next != "old-token", "the new value must be freshly generated")
-    assertEquals(os.read(os.Path(authJson, os.pwd)), s"\"$next\"")
+    val rec = nebflow.gateway.Auth.parseTokenRecord(os.read(os.Path(authJson, os.pwd)))
+    assertEquals(rec.map(_.token), Some(next), "B5: the rewritten file is the v2 object carrying the new token")
     assertEquals(tokenRef.get.unsafeRunSync(), next, "criterion 7: the live gateway reads the NEW value")
 
   test("rotateToken refuses an empty current value (no live token resolved => loud failure, no write)"):
