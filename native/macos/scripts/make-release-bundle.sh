@@ -42,6 +42,18 @@ PLIST="$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VER" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$PLIST"
 
+echo "== ③b 应用图标（仓内品牌 icns 在位即打包，缺省不阻塞）=="
+ICNS="$ROOT/app/StandKitDesktop.icns"
+if [ -f "$ICNS" ]; then
+  mkdir -p "$APP/Contents/Resources"
+  cp "$ICNS" "$APP/Contents/Resources/StandKitDesktop.icns"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string StandKitDesktop" "$PLIST" 2>/dev/null \
+    || /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile StandKitDesktop" "$PLIST"
+  echo "RLSICON icns=packed size=$(stat -f '%z' "$ICNS")"
+else
+  echo "RLSICON icns=absent（无图标资源走系统默认面；生成见 scripts/make-icns.sh）"
+fi
+
 echo "== ④ ad-hoc codesign（hardened runtime + entitlements）=="
 codesign --force --sign - --options runtime \
   --entitlements "$ROOT/app/StandKitDesktop.entitlements" "$APP"
