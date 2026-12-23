@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // usage-metering-completeness.spec.mjs — token 用量记账完整性批（2026-12-19）验收：
-//   ① 面板：总计卡「其中估算 X」「失败尝试消耗（估算）Y」+「只看实测」toggle +
-//      钻取表估算行标记「估算」+ cacheWrite 未上报显示「未上报」+ 合计公式 tooltip +
-//      en 单位 fmtTokens(1e8) === "100M"；
+//   ① 面板：总计卡「其中估算 X」「失败尝试消耗（估算）Y」+ 多轮累计口径 tooltip
+//      （合计 = 各轮累计 Σ（输入含缓存读/写 + 输出）；「只看实测」开关已按作者令
+//      2026-12-23 移除）+ ⓪ 10 轮累计样例钉住口径 + 钻取表估算行标记「估算」+
+//      cacheWrite 未上报显示「未上报」+ en 单位 fmtTokens(1e8) === "100M"；
 //   ② 回执卡：主数字 = 会话累计合计（input+output），三指标行「缓存命中 % · diff · 总 token」；
 //      旧「整个会话 · 缓存命中 X（占 Y%）· 净消耗 Z」副行已移除（作者裁定 2026-12-21），
 //      精确命中量/净消耗/公式移入 tooltip；
@@ -76,6 +77,19 @@ const DAY_KEYS = (() => {
   const y = now.getFullYear(), m = String(now.getMonth() + 1).padStart(2, '0'), d = String(now.getDate()).padStart(2, '0');
   return { today: `${y}-${m}-${d}`, hour: `${y}-${m}-${d}T01` };
 })();
+
+// ⓪ 10 轮累计口径样例（作者令 2026-12-23）：一个 LLM 会话 10 个轮次，第 1 轮 1 万、
+// 第 2 轮 1.5 万……每轮计入 = 纯输入（含缓存命中）+ 输出；面板总计 = 10 轮累计
+// Σ（输入含缓存 + 输出），缓存命中不得重复累加，也不得只取末轮。
+let PANEL_FIXTURE = null;
+const TURNS = Array.from({ length: 10 }, (_, i) => ({
+  input: 10_000 + i * 5_000, // 第 i+1 轮输入（含缓存命中部分）
+  output: 1_000 + i * 100,
+  cacheRead: 8_000 + i * 4_000, // 输入中命中缓存的部分（⊆ 输入，不另加）
+}));
+const TURNS_SUM = TURNS.reduce((s, r) => ({ i: s.i + r.input, o: s.o + r.output, c: s.c + r.cacheRead }), { i: 0, o: 0, c: 0 });
+const TURNS_TOTAL = TURNS_SUM.i + TURNS_SUM.o;
+const TURNS_LAST = TURNS[TURNS.length - 1].input + TURNS[TURNS.length - 1].output;
 const bucketsFor = (dim) => {
   if (dim === 'agent') {
     return [
@@ -134,7 +148,7 @@ async function bootPage(browser, { width = 1440, height = 900, theme = 'light', 
     if (p.startsWith('/api/')) {
       if (p.startsWith('/api/usage/aggregate')) {
         const dim = url.searchParams.get('dim') || '';
-        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...panelTotals(), buckets: bucketsFor(dim) }) });
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...(PANEL_FIXTURE || panelTotals)(), buckets: bucketsFor(dim) }) });
       }
       if (/\/api\/delegates\/[^/]+\/card$/.test(p)) {
         return route.fulfill({
@@ -240,7 +254,6 @@ async function runPanel(browser, { width, theme, tag }) {
       rawTotal: c?.dataset.rawTotal,
       estimatedTotal: c?.dataset.estimatedTotal,
       failedTotal: c?.dataset.failedTotal,
-      measuredOnly: c?.dataset.measuredOnly,
       value: c?.querySelector('.ud-card-value')?.textContent,
       est: c?.querySelector('.ud-card-est')?.textContent || '',
       failed: c?.querySelector('.ud-card-failed')?.textContent || '',
@@ -250,20 +263,9 @@ async function runPanel(browser, { width, theme, tag }) {
   ok(`[${tag}] panel total card raw total == session total`, cardInfo.rawTotal === String(SESSION_TOTAL), JSON.stringify(cardInfo));
   ok(`[${tag}] panel estimated split rendered`, cardInfo.est.includes('其中估算') || cardInfo.est.includes('Estimated'), cardInfo.est);
   ok(`[${tag}] panel failed attempts split rendered`, cardInfo.failed.includes('失败尝试消耗（估算）') || cardInfo.failed.includes('Failed attempts'), cardInfo.failed);
-  ok(`[${tag}] panel total formula tooltip present`, cardInfo.title.includes('合计 = 输入 + 输出') || cardInfo.title.includes('Total = input + output'), cardInfo.title);
+  ok(`[${tag}] panel total formula tooltip present (multi-turn cumulative caliber)`, cardInfo.title.includes('合计 = 各轮累计') || cardInfo.title.includes('Total = cumulative over turns'), cardInfo.title);
   ok(`[${tag}] panel estimated/failed numeric attributes`, cardInfo.estimatedTotal === String(EST_IN + EST_OUT) && cardInfo.failedTotal === String(FAIL_IN + FAIL_OUT));
-
-  // 只看实测 toggle
-  await page.locator('.ud-measured-toggle').click();
-  await page.waitForTimeout(150);
-  const afterToggle = await page.evaluate(() => {
-    const c = document.querySelector('#usage-summary .ud-card');
-    const btn = document.querySelector('.ud-measured-toggle');
-    return { measuredOnly: c?.dataset.measuredOnly, value: c?.querySelector('.ud-card-value')?.textContent, pressed: btn?.getAttribute('aria-pressed') };
-  });
-  ok(`[${tag}] measured-only toggle excludes estimated from headline`, afterToggle.measuredOnly === '1' && afterToggle.pressed === 'true' && afterToggle.value !== cardInfo.value, JSON.stringify(afterToggle));
-  await page.locator('.ud-measured-toggle').click(); // back to default (all)
-  await page.waitForTimeout(150);
+  ok(`[${tag}] measured-only toggle removed (作者令 2026-12-23)`, !(await page.locator('.ud-measured-toggle').count()), 'toggle must not exist');
 
   // drilldown: open today's cell → curve → 展开当日明细
   await page.locator(`.ud-cell[data-date="${DAY_KEYS.today}"]`).first().click();
@@ -280,11 +282,57 @@ async function runPanel(browser, { width, theme, tag }) {
   });
   ok(`[${tag}] drill table shows estimated row badge`, drill.badges.length > 0 && drill.badges.every((b) => b === '估算' || b === 'Est.'), JSON.stringify(drill.badges));
   ok(`[${tag}] drill table shows unreported cacheWrite`, drill.unreported.length > 0 && drill.unreported.every((t) => t === '未上报' || t === 'Unreported'), JSON.stringify(drill.unreported));
-  ok(`[${tag}] drill total header carries formula tooltip`, drill.headers.some((h) => h.title.includes('输入 + 输出') || h.title.includes('input + output')), JSON.stringify(drill.headers));
+  ok(`[${tag}] drill total header carries formula tooltip`, drill.headers.some((h) => h.title.includes('各轮累计') || h.title.includes('cumulative over turns')), JSON.stringify(drill.headers));
 
   await shot(page, `panel-${width}-${theme}.png`);
   await context.close();
-  return { cardInfo, afterToggle, drill };
+  return { cardInfo, drill };
+}
+
+// ── ⓪ 10 轮累计口径钉（作者令 2026-12-23）───────────────────────────────────
+// 面板总计必须 == Σ（每轮纯输入含缓存命中 + 输出），10 轮累计：
+// 不重复累加 cacheRead、不只取末轮、不丢轮次。
+async function runTenTurnPanel(browser) {
+  const tenTurnTotals = () => ({
+    totalInput: TURNS_SUM.i,
+    totalOutput: TURNS_SUM.o,
+    totalCacheRead: TURNS_SUM.c,
+    totalCacheWrite: 0,
+    count: TURNS.length,
+    costEquivalent: 90_000,
+    estimatedCount: 0, estimatedInput: 0, estimatedOutput: 0,
+    failedCount: 0, failedInput: 0, failedOutput: 0,
+    totalCacheWriteReported: false,
+    totalReasoning: null,
+  });
+  PANEL_FIXTURE = tenTurnTotals;
+  try {
+    const { context, page } = await bootPage(browser, { width: 1440, height: 900, theme: 'light' });
+    if (await page.locator('#usage-btn').isVisible()) await page.locator('#usage-btn').click();
+    else await page.evaluate(async () => { const m = await import('/js/usageDashboard.js'); m.openUsageDashboard(); });
+    await page.waitForSelector('#usage-summary .ud-card');
+    await page.waitForTimeout(300);
+    const info = await page.evaluate(async (total) => {
+      const c = document.querySelector('#usage-summary .ud-card');
+      const mod = await import('/js/usageDashboard.js');
+      return {
+        rawTotal: c?.dataset.rawTotal,
+        value: c?.querySelector('.ud-card-value')?.textContent,
+        fmt: mod.fmtTokens(total),
+        title: c?.title || '',
+      };
+    }, TURNS_TOTAL);
+    ok(`[10t] headline == 10-round cumulative Σ(input incl. cache + output)`, info.rawTotal === String(TURNS_TOTAL), `rawTotal=${info.rawTotal} expected=${TURNS_TOTAL}`);
+    ok(`[10t] headline rendered through fmtTokens`, info.value === info.fmt, `${info.value} vs ${info.fmt}`);
+    ok(`[10t] cache hits not double-counted (≠ Σ(input+output+cacheRead))`, info.rawTotal !== String(TURNS_TOTAL + TURNS_SUM.c), `+cacheRead would be ${TURNS_TOTAL + TURNS_SUM.c}`);
+    ok(`[10t] not last-turn-only`, info.rawTotal !== String(TURNS_LAST), `last turn alone = ${TURNS_LAST}`);
+    ok(`[10t] total tooltip carries multi-turn cumulative caliber`, info.title.includes('各轮累计') || info.title.includes('cumulative over turns'), info.title);
+    await shot(page, 'panel-10turn.png');
+    await context.close();
+    return info;
+  } finally {
+    PANEL_FIXTURE = null;
+  }
 }
 
 // ── ② 回执卡 + ③ 横栏 ──────────────────────────────────────────────────────
@@ -358,7 +406,7 @@ async function runCardAndBar(browser, { width, theme, tag }) {
     card.subGone && card.metricsCount >= 2 && /缓存\s*95\.9%/.test(card.cache), JSON.stringify(card));
   ok(`[${tag}] card cache tooltip carries exact hit count + window`, card.cacheTitle.includes('整个会话') && card.cacheTitle.includes(SESSION_CACHE_READ.toLocaleString('en-US')) && card.cacheTitle.includes('95.9'), card.cacheTitle);
   ok(`[${tag}] card net value moved to token tooltip (legacy formula)`, card.tokensTitle.includes(SESSION_NET.toLocaleString('en-US')), `net=${SESSION_NET}`);
-  ok(`[${tag}] card tooltip carries total formula`, card.tokensTitle.includes('合计 = 输入 + 输出') && card.tokensTitle.includes('整个会话'), card.tokensTitle);
+  ok(`[${tag}] card tooltip carries total formula`, card.tokensTitle.includes('合计 = 各轮累计') && card.tokensTitle.includes('整个会话'), card.tokensTitle);
   await shot(page, `card-${width}-${theme}.png`);
   await page.evaluate(() => document.getElementById('usage-card-harness')?.remove());
 
@@ -385,7 +433,7 @@ async function runCardAndBar(browser, { width, theme, tag }) {
   const expectedRound = fmtCompact(81_200);
   ok(`[${tag}] bar round increment adds to cumulative`, bar1.text.includes(`累计 ${fmtCompact(SESSION_TOTAL + 81_200)} tok`), JSON.stringify(bar1));
   ok(`[${tag}] bar shows this-round as secondary info`, bar1.text.includes('本轮') && bar1.text.includes(expectedRound), bar1.text);
-  ok(`[${tag}] bar tooltip carries cumulative + round + formula`, bar1.title.includes('累计') && bar1.title.includes('本轮') && bar1.title.includes('合计 = 输入 + 输出'), bar1.title);
+  ok(`[${tag}] bar tooltip carries cumulative + round + formula`, bar1.title.includes('累计') && bar1.title.includes('本轮') && bar1.title.includes('合计 = 各轮累计'), bar1.title);
 
   // 服务端累计帧（delegateStatsUpdate）为权威基线
   const serverAfter = { ...SESSION_SUMMARY, inputTokens: SESSION_INPUT + 80_000, outputTokens: SESSION_OUTPUT + 1_200, totalTokens: SESSION_TOTAL + 81_200 };
@@ -474,6 +522,7 @@ async function runLocaleEn(browser) {
   const browser = await chromium.launch({ headless: true });
   try {
     const all = { panel: {}, cardBar: {} };
+    all.tenTurn = await runTenTurnPanel(browser);
     for (const theme of ['light', 'dark']) {
       for (const width of [1440, 390]) {
         const tag = `${width}-${theme}`;

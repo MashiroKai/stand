@@ -48,8 +48,6 @@ let heatDim = 'total'; // 'total' | 'model' | 'agent'
 let heatDimValue = '';
 /** @type {{provider: string, model: string, agent: string}} */
 let filters = { provider: '', model: '', agent: '' };
-/** 「只看实测」开关（token 记账完整性批 2026-12-19）：开 ⇒ 总计卡数字扣除估算部分。 */
-let measuredOnly = false;
 /** 模型筛选二级选择（provider → 模型，复用 standSelect cascaded）。 */
 /** @type {ReturnType<typeof createStandSelect>|null} */
 let modelPicker = null;
@@ -427,17 +425,7 @@ function buildShell() {
       loadSummary(); // heatmap untouched (zero coupling, ruling ④)
     },
   });
-  // 「只看实测」开关（作者裁定：默认含估算；开 ⇒ 总计扣掉估算部分）
-  const measuredBtn = el('button', 'ud-measured-toggle glass-control cfg-btn cfg-btn-sm', t('usage.measuredOnly'));
-  measuredBtn.type = 'button';
-  measuredBtn.setAttribute('aria-pressed', 'false');
-  measuredBtn.addEventListener('click', () => {
-    measuredOnly = !measuredOnly;
-    measuredBtn.setAttribute('aria-pressed', measuredOnly ? 'true' : 'false');
-    measuredBtn.classList.toggle('active', measuredOnly);
-    renderSummary();
-  });
-  statsRow.append(statsLabel, ranges, measuredBtn);
+  statsRow.append(statsLabel, ranges);
   const summary = el('div', '');
   summary.id = 'usage-summary';
   summary.setAttribute('role', 'group');
@@ -912,8 +900,8 @@ function renderSummaryCards() {
   const hit = (tot.totalInput || 0) > 0 ? (tot.totalCacheRead || 0) / tot.totalInput * 100 : null;
   const estimatedTotal = (tot.estimatedInput || 0) + (tot.estimatedOutput || 0);
   const failedTotal = (tot.failedInput || 0) + (tot.failedOutput || 0);
-  // 默认含估算；「只看实测」开启时总计卡扣掉估算部分（失败尝试始终不计入总计）。
-  const shownTotal = measuredOnly ? Math.max(0, total - estimatedTotal) : total;
+  // 总计口径（作者令 2026-12-23）：多轮累计 Σ（输入含缓存读/写 + 输出）——
+  // 估算轮次计入总计（单列提示），失败尝试不计入总计（单列提示）。
 
   const cards = [];
   // total card: sub = "<cost> · 计费等效" — "· 计费等效" kept unbreakable so a
@@ -922,11 +910,10 @@ function renderSummaryCards() {
   costFrag.append(el('span', 'ud-sub-num', fmtTokens(tot.costEquivalent || 0)),
     document.createTextNode(' '),
     el('span', 'ud-sub-tag', '· ' + t('usage.costEquivalent')));
-  const totalCard = card(t('usage.total'), fmtTokens(shownTotal), String(shownTotal), costFrag);
+  const totalCard = card(t('usage.total'), fmtTokens(total), String(total), costFrag);
   totalCard.dataset.rawTotal = String(total);
   totalCard.dataset.estimatedTotal = String(estimatedTotal);
   totalCard.dataset.failedTotal = String(failedTotal);
-  totalCard.dataset.measuredOnly = measuredOnly ? '1' : '0';
   const totalSub = totalCard.querySelector('.ud-card-sub');
   if (totalSub) totalSub.title = t('usage.costEquivalentHint');
   // 口径提示 + 估算/失败尝试分列（失败尝试默认不计入总计）
@@ -1711,8 +1698,6 @@ function refreshLocale() {
   });
   const statsLabels = overlay.querySelectorAll('.ud-stats-label');
   statsLabels.forEach((n) => { /** @type {HTMLElement} */ (n).textContent = t('usage.statsRangeLabel'); });
-  const measuredBtn = overlay.querySelector('.ud-measured-toggle');
-  if (measuredBtn) /** @type {HTMLElement} */ (measuredBtn).textContent = t('usage.measuredOnly');
   overlay.querySelectorAll('.ud-hdim').forEach((b) => {
     const d = /** @type {HTMLElement} */ (b).dataset.dim || 'total';
     /** @type {HTMLElement} */ (b).textContent = t('usage.heatDim.' + d);
