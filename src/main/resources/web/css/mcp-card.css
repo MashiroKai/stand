@@ -135,6 +135,55 @@ html[data-theme="dark"] .mcp-card {
   color: var(--st-text-muted);
 }
 
+/* 可选说明行：一句话讲清字段/开关的含义（弱化小字，紧贴标签之下） */
+.mcp-card__desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--st-text-muted);
+}
+
+/* 「更多选项」折叠面：group="advanced" 字段的收纳处（纯呈现） */
+.mcp-card__advanced {
+  margin-top: 2px;
+  border-top: 1px solid var(--color-border);
+  padding-top: 6px;
+}
+
+.mcp-card__advanced-summary {
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--st-text-muted);
+}
+
+.mcp-card__advanced-summary::-webkit-details-marker {
+  display: none;
+}
+
+.mcp-card__advanced-summary::before {
+  content: '▸';
+  display: inline-block;
+  font-size: 11px;
+  transition: transform var(--ds-dur-micro, 120ms) ease;
+}
+
+.mcp-card__advanced[open] .mcp-card__advanced-summary::before {
+  transform: rotate(90deg);
+}
+
+.mcp-card__advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 6px;
+}
+
 .mcp-card__field-modified-tag {
   display: none;
   padding: 1px 7px;
@@ -321,8 +370,22 @@ html[data-theme="dark"] .mcp-card {
 .mcp-card__checkbox-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-height: 44px;
+  padding: 8px 12px;
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--color-border);
+  background: var(--st-bg);
+  cursor: pointer;
+}
+
+.mcp-card__checkbox-row input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--ds-link-term);
+  cursor: pointer;
+  flex: none;
 }
 
 @media (max-width: 480px) {

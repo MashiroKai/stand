@@ -100,11 +100,28 @@ function buildCardElement(msg, sendFn) {
   fieldsContainer.className = 'mcp-card__fields';
   root.appendChild(fieldsContainer);
 
+  // 「更多选项」折叠面：group="advanced" 的字段收进来（纯呈现语义；无该分组时不渲染折叠）。
+  // 原生 <details> 承载，零脚本开关。
+  let advancedBody = null;
+  if (fields.some((f) => f.group === 'advanced')) {
+    const details = document.createElement('details');
+    details.className = 'mcp-card__advanced';
+    const summary = document.createElement('summary');
+    summary.className = 'mcp-card__advanced-summary';
+    summary.textContent = '更多选项';
+    advancedBody = document.createElement('div');
+    advancedBody.className = 'mcp-card__advanced-body';
+    details.appendChild(summary);
+    details.appendChild(advancedBody);
+    root.appendChild(details);
+  }
+
   const fieldRefs = {};
   const emailFlushers = [];
 
   function refreshDiffState() {
     let changed = 0;
+    let advancedChanged = false;
     for (const f of fields) {
       const ref = fieldRefs[f.key];
       if (!ref) continue;
@@ -112,10 +129,13 @@ function buildCardElement(msg, sendFn) {
       const afterVal = currentMap[f.key];
       const isDiff = !deepEqual(beforeVal, afterVal);
       if (isDiff) changed += 1;
+      if (isDiff && f.group === 'advanced') advancedChanged = true;
       ref.fieldEl.classList.toggle('is-modified', isDiff);
       ref.beforeEl.textContent = formatVal(beforeVal);
       ref.afterEl.textContent = formatVal(afterVal);
     }
+    // 折叠面里有改动 ⇒ 自动展开，让用户看见自己改了什么（只展开、不强行收起）。
+    if (advancedChanged && advancedBody) advancedBody.parentElement.open = true;
     if (!isTerminal) {
       root.dataset.state = changed > 0 ? 'modified' : 'pending';
       diffBanner.textContent = changed > 0 ? `已修改 ${changed} 项，确认后将回传 diff` : '';
@@ -146,6 +166,14 @@ function buildCardElement(msg, sendFn) {
     labelRow.appendChild(labelEl);
     labelRow.appendChild(modTag);
     fieldEl.appendChild(labelRow);
+
+    // 可选说明行（弱化小字，一句话讲清这个开关/字段是干嘛的）。
+    if (f.description) {
+      const descEl = document.createElement('div');
+      descEl.className = 'mcp-card__desc';
+      descEl.textContent = f.description;
+      fieldEl.appendChild(descEl);
+    }
 
     const editable = !isTerminal && f.editable !== false;
     if (!editable) {
@@ -291,7 +319,7 @@ function buildCardElement(msg, sendFn) {
     fieldEl.appendChild(diffRow);
 
     fieldRefs[f.key] = { fieldEl, beforeEl, afterEl };
-    fieldsContainer.appendChild(fieldEl);
+    (f.group === 'advanced' && advancedBody ? advancedBody : fieldsContainer).appendChild(fieldEl);
   }
 
   if (!isTerminal) {

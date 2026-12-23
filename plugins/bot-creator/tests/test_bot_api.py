@@ -160,6 +160,23 @@ class InstanceResolution(unittest.TestCase):
         self.assertIn("auth.json", caught.exception.message)
         self.assertIn("--home", caught.exception.message)
 
+    def test_token_accepts_bare_string_and_object_shapes(self):
+        """auth.json 两种形状都取得出令牌：旧构建是裸字符串，新构建是 {version, token, …} 对象。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "auth.json").write_text('"tok-bare-123"', encoding="utf-8")
+            self.assertEqual(bot_api.resolve_token(home), "tok-bare-123")
+            (home / "auth.json").write_text(
+                json.dumps({"version": 1, "token": "tok-obj-456", "accountSub": "a", "boundRoot": "r"}),
+                encoding="utf-8",
+            )
+            self.assertEqual(bot_api.resolve_token(home), "tok-obj-456")
+            # 真取不出令牌的形状依旧按 actionable 本地失败拒绝
+            (home / "auth.json").write_text('{"version": 1}', encoding="utf-8")
+            with self.assertRaises(bot_api.Fail) as caught:
+                bot_api.resolve_token(home)
+            self.assertEqual(caught.exception.code, 1)
+
 
 class RouteContract(unittest.TestCase):
     """引擎路由契约：改字段/改路径第一个红的就是这些。"""
@@ -544,6 +561,24 @@ class CardServer(unittest.TestCase):
         for f in card["fields"]:
             self.assertLessEqual(len(f["key"]), 64)                  # 协议：key ≤64
             self.assertLessEqual(len(f["label"]), 100)               # 协议：label ≤100
+        # 呈现克制（作者裁定 2026-12-23）：默认面只露 名字/介绍/Soul/头像，无 group；
+        # 技术字段（形象描述、绑定开关）带 group="advanced" 收进「更多选项」折叠。
+        self.assertEqual([f["key"] for f in card["fields"][:4]], ["name", "intro", "soul", "avatarMode"])
+        for f in card["fields"][:4]:
+            self.assertNotIn("group", f)
+        for key in ("appearance", "plugin:pet-creator", "plugin:imagegen", "project:stand", "project:website"):
+            self.assertEqual(by_key[key].get("group"), "advanced")
+        # 说明行：存在即 ≤200（协议闸）、不露内部 key/前缀；关键说明可读。
+        for f in card["fields"]:
+            if "description" in f:
+                self.assertLessEqual(len(f["description"]), 200)
+                self.assertNotIn("plugin:", f["description"])
+                self.assertNotIn("project:", f["description"])
+        self.assertIn("第一人称", by_key["soul"]["description"])
+        self.assertIn("像素头像", by_key["avatarMode"]["description"])
+        self.assertEqual(by_key["name"]["label"], "名字")
+        self.assertEqual(by_key["plugin:pet-creator"]["label"], "允许使用插件：pet-creator")
+        self.assertEqual(by_key["project:stand"]["label"], "归属项目：stand")
 
     def test_card_caps_candidates_and_total_fields(self):
         many = [{"id": "p%02d" % i, "name": "插件%d" % i} for i in range(30)]

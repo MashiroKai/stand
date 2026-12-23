@@ -172,6 +172,77 @@ class McpCardProtocolSpec extends CatsEffectSuite:
     assertEquals(unwrap(validateCardJson(hugeTimeout)).timeoutSec, MaxTimeoutSec)
   }
 
+  test("field description/group round-trip through validate+encode; invalid values rejected") {
+    // 呈现语义批 2026-12-23：description（弱化说明行）与 group="advanced"（更多选项折叠）
+    // 是可选纯呈现属性——必须经 Encoder 透出到前端载荷（WS 帧走 rec.card.asJson 重编码）。
+    val withProps = sampleCardJson.deepMerge(
+      Json.obj(
+        "fields" -> Json.arr(
+          Json.obj(
+            "key" -> "mode".asJson,
+            "label" -> "头像".asJson,
+            "type" -> "select".asJson,
+            "value" -> "default".asJson,
+            "options" -> Json.arr(Json.obj("value" -> "default".asJson, "label" -> "默认像素头像".asJson)),
+            "description" -> "先用默认像素头像就行".asJson
+          ),
+          Json.obj(
+            "key" -> "appearance".asJson,
+            "label" -> "形象描述".asJson,
+            "type" -> "textarea".asJson,
+            "value" -> "".asJson,
+            "description" -> "选 AI 头像时才用得上".asJson,
+            "group" -> "advanced".asJson
+          )
+        )
+      )
+    )
+    val card = unwrap(validateCardJson(withProps))
+    assertEquals(card.fields.map(_.group), List(None, Some("advanced")))
+    assert(card.fields(1).description.contains("选 AI 头像时才用得上"))
+    val advJson = card.fields(1).asJson
+    assertEquals(advJson.hcursor.downField("group").as[String], Right("advanced"))
+    assertEquals(advJson.hcursor.downField("description").as[String], Right("选 AI 头像时才用得上"))
+    // 未声明时不出现在编码面（不加空键）
+    assert(card.fields(0).asJson.asObject.exists(!_.contains("group")))
+
+    val badGroup = sampleCardJson.deepMerge(
+      Json.obj(
+        "fields" -> Json.arr(
+          Json.obj(
+            "key" -> "x".asJson,
+            "label" -> "X".asJson,
+            "type" -> "text".asJson,
+            "value" -> "1".asJson,
+            "group" -> "hidden".asJson
+          )
+        )
+      )
+    )
+    assert(validateCardJson(badGroup).isLeft)
+
+    val longDesc = "a" * (MaxFieldDescriptionLen + 1)
+    val badDesc = sampleCardJson.deepMerge(
+      Json.obj(
+        "fields" -> Json.arr(
+          Json.obj(
+            "key" -> "x".asJson,
+            "label" -> "X".asJson,
+            "type" -> "text".asJson,
+            "value" -> "1".asJson,
+            "description" -> longDesc.asJson
+          )
+        )
+      )
+    )
+    assert(validateCardJson(badDesc).isLeft)
+
+    // 呈现属性不参与 diff：只改 description/group 的载荷，确认值语义不变
+    val (finalMap, diff) = unwrap(validateAndComputeDiff(card, Map.empty, "confirm"))
+    assertEquals(diff.changedCount, 0)
+    assertEquals(finalMap("mode"), Json.fromString("default"))
+  }
+
   test("UiMessage.McpCard encodes and decodes cleanly") {
     val msg = UiMessage.McpCard(
       requestId = "req-1",

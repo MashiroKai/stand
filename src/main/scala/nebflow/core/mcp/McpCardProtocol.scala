@@ -31,6 +31,13 @@ object McpCardProtocol:
   val SupportedFieldTypes: Set[String] = Set("text", "textarea", "email_list", "number", "boolean", "select")
   val SupportedDecisions: Set[String] = Set("confirm", "cancel", "timeout")
 
+  /**
+   * 字段可选的呈现分组。当前只有 `advanced`（渲染器收进「更多选项」折叠；纯呈现语义，
+   * 不影响校验/diff——所有字段仍参与确认与权威 diff）。
+   */
+  val SupportedFieldGroups: Set[String] = Set("advanced")
+  val MaxFieldDescriptionLen = 200
+
   private val EmailRegex = """^[^\s@]+@[^\s@]+\.[^\s@]+$""".r
 
   case class McpCardFieldOption(value: String, label: String)
@@ -49,7 +56,11 @@ object McpCardProtocol:
     maxLength: Option[Int] = None,
     maxItems: Option[Int] = None,
     min: Option[Double] = None,
-    max: Option[Double] = None
+    max: Option[Double] = None,
+    /** 字段下方的一行说明（渲染为弱化小字；纯呈现语义）。 */
+    description: Option[String] = None,
+    /** 呈现分组：`advanced` = 渲染器收进「更多选项」折叠面（纯呈现，不影响校验/diff）。 */
+    group: Option[String] = None
   )
 
   object McpCardField:
@@ -68,7 +79,9 @@ object McpCardProtocol:
       val withMaxItems = f.maxItems.fold(withMaxLen)(m => withMaxLen.add("maxItems", m.asJson))
       val withMin = f.min.fold(withMaxItems)(m => withMaxItems.add("min", m.asJson))
       val withMax = f.max.fold(withMin)(m => withMin.add("max", m.asJson))
-      Json.fromJsonObject(withMax)
+      val withDesc = f.description.fold(withMax)(d => withMax.add("description", d.asJson))
+      val withGroup = f.group.fold(withDesc)(g => withDesc.add("group", g.asJson))
+      Json.fromJsonObject(withGroup)
     }
 
     given Decoder[McpCardField] = Decoder.instance { c =>
@@ -84,7 +97,23 @@ object McpCardProtocol:
         maxItems <- c.downField("maxItems").as[Option[Int]]
         min <- c.downField("min").as[Option[Double]]
         max <- c.downField("max").as[Option[Double]]
-      yield McpCardField(key, label, ftype, editable, required, value, options, maxLength, maxItems, min, max)
+        description <- c.downField("description").as[Option[String]]
+        group <- c.downField("group").as[Option[String]]
+      yield McpCardField(
+        key,
+        label,
+        ftype,
+        editable,
+        required,
+        value,
+        options,
+        maxLength,
+        maxItems,
+        min,
+        max,
+        description,
+        group
+      )
     }
 
   case class McpCardAction(
@@ -299,6 +328,12 @@ object McpCardProtocol:
     if f.key.trim.isEmpty || f.key.length > 64 then Some(s"Invalid field key '${f.key}'")
     else if f.label.trim.isEmpty || f.label.length > 100 then Some(s"Invalid label for field '${f.key}'")
     else if !SupportedFieldTypes.contains(f.`type`) then Some(s"Unsupported field type '${f.`type`}' for '${f.key}'")
+    else if f.description.exists(d => d.trim.isEmpty || d.length > MaxFieldDescriptionLen) then
+      Some(s"Invalid description for field '${f.key}' (1..$MaxFieldDescriptionLen characters)")
+    else if f.group.exists(g => !SupportedFieldGroups.contains(g)) then
+      Some(
+        s"Invalid group '${f.group.getOrElse("")}' for field '${f.key}' (supported: ${SupportedFieldGroups.mkString(", ")})"
+      )
     else
       val valBytes = f.value.noSpaces.getBytes(StandardCharsets.UTF_8).length
       if valBytes > MaxFieldValueBytes then Some(s"Initial value for '${f.key}' exceeds $MaxFieldValueBytes bytes")
