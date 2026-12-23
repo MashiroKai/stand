@@ -552,8 +552,8 @@ public class ShellBridgePlugin: CAPPlugin {
             call.resolve(["ok": true]) // 已亡/重复关：幂等
             return
         }
-        let closeCode = URLSessionWebSocketTask.CloseCode(rawValue: UInt(code)) ?? .normalClosure
-        task.close(with: closeCode, reason: reason.data(using: .utf8))
+        let closeCode = URLSessionWebSocketTask.CloseCode(rawValue: code) ?? .normalClosure
+        task.cancel(with: closeCode, reason: reason.data(using: .utf8))
         // 兜底拆 session（正常路径 delegate didClose 后由本定时器兜收）
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { session?.invalidateAndCancel() }
         call.resolve(["ok": true])
