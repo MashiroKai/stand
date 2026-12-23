@@ -20,6 +20,7 @@
 #       [--min-compatible-engine <ver>] [--release-notes-url <url>] \
 #       [--desktop-win <Stand Desktop_<ver>_x64-setup.exe>] \
 #       [--desktop-mac <Stand Desktop_<ver>_aarch64.dmg>] \
+#       [--ios-app <stand-native-<ver>.ipa>] \
 #       [--manifest-out <file>] [--skip-upload] [--secrets-file <path>]
 #
 # Output: the manifest snippet (JSON) is printed and, with --manifest-out,
@@ -40,6 +41,14 @@
 # ops/bin/stand-desktop-rollout reads these slots and refuses the jar (web)
 # form rather than falling back when a slot is absent. Absent flags keep the
 # snippet byte-identical to the jar-only shape.
+#
+# iOS slot (--ios-app, optional): stage the Stand native iOS app IPA through
+# the same read-back gate and emit the schema-1 additive `artifacts.ios.app`
+# slot (url/sha256/sizeBytes/version/channel — B-5 batch #5956). The version
+# group comes from the FILENAME (e.g. "stand-native-0.1.0.ipa"); the native
+# app's update checker (StandKitCore UpdateChecker) compares slot.version
+# against its own CFBundleShortVersionString. Absent flag keeps the snippet
+# byte-identical to the jar-only shape.
 #
 # Exit codes: 0 ok; 1 verification/validation failure; 2 usage/credential/upload error.
 import datetime
@@ -63,6 +72,13 @@ DESKTOP_FILE_RE = re.compile(
     r'^stand[ _-]?desktop[ _-]?v?(?P<version>[0-9]+(?:\.[0-9]+)+'
     r'(?:-(?:beta|stable|alpha|rc)[0-9A-Za-z.+-]*)?)'
     r'[_.-].*\.(?P<ext>exe|dmg)$', re.IGNORECASE)
+# Native iOS app IPA names — "stand-native-<ver>.ipa" / "stand-ios-<ver>.ipa"
+# (version group optional-trailing; e.g. "stand-native-0.1.0.ipa",
+# "stand-native-0.2.0-beta.1-unsigned.ipa").
+IOS_FILE_RE = re.compile(
+    r'^stand[ _-]?(?:native|ios)[ _-]?v?(?P<version>[0-9]+(?:\.[0-9]+)+'
+    r'(?:-(?:beta|stable|alpha|rc)[0-9A-Za-z.]*)?)'
+    r'(?:[_.-].*)?\.ipa$', re.IGNORECASE)
 
 
 def die(msg, code=1):
@@ -79,7 +95,7 @@ def parse_args(argv):
             opts['skip-upload'] = True
             i += 1
         elif a in ('--jar', '--channel', '--build', '--published-at', '--min-compatible-engine',
-                   '--release-notes-url', '--desktop-win', '--desktop-mac',
+                   '--release-notes-url', '--desktop-win', '--desktop-mac', '--ios-app',
                    '--manifest-out', '--secrets-file'):
             if i + 1 >= len(argv):
                 die(f'{a} requires a value', 2)
@@ -108,7 +124,8 @@ def utc_now_iso():
 
 
 def build_snippet(version, channel, build, published_at, jar_basename, sha, size,
-                  release_notes_url=None, min_compatible_engine=None, desktop_slots=None):
+                  release_notes_url=None, min_compatible_engine=None, desktop_slots=None,
+                  ios_app_slot=None):
     """schema=1 manifest snippet (the merge input for the website repo).
 
     releaseNotesUrl is omitted by default: the notes face belongs to the
@@ -120,6 +137,10 @@ def build_snippet(version, channel, build, published_at, jar_basename, sha, size
     desktop_slots ({"win": {...}, "mac": {...}}, optional) land under
     artifacts.desktop — schema-1 additive; absent when no --desktop-* flag
     was given (byte-identical jar-only snippet).
+
+    ios_app_slot ({...}, optional) lands under artifacts.ios.app — schema-1
+    additive (B-5 batch); absent when no --ios-app flag was given
+    (byte-identical jar-only snippet).
     """
     snippet = {
         'schema': 1,
@@ -137,6 +158,8 @@ def build_snippet(version, channel, build, published_at, jar_basename, sha, size
     }
     if desktop_slots:
         snippet['artifacts']['desktop'] = desktop_slots
+    if ios_app_slot:
+        snippet['artifacts']['ios'] = {'app': ios_app_slot}
     if release_notes_url:
         snippet['releaseNotesUrl'] = release_notes_url
     if min_compatible_engine:
@@ -228,10 +251,49 @@ def main():
             'channel': channel,
         }
 
+    ios_app_slot = None
+    ios_path = opts.get('ios-app')
+    if ios_path:
+        if not os.path.isfile(ios_path):
+            die(f'--ios-app file not found: {ios_path}', 2)
+        ibase = os.path.basename(ios_path)
+        im = IOS_FILE_RE.match(ibase)
+        if not im:
+            die(f'--ios-app filename must carry a "stand native/ios <dotted version>" name '
+                f'(e.g. "stand-native-0.1.0.ipa"), got: {ibase}', 2)
+        iver = im.group('version')
+        oss_key = f'stand-native-{iver}.ipa'
+        isha, isize = sha256_and_size(ios_path)
+        print(f'[i] ios/app: {ibase}')
+        print(f'[i] ios/app version: {iver}  oss key: {oss_key}')
+        print(f'[i] ios/app size: {isize}  sha256: {isha}')
+        if not opts['skip-upload']:
+            icmd = [
+                sys.executable,
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), 'release-oss-verify.py'),
+                'put', oss_key, ios_path, 'application/octet-stream',
+            ]
+            if opts.get('secrets-file'):
+                icmd += ['--secrets-file', opts['secrets-file']]
+            print(f'[i] upload gate: {" ".join(icmd[:4])} ...')
+            irc = subprocess.call(icmd)
+            if irc != 0:
+                die(f'release-oss-verify.py put failed for {oss_key} (exit {irc}) — '
+                    f'manifest snippet NOT emitted (publish atomicity: artifacts first, '
+                    f'manifest last)', 2)
+        ios_app_slot = {
+            'url': f'https://{BUCKET}.{ENDPOINT}/{oss_key}',
+            'sha256': isha,
+            'sizeBytes': isize,
+            'version': iver,
+            'channel': channel,
+        }
+
     snippet = build_snippet(version, channel, build, published_at, base, sha, size,
                             release_notes_url=opts.get('release-notes-url'),
                             min_compatible_engine=opts.get('min-compatible-engine'),
-                            desktop_slots=desktop_slots or None)
+                            desktop_slots=desktop_slots or None,
+                            ios_app_slot=ios_app_slot)
 
     text = json.dumps(snippet, indent=2, ensure_ascii=False) + '\n'
     if opts.get('manifest-out'):

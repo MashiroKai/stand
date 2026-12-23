@@ -30,5 +30,14 @@
 	<array>
 		<string>fetch</string>
 	</array>
+	<!-- B-5 启动屏：墨底 + 居中纸标（Assets.xcassets LaunchBackground/LaunchLogo；
+	     与图标同一单色体系——方案 A 官方墨/纸，独立App图标方案__20261220）。 -->
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+		<key>UIImageName</key>
+		<string>LaunchLogo</string>
+	</dict>
 </dict>
 </plist>

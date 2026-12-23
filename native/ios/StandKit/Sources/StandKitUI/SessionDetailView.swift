@@ -11,7 +11,11 @@ import StandKitCore
 
 public struct SessionDetailView: View {
     @State private var model: SessionDetailModel
-    @State private var draft: String = ""
+    /// 撰写草稿绑定（B-5 M4 本地留存：所有权在 SessionDetailModel.composerDraft，
+    /// 改动即持久（DraftStore），重载/重开恢复；视图零持有状态）。
+    private var draft: Binding<String> {
+        Binding(get: { model.composerDraft }, set: { model.composerDraft = $0 })
+    }
     /// B-4 导入面：fileImporter 在飞。
     @State private var isImporting = false
 
@@ -73,7 +77,7 @@ public struct SessionDetailView: View {
                 return
             }
             let r = ImportedDraft.from(data: data, suggestedName: url.lastPathComponent)
-            draft = r.text
+            model.composerDraft = r.text
             model.setStatusText(r.truncated ? "已导入（超长截断）" : "已导入：\(url.lastPathComponent)")
         }
         .overlay(alignment: .bottom) {
@@ -91,7 +95,7 @@ public struct SessionDetailView: View {
         .task {
             // B-4 导入/分享腿：列表工厂下发的待预填文本置入撰写框（一次性消费）。
             if let pending = model.pendingComposerText {
-                draft = pending
+                model.composerDraft = pending
                 model.pendingComposerText = nil
             }
             model.reload() // 镜像先显（离线原点）
@@ -229,7 +233,7 @@ public struct SessionDetailView: View {
 
     private var composer: some View {
         HStack(spacing: 8) {
-            TextField("发消息…", text: $draft, axis: .vertical)
+            TextField("发消息…", text: draft, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(1...4)
                 .submitLabel(.send)
@@ -239,7 +243,7 @@ public struct SessionDetailView: View {
             } label: {
                 Image(systemName: "paperplane.fill")
             }
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(model.composerDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .accessibilityLabel("发送")
         }
         .padding(.horizontal, 12)
@@ -248,9 +252,9 @@ public struct SessionDetailView: View {
     }
 
     private func sendDraft() async {
-        let text = draft
+        let text = model.composerDraft
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        draft = ""
+        model.composerDraft = ""
         await model.send(text)
     }
 }

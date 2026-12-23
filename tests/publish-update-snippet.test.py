@@ -82,4 +82,35 @@ opts7 = pu.parse_args(['--jar', 'x.jar', '--build', 'a2508b8', '--skip-upload',
 assert opts7['desktop-win'] == 'w.exe' and opts7['desktop-mac'] == 'm.dmg'
 print('[ok] parse_args：认 --desktop-win/--desktop-mac')
 
-print('PASS publish-update-snippet.test.py：7 组断言全绿')
+# ── 8) ios.app 槽位（B-5 批 #5956，stand-native IPA 发布面）──────────────────
+# 8a) 缺省（无 --ios-app 旗标）片段不带 ios 键——jar-only 逐字节兼容旧形
+assert 'ios' not in s['artifacts'], '无旗标时不得出现 artifacts.ios'
+# 8b) 传入槽位：artifacts.ios.app 五字段 url/sha256/sizeBytes/version/channel
+islot = {'url': 'https://nebflow-releases.oss-cn-hangzhou.aliyuncs.com/stand-native-0.1.0.ipa',
+         'sha256': '3' * 64, 'sizeBytes': 9, 'version': '0.1.0', 'channel': 'beta'}
+s8 = pu.build_snippet(**BASE, ios_app_slot=islot)
+i8 = s8['artifacts']['ios']['app']
+assert set(i8) == {'url', 'sha256', 'sizeBytes', 'version', 'channel'}
+assert i8['version'] == '0.1.0' and i8['url'].endswith('stand-native-0.1.0.ipa')
+assert 'jar' in s8['artifacts'], 'ios 槽位不得挤掉 jar 槽位'
+assert 'desktop' not in s8['artifacts'], '只给 ios 旗标时不得出现 desktop 键'
+print('[ok] ios 槽位：artifacts.ios.app 五字段齐备、jar/desktop 槽位共存或缺席、缺省不带 ios 键')
+
+# ── 9) IOS_FILE_RE：规范名解析版本、无关名拒绝 ───────────────────────────────
+n1 = pu.IOS_FILE_RE.match('stand-native-0.1.0.ipa')
+assert n1 and n1.group('version') == '0.1.0'
+n2 = pu.IOS_FILE_RE.match('stand-ios-0.2.0-beta.1-unsigned.ipa')
+assert n2 and n2.group('version') == '0.2.0-beta.1'
+n3 = pu.IOS_FILE_RE.match('Stand_Native_0.3.0.ipa')
+assert n3 and n3.group('version') == '0.3.0'
+assert pu.IOS_FILE_RE.match('random-app.ipa') is None, '无关文件名必须拒绝'
+assert pu.IOS_FILE_RE.match('stand-native.ipa') is None, '无版本号必须拒绝'
+print('[ok] IOS_FILE_RE：规范名/预发布版/大小写解析正确、无关名与缺版本拒绝')
+
+# ── 10) parse_args 认 --ios-app ─────────────────────────────────────────────
+opts10 = pu.parse_args(['--jar', 'x.jar', '--build', 'a2508b8', '--skip-upload',
+                        '--ios-app', 'stand-native-0.1.0.ipa'])
+assert opts10['ios-app'] == 'stand-native-0.1.0.ipa'
+print('[ok] parse_args：认 --ios-app')
+
+print('PASS publish-update-snippet.test.py：10 组断言全绿')

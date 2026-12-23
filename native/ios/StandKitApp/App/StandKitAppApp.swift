@@ -138,6 +138,10 @@ struct StandKitAppApp: App {
             if let sid = E2ESeed.askSeedIfRequested(env, mirror: mirror), m.autoOpenDetailId == nil {
                 m.autoOpenDetailId = sid
             }
+            // E2E 脚手架（B-5 草稿留存腿）：种会话 + 写持久草稿（M4 重载恢复腿的落种面）。
+            if let sid = E2ESeed.draftSeedIfRequested(env, mirror: mirror), m.autoOpenDetailId == nil {
+                m.autoOpenDetailId = sid
+            }
             // E2E 脚手架（B-4）：分享收件箱种子（simctl 无法起分享面板的绕行腿）。
             if env["STANDKIT_E2E_SHARED_INBOX"] == "1" {
                 SharedInbox().add(name: "e2e-seed", text: "来自分享扩展的种子文本（B-4 演示腿）")
@@ -158,8 +162,16 @@ struct StandKitAppApp: App {
                 (try? mirror.sessions())?.first { $0.id == sid }?.name ?? ""
             }
 
+            // B-5 检查更新面：清单地址走环境变量（缺席 = nil → 状态行显式降级读数）。
+            m.updateChecker = env["STANDKIT_UPDATE_MANIFEST_URL"].flatMap(URL.init(string:))
+                .map { UpdateChecker(manifestURL: $0) }
+            m.appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+
             m.reload()
             model = m
+            // B-5 M1 冷启动读数行：本地镜像就绪到首帧（脚本侧量 spawn→本行毫秒；
+            // 打在 refreshFromEngine 之前——读数 = 离线先渲染面，不依赖引擎在线）。
+            NSLog("B5BOOT model-ready")
             #if os(iOS)
             AppRuntime.shared.listModel = m
             #endif
@@ -169,6 +181,13 @@ struct StandKitAppApp: App {
             }
             // 首启即在线刷新（无凭据/不可达时是显式降级态，镜像照常显示）。
             await m.refreshFromEngine()
+            // E2E 脚手架（B-5 更新检查腿）：刷新后、通知授权前跑一次检查更新——
+            // ①放刷新后 = 状态行不被 refreshFromEngine 的离线态文案覆盖（M7 截图
+            // 留证面）；②放 r.bootstrap() 前 = 全新安装时通知授权弹框会挂住后续
+            // await（simctl 点不了弹框），更新检查不依赖通知面，先跑先留证。
+            if env["STANDKIT_E2E_UPDATE_CHECK"] == "1" {
+                await m.checkForUpdates()
+            }
             // 通知授权（系统首次弹框）+ ask 流消费启动（App 生命周期常驻）。
             await r.bootstrap()
             if let live {

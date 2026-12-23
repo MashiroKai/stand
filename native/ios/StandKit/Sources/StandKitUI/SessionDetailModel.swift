@@ -66,7 +66,13 @@ public final class SessionDetailModel {
     public var e2ePerfProbe = false
     /// 待预填撰写文本（B-4 导入/分享腿：列表工厂下发后清空；详情视图置入 composer）。
     public var pendingComposerText: String?
+    /// 撰写草稿（B-5 M4 本地留存：改动即持久 DraftStore，重载/重开恢复；
+    /// init 期赋值不触发 didSet——恢复读数在 init 显式打）。
+    public var composerDraft: String {
+        didSet { drafts.save(composerDraft, sessionId: sessionId) }
+    }
 
+    private let drafts: DraftStore
     private let sync: SessionSyncEngine?
     private let outbox: OutboxEngine?
     private let live: LiveUpdateEngine?
@@ -83,7 +89,8 @@ public final class SessionDetailModel {
         attachmentStore: AttachmentStore? = nil,
         sessionId: String,
         title: String,
-        pageSize: Int = 50
+        pageSize: Int = 50,
+        draftStore: DraftStore = DraftStore()
     ) {
         self.mirror = mirror
         self.sync = sync
@@ -93,10 +100,16 @@ public final class SessionDetailModel {
         self.sessionId = sessionId
         self.title = title
         self.pageSize = pageSize
+        self.drafts = draftStore
         self.displayLimit = pageSize * 4
         // 本地知识启发：镜像 minSeq > 0 ⇒ 上次同步是从非零 offset 起镜像的 ⇒ 下面还有旧行。
         let localMin = (try? mirror.minSeq(sessionId: sessionId)) ?? 0
         self.hasMoreOlder = localMin > 0
+        // B-5 M4 本地留存：恢复上次草稿（init 赋值不触发 didSet，持久面见 DraftStore）。
+        self.composerDraft = draftStore.draft(sessionId: sessionId)
+        if !composerDraft.isEmpty {
+            NSLog("B5DRAFT restored session=\(sessionId) len=\(composerDraft.count)")
+        }
     }
 
     /// 显示重读（零网络）：镜像行（显示窗）+ 发件箱未送达条 + askUser 作答扫描。

@@ -139,4 +139,32 @@ enum E2ESeed {
         try? mirror.replaceMessages(sessionId: sid, offset: 0, messages: dtos, rawRows: rows)
         return sid
     }
+
+    /// STANDKIT_E2E_DRAFT_SEED=1（B-5 M4 草稿留存截图腿）：种一个会话并**写入
+    /// 持久草稿**（DraftStore.standard——与 App 运行面同一存储），返回会话 id
+    ///（App 壳自动开详情，composer 显示恢复的草稿）。重载腿（不带本种子重启，
+    /// 只 STANDKIT_E2E_OPEN_DETAIL 同会话）验证「重载后草稿恢复」——恢复读数
+    /// 由 SessionDetailModel 的 B5DRAFT NSLog 留证。
+    static func draftSeedIfRequested(_ env: [String: String], mirror: SessionMirror) -> String? {
+        guard env["STANDKIT_E2E_DRAFT_SEED"] == "1" else { return nil }
+        let sid = "e2e-draft-seed"
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let summary = SessionSummary(
+            id: sid, name: "B-5 草稿留存样例", createdAt: now, updatedAt: now, hasUnread: false,
+            safetyMode: "confirm-edits")
+        try? mirror.upsertSessions([summary])
+        let rows: [String] = [
+            #"{"type":"user","text":"草稿恢复演示：关掉 App 再回来，输入框应还有半句话","timestamp":\#(now - 30_000),"attachments":[]}"#,
+            #"{"type":"ai","text":"好，草稿按会话持久（DraftStore），重载后自动恢复。","timestamp":\#(now - 29_000),"model":"glm-5.3-flash"}"#,
+        ]
+        let dtos = rows.compactMap { raw -> UiMessageDTO? in
+            guard let d = raw.data(using: .utf8),
+                  let dto = try? JSONDecoder().decode(UiMessageDTO.self, from: d) else { return nil }
+            return dto
+        }
+        try? mirror.replaceMessages(sessionId: sid, offset: 0, messages: dtos, rawRows: rows)
+        DraftStore().save("B-5 草稿恢复样例：重启后这句话应仍在输入框（M4 本地留存腿）",
+                          sessionId: sid)
+        return sid
+    }
 }
