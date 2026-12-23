@@ -371,6 +371,10 @@ object RootLayout:
    *  3. 设备层共享（派单口径） —— `backups/` · `apply/` · `recovery-evidence/`、`device.json`
    *     （P2 设备注册件）。共享不是复制：副本里的备份会分叉，回滚时说不清哪份是真的。
    */
+  // 归属清单口径（多租户阶段 1 B1 · 裁定 7）：本名单是「留在机器层、不随迁」的
+  // 名字——db/、plugins/、neblink/、gateway-owners.json、gateway-sessions.json、
+  // account-cloud-sync.json、account-sync.json、auth.json 一律**不**进名单（默认
+  // 随迁）；logs 留在名单内（裁定 5：机器层只留安装与升级日志，历史日志不搬）。
   private val managedNames: Set[String] = Set(
     RootLadder.AccountsDirName,
     RootLadder.UnauthenticatedDirName,
@@ -461,8 +465,11 @@ object RootLayout:
           (entries, files)
 
   /**
-   * 认领最新一份未登录待认领区（`machineRoot/pending-claim/<ts>/`）到目标账号根（只复制不删原件，
-   * 跳过 `neblink/` 以免覆盖新账号刚铸造的凭据面）。无待认领目录时返回 None。
+   * 认领最新一份未登录待认领区（`machineRoot/pending-claim/<ts>/`）到目标账号根（只复制不删原件）。
+   * 无待认领目录时返回 None。裁定 7（多租户阶段 1 B1）：`neblink/` **不再特判跳过**——
+   * neblink/ 归账号根独立、随迁，待认领区里的 neblink/ 也搬（旧特判会让未登录期
+   * 积攒的 neblink 面滞留机器层，认领后账号里缺这一块；覆盖顾虑由「认领目标是
+   * 刚建的新账号根」这一事实兜住）。
    */
   def claimPendingIfAny(machineRoot: os.Path, accountDir: os.Path): Option[os.Path] =
     val claimBase = machineRoot / PendingClaimDirName
@@ -471,7 +478,7 @@ object RootLayout:
       val latestOpt = os.list(claimBase).filter(os.isDir).toList.sortBy(_.last).lastOption
       latestOpt.map { srcDir =>
         val out = mutable.ListBuffer.empty[FileRecord]
-        val entries = os.list(srcDir).toList.filterNot(p => p.last == "neblink" || managedNames.contains(p.last))
+        val entries = os.list(srcDir).toList.filterNot(p => managedNames.contains(p.last))
         entries.sortBy(_.last).foreach { src =>
           copyTree(src, accountDir / src.last, accountDir, out)
         }
