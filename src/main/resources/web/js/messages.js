@@ -6504,6 +6504,8 @@ function bindClickableAvatar(target, label, onOpen) {
 }
 
 function buildInboundMessageAvatar(m, conv) {
+  // 群窗限定（作者 2026-12-23 22:51 更正：白泡头像要求**只**在群里 —— 直聊对方行/
+  // 设备窗入站行不带头像，22:21 批的直聊/设备扩面同刻撤回，b63f90ef0 超出范围）。
   if (!conv || conv.kind !== 'group') return null;
   const sid = m && m.senderId ? String(m.senderId) : '';
   if (!sid) return null;
@@ -6568,7 +6570,11 @@ function fmAuthorSpec(m, conv, out) {
   // 会把 Bot 代发呈现成 owner 本人在说话（第三人称破坏）。身份呈现留在 footer
   // 「Agent 代发」徽章（fmFooterSpec 降级档，键缺席既有形态）；服务端补盖
   // `senderBot` 后自动走上支 Bot 身份槽（禁造值，不本地猜 Bot 名）。
-  if (conv.kind === 'group' && isAgentSent(m)) return null;
+  // 补充令（同日 22:21「白色消息的第三人都得有头像，统一行为」）：行首**改挂 Bot
+  // 头像**（既有通用 Bot 兜底头像 —— 该形态 wire 无 bot 身份键，禁本地猜名）。
+  // 依旧禁 owner 人类头像（代发者是 Bot，不是 owner）；名字行不落（禁造值；
+  // 文字身份仍在 footer 徽章）。
+  if (conv.kind === 'group' && isAgentSent(m)) return groupRelayAuthorSpec();
   const avatar = buildInboundMessageAvatar(m, conv);
   // 群气泡发送者名：仅群窗、仅入站（他人）消息挂名（本机消息右侧不挂，微信式）。
   // 成员名册未到时留空槽（data-sender-id），hydrateGroupSenderNames 到达后回填。
@@ -6598,6 +6604,22 @@ function groupBotAuthorSpec(m, conv, bot) {
   // 🔴 不落 `data-sender-id`：paintGroupSenderNames 的名册回填腿按该键重打**人类**
   // 发送者名，Bot 身份行一旦带上就会被名册晚到回填改写成 owner 人类名。
   return { avatar: avWrap, nameNode: line };
+}
+
+/** 群窗 Agent 代发行（`senderBot` 键缺席的桥形态）的行首头像槽（#6015 补充令
+ *  2026-12-23 22:21：第三人称白泡统一带头像）。头像 = **既有通用 Bot 兜底头像**
+ *  （`resolveBotAvatar` 未解析档 —— 与未知 senderBot 行同一像素头像，同一视觉
+ *  语言）：该形态 wire **无 bot 身份键**（作者令口径「取不到时用既有兜底头像」），
+ *  按「群内唯一 bot」本地猜名属造值歧义（名册晚到 / 已移除 bot 皆会错配），故不落
+ *  具体身份 —— 服务端补盖 `senderBot` 后走 groupBotAuthorSpec 上支自动升级。
+ *  🔴 禁 owner 人类头像（代发者是 Bot 不是 owner）；名字行不落（禁造值）—— 文字
+ *  身份仍在 footer「Agent 代发」徽章。行几何（`fm-msg-has-avatar` 36px 左衬 +
+ *  绝对定位槽）由 messageRow 既有单点落，禁第二套。 */
+function groupRelayAuthorSpec() {
+  const resolved = resolveBotIdentity('', { name: 'Bot' });
+  const avWrap = el('span', 'fm-msg-avatar');
+  avWrap.appendChild(resolveBotAvatar(resolved, { mode: 'auto', size: AVATAR_SIZE_MESSAGE_ROW, surface: 'group-relay-row' }));
+  return { avatar: avWrap };
 }
 
 /** 「某人的 Bot」的「某人」显示名：群面标签同族（备注 > 名册名）优先（渲染时现取，
