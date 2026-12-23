@@ -551,7 +551,10 @@ body:not(.mobile-layer) #canvas-toggle-btn {
    rules (inputSurface / botMode / settingsRows) that sit later in the sheet.
    ::selection uses the historic WeChat light green --st-bubble-user (#95ec69)
    at 42% (color-mix in srgb); engines without color-mix() keep the preceding
-   same-family fallback — identity green #07c160 at 30%. Foreground stays inherit. */
+   same-family fallback — identity green #07c160 at 30%. Foreground stays inherit.
+   Scoped exception below: our green bubble inverts its own token pair for the
+   selection (own-bubble selection contrast, 2026-12-23), white/tinted roles
+   restore this ruled tint. */
 * {
   caret-color: var(--color-primary);
 }
@@ -561,6 +564,35 @@ body:not(.mobile-layer) #canvas-toggle-btn {
 ::selection {
   background: rgb(var(--st-brand-green) / 0.30); /* fallback: no color-mix() */
   background: color-mix(in srgb, var(--st-bubble-user) 42%, transparent);
+}
+/* ── Own-bubble selection contrast（我方绿泡选中态，2026-12-23 21:55 作者报障
+   「多选自己的文字看不见…我的气泡是绿色的，多选的那个框也是绿色的」）──
+   上面这条全局 42% 浅染落进我方绿泡时失效：气泡底 = --nf-bub-ours-bg =
+   97% --color-bubble-user（glass.css「气泡归属方底色单点」），同一枚 #95ec69
+   自染自 ⇒ 选区高亮 vs 气泡底 = 1.0:1，选框完全不可见。亮暗两档同病（气泡绿
+   两档同值、正文墨两档皆深字 #1b1e26 / #12240d）。
+   修法 = 反转气泡自身令牌对（零新色值，色相对随令牌再改Bubble色也不漂）：
+   选区底 = --nf-bub-ours-ink（两档皆深墨）、选区字 = --color-bubble-user。
+   读数（WCAG）：选区底 vs 气泡底 ≈ 11.6:1、选区字 vs 选区底 ≈ 11.6:1。
+   白/染色角色（theirs 对方白 · ai/peer 与助手同档 · injected sapphire 通知面）
+   在下方恢复 2026-12-17 裁定 C 的全局浅染（color: inherit 归还元素字色）。
+   附加 + 后代两种形态都列：附加态盖气泡元素自身直挂文本节点，后代态盖内层
+   <p>/<span>/代码块。门禁 scripts/check-caret-selection-green.mjs G5；
+   实测探针 tests/selection-contrast-bubbles.spec.mjs。 */
+.bubble::selection,
+.bubble ::selection,
+.dropbox-msg .dropbox-msg-bubble::selection,
+.dropbox-msg .dropbox-msg-bubble ::selection {
+  background: var(--nf-bub-ours-ink);
+  color: var(--color-bubble-user);
+}
+.bubble.theirs::selection, .bubble.theirs ::selection,
+.bubble.ai::selection, .bubble.ai ::selection,
+.bubble.peer::selection, .bubble.peer ::selection,
+.bubble.injected::selection, .bubble.injected ::selection {
+  background: rgb(var(--st-brand-green) / 0.30); /* fallback: no color-mix() */
+  background: color-mix(in srgb, var(--st-bubble-user) 42%, transparent);
+  color: inherit;
 }
 
 ::-webkit-scrollbar {

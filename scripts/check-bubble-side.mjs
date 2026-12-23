@@ -155,8 +155,11 @@ function hasTypeSelector(compound) {
 function faceOf(selector) {
   const { last } = lastCompound(selector);
   if (!last) return null;
-  // 伪元素（::before / ::after 折射线、滚动条…）是装饰件，不是气泡面本体
-  if (/::(before|after)\b/.test(last)) return null;
+  // 伪元素（::before / ::after 折射线、滚动条、::selection 文本选区高亮…）是
+  // 装饰件 / 文本级伪元素，不是气泡面本体 —— 2026-12-23 选区对比度批在 base.css
+  // 给 .bubble 附加态写 `::selection` 选中高亮（反转气泡令牌对），那是选区反馈
+  // 不是气泡底色，不吃 R2 两档判据。
+  if (/::(before|after|selection)\b/.test(last)) return null;
   const cls = classesOf(last);
   if (cls.some((c) => FACE_ANCHORS.has(c)) && !hasTypeSelector(last)) return 'bubble';
   // 媒体面：宿主是会话行 / 主会话用户行，目标是自己那张卡
