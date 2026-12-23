@@ -8130,12 +8130,12 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
 /* ② 封条 = #input-wrap 内绝对定位覆盖层（inset:0）：挡下输入框区全部指针
    （点空白也零穿透），中间独占浮跳转胶囊。
    视觉批（作者 2026-12-23 20:16 报障「胶囊背后那块输入框阴影：输入框底色的
-   投影/虚化残留透出来」）：封条**不再铺底**——原 etched 薄纱
-   （--glass-etched-bg：明 rgba(0,0,0,.025) / 暗 rgba(255,255,255,.04)）叠在
-   输入区上，恰好把「被封的输入框区域」画成一块输入框形状的残影（与胶囊的
-   半透底、封条 14px 圆角一起读成胶囊背后的虚化方块）。改全透明：封条只保留
-   **指针闸**职责，只读态的视觉收束 = 跳转胶囊本体 + textarea
-   visibility:hidden（输入区与输入条玻璃底融为一体，明暗同律）。 */
+   投影/虚化残留透出来」）：封条**不再铺底**——原 etched 薄纱（
+   --glass-etched-bg 令牌的明暗两档低 α 值）叠在输入区上，恰好把「被封的
+   输入框区域」画成一块输入框形状的残影（与胶囊的半透底、封条自身圆角一起
+   读成胶囊背后的虚化方块）。改全透明：封条只保留**指针闸**职责，只读态的
+   视觉收束 = 跳转胶囊本体 + textarea visibility:hidden（输入区与输入条玻璃底
+   融为一体，明暗同律）。 */
 #input-bar.is-bot-group-readonly .bot-group-readonly-seal {
   position: absolute;
   inset: 0;
