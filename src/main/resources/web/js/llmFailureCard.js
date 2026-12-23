@@ -147,7 +147,9 @@ export function buildLlmFailureModel(msg) {
     runId,
     timestamp,
     waitLabel: '等待',
-    switchLabel: '换模型',
+    // 判定腿卡（作者 2026-12-23 18:43 令）：按钮直说「换判官模型」——小模型挂了时作者要
+    // 一眼看懂「点这里换判官的模型」，与普通代理卡的「换模型」区分。
+    switchLabel: decision ? '换判官模型' : '换模型',
     retryLabel: '重试',
     ackLabel: '人工处理后继续',
   };
