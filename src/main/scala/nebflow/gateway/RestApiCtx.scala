@@ -86,6 +86,34 @@ final class RestApiCtx(
     checkAuth(req).flatMap(ok => if ok then f else authRejected)
 
   /**
+   * B6 鉴权 B（项 7 / C12）：属主闸 —— [[withAuth]] 之上的一层。鉴权判据逐字
+   * 同一（`GatewayAuth.ApiFull`），通过后再按 [[RootOwnership]] 判「主体 =
+   * 本根属主」：账号档下只放行本账号的会话 / B5 绑定命中的文件令牌；不符 =
+   * `403 {"error":"owner-account-mismatch"}` + `X-Nf-Reason`（区分于
+   * credential-required：凭据在场但属主不符，前端既有的 relayGate 判据要求
+   * 403 必带 reason，这里照纪律带）。平铺 / 未登录档沿用会话校验并 WARN 一次
+   * （[[RootOwnership.authorize]]）。调用面 = SecretsRoutes 全部端点 +
+   * ConfigRoutes 的写配置 / 含密钥明文端点（审计清单见 ConfigRoutes 文件头）。
+   */
+  private val OwnerMismatchReason: Header.Raw =
+    Header.Raw(CIString("X-Nf-Reason"), RootOwnership.MismatchCode)
+
+  def withOwner(req: Request[IO])(f: => IO[Response[IO]]): IO[Response[IO]] =
+    tokenRef.get
+      .flatMap(token => GatewayAuth.authenticate(req, token, sessions, GatewayAuth.Rails.ApiFull))
+      .flatMap {
+        case None => authRejected
+        case Some(credential) =>
+          RootOwnership
+            .authorize(nebflow.core.root.RootLadder.current, GatewayOwnership.principal(credential), logger)
+            .flatMap {
+              case Right(()) => f
+              case Left(code) =>
+                Forbidden(Json.obj("error" -> code.asJson)).map(_.putHeaders(OwnerMismatchReason))
+            }
+      }
+
+  /**
    * Boolean-verdict adapter for checkAuth's direct-call sites (the census
    * arms that bypass withAuth): same verdict, same 403 body, gate-lazy
    * by-name — the exact shape `withAuth` had before checkAuth became IO.
