@@ -6397,8 +6397,30 @@ function bindClickableAvatar(target, label, onOpen) {
 }
 
 function buildInboundMessageAvatar(m, conv) {
-  if (!conv || conv.kind !== 'group') return null;
+  if (!conv) return null;
   const sid = m && m.senderId ? String(m.senderId) : '';
+  // 设备窗入站行（#6015 补充令 2026-12-23 22:21：第三人称白泡统一带头像）：
+  // 头像位 = 平台图标 `deviceAvatarEl`（设备窗既有口径，与会话列表设备行同源；
+  // 不落首字母）。conv.device 缺席（旧数据）⇒ platformDisplay 兜底档照常出图标。
+  if (conv.kind === 'device') {
+    const devWrap = el('span', 'fm-msg-avatar');
+    devWrap.appendChild(deviceAvatarEl(conv.device, AVATAR_SIZE_MESSAGE_ROW));
+    return devWrap;
+  }
+  // 直聊窗对方行：好友头像（名单优先，会话行内联档案兜底 —— c-del 删好友窗同档）。
+  // 名单与档案皆缺（未知形态行）⇒ null = 维持无槽（禁造值）。1:1 行的入站发送者
+  // 恒 = 对方（out 行在 fmAuthorSpec 顶部已早退），sid 缺席不改变指向。
+  if (conv.kind !== 'group') {
+    const friend = (sid && friendsCache.find((f) => f && String(f.userId) === sid))
+      || (conv.friend && (!sid || String(conv.friend.userId) === sid) ? conv.friend : null);
+    if (!friend) return null;
+    const peerWrap = el('span', 'fm-msg-avatar');
+    peerWrap.appendChild(avatarEl(friend, AVATAR_SIZE_MESSAGE_ROW));
+    bindClickableAvatar(peerWrap, `${personLabel(friend)} ${t('profile.open')}`, () => {
+      void import('./profileFace.js').then((pm) => pm.openFriendProfile(friend)).catch(() => {});
+    });
+    return peerWrap;
+  }
   if (!sid) return null;
   const avWrap = el('span', 'fm-msg-avatar');
   const bots = getCachedBots();
@@ -6461,7 +6483,11 @@ function fmAuthorSpec(m, conv, out) {
   // 会把 Bot 代发呈现成 owner 本人在说话（第三人称破坏）。身份呈现留在 footer
   // 「Agent 代发」徽章（fmFooterSpec 降级档，键缺席既有形态）；服务端补盖
   // `senderBot` 后自动走上支 Bot 身份槽（禁造值，不本地猜 Bot 名）。
-  if (conv.kind === 'group' && isAgentSent(m)) return null;
+  // 补充令（同日 22:21「白色消息的第三人都得有头像，统一行为」）：行首**改挂 Bot
+  // 头像**（既有通用 Bot 兜底头像 —— 该形态 wire 无 bot 身份键，禁本地猜名）。
+  // 依旧禁 owner 人类头像（代发者是 Bot，不是 owner）；名字行不落（禁造值；
+  // 文字身份仍在 footer 徽章）。
+  if (conv.kind === 'group' && isAgentSent(m)) return groupRelayAuthorSpec();
   const avatar = buildInboundMessageAvatar(m, conv);
   // 群气泡发送者名：仅群窗、仅入站（他人）消息挂名（本机消息右侧不挂，微信式）。
   // 成员名册未到时留空槽（data-sender-id），hydrateGroupSenderNames 到达后回填。
@@ -6491,6 +6517,22 @@ function groupBotAuthorSpec(m, conv, bot) {
   // 🔴 不落 `data-sender-id`：paintGroupSenderNames 的名册回填腿按该键重打**人类**
   // 发送者名，Bot 身份行一旦带上就会被名册晚到回填改写成 owner 人类名。
   return { avatar: avWrap, nameNode: line };
+}
+
+/** 群窗 Agent 代发行（`senderBot` 键缺席的桥形态）的行首头像槽（#6015 补充令
+ *  2026-12-23 22:21：第三人称白泡统一带头像）。头像 = **既有通用 Bot 兜底头像**
+ *  （`resolveBotAvatar` 未解析档 —— 与未知 senderBot 行同一像素头像，同一视觉
+ *  语言）：该形态 wire **无 bot 身份键**（作者令口径「取不到时用既有兜底头像」），
+ *  按「群内唯一 bot」本地猜名属造值歧义（名册晚到 / 已移除 bot 皆会错配），故不落
+ *  具体身份 —— 服务端补盖 `senderBot` 后走 groupBotAuthorSpec 上支自动升级。
+ *  🔴 禁 owner 人类头像（代发者是 Bot 不是 owner）；名字行不落（禁造值）—— 文字
+ *  身份仍在 footer「Agent 代发」徽章。行几何（`fm-msg-has-avatar` 36px 左衬 +
+ *  绝对定位槽）由 messageRow 既有单点落，禁第二套。 */
+function groupRelayAuthorSpec() {
+  const resolved = resolveBotIdentity('', { name: 'Bot' });
+  const avWrap = el('span', 'fm-msg-avatar');
+  avWrap.appendChild(resolveBotAvatar(resolved, { mode: 'auto', size: AVATAR_SIZE_MESSAGE_ROW, surface: 'group-relay-row' }));
+  return { avatar: avWrap };
 }
 
 /** 「某人的 Bot」的「某人」显示名：群面标签同族（备注 > 名册名）优先（渲染时现取，

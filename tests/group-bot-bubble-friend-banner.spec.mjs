@@ -15,14 +15,17 @@
 //
 // 判据（二值，全部走真渲染器 / 真模块图 / 真 CSS，零宿主实例依赖）：
 //   G1 群窗·Agent 代发行（senderBot 缺席） → 对方视角白泡（.theirs）+ footer
-//      「Agent 代发」徽章 + 无人类作者槽（禁把 owner 头像/名挂上行首）
+//      「Agent 代发」徽章 + 行首 Bot 头像（通用 Bot 兜底头像，禁 owner 人类头像/名
+//      —— 补充令 2026-12-23 22:21「白色消息的第三人都得有头像，统一行为」）
 //   G2 群窗·senderBot 行（12-20 既有口径） → 白泡 + 行首 Bot 身份（fm-msg-sender-bot）
 //      + footer Bot 身份 pill
 //   G3 群窗·我方人类行（sender_id=owner，无 origin） → 我方绿泡（不变）
-//   G4 群窗·他人人类行 → 白泡（不变）
+//   G4 群窗·他人人类行 → 白泡 + 行首头像（既有形态钉）
 //   G5 群窗·实时帧 message_new_self（origin=agent、无 senderBot，事件腿会打
 //      markOurs(true)） → 仍白泡（「短路先于 ①腿」硬化钉）
 //   D1 直聊窗·Agent 代发行 → 仍我方绿泡（P7 既有契约不变）
+//   D2 直聊窗·对方行 → 白泡 + 行首好友头像（补充令同上）
+//   D3 设备窗·入站行 → 白泡 + 行首平台图标头像（补充令同上；非 Bot 像素头像）
 //   F1 直聊窗·真非好友（friend 档案在场但不在已装载名单） → 横幅仍在 + 输入禁用
 //      （真非好友语义原样保留）
 //   F2 无 kind 且无 friend 档案的行（误定型形态） → 无横幅
@@ -100,6 +103,15 @@ const FRIEND_MSGS = [
   { id: 'm-d-agent', senderId: 'owner-1', kind: 'text', body: '夹具·直聊 Agent 代发（P7：仍我方绿）', origin: 'agent', createdAt: iso(now - 30e3) },
 ];
 
+// 设备窗夹具（D3）：服务端设备行按**发送设备**键（`dev:<senderDeviceId>`），窗由
+// `deviceConvs` 从行派生（device 档案来自 neblink peers 单点）；方向逐条按
+// `senderDeviceId` 比对本机（status 桩 device=dev-self ⇒ dev-x 行 = 入站白泡）。
+// 🔴 id 必须**数值**（服务端 id 语义）：本地层 keyset 水位 = maxNumericId，字符串
+// id ⇒ watermark 0 ⇒ readMessages「无可信水位」判空 ⇒ 窗恒空。
+const DEV_MSGS = [
+  { id: 1001, senderDeviceId: 'dev-x', kind: 'text', body: '夹具·设备窗入站行', createdAtMs: now - 20e3 },
+];
+
 const CONV_ROWS = [
   {
     conversationId: 'g-1', kind: 'group', title: '测试群', selfUserId: 'owner-1', unreadCount: 0,
@@ -119,6 +131,12 @@ const CONV_ROWS = [
     conversationId: 'c-weird', unreadCount: 0,
     lastMessage: { id: 'm-w1', senderId: 'someone', kind: 'text', body: '未知形态行', createdAt: iso(now - 120e3) },
   },
+  {
+    // 设备窗（D3）：服务端设备行（发送设备键 dev:dev-x）⇒ deviceConvs 派生窗
+    // `dev:dev-x`；窗 device 档案 = neblink peers 单点（桩 peers 段给 dev-x）。
+    conversationId: 'dev:dev-x', kind: 'device', unreadCount: 0,
+    lastMessage: { id: 1001, senderDeviceId: 'dev-x', kind: 'text', body: DEV_MSGS[0].body, createdAtMs: DEV_MSGS[0].createdAtMs },
+  },
 ];
 
 const GROUP_ROW = CONV_ROWS[0];
@@ -128,7 +146,7 @@ const GROUP_ROW = CONV_ROWS[0];
  *  连带命中 /api/conversations/{id}/messages，故逐会话消息桩必须注册在列表之后）。 */
 async function stubFmBackend(page) {
   await page.route('**/api/**', (r) => r.fulfill({ json: {} }));
-  await page.route('**/api/neblink/status', (r) => r.fulfill({ json: { loggedIn: true, device: { deviceId: 'dev-self', name: '测试机' }, peers: [] } }));
+  await page.route('**/api/neblink/status', (r) => r.fulfill({ json: { loggedIn: true, device: { deviceId: 'dev-self', name: '测试机' }, peers: [{ deviceId: 'dev-x', name: '远程 iPhone', platform: 'ios', online: true }] } }));
   await page.route('**/api/groups/invites', (r) => r.fulfill({ json: { incoming: [] } }));
   await page.route('**/api/groups', (r) => r.fulfill({
     json: [{ ...GROUP_ROW, memberCount: 3 }], // 契约裸数组；viewer 身份随行内联 selfUserId
@@ -143,6 +161,7 @@ async function stubFmBackend(page) {
   await page.route('**/api/conversations/c-del/messages*', (r) => r.fulfill({ json: [{ id: 'm-x1', senderId: 'u-del', kind: 'text', body: '解除前的最后一条', createdAt: iso(now - 90e3) }] }));
   await page.route('**/api/conversations/c-weird/messages*', (r) => r.fulfill({ json: [{ id: 'm-w1', senderId: 'someone', kind: 'text', body: '未知形态行', createdAt: iso(now - 120e3) }] }));
   await page.route('**/api/conversations/c-a/messages*', (r) => r.fulfill({ json: FRIEND_MSGS }));
+  await page.route(/\/api\/conversations\/dev[^/]*\/messages/, (r) => r.fulfill({ json: DEV_MSGS }));
   let serverWs = null;
   await page.routeWebSocket(/\/ws/, (ws) => {
     serverWs = ws;
@@ -185,7 +204,9 @@ async function readGroupRows(page) {
         agentBadge: !!row.querySelector('.fm-msg-agent-badge'),
         footerBotPill: !!row.querySelector('.fm-msg-agent-bot, .bot-identity-pill'),
         authorBot: !!row.querySelector('.fm-msg-sender-bot'),
-        authorHuman: !!row.querySelector('.fm-msg-avatar, .fm-msg-sender:not(.fm-msg-sender-bot)'),
+        authorHumanName: !!row.querySelector('.fm-msg-sender:not(.fm-msg-sender-bot)'),
+        authorAvatar: !!row.querySelector('.fm-msg-avatar'),
+        authorAvatarBot: !!row.querySelector('.fm-msg-avatar [data-bot-avatar-surface]'),
       };
     });
   });
@@ -223,15 +244,17 @@ for (const theme of ['light', 'dark']) {
   const rows = await readGroupRows(page);
   const by = (id) => rows.find((r) => r.id === id) || {};
 
-  // G1 群窗 Agent 代发行（senderBot 缺席）→ 白泡 + 徽章 + 无人类作者槽
+  // G1 群窗 Agent 代发行（senderBot 缺席）→ 白泡 + 徽章 + 行首 Bot 头像（无人类名）
   const g1 = by('m-g-agent');
   ok(`[${theme}] G1 群·Agent 代发行 恒对方视角白泡`, g1.side === 'theirs' && g1.dir === 'in', JSON.stringify(g1));
   ok(`[${theme}] G1b 群·Agent 代发行 footer「Agent 代发」徽章`, g1.agentBadge === true);
-  ok(`[${theme}] G1c 群·Agent 代发行 无人类作者槽（禁 owner 头像/名）`, g1.authorHuman === false && g1.authorBot === false, `authorHuman=${g1.authorHuman} authorBot=${g1.authorBot}`);
+  ok(`[${theme}] G1c 群·Agent 代发行 行首 Bot 头像（补充令：无人类头像/名/身份行）`,
+    g1.authorAvatar === true && g1.authorAvatarBot === true && g1.authorHumanName === false && g1.authorBot === false,
+    JSON.stringify({ avatar: g1.authorAvatar, avatarBot: g1.authorAvatarBot, humanName: g1.authorHumanName, bot: g1.authorBot }));
 
   // G2 群窗 senderBot 行 → 白泡 + 行首 Bot 身份 + footer Bot pill
   const g2 = by('m-g-botkey');
-  ok(`[${theme}] G2 群·senderBot 行 白泡 + Bot 身份头`, g2.side === 'theirs' && g2.dir === 'in' && g2.authorBot === true, JSON.stringify(g2));
+  ok(`[${theme}] G2 群·senderBot 行 白泡 + Bot 身份头`, g2.side === 'theirs' && g2.dir === 'in' && g2.authorBot === true && g2.authorAvatar === true, JSON.stringify(g2));
   ok(`[${theme}] G2b 群·senderBot 行 footer Bot 身份 pill`, g2.footerBotPill === true);
 
   // G3 群窗我方人类行 → 绿泡（不变）
@@ -241,6 +264,7 @@ for (const theme of ['light', 'dark']) {
   // G4 群窗他人人类行 → 白泡（不变）
   const g4 = by('m-g-other');
   ok(`[${theme}] G4 群·他人人类行 白泡（不变）`, g4.side === 'theirs' && g4.dir === 'in', JSON.stringify(g4));
+  ok(`[${theme}] G4b 群·他人人类行 行首头像（既有形态钉）`, g4.authorAvatar === true && g4.authorAvatarBot === false, `authorAvatar=${g4.authorAvatar} avatarBot=${g4.authorAvatarBot}`);
 
   // 底色两档封闭（同一窗内 ours/theirs 计算色互异）
   const bgSet = new Set(rows.filter((r) => r.bg).map((r) => r.bg));
@@ -279,6 +303,20 @@ for (const theme of ['light', 'dark']) {
   const dAgent = dRows.find((r) => r.id === 'm-d-agent');
   ok(`[${theme}] D1 直聊·Agent 代发行 仍我方绿泡（P7 不变）`, !!dAgent && dAgent.side === 'ours' && dAgent.dir === 'out', JSON.stringify(dAgent || {}));
 
+  // ── D2 直聊窗·对方行 → 白泡 + 行首好友头像（补充令第三人称统一）──
+  const dPeer = dRows.find((r) => r.id === 'm-d-1');
+  ok(`[${theme}] D2 直聊·对方行 白泡 + 行首好友头像`,
+    !!dPeer && dPeer.side === 'theirs' && dPeer.dir === 'in' && dPeer.authorAvatar === true && dPeer.authorAvatarBot === false,
+    JSON.stringify(dPeer || {}));
+  if (SHOTS_DIR) {
+    const modal = await page.$('.fm-modal');
+    if (modal) {
+      const p = `${SHOTS_DIR}/direct-window-desktop-${theme}.png`;
+      await modal.screenshot({ path: p });
+      shots.push(p);
+    }
+  }
+
   // ── F1 真非好友 → 横幅仍在 + 输入禁用（语义保留）──
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
@@ -300,6 +338,26 @@ for (const theme of ['light', 'dark']) {
     bar: !!document.querySelector('.fm-blocked-bar'),
   }));
   ok(`[${theme}] F2 误定型行（无 kind 无 friend）不出横幅`, f2.bar === false, JSON.stringify(f2));
+
+  // ── D3 设备窗·入站行 → 白泡 + 行首平台图标头像（补充令第三人称统一；非 Bot 像素头像）──
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await page.evaluate(() => import('/js/messages.js').then((m) => m.openConversation('dev:dev-x', null)));
+  await page.waitForSelector('.fm-msg[data-message-id="1001"]', { timeout: 10000 });
+  await page.waitForTimeout(300);
+  const devRows = await readGroupRows(page);
+  const devRow = devRows.find((r) => r.id === '1001');
+  ok(`[${theme}] D3 设备窗·入站行 白泡 + 行首平台图标头像`,
+    !!devRow && devRow.dir === 'in' && devRow.authorAvatar === true && devRow.authorAvatarBot === false,
+    JSON.stringify(devRow || {}));
+  if (SHOTS_DIR) {
+    const modal = await page.$('.fm-modal');
+    if (modal) {
+      const p = `${SHOTS_DIR}/device-window-desktop-${theme}.png`;
+      await modal.screenshot({ path: p });
+      shots.push(p);
+    }
+  }
 
   // ── S1 检索 kind 出口（chatSearch messageKind 单点）──
   const s1 = await page.evaluate(async () => {
@@ -339,6 +397,7 @@ if (SHOTS_DIR || true) {
     const rows = await readGroupRows(page);
     const g1 = rows.find((r) => r.id === 'm-g-agent');
     ok(`[${theme}] M1 手机宽档·群 Agent 代发行 白泡`, !!g1 && g1.side === 'theirs' && g1.dir === 'in', JSON.stringify(g1 || {}));
+    ok(`[${theme}] M2 手机宽档·群 Agent 代发行 行首 Bot 头像（补充令）`, !!g1 && g1.authorAvatar === true && g1.authorAvatarBot === true && g1.authorHumanName === false, JSON.stringify(g1 || {}));
     if (SHOTS_DIR) {
       const modal = await page.$('.fm-modal');
       if (modal) {
