@@ -36,8 +36,8 @@
 #     （win: "%LOCALAPPDATA%\Stand Desktop\uninstall.exe" /S；mac: 拖 App 入废纸篓）。
 #
 # 依赖（控制器）: bash3+ / python3（清单解析）/ curl / ssh+scp（~/.ssh/config 免密，
-#   沿 stand-jar-pull 的 Host 别名惯例）。目标设备: win 需 sshd 默认 shell=cmd
-#   （certutil/powershell 可达）；mac 需 hdiutil。
+#   沿 stand-jar-pull 的 Host 别名惯例）/ iconv+base64（win 排水 -EncodedCommand 下发）。
+#   目标设备: win 需 sshd 默认 shell=cmd（certutil/powershell 可达）；mac 需 hdiutil。
 
 set -euo pipefail
 
@@ -84,7 +84,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-log()  { printf '[stand-desktop-rollout] %s\n' "$*"; }
+log()  { printf '[stand-desktop-rollout] %s\n' "$*" >&2; }  # stderr：fetch_artifact 走 $(…) 捕获，stdout 只准装结果行（#6021 ①）
 die()  { printf '[stand-desktop-rollout] ERROR: %s\n' "$*" >&2; exit 1; }
 
 [ -n "$DEVICE" ] || die "--device <ssh-alias> is required (see --help)"
@@ -143,6 +143,26 @@ device_engine_alive() { # stdout: health json or empty（best-effort 只读）
 }
 
 # ── ③ 旧引擎停车（须 --stop-engine 显式授权；令牌不过控制器） ─────────────────
+# win 设备排水 PS 源（台账 #6021 折回）。单引号 here-doc 原样承载（零 bash 展开），
+# @PORT@ 由调用方替换；经 -EncodedCommand（UTF-16LE base64 单 token）下发，绕开
+# cmd→PowerShell 双层引号——原 -Command 单行内嵌 \" 转义在设备侧解析为 ParserError
+# （fail-closed，实装 V7EUCHT 实锤）。语义＝设备侧验证过的 v7eucht-drain.ps1：
+# 环回 POST /api/shutdown（202 {draining:true,…}，grep 端 draining 判定不变），
+# Bearer 取自设备 auth.json（JSON 字符串字面量，剥引号/空白即裸 token），
+# 令牌全程留设备侧：不打印、不进控制器命令行、不落日志。
+win_drain_encoded() { # <port> -> stdout: base64(UTF-16LE ps) 单行
+  cat <<'PS' | sed "s/@PORT@/$1/g" | iconv -f UTF-8 -t UTF-16LE | base64 | tr -d '\n'
+  $f = @("$env:USERPROFILE\.stand\auth.json", "$env:USERPROFILE\.nebflow\auth.json") | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if ($f) {
+    $t = ((Get-Content -Raw $f) -replace '"', '') -replace '\s', ''
+    $r = curl.exe -s -m 10 -X POST -H ("Authorization: Bearer " + $t) "http://127.0.0.1:@PORT@/api/shutdown"
+    Write-Output ("DRAIN-RESP:" + $r)
+  } else {
+    Write-Output "NO_AUTH"
+  }
+PS
+}
+
 stop_engine_if_authorized() {
     local health; health="$(device_engine_alive)"
     [ -n "$health" ] && log "device engine alive: ${health}"
@@ -161,8 +181,10 @@ stop_engine_if_authorized() {
                 | tr -d '\r' | grep -q draining || die "graceful stop failed (no drain ack / no auth.json on device) — fail-closed, nothing installed"
             ;;
         win)
+            # 台账 #6021：原 -Command 单行经 cmd→PS 双层引号，内嵌 \" 转义设备侧解析为
+            # ParserError（fail-closed）。改走 win_drain_encoded（-EncodedCommand，零引号层）。
             ssh "${SSH_OPTS[@]}" "$DEVICE" \
-                'powershell -NoProfile -Command "$f=@(\"$env:USERPROFILE\.stand\auth.json\",\"$env:USERPROFILE\.nebflow\auth.json\")|?{Test-Path $_}|Select -First 1; if($f){$t=((Get-Content -Raw $f) -replace \""","\") -replace \"\s\",\"\"; curl.exe -s -m 10 -X POST -H (\"Authorization: Bearer \" + $t) http://127.0.0.1:'"${DEVICE_PORT}"'/api/shutdown}else{echo NO_AUTH}"' \
+                "powershell -NoProfile -EncodedCommand $(win_drain_encoded "$DEVICE_PORT")" \
                 | tr -d '\r' | grep -q draining || die "graceful stop failed (no drain ack / no auth.json on device) — fail-closed, nothing installed"
             ;;
         *) die "unsupported platform: $PLATFORM" ;;
@@ -173,7 +195,7 @@ stop_engine_if_authorized() {
 }
 
 # ── ④ 取包（清单槽位或显式 --artifact）＋ 摘要 ────────────────────────────────
-fetch_artifact() { # stdout: <local file> ; sets SLOT_SHA SLOT_SIZE
+fetch_artifact() { # stdout: 单行 tsv <file>\t<sha256>\t<sizeBytes>；函数内赋值出不了 $(…) 子壳——调用方必须当前 shell read（#6021 ①）
     local tmp; tmp="$(mktemp -d "${TMPDIR:-/tmp}/stand-desktop-rollout.XXXXXX")"
     if [ -n "$ARTIFACT" ]; then
         [ -f "$ARTIFACT" ] || die "artifact not found: $ARTIFACT"
@@ -184,7 +206,7 @@ fetch_artifact() { # stdout: <local file> ; sets SLOT_SHA SLOT_SIZE
         fi
         SLOT_SHA="$(shasum256 "$tmp/installer" | awk '{print $1}')"
         SLOT_SIZE="$(wc -c < "$tmp/installer" | tr -d ' ')"
-        printf '%s\n' "$tmp/installer"
+        printf '%s\t%s\t%s\n' "$tmp/installer" "$SLOT_SHA" "$SLOT_SIZE"
         return 0
     fi
     log "resolving artifacts.desktop.${PLATFORM} from $(manifest_url) (channel=$CHANNEL)…"
@@ -204,7 +226,7 @@ fetch_artifact() { # stdout: <local file> ; sets SLOT_SHA SLOT_SIZE
     printf '%s  installer\n' "$sha" | (cd "$tmp" && shasum256 -c - >/dev/null 2>&1) \
         || die "sha256 mismatch after download — discarded (installer not used)"
     SLOT_SHA="$sha"; SLOT_SIZE="$size"
-    printf '%s\n' "$tmp/installer"
+    printf '%s\t%s\t%s\n' "$tmp/installer" "$SLOT_SHA" "$SLOT_SIZE"
 }
 
 # ── ⑤ 设备侧传输与安装 ───────────────────────────────────────────────────────
@@ -295,7 +317,7 @@ fi
 
 if [ "$MODE" = "dry-run" ]; then
     log "dry-run: fetching artifact to controller temp only (device untouched)"
-    f="$(fetch_artifact)"
+    IFS=$'\t' read -r f SLOT_SHA SLOT_SIZE <<< "$(fetch_artifact)"
     log "dry-run: artifact staged: $f (sha256=$SLOT_SHA size=$SLOT_SIZE)"
     log "dry-run: would run — scp → $DEVICE:<device-tmp>/installer; device sha256 re-verify; \\
   $([ "$PLATFORM" = win ] && printf 'cmd /c "<installer>" /S' || printf 'hdiutil attach → cp -R "Stand Desktop.app" → /Applications (or ~/Applications)')"
@@ -305,7 +327,7 @@ if [ "$MODE" = "dry-run" ]; then
 fi
 
 stop_engine_if_authorized
-f="$(fetch_artifact)"
+IFS=$'\t' read -r f SLOT_SHA SLOT_SIZE <<< "$(fetch_artifact)"
 install_on_device "$f"
 log "DONE: Stand Desktop installed on $DEVICE ($PLATFORM)."
 log "next: launch「Stand Desktop」once on the device (Start menu / Applications) — the shell boots its"
