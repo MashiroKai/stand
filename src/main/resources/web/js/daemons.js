@@ -24,12 +24,16 @@ const ICON_LOG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" st
 const ICON_SLIDERS = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="16" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/></svg>`;
 const ICON_TRASH = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`;
 const ICON_CLOSE = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
+/* 「更多 ⋯」触发钮图标（手机层动作收拢批 2026-12-23）：实心三点，与行内描边图标同 14px 档。 */
+const ICON_MORE = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>`;
 
 // ── State ──────────────────────────────────────────────────
 let daemons = [];
 let pollTimer = null;
 /** @type {string|null} 日志弹层当前展示的 daemon id。 */
 let logDaemonId = null;
+/** @type {string|null} 更多动作单当前展示的 daemon id（手机层行内「⋯」触发的单）。 */
+let moreDaemonId = null;
 /** @type {Set<() => void>} */
 const daemonListeners = new Set();
 
@@ -170,10 +174,14 @@ function daemonRowHtml(d) {
   const st = normalizeStatus(d.status);
   const isRunning = st === 'running';
   const isStarting = st === 'starting';
+  // 手机层动作收拢（作者令 2026-12-23「多个并排按钮可以合并呀」）：行内只留
+  // 「更多 ⋯」一颗圆钮，全量动作进动作单（renderMoreSheet）；桌面行宽充足，维持展开。
+  const isMobileLayer = document.body.classList.contains('mobile-layer');
   const portHtml = d.port && d.portOpen
     ? `<a class="bg-daemon-port" href="http://localhost:${esc(d.port)}" target="_blank" rel="noopener noreferrer">localhost:${esc(d.port)} ↗</a>`
     : '';
-  const cmdHtml = d.command ? `<code class="bg-daemon-cmd">${esc(d.command)}</code>` : '';
+  // 命令行：title 常驻全值 + 点击展开（手机无 hover，靠点击；.is-open 换回换行态）。
+  const cmdHtml = d.command ? `<code class="bg-daemon-cmd" title="${esc(d.command)}" data-daemon-act="cmd">${esc(d.command)}</code>` : '';
   const recent = lastOutputLine(d.recentOutput);
   const autoText = `${esc(t('bg.daemon.autoStart'))} ${d.autoStart ? t('bg.daemon.autoOn') : t('bg.daemon.autoOff')}`;
   const lastLine = recent ? `${autoText} · ${esc(t('bg.daemon.lastOutput'))}: ${esc(recent)}` : autoText;
@@ -187,13 +195,21 @@ function daemonRowHtml(d) {
   const deleteBtn = (!isRunning && !isStarting)
     ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab bg-daemon-danger" data-daemon-act="delete" data-id="${esc(d.id)}" title="${esc(t('daemons.delete'))}" aria-label="${esc(t('daemons.delete'))}">${ICON_TRASH}</button>`
     : '';
+  // 状态点与名字绑成一件（.bg-daemon-id）：flex-wrap 挤行时圆点不可能孤行——
+  // 作者实拍（2026-12-23 10:23）信息列被挤窄后第一行就是那颗孤点。
+  const actionsHtml = isMobileLayer
+    ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="more" data-id="${esc(d.id)}" title="${esc(t('bg.daemon.more'))}" aria-label="${esc(t('bg.daemon.more'))}">${ICON_MORE}</button>`
+    : `${primaryAction}
+          <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="restart" data-id="${esc(d.id)}" title="${esc(t('daemons.restart'))}" aria-label="${esc(t('daemons.restart'))}">${ICON_RESTART}</button>
+          <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="log" data-id="${esc(d.id)}" title="${esc(t('bg.daemon.log'))}" aria-label="${esc(t('bg.daemon.log'))}">${ICON_LOG}</button>
+          ${configBtn}
+          ${deleteBtn}`;
 
   return `
     <div class="bg-daemon-row" data-daemon-id="${esc(d.id)}" role="listitem">
       <div class="bg-task-info">
         <div class="bg-task-line bg-daemon-line1">
-          <span class="bg-daemon-dot ${st}"></span>
-          <span class="bg-task-name" title="${esc(d.name || d.id)}">${esc(d.name || d.id)}</span>
+          <span class="bg-daemon-id"><span class="bg-daemon-dot ${st}"></span><span class="bg-task-name" title="${esc(d.name || d.id)}">${esc(d.name || d.id)}</span></span>
           <span class="bg-daemon-badge is-${esc(st)}">${esc(pillLabel(d))}</span>
           ${portHtml}
           <span class="bg-daemon-uptime">${lastLine}</span>
@@ -202,13 +218,7 @@ function daemonRowHtml(d) {
       </div>
       <div class="bg-daemon-controls">
         ${toggleHTML({ on: !!d.autoStart, label: t('bg.daemon.autoStart'), attrs: `data-daemon-act="autostart" data-id="${esc(d.id)}"` })}
-        <div class="ds-btn-row ds-btn-row--icon">
-          ${primaryAction}
-          <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="restart" data-id="${esc(d.id)}" title="${esc(t('daemons.restart'))}" aria-label="${esc(t('daemons.restart'))}">${ICON_RESTART}</button>
-          <button type="button" class="ds-btn-row__item ds-btn-row__item--icon g2-fab" data-daemon-act="log" data-id="${esc(d.id)}" title="${esc(t('bg.daemon.log'))}" aria-label="${esc(t('bg.daemon.log'))}">${ICON_LOG}</button>
-          ${configBtn}
-          ${deleteBtn}
-        </div>
+        <div class="ds-btn-row ds-btn-row--icon">${actionsHtml}</div>
       </div>
     </div>
   `;
@@ -256,6 +266,59 @@ function closeLogModal() {
   renderLogModal();
 }
 
+/** 更多动作单（body 级，与日志弹层同一逃包含块理由：后台面板载体 overflow:hidden）。
+ *  手机层行内只留「⋯」触发，全量动作（启停/重启/日志/配置/删除）收进单里。
+ *  动作条目沿用 data-daemon-act 属性表 → 与行内按钮走同一 onSectionClick 分发臂。 */
+function renderMoreSheet() {
+  const existing = document.getElementById('bg-daemon-more-overlay');
+  if (!moreDaemonId) {
+    if (existing) existing.remove();
+    return;
+  }
+  const d = daemons.find((x) => x.id === moreDaemonId);
+  if (!d) {
+    moreDaemonId = null;
+    if (existing) existing.remove();
+    return;
+  }
+  const st = normalizeStatus(d.status);
+  const actionable = st === 'running' || st === 'starting';
+  const items = [
+    {
+      act: actionable ? 'stop' : 'start',
+      label: t(actionable ? 'daemons.stop' : 'daemons.start'),
+      icon: actionable ? ICON_STOP : ICON_PLAY,
+    },
+    { act: 'restart', label: t('daemons.restart'), icon: ICON_RESTART },
+    { act: 'log', label: t('bg.daemon.log'), icon: ICON_LOG },
+  ];
+  if (d.hasConfigPanel) items.push({ act: 'config', label: t('daemons.config'), icon: ICON_SLIDERS });
+  if (!actionable) items.push({ act: 'delete', label: t('daemons.delete'), icon: ICON_TRASH, danger: true });
+  const html = `
+    <div class="bg-daemon-more-backdrop" data-daemon-act="close-more">
+      <div class="bg-daemon-more-sheet" role="menu" aria-label="${esc(t('bg.daemon.more'))}">
+        <div class="bg-daemon-more-title">${esc(d.name || d.id)}</div>
+        ${items.map((it) => `
+          <button type="button" role="menuitem" class="bg-daemon-more-item${it.danger ? ' is-danger' : ''}" data-daemon-act="${it.act}" data-id="${esc(d.id)}">${it.icon}<span>${esc(it.label)}</span></button>
+        `).join('')}
+        <button type="button" role="menuitem" class="bg-daemon-more-item" data-daemon-act="close-more"><span>${esc(t('bg.daemon.moreCancel'))}</span></button>
+      </div>
+    </div>
+  `;
+  if (existing) setHtmlTree(existing, html);
+  else {
+    const overlay = document.createElement('div');
+    overlay.id = 'bg-daemon-more-overlay';
+    setHtmlTree(overlay, html);
+    document.body.appendChild(overlay);
+  }
+}
+
+function closeMoreSheet() {
+  moreDaemonId = null;
+  renderMoreSheet();
+}
+
 function renderSection() {
   const carrier = document.getElementById('bg-dropdown');
   const list = carrier?.querySelector('.bg-section-daemons .bg-daemon-list');
@@ -265,6 +328,7 @@ function renderSection() {
   if (label) label.textContent = `${t('bg.sectionDaemons')} · ${runningCount}`;
   setHtmlTree(list, daemons.map(daemonRowHtml).join(''));
   renderLogModal();
+  renderMoreSheet();
 }
 
 function onSectionClick(e) {
@@ -278,8 +342,25 @@ function onSectionClick(e) {
     closeLogModal();
     return;
   }
+  if (act === 'close-more') {
+    // 背衬自点才收单；点在单内（非条目）穿透忽略 —— 与 close-log 同一守卫形。
+    if (btn.classList.contains('bg-daemon-more-backdrop') && target !== btn) return;
+    closeMoreSheet();
+    return;
+  }
+  if (act === 'cmd') {
+    // 命令行点击展开/收起（title 常驻全值；手机无 hover 靠点击，桌面同链路）。
+    if (btn instanceof HTMLElement) btn.classList.toggle('is-open');
+    return;
+  }
   const id = btn.getAttribute('data-id');
   if (!id) return;
+  if (act === 'more') {
+    moreDaemonId = id;
+    renderMoreSheet();
+    return;
+  }
+  if (moreDaemonId) closeMoreSheet(); // 实动作一律先收单（动作单开着时点条目）
   if (act === 'autostart') {
     toggleDaemonAutoStart(id);
     return;
@@ -331,7 +412,16 @@ export function initBgResidentSection() {
   }, 5000);
 
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && moreDaemonId) { closeMoreSheet(); return; }
     if (e.key === 'Escape' && logDaemonId) closeLogModal();
+  });
+  // 动作单是 body 级浮层（与日志弹层同一逃包含块理由）——载体上的 onSectionClick
+  // 收不到它的点击；这里给单内点击开一条到**同一分发臂**的路（条目动作/背衬自点）。
+  document.addEventListener('click', (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target || !target.isConnected) return;
+    if (!target.closest('.bg-daemon-more-backdrop')) return;
+    onSectionClick(e);
   });
   carrier.addEventListener('click', onSectionClick);
   window.addEventListener('locale-changed', () => renderSection());
