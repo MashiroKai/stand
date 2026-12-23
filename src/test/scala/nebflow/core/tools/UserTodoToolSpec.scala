@@ -85,9 +85,12 @@ class UserTodoToolSpec extends CatsEffectSuite:
       created <- UserTodoTool.call(mkInput("title" -> "确认发布 beta.3".asJson), ctx())
       _ <- UserTodoTool.call(mkInput("title" -> "无用条目".asJson), ctx())
       all0 <- store.listAll()
-      done <- UserTodoTool.call(mkInput("action" -> "complete".asJson, "id" -> all0.head.id.asJson), ctx())
+      // displayOrder：open 新→旧 —— 按题选 id，不依赖 head 顺序。
+      targetId = all0.find(_.title == "确认发布 beta.3").map(_.id).getOrElse(fail("seed missing"))
+      otherId = all0.find(_.title == "无用条目").map(_.id).getOrElse(fail("seed missing"))
+      done <- UserTodoTool.call(mkInput("action" -> "complete".asJson, "id" -> targetId.asJson), ctx())
       doneList <- UserTodoTool.call(mkInput("action" -> "list".asJson, "status" -> "done".asJson), ctx())
-      cancelled <- UserTodoTool.call(mkInput("action" -> "cancel".asJson, "id" -> all0(1).id.asJson), ctx())
+      cancelled <- UserTodoTool.call(mkInput("action" -> "cancel".asJson, "id" -> otherId.asJson), ctx())
       openList <- UserTodoTool.call(mkInput("action" -> "list".asJson), ctx())
     yield
       assert(done.toOption.exists(_.startsWith("Done")))
