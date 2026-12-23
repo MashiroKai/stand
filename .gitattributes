@@ -8,3 +8,9 @@
 # Plugin Hub v1 contract: golden fixtures and generated JSON are byte-exact
 # artifacts (digest/sha256 depend on raw bytes). Never apply eol conversion.
 contracts/plugin-hub/v1/** -text
+
+# Shell scripts must land with LF line endings on every checkout: they run on
+# macOS/Linux. A Windows clone with autocrlf=true otherwise checks *.sh out as
+# CRLF, which breaks them on the Mac (2026-12-23: build-on-mac.sh with CR ran
+# as "bad interpreter" / broke on the first `set` line). Blobs are already LF.
+*.sh text eol=lf
