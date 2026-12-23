@@ -225,6 +225,8 @@
   <link rel="stylesheet" href="css/searchField.css">
   <!-- 统一 UI 组件库（ui-kit-constraints 批 2026-12-08）：桌面/手机统一面板结构、胶囊组、主按钮与悬浮毛玻璃按钮 -->
   <link rel="stylesheet" href="css/ui-kit.css">
+  <link rel="stylesheet" href="css/pcControl.css">
+  <link rel="stylesheet" href="vendor/xterm/xterm.css">
   <!-- 偶发裸渲染修复批（2026-10-30，作者 20:03 截图实证：冷启动实例「有时候」
        右侧面板整面无样式、工作台列表以原文竖排裸露）。根因面：stylesheet 是
        渲染阻塞资源，但若任一 CSS 请求**失败**（实例重启在途请求被掐断 / 隧道
@@ -752,6 +754,8 @@
          （plugins.js 接管注册，id/按下态机制不变；i18n 标题走 activity.plugins）。
          2026-09-05 重排规格：语义顺序 文件→项目→插件→token→设置。 -->
     <button id="agents-btn" class="activity-btn" title="Plugins"><i data-lucide="puzzle"></i></button>
+    <!-- 电脑控制（2026-12-23 批）：Canvas 页「实时桌面 + 内置终端」，仅网关本机。 -->
+    <button id="pc-control-btn" class="activity-btn" title="电脑控制"><i data-lucide="monitor-smartphone"></i></button>
     <button id="usage-btn" class="activity-btn" title="Usage Dashboard" aria-haspopup="dialog"><i data-lucide="bar-chart-3"></i></button>
     <button id="settings-btn" class="activity-btn" title="Settings"><i data-lucide="settings"></i></button>
   </div>

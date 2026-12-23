@@ -76,7 +76,37 @@
         "bytes": 5494801,
         "loadedBy": "js/mermaidRenderer.js（首个 ```mermaid 围栏进视口时注入 script，单飞）",
         "licenseFile": "vendor/mermaid/LICENSE"
-      },
+    },
+    "vendor/xterm/xterm.js": {
+      "package": "@xterm/xterm",
+      "version": "5.5.0",
+      "source": "https://registry.npmjs.org/@xterm/xterm/-/xterm-5.5.0.tgz",
+      "license": "MIT",
+      "sha256": "1f991ac3b4b283ebf96e60ae23a00a52765dd3a2e46fa6fdda9f1aab032f7495",
+      "bytes": 289441,
+      "loadedBy": "js/pcControl.js（电脑控制页首次「启动」时注入 script，单飞）",
+      "licenseFile": "vendor/xterm/LICENSE"
+    },
+    "vendor/xterm/xterm.css": {
+      "package": "@xterm/xterm",
+      "version": "5.5.0",
+      "source": "https://registry.npmjs.org/@xterm/xterm/-/xterm-5.5.0.tgz",
+      "license": "MIT",
+      "sha256": "ba8e6985669488981ccf40c0cefe3aba80722cb6c92de7ad628b0bd717faf2b6",
+      "bytes": 5559,
+      "loadedBy": "index.html（css/pcControl.css 相邻 link，随页常载）",
+      "licenseFile": "vendor/xterm/LICENSE"
+    },
+    "vendor/xterm/addon-fit.js": {
+      "package": "@xterm/addon-fit",
+      "version": "0.10.0",
+      "source": "https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.10.0.tgz",
+      "license": "MIT",
+      "sha256": "bdaefa370b1bfc42ee88d46fe6072400902a4d4b2d45cd93438dda9b23c97089",
+      "bytes": 1497,
+      "loadedBy": "js/pcControl.js（与 xterm.js 同批注入，单飞）",
+      "licenseFile": "vendor/xterm/LICENSE"
+    },
       "vendor/katex.min.js": {
         "package": "katex",
         "version": "0.16.11",

@@ -239,6 +239,9 @@ class RestApiRoutes(
    */
   def presenceWsRoutes(wsb: WebSocketBuilder2[IO]): HttpRoutes[IO] = PresenceRoutes.routes(wsb, ctx)
 
+  /** 电脑控制·WS 面（终端 PTY + 实时桌面流，仅网关本机；闸在 ComputerControlRoutes）。 */
+  def pcControlWsRoutes(wsb: WebSocketBuilder2[IO]): HttpRoutes[IO] = ComputerControlRoutes.routes(wsb, ctx)
+
   // 登录回调域已整体迁至 gateway/AuthRoutes.scala(行为保持重构,2026-09-24):
   // PKCE/切换标记状态与 GET /callback、GET /logged-out 的实现都在那边;本类保留
   // 同名挂载委托,GatewayMain 的 /auth 挂载面零改动。

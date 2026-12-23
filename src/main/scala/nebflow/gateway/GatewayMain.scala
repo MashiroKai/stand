@@ -3660,7 +3660,8 @@ object GatewayMain extends IOApp:
                                                                               consoleTakeover,
                                                                               logger
                                                                             ) <+> restApiRoutes
-                                                                            .presenceWsRoutes(wsb) <+> StaticRoutes
+                                                                            .presenceWsRoutes(wsb) <+> restApiRoutes
+                                                                            .pcControlWsRoutes(wsb) <+> StaticRoutes
                                                                             .pluginAssetsRoutes(
                                                                               tokenRef,
                                                                               gatewaySessions,
