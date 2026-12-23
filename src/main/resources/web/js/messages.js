@@ -6397,30 +6397,10 @@ function bindClickableAvatar(target, label, onOpen) {
 }
 
 function buildInboundMessageAvatar(m, conv) {
-  if (!conv) return null;
+  // 群窗限定（作者 2026-12-23 22:51 更正：白泡头像要求**只**在群里 —— 直聊对方行/
+  // 设备窗入站行不带头像，22:21 批的直聊/设备扩面同刻撤回，b63f90ef0 超出范围）。
+  if (!conv || conv.kind !== 'group') return null;
   const sid = m && m.senderId ? String(m.senderId) : '';
-  // 设备窗入站行（#6015 补充令 2026-12-23 22:21：第三人称白泡统一带头像）：
-  // 头像位 = 平台图标 `deviceAvatarEl`（设备窗既有口径，与会话列表设备行同源；
-  // 不落首字母）。conv.device 缺席（旧数据）⇒ platformDisplay 兜底档照常出图标。
-  if (conv.kind === 'device') {
-    const devWrap = el('span', 'fm-msg-avatar');
-    devWrap.appendChild(deviceAvatarEl(conv.device, AVATAR_SIZE_MESSAGE_ROW));
-    return devWrap;
-  }
-  // 直聊窗对方行：好友头像（名单优先，会话行内联档案兜底 —— c-del 删好友窗同档）。
-  // 名单与档案皆缺（未知形态行）⇒ null = 维持无槽（禁造值）。1:1 行的入站发送者
-  // 恒 = 对方（out 行在 fmAuthorSpec 顶部已早退），sid 缺席不改变指向。
-  if (conv.kind !== 'group') {
-    const friend = (sid && friendsCache.find((f) => f && String(f.userId) === sid))
-      || (conv.friend && (!sid || String(conv.friend.userId) === sid) ? conv.friend : null);
-    if (!friend) return null;
-    const peerWrap = el('span', 'fm-msg-avatar');
-    peerWrap.appendChild(avatarEl(friend, AVATAR_SIZE_MESSAGE_ROW));
-    bindClickableAvatar(peerWrap, `${personLabel(friend)} ${t('profile.open')}`, () => {
-      void import('./profileFace.js').then((pm) => pm.openFriendProfile(friend)).catch(() => {});
-    });
-    return peerWrap;
-  }
   if (!sid) return null;
   const avWrap = el('span', 'fm-msg-avatar');
   const bots = getCachedBots();

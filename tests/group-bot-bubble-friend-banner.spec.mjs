@@ -16,7 +16,8 @@
 // 判据（二值，全部走真渲染器 / 真模块图 / 真 CSS，零宿主实例依赖）：
 //   G1 群窗·Agent 代发行（senderBot 缺席） → 对方视角白泡（.theirs）+ footer
 //      「Agent 代发」徽章 + 行首 Bot 头像（通用 Bot 兜底头像，禁 owner 人类头像/名
-//      —— 补充令 2026-12-23 22:21「白色消息的第三人都得有头像，统一行为」）
+//      —— 补充令 2026-12-23 22:21「白色消息的第三人都得有头像，统一行为」；
+//      **22:51 更正：头像要求只在群里**，直聊/设备不带头像）
 //   G2 群窗·senderBot 行（12-20 既有口径） → 白泡 + 行首 Bot 身份（fm-msg-sender-bot）
 //      + footer Bot 身份 pill
 //   G3 群窗·我方人类行（sender_id=owner，无 origin） → 我方绿泡（不变）
@@ -24,8 +25,9 @@
 //   G5 群窗·实时帧 message_new_self（origin=agent、无 senderBot，事件腿会打
 //      markOurs(true)） → 仍白泡（「短路先于 ①腿」硬化钉）
 //   D1 直聊窗·Agent 代发行 → 仍我方绿泡（P7 既有契约不变）
-//   D2 直聊窗·对方行 → 白泡 + 行首好友头像（补充令同上）
-//   D3 设备窗·入站行 → 白泡 + 行首平台图标头像（补充令同上；非 Bot 像素头像）
+//   D2 直聊窗·对方行 → 白泡 + **不带头像**（22:51 更正撤回钉：b63f90ef0 的直聊
+//      头像扩面超范围，本钉防回潜）
+//   D3 设备窗·入站行 → 白泡 + **不带头像**（22:51 更正撤回钉：同上）
 //   F1 直聊窗·真非好友（friend 档案在场但不在已装载名单） → 横幅仍在 + 输入禁用
 //      （真非好友语义原样保留）
 //   F2 无 kind 且无 friend 档案的行（误定型形态） → 无横幅
@@ -303,10 +305,10 @@ for (const theme of ['light', 'dark']) {
   const dAgent = dRows.find((r) => r.id === 'm-d-agent');
   ok(`[${theme}] D1 直聊·Agent 代发行 仍我方绿泡（P7 不变）`, !!dAgent && dAgent.side === 'ours' && dAgent.dir === 'out', JSON.stringify(dAgent || {}));
 
-  // ── D2 直聊窗·对方行 → 白泡 + 行首好友头像（补充令第三人称统一）──
+  // ── D2 直聊窗·对方行 → 白泡 + 不带头像（22:51 更正撤回钉；b63f90ef0 扩面超范围）──
   const dPeer = dRows.find((r) => r.id === 'm-d-1');
-  ok(`[${theme}] D2 直聊·对方行 白泡 + 行首好友头像`,
-    !!dPeer && dPeer.side === 'theirs' && dPeer.dir === 'in' && dPeer.authorAvatar === true && dPeer.authorAvatarBot === false,
+  ok(`[${theme}] D2 直聊·对方行 白泡 + 不带头像（22:51 更正）`,
+    !!dPeer && dPeer.side === 'theirs' && dPeer.dir === 'in' && dPeer.authorAvatar === false,
     JSON.stringify(dPeer || {}));
   if (SHOTS_DIR) {
     const modal = await page.$('.fm-modal');
@@ -339,7 +341,7 @@ for (const theme of ['light', 'dark']) {
   }));
   ok(`[${theme}] F2 误定型行（无 kind 无 friend）不出横幅`, f2.bar === false, JSON.stringify(f2));
 
-  // ── D3 设备窗·入站行 → 白泡 + 行首平台图标头像（补充令第三人称统一；非 Bot 像素头像）──
+  // ── D3 设备窗·入站行 → 白泡 + 不带头像（22:51 更正撤回钉；b63f90ef0 扩面超范围）──
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
   await page.evaluate(() => import('/js/messages.js').then((m) => m.openConversation('dev:dev-x', null)));
@@ -347,8 +349,8 @@ for (const theme of ['light', 'dark']) {
   await page.waitForTimeout(300);
   const devRows = await readGroupRows(page);
   const devRow = devRows.find((r) => r.id === '1001');
-  ok(`[${theme}] D3 设备窗·入站行 白泡 + 行首平台图标头像`,
-    !!devRow && devRow.dir === 'in' && devRow.authorAvatar === true && devRow.authorAvatarBot === false,
+  ok(`[${theme}] D3 设备窗·入站行 白泡 + 不带头像（22:51 更正）`,
+    !!devRow && devRow.dir === 'in' && devRow.authorAvatar === false,
     JSON.stringify(devRow || {}));
   if (SHOTS_DIR) {
     const modal = await page.$('.fm-modal');
