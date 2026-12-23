@@ -16,7 +16,11 @@ end
 
 target 'App' do
   capacitor_pods
-  # Add your Pods here
+  # ShellBridge 宿主桥本地 Pod——直接指向仓库内 ios-plugin/ 源（2026-12-23 排障批）：
+  # 此前桥的接入只存在于 build-on-mac.sh 步骤5的运行时补丁，构建没走脚本 ⇒ 包内
+  # 无桥 ⇒ 壳 info() 走 fetch 兜底（副标题「web-dev · 浏览器开发模式」）。入库后
+  # 任何一次 pod install 都自带桥；脚本步骤5的补丁见已有关键字幂等跳过。
+  pod 'ShellBridge', :path => '../../ios-plugin/ShellBridge'
 end
 
 post_install do |installer|
