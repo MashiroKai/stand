@@ -104,6 +104,19 @@ object SessionStore:
   private val MaxStoredToolContentChars: Int = nebflow.shared.Defaults.DefaultMaxResultSizeChars
 
   /**
+   * `fileChanges.diffText` (and sibling heavy diff fields) cap for `.ui.json`
+   * storage (2026-12-18 recovered-session-open-perf): user rows were written
+   * verbatim and single rows reached 5.8 MB (hundreds of files per diff), which
+   * bloated the two active bot sessions to 358 MB / 682 MB. Per-field cap is
+   * aligned with the tool-content cap; if the whole `fileChanges` object is
+   * still over the total cap after per-field truncation it is projected to the
+   * lightweight summary (heavy fields stripped, same shape the WS projection
+   * already sends — the on-demand full diff viewer degrades for that one row).
+   */
+  private val MaxStoredFileChangeDiffChars: Int = nebflow.shared.Defaults.DefaultMaxResultSizeChars
+  private val MaxStoredFileChangesChars: Int = 200_000
+
+  /**
    * `.ui.json` files larger than this on startup are shrunk in-place (background
    * migration). Picked well above `MaxStoredToolContentChars` so a single large
    * tool output triggers a shrink but normal sessions don't.
@@ -3514,7 +3527,64 @@ class SessionStore(
             ),
             true
           )
+      case u: UiMessage.User if u.fileChanges.isDefined =>
+        sanitizeFileChangesForStorage(u.fileChanges.get) match
+          case (fc, true) => (u.copy(fileChanges = Some(fc)), true)
+          case (_, false) => (u, false)
       case other => (other, false)
+
+  private val FileChangeDiffMarkerPrefix = "\n\n[...truncated, original diff "
+
+  private def isAlreadyTruncatedDiff(s: String): Boolean =
+    val cap = SessionStore.MaxStoredFileChangeDiffChars
+    if s.length <= cap then false
+    else
+      val suffix = s.substring(cap)
+      suffix.startsWith(FileChangeDiffMarkerPrefix) && suffix.endsWith(" chars]") && {
+        val digits = suffix.substring(FileChangeDiffMarkerPrefix.length, suffix.length - " chars]".length)
+        digits.nonEmpty && digits.forall(_.isDigit)
+      }
+
+  private def sanitizeFileChangesForStorage(fc: io.circe.Json): (io.circe.Json, Boolean) =
+    // Already projected to the lightweight summary on an earlier pass — idempotent
+    // (keeps the startup shrink pass from rewriting the same file every boot).
+    if fc.hcursor.get[Boolean]("diffOmitted").toOption.contains(true) then (fc, false)
+    else
+      fc.asObject.flatMap(_("files")).flatMap(_.asArray) match
+        case None => (fc, false)
+        case Some(arr) =>
+          var changed = false
+          val updated = arr.map { item =>
+            item.asObject match
+              case None => item
+              case Some(fObj) =>
+                var fileChanged = false
+                val entries = fObj.toIterable.foldLeft(io.circe.JsonObject.empty) { case (acc, (k, v)) =>
+                  if nebflow.shared.FileChangesProjection.HeavyDiffFields.contains(k) then
+                    v.asString match
+                      case Some(s)
+                          if s.length > SessionStore.MaxStoredFileChangeDiffChars && !isAlreadyTruncatedDiff(s) =>
+                        fileChanged = true
+                        acc.add(
+                          k,
+                          io.circe.Json.fromString(
+                            s.take(SessionStore.MaxStoredFileChangeDiffChars) +
+                              s"$FileChangeDiffMarkerPrefix${s.length} chars]"
+                          )
+                        )
+                      case _ => acc.add(k, v)
+                  else acc.add(k, v)
+                }
+                if fileChanged then
+                  changed = true
+                  io.circe.Json.fromJsonObject(entries)
+                else item
+          }
+          val withFiles =
+            if changed then fc.mapObject(_.add("files", io.circe.Json.fromValues(updated))) else fc
+          if withFiles.asJson.noSpaces.length > SessionStore.MaxStoredFileChangesChars then
+            (nebflow.shared.FileChangesProjection.toLightweightSummary(withFiles), true)
+          else (withFiles, changed)
 
   /**
    * True when `content` is already the exact output shape produced above
