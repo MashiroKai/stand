@@ -70,7 +70,8 @@ class UpdateCoordinatorSpec extends FunSuite:
       (Boolean, RemoteUpdateAction.StagedJar, UpdateProgressDetail => IO[Unit]) => IO[Either[String, String]]
     ] = None,
     restartFn: () => IO[UpdateCoordinator.RestartOutcome] = () => IO.pure(UpdateCoordinator.RestartOutcome.HandedOver),
-    orchestrator: Option[UpdateOrchestrator] = None
+    orchestrator: Option[UpdateOrchestrator] = None,
+    isAppForm: () => Boolean = () => false
   ): IO[Harness] =
     for
       frames <- Ref.of[IO, Vector[Json]](Vector.empty)
@@ -98,6 +99,7 @@ class UpdateCoordinatorSpec extends FunSuite:
         installStaged = install,
         restart = () => restarts.update(_ + 1) *> restartFn(),
         isMsi = () => false,
+        isAppForm = isAppForm,
         now = () => 1_700_000_000_000L
       )
     yield Harness(coordinator, ready, frames, stageCalls, installCalls, restarts)
@@ -125,6 +127,23 @@ class UpdateCoordinatorSpec extends FunSuite:
       out <- h.coordinator.prepare(req())
     yield out
     assert(program.unsafeRunSync().isInstanceOf[UpdateCoordinator.PrepareOutcome.UpToDate])
+  }
+
+  test("应用安装形态（D-2）：prepare 直接拒做 AppInstallUnsupported，不取清单、不下载、不留状态") {
+    val dir = os.temp.dir(prefix = "b1-appform")
+    val program = for
+      h <- harness(dir, isAppForm = () => true)
+      out <- h.coordinator.prepare(req())
+      staged <- h.stageCalls.get
+      state <- h.ready.read
+    yield (out, staged, state)
+    val (out, staged, state) = program.unsafeRunSync()
+    out match
+      case UpdateCoordinator.PrepareOutcome.Failed(reason, _) =>
+        assertEquals(reason, UpdateReason.AppInstallUnsupported)
+      case other => fail(s"expected Failed, got $other")
+    assertEquals(staged, 0)
+    assertEquals(state, None)
   }
 
   test("准备成功：下载到安装目录 + 落 state + 末帧 phase=ready 且带三个 additive 键") {

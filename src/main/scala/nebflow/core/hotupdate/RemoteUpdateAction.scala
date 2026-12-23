@@ -25,6 +25,15 @@ import scala.concurrent.duration.*
  * identified by the marker file packaging/build-msi.sh stages into the
  * app payload (nebflow.core.InstallLayout.isMsiInstall).
  *
+ * Desktop-app guard (D-2, 2026-12-23): the Stand desktop app (Tauri shell)
+ * bundles the engine jar under its own layout; the same script-driven update
+ * would swap the app-managed package out from under the shell (same form
+ * drift), so the app install form is refused with a pointer to the shell's
+ * own update entry (tray menu). Identified via
+ * nebflow.core.InstallLayout.isDesktopAppInstall (desktop-install.marker
+ * next to the running jar). Both forms share one refusal decision —
+ * [[installFormRefusalFor]] (single source, `not_remote_updatable` semantics).
+ *
  * **校验拒装腿（统一更新系统 M3 ③，DESIGN §5「装前校验，不符 ⇒ Aborted，绝不入
  * staging swap」）**：安装动作本体仍是既有 install.sh（禁双实现——staging swap、
  * 指针写入、wrapper 生成全部在脚本单一处），本件只在其前面加一段 **manifest 时代
@@ -80,6 +89,32 @@ object RemoteUpdateAction:
   /** 取件失败（类别 + 人类可读明细）。 */
   final case class StageFailure(kind: StageFailureKind, detail: String)
 
+  /**
+   * 安装形态守卫判定（纯函数，验证面）：两种自带载荷布局（msi 安装包、Stand 桌面
+   * 应用）都拒脚本式更新——脚本会把壳/安装器管理的引擎包换成脚本布局（形态漂移，
+   * 壳版本与引擎版本错开）。在场 ⇒ 返回带正确更新入口指引的拒装文案；普通脚本
+   * 安装 ⇒ None 照旧走既有链。msi 先例见 2026-08-28 hazard；桌面应用形态为 D-2
+   * （2026-12-23，照 msi 守卫同构，`not_remote_updatable` 语义）。
+   */
+  private[hotupdate] def installFormRefusalFor(
+    isMsiInstall: Boolean,
+    isDesktopAppInstall: Boolean
+  ): Option[String] =
+    if isMsiInstall then
+      Some(
+        "This copy was installed with the Windows installer (msi); the in-app update " +
+          "script would replace it with a plain-jar layout, so it was skipped. " +
+          "Please download the latest msi from the download page and install it over this copy."
+      )
+    else if isDesktopAppInstall then
+      Some(
+        "This copy was installed by the Stand desktop app; the update script would " +
+          "replace the app-managed engine package with a script layout the shell does " +
+          "not manage, so it was refused. Please update from inside the desktop app " +
+          "instead (tray menu: check for updates / swap engine package)."
+      )
+    else None
+
   private[hotupdate] def isWindowsOs(osName: String = sys.props.getOrElse("os.name", "")): Boolean =
     osName.toLowerCase.contains("win")
 
@@ -131,36 +166,33 @@ object RemoteUpdateAction:
     beta: Boolean,
     onProgress: UpdateProgressDetail => IO[Unit]
   ): IO[Either[String, String]] =
-    if nebflow.core.InstallLayout.isMsiInstall then
-      IO.pure(
-        Left(
-          "This copy was installed with the Windows installer (msi); the in-app update " +
-            "script would replace it with a plain-jar layout, so it was skipped. " +
-            "Please download the latest msi from the download page and install it over this copy."
-        )
-      )
-    else
-      // M3 ③：manifest 时代先取件校验；校验不过 ⇒ 拒装（Aborted 相位，在役包不动）
-      verifiedStagedJar(beta, onProgress).flatMap {
-        case Left(verifyErr) =>
-          IO.pure(
-            Left(
-              s"manifest artifact verification failed — install REFUSED, the in-service " +
-                s"package is untouched: $verifyErr"
+    installFormRefusalFor(
+      nebflow.core.InstallLayout.isMsiInstall,
+      nebflow.core.InstallLayout.isDesktopAppInstall
+    ) match
+      case Some(refusal) => IO.pure(Left(refusal))
+      case None =>
+        // M3 ③：manifest 时代先取件校验；校验不过 ⇒ 拒装（Aborted 相位，在役包不动）
+        verifiedStagedJar(beta, onProgress).flatMap {
+          case Left(verifyErr) =>
+            IO.pure(
+              Left(
+                s"manifest artifact verification failed — install REFUSED, the in-service " +
+                  s"package is untouched: $verifyErr"
+              )
             )
-          )
-        case Right(staged) =>
-          onProgress(
-            UpdateProgressDetail(
-              step = UpdateStep.Staging,
-              stepIndex = UpdateStep.Staging.defaultIndex,
-              detail = s"staging update package (channel=${if beta then "beta" else "stable"})"
-            )
-          ) *>
-            runScript(beta, staged).guarantee(
-              staged.traverse_(s => IO.blocking(os.remove(s.path)).handleErrorWith(_ => IO.unit))
-            )
-      }
+          case Right(staged) =>
+            onProgress(
+              UpdateProgressDetail(
+                step = UpdateStep.Staging,
+                stepIndex = UpdateStep.Staging.defaultIndex,
+                detail = s"staging update package (channel=${if beta then "beta" else "stable"})"
+              )
+            ) *>
+              runScript(beta, staged).guarantee(
+                staged.traverse_(s => IO.blocking(os.remove(s.path)).handleErrorWith(_ => IO.unit))
+              )
+        }
 
   /**
    * 取件 + 校验的**唯一核心**（B1 抽取；两条腿共用，禁第二套下载/校验）：
@@ -266,23 +298,21 @@ object RemoteUpdateAction:
     staged: StagedJar,
     onProgress: UpdateProgressDetail => IO[Unit] = _ => IO.unit
   ): IO[Either[String, String]] =
-    if nebflow.core.InstallLayout.isMsiInstall then
-      IO.pure(
-        Left(
-          "This copy was installed with the Windows installer (msi); the in-app update " +
-            "script would replace it with a plain-jar layout, so it was skipped. " +
-            "Please download the latest msi from the download page and install it over this copy."
-        )
-      )
-    else
-      onProgress(
-        UpdateProgressDetail(
-          step = UpdateStep.Staging,
-          stepIndex = UpdateStep.Staging.defaultIndex,
-          detail =
-            s"installing the verified package at ${staged.path} (channel=${if beta then "beta" else "stable"}, sha256 ${staged.sha256.take(16)}…)"
-        )
-      ) *> runScript(beta, Some(staged))
+    installFormRefusalFor(
+      nebflow.core.InstallLayout.isMsiInstall,
+      nebflow.core.InstallLayout.isDesktopAppInstall
+    ) match
+      case Some(refusal) => IO.pure(Left(refusal))
+      case None =>
+        onProgress(
+          UpdateProgressDetail(
+            step = UpdateStep.Staging,
+            stepIndex = UpdateStep.Staging.defaultIndex,
+            detail = s"installing the verified package at ${staged.path} (channel=${
+                if beta then "beta" else "stable"
+              }, sha256 ${staged.sha256.take(16)}…)"
+          )
+        ) *> runScript(beta, Some(staged))
 
   /** 拉 jar（流式读块实时计算字节/百分比/速率并节流上报）+ sizeBytes/sha256 逐项校验；任一不过 ⇒ Left（残件即删）。 */
   private def pullAndVerify(
