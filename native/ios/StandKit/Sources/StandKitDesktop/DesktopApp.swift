@@ -102,6 +102,26 @@ struct StandKitDesktopApp: App {
             }
             NSLog("B8APP appearance=\(env["STANDKIT_APPEARANCE"] ?? "system") window=\(Int(initialWindowSize.width))x\(Int(initialWindowSize.height))")
 
+            // B8WIN：defaultSize 在该壳实测被覆盖（探针 900×572，1512×982 屏）——
+            // 直接 setFrame 强制主窗到 STANDKIT_WINDOW 尺寸并居中（对照截图腿
+            // 需要 web CDP 同口径 1440x900）。非阻塞重试至窗口就位（≤6s）。
+            let wantW = initialWindowSize.width, wantH = initialWindowSize.height
+            Task { @MainActor in
+                for _ in 0..<24 {
+                    if let win = NSApp.windows.first(where: { $0.isVisible && $0.contentViewController != nil }) {
+                        let vis = NSScreen.main?.visibleFrame
+                            ?? win.screen?.visibleFrame
+                            ?? NSRect(x: 0, y: 0, width: wantW, height: wantH)
+                        win.setFrame(NSRect(x: vis.midX - wantW / 2, y: vis.midY - wantH / 2,
+                                            width: wantW, height: wantH), display: true)
+                        NSLog("B8WIN forced \(Int(wantW))x\(Int(wantH))")
+                        return
+                    }
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                }
+                NSLog("B8WIN no-window-timeout")
+            }
+
             let support = DesktopStorePaths.appSupportDirectory()
             try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
             let store = try SQLiteStore(url: DesktopStorePaths.mirrorURL())

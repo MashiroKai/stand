@@ -39,10 +39,14 @@ fi
 SCRATCH="$(mktemp -d /tmp/b8-shots.XXXXXX)"
 mkdir -p "$SCRATCH/home"
 APP_PID=""
+# 窗口恢复态清除（space.mystand.desktop.savedState 会覆盖 defaultSize）
+rm -rf "$HOME/Library/Saved Application State/space.mystand.desktop.savedState" 2>/dev/null || true
 
-launch() { # $1=appearance 其余注入；窗口 1440x900 @2x 与 web CDP 截图同尺寸
+launch() { # $1=appearance 其余注入；窗口 1440x900 @2x 与 web CDP 截图同尺寸；
+  # -ApplePersistenceIgnoreState = 禁窗口恢复（否则 savedState 覆盖 defaultSize，
+  # 窗口被还原成历史尺寸 → 对照口径失真）
   env "$@" STANDKIT_DESKTOP_HOME="$SCRATCH/home" STANDKIT_WINDOW=1440x900 \
-    STANDKIT_NOTIFICATIONS=0 "$BIN" >> "$OUT/launch.log" 2>&1 &
+    STANDKIT_NOTIFICATIONS=0 "$BIN" -ApplePersistenceIgnoreState YES >> "$OUT/launch.log" 2>&1 &
   APP_PID=$!
 }
 
@@ -112,7 +116,8 @@ for AP in light dark; do
     launch "STANDKIT_APPEARANCE=$AP"
   fi
   wait_line "B6SYNC" 30 >/dev/null
-  sleep 2.5
+  wait_line "B8WIN" 12 >/dev/null
+  sleep 1.5
   shot "$OUT/b8r-$AP-list.png"
   killapp
 
@@ -121,7 +126,8 @@ for AP in light dark; do
     : > "$OUT/launch.log"
     launch "STANDKIT_APPEARANCE=$AP" "STANDKIT_GATEWAY_TOKEN=$TOKEN" "STANDKIT_E2E_OPEN_DETAIL=$SID"
     wait_line "B6SYNC" 30 >/dev/null
-    sleep 3.5
+    wait_line "B8WIN" 12 >/dev/null
+    sleep 2.5
     shot "$OUT/b8r-$AP-detail.png"
     killapp
   else
