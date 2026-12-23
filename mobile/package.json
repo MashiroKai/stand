@@ -2,9 +2,10 @@
   "name": "stand-mobile-shell",
   "private": true,
   "version": "0.1.0",
-  "description": "Stand mobile shell (Stage 2M): pure-client system-WebView shell that loads the Stand engine console from a LAN or local engine. Device kind: mobile-client.",
+  "description": "Stand mobile shell (slice 6 / A-1 壳内本地原点): pure-client shell that carries the console UI bundle at its own local origin (www/console) and reaches the engine over the native channel (CapacitorHttp fetch/XHR + ShellBridge ws*). Device kind: mobile-client.",
   "scripts": {
-    "test": "node --test tests/shell-core.test.mjs",
+    "test": "node --test tests/shell-core.test.mjs tests/console-net.test.mjs",
+    "build:bundle": "node scripts/copy-bundle.mjs",
     "cap:sync": "cap sync android",
     "build:android": "scripts\\build-android.cmd"
   },

@@ -12,6 +12,7 @@ import android.media.audiofx.NoiseSuppressor;
 import android.os.Build;
 import android.os.SystemClock;
 import android.util.Base64;
+import android.webkit.CookieManager;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -29,8 +30,17 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+import okio.ByteString;
 
 import org.json.JSONObject;
 import org.json.JSONTokener;
@@ -49,6 +59,13 @@ import org.json.JSONTokener;
  *                                             native POST <server>/api/update/client-check
  *                                             body {kind:"mobile-client", version, platform}
  *                                             (stage-1 ② contract; 403 = credential-required)
+ *   getJson({url})                         -> {status, json|raw} | {status:0, error}
+ *                                             native GET（A-1：/api/static-manifest 只读面）
+ *   wsOpen({id,url}) / wsSend({id,data|b64}) / wsClose({id,code,reason})
+ *                                          -> {ok:bool}；帧与结局经单一 "wsEvent" 事件
+ *                                             {id, type: open|frame|close|error, ...}
+ *                                             （A-1：壳内本地原点的 /ws 原生腿，会话
+ *                                             cookie 随握手；见下方 A-1 区块注释）
  *
  * 2026-12-23 补麦克风采集（App 内录音）：控制台页在 http://<局域网IP>:6138 非安全上下文
  * 里 WebView 不暴露 navigator.mediaDevices，Web 采集全灭 ⇒ 原生补 16k 单声道 PCM16
@@ -476,5 +493,244 @@ public class ShellBridgePlugin extends Plugin {
     private static String abbreviate(String s) {
         String t = s == null ? "" : s.trim().replaceAll("\\s+", " ");
         return t.length() > 160 ? t.substring(0, 160) + "…" : t;
+    }
+
+    // ── A-1 原生通道（切片⑥ 台账 #5954）：getJson + WebSocket 桥 ──────────────
+    //
+    // 壳内本地原点（www/console/，copy-bundle.mjs 生成 boot.js）下的控制台把
+    // 引擎面的调用重写到引擎基址：HTTP 走 CapacitorHttp（capacitor.config.json
+    // 启用，fetch/XHR 原生层直连、免 CORS、CookieManager 共享 cookie 库），
+    // WebSocket 走本桥 wsOpen/wsSend/wsClose + 单一 "wsEvent" 事件通道。会话
+    // cookie 由 CookieManager 取出随握手头带上 ⇒ /ws 握手与引擎 origin 页面同权
+    // （web/js/localTicketSeat.js:7 硬约束：WS 面只认会话 cookie）。
+    //
+    // OkHttp 由 Capacitor Android 运行时自带；readTimeout 置 0（WS 长连不超时，
+    // 心跳归 ws.js 面）。okhttp3.Response 不导入（与本插件内 Response 类同名），
+    // 监听器签名用全限定名。
+
+    private static final Map<String, WebSocket> wsSockets = new ConcurrentHashMap<>();
+    private static volatile OkHttpClient wsHttpClient;
+
+    private static OkHttpClient wsHttpClient() {
+        if (wsHttpClient == null) {
+            synchronized (ShellBridgePlugin.class) {
+                if (wsHttpClient == null) {
+                    wsHttpClient = new OkHttpClient.Builder()
+                            .connectTimeout(15, TimeUnit.SECONDS)
+                            .readTimeout(0, TimeUnit.MILLISECONDS)
+                            .build();
+                }
+            }
+        }
+        return wsHttpClient;
+    }
+
+    /** 通用原生 GET（/api/static-manifest 等只读面）：{status, json|raw} | {status:0, error}。 */
+    @PluginMethod
+    public void getJson(PluginCall call) {
+        String url = call.getString("url", "");
+        if (url == null || url.trim().isEmpty()) {
+            JSObject out = new JSObject();
+            out.put("status", 0);
+            out.put("error", "url is empty");
+            call.resolve(out);
+            return;
+        }
+        try {
+            Response r = httpFull(url.trim(), "GET");
+            JSObject out = new JSObject();
+            out.put("status", r.status);
+            try {
+                Object parsed = new JSONTokener(r.body).nextValue();
+                if (parsed instanceof JSONObject) {
+                    out.put("json", JSObject.fromJSONObject((JSONObject) parsed));
+                } else {
+                    out.put("raw", abbreviate(r.body));
+                }
+            } catch (Exception parse) {
+                out.put("raw", abbreviate(r.body));
+            }
+            call.resolve(out);
+        } catch (Exception e) {
+            JSObject out = new JSObject();
+            out.put("status", 0);
+            out.put("error", String.valueOf(e.getMessage() == null ? e : e.getMessage()));
+            call.resolve(out);
+        }
+    }
+
+    private static Response httpFull(String url, String method) throws IOException {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setConnectTimeout(TIMEOUT_MS);
+        conn.setReadTimeout(TIMEOUT_MS);
+        conn.setRequestMethod(method);
+        conn.setRequestProperty("Accept", "application/json");
+        int status = conn.getResponseCode();
+        return new Response(status, readAll(conn));
+    }
+
+    /** 开一条原生 WebSocket：{id, url} → {ok:true}；帧/结局经 "wsEvent" {id, type, ...} 回吐。 */
+    @PluginMethod
+    public void wsOpen(PluginCall call) {
+        String id = call.getString("id", "");
+        String url = call.getString("url", "");
+        if (id == null || id.trim().isEmpty() || url == null || url.trim().isEmpty()) {
+            JSObject out = new JSObject();
+            out.put("ok", false);
+            out.put("error", "id/url is empty");
+            call.resolve(out);
+            return;
+        }
+        if (wsSockets.containsKey(id)) {
+            JSObject out = new JSObject();
+            out.put("ok", false);
+            out.put("error", "id already open");
+            call.resolve(out);
+            return;
+        }
+        try {
+            Request.Builder rb = new Request.Builder().url(url.trim());
+            String cookie = CookieManager.getInstance().getCookie(url.trim());
+            if (cookie != null && !cookie.isEmpty()) rb.header("Cookie", cookie);
+            WebSocket ws = wsHttpClient().newWebSocket(rb.build(), new WsListener(id));
+            wsSockets.put(id, ws);
+            JSObject out = new JSObject();
+            out.put("ok", true);
+            call.resolve(out);
+        } catch (Exception e) {
+            JSObject out = new JSObject();
+            out.put("ok", false);
+            out.put("error", String.valueOf(e.getMessage() == null ? e : e.getMessage()));
+            call.resolve(out);
+        }
+    }
+
+    /** 发帧：{id, data: string} 文本 或 {id, b64: base64} 二进制 → {ok:bool}。 */
+    @PluginMethod
+    public void wsSend(PluginCall call) {
+        String id = call.getString("id", "");
+        WebSocket ws = wsSockets.get(id == null ? "" : id);
+        if (ws == null) {
+            JSObject out = new JSObject();
+            out.put("ok", false);
+            out.put("error", "no such ws session");
+            call.resolve(out);
+            return;
+        }
+        String text = call.getString("data");
+        boolean ok;
+        if (text != null) {
+            ok = ws.send(text);
+        } else {
+            String b64 = call.getString("b64");
+            if (b64 == null) {
+                JSObject out = new JSObject();
+                out.put("ok", false);
+                out.put("error", "no data/b64");
+                call.resolve(out);
+                return;
+            }
+            try {
+                ok = ws.send(ByteString.of(Base64.decode(b64, Base64.DEFAULT)));
+            } catch (Exception e) {
+                JSObject out = new JSObject();
+                out.put("ok", false);
+                out.put("error", "b64 malformed");
+                call.resolve(out);
+                return;
+            }
+        }
+        JSObject out = new JSObject();
+        out.put("ok", ok);
+        if (!ok) out.put("error", "send rejected (closing or closed)");
+        call.resolve(out);
+    }
+
+    /** 关闭：{id, code?, reason?} → {ok:true}（重复关/已亡亦 ok，幂等）。 */
+    @PluginMethod
+    public void wsClose(PluginCall call) {
+        String id = call.getString("id", "");
+        WebSocket ws = wsSockets.remove(id == null ? "" : id);
+        if (ws != null) {
+            Integer codeBoxed = call.getInt("code");
+            int code = codeBoxed == null ? 1000 : codeBoxed;
+            String reason = call.getString("reason", "");
+            ws.close(code, reason == null ? "" : reason);
+        }
+        JSObject out = new JSObject();
+        out.put("ok", true); // 已亡/重复关：幂等
+        call.resolve(out);
+    }
+
+    /** 单一事件出口（mic 同款：notifyListeners 直呼，线程安全）。 */
+    private void wsEmit(String id, JSObject payload) {
+        payload.put("id", id);
+        notifyListeners("wsEvent", payload);
+    }
+
+    /** 每会话监听器：open/frame/close/failure 折进 "wsEvent"；failure = error + close(1006)。 */
+    private final class WsListener extends WebSocketListener {
+        private final String id;
+
+        WsListener(String id) {
+            this.id = id;
+        }
+
+        @Override
+        public void onOpen(WebSocket webSocket, okhttp3.Response response) {
+            String proto = response.header("Sec-WebSocket-Protocol");
+            JSObject out = new JSObject();
+            out.put("type", "open");
+            out.put("protocol", proto == null ? "" : proto);
+            wsEmit(id, out);
+        }
+
+        @Override
+        public void onMessage(WebSocket webSocket, String text) {
+            JSObject out = new JSObject();
+            out.put("type", "frame");
+            out.put("text", text);
+            wsEmit(id, out);
+        }
+
+        @Override
+        public void onMessage(WebSocket webSocket, ByteString bytes) {
+            JSObject out = new JSObject();
+            out.put("type", "frame");
+            out.put("b64", bytes.base64());
+            wsEmit(id, out);
+        }
+
+        @Override
+        public void onClosing(WebSocket webSocket, int code, String reason) {
+            webSocket.close(code, reason);
+        }
+
+        @Override
+        public void onClosed(WebSocket webSocket, int code, String reason) {
+            wsSockets.remove(id);
+            JSObject out = new JSObject();
+            out.put("type", "close");
+            out.put("code", code);
+            out.put("reason", reason == null ? "" : reason);
+            out.put("wasClean", true);
+            wsEmit(id, out);
+        }
+
+        @Override
+        public void onFailure(WebSocket webSocket, Throwable t, okhttp3.Response response) {
+            wsSockets.remove(id);
+            String msg = t == null ? "ws failure" : String.valueOf(t.getMessage() == null ? t : t.getMessage());
+            JSObject err = new JSObject();
+            err.put("type", "error");
+            err.put("message", msg);
+            wsEmit(id, err);
+            JSObject out = new JSObject();
+            out.put("type", "close");
+            out.put("code", 1006);
+            out.put("reason", msg);
+            out.put("wasClean", false);
+            wsEmit(id, out);
+        }
     }
 }
