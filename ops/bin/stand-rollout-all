@@ -1,0 +1,181 @@
+#!/bin/bash
+# stand-rollout-all — 一次更新 tailscale 上所有设备的 Stand（固定脚本，作者令 2026-12-23 17:33）
+#
+# 作者裁定（逐字）：「然后就是我们把一次更新tailscale上所有设备的stand沉淀为固定脚本 方便
+# 一次更新 现在就是帮他们都安上桌面版 包括mac」。本件把逐台调用 ops/bin/stand-desktop-rollout
+# 的动作封装成一条命令：按名册遍历尾网设备，逐台走同一套三闸（--verify 只读对照 / --dry-run
+# 演练 / 实装），失败不中断后续设备，最后输出简短汇总表。
+#
+# 用法:
+#   ops/bin/stand-rollout-all --verify                # 名册全体：只读对照（零写入，不下载）
+#   ops/bin/stand-rollout-all --dry-run               # 名册全体：演练（控制器临时目录下载，设备零写入）
+#   ops/bin/stand-rollout-all --yes --stop-engine     # 名册全体实装（设备旧引擎在跑须显式 --stop-engine 排水门）
+#   可选: --roster <file>（名册文件，每行 `别名 [win|mac]`，# 注释；默认内置四台）
+#         --only <别名>（可重复：只装这些）  --exclude <别名>（可重复：跳过这些）
+#         --channel beta|stable（默认 beta）  --device-port <port>（设备引擎端口，默认 6138——
+#         本尾网 stand 引擎缺省端口；转发给 stand-desktop-rollout）
+#
+# 默认名册（2026-12-23 tailscale 在册四台，desktop-spe3uda=控制器本机）:
+#   desktop-spe3uda win / kai win / pc-20250724etea win / mashiros-macbook-pro mac
+#
+# 保证:
+#   - 政策沿 stand-desktop-rollout：默认形态=桌面安装包，清单缺 artifacts.desktop.<platform>
+#     槽位 ⇒ 该台拒绝（绝不回退 jar/网页形态）；已是桌面形态 ⇒ 跳过（SKIP，更新归壳托盘）。
+#   - 失败不中断：一台红只记 FAIL，后续设备照走；退出码 = 有 FAIL 则 1，否则 0。
+#   - 幂等：重复跑对已装设备得 SKIP；两道形态闸 + D-2 守卫语义不变。
+#   - 逐台日志留痕：${TMPDIR:-/tmp}/stand-rollout-all-<时间戳>/<别名>.log（汇总表也打印路径）。
+#   - 确认门：实装模式若 stdin 非 tty 且未给 --yes ⇒ 拒绝执行（防编排误点火）。
+#
+# 前置（一次性）: 控制器 ~/.ssh/config 为每台配 Host 别名免密（BatchMode 可达）；Windows 设备
+# sshd 默认 shell=cmd（certutil/powershell 可达），mac 需 hdiutil；控制器需 bash/python3/
+# curl/ssh+scp/sha256sum（或 shasum）。
+
+set -uo pipefail
+
+MODE=""              # ""=install | verify | dry-run
+CHANNEL="beta"
+DEVICE_PORT="6138"
+ROSTER_FILE=""
+STOP_ENGINE=0
+ASSUME_YES=0
+ONLY=()
+EXCLUDE=()
+HERE="$(cd "$(dirname "$0")" && pwd)"
+INNER="$HERE/stand-desktop-rollout"
+
+usage() { sed -n '2,32p' "$0" | grep -E '^#' | sed 's/^# \{0,1\}//'; }
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --verify)       MODE="verify" ;;
+        --dry-run)      MODE="dry-run" ;;
+        --channel)      shift; CHANNEL="${1:-}" ;;
+        --device-port)  shift; DEVICE_PORT="${1:-}" ;;
+        --roster)       shift; ROSTER_FILE="${1:-}" ;;
+        --only)         shift; ONLY+=("${1:-}") ;;
+        --exclude)      shift; EXCLUDE+=("${1:-}") ;;
+        --stop-engine)  STOP_ENGINE=1 ;;
+        --yes)          ASSUME_YES=1 ;;
+        -h|--help)      usage; exit 0 ;;
+        *) echo "ERROR: unknown arg: $1 (see --help)" >&2; exit 64 ;;
+    esac
+    shift || true
+done
+
+log() { printf '[stand-rollout-all] %s\n' "$*"; }
+die() { printf '[stand-rollout-all] ERROR: %s\n' "$*" >&2; exit 1; }
+
+[ -x /dev/null ] 2>/dev/null; # noop keeps set -u quiet on exotic shells
+case "$CHANNEL" in stable|beta) ;; *) die "--channel must be stable or beta, got: $CHANNEL" ;; esac
+[ -f "$INNER" ] || die "inner runner not found next to me: $INNER (run from the repo checkout)"
+
+load_roster() { # stdout: "alias platform" lines
+    if [ -n "$ROSTER_FILE" ]; then
+        [ -f "$ROSTER_FILE" ] || die "roster file not found: $ROSTER_FILE"
+        grep -vE '^\s*(#|$)' "$ROSTER_FILE"
+    else
+        cat <<'ROSTER'
+desktop-spe3uda win
+kai win
+pc-20250724etea win
+mashiros-macbook-pro mac
+ROSTER
+    fi
+}
+
+filtered_devices() {
+    load_roster | while IFS= read -r line; do
+        alias_="$(printf '%s' "$line" | awk '{print $1}')"
+        plat="$(printf '%s' "$line" | awk '{print $2}')"
+        skip=0
+        for e in "${EXCLUDE[@]:-}"; do [ "$e" = "$alias_" ] && skip=1; done
+        if [ "${#ONLY[@]}" -gt 0 ]; then
+            hit=0
+            for o in "${ONLY[@]}"; do [ "$o" = "$alias_" ] && hit=1; done
+            [ "$hit" = "1" ] || skip=1
+        fi
+        [ "$skip" = "0" ] && printf '%s %s\n' "$alias_" "$plat"
+    done
+}
+
+DEVICES="$(filtered_devices)"
+[ -n "$DEVICES" ] || die "device list is empty (check --only/--exclude/--roster)"
+
+MODE_LABEL="$([ -n "$MODE" ] && printf '%s' "$MODE" || printf 'install')"
+log "mode=$MODE_LABEL channel=$CHANNEL device-port=$DEVICE_PORT stop-engine=$STOP_ENGINE"
+log "devices:"
+printf '%s\n' "$DEVICES" | sed 's/^/[stand-rollout-all]   - /'
+
+# ── 确认门：实装模式须 tty 交互确认或 --yes ───────────────────────────────────
+if [ -z "$MODE" ] && [ "$ASSUME_YES" != "1" ]; then
+    if [ -t 0 ]; then
+        printf '[stand-rollout-all] install Stand Desktop on ALL devices above? type "yes" to proceed: '
+        read -r answer
+        [ "$answer" = "yes" ] || die "aborted by operator (expected: yes)"
+    else
+        die "install mode needs a tty confirm or --yes (run --verify/--dry-run first, then re-run with --yes)"
+    fi
+fi
+
+LOGDIR="${STAND_ROLLOUT_ALL_LOGDIR:-${TMPDIR:-/tmp}/stand-rollout-all-$(date +%Y%m%d-%H%M%S)}"
+mkdir -p "$LOGDIR"
+
+# ── 逐台执行（失败不中断） ────────────────────────────────────────────────────
+RESULTS=""   # alias|platform|status|detail
+FAIL_COUNT=0; OK_COUNT=0; SKIP_COUNT=0
+
+while IFS= read -r line; do
+    alias_="$(printf '%s' "$line" | awk '{print $1}')"
+    plat="$(printf '%s' "$line" | awk '{print $2}')"
+    logfile="$LOGDIR/$alias_.log"
+
+    cmd=(bash "$INNER" --device "$alias_" --channel "$CHANNEL" --device-port "$DEVICE_PORT")
+    [ -z "$MODE" ] || cmd+=("--$MODE")
+    [ -z "$plat" ] || cmd+=(--platform "$plat")
+    if [ -z "$MODE" ] && [ "$STOP_ENGINE" = "1" ]; then cmd+=(--stop-engine); fi
+
+    # reachability pre-probe: the inner script's verify probes fail open (exit 0) when
+    # ssh is dead — classify that as UNREACHABLE here instead of a false OK.
+    # -n: ssh must not eat the roster lines from this loop's stdin.
+    # remote cmd `echo ok`: works on both cmd (win sshd) and POSIX shells (`true` is not a cmd builtin).
+    if ! ssh -n -o BatchMode=yes -o ConnectTimeout=8 "$alias_" "echo ok" >/dev/null 2>&1; then
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+        RESULTS="${RESULTS}${alias_}|${plat:-auto}|FAIL|ssh unreachable (BatchMode) — check ~/.ssh/config alias + authorized_keys"$'\n'
+        log "   FAIL — ssh unreachable (BatchMode)"
+        continue
+    fi
+
+    log "── $alias_ ($([ -n "$plat" ] && printf '%s' "$plat" || printf 'auto')) …"
+    # </dev/null: ssh would otherwise eat the remaining roster lines from the loop's stdin
+    if "${cmd[@]}" >"$logfile" 2>&1 </dev/null; then
+        OK_COUNT=$((OK_COUNT + 1))
+        RESULTS="${RESULTS}${alias_}|${plat:-auto}|OK|installed/verified (log: $logfile)"$'\n'
+        log "   OK"
+    else
+        if grep -q 'ALREADY has Stand Desktop' "$logfile" 2>/dev/null; then
+            SKIP_COUNT=$((SKIP_COUNT + 1))
+            RESULTS="${RESULTS}${alias_}|${plat:-auto}|SKIP|already desktop form — updates owned by shell tray"$'\n'
+            log "   SKIP (already desktop)"
+        else
+            FAIL_COUNT=$((FAIL_COUNT + 1))
+            detail="$(grep -m1 'ERROR:' "$logfile" 2>/dev/null | head -c 160 || true)"
+            [ -n "$detail" ] || detail="see log: $logfile"
+            RESULTS="${RESULTS}${alias_}|${plat:-auto}|FAIL|${detail}"$'\n'
+            log "   FAIL — $detail"
+        fi
+    fi
+done <<EOF
+$DEVICES
+EOF
+
+# ── 汇总表 ────────────────────────────────────────────────────────────────────
+echo
+log "summary ($OK_COUNT ok / $SKIP_COUNT skip / $FAIL_COUNT fail):"
+printf '%s\n' "$RESULTS" | while IFS='|' read -r a p s d; do
+    [ -n "$a" ] || continue
+    printf '[stand-rollout-all]   %-22s %-6s %-5s %s\n' "$a" "$p" "$s" "$d"
+done
+log "per-device logs: $LOGDIR"
+
+[ "$FAIL_COUNT" = "0" ] || exit 1
+exit 0
