@@ -78,7 +78,6 @@ def main() -> int:
     ID_GRP_APP = uid("group:app")
     ID_GRP_SHELL = uid("group:shell")
     ID_GRP_FRM = uid("group:frameworks")
-    ID_GRP_PKGS = uid("group:packages")
     ID_PKG_REF = uid("package:local:StandKit")
     ID_DEP_CORE = uid("proddep:StandKitCore")
     ID_DEP_UI = uid("proddep:StandKitUI")
@@ -94,7 +93,7 @@ def main() -> int:
     ID_BF_SPARKLE = uid("buildfile:Sparkle")
 
     shell_entries = "\n".join(
-        f"\t\t\t\t{SHELL_BF[n]} /* {n} in Sources */ = {{isa = PBXBuildFile; fileRef = {SHELL_FR[n]} /* {n} }};"
+        f"\t\t\t\t{SHELL_BF[n]} /* {n} in Sources */ = {{isa = PBXBuildFile; fileRef = {SHELL_FR[n]} /* {n} */; }};"
         for n in sources)
     shell_filerefs = "\n".join(
         f"\t\t\t{SHELL_FR[n]} /* {n} */ = {{isa = PBXFileReference; explicitFileType = sourcecode.swift; "
@@ -114,9 +113,12 @@ def main() -> int:
         sparkle_dep = f"\n\t\t{ID_DEP_SPARKLE} /* Sparkle */ = {{\n\t\t\tisa = XCSwiftPackageProductDependency;\n\t\t\tproductName = Sparkle;\n\t\t}};"
         sparkle_bf = f"\n\t\t{ID_BF_SPARKLE} /* Sparkle in Frameworks */ = {{isa = PBXBuildFile; productRef = {ID_DEP_SPARKLE} /* Sparkle */; }};"
         sparkle_proj_pkg = f"\n\t\t\t\t{ID_PKG_SPARKLE} /* XCRemoteSwiftPackageReference \"Sparkle\" */,"
-        sparkle_grp_pkg = f",\n\t\t\t\t{ID_PKG_SPARKLE} /* XCRemoteSwiftPackageReference \"Sparkle\" */"
         sparkle_target_dep = f",\n\t\t\t\t{ID_DEP_SPARKLE} /* Sparkle */"
         sparkle_frm = f"\n\t\t\t\t{ID_BF_SPARKLE} /* Sparkle in Frameworks */,"
+
+    # py3.9 兼容：f-string 表达式内不得含反斜杠（\t 字面量留在表达式外构造）。
+    sources_phase_files = "\n".join(
+        "\t\t\t\t%s /* %s in Sources */," % (SHELL_BF[n], n) for n in sources)
 
     pbxproj = f"""// !$*UTF8*$!
 {{
@@ -159,7 +161,6 @@ def main() -> int:
 \t\t\t\t{ID_GRP_APP} /* App */,
 \t\t\t\t{ID_GRP_SHELL} /* Desktop Shell */,
 \t\t\t\t{ID_GRP_FRM} /* Frameworks */,
-\t\t\t\t{ID_GRP_PKGS} /* Packages */,
 \t\t\t);
 \t\t\tsourceTree = "<group>";
 \t\t}};
@@ -193,14 +194,6 @@ def main() -> int:
 \t\t\tchildren = (
 \t\t\t);
 \t\t\tname = Frameworks;
-\t\t\tsourceTree = "<group>";
-\t\t}};
-\t\t{ID_GRP_PKGS} /* Packages */ = {{
-\t\t\tisa = PBXGroup;
-\t\t\tchildren = (
-\t\t\t\t{ID_PKG_REF} /* XCLocalSwiftPackageReference "StandKit" */{sparkle_grp_pkg}
-\t\t\t);
-\t\t\tname = Packages;
 \t\t\tsourceTree = "<group>";
 \t\t}};
 /* End PBXGroup section */
@@ -276,7 +269,7 @@ def main() -> int:
 \t\t\tisa = PBXSourcesBuildPhase;
 \t\t\tbuildActionMask = 2147483647;
 \t\t\tfiles = (
-{chr(10).join('\t\t\t\t' + SHELL_BF[n] + ' /* ' + n + ' in Sources */,' for n in sources)}
+{sources_phase_files}
 \t\t\t);
 \t\t\trunOnlyForDeploymentPostprocessing = 0;
 \t\t}};
@@ -422,7 +415,13 @@ def main() -> int:
     ws = proj / "project.xcworkspace"
     ws.mkdir(exist_ok=True)
     (ws / "contents.xcworkspacedata").write_text(
-        '{\n  self = {\n    overrides = {\n    };\n  };\n}\n', encoding="utf-8")
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Workspace\n'
+        '   version = "1.0">\n'
+        '   <FileRef\n'
+        '      location = "self:">\n'
+        '   </FileRef>\n'
+        '</Workspace>\n', encoding="utf-8")
 
     scheme_dir = proj / "xcshareddata" / "xcschemes"
     scheme_dir.mkdir(parents=True, exist_ok=True)
