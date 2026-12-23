@@ -1,3 +1,22 @@
+# Worktree Manifest — 独立 App 纯原生路线 B · 启动批 B-0（feat/app-native-b-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `feat/app-native-b-20261223`（自 feat/base @ `f1f2b8756` 切出；waiting-merge，不 push）
+- **Task**: 台账 #5956 —— 作者 2026-12-23 11:28 令「纯原生作为我们的并行路线 一直开发 不要停 设计自动化任务 一直追踪纯原生的进度」：独立 App 纯原生路线 B 启动批。分阶段路线图（B-0…B-8 九批，125–195 人日）落 `.stand/tmp/app-native-b-20261223/roadmap.md`（vault 副本《独立App纯原生路线B_分阶段路线图__20261223_113442.md》）；第一批按路线图挑最小可验证片 **B-0 工程骨架批**直接开工：iOS/SwiftUI 原生工程骨架 + 本地 SQLite 数据模型与 schema + 引擎 API 客户端契约 + 首个原生界面（离线读本地库会话列表）。
+- **改动**（18 文件，均在 `native/ios/`）:
+  - `StandKit/Package.swift`：SwiftPM 包（tools 5.10、iOS 17/macOS 14、零第三方依赖；library StandKit + executable StandKitApp）。
+  - Core `StandKit/Engine/`：`EngineModels.swift`（SessionListPage/SessionSummary/HistoryPage/UiMessageDTO 对齐引擎 wire 实形）、`EngineAPI.swift`（protocol EngineAPI + EngineConfig/EngineCredential/EngineRequestFactory，鉴权只留注入点）、`URLSessionEngineAPI.swift`。
+  - Store `StandKit/Store/`：`SQLiteStore.swift`（final class + NSRecursiveLock + WAL）、`LocalSchema.swift`（v1：sessions/messages/sync_state + schema_migrations 幂等迁移）、`SessionMirror.swift`（final class @unchecked Sendable，upsert 走事务、replaceMessages 对齐引擎 offset 尾段语义）、`SessionDemoSeed.swift`（B-1 移除）。
+  - Sync `StandKit/Sync/SessionSync.swift`（离线镜像层，B-1 接真引擎）。
+  - UI：`SessionListModel.swift`（@MainActor @Observable）+ `SessionListView.swift`（离线先读本地库列表；topBarTrailing `#if os(iOS)` 分流）。
+  - Tests×4：EngineModelsDecoding/LocalStore/SessionSync/EngineRequestFactory（共 19 例；DTO 解码测试钉引擎实形，防契约漂移）。
+  - App：`StandKitApp/App/StandKitAppApp.swift`（@main + DEMO 种子）+ `StandKitApp/StandKitApp.xcodeproj/project.pbxproj`（手写 folder-synchronized，objectVersion 77，含 Sources 相位/package 指针/packageReferences）。
+- **验证**（Mac Mashiros-MacBook-Pro；Windows 无 Xcode）: `swift build` Build complete (7.51s)；`swift test` **Executed 19 tests, with 0 failures**；`xcodebuild -scheme StandKitUI -destination 'generic/platform=iOS' build` → BUILD SUCCEEDED；模拟器 iPhone 17 Pro（UDID `7D55ED02-B55B-4F91-B1E6-508BB40AAAE1`，iOS 26.4）构建 SUCCEEDED → 安装 → 启动（PID 14029）→ 截屏会话列表渲染本地库 Demo 数据（读数与证据见 `.stand/tmp/app-native-b-20261223/evidence/mac-verify.md` + `evidence-sim-session-list.png`）。Mac scratch `/Users/kaiyu/stand-native-b-20261223/native/ios/` 为单向同步构建副本，源真本在分支。
+- **红线遵守**: 未 push / 未打 tag / 未改 VERSION / 未重启 :6138；主检出零触碰（隔离 worktree `.stand/worktrees/app-native-b-20261223`，主检出全程只读）；未跑 sbt 全量；Android 按既有令冻结（本批先 iOS/SwiftUI）；未碰凭据值（B-0 仅 EngineCredential 注入点，无任何真实凭据）。
+
+## 红线遵守
+- 未 push、未打 tag、未改 VERSION、未重启 :6138（waiting-merge 纪律；本支仅本地提交）。
+
 # Worktree Manifest — 群窗 senderBot 行头像停滞恒空白修复（fix/group-bot-avatar-20261223）
 
 ## 批次记录（叙述式）
