@@ -1,3 +1,32 @@
+# 合并列车 20261224 发布前收编 — 批记录
+
+- 台账：作者 2026-12-24 07:17 网页控制台令「合并所有更改 发布新版 并且更新所有设备」——发布批前置收编列车，把留合入列车的在飞批合并进 feat/base（基线 daabcc028 → 5f9910f93）
+- 成员与结论（11/11 合入，均 --no-ff CAS，双亲保留）:
+  - `fix/restart-continuity-20261222`（#5856，24bcf26b1）— 零冲突合入 c72495c59：协调器重启接缝改道统一门 + 后继 boot delegate 复活不吃复活预算
+  - `fix/office-canvas-float-buttons-20261222`（#5863，5c26236ab）— 零冲突合入 e850184fb：canvas 角落 fab 设计 + 内容流让底部带
+  - `fix/imagegen-placeholder-light-bg-20261222`（#5827，492767e0e）— 零冲突合入 d68cc5e6c：生图占位卡亮档白底
+  - `fix/image-viewer-infinite-edge-20261222`（#5839，a8d91cd55）— 零冲突合入 d5c3b27c1：图库边界回归探针（读数腿）
+  - `fix/image-scroll-edge-20261222`（#5825，170fddf21）— 零冲突合入 f61f04a88：媒体叠卡到底/到顶不回绕 + 越界阻尼
+  - `fix/image-viewer-quote-20261222`（#5835，45a273ebe）— MANIFEST 顶撞保 base 版合入 efb95301a：灯箱游标项引用腿
+  - `feat/neblink-transfer-speed-20261220`（#5663，82391f811）— 合入 6232c7fa0：支上唯一提交=台账块（代码已由 perf/neblink-client-throughput-20261221 先行落 base），MANIFEST 保 base 版
+  - `fix/mobile-groupchat-polish-20261222`（#5858，473a3c7a5）— 合入 11343cb1a：messages.js 一处冲突保 base 版（#6015 已按同位恢复其 Bot 代发短路并扩档 senderBot‖isAgentSent），其余四修根腿随合
+  - `feat/mobile-official-face-5872-20261222`（#5872，4d4263d44）— 合入 7387e30d5：mobile/README.md 冲突取支版（0.4.0 官网页面即壳面），splash→/portal 智能路由七文件随合
+  - `feat/finish-auto-cleanup-20261219`（7c662c2b0）— 合入 c53f745cd：Finish 即清场（done 自动结束本会话等待型后台任务）；FinishTool/PromptCatalog 状态行冲突保 base standby 新语义，auto-end 实现与 docstring 随合，status 行 auto-end 句回填 5f9910f93
+  - `fix/recovered-session-open-perf-20261218`（fa9311dcb 等三支）— 合入 ee1be593c：SessionStore.scala 冲突保 base 版（批2 冷读侧车同能力已演进落 base），messages.js 读位锚点补页帽 25→2 真腿落 base
+- 跳过（不随本列车，理由照实）:
+  - `bug/5431-thinking-burn-20261219` — 已由 `bug/5431-thinking-burn-20261219-lf` 先行合入（050e3edb4 + e3652f330 / 2cd7d657e），本支为被取代原版，收编会回退
+  - `feat/bot-profile-ui-20261219` — botMode.js 8 处语义纠缠冲突（profile/soul/memory 写路重构 vs 基线演进），非显见语义不代裁；待分支作者对当前基线重导
+  - `hotfix/2026.12.18-beta.4-output-cap-20261219` / `feat/hotupdate-accel-beta2-20261222` — 旧发布版本号 bump 支，收编会污染 VERSION 语义
+  - 其余 2026-12-04..17 未合支（gate-cleanup / update-coordinator-b1 / unified-chat-search-b2 / debt-final / hot-restart-restore / workspace-open-impl 等）— 内容多被后续批次取代或为 WIP/设计支，未随本列车收编，待各自作者重导
+- Merge gate（5f9910f93 树）: sbt compile PASS（1191 main + 1677 test 源，0:02:26）；`testOnly *FinishToolSpec *BgTaskCancelSpec *DeviceBgTaskSpec *SleepPollStartupRuleSpec *RelayRemoteUpdateCoordinatorSpec` = **46/46 绿**（0:03:02，含 A8 即清场三腿 + Relay 协调器 prepare/confirm/later 全腿）；web node --test：stack-edge-bounds 6/6 绿、unread-read-report-retry 绿；Playwright 腿（imagegen-placeholder、lightbox-quote-cursor-leg）归发布批验收面
+- 日期：2026-12-24
+- 状态：收编完成；发布批（2026.12.24-beta.1）随后续流水线走（版本 bump → 全量门 → 出包 → 发布 → 设备更新）
+
+- 追加成员（07:45 作者侧移交；本列车共 13 支）:
+  - `fix/mobile-recording-20261224`（dab0cff6a 主批 + ac5665ef5 台账）— 合入随附其批记录块：旧壳 0.4.0 (2) 无法录音根因定位 + 页面层 LEGACY_SHELL 真因报错；官方脸 4d4263d44 与 mic 桥 d9c014534 已同树合流，发版批出壳包并装 iPhone 13 Pro（IPHONE_UDID=00008110-000E64313A20401E）
+  - `feat/app-native-release-dmg-20261224`（c6cf1f42d 主批 + 2545d4a5f 台账）— 下一合入随附其批记录块：品牌 icns 生成链 + DMG 打包步 + INSTALL.md；发布批按新版本号重出 DMG（旧号 2026.12.15-beta.1 产物不发布）
+---
+
 # B-13 用量偏差收敛 + 发布批可做部分盘点批 — 批记录
 
 - 台账：接 B-12（基线 23e8ce823）——①用量模型筛选级联（先 provider 后 model，provider 变更清模型键，web usage 面板同数据面）②热力图点格下钻明细表（web 下钻抽屉同构）③发布批不需作者密钥部分盘点（结论：为空，卡点照实列）④hit-0 斜纹对齐 web 精确样式（可选件，做——方向/纹色订正 B-12 近似档）
