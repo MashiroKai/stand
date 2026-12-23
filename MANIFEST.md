@@ -1,3 +1,19 @@
+# Worktree Manifest — #5885 内置浏览器打不开页面：动态导入 chunk 失效（fix/browser-takeover-stale-chunk-20261222）
+
+## 批次记录（叙述式）
+- **Branch**: `fix/ios-recovery-login-shell-20261223`（自 `faf25e6e61`（fix/app-audio-record-20261223 tip，mic 修复线）切出；tip `f760ae264`；waiting-merge，不 push、不打 tag、不改 VERSION）
+- **Task**: 作者 2026-12-23 12:30 追加令（最高优先）「先把我现在手机端优化一下让我能用起来」——目标：iPhone 13 Pro 上的 Stand App 能打开、登录、连引擎、看会话收发消息。
+- **根因**: 手机现行装机（faf25e6e61 构建）不含**未合入 feat/base** 的登录壳分支 feat/mobile-realapp-5833-20261222（login-first v0.3.0，作者 2026-12-22 13:13 令）⇒ 12:18 报「怎么回退了」；且该构建没编入 ShellBridge 桥（构建未走 build-on-mac.sh 步骤5，现场无 pod 行/无 ios/ShellBridge/无产物）⇒ 壳回退 web-dev 兜底面，fetch 探测死于引擎 probe CORS 无响应头（完整证据链见姊妹批 fix/ios-shell-connect-20261223 台账）。
+- **改动（本批）**:
+  - merge feat/mobile-realapp-5833-20261222（1e83957bf）：登录壳 www（v0.3.0；index.html:26 btn-login「登录 Stand 账号」→ 官网登录 → 设备列表 → 控制台）+ ShellBridge static_framework podspec + build-on-mac.sh step9/9 产物自检（壳桥编入 + ATS 放行，不达标 fail 构建，ios/build-on-mac.sh:163-175）+ ATS 键（realapp 线已入库 Info.plist NSAppTransportSecurity/NSLocalNetworkUsageDescription）。冲突仅 mobile/README.md 目录描述（两侧合并），www 零冲突（mic 修复线未触碰 www）。
+  - fix(mobile,ios) Podfile 桥行入库（f760ae264）：`pod 'ShellBridge', :path => '../../ios-plugin/ShellBridge'`——任何一次 pod install 自带桥（同姊妹批 63683b86f）。
+- **验证**:
+  - `node --test tests/shell-core.test.mjs` **13/13 PASS**（2026-12-23 12:35，recovery 合并树上）。
+  - 合并结果核对：mobile/www/assets/shell.js SHELL_VERSION = "0.3.0"；index.html btn-login 在位；shell-core.js OFFICIAL_LOGIN_URL 在位。
+  - 未验证：Mac 真机构建 + iPhone 装机（作者侧动作）。
+- **Mac 出包路径**: 同上次传输方式把本分支 mobile/ 同步到 Mac → `cd mobile && ./ios/build-on-mac.sh`（IPHONE_UDID 同前）→ iPhone 打开 App（副标题应为 v0.3.0，无「web-dev」字样）→「登录 Stand 账号」→ 官网登录 → 设备列表选引擎 → 进控制台。
+- **姊妹批**: `fix/ios-shell-connect-20261223`（自 feat/base @ 405e79f9a，tip 2d616c18a）——引擎 /api/health probe CORS 放行壳源跨腿 + 同款 Podfile/ATS 入库；HealthRoutesSpec 39/39 绿；随下次出版重启生效。
+
 # Worktree Manifest — iOS 构建补丁回写：CRLF 根治 + 部署目标 15.0 + Pods 钉版 + 签名团队 OU 解析（fix/ios-build-mac-20261223）
 
 ## 批次记录（叙述式）

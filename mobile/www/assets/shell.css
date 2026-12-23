@@ -1,31 +1,123 @@
-/* Stand mobile shell launcher — system font, token-ish palette, safe-area aware.
- * The console UI itself is served by the engine; this page is only the
- * shell's connection surface (Stage 2M scaffold). */
+/* Stand mobile shell launcher — 统一弹窗卡片家族（.nfc）+ 官网 auth 面 token。
+ *
+ * 台账 #5862（作者 2026-12-22 17:19 令）：登录面复用「跳转 / 接管控制台」那套
+ * 统一弹窗卡片 = stand web css/cards.css 的 .nfc 家族（接管卡 #takeover-box
+ * 的家族 token 逐值转录），设计语言 = 官网 mystand.space 登录面
+ * （website app/globals.css --auth-* 家族：渐变页底、墨色主按钮、下划线文字链）。
+ * 壳是独立静态页，不引产品 CSS，故 token 在此逐值落本地副本——值域以
+ * cards.css / sapphire.css / stand-tokens.css / design-system.css 现盘读数为准，
+ * 注释逐条标出处。控制台 UI 本体由引擎出；本页只是壳的入口面。
+ */
 
 :root {
-  --bg: #f4f6fb;
-  --card: #ffffff;
-  --ink: #17233b;
-  --ink-soft: #5b6b85;
-  --line: #dbe2ee;
-  --accent: #2563eb;
+  /* 官网登录页底渐变（website globals.css --auth-page-* 亮档逐值） */
+  --page-from: #f9fafb;
+  --page-via: #ffffff;
+  --page-to: rgba(238, 242, 255, 0.5);
+
+  /* .nfc 家族亮档（stand web css/cards.css :root 逐值 = 官网 auth chunk） */
+  --nfc-bg: #ffffff;
+  --nfc-border: #e5e7eb;
+  --nfc-heading: #111827;
+  --nfc-subtle: #9ca3af;
+  --nfc-label: #6b7280;              /* --auth-label */
+  --nfc-link: #6b7280;
+  --nfc-link-hover: #374151;
+  --nfc-link-deco: #e5e7eb;
+  --nfc-shadow: 0 2px 8px rgba(17, 24, 39, 0.04), 0 8px 24px rgba(17, 24, 39, 0.06);
+
+  /* 家族几何（cards.css 逐值；双主题同值） */
+  --nfc-radius: 18px;
+  --nfc-width: 384px;
+  --nfc-pad-top: 32px;
+  --nfc-pad-x: 32px;
+  --nfc-pad-bottom: 40px;
+  --nfc-gap-block: 40px;
+  --nfc-gap-title: 16px;
+  --nfc-lockup-h: 24px;
+  --nfc-lockup-w: 96px;
+
+  /* 家族字阶（design-system 槽现值：--ds-fs-card-hero 21 / --ds-fs-subtitle 14 /
+     --ds-fs-body 13 / --ds-fs-hint 12；--ds-lh-body 1.5） */
+  --nfc-title-size: 21px;
+  --nfc-body-size: 14px;
+  --nfc-body-lh: 1.5;
+  --fs-body: 13px;
+  --fs-hint: 12px;
+  --fs-meta: 11px;
+
+  /* 主按钮 = .g2-pill-primary 墨族（sapphire.css --btn-ink-* 逐值，与官网
+     --auth-btn-* 同源同值）+ 部件几何（--ds-radius-chip 6 / pill 999、按下
+     scale .98、状态过渡 120ms/按下 90ms） */
+  --btn-primary-bg: #111827;
+  --btn-primary-bg-hover: #374151;
+  --btn-primary-bg-active: #0b1220;
+  --btn-primary-ink: #ffffff;
+  --radius-chip: 6px;
+  --radius-input: 8px;
+  --radius-pill: 999px;
+
+  /* 输入与次级控件 = 官网 auth 输入 / social 次级按钮（globals.css 逐值） */
+  --input-bg: rgba(255, 255, 255, 0.7);
+  --input-border: #e5e7eb;
+  --input-border-focus: #9ca3af;
+  --input-placeholder: #9ca3af;
+  --quiet-bg: rgba(255, 255, 255, 0.7);
+  --quiet-bg-hover: #f9fafb;
+  --quiet-border: #e5e7eb;
+  --quiet-border-hover: #d1d5db;
+  --quiet-fg: #374151;
+  --sep: #e5e7eb;
+
+  /* 状态词（错误盒 = 官网 --auth-error-*；ok/warn 沿用壳既有状态色） */
+  --err: #dc2626;
+  --err-bg: #fef2f2;
+  --err-border: #fee2e2;
   --ok: #15803d;
   --warn: #b45309;
-  --err: #b91c1c;
-  --radius: 14px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0d1320;
-    --card: #151d2e;
-    --ink: #e5ebf7;
-    --ink-soft: #93a2bd;
-    --line: #263149;
-    --accent: #5b8cff;
+    /* 官网 auth dark 渐变（--auth-page-* dark = 背景/背景/淡蓝 5%） */
+    --page-from: #0d1117;
+    --page-via: #0d1117;
+    --page-to: rgba(96, 165, 250, 0.05);
+
+    /* .nfc 家族暗档（cards.css html[data-theme=dark] 逐值 = 官网 auth dark） */
+    --nfc-bg: #161b22;
+    --nfc-border: #2d333b;
+    --nfc-heading: #e6edf3;
+    --nfc-subtle: #6e7681;
+    --nfc-label: #98a0aa;
+    --nfc-link: #98a0aa;
+    --nfc-link-hover: #e6edf3;
+    --nfc-link-deco: #2d333b;
+    --nfc-shadow: 0 8px 32px rgba(0, 0, 0, 0.50), 0 2px 8px rgba(0, 0, 0, 0.35);
+
+    /* 墨族暗档（stand-tokens.css --btn-ink-* dark 逐值：反转近白面） */
+    --btn-primary-bg: #e6edf3;
+    --btn-primary-bg-hover: #ffffff;
+    --btn-primary-bg-active: #c9d1d9;
+    --btn-primary-ink: #0d1117;
+
+    /* 官网 auth dark 输入 / social 次级 */
+    --input-bg: rgba(22, 27, 34, 0.7);
+    --input-border: #2d333b;
+    --input-border-focus: #6e7681;
+    --input-placeholder: #6e7681;
+    --quiet-bg: rgba(22, 27, 34, 0.7);
+    --quiet-bg-hover: #1c2128;
+    --quiet-border: #2d333b;
+    --quiet-border-hover: #3d444d;
+    --quiet-fg: #e6edf3;
+    --sep: #2d333b;
+
+    --err: #f87171;
+    --err-bg: rgba(220, 38, 38, 0.12);
+    --err-border: rgba(248, 113, 113, 0.35);
     --ok: #4ade80;
     --warn: #fbbf24;
-    --err: #f87171;
   }
 }
 
@@ -34,73 +126,241 @@
 html, body { margin: 0; padding: 0; }
 
 body {
-  background: var(--bg);
-  color: var(--ink);
-  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans SC", "Microsoft YaHei", sans-serif;
-  /* 安全区：刘海/手势条不遮挡（四痛点之一，壳层兜底） */
-  padding: calc(env(safe-area-inset-top, 0px) + 20px) 18px calc(env(safe-area-inset-bottom, 0px) + 18px);
+  /* 官网登录面同构：min-h-screen + 居中 + 渐变页底（LoginContent.tsx:114）；
+     壳安全区兜底（刘海/手势条不遮挡） */
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: calc(env(safe-area-inset-top, 0px) + 32px) 20px
+    calc(env(safe-area-inset-bottom, 0px) + 20px);
+  background: linear-gradient(160deg, var(--page-from) 0%, var(--page-via) 55%, var(--page-to) 100%) fixed;
+  color: var(--nfc-heading);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
+    "Helvetica Neue", sans-serif;
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
 
-.shell { max-width: 430px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
-
-.shell-head { display: flex; align-items: center; gap: 12px; padding: 2px 2px 0; }
-/* 品牌标 = 方案 A「墨牌书法 S」（作者 2026-12-20 01:22 裁定；单色墨/纸，不用蓝底字母）。 */
-.shell-logo {
-  width: 46px; height: 46px; flex: none;
-  display: block; object-fit: contain;
-}
-@media (prefers-color-scheme: dark) {
-  /* 深色底上墨牌与背景同色系 ⇒ 一圈细线把牌面托出来。 */
-  .shell-logo { border-radius: 12px; box-shadow: 0 0 0 1px var(--line); }
-}
-.shell-head h1 { margin: 0; font-size: 21px; letter-spacing: .2px; }
-.shell-sub { margin: 2px 0 0; color: var(--ink-soft); font-size: 13px; }
-
-.card {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 14px;
+.shell {
+  width: 100%;
+  max-width: var(--nfc-width);
+  /* 垂直居中（官网登录 flex items-center 同构）；内容超高时 auto 归零自然顶滚 */
+  margin: auto 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--nfc-gap-title);
 }
 
-.field-label { display: block; font-size: 13px; color: var(--ink-soft); margin: 0 0 8px; }
+/* ---- 统一弹窗卡片 .nfc（cards.css .nfc 基准卡体逐值） -------------------- */
+
+.nfc {
+  width: var(--nfc-width);
+  max-width: 100%;
+  padding: var(--nfc-pad-top) var(--nfc-pad-x) var(--nfc-pad-bottom);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  background: var(--nfc-bg);
+  border: 1px solid var(--nfc-border);
+  border-radius: var(--nfc-radius);
+  box-shadow: var(--nfc-shadow);
+  color: var(--nfc-heading);
+}
+
+/* 官方横排字标 lockup（内联 SVG，currentColor；cards.css .nfc-lockup） */
+.nfc-lockup {
+  display: block;
+  width: var(--nfc-lockup-w);
+  height: var(--nfc-lockup-h);
+  color: var(--nfc-heading);
+  flex-shrink: 0;
+}
+
+.nfc-title {
+  margin: var(--nfc-gap-block) 0 0;
+  font-size: var(--nfc-title-size);
+  font-weight: 600;
+  letter-spacing: -0.2px;
+  line-height: 1.4;
+  color: var(--nfc-heading);
+}
+
+.nfc-body {
+  margin: var(--nfc-gap-title) 0 0;
+  max-width: 320px;
+  font-size: var(--nfc-body-size);
+  line-height: var(--nfc-body-lh);
+  color: var(--nfc-subtle);
+}
+
+/* 动作行（cards.css .nfc-actions；.is-center 居中变体） */
+.nfc-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  margin: var(--nfc-gap-block) 0 0;
+}
+
+/* ---- 主按钮 = .g2-pill-primary（glass.css 逐值）× 卡内部件档（cards.css
+   .nfc-actions .g2-pill：h34 / pad 0 20 / 13px）---------------------------- */
+
+.g2-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  padding: 0 20px;
+  border: 1px solid var(--btn-primary-bg);
+  border-radius: var(--radius-chip);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  font-family: inherit;
+  font-size: var(--fs-body);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 90ms ease,
+    background-color 120ms ease,
+    border-color 120ms ease,
+    opacity 120ms ease;
+}
+.g2-pill:hover { background: var(--btn-primary-bg-hover); border-color: var(--btn-primary-bg-hover); }
+.g2-pill:active { background: var(--btn-primary-bg-active); border-color: var(--btn-primary-bg-active); transform: scale(0.98); }
+.g2-pill:focus-visible { outline: 2px solid #9ca3af; outline-offset: -2px; }
+.g2-pill:disabled { cursor: not-allowed; opacity: 0.5; }
+.g2-pill:disabled:active { transform: none; }
+
+/* ---- 极简文字动作（cards.css .nfc-link；块距用相邻档 16 —— 家族里
+   错误行贴随动作行同用 gap-title，文字动作与动作行同属相邻件）-------------- */
+
+.nfc-link {
+  margin: var(--nfc-gap-title) 0 0;
+  padding: 0;
+  background: none;
+  border: none;
+  font-family: inherit;
+  font-size: var(--nfc-body-size);
+  font-weight: 500;
+  color: var(--nfc-link);
+  text-decoration: underline;
+  text-decoration-color: var(--nfc-link-deco);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  border-radius: var(--radius-chip);
+  transition: color 160ms ease;
+}
+.nfc-link:hover { color: var(--nfc-link-hover); }
+.nfc-link:focus-visible { outline: 2px solid #9ca3af; outline-offset: 0; }
+
+/* ---- 高级「服务器选择」：默认折叠，不在主路径上。面板 token 与登录卡
+   同一套（--nfc-bg/border/radius/shadow），表单排版左对齐 ------------------- */
+
+.adv { width: 100%; text-align: center; }
+
+.adv > summary {
+  display: inline-block;
+  cursor: pointer;
+  padding: 10px 12px;
+  font-size: var(--fs-hint);
+  color: var(--nfc-subtle);
+  list-style: none;
+  user-select: none;
+  border-radius: var(--radius-chip);
+}
+.adv > summary::-webkit-details-marker { display: none; }
+.adv > summary::before { content: "▸"; display: inline-block; margin-right: 6px; transition: transform 0.15s; }
+.adv[open] > summary::before { transform: rotate(90deg); }
+.adv > summary:focus-visible { outline: 2px solid #9ca3af; outline-offset: 0; }
+
+.adv-panel {
+  margin-top: 4px;
+  padding: 20px;
+  text-align: left;
+  background: var(--nfc-bg);
+  border: 1px solid var(--nfc-border);
+  border-radius: var(--nfc-radius);
+  box-shadow: var(--nfc-shadow);
+}
+
+.field-label { display: block; font-size: var(--fs-hint); color: var(--nfc-label); margin: 0 0 6px; }
 .field-row { display: flex; gap: 8px; align-items: center; }
 .field-row input {
   flex: 1; min-width: 0;
-  padding: 10px 12px; font-size: 15px;
-  border: 1px solid var(--line); border-radius: 10px;
-  background: var(--bg); color: var(--ink);
+  padding: 10px 12px; font-size: var(--nfc-body-size); font-family: inherit;
+  color: var(--nfc-heading);
+  border: 1px solid var(--input-border); border-radius: var(--radius-input);
+  background: var(--input-bg); backdrop-filter: blur(12px);
+  transition: border-color 120ms ease;
 }
-.field-row input:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+.field-row input::placeholder { color: var(--input-placeholder); }
+.field-row input:focus { outline: none; border-color: var(--input-border-focus); }
 
-.btn {
-  padding: 10px 16px; font-size: 15px; border-radius: 10px;
-  border: 1px solid var(--line); background: var(--card); color: var(--ink);
-  cursor: pointer; flex: none;
+/* 次级按钮 = 官网 social 次级（SocialButton class 串逐值） */
+.btn-quiet {
+  flex: none;
+  padding: 10px 16px; font-size: var(--nfc-body-size); font-weight: 500; font-family: inherit;
+  color: var(--quiet-fg);
+  border: 1px solid var(--quiet-border); border-radius: var(--radius-input);
+  background: var(--quiet-bg); backdrop-filter: blur(12px);
+  cursor: pointer; touch-action: manipulation;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-.btn:disabled { opacity: .55; }
+.btn-quiet:hover { background: var(--quiet-bg-hover); border-color: var(--quiet-border-hover); }
+.btn-quiet:disabled { cursor: not-allowed; opacity: 0.5; }
+.btn-quiet:focus-visible { outline: 2px solid #9ca3af; outline-offset: 0; }
 
-.hint { margin: 8px 0 0; font-size: 12px; color: var(--ink-soft); }
+.hint { margin: 8px 0 0; font-size: var(--fs-hint); color: var(--nfc-subtle); line-height: 1.6; }
 
 .hidden { display: none !important; }
 
-.state-title { margin: 0 0 4px; font-weight: 700; font-size: 16px; }
-.state-detail { margin: 0 0 8px; font-size: 13px; color: var(--ink-soft); }
+/* 检测状态卡 = 官网子卡（--auth-social-bg-hover 底 + card-border 描边） */
+.state {
+  margin: 12px 0 0;
+  padding: 12px 16px;
+  border: 1px solid var(--nfc-border);
+  border-radius: var(--radius-input);
+  background: var(--quiet-bg-hover);
+  text-align: left;
+}
+.state-title { margin: 0 0 4px; font-weight: 600; font-size: var(--nfc-body-size); color: var(--nfc-heading); }
+.state-detail { margin: 0 0 8px; font-size: var(--fs-hint); color: var(--nfc-subtle); line-height: 1.5; word-break: break-all; }
 .state.ok .state-title { color: var(--ok); }
 .state.refuse .state-title { color: var(--err); }
-.state.busy .state-title { color: var(--ink-soft); }
+.state.busy .state-title { color: var(--nfc-subtle); }
 
-.kv { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13px; }
-.kv dt { color: var(--ink-soft); margin: 0; }
-.kv dd { margin: 0; word-break: break-all; }
+.kv { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: var(--fs-hint); }
+.kv dt { color: var(--nfc-subtle); margin: 0; }
+.kv dd { margin: 0; color: var(--nfc-heading); word-break: break-all; }
 
-.check-result { font-size: 13px; color: var(--ink-soft); word-break: break-all; }
-.check-result.ok { color: var(--ok); }
-.check-result.warn { color: var(--warn); }
-.check-result.err { color: var(--err); }
+/* 进入控制台 = 官网主按钮形（LoginContent 主钮 class 串：rounded-lg + py-2.5 + 14px） */
+.btn-primary {
+  margin-top: 12px;
+  width: 100%;
+  padding: 10px 16px; font-size: var(--nfc-body-size); font-weight: 500; font-family: inherit;
+  color: var(--btn-primary-ink);
+  border: 1px solid var(--btn-primary-bg); border-radius: var(--radius-input);
+  background: var(--btn-primary-bg);
+  cursor: pointer; touch-action: manipulation;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.btn-primary:hover { background: var(--btn-primary-bg-hover); border-color: var(--btn-primary-bg-hover); }
+.btn-primary:focus-visible { outline: 2px solid #9ca3af; outline-offset: 0; }
 
-.shell-foot { text-align: center; color: var(--ink-soft); font-size: 12px; padding-top: 6px; }
-.shell-foot p { margin: 0; }
+.bridge-note { margin: 12px 0 0; font-size: var(--fs-hint); color: var(--warn); text-align: left; }
+
+/* ---- 版本脚注（诊断信息，不进卡片家族） ---------------------------------- */
+
+.shell-foot { margin-top: 16px; text-align: center; }
+.shell-foot p { margin: 2px 0; font-size: var(--fs-meta); color: var(--nfc-subtle); }
