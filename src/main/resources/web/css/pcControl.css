@@ -1,0 +1,143 @@
+/* pcControl.css — 「电脑控制」Canvas 页（上下分栏：实时桌面 / 内置终端）。
+   令牌取 design-system/--ds-* 与 base.css 主题变量；浅深主题自动跟随。 */
+
+.pc-control-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 12px 16px 16px;
+  gap: 10px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+/* ── 顶带：标题 + shell 分段 + 启停 ── */
+.pc-ctl-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex: none;
+}
+.pc-ctl-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-1, var(--text, inherit));
+  white-space: nowrap;
+}
+.pc-ctl-shells {
+  display: inline-flex;
+  border: 1px solid var(--border-1, var(--border, rgba(128, 128, 128, 0.35)));
+  border-radius: var(--ds-radius-input);
+  overflow: hidden;
+}
+.pc-ctl-shells .pc-ctl-shell {
+  border: none;
+  border-radius: var(--ds-radius-none);
+}
+.pc-ctl-shells .pc-ctl-shell + .pc-ctl-shell {
+  border-left: 1px solid var(--border-1, var(--border, rgba(128, 128, 128, 0.35)));
+}
+.pc-ctl-btn {
+  appearance: none;
+  border: 1px solid var(--border-1, var(--border, rgba(128, 128, 128, 0.35)));
+  background: transparent;
+  color: var(--text-1, var(--text, inherit));
+  font-size: 12px;
+  line-height: 1;
+  padding: 7px 12px;
+  border-radius: var(--ds-radius-input);
+  cursor: pointer;
+}
+.pc-ctl-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.pc-ctl-btn:not(:disabled):hover {
+  background: var(--hover-bg, rgba(128, 128, 128, 0.12));
+}
+.pc-ctl-primary {
+  background: rgb(var(--sapphire, 59 130 246));
+  border-color: transparent;
+  color: #fff;
+}
+.pc-ctl-primary:disabled {
+  opacity: 0.5;
+}
+.pc-ctl-shell.pc-ctl-active {
+  background: var(--hover-bg, rgba(128, 128, 128, 0.16));
+  font-weight: 600;
+}
+.pc-ctl-status {
+  font-size: 12px;
+  color: var(--text-2, var(--text-muted, inherit));
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc-ctl-status-err {
+  color: #e5484d;
+}
+
+.pc-ctl-note {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-2, var(--text-muted, inherit));
+  opacity: 0.85;
+}
+
+/* ── 上半：实时桌面 ── */
+.pc-ctl-screen {
+  flex: 3 1 0;
+  min-height: 120px;
+  border: 1px solid var(--border-1, var(--border, rgba(128, 128, 128, 0.35)));
+  border-radius: var(--ds-radius-button);
+  background: #141820;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pc-ctl-screen img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+  outline: none;
+  user-select: none;
+}
+.pc-ctl-screen img:focus {
+  outline: none;
+}
+.pc-ctl-screen-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(216, 222, 233, 0.5);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+/* ── 下半：终端 ── */
+.pc-ctl-term {
+  flex: 2 1 0;
+  min-height: 140px;
+  border: 1px solid var(--border-1, var(--border, rgba(128, 128, 128, 0.35)));
+  border-radius: var(--ds-radius-button);
+  background: #141820;
+  overflow: hidden;
+  padding: 4px;
+  box-sizing: border-box;
+}
+.pc-ctl-term #pc-ctl-term {
+  width: 100%;
+  height: 100%;
+}
+.xterm .xterm-viewport {
+  background-color: #141820 !important;
+}

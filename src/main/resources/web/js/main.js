@@ -335,6 +335,7 @@ import { initLightbox } from './lightbox.js';
 // tabs); plugins.js owns the activity-bar entry now (2026-09-04 件 B).
 import './agentManager.js';
 import { openPlugins } from './plugins.js';
+import './pcControl.js';
 import { initColResizers } from './colResizer.js';
 import { initActivityBar, toggleSideBar, enableFriendPanels } from './activityBar.js';
 // diff 拆面板批（2026-10-22）：左栏「变更文件」面板 boot 挂点（面板 DOM + 注册；
