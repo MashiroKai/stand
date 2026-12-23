@@ -378,6 +378,11 @@ object RootLayout:
     AccountRoot.PointerFileName,
     AccountRoot.LayoutFileName,
     ReportFileName,
+    // B2 租户登记表（2026-12-23）：机器层租户口径，**绝不自迁**（迁进账号根 =
+    // 宿主丢失租户视图）。名单本体在 core.tenant.TenantRegistry.FileName；本件在
+    // core.root 层不反向依赖 core.tenant，字面按 install-manifest.json 等同款
+    // 维护（改名需两处同步，TenantRegistrySpec 钉文件名）。
+    "tenants.json",
     // 生命周期（设备层）
     ".pid",
     ".pid.meta",

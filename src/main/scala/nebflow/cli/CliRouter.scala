@@ -357,6 +357,10 @@ object CliRouter:
       "change",
       "bots",
       "projects",
+      // 多租户阶段 1 B2（2026-12-23）：`tenant` 组全为纯本机离线编排（机器根
+      // tenants.json 登记表读写 + 子进程启停，零网关依赖；start/stop 与
+      // restart/switch 同款自编排，不依赖事前 ctx.client）——离线归类同 account 族。
+      "tenant",
       // 事件触发探针模板库（台账 #5527，2026-12-19）：`probe` 是纯本机离线工具
       // （模板脚本来自打包资源，零网关），离线归类同 recall / plugins 判据。
       "probe"

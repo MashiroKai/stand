@@ -1,5 +1,6 @@
 package nebflow.neblink.identity
 
+import nebflow.core.tenant.TenantRegistry
 import nebflow.neblink.core.*
 import nebflow.neblink.logto.*
 import nebflow.shared.Branding
@@ -103,9 +104,18 @@ object EnrollGuard:
    * Live decision — reads the current data root and the explicit switch.
    * Automatic paths (boot client, silent re-login) use this
    * and are gated exactly as before.
+   *
+   * B2（2026-12-23）：登记表白名单 —— 宿主登记表里已登记的租户根放行自动入网
+   * （设计 §4.12 阶段 1）；非登记根的语义逐字不变。
    */
   def enrollRefusal(serverUrl: String): Option[String] =
-    enrollRefusal(serverUrl, DeviceIdentity.isNonDefaultHome, explicitAllowEnv)
+    enrollRefusal(
+      serverUrl,
+      DeviceIdentity.isNonDefaultHome,
+      explicitAllowEnv,
+      explicitUserAction = false,
+      registeredRoot = TenantRegistry.isRegisteredHere
+    )
 
   /**
    * Live decision with the explicit-user-action release (案 C ①(b), 2026-09-14).
@@ -115,22 +125,32 @@ object EnrollGuard:
    * proved the user drove the login (see the object doc).
    */
   def enrollRefusal(serverUrl: String, explicitUserAction: Boolean): Option[String] =
-    enrollRefusal(serverUrl, DeviceIdentity.isNonDefaultHome, explicitAllowEnv, explicitUserAction)
+    enrollRefusal(
+      serverUrl,
+      DeviceIdentity.isNonDefaultHome,
+      explicitAllowEnv,
+      explicitUserAction,
+      registeredRoot = TenantRegistry.isRegisteredHere
+    )
 
   /**
    * Pure decision core (testable): `Some(reason)` = the automatic enroll must
    * be refused; `None` = proceed exactly as before. `explicitUserAction`
    * defaults to `false` so the pre-案-C call shape keeps its old semantics.
+   * B2: `registeredRoot = true`（宿主登记表在册的租户根）⇒ 放行 —— 白名单排在
+   * explicitAllow 之后、isProdHost 之前（操作员声明的租户即显式意图的一种）。
    */
   def enrollRefusal(
     serverUrl: String,
     nonDefaultHome: Boolean,
     explicitAllow: Boolean,
-    explicitUserAction: Boolean = false
+    explicitUserAction: Boolean = false,
+    registeredRoot: Boolean = false
   ): Option[String] =
     if explicitUserAction then None
     else if !nonDefaultHome then None
     else if explicitAllow then None
+    else if registeredRoot then None
     else if !isProdHost(serverUrl) then None
     else
       Some(
