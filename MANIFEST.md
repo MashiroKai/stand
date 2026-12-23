@@ -1,3 +1,38 @@
+# Worktree Manifest — 独立 App 纯原生路线 B · 会话视图完整化批 B-3（feat/app-native-b3-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `feat/app-native-b3-20261223`（切点 `b3dc0dd17` = B-2 tip；feat/base @ `5b2c58a4b` 不含 B-2，按简报备选条款以 B-2 tip 为切点，merge-base 已验证；waiting-merge，不 push、不合入 feat/base）
+- **Worktree**: `D:\stand\stand\.stand\worktrees\app-native-b3-20261223`；本批唯一提交（代码 + 本清单同笔）。
+- **Task**: 台账 #5956 批 B-3「会话视图完整化」——①消息类型渲染面（user/ai/tool/ask 卡片子集 SwiftUI 渲染 + 单测钉住）；②媒体附件离线缓存（磁盘缓存 + 离线可读 + 上限/清理策略）；③流式 live 更新（WS，复用 B-2 EngineWebSocketChannel）；④长列表性能（LazyVStack/分页 + 5000+ 行实测留档）。
+- **改动**（native/ios 33 文件 = 修改 15 + 新增 18）:
+  - Core 新增：`Live/LiveUpdateEngine.swift`（消费 WS events 的会话在途状态机：deltaText/thinking/toolCards/injectedRows/isFinished；sessionList 帧镜像 upsert + "" 通道；`changes: AsyncStream`；mutate 显式锁）、`Media/AttachmentCache.swift`（磁盘缓存 Caches/StandKitAttachments，键 s-<sha256>/c-<cid>/p-<pathhash>；200MiB 预算 LRU atime 逐出至 ≤90%）、`Media/MediaAttachmentResolver.swift`（票签发→cid 腿→票据腿回落→缓存；在飞去重；离线磁盘直读）、`Render/MessageContent.swift`（rawJSON→消息类型枚举 user/ai/tool/ask/askUser/agent/askPermission/system/mcpCard + resolvedAsks 作答扫描）、`Render/MarkdownLite.swift`（块级标题/段落/围栏/列表/引用/分隔线 + 行内粗斜/code/link；图片降级 link span）。
+  - Core 修改：`Engine/EngineModels.swift`（HistoryPage.rawRows 客户端捕获字段 + HistoryWire.rawMessageRows sortedKeys+withoutEscapingSlashes 无损镜像）、`Engine/EngineSendChannel.swift`（EngineEvent 帧族枚举 + MessageAttachment + EngineEventFrame.parse：收据族四帧不越界、缺键安全、未知类型落 unknown）、`Engine/EngineWebSocketChannel.swift`（+`events: AsyncStream<EngineEvent>`；收据优先否则事件）、`Engine/EngineAPI.swift`（mintMediaTickets/fetchMediaObject/fetchMediaByTicket + MediaTicket + EngineRequestFactory 三腿构造）、`Engine/URLSessionEngineAPI.swift`（三腿实现 + history 附 rawRows）、`Sync/SessionSync.swift`（encodeRaw rawRows 优先无损镜像）。
+  - UI：`MessageViews.swift`（新——MessageRowView 分发 + UserBubble/AiMessage(MarkdownLite)/ToolCard(默认折叠)/LiveToolCard/AskRow/AskUserCard(只读)/Agent/AskPermission/System/McpCard/Unknown/Recalled 行）、`AttachmentStore.swift`（新——@Observable 内存面 + 磁盘直读 + 后台拉取 width 240）、`ScrollPerfProbe.swift`（新——CADisplayLink(FrameRecorder 实例) 程序化贴底↔回顶 8s，JSON 落 tmp + NSLog B3PERF）、`SessionDetailModel.swift`（live/attachmentStore/displayLimit 窗口增长 loadOlder 双腿/observeLive 收口 400ms 后刷新+clear/e2eAutoRecall/e2ePerfProbe）、`SessionDetailView.swift`（ScrollView+LazyVStack+bottom-anchor 贴底 + liveSection + 三 .task）、`SessionListModel.swift`（observeListLive "" 通道→reload + attachmentResolver/Store 装配）、`SessionListView.swift`（+observeListLive）。
+  - App：`StandKitAppApp.swift`（AttachmentCache+Resolver(有凭据)/LiveUpdateEngine 常建(无通道纯状态机)/种子装配）、`E2ESeed.swift`（新——STANDKIT_E2E_RENDER_SEED 13 行各类型样例 / PERF_SEED=n 行种子+探针 / LIVE_SEED 注入在飞轮次不收口）。
+  - 测试（7 新 + 3 桩补齐）：EngineEventFrameTests / MessageContentTests / MarkdownLiteTests / AttachmentCacheTests / LiveUpdateEngineTests / HistoryWireTests / LongSessionPerfTests（四 measure 分四用例）；SessionSyncTests / HistoryPaginationTests / MirrorConsistencyTests 桩补三媒体方法（空实现）。
+  - E2E：`native/ios/e2e/b3-live-streaming.mjs`（MiniWS 同 B-2 形，5 腿）。文档：`README.md`（结构树 + B-3 段：渲染面/WS 选型理由/缓存策略/长列表/E2E 种子）、`PERF-BUDGET.md`（新——预算线表 + 实测读数表）。
+- **验证**（Mac Mashiros-MacBook-Pro scratch `/Users/kaiyu/stand-native-b3-20261223/native/ios/` 单向同步构建副本，tarball 经临时文件服务器传输，sha256 核对）:
+  - `swift build` ✓；`swift test` **Executed 117 tests, with 0 failures**（58 B-2 基线 + 59 新）。
+  - xcodebuild：`-scheme StandKitCore`（iOS）**BUILD SUCCEEDED**、`-scheme StandKitUI`（iOS）**BUILD SUCCEEDED**、App `-destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/b3-dd` **BUILD SUCCEEDED**（指定具体机型名 destination 解析报错，generic 可过——B-2 同坑）。
+  - wire E2E `node e2e/b3-live-streaming.mjs`（Windows 侧直连本机真引擎 :6138，Bearer 沙盒）：**5/5 PASS**——L0 Bearer 轨握手、L1 immediateInput→textDelta×10+thinkingDelta×5+done（doneModel UTSC/deepseek-flash；帧族实采 textDelta/thinkingDelta/done/sessionBusy/usageUpdate/agentThinking/agentStart/agentToolStart/agentToolEnd/sessionList/heldReceipts/nf-cache-invalidate/serverConfig/backgroundTaskUpdate/delegateStatsUpdate）、L2 toolEnd 帧形（本轮无工具调用=软读数，帧形契约由单测钉住）、L3 sessionList 广播 signal→refetch 契约、cleanup（DELETE=200）；证据 `evidence/b3-live-streaming.json`。
+  - node --test 红集零新增（node v22.20 Windows，口径 `node --test scripts/tests/*.test.mjs tests/*.test.mjs test/*.test.js`，与 B-2 先例同形）：基线（B-2 worktree @ b3dc0dd17）与改后（本 worktree）**双 1123 tests / 1091 pass / 30 fail / 2 skipped**；逐字 diff 唯一差异为 SKIP 注释内嵌 worktree 路径（环境工件）；名称级红集完全一致（30 个基线既有红：delegate-chain×2 vm.SourceTextModule 崩、playwright 未装 skip 前置、静态闸真树红等）。证据 `evidence/node-test-{baseline,after}.txt`、`redset-{baseline,after}.txt`、`redset-verbatim-diff.txt`、`redset-after-names.txt`。
+  - 模拟器腿（iPhone 16 Pro BF0C51BA，iOS 26.4 sim runtime，bundle `space.mystand.native`）：渲染样例截图 ✓（tool 错误卡/ask 行/askUser 已答卡/user/agent/askPermission/system/mcpCard/注入行全渲染正确）；流式面截图 ✓（live 工具卡 spinner + 思考行 + 流式文本 + 蓝 caret）；性能腿 ✓（PERF_SEED=5000：镜像 5000 行/显示窗 200 行，探针 8s）。截图归档 neblink captures `20261223-161557-b3-render.png` / `20261223-161624-b3-live.png` / `20261223-161956-b3-perf.png`。
+  - 性能预算（`PERF-BUDGET.md` 实测读数表全表）：滚动 avgFPS **60.4**（≥45 ✓）/ p95 **16.67ms**（≤34 ✓）/ 卡顿帧 **1/483=0.2%**（≤5 ✓；232.95ms 单离群为首帧布局 hitch）；单测 measure：尾窗读 avg 3ms ✓（≤8）、全量读稳态 68–126ms **贴线**（≤120；首迭代 993ms 冷启预热）、尾覆盖写 avg 1.4ms ✓（≤40）、作答扫描 avg 1ms ✓（≤4）。
+- **发现（如实上报，不在本批修）**:
+  - **sessionList 广播语义**（探针双轮实测钉死）：create → 恰 1 帧（t+0s，**快照先于新行落库，不含新行**）；帧后 REST 读后写含新行；**delete → 5s/8s 窗口零帧（无广播）**。故客户端契约定为「帧=变更信号→重取 REST」（SessionListModel.observeListLive 如此实现）；跨客户端删除同步依赖下一帧或手动刷新——引擎侧属 Scala 面，留后续批。
+  - 流式增量只经 /ws（无 REST 增量端点，B-1 实测复核）→ 传输选型 WS；sim 内 iOS 26.x 回环 WS 限制（B-2 坐实）依旧，流式 UI 面在 sim 以种子注入呈现（LIVE_SEED），wire 语义由真引擎 wire E2E + LiveUpdateEngine 单测覆盖。
+  - attachments 键面恰三键 name/type/path（path=引擎侧绝对路径）；nf-ticket 应答 tickets{path:{t,exp,uses,size,cid,sha256}}+rejected；**真图下载腿未跑**（sim 无凭据 + 引擎图会话未查）——cid/票据两腿的实网行为未实采，开放项。
+  - node --test 红集 30 fail 为基线既有（与 B-2 记录的 22 fail 相比多 8：新增批次的静态闸红为本仓主线后移所致，两树逐字一致，与本批无关）。
+- **开放项与假设**: askUser 只读渲染（作答通道不在 B-3 范围，建议 B-4）；MarkdownLite 子集不含表格/数学/嵌套引用；显示窗 200 行 vs 镜像 5000 行（loadOlder 双腿按需增长）；内存腿未采样（探针无内存字段，B-5 真机补 Instruments）；全量读预算线建议按「冷启分离」口径在 B-5 重校准。
+
+## 红线遵守
+- 主检出只读：D:\stand\stand 仅经 git worktree 写入 `.stand/worktrees/app-native-b3-20261223`；不 push、不 tag、不改 VERSION、不合入 feat/base；未改 Scala / 引擎侧任何文件。
+- 凭据零打印：token 自 `C:\Users\admin\.stand\auth.json`（单字符串 JSON，43 字符 base64url）经命令替换注入环境变量，值全程未进上下文/日志/命令行回显；沙盒会话用后 DELETE=200（E2E cleanup 腿）。
+- :6138 引擎只连不重启（15:59:53 引擎换包重启为作者所为，本批仅重连验证）；Mac 侧未再起转发器。
+- 清理收口：Windows 侧临时文件服务器（6199 端口）随引擎重启已亡（无残留）；探针脚本与证据留 `.stand/tmp/app-native-b3-20261223/`（库外）；Mac `/tmp/b3-sync.tar.gz`、`/tmp/b3-dd` 未清（Mac 离线，macOS /tmp 重启自清，风险零）。
+
+
+
 # Worktree Manifest — 独立 App 纯原生路线 B · 发件箱与重连同步批 B-2（feat/app-native-b2-20261223）
 
 ## 批次记录（叙述式）

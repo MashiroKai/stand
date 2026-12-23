@@ -29,6 +29,10 @@ public final class EngineWebSocketChannel: NSObject, EngineSendChannel, URLSessi
     private let receiptsCont: AsyncStream<EngineSendReceipt>.Continuation
     public let connected: AsyncStream<Void>
     private let connectedCont: AsyncStream<Void>.Continuation
+    /// 渲染/流事件流（B-3）：收据族之外的引擎推帧（textDelta/toolEnd/done/injectedUser/
+    /// sessionList/…）。与 receipts 分流：每帧先试收据解析，再试事件解析。
+    public let events: AsyncStream<EngineEvent>
+    private let eventsCont: AsyncStream<EngineEvent>.Continuation
 
     public init(config: EngineConfig) {
         self.config = config
@@ -45,12 +49,16 @@ public final class EngineWebSocketChannel: NSObject, EngineSendChannel, URLSessi
         let (cx, cc) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(8))
         self.connected = cx
         self.connectedCont = cc
+        let (ex, ec) = AsyncStream<EngineEvent>.makeStream(bufferingPolicy: .unbounded)
+        self.events = ex
+        self.eventsCont = ec
         super.init()
     }
 
     deinit {
         receiptsCont.finish()
         connectedCont.finish()
+        eventsCont.finish()
     }
 
     // MARK: 契约面
@@ -118,6 +126,7 @@ public final class EngineWebSocketChannel: NSObject, EngineSendChannel, URLSessi
         pending.forEach { $0.resume(returning: false) }
         connectedCont.finish()
         receiptsCont.finish()
+        eventsCont.finish()
     }
 
     // MARK: 内部 —— 握手/发送/接收/重连
@@ -186,6 +195,9 @@ public final class EngineWebSocketChannel: NSObject, EngineSendChannel, URLSessi
             if case .string(let text) = msg {
                 if let receipt = SendFrameFactory.parseReceipt(text) {
                     ingest(receipt)
+                } else if let event = EngineEventFrame.parse(text) {
+                    // 渲染/流事件面（B-3）：收据族之外的推帧分流到 events。
+                    eventsCont.yield(event)
                 }
             }
         }

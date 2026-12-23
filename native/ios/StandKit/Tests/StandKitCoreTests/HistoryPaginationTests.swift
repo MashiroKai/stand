@@ -49,6 +49,11 @@ final class PagedStubEngineAPI: EngineAPI, @unchecked Sendable {
     private func engineRows(_ range: Range<Int>) -> [UiMessageDTO] {
         range.map { UiMessageDTO(type: $0 % 2 == 0 ? "user" : "ai", text: "msg-\($0)", timestamp: Int64(1_000 + $0)) }
     }
+
+    // B-3 媒体面桩（本文件测试不触媒体；空实现保协议一致性）。
+    func mintMediaTickets(sessionId: String, paths: [String]) async throws -> [MediaTicket] { [] }
+    func fetchMediaObject(cid: String, name: String, width: Int?) async throws -> Data { Data() }
+    func fetchMediaByTicket(path: String, ticket: String) async throws -> Data { Data() }
 }
 
 final class HistoryPaginationTests: XCTestCase {
@@ -158,5 +163,9 @@ final class HistoryPaginationTests: XCTestCase {
         func history(sessionId: String, limit: Int?, offset: Int?, latest: Bool) async throws -> HistoryPage {
             first
         }
+        // B-3 媒体面桩（本文件测试不触媒体）。
+        func mintMediaTickets(sessionId: String, paths: [String]) async throws -> [MediaTicket] { [] }
+        func fetchMediaObject(cid: String, name: String, width: Int?) async throws -> Data { Data() }
+        func fetchMediaByTicket(path: String, ticket: String) async throws -> Data { Data() }
     }
 }

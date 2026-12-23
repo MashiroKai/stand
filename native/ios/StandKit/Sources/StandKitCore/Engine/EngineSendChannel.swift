@@ -29,6 +29,155 @@ public enum EngineSendReceipt: Equatable, Sendable {
     case error(message: String)
 }
 
+// MARK: - 渲染/流事件面（B-3）：引擎推帧 → 类型化事件（对齐锚点：AgentStreamPipelines.scala
+// textDelta/thinkingDelta/toolStart/toolArgDelta/toolEnd/done；InjectionChannel.scala 注入行；
+// SessionService.scala sessionList；WebSocketRoutes.scala attachmentsSaved / streamReset /
+// interrupted）。加宽纪律：缺键安全、未知帧不炸（→ .unknown，消费方忽略）。
+
+/// 附件元素（user 行 attachments：引擎实形恰三键 name/type/path；type = "image"|"file"）。
+public struct MessageAttachment: Equatable, Sendable {
+    public let name: String
+    public let kind: String
+    public let path: String?
+
+    public init(name: String, kind: String, path: String?) {
+        self.name = name
+        self.kind = kind
+        self.path = path
+    }
+}
+
+public enum EngineEvent: Equatable, Sendable {
+    /// 流式 AI 文本增量（追加到在飞气泡；round/block 为分段标记，缺席 = nil）。
+    case textDelta(sessionId: String, delta: String, round: Int?, block: Int?)
+    /// 思考流增量（web 面独立 thinking 行）。
+    case thinkingDelta(sessionId: String, delta: String)
+    /// ask 模式流式增量。
+    case askTextDelta(sessionId: String, delta: String)
+    /// 工具开始（label = 工具显示名）。
+    case toolStart(sessionId: String, label: String)
+    /// 工具入参流（toolName + 增量文本）。
+    case toolArgDelta(sessionId: String, toolName: String, delta: String)
+    /// 工具收口（终卡：label/summary/content/isError[+input]）。
+    case toolEnd(sessionId: String, label: String, summary: String, content: String, isError: Bool)
+    /// 轮次收口（done：可带 model/finalText）。
+    case done(sessionId: String, model: String?, finalText: String?)
+    /// 流重置（重试/截断：清在飞文本缓冲）。
+    case streamReset(sessionId: String?, reason: String?)
+    /// 轮次被中断（未走 done 的收口；UI 按 turn 已结束处理）。
+    case interrupted(sessionId: String?)
+    /// 注入 user 行（系统/日程/委托/邮件事件广播，全量行：injected=true）。
+    case injectedUser(sessionId: String, text: String, source: String?, header: String?)
+    /// 会话列表推帧（sessionList：create/delete/rename/fork/switch 时广播；含 activeId）。
+    case sessionList(sessions: [SessionSummary], activeId: String?)
+    /// 附件已落盘回执（attachmentsSaved：附件元素 {name,type,path}）。
+    case attachmentsSaved(sessionId: String, attachments: [MessageAttachment])
+    /// 未识别帧（加宽纪律：留名不炸）。
+    case unknown(type: String)
+}
+
+/// 引擎事件帧解析（纯函数零网络）。收据族（messageDuplicate/messageRecalled/workRefused/
+/// error）归 SendFrameFactory——本解析器**不**碰那四种。
+public enum EngineEventFrame {
+
+    public static func parse(_ text: String) -> EngineEvent? {
+        guard let data = text.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        switch obj["type"] as? String {
+        case "textDelta":
+            guard let sid = obj["sessionId"] as? String else { return nil }
+            let delta = (obj["delta"] as? String) ?? ""
+            return .textDelta(sessionId: sid, delta: delta,
+                              round: Self.int(obj["round"]), block: Self.int(obj["block"]))
+        case "thinkingDelta":
+            guard let sid = obj["sessionId"] as? String else { return nil }
+            return .thinkingDelta(sessionId: sid, delta: (obj["delta"] as? String) ?? "")
+        case "askTextDelta":
+            guard let sid = obj["sessionId"] as? String else { return nil }
+            return .askTextDelta(sessionId: sid, delta: (obj["delta"] as? String) ?? "")
+        case "toolStart":
+            guard let sid = obj["sessionId"] as? String else { return nil }
+            return .toolStart(sessionId: sid, label: (obj["label"] as? String) ?? "")
+        case "toolArgDelta":
+            guard let sid = obj["sessionId"] as? String, let name = obj["toolName"] as? String else { return nil }
+            return .toolArgDelta(sessionId: sid, toolName: name, delta: (obj["delta"] as? String) ?? "")
+        case "toolEnd":
+            guard let sid = obj["sessionId"] as? String else { return nil }
+            return .toolEnd(
+                sessionId: sid,
+                label: (obj["label"] as? String) ?? "",
+                summary: (obj["summary"] as? String) ?? "",
+                content: (obj["content"] as? String) ?? "",
+                isError: (obj["isError"] as? Bool) ?? false)
+        case "done":
+            guard let sid = obj["sessionId"] as? String else { return nil }
+            return .done(sessionId: sid, model: obj["model"] as? String,
+                         finalText: obj["finalText"] as? String)
+        case "streamReset":
+            let sid = obj["sessionId"] as? String
+            return .streamReset(sessionId: sid, reason: obj["reason"] as? String)
+        case "interrupted":
+            return .interrupted(sessionId: obj["sessionId"] as? String)
+        case "user":
+            // 注入行广播（InjectionChannel）：injected=true 才是事件面；普通 user 帧不广播，
+            // 防御式忽略非注入 user 帧。
+            guard (obj["injected"] as? Bool) == true,
+                  let sid = obj["sessionId"] as? String else { return nil }
+            return .injectedUser(sessionId: sid, text: (obj["text"] as? String) ?? "",
+                                 source: obj["source"] as? String, header: obj["header"] as? String)
+        case "sessionList":
+            let sessions = Self.decodeSessions(obj["sessions"])
+            let activeId = obj["activeId"] as? String
+            return .sessionList(sessions: sessions, activeId: activeId)
+        case "attachmentsSaved":
+            guard let sid = obj["sessionId"] as? String else { return nil }
+            let atts = Self.decodeAttachments(obj["attachments"])
+            return .attachmentsSaved(sessionId: sid, attachments: atts)
+        case let t?:
+            // 已知收据族不在此（SendFrameFactory 先行）；其余类型留名不炸。
+            if t == "messageDuplicate" || t == "messageRecalled" || t == "workRefused" || t == "error" {
+                return nil
+            }
+            return .unknown(type: t)
+        default:
+            return nil
+        }
+    }
+
+    /// Int 宽松解（JSON number 可能落 Double/Int/字符串）。
+    static func int(_ any: Any?) -> Int? {
+        switch any {
+        case let n as Int: return n
+        case let d as Double: return d == d.rounded() ? Int(d) : nil
+        case let s as String: return Int(s)
+        default: return nil
+        }
+    }
+
+    /// sessions 数组 → SessionSummary（逐元素重序列化走既有解码器；坏元素跳过）。
+    static func decodeSessions(_ any: Any?) -> [SessionSummary] {
+        guard let rows = any as? [[String: Any]] else { return [] }
+        let decoder = JSONDecoder()
+        return rows.compactMap { row in
+            guard JSONSerialization.isValidJSONObject(row),
+                  let d = try? JSONSerialization.data(withJSONObject: row) else { return nil }
+            return try? decoder.decode(SessionSummary.self, from: d)
+        }
+    }
+
+    /// 附件元素 {name,type,path}（path 可 null）。
+    static func decodeAttachments(_ any: Any?) -> [MessageAttachment] {
+        guard let rows = any as? [[String: Any]] else { return [] }
+        return rows.map { row in
+            MessageAttachment(
+                name: (row["name"] as? String) ?? "",
+                kind: (row["type"] as? String) ?? "file",
+                path: row["path"] as? String)
+        }
+    }
+}
+
 /// 发送帧构造与收据解析（纯函数，零网络——单测钉 JSON 键面与解析宽严）。
 public enum SendFrameFactory {
 

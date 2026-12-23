@@ -31,7 +31,7 @@ public struct SessionSyncEngine: Sendable {
     @discardableResult
     public func pullLatestHistory(sessionId: String, limit: Int = 50) async throws -> HistoryPage {
         let page = try await api.history(sessionId: sessionId, limit: limit, offset: nil, latest: true)
-        let rawRows = page.messages.map { encodeRaw($0) }
+        let rawRows = page.messages.enumerated().map { i, m in encodeRaw(m, rawRows: page.rawRows, index: i) }
         try mirror.replaceMessages(
             sessionId: page.sessionId.isEmpty ? sessionId : page.sessionId,
             offset: page.offset,
@@ -46,7 +46,7 @@ public struct SessionSyncEngine: Sendable {
     @discardableResult
     public func pullHistoryPage(sessionId: String, limit: Int, offset: Int) async throws -> HistoryPage {
         let page = try await api.history(sessionId: sessionId, limit: limit, offset: offset, latest: false)
-        let rawRows = page.messages.map { encodeRaw($0) }
+        let rawRows = page.messages.enumerated().map { i, m in encodeRaw(m, rawRows: page.rawRows, index: i) }
         try mirror.mergeMessages(
             sessionId: page.sessionId.isEmpty ? sessionId : page.sessionId,
             offset: page.offset,
@@ -55,8 +55,16 @@ public struct SessionSyncEngine: Sendable {
         return page
     }
 
-    /// 变体键无损镜像：UiMessageDTO → 单行 JSON 对象（type/text/timestamp + messageId 回显 +
-    /// 保留其余公共键）。实现：直接对 DTO 按已知键重编码；B-3 扩渲染面时此处换全行捕获。
+    /// 变体键无损镜像（B-3）：优先用 HistoryPage.rawRows（应答原文逐行捕获，
+    /// attachments/tool/ask/askUser 等变体键保真）；rawRows 缺席（旧路径/测试桩）时
+    /// 回退旧编码（已知公共键重编码）。
+    func encodeRaw(_ m: UiMessageDTO, rawRows: [String], index: Int) -> String {
+        if index < rawRows.count { return rawRows[index] }
+        return encodeRaw(m)
+    }
+
+    /// 旧编码（回退腿）：UiMessageDTO → 单行 JSON 对象（type/text/timestamp + messageId 回显 +
+    /// 保留其余公共键）。
     func encodeRaw(_ m: UiMessageDTO) -> String {
         var obj: [String: Any] = [
             "type": m.type,

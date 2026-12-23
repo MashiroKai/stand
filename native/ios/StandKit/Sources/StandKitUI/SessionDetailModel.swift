@@ -1,19 +1,23 @@
-// 会话详情模型（B-1：history 真分页 + 镜像；B-2：发件箱发送 + 撤回失效）。
+// 会话详情模型（B-1：history 真分页 + 镜像；B-2：发件箱发送 + 撤回失效；
+// B-3：live 流式集成 + 显示窗口增长 + askUser 作答扫描 + 附件缓存键）。
 // 契约①：状态读写不进视图。
 //
 // 分页语义（与引擎 `GET /api/sessions/{id}/history` 出口对齐）：
 //   · 打开/下拉 = latest=true（引擎回填 offset）→ 镜像**尾段覆盖** replaceMessages；
 //   · 「加载更早」= 正向腿 limit+offset，游标 = max(0, minSeq - pageSize) →
-//     镜像**合并不删** mergeMessages（引擎历史行落定后不变，不能清掉已镜像的较新行）；
-//   · 「还有更早」判据 = 本次请求 offset > 0（引擎 hasMore 键是向后续页语义，
-//     对「更早」方向恒指已持有的行，不用作本游标——见 MirrorConsistencyTests 钉注）；
+//     镜像**合并不删** mergeMessages；同时**显示窗口增长**（displayLimit += pageSize）——
+//     镜像已镜像的旧行直接进显示窗（长会话滚动主腿），镜像游标到 0 后不再拉网；
+//   · 「还有更早」判据 = (minSeq > 0) ||（镜像行数 > 显示窗口）；
 //   · 网络失败不动镜像（离线先读），状态行如实降级。
 //
 // 发送语义（B-2 发件箱）：send() 先写本地发件箱（pending 条立即拼进显示尾段），
 // 再走 WS 通道发送；断网/拒发条目留发件箱，重连按序补发（幂等键 clientMessageId
-// 兜底）。送达 = 乐观确认（帧写出即受理；引擎有声回执 workRefused/error 纠偏回
-// pending，messageDuplicate 收据钉已送达）——历史 REST 行不带 messageId（实测），
-// 发送后轮询拉取直到同文行落镜，气泡从「待发送」无缝换成权威行。
+// 兜底）。送达 = 乐观确认——发送后轮询拉取直到同文行落镜。
+//
+// live 语义（B-3）：observeLive() 消费 LiveUpdateEngine.changes（本会话事件）——
+// 在途轮次快照拼显示尾段（流式 AI 气泡 + 工具卡）；done/interrupted 收口后等一拍
+// 拉权威行并 clear()（在飞行让位给镜像权威行）。会话列表 live 更新走 "" 通道，
+// 由 SessionListModel 消费。
 
 import Foundation
 import StandKitCore
@@ -44,19 +48,31 @@ public final class SessionDetailModel {
     public private(set) var statusText: String?
     /// 撤回在飞（按钮态）。
     public private(set) var isRecalling = false
+    /// 在途轮次快照（live 流式面；拼显示尾段；收口对账后为 nil）。
+    public private(set) var liveTurn: LiveTurnSnapshot?
+    /// askUser 卡已答面：requestId → 作答文本（显示窗内 user 行 answerOf 扫描）。
+    public private(set) var resolvedAsks: [String: String] = [:]
+    /// 附件存取（磁盘缓存优先；nil = 纯离线且无缓存面）。
+    public let attachmentStore: AttachmentStore?
     /// E2E 脚手架（B-2）：置位 = 详情 .task 里自动撤回最后一行（占位可见性腿）。
-    /// App 壳从 STANDKIT_E2E_RECALL 装配经 makeDetailModel 传入；缺席 = false。
     public var e2eAutoRecall = false
+    /// E2E 脚手架（B-3）：置位 = 详情就位后跑滚动性能探针（读数落盘 + NSLog）。
+    public var e2ePerfProbe = false
 
     private let sync: SessionSyncEngine?
     private let outbox: OutboxEngine?
+    private let live: LiveUpdateEngine?
     private let mirror: SessionMirror
     private let pageSize: Int
+    /// 显示窗口（尾窗行数；「加载更早」增长——长会话滚动主腿）。
+    private var displayLimit: Int
 
     public init(
         mirror: SessionMirror,
         sync: SessionSyncEngine?,
         outbox: OutboxEngine? = nil,
+        live: LiveUpdateEngine? = nil,
+        attachmentStore: AttachmentStore? = nil,
         sessionId: String,
         title: String,
         pageSize: Int = 50
@@ -64,17 +80,20 @@ public final class SessionDetailModel {
         self.mirror = mirror
         self.sync = sync
         self.outbox = outbox
+        self.live = live
+        self.attachmentStore = attachmentStore
         self.sessionId = sessionId
         self.title = title
         self.pageSize = pageSize
+        self.displayLimit = pageSize * 4
         // 本地知识启发：镜像 minSeq > 0 ⇒ 上次同步是从非零 offset 起镜像的 ⇒ 下面还有旧行。
         let localMin = (try? mirror.minSeq(sessionId: sessionId)) ?? 0
         self.hasMoreOlder = localMin > 0
     }
 
-    /// 显示重读（零网络）：镜像行 + 发件箱未送达条（已送达条被镜像权威行取代）。
+    /// 显示重读（零网络）：镜像行（显示窗）+ 发件箱未送达条 + askUser 作答扫描。
     public func reload() {
-        messages = (try? mirror.messages(sessionId: sessionId, limit: Int64(pageSize * 4))) ?? []
+        messages = (try? mirror.messages(sessionId: sessionId, limit: Int64(displayLimit))) ?? []
         let entries = (try? mirror.pendingOutbox(sessionId: sessionId)) ?? []
         pendingSends = entries.map { e in
             PendingSendDisplay(
@@ -85,6 +104,11 @@ public final class SessionDetailModel {
                 attempts: e.attempts,
                 lastError: e.lastError)
         }
+        resolvedAsks = MessageContent.resolvedAsks(from: messages)
+        // 窗口外可能还有已镜像行（长会话滚动腿）。
+        let count = (try? mirror.messageCount(sessionId: sessionId)) ?? 0
+        let localMin = (try? mirror.minSeq(sessionId: sessionId)) ?? 0
+        hasMoreOlder = localMin > 0 || count > messages.count
     }
 
     /// 下拉刷新：拉最新一页（latest=true）尾段覆盖镜像。
@@ -100,40 +124,54 @@ public final class SessionDetailModel {
             let page = try await sync.pullLatestHistory(sessionId: sessionId, limit: pageSize)
             reload()
             // 引擎回填 offset>0 ⇒ 窗口之前还有更早的行。
-            hasMoreOlder = page.offset > 0
+            hasMoreOlder = page.offset > 0 || page.messages.count < (try? mirror.messageCount(sessionId: sessionId)) ?? 0
             statusText = nil
         } catch {
             statusText = "引擎不可达：显示本地镜像"
         }
     }
 
-    /// 「加载更早」：游标 = max(0, minSeq - pageSize)，合并不删。
+    /// 「加载更早」：镜像游标 > 0 先拉引擎页（合并不删），再扩显示窗（已镜像旧行直接进窗）。
     public func loadOlder() async {
-        guard let sync, hasMoreOlder, !isLoadingOlder else { return }
-        guard let minSeq = try? mirror.minSeq(sessionId: sessionId), minSeq > 0 else {
-            hasMoreOlder = false
-            return
-        }
+        guard hasMoreOlder, !isLoadingOlder else { return }
         isLoadingOlder = true
         defer { isLoadingOlder = false }
-        let offset = max(0, Int(minSeq) - pageSize)
-        do {
-            let page = try await sync.pullHistoryPage(sessionId: sessionId, limit: pageSize, offset: offset)
-            reload()
-            // 本页之前是否还有行 = 请求 offset > 0（引擎行落定后不变，页前游标只看这个）。
-            hasMoreOlder = offset > 0
-            statusText = nil
-            _ = page // 页字段在 MirrorConsistencyTests 钉；此处游标自持
-        } catch {
-            statusText = "加载更早失败：显示本地镜像"
+        if let sync, let minSeq = try? mirror.minSeq(sessionId: sessionId), minSeq > 0 {
+            let offset = max(0, Int(minSeq) - pageSize)
+            do {
+                _ = try await sync.pullHistoryPage(sessionId: sessionId, limit: pageSize, offset: offset)
+                statusText = nil
+            } catch {
+                statusText = "加载更早失败：显示本地镜像"
+            }
+        }
+        displayLimit += pageSize
+        reload()
+    }
+
+    // MARK: live（B-3 流式面）
+
+    /// 消费 live 变更（详情 .task 常驻循环；视图消失 = 任务取消 = 流迭代退出）。
+    public func observeLive() async {
+        guard let live else { return }
+        var reconciled = false
+        for await sid in live.changes where sid == sessionId {
+            let snap = live.snapshot(sessionId: sessionId)
+            liveTurn = (snap?.hasContent == true) ? snap : nil
+            guard let snap, snap.isFinished, !reconciled else { continue }
+            // 收口对账（一次性）：等一拍让引擎持久化终行 → 拉权威行 → 清在飞态。
+            reconciled = true
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            await refresh()
+            live.clear(sessionId: sessionId)
+            liveTurn = nil
+            reconciled = false
         }
     }
 
     // MARK: 发送（B-2 发件箱）
 
     /// 发送一条文本：**先写本地发件箱**（立即显示 pending 条）→ 触发补发。
-    /// 帧写出 = 引擎受理（乐观确认）；随后轮询拉取直到该行落进镜像（气泡从
-    /// 「待发送」无缝换成权威行）。发送失败留发件箱（重连按序补发）。
     /// 返回入队的幂等键。
     @discardableResult
     public func send(_ text: String) async -> String? {

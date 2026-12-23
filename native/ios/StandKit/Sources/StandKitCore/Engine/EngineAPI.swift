@@ -7,12 +7,45 @@
 
 import Foundation
 
-/// 引擎 API 契约。方法集 = B-0 的最小只读面；扩面（发送/WS/媒体）按批加法扩展。
+/// 引擎 API 契约。方法集 = B-0 的最小只读面 + B-3 媒体附件面；扩面按批加法扩展。
 public protocol EngineAPI: Sendable {
     /// `GET /api/sessions`（index-only 会话列表 + activeId）。
     func sessionList() async throws -> SessionListPage
     /// `GET /api/sessions/{id}/history`（分页；`latest=true` 取最新一页）。
     func history(sessionId: String, limit: Int?, offset: Int?, latest: Bool) async throws -> HistoryPage
+    /// `POST /api/nf-ticket`（B-3 媒体面：按引擎侧路径签发短时票；应答含 cid/sha256/size）。
+    func mintMediaTickets(sessionId: String, paths: [String]) async throws -> [MediaTicket]
+    /// `GET /api/nf-obj/<cid>/<name>`（内容寻址读；`width` = 服务端缩略腿 `?w=`）。
+    func fetchMediaObject(cid: String, name: String, width: Int?) async throws -> Data
+    /// `GET /api/nf-file?path=&ticket=`（票据腿读；cid 缺席时的回落腿）。
+    func fetchMediaByTicket(path: String, ticket: String) async throws -> Data
+}
+
+/// nf-ticket 应答里按路径签发的票（对齐锚点 NfFileRoutes.scala `POST /api/nf-ticket`：
+/// 应答壳 {"tickets":{<请求路径>:{t,exp,uses,size,cid,sha256,…}},"rejected":[…]}；
+/// cid/sha256 超 MaxCidBytes / 不可读时为 null——回落票据腿）。
+public struct MediaTicket: Equatable, Sendable {
+    /// 请求键（应答 tickets 对象的键 = 传入 path）。
+    public let path: String
+    /// 短时票 token（`t`）。
+    public let token: String
+    public let expiresAtMs: Int64?
+    public let uses: Int?
+    public let size: Int64?
+    /// 内容寻址 id（对象复用批：服务端自算；null = 缺席回落）。
+    public let cid: String?
+    public let sha256: String?
+
+    public init(path: String, token: String, expiresAtMs: Int64?, uses: Int?,
+                size: Int64?, cid: String?, sha256: String?) {
+        self.path = path
+        self.token = token
+        self.expiresAtMs = expiresAtMs
+        self.uses = uses
+        self.size = size
+        self.cid = cid
+        self.sha256 = sha256
+    }
 }
 
 /// 引擎连接配置。
@@ -97,5 +130,60 @@ public enum EngineRequestFactory {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         return req
+    }
+
+    // MARK: 媒体面（B-3；对齐锚点 NfFileRoutes.scala）
+
+    /// `POST /api/nf-ticket`——按引擎侧绝对路径签发短时票。
+    public static func mediaTickets(
+        sessionId: String, paths: [String], config: EngineConfig
+    ) throws -> URLRequest {
+        guard let url = URL(string: "api/nf-ticket", relativeTo: config.baseURL) else {
+            throw EngineAPIError.invalidURL
+        }
+        var req = URLRequest(url: url, timeoutInterval: config.timeoutSeconds)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = ["sessionId": sessionId, "paths": paths]
+        guard JSONSerialization.isValidJSONObject(body),
+              let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        else { throw EngineAPIError.invalidURL }
+        req.httpBody = data
+        return try finalize(&req, config: config)
+    }
+
+    /// `GET /api/nf-obj/<cid>/<name>`——内容寻址读；`width` 走服务端缩略腿 `?w=`。
+    public static func mediaObject(
+        cid: String, name: String, width: Int?, config: EngineConfig
+    ) throws -> URLRequest {
+        guard let base = URL(string: "api/nf-obj", relativeTo: config.baseURL) else {
+            throw EngineAPIError.invalidURL
+        }
+        var comps = URLComponents(url: base
+            .appendingPathComponent(cid)
+            .appendingPathComponent(name), resolvingAgainstBaseURL: true)!
+        if let width, width > 0 { comps.queryItems = [URLQueryItem(name: "w", value: String(width))] }
+        guard let finalURL = comps.url else { throw EngineAPIError.invalidURL }
+        var req = URLRequest(url: finalURL, timeoutInterval: config.timeoutSeconds)
+        req.httpMethod = "GET"
+        return try finalize(&req, config: config)
+    }
+
+    /// `GET /api/nf-file?path=&ticket=`——票据腿读（cid 缺席回落）。
+    public static func mediaByTicket(
+        path: String, ticket: String, config: EngineConfig
+    ) throws -> URLRequest {
+        guard let base = URL(string: "api/nf-file", relativeTo: config.baseURL) else {
+            throw EngineAPIError.invalidURL
+        }
+        var comps = URLComponents(url: base, resolvingAgainstBaseURL: true)!
+        comps.queryItems = [
+            URLQueryItem(name: "path", value: path),
+            URLQueryItem(name: "ticket", value: ticket),
+        ]
+        guard let finalURL = comps.url else { throw EngineAPIError.invalidURL }
+        var req = URLRequest(url: finalURL, timeoutInterval: config.timeoutSeconds)
+        req.httpMethod = "GET"
+        return try finalize(&req, config: config)
     }
 }
