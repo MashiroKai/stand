@@ -1,4 +1,37 @@
-# B-6 桌面原生批 — 批记录
+# 未读算法修复批 — 批记录（已读上报重试 + 开窗自愈）
+
+- 台账：作者 2026-12-23 22:11 网页控制台反馈「我们未读消息的算法还是有问题，我读过的还是显示没读」（前批 #4328 关联提交 2b5a60483 本仓不存在，git log --all 无对应未读提交——引用以本批现场取证为准）
+- 分支：`feat/unread-algo-fix-20261223`，自 feat/base `84d4ce1b7` 切出
+- 日期：2026-12-23
+- 状态：实现与验证完成；不合入（留合入列车）
+
+## 一、根因（现场取证 + 行级定位）
+
+作者 21:32-22:12 对同一会话 `grp-6fdfae60`（'nebflow!!!'）**10 次已读上报**（access log 全部 HTTP 200/失败面另证 relay 隧道 failure streak 1500+），角标反复复活 → 22:11 报障。三处缺陷（全在前端 `src/main/resources/web/js/messages.js`）：
+
+1. **已读上报 fire-and-forget**（修前 4 调用点：`markConvRead` / WS 开窗帧 / 行滑动标已读 / 清会话，一律 `.catch(() => {})`）：网关在上游 markRead 失败时答 **502**（`RestApiCtx#friendErr` → BadGateway；relay 隧道断/上游 5xx 常态）。一次被吞的 502 = 服务端未读基线没清。
+2. **REST 合并腿无「窗开着 ⇒ 到即已读」**（`refreshConversations` 整表替换 `conversations`）：失败的上报让服务端基线带着未读数**每 30s 轮询把角标复活**，而窗还开着——already-open 早退（修前只清手动位）永不重报 ⇒ 「读过了，还是显示没读」。
+3. **已读游标可报旧水位**（`markConvRead`：`chatMsgs[last] || conv.lastMessage`）：缓存窗落后于服务端（补拉失败）时把 `lastReadMessageId` 报在旧水位，服务端把新于它的消息**永远**计未读。
+
+## 二、修法（单点收口，零新增时钟/零后端改动）
+
+| 位置 | 变化 |
+|---|---|
+| `messages.js` 新增 `reportConversationRead`（唯一写口）+ `sendReadReport`（发送腿）+ `pendingReadReports`（有界 50 停泊表） | 上报先停泊后发送：成功撤泊；失败停泊原地，`flushPendingReadReports()` 在每拍 `refreshConversations` 收尾重发（30s 轮询 = 自然重试节拍；同会话水位只增不减，服务端 `setRead` 取 max） |
+| `refreshConversations` 合并落定后**开窗自愈** | 当前开着的会话行带回 unreadCount>0 ⇒ 走 `markConvRead` 单点（与 WS 帧/补拉腿同语义）；两道闸：设备行不进本腿（id 空间红线）+ 本地手动未读位在 = 显式意图不顶掉 |
+| `markConvRead` 游标 | 取「窗口末条 ∨ 服务端行末条」较大者 |
+| 4 个旧调用点 + 设备腿 `markDeviceConvRead` | 全部收口同一写口；行滑动「标为未读」腿作废该会话停泊项（显式意图不被重发顶掉） |
+
+## 三、验证（全部实测，证据在 `.stand/tmp/unread-algo-fix/evidence/`）
+
+- 回归 `tests/unread-read-report-retry.test.mjs`（node --test，内核切片自源码）：**8/8 绿**（修后 after-output.txt exit 0）；同 spec 对 HEAD 修前源码 = **红**（before-output.txt exit 1，机制不存在）。
+- 修前后行为探针 `before-after-probe.mjs`（probe-output.txt）：修前上报失败后**零重发**（调用恒 1 条）；修后第 1 拍失败停泊 → 第 2 拍重发成功 → 服务端基线清零。
+- `node --check messages.js` OK；`check-js-types.mjs`：本批触碰文件（messages.js）**不在 FAIL 列**（9 个 FAIL 全为本批未触碰文件的既有基线漂移：recording/*、pcControl、localObjectStore、tokenComplete、main.js）。
+- 邻批回归 `mark-unread-multi-client-sync.spec.mjs`（#4702）判据面核对：`readPosts > 0` 与手动位两腿语义不受本批影响。
+- 无 Scala 改动 ⇒ 不涉 sbt；不改 VERSION、不 push、不打 tag。
+
+---
+
 
 - 台账：#5956（独立 App 纯原生路线 B）
 - 分支：`feat/app-native-b6-20261223`，自 feat/base 实测 tip `4a366af95`（B-5 合入点）切出

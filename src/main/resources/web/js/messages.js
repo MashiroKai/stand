@@ -1209,6 +1209,25 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
       // groupSelfUserId 继续走发送关联自证。
       learnSelfFromGroupRows(conversations);
       if (grp && grp.selfUserId) learnSelfUserId(grp.selfUserId);
+      // ── 开窗自愈（作者 2026-12-23 22:11「读过的还是显示没读」修复 · 显示腿）──────
+      // 🔴 修前缺陷：本处整表替换 `conversations`（行 unreadCount = 服务端基线），
+      // 但「窗开着 ⇒ 到即已读」不变量只活在两条**帧**路径上（WS message_new
+      // `if (isOpen)` 腿 + `syncConversation` 补拉腿）——REST 合并腿缺席。一次失败的
+      // 已读上报（网关 502：relay 隧道断/上游 5xx，2026-12-23 现场 streak 1500+）后，
+      // 服务端基线带着未读数每 30s 把角标复活，而**窗还开着**：用户正读着，行再点一遍
+      // 又走 already-open 早退（只清手动位）⇒ 永不重报 ⇒ 「读过了，还是显示没读」。
+      // 修法：合并落定后，**当前开着**的会话行若带回 unreadCount>0 ⇒ 走
+      // {@link markConvRead} 单点（重报已读 + 归零 + 角标同步）——与帧路径同语义
+      // （窗开着 = 在读 = 已读），同拍把停泊的已读上报一起追平（重试腿）。
+      if (openConvId) {
+        const openRow = conversations.find((c) => c && String(c.conversationId) === String(openConvId));
+        // 两道闸：①设备行不进本腿（设备会话走 markDeviceConvRead 逐行上报，id 空间
+        // 不同——服务端逐字告警设备 id 推进 friend 域水位会抑制 S1 好友唤醒）；
+        // ②本地手动未读位在 = 用户显式意图，不自愈顶掉（与帧路径的手动位语义一致）。
+        if (openRow && openRow.kind !== 'device'
+          && !isManualUnread(convItemKey('conv', openRow.conversationId))
+          && (Number(openRow.unreadCount) || 0) > 0) markConvRead(openRow);
+      }
     }
     // direct 为 null（会话列表取数失败）⇒ **keep last known**：既有行一个不动，
     // 也不写名册快照（失败读数不得成为下一次首帧的「真值」）。
@@ -1255,6 +1274,10 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
   // （重建会把每行头像 `<img>` 全部销毁重造，正是「每次进面板都闪一下」的机制）。
   renderListIfChanged();
   updateBadge();
+  // 已读上报重试腿（2026-12-23）：30s 轮询 = 停泊项的自然重发节拍（上报失败 ⇒
+  // 停泊 ⇒ 每拍重发直到成功；同 id 幂等，服务端 setRead 取 max）。放轮询收尾而非
+  // 定时器：不新增第二套时钟，面板不在前台时轮询本身就停（无需额外节流）。
+  flushPendingReadReports();
   // P12 阶段 1（会话桥对账点）：会话列表落定后把 conv ↔ ChatView 注册面对齐
   // （出现建视图 / 消失退役，fm-<kind>-<id>）。纯注册动作：零网络、零可见 DOM、
   // 不改任何渲染路径 —— 未读/列表/开窗行为与改前逐字同。
@@ -2648,13 +2671,17 @@ function convRow(conv) {
           clearManualUnread(convKey);
           cur.unreadCount = 0;
           if (cur.lastMessage && cur.lastMessage.id) {
-            api.markConversationRead(cur.conversationId, cur.lastMessage.id).catch(() => {});
+            reportConversationRead(cur.conversationId, cur.lastMessage.id);
           }
           // #4702：「标为已读」必须自己撤服务端手动位，不依赖上面那次 POST /read 成功
           // （离线/上游失败时它静默失败，位留着 ⇒ 刷新即复活僵尸绿标）。
           clearServerManualUnread(cur.conversationId, hadManual);
         } else {
           setManualUnread(convKey, true);
+          // 已读重试停泊项作废（2026-12-23）：用户显式「标为未读」是最新意图——
+          // 若留停泊项，下一拍重发的 POST /read 会在服务端连手动位一起撤
+          // （ConversationReadSemantics 一拍两位），把刚标上的未读顶掉。
+          pendingReadReports.delete(String(cur.conversationId));
           api.setConversationManualUnread(cur.conversationId, true).catch(() => {});
         }
         renderList();
@@ -2674,7 +2701,7 @@ function convRow(conv) {
         clearDraft(convDraftKey(cur));
         cur.unreadCount = 0;
         if (cur.lastMessage && cur.lastMessage.id) {
-          api.markConversationRead(cur.conversationId, cur.lastMessage.id).catch(() => {});
+          reportConversationRead(cur.conversationId, cur.lastMessage.id);
         }
         // #4702：删会话 = 已读语义的终点，手动位**无论有无末条消息**都要撤（修前只在
         // `else` 里发 ⇒ 有 lastMessage 的会话服务端条目永不清、刷新即复活）。
@@ -3221,20 +3248,100 @@ function clearServerManualUnread(conversationId, hadManual) {
   api.setConversationManualUnread(conversationId, false).catch(() => {});
 }
 
+// ── 已读上报重试（作者 2026-12-23 22:11「读过的还是显示没读」修复）─────────────
+// 🔴 修前缺陷：所有 `POST /conversations/{id}/read` 调用点一律 fire-and-forget
+// `.catch(() => {})`（markConvRead / WS 开窗帧 / 行滑动标已读 / 清会话）。网关在上游
+// markRead 失败时答 **502**（`RestApiCtx#friendErr` → BadGateway；relay 隧道断/上游
+// 5xx 都是常态——2026-12-23 21:32-22:12 现场：作者同一会话 10 次已读上报全部 200 成功
+// 之外的对照面，隧道 failure streak 1500+）。一次被吞的 502 = 服务端未读基线没清，
+// 下一次 30s 轮询 `refreshConversations` 用服务端行**整表替换** `conversations`
+// ⇒ 角标原地复活 ⇒ 「读过了，还是显示没读」。
+// 修法：上报收口到**唯一写口** `reportConversationRead`——失败把
+// `conversationId → lastReadMessageId` 停进 `pendingReadReports`，由
+// `flushPendingReadReports()` 在每拍 `refreshConversations` 收尾时重发（30s 轮询 =
+// 自然重试节拍；同 id 重复上报幂等，`setRead` 取 max）。地图有界（50 条，FIFO 逐出）。
+const PENDING_READ_REPORTS_MAX = 50;
+const pendingReadReports = new Map();
+
+/** 发送腿：发一次已读上报；成功撤「≤本次水位」的停泊项，失败保持停泊等重发。 */
+function sendReadReport(conversationId, idNum) {
+  api.markConversationRead(conversationId, idNum)
+    .then(() => {
+      // 只撤**仍≤本次水位**的停泊项：期间若来了更大水位的新停泊（新消息已读），
+      // 它仍需重发（服务端 max 语义保证大 id 覆盖小 id，撤小留大）。
+      const cur = pendingReadReports.get(conversationId);
+      if (cur != null && cur <= idNum) pendingReadReports.delete(conversationId);
+    })
+    .catch(() => { /* 停泊态已在：留待下一拍重发 */ });
+  return true;
+}
+
+/**
+ * 「已读上报」唯一写口（修前 4 个调用点各写一份 fire-and-forget）。
+ *
+ * 先停泊后发送：成功 ⇒ 撤泊；失败（网络 / 网关 502）⇒ 停泊留在原地，等下一拍
+ * `refreshConversations` 的 {@link flushPendingReadReports} 重发。同会话新上报的水位
+ * **只增不减**（读得更多 = 上报更大 id；服务端 `setRead` 亦取 max）。停泊项已在且
+ * 水位 ≥ 本次 ⇒ 本次免发（重试将携带更大水位，重复 POST 无益）。
+ *
+ * @param {string} conversationId
+ * @param {number|string} lastReadMessageId
+ * @returns {boolean} true = 已受理（发出，或已有 ≥ 水位停泊项在队）；false = 参数不完整未发
+ */
+function reportConversationRead(conversationId, lastReadMessageId) {
+  if (!conversationId || lastReadMessageId == null) return false;
+  const key = String(conversationId);
+  const idNum = Number(lastReadMessageId);
+  if (!Number.isFinite(idNum)) return false;
+  const prev = pendingReadReports.get(key);
+  if (prev != null && prev >= idNum) return true; // 停泊重试已覆盖更大水位：免发
+  pendingReadReports.set(key, idNum); // 先停泊后发送：失败留在原地即停泊态
+  if (pendingReadReports.size > PENDING_READ_REPORTS_MAX) {
+    const oldest = pendingReadReports.keys().next().value;
+    if (oldest != null && oldest !== key) pendingReadReports.delete(oldest);
+  }
+  sendReadReport(key, idNum);
+  return true;
+}
+
+/** 重发停泊的已读上报（每拍 `refreshConversations` 收尾一次；30s 轮询 = 重试节拍）。
+ *  发送前把游标升级到会话行当前末条 id（若更新）：重发追上「停泊后又读到更多」的形态。
+ *  🔴 直发 {@link sendReadReport}（绕过写口的「停泊 ≥ 水位免发」闸）——否则停泊项
+ *  永远挡住自己的重发（免发闸只该拦「新读事件」，不拦「重试腿」）。 */
+function flushPendingReadReports() {
+  if (pendingReadReports.size === 0) return;
+  for (const [convId, parked] of [...pendingReadReports]) {
+    const conv = conversations.find((c) => c && String(c.conversationId) === convId);
+    const rowLast = conv && conv.lastMessage && Number(conv.lastMessage.id);
+    const target = (Number.isFinite(rowLast) && rowLast > parked) ? rowLast : parked;
+    if (target !== parked) pendingReadReports.set(convId, target);
+    sendReadReport(convId, target);
+  }
+}
+
 /** 已读上报 + 角标/列表同步（开窗路径与增量补齐路径共用，零第二实现）。
  *
  *  🔴 两条腿都必须发（#4702）：真实未读走 `POST /read`，手动位走
  *  {@link clearServerManualUnread} —— 后者**不再**挂在「没有 lastMessage」的分支上。
  *  修前它写在 `else`（无末条消息）里，而手动标未读的会话**必然**有 `lastMessage`
- *  ⇒ 那条分支实际不可达 ⇒ 服务端条目永不清除。 */
+ *  ⇒ 那条分支实际不可达 ⇒ 服务端条目永不清除。
+ *
+ *  🔴 已读游标取**窗口末条与服务端行末条的较大者**（2026-12-23 修复）：修前
+ *  `chatMsgs[last] || conv.lastMessage` —— 缓存窗落后于服务端（同步补拉失败 /
+ *  relay 断）时会把 `lastReadMessageId` 报在**旧水位**，服务端把新于它的消息**永远**
+ *  计未读 ⇒ 每次 30s 轮询角标复活，作者反复重读 10 次（21:32-22:12 现场）仍不消。 */
 function markConvRead(conv) {
   if (!conv) return;
   const convKey = conv.conversationId ? convItemKey('conv', conv.conversationId) : '';
   const hadManual = !!(convKey && isManualUnread(convKey));
   if (convKey) clearManualUnread(convKey);
-  const last = chatMsgs[chatMsgs.length - 1] || conv.lastMessage;
+  const winLast = chatMsgs[chatMsgs.length - 1] || null;
+  const rowLast = conv.lastMessage || null;
+  const winId = Number(winLast && winLast.id);
+  const rowId = Number(rowLast && rowLast.id);
+  const last = (Number.isFinite(rowId) && (!Number.isFinite(winId) || rowId > winId)) ? rowLast : (winLast || rowLast);
   conv.unreadCount = 0;
-  if (last && last.id) api.markConversationRead(conv.conversationId, last.id).catch(() => {});
+  if (last && last.id) reportConversationRead(conv.conversationId, last.id);
   clearServerManualUnread(conv.conversationId, hadManual);
   updateBadge();
   renderList();
@@ -9429,7 +9536,7 @@ async function onFriendEvent(msg, retried = false) {
     markOurs(m, false); // 事件类型 = 正向证据（`message_new` 恒为对方所发）
     if (isOpen) {
       appendMessage(m); // 内部已落 ⑨ 缓存
-      api.markConversationRead(p.conversationId, m.id).catch(() => {});
+      reportConversationRead(p.conversationId, m.id);
       conv.unreadCount = 0;
     }
     // 未开会话的未读 +1 已在上方（渲染去重之前）按「已计未读」判据落账 —— 修前它在
@@ -10915,7 +11022,11 @@ function markDeviceConvRead(conv) {
     if (selfId && row.deviceId === selfId) continue; // 本机行恒 0 未读，无上报面
     const last = Number(row.lastMessage && row.lastMessage.id) || 0;
     if (!last) continue;
-    api.markConversationRead(row.conversationId, last).catch(() => {});
+    // 2026-12-23 收口：同一写口 + 失败停泊重试（修前 .catch 吞 502 ⇒ 设备行未读
+    // 服务端基线不清，30s 轮询复活——与好友域同一根因）。键 = row.conversationId，
+    // id = 该行自己的末条（两行 id 空间不同，键随行走 ⇒ 停泊互不混）。不写本地
+    // read_cursors 台账的既有红线不动（本函数未写它）。
+    reportConversationRead(row.conversationId, last);
   }
   conv.unreadCount = 0;
   // 乐观翻面：本窗内「别人发来的」未读不再显示（服务端读数回来时以它为准）。
