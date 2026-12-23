@@ -587,8 +587,10 @@ function ensureDom() {
     if (!leg) return;
     const idx = galIndex;
     closeLightbox();
-    // 行级/组级腿收 (item, idx)；按消息腿收 mid（那条消息可能不在当前窗口）。
-    Promise.resolve(leg.idx ? leg.fn(leg.arg, idx) : leg.fn(leg.arg)).catch(() => {});
+    // 行级/组级腿收 (item, idx)；按消息腿收 (mid, item) —— item 让聊天侧用完整
+    // msgKey 解析身份（quoteLegOf 的尾段参数对 `<ts>:<role>:<fp>` 形 mid 键会截成
+    // 指纹，台账 #5835；好友窗腿只读第一参，零影响）。
+    Promise.resolve(leg.idx ? leg.fn(leg.arg, idx) : leg.fn(leg.arg, item)).catch(() => {});
   });
 
   imgEl = document.createElement('img');
