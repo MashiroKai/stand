@@ -4,6 +4,7 @@ mod auth;
 mod config;
 mod engine;
 mod http;
+mod single_instance;
 mod swap;
 mod update;
 
@@ -722,6 +723,88 @@ fn main() {
         &format!("shell starting: home={} port={}", cfg.home.display(), cfg.port),
     );
 
+    // ── 同设备单实例（#6021，作者 2026-12-23 22:08 裁定）────────────────────
+    // 判键 = 数据根（设备身份落在数据根下 ⇒ 同根 = 同设备）。第二壳进程不得
+    // 并排成第二窗：触发接管——通知既有实例激活其窗口（可见反馈），本进程在
+    // 任何引擎附着/拉起、任何窗口/托盘建立之前退出。跨设备不受影响：不同
+    // --home（多租户分槽）各持各的锁；托盘「新建控制台窗口（多开）」是同进程
+    // 多窗，零交集。
+    let _shell_lock: Option<single_instance::ShellLock> = match single_instance::try_acquire(&cfg.home) {
+        Ok(lock) => {
+            log_line(&cfg.home, "single-instance: primary for this data root");
+            Some(lock)
+        }
+        Err(()) => {
+            if swap_args.jar.is_some() {
+                log_line(
+                    &cfg.home,
+                    "single-instance: another shell instance owns this data root; --swap-jar refused \
+                     (stop the shell first — packaging/swap-engine-jar.ps1 does this automatically)",
+                );
+            }
+            log_line(
+                &cfg.home,
+                "single-instance: takeover — another shell instance already owns this data root; \
+                 focusing its window and exiting",
+            );
+            match single_instance::signal_focus(&cfg.home, 10) {
+                Ok(()) => log_line(&cfg.home, "single-instance: existing instance activated (show sent)"),
+                Err(e) => log_line(
+                    &cfg.home,
+                    &format!("single-instance: existing instance not reachable for focus ({e})"),
+                ),
+            }
+            std::process::exit(0);
+        }
+    };
+
+    // Focus channel（接管面）：锁一拿到就绑定回环监听并发布端口文件，让被拒的
+    // 第二实例永远能找到活着的属主；accept 线程在拿到 Tauri 句柄后才真正激活
+    // 窗口（setup 之前的信号记入 pending，setup 建窗后补激活）。
+    let handle_slot: Arc<Mutex<Option<AppHandle>>> = Arc::new(Mutex::new(None));
+    let pending_show = Arc::new(AtomicBool::new(false));
+    match single_instance::bind_focus_listener(&cfg.home) {
+        Ok((listener, focus_port)) => {
+            let slot = handle_slot.clone();
+            let pending = pending_show.clone();
+            let home_for_log = cfg.home.clone();
+            single_instance::spawn_focus_thread(listener, move || {
+                let activated = slot
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|h| {
+                        show_main(h);
+                        true
+                    })
+                    .unwrap_or(false);
+                if activated {
+                    log_line(
+                        &home_for_log,
+                        "single-instance: takeover signal served — existing window activated",
+                    );
+                } else {
+                    pending.store(true, Ordering::SeqCst);
+                    log_line(
+                        &home_for_log,
+                        "single-instance: takeover signal before window setup — focus deferred to setup",
+                    );
+                }
+            });
+            log_line(
+                &cfg.home,
+                &format!("single-instance: focus listener ready on 127.0.0.1:{focus_port}"),
+            );
+        }
+        Err(e) => log_line(
+            &cfg.home,
+            &format!(
+                "single-instance: focus listener unavailable ({e}) — takeover signals will log but not focus"
+            ),
+        ),
+    }
+
+
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|x| x.to_path_buf()))
@@ -913,6 +996,8 @@ fn main() {
 
     let st_setup = state.clone();
     let exe_dir_setup = exe_dir.clone();
+    let handle_slot_setup = handle_slot.clone();
+    let pending_show_setup = pending_show.clone();
 
     tauri::Builder::default()
         .manage(state.clone())
@@ -945,6 +1030,15 @@ fn main() {
                 )
             };
             log_line(&st.cfg.home, &format!("window built: {title}"));
+
+            // 单实例接管面（#6021）：发布 AppHandle 给 focus 线程；setup 之前
+            // 到达的接管信号在此补激活（窗口建好即可见）。
+            *handle_slot_setup.lock().unwrap() = Some(handle.clone());
+            if pending_show_setup.load(Ordering::SeqCst) {
+                pending_show_setup.store(false, Ordering::SeqCst);
+                show_main(&handle);
+                log_line(&st.cfg.home, "single-instance: deferred takeover focus applied");
+            }
 
             let w_close = win.clone();
             let st_close = st.clone();
