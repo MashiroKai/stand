@@ -176,8 +176,8 @@ struct SessionRow: View {
                         .foregroundStyle(DS.frameTextMuted)
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    if session.hasUnread {
-                        Circle().fill(DS.accent).frame(width: 10, height: 10)
+                    if session.unreadCount > 0 {
+                        unreadBadge(session.unreadCount)
                     }
                 }
             }
@@ -189,5 +189,22 @@ struct SessionRow: View {
         if let agent = session.agentName, let first = agent.first { return String(first) }
         if let kind = session.sessionKind, let first = kind.first { return String(first).uppercased() }
         return String(session.name.first ?? "#")
+    }
+
+    /// 未读计数 pill（web design-system.css:1894-1923 计数角标族：min-width 18 /
+    /// 高 18 / pill 全圆角 / badge-count-bg 底 / badge-count-fg 字 / fs-meta 11 ·
+    /// weight 700 · tabular-nums；上限展示 "99+"——messages.js syncRowUnreadBadge
+    /// unread > 99 ? '99+' 同口径）。B-8 的 10px 圆点形态随计数数据面接线退役。
+    @ViewBuilder
+    private func unreadBadge(_ count: Int) -> some View {
+        Text(count > 99 ? "99+" : String(count))
+            .font(.system(size: 11, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(DS.badgeCountFg)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(Capsule().fill(DS.badgeCountBg))
+            .lineLimit(1)
+            .fixedSize()
     }
 }

@@ -55,9 +55,10 @@ final class OutboxTests: XCTestCase {
         VALUES('old', 0, 'user', '旧消息', 1, '{}')
         """)
 
-        // v2 迁移（新版本代码首启）。
+        // v2 迁移（新版本代码首启；B-9 起 latest = v3，迁移账本补跑至最新——
+        // 断言钉 latestVersion 而非硬编码版本号，后续加版本不再炸此处）。
         try LocalSchema.migrate(store)
-        XCTAssertEqual(try LocalSchema.appliedVersion(store), 2)
+        XCTAssertEqual(try LocalSchema.appliedVersion(store), LocalSchema.latestVersion)
 
         // 旧数据完好 + 新列可用。
         let mirror = try SessionMirror(store: store) // 幂等：不再动 schema
@@ -67,13 +68,13 @@ final class OutboxTests: XCTestCase {
         XCTAssertEqual(msgs[0].recalled, false)
         // 幂等：重复迁移不炸（ALTER 不再重跑）。
         try LocalSchema.migrate(store)
-        XCTAssertEqual(try LocalSchema.appliedVersion(store), 2)
+        XCTAssertEqual(try LocalSchema.appliedVersion(store), LocalSchema.latestVersion)
     }
 
-    func testNewDatabaseMigratesStraightToV2() throws {
+    func testNewDatabaseMigratesStraightToLatest() throws {
         let mirror = try makeMirror()
         let store = mirror.underlyingStore
-        XCTAssertEqual(try LocalSchema.appliedVersion(store), 2)
+        XCTAssertEqual(try LocalSchema.appliedVersion(store), LocalSchema.latestVersion)
         let tables = try store.rows("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
             .compactMap { $0.string("name") }
         XCTAssertTrue(tables.contains("outbox"))

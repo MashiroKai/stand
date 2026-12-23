@@ -1,0 +1,1735 @@
+// 图标栏八面板本体（B-9 ①）：web 控制台侧栏换面（contacts/recordings/favorites/
+// files）+ 主栏画布页（projects/plugins）+ 居中浮层（usage/settings）的原生复刻。
+// 规格源 = src/main/resources/web/{index.html,css/*,js/*}（2026-12-24 逐项提取，
+// file:line 引证见 vault 回执）：
+//   · 侧栏面板框 = sidebar.css #sidebar-panel 208 / .panel-header 57-77（标题
+//     fs-body·500 muted + 发丝底边）/ .panel 42-48（display:none → .active flex）；
+//   · 联系人 = friends.css .fm-row/.fm-nf-entry/.fm-avatar-40 + contacts.js render
+//     （搜索 → 新的朋友 → 设备 → 好友 (N) 行族；取数 GET /api/friends + /api/groups/invites）；
+//   · 录音 = recordingPanel.css .recording-engine 引擎 pill + .recording-row 卡
+//     （recordingSidebar.js paintList；取数 GET /api/recordings + /api/recording-engines；
+//       角标 = completed 未阅计数，seen 集 = web nebflow_recording_seen_v1 同语义落 kv）；
+//   · 收藏 = canvasFavorites.css .cfp-row（thumb 32 ext 徽 / 标题 / 短路径+日期；
+//     取数 GET /api/canvas-favorites）；
+//   · 文件 = explorer.js 树（深度 14 缩进 + chevron/icon/label；取数 WS listDir →
+//     dirListing——sessionId 必带、path 相对会话根且不得越界，WsFileOpsHandlers.scala:74-128）；
+//   · 项目 = projectPanel.css .project-card（标题头 + 五字段行 label 76 · 12/500；
+//     取数 GET /api/projects）；
+//   · 插件 = plugins.js .plugins-card（puzzle 图标 + 名 + 状态 pill + 可展开明细；
+//     取数 GET /api/plugins）；
+//   · 用量 = usage.css #usage-dashboard（min(92vw,720) 卡 / 合计卡栅 / 区段分段；
+//     取数 GET /api/usage/aggregate?dim=day）——热力图/曲线未接，诚实占位；
+//   · 设置 = settingsRows.css .set-card/.set-nav（行高 44 · icon 20 盒 · chevron）——
+//     web 配置编辑经 WS getConfig，本批只读展示本机真实状态（诚实横幅）。
+// 诚实面：面板内未接的能力（导入/录制/新建/配置编辑/热力图）一律禁用或占位，
+// 不做假数据；空态文案取 web zh 面逐字（取不到的态写诚实文本）。
+
+import SwiftUI
+import StandKitCore
+
+#if os(macOS)
+
+// MARK: - 共享件：面板头 / 空态 / 计数徽标
+
+/// 侧栏面板头（sidebar.css .panel-header 57-77：pad s3、标题 fs-body·500 muted
+/// 上层同 B-8 会话面板头——13/500 + 0.5 字距 + 1px 发丝底边 + 右侧计数）。
+struct RailPanelHeader: View {
+    let title: String
+    var count: Int? = nil
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(title)
+                    .font(DS.font(named: "body").weight(.medium))
+                    .foregroundStyle(DS.frameTextMuted)
+                    .tracking(0.5)
+                Spacer(minLength: 0)
+                if let count, count > 0 {
+                    Text("\(count)")
+                        .font(DS.font(named: "meta"))
+                        .foregroundStyle(DS.frameTextDim)
+                }
+            }
+            .padding(DS.space(named: "s3"))
+            Rectangle()
+                .fill(DS.glassBorder)
+                .frame(height: 1)
+        }
+    }
+}
+
+/// 面板空态/错误态（friends.css .fm-empty 206-212：pad s6·s3 居中 · fs-hint ·
+/// lh 1.6；错误态附重试钮——contacts.js 失败面同形）。
+struct RailEmptyState: View {
+    let text: String
+    var detail: String? = nil
+    var onRetry: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: DS.space(named: "s3")) {
+            Text(text)
+                .font(DS.font(named: "hint"))
+                .foregroundStyle(DS.frameTextMuted)
+                .multilineTextAlignment(.center)
+            if let detail, !detail.isEmpty {
+                Text(detail)
+                    .font(DS.font(named: "meta"))
+                    .foregroundStyle(DS.frameTextDim)
+                    .multilineTextAlignment(.center)
+            }
+            if let onRetry {
+                Button(action: onRetry) {
+                    Label("重试", systemImage: "arrow.clockwise")
+                        .font(DS.font(named: "hint"))
+                        .foregroundStyle(DS.frameText)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, DS.space(named: "s3"))
+        .padding(.vertical, DS.space(named: "s6"))
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// 计数角标（design-system.css:1894-1923 计数 pill 族：18px / badge-count-bg/fg /
+/// fs-meta 11 · 700 · tabular；99+ 上限）。rail 徽标与会话行徽标共用口径。
+struct CountBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text(count > 99 ? "99+" : String(count))
+            .font(.system(size: 11, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(DS.badgeCountFg)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(Capsule().fill(DS.badgeCountBg))
+            .lineLimit(1)
+            .fixedSize()
+    }
+}
+
+// MARK: - 联系人面板（contacts.js render 477-623 / friends.css 行族）
+
+@MainActor
+@Observable
+final class ContactsPanelModel {
+    enum Phase: Equatable { case idle, loading, loaded, failed(String) }
+    private(set) var phase: Phase = .idle
+    private(set) var friends: [FriendSummaryDTO] = []
+    private(set) var incoming: [FriendRequestDTO] = []
+    private(set) var outgoing: [OutgoingRequestDTO] = []
+    private(set) var invites: [GroupInviteDTO] = []
+    var searchText = ""
+    /// 好友请求/群邀请计数（rail 徽标；web updateBadge = 未阅入站请求）。
+    var badgeCount: Int { incoming.count + invites.count }
+    var hasCredential = true
+    private var api: (any EngineAPI)?
+    private(set) var loadedOnce = false
+
+    func configure(api: (any EngineAPI)?, hasCredential: Bool) {
+        self.api = api
+        self.hasCredential = hasCredential
+    }
+
+    var filteredFriends: [FriendSummaryDTO] {
+        guard !searchText.isEmpty else { return friends }
+        return friends.filter { $0.label.localizedCaseInsensitiveContains(searchText) }
+    }
+
+    /// 取数（web doRefresh 同路径：GET /api/friends + /api/groups/invites——
+    /// 邀请腿 best-effort 独立吞错，好友腿失败才进 failed）。
+    func reload() async {
+        guard let api, hasCredential else {
+            phase = .idle
+            NSLog("B9DATA contacts err=unconfigured") // 未装配即哑 = 面板缺陷，E2E 读真话
+            return
+        }
+        phase = .loading
+        do {
+            let page = try await api.friends()
+            friends = page.friends
+            incoming = page.incoming
+            outgoing = page.outgoing
+        } catch {
+            phase = .failed(Self.errorText(error))
+            NSLog("B9DATA contacts err=\(Self.errorText(error))") // 失败也打点（闸门读真实错误）
+            return
+        }
+        if let invitesPage = try? await api.groupInvites() {
+            invites = invitesPage.incoming
+        }
+        phase = .loaded
+        loadedOnce = true
+        // E2E 读数行（只记面板名/行数/相，不记任何行内容）。
+        NSLog("B9DATA contacts rows=\(friends.count) requests=\(incoming.count) invites=\(invites.count)")
+    }
+
+    static func errorText(_ error: Error) -> String {
+        if case let EngineAPIError.httpStatus(code, _) = error { return "HTTP \(code)" }
+        return String(describing: error)
+    }
+}
+
+struct ContactsPanelView: View {
+    let model: ContactsPanelModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            RailPanelHeader(title: "联系人和设备", count: model.friends.isEmpty ? nil : model.friends.count)
+            content
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("联系人面板")
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.phase {
+        case .idle:
+            RailEmptyState(text: "未配置引擎凭据：登录后查看联系人")
+        case .loading where model.friends.isEmpty:
+            RailEmptyState(text: "读取中…")
+        case .failed(let msg):
+            RailEmptyState(text: "联系人读取失败", detail: msg) {
+                Task { await model.reload() }
+            }
+        default:
+            ScrollView {
+                VStack(spacing: DS.space(named: "s1")) {
+                    newFriendsEntry
+                    if model.incoming.isEmpty && model.invites.isEmpty {
+                        Text("暂无好友请求")
+                            .font(DS.font(named: "meta"))
+                            .foregroundStyle(DS.frameTextDim)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, DS.space(named: "inline"))
+                    }
+                    friendHeading
+                    if model.friends.isEmpty {
+                        Text("暂无联系人，搜索用户名或邮箱添加")
+                            .font(DS.font(named: "hint"))
+                            .foregroundStyle(DS.frameTextMuted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, DS.space(named: "inline"))
+                    } else {
+                        ForEach(model.filteredFriends) { f in
+                            friendRow(f)
+                        }
+                    }
+                }
+                .padding(.top, DS.space(named: "s1"))
+                .padding(.bottom, DS.space(named: "s3"))
+            }
+            .padding(.horizontal, DS.space(named: "s2"))
+        }
+    }
+
+    /// 「新的朋友」入口行（friends.css .fm-nf-entry 574-609：36 圆 etched 图标盒 +
+    /// fs-body·500 label + 计数徽标 + chevron）。
+    private var newFriendsEntry: some View {
+        HStack(spacing: DS.space(named: "s2")) {
+            ZStack {
+                RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous)
+                    .fill(DS.etchedBg)
+                Image(systemName: "person.badge.plus")
+                    .font(.system(size: 15))
+                    .foregroundStyle(DS.injected)
+            }
+            .frame(width: 36, height: 36)
+            Text("新的朋友")
+                .font(DS.font(named: "body").weight(.medium))
+                .foregroundStyle(DS.frameText)
+            Spacer(minLength: 0)
+            if model.badgeCount > 0 {
+                CountBadge(count: model.badgeCount)
+            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(DS.frameTextDim)
+        }
+        .padding(.horizontal, DS.space(named: "s2"))
+        .padding(.vertical, DS.space(named: "s2"))
+        .background(RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous)
+            .fill(DS.rowHoverGlass.opacity(0.01)))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("新的朋友，\(model.badgeCount) 条待处理")
+    }
+
+    private var friendHeading: some View {
+        Text("好友 (\(model.friends.count))")
+            .font(DS.font(named: "hint"))
+            .foregroundStyle(DS.frameTextDim)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, DS.space(named: "s2"))
+            .padding(.top, DS.space(named: "s2"))
+    }
+
+    /// 好友行（friends.css .fm-row 44-64 + .fm-avatar-40 + .fm-row-name 13·500 +
+    /// .fm-row-sub 11 muted；行态（选中/hover）本批不接（无点击面），只呈静态行）。
+    private func friendRow(_ f: FriendSummaryDTO) -> some View {
+        HStack(spacing: DS.space(named: "s2")) {
+            ZStack {
+                Circle().fill(DS.avatarBg)
+                Circle().strokeBorder(DS.avatarBorder, lineWidth: 1)
+                Text(String(f.label.first ?? "#"))
+                    .font(DS.font(named: "title").weight(.medium))
+                    .foregroundStyle(DS.avatarFg)
+            }
+            .frame(width: 40, height: 40)
+            VStack(alignment: .leading, spacing: DS.space(named: "hair")) {
+                Text(f.label)
+                    .font(DS.font(named: "row"))
+                    .foregroundStyle(f.blocked ? DS.frameTextMuted.opacity(0.55) : DS.text)
+                    .lineLimit(3)
+                if let bio = f.bio, !bio.isEmpty {
+                    Text(bio)
+                        .font(DS.font(named: "meta"))
+                        .foregroundStyle(DS.frameTextMuted)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            if f.blocked {
+                Text("已拉黑")
+                    .font(DS.font(named: "meta"))
+                    .foregroundStyle(DS.frameTextDim)
+            }
+        }
+        .padding(.horizontal, DS.space(named: "s2"))
+        .padding(.vertical, DS.space(named: "s2"))
+        .background(RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous)
+            .fill(Color.clear))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("好友：\(f.label)")
+    }
+}
+
+// MARK: - 录音面板（recordingSidebar.js mount 1148-1210 / recordingPanel.css）
+
+@MainActor
+@Observable
+final class RecordingsPanelModel {
+    enum Phase: Equatable { case idle, loading, loaded, failed(String) }
+    private(set) var phase: Phase = .idle
+    private(set) var recordings: [RecordingRowDTO] = []
+    private(set) var defaultEngineName: String?
+    var searchText = ""
+    var hasCredential = true
+    /// 已阅集合（web nebflow_recording_seen_v1 同语义；本端落 sync_state kv）。
+    private var seenIds: Set<String> = []
+    private var api: (any EngineAPI)?
+    private var kvGet: ((String) -> String?)?
+    private var kvSet: ((String, String) -> Void)?
+
+    func configure(api: (any EngineAPI)?, hasCredential: Bool,
+                   kvGet: @escaping (String) -> String?, kvSet: @escaping (String, String) -> Void) {
+        self.api = api
+        self.hasCredential = hasCredential
+        self.kvGet = kvGet
+        self.kvSet = kvSet
+        if let raw = kvGet("recording_seen_ids"), !raw.isEmpty {
+            seenIds = Set(raw.split(separator: ",").map(String.init))
+        }
+    }
+
+    /// rail 徽标 = completed 且未阅（recordingSidebar.js paintBadge 同语义）。
+    var badgeCount: Int {
+        recordings.filter { $0.status == "completed" && !seenIds.contains($0.id) }.count
+    }
+
+    var filtered: [RecordingRowDTO] {
+        guard !searchText.isEmpty else { return recordings }
+        return recordings.filter { ($0.title ?? "").localizedCaseInsensitiveContains(searchText) }
+    }
+
+    /// 面板激活 = 阅读当刻 completed 列表（seen 落 kv 持久化；web 打开录音阅同源）。
+    func panelShown() {
+        let done = recordings.filter { $0.status == "completed" }.map(\.id)
+        guard !done.isEmpty else { return }
+        seenIds.formUnion(done)
+        kvSet?("recording_seen_ids", seenIds.sorted().joined(separator: ","))
+    }
+
+    func reload() async {
+        guard let api, hasCredential else {
+            phase = .idle
+            NSLog("B9DATA recordings err=unconfigured")
+            return
+        }
+        phase = .loading
+        do {
+            let page = try await api.recordings()
+            recordings = page.recordings
+        } catch {
+            phase = .failed(ContactsPanelModel.errorText(error))
+            NSLog("B9DATA recordings err=\(ContactsPanelModel.errorText(error))")
+            return
+        }
+        if let engines = try? await api.recordingEngines() {
+            defaultEngineName = engines.engines.first { $0.id == engines.defaultEngineId }?.name
+                ?? engines.engines.first?.name
+        }
+        phase = .loaded
+        NSLog("B9DATA recordings rows=\(recordings.count) engine=\(defaultEngineName ?? "none")")
+    }
+}
+
+struct RecordingsPanelView: View {
+    // @Bindable：searchText 绑定面（@Observable 类的 $ 绑定需 Bindable 包装）。
+    @Bindable var model: RecordingsPanelModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            RailPanelHeader(title: "录音")
+            content
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("录音面板")
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.phase {
+        case .idle:
+            RailEmptyState(text: "未配置引擎凭据：登录后查看录音")
+        case .loading where model.recordings.isEmpty:
+            RailEmptyState(text: "读取中…")
+        case .failed(let msg):
+            RailEmptyState(text: "录音读取失败", detail: msg) {
+                Task { await model.reload() }
+            }
+        default:
+            ScrollView {
+                VStack(spacing: DS.space(named: "s2")) {
+                    enginePill
+                    searchRow
+                    if model.recordings.isEmpty {
+                        RailEmptyState(text: "还没有录音：点「导入」放一段音频进来。")
+                    } else if model.filtered.isEmpty {
+                        RailEmptyState(text: "没有匹配的录音")
+                    } else {
+                        ForEach(model.filtered) { r in
+                            recordingRow(r)
+                        }
+                    }
+                }
+                .padding(.horizontal, DS.space(named: "s2"))
+                .padding(.top, DS.space(named: "s2"))
+                .padding(.bottom, DS.space(named: "s3"))
+            }
+        }
+    }
+
+    /// 引擎 pill（recordingPanel.css .recording-engine 1032-1060：etched 底全圆角
+    /// pill + 状态点（on=绿/off=红）+ fs-hint；无引擎 = 引导 pill「配置转写引擎」）。
+    private var enginePill: some View {
+        HStack(spacing: DS.space(named: "s1")) {
+            Circle()
+                .fill(model.defaultEngineName != nil ? DS.statusSuccess : DS.statusError)
+                .frame(width: 4, height: 4)
+            Text(model.defaultEngineName ?? "配置转写引擎")
+                .font(DS.font(named: "hint"))
+                .foregroundStyle(DS.frameText)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, DS.space(named: "s2"))
+        .frame(minHeight: 24)
+        .background(DS.etchedBg, in: Capsule())
+        .overlay(Capsule().strokeBorder(DS.glassBorder, lineWidth: 1))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityLabel("转写引擎：\(model.defaultEngineName ?? "未配置")")
+    }
+
+    private var searchRow: some View {
+        HStack(spacing: DS.space(named: "s2")) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12))
+                .foregroundStyle(DS.frameTextMuted)
+            TextField("搜索录音", text: $model.searchText)
+                .textFieldStyle(.plain)
+                .font(DS.font(named: "hint"))
+                .foregroundStyle(DS.frameText)
+        }
+        .padding(.horizontal, DS.space(named: "s2"))
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: DS.radius(named: "xl"), style: .continuous)
+            .fill(DS.glassFill))
+        .overlay(RoundedRectangle(cornerRadius: DS.radius(named: "xl"), style: .continuous)
+            .strokeBorder(DS.glassBorder, lineWidth: 1))
+    }
+
+    /// 录音卡（recordingPanel.css .recording-row/.recording-item 35-76：surface 底
+    /// radius xl · 标题 fs-body·500 · meta/status fs-hint muted · 4px 进度条 ·
+    /// 32 缩略盒（ext 徽））。
+    private func recordingRow(_ r: RecordingRowDTO) -> some View {
+        VStack(alignment: .leading, spacing: DS.space(named: "half")) {
+            HStack(spacing: DS.space(named: "s2")) {
+                VStack(alignment: .leading, spacing: DS.space(named: "hair")) {
+                    Text(r.title ?? "(未命名录音)")
+                        .font(DS.font(named: "body").weight(.medium))
+                        .foregroundStyle(DS.frameText)
+                        .lineLimit(1)
+                    HStack(spacing: DS.space(named: "s2")) {
+                        Text(Self.statusText(r.status))
+                            .font(DS.font(named: "hint"))
+                            .foregroundStyle(DS.frameTextMuted)
+                        if let dur = r.durationS, dur > 0 {
+                            Text(Self.durationText(dur))
+                                .font(DS.font(named: "meta"))
+                                .foregroundStyle(DS.frameTextDim)
+                                .monospacedDigit()
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+                Spacer(minLength: 0)
+                thumbBox(r)
+            }
+            if r.status == "running" || r.status == "submitting" {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(DS.etchedBg)
+                        Capsule()
+                            .fill(DS.injected)
+                            .frame(width: geo.size.width * CGFloat(min(max(r.progress ?? 0, 0), 1)))
+                    }
+                }
+                .frame(height: 4)
+            }
+            if let err = r.error?.message, !err.isEmpty {
+                Text(err)
+                    .font(DS.font(named: "meta"))
+                    .foregroundStyle(DS.statusError)
+                    .lineLimit(2)
+            }
+        }
+        .padding(DS.space(named: "s2"))
+        .background(RoundedRectangle(cornerRadius: DS.radius(named: "xl"), style: .continuous)
+            .fill(DS.surface.opacity(0.72)))
+        .overlay(RoundedRectangle(cornerRadius: DS.radius(named: "xl"), style: .continuous)
+            .strokeBorder(DS.glassBorder, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("录音：\(r.title ?? r.id)，\(Self.statusText(r.status))")
+    }
+
+    /// 32 缩略盒（.recording-item-thumb 1113-1132：32 盒 radius input · sunken 底；
+    /// 本批无音频预览面 → ext 字徽诚实档）。
+    private func thumbBox(_ r: RecordingRowDTO) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: DS.radius(named: "input"), style: .continuous)
+                .fill(DS.bg)
+            Text("REC")
+                .font(DS.font(named: "meta"))
+                .foregroundStyle(DS.frameTextDim)
+        }
+        .frame(width: 32, height: 32)
+    }
+
+    /// 状态文案（wire 六值直译；web 录音面板状态行的中文面）。
+    static func statusText(_ status: String?) -> String {
+        switch status {
+        case "queued": return "排队中"
+        case "submitting": return "提交中"
+        case "running": return "转写中"
+        case "completed": return "已完成"
+        case "failed": return "失败"
+        case "cancelled": return "已取消"
+        default: return status ?? "未知"
+        }
+    }
+
+    static func durationText(_ seconds: Double) -> String {
+        let s = Int(seconds.rounded())
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+// MARK: - 收藏面板（canvasFavoritesPage.js buildPage 163-410 / canvasFavorites.css）
+
+@MainActor
+@Observable
+final class FavoritesPanelModel {
+    enum Phase: Equatable { case idle, loading, loaded, failed(String) }
+    private(set) var phase: Phase = .idle
+    private(set) var entries: [FavoriteEntryDTO] = []
+    var searchText = ""
+    var hasCredential = true
+    private var api: (any EngineAPI)?
+
+    func configure(api: (any EngineAPI)?, hasCredential: Bool) {
+        self.api = api
+        self.hasCredential = hasCredential
+    }
+
+    var filtered: [FavoriteEntryDTO] {
+        guard !searchText.isEmpty else { return entries }
+        return entries.filter {
+            ($0.title ?? "").localizedCaseInsensitiveContains(searchText)
+                || $0.path.localizedCaseInsensitiveContains(searchText)
+        }
+    }
+
+    func reload() async {
+        guard let api, hasCredential else {
+            phase = .idle
+            NSLog("B9DATA favorites err=unconfigured")
+            return
+        }
+        phase = .loading
+        do {
+            let page = try await api.canvasFavorites()
+            entries = page.list
+        } catch {
+            phase = .failed(ContactsPanelModel.errorText(error))
+            NSLog("B9DATA favorites err=\(ContactsPanelModel.errorText(error))")
+            return
+        }
+        phase = .loaded
+        NSLog("B9DATA favorites rows=\(entries.count)")
+    }
+}
+
+struct FavoritesPanelView: View {
+    // @Bindable：searchText 绑定面（@Observable 类的 $ 绑定需 Bindable 包装）。
+    @Bindable var model: FavoritesPanelModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            RailPanelHeader(title: "收藏")
+            content
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("收藏面板")
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.phase {
+        case .idle:
+            RailEmptyState(text: "未配置引擎凭据：登录后查看收藏")
+        case .loading where model.entries.isEmpty:
+            RailEmptyState(text: "读取中…")
+        case .failed(let msg):
+            RailEmptyState(text: "收藏读取失败", detail: msg) {
+                Task { await model.reload() }
+            }
+        default:
+            ScrollView {
+                VStack(spacing: DS.space(named: "s2")) {
+                    searchRow
+                    if model.entries.isEmpty {
+                        RailEmptyState(text: "还没有收藏。在文档顶部点星标即可收藏。")
+                    } else if model.filtered.isEmpty {
+                        RailEmptyState(text: "没有匹配的收藏")
+                    } else {
+                        ForEach(model.filtered) { e in
+                            favoriteRow(e)
+                        }
+                    }
+                }
+                .padding(.horizontal, DS.space(named: "s2"))
+                .padding(.top, DS.space(named: "s2"))
+                .padding(.bottom, DS.space(named: "s3"))
+            }
+        }
+    }
+
+    private var searchRow: some View {
+        HStack(spacing: DS.space(named: "s2")) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12))
+                .foregroundStyle(DS.frameTextMuted)
+            TextField("搜索收藏", text: $model.searchText)
+                .textFieldStyle(.plain)
+                .font(DS.font(named: "hint"))
+                .foregroundStyle(DS.frameText)
+        }
+        .padding(.horizontal, DS.space(named: "s2"))
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: DS.radius(named: "xl"), style: .continuous)
+            .fill(DS.glassFill))
+        .overlay(RoundedRectangle(cornerRadius: DS.radius(named: "xl"), style: .continuous)
+            .strokeBorder(DS.glassBorder, lineWidth: 1))
+    }
+
+    /// 收藏行（canvasFavorites.css .cfp-row 313-368：surface 底 radius button ·
+    /// thumb 32 盒（ext 字徽/PDF 徽）· 标题 fs-title·600 · 短路径 + 日期 meta）。
+    private func favoriteRow(_ e: FavoriteEntryDTO) -> some View {
+        HStack(spacing: DS.space(named: "s2")) {
+            thumbBox(e)
+            VStack(alignment: .leading, spacing: DS.space(named: "hair")) {
+                Text(e.title ?? e.path)
+                    .font(DS.font(named: "body").weight(.semibold))
+                    .foregroundStyle(DS.frameText)
+                    .lineLimit(1)
+                Text(Self.metaText(e))
+                    .font(DS.font(named: "meta"))
+                    .foregroundStyle(DS.frameTextMuted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(DS.space(named: "s2"))
+        .background(RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous)
+            .fill(DS.surface.opacity(0.72)))
+        .overlay(RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous)
+            .strokeBorder(DS.glassBorder, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("收藏：\(e.title ?? e.path)")
+    }
+
+    /// thumb 盒（.cfp-thumb 361-368：32 盒 etched 底；图缩略需 nf-obj 拉取——本批
+    /// ext 字徽 / PDF 徽诚实档，图片缩略列后批）。
+    private func thumbBox(_ e: FavoriteEntryDTO) -> some View {
+        let ext = Self.extLabel(e.path)
+        return ZStack {
+            RoundedRectangle(cornerRadius: DS.radius(named: "input"), style: .continuous)
+                .fill(DS.etchedBg)
+            Text(ext)
+                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                .foregroundStyle(DS.frameTextMuted)
+        }
+        .frame(width: 32, height: 32)
+    }
+
+    static func extLabel(_ path: String) -> String {
+        let base = (path as NSString).lastPathComponent
+        if base.lowercased().hasSuffix(".pdf") { return "PDF" }
+        guard let dot = base.lastIndex(of: "."), base.index(after: dot) < base.endIndex else {
+            return "DOC"
+        }
+        return String(String(base[base.index(after: dot)...]).uppercased().prefix(4))
+    }
+
+    /// meta 行：短路径 + 日期（.cfp-row-src 两行省略短路径 + .cfp-row-date）。
+    static func metaText(_ e: FavoriteEntryDTO) -> String {
+        let dir = (e.path as NSString).deletingLastPathComponent
+        let short = dir.split(separator: "/").suffix(1).first.map(String.init) ?? dir
+        var parts = [short]
+        if let saved = e.savedAt, saved > 0 {
+            let d = Date(timeIntervalSince1970: TimeInterval(saved) / 1000)
+            let f = DateFormatter()
+            f.dateFormat = "M月d日"
+            parts.append(f.string(from: d))
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - 文件面板（explorer.js 树 / WsFileOpsHandlers.scala listDir→dirListing）
+
+@MainActor
+@Observable
+final class FilesPanelModel {
+    enum Phase: Equatable { case idle, loading, loaded }
+    private(set) var phase: Phase = .idle
+    /// 已展开目录的子项（key = 发起的 path；值 = 应答帧）。
+    private(set) var listings: [String: DirListingFrame] = [:]
+    /// 展开中的目录（chevron 朝向）。
+    private(set) var expanded: Set<String> = []
+    private(set) var rootResolved: String?
+    /// WS 通道与分发面（App 壳装配；nil = 纯离线/无通道态）。
+    private var wsChannel: EngineSendChannel?
+    private var liveEngine: LiveUpdateEngine?
+    /// 当前取数会话（loadRoot 时传入——会话可能晚于壳装配到达）。
+    private var sessionId: String?
+    /// 最近一次请求的 path（dirListing 本地错误帧无 path 键 → 回退关联）。
+    private var lastRequestedPath: String?
+    /// 在飞应答续期物（path → continuation；超时/应答双方都在 MainActor 收束）。
+    private var pending: [String: CheckedContinuation<DirListingFrame, Never>] = [:]
+
+    func configure(wsChannel: EngineSendChannel?, liveEngine: LiveUpdateEngine?) {
+        self.wsChannel = wsChannel
+        self.liveEngine = liveEngine
+        liveEngine?.setDirListingHandler { [weak self] frame in
+            Task { @MainActor in self?.handleListing(frame) }
+        }
+        // 清理面：handler 弱引用 self——模型释放后为 no-op，无需 deinit 反注册
+        //（deinit 是 nonisolated，摸 MainActor 存储属性会撞 Swift 隔离检查）。
+    }
+
+    var rootLabel: String {
+        if let r = rootResolved, !r.isEmpty {
+            let parts = r.split(separator: "/")
+            return parts.last.map(String.init) ?? r
+        }
+        return "Explorer"
+    }
+
+    /// 拉根目录（path "." = 会话项目根本身；sessionId = 引擎当前激活会话（缺席
+    /// 取最近会话）——explorer 根按会话解析，WsFileOpsHandlers.scala:98）。
+    func loadRoot(sessionId: String?) async {
+        guard wsChannel != nil, let sessionId, !sessionId.isEmpty else {
+            phase = .idle
+            // E2E 诚实读数：缺哪条腿写哪条（离线启动 = 无通道；空镜像 = 无会话）。
+            NSLog("B9DATA files err=\(wsChannel == nil ? "no-ws-channel" : "no-session")")
+            return
+        }
+        self.sessionId = sessionId
+        phase = .loading
+        expanded = ["."]
+        rootResolved = nil
+        listings = [:]
+        if let frame = await requestListing(path: ".") {
+            rootResolved = frame.resolvedPath
+            listings["."] = frame
+        }
+        phase = .loaded
+        NSLog("B9DATA files root=\(rootResolved ?? "-") rootErr=\(listings["."]?.error ?? "-")")
+    }
+
+    /// 重试腿（失败/超时后重拉根目录——复用首次 loadRoot 存下的会话 id）。
+    func reload() async {
+        await loadRoot(sessionId: sessionId)
+    }
+
+    func toggle(_ path: String) {
+        if expanded.contains(path) {
+            expanded.remove(path)
+        } else {
+            expanded.insert(path)
+            if listings[path] == nil {
+                Task { await loadChildren(path) }
+            }
+        }
+    }
+
+    private func loadChildren(_ path: String) async {
+        guard let frame = await requestListing(path: path) else { return }
+        listings[path] = frame
+    }
+
+    /// listDir 请求（fire-frame + 应答续期物；5s 超时 = error 帧兜底）。
+    /// 发送失败直接返回 error 帧（不进续期物）——应答续期物只在发送成功后挂，
+    /// 收束路径仅 handleListing / 超时兜底两条，杜绝续期物泄漏。
+    private func requestListing(path: String) async -> DirListingFrame? {
+        guard let channel = wsChannel, let sessionId else { return nil }
+        lastRequestedPath = path
+        do {
+            try await channel.sendEventFrame(SendFrameFactory.listDir(sessionId: sessionId, path: path))
+        } catch {
+            return DirListingFrame(path: path, resolvedPath: nil, entries: [], error: "发送失败：\(error)")
+        }
+        return await withCheckedContinuation { (c: CheckedContinuation<DirListingFrame, Never>) in
+            pending[path] = c
+            scheduleTimeout(path: path)
+        }
+    }
+
+    /// 超时兜底（requestListing 发起后挂 5s；先到先收束）。
+    func scheduleTimeout(path: String) {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            self.failPending(path: path, message: "目录读取超时")
+        }
+    }
+
+    private func failPending(path: String, message: String) {
+        guard let c = pending.removeValue(forKey: path) else { return }
+        c.resume(returning: DirListingFrame(path: path, resolvedPath: nil, entries: [], error: message))
+    }
+
+    private func handleListing(_ frame: DirListingFrame) {
+        // 本地成功帧带 path；本地错误帧 {type:"dirListing",error} 无 path 键 →
+        // 回退最近请求的 path 关联（UI 串行取数，同刻至多一在飞请求）。
+        let key = frame.path ?? lastRequestedPath ?? "."
+        guard let c = pending.removeValue(forKey: key) else { return }
+        c.resume(returning: frame)
+    }
+
+    func entries(for path: String) -> [DirListingFrame.Entry] {
+        listings[path]?.entries ?? []
+    }
+
+    func errorText(for path: String) -> String? {
+        listings[path]?.error
+    }
+}
+
+struct FilesPanelView: View {
+    let model: FilesPanelModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            RailPanelHeader(title: model.rootLabel)
+            content
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("文件面板")
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.phase {
+        case .idle:
+            RailEmptyState(text: "未连接引擎：文件树按会话项目根取数（WS 数据面）")
+        case .loading:
+            RailEmptyState(text: "读取中…")
+        case .loaded:
+            treeList
+        }
+    }
+
+    private var treeList: some View {
+        ScrollView {
+            VStack(spacing: DS.space(named: "hair")) {
+                if let err = model.errorText(for: "."), !err.isEmpty {
+                    RailEmptyState(text: "项目根读取失败", detail: err) {
+                        Task { await model.reload() }
+                    }
+                } else {
+                    FileTreeChildren(model: model, path: ".", depth: 0)
+                }
+            }
+            .padding(.horizontal, DS.space(named: "s2"))
+            .padding(.top, DS.space(named: "s1"))
+            .padding(.bottom, DS.space(named: "s3"))
+        }
+    }
+}
+
+/// 树行族递归子树（独立 struct——函数递归会撞 opaque-type 自引用；结构体经具体
+/// 类型递归成立。explorer.js makeExplorerRow 858-879：缩进 = depth*14 + 8；目录 =
+/// chevron 12 + folder 图标 15 + label；文件 = 图标 14 + label；行间无分隔线）。
+private struct FileTreeChildren: View {
+    let model: FilesPanelModel
+    let path: String
+    let depth: Int
+
+    var body: some View {
+        let dirEntries = model.entries(for: path).filter { $0.isDir }
+        let fileEntries = model.entries(for: path).filter { !$0.isDir }
+        ForEach(dirEntries) { e in
+            let childPath = Self.joinPath(parent: path, name: e.name)
+            treeRow(name: e.name, isDir: true, depth: depth,
+                    expanded: model.expanded.contains(childPath)) {
+                model.toggle(childPath)
+            }
+            if model.expanded.contains(childPath) {
+                if let err = model.errorText(for: childPath), !err.isEmpty {
+                    Text(err)
+                        .font(DS.font(named: "meta"))
+                        .foregroundStyle(DS.statusError)
+                        .lineLimit(1)
+                        .padding(.leading, CGFloat(depth + 1) * 14 + 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    FileTreeChildren(model: model, path: childPath, depth: depth + 1)
+                }
+            }
+        }
+        ForEach(fileEntries) { e in
+            treeRow(name: e.name, isDir: false, depth: depth, expanded: false) {}
+        }
+    }
+
+    private func treeRow(name: String, isDir: Bool, depth: Int, expanded: Bool,
+                         onTap: @escaping () -> Void) -> some View {
+        Button(action: onTap) {
+            HStack(spacing: DS.space(named: "s1")) {
+                if isDir {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(DS.frameTextDim)
+                        .frame(width: 12)
+                } else {
+                    Color.clear.frame(width: 12)
+                }
+                Image(systemName: isDir ? "folder.fill" : "doc.text")
+                    .font(.system(size: isDir ? 13 : 12))
+                    .foregroundStyle(isDir ? DS.injected.opacity(0.85) : DS.frameTextMuted)
+                Text(name)
+                    .font(DS.font(named: "body"))
+                    .foregroundStyle(DS.frameText)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, CGFloat(depth) * 14 + 8)
+            .padding(.trailing, DS.space(named: "s1"))
+            .frame(height: 26)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isDir ? "文件夹：\(name)" : "文件：\(name)")
+    }
+
+    static func joinPath(parent: String, name: String) -> String {
+        if parent == "." { return name }
+        return parent + "/" + name
+    }
+}
+
+// MARK: - 项目页（projectTab.js / projectPanel.css .project-card）
+
+@MainActor
+@Observable
+final class ProjectsPanelModel {
+    enum Phase: Equatable { case idle, loading, loaded, failed(String) }
+    private(set) var phase: Phase = .idle
+    private(set) var projects: [ProjectRowDTO] = []
+    var hasCredential = true
+    private var api: (any EngineAPI)?
+
+    func configure(api: (any EngineAPI)?, hasCredential: Bool) {
+        self.api = api
+        self.hasCredential = hasCredential
+    }
+
+    func reload() async {
+        guard let api, hasCredential else {
+            phase = .idle
+            NSLog("B9DATA projects err=unconfigured")
+            return
+        }
+        phase = .loading
+        do {
+            let page = try await api.projects()
+            projects = page.projects
+        } catch {
+            phase = .failed(ContactsPanelModel.errorText(error))
+            NSLog("B9DATA projects err=\(ContactsPanelModel.errorText(error))")
+            return
+        }
+        phase = .loaded
+        NSLog("B9DATA projects rows=\(projects.count)")
+    }
+}
+
+/// 主栏项目页（projectPanel.css：卡片 surface 底 radius xl · 头 pad 10·14 + 发丝底
+/// · 字段行 label 76 / 12·500 + 值 12；空态 .team-empty + CTA）。
+struct ProjectsPageView: View {
+    let model: ProjectsPanelModel
+
+    var body: some View {
+        Group {
+            switch model.phase {
+            case .idle:
+                RailEmptyState(text: "未配置引擎凭据：登录后查看项目")
+            case .loading where model.projects.isEmpty:
+                RailEmptyState(text: "读取中…")
+            case .failed(let msg):
+                RailEmptyState(text: "项目读取失败", detail: msg) {
+                    Task { await model.reload() }
+                }
+            default:
+                if model.projects.isEmpty {
+                    VStack(spacing: DS.space(named: "s2")) {
+                        Text("还没有项目")
+                            .font(DS.font(named: "subtitle").weight(.semibold))
+                            .foregroundStyle(DS.frameTextMuted)
+                        Text("在任意 Bot 对话中直接让它帮你创建项目，或点击右上角「+」新建。")
+                            .font(DS.font(named: "hint"))
+                            .foregroundStyle(DS.frameTextDim)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: DS.space(named: "s3")) {
+                            ForEach(model.projects) { p in
+                                projectCard(p)
+                            }
+                        }
+                        .padding(.horizontal, DS.space(named: "s4"))
+                        .padding(.vertical, DS.space(named: "s3"))
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task { await model.reload() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("项目页")
+    }
+
+    private func projectCard(_ p: ProjectRowDTO) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: DS.space(named: "s2")) {
+                Text(p.name)
+                    .font(DS.font(named: "body").weight(.semibold))
+                    .foregroundStyle(DS.frameTextBright)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if let bots = p.botNames, !bots.isEmpty {
+                    Text(bots.joined(separator: " · "))
+                        .font(DS.font(named: "meta"))
+                        .foregroundStyle(DS.frameTextDim)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            Rectangle().fill(DS.glassBorder).frame(height: 1)
+            VStack(alignment: .leading, spacing: 7) {
+                fieldRow("工作区", value: p.workspace, mono: true)
+                fieldRow("Agent 文件", value: p.agentFile, mono: true)
+                fieldRow("描述", value: p.description, mono: false)
+                if let created = p.createdAt, created > 0 {
+                    fieldRow("创建于", value: Self.dateText(created), mono: false)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
+        }
+        .background(RoundedRectangle(cornerRadius: DS.radius(named: "xl"), style: .continuous)
+            .fill(DS.surface.opacity(0.9)))
+        .overlay(RoundedRectangle(cornerRadius: DS.radius(named: "xl"), style: .continuous)
+            .strokeBorder(DS.border, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("项目：\(p.name)")
+    }
+
+    /// 字段行（projectPanel.css .project-field 40-76：label flex 0 0 76 · 12/500 ·
+    /// 值 12 单行省略；mono 档走等宽）。
+    private func fieldRow(_ label: String, value: String?, mono: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: DS.space(named: "inline")) {
+            Text(label)
+                .font(DS.font(named: "hint").weight(.medium))
+                .foregroundStyle(DS.frameTextDim)
+                .frame(width: 76, alignment: .leading)
+            Text(value ?? "—")
+                .font(mono ? .system(size: 12, design: .monospaced) : DS.font(named: "hint"))
+                .foregroundStyle(DS.frameText)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 24)
+    }
+
+    static func dateText(_ ms: Int64) -> String {
+        let d = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+        let f = DateFormatter()
+        f.dateFormat = "yyyy年M月d日"
+        return f.string(from: d)
+    }
+}
+
+// MARK: - 插件页（plugins.js renderPlugins / .plugins-card）
+
+@MainActor
+@Observable
+final class PluginsPanelModel {
+    enum Phase: Equatable { case idle, loading, loaded, failed(String) }
+    private(set) var phase: Phase = .idle
+    private(set) var plugins: [PluginManifestDTO] = []
+    private(set) var rejectedCount: Int = 0
+    var expandedIds: Set<String> = []
+    var hasCredential = true
+    private var api: (any EngineAPI)?
+
+    func configure(api: (any EngineAPI)?, hasCredential: Bool) {
+        self.api = api
+        self.hasCredential = hasCredential
+    }
+
+    func reload() async {
+        guard let api, hasCredential else {
+            phase = .idle
+            NSLog("B9DATA plugins err=unconfigured")
+            return
+        }
+        phase = .loading
+        do {
+            let page = try await api.plugins()
+            plugins = page.plugins.sorted { $0.name < $1.name }
+            rejectedCount = page.rejected.count
+        } catch {
+            phase = .failed(ContactsPanelModel.errorText(error))
+            NSLog("B9DATA plugins err=\(ContactsPanelModel.errorText(error))")
+            return
+        }
+        phase = .loaded
+        NSLog("B9DATA plugins rows=\(plugins.count) rejected=\(rejectedCount)")
+    }
+
+    func toggleExpand(_ id: String) {
+        if expandedIds.contains(id) {
+            expandedIds.remove(id)
+        } else {
+            expandedIds.insert(id)
+        }
+    }
+}
+
+/// 主栏插件页（plugins.js .plugins-topbar + .plugins-card；卡头 = puzzle 图标 +
+/// 名 + builtin/type pill + vX·author + 状态 pill + chevron；展开 = 描述 + skills）。
+struct PluginsPageView: View {
+    let model: PluginsPanelModel
+
+    var body: some View {
+        Group {
+            switch model.phase {
+            case .idle:
+                RailEmptyState(text: "未配置引擎凭据：登录后查看插件")
+            case .loading where model.plugins.isEmpty:
+                RailEmptyState(text: "读取中…")
+            case .failed(let msg):
+                RailEmptyState(text: "插件读取失败", detail: msg) {
+                    Task { await model.reload() }
+                }
+            default:
+                if model.plugins.isEmpty {
+                    VStack(spacing: DS.space(named: "s2")) {
+                        Text("暂无插件")
+                            .font(DS.font(named: "subtitle").weight(.semibold))
+                            .foregroundStyle(DS.frameTextMuted)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: DS.space(named: "s2")) {
+                            topStats
+                            ForEach(model.plugins) { p in
+                                pluginCard(p)
+                            }
+                        }
+                        .padding(.horizontal, DS.space(named: "s4"))
+                        .padding(.vertical, DS.space(named: "s3"))
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task { await model.reload() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("插件页")
+    }
+
+    /// 顶栏计数（plugins.js topStatsHtml：N 个插件 · 派发中 M）。
+    private var topStats: some View {
+        HStack(spacing: DS.space(named: "s2")) {
+            Text("插件")
+                .font(DS.font(named: "title"))
+                .foregroundStyle(DS.frameTextBright)
+            Text("\(model.plugins.count) 个 · 派发中 \(model.plugins.filter(\.enabled).count)")
+                .font(DS.font(named: "hint"))
+                .foregroundStyle(DS.frameTextDim)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func pluginCard(_ p: PluginManifestDTO) -> some View {
+        let expanded = model.expandedIds.contains(p.id)
+        return VStack(spacing: 0) {
+            Button {
+                model.toggleExpand(p.id)
+            } label: {
+                HStack(spacing: DS.space(named: "s2")) {
+                    Image(systemName: "puzzlepiece.extension")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DS.frameTextMuted)
+                    Text(p.name)
+                        .font(DS.font(named: "body").weight(.semibold))
+                        .foregroundStyle(DS.frameTextBright)
+                        .lineLimit(1)
+                    if p.builtin == true {
+                        miniPill("内置")
+                    }
+                    if let kind = p.kind, !kind.isEmpty {
+                        miniPill(kind)
+                    }
+                    Spacer(minLength: 0)
+                    Text("v\(p.version ?? "?")\(p.author.map { " · \($0)" } ?? "")")
+                        .font(DS.font(named: "meta"))
+                        .foregroundStyle(DS.frameTextDim)
+                        .lineLimit(1)
+                    statePill(enabled: p.enabled, blocked: p.blocked == true)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(DS.frameTextDim)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if expanded {
+                VStack(alignment: .leading, spacing: DS.space(named: "s2")) {
+                    Text(p.description ?? "（无描述）")
+                        .font(DS.font(named: "hint"))
+                        .foregroundStyle(DS.frameText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let skills = p.skills, !skills.isEmpty {
+                        VStack(alignment: .leading, spacing: DS.space(named: "s1")) {
+                            Text("Skills (\(skills.count))")
+                                .font(DS.font(named: "meta").weight(.medium))
+                                .foregroundStyle(DS.frameTextDim)
+                            ForEach(Array(skills.enumerated()), id: \.offset) { _, s in
+                                HStack(alignment: .firstTextBaseline, spacing: DS.space(named: "s1")) {
+                                    Text(s.id ?? "-")
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(DS.injected)
+                                    Text(s.description ?? "")
+                                        .font(DS.font(named: "meta"))
+                                        .foregroundStyle(DS.frameTextMuted)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: DS.radius(named: "xl"), style: .continuous)
+            .fill(DS.surface.opacity(0.9)))
+        .overlay(RoundedRectangle(cornerRadius: DS.radius(named: "xl"), style: .continuous)
+            .strokeBorder(DS.border, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("插件：\(p.name)，\(p.enabled ? "已启用" : "已停用")")
+    }
+
+    private func miniPill(_ text: String) -> some View {
+        Text(text)
+            .font(DS.font(named: "meta"))
+            .foregroundStyle(DS.frameTextDim)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(DS.etchedBg, in: Capsule())
+    }
+
+    private func statePill(enabled: Bool, blocked: Bool) -> some View {
+        Text(blocked ? "已封禁" : (enabled ? "启用" : "停用"))
+            .font(DS.font(named: "meta"))
+            .foregroundStyle(blocked ? DS.statusError : (enabled ? DS.statusSuccess : DS.frameTextDim))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(DS.etchedBg, in: Capsule())
+            .overlay(Capsule().strokeBorder(DS.glassBorder, lineWidth: 1))
+    }
+}
+
+// MARK: - 用量浮层（usageDashboard.js buildShell / usage.css #usage-dashboard）
+
+@MainActor
+@Observable
+final class UsagePanelModel {
+    enum Phase: Equatable { case idle, loading, loaded, failed(String) }
+    enum RangeKind: String, CaseIterable {
+        case day = "今天"
+        case week = "近7天"
+        case month = "近30天"
+        case quarter = "近90天"
+    }
+    private(set) var phase: Phase = .idle
+    private(set) var aggregate: UsageAggregate?
+    var range: RangeKind = .week {
+        didSet { Task { await reload() } }
+    }
+    var hasCredential = true
+    private var api: (any EngineAPI)?
+
+    func configure(api: (any EngineAPI)?, hasCredential: Bool) {
+        self.api = api
+        self.hasCredential = hasCredential
+    }
+
+    func reload() async {
+        guard let api, hasCredential else {
+            phase = .idle
+            NSLog("B9DATA usage err=unconfigured")
+            return
+        }
+        phase = .loading
+        let cal = Calendar.current
+        let now = Date()
+        let from: Date
+        switch range {
+        case .day: from = cal.startOfDay(for: now)
+        case .week: from = cal.date(byAdding: .day, value: -7, to: now) ?? now
+        case .month: from = cal.date(byAdding: .day, value: -30, to: now) ?? now
+        case .quarter: from = cal.date(byAdding: .day, value: -90, to: now) ?? now
+        }
+        do {
+            aggregate = try await api.usageAggregate(
+                dim: "day",
+                fromMs: Int64(from.timeIntervalSince1970 * 1000),
+                toMs: Int64(now.timeIntervalSince1970 * 1000))
+        } catch {
+            phase = .failed(ContactsPanelModel.errorText(error))
+            NSLog("B9DATA usage err=\(ContactsPanelModel.errorText(error))")
+            return
+        }
+        phase = .loaded
+        NSLog("B9DATA usage rows=\(aggregate?.count ?? 0) buckets=\(aggregate?.buckets.count ?? 0)")
+    }
+}
+
+/// 用量浮层（usage.css #usage-overlay 7-18 容器 transparent 无压暗；卡
+/// #usage-dashboard 20-34：width min(92vw,720) · maxHeight 86vh · radius xl ·
+/// 玻璃底 · ud 头（关闭钮 + 标题）；本批接合计面：分段区段 + 合计卡栅；
+/// 热力图/曲线 = 诚实占位行）。
+struct UsageOverlayView: View {
+    let model: UsagePanelModel
+    let onClose: () -> Void
+
+    var body: some View {
+        ZStack {
+            // 背板点击关闭（web backdrop mousedown 同语义；transparent 无压暗）。
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { onClose() }
+            VStack(spacing: DS.space(named: "s3")) {
+                header
+                filtersRow
+                content
+                honestNote
+            }
+            .frame(width: min(720, 720))
+            .frame(maxHeight: 620)
+            .padding(DS.space(named: "s4"))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.radius(named: "xl"), style: .continuous))
+            .background(DS.glassFill, in: RoundedRectangle(cornerRadius: DS.radius(named: "xl"), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: DS.radius(named: "xl"), style: .continuous)
+                .strokeBorder(DS.glassBorder, lineWidth: 1))
+            .shadow(color: .black.opacity(0.10), radius: 24, y: 8)
+            .onTapGesture {} // 卡内点击不透传背板
+        }
+        .onExitCommand { onClose() } // Esc 关闭（web Esc 同语义）
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("用量看板")
+    }
+
+    private var header: some View {
+        HStack {
+            Text("用量看板")
+                .font(DS.font(named: "title"))
+                .foregroundStyle(DS.frameTextBright)
+            Spacer(minLength: 0)
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(DS.frameTextMuted)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭")
+        }
+    }
+
+    /// 区段分段（usageDashboard.js .ud-stats segmented 1d/1w/1m/3m）。
+    private var filtersRow: some View {
+        HStack(spacing: DS.space(named: "s1")) {
+            ForEach(UsagePanelModel.RangeKind.allCases, id: \.self) { r in
+                Button {
+                    model.range = r
+                } label: {
+                    Text(r.rawValue)
+                        .font(DS.font(named: "hint"))
+                        .foregroundStyle(model.range == r ? DS.frameTextBright : DS.frameTextMuted)
+                        .padding(.horizontal, DS.space(named: "s2"))
+                        .frame(height: 24)
+                        .background(
+                            Capsule().fill(model.range == r ? DS.rowActive : Color.clear))
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.phase {
+        case .idle:
+            RailEmptyState(text: "未配置引擎凭据：登录后查看用量")
+        case .loading where model.aggregate == nil:
+            RailEmptyState(text: "读取中…")
+        case .failed(let msg):
+            RailEmptyState(text: "用量读取失败", detail: msg) {
+                Task { await model.reload() }
+            }
+        default:
+            if let agg = model.aggregate,
+               (agg.count ?? 0) == 0,
+               agg.totalInput.map({ $0 == 0 }) ?? true {
+                RailEmptyState(text: "暂无用量数据", detail: "完成一次 AI 对话后，此处将开始统计")
+            } else if let agg = model.aggregate {
+                summaryGrid(agg)
+            }
+        }
+    }
+
+    /// 合计卡栅（usage.css .ud-summary 卡栅；值来自 aggregate 合计键）。
+    private func summaryGrid(_ agg: UsageAggregate) -> some View {
+        let cards: [(String, String)] = [
+            ("输入 tokens", Self.tokenText(agg.totalInput)),
+            ("输出 tokens", Self.tokenText(agg.totalOutput)),
+            ("缓存读", Self.tokenText(agg.totalCacheRead)),
+            ("请求数", agg.count.map { String($0) } ?? "0"),
+        ]
+        return LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()),
+                                   GridItem(.flexible()), GridItem(.flexible())],
+                         spacing: DS.space(named: "s2")) {
+            ForEach(cards, id: \.0) { card in
+                VStack(alignment: .leading, spacing: DS.space(named: "hair")) {
+                    Text(card.0)
+                        .font(DS.font(named: "meta"))
+                        .foregroundStyle(DS.frameTextDim)
+                    Text(card.1)
+                        .font(DS.font(named: "subtitle").weight(.semibold))
+                        .foregroundStyle(DS.frameTextBright)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(DS.space(named: "s2"))
+                .background(RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous)
+                    .fill(DS.surface.opacity(0.72)))
+                .overlay(RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous)
+                    .strokeBorder(DS.glassBorder, lineWidth: 1))
+            }
+        }
+    }
+
+    private var honestNote: some View {
+        Text("热力图 / 分时曲线 / 维度筛选未接（B-9 只接合计面）")
+            .font(DS.font(named: "meta"))
+            .foregroundStyle(DS.frameTextDim)
+    }
+
+    static func tokenText(_ v: Int64?) -> String {
+        guard let v else { return "0" }
+        if v >= 1_000_000 { return String(format: "%.1fM", Double(v) / 1_000_000) }
+        if v >= 1_000 { return String(format: "%.1fk", Double(v) / 1_000) }
+        return String(v)
+    }
+}
+
+// MARK: - 设置浮层（sidebar.js renderSettings / settingsRows.css——只读诚实面）
+
+@MainActor
+@Observable
+final class SettingsPanelModel {
+    var appearanceLabel: String = "跟随系统"
+    var appVersion: String = "-"
+    var credentialConfigured: Bool = false
+    /// 引擎端点 host:port（不含任何凭据）。
+    var engineEndpoint: String = "-"
+
+    func configure(appearance: String?, appVersion: String, credentialConfigured: Bool,
+                   engineEndpoint: String?) {
+        if let appearance, !appearance.isEmpty { self.appearanceLabel = appearance }
+        self.appVersion = appVersion
+        self.credentialConfigured = credentialConfigured
+        self.engineEndpoint = engineEndpoint ?? "-"
+    }
+}
+
+/// 设置浮层（settingsRows.css .set-card/.set-nav 族：卡 pad 16/0 · 行高 44 ·
+/// icon 20 盒 · label 单行省略 · 右值 + chevron；web 配置编辑面经 WS getConfig——
+/// 本批 = 只读展示本机真实状态，编辑面诚实缺位横幅）。
+struct SettingsOverlayView: View {
+    let model: SettingsPanelModel
+    let onClose: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { onClose() }
+            VStack(spacing: 0) {
+                header
+                ScrollView {
+                    VStack(spacing: DS.space(named: "s3")) {
+                        Text("配置编辑面未接：本窗只读展示本机真实状态（web 配置编辑经 WS getConfig，后续批次）")
+                            .font(DS.font(named: "meta"))
+                            .foregroundStyle(DS.frameTextDim)
+                            .multilineTextAlignment(.center)
+                        aboutCard
+                        generalCard
+                        advancedCard
+                    }
+                    .padding(DS.space(named: "s4"))
+                }
+            }
+            .frame(width: min(560, 560))
+            .frame(maxHeight: 560)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.radius(named: "xl"), style: .continuous))
+            .background(DS.glassFill, in: RoundedRectangle(cornerRadius: DS.radius(named: "xl"), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: DS.radius(named: "xl"), style: .continuous)
+                .strokeBorder(DS.glassBorder, lineWidth: 1))
+            .shadow(color: .black.opacity(0.10), radius: 24, y: 8)
+            .onTapGesture {}
+        }
+        .onExitCommand { onClose() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("设置")
+    }
+
+    private var header: some View {
+        HStack {
+            Text("设置")
+                .font(DS.font(named: "title"))
+                .foregroundStyle(DS.frameTextBright)
+            Spacer(minLength: 0)
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(DS.frameTextMuted)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭")
+        }
+        .padding(.horizontal, DS.space(named: "s4"))
+        .padding(.top, DS.space(named: "s3"))
+    }
+
+    private var aboutCard: some View {
+        settingsCard("关于") {
+            HStack(spacing: DS.space(named: "s2")) {
+                ZStack {
+                    Circle().fill(DS.inputBg)
+                    Text("S")
+                        .font(DS.font(named: "title"))
+                        .foregroundStyle(DS.text)
+                }
+                .frame(width: 36, height: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Stand")
+                        .font(DS.font(named: "body").weight(.semibold))
+                        .foregroundStyle(DS.frameTextBright)
+                    Text("本机版本 \(model.appVersion)")
+                        .font(DS.font(named: "hint"))
+                        .foregroundStyle(DS.frameTextMuted)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, DS.space(named: "s4"))
+            .padding(.vertical, DS.space(named: "s2"))
+            settingRow("连接",
+                       value: model.credentialConfigured ? "在线" : "离线",
+                       systemImage: "antenna.radiowave.left.and.right")
+            settingRow("引擎地址", value: model.engineEndpoint, systemImage: "server.rack")
+        }
+    }
+
+    private var generalCard: some View {
+        settingsCard("通用") {
+            settingRow("外观", value: model.appearanceLabel, systemImage: "circle.lefthalf.filled")
+        }
+    }
+
+    private var advancedCard: some View {
+        settingsCard("高级") {
+            settingRow("引擎凭据",
+                       value: model.credentialConfigured ? "已配置（file-token）" : "未配置",
+                       systemImage: "key")
+        }
+    }
+
+    private func settingsCard(_ title: String, @ViewBuilder rows: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(DS.font(named: "hint").weight(.medium))
+                .foregroundStyle(DS.frameTextDim)
+                .padding(.horizontal, DS.space(named: "s4"))
+                .padding(.top, DS.space(named: "s2"))
+                .padding(.bottom, DS.space(named: "s1"))
+            rows()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: DS.radius(named: "cardMd"), style: .continuous)
+            .fill(DS.surface.opacity(0.72)))
+        .overlay(RoundedRectangle(cornerRadius: DS.radius(named: "cardMd"), style: .continuous)
+            .strokeBorder(DS.glassBorder, lineWidth: 1))
+    }
+
+    /// 只读行（settingsRows.css .set-nav 156-270：min-height 44 · pad-y 10 · pad-x 16 ·
+    /// icon 20 盒 · label 单行省略 · 右值 muted；无 chevron = 非可展开行）。
+    private func settingRow(_ label: String, value: String, systemImage: String) -> some View {
+        HStack(spacing: DS.space(named: "s2")) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13))
+                .foregroundStyle(DS.frameTextMuted)
+                .frame(width: 20, height: 20)
+            Text(label)
+                .font(DS.font(named: "body"))
+                .foregroundStyle(DS.frameText)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Text(value)
+                .font(DS.font(named: "hint"))
+                .foregroundStyle(DS.frameTextMuted)
+                .lineLimit(1)
+                .textSelection(.enabled)
+        }
+        .padding(.horizontal, DS.space(named: "s4"))
+        .padding(.vertical, 10)
+        .frame(minHeight: 44)
+    }
+}
+
+// MARK: - 主栏画布页签条（split.css .canvas-tab 1508-1560）
+
+/// 画布页签条（web .canvas-tab：高 28 · radius chip(6) · fs-hint 12/500 · muted ·
+/// 非活动 hover 底 · 活动玻璃白底 + frameText 字 + 发丝边 + 关闭钮；会话签 =
+/// 关闭画布页回会话面）。
+struct CanvasTabBar: View {
+    let openTabs: [RailPanel]
+    let activeTab: RailPanel?
+    let onSelect: (RailPanel?) -> Void
+    let onClose: (RailPanel) -> Void
+
+    var body: some View {
+        HStack(spacing: DS.space(named: "hair")) {
+            tabChip(title: "会话", isActive: activeTab == nil) {
+                onSelect(nil)
+            }
+            ForEach(openTabs, id: \.self) { p in
+                tabChip(title: p.label, isActive: activeTab == p, closable: true) {
+                    if activeTab == p {
+                        onClose(p)
+                    } else {
+                        onSelect(p)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, DS.space(named: "s2"))
+        .padding(.vertical, DS.space(named: "s1"))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("画布页签")
+    }
+
+    private func tabChip(title: String, isActive: Bool, closable: Bool = false,
+                         onTap: @escaping () -> Void) -> some View {
+        Button(action: onTap) {
+            HStack(spacing: DS.space(named: "s1")) {
+                Text(title)
+                    .font(DS.font(named: "hint").weight(.medium))
+                    .foregroundStyle(isActive ? DS.frameTextBright : DS.frameTextMuted)
+                    .lineLimit(1)
+                if closable {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(DS.frameTextDim)
+                }
+            }
+            .padding(.horizontal, DS.space(named: "s2"))
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: DS.radius(named: "chip"), style: .continuous)
+                    .fill(isActive ? DS.rowHoverGlass : Color.clear))
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.radius(named: "chip"), style: .continuous)
+                    .strokeBorder(isActive ? DS.glassBorder : Color.clear, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("页签：\(title)\(isActive ? "（当前）" : "")")
+    }
+}
+
+#endif

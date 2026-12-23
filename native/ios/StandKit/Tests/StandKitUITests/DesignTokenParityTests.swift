@@ -72,7 +72,9 @@ final class DesignTokenParityTests: XCTestCase {
         {"name": "etchedBg",        "light": "#000000", "dark": "#ffffff", "lightAlpha": 0.025, "darkAlpha": 0.04, "_ref": "design-system.css --ds-etched-bg（亮逐字 1055-1080；暗档近似登记）"},
         {"name": "rowHoverGlass",   "light": "#ffffff", "dark": "#181c26", "lightAlpha": 1, "darkAlpha": 0.98, "_ref": "stand-tokens.css --glass-control-bg-hover（546/582：#181c26fa）"},
         {"name": "inputBg",         "light": "#f5f6f8", "dark": "#0e1117", "_ref": "base.css --color-frame-input-bg（102/237/347）"},
-        {"name": "convPinnedBg",    "light": "#e5e6e9", "dark": "#ffffff", "lightAlpha": 0.58, "darkAlpha": 0.055, "_ref": "friends.css --conv-pinned-bg（734-744：frame-hover 58% 洗选 / white 5.5%）"}
+        {"name": "convPinnedBg",    "light": "#e5e6e9", "dark": "#ffffff", "lightAlpha": 0.58, "darkAlpha": 0.055, "_ref": "friends.css --conv-pinned-bg（734-744：frame-hover 58% 洗选 / white 5.5%）"},
+        {"name": "badgeCountBg",    "light": "#07c160", "dark": null,  "_ref": "stand-tokens.css --badge-count-bg（74：= --st-primary）B-9"},
+        {"name": "badgeCountFg",    "light": "#ffffff", "dark": null,  "_ref": "stand-tokens.css --badge-count-fg（75）B-9"}
       ],
       "type": [
         {"name": "display",  "size": 20,   "weight": 600, "_ref": "design-system.css --ds-fs-display / --ds-fw-title"},

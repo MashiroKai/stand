@@ -122,6 +122,55 @@ struct StandKitDesktopApp: App {
                 NSLog("B8WIN no-window-timeout")
             }
 
+            // B9SHOT：应用内自渲染截图（B-9 对照截图腿）。系统 screencapture 在
+            // 无头/TCC 重置上下文只出空图（B-8 E2E 实证；macOS 升级重置授权后
+            // 区域捕获整腿挂起）——本腿渲染**自有** contentView（不涉 Screen
+            // Recording 权限），矢量 PDF → @2x 栅格 = web CDP 2880x1800 同口径。
+            // STANDKIT_SHOT_OUT=<abs.png> 启用；STANDKIT_SHOT_DELAY_MS 取数落窗
+            // 兜底（默认 4000；截图腿闸门 = B9SHOT wrote= 行）。
+            if let shotPath = env["STANDKIT_SHOT_OUT"], !shotPath.isEmpty {
+                let shotDelayMs = Double(env["STANDKIT_SHOT_DELAY_MS"] ?? "4000") ?? 4000
+                let shotURL = URL(fileURLWithPath: shotPath)
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: UInt64(shotDelayMs * 1_000_000))
+                    guard let win = NSApp.windows.first(where: { $0.isVisible && $0.contentViewController != nil }),
+                          let content = win.contentView else {
+                        NSLog("B9SHOT error=no-window")
+                        return
+                    }
+                    let bounds = content.bounds
+                    let pdf = content.dataWithPDF(inside: bounds)
+                    guard let img = NSImage(data: pdf) else {
+                        NSLog("B9SHOT error=pdf-render")
+                        return
+                    }
+                    let scale: CGFloat = 2
+                    guard let rep = NSBitmapImageRep(
+                        bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * scale),
+                        pixelsHigh: Int(bounds.height * scale), bitsPerSample: 8,
+                        samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else {
+                        NSLog("B9SHOT error=bitmap")
+                        return
+                    }
+                    rep.size = bounds.size
+                    NSGraphicsContext.saveGraphicsState()
+                    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+                    img.draw(in: NSRect(origin: .zero, size: bounds.size))
+                    NSGraphicsContext.restoreGraphicsState()
+                    guard let png = rep.representation(using: .png, properties: [:]) else {
+                        NSLog("B9SHOT error=png-encode")
+                        return
+                    }
+                    do {
+                        try png.write(to: shotURL)
+                        NSLog("B9SHOT wrote=\(shotPath) px=\(Int(bounds.width * scale))x\(Int(bounds.height * scale))")
+                    } catch {
+                        NSLog("B9SHOT error=write \(error.localizedDescription)")
+                    }
+                }
+            }
+
             let support = DesktopStorePaths.appSupportDirectory()
             try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
             let store = try SQLiteStore(url: DesktopStorePaths.mirrorURL())
@@ -152,10 +201,12 @@ struct StandKitDesktopApp: App {
             let liveBaseline = (try? mirror.sessions())?.count ?? -1
             var outbox: OutboxEngine?
             var live: LiveUpdateEngine?
+            var wsChannel: EngineWebSocketChannel?
             let liveEngine = LiveUpdateEngine(mirror: mirror)
             live = liveEngine
             if config.hasCredential {
                 let channel = EngineWebSocketChannel(config: config)
+                wsChannel = channel
                 let engine = OutboxEngine(mirror: mirror, channel: channel)
                 outbox = engine
                 liveEngine.attach(channel)
@@ -166,6 +217,14 @@ struct StandKitDesktopApp: App {
                                      outbox: outbox, live: live, attachmentResolver: resolver)
             if let outbox { m.attachOutbox(outbox) }
             if let live { m.attachLive(live) }
+            // B-9 面板数据面装配：八面板取数走同一引擎 API 契约 + 文件树 WS 通道 +
+            // 端点读数（仅 host:port，不含任何凭据值）。
+            m.panelAPI = api
+            m.wsChannel = wsChannel
+            if let host = config.baseURL.host {
+                m.engineEndpoint = "\(host):\(config.baseURL.port ?? 6138)"
+            }
+            m.e2eAutoPanel = env["STANDKIT_E2E_PANEL"]
 
             // B-8 通知路由：授权 + ask 流消费走 detached Task（不 await 主流程——
             // 首次授权框永不阻塞 B6BOOT/B6SYNC 计时腿）。STANDKIT_NOTIFICATIONS=0 =
@@ -198,15 +257,22 @@ struct StandKitDesktopApp: App {
 
             // B6LIVE 旁证（桌面 live 面读数）：MainActor 轮询读模型计数，1s 粒度，
             // 只在变化时打行——不消费 changes 流（视图 observeListLive 是唯一消费者）。
+            // B9UNREAD（B-9 未读计数面读数）：totalUnread 变化即打行（E2E 未读腿闸门）。
             if live != nil {
                 Task { @MainActor in
                     var last = liveBaseline
+                    var lastUnread = -1
                     while !Task.isCancelled {
                         try? await Task.sleep(nanoseconds: 1_000_000_000)
                         let n = m.sessions.count
                         if n != last {
                             last = n
                             NSLog("B6LIVE sessions=\(n)")
+                        }
+                        let unread = m.totalUnread
+                        if unread != lastUnread {
+                            lastUnread = unread
+                            NSLog("B9UNREAD total=\(unread)")
                         }
                     }
                 }

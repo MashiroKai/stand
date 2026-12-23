@@ -6,7 +6,7 @@ import Foundation
 public enum LocalSchema {
 
     /// 当前最新版本号（新迁移 = 追加一段 DDL + 把此值 +1）。
-    public static let latestVersion: Int64 = 2
+    public static let latestVersion: Int64 = 3
 
     /// 按版本排列的迁移脚本（index+1 = 版本号）。
     public static let migrations: [String] = [
@@ -68,6 +68,11 @@ public enum LocalSchema {
 
         ALTER TABLE messages ADD COLUMN client_message_id TEXT;
         ALTER TABLE messages ADD COLUMN recalled INTEGER NOT NULL DEFAULT 0;
+        """,
+        // v3（B-9）：会话未读计数列（web 控制台 botUnread.js 同语义——引擎 wire 对
+        // bot 会话只携带 hasUnread 布尔，计数是客户端面）。加宽纪律：只加列。
+        """
+        ALTER TABLE sessions ADD COLUMN unread_count INTEGER NOT NULL DEFAULT 0;
         """,
     ]
 

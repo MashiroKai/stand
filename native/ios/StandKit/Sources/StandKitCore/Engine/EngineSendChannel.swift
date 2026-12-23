@@ -47,6 +47,35 @@ public struct MessageAttachment: Equatable, Sendable {
     }
 }
 
+/// dirListing 应答帧（B-9 文件面板数据面；对齐锚点 WsFileOpsHandlers.scala:113-124：
+/// 本地成功 {type,path,resolvedPath,entries}；本地错误 {type,error}）。
+public struct DirListingFrame: Equatable, Sendable {
+    public struct Entry: Equatable, Sendable, Identifiable {
+        public let name: String
+        /// "dir" | "file"（本地腿 FsOps.scala:127-148 键面）。
+        public let kind: String
+        public let size: Int64?
+        public let broken: Bool?
+
+        public var id: String { name }
+        public var isDir: Bool { kind == "dir" }
+    }
+
+    public let path: String?
+    public let resolvedPath: String?
+    public let entries: [Entry]
+    /// 非空 = 目录读取失败（路径越界/不可读），entries 为空。
+    public let error: String?
+
+    /// 公开构造（超时/发送失败兜底帧由 UI 模块合成——error 非空、entries 空）。
+    public init(path: String?, resolvedPath: String?, entries: [Entry], error: String?) {
+        self.path = path
+        self.resolvedPath = resolvedPath
+        self.entries = entries
+        self.error = error
+    }
+}
+
 public enum EngineEvent: Equatable, Sendable {
     /// 流式 AI 文本增量（追加到在飞气泡；round/block 为分段标记，缺席 = nil）。
     case textDelta(sessionId: String, delta: String, round: Int?, block: Int?)
@@ -70,6 +99,15 @@ public enum EngineEvent: Equatable, Sendable {
     case injectedUser(sessionId: String, text: String, source: String?, header: String?)
     /// 会话列表推帧（sessionList：create/delete/rename/fork/switch 时广播；含 activeId）。
     case sessionList(sessions: [SessionSummary], activeId: String?)
+    /// 会话未读布尔推帧（sessionUnreadChanged：POST /api/sessions/{id}/read|unread
+    /// 后引擎广播，SessionRoutes.scala:444-449；帧面 {type,sessionId,hasUnread:Bool}——
+    /// wire 只有布尔，计数是客户端面，B-9 未读数据面按 web botUnread.js 同规则消费）。
+    case sessionUnreadChanged(sessionId: String, hasUnread: Bool)
+    /// 目录列表应答帧（dirListing：WsFileOpsHandlers.scala:74-128；请求
+    /// {type:"listDir",sessionId,path,rootPath?}——sessionId 必带（空 = 引擎静默不回），
+    /// path 相对会话根解析且不得越界；entries 行 {name,type:"dir"|"file",size,broken?}，
+    /// 本地腿无 mtime）。error 非空 = 该目录读取失败（逐目录诚实呈现）。
+    case dirListing(frame: DirListingFrame)
     /// 附件已落盘回执（attachmentsSaved：附件元素 {name,type,path}）。
     case attachmentsSaved(sessionId: String, attachments: [MessageAttachment])
     /// askUser 卡到站（B-4 作答通道；引擎随行落盘 ⇒ 刷新后镜像行权威呈现；
@@ -136,6 +174,21 @@ public enum EngineEventFrame {
             let sessions = Self.decodeSessions(obj["sessions"])
             let activeId = obj["activeId"] as? String
             return .sessionList(sessions: sessions, activeId: activeId)
+        case "sessionUnreadChanged":
+            // 未读布尔帧（B-9）：hasUnread 非布尔（缺席/类型不符）= 帧面不合，忽略
+            //（web 同款守卫 messages.js:8840-8846 typeof === 'boolean'）。
+            guard let sid = obj["sessionId"] as? String, let unread = obj["hasUnread"] as? Bool
+            else { return nil }
+            return .sessionUnreadChanged(sessionId: sid, hasUnread: unread)
+        case "dirListing":
+            // 目录列表应答帧（B-9 文件面板）：entries 行 {name,type,size,broken?}；
+            // error 帧（本地腿读取失败）entries 为空、error 带原因。
+            let entries = Self.decodeDirEntries(obj["entries"])
+            return .dirListing(frame: DirListingFrame(
+                path: obj["path"] as? String,
+                resolvedPath: obj["resolvedPath"] as? String,
+                entries: entries,
+                error: obj["error"] as? String))
         case "attachmentsSaved":
             guard let sid = obj["sessionId"] as? String else { return nil }
             let atts = Self.decodeAttachments(obj["attachments"])
@@ -197,6 +250,19 @@ public enum EngineEventFrame {
                 path: row["path"] as? String)
         }
     }
+
+    /// dirListing entries 行（B-9）：{name,type,size,broken?}——本地腿无 mtime，
+    /// size 宽松解（JSON number 可能落 Double）。
+    static func decodeDirEntries(_ any: Any?) -> [DirListingFrame.Entry] {
+        guard let rows = any as? [[String: Any]] else { return [] }
+        return rows.map { row in
+            DirListingFrame.Entry(
+                name: (row["name"] as? String) ?? "",
+                kind: (row["type"] as? String) ?? "file",
+                size: int(row["size"]).map(Int64.init),
+                broken: row["broken"] as? Bool)
+        }
+    }
 }
 
 /// 发送帧构造与收据解析（纯函数，零网络——单测钉 JSON 键面与解析宽严）。
@@ -216,6 +282,20 @@ public enum SendFrameFactory {
     /// 撤回帧（删该会话最后一条 user 行）。
     public static func recall(sessionId: String) -> String {
         Self.encode(["type": "recallMessage", "sessionId": sessionId])
+    }
+
+    /// 目录列表请求帧（B-9 文件面板取数腿；对齐锚点 WsFileOpsHandlers.scala:85-96：
+    /// 键面 {type:"listDir",sessionId,path,device?,ifListDigest?,rootPath?}——
+    /// sessionId 必带（空 = 引擎静默不回）；path 相对会话根解析且不得越界；
+    /// rootPath 可选覆盖根。device/ifListDigest（远程腿/304 缓存）本批不带）。
+    public static func listDir(sessionId: String, path: String, rootPath: String? = nil) -> String {
+        var obj: [String: String] = [
+            "type": "listDir",
+            "sessionId": sessionId,
+            "path": path,
+        ]
+        if let rootPath { obj["rootPath"] = rootPath }
+        return Self.encode(obj)
     }
 
     /// askUser 卡作答帧（B-4 作答通道）。对齐锚点：引擎
@@ -294,4 +374,19 @@ public protocol EngineSendChannel: Sendable, AnyObject {
     var connected: AsyncStream<Void> { get }
     /// 关闭（不再自动重连）。
     func close()
+
+    // MARK: B-9 事件帧发送（文件树 listDir 取数腿）。必须是协议**要求**——
+    // 只写扩展默认时 existential 调用永不落到 EngineWebSocketChannel 的具体实现
+    // （B-9 E2E files 腿 "sendEventFrame not supported by this channel" 的根因）。
+    /// 发送一条引擎事件帧（如 listDir 请求）。fire-frame 语义：写出成功 ≠ 应答必达。
+    func sendEventFrame(_ text: String) async throws
+}
+
+/// B-9 面板数据面扩展（文件树 listDir 取数腿）：默认 = 未接（既有测试桩零改动；
+/// 真通道覆写）。fire-frame 语义：写出成功 ≠ 应答必达——应答经 dirListing 事件帧
+/// 回流（LiveUpdateEngine 分发），调用方带超时等待。
+extension EngineSendChannel {
+    public func sendEventFrame(_ text: String) async throws {
+        throw EngineAPIError.transport("sendEventFrame not supported by this channel")
+    }
 }

@@ -44,6 +44,24 @@ public final class SessionListModel {
     public var pendingComposerText: String?
     /// B-5 检查更新面（清单槽位读数；App 壳按环境变量装配，缺席 = nil）。
     public var updateChecker: UpdateChecker?
+    /// B-9 面板数据面（图标栏八面板取数走同一引擎 API 契约；nil = 纯离线形态，
+    /// 面板显式降级空态）。App 壳装配；面板模型经 configure 注入。
+    public var panelAPI: (any EngineAPI)?
+    /// B-9 文件面板 WS 通道（listDir/dirListing 取数腿；nil = 无通道态）。
+    public var wsChannel: EngineSendChannel?
+    /// B-9 未读计数的 live 消费面（聚焦写入转发；nil = 纯离线）。
+    public private(set) var liveEngine: LiveUpdateEngine?
+    /// B-9 E2E 脚手架：STANDKIT_E2E_PANEL=<railId> 自动开图标栏面板（缺席 = nil）。
+    public var e2eAutoPanel: String?
+    /// B-9 设置浮层「引擎地址」行（host:port 字符串，不含任何凭据；App 壳装配）。
+    public var engineEndpoint: String?
+    /// B-9 录音面板已阅集 kv 读（sync_state；web nebflow_recording_seen_v1 同位）。
+    public func state(_ key: String) -> String? {
+        (try? mirror.state(key)) ?? nil
+    }
+    public func setState(_ key: String, value: String) {
+        try? mirror.setState(key, value: value)
+    }
     /// 本机版本（CFBundleShortVersionString，App 壳传入；测试面传字面量）。
     public var appVersion: String = "0.0.0"
     /// 详情打开回调（B-8 桌面通知面：进详情收横幅 = NotificationRouter.clear。
@@ -90,6 +108,30 @@ public final class SessionListModel {
     /// B-3 live 引擎注入。
     public func attachLive(_ engine: LiveUpdateEngine) {
         live = engine
+        liveEngine = engine
+    }
+
+    /// B-9 聚焦会话写入（详情正在看 = 该会话不计未读增量；nil = 无聚焦）。
+    public func setFocusedSession(_ id: String?) {
+        liveEngine?.setFocusedSession(id)
+    }
+
+    /// B-9 打开会话（web open → count=0 + POST /read 同语义）：镜像清计数（布尔
+    /// 归零供即时渲染）+ 引擎已读回执 best-effort（失败只影响下次重启的布尔基线，
+    /// 不影响本地态；无凭据/离线 = 跳过网络腿）。
+    public func markSessionOpened(_ sessionId: String) {
+        try? mirror.clearUnread(sessionId: sessionId)
+        reload()
+        guard let sync, credentialConfigured else { return }
+        Task { [weak self] in
+            guard let self, let sync = self.sync else { return }
+            try? await sync.api.markSessionRead(sessionId: sessionId)
+        }
+    }
+
+    /// 未读计数总和（消息图标栏徽标 = web totalUnread 同口径：镜像计数求和）。
+    public var totalUnread: Int {
+        sessions.reduce(0) { $0 + $1.unreadCount }
     }
 
     /// 本地镜像重读（离线先读腿，零网络）。
