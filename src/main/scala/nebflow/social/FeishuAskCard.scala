@@ -65,6 +65,15 @@ object FeishuAskCard:
    */
   val AnsweredPrefix = "已选："
 
+  /**
+   * feishu-askuser-multi-question 批（2026-12-23，NEW §16 string，待作者审阅）：
+   * 多问**部分作答**的进度回执（文本编号臂专用）——`answered` = 已记录的可答题数，
+   * `total` = 可答题总数。卡面不需要它（翻面即进度）；纯文本面没有卡片状态可看，
+   * 用一行回执告诉作者「已记下、其余各问作答后一并提交」。
+   */
+  def PartialProgressCopy(answered: Int, total: Int): String =
+    s"已记录 $answered/$total 问，其余问题作答后一并提交（点卡片按钮或继续按编号回复）。"
+
   // ───────────────────────── local limits (A2) ─────────────────────────
 
   /**

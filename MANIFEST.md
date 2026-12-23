@@ -1016,3 +1016,23 @@ Sublime / Notepad++ / JetBrains 的安装器默认**不写 PATH**（VS Code 用�
   - 不跑 sbt（Scala 零改动）；不跑全量 playwright 套件（59 文件 node 套件即本批门）。
 - **未验证项 / 开放项**: 重连补发与指纹增量的服务端帧行为未在本批 spec 模拟（既有服务端语义 + node 套件盖；真机矩阵归 M-2）；镜像清单对「登录后」账号分区（acct≠''）的行只过单测，浏览器侧未布登录态；FM 消息面（好友/群/设备名单）离线仍按既有闸呈现（未登录显示登录门——名单本就是服务端权威，不在本批镜像面）；非活跃会话离线打开无缓存时仅占位/加载态（镜像范围=访问过+top-20 预取，符合 20×200 口径）。
 - **红线遵守**: 未 push、未打 tag、未改 VERSION（只读）、未重启 :6138、未碰凭据、未动引擎（Scala 零改动）；主检出 D:\stand\stand 零触碰（隔离 worktree `.stand/worktrees/app-offline-a2-20261223`）；未动别的在飞 worktree；过程件/截图全落 `.stand/tmp/app-offline-a2-20261223/`。
+
+# Worktree Manifest — 飞书多问卡逐问作答批（fix/feishu-askuser-multi-question-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `fix/feishu-askuser-multi-question-20261223`（自 feat/base @ `cb8e0df3a` 实测 tip 切出；waiting-merge，不 push、不打 tag、不改 VERSION、不动 feat/base）
+- **Task**: 作者 2026-12-23 16:57 飞书报障「另外 飞书上只能回答一个问题 问题就失效了 看看怎么优化」——16:55 两问卡（requestId `asknb-7161dc7de2b54c10`，Q1 netmon-alert / Q2 netmon-offline）作者只答了 Q2，Q1 落 (skipped)、卡面其余按钮再点即「这个问题已失效」。
+- **根因**（文件:行号，改前基线）:
+  - `src/main/scala/nebflow/social/FeishuBridgePlugin.scala:1559` `answerFromFrame`——每次卡点击以 `List(action)` 求 `AskPromptCodec.answers`：**只有被点题有值、其余槽全 `""`**；
+  - 同文件 `:1580` 立即 `ctx.forwardInteractionAnswer(rid, rootSid, {"answers": 半空数组})`；hub `InteractionHub.scala:794-804` `handleAnswered` 一条 Answered 即整卡消费（`m - requestId`）⇒ 未答题落 `(skipped)`（`AskUserQuestionTool.scala:767-770` 空槽文案），rid 出册后其余按钮再点全回「已失效」；
+  - 次因：同文件 `:1503` `alreadyAnswered = Set.empty` 恒空——`FeishuAskCard.parse` 的 duplicate 闸从未武装过。
+- **取舍**（任务给 a/b 两案，取 **(b) 逐问提交/保留已答状态、最后一问整体提交**）：(b) 复用既有 A4 `answeredCard` 翻面机制（已答行「已选：X」、未答题保持按钮），卡面单卡 UX 与作者现有心智一致，改面最小；(a) 串行单问卡需在回调 3 秒窗内追加发卡、多一次网络腿且改动更大。纯数学收进新 `AskMerge`（outbound 包，channel-free），hub 仍是 open-ask 唯一权威（每击先过 `listPendingAsks`，累计缓存不是第二台账，A-5 拍板不破）。
+- **改动**（2 改 + 2 新）:
+  - 新：`src/main/scala/nebflow/social/outbound/AskMerge.scala`——record（先答为准/空槽丢弃）/answerable（非 secret ∧ 有选项）/isComplete（全可答题槽非空）/displayOf 四个纯函数；
+  - 改：`FeishuBridgePlugin.scala`——新增 `askAccumRef`（requestId→题位→动作，完成/出册懒清扫/stop 清，与 askChatRef 同生命周期）；`handleAskCardAction` 武装 duplicate 闸 + unknown-rid 懒清扫；`answerFromFrame` 改「累计→判完→整体提交，未答完只翻面 hub 原封不动」；发卡腿对新 rid 复位累计；`forwardTextAnswer`（文本编号臂）同走累计——部分作答回进度行、答完一次提交、重复作答回 S-8；`stop()` 清累计。
+  - 改：`FeishuAskCard.scala`——新增 §16 文案 `PartialProgressCopy`（见下）。
+  - 测试：新 `src/test/scala/nebflow/social/outbound/AskMergeSpec.scala`（8 用例）+ `FeishuBridgePluginSpec` 新 6 用例（FB-ASK-M1…M6，AskCtx 夹具吃 `listPendingAsks`/`forwardInteractionAnswer`；`RecordingCtx` 去 final 以便继承）。
+- **§16 新增用户可见文案（待作者审阅）**：`FeishuAskCard.PartialProgressCopy(answered,total)` = 「已记录 $answered/$total 问，其余问题作答后一并提交（点卡片按钮或继续按编号回复）。」（文本臂部分作答进度回执；卡面不需要——翻面即进度）。其余全部复用冻结文案（S-7/8/9、「已选：」）。
+- **边界裁定**：secret 题与无选项自由文本题不参与判据（渠道无可按入口，槽位保持 `""` 与改前线形一致）；「其他…」空文本点击拒而不记（旧协议卡面无输入框，绝不假翻面）；`multiple` 多选题在卡面维持既有单选实效（首点即记，再点回「已答过」——与改前「再点回已失效」同级，无回归）。
+- **验证**: `sbt compile` 1178 源绿（119s）；`AskMergeSpec` 8/8、`FeishuBridgePluginSpec` **56/56**（含既有 50 条零回归）、`FeishuAskCardSpec`+`FeishuAskCardParseSpec` 28/28；`check-evidence-manifests.mjs` exit 0；`scalafmtCheckAll` 绿。运行期日志读数见 `.stand/tmp/feishu-askuser-multi-20261223/evidence/test-readings.md`。飞书侧实机自测未做（需作者在飞书点一张真实两问卡：预期=答完第一问卡面翻「已选」且引擎不收数，答完最后一问引擎一次收到全部答案，无 (skipped)）。
+- **红线遵守**: 未 push、未打 tag、未改 VERSION（只读）、未重启 :6138、未碰凭据；主检出 D:\stand\stand 只读（仅 `git worktree add` 元数据操作）；改动全在本 worktree；桌面/网页控制台零改动（hub/网关/前端未动，桥内收敛）；过程件落 `.stand/tmp/feishu-askuser-multi-20261223/`。

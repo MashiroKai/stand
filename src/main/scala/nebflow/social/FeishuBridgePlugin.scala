@@ -257,6 +257,19 @@ final class FeishuBridgePlugin(
   private[social] val askChatRef =
     cats.effect.Ref.unsafe[IO, Map[String, String]](Map.empty)
 
+  /**
+   * feishu-askuser-multi-question 批（2026-12-23）：多问卡的逐问累计缓存 ——
+   * requestId → (题位 → 该题首个有效动作)。🔴 不是第二台账：open-ask 权威仍是
+   * hub（每次点击都先过 `listPendingAsks` 快照）；这里只攒「哪几题已答」，最后一
+   * 可答题答下的那一刻才把合并后的定长答案数组一次性 forward（hub 一条 Answered
+   * 即整卡消费——改前半空数组先到就把整卡关了，未答题落 "(skipped)"）。完成即清；
+   * 点击发现 rid 已不在册也懒清扫；stop 清（与 [[askChatRef]] 同生命周期）。
+   * 纯数学（记录/判完/展示）在 [[nebflow.social.outbound.AskMerge]]，这里只管
+   * 状态的存与清。
+   */
+  private[social] val askAccumRef =
+    cats.effect.Ref.unsafe[IO, Map[String, AskMerge.Recorded]](Map.empty)
+
   private[social] case class PermissionRoute(
     root: String,
     kind: nebflow.actor.InteractionKind,
@@ -501,6 +514,7 @@ final class FeishuBridgePlugin(
       *> pendingRef.set(Map.empty) // a torn turn is never a reply, also across restarts
       *> richRef.set(Map.empty) // …and neither is a rich product from a torn turn
       *> askChatRef.set(Map.empty) // askuser-remote P1: a torn ask's routing cache dies with the bridge
+      *> askAccumRef.set(Map.empty) // feishu-askuser-multi-question 批: 半程作答随桥关停作废
       *> permissionRoutes.set(Map.empty)
 
   // ───────────────────────────── inbound ─────────────────────────────
@@ -671,12 +685,16 @@ final class FeishuBridgePlugin(
     }
 
   /**
-   * The text-answer slot machinery — the SAME flatten → answers → expand chain
-   * the card click runs ([[answerFromFrame]]), so a numbered/labelled text
-   * reply and a button click land at the hub as byte-identical payloads.
-   * `parseReply` has already range-checked against the same views, so the
-   * validate guard below is belt-and-braces (a failure logs and forwards
-   * nothing — never a guessed payload).
+   * The text-answer slot machinery — the SAME flatten → 累计 → 判完 chain the
+   * card click runs ([[answerFromFrame]])，so a numbered/labelled text reply and
+   * a button click land at the hub as byte-identical payloads **and share the
+   * same per-rid accumulation**（feishu-askuser-multi-question 批）：文本臂也
+   * 不再造「一次回复 = 全量答案」的半空数组——它把解析出的动作并进同一份
+   * [[askAccumRef]]，答完最后一可答题才整体提交；未答完回一条进度行（新的
+   * §16 字符串，[[FeishuAskCard.PartialProgressCopy]]），全部题位都已答过则回
+   * 既有「已答过」文案（S-8 复用）。`parseReply` has already range-checked
+   * against the same views, so the validate guard below is belt-and-braces (a
+   * failure logs and forwards nothing — never a guessed payload).
    */
   private def forwardTextAnswer(
     ctx: BridgeContext,
@@ -689,20 +707,40 @@ final class FeishuBridgePlugin(
       case Left(why) =>
         logger.warn("feishu bridge: text answer failed validation — refused, nothing forwarded")
       case Right(_) =>
-        val kept = AskPromptCodec.answers(flat.views, actions)
-        val answers = flat.expandAnswerSlots(kept)
-        // answer-landing 实施批：回执反向通道登记（微信文本腿同款——失败出口经它
-        // 把「问题已作废+原因」显式送回本渠道；发送闭包 contained）。
-        AskAnswerReceipt.record(
-          rid,
-          AskAnswerReceipt.Entry(
-            channel = Name,
-            routeKey = rootSid,
-            send = line => reply(rootSid, line)
-          )
-        ) *>
-          ctx.forwardInteractionAnswer(rid, rootSid, Json.obj("answers" -> answers.asJson)) *>
-          logger.info(s"feishu bridge: text answer forwarded answers=${answers.size}")
+        askAccumRef.get.flatMap { accumAll =>
+          val recorded = accumAll.getOrElse(rid, Map.empty[Int, PromptAction])
+          val merged = AskMerge.record(flat, recorded, actions)
+          if merged == recorded then
+            // 每个题位都已答过（先答为准）——S-8 既有文案复用，绝不重复转发的面。
+            reply(rootSid, FeishuAskCard.ToastAlreadyAnswered)
+          else
+            val kept = AskPromptCodec.answers(flat.views, merged.values.toList)
+            val answers = flat.expandAnswerSlots(kept)
+            if AskMerge.isComplete(flat, kept) then
+              askAccumRef.update(_ - rid) *>
+                // answer-landing 实施批：回执反向通道登记（微信文本腿同款——失败出口经它
+                // 把「问题已作废+原因」显式送回本渠道；发送闭包 contained）。
+                AskAnswerReceipt.record(
+                  rid,
+                  AskAnswerReceipt.Entry(
+                    channel = Name,
+                    routeKey = rootSid,
+                    send = line => reply(rootSid, line)
+                  )
+                ) *>
+                ctx.forwardInteractionAnswer(rid, rootSid, Json.obj("answers" -> answers.asJson)) *>
+                logger.info(s"feishu bridge: text answer forwarded answers=${answers.size} (complete)")
+            else
+              val answerableN = AskMerge.answerable(flat).size
+              val answeredN = AskMerge.answerable(flat).count(v => kept.lift(v.idx).exists(_.nonEmpty))
+              askAccumRef.update(_.updated(rid, merged)) *>
+                reply(rootSid, FeishuAskCard.PartialProgressCopy(answeredN, answerableN)) *>
+                logger.info(
+                  s"feishu bridge: text answer recorded (partial answered=$answeredN/$answerableN) — hub untouched"
+                )
+            end if
+        }
+  end forwardTextAnswer
 
   /**
    * The keyword-cancel leg (askucancel 批)：hub 全局快照过滤出**本会话窗口**的
@@ -1259,7 +1297,9 @@ final class FeishuBridgePlugin(
               // original set via the FlatSet (the callback side flattens the
               // SAME frame items the same way, so the indices always agree).
               val flat = AskPromptCodec.flatten(views)
-              askChatRef.update(_ + (rid -> chatId)).flatMap { _ =>
+              // feishu-askuser-multi-question 批：新卡发出 = 该 rid 的半程作答
+              // 从零起算（同 rid 重发是防御性复位，正常流 rid 唯一）。
+              askAccumRef.update(_ - rid) *> askChatRef.update(_ + (rid -> chatId)).flatMap { _ =>
                 creds match
                   case None =>
                     logger.warn("feishu bridge: ask card dropped — no credential resolved")
@@ -1495,37 +1535,47 @@ final class FeishuBridgePlugin(
             a.value.hcursor.downField(FeishuAskCard.PayloadRequestId).as[String].toOption.map(_.trim).filter(_.nonEmpty)
           askChatRef.get.flatMap { cache =>
             val expected = ridRaw.flatMap(cache.get)
-            FeishuAskCard.parse(
-              a.value,
-              knownRequestIds = known,
-              expectedChatId = expected,
-              callbackChatId = a.chatId,
-              alreadyAnswered = Set.empty
-            ) match
-              case Left(reject) =>
-                // chat-mismatch / expired / duplicate / malformed — each its own toast.
-                logger.info("feishu bridge: card click refused") *>
-                  refuse(FeishuAskCard.toastFor(reject))
-              case Right(action) =>
-                val rid = ridRaw.getOrElse("")
-                byRid.get(rid) match
-                  case None =>
-                    // parse accepted the rid (it was in the snapshot) — this arm is
-                    // belt-and-braces against a torn frame.
-                    refuse(FeishuAskCard.ToastExpired)
-                  case Some(frame) =>
-                    answerFromFrame(ctx, frame, rid, action, a).flatMap {
-                      case None => refuse(FeishuAskCard.ToastCannotHandle)
-                      case Some(cardBody) =>
-                        // The click's chat re-pins the cache when a restart had
-                        // emptied it (documented degrade: first click after a
-                        // restart pins the chat; the allowlist gate still ruled it).
-                        a.chatId
-                          .traverse_(cid => askChatRef.update(_.updated(rid, cid)))
-                          .as(FeishuChannel.CardActionResponse(toast = None, card = Some(cardBody)))
-                    }
-                end match
-            end match
+            // feishu-askuser-multi-question 批（2026-12-23）：先读累计态——已答
+            // 题位喂给 parse 的 duplicate 闸（同题再点回「已答过」，不再假定
+            // Set.empty；改前该参数恒空，重复闸从未武装过）。
+            askAccumRef.get.flatMap { accumAll =>
+              val recorded = ridRaw.flatMap(accumAll.get).getOrElse(Map.empty[Int, PromptAction])
+              FeishuAskCard.parse(
+                a.value,
+                knownRequestIds = known,
+                expectedChatId = expected,
+                callbackChatId = a.chatId,
+                alreadyAnswered = recorded.keySet
+              ) match
+                case Left(reject) =>
+                  // chat-mismatch / expired / duplicate / malformed — each its own toast.
+                  // unknown-request-id 顺带懒清扫累计态：ask 已不在册，半程作答随之作废。
+                  val sweep =
+                    if reject.reason == "unknown-request-id" then ridRaw.traverse_(rid => askAccumRef.update(_ - rid))
+                    else IO.unit
+                  sweep *> logger.info("feishu bridge: card click refused") *>
+                    refuse(FeishuAskCard.toastFor(reject))
+                case Right(action) =>
+                  val rid = ridRaw.getOrElse("")
+                  byRid.get(rid) match
+                    case None =>
+                      // parse accepted the rid (it was in the snapshot) — this arm is
+                      // belt-and-braces against a torn frame.
+                      refuse(FeishuAskCard.ToastExpired)
+                    case Some(frame) =>
+                      answerFromFrame(ctx, frame, rid, action, a, recorded).flatMap {
+                        case None => refuse(FeishuAskCard.ToastCannotHandle)
+                        case Some(cardBody) =>
+                          // The click's chat re-pins the cache when a restart had
+                          // emptied it (documented degrade: first click after a
+                          // restart pins the chat; the allowlist gate still ruled it).
+                          a.chatId
+                            .traverse_(cid => askChatRef.update(_.updated(rid, cid)))
+                            .as(FeishuChannel.CardActionResponse(toast = None, card = Some(cardBody)))
+                      }
+                  end match
+              end match
+            }
           }
         }
       end if
@@ -1534,16 +1584,28 @@ final class FeishuBridgePlugin(
   end handleAskCardAction
 
   /**
-   * The happy path: frame items → the SAME flatten as the send leg → slots →
-   * forward → A4 answered card. `None` = the frame could not be re-reduced
-   * (items mutated under us — refuse rather than guess).
+   * The happy path: frame items → the SAME flatten as the send leg → 累计 →
+   * 判完 → 整体提交（feishu-askuser-multi-question 批，2026-12-23）。
+   *
+   * 🔴 根因修复（2026-12-23 16:55 现场，两问卡只答得动一问）：改前每次点击都以
+   * `List(action)` 求槽——只有被点题有值、其余槽全 ""——并立即 forward；hub 一条
+   * Answered 即整卡消费 ⇒ 未答题落 "(skipped)"、其余按钮再点已失效。现在把点击
+   * 记入 [[askAccumRef]]（题位 → 首个有效动作，先答为准），把**已累计的全部动作**
+   * 求槽、展开成定长数组；只有当所有可渠道作答题（非 secret ∧ 有选项）都有值时
+   * ——即「最后一问」被答下的那一刻——才把合并后的答案一次性 forward；未答完
+   * 只翻卡面（已答行「已选：X」、未答题保持按钮可点），hub 槽位原封不动。
+   *
+   * `None` = the frame could not be re-reduced (items mutated under us — refuse
+   * rather than guess)，或这次点击没有产生可用作答（如「其他…」空文本——旧协议
+   * 卡面无输入框，拒而不记，卡片保持可点，绝不假翻面）。
    */
   private def answerFromFrame(
     ctx: BridgeContext,
     frame: Json,
     rid: String,
     action: PromptAction,
-    a: FeishuChannel.CardAction
+    a: FeishuChannel.CardAction,
+    recorded: AskMerge.Recorded
   ): IO[Option[String]] =
     val rootSid = frame.hcursor.downField("sessionId").as[String].toOption.map(_.trim).filter(_.nonEmpty).getOrElse("")
     val items = frame.hcursor.downField("items").as[List[Json]].toOption.getOrElse(Nil)
@@ -1556,41 +1618,41 @@ final class FeishuBridgePlugin(
         case Left(why) =>
           logger.warn("feishu bridge: card click produced an invalid action — refused") *> IO.pure(None)
         case Right(_) =>
-          val kept = AskPromptCodec.answers(flat.views, List(action))
-          val answers = flat.expandAnswerSlots(kept)
-          val display = action match
-            case PromptAction.Pick(qi, oi) =>
-              flat.views
-                .find(_.idx == qi)
-                .flatMap(_.options.lift(oi))
-                .map(_.label)
-                .getOrElse(FeishuAskCard.OtherCopy)
-            case PromptAction.Other(_, text) =>
-              if text.isEmpty then FeishuAskCard.OtherCopy else text
-          // answer-landing 实施批：回执反向通道登记（文本腿同款；卡片点击腿同一
-          // requestId 键——后登记覆盖前登记，幂等）。
-          AskAnswerReceipt.record(
-            rid,
-            AskAnswerReceipt.Entry(
-              channel = Name,
-              routeKey = rootSid,
-              send = line => reply(rootSid, line)
-            )
-          ) *>
-            ctx.forwardInteractionAnswer(rid, rootSid, Json.obj("answers" -> answers.asJson)) *>
-            logger.info(s"feishu bridge: card answer forwarded answers=${answers.size}") *>
-            IO.pure(
-              Some(
-                FeishuAskCard.answeredCard(
-                  flat.views,
+          val merged = AskMerge.record(flat, recorded, List(action))
+          val answered = merged.flatMap { case (qi, act) => AskMerge.displayOf(flat, act).map(qi -> _) }
+          if merged == recorded || answered.sizeIs != merged.size then
+            // 没有新记录（题位已答被 parse 拒了不会走到这里；能走到这里的唯一
+            // 形态 = 空文本「其他…」被 record 丢弃）。拒而不记——绝不为一次空点
+            // 假翻面、更绝不 forward 半空数组。
+            logger.info("feishu bridge: card click carried no usable answer — refused") *> IO.pure(None)
+          else
+            val kept = AskPromptCodec.answers(flat.views, merged.values.toList)
+            val answers = flat.expandAnswerSlots(kept)
+            if AskMerge.isComplete(flat, kept) then
+              // 最后一问答下：清累计 → 回执登记 → 合并答案一次性 forward → 全量翻面卡。
+              askAccumRef.update(_ - rid) *>
+                // answer-landing 实施批：回执反向通道登记（文本腿同款；卡片点击腿同一
+                // requestId 键——后登记覆盖前登记，幂等）。
+                AskAnswerReceipt.record(
                   rid,
-                  Map(action match
-                    case PromptAction.Pick(qi, _) => qi -> display
-                    case PromptAction.Other(qi, _) => qi -> display),
-                  attachments
-                )
-              )
-            )
+                  AskAnswerReceipt.Entry(
+                    channel = Name,
+                    routeKey = rootSid,
+                    send = line => reply(rootSid, line)
+                  )
+                ) *>
+                ctx.forwardInteractionAnswer(rid, rootSid, Json.obj("answers" -> answers.asJson)) *>
+                logger.info(s"feishu bridge: card answer forwarded answers=${answers.size} (complete)") *>
+                IO.pure(Some(FeishuAskCard.answeredCard(flat.views, rid, answered, attachments)))
+            else
+              // 未答完：只记账 + 翻面（进度可见），hub 槽位原封不动——其余按钮
+              // 继续可点，等最后一问把它并成一次提交。
+              askAccumRef.update(_.updated(rid, merged)) *>
+                logger.info(
+                  s"feishu bridge: card answer recorded (partial answered=${answered.size}/${flat.views.size}) — hub untouched"
+                ) *>
+                IO.pure(Some(FeishuAskCard.answeredCard(flat.views, rid, answered, attachments)))
+            end if
 
     end if
 
