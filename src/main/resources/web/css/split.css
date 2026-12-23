@@ -6542,6 +6542,23 @@ html.nf-hide-chat-search [data-chrome="search"] {
   --office-grid-sel: rgba(91, 127, 191, 0.16);
   --office-highlight: rgba(234, 179, 8, 0.32);
 }
+/* 系统暗色镜像（2026-12-23 Office 预览暗色报障）：office 令牌原先只有
+   [data-theme="dark"] 一条暗档臂，而全仓没有任何代码往 <html> 写 data-theme
+   —— 实际暗色只走 prefers-color-scheme（base.css 双档显式镜像约定的系统档）。
+   缺这条镜像时，系统暗色下 .word-paper / .ppt-slide-frame / .excel-grid-scroll
+   的文字取 --color-text 的暗值（浅灰 #e8eaed）而纸面仍是亮档 #ffffff，
+   即「白纸配浅字」不可读。按 split.css:4861 cn-hl 同款三臂约定补齐，
+   令牌值与上一暗档臂逐字相同；手动 data-theme="light" 时本臂不命中。 */
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]):not([data-theme="dark"]) .office-shell {
+    --office-paper-bg: #1b1e26;
+    --office-paper-shadow: 0 8px 32px rgba(0, 0, 0, 0.36);
+    --office-grid-header: #20242e;
+    --office-grid-line: #2a2e39;
+    --office-grid-sel: rgba(91, 127, 191, 0.16);
+    --office-highlight: rgba(234, 179, 8, 0.32);
+  }
+}
 
 .office-main {
   position: relative;
