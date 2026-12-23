@@ -36,6 +36,8 @@ export IPHONE_UDID=00008101-XXXXXXXXXXXXXXXX   # Xcode → Devices 里查
 ./ios/build-on-mac.sh
 ```
 
+Xcode 27.3 最低支持 **iOS 15.0** 部署目标（仓内已对齐：App 工程与 `Podfile` platform 均为 15.0，`post_install` 钩子把所有 Pods target 钉到 15.0，`pod install` 不会回退；`.gitattributes` 已锁 `*.sh` 检出为 LF，Windows 检出不再把脚本带成 CRLF）。签名团队自动解析优先读证书 subject 的 **OU**（那才是签发团队 ID，本例 `2Z93P9J26F`；证书 CN 尾部括号串不是团队 ID），探测拿错时显式指定：`TEAM=2Z93P9J26F ./ios/build-on-mac.sh`。免费个人团队的描述文件 **7 天过期**（本例 2026-12-29 到期），到期装机重跑本脚本重签即可。
+
 脚本每一步失败都会打印**用户目录级**的补救命令（不自动装全局软件）；缺 CocoaPods 给 `gem install cocoapods --user-install`，缺签名身份给 Xcode 登录 Apple ID 的人工步骤。首次前置（一次性，人工）：
 
 1. Xcode → Settings… → Accounts → 登录 Apple ID（免费个人团队，签名 7 天有效，到期重跑脚本重签，按 12-18 设计稿裁定④）。

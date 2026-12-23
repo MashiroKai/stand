@@ -1,6 +1,6 @@
 require_relative '../../node_modules/@capacitor/ios/scripts/pods_helpers'
 
-platform :ios, '14.0'
+platform :ios, '15.0'
 use_frameworks!
 
 # workaround to avoid Xcode caching of Pods that requires
@@ -20,5 +20,12 @@ target 'App' do
 end
 
 post_install do |installer|
+  # Xcode 27.3 最低支持 iOS 15.0：把所有 Pods target 的部署目标钉到 15.0，
+  # 避免 pod install 重新生成 Pods 工程时按 podspec 回退到 14.0（Pods/ 不入库，靠这里对齐）。
+  installer.pods_project.targets.each do |target|
+    target.build_configurations.each do |config|
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+    end
+  end
   assertDeploymentTarget(installer)
 end

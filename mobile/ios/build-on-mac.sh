@@ -4,8 +4,10 @@
 #
 # 用法（在 Mac 上，mobile/ 目录里）:
 #   export IPHONE_UDID=00008101-XXXXXXXXXXXXXXXX        # iPhone UDID（Xcode → Devices 里可查）
-#   export DEVELOPMENT_TEAM=XXXXXXXXXX                  # 可选；不设则自动从钥匙串探测
-#   ./ios/build-on-mac.sh
+#   export TEAM=XXXXXXXXXX                              # 可选；显式指定签名团队 ID（钥匙串探测误判时必用，
+#                                                       # 如: TEAM=2Z93P9J26F ./ios/build-on-mac.sh）
+#   export DEVELOPMENT_TEAM=XXXXXXXXXX                  # 同上（旧变量名，兼容保留）；都不设则自动从钥匙串探测
+#   ./ios/build-on-mac.sh                               # 报 bad interpreter 时用: bash ios/build-on-mac.sh
 #
 # 产物: Debug .app，构建后自动 xcrun devicectl 装到 IPHONE_UDID 对应的 iPhone。
 #
@@ -20,6 +22,7 @@
 #   3. 首次启动 App 前的信任：iPhone 设置 → 通用 → VPN与设备管理 → 选中你的
 #      开发者 App（Apple Development: <你的账号>）→ 信任。
 # =============================================================================
+grep -q $'\r' "$0" 2>/dev/null && { perl -pi -e 's/\r\n/\n/g' "$0" 2>/dev/null || { tr -d '\r' < "$0" > "$0.nocr" && mv "$0.nocr" "$0"; }; } && exec bash "$0" # CRLF 自愈：Windows autocrlf 检出会让本文件带 \r（本行是第一可执行行，行尾注释保证自身 CR 安全）；原地剥除后重启自身；剥除失败才落到下面的 set 行报错（根治在 .gitattributes 的 *.sh eol=lf）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -105,15 +108,31 @@ PB=/usr/libexec/PlistBuddy
 echo "ATS/本地网络说明已就绪"
 
 step "8/8 构建并安装（Debug → 已连接的 iPhone）"
-TEAM="${DEVELOPMENT_TEAM:-}"
+# 签名团队解析：TEAM/DEVELOPMENT_TEAM 环境变量 > 证书 subject 的 OU（签发团队 ID）> 证书 CN 括号串（仅兜底）。
+# 教训（2026-12-23 真机装机实测）：Apple Development 证书 CN 尾部括号串（如 (KAJ4782HNH)）不是团队 ID，
+# 签发团队在证书 subject 的 OU=（本例 2Z93P9J26F）——把 CN 括号串喂给 DEVELOPMENT_TEAM 会让
+# xcodebuild 自动签名选错团队而失败。这里通用解析证书 OU（openssl 读 subject），不硬编码任何团队 ID。
+TEAM="${TEAM:-${DEVELOPMENT_TEAM:-}}"
+CERT_NAME=""
+if [ -z "$TEAM" ]; then
+  CERT_NAME="$(security find-identity -v -p codesigning 2>/dev/null | grep -oE '"[^"]+"' | head -1 | tr -d '"' || true)"
+  if [ -n "$CERT_NAME" ]; then
+    TEAM="$(security find-certificate -c "$CERT_NAME" -p 2>/dev/null | openssl x509 -noout -subject 2>/dev/null | grep -oE 'OU *= *"?[A-Z0-9]{10}"?' | head -1 | grep -oE '[A-Z0-9]{10}' || true)"
+  fi
+fi
 if [ -z "$TEAM" ]; then
   TEAM="$(security find-identity -v -p codesigning 2>/dev/null | grep -oE '\(([A-Z0-9]{10})\)' | head -1 | tr -d '()' || true)"
+  if [ -n "$TEAM" ]; then
+    echo "[warn] 团队 ID 取自证书 CN 括号串（兜底路径；签发团队在证书 OU，CN 括号串可能不是团队 ID）。"
+    echo "[warn] 若 xcodebuild 签名失败，显式指定: TEAM=XXXXXXXXXX ./ios/build-on-mac.sh"
+  fi
 fi
 if [ -z "$TEAM" ]; then
   fail "没有可用的签名身份（免费个人团队）。
 请先做一次人工前置步骤（见脚本头部注释 / README）:
   Xcode → Settings… → Accounts → + → 登录 Apple ID
-  然后重跑本脚本，或显式 export DEVELOPMENT_TEAM=XXXXXXXXXX"
+  然后重跑本脚本；若钥匙串探测拿错团队（CN 括号串 ≠ 签发团队，签发团队在证书 OU），
+  显式指定团队 ID 重跑:  TEAM=XXXXXXXXXX ./ios/build-on-mac.sh"
 fi
 echo "签名团队: $TEAM"
 

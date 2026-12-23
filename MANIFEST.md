@@ -1,3 +1,24 @@
+# Worktree Manifest — iOS 构建补丁回写：CRLF 根治 + 部署目标 15.0 + Pods 钉版 + 签名团队 OU 解析（fix/ios-build-mac-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `fix/ios-build-mac-20261223`（自 feat/base @ `687ce369a` 切出；waiting-merge，不 push）
+- **Task**: 派发 2026-12-23——今晨 iPhone 13 Pro 真机装机（Mashiros-MacBook-Pro / Xcode 27.3 27C47）在 Mac 副本上打的 4 条构建环境补丁回写仓库（证据 `.stand/tmp/ios-install-20261223/evidence/verify-notes-20261223.md`），让下次 `mobile/ios/build-on-mac.sh` 一趟跑通、不再临时补。
+- **改动**（5 文件，+43/−9）:
+  - `.gitattributes`：新增 `*.sh text eol=lf`——根治 Windows autocrlf 检出把 sh 脚本带成 CRLF 在 Mac 跑挂（实测本机 system gitconfig `autocrlf=true` 仅被 repo-local `false` 压住，新克隆必踩；blob 本就 LF，纯检出层修复）。
+  - `mobile/ios/App/App.xcodeproj/project.pbxproj`：4 处 `IPHONEOS_DEPLOYMENT_TARGET` 14.0→15.0（工程级/target 级 Debug/Release；Xcode 27.3 最低 15.0）。
+  - `mobile/ios/App/Podfile`：`platform :ios` 14.0→15.0 + `post_install` 钩子把全部 Pods target 钉到 15.0（CocoaPods 按 podspec 仍生成 14.0，Pods/ 不入库靠钩子对齐；`assertDeploymentTarget` 保留且在钉版后执行）。
+  - `mobile/ios/build-on-mac.sh`：①第一可执行行 CRLF 自愈护栏（grep \r → perl/tr 原地剥除 → exec 自重启；行尾注释保证护栏自身 CR 安全）；②签名团队解析重写：`TEAM`/`DEVELOPMENT_TEAM` 环境变量 > 证书 subject **OU**（openssl 读 `security find-certificate` 导出 PEM）> CN 括号串（仅兜底+警告）——今晨实测 CN 括号串 (KAJ4782HNH) 不是团队 ID，签发团队在 OU=2Z93P9J26F；通用解析、不硬编码个人团队 ID。
+  - `mobile/README.md`：Mac 出包一节补一段——Xcode 27.3 需 15.0 部署目标（仓内已对齐）/ OU 才是签发团队 + `TEAM=2Z93P9J26F` 显式指定 / 免费团队 profile 7 天过期（本例 2026-12-29 到期，到期重跑脚本重签）。
+- **验证**:
+  - 静态：`bash -n` 双平台过（Windows MSYS + Mac bash 3.2）、`ruby -c Podfile` OK、diff 逐 hunk 自查；OU 正则 LibreSSL 斜杠式/OpenSSL3 逗号式双格式解析过、无 OU 落空走兜底。
+  - Mac 实测（副本文件 base64 落盘，sha256 与 worktree 逐一相同）：CRLF 自愈护栏真机验证（167 CR 副本 → bash 运行 → 原地剥净 0 CR + 重启执行）；OU 探测全链路（find-identity → find-certificate → openssl subject → OU）得 2Z93P9J26F，CN 括号串与 UID=6492MNUJ56 两个 10 字符干扰串未误取；staged 预检（脚本 step 5-8 等价序列）`pod install` 后 Pods 工程 15.0×10 / 14.0×0，`xcodebuild`（generic destination，build-only）RC=0 ** BUILD SUCCEEDED **。
+  - 完整一条命令未在本次复现：Mac 稀疏副本停留在 pre-A-1 树（缺 `scripts/copy-bundle.mjs` 与仓库 web 构建链；晨间日志 `==> 6/8 cap sync ios + pod install` 旧措辞可证）——属副本版本偏差，非本批补丁面；脚本 step 0-5 在该副本真实跑过全绿。staged 预检中 `cap sync` 内部腿报 CLEAN FAILED（其后显式 pod install 与 xcodebuild 全绿；晨间同语义参考跑 cap sync 全绿），待完整检出复跑确认。
+- **重叠披露**: 未合并分支 `fix/mobile-ios-build-target-20261222`（e7c00893c，2026-12-22 同类回写：pbxproj/Podfile/TEAM env/README）与本批四处重叠——两支都进 feat/base 时需人工合流（本批为超集：+CRLF 根治 +OU 解析，env 兼容保留）。
+- **红线遵守**: 未 push、未打 tag、未改 VERSION、未重启 :6138；主检出 D:\stand\stand 只读零触碰（仅 rev-parse/log/show/ls-tree），全部改动在自建 worktree `.stand/worktrees/ios-build-mac-20261223`；未打印任何密钥（仅证书 subject 行/团队 ID，同晨间口径）；Mac 副本改动前已备份（`*.precheck-bak-20261223`）。
+
+## 红线遵守
+- 未 push、未打 tag、未改 VERSION、未重启 :6138（waiting-merge 纪律；本支仅本地提交）。
+
 # Worktree Manifest — 独立 App 纯原生路线 B · 启动批 B-0（feat/app-native-b-20261223）
 
 ## 批次记录（叙述式）
