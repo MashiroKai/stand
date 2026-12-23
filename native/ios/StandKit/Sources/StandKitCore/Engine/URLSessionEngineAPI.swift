@@ -101,6 +101,52 @@ public struct URLSessionEngineAPI: EngineAPI {
             path: "api/usage/aggregate", query: query, config: config))
     }
 
+    // MARK: B-11 ①b 录音导入/直录 wire 面（协议要求全量实现；裸体腿走 runReturningData）
+
+    public func uploadRecordingAudio(name: String, mime: String, data: Data) async throws -> UploadSingleResponse {
+        try await run(EngineRequestFactory.uploadSingle(name: name, mime: mime, data: data, config: config))
+    }
+
+    public func importRecording(path: String, title: String?, projectId: String?,
+                                sourceUrl: String?, engineId: String?,
+                                hotwords: [String]?) async throws -> RecordingImportResponse {
+        try await run(EngineRequestFactory.recordingsImport(
+            path: path, title: title, projectId: projectId, sourceUrl: sourceUrl,
+            engineId: engineId, hotwords: hotwords, config: config))
+    }
+
+    public func createCapture(sampleRate: Int, channels: Int, mimeType: String) async throws -> CaptureCreatedResponse {
+        try await run(EngineRequestFactory.captureCreate(
+            sampleRate: sampleRate, channels: channels, mimeType: mimeType, config: config))
+    }
+
+    public func putCaptureChunk(captureId: String, seq: Int, data: Data) async throws -> CaptureChunkAck {
+        try await run(EngineRequestFactory.captureChunk(
+            captureId: captureId, seq: seq, data: data, config: config))
+    }
+
+    public func finalizeCapture(captureId: String, title: String?) async throws -> CaptureFinalizeResponse {
+        try await run(EngineRequestFactory.captureFinalize(
+            captureId: captureId, title: title, config: config))
+    }
+
+    public func discardCapture(captureId: String) async throws {
+        _ = try await runReturningData(EngineRequestFactory.captureDiscard(
+            captureId: captureId, config: config))
+    }
+
+    public func deleteRecording(id: String) async throws {
+        _ = try await runReturningData(EngineRequestFactory.recordingDelete(id: id, config: config))
+    }
+
+    public func retryRecording(id: String, engineId: String?) async throws -> RecordingImportResponse {
+        try await run(EngineRequestFactory.recordingRetry(id: id, engineId: engineId, config: config))
+    }
+
+    public func renameRecording(id: String, title: String) async throws -> RecordingImportResponse {
+        try await run(EngineRequestFactory.recordingRename(id: id, title: title, config: config))
+    }
+
     // MARK: 内部
 
     /// nf-ticket 应答解析：{"tickets":{<path>:{t,exp,uses,size,cid,sha256,…}},"rejected":[…]}

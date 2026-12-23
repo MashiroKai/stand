@@ -25,6 +25,7 @@
 // 不做假数据；空态文案取 web zh 面逐字（取不到的态写诚实文本）。
 
 import SwiftUI
+import UniformTypeIdentifiers
 import StandKitCore
 
 #if os(macOS)
@@ -375,19 +376,348 @@ final class RecordingsPanelModel {
         phase = .loaded
         NSLog("B9DATA recordings rows=\(recordings.count) engine=\(defaultEngineName ?? "none")")
     }
+
+    // MARK: B-11 ①b 导入/直录/行操作（web recordingSidebar.js 同款数据腿；
+    //   上传 = POST /api/uploads/single 裸体 → resourceKey → POST /api/recordings/import；
+    //   直录 = POST /captures → PUT chunks → POST finalize；行操作 = delete/retry。
+    //   诚实面：属主面 403 / 引擎未配 503 / 麦克风不可用一律原样上屏 + B11REC 打点）。
+
+    enum ActionPhase: Equatable { case idle, importing, recording, finalizing }
+
+    private(set) var actionPhase: ActionPhase = .idle
+    /// 动作结果横幅（成功/失败文案；空 = 无）。失败时 actionIsError=true。
+    private(set) var actionMessage: String?
+    private(set) var actionIsError = false
+    /// 直录分块计数（UI「录制中 · N 块」）。
+    private(set) var chunksSent = 0
+    /// E2E 脚手架（B-11）：STANDKIT_E2E_REC_IMPORT=<abs path> 绕过文件选择器走真腿。
+    var e2eImportPath: String?
+    /// E2E 脚手架（B-11）：STANDKIT_E2E_REC_CAPTURE=1 自动起直录腿（真 POST /captures；
+    /// 属主面 403 = 诚实错误态上屏 + B11REC 打点——E2E 闸读真话）。
+    var e2eCaptureStart = false
+    private var e2eImportApplied = false
+    private var e2eCaptureApplied = false
+
+    private var recorder: MicCaptureRecorder?
+    private var captureId: String?
+    private var recorderTasks: [Task<Void, Never>] = []
+
+    /// 扩展名 → 上传 MIME（web pickAndImport accept=audio/*,+mp4/mov 同域；缺省 octet-stream）。
+    static func mimeForExtension(_ ext: String) -> String {
+        switch ext.lowercased() {
+        case "wav": return "audio/wav"
+        case "mp3": return "audio/mpeg"
+        case "m4a", "mp4": return "audio/mp4"
+        case "mov": return "video/quicktime"
+        case "ogg", "oga": return "audio/ogg"
+        case "flac": return "audio/flac"
+        case "aac": return "audio/aac"
+        default: return "application/octet-stream"
+        }
+    }
+
+    /// 导入腿（真数据）：读文件 → 上传 → import → 刷新列表。
+    func importAudioFile(at url: URL) async {
+        guard let api, hasCredential else {
+            actionMessage = "未配置引擎凭据：登录后可导入录音"
+            actionIsError = true
+            NSLog("B11REC import=err=unconfigured")
+            return
+        }
+        guard actionPhase == .idle else { return }
+        actionPhase = .importing
+        actionMessage = nil
+        defer { actionPhase = .idle }
+        do {
+            let data = try Data(contentsOf: url)
+            let name = url.lastPathComponent
+            let mime = Self.mimeForExtension(url.pathExtension)
+            let up = try await api.uploadRecordingAudio(name: name, mime: mime, data: data)
+            guard let key = up.resourceKey, !key.isEmpty else {
+                actionMessage = "上传应答缺 resourceKey"
+                actionIsError = true
+                NSLog("B11REC import=err=missing-resource-key")
+                return
+            }
+            let stem = url.deletingPathExtension().lastPathComponent
+            let resp = try await api.importRecording(
+                path: key, title: stem, projectId: nil, sourceUrl: nil,
+                engineId: nil, hotwords: nil)
+            actionMessage = "已导入：\(resp.recording?.title ?? stem)（转写已排队）"
+            actionIsError = false
+            NSLog("B11REC import=ok")
+            await reload()
+        } catch {
+            actionMessage = "导入失败：\(Self.actionErrorText(error))"
+            actionIsError = true
+            NSLog("B11REC import=err=\(Self.actionErrorText(error))")
+        }
+    }
+
+    /// 直录起腿：POST /captures 建草稿 → 麦克风起采集（授权拒绝/引擎失败 = 诚实错误态）。
+    func startRecording() async {
+        guard let api, hasCredential else {
+            actionMessage = "未配置引擎凭据：登录后可录制"
+            actionIsError = true
+            NSLog("B11REC capture=err=unconfigured")
+            return
+        }
+        guard actionPhase == .idle else { return }
+        do {
+            let cap = try await api.createCapture(sampleRate: 16_000, channels: 1, mimeType: "audio/pcm")
+            guard let cid = cap.captureId, !cid.isEmpty else {
+                actionMessage = "草稿创建应答缺 captureId"
+                actionIsError = true
+                NSLog("B11REC capture=err=missing-capture-id")
+                return
+            }
+            captureId = cid
+        } catch {
+            actionMessage = "录制失败：\(Self.actionErrorText(error))"
+            actionIsError = true
+            NSLog("B11REC capture=err=\(Self.actionErrorText(error))")
+            return
+        }
+        chunksSent = 0
+        actionPhase = .recording
+        actionMessage = nil
+        let rec = MicCaptureRecorder(targetSampleRate: 16_000, chunkSeconds: 5)
+        recorder = rec
+        rec.onEvent = { [weak self] event in
+            Task { @MainActor in self?.handleRecorderEvent(event, api: api) }
+        }
+        await rec.start()
+    }
+
+    /// 停止录制：残块补发 → finalize（拼 WAV 建录音入转写）。
+    func stopRecording() async {
+        guard actionPhase == .recording, let rec = recorder else { return }
+        actionPhase = .finalizing
+        await rec.stop()
+    }
+
+    /// 丢弃草稿（取消直录）。
+    func cancelRecording() async {
+        guard let rec = recorder else { return }
+        await rec.discard()
+        recorder = nil
+        let cid = captureId
+        captureId = nil
+        actionPhase = .idle
+        if let api, let cid {
+            try? await api.discardCapture(captureId: cid)
+        }
+        actionMessage = "已取消录制，草稿已丢弃"
+        actionIsError = false
+        NSLog("B11REC capture=discarded")
+    }
+
+    @MainActor
+    private func handleRecorderEvent(_ event: MicCaptureEvent, api: any EngineAPI) {
+        switch event {
+        case .started:
+            actionMessage = "录制中…"
+            actionIsError = false
+        case .chunk(let chunk):
+            guard let cid = captureId else { return }
+            chunksSent += 1
+            Task {
+                do {
+                    _ = try await api.putCaptureChunk(captureId: cid, seq: chunk.seq, data: chunk.pcm16)
+                    NSLog("B11REC capture=chunk seq=\(chunk.seq) bytes=\(chunk.pcm16.count)")
+                } catch {
+                    actionMessage = "分块上传失败：\(Self.actionErrorText(error))"
+                    actionIsError = true
+                    NSLog("B11REC capture=chunk-err=\(Self.actionErrorText(error))")
+                }
+            }
+        case .stopped(let total, _):
+            recorder = nil
+            Task { await finalizeCapture(totalChunks: total, api: api) }
+        case .failed(let reason):
+            recorder = nil
+            captureId = nil
+            actionPhase = .idle
+            actionMessage = "麦克风不可用：\(reason)"
+            actionIsError = true
+            NSLog("B11REC mic=unavailable reason=\(reason)")
+        }
+    }
+
+    private func finalizeCapture(totalChunks: Int, api: any EngineAPI) async {
+        guard let cid = captureId else {
+            actionPhase = .idle
+            return
+        }
+        captureId = nil
+        do {
+            let resp = try await api.finalizeCapture(captureId: cid, title: nil)
+            actionMessage = "已收音（\(totalChunks) 块）：\(resp.recording?.title ?? "直录录音")（转写已排队）"
+            actionIsError = false
+            NSLog("B11REC finalize=ok chunks=\(totalChunks)")
+            await reload()
+        } catch {
+            actionMessage = "收音失败：\(Self.actionErrorText(error))"
+            actionIsError = true
+            NSLog("B11REC finalize=err=\(Self.actionErrorText(error))")
+        }
+        actionPhase = .idle
+    }
+
+    /// 删除录音（DELETE /api/recordings/{id}；确认框在视图层）。
+    func deleteRow(_ id: String) async {
+        guard let api else { return }
+        do {
+            try await api.deleteRecording(id: id)
+            actionMessage = "已删除"
+            actionIsError = false
+            NSLog("B11REC delete=ok")
+            await reload()
+        } catch {
+            actionMessage = "删除失败：\(Self.actionErrorText(error))"
+            actionIsError = true
+            NSLog("B11REC delete=err=\(Self.actionErrorText(error))")
+        }
+    }
+
+    /// 失败重试转写（POST /api/recordings/{id}/retry）。
+    func retryRow(_ id: String) async {
+        guard let api else { return }
+        do {
+            _ = try await api.retryRecording(id: id, engineId: nil)
+            actionMessage = "已重新排队转写"
+            actionIsError = false
+            NSLog("B11REC retry=ok")
+            await reload()
+        } catch {
+            actionMessage = "重试失败：\(Self.actionErrorText(error))"
+            actionIsError = true
+            NSLog("B11REC retry=err=\(Self.actionErrorText(error))")
+        }
+    }
+
+    /// E2E 脚手架：注入路径导入（一次性；面板装配后由壳触发）。
+    func applyE2EImportIfNeeded() async {
+        guard let path = e2eImportPath, !path.isEmpty, !e2eImportApplied else { return }
+        e2eImportApplied = true
+        await importAudioFile(at: URL(fileURLWithPath: path))
+    }
+
+    /// E2E 脚手架：自动起直录腿（一次性；导入腿之后触发，互不并发）。
+    func applyE2ECaptureIfNeeded() async {
+        guard e2eCaptureStart, !e2eCaptureApplied else { return }
+        e2eCaptureApplied = true
+        await startRecording()
+    }
+
+    /// 动作错误文案：HTTP 状态 + 引擎错误码（body {code,error}）——属主面 403
+    /// 显示「HTTP 403 AUTH_REQUIRED」级别的真实差异，不吞成一句「失败」。
+    static func actionErrorText(_ error: Error) -> String {
+        if case let EngineAPIError.httpStatus(code, body) = error {
+            var text = "HTTP \(code)"
+            if let data = body,
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let code = obj["code"] as? String, !code.isEmpty {
+                text += " \(code)"
+            }
+            return text
+        }
+        return ContactsPanelModel.errorText(error)
+    }
 }
 
 struct RecordingsPanelView: View {
     // @Bindable：searchText 绑定面（@Observable 类的 $ 绑定需 Bindable 包装）。
     @Bindable var model: RecordingsPanelModel
+    /// 导入文件选择器（web pickAndImport 同域：audio/* + mp4/mov）。
+    @State private var showImporter = false
 
     var body: some View {
         VStack(spacing: 0) {
             RailPanelHeader(title: "录音")
+            actionsRow
+            if let msg = model.actionMessage {
+                actionBanner(msg)
+            }
             content
+        }
+        .fileImporter(
+            isPresented: $showImporter,
+            allowedContentTypes: [.audio, .movie],
+            allowsMultipleSelection: false) { result in
+            guard case let .success(urls) = result, let url = urls.first else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            Task {
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                await model.importAudioFile(at: url)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("录音面板")
+    }
+
+    /// 动作工具行（web recordingSidebar.js:1318-1323 录制 #recording-record-btn +
+    /// 导入 #recording-import-btn 两主钮同位；右簇 = 行数）。
+    private var actionsRow: some View {
+        HStack(spacing: DS.space(named: "s2")) {
+            Button {
+                Task {
+                    if model.actionPhase == .recording {
+                        await model.stopRecording()
+                    } else {
+                        await model.startRecording()
+                    }
+                }
+            } label: {
+                Label(
+                    model.actionPhase == .recording
+                        ? "停止 (\(model.chunksSent) 块)"
+                        : (model.actionPhase == .finalizing ? "收音中…" : "录制"),
+                    systemImage: model.actionPhase == .recording ? "stop.circle.fill" : "mic.circle.fill")
+                    .font(DS.font(named: "btn"))
+                    .foregroundStyle(model.actionPhase == .recording ? DS.statusError : DS.frameText)
+            }
+            .buttonStyle(.plain)
+            .disabled(model.actionPhase == .importing || model.actionPhase == .finalizing)
+            .accessibilityLabel(model.actionPhase == .recording ? "停止录制" : "开始录制")
+
+            Button {
+                showImporter = true
+            } label: {
+                Label("导入", systemImage: "square.and.arrow.down")
+                    .font(DS.font(named: "btn"))
+                    .foregroundStyle(DS.frameText)
+            }
+            .buttonStyle(.plain)
+            .disabled(model.actionPhase != .idle)
+            .accessibilityLabel("导入录音文件")
+
+            if model.actionPhase == .recording {
+                Button {
+                    Task { await model.cancelRecording() }
+                } label: {
+                    Text("丢弃")
+                        .font(DS.font(named: "btn"))
+                        .foregroundStyle(DS.frameTextMuted)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("丢弃当前录制")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, DS.space(named: "s2"))
+        .padding(.vertical, DS.space(named: "s1"))
+    }
+
+    /// 动作结果横幅（诚实态：成功/失败同位展示；错误附引擎码）。
+    private func actionBanner(_ msg: String) -> some View {
+        Text(msg)
+            .font(DS.font(named: "meta"))
+            .foregroundStyle(model.actionIsError ? DS.statusError : DS.statusSuccess)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, DS.space(named: "s2"))
+            .padding(.vertical, DS.space(named: "half"))
+            .accessibilityLabel(model.actionIsError ? "录音动作失败：\(msg)" : "录音动作完成：\(msg)")
     }
 
     @ViewBuilder
@@ -413,6 +743,12 @@ struct RecordingsPanelView: View {
                     } else {
                         ForEach(model.filtered) { r in
                             recordingRow(r)
+                                .contextMenu {
+                                    Button("重试转写") { Task { await model.retryRow(r.id) } }
+                                    Button("删除录音", role: .destructive) {
+                                        Task { await model.deleteRow(r.id) }
+                                    }
+                                }
                         }
                     }
                 }
@@ -1361,6 +1697,116 @@ final class UsagePanelModel {
         }
         phase = .loaded
         NSLog("B9DATA usage rows=\(aggregate?.count ?? 0) buckets=\(aggregate?.buckets.count ?? 0)")
+        await loadHeatmap()
+    }
+
+    // MARK: B-11 ② 年度热力图（usageDashboard.js:38/:102-109/:746-789/:1076-1090 同构：
+    //   GitHub 式天×周日历——53 列周 × 7 行天（行首 = 周日），窗口止于今天、起于
+    //   52 周前那周的周日；数据 = GET /api/usage/aggregate?dim=day 全年桶；
+    //   分档 = costLevel 0/<1e6/<1e7/<1e8/≥1e8（值=输入+输出）与 hitLevel 命中率
+    //   <25/<50/<75/≥75（无缓存数据→0）。
+
+    enum HeatmapMode: String, CaseIterable {
+        case cost = "用量"
+        case hit = "命中"
+    }
+
+    /// 测试注入口（internal setter 仅供 UsageHeatmapTests 注桶；视图面只读消费纪律
+    /// 由用法守住——生产路径只有 loadHeatmap 落值）。
+    var heatmapByDate: [String: UsageBucketDTO] = [:]
+    private(set) var heatmapLoaded = false
+    private(set) var heatmapError: String?
+    var heatmapMode: HeatmapMode = .cost
+    private var heatmapLoading = false
+
+    /// 年窗口（web yearWindow :102-109）：返回 (格起点=周日, to=排他上界)。
+    static func heatmapWindow(now: Date = Date(), calendar: Calendar = .current) -> (gridStart: Date, to: Date) {
+        let startOfToday = calendar.startOfDay(for: now)
+        let weekday = calendar.component(.weekday, from: startOfToday) // 1=周日
+        let thisSunday = calendar.date(byAdding: .day, value: -(weekday - 1), to: startOfToday)!
+        let gridStart = calendar.date(byAdding: .day, value: -7 * 52, to: thisSunday)!
+        let to = calendar.date(byAdding: .day, value: 1, to: startOfToday)!
+        return (gridStart, to)
+    }
+
+    /// 53 列周 × 7 行天网格（行序 = 周日..周六；末列未来日 = nil 空）。
+    static func heatmapGrid(now: Date = Date(), calendar: Calendar = .current) -> [[Date?]] {
+        let startOfToday = calendar.startOfDay(for: now)
+        let (gridStart, _) = heatmapWindow(now: now, calendar: calendar)
+        var cols: [[Date?]] = []
+        for w in 0..<53 {
+            var col: [Date?] = []
+            for d in 0..<7 {
+                let date = calendar.date(byAdding: .day, value: w * 7 + d, to: gridStart)!
+                col.append(date <= startOfToday ? date : nil)
+            }
+            cols.append(col)
+        }
+        return cols
+    }
+
+    /// 本地日键（引擎 dim=day key "YYYY-MM-DD" JVM 本地时区同形）。
+    static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    /// costLevel（usageDashboard.js:1076-1082 逐值）。
+    static func costLevel(input: Int64, output: Int64) -> Int {
+        let v = input + output
+        if v <= 0 { return 0 }
+        if v < 1_000_000 { return 1 }
+        if v < 10_000_000 { return 2 }
+        if v < 100_000_000 { return 3 }
+        return 4
+    }
+
+    /// hitLevel（usageDashboard.js:1083-1090：无缓存数据→0；命中率四档）。
+    static func hitLevel(input: Int64, cacheRead: Int64, cacheWrite: Int64) -> Int {
+        guard input > 0, cacheRead + cacheWrite > 0 else { return 0 }
+        let rate = Double(cacheRead) / Double(input)
+        if rate < 0.25 { return 1 }
+        if rate < 0.50 { return 2 }
+        if rate < 0.75 { return 3 }
+        return 4
+    }
+
+    /// 格档位（按当前模式；缺桶 = 0 档）。
+    func level(for date: Date, calendar: Calendar = .current) -> Int {
+        guard let b = heatmapByDate[Self.dayKey(date, calendar: calendar)] else { return 0 }
+        return switch heatmapMode {
+        case .cost: Self.costLevel(input: b.inputTokens ?? 0, output: b.outputTokens ?? 0)
+        case .hit: Self.hitLevel(input: b.inputTokens ?? 0, cacheRead: b.cacheReadTokens ?? 0,
+                                 cacheWrite: b.cacheWriteTokens ?? 0)
+        }
+    }
+
+    /// 全年热力桶取数（dim=day；随面板 reload 一次）。
+    func loadHeatmap() async {
+        guard let api, hasCredential, !heatmapLoading else { return }
+        heatmapLoading = true
+        defer { heatmapLoading = false }
+        let win = Self.heatmapWindow()
+        do {
+            let agg = try await api.usageAggregate(
+                dim: "day",
+                fromMs: Int64(win.gridStart.timeIntervalSince1970 * 1000),
+                toMs: Int64(win.to.timeIntervalSince1970 * 1000))
+            heatmapByDate = Dictionary(agg.buckets.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+            heatmapLoaded = true
+            heatmapError = nil
+            let nonZero = agg.buckets.filter { ($0.inputTokens ?? 0) + ($0.outputTokens ?? 0) > 0 }.count
+            var dist = [0, 0, 0, 0, 0]
+            for b in agg.buckets {
+                dist[Self.costLevel(input: b.inputTokens ?? 0, output: b.outputTokens ?? 0)] += 1
+            }
+            // E2E 读数行（B-11 ②）：桶数/非零天/cost 档分布——闸门读真话。
+            NSLog("B11USAGE heatmap buckets=\(agg.buckets.count) nonZero=\(nonZero) costLevels=\(dist)")
+        } catch {
+            heatmapLoaded = false
+            heatmapError = ContactsPanelModel.errorText(error)
+            NSLog("B11USAGE heatmap err=\(heatmapError!)")
+        }
     }
 }
 
@@ -1455,6 +1901,7 @@ struct UsageOverlayView: View {
                 RailEmptyState(text: "暂无用量数据", detail: "完成一次 AI 对话后，此处将开始统计")
             } else if let agg = model.aggregate {
                 summaryGrid(agg)
+                heatmapSection
             }
         }
     }
@@ -1491,8 +1938,182 @@ struct UsageOverlayView: View {
         }
     }
 
+    // MARK: B-11 ② 年度热力图（usage.css .ud-grid/.ud-week/.ud-cell 191-277：
+    //   桌面格 11px；53 列周 × 7 行天；亮 level-1..4 = sapphire α .15/.32/.55/.85、
+    //   暗 rgba(120,160,220,α) .25/.45/.68/.92；level-0 = etched；hit-0 加 45° 斜纹）。
+
+    private let heatCell: CGFloat = 11
+    private let heatGap: CGFloat = 2
+
+    /// 热力图区段：模式切换 + 月份标尺 + 网格 + 图例（web #usage-grid/#usage-months/
+    /// #usage-legend 同构）。
+    @ViewBuilder
+    private var heatmapSection: some View {
+        if model.heatmapLoaded {
+            VStack(alignment: .leading, spacing: DS.space(named: "s2")) {
+                HStack(spacing: DS.space(named: "s1")) {
+                    Text("近一年")
+                        .font(DS.font(named: "hint").weight(.medium))
+                        .foregroundStyle(DS.frameText)
+                    Spacer(minLength: 0)
+                    ForEach(UsagePanelModel.HeatmapMode.allCases, id: \.self) { m in
+                        Button {
+                            model.heatmapMode = m
+                        } label: {
+                            Text(m.rawValue)
+                                .font(DS.font(named: "meta"))
+                                .foregroundStyle(model.heatmapMode == m ? DS.frameTextBright : DS.frameTextMuted)
+                                .padding(.horizontal, DS.space(named: "s2"))
+                                .frame(height: 22)
+                                .background(Capsule().fill(model.heatmapMode == m ? DS.rowActive : Color.clear))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("热力图模式：\(m.rawValue)")
+                    }
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        heatmapMonths
+                        heatmapGrid
+                    }
+                }
+                heatmapLegend
+            }
+            .padding(DS.space(named: "s2"))
+            .background(RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous)
+                .fill(DS.surface.opacity(0.72)))
+            .overlay(RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous)
+                .strokeBorder(DS.glassBorder, lineWidth: 1))
+        } else if let err = model.heatmapError {
+            Text("热力图读取失败：\(err)")
+                .font(DS.font(named: "meta"))
+                .foregroundStyle(DS.frameTextDim)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// 月份标尺（web #usage-months：每月 1 日所在周列顶标「M月」；与网格同滚动面）。
+    private var heatmapMonths: some View {
+        let grid = UsagePanelModel.heatmapGrid()
+        let cal = Calendar.current
+        return HStack(spacing: heatGap) {
+            ForEach(0..<grid.count, id: \.self) { w in
+                Text(monthLabel(col: grid[w], calendar: cal))
+                    .font(.system(size: 8))
+                    .foregroundStyle(DS.frameTextDim)
+                    .frame(width: heatCell, alignment: .leading)
+                    .fixedSize()
+            }
+        }
+    }
+
+    private func monthLabel(col: [Date?], calendar: Calendar) -> String {
+        for d in col.compactMap({ $0 }) {
+            let comps = calendar.dateComponents([.day, .month], from: d)
+            if comps.day == 1 { return "\(comps.month ?? 0)月" }
+        }
+        return " "
+    }
+
+    /// 网格本体（列 = 周、行 = 周日..周六；hover tooltip = 日期·tokens·次数·命中率）。
+    private var heatmapGrid: some View {
+        let grid = UsagePanelModel.heatmapGrid()
+        let cal = Calendar.current
+        return HStack(spacing: heatGap) {
+            ForEach(0..<grid.count, id: \.self) { w in
+                VStack(spacing: heatGap) {
+                    ForEach(0..<7, id: \.self) { d in
+                        if let date = grid[w][d] {
+                            heatCell(date, calendar: cal)
+                        } else {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(Color.clear)
+                                .frame(width: heatCell, height: heatCell)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 单格（分档着色 + tooltip；hit-0 加斜纹近似——web repeating-linear-gradient
+    /// 逐字复刻登记为近似档）。
+    private func heatCell(_ date: Date, calendar: Calendar) -> some View {
+        let level = model.level(for: date, calendar: calendar)
+        let bucket = model.heatmapByDate[UsagePanelModel.dayKey(date, calendar: calendar)]
+        let isHitZero = model.heatmapMode == .hit && level == 0
+        return RoundedRectangle(cornerRadius: 2, style: .continuous)
+            .fill(Self.heatColor(level: level))
+            .overlay {
+                if isHitZero {
+                    Rectangle()
+                        .fill(DS.frameTextDim.opacity(0.35))
+                        .frame(height: 1)
+                        .rotationEffect(.degrees(-45))
+                        .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
+                }
+            }
+            .frame(width: heatCell, height: heatCell)
+            .help(Self.heatTooltip(date: date, bucket: bucket, calendar: calendar))
+            .accessibilityLabel(Self.heatTooltip(date: date, bucket: bucket, calendar: calendar))
+    }
+
+    /// 分档取色（DS 令牌面：0 = etched；1..4 = usageCell1..4——亮暗两档由动态色解析）。
+    static func heatColor(level: Int) -> Color {
+        switch level {
+        case 1: return DS.usageCell1
+        case 2: return DS.usageCell2
+        case 3: return DS.usageCell3
+        case 4: return DS.usageCell4
+        default: return DS.etchedBg
+        }
+    }
+
+    /// tooltip 文案（web cellAria :1196-1205 同构：首行 日期·tokens·N×，
+    /// 二行 输入/输出，三行 命中率（有缓存数据才出））。
+    static func heatTooltip(date: Date, bucket: UsageBucketDTO?, calendar: Calendar) -> String {
+        let day = dayText(date, calendar: calendar)
+        guard let b = bucket else { return day + " · 0" }
+        let input = b.inputTokens ?? 0, output = b.outputTokens ?? 0
+        var lines = ["\(day) · \((input + output).tokenCountText) · \(b.count ?? 0)×"]
+        lines.append("输入 \(input.tokenCountText) · 输出 \(output.tokenCountText)")
+        if (b.cacheReadTokens ?? 0) + (b.cacheWriteTokens ?? 0) > 0, input > 0 {
+            let rate = Int(((Double(b.cacheReadTokens ?? 0) / Double(input)) * 100).rounded())
+            lines.append("命中率 \(rate)%")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func dayText(_ date: Date, calendar: Calendar) -> String {
+        let f = DateFormatter()
+        f.calendar = calendar
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M月d日"
+        return f.string(from: date)
+    }
+
+    /// 图例（web #usage-legend 1162-1174：五格 + 分档文案；zh 0·100万·1000万·1亿·1亿+）。
+    private var heatmapLegend: some View {
+        let labels = model.heatmapMode == .cost
+            ? ["0", "100万", "1000万", "1亿", "1亿+"]
+            : ["—", "25%", "50%", "75%", "100%"]
+        return HStack(spacing: DS.space(named: "s1")) {
+            Spacer(minLength: 0)
+            ForEach(0..<5, id: \.self) { i in
+                HStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Self.heatColor(level: i))
+                        .frame(width: heatCell, height: heatCell)
+                    Text(labels[i])
+                        .font(.system(size: 9))
+                        .foregroundStyle(DS.frameTextDim)
+                }
+            }
+        }
+    }
+
     private var honestNote: some View {
-        Text("热力图 / 分时曲线 / 维度筛选未接（B-9 只接合计面）")
+        Text("分时曲线 / 维度筛选 / 点格下钻未接（B-11 接合计面 + 年度热力图）")
             .font(DS.font(named: "meta"))
             .foregroundStyle(DS.frameTextDim)
     }
@@ -1503,6 +2124,12 @@ struct UsageOverlayView: View {
         if v >= 1_000 { return String(format: "%.1fk", Double(v) / 1_000) }
         return String(v)
     }
+}
+
+/// 热力图 tooltip 的 token 计数缩写（UsageOverlayView.tokenText 同口径；fileprivate
+/// 面不外溢）。
+extension Int64 {
+    var tokenCountText: String { UsageOverlayView.tokenText(self) }
 }
 
 // MARK: - 设置浮层（sidebar.js renderSettings / settingsRows.css——只读诚实面）

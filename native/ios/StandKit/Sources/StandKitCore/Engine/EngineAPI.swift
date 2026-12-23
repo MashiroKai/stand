@@ -44,6 +44,32 @@ public protocol EngineAPI: Sendable {
     /// `GET /api/usage/aggregate`（用量合计 + 分桶；`dim` ∈ provider|model|
     /// provider_model|agent|category|hour|day，缺席 = 仅合计）。
     func usageAggregate(dim: String?, fromMs: Int64?, toMs: Int64?) async throws -> UsageAggregate
+
+    // MARK: B-11 ①b 录音导入/直录 wire 面（协议要求——B-9 根因同律：只写扩展默认
+    // 时 existential 调用永不落具体实现；默认体保留 = 既有测试桩零改动）。
+
+    /// `POST /api/uploads/single?sessionId=recordings&name=&mimeType=`
+    /// （裸文件体上传，Content-Type = 文件 MIME；应答 {resourceKey,name,size,sha256}）。
+    func uploadRecordingAudio(name: String, mime: String, data: Data) async throws -> UploadSingleResponse
+    /// `POST /api/recordings/import`（202 异步转写；path = 上传腿 resourceKey；
+    /// 引擎缺省 503 ENGINE_NOT_CONFIGURED）。
+    func importRecording(path: String, title: String?, projectId: String?,
+                         sourceUrl: String?, engineId: String?,
+                         hotwords: [String]?) async throws -> RecordingImportResponse
+    /// `POST /api/recordings/captures`（直录草稿；16-bit mono PCM，8k≤rate≤48k）。
+    func createCapture(sampleRate: Int, channels: Int, mimeType: String) async throws -> CaptureCreatedResponse
+    /// `PUT /api/recordings/captures/{id}/chunks/{seq}`（裸 PCM16 块 ≤1MB）。
+    func putCaptureChunk(captureId: String, seq: Int, data: Data) async throws -> CaptureChunkAck
+    /// `POST /api/recordings/captures/{id}/finalize`（202：拼 WAV 建录音入转写）。
+    func finalizeCapture(captureId: String, title: String?) async throws -> CaptureFinalizeResponse
+    /// `DELETE /api/recordings/captures/{id}`（丢弃草稿）。
+    func discardCapture(captureId: String) async throws
+    /// `DELETE /api/recordings/{id}`。
+    func deleteRecording(id: String) async throws
+    /// `POST /api/recordings/{id}/retry`（失败重试转写）。
+    func retryRecording(id: String, engineId: String?) async throws -> RecordingImportResponse
+    /// `PATCH /api/recordings/{id}`（改名 {title}）。
+    func renameRecording(id: String, title: String) async throws -> RecordingImportResponse
 }
 
 /// nf-ticket 应答里按路径签发的票（对齐锚点 NfFileRoutes.scala `POST /api/nf-ticket`：
@@ -244,6 +270,174 @@ public enum EngineRequestFactory {
             url: url.appendingPathComponent(sessionId).appendingPathComponent("read"),
             timeoutInterval: config.timeoutSeconds)
         req.httpMethod = "POST"
+        return try finalize(&req, config: config)
+    }
+
+    // MARK: B-11 ①b 录音导入/直录请求构造（对齐锚点见 EnginePanelAPI.swift B-11 头注；
+    //   web recordingApi.js 同源——uploadRecordingAudio :298-330、captures :336-433）
+
+    /// `POST /api/uploads/single?sessionId=recordings&name=&mimeType=`——裸文件体
+    /// （非 multipart 非 base64），Content-Type = 文件 MIME（web 同款）。
+    public static func uploadSingle(name: String, mime: String, data: Data,
+                                    config: EngineConfig) throws -> URLRequest {
+        guard let base = URL(string: "api/uploads/single", relativeTo: config.baseURL),
+              var comps = URLComponents(url: base, resolvingAgainstBaseURL: true) else {
+            throw EngineAPIError.invalidURL
+        }
+        comps.queryItems = [
+            URLQueryItem(name: "sessionId", value: "recordings"),
+            URLQueryItem(name: "name", value: name),
+            URLQueryItem(name: "mimeType", value: mime),
+        ]
+        guard let url = comps.url else { throw EngineAPIError.invalidURL }
+        var req = URLRequest(url: url, timeoutInterval: config.timeoutSeconds)
+        req.httpMethod = "POST"
+        if !mime.isEmpty { req.setValue(mime, forHTTPHeaderField: "Content-Type") }
+        req.httpBody = data
+        return try finalize(&req, config: config)
+    }
+
+    /// `POST /api/recordings/import`——JSON {path,title?,projectId?,sourceUrl?,
+    /// engineId?,hotwords?}（path = 上传腿 resourceKey；缺席键不落）。
+    public static func recordingsImport(path: String, title: String?, projectId: String?,
+                                        sourceUrl: String?, engineId: String?,
+                                        hotwords: [String]?,
+                                        config: EngineConfig) throws -> URLRequest {
+        var body: [String: Any] = ["path": path]
+        if let title, !title.isEmpty { body["title"] = title }
+        if let projectId, !projectId.isEmpty { body["projectId"] = projectId }
+        if let sourceUrl, !sourceUrl.isEmpty { body["sourceUrl"] = sourceUrl }
+        if let engineId, !engineId.isEmpty { body["engineId"] = engineId }
+        if let hotwords, !hotwords.isEmpty { body["hotwords"] = hotwords }
+        return try jsonPost(path: "api/recordings/import", body: body, config: config)
+    }
+
+    /// `POST /api/recordings/captures`——JSON {mimeType,sampleRate,channels}
+    /// （16-bit mono PCM；引擎缺省 16000/1）。
+    public static func captureCreate(sampleRate: Int, channels: Int, mimeType: String,
+                                     config: EngineConfig) throws -> URLRequest {
+        return try jsonPost(path: "api/recordings/captures", body: [
+            "mimeType": mimeType, "sampleRate": sampleRate, "channels": channels,
+        ], config: config)
+    }
+
+    /// `PUT /api/recordings/captures/{id}/chunks/{seq}`——裸 PCM16 块（octet-stream）。
+    public static func captureChunk(captureId: String, seq: Int, data: Data,
+                                    config: EngineConfig) throws -> URLRequest {
+        guard let url = URL(string: "api/recordings/captures", relativeTo: config.baseURL) else {
+            throw EngineAPIError.invalidURL
+        }
+        var req = URLRequest(
+            url: url.appendingPathComponent(captureId)
+                .appendingPathComponent("chunks")
+                .appendingPathComponent(String(seq)),
+            timeoutInterval: config.timeoutSeconds)
+        req.httpMethod = "PUT"
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.httpBody = data
+        return try finalize(&req, config: config)
+    }
+
+    /// `POST /api/recordings/captures/{id}/finalize`——JSON {title?}（缺席键不落）。
+    public static func captureFinalize(captureId: String, title: String?,
+                                       config: EngineConfig) throws -> URLRequest {
+        var body: [String: Any] = [:]
+        if let title, !title.isEmpty { body["title"] = title }
+        guard let url = URL(string: "api/recordings/captures", relativeTo: config.baseURL) else {
+            throw EngineAPIError.invalidURL
+        }
+        var req = URLRequest(
+            url: url.appendingPathComponent(captureId).appendingPathComponent("finalize"),
+            timeoutInterval: config.timeoutSeconds)
+        req.httpMethod = "POST"
+        if !body.isEmpty {
+            guard JSONSerialization.isValidJSONObject(body),
+                  let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else {
+                throw EngineAPIError.invalidURL
+            }
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = data
+        }
+        return try finalize(&req, config: config)
+    }
+
+    /// `DELETE /api/recordings/captures/{id}`（丢弃草稿）。
+    public static func captureDiscard(captureId: String, config: EngineConfig) throws -> URLRequest {
+        guard let url = URL(string: "api/recordings/captures", relativeTo: config.baseURL) else {
+            throw EngineAPIError.invalidURL
+        }
+        var req = URLRequest(url: url.appendingPathComponent(captureId),
+                             timeoutInterval: config.timeoutSeconds)
+        req.httpMethod = "DELETE"
+        return try finalize(&req, config: config)
+    }
+
+    /// `DELETE /api/recordings/{id}`。
+    public static func recordingDelete(id: String, config: EngineConfig) throws -> URLRequest {
+        guard let url = URL(string: "api/recordings", relativeTo: config.baseURL) else {
+            throw EngineAPIError.invalidURL
+        }
+        var req = URLRequest(url: url.appendingPathComponent(id),
+                             timeoutInterval: config.timeoutSeconds)
+        req.httpMethod = "DELETE"
+        return try finalize(&req, config: config)
+    }
+
+    /// `POST /api/recordings/{id}/retry`——JSON {engineId?}（缺席键不落）。
+    public static func recordingRetry(id: String, engineId: String?,
+                                      config: EngineConfig) throws -> URLRequest {
+        var body: [String: Any] = [:]
+        if let engineId, !engineId.isEmpty { body["engineId"] = engineId }
+        guard let url = URL(string: "api/recordings", relativeTo: config.baseURL) else {
+            throw EngineAPIError.invalidURL
+        }
+        var req = URLRequest(url: url.appendingPathComponent(id).appendingPathComponent("retry"),
+                             timeoutInterval: config.timeoutSeconds)
+        req.httpMethod = "POST"
+        if !body.isEmpty {
+            guard JSONSerialization.isValidJSONObject(body),
+                  let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else {
+                throw EngineAPIError.invalidURL
+            }
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = data
+        }
+        return try finalize(&req, config: config)
+    }
+
+    /// `PATCH /api/recordings/{id}`——JSON {title}。
+    public static func recordingRename(id: String, title: String,
+                                       config: EngineConfig) throws -> URLRequest {
+        guard let url = URL(string: "api/recordings", relativeTo: config.baseURL) else {
+            throw EngineAPIError.invalidURL
+        }
+        var req = URLRequest(url: url.appendingPathComponent(id),
+                             timeoutInterval: config.timeoutSeconds)
+        req.httpMethod = "PATCH"
+        guard JSONSerialization.isValidJSONObject(["title": title]),
+              let data = try? JSONSerialization.data(withJSONObject: ["title": title],
+                                                     options: [.sortedKeys]) else {
+            throw EngineAPIError.invalidURL
+        }
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = data
+        return try finalize(&req, config: config)
+    }
+
+    /// JSON POST 共用体：sortedKeys 规范化 + Content-Type 头。
+    private static func jsonPost(path: String, body: [String: Any],
+                                 config: EngineConfig) throws -> URLRequest {
+        guard let url = URL(string: path, relativeTo: config.baseURL) else {
+            throw EngineAPIError.invalidURL
+        }
+        var req = URLRequest(url: url, timeoutInterval: config.timeoutSeconds)
+        req.httpMethod = "POST"
+        guard JSONSerialization.isValidJSONObject(body),
+              let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else {
+            throw EngineAPIError.invalidURL
+        }
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = data
         return try finalize(&req, config: config)
     }
 }

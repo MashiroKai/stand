@@ -95,6 +95,14 @@ public enum DS {
         // :1894-1923 计数 pill 族 .fm-row-badge/.activity-badge 共用）。
         ColorToken(name: "badgeCountBg", light: "#07c160"),
         ColorToken(name: "badgeCountFg", light: "#ffffff"),
+        // ── B-11（usage 年度热力图格子分档）──
+        // usage.css .ud-cell level-1..4（:254-277）：cost 档亮色 = sapphire 通道
+        // rgba(91,127,191,α) α .15/.32/.55/.85；暗色 = rgba(120,160,220,α)
+        // α .25/.45/.68/.92。level-0 亮暗两档 = etchedBg（既有令牌，不另立）。
+        ColorToken(name: "usageCell1", light: "#5b7fbf", dark: "#78a0dc", lightAlpha: 0.15, darkAlpha: 0.25),
+        ColorToken(name: "usageCell2", light: "#5b7fbf", dark: "#78a0dc", lightAlpha: 0.32, darkAlpha: 0.45),
+        ColorToken(name: "usageCell3", light: "#5b7fbf", dark: "#78a0dc", lightAlpha: 0.55, darkAlpha: 0.68),
+        ColorToken(name: "usageCell4", light: "#5b7fbf", dark: "#78a0dc", lightAlpha: 0.85, darkAlpha: 0.92),
     ]
 
     private static let paletteByName: [String: ColorToken] =
@@ -146,6 +154,11 @@ public enum DS {
     // B-9 未读计数面新增取色符。
     public static let badgeCountBg = color(token(named: "badgeCountBg"))
     public static let badgeCountFg = color(token(named: "badgeCountFg"))
+    // B-11 usage 年度热力图格子分档（level-0 = etchedBg 复用）。
+    public static let usageCell1 = color(token(named: "usageCell1"))
+    public static let usageCell2 = color(token(named: "usageCell2"))
+    public static let usageCell3 = color(token(named: "usageCell3"))
+    public static let usageCell4 = color(token(named: "usageCell4"))
 
     /// 注入行底（chat.css --nf-bub-injected-bg = sapphire / 0.12）。
     public static var injectedBg: Color { injected.opacity(0.12) }

@@ -58,6 +58,10 @@ public final class SessionListModel {
     public var e2eAutoPanel: String?
     /// E2E 脚手架（B-10）：STANDKIT_E2E_HEADER=search|tasks|voice|canvas 自动开头部右簇浮层。
     public var e2eAutoHeader: String?
+    /// E2E 脚手架（B-11）：STANDKIT_E2E_REC_IMPORT=<abs path> 绕过文件选择器走真导入腿。
+    public var e2eRecImportPath: String?
+    /// E2E 脚手架（B-11）：STANDKIT_E2E_REC_CAPTURE=1 自动起直录腿（真 POST /captures）。
+    public var e2eRecCapture = false
     /// B-9 设置浮层「引擎地址」行（host:port 字符串，不含任何凭据；App 壳装配）。
     public var engineEndpoint: String?
     /// B-9 录音面板已阅集 kv 读（sync_state；web nebflow_recording_seen_v1 同位）。

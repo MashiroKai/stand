@@ -46,6 +46,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   </array>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>录制语音输入与录音导入转写需要使用麦克风（B-11 直录面）</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
 </dict>

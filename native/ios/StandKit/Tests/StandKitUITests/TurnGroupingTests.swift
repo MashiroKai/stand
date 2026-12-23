@@ -257,4 +257,50 @@ final class TurnGroupingTests: XCTestCase {
         XCTAssertEqual(formatDuration(93000), "1m 33s")
         XCTAssertNil(formatDuration(0))
     }
+
+    // MARK: B-11 ③ 计数一致断言（B-10 未定项收口）
+
+    /// 摘要行「工具 N 次」必须等于摘要行到下一枚摘要行之间渲染的 type=tool 行数
+    /// （B-10 vault 文档曾把截图误读成「0 次 vs 5 行」——实证 9/9 一致；本断言把
+    /// 目视读图升级为机器判据，计数面与渲染面读同一行集的契约从此钉死）。
+    func testHeaderToolCountMatchesRenderedProcessRows() {
+        let rows = [
+            user("断网前的输入", seq: 1),
+            tool("Bash", seq: 2),
+            tool("Bash", seq: 3),
+            user("这里有项目申请书", seq: 4),
+            tool("Bash", seq: 5),
+            tool("Bash", seq: 6),
+            tool("Bash", seq: 7),
+            tool("Bash", seq: 8),
+            tool("Bash", seq: 9),
+            tool("Bash", seq: 10),
+            tool("Bash", seq: 11),
+            tool("Bash", seq: 12),
+            ai("项目申请书拿到了", seq: 13, model: "m", durationMs: 526_000, terminal: true),
+            user("下一问", seq: 14),
+            tool("Read", seq: 15),
+            ai("答", seq: 16, durationMs: 900, terminal: true),
+        ]
+        let plan = TurnGrouping.plan(messages: rows, expandedTurns: [])
+        // 轮组 = 摘要行到下一枚摘要行之间的元素（行序不动契约 ⇒ 组内行即同段行）。
+        var groups: [[TurnPlanElement]] = []
+        for el in plan {
+            if el.kind == .header || groups.isEmpty { groups.append([el]) }
+            else { groups[groups.count - 1].append(el) }
+        }
+        var checked = 0
+        for g in groups {
+            guard let h = g.first, h.kind == .header, let header = h.header else { continue }
+            let toolsInGroup = g.filter { $0.message?.type == "tool" }.count
+            let declared = header.segments.compactMap { seg -> Int? in
+                guard seg.hasPrefix("工具 "), seg.hasSuffix(" 次") else { return nil }
+                return Int(seg.dropFirst("工具 ".count).dropLast(" 次".count))
+            }.first ?? 0
+            XCTAssertEqual(declared, toolsInGroup,
+                           "摘要行「工具 \(declared) 次」≠ 同轮组内 tool 行数 \(toolsInGroup)")
+            checked += 1
+        }
+        XCTAssertEqual(checked, 3, "三段各出一枚计数断言（2 工具 + 8 工具 + 1 工具）")
+    }
 }

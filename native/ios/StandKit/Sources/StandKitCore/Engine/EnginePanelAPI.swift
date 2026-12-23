@@ -453,6 +453,93 @@ public struct UsageBucketDTO: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - 录音导入/直录 wire 面（B-11 ①b；对齐锚点：
+//   UploadRoutes.scala:25/:373  POST /api/uploads/single?sessionId=recordings
+//     → {ok?, resourceKey, name, size, sha256}（web recordingApi.js:298-330 同源）；
+//   RecordingRoutes.scala:329/:923+  POST /api/recordings/import
+//     {path,title?,projectId?,sourceUrl?,engineId?,hotwords?} → 202 {ok, recording:asSummary}
+//     （无引擎 503 ENGINE_NOT_CONFIGURED；本地路径越界/缺文件 404 UPLOAD_NOT_FOUND）；
+//   RecordingRoutes.scala:181-313  直录草稿域：
+//     POST  /recordings/captures {mimeType,sampleRate,channels} → {ok,captureId,createdAtMs}
+//           （16-bit mono PCM only：8k≤sampleRate≤48k，channels=1，缺省 16000/1）；
+//     PUT   /recordings/captures/{id}/chunks/{seq}（裸 PCM16 octet-stream，≤1MB/块）
+//           → 200 分块回执；
+//     POST  /recordings/captures/{id}/finalize → 202 {ok,recordingId,recording:asSummary}
+//           （引擎缺席 503 ENGINE_NOT_CONFIGURED）；
+//     DELETE /recordings/captures/{id} → {ok,captureId}；
+//   RecordingRoutes.scala:355-448  行操作：PATCH /recordings/{id} {title} /
+//     POST /recordings/{id}/retry {engineId?} / DELETE /recordings/{id}。
+// 鉴权面注意（B-11 ①a 结论）：recordings/uploads 全域是**属主面**
+// （OwnerAccess.principal != Unknown，RecordingRoutes.scala:54-61）——文件令牌
+// 无账号绑定的根上一律 403 AUTH_REQUIRED（诚实错误态上屏，不做假成功）。
+
+/// `POST /api/uploads/single` 应答（UploadRoutes.scala:373 键面；web
+/// recordingApi.js:318-323 消费 resourceKey/name/size/sha256 四键）。
+public struct UploadSingleResponse: Codable, Equatable, Sendable {
+    public var ok: Bool?
+    public var resourceKey: String?
+    public var name: String?
+    public var size: Int64?
+    public var sha256: String?
+
+    public init(ok: Bool? = nil, resourceKey: String? = nil, name: String? = nil,
+                size: Int64? = nil, sha256: String? = nil) {
+        self.ok = ok
+        self.resourceKey = resourceKey
+        self.name = name
+        self.size = size
+        self.sha256 = sha256
+    }
+}
+
+/// `POST /api/recordings/import`（202）与行操作（retry/rename）应答：
+/// {ok, recording:asSummary}（import/retry 尾部同形；rename 走 PATCH 返回更新行）。
+public struct RecordingImportResponse: Codable, Equatable, Sendable {
+    public var ok: Bool?
+    public var recording: RecordingRowDTO?
+
+    public init(ok: Bool? = nil, recording: RecordingRowDTO? = nil) {
+        self.ok = ok
+        self.recording = recording
+    }
+}
+
+/// `POST /api/recordings/captures` 应答（RecordingRoutes.scala:229 键面）。
+public struct CaptureCreatedResponse: Codable, Equatable, Sendable {
+    public var ok: Bool?
+    public var captureId: String?
+    public var createdAtMs: Int64?
+
+    public init(ok: Bool? = nil, captureId: String? = nil, createdAtMs: Int64? = nil) {
+        self.ok = ok
+        self.captureId = captureId
+        self.createdAtMs = createdAtMs
+    }
+}
+
+/// `POST /api/recordings/captures/{id}/finalize`（202）应答
+/// （RecordingRoutes.scala:1129-1134 键面）。
+public struct CaptureFinalizeResponse: Codable, Equatable, Sendable {
+    public var ok: Bool?
+    public var recordingId: String?
+    public var recording: RecordingRowDTO?
+
+    public init(ok: Bool? = nil, recordingId: String? = nil, recording: RecordingRowDTO? = nil) {
+        self.ok = ok
+        self.recordingId = recordingId
+        self.recording = recording
+    }
+}
+
+/// `PUT /api/recordings/captures/{id}/chunks/{seq}` 分块回执（引擎写
+/// RecordingCaptureStore.putChunk 结果对象——本端只认 ok 面其它键忽略）。
+/// 文件作用域类型（嵌协议扩展内派生 Equatable 会炸「protocol is broken」）。
+public struct CaptureChunkAck: Codable, Equatable, Sendable {
+    public var ok: Bool?
+
+    public init(ok: Bool? = nil) { self.ok = ok }
+}
+
 // MARK: - 契约面（协议扩展默认 = 未接：既有测试桩零改动；URLSessionEngineAPI 全量覆写）
 
 extension EngineAPI {
@@ -469,6 +556,47 @@ extension EngineAPI {
     public func plugins() async throws -> PluginsPage { throw EngineAPIError.invalidURL }
     /// `dim` ∈ provider|model|provider_model|agent|category|hour|day（缺席 = 仅合计）。
     public func usageAggregate(dim: String?, fromMs: Int64?, toMs: Int64?) async throws -> UsageAggregate {
+        throw EngineAPIError.invalidURL
+    }
+
+    // MARK: B-11 ①b 录音导入/直录 wire 面（默认 = 未接；URLSessionEngineAPI 全量覆写）
+
+    /// `POST /api/uploads/single?sessionId=recordings`（裸文件体上传，非 multipart）。
+    public func uploadRecordingAudio(name: String, mime: String, data: Data) async throws -> UploadSingleResponse {
+        throw EngineAPIError.invalidURL
+    }
+    /// `POST /api/recordings/import`（202 异步转写；path = 上传腿 resourceKey）。
+    public func importRecording(path: String, title: String?, projectId: String?,
+                                sourceUrl: String?, engineId: String?,
+                                hotwords: [String]?) async throws -> RecordingImportResponse {
+        throw EngineAPIError.invalidURL
+    }
+    /// `POST /api/recordings/captures`（直录草稿创建；16-bit mono PCM）。
+    public func createCapture(sampleRate: Int, channels: Int, mimeType: String) async throws -> CaptureCreatedResponse {
+        throw EngineAPIError.invalidURL
+    }
+    /// `PUT /api/recordings/captures/{id}/chunks/{seq}`（裸 PCM16 块，seq 连续幂等）。
+    public func putCaptureChunk(captureId: String, seq: Int, data: Data) async throws -> CaptureChunkAck {
+        throw EngineAPIError.invalidURL
+    }
+    /// `POST /api/recordings/captures/{id}/finalize`（202：拼 WAV 建录音入转写）。
+    public func finalizeCapture(captureId: String, title: String?) async throws -> CaptureFinalizeResponse {
+        throw EngineAPIError.invalidURL
+    }
+    /// `DELETE /api/recordings/captures/{id}`（丢弃草稿）。
+    public func discardCapture(captureId: String) async throws {
+        throw EngineAPIError.invalidURL
+    }
+    /// `DELETE /api/recordings/{id}`。
+    public func deleteRecording(id: String) async throws {
+        throw EngineAPIError.invalidURL
+    }
+    /// `POST /api/recordings/{id}/retry`（失败重试转写；engineId 缺省用默认引擎）。
+    public func retryRecording(id: String, engineId: String?) async throws -> RecordingImportResponse {
+        throw EngineAPIError.invalidURL
+    }
+    /// `PATCH /api/recordings/{id}`（改名 {title}）。
+    public func renameRecording(id: String, title: String) async throws -> RecordingImportResponse {
         throw EngineAPIError.invalidURL
     }
 }
