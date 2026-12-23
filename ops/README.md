@@ -18,6 +18,7 @@
 | `ops/bin/nebflow-restart-shim` | `~/.stand/bin/nebflow-restart.sh` | **旧名弃用垫片**（2026-11-03 改名批）：打印 `nebflow-restart.sh is deprecated — use stand-restart.sh` 后 `exec` 转发同目录 `stand-restart.sh "$@"`，参数逐字透传（与 CLI 改名「老 nebflow 命令留垫片转发」同一手法） |
 | `ops/release.sh` | —（不入 live：与仓绑定，从仓内跑） | **发版流水线（工程化 M2）**：`stage` → `approve` → `rollback` / `tag`，显式批准门（见下节） |
 | `ops/bin/stand-jar-pull` | —（不入 live：与仓绑定，从仓内跑） | **KAI → Mac jar 流转（KAI 主线迁移批 2026-10-26）**：拉 KAI 出包位最新 jar → SHA 对账 → 原子落位 → 切指针 → start 指针解析验证（`--verify`/`--dry-run` 零触碰预演；用法一页：`ops/stand-jar-pull.md`） |
+| `ops/bin/stand-rollout-all` | —（不入 live：与仓绑定，从仓内跑） | **一次更新 tailscale 上所有设备的 Stand（固定脚本，作者令 2026-12-23 17:33）**：按名册遍历尾网设备（默认四台，`--roster` 可换），逐台走 `stand-desktop-rollout` 三闸（`--verify`/`--dry-run` 预演 → 实装），失败不中断、汇总表收尾、逐台日志留痕；设备引擎端口缺省 6138，stdin 非 tty 实装须 `--yes`（用法一页：`ops/stand-desktop-rollout.md`「一次更新所有设备」节） |
 | `ops/bin/stand-desktop-rollout` | —（不入 live：与仓绑定，从仓内跑） | **尾网设备「默认更新为桌面版」执行器（作者令 2026-12-23 16:09）**：按官网清单 `artifacts.desktop.<platform>` 槽位把仍处脚本/网页形态的尾网设备装成 Stand Desktop——双端 sha256 对账、win NSIS `/S` / mac dmg 拷贝、缺槽位**拒绝回退 jar**、设备旧引擎须 `--stop-engine` 走排水门、已桌面设备指向托盘更新（`--verify`/`--dry-run` 零触碰预演；用法一页：`ops/stand-desktop-rollout.md`） |
 | `release/install.sh` `release/install.ps1` | release 出包路径 | release 安装器：`stand` 主命令 + `nebflow` legacy 转发垫片（与本目录 CLI 的隔离契约分工见 REBRAND「双命令并存」） |
 | `ops/test/stand-lifecycle.test.sh` | —（不入 live） | 守卫的纯 bash 断言测试（沙箱化，零真实 daemon；覆盖 stand+nebflow 两品牌隔离、`restart --dry-run` 假点火、`restart --help` 三面口径、`stand-restart.sh`/`stand-autostart.sh` 弃用垫片的零副作用面） |

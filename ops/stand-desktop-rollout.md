@@ -24,6 +24,39 @@ bash "$REPO/ops/bin/stand-desktop-rollout" --device "$DEV" --platform mac    # �
 bash "$REPO/ops/bin/stand-desktop-rollout" --device "$DEV" --artifact <本地安装包> --platform win
 ```
 
+## 一次更新所有设备（固定脚本，作者令 2026-12-23 17:33）
+
+`ops/bin/stand-rollout-all` 把逐台调用封装成一条命令：按名册遍历尾网设备、逐台走同一套
+三闸、失败不中断、最后输出简短汇总表（逐台日志留痕在 `$TMPDIR/stand-rollout-all-<ts>/`）。
+
+```bash
+REPO="<stand 仓 checkout>"
+
+# ① 名册全体只读对照（零写入，不下载）
+bash "$REPO/ops/bin/stand-rollout-all" --verify
+
+# ② 名册全体演练（控制器临时目录下载，设备零写入）
+bash "$REPO/ops/bin/stand-rollout-all" --dry-run
+
+# ③ 名册全体实装（设备旧引擎在跑须显式 --stop-engine 排水门；
+#    stdin 非 tty 时必须 --yes——编排侧先跑过 ①② 再加 --yes）
+bash "$REPO/ops/bin/stand-rollout-all" --verify          # 先预演
+bash "$REPO/ops/bin/stand-rollout-all" --yes --stop-engine
+
+# 变体
+bash "$REPO/ops/bin/stand-rollout-all" --only kai --only pc-20250724etea --yes --stop-engine
+bash "$REPO/ops/bin/stand-rollout-all" --exclude desktop-spe3uda --dry-run
+bash "$REPO/ops/bin/stand-rollout-all" --roster <名册文件> --verify   # 每行 `别名 [win|mac]`
+```
+
+- 默认名册 = 2026-12-23 tailnet 四台：`desktop-spe3uda win`（控制器本机）/ `kai win` /
+  `pc-20250724etea win` / `mashiros-macbook-pro mac`，`--roster` 可整体替换。
+- 设备引擎端口缺省按尾网现实传 **6138**（`--device-port` 可改）——stand-desktop-rollout
+  自己的默认 8080 只在直调它时生效。
+- 一台红只记 FAIL 不影响后续设备；退出码 = 有 FAIL 则 1。
+- 幂等：已是桌面形态的设备记 SKIP（更新归壳托盘「检查更新」）。
+```
+
 ## 它做什么（改动面）
 
 1. 读官网统一发布清单 `manifest[-beta].json` 的 **`artifacts.desktop.<win|mac>`** 槽位

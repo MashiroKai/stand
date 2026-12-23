@@ -56,6 +56,17 @@ SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10)
 PY="$(command -v python3 2>/dev/null || command -v python 2>/dev/null || true)"
 [ -n "$PY" ] || die "python3 (or python) is required on the controller for manifest parsing"
 
+# sha256 on the controller: macOS ships shasum, Git-Bash/Windows controllers ship
+# sha256sum — same CLI face for our two uses (`-c -` stdin check and file digest)
+SHASUM256_BIN="$(command -v shasum 2>/dev/null || command -v sha256sum 2>/dev/null || true)"
+[ -n "$SHASUM256_BIN" ] || die "need shasum or sha256sum on the controller"
+shasum256() {
+    case "$(basename "$SHASUM256_BIN")" in
+        shasum) "$SHASUM256_BIN" -a 256 "$@" ;;
+        *)      "$SHASUM256_BIN" "$@" ;;
+    esac
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --verify)       MODE="verify" ;;
@@ -168,10 +179,10 @@ fetch_artifact() { # stdout: <local file> ; sets SLOT_SHA SLOT_SIZE
         [ -f "$ARTIFACT" ] || die "artifact not found: $ARTIFACT"
         cp "$ARTIFACT" "$tmp/installer"
         if [ -n "$EXPECT_SHA" ]; then
-            printf '%s  installer\n' "$EXPECT_SHA" | (cd "$tmp" && shasum -a 256 -c - >/dev/null 2>&1) \
+            printf '%s  installer\n' "$EXPECT_SHA" | (cd "$tmp" && shasum256 -c - >/dev/null 2>&1) \
                 || die "--expect-sha256 mismatch for $ARTIFACT"
         fi
-        SLOT_SHA="$(shasum -a 256 "$tmp/installer" | awk '{print $1}')"
+        SLOT_SHA="$(shasum256 "$tmp/installer" | awk '{print $1}')"
         SLOT_SIZE="$(wc -c < "$tmp/installer" | tr -d ' ')"
         printf '%s\n' "$tmp/installer"
         return 0
@@ -190,7 +201,7 @@ fetch_artifact() { # stdout: <local file> ; sets SLOT_SHA SLOT_SIZE
     curl -fsSL --max-time 1800 -o "$tmp/installer" "$url" || die "download failed: $url"
     [ "$size" = "0" ] || [ "$size" = "$(wc -c < "$tmp/installer" | tr -d ' ')" ] \
         || die "size mismatch: manifest says $size, got $(wc -c < "$tmp/installer" | tr -d ' ')"
-    printf '%s  installer\n' "$sha" | (cd "$tmp" && shasum -a 256 -c - >/dev/null 2>&1) \
+    printf '%s  installer\n' "$sha" | (cd "$tmp" && shasum256 -c - >/dev/null 2>&1) \
         || die "sha256 mismatch after download — discarded (installer not used)"
     SLOT_SHA="$sha"; SLOT_SIZE="$size"
     printf '%s\n' "$tmp/installer"
