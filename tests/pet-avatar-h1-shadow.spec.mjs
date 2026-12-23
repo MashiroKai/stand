@@ -229,7 +229,8 @@ function checkPetNodeLook(prefix, petCS, shadowCS, theme, { overflow = true } = 
     shadowCS.filter === expectedShadowFilter(theme), shadowCS.filter);
   ok(`${prefix}: 剪影层剂量 opacity 0.5（2026-12-23 阴影减重裁定）`,
     shadowCS.opacity === '0.5', shadowCS.opacity);
-  ok(`${prefix}: 剪影层像素风最近邻`, shadowCS.imageRendering === 'pixelated', shadowCS.imageRendering);
+  ok(`${prefix}: 剪影层平滑采样（小尺寸预缩批：NN 只该用于放大，缩小恒糊）`,
+    shadowCS.imageRendering === 'auto', shadowCS.imageRendering);
 }
 
 function checkAfter(prefix, after) {
@@ -255,12 +256,27 @@ async function probeHeader(page) {
       headCS: pick(getComputedStyle(head), ['borderTopWidth', 'borderRadius', 'backgroundColor', 'boxShadow', 'overflow']),
       petCS: pick(getComputedStyle(pet), ['width', 'height', 'borderRadius', 'backgroundColor', 'overflow', 'transform', 'filter']),
       tier: pet.getAttribute('data-pet-shadow') || null,
+      petSheet: pet.getAttribute('data-pet-sheet') || null,
       shadowCS: shadow ? pick(getComputedStyle(shadow), ['filter', 'opacity', 'backgroundImage', 'backgroundSize', 'backgroundPosition', 'imageRendering']) : null,
       frameCS: frame ? pick(getComputedStyle(frame), ['filter', 'backgroundImage', 'backgroundSize', 'backgroundPosition']) : null,
       after: pick(after, ['content', 'backgroundImage', 'filter', 'zIndex']),
       rects: { head: { x: hr.x, y: hr.y, w: hr.width, h: hr.height }, pet: { x: pr.x, y: pr.y, w: pr.width, h: pr.height } },
     };
   });
+}
+
+/** 资料卡探针（有界等 pet 落定）：环会因数据刷新重渲，重渲瞬间是首帧 img——探针若
+ *  恰好踩进该窗口会采到 img 形态（nodeKind='img'，资料卡组断言随机红；base 上就有的
+ *  竞态，负载下放大）。这里轮询到 nodeKind==='pet'（或超时返回最后一采）再判。 */
+async function probeProfileSettled(page, timeoutMs = 8000) {
+  const t0 = Date.now();
+  let last = null;
+  while (Date.now() - t0 < timeoutMs) {
+    last = await probeProfile(page);
+    if (last && last.nodeKind === 'pet') return last;
+    await sleep(100);
+  }
+  return last;
 }
 
 async function probeProfile(page) {
@@ -279,6 +295,7 @@ async function probeProfile(page) {
       // 的精灵表 idle 首帧 span；上传图 img 不得在场。
       nodeKind: pet ? 'pet' : (img ? 'img' : null),
       imgSrc: img ? (img.getAttribute('src') || '') : null,
+      petSheet: pet ? (pet.getAttribute('data-pet-sheet') || null) : null,
       petBg: pet
         ? [pet.getAttribute('style') || '',
           ...[...pet.querySelectorAll('.bot-avatar-pet-shadow, .bot-avatar-pet-frame')].map((n) => n.getAttribute('style') || '')].join('|')
@@ -311,6 +328,7 @@ async function probeRow(page, sid) {
     return {
       hasPet: !!pet,
       tier: pet ? (pet.getAttribute('data-pet-shadow') || null) : null,
+      petSheet: pet ? (pet.getAttribute('data-pet-sheet') || null) : null,
       wrapCS: pick(getComputedStyle(wrap), ['borderTopWidth', 'borderRadius', 'backgroundColor', 'boxShadow', 'overflow']),
       petCS: pet ? pick(getComputedStyle(pet), ['width', 'height', 'borderRadius', 'backgroundColor', 'overflow', 'transform', 'filter']) : null,
       shadowCS: shadow ? pick(getComputedStyle(shadow), ['filter', 'opacity', 'backgroundImage', 'backgroundSize', 'backgroundPosition', 'imageRendering']) : null,
@@ -393,9 +411,10 @@ async function runCase(browser, { label, width, height, theme, mobile, animated 
       const hw = parseFloat(hp.petCS.width);
       const hh = parseFloat(hp.petCS.height);
       ok(`${label}: 顶栏精灵整帧映射 8×9（不写死裁切，帧层）`,
-        hp.frameCS && hp.frameCS.backgroundImage.includes('/api/bots/bot-pet/pet/sheet.png?v=1000')
+        hp.petSheet && hp.petSheet.includes('/api/bots/bot-pet/pet/sheet.png?v=1000')
+          && hp.frameCS && hp.frameCS.backgroundImage.startsWith('url("data:image/png')
           && hp.frameCS.backgroundSize === `${hw * 8}px ${hh * 9}px`,
-        `bg=${hp.frameCS && hp.frameCS.backgroundImage} size=${hp.frameCS && hp.frameCS.backgroundSize} pet=${hp.petCS.width}×${hp.petCS.height}`);
+        `sheet=${hp.petSheet} bg=${(hp.frameCS && hp.frameCS.backgroundImage || '').slice(0, 40)} size=${hp.frameCS && hp.frameCS.backgroundSize} pet=${hp.petCS.width}×${hp.petCS.height}`);
       ok(`${label}: 帧层零 filter（影不随帧抖的前提）`,
         hp.frameCS && hp.frameCS.filter === 'none', hp.frameCS && hp.frameCS.filter);
       ok(`${label}: 剪影层停 idle 首帧（恒定影子源）`,
@@ -408,14 +427,16 @@ async function runCase(browser, { label, width, height, theme, mobile, animated 
       await s.page.evaluate(() => document.getElementById('bot-header-avatar')?.click());
       const petRingOk = await s.page.waitForFunction(() => {
         const ring = document.querySelector('.bot-profile-avatar-ring--pet');
-        return !!(ring && (ring.querySelector('img') || ring.querySelector('.bot-avatar-pet')));
+        // 🔴 等 **pet 节点本身**：同步首帧 img（上传图/身份标识）必然先在，等「img 或
+        // pet」会在异步升级落地前采到 img（base 上就存在的竞态，资料卡组断言随机红）。
+        return !!(ring && ring.querySelector('.bot-avatar-pet'));
       }, null, { timeout: 10000 }).then(() => true).catch(() => false);
       ok(`${label}: 宠物 Bot 资料卡头部环带 --pet 标记`, petRingOk);
       if (petRingOk) {
-        const pp = await probeProfile(s.page);
+        const pp = await probeProfileSettled(s.page);
         ok(`${label}: 资料卡展示的是动态头像（精灵表 idle 首帧），上传图不在场（统一口径回归）`,
-          pp.nodeKind === 'pet' && /sheet\.png\?v=1000/.test(pp.petBg || ''),
-          JSON.stringify({ kind: pp.nodeKind, src: pp.imgSrc, bg: (pp.petBg || '').slice(0, 220) }));
+          pp.nodeKind === 'pet' && /sheet\.png\?v=1000/.test(pp.petSheet || ''),
+          JSON.stringify({ kind: pp.nodeKind, src: pp.imgSrc, sheet: pp.petSheet, bg: (pp.petBg || '').slice(0, 160) }));
         ok(`${label}: 资料卡环无边框（透明底 / radius 0 / overflow visible）`,
           pp.ringCS.borderTopWidth === '0px' && pp.ringCS.borderRadius === '0px'
             && pp.ringCS.backgroundColor === 'rgba(0, 0, 0, 0)' && pp.ringCS.overflow === 'visible',
@@ -444,9 +465,10 @@ async function runCase(browser, { label, width, height, theme, mobile, animated 
         const pw = parseFloat(petRow.petCS.width);
         const ph = parseFloat(petRow.petCS.height);
         ok(`${label}: 列表精灵整帧映射 8×9（帧层）`,
-          petRow.frameCS && petRow.frameCS.backgroundImage.includes('/api/bots/bot-pet/pet/sheet.png?v=1000')
+          petRow.petSheet && petRow.petSheet.includes('/api/bots/bot-pet/pet/sheet.png?v=1000')
+            && petRow.frameCS && petRow.frameCS.backgroundImage.startsWith('url("data:image/png')
             && petRow.frameCS.backgroundSize === `${pw * 8}px ${ph * 9}px`,
-          `bg=${petRow.frameCS && petRow.frameCS.backgroundImage} size=${petRow.frameCS && petRow.frameCS.backgroundSize}`);
+          `sheet=${petRow.petSheet} bg=${(petRow.frameCS && petRow.frameCS.backgroundImage || '').slice(0, 40)} size=${petRow.frameCS && petRow.frameCS.backgroundSize}`);
         // 几何：44px 行内不溢出、不压名字（transform 后可视盒）
         const { row, pet, name } = petRow.rects;
         if (mobile) ok(`${label}: 列表行高 44px 未变`, Math.round(row.h) === 44, `rowH=${row.h}`);
@@ -484,7 +506,7 @@ async function runCase(browser, { label, width, height, theme, mobile, animated 
       ok(`${label}: Lean 资料卡头像环出现`, leanRingOk);
       if (leanRingOk) {
         await sleep(250); // 等 fetchBotPet(null) 落定：不得加 --pet
-        const lp = await probeProfile(s.page);
+        const lp = await probeProfileSettled(s.page);
         ok(`${label}: Lean 资料卡环不带 --pet 标记`, lp && lp.marked === false, JSON.stringify(lp && { marked: lp.marked, name: lp.name }));
         ok(`${label}: Lean 资料卡头像保持上传图圆框（border 1px / radius 50% / cover）`,
           lp.nodeKind === 'img' && lp.nodeCS.borderTopWidth === '1px' && lp.nodeCS.borderRadius === '50%' && lp.nodeCS.objectFit === 'cover',

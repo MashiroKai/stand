@@ -105,6 +105,9 @@ const HARNESS_HTML = `<!doctype html>
       // （b0f2a17e9 在 pet-avatar-cache.spec 的同款改法；被测语义 = URL 带版本，不变）。
       bg: pets.map((e) => [e, ...e.querySelectorAll('.bot-avatar-pet-shadow, .bot-avatar-pet-frame')]
         .map((n) => n.getAttribute('style') || '').join(' ')).join('|'),
+      // 小尺寸清晰批 2026-12-23：背景本体 = 烘焙 dataURL，源表 URL（?v= 版本语义）
+      // 移到容器 data-pet-sheet —— 版本断言从这里读。
+      petSheet: pets.map((e) => e.getAttribute('data-pet-sheet') || '').join('|'),
       hostHtml: document.getElementById('host').innerHTML,
     };
   };
@@ -477,7 +480,7 @@ try {
     ok('A1 无形象答案确实被缓存（首次 fetch 返回 null）', r.firstNull);
     ok('A1 版本变化强制重取 GET（hits=2）', r.hits === 2, `hits=${r.hits}`);
     ok('A1 原头像节点被动态头像节点替换', !r.st.fallbackConnected && r.st.petCount === 1, JSON.stringify(r.st));
-    ok('A1 动态精灵表带新版本 ?v=2000', /sheet\.png\?v=2000/.test(r.st.bg), r.st.bg);
+    ok('A1 动态精灵表带新版本 ?v=2000（源表 URL 在 data-pet-sheet；背景=烘焙表）', /sheet\.png\?v=2000/.test(r.st.petSheet), r.st.petSheet);
     ok('A1 零页面异常', r.errors.length === 0, JSON.stringify(r.errors));
   }
 
@@ -487,7 +490,7 @@ try {
     ok('A2 改前：初始无形象保持原头像', r.before.petCount === 0 && r.before.identityMark === 1, JSON.stringify(r.before));
     ok('A2 版本变化强制重取 GET（hits=2）', r.hits === 2, `hits=${r.hits}`);
     ok('A2 重渲染后的新头像换成动态头像', !r.after.fallbackConnected && r.after.petCount === 1, JSON.stringify(r.after));
-    ok('A2 动态精灵表带新版本 ?v=2000', /sheet\.png\?v=2000/.test(r.after.bg), r.after.bg);
+    ok('A2 动态精灵表带新版本 ?v=2000（源表 URL 在 data-pet-sheet；背景=烘焙表）', /sheet\.png\?v=2000/.test(r.after.petSheet), r.after.petSheet);
     ok('A2 零页面异常', r.errors.length === 0, JSON.stringify(r.errors));
   }
 
@@ -517,7 +520,7 @@ try {
     const r = await scenarioD(browser);
     ok('D1 静态场景用 static.png?v=9000', r.d1.staticTitle.some((s) => /\/bots\/b9\/pet\/static\.png\?v=9000$/.test(s)), JSON.stringify(r.d1.staticTitle));
     ok('D2 静态形象 404 回落精灵表 idle 首帧（静态、不播）',
-      r.d2.petStatic === 1 && /sheet\.png\?v=9100/.test(r.d2.bg),
+      r.d2.petStatic === 1 && /sheet\.png\?v=9100/.test(r.d2.petSheet),
       JSON.stringify(r.d2));
     ok('D3 版本变了静态形象地址换新 ?v=9200',
       r.d3.staticTitle.some((s) => /\/bots\/b10\/pet\/static\.png\?v=9200$/.test(s)), JSON.stringify(r.d3.staticTitle));
@@ -534,7 +537,7 @@ try {
     ok('E1 有动态头像时优先动态头像（动画面）', r.e1a.petCount === 1 && r.e1a.uploadedImg.length === 0, JSON.stringify(r.e1a));
     ok('E1 有动态头像时静态场景优先静态形象', r.e1b.staticTitle.length === 1 && r.e1b.uploadedImg.length === 0, JSON.stringify(r.e1b));
     ok('E1c 旧 Bot（static.png 404）+ 有上传图：静态场景回落精灵表 idle 首帧，上传图不在场（资料卡口径回归）',
-      r.e1c.petStatic === 1 && r.e1c.uploadedImg.length === 0 && /sheet\.png\?v=7500/.test(r.e1c.bg),
+      r.e1c.petStatic === 1 && r.e1c.uploadedImg.length === 0 && /sheet\.png\?v=7500/.test(r.e1c.petSheet),
       JSON.stringify(r.e1c));
     ok('E2 无动态头像 → 上传头像（带 ?v=7100）', r.e2.uploadedImg.some((s) => /\/api\/bots\/bu\/avatar\?v=7100/.test(s)), JSON.stringify(r.e2));
     ok('E3 两者都无 → Bot 身份标识像素 SVG（不回落首字母）',

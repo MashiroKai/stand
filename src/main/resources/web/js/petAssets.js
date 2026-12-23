@@ -205,62 +205,81 @@ export function petStaticUrl(botId, updatedAt = 0) {
 }
 
 /**
- * 判表是否存在（200 才算有）。顺带把图载进缓存 —— 随后设成 CSS 背景是命中。
- * 用 `Image` 而不是 `HEAD`：路由是 GET-only 的字节腿，且渲染面本来就要这份字节。
+ * 载入并**保活**精灵表 Image（小尺寸清晰批 2026-12-23）：渲染面（botAvatar.js）要把
+ * 解码位图烘进 canvas 做高质量预缩，所以本层把 Image 本体（不只是 200/404 布尔）
+ * 交给渲染面。路由是 `private, no-cache` 且无 ETag —— 每次新建 Image 都会整表重拉
+ * （Mashiro 表实测 1.2MB），因此探测与烘焙**必须**共用同一次加载。
+ * 停滞路径（relay bulk stall，2026-12-23 作者报障 IMG_2875）Image 不发 error：无超时
+ * 则 upgrade 的 await 永不落定、首帧节点永挂 pending。超时按「表不可用」（null）处理。
  * @param {string} url
- * @returns {Promise<boolean>}
+ * @returns {Promise<HTMLImageElement|null>}
  */
-export function probePetSheet(url) {
+function loadPetSheetImage(url) {
   return new Promise((resolve) => {
     if (!url) {
-      resolve(false);
+      resolve(null);
       return;
     }
     let done = false;
     const img = new Image();
     /** 单飞落定闸（load/error/超时三路只取第一发）。 */
-    const finish = (ok) => {
+    const finish = (v) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve(ok);
+      resolve(v);
     };
-    // 停滞路径（relay bulk stall，2026-12-23 作者报障 IMG_2875）Image 不发 error：
-    // 无超时则 upgrade 的 await 永不落定、首帧节点永挂 pending。超时按「表不可用」
-    // 处理（false）；共享探测缓存的 false 不钉死（见 probePetSheetShared）。
-    const timer = setTimeout(() => finish(false), PROBE_TIMEOUT_MS);
-    img.onload = () => finish(true);
-    img.onerror = () => finish(false);
+    const timer = setTimeout(() => finish(null), PROBE_TIMEOUT_MS);
+    img.onload = () => finish(img);
+    img.onerror = () => finish(null);
     img.src = url;
   });
 }
 
 /**
- * 共享探测缓存（B2 头像面）：同一 Bot 的头像可能同时出现在对话窗头与消息列表行
- * —— 每枚头像各调一次 `probePetSheet` 会重复建 Image / 读解码结果。
- * 本函数把「同一 URL 的探测」收敛成一次共用的 Promise；落定为 **false（404 或停滞
+ * 判表是否存在（200 才算有）。共享加载里的 Image 随后设成 CSS 背景是命中。
+ * 用 `Image` 而不是 `HEAD`：路由是 GET-only 的字节腿，且渲染面本来就要这份字节。
+ * @param {string} url
+ * @returns {Promise<boolean>}
+ */
+export function probePetSheet(url) {
+  return loadPetSheetImage(url).then((img) => !!img);
+}
+
+/**
+ * 共享解码缓存（B2 头像面）：同一 Bot 的头像可能同时出现在对话窗头与消息列表行
+ * —— 每枚头像各调一次会重复建 Image / 重拉整表。本函数把「同一 URL 的加载」收敛成
+ * 一次共用的 Promise（值 = 已解码 Image，探测与烘焙共用）；落定为 **null（404 或停滞
  * 超时）不钉死缓存** —— 条目就地作废，下一轮渲染可重探（停滞路径自愈后无需整页
  * 刷新即可升级；同 URL 的 `?v=` 版本变更仍会自然换键重探）。并发期（Promise 未
  * 落定）依旧共享，同一瞬间的多枚头像不会各打一发。
- * @type {Map<string, Promise<boolean>>}
+ * @type {Map<string, Promise<HTMLImageElement|null>>}
  */
-const sheetProbes = new Map();
+const sheetImages = new Map();
+
+/**
+ * @param {string} url
+ * @returns {Promise<HTMLImageElement|null>}
+ */
+export function petSheetImageShared(url) {
+  const key = String(url || '');
+  if (!key) return Promise.resolve(null);
+  const hit = sheetImages.get(key);
+  if (hit) return hit;
+  const job = loadPetSheetImage(key).then((img) => {
+    if (!img) sheetImages.delete(key); // null 不钉死：下一轮渲染可重探（自愈/补表）
+    return img;
+  });
+  sheetImages.set(key, job);
+  return job;
+}
 
 /**
  * @param {string} url
  * @returns {Promise<boolean>}
  */
 export function probePetSheetShared(url) {
-  const key = String(url || '');
-  if (!key) return Promise.resolve(false);
-  const hit = sheetProbes.get(key);
-  if (hit) return hit;
-  const job = probePetSheet(key).then((ok) => {
-    if (!ok) sheetProbes.delete(key); // false 不钉死：下一轮渲染可重探（自愈/补表）
-    return ok;
-  });
-  sheetProbes.set(key, job);
-  return job;
+  return petSheetImageShared(url).then((img) => !!img);
 }
 
 /**
@@ -297,12 +316,12 @@ export function clearPetCache(botId) {
     petCache.delete(id);
     inflight.delete(id);
     const prefix = `${API_BASE}/${encodeURIComponent(id)}/pet/`;
-    for (const k of [...sheetProbes.keys()]) {
-      if (k.startsWith(prefix)) sheetProbes.delete(k);
+    for (const k of [...sheetImages.keys()]) {
+      if (k.startsWith(prefix)) sheetImages.delete(k);
     }
     return;
   }
   petCache.clear();
   inflight.clear();
-  sheetProbes.clear();
+  sheetImages.clear();
 }
