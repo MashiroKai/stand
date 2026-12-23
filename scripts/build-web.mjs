@@ -74,6 +74,11 @@ const ORPHAN_EXEMPTIONS = new Map([
   // Judged by scripts/tests/portal-enc-decode.test.mjs. Do not delete; wire it when the
   // ingress enc leg lands (same shape as the attachImagePreview deferred-wiring pair above).
   ['js/portalEnc.js', 'portal-gzip-b24 (8bcd03773): panel decode single point, consumer leg deferred to the server pass-through (ingress enc) batch — do not delete, wire then'],
+  // nfObjectLibV1 对象库地基（O-0 批，2026-12-23，作者令「现在就开工 O-0」）：模块 +
+  // 单测先行（tests/local-object-store-o0.test.mjs），**零接线 is by design** —— 消费方
+  // 在 O-1（界面包/SW 读前端接库）与 O-2（nfFileCache 双读收编）批次按设计文档
+  // 《本地对象库两种模式设计》§3/O 线分批接入。O-1 落地时**必须删掉本条豁免**。
+  ['js/localObjectStore.js', 'O-0 对象库地基: module+tests first, wiring deferred to O-1 (uiassets) / O-2 (nfFileCache bridge) per 本地对象库两种模式设计 §6 — do not delete, wire then'],
 ]);
 
 // ── 0. Source fingerprint (freshness single source) ─────────────
