@@ -68,7 +68,11 @@ body.mobile-layer :is(.fm-conv-row, .fm-row).conv-swipe-item > .conv-swipe-conte
 }
 
 /* Margin-reveal mode (recording list / desktop card rows): content column keeps
- * its left edge and narrows by margin-right; no full-row translate. */
+ * its left edge and narrows by margin-right; no full-row translate.
+ * Reveal width is capped in JS (SWIPE_MAX_REVEAL_RATIO, right-aligned whole-button
+ * snap — author ruling 2026-12-23「越滑越宽」): the panel keeps its natural width,
+ * overflow buttons slide under the opaque open content column (higher z-index),
+ * so no mid-glyph clipping and no squeeze — CSS stays width-neutral here. */
 .swipe-item--margin > .swipe-content {
   will-change: auto;
   transition: none;
