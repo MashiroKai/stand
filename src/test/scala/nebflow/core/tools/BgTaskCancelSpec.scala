@@ -18,7 +18,10 @@ import scala.concurrent.duration.*
  *   - remote 腿：bg-cancel 传输桩确认 ⇒ 行取走 + 帧 + 留存区，桩入参精确
  *     (deviceName, jobId)（1/N 判据）；传输桩 Left ⇒ 整体 Left、行保留；
  *   - 未知 jobId ⇒ Left（可读）；行先被取走（竞速）⇒ Left 零双注；
- *   - first-terminal-wins 与 BgTaskReaper 的协同锚在 BgTaskReaperSpec。
+ *   - first-terminal-wins 与 BgTaskReaper 的协同锚在 BgTaskReaperSpec；
+ *   - [[BgTaskCancel.cancelOwnWaitingTasks]]（Finish 即清场 · 作者令 2026-12-19）：
+ *     只清本会话自有等待型（persistent / 子会话 rootSessionId==sid / 兄弟会话不动），
+ *     remote 腿走 requestPeerCancel 桩精确 (device, jobId)，清单带描述+输出尾段。
  *
  * 数据根经 PathUtil.setDataRoot 隔离；全部 bg 任务/会话 guarantee 收尾。
  */
@@ -171,6 +174,105 @@ class BgTaskCancelSpec extends CatsEffectSuite:
         }
         fs <- frames.get
         _ <- IO(assertEquals(fs, Nil, "竞速输家不发帧"))
+      yield ()
+    }
+  }
+
+  test("cancelOwnWaitingTasks：只清本会话等待型（persistent/子会话/兄弟会话保留），清单带描述+尾段") {
+    withDataRoot {
+      val sid = "bgown-1"
+      for
+        shell <- ShellSession.forSession(sid)
+        calls <- Ref.of[IO, List[(String, String)]](Nil)
+        stub = (device: String, jobId: String) =>
+          calls.update(_ :+ ((device, jobId))).as(Right("peer confirmed: cancelled"))
+        result <- (for
+          _ <- shell.executeBackground("sleep 3600", jobIdOverride = Some("own1"))
+          _ <- BgTaskRegistry.register("own1", sid, "own wait task", "local", rootSessionId = sid)
+          _ <- BgTaskRegistry.register("pers1", sid, "dev server", "local", rootSessionId = sid, persistent = true)
+          // 子会话任务：rootSessionId == sid，sessionId 不同（waitingFor 命中、tasksOf 不命中）
+          _ <- BgTaskRegistry.register(
+            "child1",
+            "bgown-1-child",
+            "child task",
+            "remote",
+            rootSessionId = sid,
+            deviceName = "KAI"
+          )
+          _ <- BgTaskRegistry.register(
+            "sib1",
+            "bgown-1-sib",
+            "sibling task",
+            "remote",
+            rootSessionId = "nebula-root",
+            deviceName = "KAI"
+          )
+          buf <- BgTaskOutputStore.open("own1")
+          _ <- IO {
+            buf.append("tail-line-1")
+            buf.append("tail-line-2")
+          }
+          out <- BgTaskCancel.cancelOwnWaitingTasks(sid, "finish", None, None, stub)
+          _ <- IO {
+            assertEquals(out.map(_.jobId), List("own1"), s"只清自有等待型: $out")
+            val own = out.head
+            assertEquals(own.description, "own wait task")
+            assert(own.detail.contains("Cancelled background task own1"), own.detail)
+            assert(own.outputTail.exists(t => t.contains("tail-line-1") && t.contains("tail-line-2")), s"尾段缺失: ${own.outputTail}")
+            val block = BgTaskCancel.formatAutoCancelled(out)
+            assert(block.contains("[auto-cancelled background tasks] 1 waiting-type"), block)
+            assert(block.contains("- own1 — own wait task"), block)
+            assert(block.contains("output tail:"), block)
+          }
+          cs <- calls.get
+          _ <- IO(assertEquals(cs, Nil, "子会话/兄弟会话的远端任务不得被请求取消"))
+          rows <- BgTaskRegistry.allActiveTasks
+          _ <- IO(
+            assertEquals(rows.map(_.jobId).sorted, List("child1", "pers1", "sib1"), s"其余行必须保留: ${rows.map(_.jobId)}")
+          )
+          stored <- BgTaskOutputStore.read("own1", 0L)
+          _ <- IO(assertEquals(stored.map(_.status), Some("cancelled")))
+        yield out).guarantee(
+          shell.cancelBackgroundJob("own1").attempt.void *>
+            List("own1", "pers1", "child1", "sib1").traverse_(j => BgTaskRegistry.unregister(j).attempt.void) *>
+            ShellSession.destroySession(sid).attempt.void
+        )
+        _ <- IO(assertEquals(result.map(_.jobId), List("own1")))
+      yield ()
+    }
+  }
+
+  test("cancelOwnWaitingTasks：remote 自有任务走 remoteCancel 桩精确 (device, jobId)；空 sessionId ⇒ Nil") {
+    withDataRoot {
+      for
+        calls <- Ref.of[IO, List[(String, String)]](Nil)
+        stub = (device: String, jobId: String) =>
+          calls.update(_ :+ ((device, jobId))).as(Right("peer confirmed: cancelled"))
+        _ <- BgTaskRegistry.register("rown1", "bgown-2", "remote own", "remote", rootSessionId = "bgown-2", deviceName = "KAI")
+        _ <- BgTaskRegistry.register(
+          "rchild1",
+          "bgown-2-child",
+          "remote child",
+          "remote",
+          rootSessionId = "bgown-2",
+          deviceName = "KAI"
+        )
+        out <- BgTaskCancel.cancelOwnWaitingTasks("bgown-2", "finish", None, None, stub)
+        _ <- IO {
+          assertEquals(out.map(_.jobId), List("rown1"))
+          assert(out.head.detail.contains("peer confirmed: cancelled"), out.head.detail)
+        }
+        cs <- calls.get
+        _ <- IO(assertEquals(cs, List(("KAI", "rown1")), "远端取消入参精确 (device, jobId)，子会话不触碰"))
+        rows <- BgTaskRegistry.allActiveTasks
+        _ <- IO(assertEquals(rows.map(_.jobId), List("rchild1"), "子会话任务行保留"))
+        empty <- BgTaskCancel.cancelOwnWaitingTasks("  ", "finish", None, None, stub)
+        cs2 <- calls.get
+        _ <- IO {
+          assertEquals(empty, Nil, "空 sessionId ⇒ Nil（不误清）")
+          assertEquals(cs2, List(("KAI", "rown1")), "空 sessionId 零调用")
+        }
+        _ <- BgTaskRegistry.unregister("rchild1")
       yield ()
     }
   }

@@ -21,6 +21,11 @@ import nebflow.shared.{FinishArtifact, FinishPayload}
  *     silent coercion;
  *   - `status = "waiting"` while this session has background jobs in flight ⇒
  *     `ToolError` naming bgwait (design §4; waiting is for EXTERNAL waits only);
+ *   - `status = "done"` ⇒ Finish 即清场（author ruling 2026-12-19 10:53）：this
+ *     session's own waiting-type (`persistent = false`) background jobs are ended
+ *     via [[BgTaskCancel.cancelOwnWaitingTasks]], their ids/descriptions/output tails
+ *     are listed in the tool result, and the finish delivers immediately; `persistent`
+ *     service jobs keep running until the session itself ends (reclaimSession);
  *   - `Finish` alongside any other call in the same assistant message ⇒ the whole
  *     batch is refused with [[SoleCallRuleMessage]] (enforced by the batch guard in
  *     `AgentSessionExecution.pipeToolExecutions`, which sees the whole message).
@@ -59,7 +64,8 @@ object FinishTool extends Tool:
 **Rules:**
 - Call it ALONE (never alongside another tool call in the same message).
 - Never end the turn with plain text instead of this call.
-- Never call it twice."""
+- Never call it twice.
+- `done` auto-ends this session's own waiting-type background jobs (listed in the result with their output tails); `persistent: true` service jobs are kept."""
 
   override def inputSchema: JsonObject = JsonObject.fromIterable(
     List(
@@ -129,10 +135,34 @@ object FinishTool extends Tool:
             )
           else Right(Accepted)
         }
-      case Right(_) => IO.pure(Right(Accepted))
+      case Right(_) =>
+        // Finish(done) 即清场（作者令 2026-12-19 10:53）：结束本会话自有的等待型
+        // 后台任务（persistent 保留），结果里单列清单 + 输出尾段，然后立即交付。
+        cleanupOnDone(ctx).map { block =>
+          Right(if block.isEmpty then Accepted else s"$Accepted\n\n$block")
+        }
 
   /** The transcript `tool_result` for an accepted call (the pair providers require). */
   val Accepted: String = "accepted"
+
+  /**
+   * Finish(done) 的自动清场（fail-soft）：清理范围 = 本会话自有的等待型后台任务
+   * （见 [[BgTaskCancel.cancelOwnWaitingTasks]]）。返回「已自动结束的后台任务」
+   * 清单（空 = 无任务，结果串保持 `accepted` 原样）。
+   */
+  def cleanupOnDone(ctx: ToolContext): IO[String] =
+    ctx.sessionId.filter(_.trim.nonEmpty) match
+      case None => IO.pure("")
+      case Some(sid) =>
+        BgTaskCancel
+          .cancelOwnWaitingTasks(sid, by = "finish", wsSend = ctx.wsSend, agentRef = ctx.agentActorRef)
+          .map(BgTaskCancel.formatAutoCancelled)
+          .handleErrorWith(e =>
+            nebflow.shared.NebflowLogger
+              .forName("stand.finish")
+              .warn(s"Finish(done) background cleanup failed for '$sid' (finish still accepted): ${e.getMessage}")
+              .as("")
+          )
 
   /**
    * Parse + validate the arguments. The single read point of a `Finish` call: the

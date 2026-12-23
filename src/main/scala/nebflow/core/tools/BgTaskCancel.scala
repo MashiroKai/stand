@@ -1,6 +1,7 @@
 package nebflow.core.tools
 
 import cats.effect.IO
+import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.actor.*
@@ -33,6 +34,79 @@ import nebflow.shared.NebflowLogger
 object BgTaskCancel:
 
   private val logger = NebflowLogger.forName("stand.bg-cancel")
+
+  /** 被 Finish 自动结束的一条等待型后台任务（终态事实 + 输出尾段快照）。 */
+  final case class AutoCancelled(
+    jobId: String,
+    description: String,
+    detail: String,
+    outputTail: Option[String]
+  )
+
+  /**
+   * 「已自动结束的后台任务」清单文本（Finish 结果里单列；空表 = 空串）。
+   * 每条带 jobId、描述与输出尾段（finalizeTask 已把留存区翻 cancelled）。
+   */
+  def formatAutoCancelled(tasks: List[AutoCancelled]): String =
+    if tasks.isEmpty then ""
+    else
+      val lines = tasks.map { t =>
+        val tail = t.outputTail
+          .filter(_.trim.nonEmpty)
+          .map(out => "\n  output tail:\n" + out.linesIterator.map(l => "    " + l).mkString("\n"))
+          .getOrElse("")
+        s"- ${t.jobId} — ${t.description}$tail"
+      }
+      s"[auto-cancelled background tasks] ${tasks.size} waiting-type background task(s) were ended automatically " +
+        "(Finish clears the scene):\n" + lines.mkString("\n")
+
+  /**
+   * Finish 即清场（作者令 2026-12-19 10:53）：「结束」会清掉本会话**自有**的等待型
+   * （persistent=false）后台任务。逐条走 [[cancelOne]]：
+   *   - local ⇒ ShellSession.cancelBackgroundJob（杀进程树 + 出任务图）；
+   *   - remote ⇒ requestPeerCancel（对端进程树精确杀）；
+   *   - 与 BgTaskReaper / 真完成的竞速由 cancelOne 的 unregisterReturning
+   *     first-terminal-wins 承担（输家零双注）。
+   *
+   * 清理范围 = [[BgTaskRegistry.tasksOf]]（sessionId 相等）且 !persistent：
+   * **不用** `waitingFor(sessionId)`——它还含 rootSessionId==sessionId 的子会话任务，
+   * 会误杀父 / 兄弟会话的自有作业。persistent=true（服务型）保留到会话真正终结
+   * （reclaimSession）。
+   *
+   * 成功取消的条目读输出尾段（finalizeTask 已留 cancelled 留存区）随清单返回；
+   * 未能落终态（竞速已终态 / 远端不可达 / 本地已不在任务图）的条目记 WARN、不入清单。
+   */
+  def cancelOwnWaitingTasks(
+    sessionId: String,
+    by: String,
+    wsSend: Option[Json => IO[Unit]],
+    agentRef: Option[ActorRef[AgentCommand]],
+    remoteCancel: (String, String) => IO[Either[String, String]] = (device, id) =>
+      RemoteExecutor.current match
+        case None => IO.pure(Left("remote executor not initialized on this instance"))
+        case Some(e) => e.requestPeerCancel(device, id)
+  ): IO[List[AutoCancelled]] =
+    if sessionId.trim.isEmpty then IO.pure(Nil)
+    else
+      BgTaskRegistry.tasksOf(sessionId).flatMap { rows =>
+        rows
+          .filterNot(_.persistent)
+          .traverse { row =>
+            cancelOne(row.jobId, by, wsSend, agentRef, remoteCancel).flatMap {
+              case Right(detail) =>
+                BgTaskOutputStore
+                  .read(row.jobId, 0L)
+                  .map(out => out.map(_.output.takeRight(2000)).filter(_.trim.nonEmpty))
+                  .handleErrorWith(_ => IO.pure(Option.empty[String]))
+                  .map(tail => Some(AutoCancelled(row.jobId, row.description, detail, tail)): Option[AutoCancelled])
+              case Left(err) =>
+                logger
+                  .warn(s"finish cleanup: could not cancel ${row.jobId} for session '$sessionId': $err")
+                  .as(None: Option[AutoCancelled])
+            }
+          }
+          .map(_.flatten)
+      }
 
   /**
    * 取消单条在册后台任务。

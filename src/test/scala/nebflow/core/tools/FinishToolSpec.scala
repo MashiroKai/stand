@@ -1,5 +1,6 @@
 package nebflow.core.tools
 
+import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import io.circe.syntax.*
@@ -9,7 +10,9 @@ import nebflow.shared.{ContentBlock, FinishArtifact, FinishPayload, Message, Mes
 import scala.compiletime.uninitialized
 
 /**
- * A2 + A8 spec：`Finish` 工具本体（五字段契约、逐项校验、waiting 的在飞拒收、批内单调用规则）。
+ * A2 + A8 spec：`Finish` 工具本体（五字段契约、逐项校验、waiting 的在飞拒收、
+ * done 即清场——自动结束本会话自有等待型后台任务并带清单+尾段、persistent 保留、
+ * 不误杀父/兄弟会话、批内单调用规则）。
  *
  * 这里是**唯一**的 `Finish` 读点——载荷解析、`waiting` 闸门、`accepted` 结果串都由它
  * 决定，所以错在这里就是错在整条收口通道上。authoritative 文本：
@@ -177,11 +180,112 @@ class FinishToolSpec extends FunSuite:
     assertEquals(FinishTool.inFlightCount(Some(sid)).unsafeRunSync(), 0)
   }
 
-  test("A8 Finish(done) 不受在飞任务影响（done 由回合边界纪律约束，不是工具级闸门）") {
-    val sid = "delegate-b9"
-    BgTaskRegistry.register("job-78", sid, "watcher", kind = "local").unsafeRunSync()
-    try assertEquals(call(minimal, Some(sid)), Right(FinishTool.Accepted))
-    finally BgTaskRegistry.unregister("job-78").unsafeRunSync()
+  test("A8 Finish(done) 即清场：自动结束本会话等待型任务，结果带清单+输出尾段，出册/进程死/留存 cancelled") {
+    val sid = "delegate-fin1"
+    val jobId = "fin-own-1"
+    val shell = ShellSession.forSession(sid).unsafeRunSync()
+    try
+      (
+        for
+          _ <- shell.executeBackground("sleep 3600", jobIdOverride = Some(jobId))
+          _ <- BgTaskRegistry.register(jobId, sid, "long watcher", kind = "local", rootSessionId = sid)
+          buf <- BgTaskOutputStore.open(jobId)
+          _ <- IO {
+            buf.append("compiling layer 1")
+            buf.append("compiling layer 2")
+          }
+          res <- FinishTool.call(minimal.asObject.get, ctx(Some(sid)))
+        yield res
+      ).unsafeRunSync() match
+        case Left(err) => fail(s"Finish(done) must be accepted: $err")
+        case Right(content) =>
+          assert(content.startsWith(s"${FinishTool.Accepted}\n\n[auto-cancelled background tasks]"), content)
+          assert(content.contains(s"1 waiting-type background task(s)"), content)
+          assert(content.contains(s"- $jobId — long watcher"), content)
+          assert(content.contains("output tail:"), content)
+          assert(content.contains("compiling layer 1") && content.contains("compiling layer 2"), content)
+          assertEquals(BgTaskRegistry.tasksOf(sid).unsafeRunSync().map(_.jobId), Nil, "清单内任务必须出册")
+          val health = shell.getBackgroundJobHealth(jobId).unsafeRunSync()
+          assert(health.isEmpty || !health.exists(_.isAlive), s"进程必须已死/出任务图: $health")
+          val stored = BgTaskOutputStore.read(jobId, 0L).unsafeRunSync()
+          assertEquals(stored.map(_.status), Some("cancelled"), "留存区必须翻 cancelled")
+    finally
+      shell.cancelBackgroundJob(jobId).attempt.unsafeRunSync()
+      BgTaskRegistry.unregister(jobId).attempt.unsafeRunSync()
+      ShellSession.destroySession(sid).attempt.unsafeRunSync()
+  }
+
+  test("A8 Finish(done) 保留 persistent 服务型任务（不清场，结果仍是纯 accepted，行在册且进程存活）") {
+    val sid = "delegate-fin2"
+    val jobId = "fin-pers-1"
+    val shell = ShellSession.forSession(sid).unsafeRunSync()
+    try
+      (
+        for
+          _ <- shell.executeBackground(
+            "sleep 3600",
+            jobIdOverride = Some(jobId),
+            hardTimeoutMs = 3000,
+            stuckWindowSec = 2,
+            healthCheckIntervalSec = 1,
+            persistent = true
+          )
+          _ <- BgTaskRegistry.register(jobId, sid, "dev server", kind = "local", rootSessionId = sid, persistent = true)
+          // 等真实进程句柄落地（executeBackground 返回与 procRef 赋值之间是异步的）
+          _ <- IO {
+            val deadline = System.currentTimeMillis() + 5000L
+            var alive = false
+            while !alive && System.currentTimeMillis() < deadline do
+              alive = shell.getBackgroundJobHealth(jobId).unsafeRunSync().exists(_.isAlive)
+              if !alive then Thread.sleep(20L)
+            assert(alive, "persistent 进程必须在 Finish 之前已存活")
+          }
+          res <- FinishTool.call(minimal.asObject.get, ctx(Some(sid)))
+        yield res
+      ).unsafeRunSync() match
+        case Left(err) => fail(s"Finish(done) must be accepted: $err")
+        case Right(content) =>
+          assertEquals(content, FinishTool.Accepted, "无等待型可清场 ⇒ 结果串保持原样")
+          assertEquals(BgTaskRegistry.tasksOf(sid).unsafeRunSync().map(_.jobId), List(jobId), "persistent 行保留")
+          val health = shell.getBackgroundJobHealth(jobId).unsafeRunSync()
+          assert(health.exists(_.isAlive), s"persistent 进程必须存活: $health")
+    finally
+      shell.cancelBackgroundJob(jobId).attempt.unsafeRunSync()
+      BgTaskRegistry.unregister(jobId).attempt.unsafeRunSync()
+      ShellSession.destroySession(sid).attempt.unsafeRunSync()
+  }
+
+  test("A8 Finish(done) 不误杀父/兄弟会话任务：只清本会话自有等待型（rootSessionId==sid 的子会话任务也保留）") {
+    val sid = "delegate-fin3"
+    val ownJob = "fin-mine-3"
+    val childJob = "fin-child-3"
+    val siblingJob = "fin-sib-3"
+    val shell = ShellSession.forSession(sid).unsafeRunSync()
+    try
+      (
+        for
+          _ <- shell.executeBackground("sleep 3600", jobIdOverride = Some(ownJob))
+          _ <- BgTaskRegistry.register(ownJob, sid, "my own task", kind = "local", rootSessionId = sid)
+          // 子会话任务：sessionId 不同，但 rootSessionId == sid（waitingFor 会命中，tasksOf 不命中）
+          _ <- BgTaskRegistry.register(childJob, "delegate-fin3-child", "child task", kind = "remote", rootSessionId = sid, deviceName = "KAI")
+          // 兄弟会话任务：root 不同
+          _ <- BgTaskRegistry.register(siblingJob, "delegate-fin3-sib", "sibling task", kind = "remote", rootSessionId = "nebula-root", deviceName = "KAI")
+          res <- FinishTool.call(minimal.asObject.get, ctx(Some(sid)))
+        yield res
+      ).unsafeRunSync() match
+        case Left(err) => fail(s"Finish(done) must be accepted: $err")
+        case Right(content) =>
+          assert(content.contains(s"- $ownJob — my own task"), content)
+          assert(!content.contains(childJob), s"子会话任务不得入清场清单: $content")
+          assert(!content.contains(siblingJob), s"兄弟会话任务不得入清场清单: $content")
+          assertEquals(BgTaskRegistry.tasksOf(sid).unsafeRunSync().map(_.jobId), Nil, "仅自有等待型出册")
+          val remaining = BgTaskRegistry.allActiveTasks.unsafeRunSync().map(_.jobId).toSet
+          assert(remaining.contains(childJob), s"子会话任务必须保留: $remaining")
+          assert(remaining.contains(siblingJob), s"兄弟会话任务必须保留: $remaining")
+    finally
+      shell.cancelBackgroundJob(ownJob).attempt.unsafeRunSync()
+      List(ownJob, childJob, siblingJob).foreach(j => BgTaskRegistry.unregister(j).attempt.unsafeRunSync())
+      ShellSession.destroySession(sid).attempt.unsafeRunSync()
   }
 
   test("A8 inFlightCount 只数本会话的任务（别家会话的在飞任务不阻塞我的 waiting）") {

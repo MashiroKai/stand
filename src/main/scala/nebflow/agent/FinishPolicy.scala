@@ -60,9 +60,10 @@ object FinishPolicy:
    * cost" answer all follow from it, so a spec can pin the whole rule set without an
    * actor.
    *
-   * Layer 1 is the model's own bgwait; layer 3 is the existing
-   * `nebflow.bgGate.completionHold`, which is why the exhausted-in-flight arm still
-   * ends the turn instead of inventing a fourth reminder.
+   * Layer 1 is the model's own bgwait; once reminders are exhausted the engine
+   * clears the scene itself (Finish 即清场, author ruling 2026-12-19 10:53): the
+   * session's waiting-type background jobs are ended automatically and the turn is
+   * accepted as done — there is no separate completion hold for background jobs.
    */
   enum TextEnding:
     /** Jobs in flight and reminders left ⇒ one reminder round, turn NOT accepted. */
@@ -71,7 +72,7 @@ object FinishPolicy:
     /** Nothing in flight, no `Finish` yet and the reminder is unused ⇒ one reminder round. */
     case FinishReminder(attempt: Int)
 
-    /** Jobs in flight, reminders exhausted ⇒ end the turn; the completion hold keeps the parent. */
+    /** Jobs in flight, reminders exhausted ⇒ end the turn: auto-cancel waiting-type jobs and accept as done. */
     case InFlightExhausted(jobs: Int)
 
     /** Nothing in flight, reminder exhausted ⇒ accept the text as `done` (carries `[no-finish]`). */

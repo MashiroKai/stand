@@ -41,9 +41,8 @@ import scala.concurrent.duration.*
  *      三腿）：真实终态在盘/在消费/已消费的任一代形态都必须判「账信相符」，
  *      绝不重合成已交付终态。
  *
- * 夹具形状与 [[BackoffSupervisorSupervisionCheckSpec]] 同款（真 SessionMailbox /
- * 真 CompletionDebtStore / 真 scheduleOnce；隔离 temp data root；阶梯关闭保持
- * 单一被测面）。
+ * 夹具形状：真 SessionMailbox / 真 CompletionDebtStore / 真 scheduleOnce；
+ * 隔离 temp data root 保持单一被测面。
  */
 class CompletionChannelGenerationPinSpec extends CatsEffectSuite:
 
@@ -179,10 +178,7 @@ class CompletionChannelGenerationPinSpec extends CatsEffectSuite:
         parentSessionId = parentSid,
         resources = resources,
         initialPrompt = "cross-generation pin",
-        source = "delegate",
-        completionCapMs = 60_000L,
-        bgIdleCapMs = 0L,
-        checkBackoffMs = Nil // 阶梯关闭：本钉只测代际身份面，不测检查腿
+        source = "delegate"
       ),
       s"supervisor-pin-$childSid-${System.nanoTime()}"
     )

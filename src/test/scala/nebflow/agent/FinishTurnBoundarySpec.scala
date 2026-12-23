@@ -3,14 +3,14 @@ package nebflow.agent
 import munit.FunSuite
 
 /**
- * A8 分支表 spec（design §4；作者裁定 2026-12-14 21:24/21:36 ③）：执行面**纯文本收尾**
- * 的四个分支，以及每个分支花掉几个模型轮。
+ * A8 分支表 spec（design §4；作者裁定 2026-12-14 21:24/21:36 ③；Finish 即清场
+ * 裁定 2026-12-19 10:53）：执行面**纯文本收尾**的四个分支，以及每个分支花掉几个模型轮。
  *
  * 判据单点在 [[FinishPolicy.textEnding]]（actor 里的 `handleExecutorTextEnding` 只是
  * 按这张表做动作），所以整条规则可以在无 actor 的情况下逐行钉住：
  *
  *   1. 有活在飞 + 提醒未用 ⇒ 提醒（点名数量 + bgwait），回合**不被接受**，+1 模型轮；
- *   2. 有活在飞 + 提醒用尽（3 次）⇒ 照常收尾，交既有 completionHold（layer 3），+0 轮；
+ *   2. 有活在飞 + 提醒用尽（3 次）⇒ 自动结束本会话非常驻等待型任务并按 done 交付，+0 轮；
  *   3. 没活 + 未调 Finish + 提醒未用 ⇒ 一条「call Finish」提醒，+1 轮；
  *   4. 没活 + 提醒用尽（1 次）⇒ 按 done 接受，载荷带 `[no-finish]`，+0 轮。
  *
@@ -37,10 +37,10 @@ class FinishTurnBoundarySpec extends FunSuite:
     assertEquals(attempts.toList, List(1, 2, 3))
   }
 
-  test("A8 分支 2：有活在飞、3 次提醒用尽 ⇒ InFlightExhausted，照常收尾由 completionHold 兜底，0 模型轮") {
+  test("A8 分支 2：有活在飞、3 次提醒用尽 ⇒ InFlightExhausted（自动清场并按 done 交付），0 模型轮") {
     val decision = textEnding(inFlight = 3, inFlightReminders = MaxInFlightReminders, finishReminders = 0)
     assertEquals(decision, TextEnding.InFlightExhausted(3))
-    assertEquals(llmRoundsFor(decision), 0, "no further model round — the hold is layer 3")
+    assertEquals(llmRoundsFor(decision), 0, "no further model round — finish clears the scene and delivers")
   }
 
   test("A8 分支 3：没活在飞、未调 Finish ⇒ 一条 FinishReminder（正文不被当结果），花 1 个模型轮") {

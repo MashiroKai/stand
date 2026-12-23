@@ -64,4 +64,18 @@ class FinishNoModelRoundSpec extends FunSuite:
     val occurrences = body.sliding("pipeLlmCall".length).count(_ == "pipeLlmCall")
     assertEquals(occurrences, 1, s"exactly one call site (inside the shared remind()):\n$body")
   }
+
+  test("A8 分支 2（Finish 即清场）：InFlightExhausted 自动清场后按 done 交付，不再走 completion hold") {
+    val body = bodyOf("private def handleExecutorTextEnding(")
+    val start = body.indexOf("TextEnding.InFlightExhausted")
+    assert(start >= 0, s"InFlightExhausted branch missing:\n$body")
+    val nextCase = body.indexOf("TextEnding.AcceptAsDone", start)
+    val branch = if nextCase > start then body.slice(start, nextCase) else body.slice(start, body.length)
+    assert(branch.contains("acceptTextAsDone"), s"the exhausted branch must deliver via acceptTextAsDone:\n$branch")
+    assert(!branch.contains("pipeLlmCall"), s"no extra model round on the exhausted branch:\n$branch")
+    assert(
+      !branch.contains("finishTurn("),
+      s"the exhausted branch no longer falls back to a non-terminal finishTurn:\n$branch"
+    )
+  }
 end FinishNoModelRoundSpec

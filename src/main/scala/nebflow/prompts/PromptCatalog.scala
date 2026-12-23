@@ -234,13 +234,15 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch / Finish. You ha
         |End the task by calling `Finish` with status / summary / artifacts / verification. The call is the deliverable and it ends your turn — nothing written after it is read. `status = "waiting"` is only for external waits (a Mail, an approval); the ONLY wake leg is a Mail to `delegate:<id>`, and an engine restart does not resume a pure standby (it settles as failed with a notice to the dispatcher).""".stripMargin
 
     /**
-     * 执行面等待纪律（design §4 layer 1）：后台活在飞时**不准结束回合**，在回合内
-     * 用 bgwait 显式有界等待。root / temp 的「结束回合等唤醒」由 Bash 工具描述的
-     * 分层句承担（旧等待铁律常量已随 retire-report-block PR B 删除）。
+     * 执行面等待纪律（design §4 layer 1）：需要结果时在回合内用 bgwait 显式有界等待；
+     * Finish 即清场（作者令 2026-12-19 10:53）：`Finish(status = "done")` 自动结束
+     * 本会话自有等待型后台任务并交付（persistent 保留，`waiting` 在飞时被拒）。
+     * root / temp 的「结束回合等唤醒」由 Bash 工具描述的分层句承担（旧等待铁律常量
+     * 已随 retire-report-block PR B 删除）。
      */
     val ExecutorWaitingRule: String =
       """── Waiting (executor) ──
-        |Start long work with `run_in_background: true`, then wait inside the turn with `background_job_id` + `timeout` (bgwait). Never end the turn while a job is still running; never `sleep` or poll.""".stripMargin
+        |Start long work with `run_in_background: true`, then wait inside the turn with `background_job_id` + `timeout` (bgwait) while you still need the result; never `sleep` or poll. Finish clears the scene: `Finish(status = "done")` automatically ends this session's own waiting-type background jobs (listed in the result with their output tails) and delivers — no need to bgwait every job to completion; `persistent: true` service jobs keep running. `Finish(status = "waiting")` is refused while your own background jobs are still in flight.""".stripMargin
 
     val PluginDiscoveryLine: String =
       "[plugin discovery] Query installed plugin capabilities anytime (read-only, zero side effects): `stand plugin list` / `stand plugin available`. If the current task lacks a capability, declare the needed plugin(s) and the intended use in your result — mounting authority stays with the dispatch side."

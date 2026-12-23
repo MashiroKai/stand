@@ -7,10 +7,11 @@ import nebflow.shared.{Defaults, PathUtil}
  * 执行面启动注入 spec（原 sleep-poll 禁令批 C 段，retire-report-block PR A 批重写）。
  *
  * 2026-12-14 起三个执行面（delegate brief / 节点脚注 / subagent 首条消息）注入的
- * **等待纪律**换成执行面专用的一份：后台活在飞时**不准结束回合**，回合内用
- * `background_job_id` + `timeout`（bgwait）有界等待，收口靠显式 `Finish` 工具
- * （作者裁定 2026-12-14 21:24 ②③）。`<report>` 块纪律行
- * 已随 retire-report-block PR B 整个删除——收口不再靠包裹标签。
+ * **等待纪律**换成执行面专用的一份：需要结果时回合内用 `background_job_id` +
+ * `timeout`（bgwait）有界等待，收口靠显式 `Finish` 工具（作者裁定 2026-12-14
+ * 21:24 ②③）；Finish 即清场（作者令 2026-12-19 10:53）后 `Finish(status = done)`
+ * 自动结束本会话自有等待型后台任务并交付，不再要求必须 bgwait 到结束。
+ * `<report>` 块纪律行已随 retire-report-block PR B 整个删除——收口不再靠包裹标签。
  *
  * 单源纪律：[[Defaults.FinishRule]] / [[Defaults.ExecutorWaitingRule]] /
  * [[Defaults.PluginDiscoveryLine]] 三段文本只在 `PromptCatalog` 里有一份，
@@ -48,11 +49,23 @@ class SleepPollStartupRuleSpec extends FunSuite:
     assert(finishRule.length < 600, s"compact single paragraph: ${finishRule.length} chars")
   }
 
-  test("A15 ExecutorWaitingRule 文本：run_in_background → 回合内 bgwait → 不准带活结束回合") {
+  test("A15 ExecutorWaitingRule 文本：run_in_background → 需要时回合内 bgwait → done 即清场（persistent 保留、waiting 被拒）") {
     assert(waitRule.contains("── Waiting (executor) ──"), s"header: $waitRule")
     assert(waitRule.contains("run_in_background: true"), s"start pattern: $waitRule")
     assert(waitRule.contains("background_job_id") && waitRule.contains("timeout"), s"bgwait primitives: $waitRule")
-    assert(waitRule.contains("Never end the turn while a job is still running"), s"the ban: $waitRule")
+    assert(waitRule.contains("Finish clears the scene"), s"auto-cleanup discipline: $waitRule")
+    assert(
+      waitRule.contains("Finish(status = \"done\")") && waitRule.contains("waiting-type background jobs"),
+      s"done ends waiting-type jobs: $waitRule"
+    )
+    assert(
+      waitRule.contains("persistent: true") && waitRule.contains("keep running"),
+      s"persistent jobs kept: $waitRule"
+    )
+    assert(
+      waitRule.contains("`Finish(status = \"waiting\")` is refused"),
+      s"waiting refused while jobs are in flight: $waitRule"
+    )
     assert(waitRule.contains("never `sleep` or poll"), s"sleep-poll ban kept: $waitRule")
     assert(waitRule.length < 600, s"compact: ${waitRule.length} chars")
   }

@@ -57,7 +57,8 @@ Background execution (run_in_background):
 - **Use `run_in_background: true`, never `&` or `nohup`.** Shell backgrounding (`&`) bypasses Stand's task tracking — you won't be notified when it finishes, and the frontend won't show the background indicator.
 - You will be automatically notified when the job finishes. DO NOT poll or use sleep loops.
 - After starting a background job, continue with other work or finish your turn — the completion notification arrives as a new turn.
-- Long-running background tasks in Project nodes: the node waits for all waiting-type background jobs to finish before its result is delivered, so the completion output is not lost.
+- Finish clears the scene: in executor sessions `Finish(status = "done")` automatically ends this session's own waiting-type background jobs (their job ids, descriptions and output tails are listed in the result) and delivers immediately; `persistent: true` service jobs keep running. You do NOT have to bgwait every job to completion before finishing.
+- Long-running background tasks in Project nodes: a node result waits for waiting-type background jobs unless the session ends via `Finish(done)`, which ends them automatically.
 
 Service-type background jobs (persistent):
 - `persistent: true` (with run_in_background: true) declares a LONG-LIVED SERVER (dev server, watcher, daemon) instead of a finishable task.
@@ -67,7 +68,7 @@ Service-type background jobs (persistent):
 Waiting on background jobs:
 - `background_job_id` starts a bounded wait (card: `bgwait`); without `timeout` it uses the foreground wait budget (default 300s). An explicit timeout below 60000ms is clamped to 60000ms and the response notes the clamp. This minimum may be configured by the host.
 - Timeout is a maximum: if the job completes earlier, the wait returns immediately. At the deadline the job is not killed or cancelled. Never poll for status; end your turn for the completion notification instead.
-  Session-role waiting discipline: when a job is still running, either wait inside the turn with `background_job_id` + `timeout` (call again on timeout) or end the turn for the completion notification — your role prompt states which applies to you.
+  Session-role waiting discipline: when a job is still running, wait inside the turn with `background_job_id` + `timeout` (call again on timeout) if you need its result, or end the turn for the completion notification — your role prompt states which applies to you. A session that finishes with `Finish(status = "done")` ends its own waiting-type jobs automatically (listed in the result) and delivers; `Finish(status = "waiting")` is refused while waiting-type jobs are in flight.
 - Pair the ID with `cancel_background_job: true` to cancel (card: `bgcancel`).
 
 Do not use Bash when a dedicated tool exists:
