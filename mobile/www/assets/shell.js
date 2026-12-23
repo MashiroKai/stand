@@ -1,4 +1,10 @@
-/* Stand mobile shell — launcher page glue (Stage 2M scaffold).
+/* Stand mobile shell — launcher page glue (login-first, 段 2M+).
+ *
+ * 主路径（作者 2026-12-22 13:13 令：手机端不出现「填引擎地址」硬核连接界面）：
+ * 登录（Stand 账号）→ 官网个人主页 → 设备列表选择控制台 → 进入控制台；服务器直连
+ * 收进高级「服务器选择」。主路径只发生「页面导航」——WebView 从 capacitor://localhost
+ * 跳官网、官网铸票跳引擎控制台；控制台页面与其 API/WS 对引擎同源，零跨源 fetch，
+ * 天然无 CORS 问题。
  *
  * Bridge contract (宿主桥, per design 12-18 约束10c — semantic names, plain
  * JSON in/out, natively implementable):
@@ -6,13 +12,14 @@
  *   ShellBridge.probe({url})               -> {ok, health|error}   (native GET /api/health, no CORS)
  *   ShellBridge.checkUpdate({server,version}) -> {status, json|error} (native POST /api/update/client-check,
  *                                            kind=mobile-client, platform=android|ios)
+ *                                            （更新检查 UI 已随 13:13 令退役；桥方法保留为跨端契约）
  * In a plain browser (dev/screenshots) the calls fall back to fetch().
  */
 (function () {
   "use strict";
 
   var Core = window.StandShellCore;
-  var SHELL_VERSION = "0.1.0"; // keep in sync with mobile/package.json
+  var SHELL_VERSION = "0.3.0"; // keep in sync with mobile/package.json
   var LS_KEY = "stand.mobile.server";
 
   function plugins() {
@@ -71,15 +78,17 @@
     });
   }
 
-  var shellPlatform = "android";
-
   function init() {
     bridge.info().then(function (info) {
-      shellPlatform = info && info.platform === "ios" ? "ios" : "android";
       var ver = (info && info.appVersion) || SHELL_VERSION;
-      var plat = (info && info.platform) || "android";
-      $("shell-info").textContent = "手机客户端 · v" + ver + " · " + plat + (info && info.native === false ? " · 浏览器开发模式" : "");
+      var plat = (info && info.platform) || "web-dev";
+      var webDev = !info || info.native === false;
+      $("shell-info").textContent = "手机客户端 · v" + ver + " · " + plat + (webDev ? " · 浏览器开发模式" : "");
       $("foot-version").textContent = "Stand mobile shell v" + ver + " · kind=mobile-client";
+      if (webDev) {
+        var note = $("bridge-note");
+        if (note) note.classList.remove("hidden");
+      }
     });
     var saved = "";
     try { saved = localStorage.getItem(LS_KEY) || ""; } catch (e) {}
@@ -123,23 +132,14 @@
     });
   }
 
-  function checkUpdate() {
-    var base = Core.normalizeServerUrl($("server").value);
-    var out = $("check-result");
-    if (!base) { out.textContent = "先填引擎地址再检查更新。"; out.className = "check-result err"; return; }
-    out.textContent = "检查中…"; out.className = "check-result";
-    bridge.checkUpdate(base, SHELL_VERSION, shellPlatform).then(function (r) {
-      var d = Core.describeClientCheck(r && r.json, r && r.status);
-      out.textContent = d.text;
-      out.className = "check-result " + (d.state === "ok" ? "ok" : (d.state === "warn" || d.state === "need-auth" || d.state === "invalid" || d.state === "error") ? (d.state === "ok" ? "ok" : "err") : "");
-      if (d.state === "warn") out.className = "check-result warn";
-    });
-  }
-
   document.addEventListener("DOMContentLoaded", function () {
     init();
+    $("btn-login").addEventListener("click", function () { window.location.href = Core.OFFICIAL_LOGIN_URL; });
+    $("link-home").addEventListener("click", function (ev) {
+      ev.preventDefault();
+      window.location.href = Core.OFFICIAL_SETTINGS_URL;
+    });
     $("btn-probe").addEventListener("click", probe);
-    $("btn-check").addEventListener("click", checkUpdate);
     $("server").addEventListener("keydown", function (ev) { if (ev.key === "Enter") probe(); });
   });
 })();

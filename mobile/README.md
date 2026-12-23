@@ -1,22 +1,32 @@
-# Stand 手机端壳（段 2M · iOS 优先）
+# Stand 手机端壳（段 2M+ · iOS 优先 · 登录先行）
 
-把 Stand 引擎控制台装进手机：纯客户端壳（设备类型 `mobile-client`），用系统 WebView 加载**本机或局域网引擎自己伺服的控制台页面**（引擎是唯一界面与数据来源，壳不复制界面、不另起本地源）。作者 2026-12-20 01:11 令：**iOS 优先**（作者用 iPhone 要先用上）；Android 工程保持现状冻结（不删、暂不投入）。
+把 Stand 装进手机：纯客户端壳（设备类型 `mobile-client`），引擎是唯一界面与数据来源。
+
+**首屏走登录路线（作者 2026-12-22 13:13 令）：登录（Stand 账号）→ 官网个人主页 → 设备列表选择控制台 → 进入控制台。** 手机端不再出现「引擎地址 + 检测」硬核连接界面；服务器直连收进首屏下方折叠的「服务器选择（高级）」。整条主路径只有页面导航：壳首屏 → mystand.space 登录页 → 登录后落个人主页（/settings）→ 设备行「进入控制台」→ /portal?device= 自动铸一次性票 → 引擎控制台。控制台页面与其 API/WS 对引擎同源，**零跨源 fetch，无 CORS 问题**。作者令 2026-12-20 01:11：iOS 优先；Android 工程冻结（不删、暂不投入）。
 
 ## 目录
 
 ```
 mobile/
-  package.json / package-lock.json   # Capacitor 7（core/cli/android/ios，已锁定）
-  capacitor.config.json              # appId space.mystand.mobile（占位，需作者确认）/ appName Stand / webDir www
-  www/                               # 壳启动页：引擎地址、health 检测、版本信息位、检查更新
-    assets/shell-core.js             # 连接判定核心（与桌面 engine.rs 同语义；node --test 覆盖）
+  package.json / package-lock.json   # Capacitor 7（core/cli/android/ios，已锁定）；版本 0.2.0（登录先行版）
+  capacitor.config.json              # appId space.mystand.mobile / appName Stand / webDir www
+                                     # server.allowNavigation=["*"]：官网与控制台票域名都在壳内 WebView 导航（不弹 Safari）
+  www/                               # 壳首屏：登录先行主路径 + 折叠「服务器选择（高级）」
+    assets/shell-core.js             # 连接判定核心 + 官网入口常量（node --test 覆盖）
   ios/                               # iOS 平台目录（Windows 上已生成；pod install 留给 Mac）
-    build-on-mac.sh                  # ★ Mac 一键构建脚本（见下）
-  ios-plugin/ShellBridge/            # iOS 宿主桥本地 Pod（info/probe/checkUpdate + mic* 原生直录）
+    build-on-mac.sh                  # ★ Mac 一键构建脚本（step 9 产物自检：壳桥编入 + ATS 放行；见下）
+  ios-plugin/ShellBridge/            # iOS 宿主桥本地 Pod（info/probe/checkUpdate + mic* 原生直录；static_framework）
   android/                           # Android 平台目录（按 01:11 令冻结现状）
   scripts/                           # build-android.cmd（冻结，缺 SDK 未跑通）/ gen-icons.py
   evidence/                          # 取证
 ```
+
+## 2026-12-22 上午「连不上」根因（定论，装机 v0.1.0）
+
+1. **壳桥没生效（根因之首）**：装机 App 标题是「浏览器开发模式」= `ShellBridge` 原生桥运行时不存在（壳桥 podspec 原为动态 framework，桥接类没并进宿主主二进制，Capacitor 的插件注册看不见它）。于是 `probe()` 退化为 WKWebView 里 `capacitor://localhost` 起点的**跨源 fetch**。修复：`ShellBridge.podspec` 加 `s.static_framework = true`（0.2.0）；构建脚本 step 9 增加产物自检——主二进制里必须找得到 `ShellBridgePlugin`，否则构建直接失败并给修复提示，杜绝再装出「浏览器开发模式」的包。
+2. **引擎 CORS 白名单不含壳 origin（代码 + 在役引擎实测双证）**：引擎（http4s/Ember）无全局 CORS 中间件；/api/health 的 CORS 头只在「socket 对端是环回 ∧ Origin ∈ {官网门户, 中继}」白名单时发，`capacitor://localhost` 不在名单。本机对在役 :6138 实测：capacitor origin 拿到 200 但**零 CORS 头**（WKWebView 拒读 ⇒ 统一报 `(Load failed)`）；同端口官网 origin 则正常拿到 CORS 头。登录路线全程同源/导航，不触发此问题。
+3. **地址本身不可达**：`100.94.94.15` 是本机 Tailscale 地址（手机不登录 Tailscale 不可达）；`100.65.27.162` 虽落在 100.64/10 CGNAT 段，但它**不是 Tailscale**，是本机 WLAN 在校园网（ustc.edu.cn）的地址——手机须连同一校园 Wi-Fi 才可能通，且受校园网终端隔离限制；本机以太网口未插，没有家用局域网地址。登录路线不需要任何地址。
+4. **ATS 不是问题**：装机包 Info.plist 已带 `NSAllowsArbitraryLoads=true`（0.2.0 起直接入库，不经脚本的手工 Xcode 构建也不丢）。
 
 ## Mac 上一条命令出包（iOS）
 
@@ -26,17 +36,20 @@ export IPHONE_UDID=00008101-XXXXXXXXXXXXXXXX   # Xcode → Devices 里查
 ./ios/build-on-mac.sh
 ```
 
-脚本每一步失败都会打印**用户目录级**的补救命令（不自动装全局软件）；缺 CocoaPods 给 `gem install cocoapods --user-install`，缺签名身份给 Xcode 登录 Apple ID 的人工步骤。首次前置（一次性，人工）：
+Xcode 26.4+ 需要 **iOS 15.0** 部署目标（仓内已对齐：App 工程、Podfile、壳桥 podspec 均为 15.0，`Podfile` 的 `post_install` 会把所有 Pods target 钉到 15.0，`pod install` 不会回退）。签名团队自动探测误判（钥匙串证书与 Xcode 登录团队不一致）时，显式指定团队 ID：`TEAM=2Z93P9J26F ./ios/build-on-mac.sh`。
+
+脚本每一步失败都会打印**用户目录级**的补救命令（不自动装全局软件）；缺 CocoaPods 给 `gem install cocoapods --user-install`，缺签名身份给 Xcode 登录 Apple ID 的人工步骤。新增 **step 9 产物自检**：壳桥 `ShellBridgePlugin` 必须编进主二进制 + ATS 放行必须在产物 Info.plist，两闸任一失败即报错并给修复提示。首次前置（一次性，人工）：
 
 1. Xcode → Settings… → Accounts → 登录 Apple ID（免费个人团队，签名 7 天有效，到期重跑脚本重签，按 12-18 设计稿裁定④）。
 2. iPhone 连 Mac 并信任；iOS 16+ 打开 设置 → 隐私与安全性 → 开发者模式。
 3. 首次启动 App：设置 → 通用 → VPN与设备管理 → 信任开发者。
 
-## 首次启动要填什么（作者）
+## 首次启动（作者）
 
-- **引擎地址**：壳首页填引擎所在机器的局域网地址（如 `192.168.1.10:6138`）。端口规则与桌面端同源：显式指定 > `NEBFLOW_GATEWAY_PORT` > 默认 6138。
-- **检测**：壳原生探测 `GET /api/health`（绕开 CORS）。`stand` 引擎且就绪 → 绿色「进入控制台」；其它产品/未就绪/不可达 → 红字拒绝原因，不猜不硬连（桌面 `engine.rs` 同语义，手机端没有 Launch 分支——纯客户端不拉起引擎）。
-- **登录**：进控制台后在页面里登录（壳不存凭据、不管配对）；壳的「检查更新」对接 `POST /api/update/client-check`（`kind=mobile-client`，未登录时如实显示 403 credential-required）。
+- 首屏点「**登录 Stand 账号**」→ mystand.space 登录页（与官网同一页）→ 登录后落**个人主页**（/settings）→ 设备列表点「**进入控制台**」→ 自动铸票进入控制台。已登录过可直接点「直接打开个人主页」。
+- 「**服务器选择（高级）**」（默认折叠）：直连地址 + 原生检测（绕开 CORS），只在登录路线不可用时用。同一 Wi-Fi 填引擎机局域网地址（如 `192.168.1.10:6138`，端口优先级显式指定 > `NEBFLOW_GATEWAY_PORT` > 6138）；异地直连需手机登录同一 Tailscale。
+- 登录态存 WebView 常规 cookie（官网 httpOnly 会话 cookie），杀 App 重开不丢；重进官网/个人主页都是首屏一次点击。
+- 说明：壳的「检查更新」按钮已随 13:13 令退役（引擎侧 `POST /api/update/client-check` 尚未实现，桩契约与判定映射保留在 shell-core 及其测试里，等引擎开放后再接回）。
 
 ## 壳内原生直录（App 内录音 + 聊天语音球；2026-12-23）
 
@@ -51,4 +64,4 @@ App 把控制台页加载在 `http://<局域网IP>:6138` —— **非安全上�
 
 ## Android（冻结）
 
-`android/` 已生成（Capacitor 7 模板 + ShellBridgePlugin.java + 占位图标 + cleartext 放行）。缺 Android SDK 未出包；`scripts/build-android.cmd` 是一键脚本（本机 Gradle 发行版下载 SSL 失败也已在证据里）。按作者 2026-12-20 01:11 令不再投入，需要时从 `npm ci` 重新起步。
+`android/` 已生成（Capacitor 7 模板 + ShellBridgePlugin.java + 占位图标 + cleartext 放行）。缺 Android SDK 未出包；`scripts/build-android.cmd` 是一键脚本（本机 Gradle 发行版下载 SSL 失败也已在证据里）。按作者 2026-12-20 01:11 令不再投入，需要时从 `npm ci` 重新起步。壳桥 Android 侧同契约（info/probe/checkUpdate）。

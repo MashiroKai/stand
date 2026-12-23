@@ -47,5 +47,15 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<!-- 局域网/明文 http 放行：登录路线全程 https 不需要它，但「服务器选择（高级）」
+	     直连局域网引擎（http://192.168.x.x:6138）需要（与 build-on-mac.sh step 7 幂等）。
+	     2026-12-22 起直接入库，避免不经脚本的 Xcode 手工构建丢掉放行。 -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Stand 需要连接局域网内你自己的 Stand 引擎。</string>
 </dict>
 </plist>

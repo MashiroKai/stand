@@ -14,5 +14,8 @@ Pod::Spec.new do |s|
   s.source_files = 'Sources/**/*.{swift,h,m}'
   s.dependency 'Capacitor'
   s.swift_version = '5.1'
-  s.ios.deployment_target = '13.0'
+  s.ios.deployment_target = '15.0'
+  # 壳桥必须静态并入宿主主二进制：动态 framework 形态下 Capacitor 的插件注册
+  # 不可见，启动会退回「浏览器开发模式」（2026-12-22 上午装机首屏连不上的根因之一）。
+  s.static_framework = true
 end

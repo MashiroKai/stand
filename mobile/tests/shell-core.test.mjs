@@ -8,7 +8,10 @@ const {
   isReady,
   decideConnection,
   normalizeServerUrl,
-  describeClientCheck
+  describeClientCheck,
+  OFFICIAL_ORIGIN,
+  OFFICIAL_LOGIN_URL,
+  OFFICIAL_SETTINGS_URL
 } = shellCore;
 
 // ---- health parsing / readiness (mirror desktop engine.rs health tests) ----
@@ -107,4 +110,12 @@ test("invalid-request maps to invalid", () => {
 
 test("no response maps to error", () => {
   assert.equal(describeClientCheck(null, 0).state, "error");
+});
+
+// ---- login-first main path (作者 2026-12-22 13:13 令：首屏登录，服务器直连收进高级项) ----
+
+test("official entry points are https on the official origin", () => {
+  assert.equal(OFFICIAL_ORIGIN, "https://mystand.space");
+  assert.equal(OFFICIAL_LOGIN_URL, "https://mystand.space/login");
+  assert.equal(OFFICIAL_SETTINGS_URL, "https://mystand.space/settings");
 });
