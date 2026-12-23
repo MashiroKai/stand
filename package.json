@@ -50,6 +50,7 @@
     "check:dupe-fetch": "node scripts/check-dupe-fetch.mjs && node --test scripts/tests/check-dupe-fetch.test.mjs",
     "check:dead-copy": "node scripts/check-dead-copy-keys.mjs",
     "check:fab-unify": "node scripts/check-fab-unify.mjs",
+    "check:office-shell-floating": "node scripts/check-office-shell-floating.mjs",
     "check:anchored-menu": "node tests/anchored-menu-and-subpanel.spec.mjs"
   },
   "devDependencies": {
