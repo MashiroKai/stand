@@ -1,3 +1,26 @@
+# 台账 #6021 折回批 — stand-desktop-rollout 双修复（fetch 子壳作用域 + win 排水 ParserError）
+
+- 台账：#6021（DESKTOP-V7EUCHT 装 Stand Desktop 0.1.0 实装踩坑折回；补丁此前只在 `.stand/tmp/v7eucht-desktop/` 副本）
+- 分支：`fix/desktop-rollout-script-20261223`，自 feat/base 实测 tip `371e108c4` 切出（linked worktree；主检出只读未动，其 ops/bin 两个 `D` 态非本批所为、未触碰）
+- 日期：2026-12-23
+- 状态：脚本修复 + 解析级/功能级 self-test 全绿；未实装设备、未合入（留合入列车）、未 push、未打 tag、未改 VERSION
+
+## 一、做了什么（`ops/bin/stand-desktop-rollout` 单文件）
+
+| # | bug（实装 V7EUCHT 实锤） | 修法 |
+|---|---|---|
+| ① | `f="$(fetch_artifact)"` 子壳作用域：`SLOT_SHA/SLOT_SIZE` 传不出来，`set -u` 下实装路径死在设备侧复验；log 走 stdout 还污染 `$(…)` 捕获 | log 改走 stderr；fetch_artifact 改纯函数——stdout 只装单行 tsv `<file>\t<sha256>\t<sizeBytes>`；dry-run/主流程两个调用点当前 shell `IFS=$'\t' read -r f SLOT_SHA SLOT_SIZE`（与实装可运行副本逐字一致） |
+| ② | win 排水分支 `-Command` 单行经 cmd→PS 双层引号，内嵌 `\"` 转义设备侧 ParserError（fail-closed，装不上） | 新增 `win_drain_encoded()`：PS 源单引号 here-doc 原样承载 → `sed @PORT@` → iconv UTF-16LE → base64 → `powershell -NoProfile -EncodedCommand` 单 token 下发，零引号层。语义＝设备侧验证过的 `v7eucht-drain.ps1`：环回 POST /api/shutdown（引擎 202 契约 `{draining:true,…}`，`grep -q draining` 判定不变），Bearer 取自设备 auth.json（JSON 字符串字面量剥引号/空白），令牌全程留设备侧零打印 |
+
+`ops/bin/stand-rollout-all` 经查不含同型代码（无 fetch/drain 模式），不在本批；控制器依赖头部补记 iconv+base64。
+
+## 二、验证读数（控制器本机 self-test；未实装设备）
+
+- `bash -n` 过；shellcheck 本机未装（N/A）；`node scripts/check-evidence-manifests.mjs` 绿（exit 0）。
+- bug①：真脚本 dry-run 实跑（`--dry-run --artifact <2048B 假包> --platform win --device <不可达假别名>`）exit 0，`artifact staged … (sha256=b91bd60f… size=2048)` 三段全过子壳边界。
+- bug②：修后源 PowerShell Parser **0 错误** vs 原 `-Command` 载荷（argv `\"`→`"` 反转义还原）**4 错误**（红绿对照）；TcpListener 假引擎（127.0.0.1:47391）全链路：EncodedCommand 下发 623ms 实收请求，`Authorization: Bearer` 头与假凭据逐字相等，回 202 `{"draining":true,…}` → 出 `DRAIN-RESP:{…draining:true…}`，stdout 与脚本工件零令牌。测试凭据为 SELFTEST 假值；测试端口即释放（无 LISTEN 残留）。
+- 证据/交付：`.stand/tmp/fix-desktop-rollout-script-20261223/{delivery,evidence}/`（MANIFEST 同目录）。
+
 # 未读算法修复批 — 批记录（已读上报重试 + 开窗自愈）
 
 - 台账：作者 2026-12-23 22:11 网页控制台反馈「我们未读消息的算法还是有问题，我读过的还是显示没读」（前批 #4328 关联提交 2b5a60483 本仓不存在，git log --all 无对应未读提交——引用以本批现场取证为准）
