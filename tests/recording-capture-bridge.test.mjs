@@ -13,7 +13,8 @@ import {
   BRIDGE_CHUNK_SAMPLES,
   CAPTURE_SAMPLE_RATE,
   cancelCapture, captureElapsedS, captureSupported, isCapturing,
-  cancelPcmCapture, isPcmCapturing, pcmCaptureSupported, startPcmCapture,
+  cancelPcmCapture, isPcmCapturing, openBridgeMicSession, pcm16BytesToFloat32,
+  pcmFloatToPcm16, pcm16ToBytes, pcmCaptureSupported, startPcmCapture,
   shellMicBridge, startCapture, stopCapture,
 } from '../src/main/resources/web/js/recording/recordingCapture.js';
 
@@ -251,5 +252,44 @@ test('无桥纯浏览器不回归：无 mediaDevices ⇒ startPcmCapture 仍报 
   await assert.rejects(() => startPcmCapture({}), (err) => err.code === 'CAPTURE_UNSUPPORTED');
   installShell(null);
   await assert.rejects(() => startPcmCapture({}), (err) => err.code === 'CAPTURE_UNSUPPORTED');
+  uninstallShell();
+});
+
+test('pcm16BytesToFloat32：pcmFloatToPcm16 逆变换（负÷0x8000、正÷0x7fff），满幅端点精确、奇数尾字节丢弃', () => {
+  const floats = new Float32Array([0, 0.5, -0.5, 1, -1, 0.25]);
+  const bytes = pcm16ToBytes(pcmFloatToPcm16(floats));
+  const back = pcm16BytesToFloat32(bytes);
+  assert.equal(back.length, floats.length);
+  for (let i = 0; i < floats.length; i += 1) {
+    const tol = floats[i] < 0 ? 1 / 0x8000 : 1 / 0x7fff;
+    assert.ok(Math.abs(back[i] - floats[i]) <= tol, `sample ${i}: ${back[i]} vs ${floats[i]}`);
+  }
+  assert.equal(back[3], 1);   // 1 → 0x7fff → /0x7fff = 1（正半幅对称）
+  assert.equal(back[4], -1);  // -1 → 0x8000(负) → /0x8000 = -1
+  const odd = new Uint8Array(bytes.length + 1);
+  odd.set(bytes);
+  assert.equal(pcm16BytesToFloat32(odd).length, floats.length);
+  assert.equal(pcm16BytesToFloat32(new Uint8Array(0)).length, 0);
+});
+
+test('openBridgeMicSession（语音球直连口）：chunkSamples 透传原生（缺省 1s；传 4000 = 250ms 块）', async () => {
+  const fake = makeFakeBridge();
+  installShell(fake.plugin);
+  const s1 = await openBridgeMicSession({});
+  assert.equal(fake.calls[0][1].chunkSamples, BRIDGE_CHUNK_SAMPLES);
+  s1.cancel();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const fake2 = makeFakeBridge();
+  installShell(fake2.plugin);
+  const chunks = [];
+  const s2 = await openBridgeMicSession({ chunkSamples: 4000, onChunk: (c) => chunks.push(c) });
+  assert.equal(fake2.calls[0][1].chunkSamples, 4000);
+  fake2.pushChunk({ samples: 4000 });
+  assert.equal(chunks[0].samples, 4000);
+  assert.equal(chunks[0].durationMs, 250);
+  assert.equal(chunks[0].bytes.length, 8000);
+  s2.cancel();
+  await new Promise((resolve) => setTimeout(resolve, 0));
   uninstallShell();
 });

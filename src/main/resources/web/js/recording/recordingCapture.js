@@ -94,6 +94,27 @@ export function pcm16ToBytes(int16) {
 }
 
 /**
+ * 小端 PCM16 字节 ⇒ Float32 样本（-1..1；pcmFloatToPcm16 的逆变换，纯函数）。
+ * 负半幅 ÷0x8000、正半幅 ÷0x7fff，与正向编码对称。奇数尾字节丢弃。
+ * 消费方：voiceEngine 壳桥腿（桥事件 b64 → 字节 → Float32 → 切片管线）。
+ * @param {Uint8Array|ArrayBuffer} bytes
+ * @returns {Float32Array}
+ */
+export function pcm16BytesToFloat32(bytes) {
+  const src = bytes instanceof Uint8Array ? bytes
+    : bytes instanceof ArrayBuffer ? new Uint8Array(bytes)
+      : new Uint8Array(0);
+  const n = Math.floor(src.byteLength / 2);
+  const out = new Float32Array(n);
+  const dv = new DataView(src.buffer, src.byteOffset, src.byteLength);
+  for (let i = 0; i < n; i += 1) {
+    const s = dv.getInt16(i * 2, true);
+    out[i] = s < 0 ? s / 0x8000 : s / 0x7fff;
+  }
+  return out;
+}
+
+/**
  * 一帧音频的 RMS 电平（0..1 纯函数）：静音 = 0；满幅正弦（RMS = 1/√2）≈ 1；
  * 满幅方波/削波夹到 1。空帧/非数 = 0。
  * @param {Float32Array|number[]} samples
@@ -265,6 +286,8 @@ function pcmError(code, message) {
 //        micLevel {level}                                        // 原始 RMS 0..1（约 10Hz，JS 侧平滑）
 //        micError {error}                                        // 中断等致命错误（会话即终）
 // 与 Web 核心同语义：seq 连续（暂停期间原生不产块）、暂停不计样本、停止补发最后半块。
+// 消费方两处：录音面板（startPcmCapture / startCapture）与 voiceEngine 云转写腿
+// （聊天语音球；openBridgeMicSession 直连，chunkSamples 传 4000 = 250ms 细粒度段切）。
 // 本模块不做任何静态 import，只做运行时特征探测；无桥（普通浏览器/旧版 App）不生效。
 
 /** 桥每块目标样本数：1 秒（16000 样本 = 32KB PCM16 → base64 ~43KB，桥消息保持轻量）。 */
@@ -303,6 +326,8 @@ async function unwrapBridgeResult(p) {
 
 /**
  * 打开壳内原生直录会话（表面与 Web 核心会话完全一致；`source: 'bridge'`）。
+ * 消费方：录音面板（新核心 `startPcmCapture` / 旧链路 `startCapture`）与
+ * voiceEngine 云转写腿（聊天语音球，同一套 ShellBridge mic* 契约，不另设第二接口）。
  *
  * 时序约定：micStop 调用后、resolve 前在途的 micChunk 事件照常转发与计数；micStop
  * 结果里的最后半块（lastChunk）按 onChunk 补发后再返回，onChunk 总产出与返回的
@@ -314,19 +339,21 @@ async function unwrapBridgeResult(p) {
  *   onLevel?: (level: number) => void,
  *   onState?: (state: {paused: boolean}) => void,
  *   onError?: (err: any) => void,
+ *   chunkSamples?: number,
  * }} [opts]
  */
-async function openBridgeMicSession(opts = {}) {
+export async function openBridgeMicSession(opts = {}) {
   const bridge = shellMicBridge();
   if (!bridge) throw pcmError('CAPTURE_UNSUPPORTED', 'shell mic bridge is unavailable');
   const onChunk = typeof opts.onChunk === 'function' ? opts.onChunk : () => {};
   const onLevel = typeof opts.onLevel === 'function' ? opts.onLevel : () => {};
   const onState = typeof opts.onState === 'function' ? opts.onState : () => {};
   const onError = typeof opts.onError === 'function' ? opts.onError : () => {};
+  const chunkSamples = Math.max(160, Math.floor(Number(opts.chunkSamples) || BRIDGE_CHUNK_SAMPLES));
   const started = await unwrapBridgeResult(bridge.micStart({
     sampleRate: CAPTURE_SAMPLE_RATE,
     channels: 1,
-    chunkSamples: BRIDGE_CHUNK_SAMPLES,
+    chunkSamples,
   }));
   if (!started || started.ok === false) {
     throw pcmError(bridgeMicErrorCode(started && started.error), String((started && started.error) || 'microphone unavailable'));
