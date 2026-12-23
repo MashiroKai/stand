@@ -1,3 +1,19 @@
+# Worktree Manifest — 尾网设备默认更新为桌面版批（feat/desktop-default-update-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `feat/desktop-default-update-20261223`（自 feat/base @ `4c88f9e66` 切出；waiting-merge，不 push、不打 tag、不改 VERSION、不动 feat/base）
+- **Task**: 作者 2026-12-23 16:09 令「给我们所有的tailscale设备以后更新都是默认更新为桌面版，而不是网页版。看看能不能给mac装一个。」——三件交付：①清单侧把桌面产物变成一等公民（publish-update.py 发 `artifacts.desktop.{win,mac}` 槽位，schema-1 加法扩展，沿 2026-12-18 裁定⑥的四层清单草图）；②设备侧默认桌面形态的执行器 `ops/bin/stand-desktop-rollout`（政策硬闸：缺槽位拒绝回退 jar/网页形态；已桌面设备指向壳托盘更新，与 feat/base 既有 D-2 守卫 `418fe609f` 同语义；设备旧引擎须 `--stop-engine` 走排水门，令牌全程留设备侧）；③Mac 构建路径 `desktop/packaging/build-desktop-installer.sh`（.ps1 的 macOS 移植，jlink runtime + `--bundles app,dmg`，tauri.conf.json 与 Windows NSIS 流零改动）。
+- **现状发现**（只读取证）: 生产 beta 清单 `2026.12.20-beta.1` 无 desktop 槽位（curl 实测 NONE）⇒ rollout 政策闸必先拒（指路 publish-first）；桌面壳 Stand Desktop v0.1.0 仅 `targets:["nsis"]`（Windows 专属，Mac 零产物、B4 未开工）；Mac（Mashiros-MacBook-Pro）有 rustup/cargo（`~/.cargo/bin`，首轮 PATH 探测漏检、二轮实锤）+ node + Xcode + Temurin 23（jlink 在位）+ brew，rust-lang.org 直连 200 ⇒ Mac 构建从「不可能」转「可尝试」；#5931 全 vault docs（919 md）无任务号级记录，尾网升级唯一历史先例是 2026-11-05 `remote-upgrade-desktop-ijbbeot__20261105_140715.md`（jar 时代）。
+- **改动**（4 文件 +2 登记）:
+  - `scripts/publish-update.py`：新增 `--desktop-win/--desktop-mac`，桌面产物走同一 OSS 回读门后把 `artifacts.desktop.{win,mac}`（url/sha256/sizeBytes/channel）写进 snippet；无旗标时输出与旧形逐字节一致（冒烟①实测）。
+  - `ops/bin/stand-desktop-rollout`（新）：清单槽位解析 → 双端 sha256 对账（控制器 + 设备 certutil/shasum）→ win NSIS `/S` 静默 / mac `hdiutil attach`+`cp -R` → 形态复验；`--verify`/`--dry-run` 零触碰预演。
+  - `desktop/packaging/build-desktop-installer.sh`（新）：ASCII only（bash 3.2 怪癖沿 iOS 批纪律），jlink 模块表与 .ps1 同源，缺 runtime 才 stage，`npm run tauri build -- --bundles app dmg`。
+  - `ops/stand-desktop-rollout.md`（新，一页用法）+ `ops/README.md` 脚本表一行。
+- **验证**: publish-update.py 三冒烟（jar-only 逐字节兼容 / 双桌面槽位与既定 schema 逐字段一致 / 坏文件名 exit 2 拒装）；stand-desktop-rollout `bash -n` 绿 + `--verify --device nonexistent-host --platform win` 对生产清单实测全路径（无槽位 → 政策性拒绝文案指路 publish-first，exit 0）；build-desktop-installer.sh `bash -n` 绿；Mac 实构建见后续补录。
+- **红线**: feat/base 未动；主检出只读（worktree 作业）；未 push、未 tag、未改 VERSION、未重启 :6138；未对任何尾网设备执行安装（作者执行面）；凭据零经手（auth.json 令牌读取全程留设备侧、不进命令行/日志）。
+
+---
+
 # Worktree Manifest — iOS 真机出包批 wsClose 编译修复（fix/ios-shellbridge-wsclose-compile-20261223）
 
 ## 批次记录（叙述式）

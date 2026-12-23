@@ -18,6 +18,8 @@
 #   python3 scripts/publish-update.py --jar <path>/stand-assembly-<ver>.jar \
 #       --channel beta|stable --build <7-40 hex> [--published-at <ISO-8601>] \
 #       [--min-compatible-engine <ver>] [--release-notes-url <url>] \
+#       [--desktop-win <Stand Desktop_<ver>_x64-setup.exe>] \
+#       [--desktop-mac <Stand Desktop_<ver>_aarch64.dmg>] \
 #       [--manifest-out <file>] [--skip-upload] [--secrets-file <path>]
 #
 # Output: the manifest snippet (JSON) is printed and, with --manifest-out,
@@ -29,6 +31,15 @@
 # clobber the site's pointer on every release. Pass --release-notes-url to
 # emit it explicitly. installer/mirror fields stay owned by the website repo
 # and are merged by scripts/release/merge-manifest-snippet.mjs there.
+#
+# Desktop slots (--desktop-win/--desktop-mac, optional): stage the Stand
+# Desktop shell artifacts (NSIS setup exe / macOS dmg) through the same
+# read-back gate and emit the schema-1 additive `artifacts.desktop.{win,mac}`
+# slots (url/sha256/sizeBytes/channel — manifest ruling 2026-12-18 ⑥). The
+# default update form for fleet devices is the desktop installer:
+# ops/bin/stand-desktop-rollout reads these slots and refuses the jar (web)
+# form rather than falling back when a slot is absent. Absent flags keep the
+# snippet byte-identical to the jar-only shape.
 #
 # Exit codes: 0 ok; 1 verification/validation failure; 2 usage/credential/upload error.
 import datetime
@@ -43,6 +54,15 @@ ENDPOINT = 'oss-cn-hangzhou.aliyuncs.com'  # runbook-fixed endpoint (§7)
 BUCKET = 'nebflow-releases'                # brand.conf cosBucket (single source)
 JAR_RE = re.compile(r'^stand-assembly-(?P<version>[a-zA-Z0-9][a-zA-Z0-9.+-]{0,62})\.jar$')
 SHA_RE = re.compile(r'^[0-9a-f]{64}$')
+# Desktop shell bundle names — accepts both the tauri-native output
+# ("Stand Desktop_0.1.0_x64-setup.exe", "Stand Desktop_0.1.0_aarch64.dmg")
+# and canonical dotted keys ("stand-desktop-0.1.0-win-setup.exe"). The
+# version group is the leading dotted-numeric (optional pre-release) run;
+# the platform comes from the extension (exe → win, dmg → mac).
+DESKTOP_FILE_RE = re.compile(
+    r'^stand[ _-]?desktop[ _-]?v?(?P<version>[0-9]+(?:\.[0-9]+)+'
+    r'(?:-(?:beta|stable|alpha|rc)[0-9A-Za-z.+-]*)?)'
+    r'[_.-].*\.(?P<ext>exe|dmg)$', re.IGNORECASE)
 
 
 def die(msg, code=1):
@@ -59,7 +79,8 @@ def parse_args(argv):
             opts['skip-upload'] = True
             i += 1
         elif a in ('--jar', '--channel', '--build', '--published-at', '--min-compatible-engine',
-                   '--release-notes-url', '--manifest-out', '--secrets-file'):
+                   '--release-notes-url', '--desktop-win', '--desktop-mac',
+                   '--manifest-out', '--secrets-file'):
             if i + 1 >= len(argv):
                 die(f'{a} requires a value', 2)
             opts[a[2:]] = argv[i + 1]
@@ -87,7 +108,7 @@ def utc_now_iso():
 
 
 def build_snippet(version, channel, build, published_at, jar_basename, sha, size,
-                  release_notes_url=None, min_compatible_engine=None):
+                  release_notes_url=None, min_compatible_engine=None, desktop_slots=None):
     """schema=1 manifest snippet (the merge input for the website repo).
 
     releaseNotesUrl is omitted by default: the notes face belongs to the
@@ -95,6 +116,10 @@ def build_snippet(version, channel, build, published_at, jar_basename, sha, size
     /en/docs/releases/<version> (author ruling 2026-12-22); a value here would
     overwrite the site's pointer on every release. Pass release_notes_url to
     emit it explicitly (per-version page URL of the release being published).
+
+    desktop_slots ({"win": {...}, "mac": {...}}, optional) land under
+    artifacts.desktop — schema-1 additive; absent when no --desktop-* flag
+    was given (byte-identical jar-only snippet).
     """
     snippet = {
         'schema': 1,
@@ -110,6 +135,8 @@ def build_snippet(version, channel, build, published_at, jar_basename, sha, size
             },
         },
     }
+    if desktop_slots:
+        snippet['artifacts']['desktop'] = desktop_slots
     if release_notes_url:
         snippet['releaseNotesUrl'] = release_notes_url
     if min_compatible_engine:
@@ -159,9 +186,52 @@ def main():
         if rc != 0:
             die(f'release-oss-verify.py put failed (exit {rc}) — manifest snippet NOT emitted', 2)
 
+    desktop_slots = {}
+    for flag, key_suffix, ctype, platform in (
+            ('desktop-win', 'win-setup.exe', 'application/octet-stream', 'win'),
+            ('desktop-mac', 'mac.dmg', 'application/x-apple-diskimage', 'mac')):
+        path = opts.get(flag)
+        if not path:
+            continue
+        if not os.path.isfile(path):
+            die(f'--{flag} file not found: {path}', 2)
+        dbase = os.path.basename(path)
+        dm = DESKTOP_FILE_RE.match(dbase)
+        if not dm:
+            die(f'--{flag} filename must carry a "stand desktop <dotted version>" name '
+                f'(e.g. "Stand Desktop_0.1.0_x64-setup.exe" or "stand-desktop-0.1.0-mac.dmg"), '
+                f'got: {dbase}', 2)
+        dver = dm.group('version')
+        oss_key = f'stand-desktop-{dver}-{key_suffix}'
+        dsha, dsize = sha256_and_size(path)
+        print(f'[i] desktop/{platform}: {dbase}')
+        print(f'[i] desktop/{platform} version: {dver}  oss key: {oss_key}')
+        print(f'[i] desktop/{platform} size: {dsize}  sha256: {dsha}')
+        if not opts['skip-upload']:
+            dcmd = [
+                sys.executable,
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), 'release-oss-verify.py'),
+                'put', oss_key, path, ctype,
+            ]
+            if opts.get('secrets-file'):
+                dcmd += ['--secrets-file', opts['secrets-file']]
+            print(f'[i] upload gate: {" ".join(dcmd[:4])} ...')
+            drc = subprocess.call(dcmd)
+            if drc != 0:
+                die(f'release-oss-verify.py put failed for {oss_key} (exit {drc}) — '
+                    f'manifest snippet NOT emitted (publish atomicity: artifacts first, '
+                    f'manifest last)', 2)
+        desktop_slots[platform] = {
+            'url': f'https://{BUCKET}.{ENDPOINT}/{oss_key}',
+            'sha256': dsha,
+            'sizeBytes': dsize,
+            'channel': channel,
+        }
+
     snippet = build_snippet(version, channel, build, published_at, base, sha, size,
                             release_notes_url=opts.get('release-notes-url'),
-                            min_compatible_engine=opts.get('min-compatible-engine'))
+                            min_compatible_engine=opts.get('min-compatible-engine'),
+                            desktop_slots=desktop_slots or None)
 
     text = json.dumps(snippet, indent=2, ensure_ascii=False) + '\n'
     if opts.get('manifest-out'):
@@ -184,6 +254,8 @@ def main():
     print('       (uploads + read-back-verifies the OSS pointer txt mirror)')
     print('    5. device: stand update --device <name>  (trigger only: prepare, no restart)')
     print('       explicit second step when ready: stand update --device <name> --apply')
+    print('    6. tailnet devices still on the script/web form: ops/bin/stand-desktop-rollout --verify --device <alias>')
+    print('       (default update form = desktop; reads artifacts.desktop slots; refuses rather than falls back to the jar)')
 
 
 if __name__ == '__main__':
