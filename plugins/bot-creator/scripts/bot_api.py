@@ -128,11 +128,20 @@ def resolve_token(home):
             "  · 先确认引擎在跑（端口用 --port / $STAND_GATEWAY_PORT 指定）。",
         )
     try:
-        token = json.loads(token_path.read_text(encoding="utf-8"))
+        parsed = json.loads(token_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        token = None
+        parsed = None
+    # auth.json 有两种形状：裸令牌字符串（旧构建），或对象 {version, token, accountSub,
+    # boundRoot}（feat/base 2026-12 起的新构建）——两种都要取得出令牌。
+    token = None
+    if isinstance(parsed, str):
+        token = parsed
+    elif isinstance(parsed, dict):
+        field = parsed.get("token")
+        if isinstance(field, str):
+            token = field
     if not isinstance(token, str) or not token.strip():
-        raise Fail(1, f"鉴权文件内容不是令牌字符串：{token_path}（删掉它让引擎重新生成，或换 --home）。")
+        raise Fail(1, f"鉴权文件内容取不出令牌（既不是字符串也没有 token 字段）：{token_path}（删掉它让引擎重新生成，或换 --home）。")
     return token.strip()
 
 

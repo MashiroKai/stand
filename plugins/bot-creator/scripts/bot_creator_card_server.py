@@ -21,6 +21,9 @@
     ≈24KB，落在 80% 软线以内）。
   - 绑定候选渲染成 boolean 开关（协议字段类型没有多选；候选由会话先调
     list_binding_options 挑好再传进来），服务器只做防御性截断（插件 ≤15、总字段 ≤50）。
+  - 呈现克制（作者裁定 2026-12-23）：默认面只露 名字/一句话介绍/Soul 人设/头像；
+    形象描述与绑定开关带 group="advanced" 收进「更多选项」折叠，说明行（description）
+    用普通用户语言，不向用户露字段 key、枚举名、plugin:/project: 前缀。
 """
 
 import json
@@ -93,19 +96,27 @@ def build_card(args):
     plugins_selected = {str(x) for x in (args.get("pluginsSelected") or [])}
     projects_selected = {str(x) for x in (args.get("projectsSelected") or [])}
 
+    # 默认面只放作者要的四件事：名字/一句话介绍/Soul 人设/头像。技术向字段
+    # （形象描述、插件/项目绑定开关）用 group="advanced" 收进「更多选项」折叠
+    # （协议 2026-12-23 批新增的纯呈现属性），文案全部用普通用户语言。
     fields = [
-        _field("name", "Bot 名称", "text", name, required=True, maxLength=NAME_MAX_LENGTH),
+        _field("name", "名字", "text", name, required=True, maxLength=NAME_MAX_LENGTH),
         _field("intro", "一句话介绍", "textarea", intro, maxLength=INTRO_MAX_LENGTH),
-        _field("soul", "Soul 人设（第一人称）", "textarea", soul, required=True, maxLength=SOUL_MAX_LENGTH),
         _field(
-            "avatarMode",
-            "头像方式",
-            "select",
-            mode,
-            options=[{"value": value, "label": label} for value, label in AVATAR_MODES],
+            "soul", "Soul 人设（第一人称）", "textarea", soul,
+            required=True, maxLength=SOUL_MAX_LENGTH,
+            description="它是什么性格、怎么说话——用第一人称写，确认后原样写进它的 Soul",
         ),
-        _field("appearance", "形象描述（AI 头像/动态头像生成用）", "textarea", appearance,
-               maxLength=APPEARANCE_MAX_LENGTH),
+        _field(
+            "avatarMode", "头像", "select", mode,
+            options=[{"value": value, "label": label} for value, label in AVATAR_MODES],
+            description="先用默认像素头像就行；以后想换随时能换",
+        ),
+        _field(
+            "appearance", "形象描述", "textarea", appearance,
+            maxLength=APPEARANCE_MAX_LENGTH, group="advanced",
+            description="只有选 AI 头像时才用得上：用一段话描述它的长相或气质",
+        ),
     ]
     # 绑定候选 → boolean 开关。候选由会话从 list_binding_options 挑好传进来；
     # 服务器做防御性截断（协议没有多选类型，且总字段 ≤50、key ≤64）。
@@ -116,14 +127,22 @@ def build_card(args):
         if not pid or len(PLUGIN_PREFIX + pid) > MAX_FIELD_KEY_LENGTH:
             continue
         label = str((opt or {}).get("name") or pid)[:80]
-        fields.append(_field(PLUGIN_PREFIX + pid, "绑定插件·" + label, "boolean", pid in plugins_selected))
+        fields.append(_field(
+            PLUGIN_PREFIX + pid, "允许使用插件：" + label, "boolean", pid in plugins_selected,
+            group="advanced",
+            description="开启后，这个 Bot 在对话里可以调用这个插件提供的工具",
+        ))
     for opt in project_opts:
         if len(fields) >= MAX_TOTAL_FIELDS:
             break
         pname = str((opt or {}).get("name") or "").strip()
         if not pname or len(PROJECT_PREFIX + pname) > MAX_FIELD_KEY_LENGTH:
             continue
-        fields.append(_field(PROJECT_PREFIX + pname, "归属项目·" + pname[:80], "boolean", pname in projects_selected))
+        fields.append(_field(
+            PROJECT_PREFIX + pname, "归属项目：" + pname[:80], "boolean", pname in projects_selected,
+            group="advanced",
+            description="开启后，这个 Bot 归到这个项目下工作",
+        ))
     if len(plugin_opts) > MAX_PLUGIN_CANDIDATES or len(fields) >= MAX_TOTAL_FIELDS:
         _log("绑定候选过多，已按协议上限截断（插件 ≤%d，总字段 ≤%d）" % (MAX_PLUGIN_CANDIDATES, MAX_TOTAL_FIELDS))
 

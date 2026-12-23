@@ -23,7 +23,12 @@ const { chromium } = require('D:/stand/stand/node_modules/playwright/index.js');
 const WORKTREE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = 'D:/stand/stand';
 const EVIDENCE_DIR = 'D:/stand/stand/.stand/tmp/bot-creator-card/evidence';
-const CP_FILE = path.join(REPO_ROOT, 'target', 'iso-fullclasspath.txt');
+// 协议批 2026-12-23：卡协议/渲染器改了 Scala ⇒ 用本 worktree 自己导出的 classpath
+// （sbt export Runtime/fullclasspath，见 tests/harness/isolated-browser.mjs 的同款口径）；
+// 不存在时回落主检出缓存（此时协议必须是主检出已有形状）。
+const CP_FILE = fs.existsSync(path.join(WORKTREE_ROOT, 'target', 'iso-fullclasspath.txt'))
+  ? path.join(WORKTREE_ROOT, 'target', 'iso-fullclasspath.txt')
+  : path.join(REPO_ROOT, 'target', 'iso-fullclasspath.txt');
 
 const TOOL_NAME = 'mcp__plugin_bot-creator_bot-creator__create_bot_card';
 
@@ -126,22 +131,6 @@ function startFakeLlmServer(port) {
             : `工具执行结果：${toolOut.slice(0, 120)}`;
           res.write(sseChunk({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant', content: reply }, finish_reason: null }] }));
           res.write(sseChunk({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }));
-          res.write('data: [DONE]\n\n');
-          res.end();
-          return;
-        }
-
-        if (toolCall) {
-          res.write(sseChunk({
-            id,
-            object: 'chat.completion.chunk',
-            choices: [{
-              index: 0,
-              delta: { role: 'assistant', tool_calls: [{ index: 0, id: toolCall.id, type: 'function', function: toolCall.function }] },
-              finish_reason: null,
-            }],
-          }));
-          res.write(sseChunk({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] }));
           res.write('data: [DONE]\n\n');
           res.end();
           return;
@@ -312,7 +301,11 @@ async function run() {
   try {
     console.log(`Waiting for isolated engine on ${probeUrl}...`);
     await waitUntilUp(probeUrl);
-    const authToken = JSON.parse(fs.readFileSync(path.join(homeDir, 'auth.json'), 'utf8'));
+    // auth.json 形状兼容：新引擎写对象 {version, token, accountSub, boundRoot}，
+    // 旧构建写裸字符串 token——两者都取得出 Bearer 凭据才算就绪。
+    const parsedAuth = JSON.parse(fs.readFileSync(path.join(homeDir, 'auth.json'), 'utf8'));
+    const authToken = typeof parsedAuth === 'string' ? parsedAuth : parsedAuth.token;
+    assert(authToken && typeof authToken === 'string', 'auth.json 里取不到 token（形状不认识）');
     const call = api(gwPort, authToken);
     console.log('Engine is up (auth token loaded).');
 
@@ -365,10 +358,16 @@ async function run() {
       await card.screenshot({ path: s1 });
       report.screenshots.push(s1);
 
+      // 默认面收口：技术字段收在「更多选项」折叠里，pending 态默认收起
+      const fold = card.locator('.mcp-card__advanced');
+      assert((await fold.count()) === 1, '「更多选项」折叠面不存在');
+      assert((await fold.getAttribute('open')) === null, 'pending 态折叠面应为收起');
+
       // 用户就地改名字（联系人创建卡同款字段编辑）
       await card.locator('[data-field-key="name"] input').fill('日报助手·夜班版');
       await page.waitForTimeout(250);
-      // 用户勾选绑定插件开关
+      // 用户展开「更多选项」后勾选插件绑定开关（折叠面有改动时自动保持展开）
+      await card.locator('.mcp-card__advanced-summary').click();
       await card.locator('[data-field-key="plugin:bot-creator"] input[type="checkbox"]').check();
       await page.waitForTimeout(250);
       const state2 = await card.getAttribute('data-state');
@@ -421,19 +420,30 @@ async function run() {
       await card.screenshot({ path: l1 });
       report.screenshots.push(l1);
 
+      // 亮色 modified 腿：展开「更多选项」勾选插件绑定（1 项修改）
+      await card.locator('.mcp-card__advanced-summary').click();
+      await card.locator('[data-field-key="plugin:bot-creator"] input[type="checkbox"]').check();
+      await page.waitForTimeout(250);
+      const lightState = await card.getAttribute('data-state');
+      assert(lightState === 'modified', `Expected data-state=modified, got ${lightState}`);
+      const l2 = path.join(EVIDENCE_DIR, 'light-2-modified.png');
+      await card.screenshot({ path: l2 });
+      report.screenshots.push(l2);
+
       await card.locator('button[data-action-id="confirm"]').click();
       await page.locator('.mcp-card[data-status="confirmed"]').last().waitFor({ state: 'visible', timeout: 20000 });
       await page.waitForTimeout(400);
-      const l2 = path.join(EVIDENCE_DIR, 'light-2-confirmed.png');
-      await page.locator('.mcp-card[data-status="confirmed"]').last().screenshot({ path: l2 });
-      report.screenshots.push(l2);
+      const l3 = path.join(EVIDENCE_DIR, 'light-3-confirmed.png');
+      await page.locator('.mcp-card[data-status="confirmed"]').last().screenshot({ path: l3 });
+      report.screenshots.push(l3);
 
       await page.locator('text=E2E_BOT_CREATED').last().waitFor({ state: 'visible', timeout: 20000 });
       const listR = await call('GET', '/bots');
       const created = (listR.json.bots || []).find((b) => b.name === '日报助手');
       assert(created, '亮色流程确认后没找到新建 Bot');
+      assert((created.plugins || []).includes('bot-creator'), `亮色勾选绑定未生效：${JSON.stringify(created.plugins)}`);
       report.tests.push({ name: 'light_flow_confirm_creates_bot', ok: true, botId: created.id });
-      console.log(`PASS: light flow — card confirm created bot ${created.id}`);
+      console.log(`PASS: light flow — card confirm created bot ${created.id} (plugin toggle honored)`);
       await ctx.close();
     }
 
