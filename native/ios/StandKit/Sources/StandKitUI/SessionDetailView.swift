@@ -2,12 +2,21 @@
 // 仅可见行进渲染）；消息行按类型渲染（MessageRowView 子集面）；live 在飞段
 // （流式 AI 气泡 + 工具卡）拼尾段；顶部「加载更早」接 history 正向分页腿 +
 // 显示窗增长；下拉刷新接 latest 腿。B-2：底部输入条接发件箱发送；user 行长按/右键
-// = 撤回最后一行；recalled 行渲染占位。B-4：askUser 卡交互作答（onAskAnswer）；
-// 工具栏导出（Markdown ShareLink）/导入（fileImporter 文本面）。
+// = 撤回最后一行；recalled 行渲染占位。B-4：askUser 卡交互作答（onAskAnswer）。
+// B-8 返工轮：双形态——shellEmbedded（macOS 控制台壳内：头部浮条归壳，输入条
+// = ComposerBar 玻璃卡浮于消息流上，滚动贴底 pill，容器宽环境注入泡宽百分比）
+// 与推移形态（iOS：同 ComposerBar 落底 V 栈）。web 参照：#chat pad 8/0/36、
+// 行距 12、无日期分隔线、无选中空态面（空白 + 输入条照常挂载）。
 
 import SwiftUI
 import UniformTypeIdentifiers
 import StandKitCore
+
+/// 滚动贴底判据（内容底缘在命名坐标空间里的 maxY；> 视口 + 阈值 = 已离底）。
+private struct BottomAnchorKey: PreferenceKey {
+    static var defaultValue: CGFloat = .infinity
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = min(value, nextValue()) }
+}
 
 public struct SessionDetailView: View {
     @State private var model: SessionDetailModel
@@ -18,9 +27,21 @@ public struct SessionDetailView: View {
     }
     /// B-4 导入面：fileImporter 在飞。
     @State private var isImporting = false
+    /// B-8 返工轮：控制台壳内嵌形态（头部/输入条布局归 web 形态；iOS 推移态不变）。
+    private let shellEmbedded: Bool
+    /// 连接态（胶囊带展示；壳按 credentialConfigured 下发）。
+    private let online: Bool
+    /// 会话安全档（胶囊带展示）。
+    private let safetyMode: String?
+    /// 滚动离底 → 贴底 pill 可见。
+    @State private var showScrollPill = false
 
-    public init(model: SessionDetailModel) {
+    public init(model: SessionDetailModel, shellEmbedded: Bool = false,
+                online: Bool = true, safetyMode: String? = nil) {
         _model = State(initialValue: model)
+        self.shellEmbedded = shellEmbedded
+        self.online = online
+        self.safetyMode = safetyMode
     }
 
     /// 导出纪要（Markdown；镜像显示窗全量行）。
@@ -38,10 +59,105 @@ public struct SessionDetailView: View {
          UTType(filenameExtension: "markdown"), UTType(filenameExtension: "log")].compactMap { $0 }
     }
 
+    /// 胶囊带模型名（显示窗内最近一条 AI 行的型号；真实数据展示）。
+    private var lastAIModel: String? {
+        for m in model.messages.suffix(30).reversed() {
+            if case let .ai(_, mdl, _, _) = MessageContent.parse(rawJSON: m.rawJSON,
+                                                                 fallbackType: m.type,
+                                                                 fallbackText: m.text) {
+                if let mdl, !mdl.isEmpty { return mdl }
+            }
+        }
+        return nil
+    }
+
     public var body: some View {
+        if shellEmbedded {
+            shellBody
+        } else {
+            stackBody
+        }
+    }
+
+    // MARK: 控制台壳内嵌（web #chat + #input-area 浮层形态）
+
+    private var shellBody: some View {
         VStack(spacing: 0) {
             messageList
-            composer
+            // web：输入条浮于消息流上（#input-area absolute bottom）——此处以
+            // 列表底垫 + 底部浮层等效（浮层随壳主栏 margin 落位）。
+        }
+        .overlay(alignment: .bottom) {
+            ComposerBar(
+                text: draft,
+                onSend: { Task { await sendDraft() } },
+                onAttach: { isImporting = true },
+                online: online,
+                model: lastAIModel,
+                safetyMode: safetyMode,
+                status: online ? "在线" : "离线")
+                .padding(.bottom, DS.space(named: "hair"))
+                .allowsHitTesting(true)
+        }
+        .fileImporter(isPresented: $isImporting, allowedContentTypes: Self.importTypes) { result in
+            guard case let .success(url) = result else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url) else {
+                model.setStatusText("导入失败：文件不可读")
+                return
+            }
+            let r = ImportedDraft.from(data: data, suggestedName: url.lastPathComponent)
+            model.composerDraft = r.text
+            model.setStatusText(r.truncated ? "已导入（超长截断）" : "已导入：\(url.lastPathComponent)")
+        }
+        .overlay(alignment: .bottom) {
+            if let status = model.statusText {
+                Text(status)
+                    .font(DS.font(named: "hint"))
+                    .foregroundStyle(DS.frameText)
+                    .padding(.horizontal, DS.space(named: "s3"))
+                    .padding(.vertical, DS.space(named: "small"))
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(DS.glassBorder, lineWidth: 1))
+                    .padding(.bottom, 96)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .refreshable { await model.refresh() }
+        .task {
+            // B-4 导入/分享腿：列表工厂下发的待预填文本置入撰写框（一次性消费）。
+            if let pending = model.pendingComposerText {
+                model.composerDraft = pending
+                model.pendingComposerText = nil
+            }
+            model.reload() // 镜像先显（离线原点）
+            await model.refresh() // 再拉 latest 尾段覆盖（在线自动加载历史）
+            await model.pollWhilePending() // 有在途条时轻轮询推进状态
+            if model.e2eAutoRecall {
+                await model.recallLastUserMessage()
+                model.reload()
+            }
+        }
+        .task { await model.observeLive() }
+        .task { await model.observeAsks() }
+    }
+
+    // MARK: 推移形态（iOS；B-0 起，返工轮换 ComposerBar 皮）
+
+    private var stackBody: some View {
+        VStack(spacing: 0) {
+            messageList
+            ComposerBar(
+                text: draft,
+                onSend: { Task { await sendDraft() } },
+                onAttach: { isImporting = true },
+                online: online,
+                model: lastAIModel,
+                safetyMode: safetyMode,
+                status: online ? "在线" : "离线")
+                .padding(.vertical, DS.space(named: "small"))
+                .background(.bar)
         }
         .navigationTitle(model.title.isEmpty ? "会话" : model.title)
         #if os(iOS)
@@ -51,12 +167,10 @@ public struct SessionDetailView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    // 导出（B-4）：Markdown 纪要经系统分享面板（存文件/发走）。
                     ShareLink(item: exportText, preview: SharePreview(exportFileName)) {
                         Label("导出 Markdown 纪要", systemImage: "square.and.arrow.up")
                     }
                     .disabled(model.messages.isEmpty)
-                    // 导入（B-4）：文本文件 → 撰写框（fileImporter 文本族）。
                     Button {
                         isImporting = true
                     } label: {
@@ -83,42 +197,31 @@ public struct SessionDetailView: View {
         .overlay(alignment: .bottom) {
             if let status = model.statusText {
                 Text(status)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+                    .font(DS.font(named: "hint"))
+                    .foregroundStyle(DS.frameTextMuted)
+                    .padding(.horizontal, DS.space(named: "s3"))
+                    .padding(.vertical, DS.space(named: "small"))
                     .background(.thinMaterial, in: Capsule())
                     .padding(.bottom, 64)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .task {
-            // B-4 导入/分享腿：列表工厂下发的待预填文本置入撰写框（一次性消费）。
             if let pending = model.pendingComposerText {
                 model.composerDraft = pending
                 model.pendingComposerText = nil
             }
-            model.reload() // 镜像先显（离线原点）
-            await model.refresh() // 再拉 latest 尾段覆盖（在线自动加载历史）
-            await model.pollWhilePending() // 有在途条时轻轮询推进状态
+            model.reload()
+            await model.refresh()
+            await model.pollWhilePending()
             if model.e2eAutoRecall {
-                // E2E 脚手架（B-2 撤回占位可见性腿）：撤回后只 reload、不 refresh——
-                // 占位行保持可见供截图（下一次刷新会被引擎权威形收平，属既定语义）。
                 await model.recallLastUserMessage()
                 model.reload()
             }
         }
+        .task { await model.observeLive() }
+        .task { await model.observeAsks() }
         .task {
-            // live 流式面（B-3）：常驻消费本会话事件；视图消失 = 任务取消 = 流退出。
-            await model.observeLive()
-        }
-        .task {
-            // askUser 卡事件面（B-4 作答通道）：posed/closed 触发刷新（卡面落镜像
-            // 行立即可答 / 根撤单收平）。视图消失 = 任务取消 = 流退出。
-            await model.observeAsks()
-        }
-        .task {
-            // E2E 脚手架（B-3 长列表预算腿）：就位后跑滚动探针（读数落盘 + NSLog）。
             if model.e2ePerfProbe {
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 #if canImport(UIKit)
@@ -129,76 +232,84 @@ public struct SessionDetailView: View {
         }
     }
 
+    // MARK: 消息列（web #chat：行距 12、无日期分隔线、无列限宽；容器宽经环境
+    // 注入 = 泡宽 80%/100%/85% 的基准；shell 形态顶垫 74 = 头部浮条让位、底垫
+    // 96 = 输入条浮层让位；滚动离底出贴底 pill）
+
     private var messageList: some View {
-        Group {
-            if model.messages.isEmpty && model.pendingSends.isEmpty
-                && !(model.liveTurn?.hasContent ?? false) {
-                ContentUnavailableView(
-                    "还没有消息",
-                    systemImage: "text.bubble",
-                    description: Text("连接引擎同步后显示该会话的历史消息；离线时显示上次同步的镜像。")
-                )
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 10) {
-                            if model.hasMoreOlder {
-                                loadOlderRow
-                            }
-                            ForEach(model.messages) { m in
-                                MessageRowView(
-                                    message: m,
-                                    resolvedAsks: model.resolvedAsks,
-                                    attachments: model.attachmentStore,
-                                    onRecall: { Task { await model.recallLastUserMessage() } },
-                                    onAskAnswer: { rid, answers in
-                                        Task { await model.answerAsk(requestId: rid, answers: answers) }
-                                    },
-                                    isSubmittingAsks: model.isSubmittingAsk)
-                                .id(m.id)
-                            }
-                            ForEach(model.pendingSends) { p in
-                                PendingSendRow(entry: p)
-                            }
-                            liveSection
-                            Color.clear.frame(height: 1).id("bottom-anchor")
+        GeometryReader { geo in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: DS.space(named: "s3")) {
+                        if model.hasMoreOlder {
+                            loadOlderRow
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        ForEach(model.messages) { m in
+                            MessageRowView(
+                                message: m,
+                                resolvedAsks: model.resolvedAsks,
+                                attachments: model.attachmentStore,
+                                onRecall: { Task { await model.recallLastUserMessage() } },
+                                onAskAnswer: { rid, answers in
+                                    Task { await model.answerAsk(requestId: rid, answers: answers) }
+                                },
+                                isSubmittingAsks: model.isSubmittingAsk)
+                                .id(m.id)
+                        }
+                        ForEach(model.pendingSends) { p in
+                            PendingSendRow(entry: p)
+                        }
+                        liveSection
+                        Color.clear.frame(height: 1).id("bottom-anchor")
+                            .background(GeometryReader { g in
+                                Color.clear.preference(
+                                    key: BottomAnchorKey.self,
+                                    value: g.frame(in: .named("chatScroll")).maxY)
+                            })
                     }
-                    .onAppear {
-                        // 首显贴底（最新消息面；web 参照 NEAR_BOTTOM 跟随的初值面）。
-                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                    .padding(.horizontal, shellEmbedded ? DS.space(named: "small") : DS.space(named: "s3"))
+                    .padding(.top, shellEmbedded ? 74 : DS.space(named: "s2"))
+                    .padding(.bottom, shellEmbedded ? 96 : DS.space(named: "s2"))
+                }
+                .coordinateSpace(name: "chatScroll")
+                .onPreferenceChange(BottomAnchorKey.self) { bottomY in
+                    let away = bottomY > geo.size.height + 60
+                    if showScrollPill != away { showScrollPill = away }
+                }
+                .environment(\.bubbleContainerWidth, geo.size.width)
+                .overlay(alignment: .bottom) {
+                    if shellEmbedded, showScrollPill {
+                        ScrollBottomPill {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                            }
+                        }
+                        .padding(.bottom, 92)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    .onChange(of: model.messages.count) { _, _ in
-                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
-                    }
-                    .onChange(of: model.liveTurn?.deltaText.count) { _, _ in
-                        // 流式增量跟随（B-3 简化面：始终贴底；近底判定后续批细化）。
-                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
-                    }
+                }
+                .onAppear {
+                    // 首显贴底（最新消息面；web 参照 NEAR_BOTTOM 跟随的初值面）。
+                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                }
+                .onChange(of: model.messages.count) { _, _ in
+                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                }
+                .onChange(of: model.liveTurn?.deltaText.count) { _, _ in
+                    // 流式增量跟随（B-3 简化面：始终贴底；近底判定后续批细化）。
+                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
                 }
             }
         }
     }
 
-    /// live 在飞段（流式 AI 气泡 + 工具卡 + 注入行占位）。
+    /// live 在飞段（流式 AI 气泡 + 工具卡 + 注入行占位；注入行走共享 InjectedBubbleView）。
     @ViewBuilder
     private var liveSection: some View {
         if let turn = model.liveTurn, turn.hasContent {
             ForEach(turn.injectedRows.indices, id: \.self) { i in
                 let row = turn.injectedRows[i]
-                HStack(alignment: .top, spacing: 10) {
-                    AuthorBadge(text: "系", color: .purple)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("注入 · \(row.source ?? "system")")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.purple)
-                        Text(row.text)
-                            .font(.callout)
-                    }
-                    Spacer(minLength: 0)
-                }
+                InjectedBubbleView(source: row.source, header: nil, quote: nil, text: row.text)
             }
             ForEach(turn.toolCards) { card in
                 LiveToolCardView(card: card)
@@ -220,7 +331,7 @@ public struct SessionDetailView: View {
                 if model.isLoadingOlder {
                     ProgressView()
                 } else {
-                    Text("加载更早的消息").font(.footnote)
+                    Text("加载更早的消息").font(DS.font(named: "hint")).foregroundStyle(DS.frameTextMuted)
                 }
                 Spacer()
             }
@@ -229,27 +340,7 @@ public struct SessionDetailView: View {
         .accessibilityLabel("加载更早的消息")
     }
 
-    // MARK: 输入条（B-2 发件箱发送）
-
-    private var composer: some View {
-        HStack(spacing: 8) {
-            TextField("发消息…", text: draft, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(1...4)
-                .submitLabel(.send)
-                .onSubmit { Task { await sendDraft() } }
-            Button {
-                Task { await sendDraft() }
-            } label: {
-                Image(systemName: "paperplane.fill")
-            }
-            .disabled(model.composerDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .accessibilityLabel("发送")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.bar)
-    }
+    // MARK: 发送
 
     private func sendDraft() async {
         let text = model.composerDraft
@@ -266,19 +357,19 @@ struct PendingSendRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             ZStack {
-                Circle().fill(Color.orange.opacity(0.16))
+                Circle().fill(DS.statusWarn.opacity(0.16))
                 Image(systemName: entry.status == "sending" ? "paperplane.fill" : "clock")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(DS.statusWarn)
             }
             .frame(width: 30, height: 30)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.text)
-                    .font(.callout)
+                    .font(DS.font(named: "bubble"))
                 Text(statusLabel)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(DS.font(named: "meta"))
+                    .foregroundStyle(DS.frameTextMuted)
             }
             Spacer(minLength: 0)
         }

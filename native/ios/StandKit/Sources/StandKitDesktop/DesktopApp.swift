@@ -8,42 +8,120 @@
 //     ~/.stand/auth.json（同机引擎 file-token；值不打日志不落盘）；
 //   · 引擎同机（缺省 http://127.0.0.1:6138）：WS 真直连——iOS 模拟器的 Apple 层
 //     限制不存在于桌面，live 推帧/发件箱补发跑真通道；
-//   · iOS-only 面（本地通知/后台刷新/分享扩展/深链/重签更新安装）本批不装配，
-//     登记 native/macos/README.md（桌面更新面将来走 D 系列安装形态）。
+//   · 分享扩展/后台刷新/重签更新安装 = iOS-only（桌面更新面走 D 系列安装形态）。
+// B-8 桌面精修批新增装配：①主题令牌 .tint(DS.accent)（StandKitUI DS.* 令牌面
+// 随视图生效）；②本地通知（DesktopNotificationScheduler + NotificationRouter：
+// ask 卡到站→横幅，授权在 detached Task 不阻塞计时腿；STANDKIT_NOTIFICATIONS=0
+// = E2E 关闭面）；③深链 stand://（DesktopRuntime.dispatchDeepLink 单点路由：
+// 通知点按 / onOpenURL / E2E env 注入三入口共用）；④详情打开→收横幅
+//（detailOpenedSink → router.clear）。
 // E2E 读数行：B6BOOT（model-ready=镜像就绪，打在引擎刷新前——脚本量 spawn→本行）；
 //   B6SYNC（refresh 收平：credential 布尔 + sessions 计数，只记计数不记内容）；
 //   B6LIVE（sessions 计数变化 = sessionList 推帧落镜旁证；MainActor 轮询读模型
 //   计数，不消费 changes 流——视图 observeListLive 保持唯一消费者）；
 //   B6SEND（E2E 发送腿 flush 完成）；B7UPD（B-7 桌面更新通道：desktop.mac 槽位
-//   检查结论，只记版本/结论不下载不安装）。
-// E2E 注入（环境变量，缺席 = 零开销）：STANDKIT_E2E_OPEN_DETAIL / 
-//   STANDKIT_E2E_OUTBOX_SESSION + STANDKIT_E2E_OUTBOX_TEXT（发送腿）。
+//   检查结论，只记版本/结论不下载不安装）；B8NTF（通知面装配读数：auth 结果与
+//   种子投递结论）；B8LINK（深链路由读数：source + 结论）。
+// E2E 注入（环境变量，缺席 = 零开销）：STANDKIT_E2E_OPEN_DETAIL /
+//   STANDKIT_E2E_OUTBOX_SESSION + STANDKIT_E2E_OUTBOX_TEXT（发送腿）/
+//   STANDKIT_E2E_DEEP_LINK（深链腿：stand:// 全 URL）/ STANDKIT_E2E_NOTIFY_SEED=1
+//   （通知种子腿：已授权时投一条演示决策）/ STANDKIT_NOTIFICATIONS（通知面开关，
+//   缺省 1 = 生产装配；E2E 非通知腿传 0）。
+// B-8 返工轮新增：STANDKIT_WINDOW=WxH（对照截图同尺寸腿；缺省 1280x800）+
+//   STANDKIT_APPEARANCE=light|dark（显式外观档；缺席 = 跟随系统，与 web 出厂
+//   行为一致）+ 读数行 B8APP。窗口形态 .hiddenTitleBar（web 控制台无窗框——
+//   内容满窗、红绿灯浮于玻璃卡上）。
 
 import SwiftUI
 import StandKitCore
 import StandKitUI
+#if canImport(AppKit)
+import AppKit
+#endif
 
 @main
 struct StandKitDesktopApp: App {
     @State private var model: SessionListModel?
+    /// B-8 通知路由（决策面在 Core NotificationRouter；scheduler = macOS UN 真面）。
+    @State private var router: NotificationRouter?
+    @Environment(\.scenePhase) private var scenePhase
+    /// 初始窗口尺寸（STANDKIT_WINDOW=WxH；缺省 1280x800）。
+    private let initialWindowSize: (width: Double, height: Double)
+
+    init() {
+        initialWindowSize = Self.parseWindowSpec(
+            ProcessInfo.processInfo.environment["STANDKIT_WINDOW"])
+    }
+
+    private static func parseWindowSpec(_ spec: String?) -> (width: Double, height: Double) {
+        guard let spec, !spec.isEmpty else { return (1280, 800) }
+        let parts = spec.split { $0 == "x" || $0 == "X" || $0 == "*" }
+        guard parts.count == 2,
+              let w = Double(parts[0]), let h = Double(parts[1]), w >= 400, h >= 300 else {
+            return (1280, 800)
+        }
+        return (w, h)
+    }
 
     var body: some Scene {
         WindowGroup("Stand") {
-            Group {
-                if let model {
-                    SessionListView(model: model)
-                } else {
-                    ProgressView("正在打开本地库…")
-                }
+            shell
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: initialWindowSize.width, height: initialWindowSize.height)
+    }
+
+    private var shell: some View {
+        Group {
+            if let model {
+                SessionListView(model: model)
+            } else {
+                ProgressView("正在打开本地库…")
             }
-            .frame(minWidth: 760, minHeight: 520)
-            .task { await bootstrap() }
+        }
+        .frame(minWidth: 760, minHeight: 520)
+        .tint(DS.accent)
+        .task { await bootstrap() }
+        .onOpenURL { url in
+            DesktopRuntime.shared.dispatchDeepLink(url, source: "url")
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // 前台态回写通知路由（后台才打扰规则；桌面 active/inactive 二态）。
+            router?.appIsActive = (phase == .active)
         }
     }
 
     private func bootstrap() async {
         do {
             let env = ProcessInfo.processInfo.environment
+            // B8APP 读数（外观档 + 窗口尺寸；E2E 对照截图腿的装配旁证）。
+            if let appearanceName = env["STANDKIT_APPEARANCE"] {
+                #if canImport(AppKit)
+                NSApp.appearance = NSAppearance(named: appearanceName == "dark" ? .darkAqua : .aqua)
+                #endif
+            }
+            NSLog("B8APP appearance=\(env["STANDKIT_APPEARANCE"] ?? "system") window=\(Int(initialWindowSize.width))x\(Int(initialWindowSize.height))")
+
+            // B8WIN：defaultSize 在该壳实测被覆盖（探针 900×572，1512×982 屏）——
+            // 直接 setFrame 强制主窗到 STANDKIT_WINDOW 尺寸并居中（对照截图腿
+            // 需要 web CDP 同口径 1440x900）。非阻塞重试至窗口就位（≤6s）。
+            let wantW = initialWindowSize.width, wantH = initialWindowSize.height
+            Task { @MainActor in
+                for _ in 0..<24 {
+                    if let win = NSApp.windows.first(where: { $0.isVisible && $0.contentViewController != nil }) {
+                        let vis = NSScreen.main?.visibleFrame
+                            ?? win.screen?.visibleFrame
+                            ?? NSRect(x: 0, y: 0, width: wantW, height: wantH)
+                        win.setFrame(NSRect(x: vis.midX - wantW / 2, y: vis.midY - wantH / 2,
+                                            width: wantW, height: wantH), display: true)
+                        NSLog("B8WIN forced \(Int(wantW))x\(Int(wantH))")
+                        return
+                    }
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                }
+                NSLog("B8WIN no-window-timeout")
+            }
+
             let support = DesktopStorePaths.appSupportDirectory()
             try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
             let store = try SQLiteStore(url: DesktopStorePaths.mirrorURL())
@@ -89,6 +167,17 @@ struct StandKitDesktopApp: App {
             if let outbox { m.attachOutbox(outbox) }
             if let live { m.attachLive(live) }
 
+            // B-8 通知路由：授权 + ask 流消费走 detached Task（不 await 主流程——
+            // 首次授权框永不阻塞 B6BOOT/B6SYNC 计时腿）。STANDKIT_NOTIFICATIONS=0 =
+            // E2E 离线腿关闭面（零弹框零打扰）；通知腿显式缺省（=1 生产装配）。
+            let notificationsEnabled = env["STANDKIT_NOTIFICATIONS"] != "0"
+            let r = NotificationRouter(scheduler: DesktopNotificationScheduler())
+            router = r
+            // 进详情收横幅（split view 选中/深链打开两形态都经 detailOpenedSink）。
+            m.detailOpenedSink = { sid in
+                Task { await r.clear(sessionId: sid) }
+            }
+
             m.autoOpenDetailId = env["STANDKIT_E2E_OPEN_DETAIL"]
             // 清单地址 → UpdateChecker（URL 平面映射后须 map 成 checker，与 iOS 壳同形）。
             m.updateChecker = env["STANDKIT_UPDATE_MANIFEST_URL"]
@@ -98,7 +187,14 @@ struct StandKitDesktopApp: App {
 
             m.reload()
             model = m
+            DesktopRuntime.shared.listModel = m
             NSLog("B6BOOT model-ready")
+
+            // B8NTF/B8LINK E2E 腿（深链 env 注入走 DesktopRuntime 单点 = 通知点按/onOpenURL
+            // 同一路由函数；在 model-ready 后立即派发，读数行先于刷新完成也可判）。
+            if let link = env["STANDKIT_E2E_DEEP_LINK"], let url = URL(string: link) {
+                DesktopRuntime.shared.dispatchDeepLink(url, source: "e2e")
+            }
 
             // B6LIVE 旁证（桌面 live 面读数）：MainActor 轮询读模型计数，1s 粒度，
             // 只在变化时打行——不消费 changes 流（视图 observeListLive 是唯一消费者）。
@@ -148,6 +244,40 @@ struct StandKitDesktopApp: App {
                 await outbox.flush()
                 m.reload()
                 NSLog("B6SEND flushed session=\(sid) len=\(text.count)")
+            }
+
+            // B-8 通知面（detached：授权框/投递永不阻塞上方计时腿读数）。
+            if notificationsEnabled {
+                let liveEngine = live
+                let mirror = mirror
+                Task {
+                    await r.bootstrap()
+                    NSLog("B8NTF auth=\(r.authorized ? 1 : 0)")
+                    if let liveEngine {
+                        let titleOf: @Sendable (String) -> String = { sid in
+                            (try? mirror.sessions())?.first { $0.id == sid }?.name ?? ""
+                        }
+                        await r.consume(liveEngine.askEvents, titleOf: titleOf)
+                    }
+                }
+                // 通知种子腿（E2E 演示面）：绕过前台压制直接投一条决策——planner 决策面
+                //（后台才打扰/幂等）由单测钉；授权未决/被拒 = 不投（零打扰），读数如实。
+                if env["STANDKIT_E2E_NOTIFY_SEED"] == "1" {
+                    Task {
+                        try? await Task.sleep(nanoseconds: 1_500_000_000) // 等 bootstrap 授权落定
+                        guard r.authorized else {
+                            NSLog("B8NTF presented=0 auth=0")
+                            return
+                        }
+                        if let d = NotificationPlanner.decisionForAsk(
+                            sessionId: "e2e-ask-seed", sessionTitle: "B-8 桌面通知样例",
+                            requestId: "e2e-notif-\(Int(Date().timeIntervalSince1970))",
+                            question: "演示：桌面本地通知横幅", appIsActive: false, alreadyNotified: []) {
+                            await r.scheduler.present(d)
+                            NSLog("B8NTF presented=1")
+                        }
+                    }
+                }
             }
         } catch {
             // 本地库打不开：保持加载态 + 控制台可见错误（正常首启不应走到）。

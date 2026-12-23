@@ -46,6 +46,10 @@ public final class SessionListModel {
     public var updateChecker: UpdateChecker?
     /// 本机版本（CFBundleShortVersionString，App 壳传入；测试面传字面量）。
     public var appVersion: String = "0.0.0"
+    /// 详情打开回调（B-8 桌面通知面：进详情收横幅 = NotificationRouter.clear。
+    /// App 壳装配；nil = 无动作。视图侧在详情真正出现时调用——双栏选中变化与
+    /// 推移导航两形态共用）。
+    public var detailOpenedSink: ((String) -> Void)?
 
     public init(storeURL: URL, sync: SessionSyncEngine? = nil, credentialConfigured: Bool = false) throws {
         let store = try SQLiteStore(url: storeURL)
@@ -70,11 +74,12 @@ public final class SessionListModel {
     }
 
     /// 深链开会话（B-4）：置 autoOpenDetailId 并**强制解析**——已开详情时切换目标
-    ///（reload 的解析只补 nil，深链需要覆盖语义）。
+    ///（reload 的解析只补 nil，深链需要覆盖语义）。B-8：进详情即收横幅（sink 可缺席）。
     public func openDeepLink(sessionId: String) {
         autoOpenDetailId = sessionId
         if sessions.isEmpty { reload() }
         detailToOpen = sessions.first { $0.id == sessionId }
+        if detailToOpen != nil { detailOpenedSink?(sessionId) }
     }
 
     /// B-2 发件箱注入（App 壳装配 WS 通道后调用；纯离线形态不注入）。

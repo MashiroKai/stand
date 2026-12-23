@@ -46,6 +46,27 @@ LEG-4 发件箱真通道发送（引擎 history 复核）/ LEG-5 离线降级显
 DELETE 清理。App 读数行：`B6BOOT` / `B6SYNC` / `B6LIVE` / `B6SEND`（同 iOS 壳 B5* 纪律：
 只记计数与结论，凭据零打印）。
 
+## B-8 桌面精修批（2026-12-23 批）
+
+web 控制台设计令牌逐项对账（作者 22:37 令「原生桌面端 手机端都要保留 stand 的设计
+风格」落地批）+ 桌面通知/深链 macOS 专调 + 桌面观感精修（B-6/B-7 NOT-RUN 表中
+「本地通知/深链」桌面面的清账批）：
+
+| 件 | 落地面 |
+|---|---|
+| **设计令牌层**（主项） | `StandKitUI/DesignTokens.swift`（新）：web `--ds-*` 令牌表逐项镜像——色板 22 项亮暗双档（base.css 两块）/ 字阶 9 档（§②）/ 圆角 9 档（§⑤）/ 间距 11 档（§④ 4px 栅格 + 半步例外档）。对账机器判据 = `Tests/StandKitUITests/DesignTokenParityTests.swift`（夹具钉 web 取值，断言 DS 账本逐项相等；改值三处同步：web 表 → 夹具 → 账本） |
+| **视图接线** | SessionList 行（头像 40 / 标题 13.5·500 / 预览 12 muted / 时间 11 muted，= web 会话行统一令牌）；user 泡（#95ec69 右贴 + 底右 badge 4 小角 + 14.5px 字）/ AI 泡（surface 左贴 + radius 16）/ 工具卡状态色（--status-success/error-icon 双档）/ askUser 卡/权限卡 warn 档；根 `.tint(DS.accent)` 品牌绿（原 SwiftUI 默认蓝） |
+| **桌面双栏** | macOS `NavigationSplitView`（侧栏列表 + 主栏详情，对齐 web 控制台桌面形态）；iOS 保持 NavigationStack 推移形态 |
+| **桌面通知** | `StandKitDesktop/DesktopNotifications.swift`（新）：`DesktopNotificationScheduler`（UN 真面）+ `NotificationRouter`（Core 决策面零分叉）装配：ask 卡到站→横幅；横幅点按→深链开会话；进详情收横幅（detailOpenedSink→clear）；前台态 scenePhase 回写。授权在 detached Task（永不阻塞计时腿）；`STANDKIT_NOTIFICATIONS=0` = E2E 关闭面 |
+| **深链 stand://** | Info.plist `CFBundleURLTypes`（scheme = stand，与 iOS 同语义）；路由单点 `DesktopRuntime.dispatchDeepLink`：通知点按 / `onOpenURL`（安装形态 LS 路由）/ E2E env `STANDKIT_E2E_DEEP_LINK` 三入口共用。读数行 `B8LINK` |
+| **E2E +LEG-7** | `desktop-e2e.sh`：LEG-7 深链路由腿（`stand://session/<sid>` → `B8LINK opened=<sid>` + 通知面装配读数 `B8NTF auth=`，informational）；非通知腿一律 `STANDKIT_NOTIFICATIONS=0` |
+
+```bash
+# Mac 全管线不变；深链腿读数：
+#   B8LINK source=e2e opened=<sid>   # 深链路由（通知点按/onOpenURL 同函数）
+#   B8NTF auth=1 presented=1         # 通知装配 + 种子投递（informational）
+```
+
 ## B-7 桌面打包形态（2026-12-23 批）
 
 xcodeproj / 签名 / dmg / 更新通道四件打包面（B-6 NOT-RUN 表中前四项的落地批）：
@@ -80,6 +101,7 @@ python3 native/macos/scripts/make-appcast.py --dmg <dmg> --base-url https://…/
 | Sparkle 实接（框架 + EdDSA 签名 feed） | Mac 无出网（github 000，实测）无法拉远程包；EdDSA 签名需 `sign_update` 工具 + 私钥。交换面已备（`make-xcodeproj.py --sparkle` + `make-appcast.py`） | Mac 出网/本地包缓存 + 私钥面（NOT-RUN） |
 | 应用图标（.icns / AssetCatalog） | 需设计源图；Info.plist 已备 CFBundleIconFile 追加位 | 设计/后续批 |
 | 桌面更新「下载+安装」动作面 | 下载/安装 = Sparkle 实接或 D 系列安装器语义（本批只读数） | Sparkle/D 系列 |
-| 本地通知 / 后台刷新 / 分享扩展 / 深链 | iOS-only 面的 macOS 对应物（UN 桌面适配 / 无 BGTask 语义 / Services 面研究） | B-6 续批 |
+| 本地通知 / 深链 | **B-8 已落地**（UN 真面 + stand:// 深链 + 横幅点按路由，见上 §B-8） | — |
+| 后台刷新 / 分享扩展 | iOS-only 语义（无 BGTask 桌面对应物；Services 面研究） | B-6 续批 |
 | composer 人工发送腿（键鼠注入） | 无自动化注入面；E2E 发送腿走发件箱真通道（LEG-4） | 真人复核 |
 | 引擎 REST 建会话的跨连接 live 广播 | 引擎侧能力（`sendSessionList` 现为按连接发送；已核触发点） | 引擎批（登记） |

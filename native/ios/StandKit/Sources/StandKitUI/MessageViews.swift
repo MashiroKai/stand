@@ -124,6 +124,46 @@ func formatDuration(_ ms: Int64) -> String? {
 
 // MARK: - user 气泡
 
+/// 泡宽基准（返工轮：web .bubble max-width 80% / AI 100% / 工具卡 85% 的容器
+/// 百分比制——容器宽由消息列 GeometryReader 经 bubbleContainerWidth 注入；
+/// 缺席环境 = 旧固定档 desktop 520 / iOS 300 兜底）。
+private var defaultBubbleCap: CGFloat {
+    #if os(macOS)
+    520
+    #else
+    300
+    #endif
+}
+
+/// user 泡形（web .bubble.user：radius card-lg 16，右下角收 badge 4 = 尾向）。
+/// 返工轮：返回具体类型（some Shape 会抹掉 InsettableShape——strokeBorder 不可达）。
+private func userBubbleShape() -> UnevenRoundedRectangle {
+    UnevenRoundedRectangle(topLeadingRadius: DS.radius(named: "cardLg"),
+                           bottomLeadingRadius: DS.radius(named: "cardLg"),
+                           bottomTrailingRadius: DS.radius(named: "badge"),
+                           topTrailingRadius: DS.radius(named: "cardLg"))
+}
+
+/// AI 泡形（web .bubble.ai：radius 16，左下尾角 4——返工轮逐项对齐 chat.css:2144）。
+private func aiBubbleShape() -> UnevenRoundedRectangle {
+    UnevenRoundedRectangle(topLeadingRadius: DS.radius(named: "cardLg"),
+                           bottomLeadingRadius: DS.radius(named: "badge"),
+                           bottomTrailingRadius: DS.radius(named: "cardLg"),
+                           topTrailingRadius: DS.radius(named: "cardLg"))
+}
+
+/// 注入泡形（web .bubble.injected：radius 16 + 右下尾角 4）。
+private func injectedBubbleShape() -> UnevenRoundedRectangle {
+    UnevenRoundedRectangle(topLeadingRadius: DS.radius(named: "cardLg"),
+                           bottomLeadingRadius: DS.radius(named: "cardLg"),
+                           bottomTrailingRadius: DS.radius(named: "badge"),
+                           topTrailingRadius: DS.radius(named: "cardLg"))
+}
+
+/// 泡内距（web --ds-bubble-pad: 10px 14px）。
+private let bubblePadX: CGFloat = DS.space(named: "s3") + 2   // 14 = 4px 栅格外既有值档
+private let bubblePadY: CGFloat = DS.space(named: "inline")   // 10
+
 struct UserBubbleView: View {
     let text: String
     let attachments: [ParsedAttachment]
@@ -136,39 +176,39 @@ struct UserBubbleView: View {
     let timestampMs: Int64
     var onRecall: (() -> Void)? = nil
 
+    @Environment(\.bubbleContainerWidth) private var containerWidth
+
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            AuthorBadge(text: injected ? "系" : "我", color: injected ? .purple : .accentColor)
-            VStack(alignment: .leading, spacing: 6) {
-                if injected {
-                    // 注入行面（web 参照：系统/日程/委托/邮件事件，injected=true）。
-                    Text("注入 · \(source ?? "system")")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.purple)
-                    if let header, !header.isEmpty {
-                        Text(header)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(2)
+        Group {
+            if injected {
+                // 注入行（web .bubble.injected：sapphire 12% 泡，来源标签 sapphire 85%）。
+                InjectedBubbleView(source: source, header: header, quote: quote, text: text)
+            } else {
+                // user 文本泡（web .bubble.user：绿底右贴 + 底右小角；无时间戳/meta，
+                // 媒体/文件独立行；max-width 80% 容器宽）。
+                HStack(alignment: .bottom) {
+                    Spacer(minLength: 0)
+                    VStack(alignment: .trailing, spacing: DS.space(named: "small")) {
+                        if let quote {
+                            QuoteBlock(quote: quote)
+                        }
+                        if !text.isEmpty {
+                            Text(text)
+                                .font(DS.font(named: "bubble"))
+                                .foregroundStyle(DS.bubbleUserInk)
+                                .textSelection(.enabled)
+                                .padding(.horizontal, bubblePadX)
+                                .padding(.vertical, bubblePadY)
+                                .background(DS.bubbleUser, in: userBubbleShape())
+                                .frame(maxWidth: (containerWidth ?? defaultBubbleCap) * 0.8,
+                                       alignment: .trailing)
+                        }
+                        if !attachments.isEmpty {
+                            attachmentRow
+                        }
                     }
                 }
-                if let quote {
-                    QuoteBlock(quote: quote)
-                }
-                if !text.isEmpty {
-                    // user 文本不进 markdown（web 参照 chat.js appendUserTextWithFences）。
-                    Text(text)
-                        .font(.callout)
-                        .textSelection(.enabled)
-                }
-                if !attachments.isEmpty {
-                    attachmentRow
-                }
-                Text(MessageTime.label(timestampMs))
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
             }
-            Spacer(minLength: 0)
         }
         .padding(.vertical, 2)
         .contextMenu {
@@ -218,24 +258,24 @@ struct QuoteBlock: View {
     let quote: ParsedQuote
 
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
+        HStack(alignment: .top, spacing: DS.space(named: "small")) {
             RoundedRectangle(cornerRadius: 1.5)
-                .fill(Color.accentColor.opacity(0.5))
+                .fill(DS.accent.opacity(0.5))
                 .frame(width: 3)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: DS.space(named: "hair")) {
                 if let name = quote.senderName {
                     Text(name)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .font(DS.font(named: "meta").weight(.semibold))
+                        .foregroundStyle(DS.frameTextMuted)
                 }
                 Text(quote.excerpt)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DS.font(named: "hint"))
+                    .foregroundStyle(DS.frameTextMuted)
                     .lineLimit(2)
             }
         }
-        .padding(6)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+        .padding(DS.space(named: "small"))
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: DS.radius(named: "chip")))
     }
 }
 
@@ -255,13 +295,13 @@ struct AttachmentThumbView: View {
                     .resizable()
                     .scaledToFill()
                     .frame(width: 64, height: 64)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .clipShape(RoundedRectangle(cornerRadius: DS.radius(named: "input")))
             } else {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8)
+                    RoundedRectangle(cornerRadius: DS.radius(named: "input"))
                         .fill(Color.secondary.opacity(0.12))
                     Image(systemName: "photo")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .frame(width: 64, height: 64)
             }
@@ -274,17 +314,60 @@ struct FileChipView: View {
     let att: ParsedAttachment
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: DS.space(named: "s1")) {
             Image(systemName: "paperclip")
-                .font(.caption2)
+                .font(DS.font(named: "meta"))
             Text(att.name)
-                .font(.caption)
+                .font(DS.font(named: "hint"))
                 .lineLimit(1)
         }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .foregroundStyle(DS.frameTextMuted)
+        .padding(.horizontal, DS.space(named: "s2"))
+        .padding(.vertical, DS.space(named: "s1"))
         .background(Color.secondary.opacity(0.1), in: Capsule())
+    }
+}
+
+// MARK: - 注入泡（web .bubble.injected 共享实现）
+
+/// 注入行（web .bubble.injected：sapphire 12% 底、radius 16 + 右下尾角 4、
+/// 来源标签 sapphire 85%、正文 12；无头像徽章、无时间戳——chat.css:1695-1736）。
+struct InjectedBubbleView: View {
+    let source: String?
+    let header: String?
+    let quote: ParsedQuote?
+    let text: String
+
+    @Environment(\.bubbleContainerWidth) private var containerWidth
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.space(named: "small")) {
+            Text("注入 · \(source ?? "system")")
+                .font(DS.font(named: "hint").weight(.semibold))
+                .foregroundStyle(DS.injected.opacity(0.85))
+            if let header, !header.isEmpty {
+                Text(header)
+                    .font(DS.font(named: "hint"))
+                    .foregroundStyle(DS.frameTextMuted)
+                    .lineLimit(2)
+            }
+            if let quote {
+                QuoteBlock(quote: quote)
+            }
+            if !text.isEmpty {
+                Text(text)
+                    .font(DS.font(named: "hint"))
+                    .foregroundStyle(DS.text)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(.horizontal, bubblePadX)
+        .padding(.vertical, bubblePadY)
+        .background(DS.injectedBg, in: injectedBubbleShape())
+        .frame(maxWidth: (containerWidth ?? defaultBubbleCap) * 0.85, alignment: .leading)
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("注入消息：\(text)")
     }
 }
 
@@ -299,57 +382,92 @@ struct AiMessageView: View {
     /// 流式在飞（live 轮）：渲染尾随光标。
     var isStreaming: Bool = false
 
+    @Environment(\.bubbleContainerWidth) private var containerWidth
+
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            AuthorBadge(text: "AI", color: .blue)
-            VStack(alignment: .leading, spacing: 6) {
-                if let thinking, !thinking.isEmpty {
-                    ThinkingRow(thinking: thinking)
-                }
-                if !text.isEmpty {
-                    MarkdownBlocksView(markdown: text, showCaret: isStreaming)
-                        .textSelection(.enabled)
-                } else if isStreaming {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.small)
-                        Text("正在生成…")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                footer
+        VStack(alignment: .leading, spacing: DS.space(named: "s1")) {
+            if let thinking, !thinking.isEmpty {
+                ThinkingRow(thinking: thinking)
             }
-            Spacer(minLength: 0)
+            if !text.isEmpty {
+                // AI 泡（web .bubble.ai：surface 底 + 1px 发丝描边 + 柔影，左下尾角 4，
+                // max-width 100%；无作者头像/徽章——chat.css:2141-2150）。
+                MarkdownBlocksView(markdown: text, showCaret: isStreaming)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, bubblePadX)
+                    .padding(.vertical, bubblePadY)
+                    .background(DS.bubbleAi, in: aiBubbleShape())
+                    .overlay(aiBubbleShape().strokeBorder(DS.aiBubbleStroke, lineWidth: 1))
+                    .shadow(color: .black.opacity(0.05), radius: 2, x: 0, y: 1)
+                    .frame(maxWidth: containerWidth ?? defaultBubbleCap, alignment: .leading)
+            } else if isStreaming {
+                HStack(spacing: DS.space(named: "small")) {
+                    ProgressView().controlSize(.small)
+                    Text("正在生成…")
+                        .font(DS.font(named: "body"))
+                        .foregroundStyle(DS.frameTextMuted)
+                }
+            }
+            footer
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("AI 消息：\(text)")
     }
 
+    /// meta 行（web .duration-badge：surface 底 radius 6 + 细环，时间 mono 11 淡档
+    /// + 型号/时长——chat.css:2583-2614）。
     @ViewBuilder
     private var footer: some View {
-        let bits: [String] = [
-            durationMs.flatMap { formatDuration($0) }.map { "· \($0)" } ?? "",
-            model.map { "· \($0)" } ?? "",
-        ].filter { !$0.isEmpty }
-        Text("\(MessageTime.label(timestampMs))\(bits.joined())")
-            .font(.caption2)
-            .foregroundStyle(.tertiary)
+        let hasAny = timestampMs > 0 || model != nil || (durationMs ?? 0) > 0
+        if hasAny {
+            HStack(spacing: DS.space(named: "s2")) {
+                if timestampMs > 0 {
+                    Text(MessageTime.label(timestampMs))
+                        .font(.system(size: 11, design: .monospaced))
+                        .monospacedDigit()
+                }
+                if let model, !model.isEmpty {
+                    Text(model)
+                        .font(.system(size: 11, design: .monospaced))
+                        .lineLimit(1)
+                }
+                if let d = durationMs.flatMap(formatDuration) {
+                    Text(d)
+                        .font(.system(size: 11, design: .monospaced))
+                }
+            }
+            .foregroundStyle(DS.frameTextMuted)
+            .opacity(0.8)
+            .padding(.leading, DS.space(named: "small"))
+            .padding(.trailing, DS.space(named: "s2"))
+            .padding(.vertical, 2)
+            .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.radius(named: "chip")))
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.radius(named: "chip"))
+                    .strokeBorder(DS.aiBubbleStroke, lineWidth: 1))
+            .padding(.top, DS.space(named: "s1"))
+        }
     }
 }
 
-/// 思考行（web 参照：5 行窗口内滚；原生面 5 行限高 + 次要色）。
+/// 思考行（web .turn-header 参照：radius 6、pad 4/12、12·500 dim、opacity .9、
+/// max-width 85%——chat.css:4090-4128；折叠分组面未接，登记仍差）。
 struct ThinkingRow: View {
     let thinking: String
 
+    @Environment(\.bubbleContainerWidth) private var containerWidth
+
     var body: some View {
         Text(thinking)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .font(DS.font(named: "hint").weight(.medium))
+            .foregroundStyle(DS.textDim)
             .lineLimit(5)
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, DS.space(named: "s3"))
+            .padding(.vertical, DS.space(named: "s1"))
+            .background(DS.etchedBg, in: RoundedRectangle(cornerRadius: DS.radius(named: "chip")))
+            .frame(maxWidth: (containerWidth ?? defaultBubbleCap) * 0.85, alignment: .leading)
+            .opacity(0.9)
     }
 }
 
@@ -359,14 +477,14 @@ struct MarkdownBlocksView: View {
     var showCaret: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: DS.space(named: "s2")) {
             ForEach(Array(MarkdownLite.parse(markdown).enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
             if showCaret {
                 Text("▍")
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .font(DS.font(named: "bubble").weight(.semibold))
+                    .foregroundStyle(DS.accent)
                     .opacity(0.85)
             }
         }
@@ -380,33 +498,33 @@ struct MarkdownBlocksView: View {
                 .font(headingFont(level).weight(.semibold))
         case let .paragraph(spans):
             Text(AttributedString(spans))
-                .font(.callout)
+                .font(DS.font(named: "bubble"))
         case let .codeFence(_, code):
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
-                    .font(.system(.caption, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .textSelection(.enabled)
-                    .padding(8)
+                    .padding(DS.space(named: "s2"))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: DS.radius(named: "input")))
         case let .listItem(marker, indent, spans):
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: DS.space(named: "small")) {
                 Text(marker)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(DS.font(named: "bubble"))
+                    .foregroundStyle(DS.frameTextMuted)
                 Text(AttributedString(spans))
-                    .font(.callout)
+                    .font(DS.font(named: "bubble"))
             }
             .padding(.leading, CGFloat(indent) * 16)
         case let .blockquote(spans):
-            HStack(alignment: .top, spacing: 6) {
+            HStack(alignment: .top, spacing: DS.space(named: "small")) {
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(Color.accentColor.opacity(0.5))
+                    .fill(DS.accent.opacity(0.5))
                     .frame(width: 3)
                 Text(AttributedString(spans))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(DS.font(named: "bubble"))
+                    .foregroundStyle(DS.frameTextMuted)
             }
         case .divider:
             Divider()
@@ -414,16 +532,17 @@ struct MarkdownBlocksView: View {
     }
 
     private func headingFont(_ level: Int) -> Font {
+        // web md 标题阶对账：h1=display 20/600、h2=title 15/600、h3=subtitle 14。
         switch level {
-        case 1: return .title3
-        case 2: return .headline
-        case 3: return .subheadline
-        default: return .callout
+        case 1: return DS.font(named: "display")
+        case 2: return DS.font(named: "title")
+        case 3: return DS.font(named: "subtitle")
+        default: return DS.font(named: "body")
         }
     }
 }
 
-/// MDSpan → AttributedString（粗/斜/行内码/链接）。
+/// MDSpan → AttributedString（粗/斜/行内码/链接；字阶随泡 = bubble 档，禁 700）。
 extension AttributedString {
     init(_ spans: [MDSpan]) {
         var out = AttributedString()
@@ -433,21 +552,21 @@ extension AttributedString {
                 out.append(AttributedString(s))
             case .bold(let inner):
                 var part = AttributedString(inner)
-                part.font = .body.bold()
+                part.font = DS.font(named: "bubble").weight(.semibold)  // web 禁 700 → 600 档
                 out.append(part)
             case .italic(let inner):
                 var part = AttributedString(inner)
-                part.font = .body.italic()
+                part.font = DS.font(named: "bubble").italic()
                 out.append(part)
             case .code(let s):
                 var part = AttributedString(s)
-                part.font = .system(.callout, design: .monospaced)
-                part.foregroundColor = .accentColor
+                part.font = .system(size: 13, design: .monospaced)
+                part.foregroundColor = DS.accent
                 out.append(part)
             case .link(let url, let label):
                 var part = AttributedString(label)
                 part.link = URL(string: url)
-                part.foregroundColor = .accentColor
+                part.foregroundColor = DS.accent
                 out.append(part)
             }
         }
@@ -465,29 +584,33 @@ struct ToolCardView: View {
     let input: String?
     @State private var expanded = false
 
+    @Environment(\.bubbleContainerWidth) private var containerWidth
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: DS.space(named: "s1")) {
                     statusIcon
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: DS.space(named: "hair")) {
                         Text(summary.isEmpty ? label : "\(label) — \(summary)")
-                            .font(.callout)
-                            .foregroundStyle(isError ? .red : .primary)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(isError ? DS.statusError : DS.frameTextMuted)
                             .lineLimit(1)
                         if isError {
                             Text("失败")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.red)
+                                .font(DS.font(named: "meta").weight(.semibold))
+                                .foregroundStyle(DS.statusError)
                         }
                     }
                     Spacer(minLength: 0)
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .font(.system(size: 10))
+                        .foregroundStyle(DS.frameTextDim)
                 }
+                .padding(.horizontal, DS.space(named: "inline"))
+                .padding(.vertical, DS.space(named: "small"))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -495,74 +618,89 @@ struct ToolCardView: View {
             .accessibilityHint(expanded ? "收起" : "展开全文")
 
             if expanded {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: DS.space(named: "small")) {
                     if let input, !input.isEmpty {
                         Text(input)
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(DS.frameTextDim)
                             .lineLimit(6)
-                            .padding(6)
+                            .padding(DS.space(named: "small"))
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                            .background(DS.etchedBg, in: RoundedRectangle(cornerRadius: DS.radius(named: "chip")))
                     }
                     if !content.isEmpty {
                         ScrollView {
                             Text(content)
-                                .font(.system(.caption, design: .monospaced))
+                                .font(.system(size: 12, design: .monospaced))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .frame(maxHeight: 320)
                     }
                 }
-                .padding(.top, 6)
+                .padding(.top, DS.space(named: "small"))
+                .padding(.horizontal, DS.space(named: "inline"))
+                .padding(.bottom, DS.space(named: "small"))
             }
         }
-        .padding(.vertical, 4)
+        .background(DS.etchedBg, in: RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous))
+        .frame(maxWidth: (containerWidth ?? defaultBubbleCap) * 0.85, alignment: .leading)
+        .padding(.vertical, DS.space(named: "hair"))
     }
 
     @ViewBuilder
     private var statusIcon: some View {
         // 持久行只有终态（isError）；running 态只出现在 live 轮（LiveToolCard 渲染）。
+        // 状态色 = web --status-success/error-icon 双档（DS.statusSuccess/statusError）。
         if isError {
             Image(systemName: "xmark.circle.fill")
-                .foregroundStyle(.red)
+                .font(.system(size: 12))
+                .foregroundStyle(DS.statusError)
         } else {
             Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(.green)
+                .font(.system(size: 12))
+                .foregroundStyle(DS.statusSuccess)
         }
     }
 }
 
-/// live 在飞工具卡（running 态：spinner + 流式入参）。
+/// live 在飞工具卡（running 态：spinner + 流式入参；形同 ToolCard 桌面档）。
 struct LiveToolCardView: View {
     let card: LiveToolCard
     @State private var expanded = false
+
+    @Environment(\.bubbleContainerWidth) private var containerWidth
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: DS.space(named: "s1")) {
                     if card.isRunning {
-                        ProgressView().controlSize(.small)
+                        ProgressView().controlSize(.mini)
                     } else if card.isError {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(DS.statusError)
                     } else {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(DS.statusSuccess)
                     }
                     Text(card.summary.isEmpty ? card.label : "\(card.label) — \(card.summary)")
-                        .font(.callout)
-                        .foregroundStyle(card.isError ? .red : .primary)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(card.isError ? DS.statusError : DS.frameTextMuted)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     if !card.content.isEmpty {
                         Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                            .font(.system(size: 10))
+                            .foregroundStyle(DS.frameTextDim)
                     }
                 }
+                .padding(.horizontal, DS.space(named: "inline"))
+                .padding(.vertical, DS.space(named: "small"))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -570,15 +708,18 @@ struct LiveToolCardView: View {
             if expanded, !card.content.isEmpty {
                 ScrollView {
                     Text(card.content)
-                        .font(.system(.caption, design: .monospaced))
+                        .font(.system(size: 12, design: .monospaced))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 320)
-                .padding(.top, 6)
+                .padding(.horizontal, DS.space(named: "inline"))
+                .padding(.bottom, DS.space(named: "small"))
             }
         }
-        .padding(.vertical, 4)
+        .background(DS.etchedBg, in: RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous))
+        .frame(maxWidth: (containerWidth ?? defaultBubbleCap) * 0.85, alignment: .leading)
+        .padding(.vertical, DS.space(named: "hair"))
     }
 }
 
@@ -594,22 +735,22 @@ struct AskRowView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             AuthorBadge(text: "问", color: .indigo)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: DS.space(named: "s1")) {
                 Text(question)
-                    .font(.callout.weight(.medium))
+                    .font(DS.font(named: "body").weight(.medium))
                 // 作答面（web 参照 option-answer：`-> 答案`）；空答 = 待答。
                 if answer.isEmpty {
                     Text("待回答")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(DS.font(named: "hint"))
+                        .foregroundStyle(DS.frameTextMuted)
                 } else {
                     Text("→ \(answer)")
-                        .font(.callout)
-                        .foregroundStyle(.primary)
+                        .font(DS.font(named: "body"))
+                        .foregroundStyle(DS.text)
                 }
                 Text("\(MessageTime.label(timestampMs))\(durationMs.flatMap { formatDuration($0) }.map { " · \($0)" } ?? "")\(model.map { " · \($0)" } ?? "")")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .font(DS.font(named: "meta"))
+                    .foregroundStyle(DS.frameTextMuted)
             }
             Spacer(minLength: 0)
         }
@@ -639,11 +780,11 @@ struct AskUserCardView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: DS.space(named: "inline")) {
             ForEach(items) { item in
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: DS.space(named: "small")) {
                     Text(item.question)
-                        .font(.callout.weight(.medium))
+                        .font(DS.font(named: "body").weight(.medium))
                     if isAnswerable {
                         answerableItem(item)
                     } else {
@@ -656,9 +797,9 @@ struct AskUserCardView: View {
                 submitRow
             }
         }
-        .padding(10)
+        .padding(DS.space(named: "inline"))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: DS.radius(named: "button")))
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("提问卡片")
@@ -673,24 +814,24 @@ struct AskUserCardView: View {
                 get: { drafts[item.question] ?? "" },
                 set: { drafts[item.question] = $0 }))
                 .textFieldStyle(.roundedBorder)
-                .font(.callout)
+                .font(DS.font(named: "body"))
         } else {
             ForEach(item.options) { opt in
                 Button {
                     drafts[item.question] = opt.label
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: DS.space(named: "s2")) {
                         Image(systemName: drafts[item.question] == opt.label
                             ? "largecircle.fill.circle" : "circle")
                             .font(.system(size: 14))
-                            .foregroundStyle(drafts[item.question] == opt.label ? .blue : .secondary)
-                        VStack(alignment: .leading, spacing: 1) {
+                            .foregroundStyle(drafts[item.question] == opt.label ? DS.accent : Color.secondary)
+                        VStack(alignment: .leading, spacing: DS.space(named: "hair")) {
                             Text(opt.label)
-                                .font(.callout)
+                                .font(DS.font(named: "body"))
                             if let detail = opt.detail, !detail.isEmpty {
                                 Text(detail)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .font(DS.font(named: "meta"))
+                                    .foregroundStyle(DS.frameTextMuted)
                             }
                         }
                     }
@@ -704,21 +845,21 @@ struct AskUserCardView: View {
     @ViewBuilder
     private func readOnlyItem(_ item: ParsedAskItem) -> some View {
         ForEach(item.options) { opt in
-            HStack(spacing: 8) {
+            HStack(spacing: DS.space(named: "s2")) {
                 Circle()
                     .strokeBorder(Color.secondary.opacity(0.4), lineWidth: 1.2)
                     .frame(width: 14, height: 14)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: DS.space(named: "hair")) {
                     Text(opt.label)
-                        .font(.callout)
+                        .font(DS.font(named: "body"))
                     if let detail = opt.detail, !detail.isEmpty {
                         Text(detail)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(DS.font(named: "meta"))
+                            .foregroundStyle(DS.frameTextMuted)
                     }
                 }
             }
-            .foregroundStyle(.primary)
+            .foregroundStyle(DS.text)
         }
     }
 
@@ -737,7 +878,7 @@ struct AskUserCardView: View {
                 onAnswer?(answers)
             } label: {
                 Text("作答")
-                    .font(.callout.weight(.semibold))
+                    .font(DS.font(named: "btn").weight(.semibold))
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
@@ -750,11 +891,11 @@ struct AskUserCardView: View {
     private var resolvedFace: some View {
         if let answer = resolvedAnswer {
             Text("→ \(answer)")
-                .font(.callout)
+                .font(DS.font(named: "body"))
         } else if !isAnswerable {
             Text(requestId == nil ? "待作答（卡不可寻址：旧卡无 requestId）" : "待作答")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(DS.font(named: "meta"))
+                .foregroundStyle(DS.frameTextMuted)
         }
     }
 }
@@ -768,16 +909,16 @@ struct AgentRowView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            AuthorBadge(text: "AG", color: .teal)
+            AuthorBadge(text: "AG", color: DS.injected)
             VStack(alignment: .leading, spacing: 2) {
                 Text("子代理 · \(agentId)")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.teal)
+                    .font(DS.font(named: "meta").weight(.semibold))
+                    .foregroundStyle(DS.injected)
                 Text(text)
-                    .font(.callout)
+                    .font(DS.font(named: "body"))
                 Text(MessageTime.label(timestampMs))
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .font(DS.font(named: "meta"))
+                    .foregroundStyle(DS.frameTextMuted)
             }
             Spacer(minLength: 0)
         }
@@ -791,26 +932,26 @@ struct AskPermissionRowView: View {
     let input: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.space(named: "s1")) {
+            HStack(spacing: DS.space(named: "small")) {
                 Image(systemName: "lock.shield")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
+                    .font(DS.font(named: "hint"))
+                    .foregroundStyle(DS.statusWarn)
                 Text("权限请求 · \(toolName)")
-                    .font(.callout.weight(.medium))
+                    .font(DS.font(named: "body").weight(.medium))
             }
             Text(summary)
-                .font(.callout)
+                .font(DS.font(named: "body"))
             if let input, !input.isEmpty {
                 Text(input)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(DS.frameTextMuted)
                     .lineLimit(4)
             }
         }
-        .padding(8)
+        .padding(DS.space(named: "s2"))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .background(DS.statusWarn.opacity(0.08), in: RoundedRectangle(cornerRadius: DS.radius(named: "input")))
         .padding(.vertical, 2)
     }
 }
@@ -820,10 +961,10 @@ struct SystemRowView: View {
 
     var body: some View {
         Text(content)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .font(DS.font(named: "hint"))
+            .foregroundStyle(DS.frameTextMuted)
             .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.vertical, 4)
+            .padding(.vertical, DS.space(named: "s1"))
             .accessibilityLabel("系统消息：\(content)")
     }
 }
@@ -835,24 +976,24 @@ struct McpCardRowView: View {
     let resultSummary: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: DS.space(named: "s1")) {
+            HStack(spacing: DS.space(named: "small")) {
                 Image(systemName: "puzzlepiece.extension")
-                    .font(.caption)
-                    .foregroundStyle(isError ? .red : .mint)
+                    .font(DS.font(named: "hint"))
+                    .foregroundStyle(isError ? DS.statusError : Color.mint)
                 Text("MCP · \(toolName) (\(status))")
-                    .font(.callout.weight(.medium))
+                    .font(DS.font(named: "body").weight(.medium))
             }
             if let resultSummary, !resultSummary.isEmpty {
                 Text(resultSummary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DS.font(named: "hint"))
+                    .foregroundStyle(DS.frameTextMuted)
                     .lineLimit(3)
             }
         }
-        .padding(8)
+        .padding(DS.space(named: "s2"))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.mint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color.mint.opacity(0.08), in: RoundedRectangle(cornerRadius: DS.radius(named: "input")))
         .padding(.vertical, 2)
     }
 }
@@ -863,14 +1004,14 @@ struct UnknownRowView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            AuthorBadge(text: String(type.prefix(2)).uppercased(), color: .gray)
+            AuthorBadge(text: String(type.prefix(2)).uppercased(), color: DS.frameTextMuted)
             VStack(alignment: .leading, spacing: 2) {
                 Text("(\(type))")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(DS.font(named: "meta").weight(.semibold))
+                    .foregroundStyle(DS.frameTextMuted)
                 if !text.isEmpty {
                     Text(text)
-                        .font(.callout)
+                        .font(DS.font(named: "body"))
                 }
             }
             Spacer(minLength: 0)
@@ -882,11 +1023,11 @@ struct UnknownRowView: View {
 struct RecalledRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            AuthorBadge(text: "我", color: .accentColor)
+            AuthorBadge(text: "我", color: DS.accent)
             Text("消息已撤回")
-                .font(.callout)
+                .font(DS.font(named: "body"))
                 .italic()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DS.frameTextMuted)
             Spacer(minLength: 0)
         }
         .padding(.vertical, 2)

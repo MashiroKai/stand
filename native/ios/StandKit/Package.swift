@@ -22,5 +22,7 @@ let package = Package(
         // Core/UI scheme 不受影响；macOS 宿主 swift build/test 全量编（桌面壳同测）。
         .executableTarget(name: "StandKitDesktop", dependencies: ["StandKitCore", "StandKitUI"]),
         .testTarget(name: "StandKitCoreTests", dependencies: ["StandKitCore"]),
+        // B-8 设计令牌对账测试（契约②）：夹具钉住 web --ds-* 取值，断言 DS 账本逐项相等。
+        .testTarget(name: "StandKitUITests", dependencies: ["StandKitUI"]),
     ]
 )
