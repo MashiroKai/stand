@@ -32,6 +32,12 @@
 import { getLocale, t } from './i18n.js';
 import state from './state.js';
 import { sendWs, onMessage } from './ws.js';
+// 壳内原生麦克风桥（与录音面板同一套 ShellBridge mic* 契约，不另设第二接口）：
+// App 的控制台页在 http://<局域网IP>:6138 非安全上下文里没有 navigator.mediaDevices，
+// 云转写腿的 getUserMedia 起不来 ⇒ 桥存在时原生采集 → Float32 → 复用下方切片/WS 管线。
+import {
+  shellMicBridge, openBridgeMicSession, pcm16BytesToFloat32, CAPTURE_SAMPLE_RATE,
+} from './recording/recordingCapture.js';
 
 const SpeechRecognitionAPI =
   window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -173,15 +179,67 @@ function classifyMicError(e) {
   return raw;
 }
 
-async function cloudStart() {
-  // An in-flight (or queued) request from a previous session means its answer
-  // is still on the wire — arm the orphan skip so the new session cannot
-  // consume it. Watchdog bounds the flag so a silent server can't make the
-  // new session swallow its own first answer forever.
+/** 上一会话的在途请求还在线上 ⇒ 武装孤儿跳过（cloudStart 两腿共用；watchdog 兜底）。 */
+function armOrphanSkip() {
   if (segInFlight || segQueue.length) {
     skipNextAnswer = true;
     setTimeout(() => { skipNextAnswer = false; }, SEG_TIMEOUT_MS + 5000);
   }
+}
+
+// ── Cloud path: 壳内原生桥腿（App WebView 非安全上下文）────────────────────
+// 独立 App 把控制台页加载在 http://<局域网IP>:6138 —— 非安全上下文里
+// navigator.mediaDevices 不存在，getUserMedia 起不来。ShellBridge 原生麦克风
+// （与录音面板同一套 mic* 契约，recordingCapture.openBridgeMicSession）出
+// 16k 单声道 PCM16 分块（250ms 一块，段切/VAD 粒度足够）→ 解码 Float32 →
+// 复用下方整条切片/WS 转写管线。音量照旧：onMicChunk 自算 RMS →
+// dispatchMicVolume（云腿单一电源原则不变——orb 的 VoiceTap 在 sttConfigured
+// 时本就不开）。无桥（普通浏览器/旧版 App）不走此腿。
+const BRIDGE_VOICE_CHUNK_SAMPLES = 4000; // 250ms @16k（b64 ~11KB/块，桥消息保持轻量）
+
+/** 壳桥 micStart 失败 → 用户可读 stt.* 文案（与 classifyMicError 同面）。 */
+function classifyBridgeMicError(e) {
+  const code = String(e?.code || '');
+  const raw = String(e?.message || code || 'UnknownError');
+  if (code === 'MIC_DENIED') return t('stt.micDenied') + ' (permission-denied)';
+  if (code === 'MIC_UNAVAILABLE') return t('stt.micNoDevice') + ' (unavailable)';
+  return t('stt.micBusy') + ' (' + raw + ')';
+}
+
+/** 壳桥腿起录：原生分块 → onMicChunk（token 守卫同 Web 腿，停/换会话迟到块不进新管线）。 */
+async function cloudStartBridge() {
+  armOrphanSkip();
+  resetStreaming();
+  const token = Date.now() + '_' + Math.random().toString(36).slice(2);
+  const rec = { bridge: true, token, recorded: 0, ctx: { sampleRate: CLOUD_SAMPLE_RATE }, session: null };
+  try {
+    rec.session = await openBridgeMicSession({
+      chunkSamples: BRIDGE_VOICE_CHUNK_SAMPLES,
+      onChunk: (chunk) => {
+        if (!cloudRec || cloudRec.token !== token) return;
+        onMicChunk(rec.ctx, pcm16BytesToFloat32(chunk.bytes));
+      },
+    });
+  } catch (e) {
+    cb.onState?.('error', classifyBridgeMicError(e));
+    return;
+  }
+  cloudRec = rec;
+  cb.onState?.('listening');
+}
+
+async function cloudStart() {
+  // 壳内（独立 App）⇒ 原生桥优先：非安全上下文里没有 navigator.mediaDevices，
+  // Web getUserMedia 起不来（PCM 切片/WS 转写管线两腿共用）。
+  if (shellMicBridge()) {
+    await cloudStartBridge();
+    return;
+  }
+  // An in-flight (or queued) request from a previous session means its answer
+  // is still on the wire — arm the orphan skip so the new session cannot
+  // consume it. Watchdog bounds the flag so a silent server can't make the
+  // new session swallow its own first answer forever.
+  armOrphanSkip();
   resetStreaming(); // a fresh recording invalidates any stale pipeline state
   let stream;
   try {
@@ -315,14 +373,22 @@ function pumpSegments() {
   sendWs({ type: 'transcribe', audio: audioB64, language: getLang() });
 }
 
+/** 采集端收尾（云腿两处共用）：壳桥腿 cancel 会话；Web 腿拆处理器/流/上下文。 */
+function teardownCloudRec(rec) {
+  if (!rec) return;
+  if (rec.bridge) {
+    try { rec.session.cancel(); } catch (_) {}
+    return;
+  }
+  try { rec.processor.disconnect(); } catch (_) {}
+  try { sourceTracks(rec.stream); } catch (_) {}
+  try { rec.ctx.close(); } catch (_) {}
+}
+
 function abortStreaming(errMsg) {
   const rec = cloudRec;
   cloudRec = null;
-  if (rec) {
-    try { rec.processor.disconnect(); } catch (_) {}
-    try { sourceTracks(rec.stream); } catch (_) {}
-    try { rec.ctx.close(); } catch (_) {}
-  }
+  teardownCloudRec(rec);
   resetStreaming();
   cb.onState?.('error', errMsg);
 }
@@ -332,11 +398,7 @@ function finishStreamingNoTail() {
   const rec = cloudRec;
   cloudRec = null;
   const recorded = rec ? rec.recorded : 0;
-  if (rec) {
-    try { rec.processor.disconnect(); } catch (_) {}
-    try { sourceTracks(rec.stream); } catch (_) {}
-    try { rec.ctx.close(); } catch (_) {}
-  }
+  teardownCloudRec(rec);
   const text = joinParts(segFinals);
   resetStreaming();
   const wasConversation = conversation;

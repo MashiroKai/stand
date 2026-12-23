@@ -39,4 +39,6 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 壳内原生直录（ShellBridge mic*，AudioRecord）：运行时经 Capacitor @Permission(microphone) 申请 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 </manifest>

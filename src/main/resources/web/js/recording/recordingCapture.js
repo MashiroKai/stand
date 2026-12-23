@@ -1,6 +1,13 @@
-// recordingCapture.js — 应用内「开始录音（直录）」的浏览器采集核心。
+// recordingCapture.js — 应用内「开始录音（直录）」的采集核心。
 //
-// 两代并存（批 2 新增 PCM 分块核心；旧 MediaRecorder 单次链路保留给手机端，批 5 删除）：
+// 三条采集路径（按可用性择一，壳内原生桥最优先）：
+//
+// 0) 壳内原生桥（`openBridgeMicSession`）：独立 App（Capacitor 壳）把控制台页加载在
+//    http://<局域网IP>:6138 —— 非安全上下文里 WKWebView/Chromium 不暴露
+//    navigator.mediaDevices（getUserMedia 仅限安全上下文），Web 采集全灭，录音页只剩
+//    「浏览器不支持」。App 壳的 ShellBridge 原生插件（iOS AVAudioEngine / Android
+//    AudioRecord）因此提供 16k 单声道 PCM16 分块采集，方法/事件契约见
+//    openBridgeMicSession 注释。桥不存在（普通浏览器 / 旧版 App）⇒ 照旧走下面两条。
 //
 // 1) 批 2 电脑端直录核心（`startPcmCapture`）：
 //    麦克风 → AudioContext(16k 优先) → AudioWorklet（内联 Blob URL 模块；不支持时
@@ -83,6 +90,27 @@ export function pcm16ToBytes(int16) {
   const out = new Uint8Array(n * 2);
   const dv = new DataView(out.buffer);
   for (let i = 0; i < n; i += 1) dv.setInt16(i * 2, int16[i], true);
+  return out;
+}
+
+/**
+ * 小端 PCM16 字节 ⇒ Float32 样本（-1..1；pcmFloatToPcm16 的逆变换，纯函数）。
+ * 负半幅 ÷0x8000、正半幅 ÷0x7fff，与正向编码对称。奇数尾字节丢弃。
+ * 消费方：voiceEngine 壳桥腿（桥事件 b64 → 字节 → Float32 → 切片管线）。
+ * @param {Uint8Array|ArrayBuffer} bytes
+ * @returns {Float32Array}
+ */
+export function pcm16BytesToFloat32(bytes) {
+  const src = bytes instanceof Uint8Array ? bytes
+    : bytes instanceof ArrayBuffer ? new Uint8Array(bytes)
+      : new Uint8Array(0);
+  const n = Math.floor(src.byteLength / 2);
+  const out = new Float32Array(n);
+  const dv = new DataView(src.buffer, src.byteOffset, src.byteLength);
+  for (let i = 0; i < n; i += 1) {
+    const s = dv.getInt16(i * 2, true);
+    out[i] = s < 0 ? s / 0x8000 : s / 0x7fff;
+  }
   return out;
 }
 
@@ -217,8 +245,9 @@ export function buildWavFromPcmChunks(chunks, sampleRate = CAPTURE_SAMPLE_RATE, 
   return out;
 }
 
-/** 浏览器是否具备批 2 的 PCM 分块采集能力（getUserMedia + AudioContext）。 */
+/** 是否具备批 2 的 PCM 分块采集能力（壳内原生桥，或 getUserMedia + AudioContext）。 */
 export function pcmCaptureSupported() {
+  if (shellMicBridge()) return true;
   if (typeof navigator === 'undefined' || !navigator.mediaDevices
     || typeof navigator.mediaDevices.getUserMedia !== 'function') return false;
   return !!resolveAudioContextCtor();
@@ -244,6 +273,200 @@ function pcmError(code, message) {
   const err = /** @type {any} */ (new Error(message || code));
   err.code = code;
   return err;
+}
+
+// ── 壳内原生麦克风桥（独立 App；App 页面在 http://局域网 非安全上下文）─────────
+//
+// 契约（ShellBridge 语义 JSON 方法 + Capacitor 事件；原生实现在 mobile/ 两端壳里）：
+//   micStart({sampleRate, channels, chunkSamples}) -> {ok:true} | {ok:false, error}
+//   micPause() / micResume() / micCancel()         -> {ok:true}
+//   micStop()  -> {ok:true, samples, durationS, chunks,
+//                  lastChunk?: {seq, samples, durationMs, b64}}  // 最后半块随结果回吐（顺序确定）
+//   事件 micChunk {seq, samples, durationMs, b64}                 // 16k 单声道 PCM16 小端裸字节 base64
+//        micLevel {level}                                        // 原始 RMS 0..1（约 10Hz，JS 侧平滑）
+//        micError {error}                                        // 中断等致命错误（会话即终）
+// 与 Web 核心同语义：seq 连续（暂停期间原生不产块）、暂停不计样本、停止补发最后半块。
+// 消费方两处：录音面板（startPcmCapture / startCapture）与 voiceEngine 云转写腿
+// （聊天语音球；openBridgeMicSession 直连，chunkSamples 传 4000 = 250ms 细粒度段切）。
+// 本模块不做任何静态 import，只做运行时特征探测；无桥（普通浏览器/旧版 App）不生效。
+
+/** 桥每块目标样本数：1 秒（16000 样本 = 32KB PCM16 → base64 ~43KB，桥消息保持轻量）。 */
+export const BRIDGE_CHUNK_SAMPLES = CAPTURE_SAMPLE_RATE;
+
+/** 取壳内原生麦克风桥（存在且具备 micStart 才算）；无壳/旧版 App 返回 null。 */
+export function shellMicBridge() {
+  if (typeof window === 'undefined') return null;
+  const cap = window.Capacitor;
+  const plugin = cap && cap.Plugins ? cap.Plugins.ShellBridge : null;
+  return plugin && typeof plugin.micStart === 'function' ? plugin : null;
+}
+
+/** base64 → 字节（WKWebView / Chromium / Node 16+ 都有 atob）。 */
+function b64ToBytes(b64) {
+  const bin = atob(String(b64 || ''));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i) & 0xff;
+  return out;
+}
+
+/** 原生错误串 → 页面错误码（与 Web getUserMedia 的映射同面：MIC_DENIED / MIC_UNAVAILABLE / CAPTURE_FAILED）。 */
+function bridgeMicErrorCode(err) {
+  const s = String((err && (err.error || err.message)) || err || '').toLowerCase();
+  if (s.includes('permission') || s.includes('denied')) return 'MIC_DENIED';
+  if (s.includes('unavailable')) return 'MIC_UNAVAILABLE';
+  return 'CAPTURE_FAILED';
+}
+
+/** 壳桥调用结果解包（个别桥实现会包一层 {value}）。 */
+async function unwrapBridgeResult(p) {
+  const r = await Promise.resolve(p);
+  if (r && typeof r === 'object' && 'value' in r && r.value && typeof r.value === 'object') return r.value;
+  return r;
+}
+
+/**
+ * 打开壳内原生直录会话（表面与 Web 核心会话完全一致；`source: 'bridge'`）。
+ * 消费方：录音面板（新核心 `startPcmCapture` / 旧链路 `startCapture`）与
+ * voiceEngine 云转写腿（聊天语音球，同一套 ShellBridge mic* 契约，不另设第二接口）。
+ *
+ * 时序约定：micStop 调用后、resolve 前在途的 micChunk 事件照常转发与计数；micStop
+ * 结果里的最后半块（lastChunk）按 onChunk 补发后再返回，onChunk 总产出与返回的
+ * totals 一致。resolve 之后移除全部监听，迟到的边界事件按丢弃处理（草稿字节以已
+ * 转发为准，与 totals 最多差边界上 ≤1 块）。
+ *
+ * @param {{
+ *   onChunk?: (chunk: {seq: number, bytes: Uint8Array, samples: number, durationMs: number}) => void,
+ *   onLevel?: (level: number) => void,
+ *   onState?: (state: {paused: boolean}) => void,
+ *   onError?: (err: any) => void,
+ *   chunkSamples?: number,
+ * }} [opts]
+ */
+export async function openBridgeMicSession(opts = {}) {
+  const bridge = shellMicBridge();
+  if (!bridge) throw pcmError('CAPTURE_UNSUPPORTED', 'shell mic bridge is unavailable');
+  const onChunk = typeof opts.onChunk === 'function' ? opts.onChunk : () => {};
+  const onLevel = typeof opts.onLevel === 'function' ? opts.onLevel : () => {};
+  const onState = typeof opts.onState === 'function' ? opts.onState : () => {};
+  const onError = typeof opts.onError === 'function' ? opts.onError : () => {};
+  const chunkSamples = Math.max(160, Math.floor(Number(opts.chunkSamples) || BRIDGE_CHUNK_SAMPLES));
+  const started = await unwrapBridgeResult(bridge.micStart({
+    sampleRate: CAPTURE_SAMPLE_RATE,
+    channels: 1,
+    chunkSamples,
+  }));
+  if (!started || started.ok === false) {
+    throw pcmError(bridgeMicErrorCode(started && started.error), String((started && started.error) || 'microphone unavailable'));
+  }
+
+  let samples = 0;
+  let level = 0;
+  let paused = false;
+  let finalized = false;
+  let stopPromise = null;
+  /** @type {Promise<any>[]} */
+  const handles = [];
+  const trackListener = (ev, fn) => {
+    if (typeof bridge.addListener !== 'function') return;
+    try { handles.push(Promise.resolve(bridge.addListener(ev, fn))); } catch { /* 桥不可监听 ⇒ 无块，停时按空录音处理 */ }
+  };
+  const removeListeners = () => {
+    for (const h of handles.splice(0)) {
+      Promise.resolve(h)
+        .then((x) => { try { if (x && typeof x.remove === 'function') x.remove(); } catch { /* ignore */ } })
+        .catch(() => { /* ignore */ });
+    }
+  };
+
+  const chunkFromPayload = (data) => {
+    const seq = Math.floor(Number(data && data.seq));
+    if (!Number.isFinite(seq) || seq < 0) return null;
+    const count = Math.max(0, Math.floor(Number(data && data.samples) || 0));
+    let bytes;
+    try {
+      bytes = b64ToBytes(data && data.b64);
+    } catch (err) {
+      try { onError(err); } catch { /* ignore */ }
+      return null;
+    }
+    return { seq, bytes, samples: count, durationMs: Math.round(samplesToSeconds(count) * 1000) };
+  };
+  const forward = (data) => {
+    if (finalized) return; // micStop resolve 之后的迟到事件：丢弃（见时序约定）
+    const chunk = chunkFromPayload(data);
+    if (!chunk) return;
+    samples += chunk.samples;
+    try { onChunk(chunk); } catch (err) { try { onError(err); } catch { /* ignore */ } }
+  };
+  trackListener('micChunk', (data) => forward(data));
+  trackListener('micLevel', (data) => {
+    if (finalized || paused) return;
+    level = smoothLevel(level, clamp01(Number(data && data.level) || 0));
+    try { onLevel(level); } catch { /* ignore */ }
+  });
+  trackListener('micError', (data) => {
+    if (finalized) return;
+    finalized = true;
+    removeListeners();
+    if (activePcm === session) activePcm = null;
+    try { bridge.micCancel(); } catch { /* ignore */ }
+    try { onError(pcmError(bridgeMicErrorCode(data && data.error), String((data && data.error) || 'microphone interrupted'))); } catch { /* ignore */ }
+  });
+
+  const session = {
+    kind: 'pcm',
+    source: 'bridge',
+    inputRate: CAPTURE_SAMPLE_RATE,
+    sampleRate: CAPTURE_SAMPLE_RATE,
+    pause() {
+      if (finalized || paused) return;
+      paused = true;
+      level = 0;
+      try { bridge.micPause(); } catch { /* 原生不停流 ⇒ 暂停退化为继续计数（字节/时长仍一致） */ }
+      try { onLevel(0); } catch { /* ignore */ }
+      try { onState({ paused: true }); } catch { /* ignore */ }
+    },
+    resume() {
+      if (finalized || !paused) return;
+      paused = false;
+      try { bridge.micResume(); } catch { /* ignore */ }
+      try { onState({ paused: false }); } catch { /* ignore */ }
+    },
+    isPaused() { return paused; },
+    elapsedS() { return samplesToSeconds(samples); },
+    totalSamples() { return samples; },
+    async stop() {
+      if (stopPromise) return stopPromise;
+      stopPromise = (async () => {
+        // 先等原生结果：等待期间的在途 micChunk 照常转发（finalized 还没置位）。
+        let result = null;
+        try { result = await unwrapBridgeResult(bridge.micStop()); } catch { result = null; }
+        finalized = true;
+        removeListeners();
+        if (activePcm === session) activePcm = null;
+        const last = result && result.lastChunk ? chunkFromPayload(result.lastChunk) : null;
+        if (last) {
+          samples += last.samples;
+          try { onChunk(last); } catch (err) { try { onError(err); } catch { /* ignore */ } }
+        }
+        const total = Math.max(0, Math.floor(Number(result && result.samples) || 0)) || samples;
+        return {
+          samples: total,
+          durationS: samplesToSeconds(total),
+          chunks: Math.max(0, Math.floor(Number(result && result.chunks) || 0)),
+        };
+      })();
+      return stopPromise;
+    },
+    cancel() {
+      if (stopPromise) return; // 已在收尾
+      finalized = true;
+      removeListeners();
+      if (activePcm === session) activePcm = null;
+      try { bridge.micCancel(); } catch { /* ignore */ }
+    },
+  };
+  return session;
 }
 
 /**
@@ -322,6 +545,13 @@ export async function startPcmCapture(opts = {}) {
   const onState = typeof opts.onState === 'function' ? opts.onState : () => {};
   const onError = typeof opts.onError === 'function' ? opts.onError : () => {};
   const chunkSamples = Math.max(160, Math.floor(Number(opts.chunkSamples) || CHUNK_SAMPLES));
+  // 壳内（独立 App）⇒ 原生桥优先：控制台页在 http://局域网 非安全上下文里
+  // navigator.mediaDevices 不存在，Web 路径起不来。桥块长固定 1s（BRIDGE_CHUNK_SAMPLES）。
+  if (shellMicBridge()) {
+    const bridgeSession = await openBridgeMicSession({ onChunk, onLevel, onState, onError });
+    activePcm = bridgeSession;
+    return bridgeSession;
+  }
   const AudioCtxCtor = resolveAudioContextCtor();
   if (!pcmCaptureSupported() || !AudioCtxCtor) {
     throw pcmError('CAPTURE_UNSUPPORTED', 'microphone capture is not supported in this browser');
@@ -484,6 +714,8 @@ export function cancelPcmCapture() {
 }
 
 // ── 批 2 兼容：旧 MediaRecorder 链路（手机端 recordingMobile.js 仍在用；批 5 删除）──
+// 壳内（ShellBridge 桥存在）自动改走原生采集（startBridgeLegacyCapture）：
+// App 的页面在非安全上下文里没有 navigator.mediaDevices，MediaRecorder 链路本就起不来。
 
 /** @type {null | {stream: MediaStream, recorder: any, chunks: Blob[], mimeType: string, ext: string, startedAtMs: number, stopPromise: Promise<any>|null}} */
 let active = null;
@@ -494,8 +726,9 @@ function captureError(code, message) {
   return err;
 }
 
-/** 浏览器是否具备旧直录能力（getUserMedia + MediaRecorder；手机端旧链路）。 */
+/** 是否具备旧直录能力（壳内原生桥，或 getUserMedia + MediaRecorder；手机端旧链路）。 */
 export function captureSupported() {
+  if (shellMicBridge()) return true;
   return typeof navigator !== 'undefined'
     && !!navigator.mediaDevices
     && typeof navigator.mediaDevices.getUserMedia === 'function'
@@ -529,6 +762,25 @@ export function captureElapsedS() {
   return active ? Math.max(0, (Date.now() - active.startedAtMs) / 1000) : 0;
 }
 
+/** 旧链路的壳桥会话：原生 16k PCM16 分块在手边累积，stop 时拼 WAV（无 MediaRecorder）。 */
+async function startBridgeLegacyCapture() {
+  const cap = {
+    kind: 'bridge',
+    session: null,
+    /** @type {Uint8Array[]} */
+    chunks: [],
+    mimeType: 'audio/wav',
+    ext: 'wav',
+    startedAtMs: Date.now(),
+    stopPromise: /** @type {Promise<any>|null} */ (null),
+  };
+  cap.session = await openBridgeMicSession({
+    onChunk: (chunk) => { cap.chunks.push(chunk.bytes); },
+    onError: () => { /* 会话中断：已到手的块照旧，stop 时按部分音频收尾 */ },
+  });
+  active = cap;
+}
+
 /**
  * 开始直录（旧 MediaRecorder 链路，手机端仍在用）。
  * @returns {Promise<{startedAtMs: number}>}
@@ -537,6 +789,10 @@ export async function startCapture() {
   if (active) return { startedAtMs: active.startedAtMs };
   if (!captureSupported()) {
     throw captureError('CAPTURE_UNSUPPORTED', 'microphone capture is not supported in this browser');
+  }
+  if (shellMicBridge()) {
+    await startBridgeLegacyCapture();
+    return { startedAtMs: active.startedAtMs };
   }
   let stream;
   try {
@@ -586,6 +842,7 @@ export async function startCapture() {
 export async function stopCapture() {
   const cap = active;
   if (!cap) return null;
+  if (cap.kind === 'bridge') return stopBridgeLegacyCapture(cap);
   if (cap.stopPromise) return cap.stopPromise;
   cap.stopPromise = new Promise((resolve, reject) => {
     let settled = false;
@@ -635,8 +892,36 @@ export function cancelCapture() {
   const cap = active;
   if (!cap) return;
   active = null;
+  if (cap.kind === 'bridge') {
+    try { cap.session.cancel(); } catch { /* ignore */ }
+    return;
+  }
   try { if (cap.recorder.state !== 'inactive') cap.recorder.stop(); } catch { /* ignore */ }
   try { cap.stream.getTracks().forEach((t) => { try { t.stop(); } catch { /* ignore */ } }); } catch { /* ignore */ }
+}
+
+/** 旧链路壳桥收尾：把累积的 16k PCM16 块拼成 WAV（已是目标格式，跳过 blobToWav16k 重解码）。 */
+function stopBridgeLegacyCapture(cap) {
+  if (cap.stopPromise) return cap.stopPromise;
+  cap.stopPromise = (async () => {
+    let totals = null;
+    try {
+      totals = await cap.session.stop();
+    } finally {
+      if (active === cap) active = null;
+    }
+    if (!cap.chunks.length) {
+      throw captureError('CAPTURE_FAILED', 'empty recording');
+    }
+    const wav = buildWavFromPcmChunks(cap.chunks);
+    return {
+      blob: new Blob([wav], { type: 'audio/wav' }),
+      filename: `recording-${fileStamp(new Date(cap.startedAtMs))}.wav`,
+      mimeType: 'audio/wav',
+      durationS: totals ? totals.durationS : Math.max(0, (Date.now() - cap.startedAtMs) / 1000),
+    };
+  })();
+  return cap.stopPromise;
 }
 
 /**
