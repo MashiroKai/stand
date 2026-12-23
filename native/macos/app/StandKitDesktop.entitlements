@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- B-7 桌面打包形态：StandKitDesktop entitlements。
+     · App Sandbox 关：纯客户端（引擎同机 http://127.0.0.1:6138 + ~/.stand 只读
+       + 自有根 ~/Library/Application Support/space.mystand.desktop），沙盒开关
+       与 Sparkle 沙盒形态 = D 系列安装形态批裁定（登记 README NOT-RUN）。
+     · network.client：沙盒若将来开启，出站面已备；沙盒关时为惰性声明。 -->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.app-sandbox</key>
+	<false/>
+	<key>com.apple.security.network.client</key>
+	<true/>
+</dict>
+</plist>

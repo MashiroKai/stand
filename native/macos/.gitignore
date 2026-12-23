@@ -1,0 +1,5 @@
+# B-7 桌面打包形态：本地构建与生成物不入库
+# （xcodeproj 由 scripts/make-xcodeproj.py 生成——生成器入库、生成物不入库）
+.build/
+project/
+release-app/

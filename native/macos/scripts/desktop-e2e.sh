@@ -103,7 +103,7 @@ while time.time() < deadline:
 print(-1)
 PY
 }
-logline() { grep -m1 "$1" "$LEGLOG" 2>/dev/null | sed 's/.*\(B6[A-Z]*\)/\1/' | tr -d '"' || true; }
+logline() { grep -m1 "$1" "$LEGLOG" 2>/dev/null | sed 's/.*\(B[67][A-Z]*\)/\1/' | tr -d '"' || true; }
 
 # --- 共存基线（跑前）：引擎 health + :6138 监听者 PID + auth.json mtime ---
 H0=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$ENGINE_URL/" 2>/dev/null || echo 000)
@@ -207,6 +207,30 @@ else
   record leg4-outbox-send NOT-RUN "{\"note\": \"同上\"}"
   record leg5-offline-display NOT-RUN "{\"note\": \"同上（依赖 LEG-2 镜像）\"}"
 fi
+
+echo "== LEG-6 更新通道（desktop.mac 槽位检查 · 本地清单源）=="
+leglog leg6-update-check
+UPD_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+UPD_DIR="$SCRATCH/updatesrc"; mkdir -p "$UPD_DIR"
+# 夹具 = publish-update.py --desktop-mac 发射形（B-7 起槽位带 version）：
+# 99.0 > 本机 0.1.0 → 应得 update-available；只读数不下载不安装。
+cat > "$UPD_DIR/manifest.json" <<'JSON'
+{"schema": 1, "channel": "e2e", "version": "2026.12.23-e2e",
+ "artifacts": {"desktop": {"mac": {"url": "https://oss.example/stand-desktop-99.0-mac.dmg",
+   "sha256": "dd", "sizeBytes": 555777, "version": "99.0", "channel": "e2e"}}}}
+JSON
+(cd "$UPD_DIR" && exec python3 -m http.server "$UPD_PORT" --bind 127.0.0.1 >/dev/null 2>&1) &
+UPD_PID=$!
+launch "STANDKIT_UPDATE_MANIFEST_URL=http://127.0.0.1:$UPD_PORT/manifest.json"
+OK=$(wait_line "B7UPD" 20)
+if [ "$OK" = "1" ]; then
+  record leg6-update-check PASS "{\"log\": \"$(logline B7UPD)\", \"note\": \"desktop.mac 槽位 99.0 > 本机 0.1.0 → update-available；本地清单源，只读数不下载不安装\"}"
+else
+  record leg6-update-check FAIL "{\"note\": \"20s 未见 B7UPD\"}"
+fi
+killapp
+kill "$UPD_PID" 2>/dev/null || true
+wait "$UPD_PID" 2>/dev/null || true
 
 echo "== 清理与共存复核 =="
 killapp

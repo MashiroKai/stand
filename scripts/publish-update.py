@@ -36,8 +36,12 @@
 # Desktop slots (--desktop-win/--desktop-mac, optional): stage the Stand
 # Desktop shell artifacts (NSIS setup exe / macOS dmg) through the same
 # read-back gate and emit the schema-1 additive `artifacts.desktop.{win,mac}`
-# slots (url/sha256/sizeBytes/channel — manifest ruling 2026-12-18 ⑥). The
-# default update form for fleet devices is the desktop installer:
+# slots (url/sha256/sizeBytes/channel — manifest ruling 2026-12-18 ⑥). B-7
+# (batch #5956, 2026-12-23) adds the artifact's own `version` key to the slots
+# (same shape as the ios slot) so the native desktop app's update checker
+# (StandKitCore UpdateChecker.checkMac) compares slot.version against its own
+# CFBundleShortVersionString. The default update form for fleet devices is the
+# desktop installer:
 # ops/bin/stand-desktop-rollout reads these slots and refuses the jar (web)
 # form rather than falling back when a slot is absent. Absent flags keep the
 # snippet byte-identical to the jar-only shape.
@@ -248,6 +252,12 @@ def main():
             'url': f'https://{BUCKET}.{ENDPOINT}/{oss_key}',
             'sha256': dsha,
             'sizeBytes': dsize,
+            # B-7 (batch #5956, 2026-12-23): the artifact's own version (same shape
+            # as the ios slot) so the native desktop app's update checker compares
+            # slot.version against CFBundleShortVersionString. Additive key —
+            # tolerant readers (ops/bin/stand-desktop-rollout resolve_slot) pick
+            # url/sha256/sizeBytes and ignore the rest.
+            'version': dver,
             'channel': channel,
         }
 
