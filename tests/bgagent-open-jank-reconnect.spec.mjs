@@ -103,39 +103,20 @@ function buildHeavy220Messages() {
 
 const FIXTURE = buildHeavy220Messages();
 
-function slicePageWithWsCap(all, limit, beforeIndex, maxBytes) {
+// ws-frame-chunking 批（2026-12-23）：mock 与新服务端同判 —— 申报 frameChunk 的
+// 连接历史页**整页返回**（不再甩老行/不再文内截断；大小问题交给分帧传输）。
+// 旧 mock 的 keepFrom 丢行 + `… [truncated for WebSocket frame size]` 掐尾分支随
+// 旧行为一并退役（本 fixture 用 text 字段，旧掐尾分支对它本就不可达 = 死代码）。
+function slicePage(all, limit, beforeIndex) {
   const total = all.length;
   const rawOffset = beforeIndex == null ? Math.max(0, total - limit) : Math.max(0, beforeIndex - limit);
   const actualLimit = beforeIndex == null ? Math.min(limit, total) : Math.min(limit, beforeIndex);
-  let slice = all.slice(rawOffset, rawOffset + actualLimit);
-  let finalOffset = rawOffset;
-  if (maxBytes && maxBytes > 0 && slice.length > 0) {
-    let bytes = 0;
-    let keepFrom = slice.length - 1;
-    for (let i = slice.length - 1; i >= 0; i--) {
-      const sz = Buffer.byteLength(JSON.stringify(slice[i]), 'utf8');
-      if (i === slice.length - 1 || bytes + sz <= maxBytes) {
-        bytes += sz;
-        keepFrom = i;
-      } else {
-        break;
-      }
-    }
-    finalOffset = rawOffset + keepFrom;
-    slice = slice.slice(keepFrom);
-    // Simulate backend compactOversizedMessageJson when single message > maxBytes
-    slice = slice.map((m) => {
-      if (m.content && Buffer.byteLength(m.content, 'utf8') > maxBytes) {
-        return { ...m, content: m.content.slice(0, Math.floor(maxBytes * 0.75)) + '\n… [truncated for WebSocket frame size]' };
-      }
-      return m;
-    });
-  }
+  const slice = all.slice(rawOffset, rawOffset + actualLimit);
   return {
     messages: slice,
     total,
-    offset: finalOffset,
-    hasMore: finalOffset > 0,
+    offset: rawOffset,
+    hasMore: rawOffset > 0,
   };
 }
 
@@ -258,7 +239,7 @@ async function runViewport(browser, vpCfg) {
     const limit = Number(frame.limit) > 0 ? Number(frame.limit) : 30;
     const beforeIndex = frame.beforeIndex != null ? Number(frame.beforeIndex) : null;
     const maxBytes = frame.maxBytes != null ? Number(frame.maxBytes) : 80 * 1024;
-    const res = slicePageWithWsCap(FIXTURE, limit, beforeIndex, maxBytes);
+    const res = slicePage(FIXTURE, limit, beforeIndex);
     const payloadObj = {
       type: 'historyPage',
       status: 'ok',
@@ -301,7 +282,21 @@ async function runViewport(browser, vpCfg) {
       if (f && f.type === 'getHistory' && f.sessionId) {
         Promise.resolve(window.__hostHandleGetHistory(f)).then((payload) => {
           setTimeout(() => {
-            ws.onmessage && ws.onmessage({ data: payload });
+            // ws-frame-chunking 批：mock 与新服务端同判 —— 载荷超触发线（1MiB
+            // UTF-8）时按 frameChunk 协议逐片投递（客户端按 cid 重组，字节恒等）；
+            // 复用客户端同模块（wsFrameChunk.js）保证协议同形。本 fixture 单页
+            // 远小于触发线 ⇒ 恒走单帧原路；分片腿由 scripts/tests 与 Scala spec 钉。
+            import('/js/wsFrameChunk.js').then(({ splitForSend, chunkFrame, utf8Bytes }) => {
+              if (utf8Bytes(payload) <= 1024 * 1024) {
+                ws.onmessage && ws.onmessage({ data: payload });
+                return;
+              }
+              const parts = splitForSend(payload);
+              const cid = 'mock-' + Math.random().toString(36).slice(2);
+              parts.forEach((body, i) => {
+                ws.onmessage && ws.onmessage({ data: JSON.stringify(chunkFrame(cid, i, parts.length, body)) });
+              });
+            });
           }, 8);
         });
       }

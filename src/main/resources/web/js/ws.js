@@ -39,6 +39,11 @@ import {
 // 旧域回跳批 2026-12-03：同模块另给**控制台域闸** `consoleNavAllowed`——重座腿把
 // 服务端 mint 回来的 consoleUrl 交给 location.href 之前先过闸，旧域/异源地址不跟随。
 import { readReseatContext, resolveReseatTarget, consoleNavAllowed } from './reseatTarget.js';
+// ws-frame-chunking 批（2026-12-23）：出向长帧自动分片 + 入向 frameChunk 重组 ——
+// 纯逻辑零依赖叶子（wsFrameChunk.js），与服务端 WsFrameChunking.scala 同协议同常量。
+// 根因 = 服务端把单帧载入预算当内容上限掐头加占位符；本连接层修法 = 超触发线
+// （1MiB UTF-8）的帧逐片走 socket，接收侧按组拼接（字节恒等），占位符从控制台消灭。
+import { frameTextsForSend, isChunkFrameText, ChunkReassembler } from './wsFrameChunk.js';
 // 本机直连腿的握手前会话续期（作者 2026-12-14 20:15）：叶子模块，纯函数判决
 // （端点/头/兑换 URL），网络与导航留在 ws.js —— 与 reseatTarget.js 同款纪律。
 import { localTicketMintRequest, localTicketSeatUrl } from './localTicketSeat.js';
@@ -650,6 +655,11 @@ export function pendingSendsSnapshot() {
   return pendingSends.map((item) => (item && item.__nfQueued === 1 ? item.msg : item));
 }
 
+// ws-frame-chunking 批（2026-12-23）：入向分片重组器。模块级单例 + onopen 重置 ——
+// 服务端重组器按连接存活，重连后旧半组永远等不到同伴；换新实例即刻清账（旧引擎
+// 半组无害：TTL 亦兜底）。写点唯一 = handleInboundFrame 顶部快判。
+let inboundChunkReassembler = new ChunkReassembler();
+
 /** 连接开启后按序补发 pending 队列（仅由 onopen 调用一次）。
  *  resend-dedup 批（修复批 #569）幂等契约：本函数**无条件按序补发**是「真未送达
  *  ⇒ 补送不丢」的承担腿（离线入队的帧从未被写过任何 socket ⇒ 必然未送达），
@@ -658,6 +668,16 @@ export function pendingSendsSnapshot() {
  *  recentMessageIds 命中 ⇒ 丢弃 + `messageDuplicate` 回执）。因此：用户输入帧
  *  （content 帧 / 排队 drain / 立即发送）的幂等键在 input.js 生成并**跨重发稳定**
  *  （同一条逻辑消息一个 id），重发因此天然无害；ping 等控制帧重发无副作用。 */
+// ws-frame-chunking 批（2026-12-23）：出向统一写口 —— 超触发线（1MiB UTF-8）的
+// 帧自动分片为 frameChunk 组逐条上 socket（服务端按 cid 重组，字节恒等）；短帧
+// 零开销直发（序列化路径与帧语义逐字节不变）。入队补发队列仍存**原帧**：重连后
+// 重发以新 cid 重新分片，半途而废的旧组由服务端 TTL 淘汰（孤组有时限，不静默驻留）。
+function writeFrameNow(msg) {
+  const text = typeof msg === 'string' ? msg : JSON.stringify(msg);
+  const frames = frameTextsForSend(text);
+  for (let k = 0; k < frames.length; k++) state.ws.send(frames[k]);
+}
+
 function flushPendingSends() {
   if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
   while (pendingSends.length > 0) {
@@ -666,7 +686,7 @@ function flushPendingSends() {
     const queued = item && item.__nfQueued === 1;
     const msg = queued ? item.msg : item;
     try {
-      state.ws.send(typeof msg === 'string' ? msg : JSON.stringify(msg));
+      writeFrameNow(msg);
       if (queued && typeof item.onSent === 'function') {
         try { item.onSent(); } catch (e) { console.error('[ws] queued onSent callback error:', e); }
       }
@@ -681,7 +701,7 @@ function flushPendingSends() {
 /** Sensitive one-shot requests must never enter the reconnect queue. */
 export function sendWsIfOpen(msg) {
   if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return false;
-  state.ws.send(typeof msg === 'string' ? msg : JSON.stringify(msg));
+  writeFrameNow(msg);
   return true;
 }
 
@@ -693,7 +713,7 @@ export function sendWsIfOpen(msg) {
  */
 export function sendWs(msg, opts) {
   if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-    state.ws.send(typeof msg === 'string' ? msg : JSON.stringify(msg));
+    writeFrameNow(msg);
     return true;
   }
   // 未连接 ⇒ 入有界队列（不静默丢弃）。溢出丢最旧。
@@ -764,6 +784,16 @@ export function _dispatchFrameForTest(msg) {
 /** 入站帧派发体（2026-12-12 批：从 connect 的闭包提到模块级 —— 派发语义逐字不变，
  *  但用例无需真握手即可驱动；见 spec 缝 `_dispatchFrameForTest`）。 */
 function handleInboundFrame(e) {
+  // ws-frame-chunking 批（2026-12-23）：入向分片重组 —— 服务端对超触发线帧
+  // （长 historyPage 等）逐片发 frameChunk。快判（零解析前缀）命中才进重组器：
+  // 半组在途 ⇒ 直接吞帧（零下游扰动）；补齐 ⇒ 以重组后的完整文本替换事件继续
+  // 走既有派发体（大帧渲染遮蔽的 bigFrame 判据随完整文本长度生效）。坏片丢弃
+  // 有声 warn，孤组 TTL 淘汰 —— 任何路径都不静默造占位符。
+  if (isChunkFrameText(e.data)) {
+    const joined = inboundChunkReassembler.ingestText(e.data);
+    if (joined == null) return;
+    e = { data: joined };
+  }
   // 大帧渲染遮蔽（perf 台账 922 号）：超大帧（historyPage 大页等）的
   // JSON.parse + 处理器同步段本身就是一次主线程长任务 —— 与其让宽限定时器
   // 在阻塞结束前先到（miss 记一笔假账），不如把这段如实标记为渲染在途。
@@ -2027,6 +2057,10 @@ export function connect() {
   let wsDeviceParam = '';
   try { wsDeviceParam = getActiveDeviceId() || ''; } catch (_) { wsDeviceParam = ''; }
   if (wsDeviceParam) wsParams.push(`device=${encodeURIComponent(wsDeviceParam)}`);
+  // ws-frame-chunking 批（2026-12-23）：能力申报 —— 服务端据此开出向分片 +
+  // 入向分片重组两条腿（长 historyPage 整页到达，不再文内截断）。未带此参的
+  // 客户端（中继/移动/老前端）服务端保持既有压缩腿逐字节不变。
+  wsParams.push('caps=frameChunk');
   const wsUrl = `${proto}//${location.host}/ws` +
     (wsParams.length ? `?${wsParams.join('&')}` : '');
   try {
@@ -2040,6 +2074,9 @@ export function connect() {
   let opened = false;
   state.ws.onopen = () => {
     opened = true;
+    // ws-frame-chunking 批（2026-12-23）：重组器随连接换新 —— 服务端重组器按
+    // 连接存活，重连后旧半组永远等不到同伴；即刻换新清账（TTL 亦兜底）。
+    inboundChunkReassembler = new ChunkReassembler();
     // 入场加载卡（接管/入场同族批 2026-11-01 作者令③）：「连接主机」项的真实
     // 完成信号（index.html 门脚本定义；typeof 防御——面不在场即零副作用）。
     try { window.__nfEntry && window.__nfEntry.mark && window.__nfEntry.mark('host', 'done'); } catch (_) {}

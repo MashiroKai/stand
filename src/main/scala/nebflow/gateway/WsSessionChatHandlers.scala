@@ -2046,15 +2046,15 @@ private[gateway] object WsSessionChatHandlers:
 
   // Bounded LRU cache for compacted initial/tail historyPage frames.
   // Invalidated automatically when SessionStore.uiCacheRevision(sessionId) advances.
-  private val wsHistoryPageCache: java.util.Map[(Int, String, Int, Int), CachedWsHistoryPage] =
+  private val wsHistoryPageCache: java.util.Map[(Int, String, Int, Int, Boolean), CachedWsHistoryPage] =
     java.util.Collections.synchronizedMap(
-      new java.util.LinkedHashMap[(Int, String, Int, Int), CachedWsHistoryPage](
+      new java.util.LinkedHashMap[(Int, String, Int, Int, Boolean), CachedWsHistoryPage](
         MaxCachedWsHistoryPages + 1,
         0.75f,
         true
       ):
         override def removeEldestEntry(
-          eldest: java.util.Map.Entry[(Int, String, Int, Int), CachedWsHistoryPage]
+          eldest: java.util.Map.Entry[(Int, String, Int, Int, Boolean), CachedWsHistoryPage]
         ): Boolean = size() > MaxCachedWsHistoryPages
     )
 
@@ -2229,9 +2229,15 @@ private[gateway] object WsSessionChatHandlers:
     effectiveMaxBytes: Int,
     knownFingerprint: Option[Json],
     requestId: Option[String] = None,
-    expectedTrimVersion: Option[Long] = None
+    expectedTrimVersion: Option[Long] = None,
+    chunkCapable: Boolean = false
   ): IO[Json] =
-    val cacheKey = (System.identityHashCode(store), sessionId, limit, effectiveMaxBytes)
+    // ws-frame-chunking 批（2026-12-23）：申报 `frameChunk` 的连接走「整页组装」腿 ——
+    // 单条不再文内截断（占位符消灭）、页不再甩老行（分帧管大小）；缓存键并一维
+    // 能力位，防同会话混连（控制台 + 中继）串页。
+    val cacheKey = (System.identityHashCode(store), sessionId, limit, effectiveMaxBytes, chunkCapable)
+    val wsCaps: (Int, Int) =
+      if chunkCapable then (Int.MaxValue, Int.MaxValue) else effectiveWsCaps(effectiveMaxBytes)
     if beforeIndex.isEmpty then
       store.uiHistoryVersions(sessionId).flatMap { case (revBefore, trimBefore) =>
         val cachedOpt =
@@ -2266,7 +2272,7 @@ private[gateway] object WsSessionChatHandlers:
                   val total = result.total
                   val offset = result.offset
                   val meta = resultMeta(result)
-                  val (singleCap, frameCap) = effectiveWsCaps(effectiveMaxBytes)
+                  val (singleCap, frameCap) = wsCaps
                   val (msgsJson, keptMsgs, finalOffset) = compactHistoryMessagesForWs(msgs, offset, singleCap, frameCap)
                   val finalHasMore = finalOffset > 0
                   val fp = HistoryPageFingerprint.of(keptMsgs, total, finalOffset)
@@ -2354,7 +2360,7 @@ private[gateway] object WsSessionChatHandlers:
                   Some(total)
                 )
               else
-                val (singleCap, frameCap) = effectiveWsCaps(effectiveMaxBytes)
+                val (singleCap, frameCap) = wsCaps
                 val (msgsJson, keptMsgs, finalOffset) = compactHistoryMessagesForWs(msgs, offset, singleCap, frameCap)
                 val finalHasMore = finalOffset > 0
                 val fp = HistoryPageFingerprint.of(keptMsgs, total, finalOffset)
@@ -2418,7 +2424,8 @@ private[gateway] object WsSessionChatHandlers:
         effectiveMaxBytes,
         knownFingerprint,
         requestId,
-        expectedTrimVersion
+        expectedTrimVersion,
+        chunkCapable
       ).flatMap { frame =>
         val frameBytes = frame.noSpaces.getBytes("UTF-8").length.toLong
         NfFileRoutes.recordWsHistoryBytes(frameBytes)
@@ -2509,7 +2516,8 @@ private[gateway] object WsSessionChatHandlers:
               DefaultHistoryMaxBytes,
               None,
               requestId,
-              None
+              None,
+              chunkCapable
             ).flatMap { pageFrame =>
               wsSend(
                 Json
