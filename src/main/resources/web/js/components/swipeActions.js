@@ -35,6 +35,18 @@ export const SWIPE_CLICK_SUPPRESS_PX = 16;
 export const SWIPE_ACTION_BTN_WIDTH = 84;
 export const SWIPE_ACTION_MAX_WIDTH = 260;
 
+/**
+ * 露出宽度硬上限（作者 2026-12-23 10:28 手机截图裁定：录音列表右滑操作区
+ * 「越滑越宽」覆盖大半屏幕）：**margin 让位型行**（录音列表/桌面卡片，
+ * `revealMode: 'margin'`）的露出宽度 = min(操作面自然宽, 行宽 × 本比例)，且
+ * 右对齐整钮收帽——装不下的整钮整颗藏进展开态内容列背后（内容列展开态不透明、
+ * z 序更高），按钮自身保持自然宽不压缩。同一行按钮集不变时露出宽度恒定 ⇒
+ * 重复滑动、不同方向滑动、行内确认态切换都不再变宽。transform 型行（会话列表）
+ * 按 2026-12-19 A 批裁定保持旧视觉，不套本帽（等宽栏已有 SWIPE_ACTION_MAX_WIDTH
+ * / 82vw 上限）。
+ */
+export const SWIPE_MAX_REVEAL_RATIO = 0.5;
+
 /** 越界拖动时的橡皮筋阻尼（与改前逐值一致）。 */
 const SWIPE_RUBBER_BAND = 0.2;
 
@@ -488,19 +500,62 @@ export function enhanceSwipeRow(row, opts = {}) {
   }
   refreshActions();
 
+  /**
+   * 闭合行宽基线（margin 无关，按手势缓存）：margin 让位在 shrink-to-fit 行链上
+   * （rm-list 系 flex 列容器整链 max-content，手机端实证）会**撑大行本身**——
+   * 直接量行 rect 得到的是「已让位行宽」，帽被自身污染而失效。基线必须摘掉当前
+   * margin 再量；结果缓存到下次手势/落态，拖动热路径零额外重排。
+   */
+  let rowBaseWidth = 0;
+
+  function measureRowBaseWidth() {
+    if (rowBaseWidth > 0) return rowBaseWidth;
+    const prev = content.style.marginRight;
+    if (prev) content.style.marginRight = '';
+    const rect = row.getBoundingClientRect();
+    if (prev) content.style.marginRight = prev;
+    rowBaseWidth = rect.width > 0 ? Math.floor(rect.width) : (row.clientWidth || 0);
+    return rowBaseWidth;
+  }
+
+  /**
+   * 操作面展开宽度（露出帽，作者 2026-12-23 10:28 裁定）：margin 让位型行
+   * （`revealMode: 'margin'`）露出宽度 = min(操作面自然宽, 闭合行宽/2)，并**右对齐
+   * 整钮收帽**——从最右钮向左累加，装不下的整钮整颗藏进展开态内容列背后
+   * （内容列展开态是不透明底，z 序在操作面之上），绝不做半钮切片；行内确认对
+   * （取消/确认）是既定两步交互，永远全额露出不收帽。按钮自身保持自然宽
+   * （≥ 各自 min-width，即作者「2 个按钮各 72–88px」口径），面板不加 max-width。
+   * 同一行按钮集不变时该值恒定 ⇒ 重复滑动 / 反向滑动 / 确认态切换不再变宽。
+   * transform 型行（会话列表）按 2026-12-19 A 批裁定保持旧视觉，不套帽。
+   */
   function measureActionsWidth() {
     const w = actionsEl.getBoundingClientRect().width;
-    if (w > 0) return Math.floor(w);
-    if (equalWidth) {
-      return Math.min(visibleButtonCount() * SWIPE_ACTION_BTN_WIDTH, SWIPE_ACTION_MAX_WIDTH);
+    let natural;
+    if (w > 0) {
+      natural = Math.floor(w);
+    } else if (equalWidth) {
+      natural = Math.min(visibleButtonCount() * SWIPE_ACTION_BTN_WIDTH, SWIPE_ACTION_MAX_WIDTH);
+    } else {
+      let sum = 0;
+      for (const entry of entries) {
+        if (!entry.btn.hidden) sum += entry.fallbackWidth;
+      }
+      if (cancelBtn && !cancelBtn.hidden) sum += cancelFallbackWidth;
+      if (confirmBtn && !confirmBtn.hidden) sum += confirmFallbackWidth;
+      natural = sum || 68;
     }
+    if (!marginReveal || confirmModeOn) return natural;
+    const cap = Math.floor(measureRowBaseWidth() * SWIPE_MAX_REVEAL_RATIO);
+    if (cap <= 0 || natural <= cap) return natural;
+    // 右对齐整钮收帽：面板不做约束（rect 恒自然宽），只收「露出多少」。
     let sum = 0;
-    for (const entry of entries) {
-      if (!entry.btn.hidden) sum += entry.fallbackWidth;
+    const visible = actionsEl.querySelectorAll('.swipe-btn:not([hidden])');
+    for (let i = visible.length - 1; i >= 0; i--) {
+      const bw = Math.ceil(visible[i].getBoundingClientRect().width) || 68;
+      if (sum + bw > cap) break;
+      sum += bw;
     }
-    if (cancelBtn && !cancelBtn.hidden) sum += cancelFallbackWidth;
-    if (confirmBtn && !confirmBtn.hidden) sum += confirmFallbackWidth;
-    return sum || 68;
+    return sum > 0 ? sum : Math.min(natural, cap);
   }
 
   function setConfirmMode(on) {
@@ -529,6 +584,7 @@ export function enhanceSwipeRow(row, opts = {}) {
   }
 
   function applyOffset(px, animate) {
+    rowBaseWidth = 0; // 行布局可能随落态/重排变化，基线下次重新量
     currentOffset = px;
     row.classList.toggle('is-animating', Boolean(animate));
     setContentOffset(px);
@@ -584,6 +640,8 @@ export function enhanceSwipeRow(row, opts = {}) {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
       if (btn.hidden || btn.disabled) return;
+      // 面板拖拽收尾的合成 click 不落按钮（真拖拽已由面板手势收态，见下）。
+      if (Date.now() < suppressPanelBtnClickUntil) return;
       const ctx = makeCtx(action);
       if (confirm === 'inline' && (action === confirmAction || action.confirm === true)) {
         enterConfirmMode();
@@ -602,6 +660,7 @@ export function enhanceSwipeRow(row, opts = {}) {
   if (cancelBtn) {
     cancelBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (Date.now() < suppressPanelBtnClickUntil) return;
       exitConfirmMode();
     });
   }
@@ -609,6 +668,7 @@ export function enhanceSwipeRow(row, opts = {}) {
   if (confirmBtn) {
     confirmBtn.addEventListener('click', async (e) => {
       e.stopPropagation();
+      if (Date.now() < suppressPanelBtnClickUntil) return;
       confirmBtn.disabled = true;
       try {
         await inlineConfirm.onConfirm?.(makeCtx(confirmAction));
@@ -672,6 +732,7 @@ export function enhanceSwipeRow(row, opts = {}) {
     startY = e.clientY;
     startTime = Date.now();
     baseOffset = currentOffset;
+    rowBaseWidth = 0; // 新手势起点重量基线
     lock = null;
     captured = false;
   });
@@ -780,6 +841,79 @@ export function enhanceSwipeRow(row, opts = {}) {
 
   row.addEventListener('pointerup', finishPointer);
   row.addEventListener('pointercancel', finishPointer);
+
+  // ── 展开态面板拖拽收回（作者 2026-12-23 裁定：不同方向滑动不再「卡在宽位」）──
+  // 行级手势此前忽略面板上的全部 pointerdown（`actionsEl.contains(target)` 早退），
+  // 行一经展开、触点又落在操作面上（占展开态大半宽度）⇒ 右滑收回永远无从谈起，
+  // 行一直停在展开宽位——用户观感即「越滑越宽」。本轨只管**拖拽**收回：
+  // 真拖拽（≥ SWIPE_CLICK_SUPPRESS_PX 且横向占优）跟手位移、收尾按 38% 露出线落态，
+  // 并吞收尾合成 click（按钮 click 处理器同有 suppress 守卫）；纯点按不动位移，
+  // click 原样落按钮（不走 capture，无重定向）。
+  let panelPid = null;
+  let panelStartX = 0;
+  let panelStartY = 0;
+  let panelBaseOffset = 0;
+  let panelMoved = false;
+  /** 只拦「面板真拖拽收尾」那次合成 click 的独立窗（不与行级 suppressClickUntil
+   *  混用：行级快甩展开也会置 suppressClickUntil，混用会吞掉紧随其后的按钮
+   *  点按——2026-12-23 conv spec ④ 回归实证）。 */
+  let suppressPanelBtnClickUntil = 0;
+
+  function finishPanelDrag(e) {
+    if (panelPid === null || e.pointerId !== panelPid) return;
+    const wasMoved = panelMoved;
+    panelPid = null;
+    panelMoved = false;
+    try {
+      if (actionsEl.hasPointerCapture(e.pointerId)) actionsEl.releasePointerCapture(e.pointerId);
+    } catch { /* ignore */ }
+    if (!wasMoved) return;
+    if (e.type === 'pointercancel') {
+      openSwipe();
+      suppressClickUntil = Date.now() + SWIPE_CLICK_SUPPRESS_MS;
+      suppressPanelBtnClickUntil = suppressClickUntil;
+      return;
+    }
+    const maxW = measureActionsWidth();
+    if (currentOffset > -maxW * SWIPE_OPEN_RATIO) closeSwipe(true);
+    else openSwipe();
+    suppressClickUntil = Date.now() + SWIPE_CLICK_SUPPRESS_MS;
+    suppressPanelBtnClickUntil = suppressClickUntil;
+  }
+
+  actionsEl.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (resolveBool(locked, makeCtx(null))) return;
+    panelPid = e.pointerId;
+    panelStartX = e.clientX;
+    panelStartY = e.clientY;
+    panelBaseOffset = currentOffset;
+    rowBaseWidth = 0; // 新手势起点重量基线
+    panelMoved = false;
+  });
+
+  actionsEl.addEventListener('pointermove', (e) => {
+    if (panelPid === null || e.pointerId !== panelPid) return;
+    const dx = e.clientX - panelStartX;
+    const dy = e.clientY - panelStartY;
+    if (!panelMoved) {
+      if (Math.abs(dx) < SWIPE_CLICK_SUPPRESS_PX || Math.abs(dx) <= Math.abs(dy)) return;
+      panelMoved = true;
+      try { actionsEl.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      row.classList.add('is-swiping');
+      row.classList.remove('is-animating');
+    }
+    const maxW = measureActionsWidth();
+    let next = panelBaseOffset + dx;
+    if (next > 0) next = 0;
+    if (next < -maxW) next = -maxW;
+    currentOffset = next;
+    setContentOffset(next);
+    actionsEl.setAttribute('aria-hidden', next < 0 ? 'false' : 'true');
+  });
+
+  actionsEl.addEventListener('pointerup', finishPanelDrag);
+  actionsEl.addEventListener('pointercancel', finishPanelDrag);
 
   // Keyboard equivalence (Enter/Space opens + focuses the first action; Escape closes).
   if (keyboard) {
