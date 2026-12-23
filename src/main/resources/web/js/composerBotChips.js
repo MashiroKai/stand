@@ -96,11 +96,14 @@ export function findBotMentionEndingAt(text, caret, bots = getMentionTargetsSnap
  * 从 `input.value` 中移除指定 Bot 的所有 `@<BotName>` 引用（含紧随的单个空格）。
  * @param {HTMLTextAreaElement} input
  * @param {any} bot
+ * @param {Array<{id?: string, name: string}>} [bots] 匹配域 = 芯片渲染时的同一份
+ *   targets（群窗 = 群域候选；缺省回退全局快照）。🔴 禁改回全局单源：群窗芯片由
+ *   群域 targets 渲染（群 Bot 名册 + 群成员），拿全局快照重推会漏掉「只在群域
+ *   存在」的目标（群专属 Bot / 非好友成员）⇒ 芯片 × 静默 no-op（bug1，2026-12-23）。
  */
-function removeBotMentionFromInput(input, bot) {
+function removeBotMentionFromInput(input, bot, bots = getMentionTargetsSnapshot()) {
   if (!input || !bot || !bot.name) return;
   const text = input.value || '';
-  const bots = getMentionTargetsSnapshot();
   const hits = extractBotMentions(text, bots).filter(
     (h) => (bot.id && h.bot.id === bot.id && (!bot.kind || !h.bot.kind || bot.kind === h.bot.kind)) || h.bot.name.toLowerCase() === String(bot.name).toLowerCase()
   );
@@ -196,7 +199,8 @@ export function syncComposerBotChips(input, bots = getMentionTargetsSnapshot()) 
     });
     rm.addEventListener('click', (e) => {
       e.stopPropagation();
-      removeBotMentionFromInput(input, bot);
+      // 移除域 = 本次同步用的同一份 targets（群窗 = 群域候选），见函数头注释。
+      removeBotMentionFromInput(input, bot, bots);
     });
     chip.appendChild(rm);
 

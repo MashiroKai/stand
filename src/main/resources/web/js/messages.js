@@ -8885,7 +8885,9 @@ async function sendCurrent(conv, opts) {
       // 失败气泡又插回来（一屏两个失败气泡）。
       const i = chatMsgs.findIndex(x => x.id === tempId);
       if (i >= 0) chatMsgs.splice(i, 1);
-      modalEls.input.value = body;
+      // 🔴 回填走唯一入口 `setComposerText`（bug1 2026-12-23，同族：裸写 value 不发
+      // `composer-text-set` ⇒ 群窗 @ 正文回填后芯片不重挂）。
+      setComposerText(modalEls.input, body);
       syncComposerSend(); // 回填非空文本 ⇒ 发送键回可用态（重试路径不得留假禁用）
       // P2-b：重试 = **同一动作** ⇒ **复用同键**。上游若其实已落库（响应丢失/超时），
       // 服务端按同键回放原行 ⇒ 不再落第二条；若首投真的没到，键首见 ⇒ 正常落一行。
@@ -8984,7 +8986,10 @@ async function sendAttachCurrent(conv, fileList) {
   if (optimistic) {
     // 乐观面上屏**先于**任何网络动作（上传尚未开始）—— 正文随气泡入屏 ⇒ 输入框此刻清空
     // （与 `sendCurrent` 的文本乐观面同拍：正文在屏上只有一处）。
-    modalEls.input.value = '';
+    // 🔴 清空走唯一入口 `setComposerText`（bug1 2026-12-23）：裸写 `value=''` 不发
+    // `composer-text-set` 也不发 `input`，群窗 @ 芯片同步腿收不到 ⇒ 发送后芯片残留
+    // （正文已空、退格无字可删、芯片点不进 —— 作者实拍「@Auto 删不掉」）。
+    setComposerText(modalEls.input, '');
     syncComposerSend();
     pending = mountOptimisticAttachBubble(conv, files, text);
   }
@@ -9006,7 +9011,9 @@ async function sendAttachCurrent(conv, fileList) {
     return false; // 正文回填见 rollbackOptimisticAttach（与 sendCurrent 的失败面同语义：正文不丢）；
     // 社交同标准批：失败也如实上报 ⇒ dispatchSend 保留预发送队列（可重试）。
   }
-  modalEls.input.value = '';
+  // 🔴 清空走唯一入口 `setComposerText`（bug1 2026-12-23，同上条：群窗 @ 芯片
+  // 同步腿需要 `composer-text-set`；裸写 value 不发事件 ⇒ 芯片残留）。
+  setComposerText(modalEls.input, '');
   syncComposerSend();
   // 确认面**原地接管**（锚定 + 权威附件元数据 + 同一条单点渲染）——不新增节点/条目。
   if (pending) settleOptimisticAttach(conv, pending, res);
@@ -9212,7 +9219,9 @@ function rollbackOptimisticAttach(pending, text) {
     if (!stillUsed) { try { URL.revokeObjectURL(face.url); } catch { /* non-critical */ } }
   });
   if (modalEls && text && !modalEls.input.value) {
-    modalEls.input.value = text;
+    // 🔴 回填走唯一入口 `setComposerText`（bug1 2026-12-23）：裸写 value 不发
+    // `composer-text-set` ⇒ 群窗 @ 正文回填后芯片不重挂（text 在芯片无）。
+    setComposerText(modalEls.input, text);
     syncComposerSend();
   }
 }
