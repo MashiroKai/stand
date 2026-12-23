@@ -154,6 +154,33 @@ export function getWebsiteLoginUrl() {
 }
 
 /**
+ * Portal console entry URL (`/portal`) — the device-scoped console handoff
+ * target (desktop-shell device-switch fix batch, 2026-12-23).
+ *
+ * The portal is the ONLY face that routes console scopes across devices
+ * (`/portal?device=<id>` mints a one-time console ticket for that device and
+ * navigates into its console — the author-approved login-first chain,
+ * 2026-12-22). `brand.conf` ships `portalUrl`, but the gateway's `__BRAND__`
+ * injection contract (StaticRoutes.brandScriptJson) does not carry it, so —
+ * same provenance discipline as `getWebsiteLoginUrl()` — the origin is derived
+ * from the injected profile URL, never from `brand.domain` (placeholder
+ * `neblink.example`). Fallback = the live product portal.
+ */
+const PORTAL_URL_FALLBACK = 'https://mystand.space/portal';
+
+export function getPortalUrl() {
+  const raw = /** @type {Brand} */ (brand).profileUrl;
+  if (typeof raw === 'string' && raw.startsWith('https://')) {
+    try {
+      return `${new URL(raw).origin}/portal`;
+    } catch {
+      // fall through to the static fallback
+    }
+  }
+  return PORTAL_URL_FALLBACK;
+}
+
+/**
  * Apply branding to document chrome (the tab title). index.html ships a
  * neutral empty <title>; this sets the real one. There are no brand-bearing
  * meta tags (description/og:title) in index.html at this time.

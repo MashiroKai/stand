@@ -52,6 +52,9 @@ pub struct ShellState {
     pub swapping: AtomicBool,
     pub open_url: Mutex<String>,
     pub startup_error: Mutex<Option<String>>,
+    /// Secondary console windows opened from the tray (multi-open 批
+    /// 2026-12-23): monotonically increasing counter for unique window labels.
+    pub windows: AtomicUsize,
 }
 
 fn open_path(path: &Path) {
@@ -104,6 +107,42 @@ fn reload_window(app: &AppHandle, url: &str) {
             serde_json::to_string(url).unwrap_or_else(|_| "\"/\"".into())
         );
         let _ = w.eval(&js);
+    }
+}
+
+/// 桌面多开（2026-12-23 作者需求「桌面端要能够支持多开…同时控制不同设备」）：
+/// 托盘「新建控制台窗口」开一个**副控制台窗口**——同引擎附着（Attach 语义，
+/// 引擎零增量），窗口加载一张全新的一次性 ticket URL（票据一次性，主窗口那张
+/// 已被消费，副窗口必须重铸）。副窗口内的跨设备切换走控制台自身的门户交接
+/// （deviceSwitch.js 本地直连源对端切换 ⇒ `<portalUrl>?device=<id>`），于是
+/// 「主窗口 = 本机控制台 + 副窗口 = 对端控制台」即可同时控制不同设备。
+///
+/// 边界（多开方案取舍，详见 desktop/README.md）：多**窗口**（同壳同引擎）胜过
+/// 多**实例**（两份壳 + 两份引擎 —— 数据根/端口各自隔离、内存双倍、托盘双份、
+/// 引擎侧单例文件锁会互相拒绝）；副窗口不挂 watcher（引擎死活由主窗口 watcher
+/// 管），关闭即销毁、托盘不增项。附着的引擎归本数据根所有（Refuse 判定不受影响）。
+fn open_console_window(app: &AppHandle, st: &Arc<ShellState>) {
+    let n = st.windows.fetch_add(1, Ordering::SeqCst) + 1;
+    let url = auth::open_url(st.cfg.port, &st.cfg.home, 5000);
+    if url.is_empty() {
+        log_line(&st.cfg.home, "new-window: no console url (engine unreachable?)");
+        return;
+    }
+    let parsed = url
+        .parse::<tauri::Url>()
+        .unwrap_or_else(|_| "http://127.0.0.1:9/".parse().unwrap());
+    let label = format!("console-{n}");
+    let result = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed))
+        .title(format!("Stand · Console {n}"))
+        .inner_size(1280.0, 820.0)
+        .min_inner_size(900.0, 600.0)
+        .build();
+    match result {
+        Ok(_) => log_line(
+            &st.cfg.home,
+            &format!("new-window: opened {label} ({})", auth::redact_url(&url)),
+        ),
+        Err(e) => log_line(&st.cfg.home, &format!("new-window: failed ({e})")),
     }
 }
 
@@ -869,6 +908,7 @@ fn main() {
         swapping: AtomicBool::new(false),
         open_url: Mutex::new(open_url.clone()),
         startup_error: Mutex::new(startup_error.clone()),
+        windows: AtomicUsize::new(0),
     });
 
     let st_setup = state.clone();
@@ -938,11 +978,14 @@ fn main() {
                 swap_ok,
                 None::<&str>,
             )?;
+            // 多开（2026-12-23）：副控制台窗口（同引擎附着 + 全新一次性 ticket）。
+            let new_window_item =
+                MenuItem::with_id(app, "new-window", "新建控制台窗口（多开）", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Stand", true, None::<&str>)?;
             let menu = Menu::with_items(
                 app,
-                &[&show_item, &hide_item, &data_item, &logs_item, &check_update_item, &swap_item, &sep, &quit_item],
+                &[&show_item, &hide_item, &data_item, &logs_item, &check_update_item, &swap_item, &new_window_item, &sep, &quit_item],
             )?;
 
             let mut tray = TrayIconBuilder::with_id("main-tray")
@@ -961,6 +1004,7 @@ fn main() {
                         "open-logs" => open_path(&st.cfg.home.join("logs")),
                         "check-update" => run_check_update_menu(app, &st, &exe_dir_setup),
                         "swap-jar" => run_swap_menu(app, &st, &exe_dir_setup),
+                        "new-window" => open_console_window(app, &st),
                         "quit" => do_quit(app, &st),
                         _ => {}
                     }

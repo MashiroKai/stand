@@ -93,6 +93,16 @@ async function setupConsolePage(context, state, { locale = 'zh-CN', peers = PEER
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e).slice(0, 300)));
 
+  // 控制台页住虚拟 relay 面（https 非本地主机）：2026-12-23 桌面壳切换修复批起，
+  // 本地直连源（127.0.0.1 等 isLocalConsoleOrigin 面）的对端切换改走门户交接
+  // （deviceSwitch.js）——「就地切换 + 零整页刷新」语义是中继面语义（真实现场 =
+  // link.mystand.space），夹具页必须落在非本地源上；`**/api/**` 等路由桩与源无关。
+  await page.route('https://relay.test/**', async (route) => {
+    const u = new URL(route.request().url());
+    const resp = await page.request.get(`${BASE}${u.pathname}${u.search}`);
+    route.fulfill({ response: resp });
+  });
+
   await page.addInitScript(({ loc }) => {
     localStorage.setItem('nebflow_token', 'e2e-token');
     localStorage.setItem('nebflow_locale', loc);
@@ -238,7 +248,7 @@ for (const scheme of ['light', 'dark']) {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
       const { page, errors } = await setupConsolePage(context, state);
 
-      await page.goto(`${BASE}/?device=dev-a`);
+      await page.goto('https://relay.test/?device=dev-a');
       await page.waitForSelector('#activity-avatar', { timeout: 20000 });
       await openDocInCanvas(page, '/dev-a/alpha.md');
       await expect(page.locator('.canvas-tab[data-tab-id="file:/dev-a/alpha.md"]')).toHaveCount(1);
@@ -415,7 +425,7 @@ for (const scheme of ['light', 'dark']) {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: scheme });
       const { page, errors } = await setupConsolePage(context, state);
 
-      await page.goto(`${BASE}/?device=dev-a`);
+      await page.goto('https://relay.test/?device=dev-a');
       await page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 20000 });
       await openDocInCanvas(page, '/dev-a/alpha.md');
 
@@ -532,7 +542,7 @@ test.describe('device switcher polish — desktop unknown/offline hidden, esc + 
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     const { page, errors } = await setupConsolePage(context, state, { peers: [...PEER_DEVICES, UNKNOWN_PEER] });
 
-    await page.goto(`${BASE}/?device=dev-a`);
+    await page.goto('https://relay.test/?device=dev-a');
     await page.waitForSelector('#activity-avatar', { timeout: 20000 });
     await page.locator('#activity-avatar').click();
     const menu = page.locator('.fm-context-menu[role="menu"]');
@@ -567,7 +577,7 @@ test.describe('device switcher polish — mobile long device name + esc + focus 
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: 'light' });
     const { page, errors } = await setupConsolePage(context, state, { peers: [...PEER_DEVICES, LONG_NAME_PEER] });
 
-    await page.goto(`${BASE}/?device=dev-a`);
+    await page.goto('https://relay.test/?device=dev-a');
     await page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 20000 });
     await page.locator('#mobile-dock .dock-key[data-dock="workbench"]').click();
     const switchRow = page.locator('.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="device-switch"]');
@@ -646,7 +656,7 @@ test.describe('device switcher — only the local device remains (light)', () =>
     // —— 桌面头像菜单 ——
     const dctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     const desk = await setupConsolePage(dctx, state, { peers: [] });
-    await desk.page.goto(`${BASE}/?device=dev-a`);
+    await desk.page.goto('https://relay.test/?device=dev-a');
     await desk.page.waitForSelector('#activity-avatar', { timeout: 20000 });
     await desk.page.locator('#activity-avatar').click();
     const dmenu = desk.page.locator('.fm-context-menu[role="menu"]');
@@ -671,7 +681,7 @@ test.describe('device switcher — only the local device remains (light)', () =>
     // —— 手机工作台就地下拉 ——
     const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: 'light' });
     const mob = await setupConsolePage(mctx, state, { peers: [] });
-    await mob.page.goto(`${BASE}/?device=dev-a`);
+    await mob.page.goto('https://relay.test/?device=dev-a');
     await mob.page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 20000 });
     await mob.page.locator('#mobile-dock .dock-key[data-dock="workbench"]').click();
     const switchRow = mob.page.locator('.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="device-switch"]');

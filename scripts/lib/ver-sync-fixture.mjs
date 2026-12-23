@@ -174,7 +174,11 @@ export async function installAppStubs(page, opts = {}) {
   const boot = async () => {
     // 显式作用域 `?device=dev-self`：避免首拍 `/api/neblink/status` 与设备播种竞态
     // （deviceScope 纪元变化会丢弃在途状态回包，登录态需再等一轮轮询）。
-    await page.goto('http://localhost:1/?device=dev-self');
+    // 源 = 虚拟 relay 面（https 非本地主机）：2026-12-23 桌面壳切换修复批起，
+    // 本地直连源（http:/localhost 等引擎自伺服面）的对端切换改走门户交接
+    // （deviceSwitch.js）——设备列表的就地切换语义是**中继面**语义（真实现场
+    // = link.mystand.space），夹具必须落在非本地源上；`**/*` 路由桩与源无关。
+    await page.goto('https://relay.test/?device=dev-self');
     await page.waitForFunction(async (sid) => {
       const s = (await import('/js/state.js')).default;
       return s.activeSessionId === sid && s.ws && s.ws.readyState === 1;
