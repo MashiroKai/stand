@@ -94,6 +94,8 @@ Suite breadth is staged by state, never by branch. A green branch proves only th
 | Merge gate | Immediately after each `--no-ff` merge into `feat/base` | `sbt compile` on the merged `feat/base` tree + `testOnly` for the touched scope, recorded in the merge commit message as `merge gate: compile PASS; testOnly <scope> PASS; tree <sha>` |
 | Full gate | Every 100 accumulated merges; always before a deployment; always before a release/beta line update | Full `sbt test` (serial, ~35–40 min) plus the browser legs the release procedure requires |
 
+As of 2026-12-23, `npm run check:static` (scripts/run-checks.mjs) also carries the scalafmt leg — `scripts/check-scalafmt.mjs` runs the same `sbt scalafmtCheckAll` criterion as `make fmt-check` (SKIP, not a false green, where sbt is absent) — so both spellings cover the same format gate.
+
 Do not run the full suite on a feature branch. Do not defer a merge gate past the next merge: a red merge gate blocks further merges — fix forward through a normal branch or revert that merge commit.
 
 Counter (git-authored — no hand-kept counter file):

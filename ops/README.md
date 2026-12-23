@@ -598,9 +598,9 @@ Windows、零实机可验，不投未测代码（后续批）。
 分级矩阵）spec 直测；实采 XML 样张进 spec。
 
 **未过/后续（如实）**：① macOS 侧守护与去版本化登记未落（见上）；② Linux systemd unit
-未落（方案稿 P1-6，第二期）；③ scalafmtCheckAll 全仓 87 文件基点既有漂移 + scalafmt
-rewrite 破坏语法实证（WeixinSidecarSupervisor `catch{}` 改写后编译红）——格式对齐需要专门
-批＋人工过目，不塞进功能支；④ WSL 未验（方案稿同口径）。
+未落（方案稿 P1-6，第二期）；③ scalafmt 漂移旧账（87 文件基点既有漂移）已清偿——2026-12-23 读数：全仓
+`scalafmtCheckAll` 零漂移（2761 源文件；`.scalafmt.conf` 已除名 `project.git`），格式腿
+收编 `npm run check:static`（sbt 缺席记 SKIP 不假绿）；④ WSL 未验（方案稿同口径）。
 
 **实机演练与事故（guard 支，隔离实例 guard-iso-home/39152，产品登记全程未触碰——事故即时还原）**：
 三场景全过：A 崩溃→两轮探测→DEAD→launcher 拉起（winsort 正确选真包 2026.11.28-beta.1，
