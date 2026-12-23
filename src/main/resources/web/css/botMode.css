@@ -261,7 +261,10 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mh-search-
 }
 
 /* 剪影层：静态 idle 首帧经 brightness(0) 染黑，贴身影的唯一来源（恒定）；
-   档位剂量在下方分档规则里切换，none 档整层不画。 */
+   档位剂量在下方分档规则里切换，none 档整层不画。
+   整层 opacity 0.5（作者 2026-12-23 10:54 报障「阴影有点太重了」后的剂量裁定）：
+   剪影层钉 idle 首帧，工作态姿势差区域原以不透明纯黑露出（实心黑块 = 显脏主因）；
+   0.5 后呈半透明灰影，贴身边/柔影/落地椭圆的层次保留，faint 档仍可见（0.1 起）。 */
 .bot-avatar-pet .bot-avatar-pet-shadow {
   position: absolute;
   inset: 0;
@@ -270,6 +273,7 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mh-search-
   background-repeat: no-repeat;
   image-rendering: pixelated;
   pointer-events: none;
+  opacity: 0.5;
   filter:
     brightness(0)
     drop-shadow(0 1px 0.6px var(--pet-avatar-contact))
