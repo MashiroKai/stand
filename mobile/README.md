@@ -1,8 +1,8 @@
-# Stand 手机端壳（段 2M+ · iOS 优先 · 登录先行）
+# Stand 手机端壳（段 2M+ · iOS 优先 · 官网页面即壳面）
 
-把 Stand 装进手机：纯客户端壳（设备类型 `mobile-client`），引擎是唯一界面与数据来源。
+把 Stand 装进手机：纯客户端壳（设备类型 `mobile-client`），**壳的两张面就是官网 mystand.space 的两张页面本身（作者 2026-12-22 17:57 令，台账 #5872）**：登录面 = 官网登录页（/login），控制台面 = 官网「我的设备」页（/settings）。壳不再自造任何界面（#5862 自造 .nfc 登录卡随 17:19 令退役；「服务器选择」硬核连接面随 splash 化一并退役，原生桥 info/probe/checkUpdate 保留为跨端契约）。
 
-**首屏走登录路线（作者 2026-12-22 13:13 令）：登录（Stand 账号）→ 官网个人主页 → 设备列表选择控制台 → 进入控制台。** 手机端不再出现「引擎地址 + 检测」硬核连接界面；服务器直连收进首屏下方折叠的「服务器选择（高级）」。整条主路径只有页面导航：壳首屏 → mystand.space 登录页 → 登录后落个人主页（/settings）→ 设备行「进入控制台」→ /portal?device= 自动铸一次性票 → 引擎控制台。控制台页面与其 API/WS 对引擎同源，**零跨源 fetch，无 CORS 问题**。作者令 2026-12-20 01:11：iOS 优先；Android 工程冻结（不删、暂不投入）。
+**首屏 = 一张过场 splash，落地即自动前往官网 `/portal` 智能路由**（stand web `proxy.ts` portalGate，生产实测 302 生效）：未登录 → 302 `/login?next=%2Fportal`（官网登录页，登录后经官网 `nf_next` cookie 回 `/portal` 再 302 `/settings#devices`）；已登录 → 302 `/settings#devices`（官网「我的设备」页直达）；会话过期 → 下次冷启动自然回登录页。壳内零会话检测代码，登录回跳全部是官网服务端逻辑。设备行播放钮 → 官网 `/portal?device=` 铸一次性票 → 引擎控制台，控制台页面与其 API/WS 对引擎同源，**零跨源 fetch，无 CORS 问题**。作者令 2026-12-20 01:11：iOS 优先；Android 工程冻结（不删、暂不投入）。
 
 **壳内本地原点与界面包兜底层（A-1，切片⑥ #5954）仍在**：壳自带界面包（`www/console/`，由 `scripts/copy-bundle.mjs` 从仓库 `build/web-dist` 拷入，构建脚本先跑），引擎面的 API/WS 调用经**原生通道**（CapacitorHttp 免 CORS 直连 + ShellBridge `ws*` 原生 WebSocket 桥）重写到引擎基址；界面包带清单 schema=1（`console/assets/manifest.json`，打包期全量校验 + 启动期入口文件复校）。
 
@@ -10,14 +10,12 @@
 
 ```
 mobile/
-  package.json / package-lock.json   # Capacitor 7（core/cli/android/ios，已锁定）；版本 0.3.0（登录先行版）
+  package.json / package-lock.json   # Capacitor 7（core/cli/android/ios，已锁定）；版本 0.4.0（官网页面即壳面版）
   capacitor.config.json              # appId space.mystand.mobile / appName Stand / webDir www
                                      # server.allowNavigation=["*"]：官网与控制台票域名都在壳内 WebView 导航（不弹 Safari）
-                                     # plugins.CapacitorHttp.enabled=true（A-1 原生通道）
-  www/                               # 壳首屏：登录先行主路径 + 折叠「服务器选择（高级）」
-    assets/shell-core.js             # 连接判定核心 + 官网入口常量（node --test 覆盖）
-    assets/shell-net-core.js         # A-1 重写规则核心（/api/ 面与 /ws 的引擎重定向；node --test 覆盖）
-    console/                         # 壳内界面包（生成物，gitignore；scripts/copy-bundle.mjs 拷入+校验）
+  www/                               # 过场 splash（字标 + spinner），落地即 location.replace 到官网 /portal
+    assets/shell-core.js             # 官网入口常量（ORIGIN/ENTRY/LOGIN/SETTINGS；node --test 覆盖）
+    assets/shell.js                  # launcher glue：location.replace(OFFICIAL_ENTRY_URL)
   ios/                               # iOS 平台目录（Windows 上已生成；pod install 留给 Mac）
     build-on-mac.sh                  # ★ Mac 一键构建脚本（6/9 步先跑 copy-bundle.mjs；step 9 产物自检：壳桥编入 + ATS 放行；见下）
   ios-plugin/ShellBridge/            # iOS 宿主桥本地 Pod（info/probe/checkUpdate/getJson + mic* 原生直录 + ws*；static_framework）
@@ -59,10 +57,11 @@ Xcode 27.3 最低支持 **iOS 15.0** 部署目标（仓内已对齐：App 工程
 
 ## 首次启动（作者）
 
-- 首屏点「**登录 Stand 账号**」→ mystand.space 登录页（与官网同一页）→ 登录后落**个人主页**（/settings）→ 设备列表点「**进入控制台**」→ 自动铸票进入控制台。已登录过可直接点「直接打开个人主页」。
-- 「**服务器选择（高级）**」（默认折叠）：直连地址 + 原生检测（绕开 CORS），只在登录路线不可用时用。同一 Wi-Fi 填引擎机局域网地址（如 `192.168.1.10:6138`，端口优先级显式指定 > `NEBFLOW_GATEWAY_PORT` > 6138）；异地直连需手机登录同一 Tailscale。
-- 登录态存 WebView 常规 cookie（官网 httpOnly 会话 cookie），杀 App 重开不丢；重进官网/个人主页都是首屏一次点击。
-- 说明：壳的「检查更新」按钮已随 13:13 令退役（引擎侧 `POST /api/update/client-check` 尚未实现，桩契约与判定映射保留在 shell-core 及其测试里，等引擎开放后再接回）。
+- 打开 App → 过场 splash 一闪 → 自动进 **mystand.space /portal**：未登录落在**官网登录页**（与作者 17:57 截图同一页），登录后自动落**官网「我的设备」页**；已登录过则冷启动直达「我的设备」页。
+- 设备列表点**深色圆播放钮** → 官网 `/portal?device=` 自动铸一次性票进入控制台（与官网完全同一条链路）。
+- 登录态存 WebView 常规 cookie（官网 httpOnly 会话 cookie，WKWebView 默认共享存储，壳零 cookie 自定义代码），杀 App 重开不丢；会话过期自动回登录页。
+- 链路现状（2026-12-22 晚实测）：登录页 / 「我的设备」页在手机上已真实走通（作者 17:57–17:58 两张截图即 iPhone 实拍）。**控制台铸票一跳仍暴露在中继 504 `portal_cycle_timeout` 风险下**——病灶是引擎上行 inbox 满载（stand 仓 `PortalTunnelBridge.WsQueueSlots=64`），根治批 #5848 已在 stand 仓 `fix/neblink-uplink-congestion-20261222` 就绪、用户侧 504 漂亮错误面（有界自动重试）已在 link-server 仓 `feat/portal-504-face-5838-20261222` 就绪，两支均待列车合入后随部署生效。
+- 说明：壳的「检查更新」按钮已随 13:13 令退役；splash 化后浏览器侧判定核心（parseHealth/decideConnection 等）一并从 shell-core 删除（git 历史可考），原生桥三方法保留为跨端契约。
 
 ## 壳内原生直录（App 内录音 + 聊天语音球；2026-12-23）
 

@@ -1,121 +1,51 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
 
 import shellCore from "../www/assets/shell-core.js";
 
-const {
-  parseHealth,
-  isReady,
-  decideConnection,
-  normalizeServerUrl,
-  describeClientCheck,
-  OFFICIAL_ORIGIN,
-  OFFICIAL_LOGIN_URL,
-  OFFICIAL_SETTINGS_URL
-} = shellCore;
+const { OFFICIAL_ORIGIN, OFFICIAL_ENTRY_URL, OFFICIAL_LOGIN_URL, OFFICIAL_SETTINGS_URL } = shellCore;
 
-// ---- health parsing / readiness (mirror desktop engine.rs health tests) ----
+const here = path.dirname(fileURLToPath(import.meta.url));
+const read = (p) => readFile(path.join(here, p), "utf8");
 
-test("parseHealth reads the engine health shape", () => {
-  const h = parseHealth({
-    deviceName: "DESKTOP-SPE3UDA",
-    deviceId: "5c5118fd",
-    phase: "ready",
-    product: "stand",
-    status: "ok",
-    version: "2026.12.15-beta.1"
-  });
-  assert.equal(h.product, "stand");
-  assert.equal(h.version, "2026.12.15-beta.1");
-  assert.equal(h.deviceName, "DESKTOP-SPE3UDA");
-  assert.ok(isReady(h));
-});
-
-test("parseHealth tolerates junk", () => {
-  assert.equal(parseHealth(null), null);
-  assert.equal(parseHealth("nope"), null);
-  const h = parseHealth({});
-  assert.equal(h.product, null);
-  assert.ok(!isReady(h));
-});
-
-// ---- decideConnection: pure-client subset of the desktop Launch/Attach/Refuse ----
-
-test("unreachable refuses (mobile never launches an engine)", () => {
-  const d = decideConnection(null, "stand");
-  assert.equal(d.action, "refuse");
-  assert.equal(d.code, "unreachable");
-});
-
-test("other product refuses with readable reason", () => {
-  const d = decideConnection(parseHealth({ product: "nebflow", status: "ok", phase: "ready" }), "stand");
-  assert.equal(d.action, "refuse");
-  assert.equal(d.code, "other-product");
-  assert.match(d.detail, /nebflow/);
-});
-
-test("warming engine refuses (not ready)", () => {
-  const d = decideConnection(parseHealth({ product: "stand", status: "starting", phase: "warming" }), "stand");
-  assert.equal(d.action, "refuse");
-  assert.equal(d.code, "not-ready");
-});
-
-test("ready stand engine connects", () => {
-  const d = decideConnection(parseHealth({ product: "stand", status: "ok", phase: "ready", version: "2026.12.15-beta.1" }), "stand");
-  assert.equal(d.action, "connect");
-  assert.equal(d.code, "ready");
-});
-
-test("ready stand engine connects via phase-only readiness", () => {
-  const d = decideConnection(parseHealth({ product: "stand", phase: "ready" }), "stand");
-  assert.equal(d.action, "connect");
-});
-
-// ---- server url normalization ----
-
-test("normalizeServerUrl adds scheme and trims path", () => {
-  assert.equal(normalizeServerUrl("192.168.1.10:6138"), "http://192.168.1.10:6138");
-  assert.equal(normalizeServerUrl("http://192.168.1.10:6138/"), "http://192.168.1.10:6138");
-  assert.equal(normalizeServerUrl("  https://engine.lan:6183/console?ticket=x#y "), "https://engine.lan:6183");
-  assert.equal(normalizeServerUrl(""), null);
-  assert.equal(normalizeServerUrl("not a url ??:"), null);
-});
-
-// ---- client-check (stage-1 ② contract) UI mapping ----
-
-test("403 maps to need-auth", () => {
-  const d = describeClientCheck(null, 403);
-  assert.equal(d.state, "need-auth");
-  assert.match(d.text, /credential-required/);
-});
-
-test("four verdicts map to readable text", () => {
-  assert.equal(describeClientCheck({ verdict: "up-to-date" }, 200).state, "ok");
-  const upd = describeClientCheck({ verdict: "update-available", target: { version: "2027.1.0" } }, 200);
-  assert.equal(upd.state, "ok");
-  assert.match(upd.text, /2027\.1\.0/);
-  const inc = describeClientCheck({ verdict: "manifest-incomplete", missing: ["artifacts.mobile.android"] }, 200);
-  assert.equal(inc.state, "warn");
-  assert.match(inc.text, /artifacts\.mobile\.android/);
-  const bad = describeClientCheck({ verdict: "verify-failed", invalid: ["artifact.sha256"] }, 200);
-  assert.equal(bad.state, "warn");
-  assert.match(bad.text, /artifact\.sha256/);
-});
-
-test("invalid-request maps to invalid", () => {
-  const d = describeClientCheck({ ok: false, verdict: "invalid-request", error: "kind required" }, 400);
-  assert.equal(d.state, "invalid");
-  assert.match(d.text, /kind required/);
-});
-
-test("no response maps to error", () => {
-  assert.equal(describeClientCheck(null, 0).state, "error");
-});
-
-// ---- login-first main path (作者 2026-12-22 13:13 令：首屏登录，服务器直连收进高级项) ----
+// ---- official entry points（台账 #5872：登录面/控制台面 = 官网页面本身） ----
 
 test("official entry points are https on the official origin", () => {
   assert.equal(OFFICIAL_ORIGIN, "https://mystand.space");
+  assert.equal(OFFICIAL_ENTRY_URL, "https://mystand.space/portal");
   assert.equal(OFFICIAL_LOGIN_URL, "https://mystand.space/login");
   assert.equal(OFFICIAL_SETTINGS_URL, "https://mystand.space/settings");
+});
+
+// ---- splash 合同：落地即前往官网 /portal 智能路由，壳内零自造界面 ----
+
+test("splash auto-navigates to the official /portal smart router", async () => {
+  const html = await read("../www/index.html");
+  const js = await read("../www/assets/shell.js");
+  // 入口 = 官网 /portal（stand web proxy.ts portalGate）：未登录 302 → /login?next=
+  // （登录面 = 官网登录页）；已登录 302 → /settings#devices（控制台面 = 官网我的设备页）。
+  assert.match(js, /OFFICIAL_ENTRY_URL/);
+  assert.match(html, /assets\/shell-core\.js/);
+  assert.match(html, /assets\/shell\.js/);
+});
+
+test("splash uses location.replace so back never returns to it", async () => {
+  const js = await read("../www/assets/shell.js");
+  assert.match(js, /location\.replace/);
+  assert.doesNotMatch(js, /location\.href\s*=/);
+});
+
+test("no self-made login face or hardcore connect panel remains", async () => {
+  const html = await read("../www/index.html");
+  const js = await read("../www/assets/shell.js");
+  const css = await read("../www/assets/shell.css");
+  // #5862 自造 .nfc 登录卡（作者 2026-12-22 17:19 否）与其按钮/链接全部退役
+  assert.doesNotMatch(html, /nfc|btn-login|link-home/);
+  // 13:13 令已收进高级项的「服务器选择」硬核连接面随 splash 化一并退役
+  assert.doesNotMatch(html, /服务器选择|btn-probe/);
+  assert.doesNotMatch(js, /probe|checkUpdate|normalizeServerUrl/);
+  assert.doesNotMatch(css, /nfc|g2-pill|adv-panel/);
 });
