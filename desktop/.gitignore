@@ -6,5 +6,6 @@ src-tauri/bundle/**
 !src-tauri/bundle/runtime
 src-tauri/bundle/engine/**
 !src-tauri/bundle/engine/.gitkeep
+!src-tauri/bundle/engine/desktop-install.marker
 src-tauri/bundle/runtime/**
 !src-tauri/bundle/runtime/.gitkeep

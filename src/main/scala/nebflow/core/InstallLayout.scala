@@ -16,6 +16,16 @@ import java.io.File
  * RemoteUpdateAction refuses the install.ps1 jar-drift path when it is
  * set (2026-08-28 hazard: in-app update on an msi install silently turned
  * it into a plain-jar layout).
+ *
+ * `desktop-install.marker` is staged by the Stand desktop app (Tauri shell)
+ * NSIS package into the engine payload dir (desktop/src-tauri/bundle/engine/,
+ * installed as `<install>\engine` right next to the engine jar). The
+ * shell-launched JVM has no `-Dapp.dir`, so the app install form is
+ * identified from the running fat jar's own directory instead
+ * (isDesktopAppInstall) — same hazard class as the msi form: a script-driven
+ * update (in-app install leg OR remote fleet update) would swap the
+ * app-managed jar for a script layout the shell doesn't manage, so both legs
+ * refuse it (D-2, 2026-12-23).
  */
 object InstallLayout:
 
@@ -67,4 +77,33 @@ object InstallLayout:
    */
   lazy val isMsiInstall: Boolean =
     isWindows && underAppDir("msi-install.marker").exists(p => new File(p).isFile)
+
+  /** Marker file name identifying the desktop-app engine payload (see header doc). */
+  val DesktopInstallMarker = "desktop-install.marker"
+
+  /** 判定本体（纯函数，测试面）：给定引擎 jar 所在目录，看应用形态标记是否在场。 */
+  def desktopMarkerPresentIn(dir: File): Boolean =
+    new File(dir, DesktopInstallMarker).isFile
+
+  /**
+   * Directory holding the running fat jar (from the classpath code source).
+   * None under sbt / tests (classes directory, not a jar file) and for any
+   * non-file class source — callers must treat None as "not the app form".
+   */
+  lazy val runningJarDir: Option[File] =
+    Option(getClass.getProtectionDomain.getCodeSource)
+      .flatMap(cs => Option(cs.getLocation))
+      .flatMap(loc =>
+        try Option(loc.toURI).map(u => new File(u))
+        catch case _: Throwable => None
+      )
+      .filter(_.isFile) // jar 形态才是安装布局；classes 目录（sbt/test）不算
+      .map(_.getParentFile)
+
+  /**
+   * True when this copy was installed by the Stand desktop app (Tauri
+   * shell): the marker file sits in the same directory as the running jar.
+   */
+  lazy val isDesktopAppInstall: Boolean =
+    runningJarDir.exists(desktopMarkerPresentIn)
 end InstallLayout

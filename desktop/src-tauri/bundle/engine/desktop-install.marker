@@ -1,0 +1,6 @@
+Staged by the Stand desktop app NSIS package (desktop/src-tauri/bundle/engine,
+mapped to <install>\engine next to the engine jar). Its presence marks the
+app-managed engine layout: the engine refuses script-driven updates
+(nebflow.core.InstallLayout.isDesktopAppInstall / RemoteUpdateAction guard,
+D-2 2026-12-23). Updates go through the shell tray menu instead.
+Do not delete; do not stage into script/jar install layouts.

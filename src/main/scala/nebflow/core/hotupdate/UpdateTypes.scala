@@ -150,6 +150,13 @@ enum UpdateReason(val wire: String):
   /** 准备/确认相位：本机是 msi 安装形态，应用内更新会把它变成 jar 布局 ⇒ 拒做。 */
   case MsiInstallUnsupported extends UpdateReason("msi-install-unsupported")
 
+  /**
+   * 准备/确认相位：本机是 Stand 桌面应用（自带引擎）安装形态，脚本式更新会把壳
+   * 托管的引擎包换成脚本布局（壳/引擎版本错开）⇒ 拒做，更新走壳内托盘入口
+   * （D-2，2026-12-23，照 msi 守卫同构）。
+   */
+  case AppInstallUnsupported extends UpdateReason("app-install-unsupported")
+
   /** 准备相位：已有一次更新在安装/重启中（更新排他、无队列）。 */
   case UpdateInFlight extends UpdateReason("update-in-flight")
 

@@ -37,6 +37,8 @@ import nebflow.shared.NebflowLogger
  *
  *   · 无更新闸：通道最新版**不比在役版本更新**（序比较）⇒ `UpToDate`，不下载、不装；
  *   · msi 形态：应用内更新会把它变成 jar 布局 ⇒ 拒做（`MsiInstallUnsupported`）；
+ *   · 桌面应用形态（自带引擎）：脚本式更新会换掉壳托管的引擎包 ⇒ 拒做
+ *     （`AppInstallUnsupported`，更新走壳内托盘入口；D-2，2026-12-23）；
  *   · 排他：已有一次安装/重启在途 ⇒ `UpdateInFlight`（更新排他、无队列）；
  *   · 幂等：同版本已就位 ⇒ 直接回 READY，不重复下载。
  */
@@ -63,6 +65,8 @@ class UpdateCoordinator(
   restart: UpdateCoordinator.RestartSeam = UpdateCoordinator.RestartSeam.Unavailable,
   /** msi 形态判定（既有 `InstallLayout.isMsiInstall`）。 */
   isMsi: () => Boolean = () => nebflow.core.InstallLayout.isMsiInstall,
+  /** 桌面应用（自带引擎）形态判定（既有 `InstallLayout.isDesktopAppInstall`，D-2）。 */
+  isAppForm: () => Boolean = () => nebflow.core.InstallLayout.isDesktopAppInstall,
   now: () => Long = () => System.currentTimeMillis()
 ):
 
@@ -175,6 +179,13 @@ class UpdateCoordinator(
            UpdateReason.MsiInstallUnsupported,
            UpdateStep.Checking,
            "this copy was installed with the Windows msi; an in-app update would turn it into a plain-jar layout — download the msi from the download page instead",
+           None
+         )
+       else if isAppForm() then
+         fail(
+           UpdateReason.AppInstallUnsupported,
+           UpdateStep.Checking,
+           "this copy was installed by the Stand desktop app; an in-app update would replace the app-managed engine package with a script layout the shell does not manage — update from inside the desktop app (tray menu) instead",
            None
          )
        else

@@ -75,7 +75,7 @@ cd desktop && TAURI_BUNDLER_TOOLS_GITHUB_MIRROR="https://gh-proxy.com" npm run t
 ```
 
 - **运行时模块表**：`packaging/jlink-modules.txt` 是 [FROZEN 2026-09-06] 冻结文件，**不改它**；桌面打包在冻结清单之上**额外加 `java.sql`**。原因：beta.4 引擎若缺 `java.sql`，每 ~10s 抛 `NoClassDefFoundError: java/sql/Connection`（DelegateTtlSweep → DelegateIndex）并 exit 1，壳 watcher 无限重启。加了 `java.sql` 后，staged 冒烟 25s 与安装版连续运行 6m32s 均 0 次该错误。
-- **resources 映射**（`tauri.conf.json`）：`bundle/engine → engine`、`bundle/runtime → runtime`，安装后与 exe 同目录。
+- **resources 映射**（`tauri.conf.json`）：`bundle/engine → engine`、`bundle/runtime → runtime`，安装后与 exe 同目录。`bundle/engine/desktop-install.marker`（随包入库，`.gitignore` 白名单放行）随 resources 一并装到 `engine\` 下：引擎按自身 jar 同目录识别该标记判「应用安装形态」，拒收脚本式远端/应用内更新（D-2，2026-12-23，守卫见引擎 `RemoteUpdateAction.installFormRefusalFor` 与 `UpdateCoordinator` 早期闸）；暂存真实 jar 的 `mkdir -p` + `cp` 步骤不会动它。
 - **构建环境**：Tauri CLI 把 NSIS 工具下载到用户目录 `C:\Users\admin\AppData\Local\tauri\`（不装全局软件、无 UAC）；`TAURI_BUNDLER_TOOLS_GITHUB_MIRROR` 只影响工具下载源。
 - **产物**（不入库：`desktop/src-tauri/bundle/` 与 `target/` 已 gitignore，只在证据里记路径/大小/哈希）：
 
@@ -266,7 +266,7 @@ B1 的 15s 宽限在真实窗口场景下不够：点 `Quit Stand` 时引擎 15s
 ## 已知现象与限制
 
 - **整包更新**（壳 + runtime + jar 一起更新）未做，等段 1 版本同步合入后再接；本批补齐的是设计 §五的「本地包」换 jar 路径，发布清单 stable/beta 来源仍未做。
-- **换包（B2-补）边界**：附着模式不换包（菜单置灰）；引擎侧「应用安装形态守卫」未做（`InstallLayout` 只有 msi 守卫，需改 Scala 走 sbt）——守卫上线前不要对应用装的引擎从控制台发远端更新。
+- **换包（B2-补）边界**：附着模式不换包（菜单置灰）。引擎侧「应用安装形态守卫」已随 D-2 落引擎（`InstallLayout.isDesktopAppInstall` + `RemoteUpdateAction.installFormRefusalFor` + `UpdateCoordinator` 早期闸，2026-12-23）：新装的引擎带 `desktop-install.marker` 即拒收脚本式远端/应用内更新；对**已装的旧应用引擎**（jar 内无守卫）从控制台发远端更新仍会换掉壳托管的包——生产 :6138 在换上带守卫的 jar 之前不要对其发远端更新。
 - **Attach 路径**只过了单测（`engine::tests::same_home_attaches` 等），未在真机做「先起引擎再开壳附着」的端到端验收；`--home` 指向标准根 `~/.stand` 的真机验收也未做（红线：只用隔离数据根）。
 - **托盘 watcher 的自动重启**只用单测与代码走读覆盖，未做真机 kill 引擎验收。
 - **`Open data folder` / `Open logs folder`** 菜单项在 B2 只确认存在，未点击验收。
