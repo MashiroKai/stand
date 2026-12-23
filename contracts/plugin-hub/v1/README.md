@@ -6,7 +6,8 @@
 > - `index.schema.json` / `manifest.schema.json` / `listing.schema.json` — 三件静态 JSON 的机器可读契约（JSON Schema 2020-12）；
 > - `fixtures/` — golden fixtures（真实包 `office-viewers` + 最小合成包 `minimal-viewer`，含 zip、sha256、digest、规范化 viewer 输出与样例 index/manifest/listing）；
 > - `listings/<id>.json` — 12 个官方包的 listing 初稿（由 `tools/generate_fixtures.py` 从现役包真实元数据生成，不手写）；
-> - `tools/generate_fixtures.py` — 生成脚本（可重跑复现；不参与运行期）。
+> - `tools/generate_fixtures.py` — 生成脚本（可重跑复现；不参与运行期）；
+> - `tools/validate_catalog.py` — 目录校验工具：三 schema 校验 + 归档 sha256/内容树 digest 逐字节复算（镜像 `PluginRegistry.computeDigest` 配方）+ index↔manifest↔listing 咬合 + 围栏检查；T1 目录仓 CI 直接复用。金样 fixtures 全绿基线 2026-12-23（32 ok / 11 warn / 0 fail，warn = 仅 listing 初稿无本地 manifest 的条目）。
 
 ## 1. 通用规则
 
