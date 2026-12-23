@@ -42,8 +42,11 @@ public protocol EngineAPI: Sendable {
     /// `GET /api/plugins`（插件审批清单 {plugins, rejected, viewerPrefs}）。
     func plugins() async throws -> PluginsPage
     /// `GET /api/usage/aggregate`（用量合计 + 分桶；`dim` ∈ provider|model|
-    /// provider_model|agent|category|hour|day，缺席 = 仅合计）。
-    func usageAggregate(dim: String?, fromMs: Int64?, toMs: Int64?) async throws -> UsageAggregate
+    /// provider_model|agent|category|hour|day，缺席 = 仅合计；B-12 ③ 维度筛选：
+    /// provider/model/agent = 精确匹配过滤（HealthRoutes.scala:344-350 同域——
+    /// 先过滤后分桶，空串 = 缺席向后兼容）。
+    func usageAggregate(dim: String?, fromMs: Int64?, toMs: Int64?,
+                        provider: String?, model: String?, agent: String?) async throws -> UsageAggregate
 
     // MARK: B-11 ①b 录音导入/直录 wire 面（协议要求——B-9 根因同律：只写扩展默认
     // 时 existential 调用永不落具体实现；默认体保留 = 既有测试桩零改动）。

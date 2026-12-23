@@ -1,3 +1,60 @@
+# B-12 web 对照腿修复 + 录音面板余项批 — 批记录
+
+- 台账：接 B-11（基线 f3d132dc6）——①web CDP 对照截图脚手架考古落仓 ②web WS headless 断连修复（会话 cookie 注入）③录音面板余项（hit-0 斜纹升级 + 分时曲线/维度筛选 + 多 chunk E2E）④发布批前置盘点（只盘点不实做）
+- 分支：`feat/app-native-b12-20261224`（自 f3d132dc6 切出）
+- 提交：主批（见 git log）→ 本批块追加
+- 日期：2026-12-24
+- 状态：实现与验证完成——swift build 过（125.1s 全量）；swift test 全绿（XCTest Core **204/0** + UI **39/0** 含新 UsageCurveFilterTests 12/12 + Swift Testing **16/16**）；桌面 E2E 基线 **13/13** + B-12 腿 **3/3** + 共存×5 全 PASS（引擎 PID 2445 不变、auth.json 只读、App 零监听）；web CDP 对照 **6/6**（亮/暗 × messages/recordings/usage，WS 行闸全 PASS rows=16 banner=false）；原生截图 **2/2**（usage 曲线腿亮/暗 2880×1800）
+
+## B-12 做了什么
+
+| 件 | 落地面 | 要点 |
+|---|---|---|
+| `web-console-shot.mjs`（新，落仓） | ① 脚手架考古 | B-9 的 web-console-shot-b9.mjs 只存在于 `.stand/tmp/app-native-b9-20261224/transfer/`（**仓外临时面 = B-10/B-11「未定位」根因**）；本批落仓 `native/macos/scripts/` 并泛化（面板/主题参数化 + readiness 闸读真话） |
+| 兑换链注入（② 修法） | WS 断连修复 | 无头浏览器 `GET /?ticket=`（ConsoleTicketRoutes.scala:53-170）→ 303 + Set-Cookie（HttpOnly 会话 cookie，plain-http 不挂 Secure #522）→ WS 握手过——引擎 break-glass 链**零改动直用**；票值只活在 CDP 导航 URL，stdout 零凭据 |
+| `ConsolePanels.swift` | ③ 分时曲线 | UsagePanelModel.loadCurve（dim=hour 当日窗，带维度目标过滤同色口径）+ selectCell 点格开关 + UsageOverlayView.curveSection（24 槽柱、峰值高亮 = 既有 usageCell3/4 令牌零新增、轴标 0/6/12/18/23、峰值注记；web renderCurveBars :1297-1384 同构）+ STANDKIT_E2E_USAGE_CURVE 自动开腿 |
+| `ConsolePanels.swift` | ③ 维度筛选 | HeatDim 全部/模型/智能体（Top-1 定目标 = rank 聚合 costEquivalent 降序首位，web ruling ⑤ 同构）+ provider/model/agent 三筛选 Menu（模型 = provider_model 复合键 `provider · 模型名`；provider 变更即清模型键 web :365-370 同域）+ 选项源 = 未过滤年窗 rank 聚合 |
+| `EngineAPI.swift` 等 3 处 | ③ wire 面 | usageAggregate 协议要求拓宽 provider/model/agent 精确匹配过滤（HealthRoutes.scala:357-359 同域，空值=缺席）；协议要求 + EnginePanelAPI 契约默认 + URLSessionEngineAPI 实现三点同步（B-9 教训：签名变更全部实现点一起动） |
+| `ConsolePanels.swift` | ③ hit-0 斜纹升级 | 单线 → 三线重复条纹组（web usage.css:262 repeating-linear-gradient 45° 2px on/off 同源近似档登记）+ 点格选中描环 |
+| `ConsolePanels.swift` + 接线 | ③ 多 chunk E2E | RecordingsPanelModel e2eChunkSeconds/e2eCaptureMs 旋钮（STANDKIT_E2E_REC_CHUNK_SECS 0.5…5 夹取 / STANDKIT_E2E_REC_CAPTURE_MS 0…60s 自动收音）+ SessionListModel/DesktopApp/ConsoleShellView 三层接线；生产缺省 5s 语义不变 |
+| `UsageCurveFilterTests.swift`（新） | 单测 | 12 测：rank 键序/Top-1/复合键拆分/小时桶解析/24 槽曲线总量与峰值/日键零点/旋钮夹取/点格状态机/显示标签/维度词表 |
+| `desktop-e2e-b12.sh`/`desktop-shots-b12.sh`（新） | E2E/截图 | B12 三腿（维度/曲线/多 chunk）+ 共存×5（只杀自有 APP_PID）；usage 曲线腿亮/暗 2 张 |
+
+## ② web WS headless 断连——根因与修法（B-8 回执 NOT-RUN 项收口）
+
+- **根因**：web WS 握手鉴权骑 HttpOnly 会话 cookie（ws.js:1047/:2038）；localStorage 长效令牌只写非 HttpOnly cookie（ws.js:2010）——无头全新 profile 无会话 cookie ⇒ 列表恒「连接断开 · 正在重连」（B-8 实测症状）。
+- **修法**：`POST /api/auth/console-ticket`（Bearer 文件令牌，AuthAdminRoutes.scala:45-64，120s 一次性）→ 无头导航 `/?ticket=` → 303 + Set-Cookie → WS 握手过。curl 侧独立验证：mint ok + `HTTP/1.1 303 See Other` + `Location: /` + set-cookie present（值不打印）。
+- **读数**：6/6 腿 `WS-PROBE rows=16 banner=false gate=PASS`（会话行真渲染 + 无断连横幅）；`sync=offline` = 引擎社交上游对账事实（FriendService convUpstreamRef upstreamOk=false），行仍真渲染——非无头腿缺陷，任何客户端同见，如实记录。
+- 诊断旁证：无头页面经 WS 恢复 56 个 canvas 标签（服务器态）= 会话 cookie 已生效。
+
+## 验证读数（全部实测）
+
+- swift build 过（125.1s 全量）；swift test：**Core 204/0 + UI 39/0（UsageCurveFilterTests 12/12）+ Swift Testing 16/16**
+- 桌面 E2E 基线 **13/13**（LEG1 冷启动 3278ms / sessions 13→14 / outbox engineRows=3 / B8LINK 深链 / B7UPD 99.0 / 共存×5 PID 2445 不变）
+- B-12 腿 **3/3**：b12-usage-dims（`B12USAGE dim=全部 target=- filters=-/-/- options=prov:2 model:3 agent:5` + B11USAGE buckets=8 未回归）；b12-usage-curve（`B12CURVE date=2026-12-24 buckets=5 peak=3 max=2826781` 真腿）；b12-rec-multichunk（**chunks=4 真上传**：seq0-3 各 16-19KB ≈ 0.5s@16k×2B + 残块 2.7KB；`finalize=err=HTTP 503 ENGINE_NOT_CONFIGURED` = 引擎未配转写的引擎侧诚实态，与 B-11 导入腿同源——链路已到引擎配置检查，错误如实上屏）
+- web CDP 对照 **6/6**（rows=16 banner=false）；原生截图 **2/2**（b12-{light,dark}-usage-curve.png）
+- 证据：`D:\stand\stand\.stand\tmp\app-native-b12-20261224\evidence\{web,e2e-out,native}\`
+
+## 诚实面
+
+1. finalize/import 的 503 ENGINE_NOT_CONFIGURED 为引擎侧未配转写引擎（非 native 缺陷）；真转写全链需引擎侧配置后复验。
+2. web `sync=offline` 提示条 = 引擎社交上游对账事实，如实渲染（本批不掩盖）；行渲染与会话行闸判据独立于此。
+3. 维度筛选的模型下拉 = provider_model 复合键平铺（web 为 provider→模型级联 standSelect）——同数据面、交互形态近似，登记偏差。
+4. hit-0 斜纹仍为近似档（三线组对 web repeating-linear-gradient 的视觉近似，非逐像素复刻）。
+5. usage 面板点格下钻表格（web drilldown）仍未接——诚实注记随批更新。
+
+## ④ 发布批前置盘点（只盘点，未实做）
+
+| 件 | 现状 | 缺口/前置 |
+|---|---|---|
+| .app 打包 | `make-desktop-app.sh`（debug 手工 bundle 壳，NSMicrophoneUsageDescription 已备）+ `make-release-bundle.sh`（xcodeproj→xcodebuild Release→版本戳→ad-hoc hardened-runtime 签名→codesign -v） | 无（本机 ad-hoc 可跑；spctl rejected 为无 Developer ID 预期读数） |
+| dmg | `make-dmg.sh`（hdiutil UDZO + 挂载回验 + B7DMG-SHA256 读数） | 无 |
+| 更新通道交换面 | `make-appcast.py`（Sparkle 2 形 appcast，其余字段全）+ `make-xcodeproj.py --sparkle`（远程包引用）+ `publish-update.py --desktop-mac` 槽位 | Sparkle 实接 = NOT-RUN（EdDSA 私钥 + `sign_update` 工具；Mac 无出网 github 000 实测）；实接时 Info.plist 补 `SUFeedURL`+`SUEnableAutomaticChecks` |
+| Developer ID 签名/公证 | NOT-RUN | 作者 Apple Developer 证书 + App Store Connect API key（notarytool 凭据面） |
+| .icns 应用图标 | NOT-RUN（Info.plist 已备 CFBundleIconFile 追加位） | 设计源图 |
+| 桌面更新「下载+安装」动作面 | 只读数 | Sparkle 实接或 D 系列安装器语义 |
+| 引擎 REST 建会话跨连接 live 广播 | 引擎侧登记（B-6 起） | 引擎侧批 |
+
 # B-11 录音面板打通批 — 批记录
 
 - 台账：接 B-10（基线 500ba98c8）——①录音面板动作面打通（导入/直录真端点 + 403 根因闭环）②usage 热力图复刻（web 同构）③摘要行工具计数与展开行不符勘误（B-10 未定项）④同尺寸对照截图

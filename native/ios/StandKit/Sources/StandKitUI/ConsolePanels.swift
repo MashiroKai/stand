@@ -395,6 +395,12 @@ final class RecordingsPanelModel {
     /// E2E 脚手架（B-11）：STANDKIT_E2E_REC_CAPTURE=1 自动起直录腿（真 POST /captures；
     /// 属主面 403 = 诚实错误态上屏 + B11REC 打点——E2E 闸读真话）。
     var e2eCaptureStart = false
+    /// E2E 脚手架（B-12）：直录分块秒数（STANDKIT_E2E_REC_CHUNK_SECS，0.5…5 夹取；
+    /// 调小 = 同样时长出多块，长录音多 chunk E2E 面）。
+    var e2eChunkSeconds: Double = 5
+    /// E2E 脚手架（B-12）：自动收音毫秒（STANDKIT_E2E_REC_CAPTURE_MS，0 = 手动；
+    /// 起腿后延时 stopRecording → finalize，多 chunk + finalize 全链可观测）。
+    var e2eCaptureMs: Int64 = 0
     private var e2eImportApplied = false
     private var e2eCaptureApplied = false
 
@@ -481,7 +487,8 @@ final class RecordingsPanelModel {
         chunksSent = 0
         actionPhase = .recording
         actionMessage = nil
-        let rec = MicCaptureRecorder(targetSampleRate: 16_000, chunkSeconds: 5)
+        // B-12 ③ 多 chunk E2E 面：分块秒数可注入（生产缺省 5s 不变）。
+        let rec = MicCaptureRecorder(targetSampleRate: 16_000, chunkSeconds: e2eChunkSeconds)
         recorder = rec
         rec.onEvent = { [weak self] event in
             Task { @MainActor in self?.handleRecorderEvent(event, api: api) }
@@ -604,10 +611,29 @@ final class RecordingsPanelModel {
     }
 
     /// E2E 脚手架：自动起直录腿（一次性；导入腿之后触发，互不并发）。
+    /// B-12 ③ 多 chunk 面：e2eCaptureMs > 0 时起腿后延时自动收音——finalize 全链
+    /// （残块补发 → POST finalize）随腿可观测，不再依赖外部 kill。
     func applyE2ECaptureIfNeeded() async {
         guard e2eCaptureStart, !e2eCaptureApplied else { return }
         e2eCaptureApplied = true
+        NSLog("B11REC capture=armed chunkSecs=\(e2eChunkSeconds) autoStopMs=\(e2eCaptureMs)")
         await startRecording()
+        if e2eCaptureMs > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(e2eCaptureMs) * 1_000_000)
+            await stopRecording()
+        }
+    }
+
+    /// E2E 分块秒数解析（0.5…5 夹取；非法 = 缺省 5——生产语义不变）。
+    static func parseChunkSeconds(_ raw: String?) -> Double {
+        guard let raw, !raw.isEmpty, let v = Double(raw), v.isFinite else { return 5 }
+        return min(5, max(0.5, v))
+    }
+
+    /// E2E 自动收音毫秒解析（0…60_000 夹取；非法 = 0 手动）。
+    static func parseCaptureMs(_ raw: String?) -> Int64 {
+        guard let raw, !raw.isEmpty, let v = Int64(raw) else { return 0 }
+        return min(60_000, max(0, v))
     }
 
     /// 动作错误文案：HTTP 状态 + 引擎错误码（body {code,error}）——属主面 403
@@ -1689,7 +1715,10 @@ final class UsagePanelModel {
             aggregate = try await api.usageAggregate(
                 dim: "day",
                 fromMs: Int64(from.timeIntervalSince1970 * 1000),
-                toMs: Int64(now.timeIntervalSince1970 * 1000))
+                toMs: Int64(now.timeIntervalSince1970 * 1000),
+                provider: filterProvider.isEmpty ? nil : filterProvider,
+                model: filterModel.isEmpty ? nil : Self.modelFilterOf(filterModel),
+                agent: filterAgent.isEmpty ? nil : filterAgent)
         } catch {
             phase = .failed(ContactsPanelModel.errorText(error))
             NSLog("B9DATA usage err=\(ContactsPanelModel.errorText(error))")
@@ -1781,17 +1810,48 @@ final class UsagePanelModel {
         }
     }
 
-    /// 全年热力桶取数（dim=day；随面板 reload 一次）。
+    /// 全年热力桶取数（dim=day；随面板 reload 一次）。B-12 ③：维度筛选同构 web
+    /// loadHeatmap（usageDashboard.js:746-789）——total = 全量 dim=day；model/agent =
+    /// 显式筛选值优先、否则年窗 rank 聚合 Top-1 定目标，再以目标过滤拉 dim=day 重着色。
     func loadHeatmap() async {
         guard let api, hasCredential, !heatmapLoading else { return }
         heatmapLoading = true
         defer { heatmapLoading = false }
         let win = Self.heatmapWindow()
+        let fromMs = Int64(win.gridStart.timeIntervalSince1970 * 1000)
+        let toMs = Int64(win.to.timeIntervalSince1970 * 1000)
         do {
+            // 筛选选项源（未过滤年窗 rank 聚合；web populateFilterOptions :815-838 的
+            // 「配置 ∪ 实际用量」在原生取「实际用量」面——配置面缺引擎解析，诚实近似）。
+            let provAgg = try await api.usageAggregate(
+                dim: "provider", fromMs: fromMs, toMs: toMs, provider: nil, model: nil, agent: nil)
+            let modelAgg = try await api.usageAggregate(
+                dim: "provider_model", fromMs: fromMs, toMs: toMs, provider: nil, model: nil, agent: nil)
+            let agentAgg = try await api.usageAggregate(
+                dim: "agent", fromMs: fromMs, toMs: toMs, provider: nil, model: nil, agent: nil)
+            providerOptions = Self.rankKeys(provAgg)
+            modelOptions = Self.rankKeys(modelAgg)
+            agentOptions = Self.rankKeys(agentAgg)
+
+            // 维度目标（web :750-770 同构）：显式筛选值优先，否则 rank Top-1。
+            var targetFilters: (provider: String?, model: String?, agent: String?) = (nil, nil, nil)
+            switch heatDim {
+            case .total:
+                heatDimValue = ""
+            case .model:
+                let target = filterModel.isEmpty ? Self.topKey(modelAgg) : filterModel
+                heatDimValue = target
+                targetFilters = (Self.providerOf(target), Self.modelNameOf(target), nil)
+            case .agent:
+                let target = filterAgent.isEmpty ? Self.topKey(agentAgg) : filterAgent
+                heatDimValue = target
+                targetFilters = (nil, nil, target.isEmpty ? nil : target)
+            }
             let agg = try await api.usageAggregate(
-                dim: "day",
-                fromMs: Int64(win.gridStart.timeIntervalSince1970 * 1000),
-                toMs: Int64(win.to.timeIntervalSince1970 * 1000))
+                dim: "day", fromMs: fromMs, toMs: toMs,
+                provider: filterProvider.isEmpty ? targetFilters.provider : filterProvider,
+                model: filterModel.isEmpty ? targetFilters.model : Self.modelFilterOf(filterModel),
+                agent: filterAgent.isEmpty ? targetFilters.agent : filterAgent)
             heatmapByDate = Dictionary(agg.buckets.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
             heatmapLoaded = true
             heatmapError = nil
@@ -1802,11 +1862,181 @@ final class UsagePanelModel {
             }
             // E2E 读数行（B-11 ②）：桶数/非零天/cost 档分布——闸门读真话。
             NSLog("B11USAGE heatmap buckets=\(agg.buckets.count) nonZero=\(nonZero) costLevels=\(dist)")
+            // E2E 读数行（B-12 ③）：维度/目标/筛选/选项源——闸门读真话。
+            NSLog("B12USAGE dim=\(heatDim.rawValue) target=\(heatDimValue.isEmpty ? "-" : heatDimValue) " +
+                  "filters=\(filterProvider.isEmpty ? "-" : filterProvider)/\(filterModel.isEmpty ? "-" : filterModel)/" +
+                  "\(filterAgent.isEmpty ? "-" : filterAgent) " +
+                  "options=prov:\(providerOptions.count) model:\(modelOptions.count) agent:\(agentOptions.count)")
+            // E2E 脚手架（B-12）：自动点开当日分时曲线（读数腿/截图腿；一次性）。
+            if e2eCurveAuto, curveDate == nil {
+                selectCell(dayKey: Self.dayKey(Date()))
+            }
         } catch {
             heatmapLoaded = false
             heatmapError = ContactsPanelModel.errorText(error)
             NSLog("B11USAGE heatmap err=\(heatmapError!)")
         }
+    }
+
+    // MARK: B-12 ③ 维度筛选 + 分时曲线（usageDashboard.js v1.3 ruling ⑤/③ 同构）
+
+    /// 热力图维度（web heatDim 'total'|'model'|'agent' ruling ⑤；model 用
+    /// provider_model 复合键 Top-1）。
+    enum HeatDim: String, CaseIterable {
+        case total = "全部"
+        case model = "模型"
+        case agent = "智能体"
+    }
+
+    var heatDim: HeatDim = .total {
+        didSet { Task { await loadHeatmap() } }
+    }
+    /// 全局精确匹配筛选（web filters :50；'' = 全部）。
+    /// provider 变更即清模型筛选（web :365-370：复合键绑定 provider+model，
+    /// 换 provider 后旧模型键必然失效）；清空触发 filterModel.didSet 重载，
+    /// 无模型键时自身重载——单次变更恰好一次取数。
+    var filterProvider = "" {
+        didSet {
+            if !filterModel.isEmpty { filterModel = "" }
+            else { Task { await loadHeatmap() } }
+        }
+    }
+    /// 模型筛选 = provider_model 复合键「provider/model」。
+    var filterModel = "" {
+        didSet { Task { await loadHeatmap() } }
+    }
+    var filterAgent = "" {
+        didSet { Task { await loadHeatmap() } }
+    }
+    /// 维度当前着色值（'' = total 视图；web heatDimValue :48）。
+    private(set) var heatDimValue = ""
+    /// 筛选选项源（未过滤年窗 rank 桶键，costEquivalent 降序）。
+    private(set) var providerOptions: [String] = []
+    private(set) var modelOptions: [String] = []
+    private(set) var agentOptions: [String] = []
+
+    /// 分时曲线状态（web curveDate :70 / loadCurve :1264）：选中格日键；nil = 收起。
+    var curveDate: String?
+    private(set) var curveBuckets: [UsageBucketDTO] = []
+    private(set) var curveError: String?
+    /// E2E 脚手架（B-12）：STANDKIT_E2E_USAGE_CURVE=1 热力图落位后自动点开当日
+    /// 分时曲线（simctl 无法注入点按；缺席 = 零开销）。
+    var e2eCurveAuto = false
+
+    /// 点格开关曲线（同格再点 = 收起；web 点格载入分时面同语义）。
+    func selectCell(dayKey: String) {
+        if curveDate == dayKey {
+            curveDate = nil
+            curveBuckets = []
+        } else {
+            curveDate = dayKey
+            Task { await loadCurve(dayKey) }
+        }
+    }
+
+    /// 分时桶取数（web loadCurve :1264-1295：dim=hour、当日窗、带全局筛选 +
+    /// 维度目标过滤——曲线与热力图同色口径）。
+    func loadCurve(_ dateKey: String) async {
+        guard let api, hasCredential else { return }
+        guard let dayStart = Self.dayStartMs(dateKey) else { return }
+        do {
+            var targetFilters: (provider: String?, model: String?, agent: String?) = (nil, nil, nil)
+            switch heatDim {
+            case .total: break
+            case .model:
+                let target = heatDimValue
+                targetFilters = (Self.providerOf(target), Self.modelNameOf(target), nil)
+            case .agent:
+                targetFilters = (nil, nil, heatDimValue.isEmpty ? nil : heatDimValue)
+            }
+            let agg = try await api.usageAggregate(
+                dim: "hour", fromMs: dayStart, toMs: dayStart + 86_400_000,
+                provider: filterProvider.isEmpty ? targetFilters.provider : filterProvider,
+                model: filterModel.isEmpty ? targetFilters.model : Self.modelFilterOf(filterModel),
+                agent: filterAgent.isEmpty ? targetFilters.agent : filterAgent)
+            curveBuckets = agg.buckets
+            curveError = nil
+            if curveDate == dateKey {
+                let peak = Self.peakHour(of: agg.buckets)
+                NSLog("B12CURVE date=\(dateKey) buckets=\(agg.buckets.count) peak=\(peak.0) max=\(peak.1)")
+            }
+        } catch {
+            curveError = ContactsPanelModel.errorText(error)
+            NSLog("B12CURVE date=\(dateKey) err=\(curveError!)")
+        }
+    }
+
+    // MARK: B-12 ③ 纯函数面（测试钉住；web 同构换算）
+
+    /// rank 聚合桶键（costEquivalent 降序；web pickTop :720-726 同域）。
+    static func rankKeys(_ agg: UsageAggregate) -> [String] {
+        agg.buckets
+            .sorted { ($0.costEquivalent ?? 0) > ($1.costEquivalent ?? 0) }
+            .map(\.key)
+    }
+
+    /// Top-1 桶键（rank 首位；无桶 = ''）。
+    static func topKey(_ agg: UsageAggregate) -> String {
+        rankKeys(agg).first ?? ""
+    }
+
+    /// 复合键 → provider 过滤值（首个「/」前段；无「/」= 整键 unknown 段缺席 → nil）。
+    static func providerOf(_ composite: String) -> String? {
+        guard let idx = composite.firstIndex(of: "/") else { return nil }
+        let p = String(composite[..<idx])
+        return (p.isEmpty || p == "unknown") ? nil : p
+    }
+
+    /// 复合键 → model 过滤值（首个「/」后段；无「/」= 整键）。
+    static func modelNameOf(_ composite: String) -> String? {
+        guard let idx = composite.firstIndex(of: "/") else { return composite.isEmpty ? nil : composite }
+        let m = String(composite[composite.index(after: idx)...])
+        return m.isEmpty ? nil : m
+    }
+
+    /// 模型筛选复合键 → model 过滤参数（复合键 provider 段随 provider 筛选下发）。
+    static func modelFilterOf(_ composite: String) -> String? {
+        modelNameOf(composite)
+    }
+
+    /// 日键 → 当日 0 点 epoch ms（本地时区；引擎 from/to 同域）。
+    static func dayStartMs(_ dateKey: String, calendar: Calendar = .current) -> Int64? {
+        let parts = dateKey.split(separator: "-")
+        guard parts.count == 3, let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]),
+              var comp = calendar.date(from: DateComponents(year: y, month: m, day: d)) else { return nil }
+        comp = calendar.startOfDay(for: comp)
+        return Int64(comp.timeIntervalSince1970 * 1000)
+    }
+
+    /// 小时桶解析（key "YYYY-MM-DDTHH:00" → 0...23；web :1306 slice(11,13) 同域）。
+    static func hourKey(_ bucketKey: String) -> Int? {
+        guard bucketKey.count >= 13 else { return nil }
+        let hh = bucketKey.dropFirst(11).prefix(2)
+        return Int(hh)
+    }
+
+    /// 峰值小时与峰值总量（web renderCurveBars :1309-1314 同构；max>0 才有峰）。
+    static func peakHour(of buckets: [UsageBucketDTO]) -> (Int, Int64) {
+        var byHour: [Int: Int64] = [:]
+        for b in buckets {
+            guard let h = hourKey(b.key) else { continue }
+            byHour[h, default: 0] += (b.inputTokens ?? 0) + (b.outputTokens ?? 0)
+        }
+        var peak = (0, Int64(0))
+        for (h, v) in byHour.sorted(by: { $0.key < $1.key }) where v > peak.1 {
+            peak = (h, v)
+        }
+        return peak
+    }
+
+    /// 24 小时槽总量（缺桶 = 0；值 = 输入+输出，web totalOf 同口径）。
+    static func curveTotals(_ buckets: [UsageBucketDTO]) -> [Int64] {
+        var out = [Int64](repeating: 0, count: 24)
+        for b in buckets {
+            guard let h = hourKey(b.key), h >= 0, h < 24 else { continue }
+            out[h] += (b.inputTokens ?? 0) + (b.outputTokens ?? 0)
+        }
+        return out
     }
 }
 
@@ -1945,8 +2175,9 @@ struct UsageOverlayView: View {
     private let heatCell: CGFloat = 11
     private let heatGap: CGFloat = 2
 
-    /// 热力图区段：模式切换 + 月份标尺 + 网格 + 图例（web #usage-grid/#usage-months/
-    /// #usage-legend 同构）。
+    /// 热力图区段：维度切换（B-12 ③）+ 模式切换 + 筛选行 + 月份标尺 + 网格 +
+    /// 图例 + 分时曲线（web #usage-heatwrap/#usage-filters/#usage-grid/
+    /// #usage-months/#usage-legend/#usage-curve 同构）。
     @ViewBuilder
     private var heatmapSection: some View {
         if model.heatmapLoaded {
@@ -1956,6 +2187,20 @@ struct UsageOverlayView: View {
                         .font(DS.font(named: "hint").weight(.medium))
                         .foregroundStyle(DS.frameText)
                     Spacer(minLength: 0)
+                    ForEach(UsagePanelModel.HeatDim.allCases, id: \.self) { d in
+                        Button {
+                            model.heatDim = d
+                        } label: {
+                            Text(d.rawValue)
+                                .font(DS.font(named: "meta"))
+                                .foregroundStyle(model.heatDim == d ? DS.frameTextBright : DS.frameTextMuted)
+                                .padding(.horizontal, DS.space(named: "s2"))
+                                .frame(height: 22)
+                                .background(Capsule().fill(model.heatDim == d ? DS.rowActive : Color.clear))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("热力图维度：\(d.rawValue)")
+                    }
                     ForEach(UsagePanelModel.HeatmapMode.allCases, id: \.self) { m in
                         Button {
                             model.heatmapMode = m
@@ -1971,6 +2216,7 @@ struct UsageOverlayView: View {
                         .accessibilityLabel("热力图模式：\(m.rawValue)")
                     }
                 }
+                usageFilterRow
                 ScrollView(.horizontal, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 3) {
                         heatmapMonths
@@ -1978,6 +2224,9 @@ struct UsageOverlayView: View {
                     }
                 }
                 heatmapLegend
+                if model.curveDate != nil {
+                    curveSection
+                }
             }
             .padding(DS.space(named: "s2"))
             .background(RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous)
@@ -1989,6 +2238,144 @@ struct UsageOverlayView: View {
                 .font(DS.font(named: "meta"))
                 .foregroundStyle(DS.frameTextDim)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// 维度筛选行（web .ud-filters #usage-filter-provider/model/agent :357-405 同构：
+    /// 来源/模型/智能体三选，'' = 全部；provider 变更清模型键的语义在模型层 didSet）。
+    private var usageFilterRow: some View {
+        HStack(spacing: DS.space(named: "s1")) {
+            usageFilterMenu(
+                label: "来源", selection: model.filterProvider, options: model.providerOptions) {
+                model.filterProvider = $0
+            }
+            usageFilterMenu(
+                label: "模型", selection: model.filterModel, options: model.modelOptions,
+                display: Self.modelOptionLabel) {
+                model.filterModel = $0
+            }
+            usageFilterMenu(
+                label: "智能体", selection: model.filterAgent, options: model.agentOptions) {
+                model.filterAgent = $0
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// 复合键显示（usageDashboard.js:287 模型维度行身份同构：`provider · 模型名`）。
+    static func modelOptionLabel(_ composite: String) -> String {
+        guard let idx = composite.firstIndex(of: "/") else { return composite }
+        let p = composite[..<idx], m = composite[composite.index(after: idx)...]
+        let provider = p.isEmpty || p == "unknown" ? "未知来源" : String(p)
+        return "\(provider) · \(m)"
+    }
+
+    /// 下拉筛选（web ud-select glass-control 同域：胶囊 + 标签·值·箭头）。
+    private func usageFilterMenu(label: String, selection: String, options: [String],
+                                 display: ((String) -> String)? = nil,
+                                 onChange: @escaping (String) -> Void) -> some View {
+        Menu {
+            Button("全部") { onChange("") }
+            ForEach(options, id: \.self) { opt in
+                Button(display?(opt) ?? opt) { onChange(opt) }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(label)
+                    .font(DS.font(named: "meta"))
+                    .foregroundStyle(DS.frameTextMuted)
+                Text(selection.isEmpty ? "全部" : (display?(selection) ?? selection))
+                    .font(DS.font(named: "meta").weight(.medium))
+                    .foregroundStyle(DS.frameTextBright)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .medium))
+                    .foregroundStyle(DS.frameTextMuted)
+            }
+            .padding(.horizontal, DS.space(named: "s2"))
+            .frame(height: 22)
+            .background(Capsule().fill(DS.surface.opacity(0.6)))
+            .overlay(Capsule().strokeBorder(DS.glassBorder, lineWidth: 1))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("用量筛选：\(label)")
+    }
+
+    /// 分时曲线段（web .ud-curve :312-353 + loadCurve/renderCurveBars :1264-1384 同构：
+    /// 标题「M月d日 分时用量」+ 24 槽柱（常态 sapphire .55 档、峰值 .85 档 = 既有
+    /// usageCell3/4 令牌零新增）+ 轴标 0/6/12/18/23 + 峰值注记）。
+    @ViewBuilder
+    private var curveSection: some View {
+        VStack(alignment: .leading, spacing: DS.space(named: "s1")) {
+            HStack {
+                Text(curveTitle)
+                    .font(DS.font(named: "hint").weight(.medium))
+                    .foregroundStyle(DS.frameText)
+                Spacer(minLength: 0)
+                Button {
+                    if let d = model.curveDate { model.selectCell(dayKey: d) }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(DS.frameTextMuted)
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("收起分时曲线")
+            }
+            if let err = model.curveError {
+                Text("分时读取失败：\(err)")
+                    .font(DS.font(named: "meta"))
+                    .foregroundStyle(DS.frameTextDim)
+            } else {
+                curveBars
+            }
+        }
+        .padding(DS.space(named: "s2"))
+        .background(RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous)
+            .fill(DS.surface.opacity(0.72)))
+        .overlay(RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous)
+            .strokeBorder(DS.glassBorder, lineWidth: 1))
+        .accessibilityLabel("分时曲线")
+    }
+
+    private var curveTitle: String {
+        guard let key = model.curveDate else { return "" }
+        let parts = key.split(separator: "-").compactMap { Int($0) }
+        return parts.count == 3 ? "\(parts[1])月\(parts[2])日 分时用量" : key + " 分时用量"
+    }
+
+    /// 24 槽柱面（W 比例 web 504×132 slot21/bar15 → 原生 barW 13/gap 8×24 = 512；
+    /// 槽总量 = 输入+输出，零值不出柱；峰值注记 web :1358-1367 同构）。
+    private var curveBars: some View {
+        let totals = UsagePanelModel.curveTotals(model.curveBuckets)
+        let maxV = totals.max() ?? 0
+        let peak = totals.firstIndex(of: maxV) ?? 0
+        let baseH: CGFloat = 72
+        return VStack(alignment: .leading, spacing: 4) {
+            if maxV > 0 {
+                Text("峰值 \(peak)时 · \(maxV.tokenCountText)")
+                    .font(DS.font(named: "meta"))
+                    .foregroundStyle(DS.frameTextDim)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                ForEach(0..<24, id: \.self) { h in
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(totals[h] > 0 ? (h == peak ? DS.usageCell4 : DS.usageCell3) : DS.etchedBg)
+                        .frame(width: 13,
+                               height: totals[h] > 0 ? max(3, baseH * CGFloat(Double(totals[h]) / Double(max(1, maxV)))) : 2)
+                }
+            }
+            HStack(spacing: 8) {
+                ForEach(0..<24, id: \.self) { h in
+                    Text([0, 6, 12, 18, 23].contains(h) ? String(format: "%02d", h) : " ")
+                        .font(.system(size: 8))
+                        .foregroundStyle(DS.frameTextDim)
+                        .frame(width: 13, alignment: .center)
+                }
+            }
         }
     }
 
@@ -2036,26 +2423,49 @@ struct UsageOverlayView: View {
         }
     }
 
-    /// 单格（分档着色 + tooltip；hit-0 加斜纹近似——web repeating-linear-gradient
-    /// 逐字复刻登记为近似档）。
+    /// 单格（分档着色 + tooltip；hit-0 加重复斜纹近似档；点格开关分时曲线，
+    /// 选中格描环——web 点格载分时面同语义）。
     private func heatCell(_ date: Date, calendar: Calendar) -> some View {
         let level = model.level(for: date, calendar: calendar)
         let bucket = model.heatmapByDate[UsagePanelModel.dayKey(date, calendar: calendar)]
+        let dayKey = UsagePanelModel.dayKey(date, calendar: calendar)
         let isHitZero = model.heatmapMode == .hit && level == 0
+        let isSelected = model.curveDate == dayKey
         return RoundedRectangle(cornerRadius: 2, style: .continuous)
             .fill(Self.heatColor(level: level))
             .overlay {
                 if isHitZero {
-                    Rectangle()
-                        .fill(DS.frameTextDim.opacity(0.35))
-                        .frame(height: 1)
-                        .rotationEffect(.degrees(-45))
-                        .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
+                    Self.hitZeroStripes(size: heatCell)
+                }
+            }
+            .overlay {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .strokeBorder(DS.frameTextBright, lineWidth: 1)
                 }
             }
             .frame(width: heatCell, height: heatCell)
+            .contentShape(Rectangle())
+            .onTapGesture { model.selectCell(dayKey: dayKey) }
             .help(Self.heatTooltip(date: date, bucket: bucket, calendar: calendar))
             .accessibilityLabel(Self.heatTooltip(date: date, bucket: bucket, calendar: calendar))
+    }
+
+    /// hit-0 重复斜纹近似档（web usage.css:262 repeating-linear-gradient(45deg,
+    /// transparent 0 2px, rgba(128,128,128,.08) 2px 4px) 逐字复刻登记为近似档；
+    /// B-12 ③ 由单线升级为三线重复条纹组，45° 间距 ≈ 格径 1/3）。
+    static func hitZeroStripes(size: CGFloat) -> some View {
+        ZStack {
+            ForEach(0..<3, id: \.self) { i in
+                Rectangle()
+                    .fill(DS.frameTextDim.opacity(0.30))
+                    .frame(width: size * 1.6, height: 1.2)
+                    .rotationEffect(.degrees(-45))
+                    .offset(y: CGFloat(i - 1) * (size / 3))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
     }
 
     /// 分档取色（DS 令牌面：0 = etched；1..4 = usageCell1..4——亮暗两档由动态色解析）。
@@ -2113,7 +2523,7 @@ struct UsageOverlayView: View {
     }
 
     private var honestNote: some View {
-        Text("分时曲线 / 维度筛选 / 点格下钻未接（B-11 接合计面 + 年度热力图）")
+        Text("下钻表格未接（B-12 已接分时曲线 + 维度筛选；web drilldown 表格面缺位）")
             .font(DS.font(named: "meta"))
             .foregroundStyle(DS.frameTextDim)
     }
