@@ -1,3 +1,18 @@
+# Worktree Manifest — 桌面壳切换控制台根因修复 + 桌面多开批（fix/desktop-device-switch-multi-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `fix/desktop-device-switch-multi-20261223`（自 feat/base 实测 tip `ae0ba997e` 切出；waiting-merge，不 push、不打 tag、不改 VERSION、不动 feat/base）
+- **Task**: 作者 2026-12-23 17:58 飞书令——①「mac 桌面端进行切换控制台的时候一直切换不到其他设备」（bug 定位+修复）；②「桌面端要能够支持多开…同时控制不同设备」（设计+最小可用）；「手机端能够做到的话也最好支持」（评估+结论）。
+- **根因**（Mac 实证 + 源码锚点）: 桌面壳把控制台开在**本引擎自伺服面**（shell.log `decision=Attach … console url: http://127.0.0.1:6138?<redacted>`）；就地切对端 = WS 带 `?device=<peer>` 重连**本引擎**，引擎不是中继、无法按作用域路由（`WebSocketRoutes.scala logDeviceScopeUpgrade` 只 WARN：Mac daemon.out 17:45-17:49 四条 `[device-scope] ws upgrade scope=5c5118fd…/f2b9699f… 未由本机身份满足`，scope=对端引擎设备 DESKTOP-SPE3UDA/KAI，ownDeviceId=Mac），本引擎帧又被前端来源守卫（deviceScope 2026-12-13 批 `evaluateConfigFrameSource`/`admitInboundFrame`）判 foreign 永久拒绝 ⇒ 控制台永远加载态。作用域路由只存在于中继伺服的控制台面。
+- **修法①**（web 层，3 源文件）: `deviceSwitch.js` `switchToDevice` 加本地直连源对端闸（`ws.js isLocalConsoleOrigin`：`http:`/环回主机）——切在线对端不走就地改写，改**门户交接**：导航 `<portalUrl>?device=<peerId>`（复用作者 2026-12-22 登录先行链，门户铸一次性票进对端控制台，中继面按作用域路由）；本机目标（恢复路径）与中继面就地切换零回归；`brand.js` 新增 `getPortalUrl()`（profileUrl origin 派生，`__BRAND__` 注入契约不动）。手机壳原点（`capacitor://localhost`，hostname 命中闸）就地下拉切对端同享此修——手机端「可行替代」即此（iOS 多实例平台性不可能，并列多控制台登记候选）。
+- **修法②**（壳层）: 托盘新增「新建控制台窗口（多开）」（`main.rs open_console_window`）——同引擎附着、全新一次性 ticket、标签 `console-<n>`；副窗口不挂 watcher、关闭即销毁；取舍：多**窗口**（取）vs 多**实例**（数据根/端口/单实例锁互相挡路，否）vs 壳内多标签（自造窗口管理，否）。未做登记：设备行「在新窗口打开」直达腿、副窗口托盘聚合、iOS 并列多控制台。
+- **测试件**: 新 `tests/device-switch-portal-handoff.spec.mjs`（13 断言：交接导航/作用域零改写/零 WS 重连/本机恢复路径/中继面零回归/离线零动作）；5 个既有夹具的就地切换腿从本地源迁虚拟中继面 `https://relay.test`（page.route 代理到本地静态服务）——这些腿测的是中继面语义，夹具原用 127.0.0.1 只是取数便利（`console-switch-5156` / `device-switch-stability` / `remove-avatar-dot-and-direct-console-switch` / `settings-device-switcher` / `scripts/lib/ver-sync-fixture.mjs`）。
+- **文档**: `desktop/README.md` 增「切换控制台（本地直面）= 门户交接」「多开：托盘新建控制台窗口」两节；vault 设计文档 `桌面壳切换控制台根因与多开方案__20261223_183500.md`（+同体名 SVG 链路图）落 `<dataRoot>/projects/stand/.stand/docs/`。
+- **验证**: 新 spec 13/0；console-switch-5156 31/0；device-switch-stability 35/0；app-stage1-version-sync 7 passed；remove-avatar-dot 2 passed；settings-device-switcher 7 passed；`desktop/src-tauri cargo test` 36/0；`check-circular.mjs` 基线即 exit 1（entityAvatar 既有环）且输出零 deviceSwitch ⇒ 新增 `deviceSwitch→ws.js` 边零环；`check-delivery.py --manifest-only --tmp .stand/tmp/desktop-switch-multi-20261223` exit 0。Mac 侧只读取证（log/health/ps），未装新包（修复随下次引擎 jar 发布面世）。
+- **红线**: feat/base 未动；主检出只读（worktree 作业）；未 push、未 tag、未改 VERSION、未重启 :6138（Mac 与本机均未触碰生产实例）；凭据零经手（Mac auth.json 未读、日志零令牌）；未自行合入（留合入列车）。
+
+---
+
 # Worktree Manifest — 尾网设备默认更新为桌面版批（feat/desktop-default-update-20261223）
 
 ## 批次记录（叙述式）

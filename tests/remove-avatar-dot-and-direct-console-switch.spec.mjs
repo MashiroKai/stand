@@ -16,6 +16,8 @@ const WEB_DIR = resolve(HERE, '../src/main/resources/web');
 const EVIDENCE_DIR = process.env.EVIDENCE_DIR || resolve(ROOT, '..', '..', 'tmp', 'task-remove-avatar-dot-and-direct-console-switch-20261211', 'evidence');
 const PORT = Number(process.env.PORT || 8259);
 const BASE = `http://127.0.0.1:${PORT}`;
+// 虚拟 relay 面（控制台页自住的 https 非本地源；就地切换语义的真实现场）。
+const RELAY_ORIGIN = 'https://relay.test';
 const SID = 'remove-dot-switch-spec';
 
 const MIME = {
@@ -92,8 +94,19 @@ async function setupPage(context, state) {
   page.on('framenavigated', (frame) => {
     if (frame === page.mainFrame()) {
       const u = frame.url();
-      if (!u.startsWith(BASE) && u !== 'about:blank') externalNavigations.push(u);
+      // 控制台页自身住在虚拟 relay 面（见下）；离开该面（含门户交接导航）才算外跳。
+      if (!u.startsWith(BASE) && !u.startsWith(RELAY_ORIGIN) && u !== 'about:blank') externalNavigations.push(u);
     }
+  });
+
+  // 控制台页住虚拟 relay 面（https 非本地主机）：2026-12-23 桌面壳切换修复批起，
+  // 本地直连源（127.0.0.1 等 isLocalConsoleOrigin 面）的对端切换改走门户交接
+  // （deviceSwitch.js）——「直接就地切换」语义是中继面语义（真实现场 =
+  // link.mystand.space），夹具页必须落在非本地源上；`**/api/**` 等路由桩与源无关。
+  await page.route(`${RELAY_ORIGIN}/**`, async (route) => {
+    const u = new URL(route.request().url());
+    const resp = await page.request.get(`${BASE}${u.pathname}${u.search}`);
+    route.fulfill({ response: resp });
   });
 
   await page.addInitScript(({ s }) => {
@@ -183,7 +196,7 @@ test.describe('desktop 1440x900: no avatar dots + direct console switch dropdown
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     const { page, errors, externalNavigations } = await setupPage(context, state);
 
-    await page.goto(`${BASE}/?device=dev-a`);
+    await page.goto(`${RELAY_ORIGIN}/?device=dev-a`);
     await page.waitForSelector('#activity-avatar', { timeout: 20000 });
     await page.waitForSelector('#fm-conversations', { state: 'attached', timeout: 15000 });
 
@@ -230,7 +243,7 @@ test.describe('mobile 390x844: no avatar dots + direct console switch dropdown',
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: 'light' });
     const { page, errors, externalNavigations } = await setupPage(context, state);
 
-    await page.goto(`${BASE}/?device=dev-a`);
+    await page.goto(`${RELAY_ORIGIN}/?device=dev-a`);
     await page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 20000 });
 
     // 1. Open Friend Profile on mobile and verify no avatar dot

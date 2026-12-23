@@ -167,6 +167,15 @@ async function runConsoleSection(browser, BASE) {
     localStorage.setItem('stand_sw', '0');
     Object.defineProperty(navigator.serviceWorker, 'register', { value: () => Promise.resolve(), configurable: true });
   });
+  // 本段测的是「中继面」的就地切换语义（#5156 的真实现场 = link.mystand.space）。
+  // 2026-12-23 桌面壳切换修复批起，本地直连源（127.0.0.1 等 isLocalConsoleOrigin 面）
+  // 的对端切换改走门户交接（deviceSwitch.js）——那就地切换腿必须落在非本地源上，
+  // 用虚拟 relay 源把页面请求代理到本地静态服务。
+  await page.route('https://relay.test/**', async (route) => {
+    const u = new URL(route.request().url());
+    const resp = await page.request.get(`${BASE}${u.pathname}${u.search}`);
+    route.fulfill({ response: resp });
+  });
   await page.route('**/api/**', (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === '/api/neblink/status') {
@@ -213,7 +222,7 @@ async function runConsoleSection(browser, BASE) {
     });
   });
 
-  await page.goto(`${BASE}/?device=dev-a`);
+  await page.goto('https://relay.test/?device=dev-a');
   await page.waitForSelector('#activity-avatar', { timeout: 20000 });
   await page.waitForFunction(
     () => { const c = document.getElementById('chat'); return !!c && c.textContent.includes('OLD-CONSOLE-CONTENT-5156'); },

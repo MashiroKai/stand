@@ -242,6 +242,16 @@ async function setupConsolePage(context, state) {
   const warns = [];
   page.on('console', (m) => { if (m.type() === 'warning' || m.type() === 'warn') warns.push(m.text()); });
 
+  // 本段测的是「中继面」的就地切换语义（作者 2026-12-13 报障现场 = link.mystand.space）。
+  // 2026-12-23 桌面壳切换修复批起，本地直连源（127.0.0.1 等 isLocalConsoleOrigin 面）
+  // 的对端切换改走门户交接（deviceSwitch.js）——那就地切换腿必须落在非本地源上，
+  // 用虚拟 relay 源把页面请求代理到本地静态服务。
+  await page.route('https://relay.test/**', async (route) => {
+    const u = new URL(route.request().url());
+    const resp = await page.request.get(`${BASE}${u.pathname}${u.search}`);
+    route.fulfill({ response: resp });
+  });
+
   await page.addInitScript(() => {
     localStorage.setItem('nebflow_token', 'e2e-token');
     localStorage.setItem('nebflow_locale', 'zh-CN');
@@ -307,7 +317,7 @@ async function runConsoleSection(browser) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const { page, errors, warns } = await setupConsolePage(context, state);
 
-  await page.goto(`${BASE}/?device=dev-a`);
+  await page.goto('https://relay.test/?device=dev-a');
   await page.waitForSelector('#activity-avatar', { timeout: 20000 });
   await page.waitForFunction(
     () => import('/js/state.js').then((m) => Array.isArray(m.default.sessions) && m.default.sessions.length > 0),
@@ -415,7 +425,7 @@ async function runConsoleSection(browser) {
   const mState = makeBackendState();
   const mContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const { page: mPage, errors: mErrors } = await setupConsolePage(mContext, mState);
-  await mPage.goto(`${BASE}/?device=dev-a`);
+  await mPage.goto('https://relay.test/?device=dev-a');
   await mPage.waitForFunction(
     () => import('/js/state.js').then((m) => Array.isArray(m.default.sessions) && m.default.sessions.length > 0),
     undefined,
