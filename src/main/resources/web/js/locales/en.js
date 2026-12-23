@@ -2487,8 +2487,6 @@ export default {
   'bg.daemon.logTitle': 'Process log',
   'bg.daemon.logClose': 'Close log',
   'bg.daemon.noOutput': 'No output yet',
-  'bg.daemon.more': 'More actions',
-  'bg.daemon.moreCancel': 'Cancel',
   'bg.empty': 'No background tasks running',
   'bg.emptyMerged': 'No background agents or tasks',
   // 设备同级批（作者令 2026-11-01「本地/远程这组徽标整对退役」）：bg.kind.local /

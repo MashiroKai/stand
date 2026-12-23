@@ -1581,6 +1581,10 @@
   flex-shrink: 0;
 }
 .bg-daemon-danger:hover { color: var(--status-error-icon); }
+/* 动作胶囊组批（fix/mobile-daemon-card-layout-20261223 返工 2026-12-23）：手机层
+   无 hover，删除钮的语义色提为基础档（同一既有 token --status-error-icon；
+   桌面维持 hover 提亮不变）。 */
+body.mobile-layer .bg-daemon-row .bg-daemon-danger { color: var(--status-error-icon); }
 
 /* 进程日志弹层（body 级：后台面板载体 overflow:hidden，弹层必须逃出包含块）。 */
 .bg-daemon-log-backdrop {
@@ -1638,56 +1642,6 @@
   white-space: pre-wrap;
   word-break: break-all;
 }
-/* 更多动作单（卡片布局批 fix/mobile-daemon-card-layout-20261223）：手机层行内
-   圆钮收拢为「⋯」一颗，全量动作进这张单。body 级浮层（同日志弹层逃包含块理由），
-   底部动作单形制；条目 min-height 44px = 手机触控热区下限。 */
-.bg-daemon-more-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 400;
-  background: color-mix(in srgb, var(--color-bg) 55%, transparent);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding: var(--ds-space-4);
-}
-.bg-daemon-more-sheet {
-  width: 100%;
-  max-width: 560px;
-  background: var(--ds-surface);
-  border: var(--ds-border-width) solid var(--ds-border);
-  border-radius: var(--ds-radius-shell-2xl);
-  box-shadow: var(--btn-shadow);
-  padding: var(--ds-space-2);
-  display: flex;
-  flex-direction: column;
-}
-.bg-daemon-more-title {
-  font-size: var(--ds-fs-btn);
-  font-weight: 600;
-  color: var(--color-text);
-  padding: var(--ds-space-2) var(--ds-space-2) var(--ds-space-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.bg-daemon-more-item {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-  min-height: 44px;
-  padding: 0 var(--ds-space-2);
-  border: none;
-  background: transparent;
-  color: var(--color-text);
-  font-size: var(--ds-fs-body);
-  border-radius: var(--ds-radius-input);
-  cursor: pointer;
-  text-align: left;
-}
-.bg-daemon-more-item:active { background: var(--btn-press-bg); }
-.bg-daemon-more-item svg { width: 16px; height: 16px; flex-shrink: 0; }
-.bg-daemon-more-item.is-danger { color: var(--ds-danger-icon); }
 /* ── Retained terminal rows (2026-09-09 output viewing) ──────────────────
    completed/failed/cancelled rows stay in the panel until refresh; distinct
    muted style (new state distinction) while keeping the row clickable.

@@ -2427,8 +2427,6 @@ export default {
   'bg.daemon.logTitle': '进程日志',
   'bg.daemon.logClose': '关闭日志',
   'bg.daemon.noOutput': '暂无输出',
-  'bg.daemon.more': '更多操作',
-  'bg.daemon.moreCancel': '取消',
   'bg.empty': '当前无运行中的后台任务',
   // 合并面板单一化批（2026-12-12 · 作者令「后台没有智能体的话点击会有一条白线」）：
   // 两节皆空 = 面板唯一空态行（临时会话仍走上面的任务语，它本来就没有智能体侧）。

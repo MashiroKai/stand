@@ -5,7 +5,9 @@
 // → 常驻进程分节行 = daemons.js daemonRowHtml，fix/mobile-daemon-card-layout-20261223 批）：
 //   ① 同一横行里「已停止」徽章 + 自启动开关 + 一排圆钮互相压字（开关压住 localhost 文本）；
 //   ② 长命令路径横向溢出卡片与屏幕（nowrap 压死 overflow-wrap）；
-//   ③ 行内圆钮过多（4-5 颗并排）——手机层应收进「更多」动作单；
+//   ③ 行内圆钮过多（4-5 颗并排）——手机层动作合并（返工 2026-12-23 · 作者口径
+//      「我说的合并是指像我们右上角的按钮一样」：同一颗玻璃胶囊容器并排全量
+//      动作图标钮，即顶栏右上 .bot-topbar-pill 那颗形态；不是「更多 ⋯」+底部动作单）；
 //   ④ 状态圆点孤行（.bg-daemon-line1 flex-wrap 挤行时圆点独占一行）。
 //
 // 判据（全部 boundingBox / computed 实测，不靠肉眼、不靠截图）：
@@ -13,8 +15,10 @@
 //   L2 控件零压字：行内控件件（开关/按钮）× 文本件（点/名/徽章/端口/自启动/命令）
 //      两两矩形交面积 < 1px²。
 //   L3 圆点不孤行：状态圆点与同行名字的垂直中心距 ≤ 两者短边 × 0.6（同一文本行）。
-//   L4 手机档动作合并：每行可见圆钮 ≤ 1（=「⋯」触发）；点它出动作单（≥3 项），
-//      点背衬可关。（仅手机层判；桌面档按钮全展开是既定形态，bg-resident-section R4 判。）
+//   L4 手机档动作胶囊组（返工判）：每行**同一颗** .ds-btn-row--icon 玻璃胶囊容器
+//      并排全量动作钮（成员钮透明无逐钮圆片、触控边 ≥ 40px、删除钮保有语义色）；
+//      无「更多 ⋯」触发、无底部动作单残留；每钮仍可点（restart 实发动作请求 +
+//      日志弹层开合）。（仅手机层判；桌面档维持 g2-fab 圆钮展开态，bg-resident-section R4 判。）
 //   L5 命令行完整值在手：行内 cmd 有 title 全值，且横向被钳
 //      （scrollWidth ≤ clientWidth + 1，截断不外溢）。
 // 四档：桌面 1440×900 / 手机 390×844 × 深/浅两色（与 autotask-visual 同表）。
@@ -49,13 +53,15 @@ const DAEMONS = [
 ];
 
 /** /api/daemons 动态应答（产品取数路径 fetchDaemons 吃这份；与 bg-resident-section 同法）。
- *  @param {any} page @param {{list:any[]}} state */
+ *  非 GET 一律记入 state.posts（L4d「每钮仍可点」的实发请求证据）。
+ *  @param {any} page @param {{list:any[], posts?:{method:string,url:string}[]}} state */
 function interceptDaemons(page, state) {
   void page.route('**/api/daemons**', (route) => {
     const req = route.request();
     if (req.method() === 'GET') {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ daemons: state.list }) });
     }
+    state.posts?.push({ method: req.method(), url: req.url() });
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
   });
 }
@@ -94,7 +100,7 @@ function probe() {
     }
   }
 
-  // L2 控件零压字 + L3 圆点同行 + L4 圆钮数 + L5 cmd 钳制
+  // L2 控件零压字 + L3 圆点同行 + L4 胶囊组 + L5 cmd 钳制
   /** @type {string[]} */
   const overlaps = [];
   /** @type {string[]} */
@@ -117,13 +123,36 @@ function probe() {
       const dy = Math.abs(dr.y + dr.h / 2 - (nr.y + nr.h / 2));
       if (dy > Math.min(dr.h, nr.h) * 0.6) dotOffenders.push(`dy=${Math.round(dy)}px (dot h=${Math.round(dr.h)}, name h=${Math.round(nr.h)})`);
     }
+    // L4 胶囊组实测：容器数 / 容器内钮数 / 成员透明 / 触控边 / 删除语义色
+    const ctrlsCol = row.querySelector('.bg-daemon-controls');
+    const capsules = ctrlsCol ? [...ctrlsCol.querySelectorAll(':scope > .ds-btn-row--icon')] : [];
     const iconBtns = [...row.querySelectorAll('.bg-daemon-controls .ds-btn-row__item--icon')].filter(visible);
+    const inCapsule = iconBtns.filter((b) => capsules.some((c) => c.contains(b))).length;
+    const memberBgTransparent = iconBtns.length > 0 && iconBtns.every((b) => {
+      const bg = getComputedStyle(b).backgroundColor;
+      return bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent';
+    });
+    const minEdge = iconBtns.length
+      ? Math.round(Math.min(...iconBtns.map((b) => { const r = b.getBoundingClientRect(); return Math.min(r.width, r.height); })))
+      : 0;
+    const delBtn = iconBtns.find((b) => b.getAttribute('data-daemon-act') === 'delete');
+    const refBtn = iconBtns.find((b) => b.getAttribute('data-daemon-act') === 'restart');
+    const dangerDistinct = !delBtn || !refBtn || getComputedStyle(delBtn).color !== getComputedStyle(refBtn).color;
     const cmds = [...row.querySelectorAll('.bg-daemon-cmd')].filter(visible).map((el) => ({
       title: el.getAttribute('title') || '',
       ws: getComputedStyle(el).whiteSpace,
       te: getComputedStyle(el).textOverflow,
     }));
-    perRow.push({ id: row.getAttribute('data-daemon-id'), iconBtns: iconBtns.length, cmds });
+    perRow.push({
+      id: row.getAttribute('data-daemon-id'),
+      iconBtns: iconBtns.length,
+      capsules: capsules.length,
+      inCapsule,
+      memberBgTransparent,
+      minEdge,
+      dangerDistinct,
+      cmds,
+    });
   }
 
   return {
@@ -133,6 +162,10 @@ function probe() {
     overlaps: overlaps.slice(0, 6),
     dotOffenders: dotOffenders.slice(0, 4),
     rows: perRow,
+    // L4c 无残留：「更多」触发钮与底部动作单（返工前的形态）全部不在场
+    moreSheetGone: !document.getElementById('bg-daemon-more-overlay')
+      && !document.querySelector('[data-daemon-act="more"]')
+      && document.querySelectorAll('.bg-daemon-more-backdrop, .bg-daemon-more-sheet, .bg-daemon-more-item').length === 0,
     viewport: { w: innerWidth, h: innerHeight },
   };
 }
@@ -153,7 +186,7 @@ async function runLeg(browser, spec) {
     width: spec.width, height: spec.height, hasTouch: spec.mobile, isMobile: spec.mobile, colorScheme: spec.colorScheme,
   });
   const t = `${tag} ${spec.id}/${spec.colorScheme}`;
-  const state = { list: structuredClone(DAEMONS) };
+  const state = { list: structuredClone(DAEMONS), posts: [] };
   try {
     interceptDaemons(session.page, state);
     await session.boot({ sessionId: 'daemon-layout-root', messages: [] });
@@ -196,29 +229,44 @@ async function runLeg(browser, spec) {
     check(`${t} L3 圆点不孤行`, data.dotOffenders.length === 0,
       data.dotOffenders.length ? data.dotOffenders.join(' · ') : '圆点与名字同一文本行');
 
-    // L4 手机档动作合并 + 动作单开合（仅手机层）
+    // L4 手机档动作胶囊组（返工判 2026-12-23 · 作者口径「像右上角按钮一样」）
     if (spec.mobile) {
+      const expectedBtns = (d) => 1 /* 启/停 */
+        + 1 /* 重启 */ + 1 /* 日志 */
+        + (d.hasConfigPanel ? 1 : 0) /* 配置 */
+        + ((d.status === 'running' || d.status === 'starting') ? 0 : 1) /* 删除 */;
+      const caps = data.rows.map((r) => r.capsules);
       const counts = data.rows.map((r) => r.iconBtns);
-      const merged = counts.length > 0 && counts.every((n) => n <= 1);
-      check(`${t} L4a 手机档行内圆钮 ≤1`, merged, `各行圆钮数=[${counts.join(', ')}]`);
-      if (merged) {
-        const opened = await session.page.evaluate(() => {
-          const btn = /** @type {any} */ (document.querySelector('.bg-daemon-controls [data-daemon-act="more"]'));
-          btn?.click();
-          return !!document.getElementById('bg-daemon-more-overlay');
-        });
-        await settle(session.page, 250);
-        const itemCount = await session.page.locator('.bg-daemon-more-item').count();
-        const backdropVisible = await session.page.locator('.bg-daemon-more-backdrop').isVisible().catch(() => false);
-        check(`${t} L4b 「更多」出动作单`, opened && backdropVisible && itemCount >= 3, `overlay=${opened} 背衬可见=${backdropVisible} · 动作项 ${itemCount} 个`);
-        if (wantShots && shotsDir && opened) {
-          await session.page.screenshot({ path: join(shotsDir, `daemon-layout-${tag}-${spec.id}-${spec.colorScheme}-sheet.png`), animations: 'disabled' });
-        }
-        await session.page.locator('.bg-daemon-more-backdrop').click({ position: { x: 8, y: 8 } });
-        await settle(session.page, 200);
-        const closed = await session.page.evaluate(() => !document.getElementById('bg-daemon-more-overlay'));
-        check(`${t} L4c 动作单可关`, closed, `点背衬后 overlay 在场=${!closed}`);
-      }
+      const inCaps = data.rows.map((r) => r.inCapsule);
+      const wantCounts = DAEMONS.map(expectedBtns);
+      const countOk = counts.length === wantCounts.length && counts.every((n, i) => n === wantCounts[i]);
+      const oneCapsule = caps.length === counts.length && caps.every((n) => n === 1) && inCaps.every((n, i) => n === counts[i]);
+      check(`${t} L4a 全量动作并排在同一颗胶囊容器`, oneCapsule && countOk,
+        `各行容器数=[${caps.join(', ')}] 容器内/可见=[${inCaps.join('/')}/${counts.join(',')}] 期望=[${wantCounts.join(', ')}]`);
+      const membersOk = data.rows.length > 0 && data.rows.every((r) => r.memberBgTransparent && r.minEdge >= 40 && r.dangerDistinct);
+      check(`${t} L4b 胶囊成员形态（透明成员 · 触控边≥40 · 删除语义色）`, membersOk,
+        `透明=${data.rows.map((r) => r.memberBgTransparent).join(',')} · minEdge=[${data.rows.map((r) => r.minEdge).join(',')}]px · 删除语义色=${data.rows.map((r) => r.dangerDistinct).join(',')}`);
+      check(`${t} L4c 无「更多」触发、无底部动作单残留`, data.moreSheetGone,
+        data.moreSheetGone ? 'more 触发钮 / #bg-daemon-more-overlay / .bg-daemon-more-* 全部不在场' : '存在 more 触发钮或动作单残留');
+      // L4d 每钮仍可点：真实点击走同一分发臂 —— restart 实发 POST 动作请求；
+      // log 打开日志弹层且 Escape 可关。
+      const postsBefore = state.posts.length;
+      await session.page.locator('.bg-daemon-controls [data-daemon-act="restart"]').first().click();
+      await settle(session.page, 400);
+      const restartPost = state.posts.slice(postsBefore)
+        .find((p) => p.method === 'POST' && /\/api\/daemons\/[^/]+\/restart$/.test(p.url));
+      const logOpened = await session.page.evaluate(() => {
+        const btn = /** @type {any} */ (document.querySelector('.bg-daemon-controls [data-daemon-act="log"]'));
+        btn?.click();
+        return !!document.getElementById('bg-daemon-log-overlay');
+      });
+      await settle(session.page, 250);
+      const logClosed = await session.page.evaluate(() => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        return !document.getElementById('bg-daemon-log-overlay');
+      });
+      check(`${t} L4d 每钮仍可点（restart 实发请求 · log 弹层开合）`, !!restartPost && logOpened && logClosed,
+        `restart POST=${restartPost ? restartPost.url : '未发出'} · log 开=${logOpened} 关=${logClosed}`);
     }
 
     // L5 命令行完整值在手：title = 夹具全值（逐字等值）；行内档默认单行钳制
