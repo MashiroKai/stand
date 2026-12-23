@@ -1,7 +1,7 @@
 package nebflow.core
 
 import cats.effect.IO
-import nebflow.core.root.{RootLadder, RootLayer}
+import nebflow.core.root.{AccountRoot, RootLadder, RootLayer}
 import nebflow.shared.{Branding, ChildProcOutput, PathUtil, WindowlessTaskAction}
 
 import scala.sys.process.*
@@ -202,25 +202,39 @@ X-GNOME-Autostart-enabled=true
    */
   private def logsDir: os.Path = PathUtil.machineRoot / "logs"
 
-  /** 账号档时 autostart 命令要带的 `--home <账号根>`；平铺/未登录档不追加（老产物不变）。 */
-  private def accountHomeIfAny: Option[os.Path] =
-    RootLadder.current match
-      case RootLayer.Account(_, _, root) => Some(root)
-      case _ => None
-
   /**
    * 开机自启必须钉死的两个事实（2026-11-21 跨机 E2E 缺陷 ⑤）：
    *
-   * `accountHomeIfAny` 只覆盖**账号档**——平铺档/未登录档返回 `None`，于是隔离实例
-   * （`--home <隔离根>` 起出来的引擎）执行 `stand autostart enable` 时生成的计划任务
-   * **不带任何 home**，登录自启会静默去起**默认数据根**那一份。隔离实例最要紧的属性
-   * 就是「绝不碰默认根」，这条腿恰好反过来。
+   * 自启命令若不带 home，登录自启会静默去起**默认数据根**那一份；隔离实例最要紧的
+   * 属性就是「绝不碰默认根」。故自启命令一律钉**本进程有效根**与**本实例实际监听的
+   * 端口**（同样不能靠缺省口回落：隔离实例的缺省口会被评成品牌缺省 6138，那正是
+   * 生产口）。
    *
-   * 故自启命令一律钉**本进程解析出的机器层根**（隔离实例 = 它的隔离根；默认实例 =
-   * 默认根 ⇒ 与今日字节相同，不引入回归）与**本实例实际监听的端口**（同样不能靠
-   * 缺省口回落：隔离实例的缺省口会被评成品牌缺省 6138，那正是生产口）。
+   * B3 自启分槽（多租户阶段 1 项 5）把钉根改为**有效根**口径：账号档 = 账号根
+   * （子进程第 0 档按 `profile.json` 直接解析回同一账号，不再依赖宿主活跃指针）；
+   * 平铺档等值（平铺 `dataRoot == machineRoot` ⇒ 产物字节不变）；未登录档**维持
+   * 机器根**（布局物在机器层，`unauthenticated/` 目录不构成账号根，带它会把子进程
+   * 降级成平铺档）。
    */
-  private def autostartHome: Option[os.Path] = Some(PathUtil.machineRoot)
+  private def autostartHome: Option[os.Path] =
+    RootLadder.current match
+      case RootLayer.Unauthenticated(machineRoot, _) => Some(machineRoot)
+      case _ => Some(PathUtil.dataRoot)
+
+  /**
+   * 本进程的自启槽名后缀（B3 自启分槽）：账号档且本根**不是**宿主活跃指针的目标
+   * = 额外租户 ⇒ `Some(账号目录名)`（槽名加后缀，不与活跃租户抢基础槽）；活跃
+   * 租户 / 平铺 / 未登录档 = `None`（基础名，存量零迁移）。比对走 [[sameHome]]
+   * （大小写/尾杠不敏感——Windows 上 `--home` 人输与指针写盘可能差大小写）。
+   */
+  private[core] def ownSlotDir: Option[String] =
+    RootLadder.current match
+      case RootLayer.Account(machineRoot, _, root) =>
+        val activeIsSelf = AccountRoot.readPointer(machineRoot).exists { active =>
+          sameHome(root.toString, AccountRoot.accountRoot(machineRoot, active.accountSub).toString)
+        }
+        if activeIsSelf then None else Some(root.last)
+      case _ => None
 
   /**
    * 端口：与 CLI `GatewayClient.readPort` / 网关 `GatewayConfig` 同一**单一实现**
@@ -246,7 +260,7 @@ X-GNOME-Autostart-enabled=true
       case nebflow.shared.InstanceScope.PortVerdict.Refused(_) => None
 
   def launchAgentPlist: os.Path =
-    os.home / "Library" / "LaunchAgents" / s"${RestartHelper.LaunchAgentLabel}.plist"
+    os.home / "Library" / "LaunchAgents" / s"${RestartHelper.launchAgentLabelFor(ownSlotDir)}.plist"
 
   /** 品牌统一前的 LaunchAgent plist（迁移清理用）。 */
   private def legacyLaunchAgentPlist: os.Path =
@@ -290,7 +304,7 @@ X-GNOME-Autostart-enabled=true
         ownsRegistration(regHome, regPort, autostartHome, autostartPort)
 
   def linuxAutostartFile: os.Path =
-    os.home / ".config" / "autostart" / s"${Branding.lowerName}.desktop"
+    os.home / ".config" / "autostart" / RestartHelper.linuxDesktopNameFor(ownSlotDir)
 
   /** 品牌统一前的 XDG autostart 文件（迁移清理用）。 */
   private def legacyLinuxAutostartFile: os.Path =
@@ -348,14 +362,15 @@ X-GNOME-Autostart-enabled=true
     val logPath = (dir / "autostart.log").toString
     val args = programArguments(javaBin, jar, autostartHome, autostartPort)
     val form = if isBundledApp(jar) then "app bundle executable" else "java -jar"
-    val plist = renderPlist(RestartHelper.LaunchAgentLabel, args, logPath, sys.props("user.home"))
+    val plist = renderPlist(RestartHelper.launchAgentLabelFor(ownSlotDir), args, logPath, sys.props("user.home"))
     val plistDir = launchAgentPlist / os.up
     if !os.exists(plistDir) then os.makeDir.all(plistDir)
     os.write.over(launchAgentPlist, plist)
     try s"launchctl unload ${launchAgentPlist}".!
     catch case _: Exception => ()
       // 品牌统一迁移：清掉历史 label 的 plist，防两条 LaunchAgent 登录双起。
-    if os.exists(legacyLaunchAgentPlist) then
+      // B3：legacy 槽名是基础槽（活跃租户）的迁移职责——额外租户不碰它。
+    if ownSlotDir.isEmpty && os.exists(legacyLaunchAgentPlist) then
       try s"launchctl unload ${legacyLaunchAgentPlist}".!
       catch case _: Exception => ()
       try os.remove(legacyLaunchAgentPlist)
@@ -419,7 +434,7 @@ X-GNOME-Autostart-enabled=true
     // "SCHTASKS /CREATE /?"；2026-11-21 跨机 E2E 缺陷 ④）。detached-apply 面早已因
     // 同一根因改走 XML（DetachedApply.registerWindows 注释逐字写明「会剥掉内层引号
     // （带空格路径即碎）」），这里复用同一手法：XML 逐字面存参 + 显式关断电池闸。
-    val xmlPath = dir / s"${RestartHelper.WinTaskName}.xml"
+    val xmlPath = dir / s"${RestartHelper.winTaskNameFor(ownSlotDir)}.xml"
     val writeXml =
       try
         writeWindowsTaskXml(xmlPath, renderWindowsTaskXml(actionCmd, actionArgs))
@@ -429,22 +444,24 @@ X-GNOME-Autostart-enabled=true
       case Left(err) => OpResult(ok = false, s"Failed to write task XML (${xmlPath}): $err")
       case Right(_) =>
         val createCmd =
-          Seq("schtasks", "/create", "/tn", RestartHelper.WinTaskName, "/xml", xmlPath.toString, "/f")
+          Seq("schtasks", "/create", "/tn", RestartHelper.winTaskNameFor(ownSlotDir), "/xml", xmlPath.toString, "/f")
         val (exitCode, createOut) =
           try ChildProcOutput.runAndDecode(createCmd)
           catch case e: Exception => (1, Option(e.getMessage).getOrElse(e.toString))
         if exitCode == 0 then
           // 品牌统一迁移：新任务登记成功后删掉历史任务，防登录时双起。
-          try ChildProcOutput.runAndDecode(Seq("schtasks", "/delete", "/tn", RestartHelper.LegacyWinTaskName, "/f"))
-          catch case _: Exception => ()
-            // 守护默认在岗（方案稿 4.2）：登录自启 enable 的同时安装守护任务
-            // （guard.enabled=false 可关）。守护失败不连坐登记本身（detail 如实带出）。
+          // B3：legacy 槽名是基础槽（活跃租户）的迁移职责——额外租户不碰它。
+          if ownSlotDir.isEmpty then
+            try ChildProcOutput.runAndDecode(Seq("schtasks", "/delete", "/tn", RestartHelper.LegacyWinTaskName, "/f"))
+            catch case _: Exception => ()
+              // 守护默认在岗（方案稿 4.2）：登录自启 enable 的同时安装守护任务
+              // （guard.enabled=false 可关）。守护失败不连坐登记本身（detail 如实带出）。
           val guardLine = installGuardIfEnabled(launcherOpt, jar)
           OpResult(
             ok = true,
             "Auto-start enabled (Windows Scheduled Task)",
             List(
-              s"  Task: ${RestartHelper.WinTaskName}",
+              s"  Task: ${RestartHelper.winTaskNameFor(ownSlotDir)}",
               s"  Form: $formNote",
               s"  ${nebflow.shared.Branding.productName} will start automatically on login."
             ) ++ guardLine
@@ -547,13 +564,17 @@ X-GNOME-Autostart-enabled=true
     val guardRemoved =
       try GuardPlan.uninstall()
       catch case _: Exception => false
-    val deleteCmd = Seq("schtasks", "/delete", "/tn", RestartHelper.WinTaskName, "/f")
+    val deleteCmd = Seq("schtasks", "/delete", "/tn", RestartHelper.winTaskNameFor(ownSlotDir), "/f")
     val exitCode =
       try ChildProcOutput.runAndDecode(deleteCmd)._1
-      catch case _: Exception => 1
+      catch
+        case _: Exception => 1
+    // B3：legacy 槽名是基础槽（活跃租户）的迁移职责——额外租户不碰它。
     val legacyExitCode =
-      try ChildProcOutput.runAndDecode(Seq("schtasks", "/delete", "/tn", RestartHelper.LegacyWinTaskName, "/f"))._1
-      catch case _: Exception => 1
+      if ownSlotDir.isEmpty then
+        try ChildProcOutput.runAndDecode(Seq("schtasks", "/delete", "/tn", RestartHelper.LegacyWinTaskName, "/f"))._1
+        catch case _: Exception => 1
+      else 1
     if exitCode == 0 || legacyExitCode == 0 then
       OpResult(
         ok = true,
@@ -568,7 +589,8 @@ X-GNOME-Autostart-enabled=true
         val (rc, out) = ChildProcOutput.runAndDecode(Seq("schtasks", "/query", "/tn", name))
         rc == 0 && out.nonEmpty
       catch case _: Exception => false
-    exists(RestartHelper.WinTaskName) || exists(RestartHelper.LegacyWinTaskName)
+    exists(RestartHelper.winTaskNameFor(ownSlotDir)) ||
+    (ownSlotDir.isEmpty && exists(RestartHelper.LegacyWinTaskName))
 
   // ===== Linux =====
 
@@ -579,7 +601,8 @@ X-GNOME-Autostart-enabled=true
     if !os.exists(dir) then os.makeDir.all(dir)
     os.write.over(linuxAutostartFile, desktop)
     // 品牌统一迁移：新文件写入后删掉历史 autostart 文件，防双起。
-    if os.exists(legacyLinuxAutostartFile) && legacyLinuxAutostartFile != linuxAutostartFile then
+    // B3：legacy 槽名是基础槽（活跃租户）的迁移职责——额外租户不碰它。
+    if ownSlotDir.isEmpty && os.exists(legacyLinuxAutostartFile) && legacyLinuxAutostartFile != linuxAutostartFile then
       try os.remove(legacyLinuxAutostartFile)
       catch case _: Exception => ()
     OpResult(
@@ -594,7 +617,9 @@ X-GNOME-Autostart-enabled=true
   private def disableLinux(): OpResult =
     val current = os.exists(linuxAutostartFile)
     if current then os.remove(linuxAutostartFile)
-    val legacy = os.exists(legacyLinuxAutostartFile) && legacyLinuxAutostartFile != linuxAutostartFile
+    // B3：legacy 槽名是基础槽（活跃租户）的迁移职责——额外租户不碰它。
+    val legacy =
+      ownSlotDir.isEmpty && os.exists(legacyLinuxAutostartFile) && legacyLinuxAutostartFile != linuxAutostartFile
     if legacy then
       try os.remove(legacyLinuxAutostartFile)
       catch case _: Exception => ()

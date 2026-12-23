@@ -28,6 +28,33 @@ object RestartHelper:
   val LegacyLaunchAgentLabel = "com.nebflow.gateway"
   val LegacyWinTaskName = "NebflowAutoStart"
 
+  // ── B3 自启分槽（多租户阶段 1 项 5）────────────────────────────────────
+  //
+  // 活跃租户保留现有无后缀槽名（存量零迁移）；额外租户按**账号目录名**加后缀
+  // 分槽，互不覆盖彼此的登记。纯函数（供单测直接断言），槽位调用面在
+  // AutoStartService（plist / 任务 XML / schtasks / XDG desktop）。
+  //
+  // 命名口径（实施计划 §二 B3）：macOS `com.<brand>.gateway.<dir>`、
+  // Windows `<BrandCap>AutoStart-<dir>`、Linux `<brand>-<dir>.desktop`。
+
+  /** macOS LaunchAgent label：额外租户 = 基础 label + `.<dir>`；活跃租户/平铺档 = 基础名。 */
+  def launchAgentLabelFor(dir: Option[String] = None): String =
+    dir match
+      case Some(d) => s"$LaunchAgentLabel.$d"
+      case None => LaunchAgentLabel
+
+  /** Windows 计划任务名：额外租户 = 基础名 + `-<dir>`。 */
+  def winTaskNameFor(dir: Option[String] = None): String =
+    dir match
+      case Some(d) => s"$WinTaskName-$d"
+      case None => WinTaskName
+
+  /** Linux XDG autostart 文件名：额外租户 = `<brand>-<dir>.desktop`。 */
+  def linuxDesktopNameFor(dir: Option[String] = None): String =
+    dir match
+      case Some(d) => s"${Branding.lowerName}-$d.desktop"
+      case None => s"${Branding.lowerName}.desktop"
+
   /**
    * 构造重启命令（纯函数，供单测直接断言）：
    * 优先走平台 launcher（Windows = `stand.cmd start --no-browser`，Unix = `stand start --no-browser`），

@@ -1,6 +1,7 @@
 package nebflow.core
 
 import munit.FunSuite
+import nebflow.core.root.{AccountRoot, ActiveAccount}
 
 import java.io.File
 
@@ -148,5 +149,71 @@ class AutoStartServiceSpec extends FunSuite:
     // 本进程身份残缺（隔离实例拿不到合法口）⇒ 不改写
     assert(!ownsRegistration(Some(hPath), Some(6138), Some(os.Path(hPath)), None))
   }
+
+  // ── B3 自启分槽（多租户阶段 1 项 5）────────────────────────────────────
+
+  /** 根纪律：临时根 + 结束复原（BearerRootBindingSpec 同一纪律；串行保证）。 */
+  private def withPinnedRoot(f: os.Path => Unit): Unit =
+    val root = os.Path(java.nio.file.Files.createTempDirectory("b3-autostart-spec").toRealPath().toString, os.pwd)
+    val previous = nebflow.shared.PathUtil.dataRoot
+    try
+      nebflow.shared.PathUtil.setDataRoot(root)
+      f(root)
+    finally
+      nebflow.shared.PathUtil.setDataRoot(previous)
+      try os.remove.all(root)
+      catch case _: Throwable => ()
+    end try
+  end withPinnedRoot
+
+  test("B3 槽名矩阵：活跃租户（None）= 基础名；额外租户 = 按账号目录名加后缀"):
+    val brand = nebflow.shared.Branding.lowerName
+    val brandCap = brand.headOption.map(_.toUpper).getOrElse('S').toString + brand.drop(1)
+    // 活跃租户 / 平铺档：基础名（存量零迁移）
+    assertEquals(RestartHelper.launchAgentLabelFor(None), s"com.$brand.gateway")
+    assertEquals(RestartHelper.winTaskNameFor(None), s"${brandCap}AutoStart")
+    assertEquals(RestartHelper.linuxDesktopNameFor(None), s"$brand.desktop")
+    // 额外租户：计划口径 mac `com.<brand>.gateway.<dir>` / win `<BrandCap>AutoStart-<dir>` / linux `<brand>-<dir>.desktop`
+    assertEquals(RestartHelper.launchAgentLabelFor(Some("tenant-b")), s"com.$brand.gateway.tenant-b")
+    assertEquals(RestartHelper.winTaskNameFor(Some("tenant-b")), s"${brandCap}AutoStart-tenant-b")
+    assertEquals(RestartHelper.linuxDesktopNameFor(Some("tenant-b")), s"$brand-tenant-b.desktop")
+
+  test("B3 ownSlotDir：活跃指针目标 = None（基础槽）；他号/无指针账号根 = Some(目录名)；平铺档 = None"):
+    withPinnedRoot { root =>
+      // 平铺档：基础槽
+      assertEquals(AutoStartService.ownSlotDir, None, "flat tier keeps the base slot")
+      // 账号档 + 活跃指针指向本根 ⇒ 活跃租户，基础槽
+      os.makeDir.all(root / "accounts" / "acct-a")
+      nebflow.shared.PathUtil.setMachineRootAndAccount(root, root / "accounts" / "acct-a", "acct-a")
+      AccountRoot.writePointer(root, ActiveAccount("acct-a", "a@example.com", "2026-12-23T20:25:00"))
+      assertEquals(AutoStartService.ownSlotDir, None, "the pointer's own account keeps the base slot")
+      // 活跃指针指向**另一**账号 ⇒ 本根是额外租户，槽名带目录名后缀
+      os.makeDir.all(root / "accounts" / "acct-b")
+      AccountRoot.writePointer(root, ActiveAccount("acct-b", "b@example.com", "2026-12-23T20:25:00"))
+      assertEquals(AutoStartService.ownSlotDir, Some("acct-a"), "a non-active account root gets a suffixed slot")
+      // 指针缺席（parallel tenant 常态）⇒ 仍判额外租户
+      os.remove(root / AccountRoot.PointerFileName)
+      assertEquals(AutoStartService.ownSlotDir, Some("acct-a"), "no pointer ⇒ non-active account root stays suffixed")
+    }
+
+  test("B3 programArguments 携带自启钉根与端口（账号档 = 账号根进 --home）"):
+    val home = os.Path("/tmp/acct-root", os.pwd)
+    val args =
+      AutoStartService.programArguments("/usr/bin/java", "/opt/stand/stand-assembly-1.0.jar", Some(home), Some(6141))
+    val joined = args.mkString(" ")
+    assert(joined.contains("--home"), s"args must carry --home: $joined")
+    assert(joined.contains(home.toString), s"args must carry the effective root: $joined")
+    assert(joined.contains("--port 6141"), s"args must carry the resolved port: $joined")
+
+  test("B3 任务 XML 红线：IgnoreNew 占位符在位、命令与参数逐字面保存"):
+    val xml = AutoStartService.renderWindowsTaskXml("C:\\Program Files\\java.exe", "start --no-browser --port 6141")
+    assert(xml.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"), "IgnoreNew stays")
+    assert(xml.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"), "battery gate stays open")
+    assert(xml.contains("<Enabled>true</Enabled>"), "logon trigger enabled")
+    assert(
+      xml.contains("C:\\Program Files\\java.exe".replace("\\", "")) || xml.contains("java.exe"),
+      "command embedded"
+    )
+    assert(xml.contains("--port 6141"), "arguments embedded verbatim")
 
 end AutoStartServiceSpec
