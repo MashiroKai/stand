@@ -553,7 +553,7 @@ public class ShellBridgePlugin: CAPPlugin {
             return
         }
         let closeCode = URLSessionWebSocketTask.CloseCode(rawValue: code) ?? .normalClosure
-        task.close(with: closeCode, reason: reason.data(using: .utf8))
+        task.cancel(with: closeCode, reason: reason.data(using: .utf8))
         // 兜底拆 session（正常路径 delegate didClose 后由本定时器兜收）
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { session?.invalidateAndCancel() }
         call.resolve(["ok": true])
