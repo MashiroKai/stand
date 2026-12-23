@@ -1,3 +1,48 @@
+# 发布批「DMG 先行」批记录 — 批记录（独立 App 路线 B · 发布批）
+
+- 台账：作者 2026-12-24 07:12 裁定「先 DMG，后补 Sparkle」——安装器语义已定：本轮只做 DMG 手动下载安装，不接 Sparkle；Sparkle 实接/Developer ID 签名公证/官网发布（#6020）均属后续作者凭据面
+- 分支：`feat/app-native-release-dmg-20261224`（自 feat/base `daabcc028` 切出；worktree `.stand/worktrees/app-native-release-dmg-20261224`）
+- 提交：主批 `c6cf1f42d`（make-icns.sh 新 + make-release-bundle.sh 图标打包步 + StandKitDesktop.icns + INSTALL.md）→ 本批块追加
+- 日期：2026-12-24
+- 状态：实现与验证完成——xcodebuild Release 全绿（BUILD SUCCEEDED，6m00s）；ad-hoc hardened-runtime 签名（`B7SIGN codesign-verify=OK`，flags=0x10002(adhoc,runtime)，TeamIdentifier=not set）；DMG 挂载回验过（`B7DMG-SIGN mounted-app codesign-verify=OK`）；安装 /Applications + `open` 启动腿全通（windows=1、隔离根 mirror.sqlite3+wal 真落盘）；E2E 共存腿 **5/5 PASS**（引擎 PID 2445 不变、auth.json 只读、App 零监听、自有根隔离）；应用内自渲染截图 1/1（2880×1800，已装 App B9SHOT）
+
+## 本批做了什么
+
+| 件 | 落地面 | 要点 |
+|---|---|---|
+| `native/macos/scripts/make-icns.sh`（新） | 图标链 | 仓内品牌源图 `src/main/resources/web/brand/stand/illustrator/svg/stand-app-icon-light.svg`（brand.conf activeLogo=stand-illustrator 档专用 App 图标 SVG）→ swift NSImage 直渲 1024（qlmanage 兜底）→ sips 十尺寸 iconset → iconutil → `.icns`；读数 `RLSICNS renderer=… size=… sha256=…` |
+| `make-release-bundle.sh`（+12 行） | 图标打包步 | ③b：`app/StandKitDesktop.icns` 在位即拷入 `Contents/Resources/` + PlistBuddy `CFBundleIconFile`（Add/Set 幂等）；缺席不阻塞（读数 `RLSICON icns=absent`） |
+| `app/StandKitDesktop.icns`（新二进制） | 图标产物 | Mac 实生成回传：128374 B，sha256 `17b6949b47cd35824bcaaf17e2a7c92d5ddad5098abd3ea0ccaddeecda34b4d0`；PIL 读图实检含 16/32/128/256/512 档 |
+| `native/macos/INSTALL.md`（新） | 安装面 | 面向用户：挂载→拖 Applications→首启右键「打开」（未公证 Gatekeeper 行为如实）→ `xattr -dr com.apple.quarantine` 那一句及其诚实含义；引擎地址/自有数据根（与 `~/.stand` 物理分离）/卸载/已知边界（无自动更新、图标待定稿） |
+
+## 产物与读数（全部实测）
+
+- **DMG**：`stand-desktop-2026.12.15-beta.1-mac.dmg` — **4370077 B**，sha256 `9146472ac9e6b10993564273161a5d8bb24e39c0436086cbbb31c610e9f5b71c`（Mac 生成与 Windows 交付区双侧一致；`make-dmg.sh` 挂载回验签名 OK；命名形合 `publish-update.py --desktop-mac` 约定）
+- **.app**：version **2026.12.15-beta.1**（对齐 VERSION，未改 VERSION 文件）build **1**，config Release；`RLSICON icns=packed size=128374`；`B7SPCTL rejected`（无 Developer ID 预期读数）
+- **冒烟（smoke-install.sh，隔离数据根 ×2 腿）**：挂载 attach=ok/mounted codesign-verify=OK → ditto 安装 → installed codesign-verify=OK + Resources 含 icns → 腿1 直跑二进制（见直跑异常封档）→ 腿2 `open`（Finder 形态）：fresh-pid 进程 alive、**windows-probe=1**、隔离根 mirror.sqlite3+wal 落盘；两腿只杀自有 PID；引擎 PID 2445 前后不变、auth.json mtime 不变、App 零监听端口
+- **E2E 基线 vs 已装 App**（desktop-e2e.sh）：共存腿 **5/5 PASS**（health 200/200、PID 2445 稳定、auth-readonly、零监听、自有根隔离）+ cleanup DELETE 200；读数腿 7/7 FAIL（根因见下节封档）
+- **截图**：已装 App `open --env STANDKIT_SHOT_OUT` 应用内自渲染 2880×1800（light）1 张；本地另生成 icns 多尺寸预览图（16→512 亮/暗双排）
+
+## 直跑异常封档（发布包 × 直跑 spawn——E2E 脚手架适配项，非产品缺陷）
+
+- **现象**：已装 Release 包（xcodebuild 产物）**直跑** `Contents/MacOS/StandKitDesktop` 进程活着（sample 实证主线程在 SwiftUI `App.main()→NSApplicationMain` 事件循环），但 SwiftUI 场景从不出现（System Events windows=**0**）→ `.task{bootstrap()}` 不触发 → B8APP/B6BOOT/B6SYNC 零输出、隔离根零落盘；同一二进制经 **`open`（LaunchServices，= 用户双击路径）完整启动**（windows=1 + 镜像落盘 + 真同步）。
+- **排除矩阵（全部实测证伪）**：hardened runtime（去旗重签仍不启）／entitlements（无 entitlements 重签仍不启）／plist 四新增键（DevelopmentRegion/DisplayName/InfoDictionaryVersion/IconFile 裁剪重签仍不启）／Rosetta（shell 原生 arm64，`arch -arm64` 强制仍不启）／会话通道（B-13 debug 包同通道同时刻直跑 B6BOOT 正常）／bundle-id 多实例冲突（debug 包同 id 同刻直跑正常）。
+- **对照**：SPM swift-build debug 包（app-out，arm64-only、无 Resources/_CodeSignature）直跑正常；xcodebuild Release 产物直跑不启。归因停在「xcodebuild Release 产物 × 直跑 spawn」交互，未再深挖（对交付无影响：用户路径 `open` 全通）。
+- **影响面/适配建议**：仅 E2E 脚手架 spawn 面——后续批对 Release 包跑读数腿需改 `open --env` spawn（注意 `open` 对已运行实例不注 env 的标准行为）或继续用 debug 包跑 E2E；`open --env` 腿读数走 B9SHOT/文件面（stdout 不经脚本）。
+
+## 诚实面
+
+1. 未公证：`spctl rejected` 为预期读数；用户首启需右键「打开」或系统设置放行（INSTALL.md 如实写明「未公证的诚实含义」）；浏览器下载副本需 xattr 摘隔离一句。
+2. 图标源 = 仓内品牌资源（stand-illustrator 档 App 图标 SVG，作者既有设计资产），**非**作者专门定稿的 .icns 源图；B-7 起「.icns 设计源图待作者」登记仍开放；图标为浅色底单一档（未做 macOS 暗色外观双档 asset catalog）。
+3. E2E 读数腿对已装 Release 包全 FAIL——**非回归**（debug 包直跑腿同刻全绿、open 腿全通），系直跑 spawn × Release 产物交互（封档见上）；本批冒烟硬验收以用户路径（挂载+安装+open 启动+同步落盘）为准，全过。
+4. Mac scratch 有 12 个前批（B-10/B-12/B-13）E2E 泄漏的 StandKitDesktop 进程（2-5 小时龄）——非本批启动，未动，登记待其属主批清理；本批自有进程（冒烟 2 腿、E2E 泄漏 1 例 PID 94914、试验实例若干）全部已按 PID 精确清理。
+5. 版本对齐 VERSION=`2026.12.15-beta.1`（build 1）；B-7 起脚本缺省 0.1.0 本轮未沿用；`-beta.1` 后缀使 dmg 文件名超出 `publish-update.py` 纯点分版本口径，本轮不发布官网故无影响，实接发布时需对账命名。
+6. Sparkle/appcast 面零改动（EdDSA 私钥等作者面，B-12 ④盘点结论维持）。
+
+## 红线遵守
+
+无 push、无 tag、VERSION 未动、`:6138` 引擎未动（PID 2445 全程不变）、主检出只读、凭据零打印、临时服务器（Windows 6477 / Mac 17399/17401/17402）全关双确认、MANIFEST 顶部追加（下方历史块未动）。合入交合入列车 `delegate-stand-7abc6b1e`（本委托无 Mail 工具，需调度方转交）。
+
 # B-13 用量偏差收敛 + 发布批可做部分盘点批 — 批记录
 
 - 台账：接 B-12（基线 23e8ce823）——①用量模型筛选级联（先 provider 后 model，provider 变更清模型键，web usage 面板同数据面）②热力图点格下钻明细表（web 下钻抽屉同构）③发布批不需作者密钥部分盘点（结论：为空，卡点照实列）④hit-0 斜纹对齐 web 精确样式（可选件，做——方向/纹色订正 B-12 近似档）
