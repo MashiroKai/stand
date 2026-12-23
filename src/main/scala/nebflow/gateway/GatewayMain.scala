@@ -3617,6 +3617,14 @@ object GatewayMain extends IOApp:
                                                                       )
                                                                       wsRoutes.installHandoffToBotFace()
 
+                                                                      // 用户待办批（2026-12-23 作者令）：core 写腿
+                                                                      // （UserTodo 工具 / REST mutate）的变更广播钩子
+                                                                      // ——注册单点在此，core 不反向依赖 gateway
+                                                                      // （AccountCloudSyncHooks 同范式）。
+                                                                      nebflow.core.usertodo.UserTodoHooks.register(
+                                                                        frame => wsHub.broadcast(frame)
+                                                                      )
+
                                                                       // REST API routes for CLI consumption
                                                                       val restApiRoutes = new RestApiRoutes(
                                                                         tokenRef = tokenRef,

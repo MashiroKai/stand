@@ -67,6 +67,7 @@
   <link rel="stylesheet" href="css/modal.css">
   <link rel="stylesheet" href="css/input.css">
   <link rel="stylesheet" href="css/taskList.css">
+  <link rel="stylesheet" href="css/user-todo.css">
   <link rel="stylesheet" href="css/scrollUnderGlass.css">
   <link rel="stylesheet" href="css/reminder.css">
   <!-- schedule-todo-unify 批 2026-11-06：定时任务页 ⇄ 待办页共用的**单一面语言**
@@ -728,6 +729,10 @@
          同为内容面板（registerSidePanel 注册，面板体 = #panel-recordings）。 -->
     <button id="recording-btn" class="activity-btn" data-panel-btn="recordings" title="Recordings" aria-label="Recordings" aria-pressed="false"><i data-lucide="audio-lines"></i></button>
     <button id="favorites-btn" class="activity-btn" data-panel-btn="favorites" title="Favorites" aria-label="Favorites" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 21 7.5v9L12 21.5l-9-5v-9z"/><path d="m3 7.5 9 5 9-5M12 12.5v9"/></svg></button>
+    <!-- 用户待办（2026-12-23 作者令批）：收藏下方的「待办」入口——bot 提请作者
+         去做的事（写腿 = UserTodo 工具 / BotAuth.UserFacingTools 装载；数据面 =
+         /api/user-todos）。badge = 未完成数（userTodoStore.js 维护）。 -->
+    <button id="usertodo-btn" class="activity-btn" data-panel-btn="usertodos" title="To-dos" aria-label="To-dos" aria-pressed="false"><i data-lucide="list-todo"></i><span class="activity-badge" hidden></span></button>
     <div class="activity-spacer"></div>
     <!-- 2026-09-05 旧 UI 退役：v5 §3.5 二级入口（#legacy-btn/#legacy-pop 与
          teams-btn/flows-btn）已整体删除（作者裁定「直接删除，不是封存」）；
@@ -785,6 +790,9 @@
       </div>
       <div id="panel-favorites" class="panel" data-panel-id="favorites"></div>
       <div id="panel-recordings" class="panel" data-panel-id="recordings"></div>
+      <!-- 用户待办面板（2026-12-23 作者令批）：面板体 = js/usertodo/userTodoSidebar.js 自画
+           （挂载幂等；容器留给注册表，DOM 归面板体模块）。 -->
+      <div id="panel-usertodos" class="panel" data-panel-id="usertodos"></div>
       <div id="panel-messages" class="panel" data-panel-id="messages">
         <div class="panel-header"><span class="panel-title" data-i18n="panel.messages">Messages</span></div>
         <div id="fm-conversations" role="listbox" aria-label="Messages"></div>

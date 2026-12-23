@@ -61,7 +61,9 @@ object BotAuth:
    * background / node / general 一律剥离。消费点 = AgentSessionExecution 装配
    * stripSet（经 AskSessions.UserFacingOnlyTools 收口到本常量）。
    */
-  val UserFacingTools: Set[String] = Set("ConversationSearch", "SendMessage", "Card")
+  // UserTodo（用户待办批 2026-12-23 作者令「开放给所有的bot」）：所有 bot/temp
+  // 会话都能写「提请作者去做的事」（侧边栏「待办」面板消费）；执行侧照族规剥离。
+  val UserFacingTools: Set[String] = Set("ConversationSearch", "SendMessage", "Card", "UserTodo")
 
   /**
    * 层级判定（纯函数，spec 直读）。参数形状与 AgentSessionExecution.

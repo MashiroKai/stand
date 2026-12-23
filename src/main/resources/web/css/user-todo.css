@@ -1,0 +1,162 @@
+/* user-todo.css — 侧边栏「待办」面板（2026-12-23 作者令批：收藏下方新增待办，
+ * bot 提请作者去做的事）。视觉走 --st-* 令牌单源（暗色由令牌档自动翻转）。 */
+
+/* ── 过滤 tab 行 ─────────────────────────────────────────────── */
+.ut-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 10px 4px;
+}
+.ut-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--st-text-muted);
+  font-size: 12px;
+  line-height: 1;
+  padding: 5px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.ut-tab:hover { color: var(--st-text); background: var(--st-etched-bg, #00000006); }
+.ut-tab[aria-pressed="true"] {
+  color: var(--st-text);
+  border-color: var(--st-border);
+  background: var(--st-surface);
+  font-weight: 600;
+}
+.ut-tab-count { opacity: .65; font-weight: 400; margin-left: 3px; }
+
+/* ── 新建表单 ────────────────────────────────────────────────── */
+.ut-composer {
+  margin: 4px 10px 8px;
+  border: 1px solid var(--st-border);
+  border-radius: 10px;
+  background: var(--st-surface);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ut-composer[hidden] { display: none; }
+.ut-input,
+.ut-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--st-border);
+  border-radius: 8px;
+  background: var(--st-bg);
+  color: var(--st-text);
+  font: inherit;
+  font-size: 12.5px;
+  padding: 6px 8px;
+}
+.ut-textarea { resize: vertical; min-height: 52px; }
+.ut-input:focus-visible,
+.ut-textarea:focus-visible { outline: 2px solid var(--st-primary); outline-offset: 1px; }
+.ut-due-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--st-text-muted); }
+.ut-due-row label { white-space: nowrap; }
+.ut-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.ut-btn {
+  appearance: none;
+  border: 1px solid var(--st-border);
+  background: var(--st-surface);
+  color: var(--st-text);
+  border-radius: 8px;
+  font-size: 12px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.ut-btn:hover { background: var(--st-etched-bg, #00000006); }
+.ut-btn--primary { background: var(--st-primary); border-color: var(--st-primary); color: #fff; }
+
+/* ── 列表与条目 ──────────────────────────────────────────────── */
+.ut-list { padding: 2px 8px 12px; overflow-y: auto; }
+.ut-item {
+  border: 1px solid var(--st-border);
+  border-radius: 10px;
+  background: var(--st-surface);
+  margin: 6px 0;
+  overflow: hidden;
+}
+.ut-item.is-done, .ut-item.is-cancelled { opacity: .62; }
+.ut-item.is-cancelled .ut-item-title { text-decoration: line-through; }
+.ut-row-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+}
+.ut-check {
+  appearance: none;
+  flex: none;
+  width: 16px; height: 16px;
+  margin: 2px 0 0;
+  border: 1.5px solid var(--st-border);
+  border-radius: 5px;
+  background: var(--st-surface);
+  cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: transparent;
+  font-size: 11px;
+  line-height: 1;
+}
+.ut-check:hover { border-color: var(--st-primary); }
+.ut-check[aria-pressed="true"] { background: var(--st-primary); border-color: var(--st-primary); color: #fff; }
+.ut-check:focus-visible { outline: 2px solid var(--st-primary); outline-offset: 1px; }
+.ut-item-body { flex: 1; min-width: 0; }
+.ut-item-title {
+  display: block;
+  font-size: 13px;
+  color: var(--st-text);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.ut-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--st-text-muted);
+}
+.ut-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 1px 7px;
+  border: 1px solid var(--st-border);
+  background: var(--st-bg);
+  white-space: nowrap;
+}
+.ut-chip--due { color: var(--st-text-dim); }
+.ut-chip--overdue { color: var(--st-error); border-color: var(--st-error); }
+.ut-chip--src { color: var(--st-text-dim); }
+.ut-expand {
+  appearance: none; border: 0; background: transparent; color: var(--st-text-muted);
+  cursor: pointer; flex: none; padding: 2px 4px; margin: 0;
+  font-size: 12px; line-height: 1;
+}
+.ut-expand:hover { color: var(--st-text); }
+.ut-expand:focus-visible { outline: 2px solid var(--st-primary); outline-offset: 1px; border-radius: 4px; }
+
+/* 展开区：详情 + 操作 */
+.ut-detail {
+  border-top: 1px dashed var(--st-border);
+  padding: 8px;
+  display: flex; flex-direction: column; gap: 6px;
+  background: var(--st-etched-bg, #00000003);
+}
+.ut-detail[hidden] { display: none; }
+.ut-detail-text { font-size: 12.5px; color: var(--st-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ut-detail-meta { font-size: 11px; color: var(--st-text-muted); }
+.ut-detail-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* ── 状态面（加载 / 空 / 错误） ──────────────────────────────── */
+.ut-state {
+  margin: 18px 10px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--st-text-muted);
+}
+.ut-state .ut-btn { margin-top: 8px; }

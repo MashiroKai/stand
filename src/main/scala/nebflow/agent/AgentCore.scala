@@ -521,6 +521,11 @@ object AgentCore:
     // （`nebflow.neblink.social.FriendRoster`），但零写面/零权限档/零限速（一次读）。
     // 归属面 = 本集单点 + NebulaExclusiveTools 防声明逃逸（方案 §4.5 归属面 A 案）。
     "ListFriends",
+    // UserTodo（用户待办批 2026-12-23 作者令「加新工具。开放给所有的bot」）：bot
+    // 提请作者去做的事——写入侧边栏「待办」面板。Nebula 经本集携带；其余 bot/temp
+    // 会话经 `BotAuth.UserFacingTools` 装载（另一条腿，单点）；执行侧（delegate/
+    // subagent）由该剥离面剥净。非 Nebula 专属 ⇒ 刻意不进 BotExclusiveTools。
+    "UserTodo",
     // 文件面——读件（Read）+ 搜索件（Glob/Grep）+ 写手三件（Bash/Write/Edit）。
     // **2026-09-18 18:18 作者令「恢复nebula的bash edit write glob grep」已在场
     // 恢复 Glob/Grep/Bash/Write/Edit 五件**（取代 2026-09-16 18:41 摘除令与
@@ -715,8 +720,11 @@ object AgentCore:
    * ——跨设备工作区传输件（push/pull/status/cancel），SendMessage 设备腿之外的
    * 第四条、工作区语义通道；授权面 = SendMessage 先例（本集单点 + BotExclusiveTools
    * 防声明逃逸 + 工具内身份闸）。
+   *
+   * **用户待办批（2026-12-23 作者令）**：+`UserTodo`（26 → 27）——bot 提请作者
+   * 去做的事；其余 bot/temp 会话经 `BotAuth.UserFacingTools` 装载（非本集独占）。
    */
-  val BotOrchestrationToolsExpectedSize: Int = 26
+  val BotOrchestrationToolsExpectedSize: Int = 27
 
   /**
    * 退役工具迁移指引表（R2「一个 Mail 统一」批，2026-09-12；设计件 §A.3 C-1）。

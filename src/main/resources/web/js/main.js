@@ -106,6 +106,9 @@ import { mergeFreeze } from './freezeState.js';
 import { connect, onMessage, sendWs, onReconnect, onDisconnect, markToolsListFresh } from './ws.js';
 import { renderMcpCard, updateMcpCardInDom, showMcpCardActionError } from './mcpCard.js';
 import { syncFavoritesFromEngine, handleFavoritesChangedFrame } from './canvasFavorites.js';
+// 用户待办（2026-12-23 作者令批）：WS 全量帧消费 + 启动/重连快照同步（badge 与
+// 侧栏「待办」面板共用 userTodoStore 单源）。
+import { syncUserTodos, handleUserTodosChangedFrame } from './userTodoStore.js';
 import {
   setBusy, clearBusy,
   renderUserBubble, renderInjectedBubble, appendAiText, finishAi, resetStreamingDraft,
@@ -7099,6 +7102,10 @@ try { window.__nfEntry && window.__nfEntry.mark && window.__nfEntry.mark('ui', '
 onMessage('canvasFavoritesChanged', (msg) => { void handleFavoritesChangedFrame(msg); });
 onReconnect((isReconnect) => { if (isReconnect) void syncFavoritesFromEngine({ force: true }); });
 void syncFavoritesFromEngine();
+// 用户待办（2026-12-23 作者令批）：帧消费 + 启动/重连同步（badge 挂在 store）。
+onMessage('userTodosChanged', (msg) => { void handleUserTodosChangedFrame(msg); });
+onReconnect((isReconnect) => { if (isReconnect) void syncUserTodos({ force: true }); });
+void syncUserTodos();
 connect();
 chatViews.primary.dom.input.focus();
 

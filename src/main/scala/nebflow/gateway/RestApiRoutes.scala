@@ -170,6 +170,9 @@ class RestApiRoutes(
       AssetStampRoutes.routes(ctx) <+>
       // 文档收藏引擎侧存储（2026-11-23 项 5）：两端同一份收藏，不依赖 origin 的 localStorage。
       CanvasFavoritesRoutes.routes(ctx) <+>
+      // 用户待办（2026-12-23 作者令批）：/api/user-todos（面板读 + mutate 写；
+      // bot 写腿 = UserTodo 工具，本路由只服务前端面板）。
+      UserTodoRoutes.routes(ctx) <+>
       // 录音面板批 1（2026-12-14，recording-panel-p1）：/api/recordings*（导入→异步
       // 转写→文稿→改名/登记声纹→导出→删除）+ /api/recording-engines*（引擎配置/
       // 连通测试）+ /api/voiceprints*（本机声纹库）——与既有域前缀互不重叠。

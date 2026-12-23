@@ -325,6 +325,16 @@ function initSidePanels() {
       }
     });
   });
+  // 用户待办（2026-12-23 作者令批）：收藏下方的「待办」内容面板（收藏同款形态
+  // ——registerSidePanel 注册 + 面板体自画）。面板体挂载时启动 REST 快照同步，
+  // 之后 WS userTodosChanged 全量帧驱动 badge 与列表（userTodoStore.js 单源）。
+  registerSidePanel({
+    id: 'usertodos',
+    buttonId: 'usertodo-btn',
+    panelId: 'panel-usertodos',
+    i18nKey: 'activity.userTodo',
+  });
+  void import('./usertodo/userTodoSidebar.js').then((m) => m.mountUserTodoSidebar());
   // 待办分家批（2026-10-30 作者令）的 todo 侧边栏槽随改版批（2026-10-31）退役：
   // 待办不占单独侧边栏空间——入口 = 消息列表顶部「待办事项」行，内页 =
   // #todo-page（scheduled-task.js 渲染核）。

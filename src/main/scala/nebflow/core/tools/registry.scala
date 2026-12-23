@@ -92,6 +92,13 @@ object ToolRegistry:
       // ListFriends：编排面**只读**好友名册——SendMessage 的寻址前置。
       // 授权面 = BotOrchestrationTools 单点；BotExclusiveTools 防声明逃逸。
       "ListFriends" -> ListFriendsTool,
+      // UserTodo（用户待办批，2026-12-23 作者令「加新工具。开放给所有的bot」）：
+      // bot 提请作者去做的事，写入侧边栏「待办」面板（前端 js/usertodo/ +
+      // /api/user-todos）。授权面 = BotAuth.UserFacingTools（Bot/Temp 会话单点
+      // 装载，执行侧剥离）+ AgentCore.BotOrchestrationTools（Nebula 固定集）。
+      // 🔴 刻意**不进** BotExclusiveTools——那是 Nebula 专属防逃逸剥离面，
+      // 本工具的产品语义就是「所有 bot 都能写」。
+      "UserTodo" -> UserTodoTool,
       // FlowReport 注册已随 2026-09-06 工具面裁撤批移除（见上注）。
       // Project = Bot 用（N2 project-tool 批 2026-10-06 ⑨A 更名）。
       "Project" -> ProjectTool,
