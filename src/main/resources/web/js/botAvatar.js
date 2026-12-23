@@ -29,7 +29,7 @@ import {
   fetchBotPet,
   petSheetUrl,
   petStaticUrl,
-  probePetSheetShared,
+  petSheetImageShared,
   probePetStaticShared,
   resolvePetAction,
 } from './petAssets.js';
@@ -413,12 +413,70 @@ export function petShadowTier(px) {
   return 'none';
 }
 
+/* ── 小尺寸清晰度：精灵表按设备像素一次性高质量预缩（2026-12-23 作者报障）──────────
+ * 根因（实测）：帧源 128px（素材 2 倍出图），CSS 端把**整表**缩到 size×cols ——
+ * 槽位 40px 时是 3.2× 降采样，而 `.bot-avatar-pet` 系的 `image-rendering: pixelated`
+ * 让浏览器按最近邻采样：每输出像素只取 ~1/3.2² 的源像素，发丝/五官/描边全部丢掉
+ * ⇒ 小头像发糊。NN 只该用于「放大」像素风；本管线帧 128 → 显示 ≤64 恒为缩小，NN 必错。
+ * 修法：挂载前用 canvas `imageSmoothingQuality:'high'` 把整表**一次性**预缩到
+ * 「size × devicePixelRatio」设备像素尺寸（同 (表,帧宽) 会话内只烘一次），帧层/影层
+ * 改贴烘焙表 —— paint 时 CSS px→设备 px 成为 ~1:1 映射，合成器不再重采样，高质量
+ * 降采样在烘焙时一次做足。烘焙失败（canvas 受限/异常）⇒ 回退原始表 URL，行为=修前，
+ * 绝不破图。采样口径随本批由 pixelated 改为平滑（botMode.css 三处声明同步退役，
+ * 先例：nav.css 退役像素 logo 的 pixelated、sidebar.css 同款注记）。 */
+
+/** 烘焙产物缓存：`<表URL>|<帧宽>` -> dataURL（null = 烘焙失败，已回退原始 URL）。 @type {Map<string, string|null>} */
+const bakedSheets = new Map();
+/** 缓存上限（FIFO 淘汰；dataURL 字符串无撤销语义，直接弃引用即可）。 */
+const BAKED_SHEET_CAP = 64;
+
+/**
+ * 把已解码的精灵表一次性预缩到设备像素帧宽，返回可直接做 CSS 背景的 dataURL。
+ * @param {HTMLImageElement} img petSheetImageShared 保活的解码位图
+ * @param {BotPetConfig} pet
+ * @param {number} size 槽位边长（CSS px）
+ * @returns {string|null} dataURL；不可烘焙（异常/受限）⇒ null，调用方回退原始 URL
+ */
+function bakePetSheet(img, pet, size) {
+  const s = Number.isFinite(size) && size > 0 ? Math.floor(size) : 36;
+  const dpr = Math.max(1, Math.min(4, (typeof devicePixelRatio === 'number' && devicePixelRatio > 0 ? devicePixelRatio : 1)));
+  const fw = Math.max(1, Math.round(s * dpr));
+  const key = `${img.currentSrc || img.src}|${fw}`;
+  if (bakedSheets.has(key)) return bakedSheets.get(key);
+  let out = null;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = fw * pet.cols;
+    canvas.height = fw * pet.rows;
+    const g = canvas.getContext('2d');
+    if (g) {
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = 'high';
+      // 整表一次 drawImage：与旧 CSS `backgroundSize: size*cols × size*rows` 同一
+      // 几何（不匹配的表同样被拉伸），只在烘焙时把降采样质量做足。
+      g.drawImage(img, 0, 0, canvas.width, canvas.height);
+      out = canvas.toDataURL('image/png');
+    }
+  } catch {
+    out = null; // 受限/异常 ⇒ 回退原始 URL（行为=修前），绝不破图
+  }
+  if (bakedSheets.size >= BAKED_SHEET_CAP) {
+    const first = bakedSheets.keys().next();
+    if (!first.done) bakedSheets.delete(first.value);
+  }
+  bakedSheets.set(key, out);
+  return out;
+}
+
 /**
  * 动态精灵表节点（三件套：容器 + 剪影层 + 动画帧层；帧位移由 paint() 写帧层）。
  * 贴身影画在剪影层（静态 idle 首帧 + brightness(0) + drop-shadow，botMode.css 分档
  * 规则管剂量）——影恒定不随帧抖，动画帧层零 filter。
+ * 背景贴**烘焙表**（小尺寸清晰批 2026-12-23）：`url` 入参已是烘焙 dataURL（烘焙失败
+ * 时 = 原始表 URL）；采样口径 inline 平滑（不继承，子层各自声明）。源表 URL 由调用方
+ * 写在容器 `data-pet-sheet`（版本断言/诊断面，`?v=` 语义不变）。
  * @param {BotPetConfig} pet
- * @param {string} url
+ * @param {string} url 烘焙表 dataURL（或回退的原始表 URL）
  * @param {number} size
  * @param {number} [tierSize] 槽位边长（分档输入；缺省用 size 回落）
  * @returns {HTMLElement} 容器（.bot-avatar-pet；帧层用 .bot-avatar-pet-frame 取）
@@ -437,6 +495,7 @@ function buildPetEl(pet, url, size, tierSize) {
   shadow.className = 'bot-avatar-pet-shadow';
   shadow.style.backgroundImage = `url("${url}")`;
   shadow.style.backgroundSize = `${s * pet.cols}px ${s * pet.rows}px`;
+  shadow.style.imageRendering = 'auto';
   const idle = resolvePetAction(pet, 'idle');
   shadow.style.backgroundPosition = `0px ${-(idle ? idle.row : 0) * s}px`;
 
@@ -445,6 +504,7 @@ function buildPetEl(pet, url, size, tierSize) {
   frame.className = 'bot-avatar-pet-frame';
   frame.style.backgroundImage = `url("${url}")`;
   frame.style.backgroundSize = `${s * pet.cols}px ${s * pet.rows}px`;
+  frame.style.imageRendering = 'auto';
 
   el.append(shadow, frame);
   return el;
@@ -494,6 +554,7 @@ function buildStaticFrameEl(pet, sheetUrl, idle, size) {
   el.style.backgroundImage = `url("${sheetUrl}")`;
   el.style.backgroundSize = `${s * pet.cols}px ${s * pet.rows}px`;
   el.style.backgroundPosition = `0px ${-idle.row * s}px`;
+  el.style.imageRendering = 'auto';
   return el;
 }
 
@@ -537,14 +598,18 @@ async function upgrade(holder, bot, id, size, mode, opts) {
 
   if (shouldAnimate(mode, size)) {
     const url = petSheetUrl(id, entry.updatedAt);
-    const ok = await probePetSheetShared(url);
+    // 探测与烘焙共用同一次加载（表路由 no-cache 无 ETag，二次加载 = 整表重拉）：
+    // 拿到解码 Image 即 200 判定成立。
+    const sheetImg = await petSheetImageShared(url);
     const node = holder.node;
-    if (!ok || !node.isConnected) return;
+    if (!sheetImg || !node.isConnected) return;
     bindReducedMotion();
     const reduced = !!REDUCED.matches;
     const stateKey = reduced ? 'idle' : safeKey(opts.getStateKey);
     const action = reduced ? idle : (resolvePetAction(entry.pet, stateKey) || idle);
-    const el = buildPetEl(entry.pet, url, size, Number(opts.tierSize) > 0 ? Number(opts.tierSize) : 0);
+    const baked = bakePetSheet(sheetImg, entry.pet, size);
+    const el = buildPetEl(entry.pet, baked || url, size, Number(opts.tierSize) > 0 ? Number(opts.tierSize) : 0);
+    el.dataset.petSheet = url; // 源表 URL（?v= 版本断言/诊断面）；背景本体是烘焙表
     // paint() 写点 = 动画帧层（剪影层建节点时已写死 idle 首帧，此后不再动）。
     const frameEl = /** @type {HTMLElement} */ (el.querySelector('.bot-avatar-pet-frame'));
     /** @type {PetAvatarAnim} */
@@ -591,14 +656,17 @@ async function upgrade(holder, bot, id, size, mode, opts) {
     }
   }
   const sheetUrl = petSheetUrl(id, entry.updatedAt);
-  const okSheet = await probePetSheetShared(sheetUrl);
+  // 与动画腿同一份共享加载（200 判定 = Image 在手），烘焙复用，零二次请求。
+  const sheetImg = await petSheetImageShared(sheetUrl);
   const node2 = holder.node;
-  if (!okSheet || !node2.isConnected) return;
+  if (!sheetImg || !node2.isConnected) return;
   // 旧 Bot 无 static.png：静态场景**一律**回落精灵表 idle 首帧（动态头像统一口径：
   // 有形象 ⇒ 形象赢，绝不为保住某个面的 <img> 契约而回退到上传图——2026-12-21 作者
   // 报障修复：删掉「保留上传图」img-兜底支，资料卡环的 img 圆角契约改由 onSettled
   // 落定回调 + markPetProfileRing 在最终节点上补齐）。
-  const frameEl = buildStaticFrameEl(entry.pet, sheetUrl, idle, size);
+  const bakedStatic = bakePetSheet(sheetImg, entry.pet, size);
+  const frameEl = buildStaticFrameEl(entry.pet, bakedStatic || sheetUrl, idle, size);
+  frameEl.dataset.petSheet = sheetUrl; // 源表 URL（?v= 版本断言/诊断面）；背景本体是烘焙表
   carrySurface(node2, frameEl);
   node2.replaceWith(frameEl);
   holder.node = frameEl;

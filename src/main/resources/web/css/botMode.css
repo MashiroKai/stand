@@ -232,7 +232,14 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mh-search-
    #bot-header-avatar、消息列表 Bot 行、资料卡头像环 .bot-profile-avatar-ring--pet、
    群聊/联系人/胶囊/@提及/转发等，清单见 design-language/references/frontend/
    dynamic-avatar-spec.md）。普通头像 / 其它 Bot 圆框 / Lean 行一律不变；精灵映射
-   沿用 inline（background-size/position 不动），不写死像素裁切。 */
+   沿用 inline（background-size/position 不动），不写死像素裁切。
+
+   采样口径（小尺寸清晰批 2026-12-23）：三处旧 `image-rendering: pixelated` 退役
+   ——本管线帧 128px → 显示 ≤64px 恒为**缩小**，最近邻只该用于放大像素风，缩小方向
+   的 NN 会让发丝/五官/描边整块丢失（作者报障「小头像发糊」的根因之一）。现状 =
+   js/botAvatar.js 挂载前把整表按设备像素一次性高质量预缩（bakePetSheet，帧层/影层
+   贴烘焙表，inline `image-rendering:auto`），合成器 paint 时 ~1:1 不再重采样。
+   先例：nav.css 退役像素 logo 的 pixelated、sidebar.css 同款注记。 */
 .bot-avatar-pet {
   box-sizing: border-box;
   position: relative;
@@ -243,8 +250,6 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mh-search-
   border-radius: 0;
   overflow: visible;
   background: transparent;
-  /* 像素风素材必须最近邻缩放（该属性不继承，子层各自再声明）。 */
-  image-rendering: pixelated;
   transform-origin: 50% 100%;
   transform: translateY(-1.5px) scale(1.02);
 }
@@ -256,7 +261,6 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mh-search-
   z-index: 1;
   display: block;
   background-repeat: no-repeat;
-  image-rendering: pixelated;
   pointer-events: none;
 }
 
@@ -271,7 +275,6 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mh-search-
   z-index: 0;
   display: block;
   background-repeat: no-repeat;
-  image-rendering: pixelated;
   pointer-events: none;
   opacity: 0.5;
   filter:
