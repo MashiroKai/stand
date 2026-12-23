@@ -18,6 +18,9 @@ final class DesignTokenParityTests: XCTestCase {
             let name: String
             let light: String
             let dark: String?
+            /// α 通道（web rgba()/color-mix 洗选档；缺席 = 1）。
+            let lightAlpha: Double?
+            let darkAlpha: Double?
         }
         struct TypeEntry: Decodable {
             let name: String
@@ -36,7 +39,7 @@ final class DesignTokenParityTests: XCTestCase {
 
     private static let fixtureJSON = """
     {
-      "_source": "web src/main/resources/web/css/{design-system.css,base.css,glass.css,sapphire.css} 2026-12-23 取值",
+      "_source": "web src/main/resources/web/css/{design-system.css,base.css,glass.css,sapphire.css,stand-tokens.css,friends.css} 2026-12-24 取值（返工轮补结构面）",
       "colors": [
         {"name": "accent",          "light": "#07c160", "dark": null,  "_ref": "base.css --color-primary（冻结原绿）"},
         {"name": "accentHover",     "light": "#06ad56", "dark": null,  "_ref": "base.css --color-primary-hover"},
@@ -59,7 +62,17 @@ final class DesignTokenParityTests: XCTestCase {
         {"name": "injected",        "light": "#5b7fbf", "dark": null,  "_ref": "sapphire.css --sapphire 91 127 191"},
         {"name": "statusError",     "light": "#d64545", "dark": "#f26b6b", "_ref": "base.css --status-error-icon"},
         {"name": "statusWarn",      "light": "#b45309", "dark": "#ffa83c", "_ref": "base.css --status-warn-icon"},
-        {"name": "statusSuccess",   "light": "#2e7d32", "dark": "#66bb6a", "_ref": "base.css --status-success-icon"}
+        {"name": "statusSuccess",   "light": "#2e7d32", "dark": "#66bb6a", "_ref": "base.css --status-success-icon"},
+        {"name": "avatarBg",        "light": "#eaecf0", "dark": "#2c313d", "_ref": "base.css --avatar-bg（136/267）"},
+        {"name": "avatarBorder",    "light": "#dcdfe6", "dark": "#3a404f", "_ref": "base.css --avatar-border（137/268）"},
+        {"name": "avatarFg",        "light": "#4b505c", "dark": "#c8cad0", "_ref": "base.css --avatar-fg（138/269）"},
+        {"name": "glassFill",       "light": "#ffffff", "dark": "#181c26", "lightAlpha": 0.16, "darkAlpha": 0.16, "_ref": "stand-tokens.css --nf-glass-input-bg（511-512/547-548）"},
+        {"name": "glassBorder",     "light": "#ffffff", "dark": "#ffffff", "lightAlpha": 0.35, "darkAlpha": 0.06, "_ref": "stand-tokens.css --nf-hairline-*（464-466：白光 ink，亮 α.35 / 暗 α.06）"},
+        {"name": "aiBubbleStroke",  "light": "#000000", "dark": "#ffffff", "lightAlpha": 0.04, "darkAlpha": 0.06, "_ref": "chat.css .bubble.ai 边（2143-2145）"},
+        {"name": "etchedBg",        "light": "#000000", "dark": "#ffffff", "lightAlpha": 0.025, "darkAlpha": 0.04, "_ref": "design-system.css --ds-etched-bg（亮逐字 1055-1080；暗档近似登记）"},
+        {"name": "rowHoverGlass",   "light": "#ffffff", "dark": "#181c26", "lightAlpha": 1, "darkAlpha": 0.98, "_ref": "stand-tokens.css --glass-control-bg-hover（546/582：#181c26fa）"},
+        {"name": "inputBg",         "light": "#f5f6f8", "dark": "#0e1117", "_ref": "base.css --color-frame-input-bg（102/237/347）"},
+        {"name": "convPinnedBg",    "light": "#e5e6e9", "dark": "#ffffff", "lightAlpha": 0.58, "darkAlpha": 0.055, "_ref": "friends.css --conv-pinned-bg（734-744：frame-hover 58% 洗选 / white 5.5%）"}
       ],
       "type": [
         {"name": "display",  "size": 20,   "weight": 600, "_ref": "design-system.css --ds-fs-display / --ds-fw-title"},
@@ -69,7 +82,7 @@ final class DesignTokenParityTests: XCTestCase {
         {"name": "btn",      "size": 12,   "weight": 500, "_ref": "--ds-fs-btn / --ds-fw-btn"},
         {"name": "hint",     "size": 12,   "weight": 400, "_ref": "--ds-fs-hint"},
         {"name": "meta",     "size": 11,   "weight": 400, "_ref": "--ds-fs-meta"},
-        {"name": "row",      "size": 13.5, "weight": 500, "_ref": "--ds-fs-row + --conv-row-title-fw"},
+        {"name": "row",      "size": 13,   "weight": 500, "_ref": "--conv-row-title-fs = --ds-fs-body（213：会话行名实消费；B-8 误钉 --ds-fs-row 13.5，返工轮逐项核对 friends.css .fm-row-name 后纠正）"},
         {"name": "bubble",   "size": 14.5, "weight": 400, "_ref": "--ds-fs-bubble"}
       ],
       "radius": [
@@ -119,6 +132,12 @@ final class DesignTokenParityTests: XCTestCase {
             let webDark = (e.dark ?? e.light).lowercased()
             XCTAssertEqual(t.dark.lowercased(), webDark,
                            "色板 \(e.name) 暗档不符（web \(webDark) vs 原生 \(t.dark)）")
+            let lightAlpha = e.lightAlpha ?? 1
+            XCTAssertEqual(t.lightAlpha, lightAlpha, accuracy: 0.0001,
+                           "色板 \(e.name) 亮档 α 不符（web \(lightAlpha) vs 原生 \(t.lightAlpha)）")
+            let darkAlpha = e.darkAlpha ?? lightAlpha
+            XCTAssertEqual(t.darkAlpha, darkAlpha, accuracy: 0.0001,
+                           "色板 \(e.name) 暗档 α 不符（web \(darkAlpha) vs 原生 \(t.darkAlpha)）")
         }
     }
 
@@ -163,6 +182,11 @@ final class DesignTokenParityTests: XCTestCase {
         XCTAssertEqual(DS.token(named: "accent").light.lowercased(), "#07c160")
         XCTAssertEqual(DS.token(named: "bubbleUser").light.lowercased(), "#95ec69")
         XCTAssertEqual(DS.token(named: "statusError").dark.lowercased(), "#f26b6b")
+        // 返工轮结构面取值符（玻璃/发丝边/头像槽/置顶行）。
+        XCTAssertEqual(DS.token(named: "glassBorder").lightAlpha, 0.35, accuracy: 0.0001)
+        XCTAssertEqual(DS.token(named: "glassBorder").darkAlpha, 0.06, accuracy: 0.0001)
+        XCTAssertEqual(DS.token(named: "convPinnedBg").darkAlpha, 0.055, accuracy: 0.0001)
+        XCTAssertEqual(DS.token(named: "avatarBg").dark.lowercased(), "#2c313d")
         // 半步间距/圆角档可解析（fatal 路径由账本测试兜底）。
         XCTAssertEqual(DS.space(named: "inline"), 10)
         XCTAssertEqual(DS.radius(named: "cardLg"), 16)

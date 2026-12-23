@@ -124,9 +124,10 @@ func formatDuration(_ ms: Int64) -> String? {
 
 // MARK: - user 气泡
 
-/// 气泡横向预算（web --ds-bubble-max-w 80% 的原生适应档：双栏桌面列宽大，
-/// 固定上限；手机窄列实际由屏宽约束）。desktop 520 / iOS 300。
-private var bubbleMaxWidth: CGFloat {
+/// 泡宽基准（返工轮：web .bubble max-width 80% / AI 100% / 工具卡 85% 的容器
+/// 百分比制——容器宽由消息列 GeometryReader 经 bubbleContainerWidth 注入；
+/// 缺席环境 = 旧固定档 desktop 520 / iOS 300 兜底）。
+private var defaultBubbleCap: CGFloat {
     #if os(macOS)
     520
     #else
@@ -134,8 +135,25 @@ private var bubbleMaxWidth: CGFloat {
     #endif
 }
 
-/// user 泡形（web .bubble：radius card-lg 16，右下角收 badge 4 = 尾向）。
-private func userBubbleShape() -> some Shape {
+/// user 泡形（web .bubble.user：radius card-lg 16，右下角收 badge 4 = 尾向）。
+/// 返工轮：返回具体类型（some Shape 会抹掉 InsettableShape——strokeBorder 不可达）。
+private func userBubbleShape() -> UnevenRoundedRectangle {
+    UnevenRoundedRectangle(topLeadingRadius: DS.radius(named: "cardLg"),
+                           bottomLeadingRadius: DS.radius(named: "cardLg"),
+                           bottomTrailingRadius: DS.radius(named: "badge"),
+                           topTrailingRadius: DS.radius(named: "cardLg"))
+}
+
+/// AI 泡形（web .bubble.ai：radius 16，左下尾角 4——返工轮逐项对齐 chat.css:2144）。
+private func aiBubbleShape() -> UnevenRoundedRectangle {
+    UnevenRoundedRectangle(topLeadingRadius: DS.radius(named: "cardLg"),
+                           bottomLeadingRadius: DS.radius(named: "badge"),
+                           bottomTrailingRadius: DS.radius(named: "cardLg"),
+                           topTrailingRadius: DS.radius(named: "cardLg"))
+}
+
+/// 注入泡形（web .bubble.injected：radius 16 + 右下尾角 4）。
+private func injectedBubbleShape() -> UnevenRoundedRectangle {
     UnevenRoundedRectangle(topLeadingRadius: DS.radius(named: "cardLg"),
                            bottomLeadingRadius: DS.radius(named: "cardLg"),
                            bottomTrailingRadius: DS.radius(named: "badge"),
@@ -158,47 +176,16 @@ struct UserBubbleView: View {
     let timestampMs: Int64
     var onRecall: (() -> Void)? = nil
 
+    @Environment(\.bubbleContainerWidth) private var containerWidth
+
     var body: some View {
         Group {
             if injected {
-                // 注入行（web .bubble.injected：归属 = 我方，底 = sapphire 12% 洗选）。
-                HStack(alignment: .top, spacing: 10) {
-                    AuthorBadge(text: "系", color: DS.injected)
-                    VStack(alignment: .leading, spacing: DS.space(named: "small")) {
-                        Text("注入 · \(source ?? "system")")
-                            .font(DS.font(named: "meta").weight(.semibold))
-                            .foregroundStyle(DS.injected)
-                        if let header, !header.isEmpty {
-                            Text(header)
-                                .font(DS.font(named: "meta"))
-                                .foregroundStyle(DS.frameTextMuted)
-                                .lineLimit(2)
-                        }
-                        if let quote {
-                            QuoteBlock(quote: quote)
-                        }
-                        if !text.isEmpty {
-                            Text(text)
-                                .font(DS.font(named: "body"))
-                                .foregroundStyle(DS.text)
-                                .textSelection(.enabled)
-                                .padding(.horizontal, bubblePadX)
-                                .padding(.vertical, bubblePadY)
-                                .background(DS.injectedBg,
-                                            in: RoundedRectangle(cornerRadius: DS.radius(named: "cardLg")))
-                                .frame(maxWidth: bubbleMaxWidth, alignment: .leading)
-                        }
-                        if !attachments.isEmpty {
-                            attachmentRow
-                        }
-                        Text(MessageTime.label(timestampMs))
-                            .font(DS.font(named: "meta"))
-                            .foregroundStyle(DS.frameTextMuted)
-                    }
-                    Spacer(minLength: 0)
-                }
+                // 注入行（web .bubble.injected：sapphire 12% 泡，来源标签 sapphire 85%）。
+                InjectedBubbleView(source: source, header: header, quote: quote, text: text)
             } else {
-                // user 文本泡（web .bubble.user：绿底右贴 + 底右小角；媒体/文件独立行）。
+                // user 文本泡（web .bubble.user：绿底右贴 + 底右小角；无时间戳/meta，
+                // 媒体/文件独立行；max-width 80% 容器宽）。
                 HStack(alignment: .bottom) {
                     Spacer(minLength: 0)
                     VStack(alignment: .trailing, spacing: DS.space(named: "small")) {
@@ -213,14 +200,12 @@ struct UserBubbleView: View {
                                 .padding(.horizontal, bubblePadX)
                                 .padding(.vertical, bubblePadY)
                                 .background(DS.bubbleUser, in: userBubbleShape())
-                                .frame(maxWidth: bubbleMaxWidth, alignment: .trailing)
+                                .frame(maxWidth: (containerWidth ?? defaultBubbleCap) * 0.8,
+                                       alignment: .trailing)
                         }
                         if !attachments.isEmpty {
                             attachmentRow
                         }
-                        Text(MessageTime.label(timestampMs))
-                            .font(DS.font(named: "meta"))
-                            .foregroundStyle(DS.frameTextMuted)
                     }
                 }
             }
@@ -343,12 +328,50 @@ struct FileChipView: View {
     }
 }
 
-// MARK: - ai 消息
+// MARK: - 注入泡（web .bubble.injected 共享实现）
 
-/// AI 泡形（web .bubble：radius card-lg 16；user 尾角在右下，AI 面无尾角收档）。
-private func aiBubbleShape() -> some Shape {
-    RoundedRectangle(cornerRadius: DS.radius(named: "cardLg"))
+/// 注入行（web .bubble.injected：sapphire 12% 底、radius 16 + 右下尾角 4、
+/// 来源标签 sapphire 85%、正文 12；无头像徽章、无时间戳——chat.css:1695-1736）。
+struct InjectedBubbleView: View {
+    let source: String?
+    let header: String?
+    let quote: ParsedQuote?
+    let text: String
+
+    @Environment(\.bubbleContainerWidth) private var containerWidth
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.space(named: "small")) {
+            Text("注入 · \(source ?? "system")")
+                .font(DS.font(named: "hint").weight(.semibold))
+                .foregroundStyle(DS.injected.opacity(0.85))
+            if let header, !header.isEmpty {
+                Text(header)
+                    .font(DS.font(named: "hint"))
+                    .foregroundStyle(DS.frameTextMuted)
+                    .lineLimit(2)
+            }
+            if let quote {
+                QuoteBlock(quote: quote)
+            }
+            if !text.isEmpty {
+                Text(text)
+                    .font(DS.font(named: "hint"))
+                    .foregroundStyle(DS.text)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(.horizontal, bubblePadX)
+        .padding(.vertical, bubblePadY)
+        .background(DS.injectedBg, in: injectedBubbleShape())
+        .frame(maxWidth: (containerWidth ?? defaultBubbleCap) * 0.85, alignment: .leading)
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("注入消息：\(text)")
+    }
 }
+
+// MARK: - ai 消息
 
 struct AiMessageView: View {
     let text: String
@@ -359,61 +382,92 @@ struct AiMessageView: View {
     /// 流式在飞（live 轮）：渲染尾随光标。
     var isStreaming: Bool = false
 
+    @Environment(\.bubbleContainerWidth) private var containerWidth
+
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            AuthorBadge(text: "AI", color: DS.frameTextMuted)
-            VStack(alignment: .leading, spacing: DS.space(named: "small")) {
-                if let thinking, !thinking.isEmpty {
-                    ThinkingRow(thinking: thinking)
-                }
-                if !text.isEmpty {
-                    MarkdownBlocksView(markdown: text, showCaret: isStreaming)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, bubblePadX)
-                        .padding(.vertical, bubblePadY)
-                        .background(DS.bubbleAi, in: aiBubbleShape())
-                        .frame(maxWidth: bubbleMaxWidth, alignment: .leading)
-                } else if isStreaming {
-                    HStack(spacing: DS.space(named: "small")) {
-                        ProgressView().controlSize(.small)
-                        Text("正在生成…")
-                            .font(DS.font(named: "body"))
-                            .foregroundStyle(DS.frameTextMuted)
-                    }
-                }
-                footer
+        VStack(alignment: .leading, spacing: DS.space(named: "s1")) {
+            if let thinking, !thinking.isEmpty {
+                ThinkingRow(thinking: thinking)
             }
-            Spacer(minLength: 0)
+            if !text.isEmpty {
+                // AI 泡（web .bubble.ai：surface 底 + 1px 发丝描边 + 柔影，左下尾角 4，
+                // max-width 100%；无作者头像/徽章——chat.css:2141-2150）。
+                MarkdownBlocksView(markdown: text, showCaret: isStreaming)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, bubblePadX)
+                    .padding(.vertical, bubblePadY)
+                    .background(DS.bubbleAi, in: aiBubbleShape())
+                    .overlay(aiBubbleShape().strokeBorder(DS.aiBubbleStroke, lineWidth: 1))
+                    .shadow(color: .black.opacity(0.05), radius: 2, x: 0, y: 1)
+                    .frame(maxWidth: containerWidth ?? defaultBubbleCap, alignment: .leading)
+            } else if isStreaming {
+                HStack(spacing: DS.space(named: "small")) {
+                    ProgressView().controlSize(.small)
+                    Text("正在生成…")
+                        .font(DS.font(named: "body"))
+                        .foregroundStyle(DS.frameTextMuted)
+                }
+            }
+            footer
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("AI 消息：\(text)")
     }
 
+    /// meta 行（web .duration-badge：surface 底 radius 6 + 细环，时间 mono 11 淡档
+    /// + 型号/时长——chat.css:2583-2614）。
     @ViewBuilder
     private var footer: some View {
-        let bits: [String] = [
-            durationMs.flatMap { formatDuration($0) }.map { "· \($0)" } ?? "",
-            model.map { "· \($0)" } ?? "",
-        ].filter { !$0.isEmpty }
-        Text("\(MessageTime.label(timestampMs))\(bits.joined())")
-            .font(DS.font(named: "meta"))
+        let hasAny = timestampMs > 0 || model != nil || (durationMs ?? 0) > 0
+        if hasAny {
+            HStack(spacing: DS.space(named: "s2")) {
+                if timestampMs > 0 {
+                    Text(MessageTime.label(timestampMs))
+                        .font(.system(size: 11, design: .monospaced))
+                        .monospacedDigit()
+                }
+                if let model, !model.isEmpty {
+                    Text(model)
+                        .font(.system(size: 11, design: .monospaced))
+                        .lineLimit(1)
+                }
+                if let d = durationMs.flatMap(formatDuration) {
+                    Text(d)
+                        .font(.system(size: 11, design: .monospaced))
+                }
+            }
             .foregroundStyle(DS.frameTextMuted)
+            .opacity(0.8)
+            .padding(.leading, DS.space(named: "small"))
+            .padding(.trailing, DS.space(named: "s2"))
+            .padding(.vertical, 2)
+            .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.radius(named: "chip")))
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.radius(named: "chip"))
+                    .strokeBorder(DS.aiBubbleStroke, lineWidth: 1))
+            .padding(.top, DS.space(named: "s1"))
+        }
     }
 }
 
-/// 思考行（web 参照：5 行窗口内滚；原生面 5 行限高 + 次要色）。
+/// 思考行（web .turn-header 参照：radius 6、pad 4/12、12·500 dim、opacity .9、
+/// max-width 85%——chat.css:4090-4128；折叠分组面未接，登记仍差）。
 struct ThinkingRow: View {
     let thinking: String
 
+    @Environment(\.bubbleContainerWidth) private var containerWidth
+
     var body: some View {
         Text(thinking)
-            .font(DS.font(named: "hint"))
-            .foregroundStyle(DS.frameTextMuted)
+            .font(DS.font(named: "hint").weight(.medium))
+            .foregroundStyle(DS.textDim)
             .lineLimit(5)
-            .padding(DS.space(named: "s2"))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.radius(named: "input")))
+            .padding(.horizontal, DS.space(named: "s3"))
+            .padding(.vertical, DS.space(named: "s1"))
+            .background(DS.etchedBg, in: RoundedRectangle(cornerRadius: DS.radius(named: "chip")))
+            .frame(maxWidth: (containerWidth ?? defaultBubbleCap) * 0.85, alignment: .leading)
+            .opacity(0.9)
     }
 }
 
@@ -530,17 +584,19 @@ struct ToolCardView: View {
     let input: String?
     @State private var expanded = false
 
+    @Environment(\.bubbleContainerWidth) private var containerWidth
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
             } label: {
-                HStack(spacing: DS.space(named: "s2")) {
+                HStack(spacing: DS.space(named: "s1")) {
                     statusIcon
                     VStack(alignment: .leading, spacing: DS.space(named: "hair")) {
                         Text(summary.isEmpty ? label : "\(label) — \(summary)")
-                            .font(DS.font(named: "body"))
-                            .foregroundStyle(isError ? DS.statusError : DS.text)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(isError ? DS.statusError : DS.frameTextMuted)
                             .lineLimit(1)
                         if isError {
                             Text("失败")
@@ -550,9 +606,11 @@ struct ToolCardView: View {
                     }
                     Spacer(minLength: 0)
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(DS.font(named: "meta"))
-                        .foregroundStyle(DS.frameTextMuted)
+                        .font(.system(size: 10))
+                        .foregroundStyle(DS.frameTextDim)
                 }
+                .padding(.horizontal, DS.space(named: "inline"))
+                .padding(.vertical, DS.space(named: "small"))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -563,12 +621,12 @@ struct ToolCardView: View {
                 VStack(alignment: .leading, spacing: DS.space(named: "small")) {
                     if let input, !input.isEmpty {
                         Text(input)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(DS.frameTextMuted)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(DS.frameTextDim)
                             .lineLimit(6)
                             .padding(DS.space(named: "small"))
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.radius(named: "chip")))
+                            .background(DS.etchedBg, in: RoundedRectangle(cornerRadius: DS.radius(named: "chip")))
                     }
                     if !content.isEmpty {
                         ScrollView {
@@ -581,9 +639,13 @@ struct ToolCardView: View {
                     }
                 }
                 .padding(.top, DS.space(named: "small"))
+                .padding(.horizontal, DS.space(named: "inline"))
+                .padding(.bottom, DS.space(named: "small"))
             }
         }
-        .padding(.vertical, DS.space(named: "s1"))
+        .background(DS.etchedBg, in: RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous))
+        .frame(maxWidth: (containerWidth ?? defaultBubbleCap) * 0.85, alignment: .leading)
+        .padding(.vertical, DS.space(named: "hair"))
     }
 
     @ViewBuilder
@@ -592,43 +654,53 @@ struct ToolCardView: View {
         // 状态色 = web --status-success/error-icon 双档（DS.statusSuccess/statusError）。
         if isError {
             Image(systemName: "xmark.circle.fill")
+                .font(.system(size: 12))
                 .foregroundStyle(DS.statusError)
         } else {
             Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 12))
                 .foregroundStyle(DS.statusSuccess)
         }
     }
 }
 
-/// live 在飞工具卡（running 态：spinner + 流式入参）。
+/// live 在飞工具卡（running 态：spinner + 流式入参；形同 ToolCard 桌面档）。
 struct LiveToolCardView: View {
     let card: LiveToolCard
     @State private var expanded = false
+
+    @Environment(\.bubbleContainerWidth) private var containerWidth
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
             } label: {
-                HStack(spacing: DS.space(named: "s2")) {
+                HStack(spacing: DS.space(named: "s1")) {
                     if card.isRunning {
-                        ProgressView().controlSize(.small)
+                        ProgressView().controlSize(.mini)
                     } else if card.isError {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(DS.statusError)
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(DS.statusError)
                     } else {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.statusSuccess)
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(DS.statusSuccess)
                     }
                     Text(card.summary.isEmpty ? card.label : "\(card.label) — \(card.summary)")
-                        .font(DS.font(named: "body"))
-                        .foregroundStyle(card.isError ? DS.statusError : DS.text)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(card.isError ? DS.statusError : DS.frameTextMuted)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     if !card.content.isEmpty {
                         Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                            .font(DS.font(named: "meta"))
-                            .foregroundStyle(DS.frameTextMuted)
+                            .font(.system(size: 10))
+                            .foregroundStyle(DS.frameTextDim)
                     }
                 }
+                .padding(.horizontal, DS.space(named: "inline"))
+                .padding(.vertical, DS.space(named: "small"))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -641,10 +713,13 @@ struct LiveToolCardView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 320)
-                .padding(.top, DS.space(named: "small"))
+                .padding(.horizontal, DS.space(named: "inline"))
+                .padding(.bottom, DS.space(named: "small"))
             }
         }
-        .padding(.vertical, DS.space(named: "s1"))
+        .background(DS.etchedBg, in: RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous))
+        .frame(maxWidth: (containerWidth ?? defaultBubbleCap) * 0.85, alignment: .leading)
+        .padding(.vertical, DS.space(named: "hair"))
     }
 }
 

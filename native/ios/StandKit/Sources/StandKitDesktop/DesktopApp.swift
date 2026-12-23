@@ -27,10 +27,17 @@
 //   STANDKIT_E2E_DEEP_LINK（深链腿：stand:// 全 URL）/ STANDKIT_E2E_NOTIFY_SEED=1
 //   （通知种子腿：已授权时投一条演示决策）/ STANDKIT_NOTIFICATIONS（通知面开关，
 //   缺省 1 = 生产装配；E2E 非通知腿传 0）。
+// B-8 返工轮新增：STANDKIT_WINDOW=WxH（对照截图同尺寸腿；缺省 1280x800）+
+//   STANDKIT_APPEARANCE=light|dark（显式外观档；缺席 = 跟随系统，与 web 出厂
+//   行为一致）+ 读数行 B8APP。窗口形态 .hiddenTitleBar（web 控制台无窗框——
+//   内容满窗、红绿灯浮于玻璃卡上）。
 
 import SwiftUI
 import StandKitCore
 import StandKitUI
+#if canImport(AppKit)
+import AppKit
+#endif
 
 @main
 struct StandKitDesktopApp: App {
@@ -38,32 +45,63 @@ struct StandKitDesktopApp: App {
     /// B-8 通知路由（决策面在 Core NotificationRouter；scheduler = macOS UN 真面）。
     @State private var router: NotificationRouter?
     @Environment(\.scenePhase) private var scenePhase
+    /// 初始窗口尺寸（STANDKIT_WINDOW=WxH；缺省 1280x800）。
+    private let initialWindowSize: (width: Double, height: Double)
+
+    init() {
+        initialWindowSize = Self.parseWindowSpec(
+            ProcessInfo.processInfo.environment["STANDKIT_WINDOW"])
+    }
+
+    private static func parseWindowSpec(_ spec: String?) -> (width: Double, height: Double) {
+        guard let spec, !spec.isEmpty else { return (1280, 800) }
+        let parts = spec.split { $0 == "x" || $0 == "X" || $0 == "*" }
+        guard parts.count == 2,
+              let w = Double(parts[0]), let h = Double(parts[1]), w >= 400, h >= 300 else {
+            return (1280, 800)
+        }
+        return (w, h)
+    }
 
     var body: some Scene {
         WindowGroup("Stand") {
-            Group {
-                if let model {
-                    SessionListView(model: model)
-                } else {
-                    ProgressView("正在打开本地库…")
-                }
+            shell
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: initialWindowSize.width, height: initialWindowSize.height)
+    }
+
+    private var shell: some View {
+        Group {
+            if let model {
+                SessionListView(model: model)
+            } else {
+                ProgressView("正在打开本地库…")
             }
-            .frame(minWidth: 760, minHeight: 520)
-            .tint(DS.accent)
-            .task { await bootstrap() }
-            .onOpenURL { url in
-                DesktopRuntime.shared.dispatchDeepLink(url, source: "url")
-            }
-            .onChange(of: scenePhase) { _, phase in
-                // 前台态回写通知路由（后台才打扰规则；桌面 active/inactive 二态）。
-                router?.appIsActive = (phase == .active)
-            }
+        }
+        .frame(minWidth: 760, minHeight: 520)
+        .tint(DS.accent)
+        .task { await bootstrap() }
+        .onOpenURL { url in
+            DesktopRuntime.shared.dispatchDeepLink(url, source: "url")
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // 前台态回写通知路由（后台才打扰规则；桌面 active/inactive 二态）。
+            router?.appIsActive = (phase == .active)
         }
     }
 
     private func bootstrap() async {
         do {
             let env = ProcessInfo.processInfo.environment
+            // B8APP 读数（外观档 + 窗口尺寸；E2E 对照截图腿的装配旁证）。
+            if let appearanceName = env["STANDKIT_APPEARANCE"] {
+                #if canImport(AppKit)
+                NSApp.appearance = NSAppearance(named: appearanceName == "dark" ? .darkAqua : .aqua)
+                #endif
+            }
+            NSLog("B8APP appearance=\(env["STANDKIT_APPEARANCE"] ?? "system") window=\(Int(initialWindowSize.width))x\(Int(initialWindowSize.height))")
+
             let support = DesktopStorePaths.appSupportDirectory()
             try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
             let store = try SQLiteStore(url: DesktopStorePaths.mirrorURL())

@@ -1,10 +1,11 @@
 // 首个原生界面：离线先读本地库的会话列表（B-0）。
 // 视图只渲染与输入（契约①）：数据全走 SessionListModel → SessionMirror。
-// B-8 桌面精修批：设计令牌接线（DS.*，web --ds-* 逐项对账，契约②）+ macOS 双栏
-// NavigationSplitView（对齐 web 控制台桌面形态：侧栏列表 + 主栏详情；iOS 保持
-// NavigationStack 推移形态）。行几何对账：头像 40（--conv-row-avatar-size）/
-// 标题 13.5·500（--ds-fs-row + --conv-row-title-fw）/ 预览 12·muted（--conv-row-preview-*）
-// / 时间 11·muted（--conv-row-time-*）/ 未读点 8·accent。
+// B-8 桌面精修批：设计令牌接线（DS.*，web --ds-* 逐项对账，契约②）+ macOS 双栏。
+// B-8 返工轮（设计对齐拉近）：macOS 换 ConsoleShellView——web 控制台桌面形态
+// 1:1 结构复刻（图标栏 + 会话列表列 + 主栏详情，浮动玻璃卡布局）；iOS 保持
+// NavigationStack 推移形态。SessionRow = web .fm-conv-row 行解剖共享实现
+//（头像 40 圆列 60 / 名称 13·500 / 时间 11 muted tabular / 摘要 12 muted /
+// 未读点 / 置顶 pin；几何对账 design-system.css:196-222 + friends.css 行族）。
 
 import SwiftUI
 import StandKitCore
@@ -13,7 +14,7 @@ public struct SessionListView: View {
     @State private var model: SessionListModel
     /// E2E 脚手架：model.detailToOpen 解析到后自动推详情（simctl 无法注入点按）。
     @State private var openDetail: MirroredSession?
-    /// macOS 双栏选中（split view 详情列；iOS 形态不消费）。
+    /// iOS 推移形态选中（macOS 壳内选中走 ConsoleShellView）。
     @State private var selectedId: String?
 
     public init(model: SessionListModel) {
@@ -22,86 +23,15 @@ public struct SessionListView: View {
 
     public var body: some View {
         #if os(macOS)
-        splitBody
+        ConsoleShellView(model: model)
         #else
         stackBody
         #endif
     }
 
-    // MARK: macOS 双栏（web 控制台桌面形态：侧栏列表 + 主栏详情）
+    // MARK: iOS 推移形态（B-0 起；返工轮仅换行解剖与标题栏图标）
 
-    #if os(macOS)
-    private var splitBody: some View {
-        NavigationSplitView {
-            sidebar
-        } detail: {
-            detailColumn
-        }
-        .tint(DS.accent)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                refreshButton
-            }
-            ToolbarItem(placement: .primaryAction) {
-                updateMenu
-            }
-        }
-        .overlay(alignment: .bottom) { statusPill }
-        .onChange(of: model.detailToOpen) { _, d in
-            // E2E 脚手架/深链打开：覆盖选中（split view 无推移动作）。
-            if let d { selectedId = d.id }
-        }
-    }
-
-    private var sidebar: some View {
-        List(selection: $selectedId) {
-            ForEach(model.sessions) { s in
-                SessionRow(session: s, isActive: s.id == selectedId)
-                    .tag(s.id)
-            }
-        }
-        .listStyle(.sidebar)
-        .refreshable { await model.refreshFromEngine() }
-        .task {
-            model.reload()
-            // B-3 live 会话列表：sessionList 推帧（"" 通道）→ 重读（常驻循环）。
-            Task { await model.observeListLive() }
-            // E2E 脚手架：等镜像里解析出目标会话就自动选中（最多 60s；未启用零开销）。
-            if model.autoOpenDetailId != nil {
-                for _ in 0..<120 {
-                    if model.detailToOpen != nil { break }
-                    model.reload()
-                    try? await Task.sleep(nanoseconds: 500_000_000)
-                }
-                if let d = model.detailToOpen { selectedId = d.id }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var detailColumn: some View {
-        if let sel = model.sessions.first(where: { $0.id == selectedId }) {
-            SessionDetailView(model: model.makeDetailModel(session: sel))
-                .id(sel.id)
-                .onAppear { model.detailOpenedSink?(sel.id) }
-        } else if model.sessions.isEmpty {
-            ContentUnavailableView(
-                "还没有会话",
-                systemImage: "bubble.left.and.bubble.right",
-                description: Text("连接引擎同步后，这里会显示会话列表；离线时显示上次同步的本地数据。")
-            )
-        } else {
-            ContentUnavailableView(
-                "选择一个会话",
-                systemImage: "bubble.left.and.bubble.right",
-                description: Text("左侧选择会话查看详情。")
-            )
-        }
-    }
-    #endif
-
-    // MARK: iOS 推移形态（B-0 起）
-
+    #if !os(macOS)
     private var stackBody: some View {
         NavigationStack {
             Group {
@@ -120,26 +50,18 @@ public struct SessionListView: View {
                         }
                     }
                     .listStyle(.plain)
+                    .listRowInsets(EdgeInsets(top: 0, leading: DS.space(named: "s3"),
+                                              bottom: 0, trailing: DS.space(named: "s3")))
                 }
             }
             .navigationTitle("Stand")
             .toolbar {
-                // topBarTrailing 为 iOS 专名（macOS unavailable）——双平台分支保留。
-                #if os(iOS)
                 ToolbarItem(placement: .topBarTrailing) {
                     refreshButton
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     updateMenu
                 }
-                #else
-                ToolbarItem(placement: .primaryAction) {
-                    refreshButton
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    updateMenu
-                }
-                #endif
             }
             .refreshable { await model.refreshFromEngine() }
             .navigationDestination(item: $openDetail) { s in
@@ -163,9 +85,11 @@ public struct SessionListView: View {
         }
         .tint(DS.accent)
     }
+    #endif
 
-    // MARK: 共享小件
+    // MARK: 共享小件（iOS 面用；macOS 面的刷新/更多在壳头部簇）
 
+    #if !os(macOS)
     private var statusPill: some View {
         Group {
             if let status = model.statusText {
@@ -203,47 +127,62 @@ public struct SessionListView: View {
         }
         .accessibilityLabel("更多")
     }
+    #endif
 }
 
-/// 会话行（几何/字阶 = web 会话列表行统一令牌逐项对账，见文件头注）。
+/// 会话行内容解剖（web .fm-conv-row 共享实现；iOS 列表行 / macOS 壳行双消费，
+/// 行态背景在平台壳侧）：
+///   · 头像列 60 定宽居中，头像 40 圆（--avatar-bg/-border/-fg，字形 15·500）；
+///   · 首行 = 名称 13·500 + 时间 11 muted tabular（今天 HH:mm/昨天/周X/M月d日）+ 置顶 pin；
+///   · 次行 = 摘要 12 muted 单行省略 + 未读点（计数数据面未接 → 免打扰点形态）；
+///   · 行间无分隔线（间距 = 行内 8px 纵垫）。
 struct SessionRow: View {
     let session: MirroredSession
     let isActive: Bool
 
     var body: some View {
-        HStack(spacing: DS.space(named: "s3")) {
+        HStack(alignment: .center, spacing: DS.space(named: "s2")) {
             ZStack {
-                Circle()
-                    .fill(DS.accent.opacity(0.16))
+                Circle().fill(DS.avatarBg)
+                Circle().strokeBorder(DS.avatarBorder, lineWidth: 1)
                 Text(badge)
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(DS.accent)
+                    .font(DS.font(named: "title").weight(.medium))
+                    .foregroundStyle(DS.avatarFg)
             }
             .frame(width: 40, height: 40)
+            .frame(width: 60)
 
-            VStack(alignment: .leading, spacing: DS.space(named: "half")) {
-                HStack(spacing: DS.space(named: "small")) {
+            VStack(alignment: .leading, spacing: DS.space(named: "hair")) {
+                HStack(spacing: DS.space(named: "s2")) {
                     Text(session.name.isEmpty ? "(未命名会话)" : session.name)
-                        .font(DS.font(named: "row").weight(isActive ? .semibold : .medium))
-                        .foregroundStyle(DS.frameTextBright)
+                        .font(DS.font(named: "row"))
+                        .foregroundStyle(DS.text)
                         .lineLimit(1)
-                    if session.hasUnread {
-                        Circle().fill(DS.accent).frame(width: 8, height: 8)
+                    Spacer(minLength: 0)
+                    Text(ConvTimeFormat.label(session.updatedAtMs))
+                        .font(DS.font(named: "meta"))
+                        .foregroundStyle(DS.frameTextMuted)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                    if session.pinned == true {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(DS.frameTextMuted.opacity(0.72))
                     }
                 }
-                Text(subtitle)
-                    .font(DS.font(named: "hint"))
-                    .foregroundStyle(DS.frameTextMuted)
-                    .lineLimit(1)
+                HStack(spacing: DS.space(named: "s2")) {
+                    Text(session.lastPreview ?? session.agentName ?? "")
+                        .font(DS.font(named: "hint"))
+                        .foregroundStyle(DS.frameTextMuted)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if session.hasUnread {
+                        Circle().fill(DS.accent).frame(width: 10, height: 10)
+                    }
+                }
             }
-
-            Spacer(minLength: 0)
-
-            Text(Self.relative.string(for: Date(timeIntervalSince1970: TimeInterval(session.updatedAtMs) / 1000)) ?? "")
-                .font(DS.font(named: "meta"))
-                .foregroundStyle(DS.frameTextMuted)
         }
-        .padding(.vertical, DS.space(named: "small"))
+        .padding(.vertical, DS.space(named: "hair"))
     }
 
     private var badge: String {
@@ -251,18 +190,4 @@ struct SessionRow: View {
         if let kind = session.sessionKind, let first = kind.first { return String(first).uppercased() }
         return String(session.name.first ?? "#")
     }
-
-    private var subtitle: String {
-        let preview = session.lastPreview ?? session.agentName
-        let parts = [preview, session.safetyMode.map { "安全档 \($0)" }]
-            .compactMap { $0 }
-            .filter { !$0.isEmpty }
-        return parts.joined(separator: " · ")
-    }
-
-    static let relative: RelativeDateTimeFormatter = {
-        let f = RelativeDateTimeFormatter()
-        f.unitsStyle = .abbreviated
-        return f
-    }()
 }

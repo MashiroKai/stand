@@ -22,10 +22,16 @@ public enum DS {
         public let name: String
         public let light: String
         public let dark: String
-        public init(name: String, light: String, dark: String? = nil) {
+        /// α 通道（web rgba()/color-mix 洗选档；B-8 返工轮新增——玻璃/发丝边族）。
+        public let lightAlpha: Double
+        public let darkAlpha: Double
+        public init(name: String, light: String, dark: String? = nil,
+                    lightAlpha: Double = 1, darkAlpha: Double? = nil) {
             self.name = name
             self.light = light
             self.dark = dark ?? light
+            self.lightAlpha = lightAlpha
+            self.darkAlpha = darkAlpha ?? lightAlpha
         }
     }
 
@@ -62,6 +68,27 @@ public enum DS {
         ColorToken(name: "statusError", light: "#d64545", dark: "#f26b6b"),
         ColorToken(name: "statusWarn", light: "#b45309", dark: "#ffa83c"),
         ColorToken(name: "statusSuccess", light: "#2e7d32", dark: "#66bb6a"),
+        // ── B-8 返工轮（设计对齐拉近）：结构/形态面新账 ──
+        // 头像槽（base.css :root --avatar-* 与暗块逐值）。
+        ColorToken(name: "avatarBg", light: "#eaecf0", dark: "#2c313d"),
+        ColorToken(name: "avatarBorder", light: "#dcdfe6", dark: "#3a404f"),
+        ColorToken(name: "avatarFg", light: "#4b505c", dark: "#c8cad0"),
+        // 玻璃卡族（stand-tokens.css --nf-glass-input-bg：亮 rgba(255,255,255,.16) /
+        // 暗 rgba(24,28,38,.16)；材质模糊在消费点用 .ultraThinMaterial 叠加）。
+        ColorToken(name: "glassFill", light: "#ffffff", dark: "#181c26", lightAlpha: 0.16, darkAlpha: 0.16),
+        // 发丝边（stand-tokens.css --nf-hairline-*：白光 ink，亮 α0.35 / 暗 α0.06）。
+        ColorToken(name: "glassBorder", light: "#ffffff", dark: "#ffffff", lightAlpha: 0.35, darkAlpha: 0.06),
+        // AI 泡描边（chat.css .bubble.ai：亮 rgba(0,0,0,.04) / 暗 rgba(255,255,255,.06)）。
+        ColorToken(name: "aiBubbleStroke", light: "#000000", dark: "#ffffff", lightAlpha: 0.04, darkAlpha: 0.06),
+        // etched 面（design-system.css --ds-etched-bg 亮 rgba(0,0,0,.025) 逐字；
+        // 暗档 web 未见逐字值 → 白 4% 近似档，登记偏差）。
+        ColorToken(name: "etchedBg", light: "#000000", dark: "#ffffff", lightAlpha: 0.025, darkAlpha: 0.04),
+        // 列表行 hover（stand-tokens.css --glass-control-bg-hover：亮 #ffffff / 暗 #181c26fa≈0.98）。
+        ColorToken(name: "rowHoverGlass", light: "#ffffff", dark: "#181c26", lightAlpha: 1, darkAlpha: 0.98),
+        // 框内输入面（base.css --color-frame-input-bg：rail logo 底 / 搜索壳底）。
+        ColorToken(name: "inputBg", light: "#f5f6f8", dark: "#0e1117"),
+        // 置顶行底（friends.css --conv-pinned-bg：亮 frame-hover 58% 洗选 / 暗 white 5.5%）。
+        ColorToken(name: "convPinnedBg", light: "#e5e6e9", dark: "#ffffff", lightAlpha: 0.58, darkAlpha: 0.055),
     ]
 
     private static let paletteByName: [String: ColorToken] =
@@ -78,13 +105,16 @@ public enum DS {
     // MARK: - 语义取色符（视图消费面）
 
     public static let accent = color(token(named: "accent"))
+    public static let accentHover = color(token(named: "accentHover"))
     public static let bg = color(token(named: "bg"))
     public static let surface = color(token(named: "surface"))
     public static let text = color(token(named: "text"))
     public static let textMuted = color(token(named: "textMuted"))
+    public static let textDim = color(token(named: "textDim"))
     public static let frameText = color(token(named: "frameText"))
     public static let frameTextBright = color(token(named: "frameTextBright"))
     public static let frameTextMuted = color(token(named: "frameTextMuted"))
+    public static let frameTextDim = color(token(named: "frameTextDim"))
     public static let border = color(token(named: "border"))
     public static let borderHairline = color(token(named: "borderHairline"))
     public static let rowHover = color(token(named: "rowHover"))
@@ -96,6 +126,17 @@ public enum DS {
     public static let statusError = color(token(named: "statusError"))
     public static let statusWarn = color(token(named: "statusWarn"))
     public static let statusSuccess = color(token(named: "statusSuccess"))
+    // B-8 返工轮新增语义取色符。
+    public static let avatarBg = color(token(named: "avatarBg"))
+    public static let avatarBorder = color(token(named: "avatarBorder"))
+    public static let avatarFg = color(token(named: "avatarFg"))
+    public static let glassFill = color(token(named: "glassFill"))
+    public static let glassBorder = color(token(named: "glassBorder"))
+    public static let aiBubbleStroke = color(token(named: "aiBubbleStroke"))
+    public static let etchedBg = color(token(named: "etchedBg"))
+    public static let rowHoverGlass = color(token(named: "rowHoverGlass"))
+    public static let inputBg = color(token(named: "inputBg"))
+    public static let convPinnedBg = color(token(named: "convPinnedBg"))
 
     /// 注入行底（chat.css --nf-bub-injected-bg = sapphire / 0.12）。
     public static var injectedBg: Color { injected.opacity(0.12) }
@@ -122,7 +163,10 @@ public enum DS {
         FontToken(name: "btn", size: 12, weight: 500),       // 按钮
         FontToken(name: "hint", size: 12, weight: 400),      // hint/caption
         FontToken(name: "meta", size: 11, weight: 400),      // meta/徽标/时间
-        FontToken(name: "row", size: 13.5, weight: 500),     // 会话行主文案（--ds-fs-row + --conv-row-title-fw）
+        // 会话行主文案：--conv-row-title-fs = --ds-fs-body（13px）。B-8 曾钉
+        // --ds-fs-row 13.5px——该令牌存在但会话行名实消费 --ds-fs-body（返工轮
+        // 逐项核对 friends.css .fm-row-name 后纠正）。
+        FontToken(name: "row", size: 13, weight: 500),
         FontToken(name: "bubble", size: 14.5, weight: 400),  // 主对话气泡（--ds-fs-bubble）
     ]
 
@@ -204,37 +248,39 @@ public enum DS {
     // Color→NSColor 非公开 API，不能借道 SwiftUI Color）
 
     public static func color(_ token: ColorToken) -> Color {
-        if token.light.caseInsensitiveCompare(token.dark) == .orderedSame {
-            return Color(hex: token.light)
+        if token.light.caseInsensitiveCompare(token.dark) == .orderedSame
+            && token.lightAlpha == token.darkAlpha {
+            return Color(hex: token.light, alpha: token.lightAlpha)
         }
         #if canImport(UIKit)
         return Color(uiColor: UIColor { trait in
-            rgb(trait.userInterfaceStyle == .dark ? token.dark : token.light)
+            let dark = trait.userInterfaceStyle == .dark
+            return rgb(dark ? token.dark : token.light, dark ? token.darkAlpha : token.lightAlpha)
         })
         #elseif canImport(AppKit)
         return Color(nsColor: NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            return rgb(isDark ? token.dark : token.light)
+            return rgb(isDark ? token.dark : token.light, isDark ? token.darkAlpha : token.lightAlpha)
         })
         #else
-        return Color(hex: token.light)
+        return Color(hex: token.light, alpha: token.lightAlpha)
         #endif
     }
 
-    /// #rrggbb → 平台色（动态 provider 内用；alpha 恒 1，洗选透明度在消费点 .opacity）。
+    /// #rrggbb → 平台色（动态 provider 内用；α = 账本档，洗选透明度入账本不再消费点 .opacity）。
     #if canImport(UIKit)
-    static func rgb(_ hex: String) -> UIColor {
+    static func rgb(_ hex: String, _ alpha: CGFloat = 1) -> UIColor {
         let v = hexValue(hex)
         return UIColor(red: CGFloat((v >> 16) & 0xff) / 255,
                        green: CGFloat((v >> 8) & 0xff) / 255,
-                       blue: CGFloat(v & 0xff) / 255, alpha: 1)
+                       blue: CGFloat(v & 0xff) / 255, alpha: alpha)
     }
     #elseif canImport(AppKit)
-    static func rgb(_ hex: String) -> NSColor {
+    static func rgb(_ hex: String, _ alpha: CGFloat = 1) -> NSColor {
         let v = hexValue(hex)
         return NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255,
                        green: CGFloat((v >> 8) & 0xff) / 255,
-                       blue: CGFloat(v & 0xff) / 255, alpha: 1)
+                       blue: CGFloat(v & 0xff) / 255, alpha: alpha)
     }
     #endif
 
@@ -251,7 +297,7 @@ public enum DS {
 // MARK: - #rrggbb → Color（账本专用；解析失败 fatal——夹具测试兜住拼错）
 
 extension Color {
-    init(hex: String) {
+    init(hex: String, alpha: Double = 1) {
         var s = hex.trimmingCharacters(in: .whitespaces)
         if s.hasPrefix("#") { s.removeFirst() }
         guard s.count == 6, let v = UInt32(s, radix: 16) else {
@@ -262,7 +308,7 @@ extension Color {
             red: Double((v >> 16) & 0xff) / 255,
             green: Double((v >> 8) & 0xff) / 255,
             blue: Double(v & 0xff) / 255,
-            opacity: 1)
+            opacity: alpha)
     }
 }
 
