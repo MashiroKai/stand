@@ -21,6 +21,42 @@ import org.http4s.dsl.io.*
  */
 private[gateway] object ConfigRoutes:
 
+  // ── B6 属主闸审计（多租户阶段 1 项 7 / C12，2026-12-23）────────────────────
+  // 本面全部 32 处 withAuth 的逐点裁定。withOwner = 账号档在会话校验之上加
+  // 「主体 = 本根属主」闸（平铺档行为不变，仅一条 WARN）；keep = 保持 withAuth。
+  // 判据：写配置 / 含密钥明文回显 / 动用存储凭据的动作 ⇒ withOwner；纯只读且
+  // 零凭据触碰 ⇒ keep（避免误伤，计划 §二 B6）。
+  //   withOwner  POST /config/keep-warm/retry            运行动作（改重试态）
+  //   withOwner  PUT /config/keep-warm                   写配置
+  //   keep       GET /config/keep-warm/status            只读状态
+  //   keep       GET /config                             只读（key 打码面）
+  //   keep       GET /safety                             只读
+  //   withOwner  PUT /safety/mode                        写配置
+  //   keep       GET /canvas-tabs                        只读
+  //   keep       GET /executors  /  GET /executors/{id}/model    只读
+  //   withOwner  PUT /executors/{id}/model               写配置
+  //   withOwner  PUT /executors/default                  写配置
+  //   keep       GET /model-rules                        只读
+  //   keep       POST /model-rules/validate              纯校验零副作用
+  //   withOwner  POST /model-rules/staging               写 staging
+  //   withOwner  POST /test-model-rules/staging/{id}/ask-write   写 staging（测试门后）
+  //   keep       GET /model-rules/staging/{id}           只读
+  //   withOwner  POST /model-rules/staging/{id}/resolve  接受/拒绝 = 落规则
+  //   withOwner  PUT /model-rules  /  PUT /model-rules/mode      写配置
+  //   withOwner  GET /config/provider-keys/{id}          🔴 密钥明文回显
+  //   withOwner  GET /config/provider-keys               🔴 密钥明文回显
+  //   keep       GET /config/candidates                  只读零密钥
+  //   keep       GET /config/provider-types              只读枚举
+  //   withOwner  PUT /config/embedding                   写配置
+  //   keep       GET /config/imagegen                    只读状态零密钥
+  //   withOwner  PUT /config/imagegen                    写配置
+  //   keep       GET /config/search                      只读状态
+  //   withOwner  GET /config/search/keys/{name}          🔴 密钥明文回显
+  //   withOwner  PUT /config/search                      写配置
+  //   withOwner  POST /config/search/test                动用存储凭据发起外呼
+  //   keep       GET /decision/health                    只读诊断
+  //   withOwner  PATCH /config                           🔴 全量配置写（可携密钥）
+
   /** P6 保存期校验目录：provider → 模型 id 集（取自配置；只读 id，不碰 key）。 */
   private[gateway] def modelRuleCatalog(cfgStr: String): nebflow.llm.rules.ModelRuleDsl.Catalog =
     val providers = io.circe.parser
@@ -88,13 +124,13 @@ private[gateway] object ConfigRoutes:
         }
 
       case req @ POST -> Root / "config" / "keep-warm" / "retry" =>
-        withAuth(req) {
+        withOwner(req) {
           nebflow.llm.KeepWarmRuntime.installed.foreach(_.retryNow())
           Ok(Json.obj("retried" -> true.asJson))
         }
 
       case req @ PUT -> Root / "config" / "keep-warm" =>
-        withAuth(req) {
+        withOwner(req) {
           req.as[Json].flatMap { body =>
             body.hcursor.get[Boolean]("enabled") match
               case Left(_) => BadRequest(Json.obj("error" -> "enabled must be boolean".asJson))
@@ -173,7 +209,7 @@ private[gateway] object ConfigRoutes:
       // 二者共用同一个 `ConfigService.setSafetyDefaultMode` ⇒ 同一条持久路径。
       // 非三档显式值 ⇒ 400 且**不落盘**（不静默兜底）。
       case req @ PUT -> Root / "safety" / "mode" =>
-        withAuth(req) {
+        withOwner(req) {
           req.as[Json].flatMap { body =>
             val rawMode = body.hcursor.downField("mode").as[String].toOption.getOrElse("")
             nebflow.core.SafetyMode.fromWire(rawMode) match
@@ -383,7 +419,7 @@ private[gateway] object ConfigRoutes:
         }
 
       case req @ PUT -> Root / "executors" / id / "model" =>
-        withAuth(req) {
+        withOwner(req) {
           req.as[Json].flatMap { body =>
             body.hcursor.get[String]("model") match
               case Left(_) => BadRequest(Json.obj("error" -> "model must be a string".asJson))
@@ -399,7 +435,7 @@ private[gateway] object ConfigRoutes:
       // 未在册 ⇒ 400 不落盘。内置执行器不可 disabled（无 disabled 臂——面板
       // 只切 default；disabled 白名单写入留给后续批）。
       case req @ PUT -> Root / "executors" / "default" =>
-        withAuth(req) {
+        withOwner(req) {
           req.as[Json].flatMap { body =>
             val id = body.hcursor.downField("id").as[String].toOption.getOrElse("")
             if !nebflow.core.executor.ExecutorRegistry.defs.exists(_.id == id) then
@@ -476,7 +512,7 @@ private[gateway] object ConfigRoutes:
         }
 
       case req @ POST -> Root / "model-rules" / "staging" =>
-        withAuth(req) {
+        withOwner(req) {
           req.as[Json].flatMap { body =>
             body.hcursor.get[String]("source") match
               case Left(_) => BadRequest(Json.obj("error" -> "source must be a string".asJson))
@@ -493,7 +529,7 @@ private[gateway] object ConfigRoutes:
       // 缺省不注册，返回与不存在相同的 404；端点仍受 withAuth 保护。
       case req @ POST -> Root / "test-model-rules" / "staging" / id / "ask-write"
           if sys.env.get("STAND_RULES_TEST_MODE").contains("1") =>
-        withAuth(req) {
+        withOwner(req) {
           req.as[Json].flatMap { body =>
             body.hcursor.get[String]("source") match
               case Left(_) => BadRequest(Json.obj("error" -> "source required".asJson))
@@ -529,7 +565,7 @@ private[gateway] object ConfigRoutes:
         }
 
       case req @ POST -> Root / "model-rules" / "staging" / id / "resolve" =>
-        withAuth(req) {
+        withOwner(req) {
           req.as[Json].flatMap { body =>
             val cursor = body.hcursor
             (cursor.get[String]("action"), cursor.get[Long]("revision")) match
@@ -560,7 +596,7 @@ private[gateway] object ConfigRoutes:
         }
 
       case req @ PUT -> Root / "model-rules" =>
-        withAuth(req) {
+        withOwner(req) {
           req.as[Json].flatMap { body =>
             (body.hcursor.downField("source").as[String], body.hcursor.downField("expectedSource").as[String]) match
               case (Right(src), Right(expected)) =>
@@ -586,7 +622,7 @@ private[gateway] object ConfigRoutes:
         }
 
       case req @ PUT -> Root / "model-rules" / "mode" =>
-        withAuth(req) {
+        withOwner(req) {
           req.as[Json].flatMap { body =>
             val m = body.hcursor.downField("mode").as[String].getOrElse("")
             IO.blocking(nebflow.llm.rules.ModelRuleStore.setMode(PathUtil.dataRoot, m)).flatMap {
@@ -598,7 +634,7 @@ private[gateway] object ConfigRoutes:
 
       // Single-provider explicit reveal. Audit the event without logging caller-controlled text.
       case req @ GET -> Root / "config" / "provider-keys" / id =>
-        withAuth(req) {
+        withOwner(req) {
           ConfigService
             .revealProviderApiKey(id)
             .flatMap {
@@ -627,7 +663,7 @@ private[gateway] object ConfigRoutes:
       // 不动（掩码 round-trip 语义照旧）。🔴 日志零 key 值：本臂不打任何日志，
       // 值的唯一出现位置是响应体。
       case req @ GET -> Root / "config" / "provider-keys" =>
-        withAuth(req) {
+        withOwner(req) {
           ConfigService.revealProviderApiKeys.flatMap(Ok(_)).handleErrorWith {
             case e: IllegalStateException if e.getMessage == "Credential reference is missing" =>
               BadRequest(Json.obj("error" -> "Credential reference is missing".asJson))
@@ -671,7 +707,7 @@ private[gateway] object ConfigRoutes:
       // ConfigService.embeddingWritableKeys 单点，越界/空体 400；keyRef 是
       // secrets 名指针、值型凭据键不在册）。
       case req @ PUT -> Root / "config" / "embedding" =>
-        withAuth(req) {
+        withOwner(req) {
           req.as[Json].flatMap { body =>
             body.asObject match
               case None => BadRequest(Json.obj("error" -> "expected a JSON object body".asJson))
@@ -712,7 +748,7 @@ private[gateway] object ConfigRoutes:
       // 越界 / 不可解码 / 适配器缺席的 type 一律 400 不落盘）。key 值永不走本
       // 路由（secrets 面专属）。
       case req @ PUT -> Root / "config" / "imagegen" =>
-        withAuth(req) {
+        withOwner(req) {
           req.as[Json].flatMap { body =>
             ConfigService.setImagegenSection(body).flatMap {
               case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
@@ -731,7 +767,7 @@ private[gateway] object ConfigRoutes:
         }
 
       case req @ GET -> Root / "config" / "search" / "keys" / name =>
-        withAuth(req) {
+        withOwner(req) {
           ConfigService.revealSearchApiKey(name).flatMap {
             case Some(value) => Ok(Json.obj("value" -> value.asJson))
             case None => NotFound(Json.obj("error" -> s"no apiKey configured for search provider '$name'".asJson))
@@ -739,7 +775,7 @@ private[gateway] object ConfigRoutes:
         }
 
       case req @ PUT -> Root / "config" / "search" =>
-        withAuth(req) {
+        withOwner(req) {
           req.as[Json].flatMap { body =>
             ConfigService.setSearchSection(body).flatMap {
               case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
@@ -753,7 +789,7 @@ private[gateway] object ConfigRoutes:
         }
 
       case req @ POST -> Root / "config" / "search" / "test" =>
-        withAuth(req) {
+        withOwner(req) {
           req.bodyText.compile.string.flatMap { rawBody =>
             val jsonOpt = if rawBody.trim.isEmpty then None else io.circe.parser.parse(rawBody).toOption
             val payloadType =
@@ -866,7 +902,7 @@ private[gateway] object ConfigRoutes:
 
       // Update config
       case req @ PATCH -> Root / "config" =>
-        withAuth(req) {
+        withOwner(req) {
           req.as[Json].flatMap { body =>
             val cfgStr = body.hcursor.downField("config").as[String].getOrElse(body.noSpaces)
             // 冻结修复（2026-08-27）：runtime 热更键以内存 ref 为权威（镜像 WS

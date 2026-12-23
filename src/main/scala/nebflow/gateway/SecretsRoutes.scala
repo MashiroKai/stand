@@ -17,7 +17,7 @@ import org.http4s.dsl.io.*
  * 重构已把该正文搬出为 26 个域文件 + 108 行编排根,故此处按 main 的体例(每域一
  * 文件,导出 `def routes(ctx: RestApiCtx)`;先例 `SocialRoutes` / `ConfigRoutes` /
  * `SessionRoutes`)重建落点,正文逐字保持,经 `RestApiRoutes.routes` 级联挂载。
- * `withAuth` / `checkAuth` 取 `RestApiCtx` 上的单一实现(`import ctx.*`)。
+ * `withAuth` / `withOwner` / `checkAuth` 取 `RestApiCtx` 上的单一实现(`import ctx.*`)。
  *
  * 值回显纪律(2026-10-09 读回裁定修订):列表/目录/指针只答元数据,写/删响应不
  * 回显载荷;唯一的读值口 = `GET /secrets/{name}/value`——**鉴权**、单条、显式打开
@@ -325,11 +325,15 @@ private[gateway] object SecretsRoutes:
     // line names the secret, never the value. Managed namespaces (`social-*`,
     // `daemon-*`) are VISIBLE here (metadata + readback) but every lifecycle
     // write is refused — their own panels own it. All endpoints sit behind
-    // the shared auth gate (withAuth); failure to authenticate is
-    // indistinguishable 403 {"error":"Unauthorized"}.
+    // the shared auth gate plus the B6 root-owner gate (withOwner):
+    // authentication is the unchanged withAuth criterion (indistinguishable
+    // 403 {"error":"Unauthorized"}), and on an ACCOUNT-tier root the
+    // credential must additionally resolve to THIS root's owner — another
+    // account's session, a copied token and a PAT all get
+    // 403 owner-account-mismatch (flat tier unchanged, one WARN).
     HttpRoutes.of[IO] {
       case req @ GET -> Root / "secrets" =>
-        withAuth(req) {
+        withOwner(req) {
           // 可查询批（2026-11-18）：`?q=<keyword>` + `?tag=<t>`（可重复）narrow
           // the SAME metadata list through the SAME matcher the CLI and the
           // panel use (`SecretsQuery`) — one predicate, three faces. Both
@@ -380,7 +384,7 @@ private[gateway] object SecretsRoutes:
       // the whole point of the C-case model is that a consumer is told the
       // location, not handed the secret.
       case req @ GET -> Root / "secrets" / "catalog" =>
-        withAuth(req) {
+        withOwner(req) {
           secretsStore.pointers().flatMap {
             case Right(ps) => Ok(Json.obj("secrets" -> ps.map(pointerJson).asJson))
             case Left(err) => secretsErrorResponse(err)
@@ -388,7 +392,7 @@ private[gateway] object SecretsRoutes:
         }
 
       case req @ GET -> Root / "secrets" / secretName / "pointer" =>
-        withAuth(req) {
+        withOwner(req) {
           secretsStore.pointer(secretName).flatMap {
             case Right(p) => Ok(pointerJson(p))
             case Left(err) => secretsErrorResponse(err)
@@ -398,7 +402,7 @@ private[gateway] object SecretsRoutes:
       // Single-secret value readback (secrets-readback batch, 2026-10-09,
       // author ruling 07:03: the panel editor opens with the STORED value
       // prefilled). The ONLY value-returning arm on this face:
-      //   · behind withAuth, exactly like every arm above;
+      //   · behind withOwner, exactly like every arm above;
       //   · ONE name per call — issued by the client only when the editor
       //     explicitly opens on that name; the list / catalog / pointer arms
       //     above stay value-free (their specs pin it, and the readback spec
@@ -408,7 +412,7 @@ private[gateway] object SecretsRoutes:
       //   · the log line records WHICH name was read, never the value — the
       //     value's single appearance is the response body.
       case req @ GET -> Root / "secrets" / secretName / "value" =>
-        withAuth(req) {
+        withOwner(req) {
           secretsStore.validateName(secretName) match
             case Left(err) => secretsErrorResponse(err)
             case Right(name) =>
@@ -428,7 +432,7 @@ private[gateway] object SecretsRoutes:
       // schema has no value field, and the store call it lands on writes the
       // sidecar only.
       case req @ PATCH -> Root / "secrets" / secretName =>
-        withAuth(req) {
+        withOwner(req) {
           secretsMetadataBody(req) { (variableName, description, tags, scope, deviceId, deviceName) =>
             secretsStore.setMetadata(secretName, variableName, description, tags, scope, deviceId, deviceName).flatMap {
               case Right(_) =>
@@ -443,7 +447,7 @@ private[gateway] object SecretsRoutes:
       // with only a sidecar entry (managed `.askuser/` namespace) answers
       // `stored: false` instead of 404.
       case req @ GET -> Root / "secrets" / secretName / "meta" =>
-        withAuth(req) {
+        withOwner(req) {
           secretsStore.show(secretName).flatMap {
             case Right(e) =>
               Ok(
@@ -470,7 +474,7 @@ private[gateway] object SecretsRoutes:
         }
 
       case req @ POST -> Root / "secrets" / secretName =>
-        withAuth(req) {
+        withOwner(req) {
           secretsCreateBody(req) { (value, description, tags, scope, deviceId, deviceName) =>
             secretsStore.create(secretName, value).flatMap {
               case Left(err) => secretsErrorResponse(err)
@@ -492,7 +496,7 @@ private[gateway] object SecretsRoutes:
         }
 
       case req @ PUT -> Root / "secrets" / secretName =>
-        withAuth(req) {
+        withOwner(req) {
           secretsBody(req) { value =>
             secretsStore.overwrite(secretName, value).flatMap {
               case Right(_) => Ok(Json.obj("ok" -> true.asJson, "name" -> secretName.asJson))
@@ -502,7 +506,7 @@ private[gateway] object SecretsRoutes:
         }
 
       case req @ DELETE -> Root / "secrets" / secretName =>
-        withAuth(req) {
+        withOwner(req) {
           val confirm = req.params.getOrElse("confirm", "")
           if confirm != secretName then
             BadRequest(Json.obj("error" -> "confirm_mismatch".asJson, "name" -> secretName.asJson))
