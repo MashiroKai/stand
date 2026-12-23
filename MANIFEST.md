@@ -1,3 +1,19 @@
+# Worktree Manifest — Office 预览暗色修复（fix/office-preview-dark-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `fix/office-preview-dark-20261223`（自 feat/base @ `4c88f9e66` 切出；waiting-merge，不 push、不打 tag、不改 VERSION、不动 feat/base）
+- **Task**: 作者 2026-12-23 16:09 报障「word 显示在暗色模式下有些不兼容，看看其他的 office 有没有这个问题，一起修复」——暗色界面里打开「附件1-报名表.docx」预览区白底、正文/表格文字发浅灰几乎不可见。
+- **根因**: split.css 的 office 令牌组（--office-paper-bg / --office-grid-header / --office-grid-line / --office-grid-sel / --office-highlight / --office-paper-shadow）挂在 `.office-shell` 上，暗档值只写在 `[data-theme="dark"] .office-shell` 一条臂（split.css:6537）；而全仓没有任何代码往 `<html>` 写 data-theme，实际暗色只走 base.css 的 `@media (prefers-color-scheme: dark)` 系统档。系统暗色下 `.word-paper` 文字取 `--color-text` 暗值 #e8eaed（浅灰）而纸面 `--office-paper-bg` 仍是亮档 #ffffff ⇒ 白纸配浅字（实测对比度 1.21:1）。同类面：.ppt-slide-frame（pptx 大纲腿）与 .excel-grid-scroll/.excel-table（xlsx）同组令牌同病，一并修复；PDF 预览页面白底为文档本性（canvas 栅格）非缺陷；markdown/文本阅读器走独立调色板本就正确。
+- **改动**（1 处 CSS + 2 个门脚本，commit 1）:
+  - `src/main/resources/web/css/split.css:6545-6561`：按 split.css:4862 cn-hl 同款三臂约定补齐系统暗镜像臂 `@media (prefers-color-scheme: dark) { html:not([data-theme="light"]):not([data-theme="dark"]) .office-shell { … } }`，六个令牌值与显式暗档臂逐字相同（#1b1e26 / #20242e / #2a2e39 等）。docx/pptx/xlsx 三面一次修复。
+  - `scripts/check-theme-token-mirror.mjs`：扩展组件域令牌组判据（GROUP_SPECS：G1 媒体暗档臂 ≡ 显式暗档臂逐键值、G2 亮档组完整性）——此前该闸只查 ：root 级令牌组，看不见挂在选择器上的 office 组，本缺陷正是漏网形态；现钉死防复发。
+  - `scripts/check-office-dark-preview.mjs`（新）：真实生产 CSS 字节（index.html 声明的全部 app css 按序装载）+ 真实类名夹具（docx.js/xlsx.js/pptx.js 面板模板）的运行时读数闸——四机制组合（系统亮/暗 × 显式 data-theme light/dark）× 10 读点逐值断言 + 四组合截图（手机/桌面 × 亮/暗）；`--mode before` 载入 feat/base 原版 split.css 复现修前缺陷，前后对照出证。playwright + Edge headless，零端口零进程，不碰 6138。
+- **验证**: 静态：check-theme-token-mirror PASS（base.css 50 键 · chat.css 8 键 · split.css office-shell 组 6 键，逐键一致）；build-web.mjs 全量出包绿（63 CSS 拼接 0 错、orphan 0）。运行时：after 腿 PASS——C2 系统暗纸面 rgb(27,30,38) + 正文 rgb(232,234,237)，word 对比度 **13.82:1**（修前 1.21:1），C1/C3/C4 组合无泄漏（手动 light 不吃暗值、手动 dark 照旧暗档）；before 腿 PASS——feat/base 原版 CSS 复现缺陷在场（C2 白底 rgb(255,255,255) 配浅字，对比度 1.21:1）。四组合截图 + readings JSON：`.stand/tmp/fix-office-preview-dark-20261223/{delivery,evidence}/office-dark-preview/`。
+- **未动/边界**: pdf.js 渲染失败占位（pdf.js:371-373）与 docx 矢量图回退 chip（docx.js:141）为数据 URI/画布自包含浅色件（img 上下文取不到 CSS 令牌），双档下均可读，未动；pptx 保真腿 iframe/canvas 白底为真实文档页宿主，非缺陷。chat.css:8579 css-structure [S3] 红腿为 base 既有（本分支未触 chat.css，逐字节同 base），按暂存门规约记批次债不拦闸。真实服务器 :6138 跑 beta.2 旧包且禁重启——本修复为合成浏览器腿证据（真实生产 CSS 字节），真机验收留出包后。
+- **红线**: feat/base 未动；主检出只读（worktree 作业）；未 push、未 tag、未改 VERSION、未重启 :6138；凭据零经手。
+
+---
+
 # Worktree Manifest — iOS 真机出包批 wsClose 编译修复（fix/ios-shellbridge-wsclose-compile-20261223）
 
 ## 批次记录（叙述式）

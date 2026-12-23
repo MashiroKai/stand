@@ -12,6 +12,7 @@
 //   M2 html[data-theme="light"] 的键集 ⊇ 媒体暗档键集（否则系统暗 + 手动亮时，被媒体块
 //      覆盖的键会泄漏暗值）；且对这些键，值 ≡ 亮档 :root 的同名值。
 //   M3 html[data-theme="light"] 中凡亮档 :root 也定义的键，值必须相等（禁止分叉）。
+//   组件域令牌组（挂在选择器上而非 :root）见下方 GROUP_SPECS（G1/G2，2026-12-23 扩展）。
 //   任一不一致 ⇒ 列出 键 / 期望 / 实际，exit 1。
 //
 // 解析只覆盖本文件用到的简单形态：`selector { --k: v; … }`；注释先剥离。不做 CSS 全语法
@@ -49,10 +50,11 @@ function parseDecls(body) {
   return map;
 }
 
-// 所有形如 `<selectorRe> {` 的顶层块体（按出现顺序）。
+// 所有形如 `<selectorRe> {` 的块体（按出现顺序；m 标志让 ^ 锚定到行首，
+// 用于区分同文件的亮档裸选择器臂与 @media 内的缩进镜像臂）。
 function blocks(text, selectorRe) {
   const out = [];
-  const re = new RegExp(selectorRe, 'g');
+  const re = new RegExp(selectorRe, 'gm');
   let m;
   while ((m = re.exec(text)) !== null) {
     const open = text.indexOf('{', m.index);
@@ -108,6 +110,53 @@ for (const spec of SPECS) {
   check(`${host} M2 light≡lightRoot`, lightRoot, lightMirror, mediaKeys.filter((k) => lightMirror.has(k) && lightRoot.has(k)));
   check(`${host} M3 light≡lightRoot`, lightRoot, lightMirror, [...lightMirror.keys()].filter((k) => lightRoot.has(k)));
   summary.push(`${host} ${mediaKeys.length} 键`);
+}
+
+// ── 组件域令牌组（2026-12-23 扩展）────────────────────────────────────────
+// 背景：office-shell 的 --office-* 令牌是组件域（挂在 .office-shell 上）而非 :root，
+// 旧口径（SPECS）只查 :root 四臂，看不见它 —— 2026-12-23 作者报障「word 暗色白纸
+// 浅字」正是这条漏网：[data-theme="dark"] .office-shell 有全套暗值，但全仓无代码
+// 写 data-theme，实际暗色只走系统 media 档，缺镜像臂 ⇒ 纸面 #ffffff 配 --color-text
+// 暗值 #e8eaed。补丁在 split.css 补齐第三臂后，本闸把这类组件域组也钉进可执行判据。
+// 口径（每组）：G1 媒体暗档臂键集 ≡ 显式暗档臂键集（双向不多不少）且逐键值字面相等；
+//              G2 显式暗档臂的每个键都必须存在于亮档臂（组完整性）。
+// 媒体臂的防泄漏（手动 data-theme="light" 时不命中）由 mediaSel 正则本身钉死 ——
+// 选择器一旦丢掉 :not([data-theme="light"]) 守卫，本闸按「找不到媒体暗档臂」报红。
+const GROUP_SPECS = [
+  {
+    file: 'src/main/resources/web/css/split.css',
+    label: 'split.css（office-shell 组件组）',
+    groups: [
+      {
+        anchor: '--office-paper-bg',
+        lightSel: String.raw`^\.office-shell\s*\{`,
+        darkSel: String.raw`^\[data-theme="dark"\] \.office-shell\s*\{`,
+        mediaSel: String.raw`html:not\(\[data-theme="light"\]\):not\(\[data-theme="dark"\]\) \.office-shell\s*\{`,
+      },
+    ],
+  },
+];
+
+for (const spec of GROUP_SPECS) {
+  const text = readFileSync(resolve(spec.file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const host = spec.label;
+  for (const g of spec.groups) {
+    const pick = (sel, name) => {
+      const hit = blocks(text, sel).find((h) => h.decls.has(g.anchor));
+      if (!hit) errors.push(`${host} ${g.anchor}：找不到含锚点的${name}块（选择器 ${sel}）`);
+      return hit?.decls ?? null;
+    };
+    const light = pick(g.lightSel, '亮档');
+    const dark = pick(g.darkSel, '显式暗档');
+    const media = pick(g.mediaSel, '媒体暗档');
+    if (!(light && dark && media)) continue;
+    const mediaKeys = [...media.keys()];
+    for (const k of mediaKeys) if (!dark.has(k)) errors.push(`${host} G1 显式暗档缺键 ${k}（媒体暗档定义）`);
+    for (const k of dark.keys()) if (!media.has(k)) errors.push(`${host} G1 媒体暗档缺键 ${k}（显式暗档定义）`);
+    check(`${host} G1 dark≡media`, media, dark, mediaKeys.filter((k) => dark.has(k)));
+    for (const k of dark.keys()) if (!light.has(k)) errors.push(`${host} G2 亮档缺键 ${k}（组不完整）`);
+    summary.push(`${host} ${g.anchor} ${mediaKeys.length} 键`);
+  }
 }
 
 if (errors.length) {
