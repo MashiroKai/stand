@@ -415,6 +415,8 @@
   --ds-media-pill-bg-hover: rgb(128 128 128 / 0.2);
   --ds-media-letterbox: #17191f;             /* 媒体卡留黑底（墨常量：亮暗各一档） */
   --ds-shadow-media-card: 0 5px 16px rgb(0 0 0 / 0.16);      /* 叠卡卡层投影（墨α） */
+  --ds-igph-surface: var(--surface);         /* 生图占位卡面（#5827 作者令「亮色模式要是白色背景」）：亮档 = 面板 --surface 白底 */
+  --ds-igph-border: var(--color-border);     /* 生图占位卡缘（#5827）：亮档细描边——白卡在亮灰流面上分清边界 */
   --ds-dur-stack: 0.42s;                     /* 叠卡收放/翻页既有时长档 */
   /* Media-stack switch: sampled critically damped response, shared by all viewports. */
   --ds-dur-stack-switch: 0.55s;
@@ -600,10 +602,14 @@
 /* 浮层阴影暗档（令牌层单点解析：消费面不再各写一份 prefers-color-scheme）。 */
 html[data-theme="dark"] {
   --ds-fav-star: #fbbf24; /* 收藏星标点亮态：暗色高对比亮琥珀金 */
+  --ds-igph-surface: var(--ds-media-letterbox); /* 生图占位卡面暗档（#5827）：维持媒体留黑底原值，零暗档回归 */
+  --ds-igph-border: transparent;                /* 生图占位卡缘暗档（#5827）：维持原无描边 */
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --ds-fav-star: #fbbf24;
+    --ds-igph-surface: var(--ds-media-letterbox); /* 生图占位卡面暗档（#5827）：同上，跟随 letterbox 各组合解析值 */
+    --ds-igph-border: transparent;
   }
   :root {
     --ds-shadow-pop: inset 0 1px 0 0 rgb(91 127 191 / 0.05), 0 4px 16px rgb(0 0 0 / 0.30), 0 8px 32px rgb(0 0 0 / 0.45);

@@ -8098,10 +8098,18 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
 }
 
 /* ── GenerateImage 占位图片框（#5217）：D1 涟漪点阵 ──────────────────────
-   框体几何沿用 .pop-media-flat（220px 宽、1024×1024 正方形、圆角/阴影/深底）；
-   点阵着色只走 --accent 主题令牌（明暗自动翻转）；动效由
+   框体几何沿用 .pop-media-flat（220px 宽、1024×1024 正方形、圆角/阴影）；
+   卡面主题对（#5827 作者令「亮色模式要是白色背景」）：亮档 = --surface 面板白
+   + --color-border 细描边分界；暗档 = --ds-media-letterbox 媒体留黑底**原值**、
+   描边 transparent（维持原无描边）——令牌层单点解析（design-system.css
+   --ds-igph-* 对），消费面不写死色值、不写 prefers 查询；点阵着色只走
+   --accent 主题令牌（明暗自动翻转）；动效由
    js/imagegenPlaceholder.js 的 rAF 逐帧驱动（离屏暂停、reduced-motion 静态）。 */
-.row.nf-igph-row .pop-media-flat.nf-igph { width: 220px; max-width: 100%; aspect-ratio: 1024 / 1024; cursor: default; }
+.row.nf-igph-row .pop-media-flat.nf-igph {
+  width: 220px; max-width: 100%; aspect-ratio: 1024 / 1024; cursor: default;
+  background: var(--ds-igph-surface);
+  border: 1px solid var(--ds-igph-border); /* 暗档解析为 transparent；border-box 下外几何 220px 不变 */
+}
 .nf-igph-fx { position: absolute; inset: 0; }
 /* svg 自带 UA 级 overflow 裁剪（viewBox 外不渲染），容器无须再 overflow:hidden；
    静态块级子元素吃 .nf-igph-fx 的 inset 拉伸，不进浮层裁剪台账。 */
