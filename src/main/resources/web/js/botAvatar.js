@@ -271,9 +271,12 @@ function uploadedAvatarUrl(bot) {
  * 与后渲染成功的行**同列表两副面孔**。
  *
  * 语义（零视觉回归）：
- *   · 失败**立即**回落身份标识（不破图——与旧行为一致）；
- *   · 回落同时安排**有界退避重试**把 img 换回：2s（原 URL，命中缓存可即愈）→ 6s
- *     （cache-bust）→ 15s（cache-bust），三拍封顶；
+ *   · 失败**或停滞**（看门狗 8s 内无 load/error）立即回落身份标识（不破图——停滞
+ *     腿为 2026-12-23 作者报障新增：relay bulk stall 下 <img> 无 error 事件，旧实现
+ *     第一帧永久 pending = 恒空白）；
+ *   · 回落同时安排**有界退避重试**：2s（原 URL，命中缓存可即愈）→ 6s（cache-bust）
+ *     → 15s（cache-bust），三拍封顶；img 在**脱管**态加载，成功才回插（回落期间
+ *     槽位恒有身份标识，不再出现 pending 二次白圈）；
  *   · 重试成功（load）= img 留在 DOM，不再回落；再失败 = 再回落并进入下一拍；
  *   · 节点/占位已脱离 DOM（行重渲 patch 摘除、面板关闭）⇒ 重试链放弃——重建节点
  *     自带全新重试链，无定时器泄漏；三拍耗尽维持回落态，等下一次全量重挂自愈。
@@ -298,37 +301,82 @@ function buildUploadedAvatarEl(bot, size, alt, onFallback) {
   if (!base) return img; // 无 URL 不应走到本构造器（buildFallbackEl 已分流）；防御空转
 
   const RETRY_DELAYS = [2000, 6000, 15000];
+  /** 载入看门狗：字节请求**停滞**时 <img> 不发 error 也不发 load（引擎 relay bulk
+   *  stall：2026-12-22 22:38 WARN「pipelined frame did not complete within 80000ms —
+   *  bulk writer still draining」，作者报障 2026-12-23 IMG_2875 群窗 Bot 行头像/药丸
+   *  恒空白）——无看门狗则第一帧永久 pending，回落与升级链全不触发。超时按失败进入
+   *  回落/下一拍；健康路径（字节秒回）永不触碰。 */
+  const IMG_LOAD_WATCHDOG_MS = 8000;
   let attempt = 0; // 已发起的重试拍数
   let settled = false; // 成功加载后不再回落
   /** @type {HTMLElement|null} 当前回落占位（身份标识）。 */
   let placeholder = null;
+  /** @type {number} 载入看门狗句柄（0 = 未布防）。 */
+  let watchdog = 0;
+  /** @type {number} 下一拍重试句柄。 */
+  let retryTimer = 0;
+
+  const disarmWatchdog = () => { if (watchdog) { clearTimeout(watchdog); watchdog = 0; } };
+  const armWatchdog = () => {
+    disarmWatchdog();
+    watchdog = setTimeout(() => {
+      watchdog = 0;
+      if (settled) return;
+      if (img.isConnected) fallbackNow(); // 首帧在位 ⇒ 就地回落身份标识
+      else scheduleRetry(); // 重试拍在途（img 脱管）⇒ 本拍作废，进下一拍
+    }, IMG_LOAD_WATCHDOG_MS);
+  };
+
+  /** 下一拍重试：img 保持**脱管**加载，成功才回插 —— 回落期间槽位恒有身份标识，
+   *  不再出现「img 先回插、pending 期间二次白圈」的无像窗口（同上 2026-12-23 报障）。 */
+  const scheduleRetry = () => {
+    if (settled) return;
+    if (attempt >= RETRY_DELAYS.length) return; // 三拍耗尽：维持回落态
+    const delay = RETRY_DELAYS[attempt];
+    const bust = attempt >= 1; // 第 2 拍起 cache-bust（首拍先信浏览器缓存）
+    attempt += 1;
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+      if (settled) return;
+      if (!placeholder || !placeholder.isConnected) return; // 行重渲/摘除 ⇒ 放弃
+      img.src = bust ? base + (base.includes('?') ? '&' : '?') + '_r=' + Date.now() : base;
+      armWatchdog();
+      // error 态 img 重设 src 后浏览器不会自动重载——显式 load() 强制重新请求
+      // （同 URL 可命中 HTTP 缓存；网络已恢复 ⇒ 200 → onload → 回插 + settled）。
+      try { img.load(); } catch { /* 老内核无 load() ⇒ 维持现状，等下一拍 bust */ }
+    }, delay);
+  };
 
   /** 回落：img → 身份标识（保持 surface 数据集），并按拍安排重试。 */
   const fallbackNow = () => {
     if (settled || !img.isConnected) return;
+    disarmWatchdog();
     const mark = buildIdentityMarkEl(bot, size, alt);
     if (img.dataset.botAvatarSurface) mark.dataset.botAvatarSurface = img.dataset.botAvatarSurface;
     img.replaceWith(mark);
     placeholder = mark;
     if (onFallback) onFallback(mark);
-    if (attempt >= RETRY_DELAYS.length) return; // 三拍耗尽：维持回落态
-    const delay = RETRY_DELAYS[attempt];
-    const bust = attempt >= 1; // 第 2 拍起 cache-bust（首拍先信浏览器缓存）
-    attempt += 1;
-    setTimeout(() => {
-      if (settled) return;
-      if (!placeholder || !placeholder.isConnected) return; // 行重渲/摘除 ⇒ 放弃
-      img.src = bust ? base + (base.includes('?') ? '&' : '?') + '_r=' + Date.now() : base;
-      placeholder.replaceWith(img);
-      placeholder = null;
-      // error 态 img 插回 DOM 且 src 未变时浏览器不会自动重载——显式 load() 强制
-      // 重新请求（同 URL 可命中 HTTP 缓存；网络已恢复 ⇒ 200 → onload → settled）。
-      try { img.load(); } catch { /* 老内核无 load() ⇒ 维持现状，等下一拍 bust */ }
-    }, delay);
+    scheduleRetry();
   };
 
-  img.addEventListener('load', () => { settled = true; }, { once: true });
-  img.addEventListener('error', fallbackNow);
+  img.addEventListener('load', () => {
+    settled = true;
+    disarmWatchdog();
+    clearTimeout(retryTimer);
+    // 重试拍脱管加载成功 ⇒ 此刻才回插（身份标识换回真头像）；onFallback 兼作
+    // 「当前节点变更」通道，holder/upgrade 面拿到的 node 不留陈旧引用。
+    if (!img.isConnected && placeholder && placeholder.isConnected) {
+      const ph = placeholder;
+      placeholder = null;
+      ph.replaceWith(img);
+      if (onFallback) onFallback(img);
+    }
+  }, { once: true });
+  img.addEventListener('error', () => {
+    if (img.isConnected) fallbackNow(); // 首帧失败 ⇒ 回落
+    else scheduleRetry(); // 重试拍失败 ⇒ 下一拍（占位身份标识保持在场）
+  });
+  armWatchdog();
   return img;
 }
 

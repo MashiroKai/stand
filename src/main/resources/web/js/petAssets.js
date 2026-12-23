@@ -20,6 +20,12 @@ import { authHeaders } from './flowHelpers.js';
 
 const API_BASE = '/api/bots';
 
+/** 判表探测的单次超时（毫秒）。停滞路径（relay bulk stall，2026-12-23 作者报障
+ *  IMG_2875）下 Image 不发 error，探测必须自带上限 —— 否则 upgrade 的 await 永不
+ *  落定、首帧头像节点永挂 pending（群窗 Bot 行恒空白的直因之一）。健康路径 1.3MB
+ *  精灵表在本地/局域网秒级完成，12s 上限不触碰正常面。 */
+const PROBE_TIMEOUT_MS = 12000;
+
 /** 九态键（逐字，与引擎 `BotPetConfig.StateKeys` 同序同拼写）。 */
 export const PET_STATE_KEYS = Object.freeze([
   'idle',
@@ -210,9 +216,21 @@ export function probePetSheet(url) {
       resolve(false);
       return;
     }
+    let done = false;
     const img = new Image();
-    img.onload = () => resolve(true);
-    img.onerror = () => resolve(false);
+    /** 单飞落定闸（load/error/超时三路只取第一发）。 */
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    // 停滞路径（relay bulk stall，2026-12-23 作者报障 IMG_2875）Image 不发 error：
+    // 无超时则 upgrade 的 await 永不落定、首帧节点永挂 pending。超时按「表不可用」
+    // 处理（false）；共享探测缓存的 false 不钉死（见 probePetSheetShared）。
+    const timer = setTimeout(() => finish(false), PROBE_TIMEOUT_MS);
+    img.onload = () => finish(true);
+    img.onerror = () => finish(false);
     img.src = url;
   });
 }
@@ -220,8 +238,10 @@ export function probePetSheet(url) {
 /**
  * 共享探测缓存（B2 头像面）：同一 Bot 的头像可能同时出现在对话窗头与消息列表行
  * —— 每枚头像各调一次 `probePetSheet` 会重复建 Image / 读解码结果。
- * 本函数把「同一 URL 的探测」收敛成一次共用的 Promise（含 404 的 false 也共享，
- * 表换新时 URL 里的 `?v=` 会变 ⇒ 自然重新探测）。
+ * 本函数把「同一 URL 的探测」收敛成一次共用的 Promise；落定为 **false（404 或停滞
+ * 超时）不钉死缓存** —— 条目就地作废，下一轮渲染可重探（停滞路径自愈后无需整页
+ * 刷新即可升级；同 URL 的 `?v=` 版本变更仍会自然换键重探）。并发期（Promise 未
+ * 落定）依旧共享，同一瞬间的多枚头像不会各打一发。
  * @type {Map<string, Promise<boolean>>}
  */
 const sheetProbes = new Map();
@@ -235,7 +255,10 @@ export function probePetSheetShared(url) {
   if (!key) return Promise.resolve(false);
   const hit = sheetProbes.get(key);
   if (hit) return hit;
-  const job = probePetSheet(key);
+  const job = probePetSheet(key).then((ok) => {
+    if (!ok) sheetProbes.delete(key); // false 不钉死：下一轮渲染可重探（自愈/补表）
+    return ok;
+  });
   sheetProbes.set(key, job);
   return job;
 }
