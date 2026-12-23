@@ -1,3 +1,31 @@
+# B-8 返工轮「设计对齐拉近」— 批记录
+
+- 台账：#5956（独立 App 纯原生路线 B；作者 2026-12-23 23:49 对 fig1 反馈「这个不是还差远了吗」——首轮只对账了令牌值，未拉齐结构与形态 ⇒ 本轮以 web 控制台源码为规格逐项复刻布局）
+- 分支：`feat/app-native-b8-20261223`（B-8 之上续作，不另开批）
+- 提交：`91b51a25f`（返工轮主批 8 files，+1355/−363）→ 本批块追加
+- 日期：2026-12-24
+- 状态：实现与验证完成——swift build 过；swift test 全绿（Core XCTest 160/0 + Swift Testing 16/16 + 设计令牌对账）；桌面 E2E **13/13**（引擎 PID 2445 不变、auth 只读、零监听、自有根 3 文件）；web CDP 对照截图亮暗两档 + 原生四腿截图（1440×900 同口径）
+
+## 返工轮做了什么（结构与形态逐项，非只令牌）
+
+| 区域 | 返工前（B-8 首轮） | 返工后（= web 形态） |
+|---|---|---|
+| 窗口壳 | 系统 NavigationSplitView + 系统标题栏 | 三列浮动玻璃卡（图标栏 48 / 列表 208 / 主栏），margin 16·4·10、radius 20、无列间分隔线；`.hiddenTitleBar` |
+| 图标栏 | 无 | 48 宽玻璃卡：S logo 36 圆 + 消息选中态（rowActive 仅背景）+ 8 静置入口（面板未建不做假按钮） |
+| 列表面板 | 系统 sidebar 材质 | 面板头「消息」13/500 muted +0.5 字距 + 发丝底边；搜索壳 36/r12 玻璃底（真过滤）；行 = web `.fm-conv-row` 解剖（60 头像列/40 圆三件套令牌/名称 13·500/时间 11 tabular 四档格式/置顶 pin+置顶行底/摘要 12/未读点/选中 rowActive+inset 影/hover 玻璃白/无分隔线） |
+| 聊天头部 | 系统 toolbar | 50 高玻璃浮条：标题居中 15/600、侧栏开关真折叠、刷新/更多（导出/导入/检查更新）右簇 |
+| 气泡 | user 泡下带时间戳、AI 带「AI」徽章、固定 520 宽 | user 无时间戳（web 一致）max 80% 容器宽；AI surface 白卡+1px 发丝描边+柔影+左下尾4、无徽章、meta 药丸（surface r6 mono 11 时间/型号/时长）；注入行 sapphire 12% 泡+右下尾4；工具卡 mono etched 85%；思考行 turn-header 式 |
+| 输入条 | 系统 .bar + roundedBorder + 系统纸飞机 | 玻璃卡 pad6 浮于消息流（列表底垫 96）：attach 36 圆、裸输入 14.5（1..6 行自适应）、发送 36 正圆 #07c160 + accentHover 描边（空文禁用不变色=web 语义）、底部胶囊带 mono 11（在线态 72×22 / 安全档 / 模型名右贴=最近 AI 行真实型号）；贴底 pill 28 高真滚动 |
+| 空态 | 系统 ContentUnavailableView | 空白面板 + 输入条照常挂载禁用（web 空态 ABSENT 的逐项对齐） |
+| 令牌账 | row 误钉 13.5 | 纠正 13（`--conv-row-title-fs` 实消费 `--ds-fs-body`）；+10 结构面令牌（avatar 三件/glassFill/glassBorder/aiBubbleStroke/etchedBg/rowHoverGlass/inputBg/convPinnedBg）+ α 通道入账本；textDim/frameTextDim/accentHover 补取色符；夹具同步钉住 |
+| 截图口径 | 窗口尺寸不定 | `STANDKIT_WINDOW=WxH` + B8WIN setFrame 强制 + `STANDKIT_APPEARANCE` 外观档（B8APP 读数）；desktop-shots.sh 四腿区域捕获（System Events bounds + screencapture -R；-ApplePersistenceIgnoreState 禁恢复态） |
+
+## 返工轮仍差（诚实清单）
+
+①图标栏 8 个非消息入口的面板本体（web 有联系人/文件/项目/插件/用量/设置页）；②未读计数徽标（web 18px 计数 pill——镜像只有 hasUnread 布尔，数据面未接）；③turnGroup 过程行折叠与 AI meta 复制钮；④头部右簇搜索/后台任务/语音/定时/画布按钮；⑤列表列宽拖拽、composer 语音球/思考胶囊/模型下拉；⑥web WS 会话列表 headless 断连（cookie/设备配对 GUI 面，非本批缺陷）+ 右侧 doc/canvas 面板未建。
+
+---
+
 # B-8 桌面精修批 — 批记录
 
 - 台账：#5956（独立 App 纯原生路线 B；批序按 B-7 建议「B-8 桌面精修批」：web 控制台设计令牌逐项对账到原生桌面 + 桌面通知/深链专调 + 桌面观感精修，iOS 侧设计令牌对账一并做）
