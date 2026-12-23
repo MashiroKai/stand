@@ -122,9 +122,12 @@ else
     "STANDKIT_E2E_PANEL=usage" "STANDKIT_E2E_USAGE_CURVE=1" "STANDKIT_E2E_USAGE_DRILL=1"
   wait_line "B6SYNC" 30 >/dev/null
   OK_D=$(wait_line "B13DRILL date=" 30)
+  # 轮换腿等第三维再点数：首个 B13DRILL（dim=智能体）出现时 model/provider 两维
+  # 还在取数路上，立即点数会错杀（B-13 实测 lines=1 假阴性）。
+  OK_D3=$(wait_line "dim=来源" 30)
   NDIM=$(grep -c "B13DRILL date=" "$LEGLOG" 2>/dev/null | tr -d ' ' || echo 0)
   LINE_D=$(logval B13DRILL)
-  if [ "$OK_D" = "1" ] && [ "${NDIM:-0}" -ge 3 ]; then
+  if [ "$OK_D" = "1" ] && [ "$OK_D3" = "1" ] && [ "${NDIM:-0}" -ge 3 ]; then
     record b13-usage-drill PASS "{\"drill_lines\": \"$NDIM\", \"first\": \"$LINE_D\", \"dims\": \"$(grep -o 'B13DRILL date=[^ ]* dim=[^ ]* rows=[^ ]*' "$LEGLOG" | tr '\n' ';' | tr -d '"')\"}"
   else
     record b13-usage-drill FAIL "{\"note\": \"B13DRILL 行不足 3（lines=$NDIM，last=$LINE_D）\"}"
