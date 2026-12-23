@@ -955,6 +955,23 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
   flex: 0 1 auto;
 }
 
+/* 当前 Bot 行左对齐（作者报 2026-12-23 真机截图）：默认 Bot 行不挂滑删包装
+   （contacts.js#botContactRow 只给非默认行 enhanceConvRowSwipe），因此拿不到
+   swipeActions.css:47-53 给 `.fm-row.conv-swipe-item > .conv-swipe-content`
+   的几何档（pad-left=--conv-row-pad-left / gap=--conv-row-gap），行内容比
+   其它 Bot 行整体右移（手机层头像 +8px、名称 +10px；桌面同偏差）。
+   这里把同一对 token 补给本行，使其与其它 Bot 行左对齐——只动水平起点，
+   行高 / 头像尺寸 / 垂直居中不变；hover/active 高亮不受影响（可保留）。 */
+.fm-bot-row[data-default-bot] {
+  gap: var(--conv-row-gap);
+  padding-left: var(--conv-row-pad-left);
+}
+
+body.mobile-layer .fm-bot-row[data-default-bot] {
+  /* 手机层档：压过 body.mobile-layer .fm-row 的 `padding: 0 var(--ds-space-inline-x)`。 */
+  padding-left: var(--conv-row-pad-left);
+}
+
 .fm-nf-add-btn {
   margin-left: auto;
   margin-right: 6px;
