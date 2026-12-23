@@ -1,17 +1,26 @@
-// 桌面控制台壳（B-8 返工轮「设计对齐拉近」）：web 控制台桌面「消息」视图的
-// 结构 1:1 复刻——三列浮动玻璃卡布局（图标栏 48 / 会话列表 208 / 主栏自适应，
-// margin 16·4·10，radius 20，无列间分隔线），头部 50 玻璃浮条（标题居中 15/600），
-// 输入条玻璃卡浮于消息流上（attach 36 圆 + 裸输入 14.5 + 发送 36 圆 #07c160 +
-// 底部胶囊带）。规格源 = src/main/resources/web/{index.html,css/*,js/*}
+// 桌面控制台壳（B-8 返工轮「设计对齐拉近」→ B-9「图标栏面板本体 + 未读计数数据面」）：
+// web 控制台桌面「消息」视图的结构 1:1 复刻——三列浮动玻璃卡布局（图标栏 48 / 会话
+// 列表 208 / 主栏自适应，margin 16·4·10，radius 20，无列间分隔线），头部 50 玻璃浮条
+// （标题居中 15/600），输入条玻璃卡浮于消息流上（attach 36 圆 + 裸输入 14.5 + 发送
+// 36 圆 #07c160 + 底部胶囊带）。规格源 = src/main/resources/web/{index.html,css/*,js/*}
 // （2026-12-24 逐项提取，file:line 引证见 vault 回执差距清单）。
 // 布局参照面：nav.css #activity-bar / sidebar.css #sidebar-panel / split.css
 // #main / chat.css #header #chat / input.css #input-bar / friends.css 行族。
-// 诚实面：web 未有的能力不臆造——图标栏非消息入口渲染为静置图标（面板未建），
-// 未读徽标 = 点形态（计数数据面未接），列表列宽固定 208（拖拽调宽未接）。
+// B-9 新增：①图标栏八入口面板本体（侧栏换面 contacts/recordings/favorites/files +
+// 主栏画布页 projects/plugins + 居中浮层 usage/settings——面板视图见 ConsolePanels.swift，
+// 取数走 Core EnginePanelAPI 契约与 WS listDir 腿）；②未读计数数据面（引擎 wire 对
+// bot 会话只有 hasUnread 布尔——计数按 web botUnread.js 同规则在客户端累计：
+// 列表基线 1 / done 收口增量 / askUser 去重 / 打开清零 + POST /read；行徽标 18px
+// 计数 pill 99+ 上限 + rail 消息/联系人/录音徽标）。
+// 诚实面：web 未有的能力不臆造——面板内未接能力（录制/导入/新建/配置编辑/热力图）
+// 禁用或占位，不做假数据（逐项见 ConsolePanels.swift 头注与 vault 回执差距清单）。
 
 import SwiftUI
 import UniformTypeIdentifiers
 import StandKitCore
+#if canImport(AppKit)
+import AppKit
+#endif
 
 // MARK: - 跨平台小件（iOS 详情气泡限宽 / 时间格式共用）
 
@@ -73,6 +82,55 @@ struct GlassCard<Content: View>: View {
     }
 }
 
+// MARK: - 图标栏入口注册表（B-9；web activityBar.js sidePanels + canvas 页签 + 浮层）
+
+/// 图标栏入口（web 拓扑：contacts/recordings/favorites/files = 侧栏换面
+/// #panel-*；projects/plugins = 主栏画布页签；usage/settings = 居中浮层——
+/// activityBar.js:292-356 注册表 + index.html:744-750 按钮 id 同构）。
+enum RailPanel: String, CaseIterable, Hashable {
+    case messages, contacts, recordings, favorites, files
+    case projects, plugins
+    case usage, settings
+
+    enum Zone { case sidebar, tab, overlay }
+
+    var zone: Zone {
+        switch self {
+        case .messages, .contacts, .recordings, .favorites, .files: return .sidebar
+        case .projects, .plugins: return .tab
+        case .usage, .settings: return .overlay
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .messages: return "消息"
+        case .contacts: return "联系人"
+        case .recordings: return "录音"
+        case .favorites: return "收藏"
+        case .files: return "文件"
+        case .projects: return "项目"
+        case .plugins: return "插件"
+        case .usage: return "用量"
+        case .settings: return "设置"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .messages: return "bubble.left"
+        case .contacts: return "person.crop.circle"
+        case .recordings: return "waveform"
+        case .favorites: return "shippingbox"
+        case .files: return "doc.on.doc"
+        case .projects: return "folder"
+        case .plugins: return "puzzlepiece.extension"
+        case .usage: return "chart.bar"
+        case .settings: return "gearshape"
+        }
+    }
+}
+
 // MARK: - macOS 控制台壳
 
 #if os(macOS)
@@ -84,6 +142,20 @@ public struct ConsoleShellView: View {
     @State private var searchText = ""
     /// 详情模型缓存（会话 id → model；头部导出菜单与详情视图共用同一实例）。
     @State private var detailCache = DetailModelCache()
+
+    // MARK: B-9 面板态（图标栏八入口 + 主栏画布页 + 居中浮层；面板模型 = ConsolePanels.swift）
+    @State private var activePanel: RailPanel = .messages
+    @State private var openTabs: [RailPanel] = []
+    @State private var activeTab: RailPanel?
+    @State private var overlayPanel: RailPanel?
+    @State private var contactsModel = ContactsPanelModel()
+    @State private var recordingsModel = RecordingsPanelModel()
+    @State private var favoritesModel = FavoritesPanelModel()
+    @State private var filesModel = FilesPanelModel()
+    @State private var projectsModel = ProjectsPanelModel()
+    @State private var pluginsModel = PluginsPanelModel()
+    @State private var usageModel = UsagePanelModel()
+    @State private var settingsModel = SettingsPanelModel()
 
     private final class DetailModelCache {
         var dict: [String: SessionDetailModel] = [:]
@@ -117,16 +189,20 @@ public struct ConsoleShellView: View {
         ZStack {
             DS.bg.ignoresSafeArea()
             HStack(spacing: 0) {
-                ActivityRailView()
+                ActivityRailView(
+                    activePanel: activePanel,
+                    activeTab: activeTab,
+                    overlayPanel: overlayPanel,
+                    sidebarVisible: sidebarVisible,
+                    unreadTotal: model.totalUnread,
+                    contactsBadge: contactsModel.badgeCount,
+                    recordingsBadge: recordingsModel.badgeCount,
+                    onRail: railClick)
                     .padding(.leading, 4)
                     .padding(.top, 16)
                     .padding(.bottom, 10)
                 if sidebarVisible {
-                    SessionListPanelView(
-                        sessions: filtered,
-                        selectedId: $selectedId,
-                        searchText: $searchText,
-                        totalCount: model.sessions.count)
+                    sidebarPanel
                         .frame(width: 208)
                         .padding(.horizontal, 4)
                         .padding(.top, 16)
@@ -140,14 +216,23 @@ public struct ConsoleShellView: View {
         }
         .tint(DS.accent)
         .overlay(alignment: .bottom) { statusPill }
+        .overlay { overlayPanelContent.zIndex(10) }
         .onChange(of: model.detailToOpen) { _, d in
             // E2E 脚手架/深链打开：覆盖选中（深链同时收横幅 = detailOpenedSink，
             // 由 makeDetailModel 之前的 openDeepLink 已触发；此处只负责选中面）。
             if let d { selectedId = d.id }
         }
+        .onChange(of: selectedId) { _, new in
+            // B-9 未读面：选中变化 = 聚焦转移（该会话不再计未读增量）+ 打开清零
+            //（web open → count=0 + POST /api/sessions/{id}/read 同语义）。
+            model.setFocusedSession(new)
+            if let id = new { model.markSessionOpened(id) }
+        }
         .task {
             model.reload()
             Task { await model.observeListLive() }
+            configurePanels()
+            applyE2EAutoPanel()
             // E2E 脚手架：等镜像里解析出目标会话就自动选中（最多 60s；未启用零开销）。
             if model.autoOpenDetailId != nil {
                 for _ in 0..<120 {
@@ -158,11 +243,42 @@ public struct ConsoleShellView: View {
                 if let d = model.detailToOpen { selectedId = d.id }
             }
         }
+        // 面板激活取数（web MutationObserver .active 钩子 / rail 点击同语义：
+        // 切到哪块面板拉哪块的数据；消息面板 = 镜像已有，无网络腿）。
+        .task(id: activePanel) { await activateSidebarPanel() }
+        .task(id: overlayPanel) {
+            if overlayPanel == .usage { await usageModel.reload() }
+        }
     }
 
-    // MARK: 主栏（头部浮条 + 消息/输入浮层）
+    // MARK: 主栏（画布页签条 + 会话/项目/插件页）
 
+    /// 主栏三态：无画布页 = 会话面（头部浮条 + 详情/输入空态）；projects/plugins
+    /// 页开 = 页签条 + 对应页（web canvas openTab 同拓扑；会话签 = 关页回会话面）。
     private var mainPane: some View {
+        VStack(spacing: 0) {
+            if activeTab != nil {
+                CanvasTabBar(
+                    openTabs: openTabs,
+                    activeTab: activeTab,
+                    onSelect: { p in activeTab = p },
+                    onClose: { p in closeTab(p) })
+                    .padding(.top, 16)
+            }
+            switch activeTab {
+            case .projects:
+                ProjectsPageView(model: projectsModel)
+            case .plugins:
+                PluginsPageView(model: pluginsModel)
+            default:
+                chatPane
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 会话面（B-8 形态原样：头部浮条 + 详情/输入空态）。
+    private var chatPane: some View {
         VStack(spacing: 0) {
             ChatHeaderView(
                 title: selectedSession?.name,
@@ -198,6 +314,143 @@ public struct ConsoleShellView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    // MARK: 侧栏换面（web sidebar.css .panel/.active：一次一块，208 框不动）
+
+    @ViewBuilder
+    private var sidebarPanel: some View {
+        switch activePanel {
+        case .messages:
+            SessionListPanelView(
+                sessions: filtered,
+                selectedId: $selectedId,
+                searchText: $searchText,
+                totalCount: model.sessions.count)
+        case .contacts:
+            ContactsPanelView(model: contactsModel)
+        case .recordings:
+            RecordingsPanelView(model: recordingsModel)
+        case .favorites:
+            FavoritesPanelView(model: favoritesModel)
+        case .files:
+            FilesPanelView(model: filesModel)
+        default:
+            EmptyView()
+        }
+    }
+
+    // MARK: 居中浮层（web usage.css #usage-overlay / settings-overlay：容器无压暗，
+    // 玻璃卡居中；Esc/背板点击关闭）
+
+    @ViewBuilder
+    private var overlayPanelContent: some View {
+        switch overlayPanel {
+        case .usage:
+            UsageOverlayView(model: usageModel) { overlayPanel = nil }
+        case .settings:
+            SettingsOverlayView(model: settingsModel) { overlayPanel = nil }
+        default:
+            EmptyView()
+        }
+    }
+
+    // MARK: 图标栏点击（web activityBar.js onPanelButtonClick 261-272 同语义：
+    // 侧栏面板再点同块 = 收起侧栏；页签 = 开/激活画布页；浮层 = 开/关）
+
+    private func railClick(_ p: RailPanel) {
+        switch p.zone {
+        case .sidebar:
+            if sidebarVisible && activePanel == p {
+                withAnimation(.easeInOut(duration: 0.15)) { sidebarVisible = false }
+            } else {
+                activePanel = p
+                withAnimation(.easeInOut(duration: 0.15)) { sidebarVisible = true }
+            }
+        case .tab:
+            if !openTabs.contains(p) { openTabs.append(p) }
+            activeTab = p
+        case .overlay:
+            overlayPanel = (overlayPanel == p) ? nil : p
+        }
+    }
+
+    private func closeTab(_ p: RailPanel) {
+        openTabs.removeAll { $0 == p }
+        if activeTab == p { activeTab = nil }
+    }
+
+    /// 面板激活取数（面板模型 reload；录音面板激活 = 阅当刻 completed → seen 落 kv）。
+    private func activateSidebarPanel() async {
+        switch activePanel {
+        case .contacts:
+            await contactsModel.reload()
+        case .recordings:
+            await recordingsModel.reload()
+            recordingsModel.panelShown()
+        case .favorites:
+            await favoritesModel.reload()
+        case .files:
+            await filesModel.loadRoot(
+                sessionId: model.activeId ?? model.sessions.first?.id)
+        default:
+            break
+        }
+    }
+
+    /// 面板装配（App 壳注入面一次接线：api/凭据态/kv 读写/WS 通道/本机事实）。
+    private func configurePanels() {
+        let hasCred = model.credentialConfigured
+        contactsModel.configure(api: model.panelAPI, hasCredential: hasCred)
+        recordingsModel.configure(
+            api: model.panelAPI, hasCredential: hasCred,
+            kvGet: { key in model.state(key) },
+            kvSet: { key, value in model.setState(key, value: value) })
+        favoritesModel.configure(api: model.panelAPI, hasCredential: hasCred)
+        filesModel.configure(wsChannel: model.wsChannel, liveEngine: model.liveEngine)
+        projectsModel.configure(api: model.panelAPI, hasCredential: hasCred)
+        pluginsModel.configure(api: model.panelAPI, hasCredential: hasCred)
+        usageModel.configure(api: model.panelAPI, hasCredential: hasCred)
+        settingsModel.configure(
+            appearance: Self.currentAppearanceLabel(),
+            appVersion: model.appVersion,
+            credentialConfigured: hasCred,
+            engineEndpoint: model.engineEndpoint)
+    }
+
+    /// E2E 脚手架（B-9）：STANDKIT_E2E_PANEL=<railId> 自动开面板（simctl 无法注入
+    /// 点按；缺席 = 零开销）。读数行 B9PANEL 供截图腿等待。
+    private func applyE2EAutoPanel() {
+        guard let name = model.e2eAutoPanel, !name.isEmpty else { return }
+        guard let p = RailPanel(rawValue: name) else {
+            NSLog("B9PANEL unknown=\(name)")
+            return
+        }
+        switch p.zone {
+        case .sidebar:
+            activePanel = p
+            sidebarVisible = true
+        case .tab:
+            if !openTabs.contains(p) { openTabs.append(p) }
+            activeTab = p
+        case .overlay:
+            overlayPanel = p
+        }
+        NSLog("B9PANEL opened=\(name)")
+    }
+
+    /// 外观档读数（设置浮层「外观」行的本机真实值）。
+    static func currentAppearanceLabel() -> String? {
+        #if canImport(AppKit)
+        guard NSApp != nil else { return nil }
+        switch NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) {
+        case .darkAqua: return "深色"
+        case .aqua: return "浅色"
+        default: return "跟随系统"
+        }
+        #else
+        return nil
+        #endif
+    }
+
     private var statusPill: some View {
         Group {
             if let status = model.statusText {
@@ -215,9 +468,22 @@ public struct ConsoleShellView: View {
     }
 }
 
-// MARK: - 图标栏（nav.css #activity-bar：48 宽 / 36 圆钮 / 选中仅背景）
+// MARK: - 图标栏（nav.css #activity-bar：48 宽 / 36 圆钮 / 选中仅背景 + 计数徽标）
 
+/// 图标栏（B-9 交互化：八入口接真实面板——点击语义 = web activityBar.js
+/// onPanelButtonClick（侧栏换面/画布页签/浮层开关）；徽标 = .activity-badge 计数
+/// pill（friends.css:6-13 top -3 right -3）：消息 = 未读总和 / 联系人 = 入站请求 /
+/// 录音 = completed 未阅；active 态 = 仅背景变（nav.css:299-304）+ 字转 bright）。
 struct ActivityRailView: View {
+    let activePanel: RailPanel
+    let activeTab: RailPanel?
+    let overlayPanel: RailPanel?
+    let sidebarVisible: Bool
+    let unreadTotal: Int
+    let contactsBadge: Int
+    let recordingsBadge: Int
+    let onRail: (RailPanel) -> Void
+
     var body: some View {
         GlassCard {
             VStack(spacing: DS.space(named: "s2")) {
@@ -231,16 +497,16 @@ struct ActivityRailView: View {
                 }
                 .frame(width: 36, height: 36)
 
-                railIcon("bubble.left", active: true, label: "消息")
-                railIcon("person.crop.circle", label: "联系人")
-                railIcon("waveform", label: "录音")
-                railIcon("shippingbox", label: "收藏")
+                railButton(.messages, badge: unreadTotal)
+                railButton(.contacts, badge: contactsBadge)
+                railButton(.recordings, badge: recordingsBadge)
+                railButton(.favorites)
                 Spacer(minLength: 0)
-                railIcon("doc.on.doc", label: "文件")
-                railIcon("folder", label: "项目")
-                railIcon("puzzlepiece.extension", label: "插件")
-                railIcon("chart.bar", label: "用量")
-                railIcon("gearshape", label: "设置")
+                railButton(.files)
+                railButton(.projects)
+                railButton(.plugins)
+                railButton(.usage)
+                railButton(.settings)
             }
             .padding(.vertical, DS.space(named: "small"))
             .frame(width: 48)
@@ -249,20 +515,50 @@ struct ActivityRailView: View {
         .accessibilityLabel("图标栏")
     }
 
-    /// 选中态仅背景（nav.css:293-304）；非消息入口 = 静置图标（对应面板未建，
-    /// 不做假按钮）。
-    private func railIcon(_ symbol: String, active: Bool = false, label: String) -> some View {
-        ZStack {
-            if active {
-                RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous)
-                    .fill(DS.rowActive)
-            }
-            Image(systemName: symbol)
-                .font(.system(size: 16))
-                .foregroundStyle(DS.frameTextMuted)
+    private func isActive(_ p: RailPanel) -> Bool {
+        switch p.zone {
+        case .sidebar: return sidebarVisible && activePanel == p
+        case .tab: return activeTab == p
+        case .overlay: return overlayPanel == p
         }
-        .frame(width: 36, height: 36)
-        .accessibilityLabel(active ? label : "\(label)（未开放）")
+    }
+
+    /// 圆钮（36×36 r10；active = rowActive 底 + bright 字；徽标溢出钮右上角）。
+    private func railButton(_ panel: RailPanel, badge: Int = 0) -> some View {
+        let active = isActive(panel)
+        return Button {
+            onRail(panel)
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                if active {
+                    RoundedRectangle(cornerRadius: DS.radius(named: "button"), style: .continuous)
+                        .fill(DS.rowActive)
+                }
+                Image(systemName: panel.symbol)
+                    .font(.system(size: 16))
+                    .foregroundStyle(active ? DS.frameTextBright : DS.frameTextMuted)
+                if badge > 0 {
+                    CountBadge(count: badge)
+                        .offset(x: 12, y: -9)
+                }
+            }
+            .frame(width: 36, height: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(panel.isActiveLabel(active: active))
+    }
+}
+
+extension RailPanel {
+    /// 无障碍标签（消息 =「消息 + N 条未读」；其余 = 面板名）。
+    func isActiveLabel(active: Bool) -> String {
+        switch self {
+        case .messages:
+            return active ? "消息（当前）" : "消息"
+        default:
+            return label
+        }
     }
 }
 

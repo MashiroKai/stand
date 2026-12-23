@@ -12,6 +12,10 @@ public struct MirroredSession: Equatable, Hashable, Sendable, Identifiable {
     public let createdAtMs: Int64
     public let updatedAtMs: Int64
     public let hasUnread: Bool
+    /// 客户端面未读计数（v3 加列；引擎 wire 对 bot 会话只有 hasUnread 布尔——
+    /// 计数按 web botUnread.js 同规则在客户端累计，重启后退化为基线 1 = web
+    /// localStorage 为空时的同款语义）。
+    public let unreadCount: Int
     public let agentName: String?
     public let sessionKind: String?
     public let pinned: Bool?
@@ -26,6 +30,7 @@ public struct MirroredSession: Equatable, Hashable, Sendable, Identifiable {
         createdAtMs: Int64,
         updatedAtMs: Int64,
         hasUnread: Bool,
+        unreadCount: Int = 0,
         agentName: String? = nil,
         sessionKind: String? = nil,
         pinned: Bool? = nil,
@@ -39,6 +44,7 @@ public struct MirroredSession: Equatable, Hashable, Sendable, Identifiable {
         self.createdAtMs = createdAtMs
         self.updatedAtMs = updatedAtMs
         self.hasUnread = hasUnread
+        self.unreadCount = unreadCount
         self.agentName = agentName
         self.sessionKind = sessionKind
         self.pinned = pinned
@@ -111,6 +117,11 @@ public struct OutboxEntry: Equatable, Sendable, Identifiable {
 /// 无可变自有状态（全部落在锁保护的 store）⇒ @unchecked Sendable。
 public final class SessionMirror: @unchecked Sendable {
     private let store: SQLiteStore
+    /// 本运行期已本地递增过计数的会话（web botUnread.js `locallyIncrementedSessions`
+    /// 同语义）：保护 done/askUser 增量不被「陈旧列表帧的 hasUnread=false」清掉。
+    /// 打开会话（clearUnread）时移除。NSLock 保护（store 锁之外的独立小态）。
+    private let unreadStateLock = NSLock()
+    private var locallyIncremented: Set<String> = []
 
     public init(store: SQLiteStore) throws {
         self.store = store
@@ -123,20 +134,41 @@ public final class SessionMirror: @unchecked Sendable {
 
     /// upsert 会话列表（快照覆盖语义：新增/更新在场会话；不删本端不认识的行——
     /// 删除面（deletedAt/归档）走引擎 tombstone 字段，B-1 再接。整批一个事务）。
+    ///
+    /// 未读计数同步规则 = web botUnread.js `syncBotUnreadFromSessions`（B-9 逐条对齐）：
+    ///   · wire hasUnread=true 且现计数 0 ⇒ 置 1（服务端布尔基线）；
+    ///   · wire hasUnread=true 且现计数 >0 ⇒ 保留现计数（本地增量不被覆盖）；
+    ///   · wire hasUnread=false ⇒ 清 0——除非本会话在本运行期被本地递增过
+    ///     （locallyIncremented 保护，防陈旧列表帧吃掉刚发生的增量）。
     public func upsertSessions(_ sessions: [SessionSummary]) throws {
         try store.inTransaction {
             for s in sessions {
+                let existing = try store.rows(
+                    "SELECT unread_count FROM sessions WHERE id = ?", [.text(s.id)])
+                let current = Int(existing.first?.int("unread_count") ?? 0)
+                let isLocal = unreadStateLock.withLock { () -> Bool in
+                    return locallyIncremented.contains(s.id)
+                }
+                let newCount: Int
+                if s.hasUnread {
+                    newCount = max(current, 1)
+                } else if isLocal {
+                    newCount = current
+                } else {
+                    newCount = 0
+                }
             try store.run("""
-            INSERT INTO sessions(id, name, created_at_ms, updated_at_ms, has_unread,
+            INSERT INTO sessions(id, name, created_at_ms, updated_at_ms, has_unread, unread_count,
                                  agent_name, model_ref, folder_id, session_kind, pinned,
                                  archived, archived_at_ms, deleted_at_ms, safety_mode, task_id, task_title,
                                  bot_id, last_preview, last_message_at_ms)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET
               name=excluded.name,
               created_at_ms=excluded.created_at_ms,
               updated_at_ms=excluded.updated_at_ms,
               has_unread=excluded.has_unread,
+              unread_count=excluded.unread_count,
               agent_name=excluded.agent_name,
               model_ref=excluded.model_ref,
               folder_id=excluded.folder_id,
@@ -153,6 +185,7 @@ public final class SessionMirror: @unchecked Sendable {
             """, [
                 .text(s.id), .text(s.name), .int(s.createdAt), .int(s.updatedAt),
                 .int(s.hasUnread ? 1 : 0),
+                .int(Int64(newCount)),
                 s.agentName.map(SQLiteValue.text) ?? .null,
                 s.modelRef.map(SQLiteValue.text) ?? .null,
                 s.folderId.map(SQLiteValue.text) ?? .null,
@@ -170,6 +203,61 @@ public final class SessionMirror: @unchecked Sendable {
                 ])
             }
         }
+    }
+
+    // MARK: 未读计数（B-9；web botUnread.js 同语义的客户端面）
+
+    /// 服务端未读布尔帧（sessionUnreadChanged）应用：true ⇒ max(1, 现计数)；
+    /// false ⇒ 清 0（引擎侧已置已读 = 权威真值，连带解除本地递增保护）。
+    public func applyServerSessionUnread(sessionId: String, unread: Bool) throws {
+        if unread {
+            let current = try unreadCount(sessionId: sessionId) ?? 0
+            try store.run(
+                "UPDATE sessions SET unread_count = ? WHERE id = ?",
+                [.int(Int64(max(current, 1))), .text(sessionId)])
+        } else {
+            unreadStateLock.lock()
+            locallyIncremented.remove(sessionId)
+            unreadStateLock.unlock()
+            try store.run(
+                "UPDATE sessions SET unread_count = 0 WHERE id = ?", [.text(sessionId)])
+        }
+    }
+
+    /// 本地递增（done 收口 / askUser 到站，非聚焦会话）：计数 += by（下限 1），
+    /// 并登记本运行期递增保护。会话不在镜像 = 忽略（列表帧稍后带基线进）。
+    public func bumpUnread(sessionId: String, by: Int) throws {
+        guard let current = try unreadCount(sessionId: sessionId) else { return }
+        unreadStateLock.lock()
+        locallyIncremented.insert(sessionId)
+        unreadStateLock.unlock()
+        try store.run(
+            "UPDATE sessions SET unread_count = ? WHERE id = ?",
+            [.int(Int64(current + max(1, by))), .text(sessionId)])
+    }
+
+    /// 打开会话（web：open → count=0 + POST /read）：清计数 + hasUnread 布尔归零
+    ///（布尔由引擎经 sessionUnreadChanged 回推，本端先落本地态供即时渲染）。
+    public func clearUnread(sessionId: String) throws {
+        unreadStateLock.lock()
+        locallyIncremented.remove(sessionId)
+        unreadStateLock.unlock()
+        try store.run(
+            "UPDATE sessions SET unread_count = 0, has_unread = 0 WHERE id = ?",
+            [.text(sessionId)])
+    }
+
+    /// 某会话现计数（不在镜像 = nil）。
+    public func unreadCount(sessionId: String) throws -> Int? {
+        let rows = try store.rows(
+            "SELECT unread_count FROM sessions WHERE id = ?", [.text(sessionId)])
+        return rows.first?.int("unread_count").map(Int.init)
+    }
+
+    /// 未读计数总和（消息图标栏徽标 = web totalUnread 同口径：会话计数求和）。
+    public func totalUnreadCount() throws -> Int {
+        let rows = try store.rows("SELECT COALESCE(SUM(unread_count), 0) AS t FROM sessions")
+        return Int(rows.first?.int("t") ?? 0)
     }
 
     /// 消息页落镜像：清掉 [offset, ∞) 尾段后整页插入（与引擎 offset 语义对齐）。
@@ -238,8 +326,8 @@ public final class SessionMirror: @unchecked Sendable {
     /// 会话列表（updated_at_ms DESC，与引擎 listSessions 同序）。
     public func sessions() throws -> [MirroredSession] {
         let rows = try store.rows("""
-        SELECT id, name, created_at_ms, updated_at_ms, has_unread, agent_name, session_kind,
-               pinned, archived, safety_mode, last_preview, last_message_at_ms
+        SELECT id, name, created_at_ms, updated_at_ms, has_unread, unread_count, agent_name,
+               session_kind, pinned, archived, safety_mode, last_preview, last_message_at_ms
         FROM sessions
         ORDER BY updated_at_ms DESC
         """)
@@ -250,6 +338,7 @@ public final class SessionMirror: @unchecked Sendable {
                 createdAtMs: r.int("created_at_ms") ?? 0,
                 updatedAtMs: r.int("updated_at_ms") ?? 0,
                 hasUnread: r.bool("has_unread") ?? false,
+                unreadCount: Int(r.int("unread_count") ?? 0),
                 agentName: r.string("agent_name"),
                 sessionKind: r.string("session_kind"),
                 pinned: r.int("pinned").map { $0 != 0 },

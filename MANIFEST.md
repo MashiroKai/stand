@@ -1,3 +1,56 @@
+# B-9 图标栏面板批 — 批记录
+
+- 台账：#5956（独立 App 纯原生路线 B；接 B-8 返工轮仍差 ①②——图标栏 8 入口面板本体 + 未读计数数据面）
+- 分支：`feat/app-native-b9-20261224`（自 B-8 实测 tip `70237324e` 切出）
+- 提交：`201d28b9b`（主批 20 files，+3780/−49）→ 本批块追加
+- 日期：2026-12-24
+- 状态：实现与验证完成——swift build 过；swift test 全绿（XCTest **188/0**（基线 165 + 新 UnreadCountTests 16 + PanelWireTests 12，tolerantKind 加一）+ Swift Testing **16/16**）；桌面 E2E 基线 **13/13** + B-9 增量腿 **10/10**（未读往返 + 八面板取数 + 共存×5）；原生截图 **18/18**（应用内自渲染 2880×1800）+ web CDP 对照 **18/18**
+
+## B-9 做了什么（① 面板本体 + ② 未读数据面）
+
+| 件 | 落地面 | 要点 |
+|---|---|---|
+| `EnginePanelAPI.swift`（新） | 面板取数契约 | 七端点 wire 镜像（friends/invites/recordings/engines/favorites/projects/plugins/usage）+ `markSessionRead`；全部 decodeIfPresent 宽容（引擎 kind=数组、openWith=字典均双收）；锚点逐行标 Scala 出处 |
+| `EngineAPI.swift` 协议 | **协议要求补齐（根因修复）** | B-9 E2E 六面板全哑根因：面板方法只写在扩展默认，existential 调用永不落具体实现——9 方法升为协议要求（扩展默认保留 = 测试桩零改动）；`EngineSendChannel.sendEventFrame` 同病同修 |
+| `URLSessionEngineAPI.swift` | 七端点全量实现 | panelGet 路径/query 构造 + sessionRead POST；PanelWireTests 机器钉住 |
+| `LocalSchema` v3 | unread_count 列 | `ALTER TABLE sessions ADD COLUMN unread_count INTEGER NOT NULL DEFAULT 0`；OutboxTests 版本钉改 latestVersion（不再随升级炸） |
+| `SessionMirror` | 未读数据面 | MirroredSession.unreadCount；upsert 基线（列表 true 无计数⇒1/false⇒0）+ locallyIncremented 保护；applyServerSessionUnread(max 1)/bump(+max(1,n))/clear/unreadCount/totalUnreadCount——web botUnread.js 同构 |
+| `LiveUpdateEngine` | 计数事件链 | done 非聚焦 +max(1,turnRows)、askUserCard 去重 bump（ask:<requestId>）、sessionUnreadChanged 应用、dirListing 分发；focusedSessionId/setFocusedSession |
+| `EngineSendChannel` | listDir 腿 | DirListingFrame/Entry + SendFrameFactory.listDir + sendEventFrame（协议要求）；`ConsolePanels.requestListing` 收束重构：发送失败直接 error 帧，续期物仅 handleListing/超时两路（杜绝 continuation 泄漏） |
+| `ConsoleShellView` 重构 | 面板拓扑三区 | RailPanel 9 入口 3 区（侧栏换面 contacts/recordings/favorites/files · 主栏页签 projects/plugins · 居中浮层 usage/settings）；railClick web 语义（同块再点收起）；onChange(selectedId)→setFocusedSession+markSessionOpened；STANDKIT_E2E_PANEL 自动开面板 |
+| `ConsolePanels.swift`（新 ~1700 行） | 八面板本体 | 共享件（RailPanelHeader/RailEmptyState/CountBadge）+ 八 @Observable 面板模型 + 视图；**B9DATA 诚实打点**：成功 rows=/失败 err=/未配置 unconfigured 三态全打（E2E 闸门读真话不假绿） |
+| `SessionRow`/rail 徽标 | 未读呈现 | 18px 计数 pill（99+ 上限）替未读点；rail 图标徽标同源 |
+| `DesktopApp` | 装配 + B9SHOT | panelAPI/wsChannel/engineEndpoint/e2eAutoPanel 注入 + B9UNREAD 轮询行；**B9SHOT 应用内自渲染**（contentView 矢量→@2x 栅格，2880×1800；系统 screencapture 在 TCC 重置上下文空图/挂起——B-8 E2E 已证——自有内容渲染不涉权限） |
+| `desktop-e2e-b9.sh`（新） | E2E 增量腿 | B9-1 未读往返（POST unread→total=1→POST read→total=0）+ B9-2 八面板腿（B9PANEL/B9DATA 双闸，files rootErr=- 严格闸、recordings 403=诚实空态 PASS）+ 共存×5 |
+| `desktop-shots-b9.sh`（新） | 18 腿截图 | 九视图×亮暗；B9SHOT 闸门收口 |
+
+## B-9 验证读数（全部实测）
+
+- `swift test` **全绿**：XCTest 188/0 + Swift Testing 16/16（基线 165+16=181 → 204）。
+- 桌面 E2E 基线 **13/13**（与 B-8 读数同构：spawn 1206ms、sessions 13→14、engineRows=1、B8LINK 深链、B7UPD 99.0、共存×5 引擎 PID 2445 不变）。
+- B-9 腿 **10/10 PASS**：`b9-unread-roundtrip`（unread 200→B9UNREAD total=1→read 200→total=0）＋ contacts **rows=10**、recordings rows=0 engine=none、favorites **rows=13**、files **root=/Users/kaiyu/.stand/projects rootErr=-**（WS listDir 真收口）、projects rows=1、plugins **rows=7** rejected=0、usage **rows=2102 buckets=8**、settings 浮层开；共存×5 全 PASS。
+- 截图：原生 18 张（evidence/native/b9-{light,dark}-*.png，应用内自渲染 2880×1800）+ web CDP 18 张（evidence/web/web-b9-*.png，1440×900@2x）。contacts 对照实测：web 端文件令牌同 AUTH_REQUIRED 错误态，原生同语义诚实空态。
+
+## B-9 诚实清单（NOT-RUN / 未解 / 事故）
+
+| 项 | 状态 |
+|---|---|
+| **误杀常驻实例（事故）** | 清理挂起截图进程时 `pkill -f StandKitDesktop.app` 波及三个非本批启动的常驻实例（.build/release-app 两枚 PID 10130/10902 + B-8 app-out 一枚 PID 20219）——违反只杀自有实例纪律；引擎（PID 2445）与 auth.json 核实无恙，但被杀实例未重启（不知其启动上下文，盲拉更糟）——需作者知悉 |
+| recordings 数据面 | 文件令牌凭据类对 /api/recordings 被 403 AUTH_REQUIRED（web 同态）；但桌面 app 同 token 实测 200 空列表（rows=0）——curl 403 vs app 200 的传输层差异未解（头/cookie/token 字节/HTTP 版本均排除）；面板行为（开+取数+诚实空态）已验证 |
+| 录音导入/录制按钮 | 未做（B-9 范围外；面板诚实缺位，不做假按钮） |
+| favorites 缩略 | 仅 ext 徽标（web 缩略图面未复刻） |
+| usage | 只接合计+分桶列表面；热力图未做 |
+| settings | 只读本机事实（外观/版本/凭据态/端点）；配置编辑面诚实缺位 |
+| files 树 | 按会话项目根（WsFileOpsHandlers 语义）；.done 行数近似=文本行+工具卡 |
+| restart 后计数 | 退化基线 1（列表 true 无计数）= web localStorage 空同语义 |
+| askUser 无 requestId | 不计数（web 同语义，去重键缺席） |
+
+## B-9 下一批建议
+
+turnGroup 过程行折叠 + 头部右簇（B-8 仍差③④）→ 录音导入/录制腿（需引擎录制凭据类打通）→ usage 热力图 → web WS headless 断连修复（cookie/设备配对 GUI 面）。
+
+---
+
 # B-8 返工轮「设计对齐拉近」— 批记录
 
 - 台账：#5956（独立 App 纯原生路线 B；作者 2026-12-23 23:49 对 fig1 反馈「这个不是还差远了吗」——首轮只对账了令牌值，未拉齐结构与形态 ⇒ 本轮以 web 控制台源码为规格逐项复刻布局）

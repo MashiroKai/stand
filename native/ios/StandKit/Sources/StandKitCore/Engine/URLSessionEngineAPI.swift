@@ -57,6 +57,50 @@ public struct URLSessionEngineAPI: EngineAPI {
         return data
     }
 
+    // MARK: 面板数据面（B-9 ①）：EnginePanelAPI.swift 契约的 URLSession 实现
+
+    public func markSessionRead(sessionId: String) async throws {
+        let req = try EngineRequestFactory.sessionRead(sessionId: sessionId, config: config)
+        _ = try await runReturningData(req)
+    }
+
+    public func friends() async throws -> FriendsPage {
+        try await run(EngineRequestFactory.panelGet(path: "api/friends", config: config))
+    }
+
+    public func groupInvites() async throws -> GroupInvitesPage {
+        try await run(EngineRequestFactory.panelGet(path: "api/groups/invites", config: config))
+    }
+
+    public func recordings() async throws -> RecordingsPage {
+        try await run(EngineRequestFactory.panelGet(path: "api/recordings", config: config))
+    }
+
+    public func recordingEngines() async throws -> RecordingEnginesPage {
+        try await run(EngineRequestFactory.panelGet(path: "api/recording-engines", config: config))
+    }
+
+    public func canvasFavorites() async throws -> CanvasFavoritesPage {
+        try await run(EngineRequestFactory.panelGet(path: "api/canvas-favorites", config: config))
+    }
+
+    public func projects() async throws -> ProjectsPage {
+        try await run(EngineRequestFactory.panelGet(path: "api/projects", config: config))
+    }
+
+    public func plugins() async throws -> PluginsPage {
+        try await run(EngineRequestFactory.panelGet(path: "api/plugins", config: config))
+    }
+
+    public func usageAggregate(dim: String?, fromMs: Int64?, toMs: Int64?) async throws -> UsageAggregate {
+        var query: [URLQueryItem] = []
+        if let dim { query.append(URLQueryItem(name: "dim", value: dim)) }
+        if let fromMs { query.append(URLQueryItem(name: "from", value: String(fromMs))) }
+        if let toMs { query.append(URLQueryItem(name: "to", value: String(toMs))) }
+        return try await run(EngineRequestFactory.panelGet(
+            path: "api/usage/aggregate", query: query, config: config))
+    }
+
     // MARK: 内部
 
     /// nf-ticket 应答解析：{"tickets":{<path>:{t,exp,uses,size,cid,sha256,…}},"rejected":[…]}

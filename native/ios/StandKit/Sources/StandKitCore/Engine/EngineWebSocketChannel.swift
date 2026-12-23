@@ -124,6 +124,12 @@ public final class EngineWebSocketChannel: NSObject, EngineSendChannel {
         }
     }
 
+    /// B-9 面板数据面（文件树 listDir 等事件帧写出）。fire-frame 语义：写出成功
+    /// ≠ 应答必达——应答经 events 流的 dirListing 帧回流。
+    public func sendEventFrame(_ text: String) async throws {
+        try await sendFrame(text)
+    }
+
     public func close() {
         let pending: [CheckedContinuation<Bool, Never>] = lock.withLock { () -> [CheckedContinuation<Bool, Never>] in
             isClosed = true

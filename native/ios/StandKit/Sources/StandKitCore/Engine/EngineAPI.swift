@@ -19,6 +19,31 @@ public protocol EngineAPI: Sendable {
     func fetchMediaObject(cid: String, name: String, width: Int?) async throws -> Data
     /// `GET /api/nf-file?path=&ticket=`（票据腿读；cid 缺席时的回落腿）。
     func fetchMediaByTicket(path: String, ticket: String) async throws -> Data
+
+    // MARK: B-9 面板数据面（图标栏八入口取数；默认实现见 EnginePanelAPI.swift
+    // 扩展 = 未接抛 invalidURL——既有测试桩零改动，URLSessionEngineAPI 全量覆写。
+    // 注意：这些必须是协议**要求**——只写扩展默认时 existential 调用永不落到
+    // 具体实现（B-9 E2E 六面板全哑的根因）。
+
+    /// `POST /api/sessions/{id}/read`（打开会话已读回执；应答 {ok,sessionId,hasUnread:false}）。
+    func markSessionRead(sessionId: String) async throws
+    /// `GET /api/friends`（好友 + 好友请求双向列表）。
+    func friends() async throws -> FriendsPage
+    /// `GET /api/groups/invites`（群邀请透传信封 {"incoming":[…]}）。
+    func groupInvites() async throws -> GroupInvitesPage
+    /// `GET /api/recordings`（录音任务列表）。
+    func recordings() async throws -> RecordingsPage
+    /// `GET /api/recording-engines`（录音引擎清单 + 默认/备援）。
+    func recordingEngines() async throws -> RecordingEnginesPage
+    /// `GET /api/canvas-favorites`（画布收藏 {version, list:[…]}）。
+    func canvasFavorites() async throws -> CanvasFavoritesPage
+    /// `GET /api/projects`（项目清单 {projects, unmounted, dataRoot}）。
+    func projects() async throws -> ProjectsPage
+    /// `GET /api/plugins`（插件审批清单 {plugins, rejected, viewerPrefs}）。
+    func plugins() async throws -> PluginsPage
+    /// `GET /api/usage/aggregate`（用量合计 + 分桶；`dim` ∈ provider|model|
+    /// provider_model|agent|category|hour|day，缺席 = 仅合计）。
+    func usageAggregate(dim: String?, fromMs: Int64?, toMs: Int64?) async throws -> UsageAggregate
 }
 
 /// nf-ticket 应答里按路径签发的票（对齐锚点 NfFileRoutes.scala `POST /api/nf-ticket`：
@@ -184,6 +209,41 @@ public enum EngineRequestFactory {
         guard let finalURL = comps.url else { throw EngineAPIError.invalidURL }
         var req = URLRequest(url: finalURL, timeoutInterval: config.timeoutSeconds)
         req.httpMethod = "GET"
+        return try finalize(&req, config: config)
+    }
+
+    // MARK: 面板数据面（B-9 ①）：路径对齐锚点见 EnginePanelAPI.swift 头注
+
+    /// 面板 GET 构造（相对路径含子路径；query 逐项拼接，空 query 不落 ?）。
+    public static func panelGet(
+        path: String, query: [URLQueryItem] = [], config: EngineConfig
+    ) throws -> URLRequest {
+        guard let base = URL(string: path, relativeTo: config.baseURL) else {
+            throw EngineAPIError.invalidURL
+        }
+        var req = URLRequest(url: base, timeoutInterval: config.timeoutSeconds)
+        req.httpMethod = "GET"
+        if !query.isEmpty {
+            guard var comps = URLComponents(url: base, resolvingAgainstBaseURL: true) else {
+                throw EngineAPIError.invalidURL
+            }
+            comps.queryItems = query
+            guard let finalURL = comps.url else { throw EngineAPIError.invalidURL }
+            req.url = finalURL
+        }
+        return try finalize(&req, config: config)
+    }
+
+    /// `POST /api/sessions/{id}/read`（B-9 打开会话已读回执；应答
+    /// {ok,sessionId,hasUnread:false}，SessionRoutes.scala:439-452）。
+    public static func sessionRead(sessionId: String, config: EngineConfig) throws -> URLRequest {
+        guard let url = URL(string: "api/sessions", relativeTo: config.baseURL) else {
+            throw EngineAPIError.invalidURL
+        }
+        var req = URLRequest(
+            url: url.appendingPathComponent(sessionId).appendingPathComponent("read"),
+            timeoutInterval: config.timeoutSeconds)
+        req.httpMethod = "POST"
         return try finalize(&req, config: config)
     }
 }

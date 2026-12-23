@@ -91,6 +91,14 @@ public final class LiveUpdateEngine: @unchecked Sendable {
     private let lock = NSRecursiveLock()
     private var turns: [String: LiveTurnSnapshot] = [:]
     private var consumeTask: Task<Void, Never>?
+    // MARK: B-9 未读计数面（web botUnread.js 同规则的 ingest 侧落点）
+    /// 聚焦会话（详情正在看 = 不计未读；web focused = activeSessionId + document
+    /// visible——桌面端前台常显，可见性维度偏差登记回执）。UI 选中变化时写。
+    private var focusedSessionId: String?
+    /// askUser 去重（web main.js:2181-2190 dedup key `ask:<requestId>`；本运行期集合）。
+    private var seenAskKeys: Set<String> = []
+    /// B-9 文件面板 dirListing 分发口（单槽后到覆盖；nil = 无消费方）。
+    private var dirListingHandler: (@Sendable (DirListingFrame) -> Void)?
 
     public init(mirror: SessionMirror) {
         self.mirror = mirror
@@ -129,6 +137,26 @@ public final class LiveUpdateEngine: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return turns[sessionId]
+    }
+
+    /// 聚焦会话写入（UI 选中/详情打开变化时调；nil = 无聚焦——所有会话都可计未读）。
+    public func setFocusedSession(_ id: String?) {
+        lock.lock()
+        focusedSessionId = id
+        lock.unlock()
+    }
+
+    /// B-9 文件面板 dirListing 分发口（面板模型注册；单槽后到覆盖）。
+    public func setDirListingHandler(_ handler: (@Sendable (DirListingFrame) -> Void)?) {
+        lock.lock()
+        dirListingHandler = handler
+        lock.unlock()
+    }
+
+    private func currentFocused() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return focusedSessionId
     }
 
     /// 收口落镜后清态（UI 在飞行让位给权威镜像行）。
@@ -192,6 +220,19 @@ public final class LiveUpdateEngine: @unchecked Sendable {
 
         case .done(let sid, _, _):
             mutate(sid) { $0.isFinished = true }
+            // B-9 未读增量（web main.js:1803-1810 同规则）：轮次收口且**非聚焦**
+            // 会话 ⇒ 计数 += max(1, 轮次产出行数)。行数近似 = 文本行(1) + 工具卡数
+            // （web 按 turn DOM 行数计；ask 卡另走 askUser 腿，不在此重复计）。
+            if sid != currentFocused() {
+                let rows: Int = {
+                    lock.lock()
+                    defer { lock.unlock() }
+                    guard let s = turns[sid] else { return 0 }
+                    return (s.deltaText.isEmpty ? 0 : 1) + s.toolCards.count
+                }()
+                try? mirror.bumpUnread(sessionId: sid, by: max(1, rows))
+                changesCont.yield("") // 列表面重读（计数徽标面）
+            }
             changesCont.yield(sid)
 
         case .interrupted(let sidOpt):
@@ -243,10 +284,39 @@ public final class LiveUpdateEngine: @unchecked Sendable {
             changesCont.yield(sid)
             askEventsCont.yield(.posed(sessionId: sid, requestId: rid,
                                        question: items.first?.question ?? ""))
+            // B-9 未读增量（web main.js:2181-2190 同规则）：非聚焦会话的 askUser 卡
+            // ⇒ +1，requestId 去重（同卡重推不重复计；缺 requestId 的旧卡不计数——
+            // web dedup key `ask:<requestId>` 对缺键卡同样不可去重，宁缺勿假）。
+            if sid != currentFocused(), let rid {
+                let key = "ask:\(rid)"
+                let fresh = lock.withLock { () -> Bool in
+                    if seenAskKeys.contains(key) { return false }
+                    seenAskKeys.insert(key)
+                    return true
+                }
+                if fresh {
+                    try? mirror.bumpUnread(sessionId: sid, by: 1)
+                    changesCont.yield("")
+                }
+            }
 
         case .askUserClosed(let sid, let rid, let reason):
             changesCont.yield(sid)
             askEventsCont.yield(.closed(sessionId: sid, requestId: rid, reason: reason))
+
+        case .sessionUnreadChanged(let sid, let unread):
+            // 服务端未读布尔帧（B-9）：引擎权威面（本端 POST /read 后的回推也走这里，
+            // 幂等）。落镜像 + 通知列表面。
+            try? mirror.applyServerSessionUnread(sessionId: sid, unread: unread)
+            changesCont.yield(sid)
+            changesCont.yield("")
+
+        case .dirListing(let frame):
+            // B-9 文件面板取数腿：分发到注册消费方（无消费方 = 丢弃）。
+            lock.lock()
+            let handler = dirListingHandler
+            lock.unlock()
+            handler?(frame)
 
         case .attachmentsSaved, .unknown:
             break // 附件落盘由 refresh 落镜收平；未知帧忽略

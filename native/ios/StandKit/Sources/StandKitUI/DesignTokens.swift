@@ -89,6 +89,12 @@ public enum DS {
         ColorToken(name: "inputBg", light: "#f5f6f8", dark: "#0e1117"),
         // 置顶行底（friends.css --conv-pinned-bg：亮 frame-hover 58% 洗选 / 暗 white 5.5%）。
         ColorToken(name: "convPinnedBg", light: "#e5e6e9", dark: "#ffffff", lightAlpha: 0.58, darkAlpha: 0.055),
+        // ── B-9（图标栏面板 + 未读计数面）──
+        // 统一计数角标（stand-tokens.css --badge-count-bg/-fg：bg = --st-primary
+        // #07c160（= accent 同值，独立令牌入账）、fg = #ffffff；design-system.css
+        // :1894-1923 计数 pill 族 .fm-row-badge/.activity-badge 共用）。
+        ColorToken(name: "badgeCountBg", light: "#07c160"),
+        ColorToken(name: "badgeCountFg", light: "#ffffff"),
     ]
 
     private static let paletteByName: [String: ColorToken] =
@@ -137,6 +143,9 @@ public enum DS {
     public static let rowHoverGlass = color(token(named: "rowHoverGlass"))
     public static let inputBg = color(token(named: "inputBg"))
     public static let convPinnedBg = color(token(named: "convPinnedBg"))
+    // B-9 未读计数面新增取色符。
+    public static let badgeCountBg = color(token(named: "badgeCountBg"))
+    public static let badgeCountFg = color(token(named: "badgeCountFg"))
 
     /// 注入行底（chat.css --nf-bub-injected-bg = sapphire / 0.12）。
     public static var injectedBg: Color { injected.opacity(0.12) }
