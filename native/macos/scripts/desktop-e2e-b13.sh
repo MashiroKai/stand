@@ -105,7 +105,7 @@ else
   wait_line "B6SYNC" 30 >/dev/null
   OK_P=$(wait_line "B13CASCADE step=provider" 30)
   OK_M=$(wait_line "B13CASCADE step=model" 30)
-  LINE_P=$(logval B13CASCADE)
+  LINE_P=$(grep "B13CASCADE step=provider" "$LEGLOG" 2>/dev/null | tail -1 | tr -d '"' || true)
   LINE_M=$(grep "B13CASCADE step=model" "$LEGLOG" 2>/dev/null | tail -1 | tr -d '"' || true)
   B12=$(logval B12USAGE)
   if [ "$OK_P" = "1" ] && [ "$OK_M" = "1" ]; then
