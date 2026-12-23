@@ -4,7 +4,10 @@
      版本号由 make-release-bundle.sh 以 PlistBuddy 戳入（CFBundleShortVersionString /
      CFBundleVersion）；此处 0.1.0/1 为开发缺省。图标（CFBundleIconFile/AssetCatalog）
      = 后续批（登记 README NOT-RUN）。Sparkle 实接时需加 SUFeedURL + 
-     SUEnableAutomaticChecks 两键（native/macos/README.md §Sparkle 交换路径）。 -->
+     SUEnableAutomaticChecks 两键（native/macos/README.md §Sparkle 交换路径）。
+     B-8：CFBundleURLTypes 注册 stand:// 深链（session/compose 两面，与 iOS
+     StandKitApp Info.plist 同 scheme 同语义；安装形态经 LaunchServices 路由到
+     onOpenURL；通知点按不经 LS，直连 DesktopRuntime.dispatchDeepLink）。 -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
@@ -23,6 +26,17 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>0.1.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>space.mystand.desktop</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>stand</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSApplicationCategoryType</key>

@@ -83,10 +83,10 @@ public struct SessionDetailView: View {
         .overlay(alignment: .bottom) {
             if let status = model.statusText {
                 Text(status)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+                    .font(DS.font(named: "hint"))
+                    .foregroundStyle(DS.frameTextMuted)
+                    .padding(.horizontal, DS.space(named: "s3"))
+                    .padding(.vertical, DS.space(named: "small"))
                     .background(.thinMaterial, in: Capsule())
                     .padding(.bottom, 64)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -189,13 +189,13 @@ public struct SessionDetailView: View {
             ForEach(turn.injectedRows.indices, id: \.self) { i in
                 let row = turn.injectedRows[i]
                 HStack(alignment: .top, spacing: 10) {
-                    AuthorBadge(text: "系", color: .purple)
+                    AuthorBadge(text: "系", color: DS.injected)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("注入 · \(row.source ?? "system")")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.purple)
+                            .font(DS.font(named: "meta").weight(.semibold))
+                            .foregroundStyle(DS.injected)
                         Text(row.text)
-                            .font(.callout)
+                            .font(DS.font(named: "body"))
                     }
                     Spacer(minLength: 0)
                 }
@@ -220,7 +220,7 @@ public struct SessionDetailView: View {
                 if model.isLoadingOlder {
                     ProgressView()
                 } else {
-                    Text("加载更早的消息").font(.footnote)
+                    Text("加载更早的消息").font(DS.font(named: "hint")).foregroundStyle(DS.frameTextMuted)
                 }
                 Spacer()
             }
@@ -266,19 +266,19 @@ struct PendingSendRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             ZStack {
-                Circle().fill(Color.orange.opacity(0.16))
+                Circle().fill(DS.statusWarn.opacity(0.16))
                 Image(systemName: entry.status == "sending" ? "paperplane.fill" : "clock")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(DS.statusWarn)
             }
             .frame(width: 30, height: 30)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.text)
-                    .font(.callout)
+                    .font(DS.font(named: "body"))
                 Text(statusLabel)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(DS.font(named: "meta"))
+                    .foregroundStyle(DS.frameTextMuted)
             }
             Spacer(minLength: 0)
         }

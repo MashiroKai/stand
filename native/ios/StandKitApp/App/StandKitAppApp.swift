@@ -44,6 +44,7 @@ struct StandKitAppApp: App {
                     ProgressView("正在打开本地库…")
                 }
             }
+            .tint(DS.accent)
             .task { await bootstrap() }
             .onOpenURL { url in handleDeepLink(url) }
             .onChange(of: scenePhase) { _, phase in

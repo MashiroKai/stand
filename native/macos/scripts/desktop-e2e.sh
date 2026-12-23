@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # B-6 桌面原生 E2E（Mac 本机跑）：离线先读冷启动 / 在线同步 / live 推帧（WS
-# sessionList 落镜）/ 发件箱真通道发送 / 离线降级显示 + 共存检查读数 + 沙盒清理。
+# sessionList 落镜）/ 发件箱真通道发送 / 离线降级显示 / 更新通道 + B-8 深链路由 +
+# 通知面装配读数 + 共存检查读数 + 沙盒清理。
 #
 # 凭据纪律: --token-from 只读 auth.json 的 token 值注入子进程环境变量；值全程不
 # 回显不落盘（日志与读数只记计数与结论）。沙盒会话用后 DELETE（B-1/B-2/B-5 同规）。
 # 隔离纪律: App 数据走 STANDKIT_DESKTOP_HOME 注入根（mktemp），不污染真实用户目录；
 # LEG-1/LEG-5 用 STANDKIT_NO_FILE_CREDENTIAL=1 保证纯无凭据形态确定性。
+# 通知纪律（B-8）: 非通知腿一律 STANDKIT_NOTIFICATIONS=0（零授权弹框零打扰）；
+# LEG-7 显式开 1 验装配（授权结果如实读数，不作为 PASS 闸门）。
 #
 # 用法: desktop-e2e.sh --app <StandKitDesktop.app> [--engine-url http://127.0.0.1:6138]
 #       [--token-from <auth.json>] [--out <evidence-dir>] [--session-id e2e-b6-desktop-live]
@@ -103,7 +106,7 @@ while time.time() < deadline:
 print(-1)
 PY
 }
-logline() { grep -m1 "$1" "$LEGLOG" 2>/dev/null | sed 's/.*\(B[67][A-Z]*\)/\1/' | tr -d '"' || true; }
+logline() { grep -m1 "$1" "$LEGLOG" 2>/dev/null | sed 's/.*\(B[678][A-Z]*\)/\1/' | tr -d '"' || true; }
 
 # --- 共存基线（跑前）：引擎 health + :6138 监听者 PID + auth.json mtime ---
 H0=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$ENGINE_URL/" 2>/dev/null || echo 000)
@@ -114,7 +117,7 @@ echo "== LEG-1 离线先读冷启动（全新隔离根 + 无凭据 + 死端口�
 leglog leg1-offline-cold-boot
 stamp
 python3 -c 'import time; time.sleep(0.05)'  # 轮询器预热（消除首跑解释器冷启动差）
-launch "STANDKIT_NO_FILE_CREDENTIAL=1" "STANDKIT_ENGINE_URL=http://127.0.0.1:69999"
+launch "STANDKIT_NO_FILE_CREDENTIAL=1" "STANDKIT_ENGINE_URL=http://127.0.0.1:69999" "STANDKIT_NOTIFICATIONS=0"
 MS=$(timed_line_ms "B6BOOT" 30)
 if [ "${MS:- -1}" -ge 0 ] 2>/dev/null; then
   record leg1-offline-cold-boot PASS "{\"spawnToB6BOOTms\": $MS, \"note\": \"spawn→B6BOOT(镜像就绪，刷新前)；20ms 轮询，上限口径\"}"
@@ -128,7 +131,7 @@ if [ -n "$TOKEN" ]; then
   echo "== LEG-2 在线同步（真引擎 REST+WS，真会话镜像）=="
   leglog leg2-online-sync
   stamp
-  launch "STANDKIT_GATEWAY_TOKEN=$TOKEN"
+  launch "STANDKIT_GATEWAY_TOKEN=$TOKEN" "STANDKIT_NOTIFICATIONS=0"
   OK=$(wait_line "B6SYNC" 30)
   if [ "$OK" = "1" ]; then
     record leg2-online-sync PASS "{\"log\": \"$(logline B6SYNC)\"}"
@@ -156,7 +159,7 @@ if [ -n "$TOKEN" ]; then
     # 引擎未对 REST 建会话做跨连接广播（已核 sendSessionList 触发点）→ 重连腿：
     # WS connect 初始推送 sessionList → 落镜（B-1 同款在线同步路径，非轮询）。
     killapp
-    launch "STANDKIT_GATEWAY_TOKEN=$TOKEN"
+    launch "STANDKIT_GATEWAY_TOKEN=$TOKEN" "STANDKIT_NOTIFICATIONS=0"
     OK2=$(wait_line "B6LIVE" 25)
     if [ "$OK2" = "1" ]; then
       record leg3-live-push PASS "{\"httpCreate\": ${CODE:-0}, \"mode\": \"push-on-reconnect\", \"log\": \"$(logline B6LIVE)\", \"note\": \"REST 建会话无跨连接广播（引擎侧登记）；WS 初始推送落镜为真\"}"
@@ -172,7 +175,7 @@ if [ -n "$TOKEN" ]; then
   leglog leg4-outbox-send
   stamp
   TEXT="B-6 桌面发送样例 $(date +%H%M%S)"
-  launch "STANDKIT_GATEWAY_TOKEN=$TOKEN" "STANDKIT_E2E_OPEN_DETAIL=$SID" \
+  launch "STANDKIT_GATEWAY_TOKEN=$TOKEN" "STANDKIT_NOTIFICATIONS=0" "STANDKIT_E2E_OPEN_DETAIL=$SID" \
          "STANDKIT_E2E_OUTBOX_SESSION=$SID" "STANDKIT_E2E_OUTBOX_TEXT=$TEXT"
   # 闸门 = B2WS didOpen（通道真开）：flush 先于握手完成时条目留 pending，
   # connected 事件自动补发（OutboxEngine 语义）；等通道开 + 3s 收平再验库。
@@ -192,7 +195,7 @@ if [ -n "$TOKEN" ]; then
   echo "== LEG-5 离线降级显示（同镜像根 + 无凭据 → 镜像照常显示）=="
   killapp
   leglog leg5-offline-display
-  launch "STANDKIT_NO_FILE_CREDENTIAL=1" "STANDKIT_ENGINE_URL=$ENGINE_URL"
+  launch "STANDKIT_NO_FILE_CREDENTIAL=1" "STANDKIT_ENGINE_URL=$ENGINE_URL" "STANDKIT_NOTIFICATIONS=0"
   OK=$(wait_line "B6SYNC" 20)
   if [ "$OK" = "1" ]; then
     record leg5-offline-display PASS "{\"log\": \"$(logline B6SYNC)\", \"note\": \"credential=false；离线先读面（LEG-2 镜像仍在）\"}"
@@ -201,11 +204,30 @@ if [ -n "$TOKEN" ]; then
   else
     record leg5-offline-display FAIL "{\"note\": \"20s 未见 B6SYNC\"}"
   fi
+
+  echo "== LEG-7 深链路由 + 通知面装配（stand://session → DesktopRuntime 单点）=="
+  # 深链：env 注入 = 通知点按/onOpenURL 同一处理函数（DesktopRuntime.dispatchDeepLink），
+  # 读数 B8LINK opened=<sid>；详情打开同时收横幅（detailOpenedSink→router.clear）。
+  # 通知面：STANDKIT_NOTIFICATIONS=1 开授权装配（首次跑可能弹一次系统授权框——
+  # 结果如实读数 B8NTF auth=，不作 PASS 闸门）；种子腿已授权才投（零打扰）。
+  leglog leg7-deeplink-notify
+  launch "STANDKIT_GATEWAY_TOKEN=$TOKEN" "STANDKIT_NOTIFICATIONS=1" \
+         "STANDKIT_E2E_DEEP_LINK=stand://session/$SID" "STANDKIT_E2E_NOTIFY_SEED=1"
+  OK=$(wait_line "B8LINK" 25)
+  if [ "$OK" = "1" ]; then
+    NTF=$(grep -m1 "B8NTF" "$LEGLOG" 2>/dev/null | sed 's/.*\(B8NTF[^"]*\)/\1/' | tr -d '"' || true)
+    record leg7-deeplink-notify PASS "{\"log\": \"$(logline B8LINK)\", \"notify\": \"${NTF:-absent}\", \"note\": \"stand://session 路由=DesktopRuntime.dispatchDeepLink（通知点按/onOpenURL 同函数）；通知面读数 informational\"}"
+    sleep 1.5
+    shot "$OUT/b8-leg7-deeplink-detail.png"
+  else
+    record leg7-deeplink-notify FAIL "{\"note\": \"25s 未见 B8LINK\"}"
+  fi
 else
   record leg2-online-sync NOT-RUN "{\"note\": \"未给 --token-from 或 auth.json 无 token（真凭据腿跳过）\"}"
   record leg3-live-push NOT-RUN "{\"note\": \"同上\"}"
   record leg4-outbox-send NOT-RUN "{\"note\": \"同上\"}"
   record leg5-offline-display NOT-RUN "{\"note\": \"同上（依赖 LEG-2 镜像）\"}"
+  record leg7-deeplink-notify NOT-RUN "{\"note\": \"同上（深链腿需真会话 id）\"}"
 fi
 
 echo "== LEG-6 更新通道（desktop.mac 槽位检查 · 本地清单源）=="
@@ -221,7 +243,7 @@ cat > "$UPD_DIR/manifest.json" <<'JSON'
 JSON
 (cd "$UPD_DIR" && exec python3 -m http.server "$UPD_PORT" --bind 127.0.0.1 >/dev/null 2>&1) &
 UPD_PID=$!
-launch "STANDKIT_UPDATE_MANIFEST_URL=http://127.0.0.1:$UPD_PORT/manifest.json"
+launch "STANDKIT_UPDATE_MANIFEST_URL=http://127.0.0.1:$UPD_PORT/manifest.json" "STANDKIT_NOTIFICATIONS=0"
 OK=$(wait_line "B7UPD" 20)
 if [ "$OK" = "1" ]; then
   record leg6-update-check PASS "{\"log\": \"$(logline B7UPD)\", \"note\": \"desktop.mac 槽位 99.0 > 本机 0.1.0 → update-available；本地清单源，只读数不下载不安装\"}"
