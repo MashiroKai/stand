@@ -89,6 +89,8 @@ else
 fi
 
 # 3) build via the Tauri CLI (npm devDependency of desktop/package.json)
+APP_OUT="$DESKTOP_DIR/src-tauri/target/release/bundle/macos"
+DMG_OUT="$DESKTOP_DIR/src-tauri/target/release/bundle/dmg"
 command -v npm >/dev/null 2>&1 || die "npm not found on PATH"
 if [ ! -d "$DESKTOP_DIR/node_modules/@tauri-apps/cli" ]; then
   log "npm install (desktop/ devDependencies, first run only)"
@@ -99,7 +101,25 @@ if ! command -v cargo >/dev/null 2>&1; then
     || die "cargo not found (install rustup: https://rustup.rs)"
 fi
 log "building tauri app + dmg (bundles: $BUNDLES) -- first build downloads many crates"
-(cd "$DESKTOP_DIR" && npm run tauri build -- --bundles $BUNDLES) || die "tauri build failed"
+if (cd "$DESKTOP_DIR" && npm run tauri build -- --bundles $BUNDLES); then
+  :
+else
+  # The dmg leg drives a Finder AppleScript for the drag-to-Applications
+  # layout; over an ssh (non-GUI) session that AppleEvent times out (-1712,
+  # hit 2026-12-23 on Mashiros-MacBook-Pro). When the .app itself was
+  # produced, fall back to a plain hdiutil dmg (no AppleScript involved).
+  if [ -d "$APP_OUT/Stand Desktop.app" ]; then
+    log "dmg bundling failed (Finder AppleEvent timeout is the known ssh case) -- fallback: plain hdiutil dmg"
+    mkdir -p "$DMG_OUT"
+    VER="$(defaults read "$APP_OUT/Stand Desktop.app/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || printf '0.1.0')"
+    case "$(uname -m)" in arm64) A=aarch64 ;; *) A=x64 ;; esac
+    hdiutil create -volname "Stand Desktop" -srcfolder "$APP_OUT/Stand Desktop.app" \
+      -ov -format UDZO -o "$DMG_OUT/Stand Desktop_${VER}_${A}.dmg" || die "hdiutil dmg fallback failed"
+    log "fallback dmg created: $DMG_OUT/Stand Desktop_${VER}_${A}.dmg"
+  else
+    die "tauri build failed (no app bundle produced)"
+  fi
+fi
 
 # 4) report artifacts + digests
 APP_OUT="$DESKTOP_DIR/src-tauri/target/release/bundle/macos"
