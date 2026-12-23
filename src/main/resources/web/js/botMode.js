@@ -3207,8 +3207,23 @@ function ensurePetAvatarLive() {
   onDisconnect(kick);
 }
 
+// 会话切换重同步（契约补线，2026-12-23 只读封条批实测）：本文件 :3175 注释一直声明
+// 「syncMainSessionChrome 在启动与会话切换时必然调到」，但普通切会话腿
+// （sidebar.switchToSession）只派发 SESSION_CHANGE、从不调用本同步 —— 实测探针：
+// bot 会话之间 / 与主会话互切时，只读封条（chat/botGroupReadonly）的胶囊读数
+// 恒为**首次 engagement** 的旧桥（跨会话滞留）。本监听把这条已声明的契约接上：
+// SESSION_CHANGE ⇒ syncMainSessionChrome（幂等：纯读 + 类切换；sync 自身不派发
+// SESSION_CHANGE，无环）。装一次（与 ensurePetAvatarLive 同款 lazy 绑定）。
+let sessionChangeSyncBound = false;
+function ensureSessionChangeSync() {
+  if (sessionChangeSyncBound) return;
+  sessionChangeSyncBound = true;
+  window.addEventListener(EVENTS.SESSION_CHANGE, () => syncMainSessionChrome());
+}
+
 export function syncMainSessionChrome() {
   ensurePetAvatarLive();
+  ensureSessionChangeSync();
   initBotTopbarPill();
   const mainEl = document.getElementById('main');
   if (!mainEl) return;

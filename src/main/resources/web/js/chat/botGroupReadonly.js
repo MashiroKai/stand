@@ -18,7 +18,9 @@
 //   · #input-wrap 内叠一枚绝对定位封条 `.bot-group-readonly-seal`（inset:0）：
 //     拦下输入框区全部指针，中间浮一枚可点跳转胶囊 `.bot-group-readonly-bar`
 //     （Users 图标圆 + 「{Bot名} 在「{群名}」待命」+「此会话已只读 · 点按前往群里
-//     @ 它」+ 绿圆箭头）；点按 ⇒ 预填群窗草稿「@{Bot名} 」后动态 import
+//     @ 它」+ 绿圆箭头）；群名 = groupLabelOf（会话镜像群行 → 服务端绑定 title →
+//     「群聊」占位，🔴 禁回落裸 grp-<uuid>，作者 2026-12-23 20:16 报障批）；
+//     点按 ⇒ 预填群窗草稿「@{Bot名} 」后动态 import
 //     messages.openConversation 跳到对应群（与 handoffCards 同一动态缝，禁静态环；
 //     @ 结构化组装仍由发送腿 groupMentionRefsOf 解析正文，这里只写正文不造第二套）。
 //
@@ -29,6 +31,10 @@
 import { t } from '../i18n.js';
 import { createIconsIn } from '../utils.js';
 import { getDraft, setDraft, draftKeyForConv } from '../input/draftStore.js';
+// 群名解析器单源（群域唯一属主 friendGroups）：groupTitleOf = 群行 title 缺席/空白
+// ⇒ 既有占位 t('messages.groupUntitled')（「群聊」）。静态引用零环：friendGroups
+// 的 import 图不达 messages/botMode/chat-botGroupReadonly（2026-12-23 逐边实测）。
+import { groupTitleOf } from '../friendGroups.js';
 
 /** @type {HTMLElement|null} 只读封条（#input-wrap 内绝对定位覆盖层）。 */
 let sealEl = null;
@@ -39,6 +45,64 @@ let barEl = null;
 let currentBridge = null;
 /** @type {boolean} #input.disabled 的属主标记（卸载时恢复 false；他腿写 true 不背锅）。 */
 let ownsInputDisabled = false;
+
+// 会话镜像读缝（群名腿）：conversationSnapshot() = messages.js 会话镜像的只读快照
+// （群行形状 = friendsApi.normalizeGroupRow 单源：kind:'group' + conversationId +
+// title）。🔴 禁静态 import messages —— 环（messages → botMode → 本模块）；本模块
+// 点按腿早已用同一动态缝（openConversation），此处沿用。镜像到达拍晚于首拍同步也
+// 可能 ⇒ 到达时封条在场即重绘一次（晚到补脸，幂等）。
+let convSnapshot = null;
+import('../messages.js').then((m) => {
+  convSnapshot = typeof m.conversationSnapshot === 'function' ? m.conversationSnapshot : null;
+  paintStandingByLabel();
+}).catch(() => { /* 镜像缺席不致命：落绑定 title / 既有占位 */ });
+
+/** 待命胶囊首行重绘（sync 腿 + 镜像晚到腿共用；幂等）。
+ *  镜像晚到自愈（单发、有界）：启动竞态下封条首绘可能先于会话镜像落位
+ *  （2026-12-23 探针实测：legacy root + 默认 Bot 在 boot 即 engage ⇒ 首绘恒落
+ *  占位「群聊」，镜像数拍之后才到）。占位读数在场时安排最多 3 次 1.5s 单发
+ *  重查（镜像腿/绑定 title 一旦可读即翻正并清闸；卸载清闸；禁常驻轮询）。 */
+let labelRecheckTimer = 0;
+let labelRechecksLeft = 0;
+function paintStandingByLabel() {
+  if (!barEl || !currentBridge) return;
+  const t1 = barEl.querySelector('.bgr-t1');
+  const resolved = groupLabelOf(currentBridge);
+  if (t1) {
+    t1.textContent = t('messages.botGroupStandingBy', { bot: currentBridge.botName, group: resolved.text });
+    barEl.setAttribute('aria-label', t1.textContent);
+  } else {
+    barEl.setAttribute('aria-label', t('messages.botGroupReadonlyHint'));
+  }
+  if (labelRecheckTimer) { clearTimeout(labelRecheckTimer); labelRecheckTimer = 0; }
+  if (!resolved.settled && labelRechecksLeft > 0) {
+    labelRechecksLeft -= 1;
+    labelRecheckTimer = setTimeout(() => {
+      labelRecheckTimer = 0;
+      if (sealEl && sealEl.isConnected) paintStandingByLabel();
+    }, 1500);
+  }
+}
+
+/** 群名取值（作者报障 2026-12-23 20:16「胶囊显示 grp-<uuid> 裸代码」）。
+ *  取值三腿有序，返回 `{text, settled}`（settled = 读数已到终值，无需自愈重查）：
+ *  · ① 会话镜像群行（kind:'group' 且 conversationId 同值）⇒ groupTitleOf(row)
+ *    —— 活名单真源（群改名即跟），title 空白落 groupTitleOf 既有占位；settled。
+ *  · ② 镜像未达 / 无此行 ⇒ 服务端绑定 title（bot.group.title，服务端
+ *    GroupBotReconciler 唯一写）非空时直用；settled（绑定时刻的群名真值）。
+ *  · ③ 两者皆空 ⇒ 既有占位 t('messages.groupUntitled')（「群聊」）——与群域
+ *    所有「拿不到群名」的兜底同口径；**未 settled**（镜像晚到可改善 ⇒ 自愈重查）。
+ *  🔴 禁回落裸 conversationId（grp-<uuid> 是代码不是名字——本批修的正是它）。 */
+function groupLabelOf(bridge) {
+  const cid = String(bridge.conversationId);
+  const row = convSnapshot
+    ? convSnapshot().find((c) => c && c.kind === 'group' && String(c.conversationId) === cid)
+    : null;
+  if (row) return { text: groupTitleOf(row), settled: true };
+  const bound = String(bridge.title || '').trim();
+  if (bound) return { text: bound, settled: true };
+  return { text: t('messages.groupUntitled'), settled: false };
+}
 
 /** 只读关闸是否在场（main/freeze.js 解冻腿的让位判据：解冻**不得**把只读禁用的
  *  输入件重新放开——同族先例 = 冻结对 clientReadOnly 的让位，本文件同一条纪律）。 */
@@ -64,8 +128,11 @@ function buildIcon(name, cls) {
   return i;
 }
 
-/** 卸载（幂等）：摘封条、恢复输入族指针（类摘除即恢复）、归还 #input.disabled。 */
+/** 卸载（幂等）：摘封条、恢复输入族指针（类摘除即恢复）、归还 #input.disabled。
+ *  群名自愈重查（若在等）一并清闸（封条没了就没有「待命」读数可言）。 */
 export function unmountBotGroupReadonly() {
+  if (labelRecheckTimer) { clearTimeout(labelRecheckTimer); labelRecheckTimer = 0; }
+  labelRechecksLeft = 0;
   if (sealEl) { sealEl.remove(); sealEl = null; }
   barEl = null;
   currentBridge = null;
@@ -143,12 +210,11 @@ export function syncBotGroupReadonlyChrome(botMatch) {
     sealEl.appendChild(barEl);
     wrap.appendChild(sealEl);
     createIconsIn(sealEl);
+    // 群名自愈预算：只在**建条**时补满（3 次 1.5s 单发重查，见 paintStandingByLabel）
+    // —— 既有封条的 sync 重绘不重置（禁把有界自愈变成常驻轮询）。
+    labelRechecksLeft = 3;
   }
-  const t1 = barEl.querySelector('.bgr-t1');
   const t2 = barEl.querySelector('.bgr-t2');
-  if (t1) {
-    t1.textContent = t('messages.botGroupStandingBy', { bot: bridge.botName, group: bridge.title || bridge.conversationId });
-  }
   if (t2) t2.textContent = t('messages.botGroupReadonlyHint');
-  barEl.setAttribute('aria-label', t1 ? t1.textContent : t('messages.botGroupReadonlyHint'));
+  paintStandingByLabel();
 }
