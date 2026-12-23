@@ -165,6 +165,14 @@ let opening = /** @type {Promise<boolean>|null} */ (null);
 const degraded = new Set();
 /** legacy 一次性导入是否已尝试（内存 latch，meta 里另有持久标记）。 */
 let legacyImported = false;
+/** 持久化请求是否已发过（每页面一次；openLocalStore 成功路径触发）。
+ *  体验铁律①「加载过的东西不再重复加载」的存储前提：尽力而为（best-effort）
+ *  存储下 WebView 可在磁盘压力下整体清掉 `nebflow-local`——对页面不可见，
+ *  L2 只管自己的 QuotaExceededError 写失败，外部整库驱逐无回调 ⇒ 二次启动
+ *  即冷缓存。标准判据 = openspec/specs/app-local-first-storage/spec.md [R4]。 */
+let persistRequested = false;
+/** 浏览器对持久化的裁定：null=未答复/无此 API；true=授予；false=拒绝。 */
+let persistGranted = null;
 
 /** 内存镜像（渲染路径的唯一来源；同步读）。 */
 const mirror = {
@@ -492,10 +500,31 @@ export function openLocalStore(nextAcct) {
       legacyImported = true;
       await importLegacy();
     }
+    requestPersistentStorage();
     void warmMirror(); // 预热永不阻塞首帧（卡 §4① 三段式第 ① 步）
     return true;
   })();
   return opening;
+}
+
+/**
+ * 请求持久化存储（[R4] 壳级前提腿）。火后不理、每页面一次、零读写路径依赖：
+ * 无此 API / 非安全上下文 / 被拒绝都静默（授予与否不改变缓存行为，只是把
+ * 「WebView 可整体驱逐」从默认事件降为特例）。成功打开后才调（module 顶层
+ * 零副作用纪律不破）。
+ */
+function requestPersistentStorage() {
+  if (persistRequested) return;
+  persistRequested = true;
+  try {
+    const st = typeof navigator !== 'undefined' ? navigator.storage : null;
+    if (!st || typeof st.persist !== 'function') return; // 无此 API ⇒ 静默
+    Promise.resolve(st.persist())
+      .then((granted) => { persistGranted = granted === true; })
+      .catch(() => { persistGranted = false; });
+  } catch {
+    persistGranted = false; // 取 API 即抛（隐私壳） ⇒ 当拒绝记账，不抛
+  }
 }
 
 function resetMirrors() {
@@ -1259,12 +1288,14 @@ async function evictLru(store, keyPath, sizeMap, entryCap, byteCap, memMap) {
 
 /**
  * 诊断读数（L5 审计面；同步，来自内存记账）。
- * @returns {{available: boolean, acct: string, degraded: string[], bytes: {messages: number, avatars: number, roster: number, outbox: number, total: number}, entries: {messages: number, avatars: number, roster: number, outbox: number}, objectUrls: number, budget: typeof BUDGET}}
+ * @returns {{available: boolean, acct: string, persistRequested: boolean, persistGranted: boolean|null, degraded: string[], bytes: {messages: number, avatars: number, roster: number, outbox: number, total: number}, entries: {messages: number, avatars: number, roster: number, outbox: number}, objectUrls: number, budget: typeof BUDGET}}
  */
 export function stats() {
   return {
     available,
     acct,
+    persistRequested,
+    persistGranted,
     degraded: [...degraded],
     bytes: {
       messages: poolBytes(sizes.messages),

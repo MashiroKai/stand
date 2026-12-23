@@ -1,6 +1,13 @@
 // todoStore.js — 自动任务（EventTask）前端状态仓
 import state from './state.js';
+import { EVENTS } from './events.js';
 import { sendWs, onMessage, onReconnect } from './ws.js';
+// 本地优先（体验铁律①「加载过的东西不再重复加载」，标准
+// openspec/specs/app-local-first-storage/spec.md [R2]）：EventTask 板此前是
+// 全仓最后一个**零持久化**的面（开板/重连都冷拉整表 ⇒ 先渲缓存后对账的
+// 反例）。这里把**最后一次权威 list 帧**按作用域镜像进 localStore 名册池，
+// 开板（init）先渲镜像再后台拉权威帧；镜像粒度 = bot/session 作用域键。
+import { isLocalStoreEnabled, readRoster, writeRoster } from './localStore.js';
 
 const FRAME = {
   listEvent: 'listEventTasks',
@@ -15,7 +22,26 @@ const FRAME = {
 /** @type {Array<any>} */
 let eventTasks = [];
 let pullStarted = false;
+let pullAnswered = false; // 权威 list 帧是否已到（水合重渲只补「权威未到」的窗口）
 let wired = false;
+
+/** 镜像作用域键：与 scopeFields() 同源的 bot/session 隔离（#5168 同律）。
+ *  空作用域用空段占位（键仍按 acct 分区隔离，不跨账号）。 */
+function cacheKind() {
+  return `eventTasks:${String(currentSessionId())}|${String(currentBotId())}`;
+}
+
+/** 先渲腿：本地镜像（如有）落进 eventTasks 并渲染；权威帧未到前顶住空场。
+ *  返回是否真正种上了数据（测试/诊断读数）。 */
+function seedFromStore() {
+  if (!isLocalStoreEnabled() || eventTasks.length) return false;
+  const hit = readRoster(cacheKind());
+  const rows = hit && Array.isArray(hit.payload) ? hit.payload : null;
+  if (!rows || !rows.length) return false;
+  eventTasks = rows.slice();
+  emit();
+  return true;
+}
 
 const listeners = new Set();
 const previewListeners = new Set();
@@ -63,6 +89,11 @@ function refreshEventTasks() {
 
 function eventTaskListHandler(msg) {
   eventTasks = Array.isArray(msg?.tasks) ? msg.tasks.slice() : [];
+  pullAnswered = true;
+  // 写镜像（火后不理；writeRoster 自带 L1/L2 关闭判据，禁写时静默 false）。
+  // 与展示同竞态窗：list 应答不回显作用域 ⇒ 按处理器时刻的作用域键落镜，
+  // 与既有「无 scope 回显只按当前作用域渲染」的现状一致，不新增语义。
+  void writeRoster(cacheKind(), eventTasks);
   emit();
 }
 
@@ -93,6 +124,14 @@ function wire() {
   onMessage('eventTaskPreview', (msg) => emitPreview({ ok: true, ...msg }));
   onMessage('eventTaskFormFallback', (msg) => emitPreview({ ok: false, ...msg }));
   onReconnect(() => refreshEventTasks());
+  // 镜像水合补种（localStore 预热是异步的：init 时镜像可能尚未从 IDB 落进
+  // 内存）——水合事件到达时若权威帧仍未到且板上还是空的，补一次先渲腿。
+  // messages.js 同一事件的既有消费面同型（nf-local-store-hydrated 单发）。
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener(EVENTS.LOCAL_STORE_HYDRATED, () => {
+      if (!pullAnswered) seedFromStore();
+    });
+  }
 }
 
 function subscribePreview(fn) {
@@ -114,9 +153,10 @@ function previewEventTask({ originalInput, cron, timeZone } = {}) {
 
 function init() {
   wire();
+  seedFromStore(); // 先渲（缓存命中即瞬时出榜；无命中/本层关闭 = 原冷拉路径）
   if (!pullStarted) {
     pullStarted = true;
-    refreshEventTasks();
+    refreshEventTasks(); // 后台对账（权威帧到了整替 + 回写镜像）
   }
 }
 
