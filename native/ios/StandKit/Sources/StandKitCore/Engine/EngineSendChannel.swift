@@ -76,6 +76,94 @@ public struct DirListingFrame: Equatable, Sendable {
     }
 }
 
+/// 定时任务（EventTask）wire 镜像（B-10 头部右簇「定时」腿；对齐锚点
+/// nebflow/core/eventtask/EventTaskModel.scala `EventTask` + `EventTriggerSpec`
+/// Encoder——加宽纪律：可选键全 decodeIfPresent、未知键忽略不炸）。
+public struct EventTaskDTO: Equatable, Sendable, Identifiable {
+    public struct TriggerSpec: Equatable, Sendable {
+        /// "scheduled" | "conditional" | "heartbeat"（EventTaskKind.wire；未知 = 原文）。
+        public let type: String
+        public let triggerAt: Int64?
+        /// wire 键 "repeat"（repeat 是 Swift 关键字——属性名用 repeatInterval 落账）。
+        public let repeatInterval: String?
+        public let cron: String?
+
+        public init(type: String, triggerAt: Int64?, repeatInterval: String?, cron: String?) {
+            self.type = type
+            self.triggerAt = triggerAt
+            self.repeatInterval = repeatInterval
+            self.cron = cron
+        }
+    }
+
+    public let id: String
+    public let title: String
+    public let content: String?
+    /// "scheduled" | "conditional" | "heartbeat"（缺席 = "-"）。
+    public let kind: String
+    /// "running" | "paused" | "completed" | "failed"（缺席 = "-"）。
+    public let status: String
+    public let triggerSpec: TriggerSpec?
+    public let nextTriggerAt: Int64?
+    public let lastTriggeredAt: Int64?
+    public let lastResultSummary: String?
+    public let createdAt: Int64?
+
+    public init(
+        id: String, title: String, content: String?, kind: String, status: String,
+        triggerSpec: TriggerSpec?, nextTriggerAt: Int64?, lastTriggeredAt: Int64?,
+        lastResultSummary: String?, createdAt: Int64?
+    ) {
+        self.id = id
+        self.title = title
+        self.content = content
+        self.kind = kind
+        self.status = status
+        self.triggerSpec = triggerSpec
+        self.nextTriggerAt = nextTriggerAt
+        self.lastTriggeredAt = lastTriggeredAt
+        self.lastResultSummary = lastResultSummary
+        self.createdAt = createdAt
+    }
+
+    /// 宽松解码（应答 tasks 数组逐元素；坏元素跳过由调用方 compactMap 收束）。
+    public static func decode(_ any: Any?) -> [EventTaskDTO] {
+        guard let rows = any as? [Any] else { return [] }
+        return rows.compactMap { row -> EventTaskDTO? in
+            guard let row = row as? [String: Any], let id = row["id"] as? String else { return nil }
+            var spec: TriggerSpec?
+            if let s = row["triggerSpec"] as? [String: Any] {
+                spec = TriggerSpec(
+                    type: (s["type"] as? String) ?? "",
+                    triggerAt: Self.int64(s["triggerAt"]),
+                    repeatInterval: s["repeat"] as? String,
+                    cron: s["cron"] as? String)
+            }
+            return EventTaskDTO(
+                id: id,
+                title: (row["title"] as? String) ?? "",
+                content: row["content"] as? String,
+                kind: (row["kind"] as? String) ?? "-",
+                status: (row["status"] as? String) ?? "-",
+                triggerSpec: spec,
+                nextTriggerAt: Self.int64(row["nextTriggerAt"]),
+                lastTriggeredAt: Self.int64(row["lastTriggeredAt"]),
+                lastResultSummary: row["lastResultSummary"] as? String,
+                createdAt: Self.int64(row["createdAt"]))
+        }
+    }
+
+    static func int64(_ any: Any?) -> Int64? {
+        switch any {
+        case let n as Int64: return n
+        case let n as Int: return Int64(n)
+        case let d as Double: return d == d.rounded() ? Int64(d) : nil
+        case let s as String: return Int64(s)
+        default: return nil
+        }
+    }
+}
+
 public enum EngineEvent: Equatable, Sendable {
     /// 流式 AI 文本增量（追加到在飞气泡；round/block 为分段标记，缺席 = nil）。
     case textDelta(sessionId: String, delta: String, round: Int?, block: Int?)
@@ -110,6 +198,10 @@ public enum EngineEvent: Equatable, Sendable {
     case dirListing(frame: DirListingFrame)
     /// 附件已落盘回执（attachmentsSaved：附件元素 {name,type,path}）。
     case attachmentsSaved(sessionId: String, attachments: [MessageAttachment])
+    /// 定时任务列表应答帧（B-10 头部「定时」腿；对齐锚点 WsTasksWorkspaceHandlers.scala:677-695：
+    /// 请求 {type:"listEventTasks",sessionId?,botId?} → 应答 {type:"eventTaskList",tasks:[…],botId}。
+    /// 宽松解码：坏元素跳过、缺键缺省）。
+    case eventTaskList(tasks: [EventTaskDTO])
     /// askUser 卡到站（B-4 作答通道；引擎随行落盘 ⇒ 刷新后镜像行权威呈现；
     /// live 面凭本帧即时触发刷新/通知）。帧面 {type,sessionId,items,requestId?}。
     case askUserCard(sessionId: String, requestId: String?, items: [ParsedAskItem])
@@ -193,6 +285,9 @@ public enum EngineEventFrame {
             guard let sid = obj["sessionId"] as? String else { return nil }
             let atts = Self.decodeAttachments(obj["attachments"])
             return .attachmentsSaved(sessionId: sid, attachments: atts)
+        case "eventTaskList":
+            // 定时任务列表应答帧（B-10）：tasks 数组宽松解码（坏元素跳过）。
+            return .eventTaskList(tasks: EventTaskDTO.decode(obj["tasks"]))
         case "askUser":
             // askUser 卡到站帧（B-4）：items 复用渲染层 ParsedAskItem 解析（同模块）；
             // sessionId 缺席 = 不可寻址，忽略。items 形态不合 = 空数组（卡面空渲染）。
@@ -295,6 +390,18 @@ public enum SendFrameFactory {
             "path": path,
         ]
         if let rootPath { obj["rootPath"] = rootPath }
+        return Self.encode(obj)
+    }
+
+    /// 定时任务列表请求帧（B-10 头部「定时」腿；对齐锚点 WsTasksWorkspaceHandlers.scala:677：
+    /// 键面 {type:"listEventTasks",sessionId?,botId?}——sessionId = 请求作用域会话
+    /// （web todoStore.js scopeFields 同构：空作用域不带键）。应答经 eventTaskList
+    /// 事件帧回流（LiveUpdateEngine 分发），调用方带超时等待。
+    public static func listEventTasks(sessionId: String?) -> String {
+        var obj: [String: String] = ["type": "listEventTasks"]
+        if let sid = sessionId?.trimmingCharacters(in: .whitespaces), !sid.isEmpty {
+            obj["sessionId"] = sid
+        }
         return Self.encode(obj)
     }
 

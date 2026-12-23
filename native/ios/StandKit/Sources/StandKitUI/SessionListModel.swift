@@ -35,6 +35,9 @@ public final class SessionListModel {
     /// E2E 脚手架（B-2）：置位 = 自动打开的详情里自动撤回最后一行（占位可见性腿）。
     /// App 壳从 STANDKIT_E2E_RECALL 装配；经 makeDetailModel 传给详情模型。
     public var e2eAutoRecallDetail = false
+
+    /// E2E 脚手架（B-10）：回合折叠腿模式（"expand" = 详情全摘要行展开；随详情下发）。
+    public var e2eTurnDetail: String?
     /// E2E 脚手架（B-3）：置位 = 自动打开的详情跑滚动性能探针（读数落盘）。
     public var e2ePerfProbe = false
     /// 解析后的待开详情（reload 时从镜像解析 autoOpenDetailId）；视图绑定 navigationDestination。
@@ -53,6 +56,8 @@ public final class SessionListModel {
     public private(set) var liveEngine: LiveUpdateEngine?
     /// B-9 E2E 脚手架：STANDKIT_E2E_PANEL=<railId> 自动开图标栏面板（缺席 = nil）。
     public var e2eAutoPanel: String?
+    /// E2E 脚手架（B-10）：STANDKIT_E2E_HEADER=search|tasks|voice|canvas 自动开头部右簇浮层。
+    public var e2eAutoHeader: String?
     /// B-9 设置浮层「引擎地址」行（host:port 字符串，不含任何凭据；App 壳装配）。
     public var engineEndpoint: String?
     /// B-9 录音面板已阅集 kv 读（sync_state；web nebflow_recording_seen_v1 同位）。
@@ -134,6 +139,12 @@ public final class SessionListModel {
         sessions.reduce(0) { $0 + $1.unreadCount }
     }
 
+    /// 跨会话消息检索（B-10 头部「搜索」数据面）：镜像 LIKE 查询收口（状态读写
+    /// 不进视图——搜索视图经本访问器取数；query 空白 = 空结果）。
+    public func searchMessages(query: String, limit: Int = 50) -> [SessionMirror.SearchHit] {
+        (try? mirror.searchMessages(query: query, limit: limit)) ?? []
+    }
+
     /// 本地镜像重读（离线先读腿，零网络）。
     public func reload() {
         do {
@@ -169,6 +180,8 @@ public final class SessionListModel {
             title: session.name)
         detail.e2eAutoRecall = e2eAutoRecallDetail
         detail.e2ePerfProbe = e2ePerfProbe
+        // B-10 回合折叠腿：STANDKIT_E2E_TURN=expand 随详情下发。
+        detail.e2eTurnMode = e2eTurnDetail
         // B-4 导入/分享腿：待预填文本随详情下发（一次性消费）。
         if let pending = pendingComposerText {
             detail.pendingComposerText = pending

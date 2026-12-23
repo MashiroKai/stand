@@ -21,22 +21,32 @@ public struct MessageRowView: View {
     var onAskAnswer: ((String, [String]) -> Void)? = nil
     /// askUser 作答在飞（requestId 集合；卡面提交按钮态 + 防双击）。
     var isSubmittingAsks: Set<String> = []
+    /// B-10 过程行折叠：true = 折叠态（web .nf-tucked：不渲染，零占位）。
+    var tucked: Bool = false
+    /// B-10 计划渲染：aiText 子行走此渲染时思考已拆成独立子行——正文行不再内嵌思考。
+    var omitThinking: Bool = false
 
     public init(message: MirroredMessage, resolvedAsks: [String: String] = [:],
                 attachments: AttachmentStore? = nil, onRecall: (() -> Void)? = nil,
                 onAskAnswer: ((String, [String]) -> Void)? = nil,
-                isSubmittingAsks: Set<String> = []) {
+                isSubmittingAsks: Set<String> = [], tucked: Bool = false,
+                omitThinking: Bool = false) {
         self.message = message
         self.resolvedAsks = resolvedAsks
         self.attachments = attachments
         self.onRecall = onRecall
         self.onAskAnswer = onAskAnswer
         self.isSubmittingAsks = isSubmittingAsks
+        self.tucked = tucked
+        self.omitThinking = omitThinking
     }
 
     public var body: some View {
         Group {
-            if message.recalled {
+            if tucked {
+                // 折叠态：零渲染（行序不动，仅可见面消失——web .nf-tucked 同语义）。
+                Color.clear.frame(height: 0)
+            } else if message.recalled {
                 RecalledRow()
             } else {
                 contentBody
@@ -55,7 +65,8 @@ public struct MessageRowView: View {
                            attachmentStore: attachments, sessionId: message.sessionId,
                            timestampMs: message.timestampMs, onRecall: onRecall)
         case let .ai(text, model, durationMs, thinking):
-            AiMessageView(text: text, model: model, durationMs: durationMs, thinking: thinking,
+            AiMessageView(text: text, model: model, durationMs: durationMs,
+                          thinking: omitThinking ? nil : thinking,
                           timestampMs: message.timestampMs)
         case let .tool(label, summary, content, isError, input):
             ToolCardView(label: label, summary: summary, content: content, isError: isError, input: input)
@@ -381,6 +392,8 @@ struct AiMessageView: View {
     let timestampMs: Int64
     /// 流式在飞（live 轮）：渲染尾随光标。
     var isStreaming: Bool = false
+    /// 复制钮轻确认（点击后 ✓ 1.2s；B-10）。
+    @State private var copyFlash = false
 
     @Environment(\.bubbleContainerWidth) private var containerWidth
 
@@ -416,7 +429,8 @@ struct AiMessageView: View {
     }
 
     /// meta 行（web .duration-badge：surface 底 radius 6 + 细环，时间 mono 11 淡档
-    /// + 型号/时长——chat.css:2583-2614）。
+    /// + 型号/时长 + 复制钮——chat.css:2583-2614 + messageFooter v1.2 统一底座
+    /// 「time + copy」：复制 = 消息正文，剪贴板写后轻确认）。B-10 复制钮落此。
     @ViewBuilder
     private var footer: some View {
         let hasAny = timestampMs > 0 || model != nil || (durationMs ?? 0) > 0
@@ -436,6 +450,25 @@ struct AiMessageView: View {
                     Text(d)
                         .font(.system(size: 11, design: .monospaced))
                 }
+                if !text.isEmpty {
+                    // 复制钮（web messageFooter copy span 同位；正文 = 本行全文）。
+                    Button {
+                        Pasteboard.copy(text)
+                        copyFlash = true
+                        Task {
+                            try? await Task.sleep(nanoseconds: 1_200_000_000)
+                            copyFlash = false
+                        }
+                    } label: {
+                        Image(systemName: copyFlash ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 10))
+                            .foregroundStyle(copyFlash ? DS.statusSuccess : DS.frameTextMuted)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("复制回复内容")
+                    .accessibilityHint("把这条回复的正文复制到剪贴板")
+                    .help("复制正文")
+                }
             }
             .foregroundStyle(DS.frameTextMuted)
             .opacity(0.8)
@@ -448,6 +481,19 @@ struct AiMessageView: View {
                     .strokeBorder(DS.aiBubbleStroke, lineWidth: 1))
             .padding(.top, DS.space(named: "s1"))
         }
+    }
+}
+
+/// 剪贴板写单点（macOS NSPasteboard / iOS UIPasteboard；B-10 复制钮 + 摘要行复制共用）。
+enum Pasteboard {
+    static func copy(_ text: String) {
+        #if canImport(AppKit)
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        #elseif canImport(UIKit)
+        UIPasteboard.general.string = text
+        #endif
     }
 }
 
@@ -723,7 +769,100 @@ struct LiveToolCardView: View {
     }
 }
 
-// MARK: - ask 行（ask 模式问答面）
+// MARK: - 回合摘要行（B-10 ①：web .turn-header 复刻——chat.css:4436-4506）
+
+/// 段序列折行布局（web 折行契约：段 nowrap、折行只落「·」分隔处，长文不截断——
+/// turnGroup.js:221-228 + chat.css:4483-4491）。每段 = 一个 fixedSize 子视图，
+/// 分隔符 ' · ' 粘附后段（前段行尾不断开）；宽度不敷时整段换行。
+struct SegmentsWrapLayout: Layout {
+    var spacing: CGFloat = 0
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0
+        for sub in subviews {
+            let s = sub.sizeThatFits(.unspecified)
+            if x > 0, x + s.width > maxWidth {
+                y += lineHeight + spacing
+                x = 0
+                lineHeight = 0
+            }
+            x += s.width
+            lineHeight = max(lineHeight, s.height)
+        }
+        return CGSize(width: proposal.width ?? x, height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var lineHeight: CGFloat = 0
+        for sub in subviews {
+            let s = sub.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + s.width > bounds.maxX {
+                y += lineHeight + spacing
+                x = bounds.minX
+                lineHeight = 0
+            }
+            sub.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+            x += s.width
+            lineHeight = max(lineHeight, s.height)
+        }
+    }
+}
+
+/// 回合摘要行（web .turn-header：radius chip 6 / pad 4 12 / hint 12·500 / textDim /
+/// opacity 0.9（hover 1）/ max-width 85% / margin 2 0；chevron 右向，展开转 90°；
+/// 点击整行切换，无动画）。段 = [✻ 字句, 型号, 工具 N 次, 读写 K 文件]。
+struct TurnHeaderView: View {
+    let header: TurnHeader
+    let expanded: Bool
+    let onToggle: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: onToggle) {
+            HStack(alignment: .center, spacing: DS.space(named: "s1")) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(DS.frameTextDim)
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                SegmentsWrapLayout(spacing: 0) {
+                    ForEach(Array(header.segments.enumerated()), id: \.offset) { i, seg in
+                        Group {
+                            if i > 0 {
+                                Text(" · ")
+                                    .font(DS.font(named: "hint").weight(.medium))
+                                    .foregroundStyle(DS.textDim)
+                            }
+                            Text(seg)
+                                .font(DS.font(named: "hint").weight(.medium))
+                                .foregroundStyle(DS.textDim)
+                                .fixedSize()
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, DS.space(named: "s3"))
+            .padding(.vertical, DS.space(named: "s1"))
+            .frame(maxWidth: (maxContainerWidth ?? 520) * 0.85, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: DS.radius(named: "chip"), style: .continuous)
+                    .fill(hovering ? Color.secondary.opacity(0.06) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .opacity(hovering ? 1 : 0.9)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("回合摘要：\(header.segments.joined(separator: " · "))")
+        .accessibilityHint(expanded ? "收起该回合的过程行" : "展开该回合的过程行")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    @Environment(\.bubbleContainerWidth) private var maxContainerWidth
+}
 
 struct AskRowView: View {
     let question: String

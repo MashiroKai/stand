@@ -225,6 +225,9 @@ struct StandKitDesktopApp: App {
                 m.engineEndpoint = "\(host):\(config.baseURL.port ?? 6138)"
             }
             m.e2eAutoPanel = env["STANDKIT_E2E_PANEL"]
+            // B-10 E2E 脚手架：头部右簇自动开浮层 + 回合折叠腿模式。
+            m.e2eAutoHeader = env["STANDKIT_E2E_HEADER"]
+            m.e2eTurnDetail = env["STANDKIT_E2E_TURN"]
 
             // B-8 通知路由：授权 + ask 流消费走 detached Task（不 await 主流程——
             // 首次授权框永不阻塞 B6BOOT/B6SYNC 计时腿）。STANDKIT_NOTIFICATIONS=0 =

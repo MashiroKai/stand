@@ -99,6 +99,8 @@ public final class LiveUpdateEngine: @unchecked Sendable {
     private var seenAskKeys: Set<String> = []
     /// B-9 文件面板 dirListing 分发口（单槽后到覆盖；nil = 无消费方）。
     private var dirListingHandler: (@Sendable (DirListingFrame) -> Void)?
+    /// B-10 定时面板 eventTaskList 分发口（单槽后到覆盖；nil = 无消费方）。
+    private var eventTaskListHandler: (@Sendable ([EventTaskDTO]) -> Void)?
 
     public init(mirror: SessionMirror) {
         self.mirror = mirror
@@ -150,6 +152,13 @@ public final class LiveUpdateEngine: @unchecked Sendable {
     public func setDirListingHandler(_ handler: (@Sendable (DirListingFrame) -> Void)?) {
         lock.lock()
         dirListingHandler = handler
+        lock.unlock()
+    }
+
+    /// B-10 定时面板 eventTaskList 分发口（面板模型注册；单槽后到覆盖）。
+    public func setEventTaskListHandler(_ handler: (@Sendable ([EventTaskDTO]) -> Void)?) {
+        lock.lock()
+        eventTaskListHandler = handler
         lock.unlock()
     }
 
@@ -317,6 +326,13 @@ public final class LiveUpdateEngine: @unchecked Sendable {
             let handler = dirListingHandler
             lock.unlock()
             handler?(frame)
+
+        case .eventTaskList(let tasks):
+            // B-10 定时面板取数腿：分发到注册消费方（无消费方 = 丢弃）。
+            lock.lock()
+            let tasksHandler = eventTaskListHandler
+            lock.unlock()
+            tasksHandler?(tasks)
 
         case .attachmentsSaved, .unknown:
             break // 附件落盘由 refresh 落镜收平；未知帧忽略
