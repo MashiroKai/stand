@@ -12,6 +12,19 @@ const BASE_OK = `:root { --color-primary: #07c160; }
   background: rgb(var(--st-brand-green) / 0.30);
   background: color-mix(in srgb, var(--st-bubble-user) 42%, transparent);
 }
+.bubble::selection, .bubble ::selection,
+.dropbox-msg .dropbox-msg-bubble::selection, .dropbox-msg .dropbox-msg-bubble ::selection {
+  background: var(--nf-bub-ours-ink);
+  color: var(--color-bubble-user);
+}
+.bubble.theirs::selection, .bubble.theirs ::selection,
+.bubble.ai::selection, .bubble.ai ::selection,
+.bubble.peer::selection, .bubble.peer ::selection,
+.bubble.injected::selection, .bubble.injected ::selection {
+  background: rgb(var(--st-brand-green) / 0.30);
+  background: color-mix(in srgb, var(--st-bubble-user) 42%, transparent);
+  color: inherit;
+}
 `;
 
 function makeFixture(overrides = {}) {
@@ -81,4 +94,48 @@ test('check-caret-selection-green: rejects non-green caret in base or rollback f
   });
   assert.equal(surfaceBad.ok, false);
   assert.ok(surfaceBad.failures.some((f) => f.startsWith('G4')));
+});
+
+test('check-caret-selection-green: G5a requires the own-bubble inverted token pair', () => {
+  // 整块缺失（改前状态回潮）→ 红
+  const missing = auditWith({
+    'src/main/resources/web/css/base.css': BASE_OK.replace(
+      /\.bubble::selection[\s\S]*?color: var\(--color-bubble-user\);\n\}\n/, ''),
+  });
+  assert.equal(missing.ok, false);
+  assert.ok(missing.failures.some((f) => f.startsWith('G5a')));
+
+  // 反转对被换成别色（如全局身份绿实色）→ 红
+  const wrongPair = auditWith({
+    'src/main/resources/web/css/base.css': BASE_OK.replace(
+      'background: var(--nf-bub-ours-ink);', 'background: var(--color-primary);'),
+  });
+  assert.equal(wrongPair.ok, false);
+  assert.ok(wrongPair.failures.some((f) => f.startsWith('G5a')));
+
+  // 选区字色被摘掉（深墨选区底 + 继承深墨字 = 字不可见）→ 红
+  const noColor = auditWith({
+    'src/main/resources/web/css/base.css': BASE_OK.replace(
+      / {2}background: var\(--nf-bub-ours-ink\);\n {2}color: var\(--color-bubble-user\);\n/,
+      '  background: var(--nf-bub-ours-ink);\n'),
+  });
+  assert.equal(noColor.ok, false);
+  assert.ok(noColor.failures.some((f) => f.startsWith('G5a')));
+});
+
+test('check-caret-selection-green: G5b requires the white-role tint restore with inherit', () => {
+  // 恢复块缺失（白泡也吃反转对，破坏裁定 C 观感）→ 红
+  const missing = auditWith({
+    'src/main/resources/web/css/base.css': BASE_OK.replace(
+      /\.bubble\.theirs::selection[\s\S]*?color: inherit;\n\}\n/, ''),
+  });
+  assert.equal(missing.ok, false);
+  assert.ok(missing.failures.some((f) => f.startsWith('G5b')));
+
+  // 恢复块漏掉 color: inherit（绿字泄漏到白泡）→ 红
+  const noInherit = auditWith({
+    'src/main/resources/web/css/base.css': BASE_OK.replace('  color: inherit;\n}', '}'),
+  });
+  assert.equal(noInherit.ok, false);
+  assert.ok(noInherit.failures.some((f) => f.startsWith('G5b')));
 });

@@ -19,6 +19,14 @@
 //      不得改选区前景色（不得出现 `color:`）。
 //   G4 inputSurface.css / settingsRows.css 里的 caret-color 声明只许是身份绿
 //      （这两个文件是 47d75336c 的落点，也是本次回滚点）。
+//   G5 我方绿泡选中态（2026-12-23 21:55 作者报障「多选自己的文字看不见…我的气泡
+//      是绿色的，多选的那个框也是绿色的」——全局 42% 浅染落进绿泡 = 同色自染，
+//      选框 vs 气泡 1.0:1 不可见）：base.css 必须存在作用域选中态规则 ——
+//      G5a 我方绿泡面（.bubble 缺省绿 + .dropbox-msg-bubble，附加 + 后代两种
+//          形态）反转气泡自身令牌对：background: var(--nf-bub-ours-ink) +
+//          color: var(--color-bubble-user)（零新色值，读数 ≈11.6:1）；
+//      G5b 白/染色角色（.bubble.theirs / .ai / .peer / .injected）恢复裁定 C
+//          全局浅绿 42%（回退同族规则同 G3b）并 color: inherit。
 //
 // 用法：node scripts/check-caret-selection-green.mjs [--root=<dir>]
 // 退出码：0 = 绿；1 = 红；2 = 环境错误。
@@ -109,6 +117,32 @@ export function runCaretSelectionGreenAudit(rootDir = ROOT) {
         check('G4', GREEN_RE.test(v), `${file} ${b.sel} caret-color=${v}（必须为身份绿）`);
       }
     }
+
+    // G5 我方绿泡选中态（2026-12-23 报障修复：作用域规则钉死，防再回退成同色自染）
+    const selSels = (b) => b.sel.split(',').map((s) => s.trim());
+    const OURS_SEL_SET = [
+      '.bubble::selection', '.bubble ::selection',
+      '.dropbox-msg .dropbox-msg-bubble::selection', '.dropbox-msg .dropbox-msg-bubble ::selection',
+    ];
+    const ROLE_SEL_SET = ['.theirs', '.ai', '.peer', '.injected']
+      .flatMap((r) => [`.bubble${r}::selection`, `.bubble${r} ::selection`]);
+    const oursBlock = baseBlocks.find((b) =>
+      selSels(b).length >= OURS_SEL_SET.length && OURS_SEL_SET.every((s) => selSels(b).includes(s)));
+    check('G5a', !!oursBlock
+      && decl(oursBlock.body, 'background') === 'var(--nf-bub-ours-ink)'
+      && decl(oursBlock.body, 'color') === 'var(--color-bubble-user)',
+      `base.css 我方绿泡 ::selection 必须反转气泡令牌对 background: var(--nf-bub-ours-ink) + color: var(--color-bubble-user)（当前 ${oursBlock ? `${decl(oursBlock.body, 'background')} / ${decl(oursBlock.body, 'color')}` : '缺失'}）`);
+    const restoreBlock = baseBlocks.find((b) =>
+      selSels(b).length >= ROLE_SEL_SET.length && ROLE_SEL_SET.every((s) => selSels(b).includes(s)));
+    const restoreDecls = restoreBlock ? allDecls(restoreBlock.body) : [];
+    const restoreBg = restoreDecls.filter((d) => d.prop === 'background' || d.prop === 'background-color');
+    const restoreEff = restoreBg.length ? restoreBg[restoreBg.length - 1].val : null;
+    const restoreFb = restoreBg.slice(0, -1).map((d) => d.val);
+    const restoreColor = restoreDecls.find((d) => d.prop === 'color');
+    check('G5b', !!restoreBlock && !!restoreEff && SEL_TINT_RE.test(restoreEff)
+      && restoreFb.every((v) => SEL_FALLBACK_RE.test(v))
+      && !!restoreColor && restoreColor.val === 'inherit',
+      `base.css 白/染色角色 ::selection 必须恢复裁定 C 浅绿 42% 并 color: inherit（当前 ${restoreBlock ? `${restoreEff || '缺失'} / ${restoreColor ? restoreColor.val : '无color'}` : '缺失'}）`);
   } catch (e) {
     return { ok: false, envError: true, error: String(e && e.message || e), pass, failures };
   }
