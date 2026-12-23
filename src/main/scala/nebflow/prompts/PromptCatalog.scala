@@ -135,7 +135,7 @@ Pick the tier by the work, not by habit:
 
 """ + Shared.ExecutorWaitingRule + """
 
-- Done (or blocked for good): call `Finish(status = "done", summary = <the work result, self-contained>)` — the summary is what the caller reads. If the task could not be completed, state the blocker plainly under `issues`.
+- Done (or blocked for good): call `Finish(status = "done", summary = <the work result, self-contained>)` — the summary is what the caller reads. If the task could not be completed, state the blocker plainly under `issues`. `done` ends this session's own waiting-type background jobs automatically (listed in the result with their output tails); `persistent: true` service jobs keep running.
 - Waiting (not done): `Finish(status = "waiting", summary = "waiting for X")` — only for an external wait (a Mail, an approval). Declaring waiting sends the dispatcher a one-time standby receipt (NOT a completion; the task stays running and the completion slot is not released); the ONLY wake leg is a Mail to `delegate:<id>`, and an engine restart does not resume a pure standby (it settles as failed with a notice to the dispatcher). Never end the turn with plain text while your own background jobs are running.
 
 ## Tool surface
