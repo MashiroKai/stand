@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-// Shared checkout-only checks. Runtime, browser, JVM and installed-plugin gates stay separate.
+// Shared checkout-only checks. Runtime, browser and installed-plugin gates stay separate.
+// 例外（2026-12-23 格式门批）：static 档垫底收编一条 sbt 格式腿（'scalafmt'）——交付方
+// 自报「全绿」却从未跑过 scalafmtCheckAll（只有 CI 与合并列车查）⇒ 本地全绿必须含格式。
+// sbt 缺席的环境（GitHub CI static 无 JVM）退出码 2 记 SKIP，不假红也不假绿。
 import { spawn, spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -713,6 +716,8 @@ export const CHECKS = [
       'scripts/check-ui-structure.mjs', 'scripts/check-copy-budget.mjs', 'scripts/check-button-source.mjs',
       // 写时复制 M1 闸（2026-11-19）：新闸本体同受 lint 覆盖。
       'scripts/check-wt-cow.mjs',
+      // 格式腿执行器（2026-12-23 格式门批）：闸本体同受 lint 覆盖。
+      'scripts/check-scalafmt.mjs',
       // 差异面设计单源闸（2026-12-16）：闸本体同受 lint 覆盖（单测在 scripts/tests/）。
       'scripts/check-diff-design-single-source.mjs',
       // dock 悬浮批（2026-11-21，第 9 道设计闸）
@@ -816,6 +821,14 @@ export const CHECKS = [
     argv: [process.execPath, 'tests/session-window-parity.spec.mjs'] },
   nodeCheck('sdd', 'check-sdd', ['static']),
   nodeCheck('sdd-changed', 'check-sdd', ['sdd-changed']),
+  // 格式腿（2026-12-23 格式门批）：交付方自报「全绿」却从未跑过 scalafmtCheckAll
+  // （此前只有 CI 与合并列车查）⇒ static 档收编 scalafmtCheckAll，判据与 Makefile
+  // fmt-check / CI 合并列车同命令。sbt 启动是本档最重的一条腿故垫底执行；经
+  // scripts/check-scalafmt.mjs 执行器跑（Windows 下 sbt 是 sbt.bat 须 shell 解析 +
+  // sbt 缺席环境退出码 2 ⇒ envSkip 记 SKIP，不假红不假绿；依赖同批 .scalafmt.conf
+  // 除名 project.git，否则 Windows 上 git 清单引号 CJK 路径直接崩）。
+  { name: 'scalafmt', profiles: ['static'], timeoutMs: 600_000, envSkip: true,
+    argv: [process.execPath, 'scripts/check-scalafmt.mjs'] },
 ];
 
 export function selectChecks(profile, base, manifestTmp) {
