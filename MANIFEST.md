@@ -1,3 +1,59 @@
+# B-7 桌面打包形态批 — 批记录
+
+- 台账：#5956（独立 App 纯原生路线 B；批序按 B-6 建议「B-7 桌面打包形态」，roadmap 表内 B-7 Android 冻结不顺延）
+- 分支：`feat/app-native-b7-20261223`，自 feat/base 实测 tip `84d4ce1b7`（B-6 合入 13412a381 之后 + bot-creator-card）切出
+- 提交：`ecc69c6ff`（主批 13 files，+968/−25）→ `7ec1c8913`（枚举穷尽补 case）→ `fcea8e0e4`（B6LIVE 基线竞态修复）
+- 日期：2026-12-23
+- 状态：实现与验证完成——xcodeproj Debug/Release 双构过、swift test 176 全绿、桌面 E2E 12/12、dmg 挂载回验过、iOS 目的地编译过；不合入（留合入列车）
+
+## B-7 做了什么（桌面打包形态四件套；B-6 NOT-RUN 表前四项清账）
+
+| 件 | 落地面 | 要点 |
+|---|---|---|
+| `native/macos/scripts/make-xcodeproj.py`（新） | xcodeproj 工程化 | python3 stdlib 零依赖；确定性 UUID 重跑 diff 稳定；app target `StandKitDesktop` 直编壳源码，`XCLocalSwiftPackageReference` + 链 StandKitCore/StandKitUI 包产品；objectVersion 77 + `packageReferences` + 产品依赖带 `package` 键（与 B-5 真工程基准逐键对齐后过 xcodebuild 27.3） |
+| `native/macos/app/Info.plist` + `.entitlements`（新） | 形态静态文件 | 显示名 Stand Desktop；版本 PlistBuddy 戳入；Sandbox 关 + network.client（沙盒裁定 = D 系列） |
+| `native/macos/scripts/make-release-bundle.sh`（新） | 签名 | 生成 → xcodebuild Release → 版本戳 → ad-hoc codesign（hardened runtime）→ `codesign -v` + `spctl` 预期 rejected 读数 |
+| `native/macos/scripts/make-dmg.sh`（新） | dmg | staging（app + /Applications 软链）→ hdiutil UDZO → 只读挂载回验；产物名形合 `publish-update.py --desktop-mac` 约定 |
+| `native/macos/scripts/make-appcast.py`（新） | Sparkle 交换面 | Sparkle 2 形 appcast.xml（EdDSA 槽位占位）；`--sparkle` 旗标挂远程包引用（生成面已验证，resolve 因无网失败 = NOT-RUN） |
+| `StandKitCore/Update/UpdateChecker.swift` | 桌面槽 | `DesktopAppSlot`（version 可缺席——旧形清单显式降级不猜不回退）解码 + `checkMac` + `noDesktopSlot`；抽取公共 `fetchManifest()` |
+| `StandKitDesktop/DesktopApp.swift` | 更新通道 + 埋点修复 | `B7UPD` 读数行（复用 B-5 清单地址 env；只读数不下载不安装）；**B6LIVE 基线改在通道 attach 前采样**（修复 B-6 埋点竞态：release 时序下 WS 初始推送先落镜 ⇒ 基线被吃 ⇒ 永不触发） |
+| `StandKitUI/SessionListModel.swift` | 穷尽性 | 更新横幅 switch 补 `noDesktopSlot` case（ios 路径不可达，仅穷尽性） |
+| `Tests/UpdateCheckerTests.swift` | +4 用例 | mac 槽 available/upToDate/noDesktopSlot/旧形缺 version 显式降级 |
+| `desktop-e2e.sh` | +LEG-6 | 更新腿（本地清单源 fixture 99.0 > 0.1.0 → B7UPD）；读数行正则 B6→B[67] 泛化 |
+| `scripts/publish-update.py` | 槽位 version | desktop 槽补 `version` 键（additive；rollout `.get()` 读法不受影响）；与 ios 槽同形 |
+
+## B-7 验证读数（全部实测）
+
+- xcodeproj Debug/Release 双构 **BUILD SUCCEEDED**；`swift test` **XCTest 160/0 + Swift Testing 16/16 = 176 全绿**（基线 172 + 4）；iOS 目的地编译（generic/platform=iOS Simulator，StandKitUI scheme）**BUILD SUCCEEDED**。
+- 发布链：`B7SIGN codesign-verify=OK`（Signature=adhoc，flags=0x10002(adhoc,runtime)）；`spctl rejected`（无 Developer ID 预期）；dmg `stand-desktop-0.1.0-mac.dmg` sizeBytes=1735665、sha256 `c817780b…176e149d`、挂载回验 `B7DMG-SIGN mounted-app codesign-verify=OK`；appcast.xml 生成。
+- 桌面 E2E 首轮 11/12（LEG-3 FAIL = B6LIVE 基线竞态，诊断入档）→ 修复后终轮 **12/12 全 PASS**：LEG-1 3212ms / LEG-2 sessions=12 / LEG-3 push-on-reconnect `B6LIVE sessions=13` / LEG-4 engineRows=1 / LEG-5 离线 13 会话 / **LEG-6 `B7UPD update-available version=99.0`** / cleanup DELETE 200 / 共存×5（引擎 PID 2445 不变、auth 只读、零监听、自有根 3 文件）。
+- 作者 2026-12-23 22:37 补充令回应：①iPhone 13 Pro 已连——B-7 无真机腿，已补 iOS 目的地编译腿；真机签名前置（Xcode 登录 Apple ID）照旧 NOT-RUN；②原生端保留 Stand 设计风格——B-7 零 UI 改动、原样复用 StandKitUI 令牌面，web 令牌逐项对账登记为桌面精修批首项。
+
+## B-7 NOT-RUN（不静默）
+
+| 项 | 原因 / 前置 |
+|---|---|
+| Developer ID 签名 + 公证 | 需作者证书 + App Store Connect API key（凭据面 + GUI）；ad-hoc 本机可跑 |
+| Sparkle 实接 | Mac 无出网（github 000 实测）+ EdDSA 私钥面；交换面已备（--sparkle 生成面已验证 + make-appcast.py） |
+| 应用图标 .icns | 需设计源图 |
+| 桌面更新下载/安装动作面 | = Sparkle 实接或 D 系列安装器语义（本批只读数） |
+| 真机腿 | B-7 范围 = 桌面打包形态；设备已连归属后续批 |
+| Windows 原生壳 | D 系列（B-6 既登记） |
+
+## B-7 下一批建议
+
+1. **桌面精修批**：web 控制台设计令牌逐项对账（作者 22:37 令）+ .icns + 桌面通知/深链专调。
+2. **iOS 真机矩阵复跑**：设备已连，B-5 八项矩阵 + 重签循环可续（前置 Xcode 登录 Apple ID，作者 GUI）。
+3. **发布批**：`publish-update.py --desktop-mac` 槽位链路端到端就绪；首次真实桌面发布走 release 流程。
+4. **引擎批候选**：REST 建会话跨连接 live 广播（B-6 起登记未修）。
+
+## B-7 红线遵守与证据
+
+- 不 push、不打 tag、不改 VERSION、不重启 :6138（引擎 PID 2445 全程不变）、不合入 feat/base、凭据零打印（E2E 日志 `<redacted>`）；主检出只读；Mac 构建全走 device=Mashiros-MacBook-Pro；临时文件服务器（Win :6399 / Mac :17399）交付前关闭双确认（curl 000 + 无监听者）。
+- 证据：`D:\stand\stand\.stand\tmp\app-native-b7-20261223\evidence\`（终轮/首轮 readings、腿日志×6、截图×6、dmg、appcast、构建读数与作业日志）；Mac scratch `~/stand-native-b7-20261223/`；vault 回执 `独立App纯原生路线B_B7桌面打包形态批回执__20261223_*.md`。
+
+---
+
 # B-6 桌面原生批 — 批记录
 
 - 台账：#5956（独立 App 纯原生路线 B）
