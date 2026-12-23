@@ -814,3 +814,27 @@ Sublime / Notepad++ / JetBrains 的安装器默认**不写 PATH**（VS Code 用�
 - **验证**: node --test 26/26 绿（shell-core 12 + console-net 14）；copy-bundle 全链实跑绿（web-dist 448 源/390 懒块/orphans 0，523 文件 sha256 全量校验，payload 32.0MB，bundle `ba1b94b22d8b`，引擎 build `2026.12.15-beta.1`）；生成 boot.js `node --check` 语法绿 + 注入点复核（head 首位单次）；四组合截图（Playwright+mock 桥，壳页初始/离线 × 亮/暗）+ 附赠控制台本地原点离线渲染 2 张（自家离线横幅完整渲染，非白屏）——`.stand/tmp/app-offline-a1-20261223/evidence/`。
 - **未验证项（本机无 Xcode/Android SDK）**: 原生 ws* / getJson 两端编译与真机行为、CapacitorHttp 真机 cookie 面（iOS WKWebView 与原生库同步）、真机冷启动/断网矩阵（A 稿 :215-227）、APK/IPA 出包——归 phone-install/#5950 真机批与 M-2。boot.js 的 loginHint 透传为异步注入，模块期即读 `__NF_LOGIN_HINT__` 的消费方存在理论竞态（现有消费方均为函数期读取，实跑未见异常；真机批复核）。
 - **红线遵守**: 未 push、未打 tag、未改 VERSION（只读）、未重启 :6138、未碰凭据；引擎侧（scala/web/js）零改动；主检出 D:\stand\stand 零触碰（隔离 worktree `.stand/worktrees/app-offline-a1-20261223`）；过程件/截图全落 `.stand/tmp/app-offline-a1-20261223/`。
+
+# Worktree Manifest — 切片⑦ A-2 消息镜像+发件箱+重连同步（feat/app-offline-a2-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `feat/app-offline-a2-20261223`（自 feat/base @ `687ce369a` 实测 tip 切出；waiting-merge，不 push）
+- **Task**: 台账 #5959——作者 2026-12-23 11:27 选定「路线 A：⑥→⑦ 连做」，A-1 已合入（687ce369a），本批 A-2（报告 `app-native-20261223` §7.2 路线 A）。明确不做：推送提醒（另批）、桌面端。
+- **定位结论（只读侦察，2026-12-23 12:0x）**:
+  - **客户端幂等键：有**——`clientMessageId` 三条发送腿全带（typeless 帧/immediateInput/userMessage，WebSocketRoutes.scala:3829、WsSessionChatHandlers.scala:1410/1451）；服务端 `AgentSession.checkDuplicate` 近 100 条内存去重 → `messageDuplicate`（AgentSession.scala:19-56）；前端队列持久化时钉死同 id（input.js persistQueue）。**引擎零改动**。
+  - **游标增量：无 since/after 显式游标**，但 WS `getHistory` 已有 `knownFingerprint` 指纹增量谈判（`unchanged:true` / `appendDelta:true` 尾增量，WsSessionChatHandlers.scala:2138-2184）；REST 只有 limit/offset（SessionRoutes.scala:146-217）。**复用指纹谈判为游标，引擎零改动**。
+  - **消息镜像 IndexedDB：已有深镜**——`chat/sessionHistoryCache.js`（#5840）：`nfSessionHistIdbV1` 60 会话×200 条×2MB、按会话存取、schema 带版本、acct 分区、指纹随条持久、冷启动水合 + top-20 空闲预取（sessionPrefetch.js）。⊇ 简报 20×200。
+  - **发件箱：已有**——input.js f1-send-queue：localStorage 持久队列（上限 100、offline 标记、幂等键、附件元数据）+ qattachvault（附件字节入 IDB）+「待送达」UI + 重连 flushOfflineQueue 按序补发 + materializeOfflineBubbles。
+  - **真实缺口**：①会话清单无镜像（sessionList 帧只进内存，断网冷启动侧栏空）；②断网冷启动无入口（auto-restore 挂在 sessionList 帧上，帧到不了 = 不恢复）；③UI 为单会话架构（#session-list 已退役，回落入口 = 落点恢复）。
+- **本批改动（1 新 1 改 + 2 测试，全部前端，引擎零改动）**:
+  - 新：`src/main/resources/web/js/offlineSessionMirror.js`——会话清单 IndexedDB 镜像（新库 `nfOfflineMirrorV1` v1，**刻意分库**：复用 #5840 库加 store 需升版本号，其旧版 open 会吃 VersionError 静默杀死消息镜像；行 schema=1 + acct 分区 + deviceScopedKey 行键 + 上限 100 保服务端序；零静态 import，node --test 可直测）。
+  - 改：`src/main/resources/web/js/main.js` 三处——①sessionList 处理器渲染后尽力落镜（saveSessionListMirror，失败静默）；②boot 期（restoreQueue 后）读镜 seed：权威帧未到（!initialSessionListReceived）时以镜像走**与真帧同一条渲染路径**（renderSessionSidebar ⇒ state.sessions/activeSessionId 落位 ⇒ resetChatForActiveSession ⇒ 既有 IDB 消息镜像重放腿打开上次会话）；只补空场、不置权威标志，真帧到达照常整替；③两条 import。
+  - 测试：`tests/offline-session-mirror.test.mjs`（6 用例：normalize 收口/截尾/拒形、acct 分区、schema 闸、seed 判定真值表）；`tests/mobile-offline-console.spec.mjs`（自足 playwright：断网冷启动全链 + 四组合截图）。
+- **验证**（evidence `D:\stand\stand\.stand\tmp\app-offline-a2-20261223\evidence\`）:
+  - 全量 node --test（59 文件，改前基线 vs 改后）：**红集逐字相同（22 条既有红，零新增红）**；新增单测 6/6 绿。
+  - 自足 spec `tests/mobile-offline-console.spec.mjs`：**8/8 PASS**——P0 断网 boot（横幅 offline、无镜空场不崩、双镜落成）；P1+P2 冷启动直进上次会话 + 历史从 #5840 镜像重放（用户/助手行同屏）；P3 离线先写后发（「待送达」标 + message_queue 持久队列含文）；P4 零未捕获异常；四组合截图（手机/桌面 × 亮/暗）`evidence/shots/`。
+  - copy-bundle 全链实跑绿（bundle `e82fa24804d1`，524 文件 sha256 全量校验，payload 32.0MB，引擎 build 2026.12.15-beta.1，boot shim 照常生成）——A-1 壳内本地原点链路未被破坏。
+  - mobile 壳测试 26/26 绿（shell-core 12 + console-net 14）。
+  - 不跑 sbt（Scala 零改动）；不跑全量 playwright 套件（59 文件 node 套件即本批门）。
+- **未验证项 / 开放项**: 重连补发与指纹增量的服务端帧行为未在本批 spec 模拟（既有服务端语义 + node 套件盖；真机矩阵归 M-2）；镜像清单对「登录后」账号分区（acct≠''）的行只过单测，浏览器侧未布登录态；FM 消息面（好友/群/设备名单）离线仍按既有闸呈现（未登录显示登录门——名单本就是服务端权威，不在本批镜像面）；非活跃会话离线打开无缓存时仅占位/加载态（镜像范围=访问过+top-20 预取，符合 20×200 口径）。
+- **红线遵守**: 未 push、未打 tag、未改 VERSION（只读）、未重启 :6138、未碰凭据、未动引擎（Scala 零改动）；主检出 D:\stand\stand 零触碰（隔离 worktree `.stand/worktrees/app-offline-a2-20261223`）；未动别的在飞 worktree；过程件/截图全落 `.stand/tmp/app-offline-a2-20261223/`。
