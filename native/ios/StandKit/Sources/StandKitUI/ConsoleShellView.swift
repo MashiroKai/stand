@@ -268,6 +268,12 @@ public struct ConsoleShellView: View {
             configurePanels()
             applyE2EAutoPanel()
             applyE2EAutoHeader()
+            // B-11 E2E 脚手架：注入路径导入真腿 + 直录自动起腿（面板装配后串行触发；
+            // 缺席零开销）。
+            Task {
+                await recordingsModel.applyE2EImportIfNeeded()
+                await recordingsModel.applyE2ECaptureIfNeeded()
+            }
             // E2E 脚手架：等镜像里解析出目标会话就自动选中（最多 60s；未启用零开销）。
             if model.autoOpenDetailId != nil {
                 for _ in 0..<120 {
@@ -501,6 +507,9 @@ public struct ConsoleShellView: View {
             api: model.panelAPI, hasCredential: hasCred,
             kvGet: { key in model.state(key) },
             kvSet: { key, value in model.setState(key, value: value) })
+        // B-11 E2E 脚手架：录音导入真腿注入路径 + 直录自动起腿（App 壳从 env 装配）。
+        recordingsModel.e2eImportPath = model.e2eRecImportPath
+        recordingsModel.e2eCaptureStart = model.e2eRecCapture
         favoritesModel.configure(api: model.panelAPI, hasCredential: hasCred)
         filesModel.configure(wsChannel: model.wsChannel, liveEngine: model.liveEngine)
         projectsModel.configure(api: model.panelAPI, hasCredential: hasCred)

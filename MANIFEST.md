@@ -1,3 +1,30 @@
+# B-11 录音面板打通批 — 批记录
+
+- 台账：接 B-10（基线 500ba98c8）——①录音面板动作面打通（导入/直录真端点 + 403 根因闭环）②usage 热力图复刻（web 同构）③摘要行工具计数与展开行不符勘误（B-10 未定项）④同尺寸对照截图
+- 分支：`feat/app-native-b11-20261224`（自 500ba98c8 切出）
+- 提交：`fb8d3cd61`（主批 17 files，+1817/−2）→ 本批块追加
+- 日期：2026-12-24
+- 状态：实现与验证完成——swift build 过（44.6s）；swift test 全绿（XCTest **204/0** + Swift Testing **16/16**）；桌面 E2E 基线 **13/13** + B-11 腿 **4/4** + 共存×5 全 PASS（读数 e2e-out/{baseline,b11}/readings.jsonl）；截图 4/4（recordings+usage × 亮/暗，2880×1800 应用内自渲染）
+- **403 根因闭环（①a，两层，curl 实证 + 代码链）**：传输层零差异，差异在**凭据轨**——属主面（recordings/uploads/captures）经 `GatewayOwnership.principal`（GatewayOwnership.scala:21-24）：**`ViaBearer ⇒ Unknown` 无条件**（文件令牌设计上不具备属主能力，OwnerAccess.scala:9-10 类文档明言），Bearer-only 一律 403（RecordingRoutes.scala:49-56：None→401 / Unknown→403）；桌面 app 骑**引擎铸造的 local-ticket 会话 cookie**（stand_session；会话轨优先 GatewayAuth.scala:193-196 → localTicketOnLeg 环回腿 GatewayAuth.scala:102-103 + LoopbackLeg.scala:33-34 → `ViaSession(accountSub="local")` → `Account("local")`）→ 200/201。铸造链：POST /api/auth/console-ticket（AuthAdminRoutes.scala:28-29，BearerFileOnly 轨 120s 一次性）→ 会话按票 origin 原样落（ConsoleTicketRoutes.scala:32）→ Set-Cookie。会话快照对账：jar sid ≡ 快照行（origin=local-ticket acc=local live，最后触摸持续推进）。curl 带同 cookie 重放 **200 复现闭环**。B-9「桌面 200 vs curl 403」同源（app 骑会话 cookie，token 无关）。
+
+## B-11 做了什么（录音面板 + 热力图 + 计数勘误）
+
+| 件 | 落地面 | 要点 |
+|---|---|---|
+| `EnginePanelAPI.swift` | B-11 DTO | UploadSingleResponse/RecordingImportResponse/CaptureCreatedResponse/CaptureFinalizeResponse（~L460-532）+ CaptureChunkAck 文件作用域（嵌协议扩展内派生 Equatable 会炸「protocol is broken」）+ 契约默认扩展 |
+| `EngineAPI.swift` | 协议要求 | 9 个新协议要求（B-9 教训：新能力必须升协议要求）+ EngineRequestFactory 九构造器 + jsonPost 助手 |
+| `URLSessionEngineAPI.swift` | wire 实现 | 9 实现（uploads/single、imports、captures 创建/finalize、chunk PUT、行删除/重试） |
+| `MicCaptureRecorder.swift`（新） | 直录 | AVAudioEngine→16k 单声道 PCM16→5s 分块回调 |
+| `ConsolePanels.swift` | 面板动作面 | RecordingsPanelModel：importAudioFile/startRecording/stopRecording/cancelRecording/deleteRow/retryRow + fileImporter + 结果横幅（HTTP 码+引擎码）+ 诚实空态（B11REC 打点）；UsagePanelModel：heatmapWindow/heatmapGrid 53 列×7 行/dayKey/costLevel/hitLevel/loadHeatmap（B11USAGE 打点）；UsageOverlayView 热力图段（模式切换/月份标尺/斜纹 hit-0/图例/tooltip） |
+| `DesignTokens.swift` | 令牌 | usageCell1..4（亮 #5b7fbf α .15/.32/.55/.85、暗 #78a0dc α .25/.45/.68/.92，web usage.css 同源）+ DesignTokenParityTests 夹具三处同步 |
+| 接线 | 下发 | SessionListModel e2eRecImportPath/e2eRecCapture + DesktopApp env（STANDKIT_E2E_REC_IMPORT/REC_CAPTURE）+ ConsoleShellView configurePanels + .task 链；make-desktop-app.sh 加 NSMicrophoneUsageDescription |
+| 测试 | 单测 | PanelWireTests +5（上传/导入/行操作 wire 形状+解码夹具）、UsageHeatmapTests 新 6 测、TurnGroupingTests +1（摘要计数=展开过程行数一致断言） |
+| `desktop-e2e-b11.sh`/`desktop-shots-b11.sh`（新） | E2E/截图 | B-11 4 腿+共存×5（只杀自有 APP_PID）；recordings+usage × 亮暗 4 张 |
+
+- **E2E 读数**：b11-usage-heatmap（buckets=8 nonZero=8 costLevels=[0,4,2,1,1]——引擎全年窗只有 8 天用量数据，诚实如实渲染）；b11-rec-import（**upload 200 → import 503 ENGINE_NOT_CONFIGURED**——真腿已通到引擎配置检查，引擎侧未配转写引擎，结果如实上屏）；b11-rec-capture（**capture 创建成功+麦克风真起+chunk seq=0 bytes=161900 真上传成功**）；b11-turn-count-match（headers=2 countChecked=2 countMismatch=0）
+- **勘误（③）**：B-10 vault 文档「摘要行工具 0 次/五枚 Bash 行」系误读——实证 b10-light-detail-{collapsed,expanded}.png 摘要行「工具 9 次」↔ 9 枚 Bash 过程行（2+7）一致；本批把目视判据升级为机器判据（单测断言 + B11TURN E2E 读数）
+- **诚实面**：hit-0 用斜纹近似档（web 端同款视觉近似）；usage 分时曲线/维度筛选未接；导入腿 503 为引擎侧未配转写引擎（非 native 缺陷），空态如实上屏
+
 # B-10 回合折叠批 — 批记录
 
 - 台账：接 B-9（基线 496d24b14）——web turnGroup 折叠原生移植（摘要行 + 过程行只隐不删）+ 头部右簇五面板（搜索/定时/后台任务/语音/画布）+ 亮暗两态对照截图

@@ -174,4 +174,104 @@ final class PanelWireTests: XCTestCase {
         XCTAssertEqual(req.url?.path, "/api/sessions/s1/read")
         XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
     }
+
+    // MARK: B-11 ①b 录音导入/直录 wire 面（对齐锚点 UploadRoutes.scala:25/:373 +
+    //   RecordingRoutes.scala:181-448；web recordingApi.js 同源）
+
+    func testUploadSingleIsRawBodyPostWithQuery() throws {
+        let req = try EngineRequestFactory.uploadSingle(
+            name: "周会.wav", mime: "audio/wav", data: Data([1, 2, 3]), config: config)
+        XCTAssertEqual(req.httpMethod, "POST")
+        XCTAssertEqual(req.url?.path, "/api/uploads/single")
+        let comps = URLComponents(url: try XCTUnwrap(req.url), resolvingAgainstBaseURL: false)
+        let items = Dictionary(uniqueKeysWithValues: (comps?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(items["sessionId"], "recordings")
+        XCTAssertEqual(items["name"], "周会.wav")
+        XCTAssertEqual(items["mimeType"], "audio/wav")
+        // 裸文件体（非 multipart 非 base64），Content-Type = 文件 MIME。
+        XCTAssertEqual(req.value(forHTTPHeaderField: "Content-Type"), "audio/wav")
+        XCTAssertEqual(req.httpBody, Data([1, 2, 3]))
+    }
+
+    func testRecordingsImportBodyShape() throws {
+        let req = try EngineRequestFactory.recordingsImport(
+            path: "recordings/a.wav", title: "周会", projectId: nil, sourceUrl: nil,
+            engineId: nil, hotwords: ["热词A"], config: config)
+        XCTAssertEqual(req.httpMethod, "POST")
+        XCTAssertEqual(req.url?.path, "/api/recordings/import")
+        let obj = try JSONSerialization.jsonObject(with: XCTUnwrap(req.httpBody)) as? [String: Any]
+        XCTAssertEqual(obj?["path"] as? String, "recordings/a.wav")
+        XCTAssertEqual(obj?["title"] as? String, "周会")
+        XCTAssertEqual(obj?["hotwords"] as? [String], ["热词A"])
+        XCTAssertNil(obj?["projectId"]) // 缺席键不落（web 同形）
+    }
+
+    func testCaptureCreateChunkFinalizeDiscardShapes() throws {
+        let create = try EngineRequestFactory.captureCreate(
+            sampleRate: 16_000, channels: 1, mimeType: "audio/pcm", config: config)
+        XCTAssertEqual(create.httpMethod, "POST")
+        XCTAssertEqual(create.url?.path, "/api/recordings/captures")
+        let body = try JSONSerialization.jsonObject(with: XCTUnwrap(create.httpBody)) as? [String: Any]
+        XCTAssertEqual(body?["sampleRate"] as? Int, 16_000)
+        XCTAssertEqual(body?["channels"] as? Int, 1)
+        XCTAssertEqual(body?["mimeType"] as? String, "audio/pcm")
+
+        let chunk = try EngineRequestFactory.captureChunk(
+            captureId: "cap1", seq: 3, data: Data(repeating: 7, count: 8), config: config)
+        XCTAssertEqual(chunk.httpMethod, "PUT")
+        XCTAssertEqual(chunk.url?.path, "/api/recordings/captures/cap1/chunks/3")
+        XCTAssertEqual(chunk.value(forHTTPHeaderField: "Content-Type"), "application/octet-stream")
+        XCTAssertEqual(chunk.httpBody?.count, 8)
+
+        let fin = try EngineRequestFactory.captureFinalize(
+            captureId: "cap1", title: nil, config: config)
+        XCTAssertEqual(fin.httpMethod, "POST")
+        XCTAssertEqual(fin.url?.path, "/api/recordings/captures/cap1/finalize")
+        XCTAssertNil(fin.httpBody) // title 缺席 = 空体（引擎 attemptAs 宽容）
+
+        let del = try EngineRequestFactory.captureDiscard(captureId: "cap1", config: config)
+        XCTAssertEqual(del.httpMethod, "DELETE")
+        XCTAssertEqual(del.url?.path, "/api/recordings/captures/cap1")
+    }
+
+    func testRecordingRowActionShapes() throws {
+        let del = try EngineRequestFactory.recordingDelete(id: "r1", config: config)
+        XCTAssertEqual(del.httpMethod, "DELETE")
+        XCTAssertEqual(del.url?.path, "/api/recordings/r1")
+
+        let retry = try EngineRequestFactory.recordingRetry(id: "r1", engineId: nil, config: config)
+        XCTAssertEqual(retry.httpMethod, "POST")
+        XCTAssertEqual(retry.url?.path, "/api/recordings/r1/retry")
+        XCTAssertNil(retry.httpBody)
+
+        let rename = try EngineRequestFactory.recordingRename(id: "r1", title: "新名", config: config)
+        XCTAssertEqual(rename.httpMethod, "PATCH")
+        XCTAssertEqual(rename.url?.path, "/api/recordings/r1")
+        let obj = try JSONSerialization.jsonObject(with: XCTUnwrap(rename.httpBody)) as? [String: Any]
+        XCTAssertEqual(obj?["title"] as? String, "新名")
+    }
+
+    func testB11WireDecodesEngineResponseShapes() throws {
+        // 上传腿（UploadRoutes.scala:373 键面）。
+        let up = try JSONDecoder().decode(UploadSingleResponse.self, from: Data(
+            #"{"ok":true,"resourceKey":"recordings/a.wav","name":"a.wav","size":3,"sha256":"abc"}"#.utf8))
+        XCTAssertEqual(up.resourceKey, "recordings/a.wav")
+        // 草稿创建（RecordingRoutes.scala:229）。
+        let cap = try JSONDecoder().decode(CaptureCreatedResponse.self, from: Data(
+            #"{"ok":true,"captureId":"cap1","createdAtMs":1700000000000}"#.utf8))
+        XCTAssertEqual(cap.captureId, "cap1")
+        // finalize 202（RecordingRoutes.scala:1129-1134：recording = asSummary 子集）。
+        let fin = try JSONDecoder().decode(CaptureFinalizeResponse.self, from: Data(
+            #"{"ok":true,"recordingId":"r9","recording":{"id":"r9","title":"直录录音","status":"queued"}}"#.utf8))
+        XCTAssertEqual(fin.recordingId, "r9")
+        XCTAssertEqual(fin.recording?.status, "queued")
+        // import 202 / retry（同形 {ok, recording}）。
+        let imp = try JSONDecoder().decode(RecordingImportResponse.self, from: Data(
+            #"{"ok":true,"recording":{"id":"r8","title":"周会","status":"queued"}}"#.utf8))
+        XCTAssertEqual(imp.recording?.title, "周会")
+        // 分块回执宽容（引擎写 putChunk 结果对象；本端只认 ok 面）。
+        let ack = try JSONDecoder().decode(CaptureChunkAck.self, from: Data(
+            #"{"ok":true,"seq":3,"receivedBytes":8,"totalBytes":8}"#.utf8))
+        XCTAssertEqual(ack.ok, true)
+    }
 }

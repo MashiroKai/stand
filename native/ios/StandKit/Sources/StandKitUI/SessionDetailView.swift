@@ -404,6 +404,28 @@ public struct SessionDetailView: View {
                 h.header.map { expandedTurns.contains($0.turnKey) } ?? false
             }.count
             NSLog("B10TURN headers=\(headers.count) expanded=\(expanded) collapsed=\(headers.count - expanded) rows=\(model.messages.count)")
+            // B-11 ③ 计数一致读数（机器判据）：每枚摘要行「工具 N 次」= 该轮组内
+            // type=tool 行数——B-10 未定项收口（文档曾目视误读，TurnGroupingTests 同判据）。
+            if !headers.isEmpty {
+                var groups: [[TurnPlanElement]] = []
+                for el in turnPlan {
+                    if el.kind == .header || groups.isEmpty { groups.append([el]) }
+                    else { groups[groups.count - 1].append(el) }
+                }
+                var checked = 0
+                var mismatched = 0
+                for g in groups {
+                    guard let h = g.first, h.kind == .header, let header = h.header else { continue }
+                    let toolsInGroup = g.filter { $0.message?.type == "tool" }.count
+                    let declared = header.segments.compactMap { seg -> Int? in
+                        guard seg.hasPrefix("工具 "), seg.hasSuffix(" 次") else { return nil }
+                        return Int(seg.dropFirst(3).dropLast(2))
+                    }.first ?? 0
+                    checked += 1
+                    if declared != toolsInGroup { mismatched += 1 }
+                }
+                NSLog("B11TURN headers=\(headers.count) countChecked=\(checked) countMismatch=\(mismatched)")
+            }
         }
     }
 

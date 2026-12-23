@@ -74,7 +74,11 @@ final class DesignTokenParityTests: XCTestCase {
         {"name": "inputBg",         "light": "#f5f6f8", "dark": "#0e1117", "_ref": "base.css --color-frame-input-bg（102/237/347）"},
         {"name": "convPinnedBg",    "light": "#e5e6e9", "dark": "#ffffff", "lightAlpha": 0.58, "darkAlpha": 0.055, "_ref": "friends.css --conv-pinned-bg（734-744：frame-hover 58% 洗选 / white 5.5%）"},
         {"name": "badgeCountBg",    "light": "#07c160", "dark": null,  "_ref": "stand-tokens.css --badge-count-bg（74：= --st-primary）B-9"},
-        {"name": "badgeCountFg",    "light": "#ffffff", "dark": null,  "_ref": "stand-tokens.css --badge-count-fg（75）B-9"}
+        {"name": "badgeCountFg",    "light": "#ffffff", "dark": null,  "_ref": "stand-tokens.css --badge-count-fg（75）B-9"},
+        {"name": "usageCell1",      "light": "#5b7fbf", "dark": "#78a0dc", "lightAlpha": 0.15, "darkAlpha": 0.25, "_ref": "usage.css .ud-cell level-1（255-256/268-269：sapphire α.15 / 暗 α.25）B-11"},
+        {"name": "usageCell2",      "light": "#5b7fbf", "dark": "#78a0dc", "lightAlpha": 0.32, "darkAlpha": 0.45, "_ref": "usage.css .ud-cell level-2（257-258/268-269）B-11"},
+        {"name": "usageCell3",      "light": "#5b7fbf", "dark": "#78a0dc", "lightAlpha": 0.55, "darkAlpha": 0.68, "_ref": "usage.css .ud-cell level-3（259-260/268-269）B-11"},
+        {"name": "usageCell4",      "light": "#5b7fbf", "dark": "#78a0dc", "lightAlpha": 0.85, "darkAlpha": 0.92, "_ref": "usage.css .ud-cell level-4（261-262/268-269）B-11"}
       ],
       "type": [
         {"name": "display",  "size": 20,   "weight": 600, "_ref": "design-system.css --ds-fs-display / --ds-fw-title"},
