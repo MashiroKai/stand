@@ -27,6 +27,16 @@
 #     直接镜像（v3 的 Stage1 是 restart.sh 杀树重启；Windows 无 SIGTERM，第一期不引杀）。
 #   - 维护暂停旗标 <Home>\logs\watchdog-paused 只读不删（与 v3 同纪律：创建与删除
 #     是 `stand stop` / `stand start` 的职责，本脚本只看它）；TTL 过期视为残留，恢复巡检。
+#     v3.1（2026-12-23 事故批③）旗主存活绑定: 旗内首行 = 创建者 pid（stand-restart.sh
+#     begin_action_mode 写入）——旗主已死 ⇒ 旗是重启脚本 SIGKILL/OOM 残留（EXIT trap 全灭）
+#     ⇒ 恢复巡检，消除「重启者死了、看门狗还被按着」的静默空窗（2026-12-23 事故 45min
+#     停机的直接放大器）。无 pid 的旧形旗（手工 touch）→ 仍按原 TTL 语义。
+#   - LEG-WINDOW 保险丝（v3.1，2026-12-23 事故批④）: restart.sh 从「开始停旧腿」到「新腿
+#     spawn 完成」之间落心跳 <Home>\logs\restart-leg-window.json；脚本若被 SIGKILL 级硬杀
+#     （引擎 halt 连带/OOM——EXIT trap 与 abort 兜底全灭），心跳滞留。判据 = 心跳过期
+#     （> LegWindowStaleSecs）+ 端口无监听者 + 无本实例引擎进程 ⇒ 「已停未起」成立 ⇒
+#     不等 FailThreshold 轮、直接按 DEAD 进 Stage1 拉起（仍受限速/冷却闸约束）。本脚本
+#     只读心跳、不删（清理是 restart.sh 的职责）。
 #   - 防重叠锁 <Home>\logs\guard\lock（目录锁，45 分钟视为陈旧接管——与 v3 LOCK_STALE 同值）。
 #   - 本脚本不读配置、不写配置、不碰登记任务；一切输入经参数进来（登记面在产品内）。
 #
@@ -41,6 +51,7 @@
 #   -PauseTtlSec 7200           暂停旗标 TTL（v3 PAUSE_TTL_SECS=2h）
 #   -DeafLogFreshSecs 600       日志新鲜窗（v3 DEAF_LOG_FRESH_SECS）
 #   -LockStaleSec 2700          锁陈旧阈值（v3 LOCK_STALE=45min）
+#   -LegWindowStaleSecs 600     LEG-WINDOW 保险丝心跳过期阈值（v3.1，2026-12-23 事故批④）
 #   -ShutdownStuckSecs 600      关机滞留宽限秒数（持续观察满该值才升级动作；0=立即）
 #   -ShutdownStuckAction terminate  到期动作：terminate（自动终止本实例僵尸）| warn（只告警）
 #
@@ -57,6 +68,7 @@ param(
     [int]$PauseTtlSec = 7200,
     [int]$DeafLogFreshSecs = 600,
     [int]$LockStaleSec = 2700,
+    [int]$LegWindowStaleSecs = 600,
     [int]$ShutdownStuckSecs = 600,
     [string]$ShutdownStuckAction = "terminate"
 )
@@ -68,6 +80,7 @@ $WLog = Join-Path $LogDir "watchdog.log"
 $GuardDir = Join-Path $LogDir "guard"
 $LockDir = Join-Path $GuardDir "lock"
 $PauseFlag = Join-Path $LogDir "watchdog-paused"
+$LegHeartbeat = Join-Path $LogDir "restart-leg-window.json"
 $FailsFile = Join-Path $GuardDir "wd-fails"
 $S1Log = Join-Path $GuardDir "wd-stage1-history"
 $CooldownFile = Join-Path $GuardDir "wd-cooldown-ts"
@@ -126,13 +139,30 @@ if (Test-Path -LiteralPath $LockDir) {
 New-Item -ItemType Directory -Force -Path $LockDir | Out-Null
 
 # ---- 维护暂停（旗标 TTL：过期旗视为残留，按非暂停路径继续；只读不删，与 v3 同纪律） ----
+# v3.1（2026-12-23 事故批③）: 旗内首行 = 创建者 pid。旗主已死 ⇒ 旗为重启脚本 SIGKILL/OOM
+# 残留（EXIT trap 全灭，没人会来删）⇒ 恢复巡检（详见文件头边界注记）。无 pid 的旧形旗按原 TTL 语义。
 $pauseAge = File-AgeSec $PauseFlag
 if ($null -ne $pauseAge) {
     if ($pauseAge -le $PauseTtlSec) {
-        Write-Wd "暂停中（watchdog-paused 存在，age=${pauseAge}s）——健康不管，不动作"
-        Set-Content -Path $FailsFile -Value "0" -Encoding ASCII
-        Remove-Item -LiteralPath $LockDir -Recurse -Force
-        exit 0
+        $ownerPid = $null
+        $ownerAlive = $true
+        try {
+            $ownerRaw = (Get-Content -LiteralPath $PauseFlag -TotalCount 1 -ErrorAction Stop | Select-Object -First 1)
+            if ("$ownerRaw" -match '^\s*(\d+)\s*$') {
+                $ownerPid = [int]$Matches[1]
+                $ownerAlive = ($null -ne (Get-Process -Id $ownerPid -ErrorAction SilentlyContinue))
+            }
+        } catch { $ownerAlive = $true }
+        if (-not $ownerAlive) {
+            Write-Wd "暂停旗主 pid=$ownerPid 已死（旗为重启脚本残留）——恢复巡检（旗只读不删）"
+        } else {
+            $ownerLabel = "无（旧形旗/手工 touch）"
+            if ($null -ne $ownerPid) { $ownerLabel = "$ownerPid" }
+            Write-Wd "暂停中（watchdog-paused 存在，age=${pauseAge}s，旗主 pid=${ownerLabel}）——健康不管，不动作"
+            Set-Content -Path $FailsFile -Value "0" -Encoding ASCII
+            Remove-Item -LiteralPath $LockDir -Recurse -Force
+            exit 0
+        }
     }
     Write-Wd "暂停旗已过期（age=${pauseAge}s > TTL=${PauseTtlSec}s）——恢复巡检"
 }
@@ -166,7 +196,16 @@ Write-Wd "健康检查失败 #$fails HTTP=$code"
 
 function Cleanup-Lock { Remove-Item -LiteralPath $LockDir -Recurse -Force }
 
-if ($fails -lt $FailThreshold) { Cleanup-Lock; exit 0 }
+# ---- LEG-WINDOW 保险丝（v3.1，2026-12-23 事故批④）: 阈值前快速通道 ----
+# 心跳过期 ⇒ 不因 fail 未达阈值而早退——保险丝需要走完探查与判定（判据见文件头边界注记），
+# 命中即本轮直接进拉起，把「已停未起」的发现窗从 FailThreshold×调度节拍（~6min）收敛到
+# 过期阈值 + 一个调度节拍。心跳不存在/不过期 ⇒ 本行行为与改前逐字一致。
+$hbAge = File-AgeSec $LegHeartbeat
+$hbStale = ($null -ne $hbAge -and $hbAge -gt $LegWindowStaleSecs)
+if ($fails -lt $FailThreshold -and -not $hbStale) { Cleanup-Lock; exit 0 }
+if ($hbStale) {
+    Write-Wd "LEG-WINDOW 心跳过期（age=${hbAge}s > ${LegWindowStaleSecs}s，fail=$fails/$FailThreshold）——保险丝快速通道: 本轮继续判定"
+}
 
 # ---- 五态鉴别（照抄 v3 判据，Windows 原语） ----
 # 监听者：Get-NetTCPConnection 优先，回退 netstat -ano 解析。
@@ -211,6 +250,23 @@ try {
         }
     }
 } catch { $engineAlive = $false }
+
+# ---- LEG-WINDOW 保险丝判定（阈值前快速通道在此裁决）----
+# 三条件全中（心跳过期 + 端口无监听 + 无本实例引擎进程）⇒「已停未起」成立 ⇒ 强制按 DEAD
+# 进 Stage1（该组合下分类器本就给 DEAD，这里落显式判定行，让日志能区分「普通真死」与
+# 「重启脚本死于停旧未起」）。任一不中 ⇒ 只记一行、绝不动作；心跳只读不删（清理是
+# restart.sh 的职责）。
+$fuseFire = $false
+if ($hbStale) {
+    if ($null -ne $listenerPid) {
+        Write-Wd "LEG-WINDOW 心跳过期但端口 :$Port 有监听者 ⇒ 旧腿仍在服，不动作（心跳为重启脚本残留，可人工清理）"
+    } elseif ($engineAlive) {
+        Write-Wd "LEG-WINDOW 心跳过期且端口失守，但本实例引擎进程仍在（pids=$($enginePids -join ',')）⇒ 走关机滞留/楔死既有路径，不保险丝拉起"
+    } else {
+        Write-Wd "LEG-WINDOW 保险丝命中: 心跳过期（age=${hbAge}s）+ 端口无监听 + 无本实例引擎进程 ⇒ 重启脚本极可能死于「已停未起」（SIGKILL 级，EXIT trap 与 abort 兜底全灭）⇒ 强制按 DEAD 进入拉起"
+        $fuseFire = $true
+    }
+}
 
 # 日志新鲜度：多候选取最近 mtime（v3 ③ 同款；候选 = stand.log / nebflow.log）
 $logBestAge = $null

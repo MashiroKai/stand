@@ -2,7 +2,7 @@
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
-$WatchdogScript = Join-Path $RepoRoot "src\main\resources\nebflow-watchdog.win.ps1"
+$WatchdogScript = Join-Path $RepoRoot "src\main\resources\stand-watchdog.win.ps1"
 if (-not (Test-Path -LiteralPath $WatchdogScript)) {
     throw "Missing watchdog script: $WatchdogScript"
 }

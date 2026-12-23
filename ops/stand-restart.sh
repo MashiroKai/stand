@@ -294,6 +294,11 @@ WATCH_LOG="$RESTART_TMPDIR/stand-restart-watch.log"
 REPORT="$RESTART_TMPDIR/stand-restart-last-run.txt"
 PREFLIGHT_OUT="$RESTART_TMPDIR/nebflow-preflight-compile.log"
 PAUSE_FLAG="$NF_HOME/logs/watchdog-paused"   # R5: watchdog 维护暂停标志（机制已存在于 nebflow-watchdog.sh）
+# ④(2026-12-23 事故批): LEG-WINDOW 保险丝心跳——「开始停旧腿」时落盘、「新腿 spawn 完成」时
+#   删除；脚本被 SIGKILL 级硬杀（引擎 halt 连带/OOM，EXIT trap 与 abort 兜底全灭）时滞留，
+#   外部 watchdog（stand-watchdog.win.ps1 的 LEG-WINDOW 保险丝）见「心跳过期 + 端口无监听
+#   + 无本实例引擎进程」即不等阈值强制拉起，补 abort_guard 覆盖不到的边界。
+LEG_HEARTBEAT="$NF_HOME/logs/restart-leg-window.json"
 
 # v4.2 A: helper 解析去 $0 单点依赖。BIN_DIR 由 $0 派生——source/eval 下 $0=shell 名，
 # BIN_DIR=cwd，helper 引用全断（2026-09-09 canary 事故根因）。helper 不齐时回退规范位
@@ -402,6 +407,9 @@ stage() {
   line="$(date '+%Y-%m-%d %H:%M:%S') [$$] $*"
   [[ -n "$DETACH_LOG" ]] && printf '%s\n' "$line" >> "$DETACH_LOG" 2>/dev/null
   [[ "$DETACHED_TO_LOG" == "1" ]] || printf '%s\n' "$line"
+  # ⑤(2026-12-23 事故批): 终态行记账——任何 `终态:` 前缀的 stage 都置位 RUN_TERMINAL，
+  # EXIT 兜底据此区分「已写终态的正常失败」与「无终态的异常死亡」（见 cleanup_on_exit）。
+  case "$*" in 终态:*) RUN_TERMINAL=1 ;; esac
 }
 
 IDLE_SECS=180              # S1 日志静默阈值
@@ -416,7 +424,15 @@ MAX_WAIT_MIN=60
 DRY_RUN=0
 NO_COMPILE=0               # R4 逃生舱: --force --no-compile 显式跳过编译预检
 # R2/R3 时间预算（依据报告: macOS 2×MSL=30s；JVM 优雅关机常 >10s；热启动 ~20s；冷编译可达数分钟）
-PROC_WAIT_SECS=45          # TERM 后进程表等待上限（超时 KILL 升级）
+# 2026-12-23 事故批②: 45 → 120。为什么必须 ≥ 引擎自身关机总预算: 引擎 CoordinatedShutdown
+# 的 ShutdownWatchdog.TotalDeadline = 60s（30s HTTP 排空 + 5s zoneB + 20s 收尾链，
+# src/main/scala/nebflow/core/ShutdownWatchdog.scala L39），到点引擎**自己** Runtime.halt(0)。
+# 旧值 45 < 60 ⇒ 在带排水门路由（route=door，脚本只做进程表验证、不并发 TERM）下，对任何
+# 一次满预算排水都必然误发 KILL 升级——2026-12-23 事故里 KILL 递归还没杀到根，引擎
+# 08:30:11 自尽退出，脚本反被连带硬杀（根因 2；反事实: 等 90s 脚本会在 08:30:12 看到
+# 进程全灭，~08:31 拉起新腿，事故缩为 ~1 分钟空窗）。120 = 60s 总预算 + 一倍余量
+# （覆盖 kill_tree 逐节点 python 助手的 spawn+等待开销）。
+PROC_WAIT_SECS=120         # TERM/门后进程表等待上限（超时 KILL 升级）；必须 ≥ 引擎 ShutdownWatchdog.TotalDeadline=60s
 TW_WAIT_SECS=45            # TIME_WAIT 排空等待上限（2×MSL=30s + 余量）
 READY_HARD_CAP=900         # 就绪等待硬上限（报告 P1: 300s 对冷编译不足）
 READY_IDLE_BONUS_CAP=1200  # 编译持续活跃时的总上限
@@ -433,6 +449,7 @@ LEG_WINDOW=0        # 1 = 正处于「已杀、未起」窗口
 IN_ABORT_GUARD=0    # 1 = 正在 EXIT 兜底内执行（防测试钩子重入 / 防递归）
 ABORT_MARKER=""     # 本轮兜底 marker 路径（空 = 未触发）
 ABORT_READY_WAIT=15 # 兜底 spawn 后等新腿绑定的上限（秒）；超时即如实记「未在跑」
+RUN_TERMINAL=0      # ⑤(2026-12-23 事故批): 本轮已写过「终态:」行（stage 置位）——EXIT 兜底据此区分正常失败与异常死亡
 
 args=("$@")
 for (( i=0; i<${#args[@]}; i++ )); do
@@ -466,13 +483,34 @@ ps_alive() { os_alive "$1"; }
 # 仅当脚本处于实例进程树内时 daemonize（判定只查 ppid 树，不查会话/组相等——launchd 会话下
 # 所有进程同会话，会误伤 watchdog 的同步调用：watchdog 依赖 bash 同步等待重启完成）。
 # v4.7: 判定与「已脱离」判据都收进 adapter（mac = ppid==1；Windows 无收养语义，用标记）。
-in_instance_tree() { os_in_instance_tree "$PORT"; }
-if ! os_self_is_detached \
-   && { [[ "${NEBFLOW_RESTART_FORCE_DETACH:-0}" == "1" ]] || in_instance_tree; }; then
+# 2026-12-23 事故批①（判定三态化 + 决策日志 + fail-safe 反转）:
+#   事故: 08:28:15 本护栏对「脚本确在引擎树内」三连判假且零日志（判定输入与结果都没写出来，
+#   restart-daemon-launch.log 从未产生），脚本留在树内 → 引擎 60s 自尽 halt 时连带硬杀脚本
+#   → 没起腿、没回滚、没终态（根因 3）。修法两条:
+#     a) 决策日志: 判定走 adapter 三态（IN-TREE/NOT-IN-TREE/UNDETERMINED），输入（me/ppid/
+#        port/上行链/命中点）与结果逐行落 stage——静默假阴性从此不可能；
+#     b) fail-safe 反转: 判定不出（UNDETERMINED，原语失败/链异常）时**宁 daemonize 也不留
+#        树内**——多余 daemonize 零成本，漏判的代价就是本次事故。
+in_instance_tree() { os_in_instance_tree "$PORT"; }   # 布尔口径兼容面；判定本体走 decision
+if ! os_self_is_detached; then
+  DETACH_DECISION="$(os_in_instance_tree_decision "$PORT" 2>/dev/null)"
+  case "${DETACH_DECISION:-}" in
+    IN-TREE*)     DETACH_TOKEN="IN-TREE" ;;
+    NOT-IN-TREE*) DETACH_TOKEN="NOT-IN-TREE" ;;
+    *)            DETACH_DECISION="UNDETERMINED|adapter 无输出/异常——fail-safe 宁 daemonize"; DETACH_TOKEN="UNDETERMINED" ;;
+  esac
+  stage "[detach] 在树内判定: me=${SELF_PID} ppid=$(os_ppid "$SELF_PID" 2>/dev/null || echo '?') port=${PORT} ⇒ ${DETACH_DECISION}"
   # ppid==1（已被 launchd 收养）即已脱离实例树，不得再 daemonize——否则 FORCE_DETACH 下
-  # 每次 re-exec 都满足条件 → exec 死循环（2026-09-01 隔离验证实测）
-  echo "[detach] 脚本处于实例进程树内（或 FORCE_DETACH）——daemonize 脱离（fork→reparent→setsid→exec）"
-  os_daemonize_self "$SELF_PATH" "$@"
+  # 每次 re-exec 都满足条件 → exec 死循环（2026-09-01 隔离验证实测）——由外层
+  # os_self_is_detached 守住，此处只看判定结果。
+  if [[ "${NEBFLOW_RESTART_FORCE_DETACH:-0}" == "1" || "$DETACH_TOKEN" != "NOT-IN-TREE" ]]; then
+    case "$DETACH_TOKEN" in
+      IN-TREE)      stage "[detach] ✓ 判定在实例树内 ⇒ daemonize 脱离（fork→reparent→setsid→exec）" ;;
+      UNDETERMINED) stage "[detach] ⚠ 判定不出 ⇒ fail-safe 反转: 宁 daemonize 脱离，不留树内（2026-12-23 事故: 漏判=重启者与被重启者同生共死）" ;;
+      *)            stage "[detach] FORCE_DETACH=1 ⇒ daemonize 脱离" ;;
+    esac
+    os_daemonize_self "$SELF_PATH" "$@"
+  fi
 fi
 trap '' PIPE   # daemonize 后 Bash 工具管道可能已关闭：忽略 SIGPIPE，防「首个 echo 即死」
 
@@ -502,10 +540,16 @@ stage "[entry] sbt=${SBT_BIN}（本机垫片存在则用之，否则系统 sbt�
 
 # R5: 动作模式入口——暂停 watchdog（watchdog.sh 每轮检查该标志，见其注释「维护开关」）。
 # 所有出口经下方 EXIT trap 自动删除；绝不在杀树之后才 touch（防止竞态窗口）。
+# 2026-12-23 事故批③: 旗内首行写入创建者 pid——watchdog（mac nebflow-watchdog.sh v3.1 /
+# win stand-watchdog.win.ps1 v3.1）据此做存活绑定: 旗主已死 ⇒ 旗是 SIGKILL/OOM 残留
+# （EXIT trap 全灭，没人会来删）⇒ 恢复巡检，消除「重启者死了、看门狗还被按着」的静默
+# 空窗（2026-12-23 事故 45min 停机的直接放大器: 旗 08:28:15 建，脚本 08:30:11 被连带硬杀，
+# watchdog 全程「暂停中」直到作者 09:15 手动拉起）。旧形空旗（手工 touch）由 watchdog 按
+# TTL 语义兜底，向后兼容。
 begin_action_mode() {
   mkdir -p "$NF_HOME/logs"
-  touch "$PAUSE_FLAG"
-  echo "[watchdog] 已暂停 watchdog（touch ${PAUSE_FLAG}；脚本退出时经 trap 自动恢复）"
+  printf '%s\n' "$SELF_PID" > "$PAUSE_FLAG" 2>/dev/null || touch "$PAUSE_FLAG"
+  echo "[watchdog] 已暂停 watchdog（写旗 ${PAUSE_FLAG}（旗主 pid=${SELF_PID}）；脚本退出时经 trap 自动恢复）"
 }
 cleanup_on_exit() {
   local rc="${1:-0}" line="${2:-?}"
@@ -514,6 +558,30 @@ cleanup_on_exit() {
   # 健壮性: 标志与函数都可能在早退场景下尚不存在（trap 挂载点早于 v4.6 函数段）⇒ 双守卫。
   if [[ "${LEG_WINDOW:-0}" == "1" ]] && declare -f abort_guard >/dev/null 2>&1; then
     abort_guard "$rc" "$line"
+  fi
+  # ⑤(2026-12-23 事故批): 窗口外的异常退出也要留痕——事故现场 state 冻结在 preflight、
+  # 无 marker、无 last-run 报告（脚本被引擎 halt 连带硬杀）。本段覆盖 EXIT trap 还能跑的
+  # 异常退出（未捕获错误/信号转 exit 130 等）；SIGKILL 级硬杀 trap 不跑，由 ④ 的外部心跳
+  # 保险丝兜底。判据: hot 动作代（GEN_ID 非空）+ 非零退出 + 本轮没写过「终态:」行
+  # （RUN_TERMINAL，见 stage）+ 本代 state 停在非终态 phase（preflight/accept/rollback/空）。
+  # 已有终态（ready/failed/rolled-back/stop-refused/preflight-failed/died）⇒ 不重写。
+  if [[ "${rc}" != "0" && "${DRY_RUN:-0}" != "1" && -n "${GEN_ID:-}" && "${RUN_TERMINAL:-0}" != "1" ]] \
+     && declare -f state_write >/dev/null 2>&1; then
+    local died_phase
+    died_phase="$(declare -f state_phase >/dev/null 2>&1 && state_phase 2>/dev/null || echo)"
+    case "$died_phase" in
+      preflight|accept|rollback|"")
+        state_write died "${RECOVERY_POINT:-none}" "abnormal exit rc=${rc} line=${line} last-phase=${died_phase:-none}"
+        { echo "== stand-restart $(ts_str) =="; echo "结果: 异常退出（rc=${rc}，行=${line}，最后 phase=${died_phase:-无}）"; echo "恢复点: ${RECOVERY_POINT:-none}"; echo "运行日志: ${DETACH_LOG:-（未创建）}"; } > "$REPORT" 2>/dev/null || true
+        stage "[exit-guard] ⚠ 本代（${GEN_ID}）异常退出且无终态（rc=${rc}，行=${line}，last-phase=${died_phase:-无}）——已落 state=died 与 last-run 报告" ;;
+      *) : ;;
+    esac
+  fi
+  # ④: 心跳清理——动作模式退出即窗口结束（正常路径 start_new_leg/rollback 成功点已先清，
+  # 此处兜底 SIGKILL 之外的一切出口；--check/dry-run 不清，避免抹掉上一轮事故现场）。
+  if [[ "${STAGE_TO_FILE:-0}" == "1" && "${DRY_RUN:-0}" != "1" ]] \
+     && declare -f leg_window_heartbeat_clear >/dev/null 2>&1; then
+    leg_window_heartbeat_clear
   fi
   if [[ -f "$PAUSE_FLAG" ]]; then
     rm -f "$PAUSE_FLAG"
@@ -643,6 +711,28 @@ PYEOF
 }
 
 gen_init() { GEN_ID="$(date +%Y%m%d-%H%M%S)-$$"; }
+
+# ④(2026-12-23 事故批) LEG-WINDOW 保险丝心跳: 从「开始停旧腿」到「新腿 spawn 完成」期间
+# 落盘（mtime 即活性）。脚本被 SIGKILL 级硬杀（引擎 halt 连带/OOM）时 EXIT trap 与
+# abort 兜底全灭，该文件滞留——外部 watchdog（stand-watchdog.win.ps1 的 LEG-WINDOW
+# 保险丝）见「心跳过期(>600s) + 端口无监听 + 无本实例引擎进程」即不等阈值强制拉起，
+# 补 abort_guard 覆盖不到的 SIGKILL 边界。正常路径: 新腿 spawn 完成/rollback 成功点删除，
+# 任何退出由 cleanup_on_exit 兜底清除（--check/dry-run 不写不清，不抹事故现场）。
+leg_window_heartbeat_write() {
+  [[ "$DRY_RUN" == "1" ]] && return 0
+  "$(os_python)" - "$LEG_HEARTBEAT" "${GEN_ID:-none}" "${SELF_PID}" "${PORT}" "$(now_ts)" "${RECOVERY_POINT:-none}" "${1:-}" <<'PYEOF' 2>/dev/null
+import json, sys
+path, gen, pid, port, ts, rp, detail = sys.argv[1:8]
+json.dump({"schema": 1, "kind": "restart-leg-window", "generation": gen, "pid": pid,
+           "port": port, "openedAtEpoch": ts, "recoveryPoint": rp, "detail": detail},
+          open(path, "w", encoding="utf-8"), ensure_ascii=False)
+PYEOF
+  return 0
+}
+leg_window_heartbeat_clear() {
+  rm -f "$LEG_HEARTBEAT" 2>/dev/null || true
+  return 0
+}
 sha256_of() { os_sha256 "$1" 2>/dev/null; }
 
 # 绝对化一个文件路径（失败就原样返回）。为什么必须: 指纹/身份/回滚点都按路径比对，而
@@ -1123,10 +1213,21 @@ leg_identity_ok() {
   IDENTITY_WHY=""
   boot=$(boot_identity "$pid")
   # ① 旧腿必须已经真的退场（绝不在双活下宣布成功）。
+  #    判据是「同一 boot 仍活」而不是「裸 pid 活」: Windows 激进复用 pid——KILL 升级的
+  #    winproc python 助手、新腿自己的 spawn 都可能在旧 pid 释放后立刻撞上它（2026-12-23
+  #    ok 案实测: PROC_WAIT_SECS 45→120 后，旧 pid 25640 在消亡验证后 ~9s 被瞬时助手进程
+  #    复用，裸 alive 检查误报「双活」把成功案打成回滚失败）。boot 身份 = pid@创建时刻
+  #    （capture_old_leg 已采），复用者的创建时刻必不同 ⇒ 分得开；创建时刻读不到
+  #    （@unknown 对 @unknown）时无法排除真双活 ⇒ 保持保守按双活处理（不冒假成功）。
   if [[ -n "${OLD_LEG_PID}" ]]; then
     if ps_alive "${OLD_LEG_PID}"; then
-      IDENTITY_WHY="旧腿 pid=${OLD_LEG_PID} 仍在跑（双活），新腿 pid=${pid}"
-      return 1
+      local old_now_boot
+      old_now_boot="$(boot_identity "${OLD_LEG_PID}")"
+      if [[ "${old_now_boot}" == "${OLD_LEG_BOOT}" ]]; then
+        IDENTITY_WHY="旧腿 pid=${OLD_LEG_PID} 仍在跑（双活，boot=${old_now_boot}），新腿 pid=${pid}"
+        return 1
+      fi
+      stage "[identity] pid=${OLD_LEG_PID} 现为 ${old_now_boot} ≠ 旧 boot ${OLD_LEG_BOOT} ⇒ pid 已被复用（瞬时进程撞号），非旧腿——不算双活"
     fi
     # ② 换过 boot：pid@创建时刻必须与旧腿不同（同 pid 复用窗口也分得开）。
     if [[ "$boot" == "${OLD_LEG_BOOT}" ]]; then
@@ -1208,6 +1309,7 @@ PYEOF
   CANDIDATE_SHA_ACTUAL="$sha"
   LAUNCH_FORM="jar"
   LEG_WINDOW=1
+  leg_window_heartbeat_write "recovery-leg window OPEN (rollback)"
   stage "[rollback] 受监督拉起已安装形态旧包: ${point} sha256=${sha} port=${vport}"
   if ! start_new_leg; then
     stage "终态: 失败（已停未起：旧包 spawn 都失败——${reason}）"
@@ -1221,6 +1323,7 @@ PYEOF
     code=$(curl -s -o /dev/null -w "%{http_code}" -m 3 "http://localhost:${vport}/api/sessions" 2>/dev/null)
     if [[ "$code" =~ ^(200|401|403)$ ]]; then
       LEG_WINDOW=0
+      leg_window_heartbeat_clear
       stage "[rollback] ✓ 旧包已恢复服务 pid=${listener} API=${code}（耗时 ${i}s）——本次切换失败但服务可用"
       state_write rolled-back "${point}" "serving pid=${listener} sha=${sha}"
       { echo "== stand-restart $(ts_str) =="; echo "结果: 已回滚（${reason}）"; echo "回滚点: ${point} sha256=${sha}"; echo "恢复后 pid=${listener} API=${code}"; echo "运行日志: ${DETACH_LOG:-（未创建）}"; } > "$REPORT"
@@ -1578,6 +1681,7 @@ start_new_leg() {
   SBT_PID=$(cat "$LEG_PID_FILE" 2>/dev/null)
   [[ -n "$SBT_PID" ]] || { stage "[restart] ✗ 启动器未给出新实例 pid（${LEG_PID_FILE}）"; return 1; }
   LEG_WINDOW=0   # 新腿已 spawn ⇒ 关闭窗口（trap 此后不再兜底，绝不重复起）
+  leg_window_heartbeat_clear   # ④: 新腿已 spawn ⇒ 保险丝心跳撤除（此后死亡由常规 DEAD 路径兜）
   stage "[restart] 新实例 pid=${SBT_PID}（独立进程，pid 来自启动器），进入自适应就绪等待（硬上限 ${READY_HARD_CAP}s，编译活跃可续期至 ${READY_IDLE_BONUS_CAP}s）"
   return 0
 }
@@ -1721,6 +1825,10 @@ do_restart() {
   # v4.4 D: 杀前快照在册 delegate 会话——重启后作者按清单逐个原位恢复，不必另查。
   # 放在任何 kill 之前：TERM 之后的引擎状态不可再当「被打断者」的证据。
   snapshot_interrupted
+  # ④: 保险丝心跳从「开始停旧腿」落盘（此后脚本若被 SIGKILL 级硬杀——引擎 halt 连带/
+  # OOM——外部 watchdog 见心跳过期 + 端口无监听即强制拉起；abort 兜底覆盖不到这条边界）。
+  # 门路由全程（进程表验证 → KILL 升级 → TW 排空）与 LEG_WINDOW 都在覆盖期内。
+  leg_window_heartbeat_write "stop-old-leg begins (kill_port=${KILL_PORT})"
 
   if [[ -z "$pid" ]]; then
     stage "[restart] 杀旧腿: 端口 $KILL_PORT 无监听进程"
@@ -1785,6 +1893,8 @@ do_restart() {
   # 直到 start_new_leg 内 spawn 完成才关闭（LEG_WINDOW=0）。窗口内任何原因的退出都会走
   # EXIT trap 的 abort_guard 兜底（尝试拉起 + 写 restart-abort-*.marker + 明写终态）。
   LEG_WINDOW=1
+  # ④: 窗口打开时刷新心跳（mtime 重置——最危险阶段的保险丝余量从此刻重新起算）
+  leg_window_heartbeat_write "leg-window OPEN (old tree verified dead, new leg not spawned)"
   # v4.1 C（kill 后必启动）: 旧树已按进程表验证消亡，此处不再「放弃退出」——端口若仍被占
   # （外来进程 / TIME_WAIT 未排空）只会让新实例自检报端口被占，绝不留下「旧实例已死、新实例
   # 永不起」的空窗；新实例由 setsid 独立进程承载，脚本即使在此后崩溃/被杀，启动仍在进行。
