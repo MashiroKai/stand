@@ -1,0 +1,4 @@
+# B-5 构建产物（重签循环/矩阵脚本的工作目录，不进版本库）
+.sign-archive/
+.sign-dd/
+.matrix-dd/

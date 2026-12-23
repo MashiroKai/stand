@@ -11,7 +11,7 @@
 |---|---|---|---|---|
 | 1 | 壳版本上报 `info()` | ✓ 两端 | bundle 版本面 + `EngineConfig` 装配 | 已实现（形态不同：原生无「壳」概念，版本在 bundle） |
 | 2 | 引擎探活 `probe({url})` | ✓ 原生 GET /api/health | `SessionSync.pullSessionList` 探活 + 显式降级态（B-1） | 已实现（语义等价：可达性探测） |
-| 3 | 更新检查 `checkUpdate(...)` | ✓ POST /api/update/client-check | — | **缺项登记**：归 B-5 打包分发批（发布通道在那批成型） |
+| 3 | 更新检查 `checkUpdate(...)` | ✓ POST /api/update/client-check | ✓ **已实现（B-5）**：`UpdateChecker` 读统一发布清单 `artifacts.ios.app` 槽位（缺槽位显式降级不回退，同桌面 rollout 政策语义）+ 列表工具栏「检查更新」菜单；发射端 `publish-update.py --ios-app`。差异登记：原生读**发布清单**（官网 manifest），不走引擎 `POST /api/update/client-check`——清单是版本权威（段 1 ③口径） | Core `Update/UpdateChecker.swift` + UI 菜单 |
 | 4 | 通用原生 GET `getJson({url})` | ✓ | `URLSessionEngineAPI` 全量 REST 客户端（超集：类型化 DTO + 凭据注入） | 已实现（超集） |
 | 5 | WS 开 `wsOpen({id,url})` | ✓ | `EngineWebSocketChannel.connect()`（Bearer 轨 + 指数退避自动重连） | 已实现（超集） |
 | 6 | WS 发 `wsSend({id,data})` | ✓ | `sendUserText` / `sendAskUserAnswer` / `recallLastUserMessage`（类型化帧面） | 已实现（超集） |
@@ -37,9 +37,12 @@
 
 | 项 | 归属 | 说明 |
 |---|---|---|
-| 推送（APNs） | 等证书 | 裁定④免费签名无推送证书；本地通知已先行覆盖 ask 卡打扰面 |
-| 更新检查面 | B-5 | 发布通道与重签循环同批 |
+| 推送（APNs） | **立项（B-5）** | 裁定④免费签名无推送证书（无 `aps-environment` entitlement）；本地通知已先行覆盖 ask 卡打扰面。解锁面 = 付费 Apple Developer Program（$99/年）+ App ID/证书链——作者裁定待做，见 REAL-DEVICE-MATRIX.md 立项记录 |
+| ~~更新检查面~~ | **✅ 已落（B-5）** | `UpdateChecker` + `artifacts.ios.app` 槽位（见 §1 行 3）；**IPA 实际发布 = 另批派工**（需签名产物 + 发布授权） |
 | 麦克风采集面（6 方法 + 3 事件） | 后续批 | 壳侧已出货可用；原生面排队在 B-6 桌面原生前的能力批 |
 | 二进制文件导入（pdf/docx） | 后续批 | B-4 文本族先行；引擎侧富文本导入面依赖未定 |
-| 后台刷新系统触发腿 | B-5 真机矩阵 | 注册/提交/节流已实现且有读数；OS 触发语义需真机 |
-| 通知横幅在模拟器的「后台到站」演示 | B-5 真机矩阵 | simctl 无法把 App 压后台等帧；前台横幅（willPresent）可演示；后台腿真机验证 |
+| ~~后台刷新系统触发腿~~ | **真机登记（B-5）** | 注册/提交/节流已实现；sim 采到 `B4BG registered` 行，OS 触发拉起 simctl 不可脚本化——真机腿登记（REAL-DEVICE-MATRIX.md） |
+| 通知横幅「后台到站」演示 | 真机登记（B-5） | 前台横幅（willPresent）已演示（B-4）；后台到站腿 = 真机（simctl 限制不变） |
+| 重签循环装机腿（build→sign→install→GOOD） | **脚本已落（B-5）**，装机腿待真机 | `resign-loop.sh` 四子命令 + GOOD/回滚机械已实测；签名/装机腿需 Apple ID 登录 Xcode + 实体 iPhone（7 天循环即为此而设） |
+| 矩阵 M3 手势真机腿 / M5 媒体离线真机腿 / M8 设备列表手机端 | 真机/引擎另批 | M3 = simctl 无法注入触控（系统组件语义）；M5 = 缺带附件沙盒会话源（单测盖缓存离线读）；M8 = 引擎设备模型属段 1 ④（引擎零改动红线） |
+| Instruments 真机内存腿 | 真机登记（B-5） | xctrace 口径已登记（REAL-DEVICE-MATRIX.md）；B-4 MemoryProbe 真机直跑可用 |

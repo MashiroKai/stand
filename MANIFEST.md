@@ -1,3 +1,36 @@
+# Worktree Manifest — 独立 App 纯原生路线 B · 打包分发与真机矩阵批 B-5（feat/app-native-b5-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `feat/app-native-b5-20261223`（自 feat/base @ `3b8764266` 实测 tip 切出——B-4 合入后 tip，与简报一致；waiting-merge，不 push、不合入 feat/base）
+- **Worktree**: `D:\stand\stand\.stand\worktrees\app-native-b5-20261223`；代码 + 本清单同支。
+- **Task**: 台账 #5956 批 B-5「打包分发与真机矩阵」——①iOS 免费签名 7 天重签循环脚本化（裁定④，可跑可回滚）；②图标/启动屏落地；③A 稿 :215-227 真机八项矩阵跑全（sim 可跑腿跑全留证，真机/证书缺项逐条登记）；④发布清单 `artifacts.ios.app` 槽位（IPA 实际发布另批派工）；B-4 收尾并入三腿（Instruments 真机内存 / BGTask 真机触发 / 推送证书立项）落账。
+- **改动**（native/ios 15 文件 = 新增 11 + 修改 4；仓级 2 文件）:
+  - 脚本（2 新）：`native/ios/scripts/resign-loop.sh`（cycle/status/rollback/build-only 四子命令 + Team ID 自动探测 + GOOD 指针档案 + meta.json）、`native/ios/scripts/device-matrix.sh`（sim 腿编排 + 逐腿 JSON 读数 + `--token-from` 凭据纪律：值只进 SIMCTL_CHILD_ 环境变量不回显不落盘）。
+  - 图标/启动屏（Assets.xcassets 8 新文件 + Info.plist + pbxproj）：AppIcon 单尺寸 1024 **满幅方角**（官方 `stand-app-icon-dark.svg` 逐字节同源、rx=95→0——iOS 系统自上超椭圆蒙版，方角源是硬要求；图标方案三选一作者未裁定，取官方为缺省，换案=换 SVG 源重跑渲染脚本）；UILaunchScreen 字典（LaunchBackground 墨色 colorset + LaunchLogo 纸标 imageset 1x/2x/3x）；`INFOPLIST_KEY_UILaunchScreen_Generation=NO` + `ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon`（App 双配置）。
+  - Core 新增（2）：`Update/UpdateChecker.swift`（读发布清单 `artifacts.ios.app` 槽位；缺槽位显式降级不回退——同桌面 rollout 政策语义；点分版本比较含预发布/垃圾段宽进；URLSession 注入可测）、`Store/DraftStore.swift`（草稿按会话键持久，UserDefaults suite 注入可测，64KiB UTF-8 字符边界护栏）。
+  - UI 修改（3）：`SessionDetailModel.swift`（+composerDraft 所有权移交——didSet 即持久 + init 恢复 B5DRAFT 读数行；草稿从视图 @State 移入模型，契约①）、`SessionDetailView.swift`（Binding 接模型草稿；导入/预填腿同步迁移）、`SessionListModel.swift`（+updateChecker/appVersion/checkForUpdates——状态行读数 + B5UPDATE NSLog）、`SessionListView.swift`（工具栏 +检查更新 Menu）。
+  - App 修改（2）：`StandKitAppApp.swift`（B5BOOT 冷启动读数行打在 refreshFromEngine 之前 = 离线先渲染面；更新检查装配 STANDKIT_UPDATE_MANIFEST_URL；种子顺序=刷新后、通知授权前——全新安装时通知授权弹框会挂住 bootstrap 后续 await，更新检查不依赖通知面先跑先留证）、`E2ESeed.swift`（+draftSeedIfRequested：种会话 + 写持久草稿）。
+  - 仓级（2 改）：`scripts/publish-update.py`（+`--ios-app` → `artifacts.ios.app {url,sha256,sizeBytes,version,channel}`，同 OSS 回读门，无旗标逐字节兼容；IOS_FILE_RE 预发布段收紧不含 `-`/`+` 使 `-unsigned` 变体后缀落在版本组外）、`tests/publish-update-snippet.test.py`（7→10 组）。
+  - 测试（2 新）：`UpdateCheckerTests`（7：有槽 available 全字段/同版 upToDate/无槽 noIOSlot/HTTP 404/坏 JSON/未配置地址/版本比较 9 断言；URLProtocol 桩 + `.serialized`——Swift Testing 套件默认并行会互踩共享桩）、`DraftStoreTests`（5：往返/隔离/空读/64KiB 截断 UTF-8 边界/键形）。
+  - 文档（2 新 + 2 改）：`REAL-DEVICE-MATRIX.md`（新——八项逐项落点 + 读数 + B-4 并入三腿 + 推送立项）、`README.md`（结构树 + B-5 段 + 边界修订）、`SYSTEM-CAPABILITIES.md`（更新检查面销账 + 新登记汇总）、`native/ios/.gitignore`（构建产物）。
+- **验证**（Mac Mashiros-MacBook-Pro scratch `~/stand-native-b5-20261223/` 单向同步构建副本，tarball 经临时文件服务器传输；evidence `D:\stand\stand\.stand\tmp\app-native-b5-20261223\evidence\`）:
+  - `swift test`：**exit=0——Swift Testing 12/12（UpdateChecker 7 + DraftStore 5）+ XCTest 154/0**（B-4 基线保持，合计 166）。迭代留痕：DraftStore 首版 `String(UTF8View)` 非法构造触发前端崩溃→重写为 `String(decoding:)` 边界回退；SessionDetailView 导入腿漏迁移第三处草稿写点→补；UpdateCheckerTests 桩形参不匹配 + 并行互踩→`.serialized`。
+  - xcodebuild 三腿全绿：LEG1 `StandKitCore` generic/iOS → **BUILD SUCCEEDED**；LEG2 `StandKitUI` generic/iOS → **BUILD SUCCEEDED**；LEG3 App 工程（iPhone 16 Pro sim，含新 Assets/启动屏/全部 B-5 代码）→ **BUILD SUCCEEDED**。
+  - 真机矩阵 `scripts/device-matrix.sh` **四轮迭代收口**（第 1 轮：bash 3.2 空数组 + set -u 炸 BG/M6 腿 + log 工具参数回显假阳性；第 2 轮：M7 种子被通知授权弹框挂住——种子挪至刷新后授权前；第 3 轮全绿；第 4 轮 = 最终代码态复跑）。**最终轮：PASS×7 全真证据**——M1 冷启动 spawn→B5BOOT 上限 1775/1416/1429/3731ms（四轮，轮询粒度 1s）+ 截图；M2 安全区（灵动岛机型全屏）；M3 滚动 5000 行 **avgFPS 52.8 / 422 帧 / 卡顿 17（4.0%）/ 最长 174.22ms / 足迹 43,570KB**（预算线内）；M4 草稿恢复 `B5DRAFT restored session=e2e-draft-seed len=33` + 截图；M7 双态 `B5UPDATE available slot=0.2.0 sizeBytes=12345678` / `B5UPDATE noIOSlot current=0.1.0` + 状态胶囊「发现新版本 0.2.0 (11MB) — 经 Mac 重签循环安装」截图；BG `B4BG registered space.mystand.native.refresh`。**FAIL×1 如实登记**：M6 sim 内 App WS 连引擎静默失败（B-3 起登记的 Apple 层模拟器限制）——引擎侧真值由 wire E2E 复证：`e2e/b2-outbox-reconnect.mjs` **7/7 ALL PASS**（L3 断线队列按序补发 exactly-once + L2 幂等重发 messageDuplicate 收据；附引擎侧发现：warm-window 去重边界跨 actor 重启不恢复，reported not fixed）。**NOT-RUN×5 逐条登记**（手势触控/已读位置/媒体离线/设备列表/BGTask 触发）。
+  - 重签循环：`build-only` **exit=0**（无签名设备编译腿）；`status` 无 GOOD 态看板正常 + 合成档案 `STANDKIT_PROFILE_PLAIN=1` 钩子解析腿全通（到期 2026-12-30 剩余 6 天）；`cycle` 实跑 fail-fast：钥匙串身份 `Apple Development: kaimashiro@qq.com (KAJ4782HNH)` 在编但 Xcode 无该 Team 账号会话 → 无归档、GOOD 未动、文案指路——**回滚语义实演**。设备面新发现：实体 iPhone 13 Pro（UDID 00008110-000E64313A20401E）已配对在编、State=unavailable（未连接）——B-4「无实体 iPhone」口径更新为「有实体机、待连接 + Xcode 登录账号」两步 GUI 前置。
+  - 清单槽位：`python tests/publish-update-snippet.test.py` **10 组断言全绿**（ios.app 五字段/缺省兼容/正则四态/旗标解析）。
+  - 仓级 node --test 红集：本批未跑（只动 native/ios + publish-update.py + 其测试；publish-update 定向测试全绿；全量门留合入列车，口径同 B-4）。
+- **开放项与假设**（缺项登记详见 REAL-DEVICE-MATRIX.md / SYSTEM-CAPABILITIES.md §3）：IPA 实际发布（上传 OSS + 合清单 + 官网部署）= 另批派工（需签名产物 + 发布授权）；重签全循环 = Xcode 登录 Apple ID + 实体机连接两步 GUI 前置（已登记）；M5 媒体离线缺带附件沙盒会话源；M8 设备列表属引擎段 1 ④；推送立项记录待作者裁定（付费账号面）；图标方案 A 为缺省取材（作者未裁定三选一，换案=换 SVG 源重跑渲染脚本一处替换）。
+- **下一批建议**：①签名两步 GUI 前置就位后跑 `resign-loop.sh cycle` 首个真机全循环 → 真 IPA 接 `--ios-app` 发布面（另批）；②askUser 作答附件腿 + 麦克风采集面原生批（B-4 起两次顺延）；③引擎幂等键 warm-window 边界（b2 E2E L2 发现，与 A-2 共享）；④M5 前置=引擎媒体上传腿；⑤B-6 桌面原生可并行启动。
+
+## 红线遵守
+- 主检出只读：D:\stand\stand 仅经 git worktree 写入 `.stand/worktrees/app-native-b5-20261223`；不 push、不 tag、不改 VERSION、不合入 feat/base；未改 Scala / 引擎侧任何文件（publish-update.py 与其测试为发版脚本面，随本支待合）。
+- 凭据零打印：Mac 侧 token 自 `/Users/kaiyu/.stand/auth.json` 只读提取（JSON 字符串/对象双形态兜底）注入 SIMCTL_CHILD_ 环境变量与 e2e 进程环境，值全程未进上下文/日志/命令行回显；沙盒会话用后 DELETE 清理（M6-cleanup DELETE=200）。
+- :6138 引擎只连不重启（health 只读探测 200；b2 E2E 为只读写腿混合，沙盒会话自建自清）；不跑 sbt 全量；未碰路线 A worktree（app-offline-a1/a2 与 mobile/ 均未动）。
+- Windows 侧 :6399 与 Mac 侧 :17399 临时文件服务器均为库外进程，交付前已关闭（B-4 同规）。
+
+---
+
 # Worktree Manifest — 桌面壳切换控制台根因修复 + 桌面多开批（fix/desktop-device-switch-multi-20261223）
 
 ## 批次记录（叙述式）

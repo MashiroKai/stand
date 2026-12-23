@@ -18,11 +18,15 @@ native/ios/
       Transfer/                文件导入导出（B-4：Markdown 导出 + 文本导入护栏）
       Share/                   分享收件箱（B-4：App Group SharedInbox）
       Render/                  渲染内容层（B-3：MessageContent 变体解析 + MarkdownLite 子集）
-    Sources/StandKitUI/        SwiftUI 界面（只渲染与输入；B-3 消息卡片 + 探针；B-4 askUser 交互作答 + 导入导出 toolbar + MemoryProbe）
-    Tests/StandKitCoreTests/   契约解码 / 镜像往返 / 同步语义 / 渲染解析 / 缓存 / live / 性能基准 / 通知 / 深链 / 导入导出 / 收件箱
-  StandKitApp/                 最小 App 工程（@main 壳；B-4：通知路由 + 深链 + BGTask + 分享收件箱 drain）
+      Update/                  检查更新（B-5：UpdateChecker 读发布清单 artifacts.ios.app 槽位）
+    Sources/StandKitUI/        SwiftUI 界面（只渲染与输入；B-3 消息卡片 + 探针；B-4 askUser 交互作答 + 导入导出 toolbar + MemoryProbe；B-5 草稿持久化 + 检查更新菜单）
+    Tests/StandKitCoreTests/   契约解码 / 镜像往返 / 同步语义 / 渲染解析 / 缓存 / live / 性能基准 / 通知 / 深链 / 导入导出 / 收件箱 / 更新检查 / 草稿
+  StandKitApp/                 最小 App 工程（@main 壳；B-4：通知路由 + 深链 + BGTask + 分享收件箱 drain；B-5：图标/启动屏 + B5BOOT 冷启动读数行）
+    Assets.xcassets            AppIcon（官方墨牌方角 1024）+ 启动屏（墨底 + 居中纸标；B-5）
     ShareExtension/            分享扩展（B-4：文本/URL → App Group 收件箱，无 UI 直通）
+  scripts/                     Mac 侧脚本（B-5：resign-loop.sh 7 天重签循环 / device-matrix.sh 矩阵 sim 腿编排）
   e2e/                         wire E2E（b1 在线 / b2 发件箱 / b3 流式 / b4 askUser 作答通道）
+  REAL-DEVICE-MATRIX.md        真机验收矩阵（B-5：A 稿 :215-227 八项落点 + 读数 + 缺项登记）
 ```
 
 ## B-3 会话视图完整化（本批）
@@ -46,6 +50,15 @@ native/ios/
 - **分享扩展**：`StandShareExtension`（文本/URL → App Group `group.space.mystand.native.shared` 收件箱，无 UI 直通 + 3s 超时兜底）+ `SharedInbox`（suite 注入可测：20 条上限、drain 一次性消费、坏行跳过）+ App 前台 drain → 撰写预填（`[分享 ×N]` 头）。simctl 无法起分享面板：演示走 `STANDKIT_E2E_SHARED_INBOX=1` 种子腿。
 - **真机腿预备（内存采样）**：`MemoryProbe`（`task_vm_info.phys_footprint`，NSLog `B4MEM` + JSON 落 tmp）+ `STANDKIT_E2E_MEM_PROBE=1` 三时点采样（启动/中段/稳态）+ ScrollPerfProbe 读数携带 `footprintKB`（滚动收口足迹）。模拟器读数 = 回归基线；Instruments 真机腿 B-5 补（B-3 留档的内存腿开放项由本批收口预备面）。
 - **E2E 种子新增**：`STANDKIT_E2E_SHARED_INBOX=1`（分享收件箱种子）、`STANDKIT_E2E_MEM_PROBE=1`（内存三时点采样）；既有 RENDER_SEED / PERF_SEED / LIVE_SEED / OPEN_DETAIL / RECALL / OUTBOX_* 不变。
+
+## B-5 打包分发与真机矩阵（本批）
+
+- **免费签名 7 天重签循环（裁定④）**：`scripts/resign-loop.sh`——`cycle`（build→archive→install→标 GOOD）/ `status`（到期看板：描述文件 ExpirationDate + 剩余天数 + 设备在位）/ `rollback`（重装最近 GOOD 档案）/ `build-only`（无签名编译腿）。上一枚安装成功档案永远保留（`.sign-archive/GOOD` 指针），cycle 任一腿失败不动 GOOD，覆盖安装不清本地数据。用法与 7 天纪律见脚本头注与 [REAL-DEVICE-MATRIX.md](REAL-DEVICE-MATRIX.md)。
+- **图标/启动屏**：Assets.xcassets——AppIcon = 官方墨牌**满幅方角** 1024（iOS 系统自上超椭圆蒙版，方角源是硬要求）；启动屏 = 墨底（LaunchBackground）+ 居中纸标（LaunchLogo，UILaunchScreen 字典）。来源 = 方案 A「官网单色版」（`stand-app-icon-dark.svg` 逐字节同源；图标方案三选一稿作者未裁定，取官方为缺省——换案 = 换 SVG 源重跑渲染脚本，一处 asset 目录替换）。
+- **真机矩阵**：`REAL-DEVICE-MATRIX.md`（A 稿 :215-227 八项逐项落点 + 本批读数 + 缺项登记）；sim 可跑腿编排 = `scripts/device-matrix.sh`（M1 冷启动 B5BOOT 读数 / M2 安全区截图 / M3 滚动探针 / M4 草稿恢复 B5DRAFT / M6 断线补发（凭据腿）/ M7 更新检查 B5UPDATE 双态 / BG 注册行；下拉长按返回扫、媒体离线、设备列表等真机腿逐条登记）。
+- **检查更新面**：Core `UpdateChecker`（读统一发布清单 `artifacts.ios.app` 槽位；缺槽位显式降级不猜、不回退——与桌面 rollout 同政策语义；本端不下载不安装）+ 列表工具栏「检查更新」菜单（结果走状态行）。发射端：`scripts/publish-update.py --ios-app stand-native-<ver>.ipa`（schema=1 加法扩展，OSS 回读门同形，无旗标逐字节兼容）。**IPA 实际发布 = 另批派工**（需签名产物 + 发布授权）。
+- **新 E2E 种子**：`STANDKIT_E2E_DRAFT_SEED=1`（种会话 + 写持久草稿）、`STANDKIT_E2E_UPDATE_CHECK=1`（启动即跑一次检查更新）+ 环境变量 `STANDKIT_UPDATE_MANIFEST_URL`（清单地址，缺席 = 状态行显式降级）。
+- **B-4 收尾并入腿**：Instruments 真机内存腿（xctrace 口径登记，需真机）、BGTask 真机触发腿（sim 采注册行，触发登记真机）、推送证书面立项记录（免费签名无 APNs entitlement——付费账号面另议，见矩阵文档）。
 
 ## Mac 上构建与测试（本机无 Xcode，验证在 Mac 做）
 
@@ -79,6 +92,6 @@ xcodebuild -project ../StandKitApp/StandKitApp.xcodeproj -scheme StandKitApp \
 
 ## 边界（本片不做什么）
 
-- 无签名/打包（B-5）；推送（APNs）**等证书**（本地通知先行，缺项登记见 [SYSTEM-CAPABILITIES.md](SYSTEM-CAPABILITIES.md)）；askUser 作答通道已交互化（B-4），作答附件腿（/api/askuser/attachments 上传）未接；ask 卡与 askUser 卡的已答面来自历史行扫描（answerOf）。
+- 签名/打包：**重签循环脚本化已落（B-5）**，但 IPA 出包与发布（上传 OSS + 合清单）需签名产物 + 发布授权——实际发布另批；推送（APNs）**等证书**（本地通知先行，缺项登记见 [SYSTEM-CAPABILITIES.md](SYSTEM-CAPABILITIES.md)）；askUser 作答通道已交互化（B-4），作答附件腿（/api/askuser/attachments 上传）未接；ask 卡与 askUser 卡的已答面来自历史行扫描（answerOf）。
 - 离线先读：镜像数据永不因网络失败被清；「加载更早」按引擎正向 `limit/offset` 分页（合并不删）+ 显示窗增长，下拉刷新走 `latest=true` 尾段覆盖；askUser 作答帧不发件箱化（卡在站才有作答意义，通道未连 = 如实失败可再答）。
 - Markdown 子集不含数学/表格/HTML（如实降级为纯文本段落）；工具卡正文不内嵌图片（`🖼 ×N` 语义在原生面由折叠全文承载）；文件导入只吃文本族（.txt/.md/.log），二进制面不解析。

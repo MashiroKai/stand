@@ -40,9 +40,15 @@ public struct SessionListView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     refreshButton
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    updateMenu
+                }
                 #else
                 ToolbarItem(placement: .primaryAction) {
                     refreshButton
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    updateMenu
                 }
                 #endif
             }
@@ -86,6 +92,20 @@ public struct SessionListView: View {
             Image(systemName: "arrow.clockwise")
         }
         .accessibilityLabel("刷新")
+    }
+
+    /// B-5 M7 检查更新入口：读发布清单 artifacts.ios.app 槽位，结果走状态行。
+    private var updateMenu: some View {
+        Menu {
+            Button {
+                Task { await model.checkForUpdates() }
+            } label: {
+                Label("检查更新", systemImage: "arrow.triangle.down.circle")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .accessibilityLabel("更多")
     }
 }
 

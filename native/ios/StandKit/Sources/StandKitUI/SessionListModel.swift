@@ -42,6 +42,10 @@ public final class SessionListModel {
     /// 待预填撰写文本（B-4 导入/分享腿：fileImporter、深链 compose、分享收件箱 drain
     /// 共用；详情工厂消费后清空）。
     public var pendingComposerText: String?
+    /// B-5 检查更新面（清单槽位读数；App 壳按环境变量装配，缺席 = nil）。
+    public var updateChecker: UpdateChecker?
+    /// 本机版本（CFBundleShortVersionString，App 壳传入；测试面传字面量）。
+    public var appVersion: String = "0.0.0"
 
     public init(storeURL: URL, sync: SessionSyncEngine? = nil, credentialConfigured: Bool = false) throws {
         let store = try SQLiteStore(url: storeURL)
@@ -165,5 +169,31 @@ public final class SessionListModel {
             }
         }
         return pulled
+    }
+
+    /// 检查更新（B-5 M7）：读发布清单 artifacts.ios.app 槽位 → 状态行如实读数
+    /// （本端不下载不安装——iOS 安装只能经 Mac 重签循环面）。NSLog B5UPDATE 作
+    /// 真机矩阵证据行（只记结论与版本，不记 URL 全文）。
+    public func checkForUpdates() async {
+        guard let checker = updateChecker else {
+            statusText = "检查更新：未配置清单地址"
+            NSLog("B5UPDATE no-manifest-url")
+            return
+        }
+        let outcome = await checker.check(currentVersion: appVersion)
+        switch outcome {
+        case let .upToDate(current, slot):
+            statusText = "已是最新（本机 \(current) / 槽位 \(slot)）"
+            NSLog("B5UPDATE upToDate current=\(current) slot=\(slot)")
+        case let .available(offer):
+            statusText = "发现新版本 \(offer.version)（\(offer.sizeBytes / 1024 / 1024)MB）— 经 Mac 重签循环安装"
+            NSLog("B5UPDATE available slot=\(offer.version) sizeBytes=\(offer.sizeBytes)")
+        case let .noIOSlot(current):
+            statusText = "清单无 iOS 安装包槽位（IPA 尚未发布；本机 \(current)）"
+            NSLog("B5UPDATE noIOSlot current=\(current)")
+        case let .unreachable(reason):
+            statusText = "检查更新失败：\(reason)"
+            NSLog("B5UPDATE unreachable")
+        }
     }
 }
