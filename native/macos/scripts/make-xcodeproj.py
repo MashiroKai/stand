@@ -110,7 +110,7 @@ def main() -> int:
     sparkle_frm = ""
     if args.sparkle:
         sparkle_pkg_ref = f"\n\t\t{ID_PKG_SPARKLE} /* XCRemoteSwiftPackageReference \"Sparkle\" */ = {{\n\t\t\tisa = XCRemoteSwiftPackageReference;\n\t\t\trepositoryURL = \"https://github.com/sparkle-project/Sparkle\";\n\t\t\trequirement = {{\n\t\t\t\tkind = upToNextMajorVersion;\n\t\t\t\tminimumVersion = 2.7.0;\n\t\t\t}};\n\t\t}};"
-        sparkle_dep = f"\n\t\t{ID_DEP_SPARKLE} /* Sparkle */ = {{\n\t\t\tisa = XCSwiftPackageProductDependency;\n\t\t\tproductName = Sparkle;\n\t\t}};"
+        sparkle_dep = f"\n\t\t{ID_DEP_SPARKLE} /* Sparkle */ = {{\n\t\t\tisa = XCSwiftPackageProductDependency;\n\t\t\tpackage = {ID_PKG_SPARKLE} /* XCRemoteSwiftPackageReference \"Sparkle\" */;\n\t\t\tproductName = Sparkle;\n\t\t}};"
         sparkle_bf = f"\n\t\t{ID_BF_SPARKLE} /* Sparkle in Frameworks */ = {{isa = PBXBuildFile; productRef = {ID_DEP_SPARKLE} /* Sparkle */; }};"
         sparkle_proj_pkg = f"\n\t\t\t\t{ID_PKG_SPARKLE} /* XCRemoteSwiftPackageReference \"Sparkle\" */,"
         sparkle_target_dep = f",\n\t\t\t\t{ID_DEP_SPARKLE} /* Sparkle */"
@@ -125,7 +125,7 @@ def main() -> int:
 \tarchiveVersion = 1;
 \tclasses = {{
 \t}};
-\tobjectVersion = 56;
+\tobjectVersion = 77;
 \tobjects = {{
 
 /* Begin PBXBuildFile section */
@@ -242,7 +242,7 @@ def main() -> int:
 \t\t\t\t"zh-CN",
 \t\t\t);
 \t\t\tmainGroup = {ID_GRP_MAIN};
-\t\t\tpackages = (
+\t\t\tpackageReferences = (
 \t\t\t\t{ID_PKG_REF} /* XCLocalSwiftPackageReference "StandKit" */,{sparkle_proj_pkg}
 \t\t\t);
 \t\t\tproductRefGroup = {ID_GRP_PRODUCTS} /* Products */;

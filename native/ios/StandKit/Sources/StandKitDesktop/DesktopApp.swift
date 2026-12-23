@@ -67,6 +67,11 @@ struct StandKitDesktopApp: App {
 
             // B-2/B-3：有凭据才建 WS 通道（发件箱补发 + live 推帧共用一条连接）；
             // live 引擎常建（无通道 = 纯状态机，零网络开销）。
+            // B6LIVE 基线在 attach 前采样（B-7 修复 B-6 埋点竞态）：推帧最早到达点 =
+            // attach 之后，基线取其前的镜像计数 ⇒ 之后任何落镜（WS 初始推送/REST 刷新）
+            // 必然构成计数变化。原实现基线在轮询 Task 体启动时采样，release 构建时序下
+            // WS 初始推送可先于首读落镜（基线被吃成 13）⇒ B6LIVE 永不触发（B-7 E2E 实证）。
+            let liveBaseline = (try? mirror.sessions())?.count ?? -1
             var outbox: OutboxEngine?
             var live: LiveUpdateEngine?
             let liveEngine = LiveUpdateEngine(mirror: mirror)
@@ -99,7 +104,7 @@ struct StandKitDesktopApp: App {
             // 只在变化时打行——不消费 changes 流（视图 observeListLive 是唯一消费者）。
             if live != nil {
                 Task { @MainActor in
-                    var last = m.sessions.count
+                    var last = liveBaseline
                     while !Task.isCancelled {
                         try? await Task.sleep(nanoseconds: 1_000_000_000)
                         let n = m.sessions.count
