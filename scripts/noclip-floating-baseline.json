@@ -1333,6 +1333,16 @@
       "owner": "fix/group-composer-mention-slash-20261222 (#5883)"
     },
     {
+      "key": "src/main/resources/web/css/input.css::text-truncation::.dd-group-title",
+      "file": "src/main/resources/web/css/input.css",
+      "line": 1565,
+      "rule": "text-truncation",
+      "selector": ".dd-group-title",
+      "severity": "exempt",
+      "reason": "#5895（作者令 2026-12-22 22:39「站内统一」，107ce3586）：统一弹层分组标题**单行钳**（nowrap+hidden+ellipsis）——类别签纯呈现（aria-hidden，非 listbox option，键盘导航/行序零影响），钳防窄宿主换行，属有意为之的截断钳。列车 20261223 收尾轮红批按调度令补登记（attempt5 归因表述的 .dd-group-title 经五树对照终判归 #5895，非 #5883）",
+      "owner": "fix/group-composer-unified-sheet-20261222 (#5895)"
+    },
+    {
       "key": "src/main/resources/web/css/input.css::text-truncation::.mention-path",
       "file": "src/main/resources/web/css/input.css",
       "line": 1769,
