@@ -501,6 +501,10 @@ private[gateway] object HealthRoutes:
    * 跨设备场景不存在近路，不该给「从另一台设备探到的本机实例」开 CORS。
    * PNA 头（Allow-Private-Network）与 nf-reach 同款：公网页面 → 回环目标的
    * Chromium 私网预检必须由服务端应答。
+   * **＋ 壳应用固定源跨腿**（移动壳排障批 2026-12-23）：`capacitor://localhost` /
+   * `https://localhost` 是自家壳 WebView 的固定源（任意网页无法自申报）。壳的
+   * fetch 兜底探测发生在手机（Tailscale 非环回腿）上——壳探的是「它要连的那台
+   * 引擎」，跨设备成立，故壳源不受环回腿限制；门户/中继 origin 照旧仅环回腿。
    */
   def probeCorsHeaders(req: Request[IO]): List[Header.ToRaw] =
     val reqOrigin = req.headers.headers
@@ -508,8 +512,10 @@ private[gateway] object HealthRoutes:
       .map(_.value.trim)
       .filter(_.nonEmpty)
     val allowed =
-      LoopbackLeg.isLoopback(req) &&
-        reqOrigin.exists(o => canonicalOrigin(o).exists(allowedProbeOrigins.contains))
+      reqOrigin.flatMap(o => canonicalOrigin(o)).exists(o =>
+        ShellAppOrigins.contains(o) ||
+          (allowedProbeOrigins.contains(o) && LoopbackLeg.isLoopback(req))
+      )
     if !allowed then Nil
     else
       val origin = reqOrigin.getOrElse("")
@@ -571,6 +577,15 @@ private[gateway] object HealthRoutes:
     ).flatten
       .flatMap(u => canonicalOrigin(u))
       .toSet
+
+  /**
+   * 壳应用固定 Origin（移动壳排障批 2026-12-23）：Capacitor WebView 自有源，固定
+   * 常量、不随部署变。iOS 默认 `capacitor://localhost`；Android `androidScheme:
+   * "https"` ⇒ `https://localhost`。仅扩 [[probeCorsHeaders]]（探测面）；nearPath
+   * 家族照旧（壳不用近路统计面）。
+   */
+  private[gateway] val ShellAppOrigins: Set[String] =
+    Set("capacitor://localhost", "https://localhost")
 
   /**
    * origin 归一（scheme+host 小写 + 缺省端口抹除）：`https://x:443/a` 与

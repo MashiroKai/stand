@@ -30,6 +30,9 @@ import scala.jdk.CollectionConverters.*
  *    检头，nf-reach 同族）；其他 origin（含任意 localhost 端口页面与公网站点）
  *    零 CORS 头 ⇒ 浏览器读不到探测应答 ⇒ 近路判定不成立。`OPTIONS /health`
  *    预检腿同闸应答（此前落 404 ⇒ Chromium 私网预检必败）。
+ *    **壳应用固定源跨腿**（2026-12-23 移动壳排障批）：`capacitor://localhost` /
+ *    `https://localhost` 不受环回腿限制——手机 App 经 Tailscale 探测引擎是非环回
+ *    腿，壳源是自家固定常量（网页无法自申报）。
  *
  * 挂载形状 = 生产同款 `Router("/api" -> routes.routes)`（DeviceFaceHardeningRoutesSpec
  * 先例）；环回/非环回腿用 SpecRequests 的地址族驱动。
@@ -160,6 +163,27 @@ class HealthRoutesSpec extends FunSuite:
     val bad = serve(req(method = Method.OPTIONS, origin = Some("https://evil.example")))
     assertEquals(bad.status, Status.NoContent)
     assertEquals(header(bad, "Access-Control-Allow-Origin"), None)
+
+  // ── 壳应用固定源跨腿（移动壳排障批 2026-12-23）────────────────────────────
+  // 手机 App（Capacitor WebView，origin capacitor://localhost）经 Tailscale 探测
+  // 引擎 = 非环回腿；fetch 兜底拿不到 ACAO 就读不到应答（壳报「连不上」，引擎访问
+  // 日志却记 200）。壳源是自家固定常量，网页无法自申报。
+
+  test("shell app origin (capacitor://localhost) on the LAN leg: CORS echo — the phone probe is readable"):
+    val resp = serve(req(origin = Some("capacitor://localhost"), remote = Some(SpecRequests.Lan)))
+    assertEquals(resp.status, Status.Ok)
+    assertEquals(header(resp, "Access-Control-Allow-Origin"), Some("capacitor://localhost"))
+    assertEquals(header(resp, "Vary"), Some("Origin"))
+    assertEquals(header(resp, "Access-Control-Allow-Private-Network"), Some("true"))
+
+  test("shell app origin (https://localhost, Android shell) on the LAN leg: CORS echo"):
+    val resp = serve(req(origin = Some("https://localhost"), remote = Some(SpecRequests.Lan)))
+    assertEquals(header(resp, "Access-Control-Allow-Origin"), Some("https://localhost"))
+
+  test("shell origin must match exactly: near-miss hosts refuse"):
+    for origin <- List("capacitor://localhostx", "capacitor://evil.test", "http://localhost:9999") do
+      val resp = serve(req(origin = Some(origin), remote = Some(SpecRequests.Lan)))
+      assertEquals(header(resp, "Access-Control-Allow-Origin"), None, s"origin=$origin must get no ACAO")
 
   test("canonicalOrigin: default ports collapse, case folds, junk refuses"):
     assertEquals(HealthRoutes.canonicalOrigin("https://Example.com:443/portal"), Some("https://example.com"))
