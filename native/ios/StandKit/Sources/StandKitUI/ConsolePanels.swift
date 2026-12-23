@@ -2498,7 +2498,7 @@ struct UsageOverlayView: View {
         HStack(spacing: DS.space(named: "s1")) {
             usageFilterMenu(
                 label: "来源", selection: model.filterProvider,
-                display: Self.providerOptionLabel, options: model.providerOptions) {
+                display: UsagePanelModel.providerOptionLabel, options: model.providerOptions) {
                 model.filterProvider = $0
             }
             modelCascadeMenu
@@ -2733,7 +2733,7 @@ struct UsageOverlayView: View {
             ForEach(rows.indices, id: \.self) { i in
                 let r = rows[i]
                 HStack(spacing: DS.space(named: "s2")) {
-                    Text(Self.drillKeyDisplay(r.key))
+                    Text(drillKeyDisplay(r.key))
                         .font(DS.font(named: "meta"))
                         .foregroundStyle(DS.frameText)
                         .lineLimit(1)
@@ -2796,7 +2796,7 @@ struct UsageOverlayView: View {
         let rate = UsagePanelModel.hitRateOf(b)
         return HStack(spacing: 0) {
             HStack(spacing: 4) {
-                Text(Self.drillKeyDisplay(b.key, dim: model.drillDim))
+                Text(drillKeyDisplay(b.key, dim: model.drillDim))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if (b.estimatedCount ?? 0) > 0 {
@@ -2820,7 +2820,7 @@ struct UsageOverlayView: View {
                             .foregroundStyle(DS.frameTextBright)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("类别明细：\(Self.drillKeyDisplay(b.key, dim: model.drillDim))")
+                    .accessibilityLabel("类别明细：\(drillKeyDisplay(b.key, dim: model.drillDim))")
                 }
             }
             .help(drillKeyHelp(b))
@@ -2892,7 +2892,7 @@ struct UsageOverlayView: View {
     private func drillKeyDisplay(_ key: String, dim: UsagePanelModel.DrillDim) -> String {
         switch dim {
         case .model: return Self.modelOptionLabel(key)
-        case .provider: return Self.providerOptionLabel(key)
+        case .provider: return UsagePanelModel.providerOptionLabel(key)
         case .agent: return key
         }
     }
