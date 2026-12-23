@@ -1,3 +1,33 @@
+# 应用端本地存储标准批 — 批记录（#5911 系 · 作者 2026-12-23 23:27 令）
+
+- 台账：#5911（体验铁律①「加载过的东西不再重复加载」）＋ 作者 2026-12-23 23:27 追令「先把应用端本地存储设计应用到桌面端/手机端，落成标准，长期追踪」
+- 分支：`feat/app-local-storage-standard-20261223`，自 feat/base 实测 tip `9a5586936` 切出
+- 提交：`186641dbe`（主批 4 files，+330/−2）→ MANIFEST 顶部追加（本记录）
+- 日期：2026-12-23
+- 状态：实现与静态验证完成——标准门 3/3 绿、offline-session-mirror 6/6、session-window-parity 8/8、build-web 457 源 0 孤儿、手机界面包打包腿 copy-bundle 完整性过；浏览器 e2e（sessperf-localfirst）跑批见本记录验证节；真机腿 NOT-RUN（见剩余项）；不合入（留合入列车）
+
+## 本批做了什么（两件落实 + 标准与门）
+
+| 件 | 落地面 | 要点 |
+|---|---|---|
+| 壳级持久化前提 [ALF-REQ-004] | `web/js/localStore.js` | `openLocalStore` 成功路径一次性 `navigator.storage.persist()`（火后不理、无 API/被拒静默），`stats()` 记账 `persistRequested`/`persistGranted`；桌面壳（WebView2）与手机壳（WKWebView）同享，防尽力而为存储被整体驱逐后二次启动冷缓存 |
+| EventTask 板先渲后补 [ALF-SCN-003] | `web/js/todoStore.js` | 全仓最后一个零持久化面补齐：权威 list 帧按 bot/session 作用域键回写 localStore 名册池；`init()` 先 `seedFromStore()`（同步镜像读，首帧不等）再后台冷拉；水合事件补种「权威未到且板空」窗口 |
+| 标准文档 | `openspec/specs/app-local-first-storage/spec.md`（新） | 7 需求 9 场景：先渲后补 / 覆盖面 / 分区降级 / 壳持久化前提 / 壳与网页端分界（网页访问端不依赖浏览器持久缓存）/ 乐观回显 / 可执行门 |
+| 可执行门 | `scripts/tests/check-app-local-first.test.mjs`（新） | 真仓绿 + 双反例红（拆持久化请求 ⇒ ALF-REQ-004；拆板先渲 ⇒ ALF-SCN-003），并钉既有声明镜像层（offlineSessionMirror / sessionHistoryCache / f1-send-queue / fm 乐观回显） |
+
+## 审计结论（file:line，详见分支回执）
+
+- 已有本地优先（本批前）：fm 面 `localStore.js`（读同步镜像 L792/820/833/861，写 877/954/1021/1047，六级降级 L26-36）；会话清单镜 `offlineSessionMirror.js`（nfOfflineMirrorV1，main.js:6246 冷启 seed）；代理消息史 `chat/sessionHistoryCache.js`（#5840）；发件队列 `input.js` f1-send-queue（message_queue，cap100 重连补发）；fm 乐观回显 messages.js:9055-9059（tempId 即渲）。
+- 桌面壳持久成立（盘证）：`%LOCALAPPDATA%\space.mystand.desktop\EBWebView\Default\IndexedDB\http_127.0.0.1_6138.*` = 6.0M leveldb + 3.9M blob；危害项 = 引擎端口变 ⇒ origin 变 ⇒ 冷缓存（盘上 6181-6184 碎片为证）；标准 [ALF-REQ-004] 记「桌面端口须稳（默认 6138）」。
+- 手机壳持久成立（设计证）：控制台由壳内本地原点（capacitor://localhost）供包（copy-bundle.mjs → www/console + boot.js 桥接引擎），IDB 随 WKWebView 默认持久 data store 存 App 沙盒；www/console 不入 git，Mac 构建时打包。
+- 本批前缺口：EventTask 板零持久化（todoStore.js 全内存）；usage/plugins/executors/daemons/agents 面板冷拉（次级面，见剩余项）。
+
+## 剩余项
+
+- usage/插件/执行器/守护进程/代理面板仍开面板冷拉（次级数据面，非「加载空白」首因）——按 [ALF-REQ-002] 逐面补镜像或记豁免，下一批。
+- 真机腿 NOT-RUN：iPhone 已连但 Xcode Apple ID 登录态缺（签名团队探测不了）＋本分支未同步 Mac（禁 push）；替代验证 = 共享 web 层 e2e（真 Chromium + 真 IDB）＋ copy-bundle 打包完整性（本批在 Windows 树实跑过）。
+- 桌面壳/手机壳吃到本批改动需随下一发布列车（引擎 jar 重打包 / 手机壳重打包）；现装壳行为不变。
+
 # B-7 桌面打包形态批 — 批记录
 
 - 台账：#5956（独立 App 纯原生路线 B；批序按 B-6 建议「B-7 桌面打包形态」，roadmap 表内 B-7 Android 冻结不顺延）
