@@ -709,6 +709,12 @@ export const CHECKS = [
   // 新 ?v= 探针不复用）、优先级（动态 > 上传图 > 身份标识）。取代旧 pet-avatar-cache.spec.mjs。
   { name: 'bot-avatar-resolve', profiles: ['frontend'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/bot-avatar-resolve.spec.mjs'] },
+  // 会话列表动态头像 + 像素头像尺寸统一闸（2026-12-23 IMG_2887 批）：设备作用域下
+  // 精灵表/static.png 请求必须带 ?device=（Image 探测绕过 fetch 拦截器的路由缺口）、
+  // 40px 列表槽位动态头像真实播帧、两条像素腿（上传 PNG 裁剪归一 / 身份标识 SVG 内容
+  // viewBox）内容占比统一 ≈7/8、照片零改动。负控 = 还原旧定边距 viewBox 必红。
+  { name: 'convlist-dynamic-avatar-pixel-unify', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/convlist-dynamic-avatar-pixel-unify.spec.mjs'] },
   { name: 'tooling-lint', profiles: ['static'], timeoutMs: 120_000,
     argv: [process.execPath, 'node_modules/eslint/bin/eslint.js', 'eslint.config.mjs',
       'scripts/check-js-types.mjs', 'scripts/run-checks.mjs', 'scripts/check-sdd.mjs', 'scripts/check-openspec.mjs', 'scripts/check-message-item-unify.mjs',

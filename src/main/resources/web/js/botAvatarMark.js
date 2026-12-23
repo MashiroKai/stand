@@ -191,6 +191,12 @@ function normalizePalette(palette) {
 
 /**
  * Bot 身份标识像素 SVG（最终回落，绝不回落首字母）。
+ *
+ * 内容统一（2026-12-23 作者报障 IMG_2887「像素头像一个一个大一个小」修复②②）：viewBox
+ * 从「定边距 gridSize+4」改为**内容 bbox ± 相对边距** —— 边距 = max(内容宽,高)/14 每侧，
+ * 内容恒占 ≈7/8（87.5%）圆径，与上传像素 PNG 腿的裁剪归一（botAvatar.js）同一目标占比，
+ * 与 pattern 网格尺寸（7×7 预设 / 12×12 编辑器）和留白画法解耦。空 pattern（无 '1'-'9'）
+ * 回落旧定边距形态（绝不出 0 尺寸 viewBox）。
  * @param {{color?: string, pattern?: string[], palette?: string[]}|null|undefined} avatar
  * @param {number} [size]
  * @returns {SVGElement}
@@ -199,26 +205,58 @@ export function renderBotAvatarSvg(avatar, size = 36) {
   const color = (avatar && avatar.color) || BOT_AVATAR_COLORS[0];
   const pattern = normalizePattern(avatar && avatar.pattern);
   const gridSize = pattern.length;
-  const viewBoxSize = gridSize + 4;
   // 多色：digit '1'..'9' → palette[N-1]；旧单色（无 palette）→ color（'1'）。
   const pal = normalizePalette(avatar && avatar.palette);
   const fillOf = (ch) => (pal.length ? pal[Number(ch) - 1] || color : color);
   const svgNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNS, 'svg');
-  svg.setAttribute('viewBox', `0 0 ${viewBoxSize} ${viewBoxSize}`);
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
   svg.setAttribute('aria-hidden', 'true');
   svg.classList.add('bot-avatar-svg');
 
+  // 内容 bbox（一次预扫；'0'=透明，'1'..'9'=有像素）。
+  let minC = Infinity, minR = Infinity, maxC = -1, maxR = -1;
   for (let r = 0; r < gridSize; r++) {
     const row = String(pattern[r] || '');
-    for (let c = 0; c < gridSize; c++) {
+    for (let c = 0; c < row.length; c++) {
+      const ch = row[c];
+      if (ch >= '1' && ch <= '9') {
+        if (c < minC) minC = c;
+        if (c > maxC) maxC = c;
+        if (r < minR) minR = r;
+        if (r > maxR) maxR = r;
+      }
+    }
+  }
+
+  let vbX, vbY, vbW, vbH;
+  if (maxC >= 0) {
+    // 内容紧贴 + 相对边距（max 边/14 每侧）⇒ 内容占比 = w/(w+2·w/14) = 7/8。
+    const bw = maxC - minC + 1;
+    const bh = maxR - minR + 1;
+    const pad = Math.max(bw, bh) / 14;
+    vbX = minC - pad;
+    vbY = minR - pad;
+    vbW = bw + pad * 2;
+    vbH = bh + pad * 2;
+  } else {
+    // 空 pattern：旧定边距形态（viewBox = gridSize+4，rect 整体 +2）。
+    vbX = 0; vbY = 0;
+    vbW = gridSize + 4;
+    vbH = gridSize + 4;
+  }
+  svg.setAttribute('viewBox', `${vbX} ${vbY} ${vbW} ${vbH}`);
+
+  const ox = maxC >= 0 ? 0 : 2; // 内容 bbox 式 rect 用原始网格坐标；旧式保持 +2。
+  for (let r = 0; r < gridSize; r++) {
+    const row = String(pattern[r] || '');
+    for (let c = 0; c < row.length; c++) {
       const ch = row[c];
       if (ch >= '1' && ch <= '9') {
         const px = document.createElementNS(svgNS, 'rect');
-        px.setAttribute('x', String(c + 2));
-        px.setAttribute('y', String(r + 2));
+        px.setAttribute('x', String(c + ox));
+        px.setAttribute('y', String(r + ox));
         px.setAttribute('width', '1');
         px.setAttribute('height', '1');
         px.setAttribute('rx', '0.18');

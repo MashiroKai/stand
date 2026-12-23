@@ -17,6 +17,7 @@
 // 越界值一律按「没有形象」处理，绝不让坏数据把渲染面炸成半帧。
 
 import { authHeaders } from './flowHelpers.js';
+import { appendDeviceRouteQuery } from './deviceScope.js';
 
 const API_BASE = '/api/bots';
 
@@ -178,6 +179,13 @@ export function fetchBotPet(botId, opts = {}) {
 /**
  * 精灵表地址。`updatedAt` 变了 ⇒ URL 变了 ⇒ 浏览器不会拿旧表（表资源是
  * `private, no-cache`，但 `?v=` 让「同一 Bot 换了表」这件事在 CSS 侧立即可见）。
+ *
+ * 设备路由（2026-12-23 作者报障 IMG_2887 修复）：本地址的请求面是 `new Image()`
+ * （loadPetSheetImage）——**绕过** window.fetch 设备拦截器（deviceScope.js 只拦
+ * fetch），是全站唯一不带 `?device=` 的头像类请求 ⇒ 设备作用域面（手机经 relay）
+ * 上表/静态形象请求失配，upgrade 静默保持首帧回落节点，「消息列表看不到动态头像」
+ * （桌面直连 no-op，零回归）。与其他头像面（上传图 uploadedAvatarUrl / 好友头像
+ * appendDeviceQuery）同一路由规则，单点收敛在本构造器（含 static 形象腿与未来消费方）。
  * @param {string} botId
  * @param {number} [updatedAt]
  * @returns {string}
@@ -186,7 +194,7 @@ export function petSheetUrl(botId, updatedAt = 0) {
   const id = String(botId || '');
   if (!id) return '';
   const v = Number(updatedAt) > 0 ? Math.floor(Number(updatedAt)) : 0;
-  return `${API_BASE}/${encodeURIComponent(id)}/pet/sheet.png?v=${v}`;
+  return appendDeviceRouteQuery(`${API_BASE}/${encodeURIComponent(id)}/pet/sheet.png?v=${v}`);
 }
 
 /**
@@ -201,7 +209,7 @@ export function petStaticUrl(botId, updatedAt = 0) {
   const id = String(botId || '');
   if (!id) return '';
   const v = Number(updatedAt) > 0 ? Math.floor(Number(updatedAt)) : 0;
-  return `${API_BASE}/${encodeURIComponent(id)}/pet/static.png?v=${v}`;
+  return appendDeviceRouteQuery(`${API_BASE}/${encodeURIComponent(id)}/pet/static.png?v=${v}`);
 }
 
 /**
