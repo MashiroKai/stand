@@ -599,7 +599,9 @@ object HostMigrationPack:
       catch case e: Exception => Left(s"stand pack failed: ${e.getMessage}")
 
   private def readDeviceIdReadOnly(dataRoot: os.Path): Option[String] =
-    val p = dataRoot / "device.json"
+    // C8（多租户阶段 1 项 6）：device.json 是**设备层**物件——按被操作根推设备层
+    // （平铺根 = 自身，账号根 = 宿主机器根），读原参数根会在账号档读空。
+    val p = nebflow.core.root.RootLadder.machineRootOf(dataRoot) / "device.json"
     if !os.isFile(p) then None
     else
       try

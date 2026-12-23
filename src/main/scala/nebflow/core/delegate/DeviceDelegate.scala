@@ -706,9 +706,13 @@ $task"""
     // 退回 deviceId，显示面退化可接受）。
     neblinkDisplayName(selfDeviceId)
 
-  private def neblinkDisplayName(selfDeviceId: String): String =
+  /** 放宽到 `private[delegate]`：C8 设备层读口径有直接断言（DeviceDelegateSpawnTrustSpec）。 */
+  private[delegate] def neblinkDisplayName(selfDeviceId: String): String =
     try
-      val p = nebflow.shared.PathUtil.dataRoot / "device.json"
+      // C8（多租户阶段 1 项 6）：读**设备层**（`<machineRoot>/device.json`，P0 根归一化
+      // 后账号档的 machineRoot 即宿主根）——设备注册件按机器分槽落设备层，读有效根会
+      // 在账号档读空（device.json 不在账号根）⇒ 显示名退化成裸 deviceId。
+      val p = nebflow.shared.PathUtil.machineRoot / "device.json"
       if !os.exists(p) then selfDeviceId
       else
         io.circe.parser
