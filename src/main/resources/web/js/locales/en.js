@@ -3170,6 +3170,20 @@ export default {
   'search.tabFiles': 'Files',
   'search.tabLinks': 'Links',
   'search.tabDate': 'Date',
+  // Chat bookmarks (chat-bookmarks batch 2026-12-23): panel tab + empty state +
+  // inline rename/remove + footer button titles & toasts (one block; the footer
+  // button and the panel share these keys).
+  'search.tabBookmarks': 'Bookmarks',
+  'search.bookmarksEmpty': 'No bookmarks yet · Use the bookmark icon on a message footer to add one',
+  'search.bookmarksStatus': '{n} bookmarks',
+  'search.bookmarkRename': 'Rename bookmark',
+  'search.bookmarkRemove': 'Remove bookmark',
+  'search.bookmarkUntitled': 'Bookmark',
+  'chat.bookmark.add': 'Add bookmark',
+  'chat.bookmark.remove': 'Remove bookmark',
+  'chat.bookmark.added': 'Bookmark added',
+  'chat.bookmark.removed': 'Bookmark removed',
+  'chat.bookmark.saveFailed': 'Failed to save bookmark',
   'search.sourceAll': 'All sources',
   'search.sourceUser': 'User',
   'search.sourceAgent': 'Assistant',

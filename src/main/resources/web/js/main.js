@@ -106,6 +106,8 @@ import { mergeFreeze } from './freezeState.js';
 import { connect, onMessage, sendWs, onReconnect, onDisconnect, markToolsListFresh } from './ws.js';
 import { renderMcpCard, updateMcpCardInDom, showMcpCardActionError } from './mcpCard.js';
 import { syncFavoritesFromEngine, handleFavoritesChangedFrame } from './canvasFavorites.js';
+// 对话书签（chat-bookmarks 批 2026-12-23）：引擎真源同步 + WS 推送收敛（与收藏同律）。
+import { syncChatBookmarks, handleBookmarksChangedFrame } from './chatBookmarks.js';
 // 用户待办（2026-12-23 作者令批）：WS 全量帧消费 + 启动/重连快照同步（badge 与
 // 侧栏「待办」面板共用 userTodoStore 单源）。
 import { syncUserTodos, handleUserTodosChangedFrame } from './userTodoStore.js';
@@ -7103,6 +7105,11 @@ try { window.__nfEntry && window.__nfEntry.mark && window.__nfEntry.mark('ui', '
 onMessage('canvasFavoritesChanged', (msg) => { void handleFavoritesChangedFrame(msg); });
 onReconnect((isReconnect) => { if (isReconnect) void syncFavoritesFromEngine({ force: true }); });
 void syncFavoritesFromEngine();
+// 对话书签（chat-bookmarks 批 2026-12-23）：帧消费 + 启动/重连同步（footer 钮与
+// 搜索面板书签页签共读同一内存视图；写入口唯一 = chatBookmarks 串行队列）。
+onMessage('messageBookmarksChanged', (msg) => { void handleBookmarksChangedFrame(msg); });
+onReconnect((isReconnect) => { if (isReconnect) void syncChatBookmarks({ force: true }); });
+void syncChatBookmarks();
 // 用户待办（2026-12-23 作者令批）：帧消费 + 启动/重连同步（badge 挂在 store）。
 onMessage('userTodosChanged', (msg) => { void handleUserTodosChangedFrame(msg); });
 onReconnect((isReconnect) => { if (isReconnect) void syncUserTodos({ force: true }); });

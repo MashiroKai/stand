@@ -170,6 +170,10 @@ class RestApiRoutes(
       AssetStampRoutes.routes(ctx) <+>
       // 文档收藏引擎侧存储（2026-11-23 项 5）：两端同一份收藏，不依赖 origin 的 localStorage。
       CanvasFavoritesRoutes.routes(ctx) <+>
+      // 对话书签引擎侧单源存储（chat-bookmarks 批 2026-12-23，作者令 21:37）：
+      // /api/message-bookmarks（GET 全表 + POST mutate 单条 add/remove/rename），
+      // 形制 = CanvasFavoritesRoutes 同族；/message-bookmarks 前缀与既有域互不重叠。
+      MessageBookmarksRoutes.routes(ctx) <+>
       // 用户待办（2026-12-23 作者令批）：/api/user-todos（面板读 + mutate 写；
       // bot 写腿 = UserTodo 工具，本路由只服务前端面板）。
       UserTodoRoutes.routes(ctx) <+>

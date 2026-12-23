@@ -1,4 +1,7 @@
 import { setHtmlTree } from './dom.js';
+// 书签钮同挂点装配（chat-bookmarks 批 2026-12-23）：footer 书签钮与引用钮共用本
+// 模块的 rAF 收敛队列，挂钮腿在 drainQuoteButtonMounts（叶子模块，零回指）。
+import { mountBookmarkFooterButton } from './msgBookmarkButton.js';
 // msgQuote.js — 主聊天区「消息右键引用」（微信式）一期的唯一新前端模块
 // （设计规格 20261009_quote-message-design-spec §7.1：收口渲染器，避免 chat.js 再膨胀）。
 //
@@ -377,6 +380,11 @@ function drainQuoteButtonMounts() {
     }
     _btnMountSince.delete(row);
     mountQuoteFooterButton(row);
+    // 书签钮同一 rAF 收敛腿（chat-bookmarks 批 2026-12-23）：引用钮挂完同帧挂
+    // 书签钮（.duration-badge 内 .msg-copy 键族第二枚），分帧补页脱管行的逐帧
+    // 重试契约自动继承；行内是否可挂（消息身份判据）由 mountBookmarkFooterButton
+    // 自守（tool/工件/ask 行不挂）。
+    mountBookmarkFooterButton(row);
     // 同一帧收敛本行引用块的可点性：脱管期挂的引用块（分页页里的 m.quote /
     // m.quotes 回放行）此前 syncQuoteJumpStates 整批跳过（`!box.isConnected`），
     // 入 DOM 这一刻才是「页内/跨页目标行是否在场」有答案的时刻。

@@ -1789,6 +1789,21 @@ body.mobile-layer .bg-daemon-row .bg-daemon-danger { color: var(--status-error-i
   color: var(--ds-fav-star, currentColor);
   opacity: 1;
 }
+/* 消息行 footer 书签钮（chat-bookmarks 批 2026-12-23 作者令「在footer加上书签
+   按钮」）：基座 = .msg-copy 既有档（透明度/hover/移动端热区逐字同族）；两态 =
+   svg 呈现属性（描边）+ .is-on 填充（.msg-fav 同写法），颜色只走令牌
+   （--ds-fav-star 与收藏星同源 —— 同为「已存」高亮；零新令牌）；点亮回弹复用
+   canvas-fav-pop 既有 @keyframes（canvasFavorites.css，同族动画零第二份）。 */
+.duration-badge .msg-bookmark-btn { padding: var(--ds-space-half); }
+.duration-badge .msg-bookmark-btn svg { width: 12px; height: 12px; }
+.duration-badge .msg-bookmark-btn.is-on { opacity: 1; color: var(--ds-fav-star, currentColor); }
+.duration-badge .msg-bookmark-btn.is-on svg { fill: currentColor; }
+.duration-badge .msg-bookmark-btn.is-on:hover,
+.row:hover .duration-badge .msg-bookmark-btn.is-on:hover {
+  color: var(--ds-fav-star, currentColor);
+  opacity: 1;
+}
+.duration-badge .msg-bookmark-btn.is-pop svg { animation: canvas-fav-pop 420ms cubic-bezier(.2, .9, .3, 1.3); }
 /* R4：复制失败**就地提示**（裁定 = 要提示，主/友两面）——失败态按钮（图标载体）
    转错误 token 色，并注入一行 `aria-live` 文案（`.copy-failed-live`，由 utils.js
    `markCopyFailed()` 生成后 2000ms 自清）。ui-status-redesign（盘点 #43 / S6）：
