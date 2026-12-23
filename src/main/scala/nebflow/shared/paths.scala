@@ -309,10 +309,11 @@ object PathUtil:
   //
   // 语义自本批起分两层：
   //   · **机器层根**（machineRoot）= 全机共享、与账号无关的根（bin/ jar、生命周期 logs/、
-  //     daemons*.json、auth.json、layout.json、active-account）。解析链与今日 dataRoot 逐字相同；
+  //     daemons*.json、layout.json、active-account）。解析链与今日 dataRoot 逐字相同；
   //   · **有效根**（dataRoot）= 账号层根 / 未登录层根 / 平铺根，由 `RootLadder` 阶梯从机器层根派生。
   //     `.pid` / `.pid.meta` 台账按有效根落盘（P0 根归一化，2026-12-19）：账号档 = 账号根、
   //     平铺档 = 机器根（平铺档逐字节不变）。
+  //   · `auth.json` 归**有效根**（裁定 6 · B1）：账号档 = 账号根、平铺档 = 机器根；不再列机器层。
   //
   // 三条不可动的总则：
   //   1. 无 `layout.json` 的平铺根，一切字节不变（既有 713 处 `setDataRoot` 引用与隔离实例的全部前提）；

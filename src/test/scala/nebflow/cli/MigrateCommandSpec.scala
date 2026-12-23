@@ -39,6 +39,25 @@ class MigrateCommandSpec extends munit.FunSuite:
     }
     files
 
+  // B1 归属清单（多租户阶段 1 · 裁定 7）：这些一律随迁，绝不进 managedNames。
+  private def b1OwnershipSample(root: os.Path): Map[String, String] =
+    val files = Map(
+      "db/tasks.sqlite" -> """{"fake":"sqlite-bytes"}""",
+      "plugins/demo/plugin.json" -> """{"name":"demo"}""",
+      "neblink/device.json" -> """{"deviceId":"dev-b1"}""",
+      "gateway-owners.json" -> """{"owners":[]}""",
+      "gateway-sessions.json" -> """{"sessions":[]}""",
+      "account-cloud-sync.json" -> """{"cursor":0}""",
+      "account-sync.json" -> """{"since":0}""",
+      "auth.json" -> """{"accessToken":"tok-b1"}"""
+    )
+    files.foreach { case (rel, body) =>
+      val p = root / os.RelPath(rel)
+      os.makeDir.all(p / os.up)
+      os.write.over(p, body)
+    }
+    files
+
   test("CommandRegistry & CliRouter: migrate 已注册且离线可用"):
     val cmd = CommandRegistry.get("migrate")
     assert(cmd.isDefined, "migrate must be registered in CommandRegistry")
@@ -195,6 +214,48 @@ class MigrateCommandSpec extends munit.FunSuite:
       originals.foreach { case (rel, digest) =>
         assertEquals(sha256(acctDir / os.RelPath(rel)), digest, s"claimed file mismatch: $rel")
       }
+      assertEquals(RootLadder.resolve(mr).name, RootLayer.AccountName)
+    finally os.remove.all(mr)
+
+  test("B1(裁定7): 归属清单全量随迁 —— db/ plugins/ neblink/ gateway-*.json account-*.json auth.json 认领后全在账号根；logs 留机器层"):
+    val mr = tempRoot()
+    try
+      val sample = b1OwnershipSample(mr)
+      val originals = sample.map { case (rel, _) => rel -> sha256(mr / os.RelPath(rel)) }
+      os.makeDir.all(mr / "logs")
+      os.write.over(mr / "logs" / "gw.log", "install-log-line")
+
+      val deps = MigrateCommand.MigrateDeps(
+        machineRoot = () => mr,
+        resolveLayer = RootLadder.resolve,
+        readCredentialIdentity = _ => IO.pure(None),
+        isEngineRunning = () => IO.pure(false),
+        checkTasks = () => IO.pure(Right(())),
+        stopEngine = () => IO.pure(Right(())),
+        migrateSignedIn = (_, _, _, _) => IO.pure(Left("unexpected signed-in")),
+        migratePending = (m, _) => IO.blocking(Right(RootLayout.migrate(m))),
+        startEngine = () => IO.pure(Right(()))
+      )
+
+      val res = MigrateCommand
+        .executeMigrate(force = false, json = true, dryRun = false, mode = RootLayout.MigrateMode.Move, deps = deps)
+        .unsafeRunSync()
+      res match
+        case CliResult.Json(j) =>
+          assertEquals(j.hcursor.downField("pendingClaim").as[Boolean], Right(true))
+        case other => fail(s"expected Json, got $other")
+
+      // 首次登录自动认领：归属清单全部落账号根（裁定 7 —— neblink/ 旧特判已删）
+      val (j1, acctDir) = FirstLoginCutover.prepare(mr, "sub-b1", "b1@example.com", "2026-12-23T20:00:00Z")
+      val j2 = FirstLoginCutover.markIdentityMinted(mr, j1, "2026-12-23T20:00:01Z")
+      val j3 = FirstLoginCutover.markRegisteredAndPersisted(mr, j2, "2026-12-23T20:00:02Z")
+      FirstLoginCutover.commit(mr, j3, ActiveAccount("sub-b1", "b1@example.com", "2026-12-23T20:00:03Z"))
+
+      originals.foreach { case (rel, digest) =>
+        assertEquals(sha256(acctDir / os.RelPath(rel)), digest, s"B1 归属清单必须随迁到账号根: $rel")
+      }
+      assert(os.exists(mr / "logs" / "gw.log"), "裁定 5：logs 留机器层，不随迁")
+      assert(!os.exists(acctDir / "logs"), "账号根不得出现 logs/")
       assertEquals(RootLadder.resolve(mr).name, RootLayer.AccountName)
     finally os.remove.all(mr)
 

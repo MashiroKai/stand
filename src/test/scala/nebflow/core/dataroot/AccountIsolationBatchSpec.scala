@@ -285,6 +285,65 @@ class AccountIsolationBatchSpec extends munit.FunSuite:
     end try
   }
 
+  // ── B1 · 归属清单与待认领区（多租户阶段 1 · 裁定 5/6/7，2026-12-23）─────────
+
+  test("B1: rollback 必须把归属清单全量搬回平铺根（db/ plugins/ neblink/ gateway-*.json account-*.json auth.json）") {
+    val machineRoot = tempRoot()
+    try
+      val files = Map(
+        "db/tasks.sqlite" -> "db-bytes",
+        "plugins/demo/plugin.json" -> """{"name":"demo"}""",
+        "neblink/device.json" -> """{"deviceId":"dev-b1"}""",
+        "gateway-owners.json" -> """{"owners":[]}""",
+        "gateway-sessions.json" -> """{"sessions":[]}""",
+        "account-cloud-sync.json" -> """{"cursor":0}""",
+        "account-sync.json" -> """{"since":0}""",
+        "auth.json" -> """{"accessToken":"tok-b1"}"""
+      )
+      files.foreach { case (rel, body) =>
+        val p = machineRoot / os.RelPath(rel)
+        os.makeDir.all(p / os.up)
+        os.write.over(p, body)
+      }
+
+      val report = RootLayout.migrate(machineRoot) // 默认 move，平铺未登录 ⇒ 落 pending-claim
+      files.foreach { case (rel, _) =>
+        assert(!os.exists(machineRoot / os.RelPath(rel)), s"move 后源必须已移走: $rel")
+      }
+
+      RootLayout.rollback(report)
+      files.foreach { case (rel, body) =>
+        assertEquals(os.read(machineRoot / os.RelPath(rel)), body, s"回滚必须全量搬回: $rel")
+      }
+      assert(!os.exists(report.accountRoot / "auth.json"), "回滚后目标副本必须已清掉")
+    finally os.remove.all(machineRoot)
+    end try
+  }
+
+  test("B1(裁定7): 待认领区里的 neblink/ 不再被跳过 —— claimPendingIfAny 认领后 neblink/ 出现在账号根") {
+    val machineRoot = tempRoot()
+    try
+      val claimDir = machineRoot / "pending-claim" / "20261223-120000"
+      os.makeDir.all(claimDir / "neblink")
+      os.write.over(claimDir / "neblink" / "device.json", """{"deviceId":"dev-claim"}""")
+      os.makeDir.all(claimDir / "logs")
+      os.write.over(claimDir / "logs" / "gw.log", "log-line")
+      os.write.over(claimDir / "auth.json", """{"accessToken":"tok-claim"}""")
+      val acct = AccountRoot.ensureAccountDir(machineRoot, "acct-claim")
+
+      val claimed = RootLayout.claimPendingIfAny(machineRoot, acct)
+      assert(claimed.isDefined, "有待认领目录 ⇒ 必须认领")
+      assertEquals(
+        os.read(acct / "neblink" / "device.json"),
+        """{"deviceId":"dev-claim"}""",
+        "裁定 7：neblink/ 随账号根，待认领区里的 neblink/ 也搬（旧特判跳过 = 回归）"
+      )
+      assertEquals(os.read(acct / "auth.json"), """{"accessToken":"tok-claim"}""")
+      assert(!os.exists(acct / "logs"), "managedNames（logs）仍须跳过")
+    finally os.remove.all(machineRoot)
+    end try
+  }
+
   // ── P1 · 当前账号与有效根可见 ───────────────────────────────────────────
 
   test("P1: account status 显示当前账号与真实存在的有效根，并点名设备层残留") {

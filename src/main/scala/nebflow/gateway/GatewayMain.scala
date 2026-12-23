@@ -3820,7 +3820,7 @@ object GatewayMain extends IOApp:
                                                                               StaticRoutes.staticSourceDescription
                                                                             )
                                                                             _ <- logger.info(
-                                                                              s"access URL: $baseUrl (token in ~/.stand/auth.json)"
+                                                                              s"access URL: $baseUrl (token in ${PathUtil.dataRoot / "auth.json"})"
                                                                             )
                                                                             // R-1b conn-guard：60s 连接面快照 + warnPct 预警
                                                                             // （§C④-1/5）。不经 HTTP 面——连接层被灌死时这条
@@ -4458,7 +4458,7 @@ object GatewayMain extends IOApp:
                         for
                           _ <- logger.info(s"gateway listening on ${cfg.host}:${cfg.port}")
                           _ <- logger.info(StaticRoutes.staticSourceDescription)
-                          _ <- logger.info(s"access URL: $earlyBaseUrl (token in ~/.stand/auth.json)")
+                          _ <- logger.info(s"access URL: $earlyBaseUrl (token in ${PathUtil.dataRoot / "auth.json"})")
                           // 段 1 ①：客户端兼容窗口预热（读统一发布清单的 minClientVersion /
                           // minCompatibleEngine / protocolVersion，写入握手窗口快照；非阻塞，
                           // 读不到时握手读点沿用缺省窗口 = 引擎自身版本）。
