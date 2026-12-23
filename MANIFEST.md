@@ -1,3 +1,26 @@
+# Worktree Manifest — fix/mobile-turn-focus-gate-20261224（手机回合终态自动聚焦触屏闸）
+
+- Branch: `fix/mobile-turn-focus-gate-20261224`，worktree `.stand/worktrees/fix-mobile-turn-focus-gate-20261224`，
+  base `7d65a2edb`（本地 `feat/base`），commit `5d362fc17`。未 push、未打 tag、VERSION 未动、`:6138` 引擎未动。
+- Task: 作者手机报障（#6015/#6033/#6024）：回合结束瞬间软键盘自动弹起、底部 composer 被键盘盖住。
+- 根因: `chat.js` clearBusy 的「turn 结束聚焦主输入框」（2026-09-15 起既有行为）无指针闸——终态帧族
+  （done/error/interrupted/timeout/maxTokens/compactFailed）或同回合第二帧 sessionBusy{busy:false} 到场时
+  编程 focus()；手机上作者读屏近期点按 = user-activation ⇒ iOS 壳/Safari PWA 必弹软键盘，键盘不缩布局视口
+  ⇒ 输入框被盖。今晚三报未触 chat.js/input.js，非新回归；壳 0.4.0 首次把控制台整页搬进手机使其可见。
+- 修法（最小面）: `finePointerActive()` 触屏闸（`matchMedia('(pointer: fine)')`，守卫风格同 prefers-reduced-motion
+  读法）——桌面指针照旧聚焦（行为零变），触屏（coarse）/无 matchMedia 不抢焦。clearBusy 族其余路径核查：
+  main.js clearBusyFor(→clearBusy) 无 composer focus/select；main.js:7118 为模块加载初始聚焦、5246 为后台任务行
+  键盘导航、input.js 四处均为用户主动路径（voice/取消钮）——皆不在终态族，不加闸。
+- 不做: visualViewport 键盘抬升布局（改动面大，另批）；不动手机壳分支（@capacitor/keyboard 另批）。
+- 验证: 新 spec `tests/clearbusy-touch-focus-gate.spec.mjs` 四点红绿——改前树 green 期望恰 P2 一红（exit 1）、
+  red 期望全绿（负控成立）；改后树 green 全绿 3P0F（exit 0）、red 期望恰 P2-R 一红（闸双向在位）。
+  回归 `tests/uidefect-askcard-focus.spec.mjs` 30P（S3 focusLog 实证 clearBusy→#input 桌面路径原样）；
+  `node --check` chat.js / run-checks.mjs / spec 全过。已注册 `scripts/run-checks.mjs`（frontend profile）。
+- 交付: 临时清单 `.stand/tmp/fix-mobile-turn-focus-gate-20261224/`（delivery + evidence + audit MANIFEST）。
+  合并交合入列车（本批红线：不合入 feat/base、不 push）。
+
+---
+
 # Worktree Manifest — fix/convlist-avatar-20261223（会话列表头像两修）
 
 - Branch: `fix/convlist-avatar-20261223`，worktree `.stand/worktrees/fix-convlist-avatar-20261223`，
