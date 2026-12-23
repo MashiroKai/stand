@@ -1,3 +1,26 @@
+# B-10 回合折叠批 — 批记录
+
+- 台账：接 B-9（基线 496d24b14）——web turnGroup 折叠原生移植（摘要行 + 过程行只隐不删）+ 头部右簇五面板（搜索/定时/后台任务/语音/画布）+ 亮暗两态对照截图
+- 分支：`feat/app-native-b10-20261224`（自 feat/base `496d24b14` 切出）
+- 提交：`0ff95ee7f`（主批 16 files，+2164/−46）→ 本批块追加
+- 日期：2026-12-24
+- 状态：实现与验证完成——swift build 过；swift test 全绿（Swift Testing **16/16** 含 TurnGroupingTests；XCTest 增 EventTaskWire / MirrorSearch）；桌面 E2E **12/12**（turn 两态 B10TURN 严格闸 + 五头部面板 B10HEADER 闸 + 共存×5，readings.jsonl 全 PASS 零 FAIL）；原生截图 **16/16**（应用内自渲染 2880×1800，B9SHOT wrote= 闸），折叠/展开 × 亮/暗四对照图 md5 全异，B10TURN 读数与像素两态互证
+
+## B-10 做了什么（回合折叠 + 头部右簇）
+
+| 件 | 落地面 | 要点 |
+|---|---|---|
+| `TurnGrouping.swift`（新） | 折叠计划 | plan(messages:expandedTurns:)——摘要行 + 过程行**只隐不删、行序不动**；expandedTurns 集合即折叠态（缺席 = 零开销） |
+| `TurnGroupingTests.swift`（新） | 计划单测 | 两态行集/行序/摘要计数钉住 |
+| `SessionDetailView` | 计划渲染 + E2E 脚手架 | turnPlan 渲染 + toggleTurn；B10TURN 读数行**数据落面后才打**（防闸门捕获空镜像）；STANDKIT_E2E_TURN 脚手架（expand 一次全展开 / counts 缺省折叠）+ 数据落面**滚动到顶**让回合头区入画——贴底时折叠差区全在视口上方，两态渲染曾逐字节同图（对照腿假平根因） |
+| `SessionListModel`/`SessionDetailModel` | 模式下发 | STANDKIT_E2E_TURN 随详情下发 detail.e2eTurnMode |
+| `HeaderClusters.swift`（新） | 头部右簇本体 | 搜索/定时/后台任务/语音/画布五面板 + B10HEADER opened= 读数行 |
+| `SessionMirror` | 搜索数据面 | SearchHit + searchMessages(query:limit:)（镜像库检索，喂搜索面板） |
+| `EngineSendChannel`/`LiveUpdateEngine` | wire/事件面 | 面板/事件接线（+107/+16） |
+| `ConsoleShellView` | 壳接线 | 头部右簇宿主（+180） |
+| `desktop-e2e-b10.sh`（新） | E2E 腿 | 7 条 B-10 腿 + 共存×5，readings.jsonl 台账 |
+| `desktop-shots-b10.sh`（新） | 对照截图腿 | 8 视图 × 亮/暗 = 16 张（B6SYNC/B8WIN/B10TURN/B10HEADER 闸 + B9SHOT wrote= 收口） |
+
 # B-9 图标栏面板批 — 批记录
 
 - 台账：#5956（独立 App 纯原生路线 B；接 B-8 返工轮仍差 ①②——图标栏 8 入口面板本体 + 未读计数数据面）

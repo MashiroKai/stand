@@ -131,6 +131,34 @@ enum RailPanel: String, CaseIterable, Hashable {
     }
 }
 
+// MARK: - 头部右簇动作（B-10 ②：web header-actions-pill + canvas-toggle——
+// index.html:876-910：search / temp-bg-tasks / voice / reminder + canvas）
+
+/// 头部右簇动作（搜索/后台任务/语音/定时 = header-actions-pill 内件序；画布 = 独立钮）。
+enum HeaderAction: String, CaseIterable {
+    case search, bgTasks, voice, reminder, canvas
+
+    var symbol: String {
+        switch self {
+        case .search: return "magnifyingglass"
+        case .bgTasks: return "terminal"
+        case .voice: return "speaker.wave.2"
+        case .reminder: return "clock"
+        case .canvas: return "sidebar.right"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .search: return "搜索"
+        case .bgTasks: return "后台任务"
+        case .voice: return "语音"
+        case .reminder: return "定时任务"
+        case .canvas: return "画布"
+        }
+    }
+}
+
 // MARK: - macOS 控制台壳
 
 #if os(macOS)
@@ -156,6 +184,11 @@ public struct ConsoleShellView: View {
     @State private var pluginsModel = PluginsPanelModel()
     @State private var usageModel = UsagePanelModel()
     @State private var settingsModel = SettingsPanelModel()
+
+    // MARK: B-10 头部右簇（搜索/定时真功能面 + 后台任务/语音/画布诚实占位）
+    @State private var headerPanel: HeaderAction?
+    @State private var searchModel = SessionSearchModel()
+    @State private var tasksModel = HeaderTasksModel()
 
     private final class DetailModelCache {
         var dict: [String: SessionDetailModel] = [:]
@@ -217,6 +250,7 @@ public struct ConsoleShellView: View {
         .tint(DS.accent)
         .overlay(alignment: .bottom) { statusPill }
         .overlay { overlayPanelContent.zIndex(10) }
+        .overlay { headerOverlay.zIndex(11) }
         .onChange(of: model.detailToOpen) { _, d in
             // E2E 脚手架/深链打开：覆盖选中（深链同时收横幅 = detailOpenedSink，
             // 由 makeDetailModel 之前的 openDeepLink 已触发；此处只负责选中面）。
@@ -233,6 +267,7 @@ public struct ConsoleShellView: View {
             Task { await model.observeListLive() }
             configurePanels()
             applyE2EAutoPanel()
+            applyE2EAutoHeader()
             // E2E 脚手架：等镜像里解析出目标会话就自动选中（最多 60s；未启用零开销）。
             if model.autoOpenDetailId != nil {
                 for _ in 0..<120 {
@@ -277,41 +312,103 @@ public struct ConsoleShellView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// 会话面（B-8 形态原样：头部浮条 + 详情/输入空态）。
+    /// 会话面（B-8 形态 + B-10 头部右簇/画布右栏）。
     private var chatPane: some View {
-        VStack(spacing: 0) {
-            ChatHeaderView(
-                title: selectedSession?.name,
-                sessionSelected: selectedSession != nil,
-                detailModel: selectedSession.map { detailModel(for: $0) },
-                onToggleSidebar: { withAnimation(.easeInOut(duration: 0.15)) { sidebarVisible.toggle() } },
-                onRefresh: { Task { await model.refreshFromEngine() } },
-                onCheckUpdates: { Task { await model.checkForUpdates() } })
-                .padding(.top, 16)
+        HStack(spacing: DS.space(named: "s1")) {
+            VStack(spacing: 0) {
+                ChatHeaderView(
+                    title: selectedSession?.name,
+                    sessionSelected: selectedSession != nil,
+                    detailModel: selectedSession.map { detailModel(for: $0) },
+                    onToggleSidebar: { withAnimation(.easeInOut(duration: 0.15)) { sidebarVisible.toggle() } },
+                    onRefresh: { Task { await model.refreshFromEngine() } },
+                    onCheckUpdates: { Task { await model.checkForUpdates() } },
+                    onHeaderAction: { headerAction($0) })
+                    .padding(.top, 16)
 
-            if let sel = selectedSession {
-                SessionDetailView(
-                    model: detailModel(for: sel),
-                    shellEmbedded: true,
-                    online: model.credentialConfigured,
-                    safetyMode: sel.safetyMode)
-                    .id(sel.id)
-                    .onAppear { model.detailOpenedSink?(sel.id) }
-            } else {
-                // web 未选会话 = 空白面板 + 输入条照常挂载（空态面 ABSENT，逐项对齐）。
-                ZStack {
-                    Color.clear
-                    ComposerBar(
-                        text: .constant(""),
-                        onSend: {}, onAttach: {},
+                if let sel = selectedSession {
+                    SessionDetailView(
+                        model: detailModel(for: sel),
+                        shellEmbedded: true,
                         online: model.credentialConfigured,
-                        model: nil, safetyMode: nil, status: nil)
-                        .disabled(true)
-                        .allowsHitTesting(false)
+                        safetyMode: sel.safetyMode)
+                        .id(sel.id)
+                        .onAppear { model.detailOpenedSink?(sel.id) }
+                } else {
+                    // web 未选会话 = 空白面板 + 输入条照常挂载（空态面 ABSENT，逐项对齐）。
+                    ZStack {
+                        Color.clear
+                        ComposerBar(
+                            text: .constant(""),
+                            onSend: {}, onAttach: {},
+                            online: model.credentialConfigured,
+                            model: nil, safetyMode: nil, status: nil)
+                            .disabled(true)
+                            .allowsHitTesting(false)
+                    }
                 }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // B-10 画布右栏（web canvas-open 右栏同位；本体未建 = 诚实空态）。
+            if headerPanel == .canvas {
+                CanvasPlaceholderPanel {
+                    headerPanel = nil
+                }
+                .padding(.top, 16)
+                .padding(.bottom, 10)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 头部右簇动作（搜索/定时 = 真功能浮层；后台任务/语音 = 诚实占位浮层；画布 = 右栏切换）。
+    private func headerAction(_ a: HeaderAction) {
+        switch a {
+        case .canvas:
+            withAnimation(.easeInOut(duration: 0.15)) {
+                headerPanel = (headerPanel == .canvas) ? nil : .canvas
+            }
+            NSLog("B10HEADER opened=\(a.rawValue)")
+            return
+        case .reminder:
+            headerPanel = .reminder
+            Task { await tasksModel.reload(sessionId: model.activeId ?? model.sessions.first?.id) }
+        default:
+            headerPanel = a
+        }
+        NSLog("B10HEADER opened=\(a.rawValue)")
+    }
+
+    /// 头部右簇浮层（居中玻璃卡；Esc/关闭钮收）。
+    @ViewBuilder
+    private var headerOverlay: some View {
+        switch headerPanel {
+        case .search:
+            SessionSearchOverlayView(
+                model: searchModel,
+                onOpenSession: { sid in
+                    selectedId = sid
+                    headerPanel = nil
+                },
+                onClose: { headerPanel = nil })
+        case .reminder:
+            HeaderTasksOverlayView(model: tasksModel) { headerPanel = nil }
+        case .bgTasks:
+            HeaderPlaceholderOverlayView(
+                icon: "terminal",
+                title: "后台任务",
+                detail: "web 后台智能体合并面板（bg-dropdown）的引擎帧面原生未接——\n本批不造假数据，面板本体登记后续批次。",
+                onClose: { headerPanel = nil })
+        case .voice:
+            HeaderPlaceholderOverlayView(
+                icon: "speaker.wave.2",
+                title: "语音",
+                detail: "web 语音输出走浏览器 TTS（/api/tts + transcribe WS）——\n原生语音引擎面未建，本批诚实占位。",
+                onClose: { headerPanel = nil })
+        default:
+            EmptyView()
+        }
     }
 
     // MARK: 侧栏换面（web sidebar.css .panel/.active：一次一块，208 框不动）
@@ -414,6 +511,20 @@ public struct ConsoleShellView: View {
             appVersion: model.appVersion,
             credentialConfigured: hasCred,
             engineEndpoint: model.engineEndpoint)
+        // B-10 头部右簇：搜索 = 镜像检索闭包；定时 = WS 通道 + 分发面。
+        searchModel.search = { model.searchMessages(query: $0) }
+        tasksModel.configure(wsChannel: model.wsChannel, liveEngine: model.liveEngine)
+    }
+
+    /// E2E 脚手架（B-10）：STANDKIT_E2E_HEADER=search|tasks|voice|bgTasks|canvas
+    /// 自动开头部右簇浮层（simctl 无法注入点按；缺席 = 零开销）。
+    private func applyE2EAutoHeader() {
+        guard let name = model.e2eAutoHeader, !name.isEmpty else { return }
+        guard let a = HeaderAction(rawValue: name) else {
+            NSLog("B10HEADER unknown=\(name)")
+            return
+        }
+        headerAction(a)
     }
 
     /// E2E 脚手架（B-9）：STANDKIT_E2E_PANEL=<railId> 自动开面板（simctl 无法注入
@@ -685,6 +796,8 @@ struct ChatHeaderView: View {
     let onToggleSidebar: () -> Void
     let onRefresh: () -> Void
     let onCheckUpdates: () -> Void
+    /// B-10 头部右簇（搜索/后台任务/语音/定时/画布）。
+    var onHeaderAction: ((HeaderAction) -> Void)? = nil
     @State private var isImporting = false
 
     private var exportText: String {
@@ -714,11 +827,20 @@ struct ChatHeaderView: View {
         }
     }
 
-    /// 头部簇（chat.css #header-actions-pill：左 sidebar-toggle / 右 刷新+更多）。
+    /// 头部簇（chat.css #header-actions-pill：左 sidebar-toggle / 右
+    /// 搜索+后台任务+语音+定时+画布（B-10 五钮，index.html:876-910 内件序）+ 刷新+更多）。
     private var actionsCluster: some View {
         HStack(spacing: DS.space(named: "s1")) {
             iconButton("sidebar.left", size: 14, label: "切换侧栏", action: onToggleSidebar)
             Spacer(minLength: 0)
+            if let onHeaderAction {
+                ForEach(HeaderAction.allCases, id: \.self) { a in
+                    iconButton(a.symbol, size: 14, label: a.label) { onHeaderAction(a) }
+                }
+                Rectangle()
+                    .fill(DS.glassBorder)
+                    .frame(width: 1, height: 16)
+            }
             iconButton("arrow.clockwise", label: "刷新", action: onRefresh)
             moreMenu
         }

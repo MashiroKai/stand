@@ -64,6 +64,8 @@ public final class SessionDetailModel {
     public var e2eAutoRecall = false
     /// E2E 脚手架（B-3）：置位 = 详情就位后跑滚动性能探针（读数落盘 + NSLog）。
     public var e2ePerfProbe = false
+    /// E2E 脚手架（B-10）：回合折叠腿模式（"expand" = 全摘要行展开；nil = 关）。
+    public var e2eTurnMode: String?
     /// 待预填撰写文本（B-4 导入/分享腿：列表工厂下发后清空；详情视图置入 composer）。
     public var pendingComposerText: String?
     /// 撰写草稿（B-5 M4 本地留存：改动即持久 DraftStore，重载/重开恢复；

@@ -35,6 +35,13 @@ public struct SessionDetailView: View {
     private let safetyMode: String?
     /// 滚动离底 → 贴底 pill 可见。
     @State private var showScrollPill = false
+    /// B-10 回合分组计划（显示窗行序 → 摘要行插入 + tucked 标；重建点 = 行集变化）。
+    @State private var turnPlan: [TurnPlanElement] = []
+    /// B-10 摘要行展开态（turnKey → 展开；默认折叠 = web turnState 'done' 出生态；
+    /// 切换无动画——2026-09-06 作者反馈同律）。
+    @State private var expandedTurns: Set<String> = []
+    /// E2E 展开脚手架已施放（一次性）。
+    @State private var e2eExpandApplied = false
 
     public init(model: SessionDetailModel, shellEmbedded: Bool = false,
                 online: Bool = true, safetyMode: String? = nil) {
@@ -132,12 +139,19 @@ public struct SessionDetailView: View {
                 model.pendingComposerText = nil
             }
             model.reload() // 镜像先显（离线原点）
+            rebuildPlan() // B-10 计划首建（镜像先显面）
             await model.refresh() // 再拉 latest 尾段覆盖（在线自动加载历史）
+            rebuildPlan()
             await model.pollWhilePending() // 有在途条时轻轮询推进状态
             if model.e2eAutoRecall {
                 await model.recallLastUserMessage()
                 model.reload()
+                rebuildPlan()
             }
+        }
+        .onChange(of: model.messages) { _, _ in
+            // B-10 行集变化（刷新/加载更早/live 收口）→ 计划重建。
+            rebuildPlan()
         }
         .task { await model.observeLive() }
         .task { await model.observeAsks() }
@@ -212,12 +226,18 @@ public struct SessionDetailView: View {
                 model.pendingComposerText = nil
             }
             model.reload()
+            rebuildPlan()
             await model.refresh()
+            rebuildPlan()
             await model.pollWhilePending()
             if model.e2eAutoRecall {
                 await model.recallLastUserMessage()
                 model.reload()
+                rebuildPlan()
             }
+        }
+        .onChange(of: model.messages) { _, _ in
+            rebuildPlan()
         }
         .task { await model.observeLive() }
         .task { await model.observeAsks() }
@@ -241,20 +261,14 @@ public struct SessionDetailView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: DS.space(named: "s3")) {
+                        Color.clear.frame(height: 1).id("top-anchor")
                         if model.hasMoreOlder {
                             loadOlderRow
                         }
-                        ForEach(model.messages) { m in
-                            MessageRowView(
-                                message: m,
-                                resolvedAsks: model.resolvedAsks,
-                                attachments: model.attachmentStore,
-                                onRecall: { Task { await model.recallLastUserMessage() } },
-                                onAskAnswer: { rid, answers in
-                                    Task { await model.answerAsk(requestId: rid, answers: answers) }
-                                },
-                                isSubmittingAsks: model.isSubmittingAsk)
-                                .id(m.id)
+                        // B-10 计划渲染：摘要行 + 行（折叠只隐不删，行序不动）。
+                        ForEach(turnPlan) { el in
+                            planElementView(el)
+                                .id(el.id)
                         }
                         ForEach(model.pendingSends) { p in
                             PendingSendRow(entry: p)
@@ -293,7 +307,13 @@ public struct SessionDetailView: View {
                     proxy.scrollTo("bottom-anchor", anchor: .bottom)
                 }
                 .onChange(of: model.messages.count) { _, _ in
-                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                    if model.e2eTurnMode != nil {
+                        // E2E 折叠腿：回合头区入画（贴底时折叠差区全在视口上方，
+                        // 两态渲染逐字节同图——脚手架滚动到顶；缺席 = 零开销）。
+                        proxy.scrollTo("top-anchor", anchor: .top)
+                    } else {
+                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                    }
                 }
                 .onChange(of: model.liveTurn?.deltaText.count) { _, _ in
                     // 流式增量跟随（B-3 简化面：始终贴底；近底判定后续批细化）。
@@ -319,6 +339,71 @@ public struct SessionDetailView: View {
                               thinking: turn.thinking.isEmpty ? nil : turn.thinking,
                               timestampMs: turn.lastEventAtMs, isStreaming: !turn.isFinished)
             }
+        }
+    }
+
+    /// 计划元素渲染（B-10：header / 原样行 / ai 思考子行 / ai 正文子行）。
+    @ViewBuilder
+    private func planElementView(_ el: TurnPlanElement) -> some View {
+        switch el.kind {
+        case .header:
+            if let h = el.header {
+                TurnHeaderView(header: h, expanded: expandedTurns.contains(h.turnKey)) {
+                    toggleTurn(h.turnKey)
+                }
+            }
+        case .aiThinking:
+            if let m = el.message, let thinking = TurnGrouping.aiThinking(m) {
+                if el.tucked {
+                    Color.clear.frame(height: 0)
+                } else {
+                    ThinkingRow(thinking: thinking)
+                }
+            }
+        case .aiText, .row:
+            if let m = el.message {
+                MessageRowView(
+                    message: m,
+                    resolvedAsks: model.resolvedAsks,
+                    attachments: model.attachmentStore,
+                    onRecall: { Task { await model.recallLastUserMessage() } },
+                    onAskAnswer: { rid, answers in
+                        Task { await model.answerAsk(requestId: rid, answers: answers) }
+                    },
+                    isSubmittingAsks: model.isSubmittingAsk,
+                    tucked: el.tucked,
+                    omitThinking: el.kind == .aiText)
+            }
+        }
+    }
+
+    /// 摘要行切换（无动画——web 2026-09-06 「动画太卡顿」动画层全摘同律）。
+    private func toggleTurn(_ key: String) {
+        if expandedTurns.contains(key) {
+            expandedTurns.remove(key)
+        } else {
+            expandedTurns.insert(key)
+        }
+        rebuildPlan()
+    }
+
+    /// 计划重建（行集变化 / 展开态变化；E2E 读数行 B10TURN 供闸门）。
+    private func rebuildPlan() {
+        if model.e2eTurnMode == "expand", !e2eExpandApplied, !model.messages.isEmpty {
+            // E2E 脚手架：全摘要行展开一次（simctl 无法注入点按；缺席 = 零开销）。
+            // 仅在数据落面后施放——首建空镜像时消耗会导致探针 0 header、展开态恒空。
+            e2eExpandApplied = true
+            let probe = TurnGrouping.plan(messages: model.messages, expandedTurns: [])
+            expandedTurns = Set(probe.compactMap { $0.header?.turnKey })
+        }
+        turnPlan = TurnGrouping.plan(messages: model.messages, expandedTurns: expandedTurns)
+        if model.e2eTurnMode != nil, !model.messages.isEmpty {
+            // E2E 读数只在数据落面后打（首建空镜像行不打，防闸门捕获刷新前态）。
+            let headers = turnPlan.filter { $0.kind == .header }
+            let expanded = headers.filter { h in
+                h.header.map { expandedTurns.contains($0.turnKey) } ?? false
+            }.count
+            NSLog("B10TURN headers=\(headers.count) expanded=\(expanded) collapsed=\(headers.count - expanded) rows=\(model.messages.count)")
         }
     }
 

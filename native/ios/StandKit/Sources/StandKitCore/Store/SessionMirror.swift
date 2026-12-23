@@ -374,6 +374,48 @@ public final class SessionMirror: @unchecked Sendable {
             .reversed() // seq ASC 返回
     }
 
+    /// 撤回某会话最后一条 user 行的占位标（见 markLastUserMessageRecalled 上下文）。
+    public struct SearchHit: Equatable, Sendable, Identifiable {
+        public let sessionId: String
+        public let sessionName: String
+        public let seq: Int64
+        public let type: String
+        public let text: String
+        public let timestampMs: Int64
+
+        public var id: String { "\(sessionId)#\(seq)" }
+    }
+
+    /// 跨会话消息检索（B-10 头部「搜索」数据面）：本地镜像 LIKE 查询——web
+    /// chatSearch.js 的数据面 = REST 拉全量历史客户端过滤；桌面原生同语义在镜像
+    /// 收口（离线可搜、零网络）。query 空白 = 空结果；LIKE 通配符转义；ts 倒序。
+    public func searchMessages(query: String, limit: Int = 50) throws -> [SearchHit] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        // LIKE 转义：\ % _ 三个字面前置反斜杠（ESCAPE '\'）。
+        let escaped = trimmed
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+        let rows = try store.rows("""
+        SELECT m.session_id AS sid, m.seq AS seq, m.type AS type, m.text AS text,
+               m.timestamp_ms AS ts, s.name AS sname
+        FROM messages m JOIN sessions s ON s.id = m.session_id
+        WHERE m.recalled = 0 AND m.text LIKE ? ESCAPE '\\'
+        ORDER BY m.timestamp_ms DESC, m.seq DESC
+        LIMIT ?
+        """, [.text("%\(escaped)%"), .int(Int64(limit))])
+        return rows.map { r in
+            SearchHit(
+                sessionId: r.string("sid") ?? "",
+                sessionName: r.string("sname") ?? "",
+                seq: r.int("seq") ?? 0,
+                type: r.string("type") ?? "",
+                text: r.string("text") ?? "",
+                timestampMs: r.int("ts") ?? 0)
+        }
+    }
+
     /// 撤回失效（占位语义）：把该会话最后一条 user 行标记 recalled=1。
     /// 引擎真删（recallMessage 帧 → deleteLastUserMessage）；镜像不删行、标占位，
     /// 下一次 latest 尾段覆盖会用引擎真形（该行已不在）自然收平。
