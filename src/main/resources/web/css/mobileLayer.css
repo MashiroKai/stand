@@ -5361,6 +5361,16 @@ body.mobile-layer .fm-row {
   padding: 0 var(--ds-space-inline-x);
 }
 
+/* #5858（①，2026-12-22）：折叠入口行（新的朋友 / 设备 / Bot / 发起群聊）与列表行
+   同一设计刻度 —— 修前 .fm-nf-entry 仍吃桌面档竖向 padding（--ds-space-2），与
+   上方 .fm-row 的 44px min-height 档行高不一致（IMG_2845 实拍）。左基准线两者本就
+   同为 --ds-space-inline-x（入口 padding 与行 padding 同 token），本条只收编行高
+   与竖向内距，缩进零改动。 */
+body.mobile-layer .fm-nf-entry {
+  min-height: var(--mrow);
+  padding: 0 var(--ds-space-inline-x);
+}
+
 /* 社交/好友请求动作钮与行内按钮族：视觉保持紧凑胶囊，触控热区通过 ::after 外扩至 ≥44px。 */
 body.mobile-layer #mobile-pages .fm-req-accept,
 body.mobile-layer #mobile-pages .fm-req-decline,
