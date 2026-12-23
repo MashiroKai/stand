@@ -2235,8 +2235,14 @@ final class UsagePanelModel {
     // MARK: B-13 ② 下钻纯函数面（测试钉住；web 同构换算）
 
     /// 下钻查询维度（web loadDrill :1445：model → provider_model，其余原样）。
+    /// 引擎维度词表 = agent|provider|model|provider_model（HealthRoutes.scala:345）；
+    /// DrillDim.rawValue 是显示标签（中文），查询串须显式映射——测试钉住。
     static func drillQueryDim(_ dim: DrillDim) -> String {
-        dim == .model ? "provider_model" : dim.rawValue
+        switch dim {
+        case .agent: return "agent"
+        case .provider: return "provider"
+        case .model: return "provider_model"
+        }
     }
 
     /// 命中率（web hitRateOf :154-156 同构：input<=0 = nil）。
