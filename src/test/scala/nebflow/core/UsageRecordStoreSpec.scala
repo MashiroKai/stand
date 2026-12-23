@@ -608,4 +608,42 @@ class UsageRecordStoreSpec extends FunSuite:
     assertEquals(byAgent, s.aggregateFull(Some("agent"), None, None).unsafeRunSync())
   }
 
+  test("multi-turn cumulative caliber: 10-round session total = Σ(input incl. cache + output)") {
+    val dir = os.temp.dir()
+    val s = store(dir)
+    // 作者令 2026-12-23（统一口径）：一个 LLM 会话 10 个轮次，第 1 轮 1 万、第 2 轮
+    // 1.5 万……每轮计入 = 纯输入（含缓存命中）+ 输出；总计 = 10 轮累计，缓存命中
+    // 不重复累加（inputTokens 已含 cacheRead，适配器归一），失败尝试不计入总计。
+    val turns = (0 until 10).map { i =>
+      record(
+        ts = (i + 1) * 1000L,
+        input = 10_000 + i * 5_000, // 第 i+1 轮输入（含缓存命中部分）
+        output = 1_000 + i * 100,
+        cacheRead = 8_000 + i * 4_000 // 输入中命中缓存的部分（⊆ 输入）
+      )
+    }
+    turns.foreach(r => s.record(r).unsafeRunSync())
+
+    val expectedTotal = turns.map(r => r.inputTokens.toLong + r.outputTokens.toLong).sum
+    val agg = s.aggregate(None, None, None).unsafeRunSync()
+    assertEquals(agg.count, 10)
+    assertEquals(agg.totalInput + agg.totalOutput, expectedTotal, "total = Σ(input + output) over all 10 turns")
+    // 缓存命中已含在 input 内：不得再加一次 cacheRead（四桶和是错的）
+    assert(agg.totalInput + agg.totalOutput != expectedTotal + agg.totalCacheRead)
+    // 也不是只取末轮
+    assert(expectedTotal != turns.last.inputTokens.toLong + turns.last.outputTokens.toLong)
+
+    // 会话累计（delegate 卡/横栏同源）同口径：totalTokens = Σ(input+output)，rounds = 10
+    val sess = s.sessionUsage("s1").unsafeRunSync().get
+    assertEquals(sess.rounds, 10)
+    assertEquals(sess.totalTokens, expectedTotal)
+    assertEquals(sess.cacheReadTokens, turns.map(_.cacheReadTokens.toLong).sum)
+
+    // 失败尝试（status=failed）不计入总计（与面板 total 同口径，作者裁定 2026-12-19）
+    s.record(record(ts = 20_000L, input = 777, output = 88, cacheRead = 0).copy(status = LlmUsageRecord.StatusFailed)).unsafeRunSync()
+    val aggAfterFailed = s.aggregate(None, None, None).unsafeRunSync()
+    assertEquals(aggAfterFailed.totalInput + aggAfterFailed.totalOutput, expectedTotal)
+    assertEquals(aggAfterFailed.failedCount, 1)
+  }
+
 end UsageRecordStoreSpec

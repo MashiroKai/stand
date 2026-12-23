@@ -123,10 +123,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.ud-measured-toggle.active {
-  color: rgb(var(--sapphire) / 0.95);
-  border-color: rgb(var(--sapphire) / 0.45);
-}
 .ud-est-badge {
   display: inline-block;
   margin-left: var(--ds-space-half);

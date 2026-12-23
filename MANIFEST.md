@@ -1,3 +1,16 @@
+# Worktree Manifest — Token 用量面板统一口径批（fix/token-usage-accounting-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `fix/token-usage-accounting-20261223`（自 feat/base 实测 tip `3b8764266` 切出；waiting-merge，不 push、不打 tag、不改 VERSION、不动 feat/base、未自行合入）
+- **Task**: 作者 2026-12-23 18:46 网页控制台令——token 用量面板统一计算标准：「一个 llm 有 10 个轮次 第一次 1w 第二次 1.5w……统计的应该是纯输入，就是加上缓存命中的以及输出，而且是 10 轮累计。确认是这个算法，并且落地下来。」+「只看实测不知道是什么意思，去掉。」
+- **口径复核（回执确认）**: 引擎数据链本来就满足目标口径——每轮一条 `LlmUsageRecord`，`inputTokens` 适配器归一已含缓存读+写（Anthropic `input_tokens+cache_read+cache_creation` 相加；OpenAI `prompt_tokens` 自含 cached 子集），聚合/会话累计 = Σ(input+output)、失败尝试默认不计入、估算计入并单列。缺陷在①「只看实测」开关（b13edb9a4 引入）让人误以为另有口径、②公式文案没说「多轮累计」。本批 = 移除开关 + 口径文案统一 + 前后端双层测试钉死。
+- **改动**（6 文件）: `usageDashboard.js`（删 measuredOnly 模块态/toggle 按钮/shownTotal 折算/dataset/refreshLocale 腿；总计卡恒显全量累计）；`usage.css`（删 `.ud-measured-toggle.active`）；`locales/zh-CN.js`+`en.js`（删 `usage.measuredOnly`；`usage.totalFormula`/`usage.card.formula` 改「合计 = 各轮累计 Σ（输入含缓存读/写 + 输出）」——面板总计卡 tooltip、钻取表头、delegate 卡、横栏四显示面同源生效）；`UsageRecordStoreSpec.scala`（新增 10 轮累计口径测试）；`tests/usage-metering-completeness.spec.mjs`（删 toggle 腿、新增 10 轮口径钉 `runTenTurnPanel` + 4 面「开关已移除」断言、公式断言更新）。
+- **样例验算**: 10 轮输入（含缓存）10000..55000 → Σ=325,000；输出 1000..1900 → Σ=14,500；**总计 = 339,500**（UI rawTotal=339500，面板「34.0 万」）；反例守门 Σ+缓存读=599,500≠339,500（缓存不重复加）、末轮 56,900≠339,500（非末轮单值）；后端 `sessionUsage` totalTokens=339,500、rounds=10；追加失败尝试后总计不变。
+- **验证**: 后端 `sbt testOnly UsageRecordStoreSpec` **24/24 PASS**（全仓 1178 主源编译过）；前端 `usage-metering-completeness.spec.mjs` **106/106 全 PASS**（13 张截图）；tmp 清单 `check-delivery.py --manifest-only` **exit 0**。前端静态 profile 134/154：20 条 FAIL 腿经 stash 对照证明全部为 tip 既有（12 条静态腿在纯 tip 逐条复跑 exit=1 一致；其余为本支未触碰的 recording/dock/外观腿 + session-window-parity 的 playwright 版本冲突）；`scalafmtCheckAll` 红 = `HealthRoutes.scala`（本支未触碰，tip 既有漂移）。
+- **红线**: feat/base 未动；主检出只读（worktree 作业）；未 push、未 tag、未改 VERSION、未重启 :6138；凭据零经手；未自行合入（留合入列车）。
+
+---
+
 # Worktree Manifest — 桌面壳切换控制台根因修复 + 桌面多开批（fix/desktop-device-switch-multi-20261223）
 
 ## 批次记录（叙述式）
