@@ -1036,3 +1036,21 @@ Sublime / Notepad++ / JetBrains 的安装器默认**不写 PATH**（VS Code 用�
 - **边界裁定**：secret 题与无选项自由文本题不参与判据（渠道无可按入口，槽位保持 `""` 与改前线形一致）；「其他…」空文本点击拒而不记（旧协议卡面无输入框，绝不假翻面）；`multiple` 多选题在卡面维持既有单选实效（首点即记，再点回「已答过」——与改前「再点回已失效」同级，无回归）。
 - **验证**: `sbt compile` 1178 源绿（119s）；`AskMergeSpec` 8/8、`FeishuBridgePluginSpec` **56/56**（含既有 50 条零回归）、`FeishuAskCardSpec`+`FeishuAskCardParseSpec` 28/28；`check-evidence-manifests.mjs` exit 0；`scalafmtCheckAll` 绿。运行期日志读数见 `.stand/tmp/feishu-askuser-multi-20261223/evidence/test-readings.md`。飞书侧实机自测未做（需作者在飞书点一张真实两问卡：预期=答完第一问卡面翻「已选」且引擎不收数，答完最后一问引擎一次收到全部答案，无 (skipped)）。
 - **红线遵守**: 未 push、未打 tag、未改 VERSION（只读）、未重启 :6138、未碰凭据；主检出 D:\stand\stand 只读（仅 `git worktree add` 元数据操作）；改动全在本 worktree；桌面/网页控制台零改动（hub/网关/前端未动，桥内收敛）；过程件落 `.stand/tmp/feishu-askuser-multi-20261223/`。
+
+---
+
+# Worktree Manifest — 尾网设备一次更新固定脚本 + desktop 槽位发布 + 逐台安装批（feat/desktop-rollout-all-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `feat/desktop-rollout-all-20261223`（自 feat/base @ `f2e58f5ce` 切出；waiting-merge，不 push、不打 tag、不改 VERSION、不动 feat/base）
+- **Worktree**: `D:\stand\stand\.stand\worktrees\desktop-rollout-all-20261223`
+- **Task**: 作者 2026-12-23 17:33 令「然后就是我们把一次更新tailscale上所有设备的stand沉淀为固定脚本 方便一次更新 现在就是帮他们都安上桌面版 包括mac」；卡片补充授权「发布进 beta 清单（推荐）」（2026-12-23 17:43）。
+- **改动**（4 文件 +229/-3，本批唯一提交 `7f2d122d2`）:
+  - `ops/bin/stand-rollout-all`（新）：名册遍历（默认 2026-12-23 四台，`--roster` 可换）→ 逐台 `stand-desktop-rollout` 三闸（`--verify`/`--dry-run`/实装）→ 失败不中断、汇总表收尾、逐台日志留痕 `$TMPDIR/stand-rollout-all-<ts>/`；设备引擎端口缺省 6138（尾网现实）；stdin 非 tty 实装须 `--yes`；实装前 ssh 可达性预探测（内层 verify 对 ssh 死亡 fail-open exit 0，外层必须分得出 FAIL——否则名册假绿）。
+  - `ops/bin/stand-desktop-rollout`：控制器 sha256 兼容垫 `shasum256()`（shasum 是 macOS 件，Git-Bash/Windows 控制器只有 sha256sum——不改则两条 sha256 对账闸在 Windows 控制器上必死）。
+  - `ops/stand-desktop-rollout.md` 增「一次更新所有设备」节；`ops/README.md` 脚本表登记一行。
+- **发布面**（作者卡片已授权）: `publish-update.py --desktop-win/--desktop-mac`（jar 同字节重传 + 两桌面产物，OSS 回读门全过）→ website 仓 worktree-from-main `merge-manifest-snippet.mjs`（+14 行加法，版本仍 2026.12.20-beta.1/build 80d405227）→ 门禁：`gate:login` GREEN（双臂）+ `gate:e2e` **GREEN-PARTIAL 双面**（prod+staging，具名 skip=人工 IdP 往返腿，与本数据改动无关）→ push staging（`ae51e66..da2ec0a`）staging 实测有槽位 → push main（`9e811be..da2ec0a`）生产实测有槽位（win 191,113,631 B / mac 200,195,319 B）。website 提交 `da2ec0a`。
+- **安装面读数**（2026-12-23 17:5x 实测）: pc-20250724etea = 已是桌面形态（stand-desktop.exe ProductVersion 0.1.0，SKIP）；mashiros-macbook-pro = 已装 0.1.0（`~/Applications/Stand Desktop.app`，dmg sha `9cfbb3e9…d383f` 与本批 mac 槽位一致，SKIP）；desktop-spe3uda = 本机直装（sha 对账 `fd35914d…d348` + NSIS `/S`，读数见批次 evidence）；kai = 卡（fleet 通道离线 + ssh 未免密，见卡点）；desktop-v7eucht / desktop-ijbbeot = 卡（离线/无通道）。
+- **卡点**（如实）: ① kai、desktop-spe3uda 的 sshd 走 `Match Group administrators → administrators_authorized_keys`，控制器密钥已写齐但两机需**一次提权命令**才生效（作者手动）；② kai fleet 通道 18:0x 起离线（curl 还报 schannel 吊销检查失败，重试须 `--ssl-no-revoke`）；③ v7eucht tailscale 在线但 fleet 离线且 ssh 未授权；④ ijbbeot 掉线 13 天。
+- **验证**: 双脚本 `bash -n` 绿；`stand-rollout-all --verify` 名册实测两轮（修两处 bug：ssh 吃 heredoc 名册行 `</dev/null`+`-n`；内层 fail-open 误标 OK → 外层可达性预探测）；`publish-updates.mjs --check-artifacts` 绿；`check-evidence-manifests.mjs` exit 0。
+- **红线遵守**: 未 push stand 仓分支、未 tag、未改 VERSION（只读）、未动 feat/base、主检出只读；本地与 kai 的 :6138 引擎（= 车队节点，health 实证 deviceId 与 fleet roster 同号）**未停未启**——桌面壳只装文件不点火，首次启动归作者；凭据零经手零打印（OSS 走 secrets 默认路径，auth.json 令牌未过控制器）。
