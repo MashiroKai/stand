@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """bot-creator 包的单测（纯 stdlib，零网络：HTTP 层被替换成记录器）。
 
-钉四件事：
+钉五件事：
   1. 输入面（列表解析、头像格式/上限的**人话报错**）；
   2. 实例解析序（端口 = --port > $STAND_GATEWAY_PORT > 配置 > 6138；数据根 = --home > $STAND_HOME）；
   3. **路由契约**——每个 verb 打在哪个 method/path/body 上（引擎改字段时第一个红的就是这里）；
-  4. 文档漂移——SKILL.md 里出现的每条 `bot_api.py <verb>` 必须真在脚本 VERBS 里。
+  4. 文档漂移——SKILL.md 里出现的每条 `bot_api.py <verb>` 必须真在脚本 VERBS 里；
+  5. **交互卡服务器**——卡载荷形状对齐协议与引擎闸、确认腿 REST 契约、JSON-RPC 循环、mcp.json 指向。
 
 运行：python3 plugins/bot-creator/tests/test_bot_api.py -v
 """
@@ -26,6 +27,8 @@ from unittest import mock
 
 PACKAGE = Path(__file__).resolve().parent.parent
 SCRIPT = PACKAGE / "scripts" / "bot_api.py"
+CARD_SERVER = PACKAGE / "scripts" / "bot_creator_card_server.py"
+MCP_JSON = PACKAGE / "mcp.json"
 SKILL = PACKAGE / "skills" / "bot-creator" / "SKILL.md"
 PLUGIN_MD = PACKAGE / "Plugin.md"
 MANIFEST = PACKAGE / "plugin.json"
@@ -33,6 +36,10 @@ MANIFEST = PACKAGE / "plugin.json"
 _spec = importlib.util.spec_from_file_location("bot_api_under_test", SCRIPT)
 bot_api = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bot_api)
+
+_cs_spec = importlib.util.spec_from_file_location("bot_creator_card_server_under_test", CARD_SERVER)
+card_server = importlib.util.module_from_spec(_cs_spec)
+_cs_spec.loader.exec_module(card_server)
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 JPEG_BYTES = b"\xff\xd8\xff\xe0" + b"\x00" * 64
@@ -458,16 +465,282 @@ class Preflight(unittest.TestCase):
         self.assertIn("macOS / Linux：装 python3 即可", out)
 
 
+class CardServer(unittest.TestCase):
+    """交互卡服务器（stand.mcp.card/v1）：载荷形状、确认腿契约、JSON-RPC 循环、mcp.json 指向。"""
+
+    def _patch_rest(self, recorder):
+        """把服务器的 REST 客户端指到测试加载的 bot_api 模块，再替换它的 HTTP 层。"""
+        return [
+            mock.patch.object(card_server, "rest_client", bot_api),
+            mock.patch.object(bot_api.Api, "call", recorder),
+        ]
+
+    def _serve(self, lines):
+        """跑一段 JSON-RPC 会话：返回按行解析的响应列表。"""
+        inp = io.StringIO("\n".join(lines) + "\n")
+        out = io.StringIO()
+        card_server.serve(inp, out)
+        return [json.loads(x) for x in out.getvalue().splitlines() if x.strip()]
+
+    def test_mcp_json_declares_card_server(self):
+        cfg = json.loads(MCP_JSON.read_text(encoding="utf-8"))
+        server = (cfg.get("mcpServers") or {}).get("bot-creator") or {}
+        self.assertEqual(server.get("type"), "stdio")
+        self.assertEqual(server.get("command"), "python")   # Windows 上没有 python3.exe；e2e 夹具同款
+        args = server.get("args") or []
+        self.assertTrue(args and "${PLUGIN_ROOT}" in args[0] and args[0].endswith("bot_creator_card_server.py"))
+        self.assertTrue(CARD_SERVER.is_file())
+
+    def test_jsonrpc_loop_initialize_tools_and_unknown_method(self):
+        replies = self._serve([
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+            json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),   # 通知：静默
+            "not-json-at-all",                                                       # 坏行：跳过不崩
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+            json.dumps({"jsonrpc": "2.0", "id": 3, "method": "no/such", "params": {}}),
+        ])
+        self.assertEqual([r.get("id") for r in replies], [1, 2, 3])   # 通知与坏行不出声
+        init = replies[0]["result"]
+        self.assertEqual(init["protocolVersion"], "2025-06-18")
+        names = {t["name"] for t in replies[1]["result"]["tools"]}
+        self.assertEqual(names, {"list_binding_options", "create_bot_card"})
+        self.assertEqual(replies[2]["error"]["code"], -32601)
+
+    def test_card_payload_shape_and_constraints(self):
+        card = card_server.build_card({
+            "name": " 日报助手 ",
+            "intro": "每天早上给你汇总待办",
+            "soul": "我是日报助手。",
+            "avatarMode": "dynamic",
+            "appearance": "橘猫工程师",
+            "pluginOptions": [{"id": "pet-creator", "name": "pet-creator", "description": "九态形象"},
+                              {"id": "imagegen", "name": "imagegen"}],
+            "pluginsSelected": ["imagegen"],
+            "projectOptions": [{"name": "stand"}, {"name": "website"}],
+            "projectsSelected": ["stand"],
+        })
+        self.assertEqual(card["status"], "pending_user_action")
+        self.assertEqual(card["cardType"], "structured_confirm")
+        self.assertTrue(card["cardId"].startswith("bot-create-"))
+        self.assertEqual(card["title"], "创建 Bot：日报助手")     # 草案名已去首尾空白
+        self.assertEqual([a["id"] for a in card["actions"]], ["confirm", "cancel"])
+        self.assertTrue(card["fallbackText"])
+        keys = [f["key"] for f in card["fields"]]
+        self.assertEqual(keys[:5], ["name", "intro", "soul", "avatarMode", "appearance"])
+        self.assertEqual(keys[5:], ["plugin:pet-creator", "plugin:imagegen", "project:stand", "project:website"])
+        by_key = {f["key"]: f for f in card["fields"]}
+        self.assertEqual(by_key["name"]["maxLength"], 40)
+        self.assertTrue(by_key["name"]["required"])
+        self.assertEqual(by_key["intro"]["maxLength"], 300)
+        self.assertEqual(by_key["soul"]["maxLength"], card_server.SOUL_MAX_LENGTH)
+        self.assertTrue(by_key["soul"]["required"])
+        self.assertEqual(by_key["avatarMode"]["type"], "select")
+        self.assertEqual([o["value"] for o in by_key["avatarMode"]["options"]], ["default", "image", "dynamic"])
+        self.assertEqual(by_key["appearance"]["maxLength"], 2000)
+        self.assertIs(by_key["plugin:imagegen"]["value"], True)      # pluginsSelected → 默认勾选
+        self.assertIs(by_key["plugin:pet-creator"]["value"], False)
+        self.assertIs(by_key["project:stand"]["value"], True)
+        self.assertIs(by_key["project:website"]["value"], False)
+        for f in card["fields"]:
+            self.assertLessEqual(len(f["key"]), 64)                  # 协议：key ≤64
+            self.assertLessEqual(len(f["label"]), 100)               # 协议：label ≤100
+
+    def test_card_caps_candidates_and_total_fields(self):
+        many = [{"id": "p%02d" % i, "name": "插件%d" % i} for i in range(30)]
+        card = card_server.build_card({"name": "X", "soul": "s", "pluginOptions": many})
+        toggles = [f for f in card["fields"] if f["key"].startswith("plugin:")]
+        self.assertEqual(len(toggles), card_server.MAX_PLUGIN_CANDIDATES)   # 防御性截断
+        self.assertLessEqual(len(card["fields"]), card_server.MAX_TOTAL_FIELDS)
+
+    def test_overlong_candidate_key_is_skipped_not_fatal(self):
+        card = card_server.build_card({
+            "name": "X", "soul": "s",
+            "pluginOptions": [{"id": "p" * 70}, {"id": "ok"}],
+            "projectOptions": [{"name": "n" * 70}, {"name": "项目"}],
+        })
+        keys = [f["key"] for f in card["fields"]]
+        self.assertNotIn("plugin:" + "p" * 70, keys)
+        self.assertIn("plugin:ok", keys)
+        self.assertNotIn("project:" + "n" * 70, keys)
+        self.assertIn("project:项目", keys)
+
+    def test_bad_avatar_mode_falls_back_to_default(self):
+        card = card_server.build_card({"name": "X", "soul": "s", "avatarMode": "rainbow"})
+        mode = next(f for f in card["fields"] if f["key"] == "avatarMode")
+        self.assertEqual(mode["value"], "default")
+
+    def test_soul_budget_headroom_under_engine_gate(self):
+        """8000 字 × 3 字节（纯中文）= 24KB：落在引擎 30KB 硬限之内、贴着 80% 软线。"""
+        self.assertLessEqual(card_server.SOUL_MAX_LENGTH * 3, 30 * 1024)   # 硬限内（超了是 MEMORYSTORE_BUDGET 拒写）
+        self.assertGreaterEqual(card_server.SOUL_MAX_LENGTH, 5000)          # 不挤占 200~500 字的常规稿面
+
+    def test_confirmed_values_extract_bindings_from_toggles(self):
+        values = card_server._confirmed_values({
+            "name": "日报助手", "intro": "…", "soul": "…", "avatarMode": "image",
+            "appearance": "…", "plugin:pet-creator": True, "plugin:imagegen": False,
+            "project:stand": True, "project:website": False,
+        })
+        self.assertEqual(values["plugins"], ["pet-creator"])
+        self.assertEqual(values["projects"], ["stand"])
+        self.assertEqual(values["avatarMode"], "image")
+        self.assertEqual(values["name"], "日报助手")
+
+    def test_confirm_leg_rest_contract(self):
+        rec = Recorder([
+            {"bot": {"id": "bot-9", "name": "日报助手", "intro": "汇总", "plugins": ["pet-creator"], "projectIds": ["stand"]}},
+            {"ok": True},
+            {"bot": {"id": "bot-9", "name": "日报助手", "intro": "汇总", "avatarUrl": None,
+                     "plugins": ["pet-creator"], "projectIds": ["stand"]}},
+            {"content": "我是日报助手。"},
+        ])
+        patches = self._patch_rest(rec)
+        for p in patches:
+            p.start()
+        try:
+            replies = []
+
+            def respond(req_id, result=None, error=None):
+                replies.append((result, error))
+
+            card_server.handle_card_action(7, {
+                "decision": "confirm",
+                "finalValues": {"name": "日报助手", "intro": "汇总", "soul": "我是日报助手。",
+                                "avatarMode": "default", "appearance": "",
+                                "plugin:pet-creator": True, "project:stand": True},
+                "diff": {"changedCount": 2, "fields": {}},
+            }, respond)
+        finally:
+            for p in patches:
+                p.stop()
+        self.assertEqual([c[:2] for c in rec.calls], [
+            ("POST", "/bots"), ("PUT", "/bots/bot-9/soul"),
+            ("GET", "/bots/bot-9"), ("GET", "/bots/bot-9/soul"),
+        ])
+        self.assertEqual(rec.calls[0][2], {"name": "日报助手", "intro": "汇总",
+                                           "plugins": ["pet-creator"], "projectIds": ["stand"]})
+        self.assertEqual(rec.calls[1][2], {"content": "我是日报助手。"})
+        result, error = replies[0]
+        self.assertIsNone(error)
+        self.assertFalse(result["isError"])
+        text = result["content"][0]["text"]
+        self.assertIn("已创建 Bot：日报助手", text)
+        self.assertIn("bot-9", text)
+        self.assertIn("soul：已写入", text)
+        payload = json.loads(text.strip().splitlines()[-1])      # 末尾一行机器可读 JSON
+        self.assertEqual(payload["decision"], "confirm")
+        self.assertEqual(payload["botId"], "bot-9")
+        self.assertEqual(payload["values"]["plugins"], ["pet-creator"])
+
+    def test_confirm_engine_rejection_becomes_failed_result(self):
+        rec = Recorder([bot_api.Fail(2, "引擎拒绝（HTTP 400）：Unknown or invalid bot plugin 'x'")])
+        patches = self._patch_rest(rec)
+        for p in patches:
+            p.start()
+        try:
+            replies = []
+            card_server.handle_card_action(8, {
+                "decision": "confirm",
+                "finalValues": {"name": "X", "soul": "s"},
+                "diff": {"changedCount": 0},
+            }, lambda req_id, result=None, error=None: replies.append((result, error)))
+        finally:
+            for p in patches:
+                p.stop()
+        result, error = replies[0]
+        self.assertIsNone(error)
+        self.assertTrue(result["isError"])                       # 卡片进 failed 终态（协议 §2.2）
+        self.assertIn("建 Bot 失败", result["content"][0]["text"])
+        self.assertIn("Unknown or invalid bot plugin", result["content"][0]["text"])
+        self.assertEqual(len(rec.calls), 1)                      # 失败即停，不重试不补写
+
+    def test_confirm_soul_failure_keeps_bot_and_gives_retry(self):
+        rec = Recorder([
+            {"bot": {"id": "bot-10", "name": "小C"}},
+            bot_api.Fail(2, "引擎拒绝（HTTP 400）：memory write rejected"),
+            {"bot": {"id": "bot-10", "name": "小C"}},
+            {"content": ""},
+        ])
+        patches = self._patch_rest(rec)
+        for p in patches:
+            p.start()
+        try:
+            replies = []
+            card_server.handle_card_action(9, {
+                "decision": "confirm",
+                "finalValues": {"name": "小C", "intro": "", "soul": "我是小C。"},
+                "diff": {"changedCount": 0},
+            }, lambda req_id, result=None, error=None: replies.append((result, error)))
+        finally:
+            for p in patches:
+                p.stop()
+        self.assertEqual([c[0] for c in rec.calls], ["POST", "PUT", "GET", "GET"])   # 没有第二次 POST
+        text = replies[0][0]["content"][0]["text"]
+        self.assertFalse(replies[0][0]["isError"])               # Bot 已建成 ⇒ 不是失败终态
+        self.assertIn("⚠ soul 没写进去", text)
+        self.assertIn("soul bot-10 --text", text)                # 补写命令照抄就能跑
+        self.assertIn('"%s"' % (sys.executable or "python"), text)
+        self.assertNotIn('python3 "', text)
+
+    def test_cancel_and_timeout_never_touch_rest(self):
+        rec = Recorder()
+        patches = self._patch_rest(rec)
+        for p in patches:
+            p.start()
+        try:
+            for decision in ("cancel", "timeout"):
+                replies = []
+                card_server.handle_card_action(10, {"decision": decision, "finalValues": {}, "diff": {}},
+                                               lambda req_id, result=None, error=None: replies.append(result))
+                text = replies[0]["content"][0]["text"]
+                self.assertIn("[bot-creator]", text)
+                self.assertIn("未创建任何 Bot", text)
+        finally:
+            for p in patches:
+                p.stop()
+        self.assertEqual(rec.calls, [])
+
+    def test_list_binding_options_filters_and_shapes(self):
+        rec = Recorder([
+            {"plugins": [{"name": "pet-creator", "description": "九态形象", "trusted": True},
+                         {"name": "bad", "trusted": False, "blocked": False}]},
+            {"projects": [{"name": "stand", "description": "主仓"}]},
+        ])
+        patches = self._patch_rest(rec)
+        for p in patches:
+            p.start()
+        try:
+            replies = []
+            card_server.handle_tools_call(11, {"name": "list_binding_options", "arguments": {}},
+                                          lambda req_id, result=None, error=None: replies.append(result))
+        finally:
+            for p in patches:
+                p.stop()
+        self.assertEqual([c[1] for c in rec.calls], ["/plugins?type=bot", "/projects"])
+        data = json.loads(replies[0]["content"][0]["text"])
+        self.assertEqual([p["id"] for p in data["plugins"]], ["pet-creator"])   # 不可信的被过滤
+        self.assertEqual([p["name"] for p in data["projects"]], ["stand"])
+
+    def test_unknown_tool_is_method_not_found(self):
+        replies = []
+        card_server.handle_tools_call(12, {"name": "nope", "arguments": {}},
+                                      lambda req_id, result=None, error=None: replies.append((result, error)))
+        self.assertIsNone(replies[0][0])
+        self.assertEqual(replies[0][1]["code"], -32601)
+
+
 class PackageShape(unittest.TestCase):
-    def test_manifest_is_a_loadable_project_plugin(self):
+    def test_manifest_is_a_loadable_bot_plugin(self):
         manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
         self.assertEqual(manifest["$schema"], "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json")
         self.assertEqual(manifest["name"], PACKAGE.name)          # name 必须等于目录名
         self.assertRegex(manifest["name"], r"^[a-z0-9][a-z0-9-]*$")
+        self.assertEqual(manifest["type"], "bot")                 # 卡版 2.0.0：Bot 型（可绑给 Bot、人设两层注入）
+        persona = (manifest.get("extensions") or {}).get("org.nebflow/bot") or {}
+        self.assertTrue(persona.get("prompt"), "Bot 型插件要带 org.nebflow/bot 人设（BotIdentityResolver 注入 ## Self）")
         self.assertTrue(manifest["version"])
         self.assertGreater(len(manifest["description"]), 60)
         self.assertNotIn("nebflow-", manifest["name"])            # 官方保留前缀
-        self.assertTrue(SKILL.is_file(), "project 型插件必须带 skills/<name>/SKILL.md")
+        self.assertTrue(SKILL.is_file(), "插件必须带 skills/<name>/SKILL.md")
         self.assertEqual(SKILL.parent.name, manifest["name"])
         self.assertTrue(PLUGIN_MD.is_file())
 
