@@ -620,10 +620,48 @@ object DeviceIdentity:
                     s"device.json at $p has neither a registrations table nor a device identity: $e"
                   )
 
-  /** 按槽位写回（读表 → 合并 → 整表原子写）。账号资料字段不进设备层（见 save）。 */
+  // ── C10（多租户阶段 1 项 6）：分槽表的跨进程写锁 ───────────────────────────
+  //
+  // 「读表 → 合并 → 整表写」的两条写腿（[[writeRegistration]] /
+  // [[loadOrCreateAtAccount]]）在并行租户下是**同机多进程**并发：各租户进程写
+  // 自己的槽，无锁时整表写基于陈旧读互相覆盖丢更新（后写者看不见前者新写入的
+  // 槽行）。双层锁（两层都必需，C10 spec 的并发臂抓到过单层通道锁的缺陷）：
+  //  - JVM 内：按锁文件路径键的 ReentrantLock——`FileChannel.lock()` 对**同 JVM**
+  //    的第二个通道不阻塞、直接抛 OverlappingFileLockException，进程内并发
+  //    （同进程两腿竞发、登录腿与 save 竞发）必须先经这层互斥；
+  //  - 跨 JVM：注册件同目录的**稳定兄弟** `device.json.lock` 文件通道锁（进程
+  //    绑定，持有者崩溃由 OS 收回；`TaskLedgerPassiveReminder.withFileLock`
+  //    同一先例形态）。
+  // 读腿不锁：读到瞬时旧表无害——写腿在锁内重读合并。
+  private val tableJvmLocks =
+    new java.util.concurrent.ConcurrentHashMap[String, java.util.concurrent.locks.ReentrantLock]
+
+  private def withDeviceTableLock[A](deviceJson: os.Path)(body: => A): A =
+    os.makeDir.all(deviceJson / os.up)
+    val lockFile = deviceJson / os.up / s"${deviceJson.last}.lock"
+    val jvmLock = tableJvmLocks.computeIfAbsent(lockFile.toString, _ => new java.util.concurrent.locks.ReentrantLock)
+    jvmLock.lock()
+    try
+      val channel = java.nio.channels.FileChannel.open(
+        lockFile.toNIO,
+        java.nio.file.StandardOpenOption.CREATE,
+        java.nio.file.StandardOpenOption.WRITE
+      )
+      try
+        val fileLock = channel.lock()
+        try body
+        finally fileLock.release()
+      finally channel.close()
+    finally jvmLock.unlock()
+
+  /** 按槽位写回（读表 → 合并 → 整表原子写；C10：全程持分槽表跨进程锁）。账号资料字段不进设备层（见 save）。 */
   private def writeRegistration(slot: String, identity: DeviceIdentity): IO[Unit] =
-    AtomicJson.write(devicePath, registrationTableJson(devicePath, slot, identity)) *>
+    IO.blocking {
+      withDeviceTableLock(devicePath) {
+        AtomicJson.writeSyncRestricted(devicePath, registrationTableJson(devicePath, slot, identity))
+      }
       CredentialWriteAcl.bind(devicePath)
+    }
 
   /** 分槽表的落盘形态（异步写面与登录腿的同步写面共用一份，勿复制第二份结构）。 */
   private def registrationTableJson(p: os.Path, slot: String, identity: DeviceIdentity): String =
@@ -701,41 +739,46 @@ object DeviceIdentity:
    */
   private[nebflow] def loadOrCreateAtAccount(machineRoot: os.Path, accountSub: String): IO[DeviceIdentity] =
     IO.blocking {
-      require(accountSub.trim.nonEmpty, "account identity required")
-      val root = nebflow.core.root.AccountRoot.ensureAccountDir(machineRoot, accountSub)
-      // 注册件在设备层、**按账号分槽**（P2）：同账号重复调用 ⇒ 同一 id/secret（稳定）；
-      // 不同账号 ⇒ 各占一槽、互不覆盖（隔离）。老式账号根 device.json 作为采纳来源。
-      val registrationPath = machineRoot / "device.json"
-      val existing = readRegistrationsAt(registrationPath).get(accountSub).orElse {
-        val legacy = root / "device.json"
-        if os.exists(legacy) then decode[DeviceIdentity](os.read(legacy)).toOption else None
+      // C10：整段读-判-写（含老式账号根采纳腿）持分槽表跨进程锁——锁**这台**机器根
+      // 的注册件兄弟（登录腿的机器根是显式入参，不读进程根）。
+      withDeviceTableLock(machineRoot / "device.json") {
+        require(accountSub.trim.nonEmpty, "account identity required")
+        val root = nebflow.core.root.AccountRoot.ensureAccountDir(machineRoot, accountSub)
+        // 注册件在设备层、**按账号分槽**（P2）：同账号重复调用 ⇒ 同一 id/secret（稳定）；
+        // 不同账号 ⇒ 各占一槽、互不覆盖（隔离）。老式账号根 device.json 作为采纳来源。
+        val registrationPath = machineRoot / "device.json"
+        val existing = readRegistrationsAt(registrationPath).get(accountSub).orElse {
+          val legacy = root / "device.json"
+          if os.exists(legacy) then decode[DeviceIdentity](os.read(legacy)).toOption else None
+        }
+        existing match
+          case Some(id) =>
+            if !readRegistrationsAt(registrationPath).contains(accountSub) then
+              AtomicJson.writeSyncRestricted(registrationPath, registrationTableJson(registrationPath, accountSub, id))
+            val profile = root / AccountProfileFileName
+            if !os.exists(profile) then AtomicJson.writeSyncRestricted(profile, accountProfileJson(id))
+            id
+          case None =>
+            val nonDefault = machineRoot.toNIO.toAbsolutePath.normalize !=
+              (os.home / Branding.homeDirName).toNIO.toAbsolutePath.normalize
+            val scope =
+              if nonDefault then s"acct|$accountSub|iso|${machineScopeFingerprint(machineRoot)}"
+              else s"acct|$accountSub"
+            val id = readMachineCode().map(code => deriveDeviceId(code, scope)).getOrElse(UUID.randomUUID().toString)
+            val identity = DeviceIdentity(
+              id,
+              mintedDeviceName(detectDeviceName, nonDefault, scope),
+              detectPlatform,
+              UUID.randomUUID().toString + UUID.randomUUID().toString
+            )
+            AtomicJson.writeSyncRestricted(
+              registrationPath,
+              registrationTableJson(registrationPath, accountSub, identity)
+            )
+            AtomicJson.writeSyncRestricted(root / AccountProfileFileName, accountProfileJson(identity))
+            identity
+        end match
       }
-      existing match
-        case Some(id) =>
-          if !readRegistrationsAt(registrationPath).contains(accountSub) then
-            AtomicJson.writeSyncRestricted(registrationPath, registrationTableJson(registrationPath, accountSub, id))
-          val profile = root / AccountProfileFileName
-          if !os.exists(profile) then AtomicJson.writeSyncRestricted(profile, accountProfileJson(id))
-          id
-        case None =>
-          val nonDefault = machineRoot.toNIO.toAbsolutePath.normalize !=
-            (os.home / Branding.homeDirName).toNIO.toAbsolutePath.normalize
-          val scope =
-            if nonDefault then s"acct|$accountSub|iso|${machineScopeFingerprint(machineRoot)}" else s"acct|$accountSub"
-          val id = readMachineCode().map(code => deriveDeviceId(code, scope)).getOrElse(UUID.randomUUID().toString)
-          val identity = DeviceIdentity(
-            id,
-            mintedDeviceName(detectDeviceName, nonDefault, scope),
-            detectPlatform,
-            UUID.randomUUID().toString + UUID.randomUUID().toString
-          )
-          AtomicJson.writeSyncRestricted(
-            registrationPath,
-            registrationTableJson(registrationPath, accountSub, identity)
-          )
-          AtomicJson.writeSyncRestricted(root / AccountProfileFileName, accountProfileJson(identity))
-          identity
-      end match
     }
 
   /** Minted identity plus the (log-only) provenance of its device id. */

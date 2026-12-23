@@ -209,4 +209,29 @@ class DeviceDelegateSpawnTrustSpec extends CatsEffectSuite:
     assertEquals(DeviceDelegate.extractPointers(JsonObject.empty, "d"), Nil)
   }
 
+  // ── C8（多租户阶段 1 项 6）：显示名读**设备层**（machineRoot），不读有效根 ──
+
+  test("C8 neblinkDisplayName 读设备层：账号档下 device.json 在宿主机器根，读有效根会读空") {
+    // 平铺档：dataRoot == machineRoot，device.json 在根上，名字读出（旧行为逐字）。
+    os.write.over(
+      tmp / "device.json",
+      """{"deviceId":"d","deviceName":"layer-proof","platform":"macos","deviceSecret":"s"}""",
+      createFolders = true
+    )
+    assertEquals(DeviceDelegate.neblinkDisplayName("fallback-id"), "layer-proof")
+    // 账号档：有效根 = 账号根（其上无 device.json），设备层 = 宿主机器根（tmp）。
+    os.makeDir.all(tmp / "accounts" / "acct-x")
+    PathUtil.setMachineRootAndAccount(tmp, tmp / "accounts" / "acct-x", "acct-x")
+    try
+      assertEquals(
+        DeviceDelegate.neblinkDisplayName("fallback-id"),
+        "layer-proof",
+        "account tier still reads the DEVICE layer (machine root), not the account root"
+      )
+    finally PathUtil.setDataRoot(tmp) // 回平铺档，交还 afterEach 的复原纪律
+    // 设备层文件缺席 ⇒ 回落 deviceId（旧行为）。
+    os.remove(tmp / "device.json")
+    assertEquals(DeviceDelegate.neblinkDisplayName("fallback-id"), "fallback-id")
+  }
+
 end DeviceDelegateSpawnTrustSpec
