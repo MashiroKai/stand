@@ -78,7 +78,15 @@ class SessionHistoryByteCapSpec extends CatsEffectSuite:
 
   test("P1-2: REST history latest applies byte cap and advances offset + truncated flag"):
     val sid = store.createSession("byte cap").unsafeRunSync().id
-    val big = "x" * (300 * 1024)
+    // #5848 批3（0356f744a，2026-12-22）把 WsSessionChatHandlers.DefaultHistoryMaxBytes
+    // 512→128 KiB，SessionRoutes.HistoryResponseByteCap 引用常量自动跟随
+    // （SessionRoutes.scala:27）。夹具按新契约定尺寸：单条 60 KiB < 128 KiB 页预算
+    // （可被保留），三条合计 ≈184 KiB > 预算（触发裁旧），裁后保留最新两条
+    // ≈123 KiB ≤ 预算。原夹具 3×300 KiB 是按 512 KiB 预算定的——新预算下单条就超
+    // 整页，而 trim 永不丢最后一条（SessionRoutes.scala:41
+    // `dropCount < messages.size - 1` 不变量），bytes<=cap 断言必然红；超预算单条
+    // 的行为由下一个用例显式钉住。
+    val big = "x" * (60 * 1024)
     store
       .appendUiMessages(sid, (1 to 3).toList.map(i => UiMessage.User(s"$i:$big", timestamp = i.toLong)))
       .unsafeRunSync()
@@ -96,6 +104,27 @@ class SessionHistoryByteCapSpec extends CatsEffectSuite:
     assertEquals(j.hcursor.get[Int]("offset").toOption, Some(3 - msgs.size))
     // newest message kept
     assert(msgs.last.noSpaces.contains("3:"))
+
+  test("P1-2: single message over the whole page budget keeps newest tail (trim never empties)"):
+    // #5848 批3 新预算（128 KiB）下的显式契约：trim 只整条丢最旧、永不丢到空页
+    // （trimHistoryMessagesToBytes 的 `dropCount < messages.size - 1` 不变量，
+    // SessionRoutes.scala:41）；REST 腿不做单条内截断——单条超整页预算时原样保留，
+    // truncated=false（无整条可裁）。本用例把原夹具对新预算的无意依赖显式化。
+    val sid = store.createSession("byte cap oversized single").unsafeRunSync().id
+    store
+      .appendUiMessages(sid, List(UiMessage.User("x" * (300 * 1024), timestamp = 1L)))
+      .unsafeRunSync()
+    store.flushPendingUiWrites.unsafeRunSync()
+    val resp = app.run(req(s"/api/sessions/$sid/history?latest=true&limit=50")).unsafeRunSync()
+    assertEquals(resp.status, Status.Ok)
+    val j = jsonOf(resp)
+    val msgs = j.hcursor.downField("messages").as[List[Json]].toOption.get
+    assertEquals(j.hcursor.get[Int]("total").toOption, Some(1))
+    assertEquals(j.hcursor.get[Boolean]("truncated").toOption, Some(false))
+    assertEquals(j.hcursor.get[Int]("offset").toOption, Some(0))
+    assertEquals(msgs.size, 1)
+    assertEquals(msgs.head.hcursor.get[String]("text").toOption.get.length, 300 * 1024)
+    assertEquals(j.hcursor.get[Int]("byteCap").toOption, Some(SessionRoutes.HistoryResponseByteCap))
 
   test("P1-2: REST history over tunnel rejects limit=all / limit=0 with 400 JSON"):
     val sid = store.createSession("tunnel reject").unsafeRunSync().id
