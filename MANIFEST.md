@@ -1,3 +1,51 @@
+# B-8 桌面精修批 — 批记录
+
+- 台账：#5956（独立 App 纯原生路线 B；批序按 B-7 建议「B-8 桌面精修批」：web 控制台设计令牌逐项对账到原生桌面 + 桌面通知/深链专调 + 桌面观感精修，iOS 侧设计令牌对账一并做）
+- 分支：`feat/app-native-b8-20261223`，自 feat/base 实测 tip `06ee4596a`（B-7 合入 12f3d2442 之后 + 两个 fix 合入）切出
+- 提交：`c5cbeb714`（主批 14 files，+1096/−230）；本批块追加为其后续提交（见 git log）
+- 日期：2026-12-23
+- 状态：实现与验证完成——swift test 181 全绿（XCTest Core 160/0 + 设计令牌对账 5/0 + Swift Testing 16/16）、桌面 E2E 13/13（新增 LEG-7 深链+通知腿）、xcodeproj Debug/Release 双构 + iOS 目的地编译过；不合入（留合入列车）
+
+## B-8 做了什么（设计令牌对账 + 桌面双栏 + 通知/深链）
+
+| 件 | 落地面 | 要点 |
+|---|---|---|
+| `StandKitUI/DesignTokens.swift`（新） | DS 令牌账本 | 对账 web `base.css`/`design-system.css` 的 `--ds-*`：palette 22 色亮暗双档 + typeLadder 9 档（display20/600·title15/600·subtitle14·body13·btn12/500·hint12·meta11·row13.5/500·bubble14.5）+ radiusLadder 9 档（4/6/8/10/12/14/16/18/20）+ spacingLadder 11 档（1/2/4/6/8/10/12/16/20/24/32）；动态色 iOS `UIColor` trait / macOS `NSColor` appearance（`NSColor(Color)` 非公开 API ⇒ hex 直构）；查表缺失 fatal 兜底 |
+| `Tests/StandKitUITests/DesignTokenParityTests.swift`（新） | 机器钉住 | 夹具 JSON 逐项钉 web 取值（注释标注 `_ref` 来源行）；5 测试 = 色板/字阶/圆角/间距全等 + 语义取色符取值层断言——web 令牌一改即测试红 |
+| 全视图接线 `SessionListView/MessageViews/SessionDetailView` | 观感精修 | 品牌绿 `#07c160` 替换系统默认蓝（根 `.tint(DS.accent)` 三入口）；user 泡 `#95ec69` 右贴 + 底右 badge4、AI 泡 surface 左贴 radius16、注入行 sapphire、工具卡 `DS.statusSuccess/StatusError` 状态双档、字体 `.callout`→`DS.body/DS.bubble`、圆角档全接线、bubbleMaxWidth desktop 520 / iOS 300；SessionRow 40 头像/13.5·500 标题/12 muted 预览/11 meta 时间 |
+| `SessionListView.swift` | macOS 双栏 | `NavigationSplitView` 侧栏+详情（对齐 web 控制台桌面形态）；iOS 保持 `NavigationStack`；E2E autoOpen→selectedId 兼容 |
+| `StandKitDesktop/DesktopNotifications.swift`（新） | 桌面通知 | `DesktopNotificationScheduler`（macOS UNUserNotificationCenter 真面）+ `CenterDelegate`（横幅点按→深链）+ `DesktopRuntime` 单例：深链路由单点，通知点按 / `onOpenURL` / E2E env 三入口共用；`STANDKIT_NOTIFICATIONS=0` 关闭面；进详情 `detailOpenedSink` 收横幅 |
+| `Info.plist` + `make-desktop-app.sh` | 深链注册 | `CFBundleURLTypes` stand:// scheme（release 脚本与调试 .app heredoc 双处） |
+| `desktop-e2e.sh` | +LEG-7 | 深链+通知种子腿（`STANDKIT_E2E_DEEP_LINK` env 腿 + `B8LINK/B8NTF` 读数行）；LEG1-6 加 `STANDKIT_NOTIFICATIONS=0`（种子零打扰）；读数正则泛化 B[678] |
+| `Package.swift` / `StandKitAppApp.swift` | 对账面接入 | +StandKitUITests target；iOS App 根 `.tint(DS.accent)` |
+
+## B-8 验证读数（全部实测）
+
+- `swift test` **181 全绿**：XCTest Core 160/0 + 设计令牌对账 5/0 + Swift Testing 16/16（基线 176 + 5）。
+- 桌面 E2E **13/13 全 PASS**：LEG-1 冷启动 2546ms / LEG-2 sessions=13 / LEG-3 push-on-reconnect sessions=14 / LEG-4 engineRows=1 / LEG-5 离线 14 会话 / **LEG-7 `B8LINK source=e2e opened=5d95ab99-fd9d-43c1-93e9-b1eeeacba23d`（stand:// 深链点开真会话）+ leg 日志 `B8NTF auth=0`·`B8NTF presented=0 auth=0`（通知授权未决，种子零打扰正确生效）/ LEG-6 B7UPD update-available version=99.0 / cleanup DELETE 200 / 共存×5（引擎 PID 2445 不变、auth.json 只读、App 零监听、自有根 3 文件）**。
+- xcodeproj Debug + Release 双构 **BUILD SUCCEEDED**；iOS 目的地编译（generic/platform=iOS Simulator）**BUILD SUCCEEDED**。
+- 观感对照：原生 vs web 控制台截图合成 fig1（`D:\stand-data\projects\stand\.stand\docs\assets\20261223_app_native_b8\fig1-native-vs-web.png`，3245×1104）+ 深链详情 fig2——设计语言同源（品牌绿/字阶/圆角/泡形）肉眼一致。
+- 作者 2026-12-23 22:37 补充令「原生桌面端 手机端 都要保留 stand 的设计风格」回应：iOS 侧与桌面共用同一 DS 令牌层（同库同账本），对账测试双平台同跑。
+
+## B-8 NOT-RUN（不静默）
+
+| 项 | 原因 / 前置 |
+|---|---|
+| .icns 应用图标 | 缺设计源图（沿 B-7 登记） |
+| Developer ID 签名 + 公证 | 需作者证书 + App Store Connect API key；ad-hoc 本机可跑 |
+| Sparkle 实接 | Mac 无出网 + EdDSA 私钥面；交换面已备（B-7） |
+| 通知横幅可见性演示腿 | 通知授权未决（`auth=0`，informational 读数）；生产缺省开、授权后自动出横幅 |
+| LS `open stand://` 往返 | 需安装形态注册 URL scheme（本批 .app 调试形态已注册，E2E 用 env 腿等价验证路由） |
+| composer 键鼠发送腿 | 无自动化注入 |
+| 引擎 REST 建会话跨连接 live 广播 | 引擎侧（沿 B-6 登记） |
+| web 控制台 headless 会话列表截图 | web WS 鉴权走会话 cookie + 设备配对 GUI 面（`ws.js` ~L1955 原生 `WebSocket` 带不了 Authorization），headless 下列表恒「连接断开·正在重连」——非本批缺陷；已取得「消息」视图亮色截图（web-console.png） |
+
+## B-8 下一批建议
+
+iOS 真机矩阵复跑/重签循环（前置 Xcode 登录 Apple ID）→ .icns 设计源图标 → 发布批 `publish-update --desktop-mac`（dmg + appcast 已备）→ 引擎 REST 广播修复 → 通知授权后横幅演示腿 → web 控制台登录流自动化（截图腿补全）。
+
+---
+
 # B-7 桌面打包形态批 — 批记录
 
 - 台账：#5956（独立 App 纯原生路线 B；批序按 B-6 建议「B-7 桌面打包形态」，roadmap 表内 B-7 Android 冻结不顺延）
