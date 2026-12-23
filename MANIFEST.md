@@ -1,3 +1,22 @@
+# Worktree Manifest — #5848 基座继承红清偿：SessionHistoryByteCapSpec P1-2（fix/bytecap-spec-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `fix/bytecap-spec-20261223`（自 feat/base @ `8d853b384` 切出；waiting-merge，不 push）
+- **Task**: 清 sbt 全量门唯一非基线红——`SessionHistoryByteCapSpec` P1-2（#5848 落地带入；协调员在 6b16346a5 单独复跑同红实锤）。
+- **根因**: #5848 批3（`0356f744a`）DefaultHistoryMaxBytes 512→128 KiB，`SessionRoutes.HistoryResponseByteCap`（SessionRoutes.scala:27）引用常量自动跟随；spec 夹具 3×300 KiB 按旧 512 KiB 预算定尺寸——新预算（131,072 B）下单条（实测 307,260 B）超整页，`trimHistoryMessagesToBytes` 永不丢最后一条（SessionRoutes.scala:41 `dropCount < messages.size - 1`）⇒ spec:95 `bytes<=cap` 确定性红。测试断言过期，非产品 bug，产品零改动。
+- **改动**（test-only，2 文件）: `src/test/scala/nebflow/gateway/session/SessionHistoryByteCapSpec.scala`（夹具 300→60 KiB/条 + 新增「单条超整页预算保留最新尾部」契约用例）；`MANIFEST.md`（本记录）。
+- **验证**（solo sbt 单路，无并发 sbt）:
+  - 修前 `testOnly *SessionHistoryByteCapSpec`：Total 3 / Failed 1 / Passed 2，红 = P1-2 REST history latest（spec:95, messages bytes 307260 > cap, SBT_EXIT:1）— evidence/solo-red-before.log；
+  - 修后同命令：Total 4 / Failed 0 / Passed 4（SBT_EXIT:0）— evidence/solo-green-after.log；
+  - 相关类 `testOnly *SessionHistoryByteCapSpec *HistoryLagBenchmarkSpec`：Total 6 / Failed 0 / Passed 6（SBT_EXIT:0）— evidence/solo-related-bytecap-historylag.log；
+  - 未跑 sbt 全量 / check:frontend 全量（按令，列车/出包统一跑）。
+- **环境观察（先在，未动）**: 本树 `sbt "Test / scalafmtOnly <file>"` 确定性崩——scalafmt 文件过滤链解析到带引号字面路径 `"delivery/tri-release-sync-20261222/三端同步发布方案__20261222_102400.md"` 抛 `InvalidPathException: Illegal char <"> at index 0`；来源未定位（root/tracked .gitignore 与 .scalafmt.conf 均无该串），修前红跑同树已存在，与本修复无关，留登记待排查。
+
+## 红线遵守
+未 push、未打 tag、未改 VERSION、未动 feat/base 主检出、未碰 :6138 / D:\stand-data。
+
+---
+
 # Worktree Manifest — #5885 内置浏览器打不开页面：动态导入 chunk 失效（fix/browser-takeover-stale-chunk-20261222）
 
 ## 批次记录（叙述式）
