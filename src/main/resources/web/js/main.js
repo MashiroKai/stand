@@ -160,6 +160,9 @@ import {
   initModals
 } from './modal.js';
 import { send, handleSlash, addFileAttachment, initInput, initGlobalFileDrop, injectUserMessage, registerSkillCommands, drainMessageQueue, restoreQueue, takeRealUserTurn } from './input.js';import { saveMsg, loadMsgs, restoreFromStorage, mountHistoryPageChunked, captureHistoryAnchor, restoreHistoryAnchor, migrateLegacyIfNeeded, emergencyCacheCleanup, findLastRealMessage, saveAskMsgDedup, historyRowKey } from './persistence.js';
+// 切片⑦ A-2（台账 #5959）：会话清单 IndexedDB 镜像——断网冷启动的侧栏兜底数据源。
+import { saveSessionListMirror, loadSessionListMirror, shouldSeedOfflineList } from './offlineSessionMirror.js';
+import { getCacheAccount } from './fmMessageCache.js';
 import { initMicOrb } from './micOrb.js';
 // delegate 链真 provider（N1 刀3 · #1228 setSource 换源）：模块副作用 = setSource
 // 挂 liveSource + boot 首刷 + WS 触发防刷/重连对账。渲染面（taskList/delegateChainView
@@ -2686,6 +2689,13 @@ onMessage('sessionList', (msg, view) => {
   }
 
   renderSessionSidebar(sessionsForSidebar, activeId);
+  // 切片⑦ A-2（台账 #5959）：会话清单镜像（IndexedDB）——镜的是本次**实际渲染**的
+  // 清单（含乐观补位行），断网冷启动时 boot 腿据此铺侧栏。尽力落盘（失败静默）；
+  // 权威帧渲染语义不变。
+  void saveSessionListMirror(
+    { sessions: sessionsForSidebar, folders: allFolders, foldersWithRules: msg.foldersWithRules || [], activeId },
+    getCacheAccount()
+  );
   syncMainSessionChrome();
   // F-1 (permshield F1, 2026-09-13): a session list frame is one of the two
   // "another writer changed the global mode" arrival paths (the other is
@@ -6223,6 +6233,14 @@ document.getElementById('canvas-toggle-btn')?.addEventListener('click', () => {
 // canvas.js registerCanvasPanelButton (plugins.js / main.js).
 // Restore queued messages from localStorage (survives browser refresh)
 restoreQueue();
+// 切片⑦ A-2（台账 #5959）：断网冷启动兜底——权威 sessionList 帧未到时，先从
+// IndexedDB 镜像渲染上次清单。与真帧同一条渲染路径（renderSessionSidebar ⇒
+// state.sessions 落位 + 活跃会话视图走既有 IDB 缓存重放腿）；只补空场、不置
+// initialSessionListReceived —— 真帧到达后照常整替。读镜失败静默。
+void loadSessionListMirror(getCacheAccount()).then((snap) => {
+  if (!shouldSeedOfflineList({ initialSessionListReceived: state.initialSessionListReceived, snapshot: snap })) return;
+  renderSessionSidebar(snap.sessions, snap.activeId || '');
+}).catch(() => {});
 // Restore Canvas tabs (server persisted, falls back to localStorage).
 // 2026-09-04 件 A/件 B：空白启动 fallback 由 openTeams 改道 openPlugins——
 // Team/Flow 旧入口已隐藏封存，首次启动不应把用户带进被封存面板；「插件」页
