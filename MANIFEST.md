@@ -3,9 +3,10 @@
 ## 批次记录（叙述式）
 - **Branch**: `fix/ios-shellbridge-wsclose-compile-20261223`（自 feat/base @ `5b2c58a4b` 切出；waiting-merge，不 push、不打 tag、不改 VERSION、不动 feat/base）
 - **Task**: 作者 2026-12-23 13:33 令「先给我们现在的手机端出包优化安装到我手机上 让立即可以用」——feat/base tip `5b2c58a4b` 的 `mobile/`（登录壳 v0.3.0 + ShellBridge + iOS 15.0 钉版 + ATS + 引擎门 CORS）在 Mac（Mashiros-MacBook-Pro / Xcode 27.3）出包并装进 iPhone 13 Pro（`00008110-000E64313A20401E`）。构建链 step 0-7 全绿后 step 8/9 xcodebuild 退出 65：`ShellBridgePlugin.swift:555:69 cannot convert UInt to Int` + `:556:14 no member 'close'`（级联）。实锤：ws 原生通道腿由 A-1 批 `64ab9de8c` 引入，只在 Windows 跑过 node 测试、从未上 Mac 编译；全仓分支逐一 grep 无此修复。作者 13:47 经 AskHost 授权最小修复（同文件再冒编译错则同分支续修直至出包）。
-- **改动**（1 文件 1 行）:
-  - `mobile/ios-plugin/ShellBridge/Sources/ShellBridgePlugin.swift:555`：`URLSessionWebSocketTask.CloseCode(rawValue: UInt(code))` → `CloseCode(rawValue: code)`——`CloseCode.rawValue` 本就是 `Int`，`call.getInt` 返回 `Int`，多余 `UInt` 包装编不过；去掉即两错全消（556 为级联）。
-- **验证**: Mac 重跑 `mobile/ios/build-on-mac.sh` 九步链出包 + `devicectl device install` 装机（读数见 `.stand/tmp/ios-realdevice-v030-20261223/evidence/`）。
+- **改动**（1 文件 2 行，作者 13:47 授权「同文件再冒编译错→同分支续修」）:
+  - 修复① `mobile/ios-plugin/ShellBridge/Sources/ShellBridgePlugin.swift:555`：`URLSessionWebSocketTask.CloseCode(rawValue: UInt(code))` → `CloseCode(rawValue: code)`——`CloseCode.rawValue` 本就是 `Int`（`call.getInt` 返回 `Int`），多余 `UInt` 包装编不过（run1 `:555:69` 实锤）。
+  - 修复② 同文件 `:556`：`task.close(with: closeCode, reason: …)` → `task.cancel(with: closeCode, reason: …)`——Xcode 27.3 SDK（iPhoneOS27.3）`URLSessionWebSocketTask` 无 `close(with:)` 成员（run4 `:556:14` 实锤，非级联；四候选 swiftc 探针唯 `cancel(with:reason:)` 过编；该 API 按文档=带 close code/reason 发关闭帧收尾，语义保持）。
+- **验证**: Mac（Mashiros-MacBook-Pro / Xcode 27.3）`mobile/ios/build-on-mac.sh` 九步链全绿（run5）：** BUILD SUCCEEDED **、BUILD_EXIT=0；step 9 自检三项全过（壳桥 ShellBridgePlugin 编入主二进制 / ATS NSAllowsArbitraryLoads 在位 / packageClassList 含 ShellBridgePlugin）；产物 App.app（space.mystand.mobile 1.0(1)，MinimumOSVersion 15.0）内实读 `SHELL_VERSION = "0.3.0"`、登录入口「登录 Stand 账号」、A-1 本地原点 console 包（53MB，含 boot.js）与 shell-net-core.js 在位。装机腿待 iPhone 回到 Mac（15:25 / 15:31 devicectl 均 unavailable，CoreDeviceError 1011——设备掉线非构建问题）。读数与日志：`.stand/tmp/ios-wsclose-compile-20261223/{delivery,evidence}/`。
 - **红线**: feat/base 未动；主检出只读（worktree 作业）；未 push、未 tag、未改 VERSION、未重启 :6138；凭据零经手。
 
 ---
