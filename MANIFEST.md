@@ -1,3 +1,15 @@
+# Worktree Manifest — iOS 真机出包批 wsClose 编译修复（fix/ios-shellbridge-wsclose-compile-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `fix/ios-shellbridge-wsclose-compile-20261223`（自 feat/base @ `5b2c58a4b` 切出；waiting-merge，不 push、不打 tag、不改 VERSION、不动 feat/base）
+- **Task**: 作者 2026-12-23 13:33 令「先给我们现在的手机端出包优化安装到我手机上 让立即可以用」——feat/base tip `5b2c58a4b` 的 `mobile/`（登录壳 v0.3.0 + ShellBridge + iOS 15.0 钉版 + ATS + 引擎门 CORS）在 Mac（Mashiros-MacBook-Pro / Xcode 27.3）出包并装进 iPhone 13 Pro（`00008110-000E64313A20401E`）。构建链 step 0-7 全绿后 step 8/9 xcodebuild 退出 65：`ShellBridgePlugin.swift:555:69 cannot convert UInt to Int` + `:556:14 no member 'close'`（级联）。实锤：ws 原生通道腿由 A-1 批 `64ab9de8c` 引入，只在 Windows 跑过 node 测试、从未上 Mac 编译；全仓分支逐一 grep 无此修复。作者 13:47 经 AskHost 授权最小修复（同文件再冒编译错则同分支续修直至出包）。
+- **改动**（1 文件 1 行）:
+  - `mobile/ios-plugin/ShellBridge/Sources/ShellBridgePlugin.swift:555`：`URLSessionWebSocketTask.CloseCode(rawValue: UInt(code))` → `CloseCode(rawValue: code)`——`CloseCode.rawValue` 本就是 `Int`，`call.getInt` 返回 `Int`，多余 `UInt` 包装编不过；去掉即两错全消（556 为级联）。
+- **验证**: Mac 重跑 `mobile/ios/build-on-mac.sh` 九步链出包 + `devicectl device install` 装机（读数见 `.stand/tmp/ios-realdevice-v030-20261223/evidence/`）。
+- **红线**: feat/base 未动；主检出只读（worktree 作业）；未 push、未 tag、未改 VERSION、未重启 :6138；凭据零经手。
+
+---
+
 # Worktree Manifest — 独立 App 纯原生路线 B · 在线对接批 B-1（feat/app-native-b1-20261223）
 
 ## 批次记录（叙述式）
