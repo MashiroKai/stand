@@ -707,7 +707,8 @@ function captureErrorText(err) {
   const key = code === 'MIC_DENIED' ? 'recording.record.micDenied'
     : code === 'MIC_UNAVAILABLE' ? 'recording.record.micUnavailable'
       : code === 'CAPTURE_UNSUPPORTED' ? 'recording.record.unsupported'
-        : 'recording.record.failed';
+        : code === 'LEGACY_SHELL' ? 'recording.record.unsupportedLegacyShell'
+          : 'recording.record.failed';
   return { code: code || 'CAPTURE_FAILED', message: t(key) };
 }
 

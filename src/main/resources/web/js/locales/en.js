@@ -4234,6 +4234,7 @@ export default {
   'recording.record.micDenied': 'Microphone permission denied — allow it in the browser settings.',
   'recording.record.micUnavailable': 'No microphone is available.',
   'recording.record.unsupported': 'This browser does not support in-app recording; import an audio file instead.',
+  'recording.record.unsupportedLegacyShell': 'This Stand app version is too old for in-app recording — update the Stand app and try again.',
   'recording.record.failed': 'Recording failed — please try again.',
   'recording.record.recordingTitle': 'Recording',
   'recording.record.pausedTitle': 'Paused',

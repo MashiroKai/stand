@@ -301,6 +301,17 @@ export function shellMicBridge() {
   return plugin && typeof plugin.micStart === 'function' ? plugin : null;
 }
 
+/**
+ * 独立 App 壳在跑、但壳里没有原生麦克风桥（0.4.0 (2) 等旧版 App）：页面又在
+ * http://局域网 非安全上下文里 ⇒ Web 采集同样起不来，升级壳之前应用内录音必然
+ * 失败。抛错方用 LEGACY_SHELL 区分于普通浏览器的 CAPTURE_UNSUPPORTED，让用户
+ * 看到真因（升级 App）而不是「浏览器不支持」。普通浏览器（无 Capacitor）不算。
+ */
+export function standShellWithoutMicBridge() {
+  if (typeof window === 'undefined') return false;
+  return !!window.Capacitor && !shellMicBridge();
+}
+
 /** base64 → 字节（WKWebView / Chromium / Node 16+ 都有 atob）。 */
 function b64ToBytes(b64) {
   const bin = atob(String(b64 || ''));
@@ -554,6 +565,10 @@ export async function startPcmCapture(opts = {}) {
   }
   const AudioCtxCtor = resolveAudioContextCtor();
   if (!pcmCaptureSupported() || !AudioCtxCtor) {
+    // 旧版 App（壳在、桥不在）：非安全上下文里 Web 采集起不来，唯一出路是升级壳——报真因。
+    if (standShellWithoutMicBridge()) {
+      throw pcmError('LEGACY_SHELL', 'stand app lacks the native mic bridge; update the app');
+    }
     throw pcmError('CAPTURE_UNSUPPORTED', 'microphone capture is not supported in this browser');
   }
   let stream;
@@ -788,6 +803,10 @@ async function startBridgeLegacyCapture() {
 export async function startCapture() {
   if (active) return { startedAtMs: active.startedAtMs };
   if (!captureSupported()) {
+    // 旧版 App（壳在、桥不在）：报 LEGACY_SHELL 让界面引导升级，而非「浏览器不支持」。
+    if (standShellWithoutMicBridge()) {
+      throw captureError('LEGACY_SHELL', 'stand app lacks the native mic bridge; update the app');
+    }
     throw captureError('CAPTURE_UNSUPPORTED', 'microphone capture is not supported in this browser');
   }
   if (shellMicBridge()) {

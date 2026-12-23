@@ -4145,6 +4145,7 @@ export default {
   'recording.record.micDenied': '麦克风权限被拒绝：请在浏览器设置里允许使用麦克风。',
   'recording.record.micUnavailable': '没有可用的麦克风。',
   'recording.record.unsupported': '当前浏览器不支持应用内录音，请改用导入音频。',
+  'recording.record.unsupportedLegacyShell': '手机 App 版本过旧，暂不支持应用内录音——请升级 Stand App 后再试。',
   'recording.record.failed': '录音没有成功，请重试。',
   'recording.record.recordingTitle': '正在录音',
   'recording.record.pausedTitle': '已暂停',
