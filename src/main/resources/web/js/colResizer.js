@@ -200,8 +200,18 @@ function bindResizer(handle) {
     let leftW0 = 0;
     let rightW0 = 0;
 
-    const onMove = (ev) => {
-      const dx = ev.clientX - startX;
+    // rAF 合批（拖拽顺滑批 2026-12-23）：高频鼠标（≥125Hz）下原实现每个 mousemove
+    // 都直写宽度并同步派发 `nebflow-col-resize`，监听方（canvas.js syncDeckBox 的
+    // offset 读、refreshCanvasLayoutMode→isNarrowSplit 的 getBoundingClientRect 读）
+    // 在写后读 ⇒ 每事件 2-3 次强制同步布局（实测 1s 拖拽 gBCR self 48.6ms +
+    // deckPanelRect 78.6ms，headless 均值 41fps）。合批后 move 只记最新位移，
+    // 每帧至多一次「写 + 派发」，监听方的读也就每帧一次。
+    let pendingDx = 0;
+    let dragRaf = 0;
+
+    const applyDrag = () => {
+      dragRaf = 0;
+      const dx = pendingDx;
       if (!dragging) {
         if (Math.abs(dx) < 3) return;
         dragging = true;
@@ -228,9 +238,16 @@ function bindResizer(handle) {
       notifyResize();
     };
 
+    const onMove = (ev) => {
+      pendingDx = ev.clientX - startX;
+      if (!dragRaf) dragRaf = requestAnimationFrame(applyDrag);
+    };
+
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      // 松手先于排下的 rAF：取消并同步应用最后位移，落点宽度 = 指针位置。
+      if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; applyDrag(); }
       if (!dragging) return;
       handle.classList.remove('dragging');
       document.body.classList.remove('col-resizing');
