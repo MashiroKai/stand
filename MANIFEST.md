@@ -1,3 +1,29 @@
+# Worktree Manifest — 独立 App 纯原生路线 B · 在线对接批 B-1（feat/app-native-b1-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `feat/app-native-b1-20261223`（自 feat/base @ `df0863243` 切出；waiting-merge，不 push。简报所写 tip `3ac368070b` 已是 feat/base 祖先——A-2 已随列车 20261223k 合入，实际切点为 `df0863243`）
+- **Task**: 台账 #5956 —— B-1「在线对接」：把纯原生 App 从 Demo 种子切到真引擎（本机 :6138）。①去 Demo 种子路径改显式三态降级；②只读 E2E 真连引擎（引擎态→会话列表→历史分页→沙盒发送）；③history 真分页 + 镜像一致性单测；④凭据自引擎数据根取得（不向作者索要），子壳/env 注入零打印。
+- **改动**（18 文件，17 个在 `native/ios/`）:
+  - `StandKit/Sources/StandKitCore/Engine/EngineEnv.swift`（新）：`EngineConfig.fromEnvironment()`（`STANDKIT_ENGINE_URL` 缺省 `http://127.0.0.1:6138`、`STANDKIT_GATEWAY_TOKEN`→`.bearer`）+ `hasCredential`；`Engine/EngineAPI.swift` 注释更新——console-ticket 兑换链是环回腿语义（GatewayAuth.localTicketOnLeg），跨机不可用、B-6 同机形态再接；B-1 跨机腿 = `.bearer(file-token)`。
+  - `StandKit/Sources/StandKitCore/Sync/SessionSync.swift`：`pullLatestHistory` 返回 `HistoryPage`（原 Int）；新增 `pullHistoryPage(sessionId:limit:offset:)`（正向腿）。
+  - `StandKit/Sources/StandKitCore/Store/SessionMirror.swift`：新增 `mergeMessages`（合并不删）、`minSeq(sessionId:)`、`messageCount(sessionId:)`；`MirroredSession` 加 Hashable（navigationDestination(item:) 要求）。
+  - `StandKit/Sources/StandKitCore/SessionDemoSeed.swift`：**删除**（Demo 种子退役；降级语义收敛进 SessionListModel 三态）。
+  - UI：`SessionDetailModel.swift`（新——`refresh()`=latest 尾段覆盖；`loadOlder()` 游标 `max(0, minSeq−pageSize)` 合并不删；`hasMoreOlder`=本次请求 offset>0，引擎 hasMore 是向后语义不作更早游标）+ `SessionDetailView.swift`（新——「加载更早」行 + 消息行 + 状态 overlay；`.task` 镜像先显再自动拉 latest。E2E 首跑实装发现打开详情从不发 history 请求的装配缺位，已修）+ `SessionListModel.swift`（三态显式降级：无 sync→「离线」；有引擎无凭据→「未配置引擎凭据」且不发请求；失败→「引擎不可达」；`makeDetailModel`；E2E 脚手架 `autoOpenDetailId`/`detailToOpen`）+ `SessionListView.swift`（NavigationLink→`navigationDestination(item:)`；E2E 轮询 task 仅脚手架激活时运行）。
+  - App：`StandKitAppApp.swift`（env 装配 bootstrap、无种子；首启自动 `refreshFromEngine`；`STANDKIT_E2E_OPEN_DETAIL` 接线）+ `App/Info.plist`（新——NSAppTransportSecurity/NSAllowsLocalNetworking）+ `project.pbxproj`（两 config `INFOPLIST_FILE`）。
+  - Tests：`HistoryPaginationTests.swift`（新 4 例：latest 窗口/更早合并补齐/offset 钳 0/截断不吞已合并页）+ `MirrorConsistencyTests.swift`（新 3 例：列表帧逐字段/history 帧含未知键/增量刷新不重复）+ `SessionSyncTests.swift`（适配返回类型）。
+  - `README.md`（B-1 鉴权节 + 边界）+ `e2e/b1-engine-online.mjs`（新，六腿 wire E2E）+ 本 `MANIFEST.md` 块。
+- **验证**:
+  - Mac（scratch `/Users/kaiyu/stand-native-b1-20261223/native/ios/`，单向同步构建副本，sha256 核对）：`swift build` Build complete (14.10s)；`swift test` **Executed 26 tests, with 0 failures**（19 B-0 + 7 新）；`xcodebuild -scheme StandKitUI -destination 'generic/platform=iOS' build` BUILD SUCCEEDED；App 模拟器构建 BUILD SUCCEEDED（补装配修复后增量重建再 SUCCEEDED）。
+  - Wire E2E 6/6 PASS（Windows 直连引擎 :6138；证据 `.stand/tmp/app-native-b1-20261223/evidence/b1-engine-online.json|.md`）：L0 无凭据 403；L1 file-token Bearer 200 count=543；L2a latest 窗口 total=5257/offset=5252；L2b 正向分页；L3 沙盒临时会话 turn+DELETE 清理；L4 console-ticket 签发 expiresInSec=120（零打印）。
+  - 模拟器四腿（iPhone 17 Pro UDID `7D55ED02-B55B-4F91-B1E6-508BB40AAAE1`，bundle `space.mystand.native`，全新容器无 Demo 残留）：腿 A2 在线列表（真引擎数据渲染 543 会话）；腿 B 详情页（长会话 5257 条尾段 + 「加载更早」行）；腿 C 断网（端口 9）→ 镜像列表 + 「引擎不可达：离线模式（显示本地镜像）」；腿 D 无凭据 → 镜像列表 + 「未配置引擎凭据：离线模式（显示本地镜像）」。截图 `evidence/sim-b1-leg{A,A2,B,C,D}-*.png`。
+  - `node --test`：红集零新增（基线 1259 tests/1212 pass/32 fail/15 skipped ↔ 改后同读数；ok/not ok 结果行逐字 diff 为空，`evidence/node-test-redset-diff.txt`；全量输出残余差异仅时长/时间戳/PID/随机 tmp 目录/缓存戳环境噪声，`evidence/node-test-diff-normalized.txt`）。
+- **凭据处理**: file-token 自引擎数据根 `auth.json`（简报明示第二例「读本机引擎自身配置」）。实测该文件是 **JSON 引号包字符串**（45B 含引号换行），注入前必须去引号——Mac 首跑踩坑：Bearer 头带引号 → 引擎 403（simctl log `received response, status 403` 实锤）；`python3 json.load` 去引号（43B）后 200。全程子壳 `"$(cat …)"`/SIMCTL_CHILD env 注入、零打印零入仓零入报告；Mac 临时凭据文件四腿后即删（已验证不存在）。
+- **ATS 边界（实测）**: `NSAllowsLocalNetworking` **不覆盖** Tailscale CGNAT 100.64/10——`http://100.94.94.15:6138` 被 CFNetwork -1022 拒（simctl log 实锤）；跨机 E2E 用 Mac 回环转发器（python3 `127.0.0.1:6138→100.94.94.15:6138`，验证完已消亡）；同机形态无此问题（127.0.0.1 恒豁免 ATS）。Mac 本机 :6138 另有用户自有 daemon（java，IPv6 通配）与本批无关、未触碰。
+- **红线遵守**: 未 push / 未打 tag / 未改 VERSION / 未重启 :6138；主检出零触碰（隔离 worktree，主检出全程只读）；未跑 sbt；未向作者索要任何凭据；沙盒发送腿仅临时会话 + DELETE 清理（简报明示可用）。
+
+## 红线遵守
+- 未 push、未打 tag、未改 VERSION、未重启 :6138（waiting-merge 纪律；本支仅本地提交，不合入 feat/base、留合入列车）。
+
 # Worktree Manifest — #5885 内置浏览器打不开页面：动态导入 chunk 失效（fix/browser-takeover-stale-chunk-20261222）
 
 ## 批次记录（叙述式）

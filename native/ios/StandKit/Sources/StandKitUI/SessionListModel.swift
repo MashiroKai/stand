@@ -16,17 +16,27 @@ public final class SessionListModel {
     /// B-0 为 nil（纯离线）；B-1 接真引擎后注入。
     private var sync: SessionSyncEngine?
     private let mirror: SessionMirror
+    /// 凭据是否已配置（App 壳按 EngineConfig.hasCredential 注入）。
+    /// 未配置 = 显式降级态：不发注定 403 的请求，状态行如实说。
+    public var credentialConfigured: Bool
+    /// E2E 脚手架（B-1）：设了就说明要自动打开某会话详情（simctl 无法注入点按）。
+    /// 值 = 会话 id；由 App 壳从环境变量 STANDKIT_E2E_OPEN_DETAIL 装配，缺席 = nil。
+    public var autoOpenDetailId: String?
+    /// 解析后的待开详情（reload 时从镜像解析 autoOpenDetailId）；视图绑定 navigationDestination。
+    public private(set) var detailToOpen: MirroredSession?
 
-    public init(storeURL: URL, sync: SessionSyncEngine? = nil) throws {
+    public init(storeURL: URL, sync: SessionSyncEngine? = nil, credentialConfigured: Bool = false) throws {
         let store = try SQLiteStore(url: storeURL)
         self.mirror = try SessionMirror(store: store)
         self.sync = sync
+        self.credentialConfigured = credentialConfigured
     }
 
-    /// 供 App 壳/测试/预览注入既有镜像（App 首启先种子后建模型时用）。
-    public init(mirror: SessionMirror, sync: SessionSyncEngine? = nil) {
+    /// 供 App 壳/测试/预览注入既有镜像（App 首启先建镜像后建模型时用）。
+    public init(mirror: SessionMirror, sync: SessionSyncEngine? = nil, credentialConfigured: Bool = false) {
         self.mirror = mirror
         self.sync = sync
+        self.credentialConfigured = credentialConfigured
     }
 
     /// 本地镜像重读（离线先读腿，零网络）。
@@ -36,13 +46,33 @@ public final class SessionListModel {
             activeId = try mirror.state("active_id")
         } catch {
             statusText = "本地库读取失败：\(error)"
+            return
+        }
+        if detailToOpen == nil, let id = autoOpenDetailId {
+            detailToOpen = sessions.first { $0.id == id }
         }
     }
 
-    /// 在线刷新腿（B-1 接真引擎；B-0 无 api 时保持静默、镜像不动）。
+    /// 详情模型工厂（视图只取模型，不碰镜像/同步细节）。
+    public func makeDetailModel(session: MirroredSession) -> SessionDetailModel {
+        SessionDetailModel(
+            mirror: mirror,
+            sync: sync,
+            sessionId: session.id,
+            title: session.name)
+    }
+
+    /// 在线刷新腿（B-1 接真引擎）。三态显式降级（镜像数据永不因网络失败被清）：
+    ///   · 无同步引擎（B-0 形态）→「离线：显示本地镜像」；
+    ///   · 有引擎但未配置凭据 →「未配置引擎凭据」且**不发请求**（注定 403）；
+    ///   · 已配置凭据 → 真连引擎；失败 →「引擎不可达」并保留本地镜像。
     public func refreshFromEngine() async {
         guard let sync else {
-            statusText = "离线：显示上次同步的本地数据"
+            statusText = "离线：显示本地镜像数据"
+            return
+        }
+        guard credentialConfigured else {
+            statusText = "未配置引擎凭据：离线模式（显示本地镜像）"
             return
         }
         do {
@@ -50,7 +80,7 @@ public final class SessionListModel {
             reload()
             statusText = nil
         } catch {
-            statusText = "同步失败，保留本地数据：\(String(describing: error))"
+            statusText = "引擎不可达：离线模式（显示本地镜像）"
         }
     }
 }

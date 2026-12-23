@@ -39,7 +39,14 @@ xcodebuild -project ../StandKitApp/StandKitApp.xcodeproj -scheme StandKitApp \
 
 加宽纪律（A 稿 :194 契约②）：新键一律可选、旧端忽略；DTO 解码测试里钉「未知新键出现不炸」。
 
+## 鉴权（B-1）
+
+- 跨机腿（模拟器/真机 → 另一台机器上的引擎）：`Authorization: Bearer <file-token>`（引擎数据根 `auth.json` 的值）。App 侧经环境变量装配：`STANDKIT_ENGINE_URL`（缺省 `http://127.0.0.1:6138`）+ `STANDKIT_GATEWAY_TOKEN`；值只经请求头出站瞬间，不打日志、不落盘、不进仓库。
+- 无凭据 = 显式离线降级态（不发注定 403 的请求，状态行如实说明；本地镜像照常显示）。
+- console-ticket 兑换链（`GET /?ticket=…` → 会话 cookie）是**环回腿**语义（引擎 `GatewayAuth.localTicketOnLeg`）：只在 App 与引擎同机时可用，等 B-6 桌面原生再接；`native/ios/e2e/b1-engine-online.mjs` 腿 4 对签发链有只读证明。
+- 引擎自伺服是 plain HTTP：App 工程以 `NSAllowsLocalNetworking` 放行本地网络面（不放行任意外网明文）。
+
 ## 边界（本片不做什么）
 
-- 不连真引擎（B-1）；无发件箱（B-2）；无消息详情页（B-3）；无签名/打包（B-5）。
-- App 工程首启种 demo 数据（代码内标注 `DEMO SEED`），真数据面等 B-1。
+- 无发件箱（B-2）；消息类型渲染只到公共键（type/text/timestamp + 相对时间，B-3 完整化）；无签名/打包（B-5）。
+- 离线先读：镜像数据永不因网络失败被清；「加载更早」按引擎正向 `limit/offset` 分页（合并不删），下拉刷新走 `latest=true` 尾段覆盖。

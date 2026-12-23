@@ -71,8 +71,9 @@ final class SessionSyncTests: XCTestCase {
             offset: 70, limit: 50, hasMore: false, truncated: false, byteCap: 131_072))
         let sync = SessionSyncEngine(api: api, mirror: mirror)
 
-        let count = try await sync.pullLatestHistory(sessionId: "s1", limit: 50)
-        XCTAssertEqual(count, 2)
+        let page = try await sync.pullLatestHistory(sessionId: "s1", limit: 50)
+        XCTAssertEqual(page.messages.count, 2)
+        XCTAssertEqual(page.offset, 70)
         let msgs = try mirror.messages(sessionId: "s1")
         XCTAssertEqual(msgs.map(\.seq), [70, 71], "seq = 引擎回填 offset + 页内序")
         XCTAssertEqual(msgs.map(\.type), ["user", "ai"])
