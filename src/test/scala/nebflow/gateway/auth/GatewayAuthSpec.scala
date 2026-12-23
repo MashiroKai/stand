@@ -4,7 +4,7 @@ import cats.effect.IO
 import com.comcast.ip4s.{IpAddress, SocketAddress}
 import munit.CatsEffectSuite
 import nebflow.gateway.*
-import nebflow.shared.TunnelOriginMark
+import nebflow.shared.{PathUtil, TunnelOriginMark}
 import org.http4s.headers.Authorization
 import org.http4s.{AuthScheme, Credentials, Header, Method, Request, Uri}
 import org.typelevel.ci.CIString
@@ -54,6 +54,26 @@ class GatewayAuthSpec extends CatsEffectSuite:
 
   private val TrueMark: String =
     TunnelOriginMark.armedValue.getOrElse(sys.error("tunnel mark failed to arm"))
+
+  // B5 起 bearerLeg 会对「值比对通过的 Bearer」现场读 <dataRoot>/auth.json 判
+  // 签发根绑定。本 spec 的 fileToken 全部是手造值，绑定读数必须在真空里发生
+  // （隔离临时根）—— 否则开发机上会读到宿主真实凭据文件（只读，但真实 v2
+  // 绑定会让 ownerAccount 非空、污染下面的相等断言）。测试串行
+  // （build.sbt Test/parallelExecution := false），beforeAll 换根 / afterAll
+  // 复原与 TokenCommandSpec 同一纪律。
+  private var specRoot: java.nio.file.Path = null
+  private var savedRoot: os.Path = scala.compiletime.uninitialized
+
+  override def beforeAll(): Unit =
+    super.beforeAll()
+    savedRoot = PathUtil.dataRoot
+    specRoot = java.nio.file.Files.createTempDirectory("gateway-auth-spec-root")
+    PathUtil.setDataRoot(os.Path(specRoot, os.pwd))
+
+  override def afterAll(): Unit =
+    PathUtil.setDataRoot(savedRoot)
+    if specRoot != null then os.remove.all(os.Path(specRoot, os.pwd))
+    super.afterAll()
 
   private def req(
     path: String = "/x",

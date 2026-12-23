@@ -8,8 +8,8 @@ import java.security.MessageDigest
 private[gateway] object RecoveryPrincipal:
 
   def fromCredential(credential: Credential): Option[String] = credential match
-    case Credential.ViaBearer(true) => Some("local-file-token")
-    case Credential.ViaBearer(false) => None
+    case Credential.ViaBearer(true, _) => Some("local-file-token")
+    case Credential.ViaBearer(false, _) => None
     case Credential.ViaSession(record) =>
       val fields = List(record.accountSub, record.origin, record.boundNetworkId)
       // Local break-glass sessions remain valid without network enrollment; the

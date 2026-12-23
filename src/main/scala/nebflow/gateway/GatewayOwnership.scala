@@ -6,9 +6,12 @@ import nebflow.neblink.portal.ConsoleTicketStore
  * Trusted ownership primitives for owner-scoped gateway operations.
  *
  * A principal is derived only from a server-validated session record. Bearer
- * credentials (including PATs and file tokens) deliberately have no owner.
- * Resource callers must supply the server-side target record; client-provided
- * identifiers are selectors, never proof of ownership.
+ * credentials deliberately have no owner — with ONE B5 exception: a file
+ * token whose issuing-root binding resolved (bound root = this root) carries
+ * its bound account ([[Credential.ViaBearer.boundAccount]]); PATs and unbound
+ * file tokens stay ownerless. Resource callers must supply the server-side
+ * target record; client-provided identifiers are selectors, never proof of
+ * ownership.
  */
 object GatewayOwnership:
 
@@ -21,7 +24,8 @@ object GatewayOwnership:
   def principal(credential: Credential): Principal = credential match
     case Credential.ViaSession(record) if isKnown(record.accountSub) => Account(record.accountSub)
     case Credential.ViaSession(_) => Unknown
-    case Credential.ViaBearer(_) => Unknown
+    case Credential.ViaBearer(true, Some(sub)) if isKnown(sub) => Account(sub)
+    case _: Credential.ViaBearer => Unknown
 
   /** Fail-closed equality check for a target whose owner came from trusted storage. */
   def owns(credential: Credential, targetOwnerSub: Option[String]): Boolean =

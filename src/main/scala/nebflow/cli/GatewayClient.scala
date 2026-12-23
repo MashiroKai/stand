@@ -219,9 +219,9 @@ object GatewayClient:
 
   end requestError
 
-  /** Read the stored auth token */
+  /** Read the stored auth token (B5: dual format — legacy bare string or v2 binding object). */
   def readToken: IO[Option[String]] = IO.blocking {
-    if os.exists(authPath) then parser.decode[String](os.read(authPath)).toOption
+    if os.exists(authPath) then nebflow.gateway.Auth.parseTokenRecord(os.read(authPath)).map(_.token)
     else None
   }
 

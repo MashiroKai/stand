@@ -15,8 +15,14 @@ object Credential:
   final case class ViaSession(record: SessionRecord) extends Credential:
     def railName: String = "session"
 
-  /** Bearer hit (`isFileToken` distinguishes the file token from a Logto PAT). */
-  final case class ViaBearer(isFileToken: Boolean) extends Credential:
+  /**
+   * Bearer hit (`isFileToken` distinguishes the file token from a Logto PAT).
+   *
+   * B5 裁定 12 第一步：合法命中的文件令牌携带解析出的绑定账号（`boundAccount`）
+   * —— v2 令牌 = 文件记载的账号；旧裸串 = 按所在根推断（过渡口径，作者裁定②）；
+   * PAT 与平铺档恒为 None（老语义）。默认 None 保持既有构造 / 断言零改动。
+   */
+  final case class ViaBearer(isFileToken: Boolean, boundAccount: Option[String] = None) extends Credential:
     def railName: String = "bearer"
 
 /**
@@ -186,9 +192,20 @@ object GatewayAuth:
           case None => IO.pure(None)
           case Some(t) =>
             val fileOk = rails.bearerFile && Auth.validateToken(t, fileToken)
-            val patOk = rails.pat && PatAuth.accepts(t)
-            if fileOk || patOk then IO.pure(Some(Credential.ViaBearer(isFileToken = fileOk)))
-            else IO.pure(None) // presented-but-invalid Bearer falls through (never short-circuits)
+            if fileOk then
+              // B5 裁定 12 第一步：值比对通过后再验「签发根绑定」——auth.json
+              // 现场读、现场判（与 tokenPath 同一 live-read 纪律）。绑定不符 =
+              // 复制来的 v2 令牌 ⇒ 本轨无效（fall-through，不短路）；旧裸串
+              // 过渡期按所在根放行并推断属主（作者裁定②）。
+              Auth.fileTokenBindingNow.flatMap { binding =>
+                if binding.validHere then
+                  IO.pure(Some(Credential.ViaBearer(isFileToken = true, boundAccount = binding.ownerAccount)))
+                else IO.pure(None) // presented-but-invalid Bearer falls through (never short-circuits)
+              }
+            else
+              val patOk = rails.pat && PatAuth.accepts(t)
+              if patOk then IO.pure(Some(Credential.ViaBearer(isFileToken = false)))
+              else IO.pure(None) // presented-but-invalid Bearer falls through (never short-circuits)
 
     sessionLeg.flatMap {
       case some @ Some(_) => IO.pure(some)
