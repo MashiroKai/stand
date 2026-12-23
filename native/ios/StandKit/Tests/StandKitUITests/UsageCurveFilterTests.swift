@@ -18,6 +18,12 @@ final class UsageCurveFilterTests: XCTestCase {
                        cacheReadTokens: 0, cacheWriteTokens: 0, costEquivalent: cost)
     }
 
+    /// B-13 ② 命中率排行用桶（可设缓存读）。
+    private func hitBucket(_ key: String, input: Int64, read: Int64) -> UsageBucketDTO {
+        UsageBucketDTO(key: key, count: 1, inputTokens: input, outputTokens: 0,
+                       cacheReadTokens: read, cacheWriteTokens: 0, costEquivalent: nil)
+    }
+
     // MARK: rank 与 Top-1（web pickTop/rankCache 同域）
 
     func testRankKeysSortByCostEquivalentDescending() {
@@ -139,6 +145,135 @@ final class UsageCurveFilterTests: XCTestCase {
 
     func testHeatDimCasesMatchWebVocabulary() {
         XCTAssertEqual(UsagePanelModel.HeatDim.allCases.map(\.rawValue), ["全部", "模型", "智能体"])
+    }
+
+    // MARK: B-13 ① 级联模型筛选（web onChange :379-391 同域）
+
+    func testSelectModelFilterBindsProviderAndModel() {
+        let model = UsagePanelModel()
+        model.selectModelFilter("openai/gpt-5")
+        XCTAssertEqual(model.filterProvider, "openai", "复合键一次绑定 provider")
+        XCTAssertEqual(model.filterModel, "openai/gpt-5")
+        model.selectModelFilter("p2/m9")
+        XCTAssertEqual(model.filterProvider, "p2")
+        XCTAssertEqual(model.filterModel, "p2/m9")
+    }
+
+    func testSelectModelFilterEmptyClearsModelKeepsProvider() {
+        let model = UsagePanelModel()
+        model.selectModelFilter("openai/gpt-5")
+        model.selectModelFilter("")
+        XCTAssertEqual(model.filterModel, "")
+        XCTAssertEqual(model.filterProvider, "openai", "清模型键不动 provider（web 同构）")
+    }
+
+    func testProviderChangeClearsModelFilter() {
+        let model = UsagePanelModel()
+        model.selectModelFilter("openai/gpt-5")
+        model.filterProvider = "azure"
+        XCTAssertEqual(model.filterModel, "", "provider 变更清模型键（web :365-370 同域）")
+    }
+
+    func testModelGroupsSplitsAndPreservesFirstAppearanceOrder() {
+        let groups = UsagePanelModel.modelGroups(["p2/m3", "p1/m1", "p2/m4", "p9/x", "bare"])
+        XCTAssertEqual(groups.map(\.provider), ["p2", "p1", "p9"], "组序 = 首现序")
+        XCTAssertEqual(groups[0].keys, ["p2/m3", "p2/m4"])
+        XCTAssertEqual(groups[1].keys, ["p1/m1"])
+        XCTAssertEqual(groups[2].keys, ["p9/x"])
+        XCTAssertTrue(UsagePanelModel.modelGroups([]).isEmpty)
+    }
+
+    func testProviderOptionLabelFallsBackUnknown() {
+        XCTAssertEqual(UsagePanelModel.providerOptionLabel("openai"), "openai")
+        XCTAssertEqual(UsagePanelModel.providerOptionLabel("unknown"), "未知来源")
+        XCTAssertEqual(UsagePanelModel.providerOptionLabel(""), "未知来源")
+    }
+
+    // MARK: B-13 ② 下钻纯函数面（web renderRank/renderTable/loadDrill 同域）
+
+    func testDrillQueryDimMapsModelToProviderModel() {
+        XCTAssertEqual(UsagePanelModel.drillQueryDim(.agent), "agent")
+        XCTAssertEqual(UsagePanelModel.drillQueryDim(.provider), "provider")
+        XCTAssertEqual(UsagePanelModel.drillQueryDim(.model), "provider_model")
+    }
+
+    func testDrillRankRowsTopFiveAndBottomReversed() {
+        let rows = UsagePanelModel.drillRankRows([
+            hitBucket("k1", input: 100, read: 90),
+            hitBucket("k2", input: 100, read: 10),
+            hitBucket("k3", input: 100, read: 50),
+            hitBucket("k4", input: 100, read: 70),
+            hitBucket("k5", input: 100, read: 30),
+            hitBucket("k6", input: 100, read: 80),
+            hitBucket("k7", input: 100, read: 20),
+            hitBucket("k8", input: 0, read: 0), // 无输入 = 无命中率，不进榜
+        ])
+        XCTAssertEqual(rows.top.map(\.key), ["k1", "k6", "k4", "k3", "k5"], "Top-5 降序")
+        XCTAssertEqual(rows.bottom.map(\.key), ["k2", "k7", "k5", "k3", "k4"], "末 5 反序（web slice(-5).reverse()）")
+    }
+
+    func testDrillTableRowsTop10ByTotalDescending() {
+        var rows: [UsageBucketDTO] = []
+        for i in 0..<12 {
+            rows.append(UsageBucketDTO(key: "k\(i)", count: 1,
+                                       inputTokens: Int64(i * 100), outputTokens: Int64(i)))
+        }
+        rows.append(UsageBucketDTO(key: "zero"))
+        let top = UsagePanelModel.drillTableRows(rows)
+        XCTAssertEqual(top.count, 10, "Top-10 封顶")
+        XCTAssertEqual(top.first?.key, "k11", "总量降序")
+        XCTAssertEqual(top.last?.key, "k2")
+        XCTAssertFalse(top.contains { $0.key == "zero" })
+    }
+
+    func testHitRateOfRequiresPositiveInput() {
+        XCTAssertNil(UsagePanelModel.hitRateOf(
+            UsageBucketDTO(key: "k", inputTokens: 0, cacheReadTokens: 50)))
+        XCTAssertEqual(UsagePanelModel.hitRateOf(
+            UsageBucketDTO(key: "k", inputTokens: 100, cacheReadTokens: 50)), 50)
+    }
+
+    func testCategoryLabelMapsKnownKeysAndFallsBackRaw() {
+        XCTAssertEqual(UsagePanelModel.categoryLabel("default"), "Bot 自身会话")
+        XCTAssertEqual(UsagePanelModel.categoryLabel("subagent"), "子智能体")
+        XCTAssertEqual(UsagePanelModel.categoryLabel("small-llm"), "小 LLM")
+        XCTAssertEqual(UsagePanelModel.categoryLabel("temp"), "临时会话")
+        XCTAssertEqual(UsagePanelModel.categoryLabel("system"), "未归属")
+        XCTAssertEqual(UsagePanelModel.categoryLabel("custom-x"), "custom-x")
+    }
+
+    func testDrillDimCasesMatchWebVocabulary() {
+        XCTAssertEqual(UsagePanelModel.DrillDim.allCases.map(\.rawValue), ["智能体", "来源", "模型"])
+    }
+
+    func testOpenDrillCloseDrillState() {
+        let model = UsagePanelModel()
+        XCTAssertFalse(model.drillOpen)
+        model.openDrill()
+        XCTAssertTrue(model.drillOpen)
+        model.closeDrill()
+        XCTAssertFalse(model.drillOpen)
+        XCTAssertTrue(model.drillBuckets.isEmpty)
+    }
+
+    func testSelectCellClosesDrillWithCurve() {
+        let model = UsagePanelModel()
+        model.selectCell(dayKey: "2026-12-24")
+        model.openDrill() // api 缺席：取数空转，开合状态机可测
+        XCTAssertTrue(model.drillOpen)
+        model.selectCell(dayKey: "2026-12-24") // 同格再点 = 收起曲线连带下钻
+        XCTAssertFalse(model.drillOpen)
+        XCTAssertNil(model.curveDate)
+    }
+
+    func testBucketDTODecodesDrilldownWireFields() throws {
+        let json = #"{"key":"openai/gpt-5","count":3,"inputTokens":100,"outputTokens":20,"cacheReadTokens":50,"cacheWriteTokens":0,"cacheWriteReported":false,"estimatedCount":1,"estimatedInputTokens":11,"estimatedOutputTokens":2,"reasoningTokens":7}"#
+        let b = try JSONDecoder().decode(UsageBucketDTO.self, from: Data(json.utf8))
+        XCTAssertEqual(b.cacheWriteReported, false)
+        XCTAssertEqual(b.estimatedCount, 1)
+        XCTAssertEqual(b.reasoningTokens, 7)
+        let old = try JSONDecoder().decode(UsageBucketDTO.self, from: Data(#"{"key":"k"}"#.utf8))
+        XCTAssertNil(old.cacheWriteReported, "旧形清单缺字段 = nil（不猜不编）")
     }
 }
 

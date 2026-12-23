@@ -68,6 +68,11 @@ public final class SessionListModel {
     public var e2eRecCaptureMs = ""
     /// E2E 脚手架（B-12）：STANDKIT_E2E_USAGE_CURVE=1 热力图落位后自动点开当日分时曲线。
     public var e2eUsageCurve = false
+    /// E2E 脚手架（B-13 ①）：STANDKIT_E2E_USAGE_CASCADE=1 选项落位后自动走模型级联
+    /// （先 provider 后 model；App 壳从 env 装配，经 ConsoleShellView 转发）。
+    public var e2eUsageCascade = false
+    /// E2E 脚手架（B-13 ②）：STANDKIT_E2E_USAGE_DRILL=1 分时曲线就位后自动开点格下钻。
+    public var e2eUsageDrill = false
     /// B-9 设置浮层「引擎地址」行（host:port 字符串，不含任何凭据；App 壳装配）。
     public var engineEndpoint: String?
     /// B-9 录音面板已阅集 kv 读（sync_state；web nebflow_recording_seen_v1 同位）。

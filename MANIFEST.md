@@ -1,3 +1,55 @@
+# B-13 用量偏差收敛 + 发布批可做部分盘点批 — 批记录
+
+- 台账：接 B-12（基线 23e8ce823）——①用量模型筛选级联（先 provider 后 model，provider 变更清模型键，web usage 面板同数据面）②热力图点格下钻明细表（web 下钻抽屉同构）③发布批不需作者密钥部分盘点（结论：为空，卡点照实列）④hit-0 斜纹对齐 web 精确样式（可选件，做——方向/纹色订正 B-12 近似档）
+- 分支：`feat/app-native-b13-20261224`（自 23e8ce823 切出；worktree `.stand/worktrees/app-native-b13-20261224`）
+- 提交：主批 17f534bbd → 构建修复 c390ad509 → 实参换序 aa732e504 → 测试抓真 bug b817229e9 → E2E 抓真 bug 786f95ea0 → E2E 脚本假阴性修复 34b425e2d → 读数呈现修正 4b2eea44e → 本批块追加
+- 日期：2026-12-24
+- 状态：实现与验证完成——swift build 过（55.2s）；swift test 全绿（XCTest Core **204/0** + UI **53/0** 含 UsageCurveFilterTests **26/26** + Swift Testing **16/16**）；桌面 E2E：B-13 腿 **2/2** + 基线 **12 PASS** + B-12 腿 **3/3** + 共存×5 全 PASS（引擎 PID 2445 不变、auth.json 只读、App 零监听、自有根隔离）；web CDP 对照 **4/4**；原生截图 **2/2**（亮/暗下钻腿）
+
+## B-13 做了什么
+
+| 件 | 落地面 | 要点 |
+|---|---|---|
+| `ConsolePanels.swift` | ① 级联筛选 | UsagePanelModel.selectModelFilter（provider+model 复合键一次取数）+ modelGroups/providerOptionLabel（provider 分组选项）+ suppressFilterCascade（人手选 provider 清模型键、自动腿不触发）+ UsageOverlayView.modelCascadeMenu（Menu+Section 按 provider 分组平铺；web standSelect 嵌套子菜单同数据面近似档登记） |
+| `ConsolePanels.swift` | ② 点格下钻 | DrillDim（agent/provider/provider_model 显式映射；rawValue=中文显示标签）+ loadDrill（当日窗+全局筛选+维度目标过滤）+ drillRankRows（命中率 top5/末5 反序）+ drillTableRows（总量 Top-10 八列）+ agent 行类别展开（dim=category 二次聚合，web renderAgentKeyCell 同构）+ drillSection（维度切换+排行+表格+未上报/估算徽记）+ 收起曲线连带收起下钻（web closeCurve 同语义） |
+| `ConsolePanels.swift` | ④ hit-0 斜纹 | web 精确复刻：2px 透明/2px rgba(128,128,128,0.08) 交替 repeating + rotationEffect 45°=「\\\\」向——订正 B-12 的 -45°「/」反向与 0.30 过重纹色（web usage.css 同源） |
+| `EnginePanelAPI.swift` | ② DTO 补字段 | UsageBucketDTO +5 可选 wire 字段（cacheWriteReported/estimatedCount/estimatedInputTokens/estimatedOutputTokens/reasoningTokens；引擎源 UsageRecordStore.scala:132-140）——「未上报/估算」徽记同源 |
+| `UsageCurveFilterTests.swift` | 单测 | +14（12→26）：级联清键/复合键拆装/drillQueryDim 维度词表映射/排行反序/八列装配/类别聚合/斜纹相位 |
+| `desktop-e2e-b13.sh`（新） | E2E | b13-usage-cascade（双 wait_line 闸：provider 步 modelCleared=true + model 步复合键）+ b13-usage-drill（三维轮换闸 ≥3 行 + 等第三维再点数）+ 共存×5 |
+| `desktop-shots-b13.sh`（新） | 截图 | usage 下钻腿亮/暗（SHOT_DELAY 保下钻入画） |
+| `web-console-shot.mjs` | 对照旋钮 | +WEB_USAGE_DRILL=1（点当日格→下钻抽屉）+WEB_USAGE_MENU=1（开模型级联菜单）；默认行为不变 |
+
+## E2E 抓真 bug（3 枚，红→绿或假阴性修正）
+
+1. **B13 旋钮三跳接线缺失**：e2eCascadeAuto/e2eDrillAuto 只加了面板模型字段，漏 App 壳 env 装配（DesktopApp）与 ConsoleShellView 转发——B12CURVE 亮而 B13 闸全灭暴露；照 e2eUsageCurve 同形补三跳（786f95ea0）。
+2. **drillQueryDim 维度词表错映射**：DrillDim.rawValue 是中文显示标签（智能体/来源），原实现直送下钻查询——引擎 dim 词表 ∈ provider\|model\|provider_model\|agent\|category\|hour\|day（HealthRoutes.scala:345）；改显式映射，测试先行红（b817229e9）。
+3. **下钻腿点数假阴性**：wait_line 一见首个 B13DRILL（dim=智能体）即返回并点数（lines=1）+ killapp 紧随；补等第三维 dim=来源 再点数（34b425e2d）——修正后三维轮换全落：`智能体 rows=3 → 模型 rows=2 → 来源 rows=1`。
+
+## 验证读数（全部实测）
+
+- swift build 过（55.2s）；swift test：**Core 204/0 + UI 53/0（UsageCurveFilterTests 26/26）+ Swift Testing 16/16**
+- 桌面 E2E：b13-usage-cascade PASS（`B13CASCADE step=provider provider=zhipu modelCleared=true` + `step=model provider=zhipu model=zhipu/glm-5.3-flash`，B12USAGE `filters=zhipu` 级联实际生效）+ b13-usage-drill PASS（三维 rows 读数如上）+ 基线 12 PASS + B-12 3/3 + 共存×5（PID 2445/auth.json 只读/零监听/自有根 filesUnderOwnRoot=3）
+- web CDP 对照 **4/4**（亮/暗 × 级联菜单/下钻抽屉；WS-PROBE rows=13~16 banner=false sync=offline=引擎社交上游对账侧事实）
+- 原生截图 **2/2**：`/Users/kaiyu/stand-native-b13-20261224/shots-out/b13-{light,dark}-usage-drill.png`（2880×1800；亮图含八列表「缓存写 未上报」徽记 + 诚实注记；NEBFLOW_PULL 未落 Windows captures，PNG 留 Mac 路径，已 Read 目检）
+- 证据：`D:\stand\stand\.stand\tmp\app-native-b13-20261224\evidence\{web,e2e-out}\`（web 4 PNG + 三套 readings + b13 双腿日志）
+
+## ③ 发布批可做部分盘点（结论：不需作者密钥即可做的为空）
+
+- Sparkle 实接：卡 **Sparkle EdDSA 私钥**（作者持有）+ Mac 无出网
+- Developer ID 签名/公证：卡 **作者证书**
+- .icns：卡 **设计源图**
+- 「下载+安装动作面」：卡 Sparkle 或 D 系列安装器语义（作者设计裁定）
+- .app/dmg 装配脚本：B-12 已备，无缺口
+- 不擅自建第三条更新路径。
+
+## 诚实面
+
+1. 级联菜单原生 = Menu Section 平铺分组，web = standSelect 嵌套子菜单——同数据面、交互近似档。
+2. 下钻 agent 键原键显示（bot 目录/头像面未接，B-9 起既有）；筛选选项源 = 实际用量聚合（配置面模型清单未接，B-12 登记，本批不扩）。
+3. 下钻排行/表格行数以引擎聚合为准（当日 模型 rows=2/来源 rows=1 为引擎侧事实，非空转缺陷）。
+4. 暗色原生截图与 B-12 暗色图同呈白底灰字过渡态（两批一致，非 B-13 新缺陷；appearance=dark 已注入 B8APP）——暗色目检置信度低，如实登记。
+5. B11USAGE 首拍 `-999 cancelled` 为面板重入取消在途聚合的既有行为（重试即成功，B-12 起同见），非本批引入。
+
 # B-12 web 对照腿修复 + 录音面板余项批 — 批记录
 
 - 台账：接 B-11（基线 f3d132dc6）——①web CDP 对照截图脚手架考古落仓 ②web WS headless 断连修复（会话 cookie 注入）③录音面板余项（hit-0 斜纹升级 + 分时曲线/维度筛选 + 多 chunk E2E）④发布批前置盘点（只盘点不实做）
