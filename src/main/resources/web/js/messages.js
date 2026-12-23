@@ -4452,7 +4452,15 @@ function applyBlockState(conv) {
   modalRoot()?.querySelector('.fm-blocked-bar')?.remove();
   // 群分支（O⑨ 裁定「拉黑只断单聊、同群照常」）：群窗不走好友闸 —— 拉黑/删
   // 好友不产生群内只读栏，也不禁用群发送输入框（群发送权在服务端成员闸）。
-  const blocked = conv.kind !== 'group' && conv.kind !== 'device' && !isStillFriend(conv);
+  // 🔴 #6015（2026-12-23）：好友闸只吃**直聊窗**。行模型（NeblinkModel
+  // ConversationSummary 契约 §8.1）：直聊行**无 kind 且必带 friend 档案**，
+  // group/device 行显式带 kind —— 旧判据对「未知 kind / 好友档案缺席」的行也开闸
+  // （`kind !== 'group' && kind !== 'device'` 把一切未知形态当直聊），任何被误定型
+  // 的行都会顶一条「对方已不是你的好友」（现场截图：群桥窗）。与 isStillFriend 的
+  // 作者令同口径：本条文案是**指控**，宁可不判定，不得误指 —— 好友档案缺席 =
+  // 无证据，不构成指控；真非好友语义（friend 档案在场但不在已装载名单）原样保留。
+  const isDirect = !conv.kind || conv.kind === 'friend';
+  const blocked = isDirect && !!conv.friend && !isStillFriend(conv);
   // F1 翻案要件②（2026-09-15）：设备会话的服务端腿**必须有本机 device id**
   // ——发送路径段是**发送设备**且服务端硬闸只许自报本机（见 `sendDeviceCurrent`）。
   // 身份缺席（未登录 / 字段缺席）⇒ **可见禁用**（只读栏 + 输入框禁用 + 占位提示），
@@ -6268,7 +6276,10 @@ function oursBySenderId(m, conv) {
     // 判据仅保留给**无 senderBot** 的普通行）。footer「Agent 代发｜时间｜已送达」
     // 不变（fmFooterSpec 的 bot 档），未读口径不受影响（countsAsUnreadInbound 恒
     // 排除 isAgentSent）。
-    if (senderBotOf(m)) return false;
+    // 🔴 #6015（2026-12-23）：`senderBot` 键缺席的桥形态行与带键行**同档**（判据
+    // `isAgentSent`，与 resolveOut 顶部的同族短路同一张表，禁两套）——键缺席时本腿
+    // 会走下方 owner/senderId 比对，把 Bot 回复判回我方（现场回归形态）。
+    if (senderBotOf(m) || isAgentSent(m)) return false;
     if (sid === 'me') return true;
     // 批3（senderBot 行 · 设计 §9「按 owner 判方向」）：`senderBot.owner.userId` 是
     // **第二证据腿**（服务端盖章的归属者；senderId 缺席的帧形态兜底）。两者都在场时
@@ -6333,6 +6344,16 @@ function hasDirectionEvidence(m, conv) {
  *  ③ 兜底档（**P5 修复 · root 裁定 2026-09-14**）：**两源皆缺席 ⇒ `in`**
  *     —— 禁静默翻成 `out`（详见函数体内注释）。 */
 function resolveOut(m, conv) {
+  // 群 Bot/Agent 代发行恒对方视角（作者令 2026-12-20，IMG_2761「回复应该是对方视角的
+  // 白色气泡」；#6015 2026-12-23 扩档）。🔴 本短路必须**先于** ①腿 `m.ours` 显式标记
+  // —— #5858 同款教训：事件腿在帧缺 `senderBot` 的旧形态下把 `ours=true` 钉在代发行
+  // 对象上，①腿优先级更高 ⇒ 任何一次重渲染都把已画白的行翻回我方绿（473a3c7a5 曾把
+  // 短路提到本位，后被合并解决丢失，本批按同位恢复）。#6015 扩档：`senderBot` 键缺席
+  // 的桥形态行（现场截图 footer 降级「Agent 代发」徽章 = 键缺席铁证）与带键行**同档**
+  // —— 群窗内 `isAgentSent` 行的唯一生产者就是 Bot 桥（本机群发送走 dispatchSend，
+  // UI 直发不带 origin，friendsApi §5.4 写权矩阵）。守卫限定 `kind==='group'`：直聊
+  // Agent 代发行仍按 2026-11-06 口径算我方（绿），设备窗无 senderBot 不受影响。
+  if (conv && conv.kind === 'group' && (senderBotOf(m) || isAgentSent(m))) return false;
   if (m && typeof m.ours === 'boolean') return m.ours;
   const byId = oursBySenderId(m, conv);
   if (byId !== null) return byId;
@@ -6435,6 +6456,12 @@ function fmAuthorSpec(m, conv, out) {
   if (out) return null;
   const bot = (conv && conv.kind === 'group') ? senderBotOf(m) : null;
   if (bot) return groupBotAuthorSpec(m, conv, bot);
+  // #6015（2026-12-23）：群窗 Agent 代发行（`senderBot` 键缺席的桥形态）不落**人类**
+  // 作者槽 —— 下方群分支按 `m.senderId`（= 服务端盖章的 owner）挂「某人」头像+名，
+  // 会把 Bot 代发呈现成 owner 本人在说话（第三人称破坏）。身份呈现留在 footer
+  // 「Agent 代发」徽章（fmFooterSpec 降级档，键缺席既有形态）；服务端补盖
+  // `senderBot` 后自动走上支 Bot 身份槽（禁造值，不本地猜 Bot 名）。
+  if (conv.kind === 'group' && isAgentSent(m)) return null;
   const avatar = buildInboundMessageAvatar(m, conv);
   // 群气泡发送者名：仅群窗、仅入站（他人）消息挂名（本机消息右侧不挂，微信式）。
   // 成员名册未到时留空槽（data-sender-id），hydrateGroupSenderNames 到达后回填。

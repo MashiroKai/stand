@@ -1452,7 +1452,7 @@ async function fetchRecentHistoryPaged(sessionId, signal) {
 //     扩展名会把 `<inline image/jpeg>` 这类**历史占位文本**判成「无扩展名 ⇒ 文件」，
 //     也会漏掉 `vp-…-image` 这类网关名 —— 占位形态与词形由那个单点认）。
 //   · timestamp = createdAt 的 epoch ms（ISO/数字都吃；解析不动 = 0，排序面兜底）。
-function convRowToUiMessage(m) {
+function convRowToUiMessage(m, isGroup) {
   const ts = Date.parse(m && m.createdAt);
   const atts = (Array.isArray(m && m.attachments) ? m.attachments : []).map((a) => {
     const name = String((a && a.name) || '');
@@ -1462,7 +1462,14 @@ function convRowToUiMessage(m) {
   // 🔴 wire id 必须随行透传（normalizeConv 把 ord 换回真实消息 id 的数据源）——
   // 会话窗跳转缝 revealMessage 认的是 `data-message-id`（= wire id），丢了 id
   // 就只能落回数组下标 ⇒ 跳转永不命中。
-  return { id: m && m.id, type: 'user', text: String((m && m.body) || ''), timestamp: Number.isFinite(ts) ? ts : 0, attachments: atts };
+  // #6015（作者 2026-12-23 令「给 Bot 专门一类消息类型」）：**群** Bot/Agent 代发行
+  // 在检索适配层按 Bot 档（type 'ai' ⇒ messageKind 'ai' ⇒ 「助手」徽章/来源 chip）
+  // 分类，不再混入「用户」——判据与气泡方向同表（senderBot ∨ origin==='agent'
+  // ∨ agentSent ∨ kind==='agent'，messages.js isAgentSent 同一族）。直聊/设备行
+  // 维持 2026-11-06 口径恒 'user'（人类会话两条腿都是人，对方标 ai 是撒谎；方向
+  // 信息由会话窗本面承载——该裁定只对群 Bot 形态让位）。
+  const botRelay = !!isGroup && !!(m && (m.senderBot || m.origin === 'agent' || m.agentSent === true || m.kind === 'agent'));
+  return { id: m && m.id, type: botRelay ? 'ai' : 'user', text: String((m && m.body) || ''), timestamp: Number.isFinite(ts) ? ts : 0, attachments: atts };
 }
 
 /** 会话行名判据已上收 popMediaIndex.mediaKindOf（2026-12-05 媒体类型误判批）——
@@ -1479,13 +1486,23 @@ function convRowToUiMessage(m) {
  */
 async function fetchConvHistory(conversationId, _signal) {
   const api = await import('./friendsApi.js');
+  // #6015：群窗判别走消息面**同一份**行（conversationSnapshot，行带 kind）——
+  // 适配层的 Bot 档分类只对群窗生效（见 convRowToUiMessage）。名册不可用 ⇒ 按
+  // 非群读（分类降级回既有「用户」档，不误标）。
+  let isGroup = false;
+  try {
+    const fm = await import('./messages.js');
+    const conv = (fm.conversationSnapshot() || []).find(
+      (c) => c && String(c.conversationId) === String(conversationId));
+    isGroup = !!(conv && conv.kind === 'group');
+  } catch { /* 名册不可用：分类降级，不误标 */ }
   const out = [];
   let after = 0;
   const LIMIT = 200;
   for (let page = 0; page < 50; page++) {
     const batch = await api.getMessages(conversationId, { after, limit: LIMIT });
     if (!Array.isArray(batch)) throw new Error('malformed conversation payload');
-    out.push(...batch.map(convRowToUiMessage));
+    out.push(...batch.map((row) => convRowToUiMessage(row, isGroup)));
     if (batch.length < LIMIT) break;
     const next = Number(batch[batch.length - 1] && batch[batch.length - 1].id);
     if (!Number.isFinite(next) || next <= after) break; // id 不前进 ⇒ 防死循环
