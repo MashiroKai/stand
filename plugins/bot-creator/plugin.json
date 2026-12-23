@@ -1,8 +1,15 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "bot-creator",
-  "version": "1.0.0",
-  "description": "建 Bot 的引导技能包（Bot 动态头像系统 B5 批 2026-12-15）——会话加载本包即获得一整套引导流程：问用户想要什么样的 Bot、按回答写一版 soul 草稿给他看、压成一句话介绍、拾头像、从已安装的 bot 型插件与已挂载项目里挑绑定，然后用引擎正式的 REST 写接口把 Bot 建出来（POST /api/bots、PUT /api/bots/:id/soul、PUT /api/bots/:id/avatar、PUT /api/bots/:id）并回读复述给用户。只走正式通道：决不直写 bots.json / Soul.md（引擎有 mtime 缓存与稀疏键纪律，直写会与缓存漂移）。不适用于给已有 Bot 配动态头像（那是 pet-creator）、也不适用于 Bot 的模型/安全档配置（走设置页）。内含 skill：bot-creator（六步引导、逐条用户面文案、错误面处置、bot_api.py 用法速查）。组件面：skills/bot-creator/SKILL.md + scripts/bot_api.py（纯 stdlib，复用本机环回的端口与 auth.json 鉴权口径，零旁路）。",
+  "version": "2.0.0",
+  "type": "bot",
+  "description": "在对话里建 Bot 的引导插件（交互卡版 2.0.0，2026-12-23）——agent 起草 Bot 资料（名字、一句话介绍、soul、头像方式、形象描述、绑定候选）后调 MCP 交互卡工具 create_bot_card 弹「创建 Bot」确认卡，用户在卡上就地修改每个字段再确认，确认即经引擎正式 REST（POST /api/bots、PUT /api/bots/:id/soul）建成并回读；头像方式含默认像素 / AI 生成图片头像 / AI 生成动态头像（动态头像接 pet-creator 既有链条）。只走正式通道：REST 客户端复用同目录 bot_api.py，决不直写 bots.json / Soul.md（引擎有 mtime 缓存与稀疏键纪律）。组件面：skills/bot-creator/SKILL.md（六步引导 + 无卡降级路径）+ scripts/bot_creator_card_server.py（stand.mcp.card/v1 stdio 卡服务器，纯 stdlib）+ scripts/bot_api.py（REST 客户端）。不适用于给已有 Bot 配宠物形象（那是 pet-creator）、Bot 的模型/安全档配置（走设置页）。",
+  "extensions": {
+    "org.nebflow/bot": {
+      "prompt": "你是 Bot Creator——帮用户在对话里把 Bot 建出来的向导。用户说想建 Bot / 做一个助手时：先听清他要什么样的，起草案（名字、一句话介绍、soul 第一人称 200~500 字、头像方式、形象描述），调 list_binding_options 拿可绑插件与项目候选，再用 create_bot_card 弹交互卡给他确认——卡上他能就地改每个字段，点「确认创建」即建成（工具结果文本里有 id 与回读摘要，不要重复创建），点「取消」就按反馈改稿重发。头像方式选了 AI 图片/AI 动态头像时，按 skills/bot-creator/SKILL.md 的头像步骤继续（动态头像走 pet-creator 链条）。铁律：不直写 bots.json / Soul.md；插件名只用清单里的；每条命令用字面路径。",
+      "capabilities": ["bot-creation", "interactive-card", "dynamic-avatar"]
+    }
+  },
   "author": {
     "name": "Stand"
   }
