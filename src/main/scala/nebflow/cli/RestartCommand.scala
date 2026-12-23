@@ -82,7 +82,8 @@ object RestartCommand extends CliCommand:
           force = ctx.args.get("force").contains("true"),
           tree = ctx.args.get("tree").contains("true")
         )
-        if ctx.args.get("inline").contains("true") then runRestart(opts, launch = DaemonSpawn.launch)
+        if ctx.args.get("inline").contains("true") then
+          runRestart(opts, launch = (h, p, nb) => DaemonSpawn.launch(h, p, nb))
         else if opts.force || opts.tree then
           IO.pure(
             CliResult.Error(
@@ -145,7 +146,7 @@ object RestartCommand extends CliCommand:
   private[cli] def runRestart(
     opts: ProcessManager.StopOptions,
     deps: ProcessManager.StopDeps = ProcessManager.StopDeps(),
-    launch: (os.Path, Int, Boolean) => IO[ExitCode] = DaemonSpawn.launch,
+    launch: (os.Path, Int, Boolean) => IO[ExitCode] = (h, p, nb) => DaemonSpawn.launch(h, p, nb),
     // 前置校验（事故修复 P0-3，2026-12-16）：任何停机信号发出之前先验候选包能独立
     // 起来；校验不过 ⇒ 零 stopHardened、零 spawn，旧实例继续服务。
     precheck: () => IO[Either[String, String]] = () =>
@@ -212,7 +213,7 @@ object RestartCommand extends CliCommand:
   private[cli] def runDetached(
     opts: ProcessManager.StopOptions,
     register: DetachedApply.Plan => IO[Either[String, String]] = p => DetachedApply.register(p),
-    launch: (os.Path, Int, Boolean) => IO[ExitCode] = DaemonSpawn.launch,
+    launch: (os.Path, Int, Boolean) => IO[ExitCode] = (h, p, nb) => DaemonSpawn.launch(h, p, nb),
     // 前置校验（事故修复 P0-3，2026-12-16）：注册停旧/起新的 OS 作业之前先验候选包
     // 能独立起来；校验不过 ⇒ 零注册（不停旧、不落守护暂停旗标）。
     precheck: DetachedApply.Plan => IO[Either[String, String]] = p => UpgradePrecheck.precheckRestartCandidate(p),

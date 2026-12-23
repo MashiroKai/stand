@@ -171,11 +171,19 @@ object DaemonSpawn:
    * confirmation. Failure paths print a multi-line explanation to stderr and
    * return a non-zero exit code; the child is destroyed by US only on the
    * timeout path (self-started process self-clean).
+   *
+   * B2 tenant start（2026-12-23）：`extraEnv` 注入子进程环境（默认空 = 既有
+   * 调用方零变化）；tenant start 用它带宿主登记表提示（`<PREFIX>_TENANT_HOST_ROOT`）。
    */
-  def launch(home: os.Path, port: Int, noBrowser: Boolean): IO[ExitCode] =
+  def launch(
+    home: os.Path,
+    port: Int,
+    noBrowser: Boolean,
+    extraEnv: Map[String, String] = Map.empty
+  ): IO[ExitCode] =
     IO
       .blocking {
-        spawnAndAwait(home, port, noBrowser)
+        spawnAndAwait(home, port, noBrowser, extraEnv)
       }
       .flatMap {
         case Launched(childPid) =>
@@ -230,7 +238,7 @@ object DaemonSpawn:
     header :: body
 
   /** Blocking core: rotate, spawn, provisional meta, readiness wait (may destroy on timeout). */
-  private def spawnAndAwait(home: os.Path, port: Int, noBrowser: Boolean): LaunchResult =
+  private def spawnAndAwait(home: os.Path, port: Int, noBrowser: Boolean, extraEnv: Map[String, String]): LaunchResult =
     // Same guard as CliRouter A13 — the launcher face must stay one clean
     // line, and logback's init dump would precede it.
     if sys.props.get("logback.statusListenerClass").isEmpty then
@@ -271,15 +279,19 @@ object DaemonSpawn:
     pb.redirectOutput(
       ProcessBuilder.Redirect.appendTo(new java.io.File(daemonOut.toIO.getPath))
     )
+    // B2 tenant start：env 提示必须在 start 之前注入（pb.environment() 随 start
+    // 定格，之后再改不进子进程）。
+    if extraEnv.nonEmpty then extraEnv.foreach { case (k, v) => pb.environment().put(k, v) }
     val child = pb.start()
 
     // Provisional ownership meta for the child (the child re-writes the
     // same values when it boots). At this point the old `.pid` is absent
     // or dead (the pid fast path focused-and-exited otherwise), so the
     // writeFresh rule always allows this write.
-    // P0 根归一化（2026-12-19）：`PidMeta.metaFile` 按有效根落盘（账号档 = 账号根、
-    // 平铺档 = 机器根），与子进程 boot 写入的 `.pid` 台账同根。
-    PidMeta.writeFreshFor(PidMeta.StartedByLauncher, PidMeta.ModeDaemon, child.pid())
+    // P0 根归一化（2026-12-19）：`.pid` / `.pid.meta` 按有效根落盘；B2 tenant start
+    // （2026-12-23）：launcher 为子进程预写落在**子进程自己的根**（= `home`）——
+    // `stand start` 的 home 就是当前有效根 ⇒ 既有调用方逐字节不变。
+    PidMeta.writeFreshForAt(home, PidMeta.StartedByLauncher, PidMeta.ModeDaemon, child.pid())
 
     awaitReadyCore(
       probePort(port),

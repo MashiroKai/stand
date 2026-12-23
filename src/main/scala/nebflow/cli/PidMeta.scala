@@ -139,6 +139,15 @@ object PidMeta:
   def writeFreshFor(startedBy: String, mode: String, pid: Long): Unit =
     writeFreshAs(startedBy, mode, Some(pid), None, System.currentTimeMillis())
 
+  /**
+   * Root-parameterized provisional meta write (B2 tenant start，2026-12-23)：
+   * launcher 为**子进程**预写台账时落**子进程自己的根**（账号档 = 账号根、平铺档 =
+   * 机器根 —— 与子进程 boot 写入的 `.pid` 台账同根）。`stand start` 的 `home` 就是
+   * 当前有效根 ⇒ 与 [[writeFreshFor]] 逐字节同行为。
+   */
+  def writeFreshForAt(root: os.Path, startedBy: String, mode: String, pid: Long): Unit =
+    writeFreshAtAs(root, startedBy, mode, Some(pid), None, System.currentTimeMillis())
+
   private[cli] def writeFreshAs(
     startedBy: String,
     mode: String,
@@ -146,10 +155,21 @@ object PidMeta:
     cmdline: Option[String],
     nowMs: Long
   ): Unit =
+    writeFreshAtAs(nebflow.shared.PathUtil.dataRoot, startedBy, mode, pid, cmdline, nowMs)
+
+  private def writeFreshAtAs(
+    root: os.Path,
+    startedBy: String,
+    mode: String,
+    pid: Option[Long],
+    cmdline: Option[String],
+    nowMs: Long
+  ): Unit =
     val currentPid = java.lang.ProcessHandle.current().pid()
-    val pidOpt = ProcessManager.readPid()
+    val metaPath = nebflow.core.root.DeviceLedger.metaPath(root)
+    val pidOpt = nebflow.core.root.DeviceLedger.readPid(root)
     val allowed =
-      writeFreshAllowed(os.exists(metaFile), pidOpt, pidOpt.exists(ProcessManager.isRunning), currentPid)
+      writeFreshAllowed(os.exists(metaPath), pidOpt, pidOpt.exists(ProcessManager.isRunning), currentPid)
     if allowed then
       val fullCmd = cmdline.filter(_.trim.nonEmpty)
       val m = Meta(
@@ -162,9 +182,9 @@ object PidMeta:
           nebflow.gateway.StaleProcessGuard.truncate(c, nebflow.gateway.StaleProcessGuard.CmdlineDetailLimit)
         )
       )
-      os.write.over(metaFile, encode(m), createFolders = true)
+      os.write.over(metaPath, encode(m), createFolders = true)
 
-  end writeFreshAs
+  end writeFreshAtAs
 
   /** Delete the meta file if present (paired with `ProcessManager.removePid`). */
   def remove(): Unit =

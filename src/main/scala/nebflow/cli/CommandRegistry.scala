@@ -106,7 +106,11 @@ object CommandRegistry:
       TaskLedgerCommand,
       // 事件触发探针模板库（台账 #5527，2026-12-19）：append-only 一行 —— `probe`
       // （list / show / run / guide；纯本机离线工具，离线归类见 CliRouter.OfflineCommands）。
-      ProbeCommand
+      ProbeCommand,
+      // 多租户阶段 1 B2（2026-12-23）：append-only 一行 —— `tenant`
+      // （add/list/remove/start/stop/set-host：机器根 tenants.json 登记表 + 并行启停；
+      // 纯本机离线编排，离线归类见 CliRouter.OfflineCommands）。
+      TenantCommand
     ).map(c => c.name -> c).toMap
 
   def get(name: String): Option[CliCommand] = commands.get(name)
