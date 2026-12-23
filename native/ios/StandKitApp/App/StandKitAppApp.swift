@@ -39,6 +39,10 @@ struct StandKitAppApp: App {
             let m = SessionListModel(mirror: mirror, sync: sync, credentialConfigured: config.hasCredential)
             // E2E 脚手架（B-1）：STANDKIT_E2E_OPEN_DETAIL=<sessionId> → 镜像就绪后自动推详情。
             m.autoOpenDetailId = ProcessInfo.processInfo.environment["STANDKIT_E2E_OPEN_DETAIL"]
+            // E2E 脚手架（B-2）：STANDKIT_E2E_RECALL=1 → 详情 .task 自动撤回最后一行（占位可见）。
+            if ProcessInfo.processInfo.environment["STANDKIT_E2E_RECALL"] == "1" {
+                m.e2eAutoRecallDetail = true
+            }
             // B-2：有凭据才建 WS 发送通道 + 发件箱（无凭据 = 纯离线形态，零发送面）。
             let env = ProcessInfo.processInfo.environment
             var outbox: OutboxEngine?
@@ -47,6 +51,7 @@ struct StandKitAppApp: App {
                 let engine = OutboxEngine(mirror: mirror, channel: channel)
                 outbox = engine
                 m.attachOutbox(engine)
+                engine.start() // 首次连接 kick：握手开 → connected → 发件箱按序补发
             }
             m.reload()
             model = m

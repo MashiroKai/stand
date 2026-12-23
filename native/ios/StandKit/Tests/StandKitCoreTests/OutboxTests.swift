@@ -37,6 +37,13 @@ final class OutboxTests: XCTestCase {
         // 手工建 v1 库（只跑 migrations[0]）并落数据 = 旧版 App 形态。
         // 注意：SessionMirror.init 会自动 migrate 到最新，所以 v1 数据必须用裸 store 落。
         let store = try SQLiteStore(url: tmpURL)
+        // 真 v1 库由旧版 migrate() 建出：迁移账本表 + v1 账行都在。
+        try store.exec("""
+        CREATE TABLE IF NOT EXISTS schema_migrations(
+          version INTEGER PRIMARY KEY,
+          applied_at_ms INTEGER NOT NULL
+        );
+        """)
         try store.exec(LocalSchema.migrations[0])
         try store.run("INSERT INTO schema_migrations(version, applied_at_ms) VALUES(1, 0)")
         try store.run("""
@@ -174,16 +181,25 @@ final class OutboxTests: XCTestCase {
         XCTAssertFalse(try mirror.markLastUserMessageRecalled(sessionId: "empty"))
     }
 
-    // MARK: 幂等键对账集合
+    // MARK: 幂等键镜像列
 
-    func testMirroredClientMessageIds() throws {
+    func testMirrorStoresClientMessageIdFromDTO() throws {
+        // /history REST 行实测不带 messageId（2026-12-23 探针）；列面为加宽容忍：
+        // 引擎若回带该键则落列，缺席安全为 nil。
         let mirror = try makeMirror()
         try mirror.upsertSessions([summary(id: "s1")])
         try mirror.replaceMessages(
             sessionId: "s1", offset: 0,
             messages: [userDTO("带键", ts: 1, mid: "cmid-9"), UiMessageDTO(type: "ai", text: "x", timestamp: 2)],
             rawRows: ["{}", "{}"])
-        XCTAssertEqual(try mirror.mirroredClientMessageIds(sessionId: "s1"), ["cmid-9"])
-        XCTAssertEqual(try mirror.mirroredClientMessageIds(sessionId: "none"), [])
+        let msgs = try mirror.messages(sessionId: "s1")
+        XCTAssertEqual(msgs[0].clientMessageId, "cmid-9")
+        XCTAssertNil(msgs[1].clientMessageId)
+        // 解码容忍：无 messageId 键的历史行照常落库。
+        try mirror.replaceMessages(
+            sessionId: "s1", offset: 2,
+            messages: [UiMessageDTO(type: "user", text: "无键", timestamp: 3)],
+            rawRows: ["{}"])
+        XCTAssertEqual(try mirror.messages(sessionId: "s1").count, 3)
     }
 }

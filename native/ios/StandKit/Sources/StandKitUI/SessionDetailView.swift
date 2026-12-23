@@ -40,6 +40,12 @@ public struct SessionDetailView: View {
             model.reload() // 镜像先显（离线原点）
             await model.refresh() // 再拉 latest 尾段覆盖（在线自动加载历史）
             await model.pollWhilePending() // 有在途条时轻轮询推进状态
+            if model.e2eAutoRecall {
+                // E2E 脚手架（B-2 撤回占位可见性腿）：撤回后只 reload、不 refresh——
+                // 占位行保持可见供截图（下一次刷新会被引擎权威形收平，属既定语义）。
+                await model.recallLastUserMessage()
+                model.reload()
+            }
         }
     }
 

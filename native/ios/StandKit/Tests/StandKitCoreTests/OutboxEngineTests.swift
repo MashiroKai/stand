@@ -1,6 +1,10 @@
-// 发件箱引擎测试（B-2）：发送先写本地、断网留发件箱、按序补发、幂等收据
-// （messageDuplicate ⇒ 送达且不再重发）、workRefused 可重试、镜像对账送达、撤回占位。
+// 发件箱引擎测试（B-2）：发送先写本地、断网留发件箱、按序补发、乐观送达
+//（帧写出批量收口）、有声回执纠偏（workRefused/error ⇒ pending）、幂等收据
+//（messageDuplicate ⇒ 送达且不再重发）、撤回占位。
 // 通道用桩实现（零网络），帧/收据的 wire 形由 SendFrameFactoryTests 单独钉。
+// 送达语义锚点：immediateInput 帧无逐帧 ack，引擎「无声 = 受理」；拒发/错误
+// 回执不带 cmid ⇒ 靠 sending 态行关联，只在 flush 期间可纠偏（flush 后不追溯，
+// 与 web 前端乐观气泡同口径）。
 
 import XCTest
 @testable import StandKitCore
@@ -67,7 +71,7 @@ private extension NSLock {
     func withLock<T>(_ body: () -> T) -> T {
         lock()
         defer { unlock() }
-        return body
+        return body()
     }
 }
 
@@ -138,9 +142,9 @@ final class OutboxEngineTests: XCTestCase {
         XCTAssertEqual(row?.attempts, 0, "连接都没成，不算一次发送尝试")
     }
 
-    // MARK: 按序补发 + 送达
+    // MARK: 按序补发 + 乐观送达
 
-    func testOrderedFlushAndDelivered() async throws {
+    func testOrderedFlushDeliversInOrder() async throws {
         let stub = StubSendChannel()
         let engine = makeEngine(stub)
         try enqueue("c", "第三", at: 300)
@@ -152,50 +156,68 @@ final class OutboxEngineTests: XCTestCase {
         XCTAssertEqual(stub.sentFrames.map(\.clientMessageId), ["a", "b", "c"], "按 created_at_ms 按序补发")
         for id in ["a", "b", "c"] {
             let row = try mirror.outboxEntry(clientMessageId: id)
-            XCTAssertEqual(row?.status, OutboxEntry.statusSending, "帧写出后停 sending 等确认腿")
+            XCTAssertEqual(row?.status, OutboxEntry.statusDelivered, "帧写出无拒发回执 = 乐观送达")
+            XCTAssertEqual(row?.attempts, 1)
         }
-        // 确认腿①：messageDuplicate 收据 → 送达。
-        engine.handle(.duplicate(clientMessageId: "b"))
-        XCTAssertEqual(try mirror.outboxEntry(clientMessageId: "b")?.status, OutboxEntry.statusDelivered)
-        // 再次 flush：已送达的跳过，不再重发（幂等键防重复）。
-        try mirror.markOutboxFailed(clientMessageId: "a", error: "重置成 pending 以验证跳过")
-        await engine.flush()
-        XCTAssertEqual(stub.sentCount(clientMessageId: "b"), 1, "delivered 不重发")
-        XCTAssertEqual(stub.sentCount(clientMessageId: "a"), 2, "pending 会按序重发")
     }
 
-    func testDuplicateReceiptMarkedDeliveredNoResend() async throws {
+    func testDeliveredRowsAreNeverResent() async throws {
         let stub = StubSendChannel()
         let engine = makeEngine(stub)
         try enqueue("same", "重发不重复", at: 100)
 
         await engine.flush()
         XCTAssertEqual(stub.sentCount(clientMessageId: "same"), 1)
+        // 幂等收据（重发场景服务端应答）⇒ 仍 delivered。
         engine.handle(.duplicate(clientMessageId: "same"))
         await engine.flush() // 重连再补发
-        XCTAssertEqual(stub.sentCount(clientMessageId: "same"), 1, "同键重发被收据收口，只发一次")
+        XCTAssertEqual(stub.sentCount(clientMessageId: "same"), 1, "同键重发不产生第二帧（幂等键防重复）")
     }
 
-    // MARK: workRefused / error 帧
-
-    func testWorkRefusedSendsBackToPending() async throws {
+    func testMessageDuplicateReceiptMarksDelivered() throws {
         let stub = StubSendChannel()
         let engine = makeEngine(stub)
+        try enqueue("dup-1", "排队中收到的重复回执", at: 100)
+        try mirror.markOutboxSending(clientMessageId: "dup-1")
+        engine.handle(.duplicate(clientMessageId: "dup-1"))
+        XCTAssertEqual(try mirror.outboxEntry(clientMessageId: "dup-1")?.status, OutboxEntry.statusDelivered,
+                       "先收过同键 ⇒ 视同送达（不再起第二 turn）")
+    }
+
+    // MARK: workRefused / error 回执纠偏
+
+    func testWorkRefusedRevertsSendingRows() async throws {
+        let engine = makeEngine(StubSendChannel())
         try enqueue("r1", "被拒", at: 100)
-        await engine.flush()
+        try mirror.markOutboxSending(clientMessageId: "r1")
 
         engine.handle(.workRefused(reason: "busy", retryAfterMs: 5000))
+
         let row = try mirror.outboxEntry(clientMessageId: "r1")
         XCTAssertEqual(row?.status, OutboxEntry.statusPending, "拒发可重试，回 pending")
         XCTAssertTrue(row?.lastError?.contains("busy") ?? false)
     }
 
-    func testErrorFrameSendsBackToPending() async throws {
+    func testErrorFrameRevertsSendingRows() async throws {
         let engine = makeEngine(StubSendChannel())
         try enqueue("e1", "错误", at: 100)
-        await engine.flush()
+        try mirror.markOutboxSending(clientMessageId: "e1")
         engine.handle(.error(message: "boom"))
         XCTAssertEqual(try mirror.outboxEntry(clientMessageId: "e1")?.status, OutboxEntry.statusPending)
+        XCTAssertTrue(try mirror.outboxEntry(clientMessageId: "e1")?.lastError?.contains("boom") ?? false)
+    }
+
+    func testRefusalDoesNotTouchPendingOrDeliveredRows() throws {
+        let engine = makeEngine(StubSendChannel())
+        try enqueue("p1", "未发出", at: 100)
+        try enqueue("d1", "已送达", at: 200)
+        try mirror.markOutboxDelivered(clientMessageId: "d1")
+
+        engine.handle(.workRefused(reason: "busy", retryAfterMs: 0))
+
+        XCTAssertEqual(try mirror.outboxEntry(clientMessageId: "p1")?.status, OutboxEntry.statusPending)
+        XCTAssertEqual(try mirror.outboxEntry(clientMessageId: "d1")?.status, OutboxEntry.statusDelivered,
+                       "回执不带 cmid，只纠偏 sending 行")
     }
 
     // MARK: 重连触发补发（connected 流接线）
@@ -214,27 +236,11 @@ final class OutboxEngineTests: XCTestCase {
         stub.emitConnected()
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
-            if (try? mirror.outboxEntry(clientMessageId: "w1"))??.status == OutboxEntry.statusSending { break }
+            if (try? mirror.outboxEntry(clientMessageId: "w1"))??.status == OutboxEntry.statusDelivered { break }
             try await Task.sleep(nanoseconds: 20_000_000)
         }
         XCTAssertEqual(stub.sentCount(clientMessageId: "w1"), 1, "重连后按序补发")
-    }
-
-    // MARK: 镜像对账（送达确认腿②）
-
-    func testReconcileDeliveredFromMirrorMessageId() throws {
-        let engine = makeEngine(nil)
-        try enqueue("cmid-9", "历史已有此行", at: 100)
-        // 引擎 history 拉回的行带 messageId=cmid-9 → 镜像落 client_message_id。
-        try mirror.replaceMessages(
-            sessionId: "s1", offset: 0,
-            messages: [UiMessageDTO(type: "user", text: "历史已有此行", timestamp: 5, messageId: "cmid-9")],
-            rawRows: ["{}"])
-
-        engine.reconcileDelivered(sessionId: "s1")
-
-        XCTAssertEqual(try mirror.outboxEntry(clientMessageId: "cmid-9")?.status, OutboxEntry.statusDelivered,
-                       "镜像行 messageId 命中 = 引擎已持久化 ⇒ 送达")
+        XCTAssertEqual(try mirror.outboxEntry(clientMessageId: "w1")?.status, OutboxEntry.statusDelivered)
     }
 
     // MARK: 撤回失效
@@ -282,7 +288,7 @@ final class OutboxEngineTests: XCTestCase {
         let stub = StubSendChannel()
         let engine = makeEngine(stub)
         try enqueue("wire-1", "经流收据", at: 100)
-        await engine.flush()
+        try mirror.markOutboxSending(clientMessageId: "wire-1")
 
         stub.emit(.duplicate(clientMessageId: "wire-1"))
         let deadline = Date().addingTimeInterval(5)

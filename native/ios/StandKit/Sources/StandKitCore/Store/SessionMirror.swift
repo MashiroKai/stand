@@ -285,14 +285,6 @@ public final class SessionMirror: @unchecked Sendable {
             .reversed() // seq ASC 返回
     }
 
-    /// 某会话已镜像行的幂等键集合（发件箱送达对账：行在场 = 引擎已收到）。
-    public func mirroredClientMessageIds(sessionId: String) throws -> Set<String> {
-        let rows = try store.rows(
-            "SELECT client_message_id FROM messages WHERE session_id = ? AND client_message_id IS NOT NULL",
-            [.text(sessionId)])
-        return Set(rows.compactMap { $0.string("client_message_id") })
-    }
-
     /// 撤回失效（占位语义）：把该会话最后一条 user 行标记 recalled=1。
     /// 引擎真删（recallMessage 帧 → deleteLastUserMessage）；镜像不删行、标占位，
     /// 下一次 latest 尾段覆盖会用引擎真形（该行已不在）自然收平。
@@ -332,14 +324,15 @@ public final class SessionMirror: @unchecked Sendable {
     /// 幂等键全程同值重发，服务端 recentMessageIds 去重 + messageDuplicate 回执兜底。
     @discardableResult
     public func enqueueOutbox(sessionId: String, content: String, clientMessageId: String? = nil,
-                              nowMs: Int64 = LocalSchema.nowMs()) throws -> OutboxEntry {
+                              nowMs: Int64? = nil) throws -> OutboxEntry {
         let cmid = clientMessageId ?? UUID().uuidString
+        let ts = nowMs ?? LocalSchema.nowMs()
         try store.run("""
         INSERT INTO outbox(client_message_id, session_id, content, status, created_at_ms)
         VALUES(?,?,?,?,?)
         ON CONFLICT(client_message_id) DO NOTHING
         """, [.text(cmid), .text(sessionId), .text(content),
-              .text(OutboxEntry.statusPending), .int(nowMs)])
+              .text(OutboxEntry.statusPending), .int(ts)])
         let rows = try store.rows(
             "SELECT * FROM outbox WHERE client_message_id = ?", [.text(cmid)])
         guard let r = rows.first else {
@@ -383,12 +376,12 @@ public final class SessionMirror: @unchecked Sendable {
         """, [.text(OutboxEntry.statusSending), .text(clientMessageId)])
     }
 
-    /// 送达：帧已被引擎受理（messageDuplicate 回执 = 先前已受理；或镜像对账命中 messageId）。
-    public func markOutboxDelivered(clientMessageId: String, sentAtMs: Int64 = LocalSchema.nowMs()) throws {
+    /// 送达：帧已被引擎受理（messageDuplicate 回执 = 先前已受理；或 flush 收口乐观送达）。
+    public func markOutboxDelivered(clientMessageId: String, sentAtMs: Int64? = nil) throws {
         try store.run("""
         UPDATE outbox SET status = ?, sent_at_ms = ?
         WHERE client_message_id = ?
-        """, [.text(OutboxEntry.statusDelivered), .int(sentAtMs), .text(clientMessageId)])
+        """, [.text(OutboxEntry.statusDelivered), .int(sentAtMs ?? LocalSchema.nowMs()), .text(clientMessageId)])
     }
 
     /// 尝试失败：回 pending 留发件箱（断网/拒发都停在这里），last_error 记录原因。

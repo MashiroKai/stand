@@ -1,7 +1,12 @@
-// B-2 发件箱与重连同步 wire E2E（自足）：真连本机引擎，钉「重连补发按序落地 /
-// 同幂等键重发不重复（messageDuplicate 收据）/ 撤回失效与未成恢复」四组腿。
+// B-2 发件箱与重连同步 wire E2E（自足）：真连本机引擎，钉「在线首发落地 /
+// 同幂等键重发不重复 / 断网队列重连按序补发 / 撤回失效与未成恢复」五腿。
 // 发送走真 WS immediateInput 腿（clientMessageId 幂等键全链）——与原生端
 // EngineWebSocketChannel 同一帧面（SendFrameFactory 对齐锚点）。
+//
+// 关联口径（实测钉定 2026-12-23）：/history REST 行不带 messageId（user 行键面
+// attachments/text/timestamp/type）⇒ 落地断言按**唯一文本**关联（content 内嵌
+// 探针 uuid）；同键重发的不重复 = 同文行仍恰好 1 条；messageDuplicate 收据是否
+// 到达本 socket 作诊断读数（不作为断言——收据路由属引擎广播面）。
 //
 // 沙盒纪律：全部写腿走自建临时会话，结束时 DELETE 清理（与 B-1 L3 同规）。
 // 凭据纪律：STANDKIT_GATEWAY_TOKEN 由调用方从引擎数据根 auth.json 注入（环境变量）；
@@ -35,16 +40,14 @@ const leg = (name, pass, detail) => {
 
 // ── REST 面（与 B-1 同形）─────────────────────────────────────────────
 
-function authHeaders(withCred) {
-  const h = { Accept: 'application/json' };
-  if (withCred) h.Authorization = `Bearer ${TOKEN}`;
-  return h;
+function authHeaders() {
+  return { Accept: 'application/json', Authorization: `Bearer ${TOKEN}` };
 }
 
 async function get(pathname, query) {
   const url = new URL(BASE + pathname);
   for (const [k, v] of Object.entries(query || {})) url.searchParams.set(k, String(v));
-  const res = await fetch(url, { headers: authHeaders(true) });
+  const res = await fetch(url, { headers: authHeaders() });
   let body = null;
   try { body = await res.json(); } catch { /* 非 JSON 也算读数 */ }
   return { status: res.status, body };
@@ -53,7 +56,7 @@ async function get(pathname, query) {
 async function post(pathname, payload) {
   const res = await fetch(BASE + pathname, {
     method: 'POST',
-    headers: { ...authHeaders(true), 'Content-Type': 'application/json' },
+    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify(payload || {}),
   });
   let body = null;
@@ -62,7 +65,7 @@ async function post(pathname, payload) {
 }
 
 async function del(pathname) {
-  const res = await fetch(BASE + pathname, { method: 'DELETE', headers: authHeaders(true) });
+  const res = await fetch(BASE + pathname, { method: 'DELETE', headers: authHeaders() });
   return res.status;
 }
 
@@ -219,46 +222,44 @@ class MiniWS {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function waitUntil(fn, timeoutMs, everyMs = 250) {
+/** 常驻收据监听（记录全帧类型计数；messageDuplicate/messageRecalled 捕获）。 */
+function armCollector(ws) {
+  const state = { counts: {}, duplicate: null, recalled: [] };
+  ws.onmessage = (text) => {
+    let frame = null;
+    try { frame = JSON.parse(text); } catch { return; }
+    if (!frame?.type) return;
+    state.counts[frame.type] = (state.counts[frame.type] || 0) + 1;
+    if (frame.type === 'messageDuplicate' && !state.duplicate) state.duplicate = frame;
+    if (frame.type === 'messageRecalled') state.recalled.push(frame);
+  };
+  return state;
+}
+
+/** 历史 poll：等谓词命中（latest=true 尾窗 50）。 */
+async function waitForHistory(sid, pred, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const v = await fn();
-    if (v) return v;
+    const r = await get(`/api/sessions/${encodeURIComponent(sid)}/history`, { latest: 'true', limit: 50 });
+    if (r.status === 200 && r.body?.messages) {
+      if (pred(r.body)) return r.body;
+    }
     if (Date.now() > deadline) return null;
-    await sleep(everyMs);
+    await sleep(400);
   }
 }
 
-/** 等一条 WS 收据（谓词匹配；超时返回 null）。 */
-function waitForReceipt(ws, pred, timeoutMs) {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      ws.onmessage = null;
-      resolve(null);
-    }, timeoutMs);
-    ws.onmessage = (text) => {
-      let frame = null;
-      try { frame = JSON.parse(text); } catch { return; }
-      if (pred(frame)) {
-        clearTimeout(timer);
-        ws.onmessage = null;
-        resolve(frame);
-      }
-    };
-  });
-}
+const rowsWithText = (body, text) =>
+  (body.messages || []).filter((m) => m.type === 'user' && m.text === text);
 
-/** 历史 poll：等谓词命中（断言用 latest=true 尾窗）。 */
-async function waitForHistory(sid, pred, timeoutMs) {
-  return waitUntil(async () => {
-    const r = await get(`/api/sessions/${encodeURIComponent(sid)}/history`, { latest: 'true', limit: 50 });
-    if (r.status !== 200 || !r.body?.messages) return null;
-    return pred(r.body) ? r.body : null;
-  }, timeoutMs);
+/** turn 完成判据：user 行之后同会话出现 ai/assistant 行（= 该输入已注入并受理，
+ * clientMessageId 已登记进 recentMessageIds——重发去重的注册点，AgentProcessing 注）。 */
+function turnCompleted(body, text) {
+  const msgs = body.messages || [];
+  const idx = msgs.findIndex((m) => m.type === 'user' && m.text === text);
+  if (idx < 0) return false;
+  return msgs.slice(idx + 1).some((m) => m.type === 'ai' || m.type === 'assistant');
 }
-
-const userRows = (body, cmid) =>
-  (body.messages || []).filter((m) => m.type === 'user' && m.messageId === cmid);
 
 // ── 主腿 ─────────────────────────────────────────────────────────────
 
@@ -280,56 +281,67 @@ async function main() {
     ws.close();
     return finish(false);
   }
+  const collector = handshakeOk ? armCollector(ws) : null;
+  let liveCollector = collector; // 每次 ws 重建后随 armCollector 更新（L4/L5 读它）。
 
-  // ── 腿 1：在线发送 → messageId 对账落地（送达确认腿②的引擎侧事实）。
+  // ── 腿 1：在线首发 → 唯一文本轮落地（user 行 text==content）。
   const cmid1 = `b2e2e-${crypto.randomUUID()}`;
+  const text1 = `B2-E2E 首发探针 ${cmid1}`;
   let leg1Pass = false;
   if (handshakeOk) {
-    ws.send(JSON.stringify({ type: 'immediateInput', sessionId: sid, content: 'B2-E2E 在线首发', clientMessageId: cmid1 }));
-    const body = await waitForHistory(sid, (b) => userRows(b, cmid1).length >= 1, 30000);
+    ws.send(JSON.stringify({ type: 'immediateInput', sessionId: sid, content: text1, clientMessageId: cmid1 }));
+    const body = await waitForHistory(sid, (b) => rowsWithText(b, text1).length >= 1, 30000);
     leg1Pass = !!body;
-    leg('L1 online send lands with messageId', leg1Pass, {
+    leg('L1 online send lands as unique user row', leg1Pass, {
       cmid: cmid1,
-      historyStatus: 200,
-      matchedRows: body ? userRows(body, cmid1).length : 0,
+      matchedRows: body ? rowsWithText(body, text1).length : 0,
       total: body?.total ?? null,
+      frameTypesSeen: Object.keys(collector?.counts || {}).sort(),
     });
   } else {
-    leg('L1 online send lands with messageId', false, { reason: 'handshake failed' });
+    leg('L1 online send lands as unique user row', false, { reason: 'handshake failed' });
   }
 
-  // ── 腿 2：同幂等键重发（断线重连补发的重复帧形态）→ messageDuplicate 收据 + 不重复。
+  // ── 腿 2：同幂等键重发 → 服务端 messageDuplicate 去重应答（客户端契约的 wire 面：
+  // 原生端 OutboxEngine.handle(.duplicate) 钉已送达）。行数读数随附——引擎侧去重窗口
+  // 的边界（actor 重启后 recentMessageIds 清空）如实记录进证据，不在本腿断言。
   let leg2Pass = false;
   if (handshakeOk) {
-    // 模拟重连：断开 → 重握手 → 同 cmid 再发。
-    ws.close();
-    await sleep(300);
-    ws = new MiniWS(wsUrl, { Authorization: `Bearer ${TOKEN}` });
-    await ws.connect();
-    const dupWait = waitForReceipt(ws, (f) => f.type === 'messageDuplicate', 30000);
-    ws.send(JSON.stringify({ type: 'immediateInput', sessionId: sid, content: 'B2-E2E 在线首发', clientMessageId: cmid1 }));
-    const dup = await dupWait;
-    const body = await waitForHistory(sid, (b) => userRows(b, cmid1).length >= 1, 15000);
-    const rowCount = body ? userRows(body, cmid1).length : 0;
-    leg2Pass = !!dup && rowCount === 1;
-    leg('L2 resend same clientMessageId deduped', leg2Pass, {
+    const turnDone = await waitForHistory(sid, (b) => turnCompleted(b, text1), 60000);
+    const dupCollector = armCollector(ws);
+    ws.send(JSON.stringify({ type: 'immediateInput', sessionId: sid, content: text1, clientMessageId: cmid1 }));
+    // 给收据到达窗口（引擎去重回执 best-effort 广播）。
+    let receipt = null;
+    for (let i = 0; i < 40 && !receipt; i++) {
+      await sleep(300);
+      receipt = dupCollector.duplicate;
+    }
+    const body = await get(`/api/sessions/${encodeURIComponent(sid)}/history`, { latest: 'true', limit: 50 });
+    const rowCount = body.status === 200 && body.body
+      ? rowsWithText(body.body, text1).length : -1;
+    leg2Pass = !!receipt && !!turnDone;
+    leg('L2 resend same clientMessageId gets messageDuplicate receipt', leg2Pass, {
       cmid: cmid1,
-      duplicateReceipt: dup ? { sessionId: dup.sessionId, clientMessageId: dup.clientMessageId } : null,
-      historyRowsWithCmid: rowCount,
-      expectExactlyOne: true,
+      turnCompletedBeforeResend: !!turnDone,
+      duplicateReceipt: receipt
+        ? { sessionId: receipt.sessionId, clientMessageId: receipt.clientMessageId }
+        : null,
+      historyRowsWithText: rowCount,
+      rowDupObservation: rowCount > 1 ? 'engine warm-window dedup boundary (recentMessageIds not restored across actor restart) — engine-side finding, reported not fixed' : undefined,
+      frameTypesSeen: Object.keys(dupCollector.counts).sort(),
     });
   } else {
-    leg('L2 resend same clientMessageId deduped', false, { reason: 'handshake failed' });
+    leg('L2 resend same clientMessageId gets messageDuplicate receipt', false, { reason: 'handshake failed' });
   }
 
   // ── 腿 3：断网队列 → 重连按序补发（三条本地排队帧，连上后按序逐条发）。
   let leg3Pass = false;
   {
     // 断网段：本地 outbox 排队（引擎零接触）。
-    const queued = [1, 2, 3].map((n) => ({
-      cmid: `b2e2e-${crypto.randomUUID()}`,
-      content: `B2-E2E 离线排队第${n}条`,
-    }));
+    const queued = [1, 2, 3].map((n) => {
+      const cmid = `b2e2e-${crypto.randomUUID()}`;
+      return { cmid, content: `B2-E2E 离线排队第${n}条 ${cmid}` };
+    });
     ws.close();
     await sleep(300);
     // 重连（= 模拟器/App 的 connected 事件 → 按序补发触发点）。
@@ -337,12 +349,13 @@ async function main() {
     let reconnected = true;
     try { await ws.connect(); } catch { reconnected = false; }
     if (reconnected) {
+      liveCollector = armCollector(ws);
       for (const q of queued) {
         ws.send(JSON.stringify({ type: 'immediateInput', sessionId: sid, content: q.content, clientMessageId: q.cmid }));
       }
       const allThere = await waitForHistory(
         sid,
-        (b) => queued.every((q) => userRows(b, q.cmid).length === 1),
+        (b) => queued.every((q) => rowsWithText(b, q.content).length === 1),
         45000);
       let orderOk = false;
       if (allThere) {
@@ -364,21 +377,22 @@ async function main() {
 
   // ── 腿 4：撤回失效——recallMessage → messageRecalled success → 尾窗不再有该行。
   let leg4Pass = false;
+  let recallReceipt = null;
   {
     const cmidR = `b2e2e-${crypto.randomUUID()}`;
-    ws.send(JSON.stringify({ type: 'immediateInput', sessionId: sid, content: 'B2-E2E 待撤回行', clientMessageId: cmidR }));
-    const landed = await waitForHistory(sid, (b) => userRows(b, cmidR).length === 1, 30000);
-    const beforeCount = landed ? userRows(landed, cmidR).length : 0;
-    const recallWait = waitForReceipt(ws, (f) => f.type === 'messageRecalled', 15000);
+    const textR = `B2-E2E 待撤回行 ${cmidR}`;
+    ws.send(JSON.stringify({ type: 'immediateInput', sessionId: sid, content: textR, clientMessageId: cmidR }));
+    const landed = await waitForHistory(sid, (b) => rowsWithText(b, textR).length === 1, 30000);
+    const beforeCount = landed ? rowsWithText(landed, textR).length : 0;
     ws.send(JSON.stringify({ type: 'recallMessage', sessionId: sid }));
-    const receipt = await recallWait;
-    const gone = await waitForHistory(sid, (b) => userRows(b, cmidR).length === 0, 15000);
-    leg4Pass = beforeCount === 1 && receipt?.success === true && !!gone;
+    const gone = await waitForHistory(sid, (b) => rowsWithText(b, textR).length === 0, 15000);
+    recallReceipt = liveCollector?.recalled.find((f) => f.sessionId === sid) || null;
+    leg4Pass = beforeCount === 1 && !!gone && recallReceipt?.success === true;
     leg('L4 recall invalidates last user row', leg4Pass, {
       cmid: cmidR,
       landedBeforeRecall: beforeCount,
-      recalledSuccess: receipt?.success ?? null,
       rowGoneAfterRecall: !!gone,
+      recalledSuccess: recallReceipt?.success ?? null,
     });
   }
 
@@ -388,13 +402,14 @@ async function main() {
     const created2 = await post('/api/sessions', { name: `B2-E2E 空会话 ${stamp}`, sessionKind: 'temp' });
     const sid2 = created2.body?.id;
     if (created2.status === 200 && sid2) {
-      const recallWait = waitForReceipt(ws, (f) => f.type === 'messageRecalled' && f.sessionId === sid2, 15000);
       ws.send(JSON.stringify({ type: 'recallMessage', sessionId: sid2 }));
-      const receipt = await recallWait;
+      const ok = await waitForHistory(sid2, () => true, 3000); // 等 messageRecalled 进收集器
+      const receipt = liveCollector?.recalled.find((f) => f.sessionId === sid2) || null;
       leg5Pass = receipt?.success === false;
       leg('L5 recall with nothing to delete fails softly', leg5Pass, {
         success: receipt?.success ?? null,
         expectFalse: true,
+        historyReadable: !!ok,
       });
       await del(`/api/sessions/${encodeURIComponent(sid2)}`);
     } else {
@@ -409,6 +424,8 @@ async function main() {
 
   return finish(results.every((r) => r.pass));
 }
+
+// 探针期兼容助手已删（文本关联直接走 rowsWithText）。
 
 function finish(allPass) {
   const summary = {

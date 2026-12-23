@@ -24,6 +24,9 @@ public final class SessionListModel {
     /// E2E 脚手架（B-1）：设了就说明要自动打开某会话详情（simctl 无法注入点按）。
     /// 值 = 会话 id；由 App 壳从环境变量 STANDKIT_E2E_OPEN_DETAIL 装配，缺席 = nil。
     public var autoOpenDetailId: String?
+    /// E2E 脚手架（B-2）：置位 = 自动打开的详情里自动撤回最后一行（占位可见性腿）。
+    /// App 壳从 STANDKIT_E2E_RECALL 装配；经 makeDetailModel 传给详情模型。
+    public var e2eAutoRecallDetail = false
     /// 解析后的待开详情（reload 时从镜像解析 autoOpenDetailId）；视图绑定 navigationDestination。
     public private(set) var detailToOpen: MirroredSession?
 
@@ -64,12 +67,14 @@ public final class SessionListModel {
 
     /// 详情模型工厂（视图只取模型，不碰镜像/同步细节）。
     public func makeDetailModel(session: MirroredSession) -> SessionDetailModel {
-        SessionDetailModel(
+        let detail = SessionDetailModel(
             mirror: mirror,
             sync: sync,
             outbox: outbox,
             sessionId: session.id,
             title: session.name)
+        detail.e2eAutoRecall = e2eAutoRecallDetail
+        return detail
     }
 
     /// 在线刷新腿（B-1 接真引擎）。三态显式降级（镜像数据永不因网络失败被清）：

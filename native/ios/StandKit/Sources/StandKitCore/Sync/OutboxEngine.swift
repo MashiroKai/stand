@@ -2,12 +2,13 @@
 // → 重连按序补发。幂等键 = clientMessageId（UUID），同键重发被服务端
 // AgentSession.checkDuplicate 去重并回 messageDuplicate 收据（先收过 ⇒ 视同送达）。
 //
-// 送达确认两条腿：
-//   ① messageDuplicate 收据（重发场景的显式应答）；
-//   ② 镜像对账：history 行的 messageId 键（引擎 withMessageId 回显）== clientMessageId
-//      ⇒ 引擎已持久化该行（首发场景的确认）。
-// 其余状态（sending 悬置）由下一次 flush/refresh 收口——镜像写语义（尾段覆盖）保证
-// 引擎权威行最终落位，本地行只是过渡显示。
+// 送达语义（乐观确认 + 有声回执纠偏，与 web 前端同契约）：
+//   · immediateInput 帧无逐帧 ack——引擎契约：帧被受理后**无回执 = 已受理**；
+//     有声回执只有三种：messageDuplicate（先收过）/ workRefused（拒发，可重试）/
+//     error（引擎错误）。⇒ 帧写出成功即置 delivered；收到拒发/错误回执回 pending
+//     （下轮重连补发，幂等键兜底不重复）。
+//   · 注：/history REST 行不带 messageId（实测 2026-12-23 探针：user 行键面
+//     attachments/text/timestamp/type）——镜像对账腿不存在，幂等确认全靠收据族。
 
 import Foundation
 
@@ -47,6 +48,18 @@ public final class OutboxEngine: @unchecked Sendable {
         wiringTasks.forEach { $0.cancel() }
     }
 
+    // MARK: 启动
+
+    /// 首次连接 kick：connected 事件只在握手开后 yield，而握手要有人先发起——
+    /// App 装配处调用一次；失败由通道自身指数退避重连兜底（无需调用方重试）。
+    public func start() {
+        guard let channel else { return }
+        Task { [weak self] in
+            _ = try? await channel.connect()
+            _ = self // 显式持有期仅为延长 wiringTasks 生命周期语义
+        }
+    }
+
     // MARK: 入队（发送先写本地）
 
     /// 入队一条待发送消息：写 outbox 行（pending）。**先写本地库**——UI 立即可见
@@ -76,8 +89,9 @@ public final class OutboxEngine: @unchecked Sendable {
         guard let channel else { return } // 纯离线形态（B-0）：条目永久留发件箱
         guard (try? await channel.connect()) != nil else { return }
         let pending = (try? mirror.allPendingOutbox()) ?? []
+        var wroteAny = false
         for entry in pending {
-            // 已送达的（并发窗口里被收据/对账收口）跳过。
+            // 已送达的（并发窗口里被收据收口）跳过。
             guard (try? mirror.outboxEntry(clientMessageId: entry.clientMessageId))??.status
                 != OutboxEntry.statusDelivered else { continue }
             try? mirror.markOutboxSending(clientMessageId: entry.clientMessageId)
@@ -85,8 +99,7 @@ public final class OutboxEngine: @unchecked Sendable {
                 try await channel.sendUserText(
                     sessionId: entry.sessionId, content: entry.content,
                     clientMessageId: entry.clientMessageId)
-                // 帧已写出：状态停在 sending，等确认腿
-                //（messageDuplicate 收据 / 下一次 history 拉取对账）。
+                wroteAny = true
             } catch {
                 try? mirror.markOutboxFailed(
                     clientMessageId: entry.clientMessageId,
@@ -94,12 +107,24 @@ public final class OutboxEngine: @unchecked Sendable {
                 return // 通道坏 ⇒ 本轮补发到此为止
             }
         }
+        // 全部帧写出且本轮无有声回执纠偏 ⇒ 批量乐观送达（workRefused/error 回执
+        // 不带 cmid，靠「sending 态行」关联：纠偏只在 flush 期间可达；flush 后到达
+        // 的拒发不追溯——与 web 前端乐观气泡同口径）。
+        if wroteAny { commitSendingAsDelivered() }
+    }
+
+    /// sending 性行批量置 delivered（flush 收口）。
+    private func commitSendingAsDelivered() {
+        let rows = (try? mirror.allPendingOutbox()) ?? []
+        for entry in rows where entry.status == OutboxEntry.statusSending {
+            try? mirror.markOutboxDelivered(clientMessageId: entry.clientMessageId)
+        }
     }
 
     // MARK: 收据处理
 
-    /// messageDuplicate = 先收过同键 ⇒ 已送达（不再起第二 turn）；workRefused/error =
-    /// 留在发件箱（sending 条目回 pending，等待下轮补发）。
+    /// messageDuplicate = 先收过同键 ⇒ 已送达（不再起第二 turn，幂等确认的另一条腿）；
+    /// workRefused/error = 拒发/错误 ⇒ sending 条目回 pending（下轮补发）。
     public func handle(_ receipt: EngineSendReceipt) {
         switch receipt {
         case .duplicate(let cmid):
@@ -117,19 +142,6 @@ public final class OutboxEngine: @unchecked Sendable {
         let pending = (try? mirror.allPendingOutbox()) ?? []
         for entry in pending where entry.status == OutboxEntry.statusSending {
             try? mirror.markOutboxFailed(clientMessageId: entry.clientMessageId, error: lastError)
-        }
-    }
-
-    // MARK: 镜像对账（送达确认腿 ②）
-
-    /// 拉取历史后对账：mirror 里已有 client_message_id == cmid 的行 ⇒ 该发件箱条目已送达。
-    /// 由 SessionDetailModel.refresh / 会话列表刷新后调用。
-    public func reconcileDelivered(sessionId: String) {
-        let ids = (try? mirror.mirroredClientMessageIds(sessionId: sessionId)) ?? []
-        guard !ids.isEmpty else { return }
-        for entry in (try? mirror.pendingOutbox(sessionId: sessionId)) ?? []
-        where ids.contains(entry.clientMessageId) {
-            try? mirror.markOutboxDelivered(clientMessageId: entry.clientMessageId)
         }
     }
 
