@@ -1,0 +1,302 @@
+#!/bin/bash
+# stand-desktop-rollout — 尾网设备「默认更新为桌面版」执行器（作者令 2026-12-23 16:09）
+#
+# 作者裁定（逐字）：「给我们所有的tailscale设备以后更新都是默认更新为桌面版，
+# 而不是网页版。」本件是该裁定的执行面：对仍处于脚本/网页形态（jar + install 脚本）
+# 的尾网设备，按官网统一发布清单的 artifacts.desktop.<platform> 槽位安装 Stand
+# Desktop（自带引擎，装完更新归壳托盘管——引擎侧 D-2 守卫同日已在 feat/base：
+# desktop-install.marker → 拒收远端 fleet jar 更新）。
+#
+# 政策（硬）：
+#   - 默认形态 = 桌面安装包。清单缺 artifacts.desktop.<platform> 槽位 ⇒ 拒绝并
+#     指路 scripts/publish-update.py --desktop-*，**绝不静默回退 jar/网页形态**。
+#   - 设备已是桌面形态（stand-desktop.exe / Stand Desktop.app 在位）⇒ 拒绝远程
+#     安装，更新走壳托盘「检查更新」（与 D-2 同语义，not_remote_updatable）。
+#   - 设备上旧引擎在跑 ⇒ 同数据根双引擎是真实风险：默认拒绝，须 --stop-engine
+#     显式授权后走设备环回 POST /api/shutdown（Bearer 取自设备 auth.json，
+#     令牌全程留在设备侧，不进命令行参数/不打印——沿 ops/stand-restart.sh 纪律）。
+#
+# 用法:
+#   ops/bin/stand-desktop-rollout --verify  --device <ssh-alias> [--platform win|mac]
+#       # 只读：清单 desktop 槽位读数 + 设备形态/平台/引擎探测（零写入，不下载）
+#   ops/bin/stand-desktop-rollout --dry-run --device <ssh-alias>
+#       # 演练：控制器临时目录下载 + sha256 对账 + 打印将执行的确切命令（设备零写入）
+#   ops/bin/stand-desktop-rollout --device <ssh-alias> [--stop-engine]
+#       # 实装：下载→对账→scp→设备侧复验→静默装（win /S；mac dmg 挂载拷贝）→复验
+#   可选: --channel beta|stable（默认 beta）   --platform win|mac（探测不出时必填）
+#         --artifact <file>（跳过清单用显式安装包；须配 --platform）
+#         --expect-sha256 <hex>（配 --artifact 用；清单路径以清单摘要为准）
+#         --device-port <port>（设备引擎端口，默认 8080，env ROLLOUT_DEVICE_PORT）
+#
+# 保证:
+#   - 完整性双查：控制器侧下载后 sha256 对账 + 设备侧落盘后 certutil/shasum 复验，
+#     不合即弃（沿 ops/bin/stand-jar-pull 纪律）。
+#   - 幂等安全：两道形态闸（装前探测拒绝重复装；D-2 守卫装后接管远端更新）。
+#   - 不碰 6138/本机实例、不 push、不打 tag、不改 VERSION；回滚只打印不执行
+#     （win: "%LOCALAPPDATA%\Stand Desktop\uninstall.exe" /S；mac: 拖 App 入废纸篓）。
+#
+# 依赖（控制器）: bash3+ / python3（清单解析）/ curl / ssh+scp（~/.ssh/config 免密，
+#   沿 stand-jar-pull 的 Host 别名惯例）。目标设备: win 需 sshd 默认 shell=cmd
+#   （certutil/powershell 可达）；mac 需 hdiutil。
+
+set -euo pipefail
+
+MODE=""                 # "" install | verify | dry-run
+DEVICE=""               # ssh alias（~/.ssh/config）
+PLATFORM=""             # win | mac（空=自动探测）
+CHANNEL="beta"
+ARTIFACT=""             # 显式安装包路径（跳过清单）
+EXPECT_SHA=""           # 显式包期望摘要
+STOP_ENGINE=0
+DEVICE_PORT="${ROLLOUT_DEVICE_PORT:-8080}"
+MANIFEST_HOST="https://mystand.space/updates"
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10)
+
+# manifest parsing needs python on the controller (python3 preferred, python fallback)
+PY="$(command -v python3 2>/dev/null || command -v python 2>/dev/null || true)"
+[ -n "$PY" ] || die "python3 (or python) is required on the controller for manifest parsing"
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --verify)       MODE="verify" ;;
+        --dry-run)      MODE="dry-run" ;;
+        --device)       shift; DEVICE="${1:-}" ;;
+        --platform)     shift; PLATFORM="${1:-}" ;;
+        --channel)      shift; CHANNEL="${1:-}" ;;
+        --artifact)     shift; ARTIFACT="${1:-}" ;;
+        --expect-sha256) shift; EXPECT_SHA="${1:-}" ;;
+        --stop-engine)  STOP_ENGINE=1 ;;
+        --device-port)  shift; DEVICE_PORT="${1:-}" ;;
+        -h|--help)      sed -n '2,40p' "$0" | grep -E '^#' | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "ERROR: unknown arg: $1 (see header for usage)" >&2; exit 64 ;;
+    esac
+    shift
+done
+
+log()  { printf '[stand-desktop-rollout] %s\n' "$*"; }
+die()  { printf '[stand-desktop-rollout] ERROR: %s\n' "$*" >&2; exit 1; }
+
+[ -n "$DEVICE" ] || die "--device <ssh-alias> is required (see --help)"
+case "$CHANNEL" in stable|beta) ;; *) die "--channel must be stable or beta, got: $CHANNEL" ;; esac
+if [ -n "$ARTIFACT" ] && [ -z "$PLATFORM" ]; then
+    die "--artifact requires --platform win|mac"
+fi
+
+# ── ① 清单槽位解析（python3；缺槽位=政策性拒绝，不回退 jar） ─────────────────
+manifest_url() { printf '%s/manifest%s.json\n' "$MANIFEST_HOST" "$([ "$CHANNEL" = beta ] && printf -- '-beta' || printf '')"; }
+
+resolve_slot() { # <win|mac> -> stdout: url|sha256|sizeBytes|version? (tsv via lines)
+    "$PY" - "$1" "$CHANNEL" <<'PY'
+import json, sys
+platform, channel = sys.argv[1], sys.argv[2]
+import urllib.request
+url = "https://mystand.space/updates/manifest%s.json" % ("-beta" if channel == "beta" else "")
+with urllib.request.urlopen(url, timeout=20) as r:
+    m = json.load(r)
+d = (m.get("artifacts") or {}).get("desktop") or {}
+s = d.get(platform) or {}
+if not s.get("url") or not s.get("sha256"):
+    print("MISSING", file=sys.stderr)
+    sys.exit(3)
+print(s["url"]); print(s["sha256"]); print(int(s.get("sizeBytes") or 0)); print(m.get("version", ""))
+PY
+}
+
+# ── ② 设备探测（全部只读） ───────────────────────────────────────────────────
+detect_platform() {
+    local u v
+    u="$(ssh "${SSH_OPTS[@]}" "$DEVICE" "uname -s" 2>/dev/null | tr -d '\r' || true)"
+    case "$u" in
+        Darwin) printf 'mac\n'; return 0 ;;
+        Linux|CYGWIN*|MSYS*|MINGW*) printf 'linux\n'; return 0 ;;
+    esac
+    v="$(ssh "${SSH_OPTS[@]}" "$DEVICE" ver 2>/dev/null | tr -d '\r' || true)"
+    case "$v" in *Microsoft*) printf 'win\n'; return 0 ;; esac
+    printf '\n'
+}
+
+desktop_form_present() { # -> 0 已是桌面形态
+    case "$PLATFORM" in
+        win) ssh "${SSH_OPTS[@]}" "$DEVICE" \
+                'cmd /c if exist "%LOCALAPPDATA%\Stand Desktop\stand-desktop.exe" (echo YES) else (echo NO)' \
+                2>/dev/null | tr -d '\r' | grep -q YES ;;
+        mac) ssh "${SSH_OPTS[@]}" "$DEVICE" \
+                '[ -d "/Applications/Stand Desktop.app" ] || [ -d "$HOME/Applications/Stand Desktop.app" ]' \
+                2>/dev/null ;;
+        *) return 1 ;;
+    esac
+}
+
+device_engine_alive() { # stdout: health json or empty（best-effort 只读）
+    ssh "${SSH_OPTS[@]}" "$DEVICE" "curl -m 4 -s http://127.0.0.1:${DEVICE_PORT}/api/health" 2>/dev/null | tr -d '\r' || true
+}
+
+# ── ③ 旧引擎停车（须 --stop-engine 显式授权；令牌不过控制器） ─────────────────
+stop_engine_if_authorized() {
+    local health; health="$(device_engine_alive)"
+    [ -n "$health" ] && log "device engine alive: ${health}"
+    if [ "$(printf '%s' "$health" | grep -c product 2>/dev/null || true)" = "0" ]; then
+        log "device engine not answering on :${DEVICE_PORT} — nothing to stop"
+        return 0
+    fi
+    [ "$STOP_ENGINE" = "1" ] || die "device engine is RUNNING on :${DEVICE_PORT} — same-data-root dual-engine hazard.
+  Re-run with --stop-engine to gracefully stop it first (POST /api/shutdown on the device,
+  Bearer token read from the device auth.json — token never leaves the device, never printed),
+  or stop it manually, then retry."
+    log "stopping device engine (graceful, loopback + device-side auth.json Bearer)…"
+    case "$PLATFORM" in
+        mac)
+            ssh "${SSH_OPTS[@]}" "$DEVICE" 't=$(cat "$HOME/.stand/auth.json" "$HOME/.nebflow/auth.json" 2>/dev/null | head -n1 | tr -d "\"[:space:]"); if [ -n "$t" ]; then curl -s -m 10 -X POST -H "Authorization: Bearer $t" http://127.0.0.1:'"${DEVICE_PORT}"'/api/shutdown; else echo NO_AUTH; fi' \
+                | tr -d '\r' | grep -q draining || die "graceful stop failed (no drain ack / no auth.json on device) — fail-closed, nothing installed"
+            ;;
+        win)
+            ssh "${SSH_OPTS[@]}" "$DEVICE" \
+                'powershell -NoProfile -Command "$f=@(\"$env:USERPROFILE\.stand\auth.json\",\"$env:USERPROFILE\.nebflow\auth.json\")|?{Test-Path $_}|Select -First 1; if($f){$t=((Get-Content -Raw $f) -replace \""","\") -replace \"\s\",\"\"; curl.exe -s -m 10 -X POST -H (\"Authorization: Bearer \" + $t) http://127.0.0.1:'"${DEVICE_PORT}"'/api/shutdown}else{echo NO_AUTH}"' \
+                | tr -d '\r' | grep -q draining || die "graceful stop failed (no drain ack / no auth.json on device) — fail-closed, nothing installed"
+            ;;
+        *) die "unsupported platform: $PLATFORM" ;;
+    esac
+    sleep 2
+    device_engine_alive >/dev/null 2>&1 && log "note: engine still answering after drain request (may be draining)" || true
+    log "device engine stop requested (drain-exit)"
+}
+
+# ── ④ 取包（清单槽位或显式 --artifact）＋ 摘要 ────────────────────────────────
+fetch_artifact() { # stdout: <local file> ; sets SLOT_SHA SLOT_SIZE
+    local tmp; tmp="$(mktemp -d "${TMPDIR:-/tmp}/stand-desktop-rollout.XXXXXX")"
+    if [ -n "$ARTIFACT" ]; then
+        [ -f "$ARTIFACT" ] || die "artifact not found: $ARTIFACT"
+        cp "$ARTIFACT" "$tmp/installer"
+        if [ -n "$EXPECT_SHA" ]; then
+            printf '%s  installer\n' "$EXPECT_SHA" | (cd "$tmp" && shasum -a 256 -c - >/dev/null 2>&1) \
+                || die "--expect-sha256 mismatch for $ARTIFACT"
+        fi
+        SLOT_SHA="$(shasum -a 256 "$tmp/installer" | awk '{print $1}')"
+        SLOT_SIZE="$(wc -c < "$tmp/installer" | tr -d ' ')"
+        printf '%s\n' "$tmp/installer"
+        return 0
+    fi
+    log "resolving artifacts.desktop.${PLATFORM} from $(manifest_url) (channel=$CHANNEL)…"
+    local slot; slot="$(resolve_slot "$PLATFORM")" || die "manifest has NO artifacts.desktop.${PLATFORM} slot (exit $?).
+  Default update form is DESKTOP (author ruling 2026-12-23): publish the shell artifact first —
+  python3 scripts/publish-update.py --jar <jar> --desktop-<win|mac> <installer> --channel $CHANNEL
+  then merge the snippet on the website repo. Refusing to fall back to the jar/web form."
+    local url sha size
+    url="$(printf '%s\n' "$slot" | sed -n 1p)"
+    sha="$(printf '%s\n' "$slot" | sed -n 2p)"
+    size="$(printf '%s\n' "$slot" | sed -n 3p)"
+    log "slot: $url"
+    log "expect sha256: $sha  sizeBytes: $size"
+    curl -fsSL --max-time 1800 -o "$tmp/installer" "$url" || die "download failed: $url"
+    [ "$size" = "0" ] || [ "$size" = "$(wc -c < "$tmp/installer" | tr -d ' ')" ] \
+        || die "size mismatch: manifest says $size, got $(wc -c < "$tmp/installer" | tr -d ' ')"
+    printf '%s  installer\n' "$sha" | (cd "$tmp" && shasum -a 256 -c - >/dev/null 2>&1) \
+        || die "sha256 mismatch after download — discarded (installer not used)"
+    SLOT_SHA="$sha"; SLOT_SIZE="$size"
+    printf '%s\n' "$tmp/installer"
+}
+
+# ── ⑤ 设备侧传输与安装 ───────────────────────────────────────────────────────
+device_tmp_dir() {
+    case "$PLATFORM" in
+        win) ssh "${SSH_OPTS[@]}" "$DEVICE" 'echo %TEMP%' | tr -d '\r' | tr '\\' '/' | sed 's:/*$::' ;;
+        mac) printf '/tmp\n' ;;
+    esac
+}
+
+device_sha256() { # <device path> -> hex
+    case "$PLATFORM" in
+        win) ssh "${SSH_OPTS[@]}" "$DEVICE" "certutil -hashfile \"$1\" SHA256" | tr -d '\r' | sed -n 2p | tr -d ' ' ;;
+        mac) ssh "${SSH_OPTS[@]}" "$DEVICE" "shasum -a 256 '$1'" | awk '{print $1}' | tr -d '\r' ;;
+    esac
+}
+
+install_on_device() { # <local installer>
+    local local_file="$1" base dtmp remote
+    base="$(case "$PLATFORM" in win) printf 'stand-desktop-setup.exe' ;; mac) printf 'stand-desktop.dmg' ;; esac)"
+    dtmp="$(device_tmp_dir)"
+    [ -n "$dtmp" ] || die "cannot resolve device temp dir"
+    remote="$dtmp/$base"
+    log "scp → $DEVICE:$remote"
+    scp -q "${SSH_OPTS[@]}" "$local_file" "$DEVICE:$remote" || die "scp failed"
+    local got; got="$(device_sha256 "$remote")"
+    [ "$got" = "$SLOT_SHA" ] || die "device-side sha256 mismatch (expected $SLOT_SHA, got $got) — refusing to install"
+    log "device-side sha256 OK: $got"
+    case "$PLATFORM" in
+        win)
+            log "installing silently (NSIS /S, currentUser)…"
+            ssh "${SSH_OPTS[@]}" "$DEVICE" "cmd /c \"\"$remote\" /S\"" || die "silent install failed"
+            ;;
+        mac)
+            log "installing (hdiutil attach → cp -R)…"
+            ssh "${SSH_OPTS[@]}" "$DEVICE" "set -e; mnt=\$(hdiutil attach -nobrowse -readonly '$remote' | awk -F'\t' 'END{print \$NF}'); if [ -w /Applications ]; then dest=/Applications; else mkdir -p \"\$HOME/Applications\"; dest=\"\$HOME/Applications\"; fi; cp -R \"\$mnt/Stand Desktop.app\" \"\$dest/\"; hdiutil detach \"\$mnt\" -quiet; rm -f '$remote'; echo INSTALLED_AT=\$dest" \
+                | tr -d '\r' | tee /dev/stderr | grep -q INSTALLED_AT || die "mac install failed (see output above)"
+            ;;
+    esac
+    rm -f "$local_file"
+    case "$PLATFORM" in
+        win) ssh "${SSH_OPTS[@]}" "$DEVICE" 'cmd /c if exist "%LOCALAPPDATA%\Stand Desktop\stand-desktop.exe" (echo FORM_OK) else (echo FORM_MISSING)' | tr -d '\r' | grep -q FORM_OK \
+                || die "post-install verification failed: stand-desktop.exe not present"
+            ssh "${SSH_OPTS[@]}" "$DEVICE" "cmd /c del /q \"$remote\"" 2>/dev/null || true
+            ;;
+        mac) ssh "${SSH_OPTS[@]}" "$DEVICE" '[ -d "/Applications/Stand Desktop.app" ] || [ -d "$HOME/Applications/Stand Desktop.app" ]' \
+                || die "post-install verification failed: app bundle not present"
+            ;;
+    esac
+}
+
+# ── 主流程 ────────────────────────────────────────────────────────────────────
+if [ -z "$PLATFORM" ]; then
+    PLATFORM="$(detect_platform)"
+    [ -n "$PLATFORM" ] || die "cannot autodetect device platform — pass --platform win|mac"
+fi
+case "$PLATFORM" in
+    win|mac) ;;
+    *) die "unsupported platform: $PLATFORM (linux desktop shell is not built — B4 scope)" ;;
+esac
+log "device=$DEVICE platform=$PLATFORM channel=$CHANNEL mode=$([ -n "$MODE" ] && printf '%s' "$MODE" || printf 'install')"
+
+if desktop_form_present; then
+    die "device ALREADY has Stand Desktop installed — desktop-form updates belong to the shell tray
+  menu「检查更新（官网清单）」(engine-side D-2 guard refuses remote jar updates all the same).
+  Nothing to do here."
+fi
+
+health="$(device_engine_alive)"
+if [ -n "$health" ]; then
+    log "pre-install engine health: $health"
+elif [ "$MODE" != "verify" ]; then
+    log "pre-install engine health: no engine answering on :${DEVICE_PORT} (fresh device)"
+fi
+
+if [ "$MODE" = "verify" ]; then
+    log "verify: manifest desktop slots + device form/platform probed (zero writes, nothing downloaded)"
+    if [ -n "$ARTIFACT" ]; then
+        log "verify: --artifact mode, manifest not consulted: $ARTIFACT"
+    else
+        slot_url="$(resolve_slot "$PLATFORM" 2>/dev/null | sed -n 1p || true)"
+        [ -n "$slot_url" ] && log "verify: desktop slot = $slot_url" \
+            || log "verify: NO artifacts.desktop.${PLATFORM} slot in $(manifest_url) — publish first (policy: no jar fallback)"
+    fi
+    log "verify: plan = download → sha256 → scp → device-side re-verify → $([ "$PLATFORM" = win ] && printf 'NSIS /S silent install' || printf 'dmg attach + cp -R install') → form re-probe"
+    exit 0
+fi
+
+if [ "$MODE" = "dry-run" ]; then
+    log "dry-run: fetching artifact to controller temp only (device untouched)"
+    f="$(fetch_artifact)"
+    log "dry-run: artifact staged: $f (sha256=$SLOT_SHA size=$SLOT_SIZE)"
+    log "dry-run: would run — scp → $DEVICE:<device-tmp>/installer; device sha256 re-verify; \\
+  $([ "$PLATFORM" = win ] && printf 'cmd /c "<installer>" /S' || printf 'hdiutil attach → cp -R "Stand Desktop.app" → /Applications (or ~/Applications)')"
+    log "dry-run: cleanup"
+    rm -f "$f"
+    exit 0
+fi
+
+stop_engine_if_authorized
+f="$(fetch_artifact)"
+install_on_device "$f"
+log "DONE: Stand Desktop installed on $DEVICE ($PLATFORM)."
+log "next: launch「Stand Desktop」once on the device (Start menu / Applications) — the shell boots its"
+log "      bundled engine and from then on owns updates via tray「检查更新」; remote jar updates are refused"
+log "      by the engine-side D-2 guard. Rollback (manual): $([ "$PLATFORM" = win ] && printf '"%%LOCALAPPDATA%%\\Stand Desktop\\uninstall.exe" /S' || printf 'drag 「Stand Desktop」 to Trash')"

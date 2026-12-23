@@ -47,4 +47,39 @@ opts = pu.parse_args(['--jar', 'x.jar', '--build', 'a2508b8', '--skip-upload',
 assert opts['release-notes-url'] == per_version and opts['skip-upload'] is True
 print('[ok] parse_args：认 --release-notes-url 且不破坏既有旗标')
 
-print('PASS publish-update-snippet.test.py：4 组断言全绿')
+# ── 5) desktop 槽位（作者令 2026-12-23 16:09「默认更新为桌面版」）─────────────
+# 5a) 缺省（无 --desktop-* 旗标）片段不带 desktop 键——jar-only 逐字节兼容旧形
+assert 'desktop' not in s['artifacts'], '无旗标时不得出现 artifacts.desktop'
+# 5b) 传入槽位：artifacts.desktop.{win,mac}，四字段 url/sha256/sizeBytes/channel
+slots = {
+    'win': {'url': 'https://nebflow-releases.oss-cn-hangzhou.aliyuncs.com/stand-desktop-0.1.0-win-setup.exe',
+            'sha256': '1' * 64, 'sizeBytes': 7, 'channel': 'beta'},
+    'mac': {'url': 'https://nebflow-releases.oss-cn-hangzhou.aliyuncs.com/stand-desktop-0.1.0-mac.dmg',
+            'sha256': '2' * 64, 'sizeBytes': 8, 'channel': 'beta'},
+}
+s5 = pu.build_snippet(**BASE, desktop_slots=slots)
+d5 = s5['artifacts']['desktop']
+assert set(d5) == {'win', 'mac'} and set(d5['win']) == {'url', 'sha256', 'sizeBytes', 'channel'}
+assert d5['win']['url'].endswith('stand-desktop-0.1.0-win-setup.exe') and d5['win']['channel'] == 'beta'
+assert 'jar' in s5['artifacts'], 'desktop 槽位不得挤掉 jar 槽位'
+print('[ok] desktop 槽位：win/mac 四字段齐备、jar 槽位共存、缺省不带 desktop 键')
+
+# ── 6) DESKTOP_FILE_RE：tauri 原生名与规范点分名都解析出版本与平台 ────────────
+m1 = pu.DESKTOP_FILE_RE.match('Stand Desktop_0.1.0_x64-setup.exe')
+assert m1 and m1.group('version') == '0.1.0' and m1.group('ext') == 'exe'
+m2 = pu.DESKTOP_FILE_RE.match('Stand Desktop_0.1.0_aarch64.dmg')
+assert m2 and m2.group('version') == '0.1.0' and m2.group('ext') == 'dmg'
+m3 = pu.DESKTOP_FILE_RE.match('stand-desktop-0.1.0-win-setup.exe')
+assert m3 and m3.group('version') == '0.1.0' and m3.group('ext') == 'exe'
+m4 = pu.DESKTOP_FILE_RE.match('Stand Desktop_0.2.0-beta.1_x64-setup.exe')
+assert m4 and m4.group('version') == '0.2.0-beta.1'
+assert pu.DESKTOP_FILE_RE.match('random-name.exe') is None, '无关文件名必须拒绝'
+print('[ok] DESKTOP_FILE_RE：tauri 名/规范名/预发布版解析正确、无关名拒绝')
+
+# ── 7) parse_args 认 --desktop-win/--desktop-mac ────────────────────────────
+opts7 = pu.parse_args(['--jar', 'x.jar', '--build', 'a2508b8', '--skip-upload',
+                       '--desktop-win', 'w.exe', '--desktop-mac', 'm.dmg'])
+assert opts7['desktop-win'] == 'w.exe' and opts7['desktop-mac'] == 'm.dmg'
+print('[ok] parse_args：认 --desktop-win/--desktop-mac')
+
+print('PASS publish-update-snippet.test.py：7 组断言全绿')
