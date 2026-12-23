@@ -18,6 +18,9 @@
 //     ≤23 none 不画影；档位 = petShadowTier（唯一边界落点）写 data-pet-shadow，
 //     botMode.css 唯一分档规则落点；低档不浮起、宿主椭圆关停；
 //   · 令牌：--pet-avatar-contact-1 / --pet-avatar-soft-24 亮暗各两套；
+//   · 剂量（作者 2026-12-23 10:53 报障「阴影有点太重了」裁定）：剪影层整层
+//     opacity 0.5——idle 首帧剪影与工作态姿势差区域不再以不透明纯黑露出；暗档
+//     令牌同步减半（0.96/0.66/0.8/0.5 → 0.5/0.28/0.42/0.24，与亮档同尺度）。
 //   · 宿主补面：气泡旁 .fm-msg-avatar / .fm-avatar 系宿主 :has(> .bot-avatar-pet)
 //     去框规则就位（宠物今日不挂这些面，unify 后命中——用合成 DOM 断言）。
 //
@@ -158,7 +161,7 @@ const API_STUBS = {
 };
 
 const TOKENS = {
-  dark: { contact: 'rgba(0, 0, 0, 0.96)', soft: 'rgba(0, 0, 0, 0.66)' },
+  dark: { contact: 'rgba(0, 0, 0, 0.5)', soft: 'rgba(0, 0, 0, 0.28)' },
   light: { contact: 'rgba(34, 50, 86, 0.46)', soft: 'rgba(52, 70, 110, 0.24)' },
 };
 
@@ -190,7 +193,7 @@ function expectedShadowFilter(theme) {
 
 /** #5512 分档令牌（base.css 四档位块；键序与 computed 读数无关，只比对值）。 */
 const TIER_TOKENS = {
-  dark: { 'contact-1': 'rgba(0, 0, 0, 0.8)', 'soft-24': 'rgba(0, 0, 0, 0.5)' },
+  dark: { 'contact-1': 'rgba(0, 0, 0, 0.42)', 'soft-24': 'rgba(0, 0, 0, 0.24)' },
   light: { 'contact-1': 'rgba(34, 50, 86, 0.4)', 'soft-24': 'rgba(52, 70, 110, 0.2)' },
 };
 
@@ -224,6 +227,8 @@ function checkPetNodeLook(prefix, petCS, shadowCS, theme, { overflow = true } = 
   ok(`${prefix}: 容器零 filter（影已移到剪影层）`, petCS.filter === 'none', petCS.filter);
   ok(`${prefix}: 剪影层 brightness(0)+H1 两层主题 drop-shadow（${theme}）`,
     shadowCS.filter === expectedShadowFilter(theme), shadowCS.filter);
+  ok(`${prefix}: 剪影层剂量 opacity 0.5（2026-12-23 阴影减重裁定）`,
+    shadowCS.opacity === '0.5', shadowCS.opacity);
   ok(`${prefix}: 剪影层像素风最近邻`, shadowCS.imageRendering === 'pixelated', shadowCS.imageRendering);
 }
 
@@ -250,7 +255,7 @@ async function probeHeader(page) {
       headCS: pick(getComputedStyle(head), ['borderTopWidth', 'borderRadius', 'backgroundColor', 'boxShadow', 'overflow']),
       petCS: pick(getComputedStyle(pet), ['width', 'height', 'borderRadius', 'backgroundColor', 'overflow', 'transform', 'filter']),
       tier: pet.getAttribute('data-pet-shadow') || null,
-      shadowCS: shadow ? pick(getComputedStyle(shadow), ['filter', 'backgroundImage', 'backgroundSize', 'backgroundPosition', 'imageRendering']) : null,
+      shadowCS: shadow ? pick(getComputedStyle(shadow), ['filter', 'opacity', 'backgroundImage', 'backgroundSize', 'backgroundPosition', 'imageRendering']) : null,
       frameCS: frame ? pick(getComputedStyle(frame), ['filter', 'backgroundImage', 'backgroundSize', 'backgroundPosition']) : null,
       after: pick(after, ['content', 'backgroundImage', 'filter', 'zIndex']),
       rects: { head: { x: hr.x, y: hr.y, w: hr.width, h: hr.height }, pet: { x: pr.x, y: pr.y, w: pr.width, h: pr.height } },
@@ -308,7 +313,7 @@ async function probeRow(page, sid) {
       tier: pet ? (pet.getAttribute('data-pet-shadow') || null) : null,
       wrapCS: pick(getComputedStyle(wrap), ['borderTopWidth', 'borderRadius', 'backgroundColor', 'boxShadow', 'overflow']),
       petCS: pet ? pick(getComputedStyle(pet), ['width', 'height', 'borderRadius', 'backgroundColor', 'overflow', 'transform', 'filter']) : null,
-      shadowCS: shadow ? pick(getComputedStyle(shadow), ['filter', 'backgroundImage', 'backgroundSize', 'backgroundPosition', 'imageRendering']) : null,
+      shadowCS: shadow ? pick(getComputedStyle(shadow), ['filter', 'opacity', 'backgroundImage', 'backgroundSize', 'backgroundPosition', 'imageRendering']) : null,
       frameCS: frame ? pick(getComputedStyle(frame), ['filter', 'backgroundImage', 'backgroundSize', 'backgroundPosition']) : null,
       imgCS: img ? pick(getComputedStyle(img), ['borderRadius', 'borderTopWidth']) : null,
       after: pick(after, ['content', 'backgroundImage', 'filter']),
@@ -517,7 +522,7 @@ async function runCase(browser, { label, width, height, theme, mobile, animated 
           return {
             host: pick(getComputedStyle(host), ['borderTopWidth', 'borderRadius', 'backgroundColor', 'overflow']),
             pet: pick(getComputedStyle(pet), ['transform', 'filter']),
-            shadow: pick(getComputedStyle(shadow), ['filter', 'display']),
+            shadow: pick(getComputedStyle(shadow), ['filter', 'opacity', 'display']),
             frame: pick(getComputedStyle(frame), ['filter']),
           };
         };
@@ -561,6 +566,7 @@ async function runCase(browser, { label, width, height, theme, mobile, animated 
       ok(`${label}: 40px full 档 = H1 同参（浮起 + 双层影）`,
         t1.fx.full40.pet.transform === H1_TRANSFORM
           && t1.fx.full40.shadow.filter === expectedShadowFilter(theme)
+          && t1.fx.full40.shadow.opacity === '0.5'
           && t1.fx.full40.frame.filter === 'none',
         JSON.stringify({ tr: t1.fx.full40.pet.transform, fl: t1.fx.full40.shadow.filter }));
 
