@@ -9,14 +9,20 @@ native/ios/
   StandKit/                    Swift Package（零第三方依赖；契约层 + 本地库 + 同步 + SwiftUI 界面）
     Sources/StandKitCore/      业务逻辑与状态存取（A 稿 :194 契约①：不进界面层）
       Engine/                  引擎 API 客户端契约层（契约②：DTO 逐字段对齐引擎 wire 实形）
-      Store/                   本地 SQLite 镜像（schema v1：sessions / messages / sync_state）
-      Sync/                    拉取→镜像同步引擎 + 发件箱
+      Store/                   本地 SQLite 镜像（schema v2：sessions / messages / sync_state / outbox）
+      Sync/                    拉取→镜像同步引擎 + 发件箱 + 后台刷新规划（B-4 BackgroundRefreshPlanner）
       Media/                   媒体附件离线缓存（B-3：AttachmentCache + MediaAttachmentResolver）
-      Live/                    流式 live 更新（B-3：LiveUpdateEngine，WS 事件流状态机）
+      Live/                    流式 live 更新（B-3；B-4 +askEvents 作答事件流）
+      Notify/                  本地通知（B-4：Planner 决策 + Router + UN 投递抽象）
+      DeepLink/                stand:// 深链（B-4：session/compose 解析构造）
+      Transfer/                文件导入导出（B-4：Markdown 导出 + 文本导入护栏）
+      Share/                   分享收件箱（B-4：App Group SharedInbox）
       Render/                  渲染内容层（B-3：MessageContent 变体解析 + MarkdownLite 子集）
-    Sources/StandKitUI/        SwiftUI 界面（只渲染与输入；B-3：MessageViews 消息卡片子集 + ScrollPerfProbe）
-    Tests/StandKitCoreTests/   契约解码 / 镜像往返 / 同步语义 / 渲染解析 / 缓存 / live / 性能基准测试
-  StandKitApp/                 最小 App 工程（@main 壳；模拟器可跑，会话列表读本地库；E2ESeed 种子脚手架）
+    Sources/StandKitUI/        SwiftUI 界面（只渲染与输入；B-3 消息卡片 + 探针；B-4 askUser 交互作答 + 导入导出 toolbar + MemoryProbe）
+    Tests/StandKitCoreTests/   契约解码 / 镜像往返 / 同步语义 / 渲染解析 / 缓存 / live / 性能基准 / 通知 / 深链 / 导入导出 / 收件箱
+  StandKitApp/                 最小 App 工程（@main 壳；B-4：通知路由 + 深链 + BGTask + 分享收件箱 drain）
+    ShareExtension/            分享扩展（B-4：文本/URL → App Group 收件箱，无 UI 直通）
+  e2e/                         wire E2E（b1 在线 / b2 发件箱 / b3 流式 / b4 askUser 作答通道）
 ```
 
 ## B-3 会话视图完整化（本批）
@@ -29,6 +35,17 @@ native/ios/
   - `STANDKIT_E2E_RENDER_SEED=1`：种「B-3 渲染样例」会话（每主流类型一行，wire 实形）并自动打开；
   - `STANDKIT_E2E_PERF_SEED=<n>`：种 n 行长会话并自动打开 + 跑滚动探针（读数落 App tmp + NSLog `B3PERF`）；
   - `STANDKIT_E2E_LIVE_SEED=1`：向 live 引擎注入在飞轮次（流式面截图腿；真帧面由单测 + wire E2E 钉）。
+
+## B-4 系统能力面（本批）
+
+- **askUser 作答通道**（B-3 收尾建议并入项）：askUser 卡从只读渲染升级为**交互作答**——可寻址卡（requestId 在）未答时显示选项单选/自由输入 + 提交按钮；作答帧 `{"type":"askUserAnswer","sessionId":…,"answers":[…],"requestId":…}` 直发 WS（不发件箱化——卡在站才有作答意义，与 web 同口径），落库收平走 `answerOf` 扫描（轮询 3×600ms）。帧形对齐锚点：引擎 `WsSessionChatHandlers.handleAskUserAnswer`（answers 逐题、引擎侧 `mkString("\n")` 拼注入；requestId 旧卡空串）。live 面：`EngineEventFrame` 新增 `askUser`（卡到站）与 `askUserClosed`（根撤单等收口）解析 → `LiveUpdateEngine.askEvents` 流 → 详情模型刷新腿 + 通知路由。wire E2E `e2e/b4-ask-answer.mjs` 钉三腿（卡帧到达 / 作答帧→落库行 answerOf / closed 软读数）。
+- **本地通知**（推送等证书，缺项登记）：`NotificationPlanner` 纯决策（askUser 卡到站 → 「需要你作答」；仅 App 非前台打扰；requestId 幂等去重，旧卡退化为同会话单条）+ `NotificationRouter`（@MainActor 路由，消费 `askEvents`）+ `UNLocalNotificationScheduler`（授权/投递/清横幅）+ 前台横幅 delegate + 点按深链回链。流式面（textDelta/done）不通知（噪声，B-4 口径）。
+- **深链 `stand://`**：`stand://session/<id>[?ask=<rid>]` 开详情、`stand://compose?text=` 预填撰写；`StandDeepLink` parse/build 往返单测钉住；Info.plist 注册 scheme；通知点按、simctl 演示共用一条路由。
+- **文件导入导出**：导出 = `ConversationExporter`（镜像显示窗 → Markdown 纪要，变体渲染子集）+ 详情工具栏 ShareLink（存文件/发走）；导入 = `.fileImporter`（.txt/.md/.log 文本族，256KiB 护栏）→ 撰写框预填。二进制面不解析（缺项登记 SYSTEM-CAPABILITIES.md）。
+- **后台刷新**：`BackgroundRefreshPlanner` 纯规划（节流 20min、每次 top5 会话预算，单测钉）+ `BGAppRefreshTask`（`space.mystand.native.refresh`）注册/提交/执行体（只读拉取：列表 + top N history 尾段覆盖）。模拟器可演示注册/提交读数；OS 触发拉起归 B-5 真机矩阵（缺项登记）。
+- **分享扩展**：`StandShareExtension`（文本/URL → App Group `group.space.mystand.native.shared` 收件箱，无 UI 直通 + 3s 超时兜底）+ `SharedInbox`（suite 注入可测：20 条上限、drain 一次性消费、坏行跳过）+ App 前台 drain → 撰写预填（`[分享 ×N]` 头）。simctl 无法起分享面板：演示走 `STANDKIT_E2E_SHARED_INBOX=1` 种子腿。
+- **真机腿预备（内存采样）**：`MemoryProbe`（`task_vm_info.phys_footprint`，NSLog `B4MEM` + JSON 落 tmp）+ `STANDKIT_E2E_MEM_PROBE=1` 三时点采样（启动/中段/稳态）+ ScrollPerfProbe 读数携带 `footprintKB`（滚动收口足迹）。模拟器读数 = 回归基线；Instruments 真机腿 B-5 补（B-3 留档的内存腿开放项由本批收口预备面）。
+- **E2E 种子新增**：`STANDKIT_E2E_SHARED_INBOX=1`（分享收件箱种子）、`STANDKIT_E2E_MEM_PROBE=1`（内存三时点采样）；既有 RENDER_SEED / PERF_SEED / LIVE_SEED / OPEN_DETAIL / RECALL / OUTBOX_* 不变。
 
 ## Mac 上构建与测试（本机无 Xcode，验证在 Mac 做）
 
@@ -62,6 +79,6 @@ xcodebuild -project ../StandKitApp/StandKitApp.xcodeproj -scheme StandKitApp \
 
 ## 边界（本片不做什么）
 
-- 无签名/打包（B-5）；askUser 选项卡**只读渲染**（作答入口后续批次接——B-2 发送通道只有 userText/recall 两帧）；ask 卡与 askUser 卡的已答面来自历史行扫描（answerOf），mid-turn 实时作答面后续批。
-- 离线先读：镜像数据永不因网络失败被清；「加载更早」按引擎正向 `limit/offset` 分页（合并不删）+ 显示窗增长，下拉刷新走 `latest=true` 尾段覆盖。
-- Markdown 子集不含数学/表格/HTML（如实降级为纯文本段落）；工具卡正文不内嵌图片（`🖼 ×N` 语义在原生面由折叠全文承载）。
+- 无签名/打包（B-5）；推送（APNs）**等证书**（本地通知先行，缺项登记见 [SYSTEM-CAPABILITIES.md](SYSTEM-CAPABILITIES.md)）；askUser 作答通道已交互化（B-4），作答附件腿（/api/askuser/attachments 上传）未接；ask 卡与 askUser 卡的已答面来自历史行扫描（answerOf）。
+- 离线先读：镜像数据永不因网络失败被清；「加载更早」按引擎正向 `limit/offset` 分页（合并不删）+ 显示窗增长，下拉刷新走 `latest=true` 尾段覆盖；askUser 作答帧不发件箱化（卡在站才有作答意义，通道未连 = 如实失败可再答）。
+- Markdown 子集不含数学/表格/HTML（如实降级为纯文本段落）；工具卡正文不内嵌图片（`🖼 ×N` 语义在原生面由折叠全文承载）；文件导入只吃文本族（.txt/.md/.log），二进制面不解析。

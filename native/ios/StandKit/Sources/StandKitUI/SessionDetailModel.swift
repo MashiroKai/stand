@@ -46,18 +46,26 @@ public final class SessionDetailModel {
     public private(set) var isRefreshing = false
     /// 状态行文案（离线/失败），空 = 无事。
     public private(set) var statusText: String?
+    /// 状态行写入（B-4 导入面反馈等；视图层唯一的 statusText 写入口）。
+    public func setStatusText(_ text: String?) {
+        statusText = text
+    }
     /// 撤回在飞（按钮态）。
     public private(set) var isRecalling = false
     /// 在途轮次快照（live 流式面；拼显示尾段；收口对账后为 nil）。
     public private(set) var liveTurn: LiveTurnSnapshot?
     /// askUser 卡已答面：requestId → 作答文本（显示窗内 user 行 answerOf 扫描）。
     public private(set) var resolvedAsks: [String: String] = [:]
+    /// askUser 作答在飞（requestId 集合；卡面提交按钮态 + 防双击）。
+    public private(set) var isSubmittingAsk: Set<String> = []
     /// 附件存取（磁盘缓存优先；nil = 纯离线且无缓存面）。
     public let attachmentStore: AttachmentStore?
     /// E2E 脚手架（B-2）：置位 = 详情 .task 里自动撤回最后一行（占位可见性腿）。
     public var e2eAutoRecall = false
     /// E2E 脚手架（B-3）：置位 = 详情就位后跑滚动性能探针（读数落盘 + NSLog）。
     public var e2ePerfProbe = false
+    /// 待预填撰写文本（B-4 导入/分享腿：列表工厂下发后清空；详情视图置入 composer）。
+    public var pendingComposerText: String?
 
     private let sync: SessionSyncEngine?
     private let outbox: OutboxEngine?
@@ -169,6 +177,21 @@ public final class SessionDetailModel {
         }
     }
 
+    /// askUser 卡事件消费（B-4 作答通道）：posed/closed 都触发一次刷新——posed 让
+    /// 卡面落镜像行立即可答；closed（根撤单等）收平卡面状态。视图消失 = 任务取消。
+    public func observeAsks() async {
+        guard let live else { return }
+        for await event in live.askEvents {
+            let sid: String
+            switch event {
+            case .posed(let s, _, _): sid = s
+            case .closed(let s, _, _): sid = s
+            }
+            guard sid == sessionId else { continue }
+            await refresh()
+        }
+    }
+
     // MARK: 发送（B-2 发件箱）
 
     /// 发送一条文本：**先写本地发件箱**（立即显示 pending 条）→ 触发补发。
@@ -226,6 +249,31 @@ public final class SessionDetailModel {
             statusText = "撤回未成：显示本地镜像"
             await refresh()
         }
+    }
+
+    // MARK: askUser 作答通道（B-4）
+
+    /// 作答一张 askUser 卡：answers 逐项 = 卡面逐题作答（引擎侧 mkString("\n") 拼注入）。
+    /// 发送直发（不发件箱化——卡在站才有作答意义）；写出成功后轮询拉取作答落库行
+    ///（user 行 answerOf=requestId，AskAnswerPlacement 落提问会话）至 resolvedAsks
+    /// 命中（至多 3×600ms；未命中也停手——下一次刷新自然收平）。返回是否写出成功。
+    @discardableResult
+    public func answerAsk(requestId: String, answers: [String]) async -> Bool {
+        guard let outbox, !isSubmittingAsk.contains(requestId) else { return false }
+        isSubmittingAsk.insert(requestId)
+        defer { isSubmittingAsk.remove(requestId) }
+        let sent = await outbox.sendAskUserAnswer(
+            sessionId: sessionId, answers: answers, requestId: requestId)
+        guard sent else {
+            statusText = "作答未发出：引擎通道未连接"
+            return false
+        }
+        for _ in 0..<3 {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            await refresh()
+            if resolvedAsks[requestId] != nil { return true }
+        }
+        return true
     }
 
     /// 有在途/待发条时轻轮询（重连补发流的 UI 收口：状态推进 + 送达后拉取落镜）。

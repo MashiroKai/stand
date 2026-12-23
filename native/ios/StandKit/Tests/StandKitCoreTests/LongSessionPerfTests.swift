@@ -67,7 +67,10 @@ final class LongSessionPerfTests: XCTestCase {
         try seed(mirror, sessionId: sid, count: 5000)
 
         let fullOptions = XCTMeasureOptions()
-        fullOptions.iterationCount = 3
+        // B-4 重校准：n=3→10。B-3 读数（993 冷启/126/68）样本过少，稳态口径模糊；
+        // 10 迭代分布足以支撑「冷启分离」口径（首迭代 = 首解码+镜像构建预热，
+        // 稳态 = 其余迭代带）——读数表见 PERF-BUDGET.md。
+        fullOptions.iterationCount = 10
         measure(options: fullOptions) {
             let rows = (try? mirror.messages(sessionId: sid, limit: 5000)) ?? []
             XCTAssertEqual(rows.count, 5000)

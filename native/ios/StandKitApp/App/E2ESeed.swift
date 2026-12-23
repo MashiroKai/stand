@@ -112,4 +112,31 @@ enum E2ESeed {
         live.ingest(.toolStart(sessionId: sid, label: "ScrollPerfProbe"))
         live.ingest(.toolArgDelta(sessionId: sid, toolName: "ScrollPerfProbe", delta: "seconds=8 rows=5000"))
     }
+
+    /// STANDKIT_E2E_ASK_SEED=1（B-4 作答通道截图腿）：种一个**未答** askUser 卡会话
+    ///（可寻址 requestId + 选项题 + 自由题），返回会话 id（App 壳自动开详情——
+    /// 卡面呈现「可点选项 + 自由输入 + 作答按钮」的交互形态）。作答发送腿在无
+    /// 凭据形态下如实失败（statusText 提示），卡面交互形态照常可截图。
+    static func askSeedIfRequested(_ env: [String: String], mirror: SessionMirror) -> String? {
+        guard env["STANDKIT_E2E_ASK_SEED"] == "1" else { return nil }
+        let sid = "e2e-ask-seed"
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let summary = SessionSummary(
+            id: sid, name: "B-4 作答通道样例", createdAt: now, updatedAt: now, hasUnread: false,
+            safetyMode: "confirm-edits")
+        try? mirror.upsertSessions([summary])
+        let rows: [String] = [
+            #"{"type":"user","text":"部署前需要你确认两个问题","timestamp":\#(now - 60_000),"attachments":[]}"#,
+            #"{"type":"ai","text":"好的，逐项确认后我再动部署。","timestamp":\#(now - 59_000),"model":"glm-5.3-flash"}"#,
+            // 未答 askUser 卡（可寻址；B-4 交互作答形态演示面）
+            #"{"type":"askUser","requestId":"ask-req-b4-e2e-1","items":[{"question":"用哪个部署方案？","options":[{"label":"蓝绿部署","description":"双实例切换，回滚最快"},{"label":"滚动升级","description":"单实例原地滚，省资源"}]},{"question":"补充说明（可空）","options":[]}]}"#,
+        ]
+        let dtos = rows.compactMap { raw -> UiMessageDTO? in
+            guard let d = raw.data(using: .utf8),
+                  let dto = try? JSONDecoder().decode(UiMessageDTO.self, from: d) else { return nil }
+            return dto
+        }
+        try? mirror.replaceMessages(sessionId: sid, offset: 0, messages: dtos, rawRows: rows)
+        return sid
+    }
 }

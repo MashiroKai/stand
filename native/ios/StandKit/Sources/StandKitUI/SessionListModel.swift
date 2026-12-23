@@ -39,6 +39,9 @@ public final class SessionListModel {
     public var e2ePerfProbe = false
     /// 解析后的待开详情（reload 时从镜像解析 autoOpenDetailId）；视图绑定 navigationDestination。
     public private(set) var detailToOpen: MirroredSession?
+    /// 待预填撰写文本（B-4 导入/分享腿：fileImporter、深链 compose、分享收件箱 drain
+    /// 共用；详情工厂消费后清空）。
+    public var pendingComposerText: String?
 
     public init(storeURL: URL, sync: SessionSyncEngine? = nil, credentialConfigured: Bool = false) throws {
         let store = try SQLiteStore(url: storeURL)
@@ -60,6 +63,14 @@ public final class SessionListModel {
         self.live = live
         self.attachmentResolver = attachmentResolver
         self.attachmentStore = AttachmentStore(resolver: attachmentResolver)
+    }
+
+    /// 深链开会话（B-4）：置 autoOpenDetailId 并**强制解析**——已开详情时切换目标
+    ///（reload 的解析只补 nil，深链需要覆盖语义）。
+    public func openDeepLink(sessionId: String) {
+        autoOpenDetailId = sessionId
+        if sessions.isEmpty { reload() }
+        detailToOpen = sessions.first { $0.id == sessionId }
     }
 
     /// B-2 发件箱注入（App 壳装配 WS 通道后调用；纯离线形态不注入）。
@@ -107,6 +118,11 @@ public final class SessionListModel {
             title: session.name)
         detail.e2eAutoRecall = e2eAutoRecallDetail
         detail.e2ePerfProbe = e2ePerfProbe
+        // B-4 导入/分享腿：待预填文本随详情下发（一次性消费）。
+        if let pending = pendingComposerText {
+            detail.pendingComposerText = pending
+            pendingComposerText = nil
+        }
         return detail
     }
 
@@ -130,5 +146,24 @@ public final class SessionListModel {
         } catch {
             statusText = "引擎不可达：离线模式（显示本地镜像）"
         }
+    }
+
+    /// 后台刷新拉取腿（B-4）：全只读——会话列表 + 最近 N 个会话的 history 尾段
+    ///（尾段覆盖镜像；N = BackgroundRefreshPlanner.maxSessionsPerRun）。无 UI，
+    /// 失败静默计零；返回成功拉取的会话条数（列表腿计 1 条）。
+    @discardableResult
+    public func backgroundRefreshPull() async -> Int {
+        guard let sync, credentialConfigured else { return 0 }
+        var pulled = 0
+        if (try? await sync.pullSessionList()) != nil {
+            pulled += 1
+        }
+        reload()
+        for sid in BackgroundRefreshPlanner.topSessionIds(sessions) {
+            if (try? await sync.pullLatestHistory(sessionId: sid, limit: 50)) != nil {
+                pulled += 1
+            }
+        }
+        return pulled
     }
 }

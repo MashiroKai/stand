@@ -91,6 +91,11 @@ public final class EngineWebSocketChannel: NSObject, EngineSendChannel, URLSessi
             sessionId: sessionId, content: content, clientMessageId: clientMessageId))
     }
 
+    public func sendAskUserAnswer(sessionId: String, answers: [String], requestId: String) async throws {
+        try await sendFrame(SendFrameFactory.askUserAnswer(
+            sessionId: sessionId, answers: answers, requestId: requestId))
+    }
+
     public func recallLastUserMessage(sessionId: String) async throws -> Bool {
         try await sendFrame(SendFrameFactory.recall(sessionId: sessionId))
         // 同会话在飞撤回串行化：槽位被占 = 前一撤回未落定，本调用以「未成」收束

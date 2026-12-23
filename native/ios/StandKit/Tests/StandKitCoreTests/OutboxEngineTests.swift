@@ -53,6 +53,23 @@ final class StubSendChannel: EngineSendChannel, @unchecked Sendable {
         return recallResult
     }
 
+    func sendAskUserAnswer(sessionId: String, answers: [String], requestId: String) async throws {
+        let fail = lock.withLock { () -> Bool in
+            if failNextSends > 0 {
+                failNextSends -= 1
+                return true
+            }
+            return false
+        }
+        if fail { throw EngineAPIError.transport("stub offline") }
+        lock.withLock {
+            askAnswerCalls.append((sessionId, answers, requestId))
+        }
+    }
+
+    /// askUser 作答调用记录（B-4 作答通道；零网络桩）。
+    private(set) var askAnswerCalls: [(sessionId: String, answers: [String], requestId: String)] = []
+
     func close() {
         receiptsCont.finish()
         connectedCont.finish()
@@ -280,6 +297,37 @@ final class OutboxEngineTests: XCTestCase {
         let engine = makeEngine(nil)
         let ok = await engine.recallLastUserMessage(sessionId: "s1")
         XCTAssertFalse(ok)
+    }
+
+    // MARK: askUser 作答通道（B-4 直发语义：不发件箱化，失败如实 false）
+
+    func testAskAnswerSendsDirectlyWithoutOutbox() async throws {
+        let stub = StubSendChannel()
+        let engine = makeEngine(stub)
+        let ok = await engine.sendAskUserAnswer(
+            sessionId: "s1", answers: ["选项 A", "自由文本"], requestId: "rid-1")
+        XCTAssertTrue(ok, "帧写出成功 = true")
+        XCTAssertEqual(stub.askAnswerCalls.count, 1)
+        XCTAssertEqual(stub.askAnswerCalls[0].sessionId, "s1")
+        XCTAssertEqual(stub.askAnswerCalls[0].requestId, "rid-1")
+        XCTAssertEqual(stub.askAnswerCalls[0].answers, ["选项 A", "自由文本"])
+        // 直发语义：不发件箱化（outbox 表零新行）。
+        XCTAssertEqual(try mirror.allPendingOutbox().count, 0)
+    }
+
+    func testAskAnswerWithoutChannelFails() async throws {
+        let engine = makeEngine(nil)
+        let ok = await engine.sendAskUserAnswer(sessionId: "s1", answers: ["x"], requestId: "rid-1")
+        XCTAssertFalse(ok, "无通道 = 如实失败（卡保留可再答）")
+    }
+
+    func testAskAnswerTransportFailureReturnsFalse() async throws {
+        let stub = StubSendChannel()
+        stub.failNextSends = 1
+        let engine = makeEngine(stub)
+        let ok = await engine.sendAskUserAnswer(sessionId: "s1", answers: ["x"], requestId: "rid-1")
+        XCTAssertFalse(ok, "传输失败 = false（不发件箱、不重试）")
+        XCTAssertEqual(try mirror.allPendingOutbox().count, 0)
     }
 
     // MARK: 通道接线（收据流消费）

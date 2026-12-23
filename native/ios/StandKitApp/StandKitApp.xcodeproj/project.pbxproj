@@ -9,16 +9,48 @@
 /* Begin PBXBuildFile section */
 		5A7DB0000000000000000011 /* StandKitCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5A7DB000000000000000000E /* StandKitCore */; };
 		5A7DB0000000000000000012 /* StandKitUI in Frameworks */ = {isa = PBXBuildFile; productRef = 5A7DB000000000000000000F /* StandKitUI */; };
+		5A7DB0000000000000000028 /* StandKitCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5A7DB000000000000000000E /* StandKitCore */; };
+		5A7DB000000000000000002C /* StandShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5A7DB0000000000000000022 /* StandShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		5A7DB000000000000000002A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 5A7DB0000000000000000008 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5A7DB0000000000000000020;
+			remoteInfo = StandShareExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		5A7DB000000000000000002B /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				5A7DB000000000000000002C /* StandShareExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		5A7DB0000000000000000004 /* StandKitApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = StandKitApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5A7DB0000000000000000022 /* StandShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = StandShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		5A7DB0000000000000000001 /* App */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = App;
+			sourceTree = "<group>";
+		};
+		5A7DB0000000000000000021 /* ShareExtension */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ShareExtension;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -33,6 +65,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5A7DB0000000000000000024 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5A7DB0000000000000000028 /* StandKitCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -40,6 +80,7 @@
 			isa = PBXGroup;
 			children = (
 				5A7DB0000000000000000001 /* App */,
+				5A7DB0000000000000000021 /* ShareExtension */,
 				5A7DB0000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -48,6 +89,7 @@
 			isa = PBXGroup;
 			children = (
 				5A7DB0000000000000000004 /* StandKitApp.app */,
+				5A7DB0000000000000000022 /* StandShareExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -61,10 +103,12 @@
 			buildPhases = (
 				5A7DB0000000000000000015 /* Sources */,
 				5A7DB0000000000000000005 /* Frameworks */,
+				5A7DB000000000000000002B /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				5A7DB0000000000000000029 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				5A7DB0000000000000000001 /* App */,
@@ -78,6 +122,28 @@
 			productReference = 5A7DB0000000000000000004 /* StandKitApp.app */;
 			productType = "com.apple.product-type.application";
 		};
+		5A7DB0000000000000000020 /* StandShareExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5A7DB0000000000000000027 /* Build configuration list for PBXNativeTarget "StandShareExtension" */;
+			buildPhases = (
+				5A7DB0000000000000000023 /* Sources */,
+				5A7DB0000000000000000024 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				5A7DB0000000000000000021 /* ShareExtension */,
+			);
+			name = StandShareExtension;
+			packageProductDependencies = (
+				5A7DB000000000000000000E /* StandKitCore */,
+			);
+			productName = StandShareExtension;
+			productReference = 5A7DB0000000000000000022 /* StandShareExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -89,6 +155,9 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					5A7DB0000000000000000006 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					5A7DB0000000000000000020 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -112,6 +181,7 @@
 			);
 			targets = (
 				5A7DB0000000000000000006 /* StandKitApp */,
+				5A7DB0000000000000000020 /* StandShareExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -124,7 +194,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5A7DB0000000000000000023 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		5A7DB0000000000000000029 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 5A7DB0000000000000000020 /* StandShareExtension */;
+			targetProxy = 5A7DB000000000000000002A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		5A7DB000000000000000000A /* Debug */ = {
@@ -200,6 +285,7 @@
 		5A7DB000000000000000000C /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = App/StandKitApp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
@@ -226,6 +312,7 @@
 		5A7DB000000000000000000D /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = App/StandKitApp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
@@ -249,6 +336,52 @@
 			};
 			name = Release;
 		};
+		5A7DB0000000000000000025 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ShareExtension/StandShareExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "space.mystand.native.ShareExtension";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		5A7DB0000000000000000026 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ShareExtension/StandShareExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "space.mystand.native.ShareExtension";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -266,6 +399,15 @@
 			buildConfigurations = (
 				5A7DB000000000000000000C /* Debug */,
 				5A7DB000000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5A7DB0000000000000000027 /* Build configuration list for PBXNativeTarget "StandShareExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5A7DB0000000000000000025 /* Debug */,
+				5A7DB0000000000000000026 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

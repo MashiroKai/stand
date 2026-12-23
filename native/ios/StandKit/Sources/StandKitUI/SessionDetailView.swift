@@ -2,17 +2,36 @@
 // 仅可见行进渲染）；消息行按类型渲染（MessageRowView 子集面）；live 在飞段
 // （流式 AI 气泡 + 工具卡）拼尾段；顶部「加载更早」接 history 正向分页腿 +
 // 显示窗增长；下拉刷新接 latest 腿。B-2：底部输入条接发件箱发送；user 行长按/右键
-// = 撤回最后一行；recalled 行渲染占位。
+// = 撤回最后一行；recalled 行渲染占位。B-4：askUser 卡交互作答（onAskAnswer）；
+// 工具栏导出（Markdown ShareLink）/导入（fileImporter 文本面）。
 
 import SwiftUI
+import UniformTypeIdentifiers
 import StandKitCore
 
 public struct SessionDetailView: View {
     @State private var model: SessionDetailModel
     @State private var draft: String = ""
+    /// B-4 导入面：fileImporter 在飞。
+    @State private var isImporting = false
 
     public init(model: SessionDetailModel) {
         _model = State(initialValue: model)
+    }
+
+    /// 导出纪要（Markdown；镜像显示窗全量行）。
+    private var exportText: String {
+        ConversationExporter.markdown(sessionTitle: model.title, messages: model.messages)
+    }
+
+    private var exportFileName: String {
+        ConversationExporter.fileName(sessionTitle: model.title)
+    }
+
+    /// 导入类型面：纯文本族（.txt/.md/.log；二进制面 B-4 不解析——缺项登记）。
+    private static var importTypes: [UTType] {
+        [.plainText, .text, UTType(filenameExtension: "md"),
+         UTType(filenameExtension: "markdown"), UTType(filenameExtension: "log")].compactMap { $0 }
     }
 
     public var body: some View {
@@ -25,6 +44,38 @@ public struct SessionDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .refreshable { await model.refresh() }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    // 导出（B-4）：Markdown 纪要经系统分享面板（存文件/发走）。
+                    ShareLink(item: exportText, preview: SharePreview(exportFileName)) {
+                        Label("导出 Markdown 纪要", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(model.messages.isEmpty)
+                    // 导入（B-4）：文本文件 → 撰写框（fileImporter 文本族）。
+                    Button {
+                        isImporting = true
+                    } label: {
+                        Label("导入文本文件…", systemImage: "square.and.arrow.down")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("导入导出")
+            }
+        }
+        .fileImporter(isPresented: $isImporting, allowedContentTypes: Self.importTypes) { result in
+            guard case let .success(url) = result else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url) else {
+                model.setStatusText("导入失败：文件不可读")
+                return
+            }
+            let r = ImportedDraft.from(data: data, suggestedName: url.lastPathComponent)
+            draft = r.text
+            model.setStatusText(r.truncated ? "已导入（超长截断）" : "已导入：\(url.lastPathComponent)")
+        }
         .overlay(alignment: .bottom) {
             if let status = model.statusText {
                 Text(status)
@@ -38,6 +89,11 @@ public struct SessionDetailView: View {
             }
         }
         .task {
+            // B-4 导入/分享腿：列表工厂下发的待预填文本置入撰写框（一次性消费）。
+            if let pending = model.pendingComposerText {
+                draft = pending
+                model.pendingComposerText = nil
+            }
             model.reload() // 镜像先显（离线原点）
             await model.refresh() // 再拉 latest 尾段覆盖（在线自动加载历史）
             await model.pollWhilePending() // 有在途条时轻轮询推进状态
@@ -51,6 +107,11 @@ public struct SessionDetailView: View {
         .task {
             // live 流式面（B-3）：常驻消费本会话事件；视图消失 = 任务取消 = 流退出。
             await model.observeLive()
+        }
+        .task {
+            // askUser 卡事件面（B-4 作答通道）：posed/closed 触发刷新（卡面落镜像
+            // 行立即可答 / 根撤单收平）。视图消失 = 任务取消 = 流退出。
+            await model.observeAsks()
         }
         .task {
             // E2E 脚手架（B-3 长列表预算腿）：就位后跑滚动探针（读数落盘 + NSLog）。
@@ -84,9 +145,12 @@ public struct SessionDetailView: View {
                                 MessageRowView(
                                     message: m,
                                     resolvedAsks: model.resolvedAsks,
-                                    attachments: model.attachmentStore) {
-                                    Task { await model.recallLastUserMessage() }
-                                }
+                                    attachments: model.attachmentStore,
+                                    onRecall: { Task { await model.recallLastUserMessage() } },
+                                    onAskAnswer: { rid, answers in
+                                        Task { await model.answerAsk(requestId: rid, answers: answers) }
+                                    },
+                                    isSubmittingAsks: model.isSubmittingAsk)
                                 .id(m.id)
                             }
                             ForEach(model.pendingSends) { p in
