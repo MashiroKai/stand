@@ -1,6 +1,22 @@
 # Worktree Manifest — 独立 App 纯原生路线 B · 启动批 B-0（feat/app-native-b-20261223）
 
 ## 批次记录（叙述式）
+- **Branch**: `fix/ios-shell-connect-20261223`（自 feat/base @ `405e79f9a` 切出；tip `2d616c18a`；waiting-merge，不 push、不打 tag、不改 VERSION）
+- **Task**: 作者 2026-12-23 12:12 飞书报障「为什么我现在手机端直接使用不了了」（iPhone 13 Pro 截图：壳首页「v0.1.0 · web-dev · 浏览器开发模式」+ 引擎地址 100.94.94.15:6138）；12:18 补充确认两问题并问「之前设计了登录的连接方式，怎么现在回退了」；12:30 追加令（最高优先）「先把我现在手机端优化一下让我能用起来」。
+- **根因（证据链，全部实测）**:
+  - 网络层全部正常：引擎 /api/health ok（2026.12.23-beta.1）；0.0.0.0:6138 LISTENING（PID 8432，非环回绑定）；Tailscale 在线，手机在网（iphone-13-pro = 100.100.201.23）；本机经 Tailscale IP 自测 200/2.7ms。
+  - 问题①（检测不通）：装机 v0.1.0 脚手架壳在 ShellBridge 桥缺席时走 fetch 兜底（mobile/www/assets/shell.js:38）→ 跨源 fetch（capacitor://localhost → http://100.94.94.15:6138）→ 引擎对 Origin: capacitor://localhost 返回 **200 但零 CORS 头**（curl 实测；HealthRoutes.probeCorsHeaders 旧条件 = 环回腿 ∧ 门户/中继白名单，HealthRoutes.scala:491-509）→ WebView 端 CORS 拦响应 → fetch 抛异常 → 壳显示「连不上」。引擎访问日志 12:12:10 `GET /api/health status=200 peer=100.100.201.23` 与作者体感并存（client-check POST 是预检请求，被拦后服务端无日志——今天手机全日仅此一条 access 记录）。
+  - 问题②（web-dev 标签 + 回退地址页）：①「web-dev · 浏览器开发模式」= bridge.info() fetch 兜底（shell.js:26/81，window.Capacitor.Plugins.ShellBridge 不在）——桥没编进 iOS 包：构建 worktree（app-audio-record-20261223）现场 Podfile 无 pod 行、无 ios/ShellBridge 拷贝（build-on-mac.sh 步骤5产物）、无构建产物 ⇒ 构建没走脚本步骤5/7；iOS 桥源码本身完好（mobile/ios-plugin/ShellBridge CAP_PLUGIN 宏齐全）。②「回退」= 登录壳（login-first v0.3.0，作者 2026-12-22 13:13 令「手机端不出现填引擎地址硬核连接界面」）只存在于**未合入 feat/base** 的 feat/mobile-realapp-5833-20261222（235a183e9）；mic 修复构建（faf25e6e61）不含该分支（merge-base --is-ancestor 实测否）⇒ 重装后手机从登录壳回退到 12-20 脚手架壳（截图 v0.1.0 = 脚手架 SHELL_VERSION，realapp 为 v0.3.0）。登录门户路径本身健康：今天 12:13:43 / 12:15:10 引擎照常接受手机 WKWebView 的 relay-mint 控制台会话（referer=https://mystand.space/）。
+- **改动**:
+  - `src/main/scala/nebflow/gateway/HealthRoutes.scala`（2d616c18a）：新增 `ShellAppOrigins`（capacitor://localhost / https://localhost，自家 Capacitor WebView 固定源，网页无法自申报），probeCorsHeaders 对壳源**不受环回腿限制**（手机经 Tailscale 非环回；壳探的是「它要连的那台引擎」）；门户/中继 origin 照旧仅环回腿；nearPath 家族零改动。
+  - `src/test/scala/nebflow/gateway/infra/HealthRoutesSpec.scala`：3 个新测试（壳源 LAN 腿回显 ×2 + 近失拒绝）+ 文档口径。
+  - `mobile/ios/App/Podfile`（63683b86f）：`pod 'ShellBridge', :path => '../../ios-plugin/ShellBridge'` 入库——任何一次 pod install 自带桥，消除对 build-on-mac.sh 步骤5运行时补丁的隐性依赖（脚本同名补丁见已有关键字幂等跳过）。
+  - `mobile/ios/App/App/Info.plist`（63683b86f）：NSAppTransportSecurity:NSAllowsArbitraryLoads + NSLocalNetworkUsageDescription 入库（自构建脚本步骤7，幂等）。
+- **验证**: `sbt "testOnly nebflow.gateway.infra.HealthRoutesSpec"`——run1（条件首版逻辑写岔）39 中 2 红（恰为本批新测试），修正后 run3 **39/39 全绿**（2026-12-23 12:34；log 存 .stand/tmp/ios-shell-connect-20261223/evidence/healthroutes-spec-run3.log）。引擎改动需随下次出版重启生效；本批不动生产 jar、不重启 :6138（作者 12:30 令「不要动生产 jar」）。
+- **恢复路径**: ①立即可用（零安装）：iPhone Safari → https://mystand.space → 登录 → 控制台（relay-mint 路径今天实测健康）。②App 恢复：姊妹批 `fix/ios-recovery-login-shell-20261223`（faf25e6e61 + 登录壳合并 + Podfile 桥行，tip f760ae264，node --test 13/13 绿）供 Mac `./ios/build-on-mac.sh` 出包。
+- **未验证项**: 引擎 CORS 改动未在运行实例生效（需下次出版重启）；Mac 真机构建 + iPhone 装机（作者侧动作）；12:13/12:15 两条 relay-mint 会话的具体发起页未逐帧核实（UA 无 Safari 尾 ⇒ WKWebView 族，旁证）。
+
+## 批次记录（叙述式）
 - **Branch**: `feat/app-native-b-20261223`（自 feat/base @ `f1f2b8756` 切出；waiting-merge，不 push）
 - **Task**: 台账 #5956 —— 作者 2026-12-23 11:28 令「纯原生作为我们的并行路线 一直开发 不要停 设计自动化任务 一直追踪纯原生的进度」：独立 App 纯原生路线 B 启动批。分阶段路线图（B-0…B-8 九批，125–195 人日）落 `.stand/tmp/app-native-b-20261223/roadmap.md`（vault 副本《独立App纯原生路线B_分阶段路线图__20261223_113442.md》）；第一批按路线图挑最小可验证片 **B-0 工程骨架批**直接开工：iOS/SwiftUI 原生工程骨架 + 本地 SQLite 数据模型与 schema + 引擎 API 客户端契约 + 首个原生界面（离线读本地库会话列表）。
 - **改动**（18 文件，均在 `native/ios/`）:
