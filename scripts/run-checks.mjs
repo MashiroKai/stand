@@ -169,6 +169,12 @@ export const CHECKS = [
   // O2 断言真实 reserve ≥ 输入框高度（静止 / 8 行草稿两态），负对照 = 陈旧 reserve。
   { name: 'mobile-composer-occlusion', profiles: ['frontend'], timeoutMs: 120_000,
     argv: [process.execPath, 'tests/mobile-composer-occlusion.spec.mjs'] },
+  // 手机「回合结束自动聚焦」触屏闸（2026-12-24 · #6015/#6033/#6024 软键盘遮挡）：
+  // chat.js clearBusy 的「turn 结束聚焦主输入框」加 pointer:fine 指针闸——桌面（fine）
+  // 聚焦行为原样钉住（P1）；触屏不抢焦（P2，改前树必红负对照）；触屏且焦点已在
+  // composer 时闸不扰动既有焦点（P3）。读数：改前树 green 期望恰 P2 一红；改后绿 3P0F。
+  { name: 'clearbusy-touch-focus-gate', profiles: ['frontend'], timeoutMs: 120_000,
+    argv: [process.execPath, 'tests/clearbusy-touch-focus-gate.spec.mjs'] },
   // 底部 chrome 足迹闸（末条被输入条/底导航遮挡批 · 作者报障 2026-12-05 17:18 手机截图）：
   // 修前两处各自成算且都只覆盖一层 —— ①主会话 reserve 只量 #input-area（dock 那层是靠
   // 输入卡"顺带"装座位算进来的耦合，座位一变 RO 收不到通知：content-box 观察盲区，
