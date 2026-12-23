@@ -346,4 +346,57 @@ class GracefulRestartEntrySpec extends CatsEffectSuite:
     )
   }
 
+  // ── GRR-16（台账 #5856 第一批，2026-12-22）：UpdateCoordinator 重启接缝改走统一门 ──
+  // 缺口实锚：`UpdateCoordinator.RestartSeam.existing` 原走 `HotRestart` 窄入口
+  // （`parkWindowMs=None` = 无 park 相位）——换包重启把在跑 delegate 回合硬杀在半途。
+  // 本批改道统一门（与 UpdateOrchestrator 的重启腿同型）。本用例钉「接缝确实从门进」：
+  // 门禁用态返回 Left(Disabled)（窄入口同样会禁用拒，故再钉回执读数与三态映射形状）。
+
+  test("GRR-16a 协调器重启接缝走统一门：门禁用态映射为 Refused(disabled)，回执形状零破坏") {
+    for
+      shutdownD <- Deferred[IO, Unit]
+      res <- mkResources(shutdownD)
+      broadcast = (_: io.circe.Json) => IO.unit
+      spawnFn <- fakeSpawn
+      hr = new HotRestart(
+        res,
+        res,
+        res.sessionStore,
+        res.gatewayShutdown,
+        8080,
+        "0.0.0.0",
+        broadcast,
+        tinyTiming,
+        spawnFn
+      )
+      _ <- IO(System.setProperty("nebflow.hotRestart.enabled", "false"))
+      seam = nebflow.core.hotupdate.UpdateCoordinator.RestartSeam.existing(Some(hr))
+      outcome <- seam("run-5856", Some("9.9.9"))
+      _ <- IO(System.clearProperty("nebflow.hotRestart.enabled"))
+    yield outcome match
+      case nebflow.core.hotupdate.UpdateCoordinator.RestartOutcome.Refused(kind, detail) =>
+        assertEquals(kind, "disabled", s"refusal kind (detail=$detail)")
+        assert(detail.contains("hot restart is disabled"), "gate's disabled refusal text")
+      case other => fail(s"expected Refused, got $other")
+  }
+
+  test("GRR-16b 接缝未装配 / 显式 Unavailable：三态不变，新签名下语义零漂移") {
+    for
+      unavailable <- nebflow.core.hotupdate.UpdateCoordinator.RestartSeam
+        .Unavailable("run-x", None)
+      noneWired <- nebflow.core.hotupdate.UpdateCoordinator.RestartSeam
+        .existing(None)("run-x", Some("1.2.3"))
+    yield
+      assertEquals(
+        unavailable,
+        nebflow.core.hotupdate.UpdateCoordinator.RestartOutcome
+          .Unavailable("no restart seam wired in this instance")
+      )
+      assertEquals(
+        noneWired,
+        nebflow.core.hotupdate.UpdateCoordinator.RestartOutcome
+          .Unavailable("hot-restart orchestrator is unavailable in this instance")
+      )
+  }
+
 end GracefulRestartEntrySpec

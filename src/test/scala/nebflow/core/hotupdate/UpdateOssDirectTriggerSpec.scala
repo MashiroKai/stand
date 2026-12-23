@@ -74,7 +74,8 @@ class UpdateOssDirectTriggerSpec extends FunSuite:
             Right(RemoteUpdateAction.StagedJar(dest, "a" * 64, 1024L))
           },
         installStaged = (_, _, _) => installCalls.update(_ + 1).as(Right("installed")),
-        restart = () => restarts.update(_ + 1).as(UpdateCoordinator.RestartOutcome.HandedOver),
+        restart = (_: String, _: Option[String]) =>
+          restarts.update(_ + 1).as(UpdateCoordinator.RestartOutcome.HandedOver),
         isMsi = () => false,
         now = () => 1_700_000_000_000L
       )

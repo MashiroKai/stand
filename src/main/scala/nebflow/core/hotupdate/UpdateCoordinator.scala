@@ -29,9 +29,12 @@ import nebflow.shared.NebflowLogger
  * 优雅地不中断续跑」），机制本体另立调研+实现批。因此本件**不留等待模型**：
  *   · 唯一重启调用点 = `restart: RestartSeam`（[[UpdateCoordinator.RestartSeam]]）；
  *   · 回执类型 = [[UpdateCoordinator.RestartOutcome]]（已交出 / 被拒 / 未装配）；
- *   · 默认实现 = **现有重启入口**（`HotRestart.requestRestartAwaitingHandover(_, RestartNow)`，
- *     它本身即「不等在飞工作、由恢复面接管、唯 F5 硬拦」的那一档）。
- * 新机制落地时只换这个接缝的注入值，本件其余代码零改动。
+ *   · 默认实现 = **统一门**（`GracefulRestart.request(hr, Intent.Update(…), outcome)`，
+ *     #5856 第一批 2026-12-22：接缝从 `HotRestart` 窄入口改道统一门——窄入口
+ *     `parkWindowMs=None` 无 park 相位，换包重启会把在跑 delegate 回合硬杀在半途；
+ *     统一门带 park 窗口，delegate 在工具边界让出后才切换，与 `UpdateOrchestrator`
+ *     的重启腿同型，回执读数（parked/unparked）进日志）。
+ * 接缝回执形状（`RestartOutcome` 三态）不变，本件其余代码零改动。
  *
  * ## 闸（后端，不再依赖前端自觉）
  *
@@ -495,7 +498,7 @@ class UpdateCoordinator(
                         "package installed — handing over to the restart seam (the seam decides when in-flight work stops; this coordinator does not wait)",
                         latest
                       ) *>
-                      restart().flatMap {
+                      restart(req.idempotencyKey.getOrElse(""), latest).flatMap {
                         case UpdateCoordinator.RestartOutcome.HandedOver =>
                           emit(
                             UpdatePhase.Recovering,
@@ -702,34 +705,64 @@ object UpdateCoordinator:
    * 只换本接缝的实现，协调器其余代码零改动。
    */
   trait RestartSeam:
-    def apply(): IO[RestartOutcome]
+    /**
+     * 触发重启。`runId` / `targetVersion` 只进统一门的意图（回执与日志可读），不参与
+     * 编排——模式永远由 `Intent.Update` 派生（RestartNow + park 窗口），调用方不得自带
+     * 等待时长。
+     */
+    def apply(runId: String, targetVersion: Option[String]): IO[RestartOutcome]
 
   object RestartSeam:
-    val Unavailable: RestartSeam = () => IO.pure(RestartOutcome.Unavailable("no restart seam wired in this instance"))
+    private val logger = NebflowLogger.forName("stand.hotupdate")
+
+    val Unavailable: RestartSeam = (_: String, _: Option[String]) =>
+      IO.pure(RestartOutcome.Unavailable("no restart seam wired in this instance"))
 
     /**
-     * 默认接缝 = **现有重启入口**：`HotRestart.requestRestartAwaitingHandover(_, RestartNow)`。
+     * 默认接缝 = **统一门**：`GracefulRestart.request(hr, Intent.Update(…), outcome)`
+     * （#5856 第一批 2026-12-22：从 `HotRestart` 窄入口改道——窄入口 `parkWindowMs=None`
+     * 无 park 相位，换包重启会把在跑 delegate 回合硬杀在半途；统一门带 park 窗口，
+     * delegate 在工具边界让出后才切换，与 `UpdateOrchestrator` 的重启腿同型）。
      *
-     * 选 RestartNow 而不是 WaitIdle：作者 2026-12-14 22:06 撤销了「等任务结束」的模型，
-     * 而 RestartNow 正是「不等在飞工作终局、由恢复面接管续跑、唯不可跨进程接管的后台
-     * 任务硬拦」的那一档（`HotRestart.scala` 的 RestartMode 注释）。新机制落地后，
-     * 接缝换成「工具执行边界停住」的实现即可。
+     * 交接观测沿用同一 outcome 信号契约：门把本信号接到在途那一次上（合并同结果），
+     * 信号 `Right(())` = 四档健康自检通过且已触发优雅让渡——「交接已受理」绝不冒充完成。
      */
     def existing(hotRestart: Option[nebflow.core.hotrestart.HotRestart]): RestartSeam =
       hotRestart match
         case None =>
-          () => IO.pure(RestartOutcome.Unavailable("hot-restart orchestrator is unavailable in this instance"))
+          (_: String, _: Option[String]) =>
+            IO.pure(RestartOutcome.Unavailable("hot-restart orchestrator is unavailable in this instance"))
         case Some(hr) =>
-          () =>
-            hr.requestRestartAwaitingHandover(
-              source = "update:coordinator",
-              mode = nebflow.core.hotrestart.RestartMode.RestartNow
-            ).map {
-              case Right(()) => RestartOutcome.HandedOver
-              case Left(failure) => RestartOutcome.Refused(failure.kind.wire, failure.reason)
-            }.handleErrorWith(e =>
-              IO.pure(RestartOutcome.Refused("unexpected-error", Option(e.getMessage).getOrElse(e.toString)))
+          (runId: String, targetVersion: Option[String]) =>
+            val intent = nebflow.core.hotrestart.Intent.Update(
+              runId = runId,
+              targetVersion = targetVersion,
+              installPhase = nebflow.core.hotrestart.InstallPhase.AfterHandover
             )
+            cats.effect
+              .Deferred[IO, Either[nebflow.core.hotrestart.HotRestart.HandoverFailure, Unit]]
+              .flatMap { signal =>
+                nebflow.core.hotrestart.GracefulRestart.request(hr, intent, Some(signal)).flatMap {
+                  case Left(failure) => IO.pure(RestartOutcome.Refused(failure.kind.wire, failure.reason))
+                  case Right(receipt) =>
+                    logger
+                      .info(
+                        s"[update-coordinator] restart accepted via the unified door: restartId=${receipt.restartId} " +
+                          s"phase=${receipt.phase} parkWindowMs=${receipt.parkWindowMs} " +
+                          s"parked=${receipt.parked.size} unparked=${receipt.unparked.size} " +
+                          s"intent=${nebflow.core.hotrestart.GracefulRestart.intentToken(intent)}"
+                      )
+                      .as(signal.get)
+                      .flatten
+                      .map {
+                        case Left(failure) => RestartOutcome.Refused(failure.kind.wire, failure.reason)
+                        case Right(()) => RestartOutcome.HandedOver
+                      }
+                }
+              }
+              .handleErrorWith(e =>
+                IO.pure(RestartOutcome.Refused("unexpected-error", Option(e.getMessage).getOrElse(e.toString)))
+              )
 
   /** 取件失败类别 → 相位原因（单点映射，禁散落）。 */
   def reasonOf(kind: RemoteUpdateAction.StageFailureKind): UpdateReason = kind match

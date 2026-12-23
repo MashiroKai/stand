@@ -325,6 +325,28 @@ class DelegateRevivalSpec extends CatsEffectSuite:
     }
   }
 
+  // #5856 第一批（D2，作者裁定 2026-12-22 16:45「delegate 能做到 checkpoint 续跑我就满足了」）：
+  // 后继 boot（SuccessorContext 在场）上的复活不吃复活预算——同日多次换包重启不再把
+  // delegate 逼进 budget exhausted 拒门（今天的实况：15:50/15:53/16:05 三连重启，第 3 次
+  // 必然拒门）。本用例直打闸分支：charged（既有语义）仍拒、uncharged（后继 boot）放行。
+  test("V2b: successor-boot revival (chargeBudget=false) ignores the budget gate — 2/2 still eligible") {
+    withFx("v2b") { fx =>
+      for
+        parent <- fx.sessionStore.createSession("Nebula", agentName = Some("Nebula"))
+        child = "delegate-nebflow-v2b"
+        task = mkTask(child, parent.id, revivalCount = Some(2))
+        _ <- IO(nebflow.core.delegate.DelegateRegistry.put(mkRecord(child, parent.id, fx.seat.toString)))
+        charged <- DelegateRevival.eligibility(fx.sessionStore, task)
+        uncharged <- DelegateRevival.eligibility(fx.sessionStore, task, chargeBudget = false)
+      yield
+        assert(
+          charged.exists(_.contains("revival budget exhausted")),
+          s"charged gate (cold boot / manual) still rejects at 2/2: $charged"
+        )
+        assertEquals(uncharged, None, s"successor-boot (uncharged) gate admits the revival: $uncharged")
+    }
+  }
+
   test("V3: missing seat directory → not revived (skip reason recorded), salvaged") {
     withFx("v3") { fx =>
       for
