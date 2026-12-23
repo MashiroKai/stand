@@ -264,6 +264,42 @@ async function verifyAndCloneResponse(res, expectedSha256, relPath) {
   };
 }
 
+// ── 会话死亡自愈（2026-12-23 console-styles-link 排障批）────────────────────
+// 中继（link 域 Caddy/OIDC 层）对未认证静态资产返回 **403 JSON**（2026-12-23
+// 15:30 本机实测：GET /css/base.css → 403 application/json；同刻 /api/health →
+// 200 透传；引擎本体不设门、恒 200）。生产死锁链：jar 换包 → manifest sha 变 →
+// 壳内旧缓存键失效 → 资产走同源兜底 fetch 撞 403 → boot gate 失败卡；而「重试」
+// 的壳永远来自 SW 缓存（导航面不验会话）→ 资产再 403 → 死循环——唯一人工逃生门
+// 是「绕过缓存重试」（?nfsw=0），作者侧表现为「一直进不去控制台」。
+// 修法：同源资产的 401/403 = 会话已死信号 ⇒ SW 一次性 client.navigate 到
+// /api/auth/login?return_to=<原路径>（登录页对已登录态会自动弹回，不需要先清缓存）。
+// 5 分钟冷却防循环；引擎直连（本机/局域网/Tailscale）不设门恒 200，此分支不命中。
+// /api/* 导航本就 SW 零接管（fetch handler 早退），登录页跳转不受本逻辑影响。
+const SESSION_DEAD_COOLDOWN_MS = 5 * 60 * 1000;
+let sessionDeadRedirectAt = 0;
+
+function isSessionDeadStatus(res) {
+  return !!res && (res.status === 401 || res.status === 403);
+}
+
+async function redirectClientsToLogin() {
+  const now = Date.now();
+  if (now - sessionDeadRedirectAt < SESSION_DEAD_COOLDOWN_MS) return;
+  sessionDeadRedirectAt = now;
+  try {
+    const cs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of cs) {
+      if (typeof c.navigate !== 'function') continue;
+      try {
+        const dest = new URL(c.url);
+        if (dest.origin !== self.location.origin) continue;
+        const back = dest.pathname + dest.search;
+        await c.navigate(`/api/auth/login?return_to=${encodeURIComponent(back)}`);
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+
 async function resolveFromFourTiers(event, url) {
   const req = event.request;
   const relPath = url.pathname.replace(/^\/+/, '');
@@ -344,6 +380,11 @@ async function resolveFromFourTiers(event, url) {
     // 3. 隧道兜底（同源 fetch）
     try {
       const originRes = await fetch(req, { credentials: 'same-origin' });
+      // 会话死亡自愈：中继对未认证资产回 401/403（引擎直连恒 200，不误伤）——
+      // 不落盘、不吞掉，转一次性的登录重定向（见 redirectClientsToLogin）。
+      if (isSessionDeadStatus(originRes)) {
+        event.waitUntil(redirectClientsToLogin().catch(() => {}));
+      }
       const verified = await verifyAndCloneResponse(originRes, expectedSha256, relPath);
       if (verified) {
         event.waitUntil(
@@ -378,6 +419,11 @@ async function resolveFromFourTiers(event, url) {
   event.waitUntil(reval.then(() => undefined));
   if (cached) return cached;
   const res = await reval;
+  // 会话死亡自愈（未入清单面）：缓存未命中且同源兜底回 401/403 时，同上转登录
+  // 重定向——这一面正是手机壳换包后资产 403 的实走路径（manifest 空档/未入清单）。
+  if (isSessionDeadStatus(res)) {
+    event.waitUntil(redirectClientsToLogin().catch(() => {}));
+  }
   return res || Response.error();
 }
 
