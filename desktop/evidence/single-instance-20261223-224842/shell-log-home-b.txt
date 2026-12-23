@@ -1,0 +1,7 @@
+[1798037405] shell starting: home=D:\stand\stand\.stand\tmp\desktop-si-20261223\home-b port=6182
+[1798037405] single-instance: primary for this data root
+[1798037405] single-instance: focus listener ready on 127.0.0.1:55759
+[1798037405] engine binary unresolved: no engine jar found (set STAND_DESKTOP_JAR for dev, or ship engine/stand-assembly-*.jar)
+[1798037406] decision=Launch on port 6182
+[1798037406] window built: Stand Desktop — no engine jar found (set STAND_DESKTOP_JAR for dev, or ship engine/stand-assembly-*.jar)
+[1798037406] tray icon built

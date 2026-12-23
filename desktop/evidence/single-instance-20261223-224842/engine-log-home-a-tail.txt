@@ -1,0 +1,24 @@
+22:49:07.067 [36mINFO [0m nebflow.gateway - [root] owner check skipped (root layer=flat)
+22:49:07.099 [36mINFO [0m nebflow.core.deps - Git Bash: C:\Program Files\Git\bin\bash.exe
+22:49:07.100 [36mINFO [0m nebflow.core.deps - ripgrep: C:\Users\admin\AppData\Local\stand\rg.exe
+22:49:12.437 [33mWARN [0m nebflow.modelchain - model-chain migration: preset 'general' carries no chain; not migrated to registry
+22:49:12.452 [36mINFO [0m nebflow.modelchain - model-chain migration: preset catalog sealed at model-presets.json.sealed-20261223T224912
+22:49:12.507 [36mINFO [0m nebflow.config.fallback - [config-convergence] model-level unavailable windows merged into the provider level (single source: llm.providers.<id>.unavailableWindows)
+22:49:12.951 [36mINFO [0m nebflow.gateway - LLM log recording: disabled (persisted=none → default off) | retention=armed (3-day window, independent of the write switch)
+22:49:19.298 [36mINFO [0m nebflow.gateway - gateway listening on 0.0.0.0:6181
+22:49:19.304 [36mINFO [0m nebflow.gateway - static tree: bundled web-dist (classpath) — -Dstand.webdist=dev forces the dev tree
+22:49:19.306 [36mINFO [0m nebflow.gateway - access URL: http://localhost:6181 (token in ~/.nebflow/auth.json)
+22:49:19.627 instance lock claimed: generation=1 bootId=35d24056-7d77-46ed-9b3f-82c948146010 pid=16252
+22:49:19.860 db handle opened for data root D:\stand\stand\.stand\tmp\desktop-si-20261223\home-a (generation 1)
+22:49:19.865 [36mINFO [0m nebflow.gateway - Type 'quit', 'exit', or 'q' (or press Ctrl+C) to stop
+22:49:20.370 [36mINFO [0m nebflow.core.BotMainUnifyMigration - BotMainUnifyMigration: created default bot id=bot-default session=0415cefe-88ca-4d24-a55a-4a42d2d8dee0 soulCopied=false avatarCopied=false projects=0
+22:49:20.785 [36mINFO [0m nebflow.core.BotOnboardingService - BotOnboardingService: injected initial discrete onboarding into session=0415cefe-88ca-4d24-a55a-4a42d2d8dee0
+22:49:20.942 [36mINFO [0m nebflow.gateway - cache-governance: mode=off pricing-rows=0 cold-precompact=false
+22:49:21.027 [36mINFO [0m nebflow.core.sandbox.SandboxRuntime$ - sandbox provider=host — 宿主直跑，无包裹（Bash 不再 fail-closed）
+22:49:21.033 [36mINFO [0m nebflow.gateway - stand 2026.12.15-beta.1
+22:49:21.033 [36mINFO [0m nebflow.gateway - No LLM provider configured — open the web UI to set up
+22:49:22.254 Slf4jLogger started
+22:49:22.981 [36mINFO [0m nebflow.actor - watch replay: 0 edge(s) restored on device 'local'
+22:49:24.474 [36mINFO [0m nebflow.agent.interaction - db pending recovery (D-8): reinstalled=0 permission card(s), cleared=0 dead-requester card(s), ask-expired-closed=0, ask-rehung=0
+22:49:24.479 [36mINFO [0m nebflow.agent.interaction - Pending-ask boot reconcile: 0 leftover(s)
+22:49:24.481 [36mINFO [0m nebflow.gateway - Pending-ask boot reconcile: inspected=0 expiredClosed=0 dbReinstalled=0 dbCleared=0 dbAskExpired=0 dbAskRehung=0

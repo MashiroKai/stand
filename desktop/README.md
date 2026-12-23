@@ -45,7 +45,7 @@ STAND_DESKTOP_JAR="D:/stand/stand/target/scala-3.5.2/stand-assembly-2026.12.15-b
 
 - 也可以 `npm install && npm run tauri dev`（需要 Node）；B1 的取证走的是上面的 `cargo build` + 直接运行 exe。
 - 日志：`<数据根>/logs/desktop-shell.log`（壳）与 `<数据根>/logs/desktop-engine.log`（引擎 stdout/stderr）。
-- 单测：`cd desktop/src-tauri && cargo test`（13 项：数据根/端口优先级、Attach/Launch/Refuse 判定、health 解析、ticket/脱敏、残留 `.pid` 清理）。
+- 单测：`cd desktop/src-tauri && cargo test`（41 项：数据根/端口优先级、Attach/Launch/Refuse 判定、health 解析、ticket/脱敏、残留 `.pid` 清理、换包/更新校验、同设备单实例锁与 focus 通道）。
 
 ### 引擎二进制解析顺序
 
@@ -274,6 +274,18 @@ B1 的 15s 宽限在真实窗口场景下不够：点 `Quit Stand` 时引擎 15s
 托盘右键新增菜单项：同引擎附着开一个副控制台窗口（标签 `console-<n>`、标题 `Stand · Console <n>`），窗口加载**全新**一次性 ticket URL（票据一次性，主窗口那张已消费）。副窗口不挂 watcher（引擎死活由主窗口 watcher 管）、关闭即销毁、托盘不增项。副窗口内切对端走上面的门户交接 ⇒「主窗口 = 本机 + 副窗口 = 对端」同时控制不同设备。
 
 方案取舍：多**窗口**胜过多**实例**——两份壳要两份数据根/端口（Attach/Refuse 单实例规则互相挡路），内存托盘双倍；壳内多 WebView 标签 = 自造窗口管理，不做。未做（登记）：设备行「在新窗口打开」直达腿、副窗口托盘聚合。
+
+## 同设备单实例（接管）（2026-12-23）
+
+作者 2026-12-23 22:08 裁定：桌面壳必须「同设备单实例」——第二个壳进程指向同一设备（同一数据根）时不得并排成第二窗，必须**接管**：激活既有实例的窗口（可见反馈），第二进程随即退出；「多实例」指可以同时开**不同设备**的控制台（不受此闸影响）。
+
+- **判键 = 数据根**（`--home`/`STAND_HOME`/… 解析结果，canonicalize 归一拼写）：NebLink 设备身份（deviceId + 凭证）落在数据根下（`<dataRoot>/neblink/device.json`），同根 = 同设备。这与引擎侧「单机单引擎规则」（设计件 `桌面应用自带引擎_模型修订与段2重估` §四）同源同键，也是 #5401（同机多实例复用同一设备身份互踢死循环）在壳侧的硬闸：一壳一根 ⇒ 一引擎，不给共享设备身份留口。
+- **机制**（std-only，零新依赖，`src/single_instance.rs`）：进程对 `<home>/desktop-shell.lock` 取 OS 咨询锁持有至进程生命周期（进程死亡锁自动释放，文件永不删除——崩溃安全）；属主随即绑 `127.0.0.1:0` 回环 focus 监听并把端口写进 `<home>/desktop-shell.focus`。
+- **接管**：第二进程 `try_lock` 失败 → 读端口文件 → 发 `show` → 属主激活主窗口（show/unminimize/set_focus；信号先于窗口建成则记 pending、setup 建窗后补激活）→ 第二进程在任何引擎附着/拉起、任何窗口/托盘建立之前 `exit(0)`。日志（双端）落在 `<home>/logs/desktop-shell.log` 的 `single-instance:` 行。
+- **跨设备不拦**：不同 `--home`（多租户分槽）各持各的锁文件，并存如常（实测：home-a/6181 控制台 + home-b/6182 失败窗并立）；托盘「新建控制台窗口（多开）」是同进程多窗，与进程锁零交集。
+- **`--swap-jar` 与锁并存**：锁被持有时 `--swap-jar` 拒绝执行并显式留痕（`stop the shell first — packaging/swap-engine-jar.ps1 does this automatically`）后接管退出——不会静默空转让脚本误报成功；文档化正路本就是先停壳再带参重启。
+- **单测**：`cargo test` 41/41（本批新增 5 项：锁排他性与 drop 释放、同根异拼写归一、focus 端口读写与垃圾容错、信号激活 owner、陈旧端口文件重试窗）。
+- **实测**（debug exe，隔离根/端口）：同根双开 P2 `exit=0` 58ms 退出 + 双端接管日志 + P1 窗口激活；跨根并存两窗并立；`--swap-jar` 锁被持有 87ms 拒绝。证据：`evidence/single-instance-20261223-224842/`。截图类取证 NOT-RUN（本会话桌面工具身份闸拒访），以退出码/双端日志/进程清单作证据。
 
 ## 已知现象与限制
 

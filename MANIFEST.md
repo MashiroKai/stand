@@ -1,3 +1,28 @@
+# 桌面壳同设备单实例（接管）批 — 批记录
+
+- 台账：#6021（作者 2026-12-23 22:08 裁定：同设备单实例，第二进程触发接管后退出；多实例 = 可多开不同设备的控制台）
+- 分支：`feat/desktop-single-instance-20261223`，自 feat/base `84d4ce1b7` 切出（worktree）
+- 日期：2026-12-23
+- 状态：实现与实测验证完成；不合入（留合入列车）
+
+## 做了什么
+
+桌面壳（Tauri，`desktop/src-tauri`）此前**无进程级单实例闸**：第二壳进程对同端口引擎 `Decision::Attach` 附着后照样建自己的 main 窗口 ⇒ 同设备两窗并排、无接管（作者报障现场）。本批在 `main()` 最前（任何引擎附着/拉起、任何窗口/托盘之前）加数据根键单实例闸 + 接管通道（新模块 `src/single_instance.rs`，std-only 零新依赖）：
+
+- 锁：`<home>/desktop-shell.lock` OS 咨询锁持有至进程生命周期（进程死锁自释、文件永不删除，崩溃安全）；判键 = 数据根（canonicalize 归一拼写）——设备身份落在数据根下，同根 = 同设备，与引擎侧「单机单引擎规则」（#5401 对齐件）同源同键。
+- 接管：第二进程 `try_lock` 失败 → 读属主发布的 `<home>/desktop-shell.focus` 回环端口 → 发 `show` → 属主激活主窗口（setup 前到达则 pending、建窗后补激活）→ 第二进程 `exit(0)`。
+- 跨设备不拦：不同 `--home`（多租户分槽）各持各的锁；托盘「新建控制台窗口（多开）」同进程多窗零交集。
+- `--swap-jar` 锁被持有时显式拒绝留痕后接管退出（不静默空转；正路 = `packaging/swap-engine-jar.ps1` 先停壳再带参重启，语义不变）。
+
+## 验证读数（全部实测，DESKTOP-SPE3UDA）
+
+- `cargo test` **41/41**（既有 36 + 新增 5：锁排他/drop 释放、同根异拼写归一、focus 端口读写容错、信号激活 owner、陈旧端口文件重试窗）。
+- 同设备双开：P2 `exit=0` **58ms** 退出（任何窗口/托盘/引擎动作之前）+ 双端 `single-instance:` 接管日志 + P1 窗口激活（pending→setup 补激活路径实证）。
+- 跨设备并存：home-a/6181（真引擎控制台）+ home-b/6182（失败窗）两壳并立、各自锁/各自窗，互不拦截。
+- `--swap-jar` 锁被持有：87ms 显式拒绝退出 + 直接激活路径实证（`takeover signal served — existing window activated`）。
+- 隔离面：`<repo>/.stand/tmp/desktop-si-20261223/home-{a,b}` + 6181/6182；生产 `:6138`、`~/.stand`、已安装生产壳（PID 28132）全程未动。
+- 证据：`desktop/evidence/single-instance-20261223-224842/`（README + 双根壳日志 + 引擎日志）。NOT-RUN：截图取证（本会话桌面工具身份闸拒访）、安装版双开（生产壳在役不干扰）、跨设备双引擎全真腿（壳层互不拦截已证，引擎侧归既有闸）。
+
 # 台账 #6021 折回批 — stand-desktop-rollout 双修复（fetch 子壳作用域 + win 排水 ParserError）
 
 - 台账：#6021（DESKTOP-V7EUCHT 装 Stand Desktop 0.1.0 实装踩坑折回；补丁此前只在 `.stand/tmp/v7eucht-desktop/` 副本）

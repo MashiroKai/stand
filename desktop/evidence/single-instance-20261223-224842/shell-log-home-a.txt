@@ -1,0 +1,21 @@
+[1798037343] shell starting: home=D:\stand\stand\.stand\tmp\desktop-si-20261223\home-a port=6181
+[1798037343] single-instance: primary for this data root
+[1798037343] single-instance: focus listener ready on 127.0.0.1:50165
+[1798037343] engine binary: java=java jar=D:\stand\stand\target\scala-3.5.2\stand-assembly-2026.12.15-beta.1.jar
+[1798037345] decision=Launch on port 6181
+[1798037345] engine spawned pid=16252; waiting for ready
+[1798037360] engine ready pid=16252 version=Some("2026.12.15-beta.1") device=None
+[1798037367] shell starting: home=D:\stand\stand\.stand\tmp\desktop-si-20261223\home-a port=6181
+[1798037367] single-instance: takeover — another shell instance already owns this data root; focusing its window and exiting
+[1798037367] single-instance: existing instance activated (show sent)
+[1798037367] single-instance: takeover signal before window setup — focus deferred to setup
+[1798037390] console url: http://127.0.0.1:6181/ auth=unauthenticated (console-ticket HTTP 503: {"error":"gateway warming up","phase":"warming","retryAfterSec":1})
+[1798037390] open url prepared: http://127.0.0.1:6181/
+[1798037390] window built: Stand Desktop
+[1798037390] single-instance: deferred takeover focus applied
+[1798037390] tray icon built
+[1798037416] shell starting: home=D:\stand\stand\.stand\tmp\desktop-si-20261223\home-a port=6181
+[1798037416] single-instance: another shell instance owns this data root; --swap-jar refused (stop the shell first — packaging/swap-engine-jar.ps1 does this automatically)
+[1798037416] single-instance: takeover — another shell instance already owns this data root; focusing its window and exiting
+[1798037416] single-instance: existing instance activated (show sent)
+[1798037416] single-instance: takeover signal served — existing window activated
