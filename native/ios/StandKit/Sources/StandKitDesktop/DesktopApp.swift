@@ -231,6 +231,11 @@ struct StandKitDesktopApp: App {
             // B-11 E2E 脚手架：录音导入真腿注入路径（绕过文件选择器）。
             m.e2eRecImportPath = env["STANDKIT_E2E_REC_IMPORT"]
             m.e2eRecCapture = env["STANDKIT_E2E_REC_CAPTURE"] == "1"
+            // B-12 E2E 脚手架：多 chunk 直录腿（分块秒数 + 自动收音毫秒）。
+            m.e2eRecChunkSecs = env["STANDKIT_E2E_REC_CHUNK_SECS"] ?? ""
+            m.e2eRecCaptureMs = env["STANDKIT_E2E_REC_CAPTURE_MS"] ?? ""
+            // B-12 E2E 脚手架：usage 分时曲线自动点开腿。
+            m.e2eUsageCurve = env["STANDKIT_E2E_USAGE_CURVE"] == "1"
 
             // B-8 通知路由：授权 + ask 流消费走 detached Task（不 await 主流程——
             // 首次授权框永不阻塞 B6BOOT/B6SYNC 计时腿）。STANDKIT_NOTIFICATIONS=0 =

@@ -554,8 +554,10 @@ extension EngineAPI {
     public func canvasFavorites() async throws -> CanvasFavoritesPage { throw EngineAPIError.invalidURL }
     public func projects() async throws -> ProjectsPage { throw EngineAPIError.invalidURL }
     public func plugins() async throws -> PluginsPage { throw EngineAPIError.invalidURL }
-    /// `dim` ∈ provider|model|provider_model|agent|category|hour|day（缺席 = 仅合计）。
-    public func usageAggregate(dim: String?, fromMs: Int64?, toMs: Int64?) async throws -> UsageAggregate {
+    /// `dim` ∈ provider|model|provider_model|agent|category|hour|day（缺席 = 仅合计）；
+    /// provider/model/agent = 精确匹配过滤（B-12 ③ 维度筛选，缺席 = 不过滤）。
+    public func usageAggregate(dim: String?, fromMs: Int64?, toMs: Int64?,
+                               provider: String?, model: String?, agent: String?) async throws -> UsageAggregate {
         throw EngineAPIError.invalidURL
     }
 

@@ -62,6 +62,12 @@ public final class SessionListModel {
     public var e2eRecImportPath: String?
     /// E2E 脚手架（B-11）：STANDKIT_E2E_REC_CAPTURE=1 自动起直录腿（真 POST /captures）。
     public var e2eRecCapture = false
+    /// E2E 脚手架（B-12）：STANDKIT_E2E_REC_CHUNK_SECS 直录分块秒数（0.5…5）。
+    public var e2eRecChunkSecs = ""
+    /// E2E 脚手架（B-12）：STANDKIT_E2E_REC_CAPTURE_MS 自动收音毫秒（0 = 手动）。
+    public var e2eRecCaptureMs = ""
+    /// E2E 脚手架（B-12）：STANDKIT_E2E_USAGE_CURVE=1 热力图落位后自动点开当日分时曲线。
+    public var e2eUsageCurve = false
     /// B-9 设置浮层「引擎地址」行（host:port 字符串，不含任何凭据；App 壳装配）。
     public var engineEndpoint: String?
     /// B-9 录音面板已阅集 kv 读（sync_state；web nebflow_recording_seen_v1 同位）。

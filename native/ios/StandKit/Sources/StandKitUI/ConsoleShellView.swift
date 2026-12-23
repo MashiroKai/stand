@@ -510,6 +510,11 @@ public struct ConsoleShellView: View {
         // B-11 E2E 脚手架：录音导入真腿注入路径 + 直录自动起腿（App 壳从 env 装配）。
         recordingsModel.e2eImportPath = model.e2eRecImportPath
         recordingsModel.e2eCaptureStart = model.e2eRecCapture
+        // B-12 E2E 脚手架：多 chunk 直录腿参数（分块秒数 0.5…5 夹取 + 自动收音毫秒）。
+        recordingsModel.e2eChunkSeconds = RecordingsPanelModel.parseChunkSeconds(model.e2eRecChunkSecs)
+        recordingsModel.e2eCaptureMs = RecordingsPanelModel.parseCaptureMs(model.e2eRecCaptureMs)
+        // B-12 E2E 脚手架：usage 分时曲线自动点开腿。
+        usageModel.e2eCurveAuto = model.e2eUsageCurve
         favoritesModel.configure(api: model.panelAPI, hasCredential: hasCred)
         filesModel.configure(wsChannel: model.wsChannel, liveEngine: model.liveEngine)
         projectsModel.configure(api: model.panelAPI, hasCredential: hasCred)

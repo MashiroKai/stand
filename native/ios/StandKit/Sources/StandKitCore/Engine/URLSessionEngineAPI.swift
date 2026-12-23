@@ -92,11 +92,16 @@ public struct URLSessionEngineAPI: EngineAPI {
         try await run(EngineRequestFactory.panelGet(path: "api/plugins", config: config))
     }
 
-    public func usageAggregate(dim: String?, fromMs: Int64?, toMs: Int64?) async throws -> UsageAggregate {
+    public func usageAggregate(dim: String?, fromMs: Int64?, toMs: Int64?,
+                               provider: String?, model: String?, agent: String?) async throws -> UsageAggregate {
         var query: [URLQueryItem] = []
         if let dim { query.append(URLQueryItem(name: "dim", value: dim)) }
         if let fromMs { query.append(URLQueryItem(name: "from", value: String(fromMs))) }
         if let toMs { query.append(URLQueryItem(name: "to", value: String(toMs))) }
+        // B-12 ③ 维度筛选（HealthRoutes.scala:357-359 同域：空值 = 缺席）。
+        if let provider, !provider.isEmpty { query.append(URLQueryItem(name: "provider", value: provider)) }
+        if let model, !model.isEmpty { query.append(URLQueryItem(name: "model", value: model)) }
+        if let agent, !agent.isEmpty { query.append(URLQueryItem(name: "agent", value: agent)) }
         return try await run(EngineRequestFactory.panelGet(
             path: "api/usage/aggregate", query: query, config: config))
     }
