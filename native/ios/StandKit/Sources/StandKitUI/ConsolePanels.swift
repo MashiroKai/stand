@@ -2498,7 +2498,7 @@ struct UsageOverlayView: View {
         HStack(spacing: DS.space(named: "s1")) {
             usageFilterMenu(
                 label: "来源", selection: model.filterProvider,
-                display: UsagePanelModel.providerOptionLabel, options: model.providerOptions) {
+                options: model.providerOptions, display: UsagePanelModel.providerOptionLabel) {
                 model.filterProvider = $0
             }
             modelCascadeMenu
