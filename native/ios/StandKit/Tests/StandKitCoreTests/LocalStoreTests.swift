@@ -36,10 +36,10 @@ final class LocalStoreTests: XCTestCase {
         let store = try SQLiteStore(url: tmpURL)
         XCTAssertEqual(try LocalSchema.appliedVersion(store), 0)
         try LocalSchema.migrate(store)
-        XCTAssertEqual(try LocalSchema.appliedVersion(store), 1)
+        XCTAssertEqual(try LocalSchema.appliedVersion(store), LocalSchema.latestVersion)
         // 幂等：重复迁移不炸、版本不变。
         try LocalSchema.migrate(store)
-        XCTAssertEqual(try LocalSchema.appliedVersion(store), 1)
+        XCTAssertEqual(try LocalSchema.appliedVersion(store), LocalSchema.latestVersion)
         // 三表在场。
         let tables = try store.rows(
             "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")

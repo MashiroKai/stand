@@ -6,7 +6,7 @@ import Foundation
 public enum LocalSchema {
 
     /// 当前最新版本号（新迁移 = 追加一段 DDL + 把此值 +1）。
-    public static let latestVersion: Int64 = 1
+    public static let latestVersion: Int64 = 2
 
     /// 按版本排列的迁移脚本（index+1 = 版本号）。
     public static let migrations: [String] = [
@@ -50,6 +50,24 @@ public enum LocalSchema {
           key    TEXT PRIMARY KEY NOT NULL,
           value  TEXT NOT NULL
         );
+        """,
+        // v2：发件箱（B-2）+ 消息表加列（client_message_id 关联 / recalled 撤回占位）。
+        // 加宽纪律：只加表/只加列；旧行靠 DEFAULT 补齐。
+        """
+        CREATE TABLE IF NOT EXISTS outbox(
+          client_message_id TEXT PRIMARY KEY NOT NULL,
+          session_id        TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          content           TEXT NOT NULL,
+          status            TEXT NOT NULL DEFAULT 'pending',
+          created_at_ms     INTEGER NOT NULL DEFAULT 0,
+          attempts          INTEGER NOT NULL DEFAULT 0,
+          sent_at_ms        INTEGER,
+          last_error        TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_outbox_session_status ON outbox(session_id, status, created_at_ms);
+
+        ALTER TABLE messages ADD COLUMN client_message_id TEXT;
+        ALTER TABLE messages ADD COLUMN recalled INTEGER NOT NULL DEFAULT 0;
         """,
     ]
 

@@ -77,6 +77,13 @@ public final class SQLiteStore {
         if let handle { sqlite3_close_v2(handle) }
     }
 
+    /// 最近一次 run/exec 影响的行数（sqlite3_changes；串行锁内调用语义安全）。
+    public var changesCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return Int(sqlite3_changes(handle))
+    }
+
     /// 多语句脚本（DDL/迁移用）。
     public func exec(_ sql: String) throws {
         lock.lock()

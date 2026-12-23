@@ -1,3 +1,42 @@
+# Worktree Manifest — 独立 App 纯原生路线 B · 发件箱与重连同步批 B-2（feat/app-native-b2-20261223）
+
+## 批次记录（叙述式）
+- **Branch**: `feat/app-native-b2-20261223`（自 feat/base @ `9e61e46bf` 切出；waiting-merge，不 push、不合入 feat/base）
+- **Worktree**: `D:\stand\stand\.stand\worktrees\app-native-b2-20261223`；提交 1 = `dc0bbf446`（16 文件 +1926/−38），提交 2 = 编译/测试修订 + 本清单。
+- **Task**: 台账 #5956 批 B-2「发件箱与重连同步」——发送先写本地库立即可见，再走引擎发送；断网失败留发件箱；重连按序补发 + 幂等键防重复（处理服务端 messageDuplicate 应答）；撤回在镜像里的失效处理；镜像一致性单测 + wire E2E 腿（断网发送→重连补发→不重复）。
+- **改动**（提交 1：16 文件 +1926/−38）:
+  - `StandKit/Sources/StandKitCore/Store/LocalSchema.swift`：schema v2——新增 outbox 表（client_message_id 主键 / status / created_at_ms / attempts / sent_at_ms / last_error）+ messages 加列 client_message_id / recalled；迁移账本制（schema_migrations，按版本补跑，加宽纪律只加表/只加列）。
+  - `StandKit/Sources/StandKitCore/Store/SQLiteStore.swift`：changesCount（语句影响行数，供 flush 收口）。
+  - `StandKit/Sources/StandKitCore/Store/SessionMirror.swift`：发件箱 CRUD（enqueueOutbox / markOutboxSending / markOutboxDelivered / markOutboxFailed / pendingOutbox / allPendingOutbox / outboxEntry）+ markLastUserMessageRecalled（撤回占位）+ messages 读写 client_message_id / recalled 列（合并不删）。
+  - `StandKit/Sources/StandKitCore/Engine/EngineModels.swift`：UiMessageDTO 加可选 messageId（/history 行不带 messageId，字段仅本地镜像侧使用）。
+  - `StandKit/Sources/StandKitCore/Sync/SessionSync.swift`：encodeRaw 保留 messageId。
+  - `StandKit/Sources/StandKitCore/Engine/EngineSendChannel.swift`（新）：EngineSendChannel 协议 + EngineSendReceipt（kind: sent / workRefused / error / messageDuplicate）+ SendFrameFactory（immediateInput 帧构造 / 收据解析）。
+  - `StandKit/Sources/StandKitCore/Engine/EngineWebSocketChannel.swift`（新）：URLSessionWebSocketTask WS 通道——Bearer 握手（GET /ws）、receive 循环、指数退避重连、connected / 收据异步序列、recall 单槽续期物。
+  - `StandKit/Sources/StandKitCore/Sync/OutboxEngine.swift`（新）：乐观确认语义——/history 无 messageId 无法对账，帧写出即记 delivered（受理语义），有声回执纠偏（workRefused / error 回执纠偏 sending 行；messageDuplicate 钉 delivered 防重发）；flush 按 created_at_ms 按序补发；delivered 不重发；connected 触发 flush；撤回失效 pending 行。
+  - `StandKit/Sources/StandKitUI/SessionDetailModel.swift`：send（先 enqueue 立即可见 → 有通道即 flush）、awaitLanded 轮询、pollWhilePending、recallLastUserMessage、e2eAutoRecall 钩子。
+  - `StandKit/Sources/StandKitUI/SessionDetailView.swift`：输入条 + pending 行渲染（待发送）+ recalled 占位行（「消息已撤回」）+ contextMenu 撤回 + .task e2eAutoRecall。
+  - `StandKit/Sources/StandKitUI/SessionListModel.swift`：outbox 计数线程 + e2eAutoRecallDetail 装配。
+  - `StandKitApp/App/StandKitAppApp.swift`：EngineWebSocketChannel + OutboxEngine 装配；env 钩子 STANDKIT_E2E_OUTBOX_SESSION / TEXT、STANDKIT_E2E_RECALL。
+  - Tests：`OutboxTests.swift`（9 测：v1→v2 迁移保数据 / 新库直达 v2 / 入队默认 pending / 状态迁移 / 按序读出 / 撤回占位 / 幂等键列）、`OutboxEngineTests.swift`（14 测：无通道留 pending / connected 触发 / 按序补发 / 乐观送达 / 回执纠偏 / delivered 不重发 / messageDuplicate 钉送达 / 撤回）、`SendFrameFactoryTests.swift`（9 测：帧 JSON 键面 + 收据解析宽严）。
+  - E2E：`native/ios/e2e/b2-outbox-reconnect.mjs`（node 内置最小 RFC6455 客户端，7 腿 wire E2E）。
+- **验证**（Mac Mashiros-MacBook-Pro scratch `/Users/kaiyu/stand-native-b2-20261223/native/ios/` 单向同步构建副本，tarball sha256 每轮核对）:
+  - `swift build` Build complete；`swift test` **Executed 58 tests, with 0 failures**（19 B-0 + 7 B-1 + 32 新：Outbox 9 + OutboxEngine 14 + SendFrameFactory 9；Test Suite 'All tests' passed，2026-12-23 13:54:59）。
+  - wire E2E `node e2e/b2-outbox-reconnect.mjs`（Windows 侧直连本机真引擎 :6138，Bearer 沙盒会话）：**7/7 PASS**——L0 Bearer 握手、L1 在线首发落地（唯一文本关联）、L2 同键重发收 messageDuplicate、L3 断网队列重连按序补发（3 条恰一次序正确）、L4 撤回失效（recalledSuccess + 行消失）、L5 空会话撤回 success:false、cleanup；证据 `evidence/b2-outbox-reconnect.json`。
+  - node --test 红集零新增：基线（9e61e46bf 临时 worktree）377 tests / 355 pass / 22 fail，改后逐字一致，`evidence/redset-verbatim-diff.txt` 为空。（node v22 Windows 调用形态须 `node --test tests/*.test.mjs`。）
+  - xcodebuild 双腿（Mac，project `StandKitApp/StandKitApp.xcodeproj`）：`-scheme StandKitUI -destination 'generic/platform=iOS' build` → ** BUILD SUCCEEDED **；`-scheme StandKitApp -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/b2-dd build` → ** BUILD SUCCEEDED **。
+  - 模拟器腿（iPhone 17 Pro，UDID `7D55ED02-B55B-4F91-B1E6-508BB40AAAE1`，全新安装，最终轮 15:07:42–15:08:43 对 Mac 本机引擎 + 自身 token，沙盒会话 `3122664b` 用后 DELETE=200）：**seed PASS**（sessions 10 行、沙盒行导入、last_pulled_at_ms=15:08:33）；**腿 A 断网入队 PASS**（outbox 行 pending attempts=0、B2WS handshake→127.0.0.1:9/ws、横幅「引擎不可达」+ 待发送徽标）；**腿 B 重连补发 FAIL、腿 C 撤回占位 FAIL——sim 环境限制坐实**：URLSessionWebSocketTask 在 iOS 26.x sim 运行时（CFNetwork 3860.500.112）无法完成宿主回环非 TLS WS 升级（裸 RFC6455 echo 判别：升级头到达 echo、echo 同秒回 101+hello 帧、sim 仍无任何 delegate 回调；引擎对照 curl 立即 101+问候；macOS 宿主同 URLSession 正常 = B-0 通道单测 + wire E2E 全绿）。B/C 语义由 wire E2E 7/7 + OutboxEngine 14 单测覆盖。诊断链与运维发现（Mac 常驻 java nebflow.Main 占 `*:6138` 双栈——与 Windows 引擎共端口号的双引擎暗坑，REST(IPv4)/WS(IPv6) 分裂路由实证）详见 `evidence/sim-legs-diagnostic.md`。
+- **发现（如实上报，不在本批修）**:
+  - 引擎去重 warm-window 边界：messageDuplicate 收据在引擎 actor 存活窗口内会回（L2 实收），但 actor 重启后 recentMessageIds 不恢复，同键重发可再落一行（L2 证据 historyRowsWithText:2，记入证据 JSON rowDupObservation 字段）。引擎侧属 Scala 面，本批未动；建议 A-2/B 共享引擎后续批处理。
+  - REST /history 行不带 messageId（探针实测键面 attachments / text / timestamp / type）→ 镜像对账腿不存在，送达语义定为乐观确认（帧写出 = 受理）+ 有声回执纠偏；REST /turn 应答亦不带 clientMessageId，本地关账只能靠 client_message_id 列。
+  - 撤回占位语义：markLastUserMessageRecalled 仅对本地 user 行打 recalled 标记（未经权威确认前属占位）；下次全量刷新会被权威侧收平，既定语义。
+- **Mac 编译修订（Swift 6.4.4 / swift-version 5 实测坑，提交 2 面）**: public 函数默认参数不能引内部符号（改 Optional-nil 模式）；多语句闭包返回类型推断（Task<()?, Never>）显式化；withLock 闭包内不可赋值外层 let；store 属性须先于 super.init 初始化；try? 扁平化使 if let 绑定后非可选（`entry?.`→`entry.`）；测试桩 withLock `return body`→`return body()`；迁移测试夹具补 schema_migrations 建表 + LocalStoreTests 版本断言改 latestVersion。
+
+## 红线遵守
+- 主检出只读：D:\stand\stand 仅经 git worktree 写入 `.stand/worktrees/app-native-b2-20261223`；不 push、不 tag、不改 VERSION、不合入 feat/base；未改 Scala / 引擎侧任何文件。
+- 凭据零打印：token 自 `C:\Users\admin\.stand\auth.json` → b64 → HTTP → Mac `~/.standkit-b2-cred`（0600），值全程未进上下文 / 日志 / 命令行回显；沙盒会话用后 DELETE。
+- :6138 引擎只连不重启（Windows 与 Mac 两台同端口号引擎均只经 REST/WS API 交互）。跨机腿：REST 走过临时 TCP 转发器（已拆，无残留进程）；WS 在 sim 内受 sim 运行时回环限制（见上腿记录），最终 wire 语义在 Windows 侧真引擎验证。ATS 拒 CGNAT 100.64/10（B-1 实锤）。
+- 清理收口：Mac 侧沙盒会话 `3122664b` DELETE=200；Windows 侧沙盒 `ae186de0` DELETE=200；`~/.standkit-b2-cred` 已删（ls 验证）；`/tmp/b2-fwd.py`、`/tmp/b2-ws-echo.py`、`/tmp/b2-ws-echo.log`、`/tmp/b2-leg*.png` 已删；echo/转发进程已停（ps 无残留）；serve.mjs 任务已自灭（exit 127，6180 无监听）。
+
 # Worktree Manifest — 独立 App 纯原生路线 B · 在线对接批 B-1（feat/app-native-b1-20261223）
 
 ## 批次记录（叙述式）

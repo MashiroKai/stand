@@ -192,25 +192,31 @@ public struct HistoryPage: Codable, Equatable, Sendable {
 }
 
 /// 引擎 `UiMessage` 行的公共键镜像（type 判别 + text + timestamp）。
+/// `messageId` = 引擎侧幂等键回显（protocol.scala withMessageId：带 clientMessageId
+/// 持久化的 user 行回写该键）——发件箱送达对账的关联键（B-2）。
 /// 变体专属键（attachments/quote/tool 卡片等）由同步层以 rawJSON 无损镜像，B-3 渲染面再展开。
 public struct UiMessageDTO: Codable, Equatable, Sendable {
     /// 行判别："user" / "ai" / "tool" / "ask" / …（引擎 UiMessage.typeName）。
     public var type: String
     public var text: String
     public var timestamp: Int64
+    /// 幂等键回显（缺席即不落键；加宽纪律：decodeIfPresent）。
+    public var messageId: String?
 
-    public init(type: String, text: String, timestamp: Int64) {
+    public init(type: String, text: String, timestamp: Int64, messageId: String? = nil) {
         self.type = type
         self.text = text
         self.timestamp = timestamp
+        self.messageId = messageId
     }
 
-    enum CodingKeys: String, CodingKey { case type, text, timestamp }
+    enum CodingKeys: String, CodingKey { case type, text, timestamp, messageId }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         type = try c.decode(String.self, forKey: .type)
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
         timestamp = try c.decodeIfPresent(Int64.self, forKey: .timestamp) ?? 0
+        messageId = try c.decodeIfPresent(String.self, forKey: .messageId)
     }
 }

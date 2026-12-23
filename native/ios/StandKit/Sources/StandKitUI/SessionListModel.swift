@@ -15,6 +15,8 @@ public final class SessionListModel {
 
     /// B-0 为 nil（纯离线）；B-1 接真引擎后注入。
     private var sync: SessionSyncEngine?
+    /// B-2 发件箱（发送先写本地 + 重连补发）；nil = 纯离线形态（无发送面）。
+    private var outbox: OutboxEngine?
     private let mirror: SessionMirror
     /// 凭据是否已配置（App 壳按 EngineConfig.hasCredential 注入）。
     /// 未配置 = 显式降级态：不发注定 403 的请求，状态行如实说。
@@ -22,6 +24,9 @@ public final class SessionListModel {
     /// E2E 脚手架（B-1）：设了就说明要自动打开某会话详情（simctl 无法注入点按）。
     /// 值 = 会话 id；由 App 壳从环境变量 STANDKIT_E2E_OPEN_DETAIL 装配，缺席 = nil。
     public var autoOpenDetailId: String?
+    /// E2E 脚手架（B-2）：置位 = 自动打开的详情里自动撤回最后一行（占位可见性腿）。
+    /// App 壳从 STANDKIT_E2E_RECALL 装配；经 makeDetailModel 传给详情模型。
+    public var e2eAutoRecallDetail = false
     /// 解析后的待开详情（reload 时从镜像解析 autoOpenDetailId）；视图绑定 navigationDestination。
     public private(set) var detailToOpen: MirroredSession?
 
@@ -33,10 +38,17 @@ public final class SessionListModel {
     }
 
     /// 供 App 壳/测试/预览注入既有镜像（App 首启先建镜像后建模型时用）。
-    public init(mirror: SessionMirror, sync: SessionSyncEngine? = nil, credentialConfigured: Bool = false) {
+    public init(mirror: SessionMirror, sync: SessionSyncEngine? = nil, credentialConfigured: Bool = false,
+                outbox: OutboxEngine? = nil) {
         self.mirror = mirror
         self.sync = sync
         self.credentialConfigured = credentialConfigured
+        self.outbox = outbox
+    }
+
+    /// B-2 发件箱注入（App 壳装配 WS 通道后调用；纯离线形态不注入）。
+    public func attachOutbox(_ engine: OutboxEngine) {
+        outbox = engine
     }
 
     /// 本地镜像重读（离线先读腿，零网络）。
@@ -55,11 +67,14 @@ public final class SessionListModel {
 
     /// 详情模型工厂（视图只取模型，不碰镜像/同步细节）。
     public func makeDetailModel(session: MirroredSession) -> SessionDetailModel {
-        SessionDetailModel(
+        let detail = SessionDetailModel(
             mirror: mirror,
             sync: sync,
+            outbox: outbox,
             sessionId: session.id,
             title: session.name)
+        detail.e2eAutoRecall = e2eAutoRecallDetail
+        return detail
     }
 
     /// 在线刷新腿（B-1 接真引擎）。三态显式降级（镜像数据永不因网络失败被清）：

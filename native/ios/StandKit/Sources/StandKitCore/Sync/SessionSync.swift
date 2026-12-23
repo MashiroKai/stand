@@ -55,14 +55,15 @@ public struct SessionSyncEngine: Sendable {
         return page
     }
 
-    /// 变体键无损镜像：UiMessageDTO → 单行 JSON 对象（type/text/timestamp + 保留其余键）。
-    /// 实现：直接对 DTO 按已知键重编码（B-0 公共键面）；B-3 扩渲染面时此处换全行捕获。
+    /// 变体键无损镜像：UiMessageDTO → 单行 JSON 对象（type/text/timestamp + messageId 回显 +
+    /// 保留其余公共键）。实现：直接对 DTO 按已知键重编码；B-3 扩渲染面时此处换全行捕获。
     func encodeRaw(_ m: UiMessageDTO) -> String {
-        let obj: [String: Any] = [
+        var obj: [String: Any] = [
             "type": m.type,
             "text": m.text,
             "timestamp": m.timestamp,
         ]
+        if let mid = m.messageId { obj["messageId"] = mid }
         guard JSONSerialization.isValidJSONObject(obj),
               let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])
         else { return "{}" }
