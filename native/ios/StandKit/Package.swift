@@ -18,6 +18,9 @@ let package = Package(
         .target(name: "StandKitCore"),
         // SwiftUI 界面层（只渲染与输入；禁止 import SQLite3 / URLSession 细节）。
         .target(name: "StandKitUI", dependencies: ["StandKitCore"]),
+        // B-6 桌面壳（macOS 可执行；零分叉复用 Core/UI）。iOS xcodebuild 腿只编
+        // Core/UI scheme 不受影响；macOS 宿主 swift build/test 全量编（桌面壳同测）。
+        .executableTarget(name: "StandKitDesktop", dependencies: ["StandKitCore", "StandKitUI"]),
         .testTarget(name: "StandKitCoreTests", dependencies: ["StandKitCore"]),
     ]
 )

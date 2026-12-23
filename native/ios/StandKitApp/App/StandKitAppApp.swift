@@ -188,6 +188,17 @@ struct StandKitAppApp: App {
             if env["STANDKIT_E2E_UPDATE_CHECK"] == "1" {
                 await m.checkForUpdates()
             }
+            // E2E 脚手架（B-2）：自动入队一条（离线腿用死端口；在线腿连真引擎观察补发）。
+            // 放通知授权（r.bootstrap()）之前，与更新检查腿同一排序理由：全新安装的
+            // 授权弹框会挂住后续 await（simctl 点不了弹框；B-5 M6 复跑实证入队未执行）。
+            // 发件箱腿不依赖通知面；outbox 在 init 已建好（有凭据时），flush 自带
+            // connect 闸门（OutboxEngine.flushInner），未连上时入队留存待补发。
+            if let sid = env["STANDKIT_E2E_OUTBOX_SESSION"],
+               let text = env["STANDKIT_E2E_OUTBOX_TEXT"], let outbox {
+                _ = try? outbox.enqueue(sessionId: sid, content: text)
+                await outbox.flush()
+                m.reload()
+            }
             // 通知授权（系统首次弹框）+ ask 流消费启动（App 生命周期常驻）。
             await r.bootstrap()
             if let live {
@@ -206,13 +217,6 @@ struct StandKitAppApp: App {
                         await r.scheduler.present(d)
                     }
                 }
-            }
-            // E2E 脚手架（B-2）：自动入队一条（离线腿用死端口；在线腿连真引擎观察补发）。
-            if let sid = env["STANDKIT_E2E_OUTBOX_SESSION"],
-               let text = env["STANDKIT_E2E_OUTBOX_TEXT"], let outbox {
-                _ = try? outbox.enqueue(sessionId: sid, content: text)
-                await outbox.flush()
-                m.reload()
             }
             // E2E 脚手架（B-3）：live 在飞种子（流式面截图腿；模拟器 WS 静默失败的绕行）。
             E2ESeed.liveSeedIfRequested(env, live: live)

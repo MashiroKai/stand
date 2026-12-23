@@ -11,8 +11,14 @@
 
 import Foundation
 
-public final class EngineWebSocketChannel: NSObject, EngineSendChannel, URLSessionWebSocketDelegate {
+public final class EngineWebSocketChannel: NSObject, EngineSendChannel {
     private let config: EngineConfig
+    /// 会话面（init 内一次装配）。B-6 修复：此前 URLSession(configuration:) 不带
+    /// delegate——didOpen/didClose/didComplete 永不回调 ⇒ isConnected 永假 ⇒
+    /// connect() 恒超时、发件箱恒不补发（桌面 E2E 实证；iOS sim M6「静默失败」
+    /// 同根因，B-3/B-5 的「Apple 层模拟器限制」归因据此修订——sim 腿复跑复核见回执）。
+    /// delegate 走 WSDelegateBox（session 是 let 须在 super.init() 前建，而
+    /// delegate:self 只能 super.init() 后引用——盒先建、后回填弱引用转发）。
     private let session: URLSession
     private let lock = NSRecursiveLock()
 
@@ -42,7 +48,8 @@ public final class EngineWebSocketChannel: NSObject, EngineSendChannel, URLSessi
         // 直连语义，代理不在链路上。
         let cfg = URLSessionConfiguration.default
         cfg.connectionProxyDictionary = [:]
-        self.session = URLSession(configuration: cfg)
+        let delegateBox = WSDelegateBox()
+        self.session = URLSession(configuration: cfg, delegate: delegateBox, delegateQueue: nil)
         let (rx, rc) = AsyncStream<EngineSendReceipt>.makeStream(bufferingPolicy: .unbounded)
         self.receipts = rx
         self.receiptsCont = rc
@@ -53,6 +60,9 @@ public final class EngineWebSocketChannel: NSObject, EngineSendChannel, URLSessi
         self.events = ex
         self.eventsCont = ec
         super.init()
+        // 回填弱引用（self 只在 super.init() 后可用）——delegate 链自此完整：
+        // didOpen → isConnected=true → connected 流 → 发件箱补发触发点。
+        delegateBox.channel = self
     }
 
     deinit {
@@ -262,12 +272,11 @@ public final class EngineWebSocketChannel: NSObject, EngineSendChannel, URLSessi
         }
     }
 
-    // MARK: URLSessionWebSocketDelegate（握手开/关事件）
+    // MARK: 握手开/关事件（WSDelegateBox 转发；原 URLSessionWebSocketDelegate 面）
 
-    public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
-                           didOpenWithProtocol protocol: String?) {
+    fileprivate func handleDidOpen(_ wsTask: URLSessionWebSocketTask) {
         let shouldYield: Bool = lock.withLock { () -> Bool in
-            guard task === webSocketTask else {
+            guard task === wsTask else {
                 return false
             }
             let was = isConnected
@@ -280,17 +289,40 @@ public final class EngineWebSocketChannel: NSObject, EngineSendChannel, URLSessi
         }
     }
 
-    public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
-                           didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
-        NSLog("B2WS didClose code=\(closeCode.rawValue)")
-        handleDisconnect(webSocketTask)
+    fileprivate func handleDidClose(_ wsTask: URLSessionWebSocketTask,
+                                    code: URLSessionWebSocketTask.CloseCode) {
+        NSLog("B2WS didClose code=\(code.rawValue)")
+        handleDisconnect(wsTask)
     }
 
-    public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let ws = task as? URLSessionWebSocketTask {
+    fileprivate func handleDidComplete(_ wsTask: URLSessionTask, error: Error?) {
+        if let ws = wsTask as? URLSessionWebSocketTask {
             NSLog("B2WS didComplete err=\(error.map { String(describing: $0) } ?? "nil")")
             handleDisconnect(ws)
         }
+    }
+}
+
+/// URLSession 回调转发盒：session 是 let（须在 super.init() 前创建）而
+/// delegate:self 只能 super.init() 后引用——盒在 init 内先建、super.init() 后回填
+/// 弱引用转发。盒由 URLSession 强持有（delegate 强引用语义），通道持有 session，
+/// 盒弱引用通道 ⇒ 无环。
+private final class WSDelegateBox: NSObject, URLSessionWebSocketDelegate {
+    weak var channel: EngineWebSocketChannel?
+
+    // 协议要求（非 NSObject 覆写）：不带 override。
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
+                    didOpenWithProtocol protocol: String?) {
+        channel?.handleDidOpen(webSocketTask)
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
+                    didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        channel?.handleDidClose(webSocketTask, code: closeCode)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        channel?.handleDidComplete(task, error: error)
     }
 }
 
