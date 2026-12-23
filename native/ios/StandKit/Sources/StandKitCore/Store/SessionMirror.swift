@@ -57,16 +57,53 @@ public struct MirroredMessage: Equatable, Sendable, Identifiable {
     public let text: String
     public let timestampMs: Int64
     public let rawJSON: String
+    /// 引擎侧幂等键回读（v2 加列；历史行 `messageId` 键 → 发件箱送达对账用）。
+    public let clientMessageId: String?
+    /// 撤回占位（v2 加列）：true = 已撤回（渲染占位行，引擎行已删）。
+    public let recalled: Bool
 
     public var id: String { "\(sessionId)#\(seq)" }
 
-    public init(sessionId: String, seq: Int64, type: String, text: String, timestampMs: Int64, rawJSON: String) {
+    public init(sessionId: String, seq: Int64, type: String, text: String, timestampMs: Int64, rawJSON: String,
+                clientMessageId: String? = nil, recalled: Bool = false) {
         self.sessionId = sessionId
         self.seq = seq
         self.type = type
         self.text = text
         self.timestampMs = timestampMs
         self.rawJSON = rawJSON
+        self.clientMessageId = clientMessageId
+        self.recalled = recalled
+    }
+}
+
+/// 发件箱行（B-2）：发送先写本地再尝试发出；status 走 pending/sending/delivered。
+public struct OutboxEntry: Equatable, Sendable, Identifiable {
+    public static let statusPending = "pending"
+    public static let statusSending = "sending"
+    public static let statusDelivered = "delivered"
+
+    public let clientMessageId: String
+    public let sessionId: String
+    public let content: String
+    public let status: String
+    public let createdAtMs: Int64
+    public let attempts: Int64
+    public let sentAtMs: Int64?
+    public let lastError: String?
+
+    public var id: String { clientMessageId }
+
+    public init(clientMessageId: String, sessionId: String, content: String, status: String,
+                createdAtMs: Int64, attempts: Int64 = 0, sentAtMs: Int64? = nil, lastError: String? = nil) {
+        self.clientMessageId = clientMessageId
+        self.sessionId = sessionId
+        self.content = content
+        self.status = status
+        self.createdAtMs = createdAtMs
+        self.attempts = attempts
+        self.sentAtMs = sentAtMs
+        self.lastError = lastError
     }
 }
 
@@ -144,8 +181,8 @@ public final class SessionMirror: @unchecked Sendable {
             for (i, m) in messages.enumerated() {
                 let raw = i < rawRows.count ? rawRows[i] : "{}"
                 try store.run("""
-                INSERT OR REPLACE INTO messages(session_id, seq, type, text, timestamp_ms, raw_json)
-                VALUES(?,?,?,?,?,?)
+                INSERT OR REPLACE INTO messages(session_id, seq, type, text, timestamp_ms, raw_json, client_message_id, recalled)
+                VALUES(?,?,?,?,?,?,?,0)
                 """, [
                     .text(sessionId),
                     .int(Int64(offset) + Int64(i)),
@@ -153,6 +190,7 @@ public final class SessionMirror: @unchecked Sendable {
                     .text(m.text),
                     .int(m.timestamp),
                     .text(raw),
+                    m.messageId.map(SQLiteValue.text) ?? .null,
                 ])
             }
         }
@@ -166,8 +204,8 @@ public final class SessionMirror: @unchecked Sendable {
             for (i, m) in messages.enumerated() {
                 let raw = i < rawRows.count ? rawRows[i] : "{}"
                 try store.run("""
-                INSERT OR REPLACE INTO messages(session_id, seq, type, text, timestamp_ms, raw_json)
-                VALUES(?,?,?,?,?,?)
+                INSERT OR REPLACE INTO messages(session_id, seq, type, text, timestamp_ms, raw_json, client_message_id, recalled)
+                VALUES(?,?,?,?,?,?,?,0)
                 """, [
                     .text(sessionId),
                     .int(Int64(offset) + Int64(i)),
@@ -175,6 +213,7 @@ public final class SessionMirror: @unchecked Sendable {
                     .text(m.text),
                     .int(m.timestamp),
                     .text(raw),
+                    m.messageId.map(SQLiteValue.text) ?? .null,
                 ])
             }
         }
@@ -225,7 +264,7 @@ public final class SessionMirror: @unchecked Sendable {
     /// 某会话最新一段消息（seq ASC；缺省 50 条）。
     public func messages(sessionId: String, limit: Int64 = 50) throws -> [MirroredMessage] {
         let rows = try store.rows("""
-        SELECT session_id, seq, type, text, timestamp_ms, raw_json
+        SELECT session_id, seq, type, text, timestamp_ms, raw_json, client_message_id, recalled
         FROM messages
         WHERE session_id = ?
         ORDER BY seq DESC
@@ -239,9 +278,34 @@ public final class SessionMirror: @unchecked Sendable {
                     type: r.string("type") ?? "",
                     text: r.string("text") ?? "",
                     timestampMs: r.int("timestamp_ms") ?? 0,
-                    rawJSON: r.string("raw_json") ?? "{}")
+                    rawJSON: r.string("raw_json") ?? "{}",
+                    clientMessageId: r.string("client_message_id"),
+                    recalled: (r.int("recalled") ?? 0) != 0)
             }
             .reversed() // seq ASC 返回
+    }
+
+    /// 某会话已镜像行的幂等键集合（发件箱送达对账：行在场 = 引擎已收到）。
+    public func mirroredClientMessageIds(sessionId: String) throws -> Set<String> {
+        let rows = try store.rows(
+            "SELECT client_message_id FROM messages WHERE session_id = ? AND client_message_id IS NOT NULL",
+            [.text(sessionId)])
+        return Set(rows.compactMap { $0.string("client_message_id") })
+    }
+
+    /// 撤回失效（占位语义）：把该会话最后一条 user 行标记 recalled=1。
+    /// 引擎真删（recallMessage 帧 → deleteLastUserMessage）；镜像不删行、标占位，
+    /// 下一次 latest 尾段覆盖会用引擎真形（该行已不在）自然收平。
+    /// 返回是否命中了一行（无 user 行 = false）。
+    @discardableResult
+    public func markLastUserMessageRecalled(sessionId: String) throws -> Bool {
+        try store.run("""
+        UPDATE messages SET recalled = 1
+        WHERE session_id = ? AND seq = (
+          SELECT MAX(seq) FROM messages WHERE session_id = ? AND type = 'user'
+        )
+        """, [.text(sessionId), .text(sessionId)])
+        return store.changesCount > 0
     }
 
     // MARK: sync_state
@@ -260,5 +324,90 @@ public final class SessionMirror: @unchecked Sendable {
 
     public func lastPulledAtMs() throws -> Int64 {
         Int64(try state("last_pulled_at_ms") ?? "0") ?? 0
+    }
+
+    // MARK: outbox（B-2 发件箱：发送先写本地再尝试发出）
+
+    /// 入队一条待发送消息（status=pending）。clientMessageId 缺席时生成 UUID——
+    /// 幂等键全程同值重发，服务端 recentMessageIds 去重 + messageDuplicate 回执兜底。
+    @discardableResult
+    public func enqueueOutbox(sessionId: String, content: String, clientMessageId: String? = nil,
+                              nowMs: Int64 = LocalSchema.nowMs()) throws -> OutboxEntry {
+        let cmid = clientMessageId ?? UUID().uuidString
+        try store.run("""
+        INSERT INTO outbox(client_message_id, session_id, content, status, created_at_ms)
+        VALUES(?,?,?,?,?)
+        ON CONFLICT(client_message_id) DO NOTHING
+        """, [.text(cmid), .text(sessionId), .text(content),
+              .text(OutboxEntry.statusPending), .int(nowMs)])
+        let rows = try store.rows(
+            "SELECT * FROM outbox WHERE client_message_id = ?", [.text(cmid)])
+        guard let r = rows.first else {
+            throw StoreError.execFailed("outbox enqueue readback failed")
+        }
+        return Self.outboxEntry(r)
+    }
+
+    /// 发件箱行读出（status：pending/sending/delivered/failed）。
+    public func outboxEntry(clientMessageId: String) throws -> OutboxEntry? {
+        let rows = try store.rows(
+            "SELECT * FROM outbox WHERE client_message_id = ?", [.text(clientMessageId)])
+        return rows.first.map(Self.outboxEntry)
+    }
+
+    /// 某会话待处理（pending+sending）发件箱行，created_at_ms ASC（按序补发的序）。
+    public func pendingOutbox(sessionId: String) throws -> [OutboxEntry] {
+        let rows = try store.rows("""
+        SELECT * FROM outbox
+        WHERE session_id = ? AND status IN (?, ?)
+        ORDER BY created_at_ms ASC, client_message_id ASC
+        """, [.text(sessionId), .text(OutboxEntry.statusPending), .text(OutboxEntry.statusSending)])
+        return rows.map(Self.outboxEntry)
+    }
+
+    /// 全局待处理发件箱行（重连补发扫描用），created_at_ms ASC（跨会话也按序）。
+    public func allPendingOutbox() throws -> [OutboxEntry] {
+        let rows = try store.rows("""
+        SELECT * FROM outbox
+        WHERE status IN (?, ?)
+        ORDER BY created_at_ms ASC, client_message_id ASC
+        """, [.text(OutboxEntry.statusPending), .text(OutboxEntry.statusSending)])
+        return rows.map(Self.outboxEntry)
+    }
+
+    /// 状态迁移：pending → sending（发出尝试开始，attempts+1）。
+    public func markOutboxSending(clientMessageId: String) throws {
+        try store.run("""
+        UPDATE outbox SET status = ?, attempts = attempts + 1, last_error = NULL
+        WHERE client_message_id = ?
+        """, [.text(OutboxEntry.statusSending), .text(clientMessageId)])
+    }
+
+    /// 送达：帧已被引擎受理（messageDuplicate 回执 = 先前已受理；或镜像对账命中 messageId）。
+    public func markOutboxDelivered(clientMessageId: String, sentAtMs: Int64 = LocalSchema.nowMs()) throws {
+        try store.run("""
+        UPDATE outbox SET status = ?, sent_at_ms = ?
+        WHERE client_message_id = ?
+        """, [.text(OutboxEntry.statusDelivered), .int(sentAtMs), .text(clientMessageId)])
+    }
+
+    /// 尝试失败：回 pending 留发件箱（断网/拒发都停在这里），last_error 记录原因。
+    public func markOutboxFailed(clientMessageId: String, error: String) throws {
+        try store.run("""
+        UPDATE outbox SET status = ?, last_error = ?
+        WHERE client_message_id = ?
+        """, [.text(OutboxEntry.statusPending), .text(error), .text(clientMessageId)])
+    }
+
+    private static func outboxEntry(_ r: SQLiteRow) -> OutboxEntry {
+        OutboxEntry(
+            clientMessageId: r.string("client_message_id") ?? "",
+            sessionId: r.string("session_id") ?? "",
+            content: r.string("content") ?? "",
+            status: r.string("status") ?? OutboxEntry.statusPending,
+            createdAtMs: r.int("created_at_ms") ?? 0,
+            attempts: r.int("attempts") ?? 0,
+            sentAtMs: r.int("sent_at_ms"),
+            lastError: r.string("last_error"))
     }
 }
