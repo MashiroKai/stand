@@ -20,6 +20,14 @@
 
 import Foundation
 
+/// askUser 卡 live 事件（B-4 作答通道；消费方 = 详情模型刷新腿 + App 通知路由）。
+public enum AskLiveEvent: Equatable, Sendable {
+    /// 卡到站（引擎 askUser 帧；requestId 可缺席 = 旧卡，仍可渲染但不可寻址作答）。
+    case posed(sessionId: String, requestId: String?, question: String)
+    /// 卡收口（askUserClosed 帧：根撤单 root-withdrew 等；作答收口另有落库行）。
+    case closed(sessionId: String, requestId: String?, reason: String?)
+}
+
 /// 在飞工具卡（toolStart 开卡 running → toolEnd 收口）。
 public struct LiveToolCard: Equatable, Sendable, Identifiable {
     public let id: String
@@ -73,6 +81,12 @@ public final class LiveUpdateEngine: @unchecked Sendable {
     public let changes: AsyncStream<String>
     private let changesCont: AsyncStream<String>.Continuation
 
+    /// askUser 卡事件流（B-4 作答通道）：posed = 卡到站（触发详情刷新 + 后台通知），
+    /// closed = 卡收口（根撤单等）。与 changes 分流：changes 是渲染节拍，askEvents
+    /// 是作答面专属事件（App 层通知路由 / 详情模型刷新腿共用）。
+    public let askEvents: AsyncStream<AskLiveEvent>
+    private let askEventsCont: AsyncStream<AskLiveEvent>.Continuation
+
     private let mirror: SessionMirror
     private let lock = NSRecursiveLock()
     private var turns: [String: LiveTurnSnapshot] = [:]
@@ -83,11 +97,15 @@ public final class LiveUpdateEngine: @unchecked Sendable {
         let (rx, rc) = AsyncStream<String>.makeStream(bufferingPolicy: .unbounded)
         self.changes = rx
         self.changesCont = rc
+        let (ax, ac) = AsyncStream<AskLiveEvent>.makeStream(bufferingPolicy: .unbounded)
+        self.askEvents = ax
+        self.askEventsCont = ac
     }
 
     deinit {
         consumeTask?.cancel()
         changesCont.finish()
+        askEventsCont.finish()
     }
 
     /// 接线：消费通道事件流（App 壳装配；重复 attach 忽略）。
@@ -218,6 +236,17 @@ public final class LiveUpdateEngine: @unchecked Sendable {
                 try? mirror.setState("active_id", value: activeId)
             }
             changesCont.yield("")
+
+        case .askUserCard(let sid, let rid, let items):
+            // askUser 卡到站（B-4）：渲染权威面 = 引擎落库行（refresh 收平）；本处只
+            // 发节拍 + ask 事件（详情刷新腿 + App 通知路由共用）。question 取首题。
+            changesCont.yield(sid)
+            askEventsCont.yield(.posed(sessionId: sid, requestId: rid,
+                                       question: items.first?.question ?? ""))
+
+        case .askUserClosed(let sid, let rid, let reason):
+            changesCont.yield(sid)
+            askEventsCont.yield(.closed(sessionId: sid, requestId: rid, reason: reason))
 
         case .attachmentsSaved, .unknown:
             break // 附件落盘由 refresh 落镜收平；未知帧忽略

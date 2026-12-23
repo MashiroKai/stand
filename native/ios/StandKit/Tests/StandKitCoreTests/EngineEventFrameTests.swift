@@ -109,6 +109,55 @@ final class EngineEventFrameTests: XCTestCase {
         XCTAssertNil(parse(#"{"type":"error","message":"boom"}"#))
     }
 
+    // MARK: askUser 卡事件帧（B-4 作答通道）
+
+    func testAskUserCardFrame() {
+        let event = parse(
+            #"{"type":"askUser","sessionId":"s1","requestId":"rid-7","items":[{"question":"选哪个？","options":[{"label":"A","description":"方案甲"},{"label":"B"}]},{"question":"自由输入？","options":[]}]}"#)
+        guard case let .askUserCard(sid, rid, items) = event else {
+            return XCTFail("期望 askUserCard，实得 \(String(describing: event))")
+        }
+        XCTAssertEqual(sid, "s1")
+        XCTAssertEqual(rid, "rid-7")
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(items[0].question, "选哪个？")
+        XCTAssertEqual(items[0].options.map(\.label), ["A", "B"])
+        XCTAssertEqual(items[0].options[0].detail, "方案甲")
+        XCTAssertEqual(items[0].options[1].detail, nil)
+        XCTAssertEqual(items[1].options.count, 0)
+    }
+
+    func testAskUserCardFrameMissingRequestIdIsNilNotCrash() {
+        // 旧卡无 requestId（案 B 宽松落库同律）：卡仍到站（渲染只读），rid = nil。
+        guard case let .askUserCard(_, rid, items) = parse(
+            #"{"type":"askUser","sessionId":"s1","items":[{"question":"q","options":[]}]}"#)
+        else { return XCTFail("期望 askUserCard") }
+        XCTAssertNil(rid)
+        XCTAssertEqual(items.count, 1)
+    }
+
+    func testAskUserCardFrameBlankRequestIdNormalizesToNil() {
+        // 空白 requestId 与缺席同态（引擎侧 requestId.filter(_.nonEmpty) 对齐）。
+        guard case .askUserCard(_, nil, _) = parse(
+            #"{"type":"askUser","sessionId":"s1","requestId":"  ","items":[]}"#)
+        else { return XCTFail("期望 askUserCard") }
+    }
+
+    func testAskUserCardFrameMissingSessionIdIgnored() {
+        // 不可寻址帧（缺 sessionId）忽略，不炸。
+        XCTAssertNil(parse(#"{"type":"askUser","items":[]}"#))
+        XCTAssertNil(parse(#"{"type":"askUserClosed","requestId":"r"}"#))
+    }
+
+    func testAskUserClosedFrame() {
+        let event = parse(
+            #"{"type":"askUserClosed","sessionId":"s1","requestId":"rid-7","sourceSession":"s2","reason":"root-withdrew"}"#)
+        XCTAssertEqual(event, .askUserClosed(sessionId: "s1", requestId: "rid-7", reason: "root-withdrew"))
+        // 缺 requestId/reason = nil（加宽纪律）。
+        XCTAssertEqual(parse(#"{"type":"askUserClosed","sessionId":"s1"}"#),
+                       .askUserClosed(sessionId: "s1", requestId: nil, reason: nil))
+    }
+
     func testUnknownFutureFrameYieldsUnknownNotCrash() {
         // 加宽纪律：未来新帧留名不炸。
         XCTAssertEqual(parse(#"{"type":"futureFrame","x":1}"#), .unknown(type: "futureFrame"))

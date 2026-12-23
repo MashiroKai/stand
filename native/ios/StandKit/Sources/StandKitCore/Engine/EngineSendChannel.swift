@@ -72,6 +72,12 @@ public enum EngineEvent: Equatable, Sendable {
     case sessionList(sessions: [SessionSummary], activeId: String?)
     /// 附件已落盘回执（attachmentsSaved：附件元素 {name,type,path}）。
     case attachmentsSaved(sessionId: String, attachments: [MessageAttachment])
+    /// askUser 卡到站（B-4 作答通道；引擎随行落盘 ⇒ 刷新后镜像行权威呈现；
+    /// live 面凭本帧即时触发刷新/通知）。帧面 {type,sessionId,items,requestId?}。
+    case askUserCard(sessionId: String, requestId: String?, items: [ParsedAskItem])
+    /// askUser 卡收口（B-4；GatewayMain 广播 {type,sessionId,requestId,sourceSession,reason}：
+    /// 根撤单 root-withdrew 等；作答收口走落库行 + askUserClosed 双腿，卡面以已答扫描为准）。
+    case askUserClosed(sessionId: String, requestId: String?, reason: String?)
     /// 未识别帧（加宽纪律：留名不炸）。
     case unknown(type: String)
 }
@@ -134,6 +140,21 @@ public enum EngineEventFrame {
             guard let sid = obj["sessionId"] as? String else { return nil }
             let atts = Self.decodeAttachments(obj["attachments"])
             return .attachmentsSaved(sessionId: sid, attachments: atts)
+        case "askUser":
+            // askUser 卡到站帧（B-4）：items 复用渲染层 ParsedAskItem 解析（同模块）；
+            // sessionId 缺席 = 不可寻址，忽略。items 形态不合 = 空数组（卡面空渲染）。
+            guard let sid = obj["sessionId"] as? String else { return nil }
+            let rid = (obj["requestId"] as? String).map { $0.trimmingCharacters(in: .whitespaces) }
+            return .askUserCard(sessionId: sid,
+                                requestId: (rid?.isEmpty == false) ? rid : nil,
+                                items: MessageContent.askItems(obj["items"]))
+        case "askUserClosed":
+            // 卡收口广播（B-4）：根撤单等；缺 sessionId = 无法寻址，忽略。
+            guard let sid = obj["sessionId"] as? String else { return nil }
+            let rid = obj["requestId"] as? String
+            return .askUserClosed(sessionId: sid,
+                                  requestId: (rid?.isEmpty == false) ? rid : nil,
+                                  reason: obj["reason"] as? String)
         case let t?:
             // 已知收据族不在此（SendFrameFactory 先行）；其余类型留名不炸。
             if t == "messageDuplicate" || t == "messageRecalled" || t == "workRefused" || t == "error" {
@@ -197,6 +218,28 @@ public enum SendFrameFactory {
         Self.encode(["type": "recallMessage", "sessionId": sessionId])
     }
 
+    /// askUser 卡作答帧（B-4 作答通道）。对齐锚点：引擎
+    /// `WsSessionChatHandlers.handleAskUserAnswer` 入站键面
+    /// `{type:"askUserAnswer", sessionId, answers:[…], requestId}`——answers 逐项 =
+    /// 卡面逐题作答（引擎侧 answers.mkString("\n") 拼注入）；requestId 旧卡缺席 =
+    /// 空串（引擎 getOrElse("")）；附件腿（/api/askuser/attachments 上传回执）本批不接。
+    public static func askUserAnswer(sessionId: String, answers: [String], requestId: String) -> String {
+        Self.encodeAny([
+            "type": "askUserAnswer",
+            "sessionId": sessionId,
+            "answers": answers,
+            "requestId": requestId,
+        ])
+    }
+
+    /// 混合值型帧构造（answers 是数组；键序 sortedKeys 与 encode 同律）。
+    static func encodeAny(_ obj: [String: Any]) -> String {
+        guard JSONSerialization.isValidJSONObject(obj),
+              let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])
+        else { return "{}" }
+        return String(data: data, encoding: .utf8) ?? "{}"
+    }
+
     /// 收据解析：只认 messageDuplicate / messageRecalled / workRefused / error 四种；
     /// 其余帧（流式增量/sessionList/bridgeUser/…）→ nil（渲染面，B-2 不消费）。
     /// 加宽纪律：缺键安全（messageDuplicate 缺 clientMessageId ⇒ nil，不炸）。
@@ -239,6 +282,9 @@ public protocol EngineSendChannel: Sendable, AnyObject {
     func connect() async throws
     /// 写出一条用户文本帧。传输层失败抛错（条目回 pending）；写出成功后等确认腿。
     func sendUserText(sessionId: String, content: String, clientMessageId: String) async throws
+    /// 发送 askUser 卡作答帧（B-4 作答通道）。fire-frame 语义：写出成功 ≠ 卡已收口；
+    /// 权威面 = 引擎落库的作答行（user 行 answerOf=requestId，刷新收平）。
+    func sendAskUserAnswer(sessionId: String, answers: [String], requestId: String) async throws
     /// 撤回该会话最后一条用户消息，等 messageRecalled 应答返回 success。
     /// 同一会话同时只允许一个在飞撤回（后到者等前者）。
     func recallLastUserMessage(sessionId: String) async throws -> Bool

@@ -17,13 +17,21 @@ public struct MessageRowView: View {
     let attachments: AttachmentStore?
     /// 撤回动作（user 行长按/右键 → model.recallLastUserMessage）。
     var onRecall: (() -> Void)? = nil
+    /// askUser 卡作答动作（B-4 作答通道：requestId + 逐题 answers；nil = 只读形态）。
+    var onAskAnswer: ((String, [String]) -> Void)? = nil
+    /// askUser 作答在飞（requestId 集合；卡面提交按钮态 + 防双击）。
+    var isSubmittingAsks: Set<String> = []
 
     public init(message: MirroredMessage, resolvedAsks: [String: String] = [:],
-                attachments: AttachmentStore? = nil, onRecall: (() -> Void)? = nil) {
+                attachments: AttachmentStore? = nil, onRecall: (() -> Void)? = nil,
+                onAskAnswer: ((String, [String]) -> Void)? = nil,
+                isSubmittingAsks: Set<String> = []) {
         self.message = message
         self.resolvedAsks = resolvedAsks
         self.attachments = attachments
         self.onRecall = onRecall
+        self.onAskAnswer = onAskAnswer
+        self.isSubmittingAsks = isSubmittingAsks
     }
 
     public var body: some View {
@@ -56,7 +64,11 @@ public struct MessageRowView: View {
                        timestampMs: message.timestampMs)
         case let .askUser(requestId, items):
             AskUserCardView(requestId: requestId, items: items,
-                            resolvedAnswer: requestId.flatMap { resolvedAsks[$0] })
+                            resolvedAnswer: requestId.flatMap { resolvedAsks[$0] },
+                            isSubmitting: requestId.map { isSubmittingAsks.contains($0) } ?? false,
+                            onAnswer: requestId.flatMap { rid in
+                                onAskAnswer.map { answer in { answers in answer(rid, answers) } }
+                            })
         case let .agent(agentId, text):
             AgentRowView(agentId: agentId, text: text, timestampMs: message.timestampMs)
         case let .askPermission(toolName, summary, input):
@@ -607,12 +619,24 @@ struct AskRowView: View {
     }
 }
 
-// MARK: - askUser 选项卡（只读渲染）
+// MARK: - askUser 选项卡（B-4 作答通道：可寻址未答卡 = 交互作答；旧卡/已答/无动作 = 只读）
 
 struct AskUserCardView: View {
     let requestId: String?
     let items: [ParsedAskItem]
     let resolvedAnswer: String?
+    /// 作答在飞（提交按钮态）。
+    var isSubmitting: Bool = false
+    /// 作答动作（answers 逐项 = 逐题作答；nil = 只读形态，B-3 调用方兼容）。
+    var onAnswer: (([String]) -> Void)? = nil
+
+    /// 逐题作答面：question → 选中 label（有选项题）或自由文本（无选项题）。
+    @State private var drafts: [String: String] = [:]
+
+    /// 交互作答形态：卡可寻址（requestId 在）且未答且有作答动作。
+    private var isAnswerable: Bool {
+        requestId != nil && resolvedAnswer == nil && onAnswer != nil && !items.isEmpty
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -620,26 +644,17 @@ struct AskUserCardView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(item.question)
                         .font(.callout.weight(.medium))
-                    ForEach(item.options) { opt in
-                        HStack(spacing: 8) {
-                            Circle()
-                                .strokeBorder(Color.secondary.opacity(0.4), lineWidth: 1.2)
-                                .frame(width: 14, height: 14)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(opt.label)
-                                    .font(.callout)
-                                if let detail = opt.detail, !detail.isEmpty {
-                                    Text(detail)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .foregroundStyle(.primary)
+                    if isAnswerable {
+                        answerableItem(item)
+                    } else {
+                        readOnlyItem(item)
                     }
                 }
             }
             resolvedFace
+            if isAnswerable {
+                submitRow
+            }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -649,13 +664,95 @@ struct AskUserCardView: View {
         .accessibilityLabel("提问卡片")
     }
 
+    // MARK: 作答形态（可寻址未答卡）
+
+    @ViewBuilder
+    private func answerableItem(_ item: ParsedAskItem) -> some View {
+        if item.options.isEmpty {
+            TextField("输入作答…", text: Binding(
+                get: { drafts[item.question] ?? "" },
+                set: { drafts[item.question] = $0 }))
+                .textFieldStyle(.roundedBorder)
+                .font(.callout)
+        } else {
+            ForEach(item.options) { opt in
+                Button {
+                    drafts[item.question] = opt.label
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: drafts[item.question] == opt.label
+                            ? "largecircle.fill.circle" : "circle")
+                            .font(.system(size: 14))
+                            .foregroundStyle(drafts[item.question] == opt.label ? .blue : .secondary)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(opt.label)
+                                .font(.callout)
+                            if let detail = opt.detail, !detail.isEmpty {
+                                Text(detail)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("选择：\(opt.label)")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func readOnlyItem(_ item: ParsedAskItem) -> some View {
+        ForEach(item.options) { opt in
+            HStack(spacing: 8) {
+                Circle()
+                    .strokeBorder(Color.secondary.opacity(0.4), lineWidth: 1.2)
+                    .frame(width: 14, height: 14)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(opt.label)
+                        .font(.callout)
+                    if let detail = opt.detail, !detail.isEmpty {
+                        Text(detail)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .foregroundStyle(.primary)
+        }
+    }
+
+    /// 提交行：answers 逐项 = items 顺序（空题 = ""，引擎侧 join "\n"）；
+    /// 至少一题有着落才可提交；在飞 = 进度态。
+    private var submitRow: some View {
+        let answers = items.map { drafts[$0.question] ?? "" }
+        let hasAny = answers.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            if isSubmitting {
+                ProgressView()
+                    .controlSize(.small)
+            }
+            Button {
+                onAnswer?(answers)
+            } label: {
+                Text("作答")
+                    .font(.callout.weight(.semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(!hasAny || isSubmitting)
+            .accessibilityLabel("提交作答")
+        }
+    }
+
     @ViewBuilder
     private var resolvedFace: some View {
         if let answer = resolvedAnswer {
             Text("→ \(answer)")
                 .font(.callout)
-        } else {
-            Text("待作答（作答入口后续批次接）")
+        } else if !isAnswerable {
+            Text(requestId == nil ? "待作答（卡不可寻址：旧卡无 requestId）" : "待作答")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }

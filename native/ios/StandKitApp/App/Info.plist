@@ -9,5 +9,26 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<!-- B-4 深链：stand://（session/<id>[?ask=<rid>]、compose?text=）。 -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>space.mystand.native</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>stand</string>
+			</array>
+		</dict>
+	</array>
+	<!-- B-4 后台刷新：BGAppRefreshTask（space.mystand.native.refresh）。 -->
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>space.mystand.native.refresh</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
 </dict>
 </plist>

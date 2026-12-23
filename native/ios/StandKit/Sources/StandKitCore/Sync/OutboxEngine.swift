@@ -145,6 +145,24 @@ public final class OutboxEngine: @unchecked Sendable {
         }
     }
 
+    // MARK: askUser 作答通道（B-4）
+
+    /// askUser 卡作答帧直发：即时交互帧，**不发件箱化**——作答语义与 web 同口径
+    ///（卡在站才有作答意义，无「离线补发作答」语义；通道未连 = 如实 false，
+    /// 卡保留可再答）。权威面 = 引擎落库的作答行（user 行 answerOf=requestId），
+    /// 由调用方刷新收平；本方法只负责帧写出。
+    @discardableResult
+    public func sendAskUserAnswer(sessionId: String, answers: [String], requestId: String) async -> Bool {
+        guard let channel else { return false }
+        do {
+            try await channel.sendAskUserAnswer(
+                sessionId: sessionId, answers: answers, requestId: requestId)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     // MARK: 撤回（镜像失效处理）
 
     /// 撤回该会话最后一条用户消息：引擎删行（messageRecalled 应答）→ 镜像标占位

@@ -22,6 +22,8 @@ public enum ScrollPerfProbe {
         let p95FrameMs: Double
         let jankFrames: Int
         let longestFrameMs: Double
+        /// B-4 内存腿：采样收口时的进程物理足迹（KB；phys_footprint）。
+        let footprintKB: Int64
         let device: String
         let os: String
     }
@@ -135,6 +137,7 @@ final class FrameRecorder: NSObject {
             avgFps: (avgFps * 10).rounded() / 10,
             p50FrameMs: p(0.5), p95FrameMs: p(0.95),
             jankFrames: jank, longestFrameMs: longest,
+            footprintKB: MemoryProbe.footprintKB(),
             device: UIDevice.current.model,
             os: UIDevice.current.systemVersion)
     }

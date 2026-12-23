@@ -81,4 +81,40 @@ final class SendFrameFactoryTests: XCTestCase {
             #"{"type":"messageDuplicate","sessionId":"s1","clientMessageId":"c","futureKey":{"a":1}}"#)
         XCTAssertEqual(r, .duplicate(clientMessageId: "c"))
     }
+
+    // MARK: askUser 作答帧（B-4；引擎锚点 WsSessionChatHandlers.handleAskUserAnswer）
+
+    func testAskUserAnswerFrameKeyFace() throws {
+        let text = SendFrameFactory.askUserAnswer(
+            sessionId: "s1", answers: ["选项 A", "自由文本"], requestId: "rid-9")
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        XCTAssertEqual(obj["type"] as? String, "askUserAnswer")
+        XCTAssertEqual(obj["sessionId"] as? String, "s1")
+        XCTAssertEqual(obj["requestId"] as? String, "rid-9")
+        XCTAssertEqual(obj["answers"] as? [String], ["选项 A", "自由文本"])
+        // 恰四键（引擎按键取值，多键无害但契约面钉死防漂移）。
+        XCTAssertEqual(Set(obj.keys), ["type", "sessionId", "answers", "requestId"])
+    }
+
+    func testAskUserAnswerFrameEmptyRequestIdStillEmitted() throws {
+        // 旧卡无 requestId：引擎 getOrElse("") ⇒ 空串仍要写出（键在值空）。
+        let text = SendFrameFactory.askUserAnswer(sessionId: "s1", answers: ["x"], requestId: "")
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        XCTAssertEqual(obj["requestId"] as? String, "")
+        XCTAssertEqual(obj["answers"] as? [String], ["x"])
+    }
+
+    func testAskUserAnswerFrameEmptyAnswersArray() throws {
+        // 空数组也是合法 answers（引擎 mkString("\n") = 空 注入；客户端 UI 已闸，
+        // 传输层不二次判——契约面钉「数组键恒在」）。
+        let text = SendFrameFactory.askUserAnswer(sessionId: "s1", answers: [], requestId: "r")
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        XCTAssertEqual(obj["answers"] as? [String], [])
+    }
+
+    func testParseReceiptDoesNotConsumeAskUserAnswer() {
+        // 作答帧是入站请求（引擎消费），不是收据族——解析器不得误吞。
+        XCTAssertNil(SendFrameFactory.parseReceipt(
+            SendFrameFactory.askUserAnswer(sessionId: "s1", answers: ["x"], requestId: "r")))
+    }
 }
