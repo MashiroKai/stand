@@ -161,4 +161,53 @@ class NeblinkModelSpec extends CatsEffectSuite:
     assertEquals(cfg.map(_.logto), Right(None))
   }
 
+  // ===== C10/C11（多租户阶段 1 项 6）：分槽表跨进程写锁 + activeSlot 只写不读 =====
+  //
+  // 隔离口径：loadOrCreateAtAccount 显式吃机器根 ⇒ 用临时根直驱，全程不触宿主身份。
+
+  import cats.syntax.all.*
+
+  private def registrationsOf(machineRoot: os.Path): Map[String, io.circe.Json] =
+    io.circe.parser
+      .parse(os.read(machineRoot / "device.json"))
+      .toOption
+      .flatMap(_.hcursor.downField("registrations").as[Map[String, io.circe.Json]].toOption)
+      .getOrElse(Map.empty)
+
+  private def c10Root(): os.Path =
+    os.Path(java.nio.file.Files.createTempDirectory("c10-slot-lock").toRealPath().toString, os.pwd)
+
+  test("C10 并发写槽不丢更新：同机根两账号并发建身份 ⇒ 锁内重读合并，两槽行都在") {
+    val root = c10Root()
+    try
+      val ids = List(
+        DeviceIdentity.loadOrCreateAtAccount(root, "acct-a"),
+        DeviceIdentity.loadOrCreateAtAccount(root, "acct-b")
+      ).parSequence.unsafeRunSync()
+      assert(ids(0).deviceId != ids(1).deviceId, "distinct accounts mint distinct identities")
+      val rows = registrationsOf(root)
+      assertEquals(rows.keySet, Set("acct-a", "acct-b"), "no lost update: both slot rows survive")
+    finally os.remove.all(root)
+  }
+
+  test("C11 activeSlot 只写不读：后写者刷新 echo，先写槽行存活，读取只走 registrations 表") {
+    val root = c10Root()
+    try
+      val a = DeviceIdentity.loadOrCreateAtAccount(root, "acct-a").unsafeRunSync()
+      val b = DeviceIdentity.loadOrCreateAtAccount(root, "acct-b").unsafeRunSync()
+      assert(a.deviceId != b.deviceId, "per-account slots stay distinct")
+      val raw = io.circe.parser.parse(os.read(root / "device.json")).toOption.get
+      assertEquals(
+        raw.hcursor.downField("activeSlot").as[String].toOption,
+        Some("acct-b"),
+        "activeSlot echoes the last writer (write-only contract; reads resolve the slot by account sub)"
+      )
+      assertEquals(
+        registrationsOf(root).keySet,
+        Set("acct-a", "acct-b"),
+        "the echo update must not drop the earlier slot row"
+      )
+    finally os.remove.all(root)
+  }
+
 end NeblinkModelSpec
