@@ -96,6 +96,24 @@ private[neblink] final class PortalTunnelBridge(
   LagScorecard.current.setDegradedFlag("v2-off", !portalV2)
 
   /**
+   * [2026-12-23 隧道代际丢帧口批] 本连接代际 uid：body 面死信件的 cycleId 键
+   * （同代际内同帧去重、跨代际各留一件——与死信区「跨周期是两个事件」同款裁定）。
+   */
+  private val connUid: String = java.util.UUID.randomUUID().toString
+
+  // [丢帧口批] 把 sender 的「已交 JDK 且未出线」观察接进死信区（写失败面，连接
+  // 存续期；teardown 面走 [[preserveUnconfirmedInFlight]]，同键去重）。
+  locally {
+    val self = this
+    sender.lossObserver = text =>
+      self.deadLetterLostFrame(
+        text,
+        PortalUplinkDeadLetter.SourceWriteLoss,
+        "relay frame write failed mid-connection (frame handed to the socket and never delivered)"
+      )
+  }
+
+  /**
    * portal 请求**配对日志**的限频器（作者 2026-12-14 20:15 令「requestId 与响应的
    * 配对日志，能看出一条请求卡在哪」）。
    *
@@ -1449,8 +1467,8 @@ private[neblink] final class PortalTunnelBridge(
    */
   def teardown(): IO[Unit] =
     IO {
-      val channels = new java.util.ArrayList[BodyChannel]()
-      bodyChannels.values.forEach(channels.add)
+      val channels = new java.util.ArrayList[(String, BodyChannel)]()
+      bodyChannels.forEach((rid, ch) => channels.add((rid, ch)))
       bodyChannels.clear()
       val cycles = new java.util.ArrayList[WsCycle]()
       wsCycles.values.forEach(cycles.add)
@@ -1461,11 +1479,29 @@ private[neblink] final class PortalTunnelBridge(
         val out = scala.collection.mutable.ListBuffer.empty[A]
         list.forEach(out += _)
         out.toList
-      drain(channels).traverse_(cancelCycle) *>
+      // [2026-12-23 隧道代际丢帧口批 ①] 在飞 body 周期给明确终态（审计面）：修前
+      // teardown 只静默 cancel——0 日志 0 死信，浏览器侧 body 流挂到 relay
+      // body-idle 超时还看不出是谁把它弄丢的。每周期一行 WARN 留痕。
+      drain(channels).traverse_ { (rid, _) =>
+        IO(
+          logger.warn(
+            s"portal body cycle torn down at tunnel generation switch: requestId=$rid — mid-stream abort, " +
+              "uplink remainder lost with the dead socket (unconfirmed in-flight frame goes to the dead-letter " +
+              "zone for hole-fill replay; the browser end is bounded by the relay body-idle timeout)"
+          )
+        )
+      } *>
+        // [②] 已交 JDK、结局未确认的在飞帧 ⇒ 死信（宁重勿丢）。代际切换竞态口里
+        // 唯一可捕的面——其后的帧从未构造，body 流源已随纤维取消。
+        IO(preserveUnconfirmedInFlight()) *>
+        drain(channels).traverse_ { (_, ch) => cancelCycle(ch) } *>
         drain(cycles).traverse_(cancelPumps) *>
         // #949 面二：连接收尾时仍在 uplink inbox 排队的件 ⇒ 死信落盘（带来源
         // 与 requestId），relay 恢复后按序补投——永不静默消失（#944 同款）。
-        drain(cycles).traverse_(preservePendingUplink) *>
+        // [③] 顺带回报「队列里是否已有 close 族件」，供 [④] 判定补发终态。
+        drain(cycles).traverse { c =>
+          preservePendingUplink(c).flatMap(sawClose => preserveRelayCloseTerminal(c, sawClose))
+        }.void *>
         IO {
           drain(cycles).foreach { c =>
             val local = c.local
@@ -1484,14 +1520,17 @@ private[neblink] final class PortalTunnelBridge(
    * 数据），控制队列随后——周期已死，其 `open_result`/`relay_close` 补投与否对
    * 远端都是「无此周期即丢」，落盘只为可审计、不为语义。
    */
-  private def preservePendingUplink(c: WsCycle): IO[Unit] = IO {
+  private[neblink] def preservePendingUplink(c: WsCycle): IO[Boolean] = IO {
+    var sawCloseFamily = false
     def drain(queue: java.util.concurrent.BlockingQueue[WsCycle.UplinkItem]): Unit =
       var item = queue.poll()
       while item != null do
+        val kind = c.itemKind(item)
+        if isCloseFamilyKind(kind) then sawCloseFamily = true
         PortalUplinkDeadLetter.enqueueSync(
           c.requestId,
           PortalUplinkDeadLetter.SourceTeardown,
-          c.itemKind(item),
+          kind,
           PortalWireCodec.encode(c.itemFrame(item)),
           c.itemBytes(item),
           "connection ended with the item still queued in the uplink inbox",
@@ -1500,7 +1539,87 @@ private[neblink] final class PortalTunnelBridge(
         item = queue.poll()
     drain(c.uplink)
     drain(c.uplinkControl)
+    // close 族件（relay_close/stop）已在队列里 ⇒ 周期本就有上行终态，无需补发。
+    sawCloseFamily
   }
+
+  /** close 族件判定（供 teardown 终态补发判定；kind 与 [[WsCycle.itemKind]] 同域）。 */
+  private def isCloseFamilyKind(kind: String): Boolean = kind == "relay_close" || kind == "stop"
+
+  /**
+   * [2026-12-23 隧道代际丢帧口批 ④] WS 周期显式终态：活周期被代际切换拆掉、队列
+   * 无 close 族件且 relay 未发过下行 close ⇒ 死信补发一条 `relay_close`（code=1001
+   * going away），下一连接按序补投 ⇒ relay 拆槽并给浏览器发 Close——修前浏览器侧
+   * WS 只能挂到自身超时。周期已有终态（队列 close 族 / relay 下行 close）则跳过。
+   */
+  private[neblink] def preserveRelayCloseTerminal(c: WsCycle, closeFamilySeen: Boolean): IO[Unit] = IO {
+    if !closeFamilySeen && !c.relayClosed.get() then
+      PortalUplinkDeadLetter.enqueueSync(
+        c.requestId,
+        PortalUplinkDeadLetter.SourceTeardown,
+        "relay_close",
+        PortalWireCodec.encode(PortalWireCodec.WsClose(c.requestId, 1001, "engine tunnel generation switch")),
+        0L,
+        "connection ended with the ws cycle still open — explicit terminal so the relay closes the browser side",
+        c.uid
+      )
+  }
+
+  /**
+   * [②] teardown 竞态口：把 sender 上「已交 JDK、结局未确认」的在飞帧整帧取走
+   * 并死信落盘（[[RelayFrameSender.captureUnconfirmedFrame]]）。
+   */
+  private def preserveUnconfirmedInFlight(): Unit =
+    sender.captureUnconfirmedFrame().foreach { text =>
+      deadLetterLostFrame(
+        text,
+        PortalUplinkDeadLetter.SourceTeardown,
+        "tunnel teardown with the frame unconfirmed on the dead socket (generation switch)"
+      )
+    }
+
+  /**
+   * [丢帧口批] 「已交 JDK 且未出线」帧的死信路由：只收 body/ws 数据族（整帧）；
+   * 控制/分片族留痕即止（分片残件补投出去也无法独立重组，pong 类无语义）。
+   */
+  private def deadLetterLostFrame(text: String, source: String, reason: String): Unit =
+    PortalWireCodec.decode(text) match
+      case Right(f: PortalWireCodec.BodyFrame) =>
+        PortalUplinkDeadLetter.enqueueSync(
+          f.requestId,
+          source,
+          "body_frame",
+          text,
+          f.data.length.toLong,
+          reason,
+          connUid
+        )
+      case Right(f: PortalWireCodec.WsDataFrame) =>
+        PortalUplinkDeadLetter.enqueueSync(
+          f.requestId,
+          source,
+          "ws_data_frame",
+          text,
+          f.data.length.toLong,
+          reason,
+          connUid
+        )
+      case Right(f: PortalWireCodec.WsFrame) =>
+        PortalUplinkDeadLetter.enqueueSync(
+          f.requestId,
+          source,
+          "ws_frame",
+          text,
+          f.data.length.toLong,
+          reason,
+          connUid
+        )
+      case Right(_) =>
+        logger.debugSync(s"relay frame loss observer: control/fragment family not dead-lettered (${text.length} chars)")
+      case Left(rej) =>
+        logger.warnSync(
+          s"relay frame loss observer: undecodable frame not dead-lettered (${text.length} chars): ${rej.code}"
+        )
 
   /**
    * #949 面二·补投腿：按入队序把死信区残件经**当前连接**的 sender 补投上去
@@ -1538,15 +1657,16 @@ private[neblink] final class PortalTunnelBridge(
               .traverse_(sender.send)
           case _ =>
             sender.send(entry.frameText)
-      else if !portalV2 && entry.kind == "ws_frame" &&
+      else if !portalV2 && (entry.kind == "ws_frame" || entry.kind == "body_frame") &&
         entry.frameText.getBytes(UTF_8).length > RelayFragment.RawSliceBytes
       then
-        // P2（2026-12-16）：v1 整帧面且超大 ws_frame 死信**不重放**——重放会再次用
+        // P2（2026-12-16）：v1 整帧面且超大整帧死信**不重放**——重放会再次用
         // 一条 4 MiB 级整帧占死单发位（正是断链根因）；旧对端不认分片帧，跳过并留痕
-        // 计数，让当前连接/后续周期优先恢复。
+        // 计数，让当前连接/后续周期优先恢复。2026-12-23 丢帧口批：body_frame 死信
+        // 同面同判（256KiB chunk base64 ≈349K 字符，v1 无分片同样占死单发位）。
         PortalRelayMetrics.recordDeadLetterOversizeV1Skipped()
         logger.warnSync(
-          s"portal uplink dead-letter replay: skipped oversized v1 ws_frame id=${entry.id} " +
+          s"portal uplink dead-letter replay: skipped oversized v1 ${entry.kind} id=${entry.id} " +
             s"bytes=${entry.bytes} (threshold=${RelayFragment.RawSliceBytes}, portalV2=false)"
         )
         IO.unit
@@ -1694,12 +1814,29 @@ private[neblink] final class RelayFrameSender(
    * `lock`; null = position known free.
    */
   private var inFlight: CompletableFuture[WebSocket] = null
+
+  /**
+   * The frame text handed to `ws.sendText` together with [[inFlight]] — the
+   * possibly-lost frame's identity for the teardown capture and the
+   * predecessor-loss dead-letter（2026-12-23 隧道代际丢帧口批）. Guarded by
+   * `lock`; null = no unconfirmed frame.
+   */
+  private var inFlightText: String = null
   @volatile private var stalledInFlight: Boolean = false
   private val lastStallAtMs = new java.util.concurrent.atomic.AtomicLong(0L)
 
   // ── 阶段 2（2026-12-05）：控制面欠帧与节拍窗口读数 ──────────────────────
 
   private val logger = NebflowLogger.forName("stand.neblink.relay")
+
+  /**
+   * [2026-12-23 隧道代际丢帧口批] 在飞帧「已交 JDK 且未出线即死」的观察者
+   * （回调 = 整帧原文）。触发位：[[drainPrevious]] 前驱写失败判死 /
+   * [[enqueueAndAwait]] 真写失败两处——修前这两处要么静默吞掉要么只抛给一个
+   * 可能已被 cancel 吞掉的错误路径，丢帧零痕迹。由桥在构造时接线（decode +
+   * 死信落盘）；sender 自身不依赖编解码面，回调绝不抛。
+   */
+  private[neblink] var lossObserver: String => Unit = _ => ()
 
   /** 最近一次**隧道控制帧**成功出线的时刻（0 = 本连接从未出线）。 */
   private val lastControlWriteAtMs = new java.util.concurrent.atomic.AtomicLong(0L)
@@ -2032,31 +2169,53 @@ private[neblink] final class RelayFrameSender(
    */
   private def drainPrevious(positionDeadlineNs: Long): Unit =
     val predecessor = inFlight
+    val predecessorText = inFlightText
     inFlight = null
-    if predecessor != null && !predecessor.isDone then
-      val remainingNs = math.max(0L, positionDeadlineNs - System.nanoTime())
-      try
-        predecessor.get(remainingNs, TimeUnit.NANOSECONDS)
+    inFlightText = null
+    if predecessor != null then
+      if !predecessor.isDone then
+        val remainingNs = math.max(0L, positionDeadlineNs - System.nanoTime())
+        try
+          predecessor.get(remainingNs, TimeUnit.NANOSECONDS)
+          stalledInFlight = false
+        catch
+          case _: TimeoutException =>
+            // Still in flight ⇒ still holding the single-send position: keep the
+            // accounting (the doc promise above) so the NEXT send drains it
+            // instead of bouncing off the held position through the retry loop.
+            inFlight = predecessor
+            inFlightText = predecessorText
+            throw previousStallTimeout()
+          case e: InterruptedException =>
+            // Interrupted mid-drain: the predecessor was NOT cancelled and keeps
+            // the position — same accounting as the timeout face.
+            inFlight = predecessor
+            inFlightText = predecessorText
+            Thread.currentThread().interrupt()
+            throw e
+          case e: ExecutionException =>
+            observePredecessorLoss(predecessorText)
+            stalledInFlight = false // position free either way; our send reports the socket honestly
+      else if predecessor.isCompletedExceptionally then
+        // [2026-12-23 隧道代际丢帧口批] 已被记账保留的前驱（写停摆那帧）在两次 send
+        // 之间死了——修前这里直接放行、失败零痕迹（正是 :1849-1850 的吞面）。留痕 +
+        // 死信后照常放行（真断 socket 会诚实失败）。
+        observePredecessorLoss(predecessorText)
         stalledInFlight = false
-      catch
-        case _: TimeoutException =>
-          // Still in flight ⇒ still holding the single-send position: keep the
-          // accounting (the doc promise above) so the NEXT send drains it
-          // instead of bouncing off the held position through the retry loop.
-          inFlight = predecessor
-          throw previousStallTimeout()
-        case e: InterruptedException =>
-          // Interrupted mid-drain: the predecessor was NOT cancelled and keeps
-          // the position — same accounting as the timeout face.
-          inFlight = predecessor
-          Thread.currentThread().interrupt()
-          throw e
-        case _: ExecutionException =>
-          stalledInFlight = false // position free either way; our send reports the socket honestly
-      end try
+      else stalledInFlight = false
     else stalledInFlight = false
     end if
   end drainPrevious
+
+  /** 前驱帧「已交 JDK 且未出线」的留痕 + 死信观察（绝不抛——观察失败不改变发送语义）。 */
+  private def observePredecessorLoss(predecessorText: String): Unit =
+    logger.warnSync(
+      s"relay predecessor frame write FAILED — frame lost (never delivered): " +
+        s"${Option(predecessorText).map(t => s"${t.length} chars").getOrElse("text unavailable")}"
+    )
+    if predecessorText != null then
+      try lossObserver(predecessorText)
+      catch case _: Throwable => ()
 
   /**
    * Enqueue behind the (now expected-free) single-send position and await the
@@ -2088,29 +2247,41 @@ private[neblink] final class RelayFrameSender(
             null
       if fut != null then
         inFlight = fut
+        inFlightText = text
         try
           // (InterruptedException propagates with `inFlight` still set on
           // purpose: the future was not cancelled and keeps the position —
           // the next send drains it, same accounting as drainPrevious.)
           fut.get(sendTimeoutSec.toLong, TimeUnit.SECONDS)
           inFlight = null
+          inFlightText = null
           done = true
         catch
           case e: ExecutionException =>
             inFlight = null
+            inFlightText = null
             e.getCause match
               case ise: IllegalStateException if !ws.isOutputClosed() =>
                 pendingRejection = ise
                 parkBeforeRetry()
-              case c: Exception => throw c
+              case c: Exception =>
+                // [2026-12-23 隧道代际丢帧口批] 真写失败：帧已交 JDK 且未出线——
+                // 不再静默丢弃（fibre 随后可能被 cancel 吞掉错误路径，但这条观察
+                // 在阻塞线程上照样跑：留痕 + 死信落盘，错误照旧上抛）。
+                logger.warnSync(
+                  s"relay frame write FAILED — frame lost (never delivered): ${text.length} chars"
+                )
+                try lossObserver(text)
+                catch case _: Throwable => ()
+                throw c
               case c => throw new ExecutionException(c)
           case _: TimeoutException =>
             // Write budget exhausted while the frame is STILL in flight (`get`
             // with timeout does not cancel it — it keeps holding the single-send
-            // position). Keep it tracked so the NEXT send drains instead of
-            // bouncing off the position misleadingly; fail THIS cycle only and
-            // never abort the socket: a stalled write is not a session death
-            // verdict (the write may still complete once the path recovers).
+            // position). Keep it tracked (with its text) so the NEXT send drains
+            // instead of bouncing off the position misleadingly; fail THIS cycle
+            // only and never abort the socket: a stalled write is not a session
+            // death verdict (the write may still complete once the path recovers).
             throw writeStallTimeout()
 
         end try
@@ -2120,6 +2291,36 @@ private[neblink] final class RelayFrameSender(
     end while
 
   end enqueueAndAwait
+
+  /**
+   * [2026-12-23 隧道代际丢帧口批] teardown 竞态口捕获：连接死亡瞬间，凡已交
+   * `ws.sendText` 而结局未确认（仍在飞 / 写失败）的帧——修前随取消静默蒸发
+   * （cancellation 把 send 的失败结果连同「portal http cycle failed」一起吞掉，
+   * 事故窗 0 日志 0 死信）。修后由 [[PortalTunnelBridge.teardown]] 调本口整帧
+   * 取走，死信落盘、下一连接按序补投（活周期上补洞；周期已死则对端 unknown-cycle
+   * 拒收——宁重勿丢，与死信区同款语义）。
+   *
+   * 取不到锁（250ms 上限）＝一个在飞写还占着位置 ⇒ 不与垂死发送抢锁，放弃本口
+   * （该帧结局由 drainPrevious / enqueueAndAwait 写失败面的留痕覆盖）。
+   */
+  private[neblink] def captureUnconfirmedFrame(): Option[String] =
+    try
+      if !lock.tryLock(250L, TimeUnit.MILLISECONDS) then None
+      else
+        try
+          val text = inFlightText
+          val unconfirmed =
+            text != null && (inFlight == null || !inFlight.isDone || inFlight.isCompletedExceptionally)
+          if unconfirmed then
+            inFlight = null
+            inFlightText = null
+            Some(text)
+          else None
+        finally lock.unlock()
+    catch
+      case e: InterruptedException =>
+        Thread.currentThread().interrupt()
+        None
 
   private def parkBeforeRetry(): Unit =
     try Thread.sleep(pendingRetryMillis)
