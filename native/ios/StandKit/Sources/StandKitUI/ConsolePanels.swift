@@ -2736,7 +2736,7 @@ struct UsageOverlayView: View {
             Text(title)
                 .font(DS.font(named: "meta"))
                 .foregroundStyle(DS.frameTextDim)
-            ForEach(rows.indices, id: \.self) { i in
+            ForEach(0..<rows.count, id: \.self) { i in
                 let r = rows[i]
                 HStack(spacing: DS.space(named: "s2")) {
                     Text(drillKeyDisplay(r.key))
@@ -2770,7 +2770,7 @@ struct UsageOverlayView: View {
         let rows = UsagePanelModel.drillTableRows(model.drillBuckets)
         return VStack(alignment: .leading, spacing: 0) {
             drillTableRowHeader
-            ForEach(rows.indices, id: \.self) { i in
+            ForEach(0..<rows.count, id: \.self) { i in
                 drillTableRow(rows[i])
                 if model.drillDim == .agent, expandedAgentKeys.contains(rows[i].key) {
                     drillCategoryRow(rows[i].key)
