@@ -95,9 +95,14 @@ class PluginHubGoldenCatalogSpec extends FunSuite:
     parse(os.read(contractDir / "index.json")).toOption.getOrElse(fail("golden index.json unparseable"))
 
   private lazy val goldenIndexIds: List[String] =
-    goldenIndexJson.hcursor.downField("plugins").as[List[Json]].toOption.getOrElse(Nil).flatMap(
-      _.hcursor.downField("id").as[String].toOption
-    )
+    goldenIndexJson.hcursor
+      .downField("plugins")
+      .as[List[Json]]
+      .toOption
+      .getOrElse(Nil)
+      .flatMap(
+        _.hcursor.downField("id").as[String].toOption
+      )
 
   /** 金样 index 里 kind 含 face 的 id 集（期望值从金样数据推导，不硬编码）。 */
   private def indexIdsWithFace(face: String): List[String] =
@@ -121,10 +126,13 @@ class PluginHubGoldenCatalogSpec extends FunSuite:
 
   private lazy val goldenSha: String =
     officeExpected.hcursor.downField("sha256").as[String].toOption.getOrElse(fail("expected.sha256 missing"))
+
   private lazy val goldenDigest: String =
     officeExpected.hcursor.downField("digest").as[String].toOption.getOrElse(fail("expected.digest missing"))
+
   private lazy val goldenSizeBytes: Long =
     officeExpected.hcursor.downField("sizeBytes").as[Long].toOption.getOrElse(fail("expected.sizeBytes missing"))
+
   private lazy val goldenFileCount: Int =
     officeExpected.hcursor.downField("fileCount").as[Int].toOption.getOrElse(fail("expected.fileCount missing"))
 
@@ -143,15 +151,17 @@ class PluginHubGoldenCatalogSpec extends FunSuite:
     // hub 侧：<base>/hub——index 原样 + 12 份 listing（office-viewers 用金样份）+ 金样 manifest
     fixture.serve("/hub/index.json", 200, goldenIndex)
     goldenIndexIds.foreach { id =>
-      val listingPath = if id == "office-viewers" then contractDir / "office-viewers" / "listing.json"
-      else listingsDir / s"$id.json"
+      val listingPath =
+        if id == "office-viewers" then contractDir / "office-viewers" / "listing.json"
+        else listingsDir / s"$id.json"
       if os.isFile(listingPath) then fixture.serve(s"/hub/$id/listing.json", 200, os.read(listingPath))
     }
     fixture.serve("/hub/office-viewers/manifest.json", 200, os.read(contractDir / "office-viewers" / "manifest.json"))
     // 安装侧：<base>/plugins——index 原样；manifest 仅把归档 URL 换成本地伺服（sha256/digest/sizeBytes 原样）
     val zipRel = "/plugins/office-viewers/0.1.0/office-viewers-0.1.0.zip"
     val goldenManifest = os.read(contractDir / "office-viewers" / "manifest.json")
-    val ossUrl = s"https://nebflow-releases.oss-cn-hangzhou.aliyuncs.com/plugins/office-viewers/0.1.0/office-viewers-0.1.0.zip"
+    val ossUrl =
+      s"https://nebflow-releases.oss-cn-hangzhou.aliyuncs.com/plugins/office-viewers/0.1.0/office-viewers-0.1.0.zip"
     val swapped = goldenManifest.replace(ossUrl, s"${fixture.base}$zipRel")
     precond(swapped != goldenManifest, "golden manifest must declare the OSS artifact URL (precond)")
     fixture.serve("/plugins/index.json", 200, goldenIndex)
@@ -193,18 +203,30 @@ class PluginHubGoldenCatalogSpec extends FunSuite:
   test("金样目录 search/filter：face=canvas 与 tag=docx 命中集与金样推导一致"):
     val env = mkGoldenEnv()
     try
-      val byFace = PluginHub.list(q = "", face = "canvas", tag = "", page = 1).unsafeRunSync()
-        .toOption.getOrElse(fail("face filter failed"))
+      val byFace = PluginHub
+        .list(q = "", face = "canvas", tag = "", page = 1)
+        .unsafeRunSync()
+        .toOption
+        .getOrElse(fail("face filter failed"))
       assertEquals(byFace.plugins.map(_.entry.id).sorted, indexIdsWithFace("canvas").sorted, "face=canvas 命中集")
-      val byTag = PluginHub.list(q = "", face = "", tag = "docx", page = 1).unsafeRunSync()
-        .toOption.getOrElse(fail("tag filter failed"))
+      val byTag = PluginHub
+        .list(q = "", face = "", tag = "docx", page = 1)
+        .unsafeRunSync()
+        .toOption
+        .getOrElse(fail("tag filter failed"))
       assertEquals(byTag.plugins.map(_.entry.id).sorted, indexIdsWithTag("docx").sorted, "tag=docx 命中集")
       assert(byTag.plugins.map(_.entry.id).contains("office-viewers"), "office-viewers 必在 docx 命中集")
-      val none = PluginHub.list(q = "zzz-no-such-token", face = "", tag = "", page = 1).unsafeRunSync()
-        .toOption.getOrElse(fail("q filter failed"))
+      val none = PluginHub
+        .list(q = "zzz-no-such-token", face = "", tag = "", page = 1)
+        .unsafeRunSync()
+        .toOption
+        .getOrElse(fail("q filter failed"))
       assertEquals(none.total, 0, "不存在的 token 零命中")
-      val byQ = PluginHub.list(q = "office", face = "", tag = "", page = 1).unsafeRunSync()
-        .toOption.getOrElse(fail("q=office failed"))
+      val byQ = PluginHub
+        .list(q = "office", face = "", tag = "", page = 1)
+        .unsafeRunSync()
+        .toOption
+        .getOrElse(fail("q=office failed"))
       assert(byQ.plugins.map(_.entry.id).contains("office-viewers"), "q=office 必含 office-viewers")
       assert(byQ.total >= 1)
     finally env.fixture.stop()

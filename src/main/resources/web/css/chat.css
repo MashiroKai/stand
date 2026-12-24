@@ -8254,7 +8254,9 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
      规则级三方并集：以下选择器在 base 缺席，按 theirs 文件序追加；同选择器
      分歧 6 处全取 base 新形态（no-clip / #5519 / #4651）——裁决记录见 MANIFEST。 ── */
 
- reset strips
+/* Markdown element styles — shared by .bubble.ai and .bubble.injected.
+   Injected bubbles render markdown (Mail/Delegate prompts & results), so they
+   need the same element rules: the global * {margin:0;padding:0} reset strips
    ul/ol indentation, which drops list markers OUTSIDE the bubble's left
    padding, and an unstyled pre overflows the bubble horizontally. */
 .md-body { white-space: normal; overflow-wrap: anywhere; min-width: 0; }

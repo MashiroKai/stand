@@ -267,9 +267,23 @@ class FinishToolSpec extends FunSuite:
           _ <- shell.executeBackground("sleep 3600", jobIdOverride = Some(ownJob))
           _ <- BgTaskRegistry.register(ownJob, sid, "my own task", kind = "local", rootSessionId = sid)
           // 子会话任务：sessionId 不同，但 rootSessionId == sid（waitingFor 会命中，tasksOf 不命中）
-          _ <- BgTaskRegistry.register(childJob, "delegate-fin3-child", "child task", kind = "remote", rootSessionId = sid, deviceName = "KAI")
+          _ <- BgTaskRegistry.register(
+            childJob,
+            "delegate-fin3-child",
+            "child task",
+            kind = "remote",
+            rootSessionId = sid,
+            deviceName = "KAI"
+          )
           // 兄弟会话任务：root 不同
-          _ <- BgTaskRegistry.register(siblingJob, "delegate-fin3-sib", "sibling task", kind = "remote", rootSessionId = "nebula-root", deviceName = "KAI")
+          _ <- BgTaskRegistry.register(
+            siblingJob,
+            "delegate-fin3-sib",
+            "sibling task",
+            kind = "remote",
+            rootSessionId = "nebula-root",
+            deviceName = "KAI"
+          )
           res <- FinishTool.call(minimal.asObject.get, ctx(Some(sid)))
         yield res
       ).unsafeRunSync() match

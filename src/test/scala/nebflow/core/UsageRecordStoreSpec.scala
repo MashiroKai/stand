@@ -640,7 +640,8 @@ class UsageRecordStoreSpec extends FunSuite:
     assertEquals(sess.cacheReadTokens, turns.map(_.cacheReadTokens.toLong).sum)
 
     // 失败尝试（status=failed）不计入总计（与面板 total 同口径，作者裁定 2026-12-19）
-    s.record(record(ts = 20_000L, input = 777, output = 88, cacheRead = 0).copy(status = LlmUsageRecord.StatusFailed)).unsafeRunSync()
+    s.record(record(ts = 20_000L, input = 777, output = 88, cacheRead = 0).copy(status = LlmUsageRecord.StatusFailed))
+      .unsafeRunSync()
     val aggAfterFailed = s.aggregate(None, None, None).unsafeRunSync()
     assertEquals(aggAfterFailed.totalInput + aggAfterFailed.totalOutput, expectedTotal)
     assertEquals(aggAfterFailed.failedCount, 1)

@@ -483,7 +483,9 @@ class FeishuAskWireSpec extends CatsEffectSuite:
     end for
   }
 
-  test("FA-C4 two clicks accumulate — the last answerable click forwards the merged fixed-length slots + A4 card update, no toast") {
+  test(
+    "FA-C4 two clicks accumulate — the last answerable click forwards the merged fixed-length slots + A4 card update, no toast"
+  ) {
     val seams = Seams()
     val p = plugin(seams)
     val ctx = HubCtx(

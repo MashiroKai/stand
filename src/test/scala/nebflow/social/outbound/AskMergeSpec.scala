@@ -10,7 +10,7 @@ import munit.FunSuite
  *
  * Root cause pinned here in its wire shape: feeding ONE action to
  * `AskPromptCodec.answers` yields a full-length array with every other slot ""
- —
+ * —
  * the hub consumes the whole ask on that single Answered and the unanswered
  * questions render "(skipped)". The accumulation turns N clicks into ONE
  * complete array.

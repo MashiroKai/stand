@@ -36,7 +36,9 @@ class TenantRegistrySpec extends FunSuite:
       "explicit ports outside the range are allowed (conflict-checked only — plan 口径)"
     )
 
-  test("add/list/remove roundtrip: original path kept (裁定 11), stand.json keys written, duplicates refused, port reclaimed"):
+  test(
+    "add/list/remove roundtrip: original path kept (裁定 11), stand.json keys written, duplicates refused, port reclaimed"
+  ):
     val root = machineRoot / "roots" / "stage0-a" // 任意绝对路径，不在 accounts/ 下
     val added = TenantRegistry.add(machineRoot, "work", "", root, autostart = false, explicitPort = None)
     val entry = added.toOption.getOrElse(sys.error("add must succeed"))
@@ -53,13 +55,17 @@ class TenantRegistrySpec extends FunSuite:
     assert(TenantRegistry.add(machineRoot, "other", "", root, false, None).isLeft, "duplicate root refused")
     // 第二个租户拿下一个最小空闲口
     val second =
-      TenantRegistry.add(machineRoot, "play", "", machineRoot / "roots" / "play", false, None).toOption
+      TenantRegistry
+        .add(machineRoot, "play", "", machineRoot / "roots" / "play", false, None)
+        .toOption
         .getOrElse(sys.error("second add must succeed"))
     assertEquals(second.port, 6142)
     // 回收：删 work ⇒ 6141 回池
     assertEquals(TenantRegistry.remove(machineRoot, "work"), Right(()))
     val third =
-      TenantRegistry.add(machineRoot, "third", "", machineRoot / "roots" / "third", false, None).toOption
+      TenantRegistry
+        .add(machineRoot, "third", "", machineRoot / "roots" / "third", false, None)
+        .toOption
         .getOrElse(sys.error("third add must succeed"))
     assertEquals(third.port, 6141, "removed lease is reclaimed (occupied set computed live)")
     assert(TenantRegistry.remove(machineRoot, "ghost").isLeft, "removing an unregistered name refused")
@@ -82,7 +88,9 @@ class TenantRegistrySpec extends FunSuite:
       "registration is authoritative: the root's port key is rewritten to the leased value"
     )
 
-  test("corrupt tenants.json: allocation refuses (fail-closed), whitelist reads as unregistered, list degrades to empty"):
+  test(
+    "corrupt tenants.json: allocation refuses (fail-closed), whitelist reads as unregistered, list degrades to empty"
+  ):
     os.write.over(machineRoot / "tenants.json", "{corrupt")
     assert(
       TenantRegistry.add(machineRoot, "x", "", machineRoot / "x", false, None).isLeft,
@@ -106,7 +114,8 @@ class TenantRegistrySpec extends FunSuite:
     val root = machineRoot / "roots" / "hosted"
     val entry =
       TenantRegistry.add(machineRoot, "hosted", "", root, false, None).toOption.getOrElse(sys.error("add must succeed"))
-    val updated = TenantRegistry.setHost(machineRoot, "hosted", "0.0.0.0").toOption.getOrElse(sys.error("setHost must succeed"))
+    val updated =
+      TenantRegistry.setHost(machineRoot, "hosted", "0.0.0.0").toOption.getOrElse(sys.error("setHost must succeed"))
     assertEquals(updated.host, "0.0.0.0")
     assertEquals(updated.port, entry.port, "port untouched by set-host")
     val cfg = io.circe.parser.parse(os.read(root / "stand.json")).toOption.get

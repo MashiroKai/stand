@@ -79,7 +79,9 @@ class TenantCommandSpec extends FunSuite:
     val root = machineRoot / "roots" / "listed"
     TenantCommand.TenantAdd.run(ctx(args = Map("root" -> root.toString), positional = List("listed"))).unsafeRunSync()
     val listed = TenantCommand.TenantList.run(ctx()).unsafeRunSync()
-    assert(listed.isInstanceOf[CliResult.Text] && listed.asInstanceOf[CliResult.Text].lines.exists(_.contains("listed")))
+    assert(
+      listed.isInstanceOf[CliResult.Text] && listed.asInstanceOf[CliResult.Text].lines.exists(_.contains("listed"))
+    )
     val asJson = TenantCommand.TenantList.run(ctx(args = Map("json" -> "true"))).unsafeRunSync()
     assert(asJson.isInstanceOf[CliResult.Json], s"expected json, got: $asJson")
     val removed = TenantCommand.TenantRemove.run(ctx(positional = List("listed"))).unsafeRunSync()

@@ -245,7 +245,10 @@ class DelegateBackgroundHoldSpec extends CatsEffectSuite:
       assertEquals(tasks.find(_.taskId == childSid).map(_.status), Some("completed"))
       // 清场面：等待型任务被自动取消，等待集清空（不再 hold）
       assertEquals(waiting, Nil, "the session's waiting-type job is cleared at finish")
-      assert(stored.forall(_.status == "cancelled"), s"output store must be finalized cancelled: ${stored.map(_.status)}")
+      assert(
+        stored.forall(_.status == "cancelled"),
+        s"output store must be finalized cancelled: ${stored.map(_.status)}"
+      )
     end for
   }
 

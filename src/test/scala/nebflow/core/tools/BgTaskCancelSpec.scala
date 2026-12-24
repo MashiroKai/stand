@@ -218,7 +218,10 @@ class BgTaskCancelSpec extends CatsEffectSuite:
             val own = out.head
             assertEquals(own.description, "own wait task")
             assert(own.detail.contains("Cancelled background task own1"), own.detail)
-            assert(own.outputTail.exists(t => t.contains("tail-line-1") && t.contains("tail-line-2")), s"尾段缺失: ${own.outputTail}")
+            assert(
+              own.outputTail.exists(t => t.contains("tail-line-1") && t.contains("tail-line-2")),
+              s"尾段缺失: ${own.outputTail}"
+            )
             val block = BgTaskCancel.formatAutoCancelled(out)
             assert(block.contains("[auto-cancelled background tasks] 1 waiting-type"), block)
             assert(block.contains("- own1 — own wait task"), block)
@@ -248,7 +251,14 @@ class BgTaskCancelSpec extends CatsEffectSuite:
         calls <- Ref.of[IO, List[(String, String)]](Nil)
         stub = (device: String, jobId: String) =>
           calls.update(_ :+ ((device, jobId))).as(Right("peer confirmed: cancelled"))
-        _ <- BgTaskRegistry.register("rown1", "bgown-2", "remote own", "remote", rootSessionId = "bgown-2", deviceName = "KAI")
+        _ <- BgTaskRegistry.register(
+          "rown1",
+          "bgown-2",
+          "remote own",
+          "remote",
+          rootSessionId = "bgown-2",
+          deviceName = "KAI"
+        )
         _ <- BgTaskRegistry.register(
           "rchild1",
           "bgown-2-child",
