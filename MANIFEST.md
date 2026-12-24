@@ -1,3 +1,29 @@
+# 发布批 2026.12.24-beta.1 — 批记录
+
+- 台账：作者 2026-12-24 07:17 网页控制台令「合并所有更改 发布新版 并且更新所有设备」——前置列车收编见下块（fba79ac4c）；本批发布对象 = 2026.12.24-beta.1 / tag v2026.12.24-beta.1 / build 7929a27e7，发布分支 release/2026.12.24-beta.1（origin 已推）
+- 产物与闸读数：
+  - jar stand-assembly-2026.12.24-beta.1.jar（175,264,590B，sha256 0d72b656…445343，web-dist 861 条目）— release-oss-verify put PUBLISH GATE PASSED（PUT etag==md5 + HEAD size + GET sha256/md5）
+  - DMG stand-desktop-2026.12.24-beta.1-mac.dmg（4,369,986B，sha256 6c07bbad…8e16b4，build 7929a27e7，挂载回验 codesign-verify=OK）— Mac 构建树 /Users/kaiyu/stand-release-20261224（tarball 2002d6289+两轮 Swift 修复单文件同步），make-release-bundle.sh + make-dmg.sh
+  - 指针 latest-beta-version.txt = 2026.12.24-beta.1（17B 无换行，PUBLISH GATE PASSED）
+  - 一致性对账器 --website：ok 2 / info 3 / skip 3，无 FAIL
+  - website（origin/main da2ec0a worktree）：merge-manifest-snippet --write（beta manifest → 2026.12.24-beta.1）→ check-artifacts ok（beta jar HEAD 200 175264590B）→ gate:login 绿 → gate:e2e 首轮 RED=staging 部署时序（线上仍旧版），部署完成第二轮全绿（32 pass）→ push staging（d6e6a96）→ push main → 生产 manifest-beta 已实读 = 2026.12.24-beta.1@7929a27e7
+- 发布前修复批（三提交，均含归因）:
+  - b3ae427cf 全量门红收口：sbt test 14130 测 13 红/9 spec，与列车前基点 dab0cff6a 判定实验（base 同组 10 红/7 spec）对齐归因——d00e3f2ee usertodo 批 5 契约钉（UserFacingTools/26→27/Temp 允许集/ordinary 面/ImageGen seal）、D-2 批 app-install-unsupported 冻结词表、682255438 分帧批 A1b 六参钉、ee1be593c（列车内）sanitize 截断 FileChangesOffloadSpec 造数压帽、dd78bf640 逐问作答语义 FA-C4/C6/T3 重锚；red9 重跑全绿 EXIT=0
+  - 2002d6289 chat.css 断头注释补回：2425174b2 批注释头三行在历史合并中被吞，裸文字 bubble's 撇号把其后 91 行规则吞进字符串字面量（S3 红；浏览器同样吞规则=真产品伤）——补回后 css-structure PASS；同批 Test/scalafmt 10 文件清欠
+  - 99efab2ce + 7929a27e7 StandKit Swift 27.3 SDK 鲁棒化：Mac Xcode 升 27.3 后 rows.indices 重载决议被解析成 indices(where:)（2545d4a5f 基线同码构建绿=工具链变化），三处 ForEach 改字面 Range；drillKeyDisplay(r.key) 漏传 dim 实参（B-13 系引入，2805/2829 均带唯 2742 漏）补 dim: model.drillDim——DMG 桌面腿由 5 红 → BUILD SUCCEEDED
+- 设备更新（stand update --device stage → --apply）:
+  - kai / PC-20250724ETEA / Mashiros-MacBook-Pro：三台 stage 2026.12.24-beta.1 downloaded and verified → apply 三台均 installed, restarting（health 验版本读数随设备回填）
+  - 本机 :6138 热更（stand update --from jar）：本批最后一步执行（重启断会话，本台账先落盘）
+- 诚实面（跳过/阻塞/异常，照实）:
+  - iPhone 13 Pro（IPHONE_UDID=00008110-000E64313A20401E）壳包装机阻塞：设备锁屏（needs to be unlocked to enable development services）三次重试同败；构建链已验证到 7/9（node 依赖装齐、web-dist 构建、签名团队 2Z93P9J26F、xcodebuild 工程就绪），待设备解锁重跑 mobile/ios/build-on-mac.sh 即装机
+  - V7EUCHT 桌面形态 0.1.0 不变：本批无新 win 桌面包，D-2 守卫拒远端 jar 直装（照旧拒）
+  - check:static 108/139 存量欠账照实留档：design-tokens 基线漂移（user-todo.css/pcControl.css/js/pptxFidelity.js 新文件字面量 + chat/split/friends 颜色增量 + --ds-color-info 死引用）、test-hermetic 46 new（neblink 系测试卫生）、selection-ask-multi-live 环境红（session create 403）、e2e idp:github SKIP（网络抖动，需人工真机点 GitHub 键补证）——各属既有批欠账非本批引入，待各作者重导
+  - 无名 jar 异常：release-wt2/target 07:53 出现的 stand-assembly-2026.12.24-beta.1.jar（158,774,611B）非本批构建（无对应任务记录），已被本批正式包覆盖；OSS 对象以本批 sha256 为准
+  - 503 ENGINE_NOT_CONFIGURED（引擎转写未配）= B-11 既有卡点，不在本批范围
+  - GitHub Release（gh releases 面需作者凭据）= 凭据缺失阻塞项未做；stand 仓 origin push（release 分支+tag）已完成
+  - feat/base 合回暂缓：并发会话正在 feat/base 活动（e6cf546c4 image-viewer-scroll 合入），为免 ref 撞车，release 分支（含全部发布修复）的合回留列车会话按标准合并执行；发布记录以 release 分支 + tag 落库
+  - DMG 未公证（ad-hoc 签名）：macOS 首启右键打开（INSTALL.md）
+
 # 合并列车 20261224 发布前收编 — 批记录
 
 - 台账：作者 2026-12-24 07:17 网页控制台令「合并所有更改 发布新版 并且更新所有设备」——发布批前置收编列车，把留合入列车的在飞批合并进 feat/base（基线 daabcc028 → 5f9910f93）
