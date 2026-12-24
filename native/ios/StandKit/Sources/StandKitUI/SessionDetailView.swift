@@ -327,7 +327,7 @@ public struct SessionDetailView: View {
     @ViewBuilder
     private var liveSection: some View {
         if let turn = model.liveTurn, turn.hasContent {
-            ForEach(turn.injectedRows.indices, id: \.self) { i in
+            ForEach(0..<turn.injectedRows.count, id: \.self) { i in
                 let row = turn.injectedRows[i]
                 InjectedBubbleView(source: row.source, header: nil, quote: nil, text: row.text)
             }

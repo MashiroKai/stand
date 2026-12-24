@@ -2739,7 +2739,7 @@ struct UsageOverlayView: View {
             ForEach(0..<rows.count, id: \.self) { i in
                 let r = rows[i]
                 HStack(spacing: DS.space(named: "s2")) {
-                    Text(drillKeyDisplay(r.key))
+                    Text(drillKeyDisplay(r.key, dim: model.drillDim))
                         .font(DS.font(named: "meta"))
                         .foregroundStyle(DS.frameText)
                         .lineLimit(1)
@@ -2863,7 +2863,7 @@ struct UsageOverlayView: View {
                     if sorted.isEmpty {
                         Text("—").font(DS.font(named: "meta")).foregroundStyle(DS.frameTextDim)
                     }
-                    ForEach(sorted.indices, id: \.self) { i in
+                    ForEach(0..<sorted.count, id: \.self) { i in
                         let c = sorted[i]
                         HStack(spacing: DS.space(named: "s2")) {
                             Text(UsagePanelModel.categoryLabel(c.key))
