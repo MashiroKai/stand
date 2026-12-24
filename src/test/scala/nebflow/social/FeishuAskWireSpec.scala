@@ -483,7 +483,7 @@ class FeishuAskWireSpec extends CatsEffectSuite:
     end for
   }
 
-  test("FA-C4 happy click → Answered forwarded (fixed-length slots) + A4 card update, no toast") {
+  test("FA-C4 two clicks accumulate — the last answerable click forwards the merged fixed-length slots + A4 card update, no toast") {
     val seams = Seams()
     val p = plugin(seams)
     val ctx = HubCtx(
@@ -502,10 +502,20 @@ class FeishuAskWireSpec extends CatsEffectSuite:
       _ <- p.start(ctx)
       _ <- p.askChatRef.set(Map("rid-10" -> "oc_author"))
       res <- p.handleCardAction(ctx, cardAction(clickValue("rid-10", 1, 0)))
-      fw <- ctx.forwarded.get
+      fw1 <- ctx.forwarded.get
+      res2 <- p.handleCardAction(ctx, cardAction(clickValue("rid-10", 0, 0)))
+      fw2 <- ctx.forwarded.get
     yield
+      // dd78bf640（逐问作答批）：未答完不关槽不 forward——只翻已答行、其余按钮可点；
+      // 最后一问答下的那一击把累计集合并成一次定长提交。
       assertEquals(res.toast, None)
-      assertEquals(fw, List(("rid-10", "root-1", Json.obj("answers" -> List("", "B1").asJson))))
+      assertEquals(fw1, Nil, "未答完不得 forward 半空数组")
+      assertEquals(res2.toast, None)
+      assertEquals(
+        fw2,
+        List(("rid-10", "root-1", Json.obj("answers" -> List("A1", "B1").asJson))),
+        "最后一问答下才整体提交一帧"
+      )
       val card = res.card.getOrElse("")
       assert(card.contains(FeishuAskCard.AnsweredPrefix + "B1"), s"the answered question flips: $card")
       assert(card.contains(clickValue("rid-10", 0, 0).noSpaces), s"the OTHER question stays clickable: $card")
@@ -539,10 +549,10 @@ class FeishuAskWireSpec extends CatsEffectSuite:
       res <- p.handleCardAction(ctx, cardAction(clickValue("rid-12", 0, -1)))
       fw <- ctx.forwarded.get
     yield
-      // P1 has no form input: the Other button click is the "skip" semantics —
-      // slot stays "", the card says so with the frozen button label.
-      assertEquals(fw.map(_._3), List(Json.obj("answers" -> List("").asJson)))
-      assert(res.card.exists(_.contains(FeishuAskCard.AnsweredPrefix + FeishuAskCard.OtherCopy)))
+      // dd78bf640（逐问作答批）：P1 无表单输入，空文本「其他…」点击不是作答——
+      // 拒而不记：不 forward 半空数组、绝不假翻面（卡面保持原样可点）。
+      assertEquals(fw.map(_._3), Nil)
+      assert(!res.card.exists(_.contains(FeishuAskCard.AnsweredPrefix)), s"空 Other 不得假翻面: ${res.card}")
     end for
   }
 
@@ -619,11 +629,10 @@ class FeishuAskWireSpec extends CatsEffectSuite:
       _ <- p.intake(ctx, inbound("oc_author", "2.2"))
       fw2 <- ctx.forwarded.get
     yield
-      assertEquals(fw1.map(_._3), List(Json.obj("answers" -> List("甲", "").asJson)))
-      assertEquals(
-        fw2.map(_._3),
-        List(Json.obj("answers" -> List("甲", "").asJson), Json.obj("answers" -> List("", "乙").asJson))
-      )
+      // dd78bf640（逐问作答批）：未答完只记账回进度行不 forward；答完最后一问
+      // 才整体提交一帧。重复标签仍落第一问（fw2 的 0 号槽=甲 证之）。
+      assertEquals(fw1.map(_._3), Nil)
+      assertEquals(fw2.map(_._3), List(Json.obj("answers" -> List("甲", "乙").asJson)))
     end for
   }
 

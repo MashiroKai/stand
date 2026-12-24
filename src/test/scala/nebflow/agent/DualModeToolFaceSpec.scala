@@ -61,7 +61,8 @@ class DualModeToolFaceSpec extends FunSuite:
         "WebSearch",
         "WebFetch"
       ),
-      ordinary -- Set("AskUserQuestion")
+      // 2026-12-24 对齐 d00e3f2ee（usertodo 批）：UserTodo 进 Ask 面（全 bot 可写）、standalone 普通面无
+      ordinary -- Set("AskUserQuestion") ++ Set("UserTodo")
     )
     assertEquals(
       gitvizFace -- nebflow.core.ask.AskSessions.AskStripTools -- Set(
@@ -69,7 +70,8 @@ class DualModeToolFaceSpec extends FunSuite:
         "WebSearch",
         "WebFetch"
       ),
-      ordinary -- Set("AskUserQuestion")
+      // 2026-12-24 对齐 d00e3f2ee（usertodo 批）：UserTodo 进 Ask 面（全 bot 可写）、standalone 普通面无
+      ordinary -- Set("AskUserQuestion") ++ Set("UserTodo")
     )
     assert(AgentCore.BaseTools.subsetOf(ordinary))
     val privileged = Set("Project", "AskHost", "AskHostReply", "AskHostClarify")

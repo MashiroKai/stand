@@ -646,6 +646,8 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
             "artifact-download-failed",
             "artifact-verify-failed",
             "msi-install-unsupported",
+            // D-2 桌面壳守卫字面（2026-12-23，照 msi 守卫同构）：桌面形态拒直装引擎包
+            "app-install-unsupported",
             "update-in-flight"
           )
         )

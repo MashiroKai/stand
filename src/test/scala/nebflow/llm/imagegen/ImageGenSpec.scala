@@ -244,9 +244,10 @@ class ImageGenSpec extends munit.FunSuite:
     assert(!nebflow.agent.AgentCore.fixedToolsFor(execDef).contains("GenerateImage"))
   }
 
-  test("seal: 期望常量 = 静态集大小（26；去 root 化工具去重批后值）") {
+  test("seal: 期望常量 = 静态集大小（27；usertodo 批 +UserTodo 后值）") {
     // 2026-12-09 Card 全会话恢复: +Card (25 → 26), +ConversationSearch (26 → 27)
     // 2026-12-17 去 root 化批: −ChatHistorySearch −SocialRead −MemoryNote +WebSearch +WebFetch (27 → 26)
-    assertEquals(nebflow.agent.AgentCore.BotOrchestrationToolsExpectedSize, 26)
+    // 2026-12-23 d00e3f2ee usertodo 批: +UserTodo (26 → 27)
+    assertEquals(nebflow.agent.AgentCore.BotOrchestrationToolsExpectedSize, 27)
   }
 end ImageGenSpec

@@ -512,10 +512,12 @@ private[gateway] object HealthRoutes:
       .map(_.value.trim)
       .filter(_.nonEmpty)
     val allowed =
-      reqOrigin.flatMap(o => canonicalOrigin(o)).exists(o =>
-        ShellAppOrigins.contains(o) ||
-          (allowedProbeOrigins.contains(o) && LoopbackLeg.isLoopback(req))
-      )
+      reqOrigin
+        .flatMap(o => canonicalOrigin(o))
+        .exists(o =>
+          ShellAppOrigins.contains(o) ||
+            (allowedProbeOrigins.contains(o) && LoopbackLeg.isLoopback(req))
+        )
     if !allowed then Nil
     else
       val origin = reqOrigin.getOrElse("")

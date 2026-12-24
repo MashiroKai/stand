@@ -88,7 +88,10 @@ class FileChangesOffloadSpec extends CatsEffectSuite:
   test("append offloads heavy fileChanges to sidecar; disk row is lightweight + fcRef; on-demand returns full"):
     withStore { (sessionsDir, store) =>
       val sid = "fc-offload-roundtrip"
-      val full = heavyPayload()
+      // 2026-12-24 对齐写盘 sanitize（recovered-session-open-perf 批）：diffText 超
+      // 50K 帽会在落盘前被截断——本测试钉的是 offload roundtrip（sidecar 字节不差、
+      // 按需读回全量），造数压在帽下（30K）避开截断路径，钉意不变。
+      val full = heavyPayload(diffSize = 30_000)
       val row = receiptRow(full)
       val sidecarDir = FileChangesOffload.sidecarDir(sessionsDir, sid)
       for
@@ -208,7 +211,10 @@ class FileChangesOffloadSpec extends CatsEffectSuite:
   test("startup shrink externalizes legacy heavy fields and is a byte/mtime no-op on the second pass"):
     withStore { (sessionsDir, store) =>
       val sid = "fc-shrink"
-      val full = heavyPayload(diffSize = 600 * 1024)
+      // 2026-12-24 对齐写盘 sanitize（recovered-session-open-perf 批）：diffText 超
+      // 50K 帽在落盘前被截断——600K 旧造数会把 sidecar 也截成 50K，破坏 byte-identical
+      // 与全量读回钉；造数压帽下（30K），filler(600K) 仍保文件超 512K 触发两遍 shrink。
+      val full = heavyPayload(diffSize = 30_000)
       val row = receiptRow(full)
       val filler = UiMessage.Ai("f" * 600_000, timestamp = 2L)
       val ui = sessionsDir / s"$sid.ui.json"
@@ -255,7 +261,8 @@ class FileChangesOffloadSpec extends CatsEffectSuite:
 
   test("fork copies referenced sidecars and deleteSession removes only the deleted session's sidecars"):
     withStore { (sessionsDir, store) =>
-      val full = heavyPayload()
+      // 2026-12-24 对齐写盘 sanitize：造数压 diffText 帽下（30K），sidecar 保 full 原文
+      val full = heavyPayload(diffSize = 30_000)
       val row = receiptRow(full)
       for
         meta <- store.createSession("source")

@@ -472,9 +472,7 @@ private[agent] object AgentFinishTurn:
       val payloadIO =
         if payload.isWaiting then IO.pure(payload)
         else
-          cleanupBlockForDone(state).map(block =>
-            block.fold(payload)(b => payload.copy(issues = payload.issues :+ b))
-          )
+          cleanupBlockForDone(state).map(block => block.fold(payload)(b => payload.copy(issues = payload.issues :+ b)))
       payloadIO.flatMap { effectivePayload =>
         finishTurnBody(
           agentDef,

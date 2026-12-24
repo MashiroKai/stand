@@ -28,11 +28,12 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
     }
 
   test(
-    "Temp and Canvas Ask allowlists carry kernel base + ConversationSearch + SendMessage + Card with Pop on Temp only"
+    "Temp and Canvas Ask allowlists carry kernel base + ConversationSearch + SendMessage + Card + UserTodo with Pop on Temp only"
   ):
     val expectedBase = Set("Read", "Glob", "Grep", "Write", "Edit", "Bash")
+    // 2026-12-24 对齐 d00e3f2ee（usertodo 批）：全 bot/temp 可写 UserTodo 进 Ask 允许集
     val expectedShared =
-      expectedBase ++ Set("WebSearch", "WebFetch", "ConversationSearch", "SendMessage", "Card")
+      expectedBase ++ Set("WebSearch", "WebFetch", "ConversationSearch", "SendMessage", "Card", "UserTodo")
     assertEquals(AskSessions.TempSessionAllowedTools, expectedShared ++ Set("AskUserQuestion", "Pop"))
     assert(AskSessions.TempSessionAllowedTools.contains("Card"), "Card must be in TempSessionAllowedTools")
     assert(AskSessions.TempSessionAllowedTools.contains("Pop"), "Pop must stay in TempSessionAllowedTools")

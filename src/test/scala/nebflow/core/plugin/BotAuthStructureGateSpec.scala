@@ -193,8 +193,12 @@ class BotAuthStructureGateSpec extends CatsEffectSuite:
     assertEquals(BotAuth.hasChatFace(BotAuth.Layer.Executor), false)
     assertEquals(BotAuth.hasChatFace(BotAuth.Layer.Unresolved), false)
 
-  test("UserFacingTools: 名单单点 = ConversationSearch/SendMessage/Card，AskSessions 收口零漂移"):
-    assertEquals(BotAuth.UserFacingTools, Set("ConversationSearch", "SendMessage", "Card"))
+  test("UserFacingTools: 名单单点 = ConversationSearch/SendMessage/Card/UserTodo，AskSessions 收口零漂移"):
+    // 2026-12-24 对齐 d00e3f2ee（usertodo 批）：全 bot/temp 可写 UserTodo 进用户面名单
+    assertEquals(
+      BotAuth.UserFacingTools,
+      Set("ConversationSearch", "SendMessage", "Card", "UserTodo")
+    )
     // 收口判据：AskSessions.UserFacingOnlyTools 必须就是本名单（同一份，非复制）
     assertEquals(nebflow.core.ask.AskSessions.UserFacingOnlyTools, BotAuth.UserFacingTools)
 
