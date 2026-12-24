@@ -13,7 +13,7 @@
   - 99efab2ce + 7929a27e7 StandKit Swift 27.3 SDK 鲁棒化：Mac Xcode 升 27.3 后 rows.indices 重载决议被解析成 indices(where:)（2545d4a5f 基线同码构建绿=工具链变化），三处 ForEach 改字面 Range；drillKeyDisplay(r.key) 漏传 dim 实参（B-13 系引入，2805/2829 均带唯 2742 漏）补 dim: model.drillDim——DMG 桌面腿由 5 红 → BUILD SUCCEEDED
 - 设备更新（stand update --device stage → --apply）:
   - kai / PC-20250724ETEA / Mashiros-MacBook-Pro：三台 stage 2026.12.24-beta.1 downloaded and verified → apply 三台均 installed, restarting → 重启后三台版本实锤读数：kai gateway /api/health version=2026.12.24-beta.1；PC-20250724ETEA（MagicDNS :6138）version=2026.12.24-beta.1；Mac `stand version`=2026.12.24-beta.1
-  - 本机 :6138 热更（stand update --from jar）：本批最后一步执行（重启断会话，本台账先落盘）
+  - 本机 :6138 热更（stand update --from jar，09:52 下发）：四项就绪门全绿实锤——stand CLI 与 gateway /api/health 双读 2026.12.24-beta.1；apply-restart.log「start leg: health OK」+「post-start health keys OK: lag」+ 新 pid 31988（09:52:19 起）；isolated canary precheck 同包同版（port 63945，93004ms）；apply done 09:53:52（owned guard 任务删除）；会话被 restarting-barrier 看门狗强制终态后按原 transcript 复活补验（平台侧误杀，不影响 apply 链——scheduled task 'StandApplyRestart' 越会话存活）
 - 诚实面（跳过/阻塞/异常，照实）:
   - iPhone 13 Pro（IPHONE_UDID=00008110-000E64313A20401E）壳包装机阻塞：设备锁屏（needs to be unlocked to enable development services）三次重试同败；构建链已验证到 7/9（node 依赖装齐、web-dist 构建、签名团队 2Z93P9J26F、xcodebuild 工程就绪），待设备解锁重跑 mobile/ios/build-on-mac.sh 即装机
   - V7EUCHT 桌面形态 0.1.0 不变：本批无新 win 桌面包，D-2 守卫拒远端 jar 直装（照旧拒）
