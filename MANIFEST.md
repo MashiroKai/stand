@@ -12,7 +12,7 @@
   - 2002d6289 chat.css 断头注释补回：2425174b2 批注释头三行在历史合并中被吞，裸文字 bubble's 撇号把其后 91 行规则吞进字符串字面量（S3 红；浏览器同样吞规则=真产品伤）——补回后 css-structure PASS；同批 Test/scalafmt 10 文件清欠
   - 99efab2ce + 7929a27e7 StandKit Swift 27.3 SDK 鲁棒化：Mac Xcode 升 27.3 后 rows.indices 重载决议被解析成 indices(where:)（2545d4a5f 基线同码构建绿=工具链变化），三处 ForEach 改字面 Range；drillKeyDisplay(r.key) 漏传 dim 实参（B-13 系引入，2805/2829 均带唯 2742 漏）补 dim: model.drillDim——DMG 桌面腿由 5 红 → BUILD SUCCEEDED
 - 设备更新（stand update --device stage → --apply）:
-  - kai / PC-20250724ETEA / Mashiros-MacBook-Pro：三台 stage 2026.12.24-beta.1 downloaded and verified → apply 三台均 installed, restarting（health 验版本读数随设备回填）
+  - kai / PC-20250724ETEA / Mashiros-MacBook-Pro：三台 stage 2026.12.24-beta.1 downloaded and verified → apply 三台均 installed, restarting → 重启后三台版本实锤读数：kai gateway /api/health version=2026.12.24-beta.1；PC-20250724ETEA（MagicDNS :6138）version=2026.12.24-beta.1；Mac `stand version`=2026.12.24-beta.1
   - 本机 :6138 热更（stand update --from jar）：本批最后一步执行（重启断会话，本台账先落盘）
 - 诚实面（跳过/阻塞/异常，照实）:
   - iPhone 13 Pro（IPHONE_UDID=00008110-000E64313A20401E）壳包装机阻塞：设备锁屏（needs to be unlocked to enable development services）三次重试同败；构建链已验证到 7/9（node 依赖装齐、web-dist 构建、签名团队 2Z93P9J26F、xcodebuild 工程就绪），待设备解锁重跑 mobile/ios/build-on-mac.sh 即装机
